@@ -7254,6 +7254,26 @@ async function main() {
         customer.transport.outbox.length = 0;
         const fallback82 = JSON.parse(await web82.shopifyImage.invoke({ partNumbers: ['71109TSVK10'] }, cfg82('sim-919000000825')));
         check('a part the store has no photo of is shown from our website copy instead', JSON.stringify(fallback82.shown) === '["71109TSVK10"]' && /71109TSVK10/.test(JSON.stringify(customer.transport.outbox)));
+
+        // ---- NESTED: the portal lookup sends the photo itself ----
+        // Founder, 3 Oct: "when bot is searching for the product in dealer
+        // portal it should call the nested image checking tool and give the
+        // image along with product". No model involved: the tool does it.
+        const commerce82 = require('../src/agent/tools/commerce');
+        portal.setMockStock([
+          { part_no: 'J95259950', name: 'Shock Absorber', quantity: 4, price: 1800, mrp: 2200, vendor: 'Northend' },
+          { part_no: '16510M65L10', name: 'Oil Filter', quantity: 40, price: 250, mrp: 310, vendor: 'Northend' },
+          { part_no: '13780M68P01', name: 'Air Filter', quantity: 9, price: 300, mrp: 400, vendor: 'Northend' },
+          { part_no: '57300M55R03', name: 'Pump', quantity: 2, price: 900, mrp: 1100, vendor: 'Northend' },
+        ]);
+        customer.transport.outbox.length = 0;
+        const stock82 = JSON.parse(await commerce82.checkStockAndPrice.invoke({ partNumbers: ['J95259950'] }, cfg82('sim-919000000826')));
+        const pics82 = customer.transport.outbox.filter((o) => String(o.to).includes('919000000826'));
+        check('check_stock_and_price sends the product photo with the result, by itself', JSON.stringify(stock82.productPhotosSent) === '["J95259950"]' && pics82.length === 1 && /J95259950/.test(JSON.stringify(pics82[0])) && stock82.parts.length === 1, JSON.stringify(stock82).slice(0, 300));
+        check('...and tells the model the photo is already there, so it does not send it again', /already in the chat/.test(stock82.photoNote || ''));
+        customer.transport.outbox.length = 0;
+        const list82 = JSON.parse(await commerce82.checkStockAndPrice.invoke({ partNumbers: ['J95259950', '16510M65L10', '13780M68P01', '57300M55R03'] }, cfg82('sim-919000000827')));
+        check('a list of four or more parts is answered as a list — no photos', !list82.productPhotosSent && !customer.transport.outbox.filter((o) => String(o.to).includes('919000000827')).length && list82.parts.length === 4);
       } finally {
         global.fetch = fetchWas82;
         Object.assign(config.site, { shopifyStore: '', shopifyClientId: '', shopifyClientSecret: '' });

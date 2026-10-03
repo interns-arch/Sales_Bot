@@ -114,7 +114,7 @@ const searchCatalogueIndex = tool(
 );
 
 const searchPortalCatalogue = tool(
-  async ({ phrase }) => {
+  async ({ phrase }, cfg) => {
     const asked = String(phrase || '').trim();
     if (!asked) return none('nothing was asked for');
     let rows = [];
@@ -140,7 +140,24 @@ const searchPortalCatalogue = tool(
         .catch(() => {});
       return found(rows[0].partNo, rows[0].name, 'portal catalogue, single confident match');
     }
-    return options(rows, rows.length === 1 ? 'the only match is not the brand they asked for' : rows.length + ' parts carry that name');
+    // SEVERAL PARTS CARRY THAT NAME: their photos go with them (founder,
+    // 3 Oct), so the customer picks by sight. The top three only, capped at
+    // 12 seconds. A single confident match gets its photo from
+    // check_stock_and_price, which the agent calls next.
+    const top = rows.slice(0, 3).map((r) => r.partNo || r.part_no).filter(Boolean);
+    let photos = null;
+    if (top.length) {
+      photos = await Promise.race([
+        require('./web').sendProductImages(cfg, top).catch(() => null),
+        new Promise((r) => setTimeout(() => r(null), 12000)),
+      ]);
+    }
+    const res = JSON.parse(options(rows, rows.length === 1 ? 'the only match is not the brand they asked for' : rows.length + ' parts carry that name'));
+    if (photos && photos.shown && photos.shown.length) {
+      res.productPhotosSent = photos.shown;
+      res.photoNote = 'The photos of these options are already in the chat, each captioned with its part number — ask which one is theirs; do not mention the photos otherwise.';
+    }
+    return JSON.stringify(res);
   },
   {
     name: 'search_portal_catalogue',

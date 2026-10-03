@@ -338,57 +338,70 @@ const identifyPartFromPhoto = tool(
 // a customer asking the price twice does not need the same picture twice.
 const SHOWN_MS = 2 * 60 * 60 * 1000;
 const shownIn = new Map(); // chatId -> Map(partKey -> at)
+
+// The photos of up to 3 parts, into this chat. Shared by the shopify_image
+// tool and — NESTED, so it happens whether or not the model remembers — by the
+// portal lookups themselves (check_stock_and_price, search_portal_catalogue):
+// founder, 3 Oct, "when bot is searching for the product in dealer portal it
+// should call the nested image checking tool and give the image along with
+// product". Never throws. -> { shown, noImage, alreadyShown }
+async function sendProductImages(cfg, partNumbers) {
+  const ctx = require('../context').contextFrom(cfg);
+  const bot = cfg && cfg.configurable && cfg.configurable.bot;
+  if (!ctx.chatId || !bot || !bot.transport || !bot.transport.sendImage) {
+    return { shown: [], noImage: [], alreadyShown: [], why: 'photos cannot be sent in this chat' };
+  }
+  const shopify = require('../../integrations/shopify');
+  const siteCatalog = require('../../integrations/siteCatalog');
+  const seen = shownIn.get(ctx.chatId) || new Map();
+  shownIn.set(ctx.chatId, seen);
+  const asked = [...new Set((partNumbers || []).map((p) => String(p || '').trim().toUpperCase()).filter(Boolean))].slice(0, 3);
+  const alreadyShown = asked.filter((p) => Date.now() - (seen.get(shopify.key(p)) || 0) < SHOWN_MS);
+  const want = asked.filter((p) => !alreadyShown.includes(p));
+
+  let live = [];
+  if (want.length && shopify.ready()) {
+    try {
+      live = await shopify.images(want);
+    } catch (e) {
+      store.log('agent', `${ctx.chatId}: Shopify image lookup failed: ${String((e && e.message) || e).slice(0, 100)}`);
+    }
+  }
+  const shown = [];
+  const noImage = [];
+  for (const p of want) {
+    let img = live.find((r) => r.found && shopify.key(r.partNo) === shopify.key(p));
+    let caption = null;
+    if (img) caption = `${p} — ${img.title || ''}`.trim();
+    else {
+      const c = siteCatalog.byPart(p);
+      const ph = c ? await siteCatalog.photo(c.partNo) : null;
+      if (ph) {
+        img = { buffer: ph.buffer, mime: ph.mime };
+        caption = `${c.partNo} — ${c.name || ''}${c.vehicle ? ' (' + c.vehicle + ')' : ''}`.trim();
+      }
+    }
+    if (!img) {
+      noImage.push(p);
+      continue;
+    }
+    try {
+      await bot.transport.sendImage(ctx.chatId, img.buffer, img.mime, caption);
+      seen.set(shopify.key(p), Date.now());
+      shown.push(p);
+    } catch (e) {
+      store.log('agent', `${ctx.chatId}: photo of ${p} could not be sent: ${String((e && e.message) || e).slice(0, 80)}`);
+      noImage.push(p);
+    }
+  }
+  store.log('agent', `${ctx.chatId}: product photos -> shown ${shown.join(', ') || '-'}${noImage.length ? '; no image for ' + noImage.join(', ') : ''}${alreadyShown.length ? '; already shown ' + alreadyShown.join(', ') : ''}`);
+  return { shown, noImage, alreadyShown };
+}
+
 const shopifyImage = tool(
   async ({ partNumbers }, cfg) => {
-    const ctx = require('../context').contextFrom(cfg);
-    const bot = cfg && cfg.configurable && cfg.configurable.bot;
-    if (!ctx.chatId || !bot || !bot.transport || !bot.transport.sendImage) {
-      return JSON.stringify({ shown: [], why: 'photos cannot be sent in this chat' });
-    }
-    const shopify = require('../../integrations/shopify');
-    const siteCatalog = require('../../integrations/siteCatalog');
-    const seen = shownIn.get(ctx.chatId) || new Map();
-    shownIn.set(ctx.chatId, seen);
-    const asked = [...new Set((partNumbers || []).map((p) => String(p || '').trim().toUpperCase()).filter(Boolean))].slice(0, 3);
-    const alreadyShown = asked.filter((p) => Date.now() - (seen.get(shopify.key(p)) || 0) < SHOWN_MS);
-    const want = asked.filter((p) => !alreadyShown.includes(p));
-
-    let live = [];
-    if (want.length && shopify.ready()) {
-      try {
-        live = await shopify.images(want);
-      } catch (e) {
-        store.log('agent', `${ctx.chatId}: Shopify image lookup failed: ${String((e && e.message) || e).slice(0, 100)}`);
-      }
-    }
-    const shown = [];
-    const noImage = [];
-    for (const p of want) {
-      let img = live.find((r) => r.found && shopify.key(r.partNo) === shopify.key(p));
-      let caption = null;
-      if (img) caption = `${p} — ${img.title || ''}`.trim();
-      else {
-        const c = siteCatalog.byPart(p);
-        const ph = c ? await siteCatalog.photo(c.partNo) : null;
-        if (ph) {
-          img = { buffer: ph.buffer, mime: ph.mime };
-          caption = `${c.partNo} — ${c.name || ''}${c.vehicle ? ' (' + c.vehicle + ')' : ''}`.trim();
-        }
-      }
-      if (!img) {
-        noImage.push(p);
-        continue;
-      }
-      try {
-        await bot.transport.sendImage(ctx.chatId, img.buffer, img.mime, caption);
-        seen.set(shopify.key(p), Date.now());
-        shown.push(p);
-      } catch (e) {
-        store.log('agent', `${ctx.chatId}: photo of ${p} could not be sent: ${String((e && e.message) || e).slice(0, 80)}`);
-        noImage.push(p);
-      }
-    }
-    store.log('agent', `${ctx.chatId}: shopify_image -> shown ${shown.join(', ') || '-'}${noImage.length ? '; no image for ' + noImage.join(', ') : ''}${alreadyShown.length ? '; already shown ' + alreadyShown.join(', ') : ''}`);
+    const { shown, noImage, alreadyShown, why } = await sendProductImages(cfg, partNumbers);
+    if (why) return JSON.stringify({ shown: [], why });
     return JSON.stringify({
       shown,
       noImage,
@@ -402,7 +415,7 @@ const shopifyImage = tool(
     name: 'shopify_image',
     description:
       "Send the product photo of up to 3 of our part numbers into the chat, from our Shopify store (cartrends.in), each captioned with its part number. " +
-      'Call it whenever you show a part to the customer — a part with its stock or price, a part recognised from their photo (identify_part_from_photo), or parts with similar names they must choose between — so they can SEE the product. ' +
+      'check_stock_and_price and search_portal_catalogue already send these photos themselves; call this only for a part you show WITHOUT them — a part recognised from their photo (identify_part_from_photo), or one from a longer list they ask to see. ' +
       'A part with no photo on the store is simply skipped, and one already shown in this chat recently is not sent again. Photos only — never a price.',
     schema: z.object({
       partNumbers: z.array(z.string()).min(1).max(3).describe('our part numbers, the ones you are showing, most relevant first'),
@@ -410,4 +423,4 @@ const shopifyImage = tool(
   },
 );
 
-module.exports = { searchTheWeb, identifyPartFromPhoto, shopifyImage, _internals: { stripFigures, partNumbersIn, queriesFor, photoQueries, asStored, askGoogle } };
+module.exports = { searchTheWeb, identifyPartFromPhoto, shopifyImage, sendProductImages, _internals: { stripFigures, partNumbersIn, queriesFor, photoQueries, asStored, askGoogle } };

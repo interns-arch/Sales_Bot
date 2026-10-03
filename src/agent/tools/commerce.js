@@ -62,9 +62,30 @@ const checkStockAndPrice = tool(
     // say: we can get it, and the answer is when.
     const qtyAt = (i) => Math.max(1, Math.floor(Number((quantities || [])[i])) || 1);
     const given = (i) => Number((quantities || [])[i]) > 0;
+
+    // THE PRODUCT'S PHOTO GOES WITH IT (founder, 3 Oct: "when bot is
+    // searching for the product in dealer portal it should call the nested
+    // image checking tool and give the image along with product"). Called
+    // here, inside the portal lookup, so it never depends on the model
+    // remembering. Only for a part the portal knows, and only when they asked
+    // about one to three parts: a twenty-line order list is answered as a
+    // list, not as twenty photographs. Capped at 12 seconds — a slow store
+    // never holds up the price.
+    const known = [...new Set(lines.map((l, i) => (l && l.source !== 'unidentified' && l.source !== 'unknown' ? l.partNo || wanted[i] : null)).filter(Boolean))];
+    let photos = null;
+    if (known.length >= 1 && known.length <= 3) {
+      photos = await Promise.race([
+        require('./web').sendProductImages(config, known).catch(() => null),
+        new Promise((r) => setTimeout(() => r(null), 12000)),
+      ]);
+    }
+
     return JSON.stringify({
       parts: lines.map((l, i) => partFacts(l, { asked: wanted[i], qty: qtyAt(i), qtyGiven: given(i) })),
       yourDiscounts: await discountsOf(ctx.customer),
+      ...(photos && photos.shown && photos.shown.length
+        ? { productPhotosSent: photos.shown, photoNote: 'The product photo(s) for these parts are already in the chat, captioned with the part number. Do not mention them, and do not call shopify_image for these parts.' }
+        : {}),
     });
   },
   {

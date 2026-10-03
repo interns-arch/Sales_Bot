@@ -14,7 +14,9 @@ const fs = require('fs');
 const path = require('path');
 
 const STAFF =
-  /gunjan|ronak|bhavna|bhawna|ujjwal|cartrends|sales bot|crm|amit marketing|arun sir|prateek|adi\b/i;
+  // Bhawna's number (919217030382) is Rohit Rana's now (3 Oct); old exports
+  // still carry her name, so both stay.
+  /gunjan|ronak|bhavna|bhawna|rohit\s*rana|ujjwal|cartrends|sales bot|crm|amit marketing|arun sir|prateek|adi\b/i;
 // A part number holds BOTH a letter and a digit — the same rule the bot uses.
 const PART_RE = /(?=[A-Za-z0-9-]*[A-Za-z])(?=[A-Za-z0-9-]*[0-9])[A-Za-z0-9][A-Za-z0-9-]{4,}/;
 // Acknowledgements and greetings. Sending these to a human helper wastes their

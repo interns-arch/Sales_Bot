@@ -66,6 +66,7 @@ const TOOLS = [
   fulfilment.lookupCustomer,
   fulfilment.orderStatus,
   fulfilment.invoiceStatus,
+  fulfilment.signedBill,
   fulfilment.reportShortShipment,
   fulfilment.partStatus,
   escalation.askAPerson,

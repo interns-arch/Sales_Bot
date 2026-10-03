@@ -89,6 +89,64 @@ async function sendBill(bot, m, orderId, reply, t) {
   return true;
 }
 
+// THE SIGNED BILL OF AN ORDER, into this chat. -> true when sent, or the reply
+// saying why not (not delivered yet / never dispatched).
+async function sendPod(bot, m, orderId, reply, t) {
+  const portal = require('../integrations/dealerPortal');
+  let pod = null;
+  try {
+    pod = await portal.podFor(orderId);
+  } catch (e) {
+    store.log('sales', 'signed bill lookup failed for order ' + orderId + ': ' + String((e && e.message) || e).slice(0, 120));
+    return reply(t(`I could not fetch the signed bill of order ${orderId} just now — try again in a minute.`, `Order ${orderId} ka signed bill abhi nahi la paya — ek minute baad phir try kijiye.`));
+  }
+  if (!pod || !pod.found) {
+    const st = pod && pod.status;
+    return reply(
+      st
+        ? t(`Order ${orderId} has no signed bill yet — it is "${st}"; the warehouse uploads it once the customer signs on delivery.`, `Order ${orderId} ka signed bill abhi upload nahi hua — status "${st}" hai; delivery pe sign hone ke baad warehouse upload karta hai.`)
+        : t(`Order ${orderId} has not been dispatched yet, so there is no signed bill.`, `Order ${orderId} abhi dispatch nahi hua, isliye signed bill nahi hai.`),
+    );
+  }
+  const tr = bot && bot.transport;
+  const when = day(pod.uploadedAt);
+  const caption = t(`Signed bill — order ${pod.orderId}${pod.invoiceNo ? ' · ' + pod.invoiceNo : ''}${when ? ' · signed ' + when : ''}`, `Signed bill — order ${pod.orderId}${pod.invoiceNo ? ' · ' + pod.invoiceNo : ''}${when ? ' · ' + when + ' ko sign hua' : ''}`);
+  if (pod.mime === 'application/pdf' && tr && typeof tr.sendDocument === 'function') {
+    const file = ('Signed bill ' + String(pod.invoiceNo || pod.orderId).replace(/[\\/:*?"<>|]+/g, '-')).slice(0, 60) + '.pdf';
+    await tr.sendDocument(m.chatId, pod.buffer, file, 'application/pdf', caption);
+  } else if (tr && typeof tr.sendImage === 'function') {
+    await tr.sendImage(m.chatId, pod.buffer, pod.mime, caption);
+  } else {
+    return reply(t(`The signed bill of order ${orderId} is on the portal.`, `Order ${orderId} ka signed bill portal pe hai.`));
+  }
+  store.log('sales', `signed bill of order ${pod.orderId} (POD ${pod.podId}) sent to ${m.from}`);
+  return true;
+}
+
+// A customer's latest signed bill, by their name. Two different customers
+// answering the name are asked about, never guessed between.
+async function sendPodByName(bot, m, name, reply, t) {
+  const portal = require('../integrations/dealerPortal');
+  let rows = [];
+  try {
+    rows = (await portal.recentOrders(name, { limit: 15 })) || [];
+  } catch (e) {
+    store.log('sales', 'orders for a signed bill of ' + name + ' not read: ' + String((e && e.message) || e).slice(0, 100));
+  }
+  const customers = [...new Set(rows.map((o) => o.customer_name || o.buyer_name).filter(Boolean))];
+  if (!rows.length) return reply(t(`No orders found for "${name}".`, `"${name}" ke koi order nahi mile.`));
+  if (customers.length > 1) {
+    return reply(t(`Which one? ${customers.slice(0, 5).join(' / ')} — send the order number, like "1689 ka signed bill".`, `Kaunsa? ${customers.slice(0, 5).join(' / ')} — order number bhejiye, jaise "1689 ka signed bill".`));
+  }
+  // Newest first; the first one with a signed bill.
+  const sorted = rows.slice().sort((a, b) => String(b.order_date || '').localeCompare(String(a.order_date || '')));
+  for (const o of sorted.slice(0, 8)) {
+    const pod = await portal.podFor(o.order_id).catch(() => null);
+    if (pod && pod.found) return sendPod(bot, m, o.order_id, reply, t);
+  }
+  return reply(t(`${customers[0]} has no signed bill uploaded yet on their recent orders.`, `${customers[0]} ke haal ke orders ka koi signed bill abhi upload nahi hua.`));
+}
+
 // 76931.84 -> "76,932" — Indian grouping, written out rather than left to
 // whatever locale data the container ships with.
 function money(v) {
@@ -366,10 +424,28 @@ const INCOMING_RE = /\b(aane\s*wala\s*maal|aane\s*wala|(?:maal|stock)\s*aa\s*rah
 // caught it - the only messages the model is asked about (classifyDesk).
 const DESK_HINT_RE = /\b(challan|bill|invoice|dispatch|deliver\w*|pahu?n?ch\w*|kidhar|kahan|track\w*|pod|shortage|kam\s*pad\w*|kami|maal|aa\s*raha|incoming|transit|bika|biki|kharida|history|haal)\b/i;
 
+// THE SIGNED BILL — the receiving copy, the POD (founder, 3 Oct). "1689 ka
+// signed bill", "signed copy 1689", "pod 1689", "1689 ki receiving",
+// "Kalra Motors ka signed bill", or just "signed bill" for the customer in hand.
+const POD_WORDS = '(?:signed\\s*(?:bill|copy|invoice|challan)|sign\\s*(?:wala|vala|kiya\\s*hua)\\s*(?:bill|invoice)|receiving(?:\\s*(?:copy|bill))?|pod|proof\\s*of\\s*delivery|delivery\\s*proof)';
+const POD_NUM_RE = new RegExp(`\\b(\\d{3,7})\\s*(?:ka|ki|ke|of)?\\s*${POD_WORDS}\\b|\\b${POD_WORDS}\\s*(?:of|for|bhejo|do|dikhao)?\\s*(?:order\\s*)?#?(\\d{3,7})\\b`, 'i');
+const POD_ANY_RE = new RegExp(`\\b${POD_WORDS}\\b`, 'i');
+
 function parseDesk(text) {
   const line = String(text || '').trim();
   if (!line || line.length > 80 || line.indexOf('\n') >= 0) return null;
-  let m = line.match(CHALLAN_RE);
+  let m = line.match(POD_NUM_RE);
+  if (m) return { kind: 'pod', orderId: m[1] || m[2] };
+  if (POD_ANY_RE.test(line)) {
+    const name = line
+      .replace(new RegExp(POD_WORDS, 'gi'), ' ')
+      .replace(/\b(ka|ki|ke|of|for|bhejo|do|dikhao|send|me|the|please|pls|plz|sir|ji|chahiye|chaiye|customer|party)\b/gi, ' ')
+      .replace(/[^A-Za-z0-9&.\s-]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return { kind: 'podByName', name: name.length >= 3 ? name : null };
+  }
+  m = line.match(CHALLAN_RE);
   if (m) return { kind: 'challan', orderId: m[1] || m[2] };
   m = line.match(BILL_STATUS_RE);
   if (m) return { kind: 'billStatus', orderId: m[1] || m[2] };
@@ -738,4 +814,4 @@ async function answer(row, intent, t) {
   return ordersFor(row, t);
 }
 
-module.exports = { parse, parseOwn, answer, answerOwn, ownRow, ordersFor, parseBill, sendBill, parseOrderDetail, orderDetail, parseDesk, classifyDesk, trackText, invoiceStatusText, shortageText, partStatusText, incomingText, orderListFacts, trackFacts, invoiceFacts, shortageFacts, _internals: { money, day, where, same, cleanName, stageOf }, _ledgerFor: ledgerFor };
+module.exports = { parse, parseOwn, answer, answerOwn, ownRow, ordersFor, parseBill, sendBill, sendPod, sendPodByName, parseOrderDetail, orderDetail, parseDesk, classifyDesk, trackText, invoiceStatusText, shortageText, partStatusText, incomingText, orderListFacts, trackFacts, invoiceFacts, shortageFacts, _internals: { money, day, where, same, cleanName, stageOf }, _ledgerFor: ledgerFor };

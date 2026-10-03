@@ -1748,7 +1748,13 @@ async function handle(bot, m, text, reply, t) {
   //      a portal order number — is answered further down, as before.)
   // "check balance", "due kitna hai": the ledger - its summary is the balance.
   const balanceOnly = /^\s*(?:check|show|batao|bata|dikhao|what(?:'s|\s+is)?)?\s*(?:the\s+)?(?:balance|bal|due|dues|outstanding|baaki|baki|bakaya)(?:\s+(?:check|batao|bata\s+do|dikhao|kitna\s+hai|kitna|hai|please|pls))*[\s?.!]*$/i.test(text);
-  const want = LEDGER_RE.test(text) || balanceOnly ? 'ledger' : INVOICE_RE.test(text) && !lookup.parseBill(text) ? 'invoice' : null;
+  // A SIGNED bill is the receiving copy, not the invoice: "Kalra Motors ka
+  // signed bill" is answered further down (lookup.parseDesk, kind pod).
+  const wantsPod = (() => {
+    const d = lookup.parseDesk(text);
+    return Boolean(d && (d.kind === 'pod' || d.kind === 'podByName'));
+  })();
+  const want = wantsPod ? null : LEDGER_RE.test(text) || balanceOnly ? 'ledger' : INVOICE_RE.test(text) && !lookup.parseBill(text) ? 'invoice' : null;
   if (want && (findKeyIn(text) || want === 'invoice' || !lookup.parse(text))) {
     const k = findKeyIn(text);
     let rows = k ? await findByKey(k).catch(() => []) : [];
@@ -2116,6 +2122,15 @@ async function handle(bot, m, text, reply, t) {
         return true;
       }
       return reply(t('No delivery challan for order ' + desk.orderId + ' yet.', 'Order ' + desk.orderId + ' ka challan abhi nahi bana.'));
+    }
+    // The signed bill — the receiving copy (founder, 3 Oct): by order number,
+    // by customer name, or the customer in hand.
+    if (desk.kind === 'pod') return lookup.sendPod(bot, m, desk.orderId, reply, t);
+    if (desk.kind === 'podByName') {
+      const inHand = activeCustomer(m.chatId);
+      const name = desk.name || (inHand && inHand.name) || null;
+      if (!name) return reply(t('Whose signed bill? Send the order number ("1689 ka signed bill") or the customer\'s name.', 'Kiska signed bill? Order number ("1689 ka signed bill") ya customer ka naam bhejiye.'));
+      return lookup.sendPodByName(bot, m, name, reply, t);
     }
     if (desk.kind === 'track') return reply(await lookup.trackText(desk.orderId, t));
     if (desk.kind === 'billStatus') return reply(await lookup.invoiceStatusText(desk.orderId, t));

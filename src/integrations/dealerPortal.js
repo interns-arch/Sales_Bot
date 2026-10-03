@@ -514,6 +514,8 @@ const mockDiscountRules = [];
 let mockBrands = ['CARTRENDS', 'MARUTI SUZUKI', 'BOSCH', 'MINDA'];
 // tests: { track: {id: obj}, dispatches: [], invoiceStatus: {id: obj}, challans: {id: true}, shortages: [], partStatus: {part: obj}, incoming: [] }
 let mockLookups = {};
+// The warehouse dispatch list as podFor() last read it.
+const podDispatches = { rows: null, at: 0 };
 const mockUsers = new Map(); // tests: mobile -> portal user
 const userCache = new Map(); // mobile -> { at, value }
 const USER_TTL_MS = 6 * 60 * 60 * 1000;
@@ -1852,6 +1854,48 @@ module.exports = {
       : await api('GET', '/warehouse/dispatches' + (sellerId ? '?seller_id=' + encodeURIComponent(sellerId) : ''));
     const list = Array.isArray(rows) ? rows : (rows && (rows.data || rows.items)) || [];
     return list.filter((d) => String(d.order_id) === id).sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))[0] || null;
+  },
+
+  // THE SIGNED BILL — the receiving copy (founder, 3 Oct: "Signed copy of bill
+  // (recieving of product) should also come if any agent wants for its
+  // customer and customer wants for himself"). After delivery the warehouse
+  // uploads the customer's signed bill as the dispatch's POD (pod_id; 573 of
+  // 893 dispatches had one on 3 Oct), and the portal serves it at
+  // GET /warehouse/orders/{order}/pod/{pod} — verified on order 1689: the
+  // 22 KB PDF of invoice CT-DL-26-27/3634, signed and marked delivered.
+  // -> { found: true, orderId, podId, buffer, mime, filename, uploadedAt,
+  //      invoiceNo, outcome } | { found: false, status } (status: where the
+  //      order is when it has no POD yet, or null when it was never dispatched)
+  async podFor(orderId) {
+    const id = String(orderId == null ? '' : orderId).replace(/[^0-9]/g, '');
+    if (!id) return { found: false, status: null };
+    if (isMock()) return (mockLookups.pods || {})[id] || { found: false, status: null };
+    // The full dispatch list, kept two minutes: a customer asking for three
+    // signed bills is not three reads of 900 rows.
+    if (!podDispatches.rows || Date.now() - podDispatches.at > 2 * 60 * 1000) {
+      const rows = await api('GET', '/warehouse/dispatches');
+      podDispatches.rows = Array.isArray(rows) ? rows : (rows && (rows.data || rows.items)) || [];
+      podDispatches.at = Date.now();
+    }
+    const mine = podDispatches.rows.filter((d) => String(d.order_id) === id || String(d.parent_order_id) === id);
+    const withPod = mine.filter((d) => d.pod_id).sort((a, b) => String(b.pod_uploaded_at || '').localeCompare(String(a.pod_uploaded_at || '')));
+    const d = withPod[0];
+    if (!d) return { found: false, status: (mine[0] && (mine[0].tracker_status || mine[0].status)) || null };
+    await ensureToken('sales');
+    const res = await fetch(dp.baseUrl + `/warehouse/orders/${d.order_id}/pod/${d.pod_id}`, {
+      headers: { Authorization: 'Bearer ' + sessionFor('sales').token },
+      signal: AbortSignal.timeout(Math.max(dp.timeoutMs, 60000)),
+    });
+    if (!res.ok) throw new Error(`Dealer Portal GET /warehouse/orders/${d.order_id}/pod/${d.pod_id} -> HTTP ${res.status}`);
+    const mime = String(res.headers.get('content-type') || 'application/pdf').split(';')[0];
+    const buffer = Buffer.from(await res.arrayBuffer());
+    // A signed bill is a PDF or a photo of one; anything else (an error page)
+    // is never sent to anyone as if it were the bill.
+    const isPdf = buffer.slice(0, 5).toString('latin1') === '%PDF-';
+    if (!isPdf && !/^image\//.test(mime)) throw new Error('the POD for order ' + id + ' is not a PDF or an image (' + mime + ')');
+    const disp = String(res.headers.get('content-disposition') || '');
+    const filename = (disp.match(/filename="?([^";]+)"?/i) || [])[1] || d.pod_original_filename || `Signed bill ${id}.pdf`;
+    return { found: true, orderId: d.order_id, podId: d.pod_id, buffer, mime: isPdf ? 'application/pdf' : mime, filename, uploadedAt: d.pod_uploaded_at || null, invoiceNo: d.invoice_no || null, outcome: d.pod_outcome_type || null };
   },
 
   // Bill made or not: invoice_no, invoice_status, odoo_invoice_state.

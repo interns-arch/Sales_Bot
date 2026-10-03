@@ -85,6 +85,65 @@ const invoiceStatus = tool(
   },
 );
 
+// THE SIGNED BILL — the receiving copy of their own delivered order (founder,
+// 3 Oct: "Signed copy of bill (recieving of product) should also come if ...
+// customer wants for himself"). Only ever THEIR order: it carries their
+// signature, address and amounts, so an order on another account is refused
+// without saying whose it is.
+const signedBill = tool(
+  async ({ orderId }, config) => {
+    const ctx = contextFrom(config);
+    const bot = config && config.configurable && config.configurable.bot;
+    if (!bot || !ctx.chatId) return JSON.stringify({ sent: false, why: 'files cannot be sent in this chat' });
+    const portal = require('../../integrations/dealerPortal');
+    const last10 = (v) => String(v || '').replace(/\D/g, '').slice(-10);
+    let who = null;
+    try {
+      who = await customers.resolve(ctx.phone);
+    } catch (_) {
+      who = null;
+    }
+    if (!who || !who.found) return JSON.stringify({ sent: false, why: 'this number has no account, so there are no orders and no signed bills' });
+    const isTheirs = (o) => Boolean(o) && ((last10(o.buyer_phone) && last10(o.buyer_phone) === last10(ctx.phone)) || (who.name && String(o.customer_name || o.buyer_name || '').trim().toLowerCase() === String(who.name).trim().toLowerCase()));
+
+    let id = String(orderId || '').replace(/[^0-9]/g, '');
+    try {
+      if (id) {
+        const o = await portal.order(id).catch(() => null);
+        if (!isTheirs(o)) return JSON.stringify({ sent: false, why: `order ${id} is not on their account — say so, and offer to look up their own orders` });
+      } else {
+        // Their newest order that has a signed bill.
+        const rows = ((await portal.recentOrders(who.name, { limit: 10 })) || []).filter(isTheirs).sort((a, b) => String(b.order_date || '').localeCompare(String(a.order_date || '')));
+        id = null;
+        for (const o of rows.slice(0, 8)) {
+          const pod = await portal.podFor(o.order_id).catch(() => null);
+          if (pod && pod.found) {
+            id = String(o.order_id);
+            break;
+          }
+        }
+        if (!id) return JSON.stringify({ sent: false, why: 'none of their recent orders has a signed bill uploaded yet — it is uploaded after delivery, once they sign' });
+      }
+    } catch (e) {
+      return JSON.stringify({ sent: false, error: 'the portal did not answer', askAPerson: true });
+    }
+    let said = null;
+    const sent = await customerLookup.sendPod(bot, { chatId: ctx.chatId, from: ctx.phone }, id, async (text) => {
+      said = text;
+      return false;
+    }, (en) => en);
+    if (sent === true) return JSON.stringify({ sent: true, orderId: id, note: 'The signed bill (PDF) is in the chat now, captioned with the order and bill number. Say so in a short line; do not describe it.' });
+    return JSON.stringify({ sent: false, orderId: id, why: said || 'no signed bill for this order yet' });
+  },
+  {
+    name: 'signed_bill',
+    description:
+      'Send the SIGNED copy of their bill — the receiving copy signed on delivery (POD) — for one of THEIR orders, as a PDF into the chat. Use for "signed bill", "receiving copy", "sign wala bill", "proof of delivery". ' +
+      'Give the order number if they named one; leave it out for their latest delivered order. It refuses an order that is not on their account.',
+    schema: z.object({ orderId: z.string().optional().describe('the order number they named, if any') }),
+  },
+);
+
 const reportShortShipment = tool(
   async (_input, config) => {
     const ctx = contextFrom(config);
@@ -148,4 +207,4 @@ const partStatus = tool(
   },
 );
 
-module.exports = { lookupCustomer, orderStatus, invoiceStatus, reportShortShipment, partStatus };
+module.exports = { lookupCustomer, orderStatus, invoiceStatus, signedBill, reportShortShipment, partStatus };

@@ -7539,6 +7539,53 @@ async function main() {
     check('the day-end pendency now names the PORTAL\'s agent for a mapped customer', pend86.agentOf({ portalCustomer: { name: 'Kalra Motors', buyerId: 265 }, punchedBy: '919000000851' }).name === 'Seema');
   }
 
+  // 3 Oct, founder: "Signed copy of bill (recieving of product) should also
+  // come if any agent wants for its customer and customer wants for himself."
+  console.log('\n[87] the signed bill (receiving copy): to an agent for their customer, to a customer for their own order');
+  {
+    const SIGNED = Buffer.from('%PDF-1.7\n% signed receiving copy\n');
+    portal._setMockLookups({
+      pods: {
+        1689: { found: true, orderId: 1689, podId: 594, buffer: SIGNED, mime: 'application/pdf', filename: 'SO_236711_delivered.pdf', uploadedAt: '2026-10-02T17:54:07+05:30', invoiceNo: 'CT-DL-26-27/3634', outcome: 'delivered' },
+        1700: { found: false, status: 'dispatched' },
+      },
+    });
+    const AG87 = '919000000871';
+    config.salesTeamNumbers.push(AG87);
+    const say87 = (body) => customer.transport.injectIncoming({ id: 'wamid.s87-' + Math.random().toString(36).slice(2), from: AG87, chatId: 'sim-' + AG87, isGroup: false, body, mediaType: 'text' });
+    const to87 = () => customer.transport.outbox.filter((o) => String(o.to).includes(AG87));
+    const orderWas87 = portal.order;
+    try {
+      // ---- the agent ----
+      customer.transport.outbox.length = 0;
+      await say87('1689 ka signed bill');
+      const doc87 = to87().find((o) => o.document);
+      check('an agent asking "1689 ka signed bill" gets the signed PDF, named and captioned with the bill', Boolean(doc87) && doc87.mime === 'application/pdf' && /CT-DL-26-27-3634/.test(doc87.filename) && /Signed bill — order 1689 · CT-DL-26-27\/3634/.test(doc87.text), JSON.stringify(to87()).slice(0, 300));
+      customer.transport.outbox.length = 0;
+      await say87('1700 ka signed bill');
+      check('...an order not signed for yet says where it is, and sends nothing', !to87().some((o) => o.document) && /abhi upload nahi hua|no signed bill yet/.test(to87().map((o) => o.text).join(' ')) && /dispatched/.test(to87().map((o) => o.text).join(' ')), JSON.stringify(to87().map((o) => o.text)));
+      customer.transport.outbox.length = 0;
+      await say87('1689 ka bill');
+      check('...while "1689 ka bill" is still the ordinary invoice, not the signed copy', !to87().some((o) => o.document && /Signed bill/.test(o.text)));
+
+      // ---- the customer, their own order only ----
+      portal.order = async (id) => (String(id) === '1689' ? { order_id: 1689, customer_name: 'Mock Customer', buyer_phone: '9000000872' } : { order_id: Number(id), customer_name: 'Someone Else', buyer_phone: '9999999999' });
+      const fulfil87 = require('../src/agent/tools/fulfilment');
+      const cfg87 = { configurable: { chatId: 'sim-919000000872', phone: '919000000872', bot: customer } };
+      customer.transport.outbox.length = 0;
+      const own87 = JSON.parse(await fulfil87.signedBill.invoke({ orderId: '1689' }, cfg87));
+      const cdoc87 = customer.transport.outbox.find((o) => String(o.to).includes('919000000872') && o.document);
+      check('a customer asking for the signed bill of their own order gets the PDF', own87.sent === true && Boolean(cdoc87) && /order 1689/.test(cdoc87.text), JSON.stringify(own87));
+      customer.transport.outbox.length = 0;
+      const other87 = JSON.parse(await fulfil87.signedBill.invoke({ orderId: '1650' }, cfg87));
+      check('...but never the signed bill of an order on another account — nothing is sent, and whose it is is not said', other87.sent === false && /not on their account/.test(other87.why) && !/Someone Else/.test(JSON.stringify(other87)) && !customer.transport.outbox.some((o) => o.document), JSON.stringify(other87));
+    } finally {
+      portal.order = orderWas87;
+      portal._setMockLookups({});
+      config.salesTeamNumbers.splice(config.salesTeamNumbers.indexOf(AG87), 1);
+    }
+  }
+
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

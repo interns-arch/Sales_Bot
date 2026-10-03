@@ -273,6 +273,10 @@ const config = {
     }
     return out;
   })(),
+  // WHO APPROVES A CREDIT NOTE an agent asks for (founder, 3 Oct): the
+  // request goes to these AND the accounts team (payments.accountants), who
+  // issue it in Odoo after the OK.
+  creditNoteApprovers: nameMap(process.env.CREDIT_NOTE_APPROVERS || '919999492550:Prateek Sir,919773900582:Arun Sir'),
   outstandingReportTime: (process.env.OUTSTANDING_REPORT_TIME || '09:00').trim(),
   outstandingReportTo: nameMap(process.env.OUTSTANDING_REPORT_TO || '919999492550:Prateek Sir,919773900582:Arun Sir'),
   // Payment reminders, two days before the collection date (core/collectionReminders).

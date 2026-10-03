@@ -187,6 +187,7 @@ const DISCOUNT_STEP = {
 };
 const approvalLog = require('../core/approvalLog');
 const mrpIssues = require('../core/mrpIssues');
+const creditNotes = require('../core/creditNotes');
 const payments = require('../core/payments');
 const lossBilling = require('../core/lossBilling');
 const advanceOrders = require('../core/advanceOrders');
@@ -529,6 +530,7 @@ class CustomerBot {
     // An MRP report that may not have reached this team member, or a "fixed"
     // that may not have reached the person who reported it: sent now.
     if (!m.isGroup && !viaAgent) await this.deliverQueuedMrp(m).catch(() => 0);
+    if (!m.isGroup && !viaAgent) await this.deliverQueuedCreditNotes(m).catch(() => 0);
     // An agent's own day-end pendency that WhatsApp would not deliver last
     // evening (their window was shut): sent now, the same day only.
     if (!m.isGroup && !viaAgent) {
@@ -618,6 +620,11 @@ class CustomerBot {
     // agent, so neither can answer "MRP sahi hai" for something only a person
     // holding the box can check.
     if (!viaAgent && (await this.handleMrp(m, reply, t))) return true;
+
+    // A CREDIT NOTE an agent asks for (founder, 3 Oct): the agent's short
+    // form, and Prateek Sir's / Arun Sir's / the accounts team's answers.
+    // (Via the staff agent too: it passes the agent's words to the desk.)
+    if (await this.handleCreditNote(m, reply, t)) return true;
 
     // CUSTOMERS TALK TO THE AGENT — AND ONLY TO THE AGENT.
     //
@@ -2950,6 +2957,253 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     return true;
   }
 
+
+  // ---------------------------------------------------------- credit notes
+  //
+  // core/creditNotes holds the record, the form's questions and the wording;
+  // this is the WhatsApp side. -> true when the message was one of these.
+  async handleCreditNote(m, reply, t) {
+    const text = String(m.body || '').trim();
+    const p = store.normPhone(m.from);
+
+    // ---- an answer from Prateek Sir, Arun Sir or the accounts team ----
+    if (!m._desk && (creditNotes.isApprover(p) || creditNotes.isAccounts(p))) {
+      const id = creditNotes.idIn(text) || creditNotes.forMessage(m.contextId);
+      if (id) {
+        const req = creditNotes.get(id);
+        if (!req) return reply(t(`${id} not found.`, `${id} nahi mila.`));
+        const d = creditNotes.readDecision(text);
+        if (!d) {
+          return reply(
+            creditNotes.isApprover(p)
+              ? t(`${id}: reply "OK ${id}" to approve, or "NO ${id} <reason>".`, `${id}: approve ke liye "OK ${id}", mana karne ke liye "NO ${id} <wajah>" likhiye.`)
+              : t(`${id}: once it is made in Odoo, reply "done ${id} <CN number>".`, `${id}: Odoo mein ban jaye to "done ${id} <CN number>" likhiye.`),
+          );
+        }
+        return this.decideCreditNote(req, d, p, reply, t);
+      }
+    }
+
+    // Everything below is an AGENT's: customers do not raise credit notes here.
+    if (!this.isOperator(m) || m.hasMedia) return false;
+
+    // ---- the form in progress ----
+    const f = creditNotes.formFor(m.chatId);
+    if (f) {
+      if (/^(cancel|chhodo|chodo|rehne\s*do|stop|band\s*karo)\b/i.test(text)) {
+        creditNotes.dropForm(m.chatId);
+        return reply(t('Okay — credit note request dropped.', 'Theek hai — credit note request band kar di.'));
+      }
+      return this.answerCreditNoteForm(m, f, text, reply, t);
+    }
+
+    // ---- a new request ----
+    if (!creditNotes.looksLikeAsk(text)) return false;
+    const named = text
+      .replace(/\b(credit\s*note|cn|c\.n\.|request|req|chahiye|chaiye|chahie|banana|banani|bana\s*do|banao|bnao|dena|de\s*do|dedo|issue|raise|create|lagana|ka|ki|ke|for|of|a|the|please|pls|sir|ji|customer|party|hai|h)\b/gi, ' ')
+      .replace(/[^A-Za-z0-9&.\s+-]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const form = { step: 'customer', customer: null, bill: null, reason: null, amount: null, options: null };
+    const inHand = salesOrder.activeCustomer(m.chatId);
+    if (named.length >= 3) {
+      const r = await this.resolveCreditNoteCustomer(named);
+      if (r.options) {
+        creditNotes.saveForm(m.chatId, { ...form, options: r.options });
+        return reply(t('Which one?\n', 'Kaunsa?\n') + r.options.map((o, i) => `${i + 1}. ${o.name}${o.phone ? ' (+' + o.phone + ')' : ''}`).join('\n'));
+      }
+      form.customer = r.customer;
+    } else if (inHand && inHand.name) {
+      form.customer = { name: inHand.name, accountId: inHand.buyerId || null, phone: inHand.phone || null, found: true };
+    }
+    if (form.customer) form.step = 'bill';
+    creditNotes.saveForm(m.chatId, form);
+    store.log(this.key, `${m.from}: credit note request started${form.customer ? ' for ' + form.customer.name : ''}`);
+    return reply((form.customer ? t(`Credit note for ${form.customer.name}.\n`, `${form.customer.name} ka credit note.\n`) : '') + creditNotes.question(form.step, t));
+  }
+
+  // A customer by number or name -> { customer } or { options } (two or more
+  // accounts answer the name: the agent picks, the bot never guesses).
+  async resolveCreditNoteCustomer(s) {
+    const ph = (String(s).match(/(?:\+?91)?([6-9]\d{9})\b/) || [])[1];
+    if (ph) {
+      const who = await customers.resolve('91' + ph).catch(() => null);
+      if (who && who.found) return { customer: { name: who.name, accountId: who.buyerId || null, phone: '91' + ph, found: true } };
+      return { customer: { name: '+91' + ph, accountId: null, phone: '91' + ph, found: false } };
+    }
+    let rows = [];
+    try {
+      rows = (await portal.searchAccounts(s)) || [];
+    } catch (_) {
+      rows = [];
+    }
+    const words = s.toLowerCase().split(/\s+/).filter((w) => w.length > 1);
+    const hits = rows.filter((r) => words.every((w) => String(r.name || '').toLowerCase().includes(w)));
+    const list = (hits.length ? hits : rows).slice(0, 5).map((r) => ({ name: r.name, accountId: r.id, phone: String(r.mobile || r.phone || '').replace(/\D/g, '').slice(-10) || null, found: true }));
+    if (list.length === 1) return { customer: list[0] };
+    if (list.length > 1) {
+      const exact = list.filter((r) => String(r.name).toLowerCase() === s.toLowerCase());
+      if (exact.length === 1) return { customer: exact[0] };
+      return { options: list };
+    }
+    return { customer: { name: s, accountId: null, phone: null, found: false } };
+  }
+
+  async answerCreditNoteForm(m, f, text, reply, t) {
+    if (f.step === 'customer') {
+      if (f.options && /^\d{1,2}$/.test(text) && f.options[Number(text) - 1]) {
+        f.customer = f.options[Number(text) - 1];
+      } else {
+        const r = await this.resolveCreditNoteCustomer(text);
+        if (r.options) {
+          creditNotes.saveForm(m.chatId, { ...f, options: r.options });
+          return reply(t('Which one?\n', 'Kaunsa?\n') + r.options.map((o, i) => `${i + 1}. ${o.name}${o.phone ? ' (+' + o.phone + ')' : ''}`).join('\n'));
+        }
+        f.customer = r.customer;
+      }
+      f.options = null;
+      f.step = 'bill';
+    } else if (f.step === 'bill') {
+      f.bill = /^(skip|nahi|nhi|no|pata\s*nahi|-)\b/i.test(text) ? null : text.slice(0, 80);
+      f.step = 'reason';
+    } else if (f.step === 'reason') {
+      const r = creditNotes.readReason(text);
+      if (!r) return reply(creditNotes.question('reason', t));
+      f.reason = r;
+      f.step = 'amount';
+    } else if (f.step === 'amount') {
+      if (!text) return reply(creditNotes.question('amount', t));
+      f.amount = text.slice(0, 200);
+      f.step = 'confirm';
+      creditNotes.saveForm(m.chatId, f);
+      return reply(creditNotes.summary(f, t) + t('\n\nSend it to Prateek Sir, Arun Sir and accounts? (yes / no)', '\n\nPrateek Sir, Arun Sir aur accounts ko bhej dun? (haan / nahi)'));
+    } else if (f.step === 'confirm') {
+      if (/^(haan|han|ha|haa|yes|y|ok|okay|ji|bhej\s*do|send)\b/i.test(text)) return this.submitCreditNote(m, f, reply, t);
+      if (/^(nahi|nhi|no|n|cancel)\b/i.test(text)) {
+        creditNotes.dropForm(m.chatId);
+        return reply(t('Okay — not sent.', 'Theek hai — nahi bheja.'));
+      }
+      return reply(t('Send it? (yes / no)', 'Bhej dun? (haan / nahi)'));
+    }
+    creditNotes.saveForm(m.chatId, f);
+    return reply(creditNotes.question(f.step, t));
+  }
+
+  async submitCreditNote(m, f, reply, t) {
+    creditNotes.dropForm(m.chatId);
+    let agentName = null;
+    try {
+      agentName = require('../core/staffDirectory').whoIsSync(m.from).name || null;
+    } catch (_) {
+      agentName = null;
+    }
+    const req = creditNotes.file(f, { phone: store.normPhone(m.from), name: agentName, chatId: m.chatId });
+    approvalLog.record({ kind: 'creditNote', id: req.id, event: 'requested', by: agentName || m.from, customer: req.customer.name, detail: `${req.reason.label}; ${req.amount}${req.bill ? '; bill ' + req.bill : ''}` });
+    const text = creditNotes.requestText(req);
+    let reached = 0;
+    for (const r of creditNotes.recipients()) {
+      if (await this.sendCreditNoteMsg(req, r.phone, text, true)) reached++;
+    }
+    creditNotes.put(req);
+    const names = creditNotes.recipients().map((r) => r.name).join(', ');
+    store.log(this.key, `${req.id} sent to ${reached}/${creditNotes.recipients().length}: ${names}`);
+    return reply(
+      reached
+        ? t(`${req.id} sent to ${names}. Their answer comes back here.`, `${req.id} ${names} ko bhej diya. Unka jawab yahin aayega.`)
+        : t(`${req.id} is saved, but ${names} are not reachable on WhatsApp just now — it goes to them the moment they write.`, `${req.id} save hai, par ${names} abhi WhatsApp pe nahi mil rahe — jaise hi likhenge, unhe chala jayega.`),
+    );
+  }
+
+  // One message about a credit note request. A recipient whose 24-hour
+  // window is shut may not get it (WhatsApp drops it silently), so it is also
+  // kept and sent again when they next write. -> true when surely delivered.
+  async sendCreditNoteMsg(req, to, text, isRequest = false) {
+    const open = escalation.windowOpen(to);
+    try {
+      if (!open) await escalation.ensureWindow(this.transport, to, 'Credit note — details follow');
+      const sentId = await this.transport.sendText(to, text);
+      if (isRequest) creditNotes.noteMessage(sentId, req.id);
+    } catch (e) {
+      store.log(this.key, `${req.id}: could not send to ${to}: ${String((e && e.message) || e).slice(0, 80)}`);
+    }
+    if (!open) {
+      req.pendingMsgs = [...(req.pendingMsgs || []), { to: store.normPhone(to), text, isRequest }];
+      creditNotes.put(req);
+      return false;
+    }
+    return true;
+  }
+
+  async deliverQueuedCreditNotes(m) {
+    const p = store.normPhone(m.from);
+    if (!p) return 0;
+    let n = 0;
+    for (const req of creditNotes.all()) {
+      const mine = (req.pendingMsgs || []).filter((x) => x.to === p);
+      if (!mine.length) continue;
+      req.pendingMsgs = (req.pendingMsgs || []).filter((x) => x.to !== p);
+      creditNotes.put(req);
+      for (const x of mine) {
+        try {
+          const id = await this.transport.sendText(p, '(Pehle pahunch nahi paya tha)\n\n' + x.text);
+          if (x.isRequest) creditNotes.noteMessage(id, req.id);
+          n++;
+        } catch (_) {
+          /* tried again next time */
+        }
+      }
+    }
+    return n;
+  }
+
+  async decideCreditNote(req, d, p, reply, t) {
+    const who = creditNotes.nameOf(p);
+    const c = req.customer.name;
+    const others = creditNotes.recipients().filter((r) => r.phone !== p);
+    const tellAgent = (text) => this.sendCreditNoteMsg(req, req.agent.phone, text);
+    if (d.kind === 'ok' || d.kind === 'no') {
+      if (!creditNotes.isApprover(p)) return reply(t(`Approving ${req.id} is for Prateek Sir or Arun Sir.`, `${req.id} approve karna Prateek Sir ya Arun Sir ka kaam hai.`));
+      if (req.status !== 'requested') return reply(t(`${req.id} was already ${req.status}${req.decidedBy ? ' by ' + req.decidedBy : ''}.`, `${req.id} pehle hi ${req.status} ho chuka hai${req.decidedBy ? ' (' + req.decidedBy + ')' : ''}.`));
+      req.status = d.kind === 'ok' ? 'approved' : 'rejected';
+      req.decidedBy = who;
+      req.why = d.why || null;
+      req.log.push({ at: Date.now(), event: req.status, by: who, why: req.why });
+      creditNotes.put(req);
+      approvalLog.record({ kind: 'creditNote', id: req.id, event: req.status, by: who, customer: c, detail: req.why || null });
+      if (d.kind === 'ok') {
+        await tellAgent(`✅ ${req.id} (${c}) — ${who} ne approve kar diya. Accounts ab Odoo mein credit note banayega.`);
+        for (const r of others) {
+          await this.sendCreditNoteMsg(
+            req,
+            r.phone,
+            r.role === 'accounts'
+              ? `✅ ${req.id} (${c}, ${req.amount}) — ${who} ne approve kar diya. Odoo mein bana kar likhiye: *done ${req.id} <CN number>*`
+              : `${req.id} (${c}) — ${who} ne approve kar diya.`,
+          );
+        }
+      } else {
+        await tellAgent(`❌ ${req.id} (${c}) — ${who} ne mana kar diya${req.why ? ': ' + req.why : ''}.`);
+        for (const r of others) await this.sendCreditNoteMsg(req, r.phone, `${req.id} (${c}) — ${who} ne mana kar diya${req.why ? ': ' + req.why : ''}.`);
+      }
+      store.log(this.key, `${req.id} ${req.status} by ${who}`);
+      return reply(t(`${req.id} ${req.status} — the agent and the others are told.`, `${req.id} ${req.status === 'approved' ? 'approve' : 'reject'} — agent aur baaki sab ko bata diya.`));
+    }
+    // done
+    if (!creditNotes.isAccounts(p) && !creditNotes.isApprover(p)) return reply(t('Only the accounts team marks a credit note done.', 'Credit note done sirf accounts team likhti hai.'));
+    if (req.status === 'requested') return reply(t(`${req.id} is not approved yet — Prateek Sir or Arun Sir first.`, `${req.id} abhi approve nahi hua — pehle Prateek Sir ya Arun Sir ka OK chahiye.`));
+    if (req.status === 'rejected') return reply(t(`${req.id} was rejected${req.decidedBy ? ' by ' + req.decidedBy : ''} — nothing to issue.`, `${req.id} reject ho chuka hai${req.decidedBy ? ' (' + req.decidedBy + ')' : ''} — banana nahi hai.`));
+    if (req.status === 'issued') return reply(t(`${req.id} was already marked done${req.cnNumber ? ' — ' + req.cnNumber : ''}.`, `${req.id} pehle hi done hai${req.cnNumber ? ' — ' + req.cnNumber : ''}.`));
+    req.status = 'issued';
+    req.cnNumber = d.cnNumber || null;
+    req.issuedBy = who;
+    req.log.push({ at: Date.now(), event: 'issued', by: who, cn: req.cnNumber });
+    creditNotes.put(req);
+    approvalLog.record({ kind: 'creditNote', id: req.id, event: 'issued', by: who, customer: c, detail: req.cnNumber || null });
+    await tellAgent(`🧾 ${req.id} (${c}) — credit note ban gaya${req.cnNumber ? ': ' + req.cnNumber : ''} (${who}).`);
+    for (const r of others.filter((x) => x.role === 'approver')) await this.sendCreditNoteMsg(req, r.phone, `🧾 ${req.id} (${c}) — ${who} ne credit note bana diya${req.cnNumber ? ': ' + req.cnNumber : ''}.`);
+    store.log(this.key, `${req.id} issued by ${who}${req.cnNumber ? ' as ' + req.cnNumber : ''}`);
+    return reply(t(`${req.id} marked done — the agent is told.`, `${req.id} done — agent ko bata diya.`));
+  }
 
   // ---------------------------------------------------------- MRP reports
   //

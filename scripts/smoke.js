@@ -7630,6 +7630,64 @@ async function main() {
     }
   }
 
+  // 3 Oct, founder: "Credit Note Request done by agent should be there which
+  // should come to prateek sir, arun sir, accounts Team."
+  console.log('\n[89] a credit note asked for by an agent: to Prateek Sir, Arun Sir and accounts, and back');
+  {
+    const cn89 = require('../src/core/creditNotes');
+    const esc89 = require('../src/core/escalation');
+    const AG89 = '919000000891';
+    const PRATEEK = '919999492550', ARUN = '919773900582', ANURAG = '919971194578';
+    const teamWas89 = { ...config.creation.team };
+    config.creation.team[AG89] = 'Ronak Test';
+    config.salesTeamNumbers.push(AG89);
+    for (const n of [AG89, PRATEEK, ARUN, ANURAG]) esc89.noteInbound(n);
+    const from89 = (who, body) => customer.transport.injectIncoming({ id: 'wamid.c89-' + Math.random().toString(36).slice(2), from: who, chatId: 'sim-' + who, isGroup: false, body, mediaType: 'text' });
+    const to89 = (n) => customer.transport.outbox.filter((o) => String(o.to).includes(n)).map((o) => o.text || '').join('\n');
+    try {
+      check('"credit note request" is a request; "credit note bhejo" is not', cn89.looksLikeAsk('credit note request Kalra Motors') && cn89.looksLikeAsk('CN chahiye 9811000001 ke liye') && !cn89.looksLikeAsk('Kalra ka credit note bhejo'));
+      customer.transport.outbox.length = 0;
+      await from89(AG89, 'credit note request 9811000001');
+      check('the agent is asked one thing at a time — first the bill', /Kis bill ya order ka|Which bill or order/.test(to89(AG89)), to89(AG89));
+      await from89(AG89, '1689');
+      check('...then the reason, with the choices', /Wajah|Why/.test(to89(AG89)) && /Short supply/.test(to89(AG89)));
+      await from89(AG89, '3');
+      await from89(AG89, '16510M65L10 x2, Rs 500');
+      check('...then a summary to confirm', /Short supply/.test(to89(AG89)) && /1689/.test(to89(AG89)) && /bhej dun|Send it/i.test(to89(AG89)), to89(AG89).slice(-400));
+      customer.transport.outbox.length = 0;
+      await from89(AG89, 'haan');
+      const id89 = cn89.idIn(to89(AG89));
+      check('on "haan" it is filed as a CNR- number and the agent is told who has it', Boolean(id89) && /Prateek Sir/.test(to89(AG89)) && /Arun Sir/.test(to89(AG89)), to89(AG89));
+      check('...and Prateek Sir, Arun Sir and the accounts team each get the request', [PRATEEK, ARUN, ANURAG].every((n) => new RegExp(id89).test(to89(n)) && /Short supply/.test(to89(n)) && /Ronak Test/.test(to89(n))), JSON.stringify(customer.transport.outbox.map((o) => o.to)));
+
+      // accounts cannot mark it done before an approver has said OK
+      customer.transport.outbox.length = 0;
+      await from89(ANURAG, `done ${id89} CN/26-27/0412`);
+      check('accounts cannot mark it done before Prateek Sir or Arun Sir approves', /approve nahi hua|not approved yet/.test(to89(ANURAG)) && cn89.get(id89).status === 'requested');
+
+      customer.transport.outbox.length = 0;
+      await from89(PRATEEK, `OK ${id89}`);
+      check('Prateek Sir\'s OK: the agent is told, and accounts are asked to make it with the exact reply', cn89.get(id89).status === 'approved' && /approve kar diya/.test(to89(AG89)) && new RegExp('done ' + id89).test(to89(ANURAG)), to89(ANURAG));
+      customer.transport.outbox.length = 0;
+      await from89(ARUN, `NO ${id89} rate sahi tha`);
+      check('...a second decision is told it was already decided, and by whom', /pehle hi approved|already approved/.test(to89(ARUN)) && /Prateek Sir/.test(to89(ARUN)) && cn89.get(id89).status === 'approved');
+
+      customer.transport.outbox.length = 0;
+      await from89(ANURAG, `done ${id89} CN/26-27/0412`);
+      check('accounts\' "done" with the CN number: the agent hears it was made, with the number', cn89.get(id89).status === 'issued' && cn89.get(id89).cnNumber === 'CN/26-27/0412' && /CN\/26-27\/0412/.test(to89(AG89)), to89(AG89));
+      check('...and Prateek Sir and Arun Sir are told too', /credit note bana diya/.test(to89(PRATEEK)) && /credit note bana diya/.test(to89(ARUN)));
+
+      // a customer cannot raise one here
+      const before89 = cn89.all().length;
+      customer.transport.outbox.length = 0;
+      await from89('919000000899', 'credit note request chahiye');
+      check('a customer writing "credit note request" does not file one', cn89.all().length === before89);
+    } finally {
+      config.creation.team = teamWas89;
+      config.salesTeamNumbers.splice(config.salesTeamNumbers.indexOf(AG89), 1);
+    }
+  }
+
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

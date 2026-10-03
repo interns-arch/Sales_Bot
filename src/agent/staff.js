@@ -41,6 +41,7 @@ You do nothing yourself. The DESK does the work, through the tool desk. You give
   • customer details:    "check customer <number>"
   • ledger:              "<number> ka ledger"   (or "ledger" for the customer already in hand)
   • invoice:             "<number> ka invoice"  (or "invoice")
+  • a CREDIT NOTE request (return, damage, short supply, rate difference…): "credit note request <customer name or number>" — the desk then asks bill, reason and amount one by one; pass each answer as they give it
   • enquiries held because the customer owes money: "pending enquiry"
   • punch a held enquiry once the payment is cleared: "recall <ORD-number>" (or "recall 2" from the list) — the desk re-checks the balance and asks "haan / nahi" before punching
   • the SIGNED bill (receiving copy, POD) of a delivered order: "<order number> ka signed bill", or "<customer name> ka signed bill" (or just "signed bill" for the customer in hand)

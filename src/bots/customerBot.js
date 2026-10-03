@@ -186,6 +186,7 @@ const DISCOUNT_STEP = {
   more: () => YESNO('set up another discount rule for this customer (a no means finished)'),
 };
 const approvalLog = require('../core/approvalLog');
+const mrpIssues = require('../core/mrpIssues');
 const payments = require('../core/payments');
 const lossBilling = require('../core/lossBilling');
 const advanceOrders = require('../core/advanceOrders');
@@ -510,6 +511,9 @@ class CustomerBot {
     // now, before their message is read (their "OK WA-…" can then follow).
     if (!m.isGroup && !viaAgent) await this.resendUndelivered(m).catch(() => 0);
     if (!m.isGroup && !viaAgent) await this.deliverQueuedNotices(m).catch(() => 0);
+    // An MRP report that may not have reached this team member, or a "fixed"
+    // that may not have reached the person who reported it: sent now.
+    if (!m.isGroup && !viaAgent) await this.deliverQueuedMrp(m).catch(() => 0);
 
     // Whatever recording the last message left behind is finished with. A
     // voice note's clip is held only for as long as its own words are being
@@ -587,6 +591,13 @@ class CustomerBot {
     // is taken before anything else reads it.
     if (await this.answerEtaOffer(m, reply, t)) return true;
 
+    // A WRONG MRP (founder, 3 Oct): reported by a customer or our own sales
+    // team, sent to the MRP team to check and fix, and closed by their
+    // "MRP-0007 done". Read here, above both the customer agent and the staff
+    // agent, so neither can answer "MRP sahi hai" for something only a person
+    // holding the box can check.
+    if (!viaAgent && (await this.handleMrp(m, reply, t))) return true;
+
     // CUSTOMERS TALK TO THE AGENT — AND ONLY TO THE AGENT.
     //
     // Every word a customer reads is written by the model, from what its tools
@@ -621,6 +632,34 @@ class CustomerBot {
     // context"). Live, Ujjwal: after "Hii", "Ledger" and "I want to Ledger of
     // customer" still sent ujjwal test 1's ledger.
     if (!m._desk && !m.hasMedia && !m._fresh && this.isOperator(m) && agent.isGreetingOnly(m.body)) m._fresh = this.freshStaffStart(m.chatId);
+
+    // AN ANSWER THAT ARRIVED TOO LATE (3 Oct, live, Arun Sir: "Retailer",
+    // forty hours after the form had asked him for the business type). The
+    // form was long swept away, so the word reached the staff agent, which
+    // answered "Account ban gaya hai sir" — for an account that was never
+    // created and a customer still not on the portal. The truth is said here,
+    // ABOVE the staff agent, because it is the agent that would otherwise
+    // guess; and once only, so no later message is answered about a dead form.
+    const lapsedForm = customerCreate.lapsedFor(m.chatId);
+    if (lapsedForm && !m.hasMedia) {
+      const late = String(m.body || '').trim();
+      const words = late.split(/\s+/).filter(Boolean).length;
+      // Either they are told now, or they have plainly moved on to other work
+      // and must never be told — so the note goes either way.
+      customerCreate.forgetLapsed(m.chatId);
+      const looksLikeAnAnswer =
+        late && words <= 3 && !ai.partNumberIn(late) && !agent.isGreetingOnly(late) && !/\b(ORD|DSC|WA|SO)-[A-Z0-9]{3,}\b/i.test(late);
+      if (looksLikeAnAnswer) {
+        const firm = lapsedForm.name || null;
+        store.log(this.key, `${m.from}: "${late.slice(0, 40)}" answered an account form that had run out of time (${firm || 'unnamed'}) — told so, never confirmed`);
+        return reply(
+          t(
+            `Sorry — that account form had already timed out, so ${firm || 'the account'} was NOT created and is not on our system. Shall I start it again? It only takes a minute.`,
+            `Maaf kijiye — us account form ka samay nikal gaya tha, isliye ${firm || 'account'} bana NAHI hai aur system pe nahi hai. Dobara shuru kar dun? Ek minute hi lagega.`,
+          ),
+        );
+      }
+    }
 
     // STAFF, UNDERSTOOD AND ANSWERED BY THE STAFF AGENT (agent/staff), which
     // drives everything below through the desk tool. Approvals, the helper's
@@ -2795,6 +2834,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
 
     customerCreate.park(form);
     const text = customerCreate.summary(form, t);
+    const id = form.answers.requestId;
+    let reached = 0;
     for (const phone of approvers) {
       try {
         // Outside the 24h window a plain text is silently dropped (escalation.ensureWindow).
@@ -2803,18 +2844,41 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
           form._photo && this.transport.sendImage
             ? await this.transport.sendImage(phone, Buffer.from(form._photo, 'base64'), form.answers.shopPhoto.mime, text)
             : await this.transport.sendText(phone, text);
-        customerCreate.noteSummary(sentId, form.answers.requestId);
-        deliveryWatch.track(sentId, { ref: form.answers.requestId, to: phone, requesterChat: this.isOperator(m) ? m.chatId : null });
+        customerCreate.noteSummary(sentId, id);
+        deliveryWatch.track(sentId, { ref: id, to: phone, requesterChat: this.isOperator(m) ? m.chatId : null });
+        reached++;
       } catch (e) {
-        store.log(this.key, `could not reach approver ${phone}: ${String((e && e.message) || e).slice(0, 90)}`);
+        // KEPT, NOT LOST (1 Oct, live: GUPTA MOTOR PARTS). This used to be one
+        // log line nobody reads, and the customer was told "sent for approval"
+        // for a request no approver ever saw. Marking it undelivered is what
+        // puts it in resendUndelivered's hands — it goes out by itself the
+        // moment that approver next writes to the bot.
+        const why = String((e && e.message) || e).slice(0, 90);
+        store.log(this.key, `⚠️ ${id}: could not reach approver ${phone}: ${why}`);
+        deliveryWatch.markUndelivered(id, store.normPhone(phone), 'the send failed when the form was finished: ' + why);
       }
     }
-    store.log(this.key, `${form.answers.requestId} sent to ${approvers.length} approver(s)`);
-    approvalLog.record({ kind: 'account', id: form.answers.requestId, event: 'requested', by: form.byName || form.answers.createdByName || 'customer (' + m.from + ')', ...approvalLog.accountFacts(form.answers) });
+    store.log(this.key, `${id} sent to ${reached}/${approvers.length} approver(s)`);
+    approvalLog.record({ kind: 'account', id, event: 'requested', by: form.byName || form.answers.createdByName || 'customer (' + m.from + ')', ...approvalLog.accountFacts(form.answers) });
+    // NOBODY GOT IT. Saying "sent for approval" here is the lie that cost us
+    // GUPTA MOTOR PARTS: the request sat unseen, and everyone who could have
+    // chased it believed a Sales Head had it. The admins are told now, and the
+    // person who filled the form is told what is actually true.
+    if (!reached) {
+      await this.alertAccountNotSent(form, approvers);
+      await reply(
+        t(
+          `Thank you — everything is saved (${id}), but I could not reach our Sales Head just now, so it is NOT approved or created yet. It goes to them the moment they are reachable, and our team has been told. You will hear as soon as the account is open.`,
+          `Shukriya — sab save ho gaya (${id}), par Sales Head tak abhi pahuncha nahi paya, isliye account abhi approve ya bana NAHI hai. Jaise hi sampark hoga, unke paas chala jayega — hamari team ko bata diya hai. Account khulte hi aapko bata dunga.`,
+        ),
+      );
+      if (form.byName) return this.startDiscountSetup(m, form, reply, t);
+      return true;
+    }
     await reply(
       t(
-        `Thank you — sent for approval (${form.answers.requestId}). You will hear as soon as it is open.`,
-        `Shukriya — approval ke liye bhej diya (${form.answers.requestId}). Account khulte hi bata dunga.`,
+        `Thank you — sent for approval (${id}). You will hear as soon as it is open.`,
+        `Shukriya — approval ke liye bhej diya (${id}). Account khulte hi bata dunga.`,
       ),
     );
     // A SALES-TEAM AGENT who opened it sets its discount now, while the
@@ -2825,6 +2889,228 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     return true;
   }
 
+
+  // ---------------------------------------------------------- MRP reports
+  //
+  // core/mrpIssues holds the record and the wording; this is the WhatsApp side:
+  // the report coming in, the team's copy going out, and the team's "done"
+  // coming back to the person who reported it. -> true when the message was
+  // one of these and is answered; false and nothing touched otherwise.
+  async handleMrp(m, reply, t) {
+    const text = String(m.body || '').trim();
+    const p = store.normPhone(m.from);
+    const id = mrpIssues.idIn(text) || (mrpIssues.isTeam(p) && mrpIssues.forMessage(m.contextId)) || null;
+
+    // ---- a report number: the team closing it, or anyone asking after it ----
+    if (id) {
+      const issue = mrpIssues.get(id);
+      if (!issue) return reply(t(`${id} not found.`, `${id} nahi mila.`));
+      if (!mrpIssues.isTeam(p)) {
+        const state =
+          issue.status === 'open'
+            ? t('is with our team, being checked.', 'hamari team ke paas hai, check ho raha hai.')
+            : issue.status === 'checked'
+              ? t('was checked — the MRP was already right.', 'check ho gaya — MRP pehle se sahi tha.')
+              : t('is done — the MRP was corrected.', 'ho gaya — MRP theek kar diya gaya.');
+        return reply(`${id}${issue.partNo ? ' (' + issue.partNo + ')' : ''} ${state}`);
+      }
+      const close = mrpIssues.readClose(text);
+      if (!close) {
+        return reply(`${id}${issue.partNo ? ' — ' + issue.partNo : ''}: ${issue.status === 'open' ? `ho jaye to "${id} done" likhiye (naya MRP ho to "${id} done MRP 445"); pehle se sahi ho to "${id} sahi hai".` : 'yeh pehle hi close ho chuka hai.'}`);
+      }
+      if (issue.status !== 'open') {
+        return reply(`${id} pehle hi ${issue.closedByName || 'team'} ne close kar diya tha — ${issue.status === 'checked' ? 'MRP sahi tha' : 'MRP theek kiya gaya'}.`);
+      }
+      return this.closeMrp(issue, close, p, reply);
+    }
+
+    // ---- the part number we asked for ----
+    const photo = m.mediaBase64 && /^image\//i.test(String(m.mediaMime || '')) ? { b64: m.mediaBase64, mime: m.mediaMime } : null;
+    const waiting = mrpIssues.asking.get(m.chatId);
+    if (waiting) {
+      mrpIssues.asking.clear(m.chatId);
+      // A greeting starts something else; "rehne do" drops it.
+      if (!photo && agent.isGreetingOnly(text)) return false;
+      if (!photo && /^(rehne\s*do|rahne\s*do|chhodo|chodo|cancel|skip|nahi|nhi|no)\b/i.test(text)) return reply(t('Okay, dropped.', 'Theek hai, chhod diya.'));
+      return this.fileMrp(m, { text: [waiting.text, text].filter(Boolean).join(' / '), partNo: ai.partNumberIn(text) || waiting.partNo || null, photo }, reply, t);
+    }
+
+    // ---- a new report ----
+    if (!mrpIssues.looksLikeReport(text)) return false;
+    const partNo = ai.partNumberIn(text);
+    if (!partNo && !photo) {
+      mrpIssues.asking.set(m.chatId, { text });
+      return reply(t('Which part has the wrong MRP? Send the part number — a photo of the label works too.', 'Kaunse part ka MRP galat hai? Part number bhej dijiye — label ki photo bhi chalegi.'));
+    }
+    return this.fileMrp(m, { text, partNo, photo }, reply, t);
+  }
+
+  async fileMrp(m, { text, partNo, photo }, reply, t) {
+    // What the portal has now, so the team sees both numbers side by side.
+    // Best effort, a few seconds at most: the report goes either way.
+    let portalMrp = null;
+    if (partNo) {
+      try {
+        const rates = require('../core/rates');
+        const got = await Promise.race([rates.prices([partNo], null), new Promise((r) => setTimeout(() => r(null), 8000))]);
+        const hit = got && got.get(rates.norm(partNo));
+        portalMrp = (hit && hit.mrp) || null;
+      } catch (_) {
+        /* the team checks the portal themselves */
+      }
+    }
+    const staff = this.isOperator(m);
+    let reporterName = null;
+    try {
+      reporterName = require('../core/staffDirectory').whoIsSync(m.from).name || null;
+    } catch (_) {
+      /* a name is a courtesy */
+    }
+    const issue = mrpIssues.file({ chatId: m.chatId, from: m.from, reporterName: reporterName || m.profileName || null, staff, partNo, text, photo, portalMrp });
+    approvalLog.record({ kind: 'mrp', id: issue.id, event: 'reported', by: issue.reporterName || issue.from, part: issue.partNo, portalMrp, detail: issue.text.slice(0, 160) });
+    const sure = await this.sendMrpToTeam(issue, photo);
+    const names = mrpIssues.team().map((x) => x.name).join(', ');
+    return reply(
+      sure
+        ? t(
+            `Thank you — noted as ${issue.id}${partNo ? ' (' + partNo + ')' : ''}. Our team (${names}) will check the MRP and correct it; you will hear here once it is done.`,
+            `Shukriya — ${issue.id}${partNo ? ' (' + partNo + ')' : ''} note kar liya. Hamari team (${names}) MRP check karke theek karegi; ho jaate hi aapko yahin bata dunga.`,
+          )
+        : t(
+            `Thank you — noted as ${issue.id}${partNo ? ' (' + partNo + ')' : ''}. Our MRP team is not reachable this moment; it goes to them as soon as they are, and you will hear here once it is checked.`,
+            `Shukriya — ${issue.id}${partNo ? ' (' + partNo + ')' : ''} note kar liya. MRP team abhi online nahi hai; jaise hi hogi unke paas chala jayega, aur check hote hi aapko yahin bata dunga.`,
+          ),
+    );
+  }
+
+  // To every member of the MRP team. One whose 24-hour window is shut may not
+  // get it (WhatsApp drops a plain text silently, and templates are not
+  // billed), so it is also kept for them and sent again when they next write.
+  // -> how many surely got it.
+  async sendMrpToTeam(issue, photo) {
+    let sure = 0;
+    const text = mrpIssues.teamText(issue);
+    for (const mem of mrpIssues.team()) {
+      const open = escalation.windowOpen(mem.phone);
+      try {
+        if (!open) await escalation.ensureWindow(this.transport, mem.phone, 'MRP check coming — details follow');
+        const sentId =
+          photo && this.transport.sendImage
+            ? await this.transport.sendImage(mem.phone, Buffer.from(photo.b64, 'base64'), photo.mime, text)
+            : await this.transport.sendText(mem.phone, text);
+        mrpIssues.noteMessage(sentId, issue.id);
+        issue.sentTo.push(mem.phone);
+        if (open) sure++;
+        else issue.pendingTo.push(mem.phone);
+      } catch (e) {
+        store.log(this.key, `${issue.id}: could not send to ${mem.name}: ${String((e && e.message) || e).slice(0, 80)}`);
+        issue.pendingTo.push(mem.phone);
+      }
+    }
+    // The photo is kept only while somebody still has to be sent it.
+    if (issue.pendingTo.length && photo) issue.photo = photo;
+    mrpIssues.put(issue);
+    store.log(this.key, `${issue.id} sent to the MRP team: ${sure} surely, ${issue.pendingTo.length} kept for when they write`);
+    return sure;
+  }
+
+  async closeMrp(issue, close, p, reply) {
+    issue.status = close.how;
+    issue.newMrp = close.newMrp || null;
+    issue.closedBy = p;
+    issue.closedByName = mrpIssues.nameOf(p);
+    issue.closedAt = new Date().toISOString();
+    issue.pendingTo = [];
+    delete issue.photo;
+    // Told now; if their window has shut since they reported it, told again
+    // the next time they write, so the answer is never lost.
+    const rt = lang.for(issue.chatId);
+    try {
+      await this.transport.sendToChat(issue.chatId, mrpIssues.closedText(issue, rt));
+    } catch (e) {
+      store.log(this.key, `${issue.id}: could not tell the reporter: ${String((e && e.message) || e).slice(0, 80)}`);
+    }
+    issue.reporterPending = !escalation.windowOpen(issue.from);
+    mrpIssues.put(issue);
+    approvalLog.record({ kind: 'mrp', id: issue.id, event: close.how, by: issue.closedByName, part: issue.partNo, newMrp: issue.newMrp });
+    store.log(this.key, `${issue.id} ${close.how} by ${issue.closedByName}${issue.newMrp ? ' — new MRP ' + issue.newMrp : ''}`);
+    // The rest of the team, so nobody checks the same box twice.
+    const what = close.how === 'checked' ? 'MRP sahi tha, kuch nahi badla' : 'MRP theek kar diya' + (issue.newMrp ? ' (₹' + issue.newMrp + ')' : '');
+    for (const mem of mrpIssues.team()) {
+      if (mem.phone === p || !escalation.windowOpen(mem.phone)) continue;
+      await this.transport.sendText(mem.phone, `${issue.id}${issue.partNo ? ' (' + issue.partNo + ')' : ''} — ${issue.closedByName} ne close kar diya: ${what}.`).catch(() => null);
+    }
+    return reply(`${issue.id} close — ${issue.reporterName || 'jinhone bataya tha'} ko bata diya${issue.reporterPending ? ' (unka WhatsApp window band hai, agle message pe phir bhej dunga)' : ''}.`);
+  }
+
+  // Whatever about MRP reports is still owed to the person writing now: a
+  // report that may not have reached this team member, or the answer to one
+  // they reported themselves.
+  async deliverQueuedMrp(m) {
+    const p = store.normPhone(m.from);
+    if (!p) return 0;
+    let n = 0;
+    if (mrpIssues.isTeam(p)) {
+      for (const issue of mrpIssues.open()) {
+        if (!(issue.pendingTo || []).includes(p)) continue;
+        try {
+          const text = '(Pehle pahunch nahi paya tha)\n\n' + mrpIssues.teamText(issue);
+          const sentId =
+            issue.photo && this.transport.sendImage
+              ? await this.transport.sendImage(p, Buffer.from(issue.photo.b64, 'base64'), issue.photo.mime, text)
+              : await this.transport.sendText(p, text);
+          mrpIssues.noteMessage(sentId, issue.id);
+          issue.pendingTo = issue.pendingTo.filter((x) => x !== p);
+          if (!issue.pendingTo.length) delete issue.photo;
+          mrpIssues.put(issue);
+          n++;
+          store.log(this.key, `${issue.id}: sent to ${mrpIssues.nameOf(p)} now that they wrote`);
+        } catch (e) {
+          store.log(this.key, `${issue.id}: could not send to ${p} again: ${String((e && e.message) || e).slice(0, 80)}`);
+        }
+      }
+    }
+    for (const issue of mrpIssues.all()) {
+      if (!issue.reporterPending || issue.from !== p) continue;
+      try {
+        await this.transport.sendToChat(issue.chatId, mrpIssues.closedText(issue, lang.for(issue.chatId)));
+        issue.reporterPending = false;
+        mrpIssues.put(issue);
+        n++;
+      } catch (_) {
+        /* tried again on their next message */
+      }
+    }
+    return n;
+  }
+
+  // AN ACCOUNT REQUEST THAT REACHED NO APPROVER — said out loud, to the
+  // admins, with the request id and the firm, so somebody can approve it by
+  // hand. A customer who filled in a whole form is waiting at the other end
+  // of this (1 Oct, live: GUPTA MOTOR PARTS waited two days unseen).
+  async alertAccountNotSent(form, approvers) {
+    const a = form.answers || {};
+    const text = [
+      '⚠️ *A new-account request reached NO approver* — nobody has seen it.',
+      `Request: ${a.requestId}`,
+      `Customer: ${a.name || '-'}${a.phone ? ' (+' + a.phone + ')' : ''}`,
+      a.gst ? `GSTIN: ${a.gst}` : null,
+      `Filled by: ${form.byName || 'the customer themselves'}`,
+      `Tried: ${approvers.join(', ') || '(no approver configured)'}`,
+      'It is kept and goes to them automatically the moment they write to the bot. Nothing is created on the portal until it is approved.',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    for (const n of config.adminNumbers || []) {
+      try {
+        await escalation.ensureWindow(this.transport, n, 'Bot alert — details follow');
+        await this.transport.sendText(n, text);
+      } catch (e) {
+        store.log(this.key, `account-not-sent alert to ${n} failed: ${String((e && e.message) || e).slice(0, 80)}`);
+      }
+    }
+    store.log(this.key, `⚠️ ${a.requestId} (${a.name || '-'}) reached NO approver — admins alerted`);
+  }
 
   // The Odoo partner the portal linked to this number's account. The portal
   // links it within seconds of creating the account, so it is asked a few
@@ -2867,7 +3153,11 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         customerCreate.noteSummary(sentId, form.answers.requestId);
         deliveryWatch.track(sentId, { ref: form.answers.requestId, to: phone, requesterChat: this.isOperator(m) ? m.chatId : null });
       } catch (e) {
-        store.log(this.key, `could not reach approver ${phone}: ${String((e && e.message) || e).slice(0, 90)}`);
+        // Kept the same way a finished form is, so it goes out by itself when
+        // that approver next writes instead of being one unread log line.
+        const why = String((e && e.message) || e).slice(0, 90);
+        store.log(this.key, `⚠️ ${form.answers.requestId} (GST review): could not reach approver ${phone}: ${why}`);
+        deliveryWatch.markUndelivered(form.answers.requestId, store.normPhone(phone), 'the send failed on a GST review: ' + why);
       }
     }
     store.log(this.key, `${form.answers.requestId} (GST review) sent to ${approvers.length} approver(s)`);

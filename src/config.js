@@ -387,6 +387,11 @@ const config = {
     // WHO GETS THE NEW CUSTOMER'S DETAILS once the account is open (founder,
     // 29 Sep: Tez Expert - Alam ji and Shubham Kumar). "phone:name,...".
     accountCreatedTeam: nameMap(process.env.ACCOUNT_CREATED_TEAM || '919217030408:Alam ji,919122781913:Shubham Kumar'),
+    // WHO CHECKS AND FIXES A WRONG MRP (founder, 3 Oct: "if any field sales
+    // person or customer identify a MRP issue ... it should go to Shubham
+    // Kumar, Alam Sir, Ujjwal to check and fix MRP"). Every report goes to all
+    // of them; the first to mark it done closes it for the rest.
+    mrpTeam: nameMap(process.env.MRP_TEAM || '919122781913:Shubham Kumar,919217030408:Alam Sir,918178412512:Ujjwal'),
     // Told when an agent sets up or changes a discount. A notice only: the
     // rule is approved or rejected on the Dealer Portal by a Super Admin.
     discountSetupNotify: nameMap(process.env.DISCOUNT_SETUP_NOTIFY || '919999492550:Prateek Sir'),
@@ -423,6 +428,40 @@ const config = {
         return {};
       }
     })(),
+  },
+
+  // OUR WEBSITE'S PRODUCT PHOTOS (founder, 3 Oct: "It should fetch the
+  // Products Photograph from website, so that Products are recognized
+  // Properly"). cartrends.in is a Shopify store; its sitemaps list every
+  // product with its photo and a title ending "#PARTNO". The bot keeps a
+  // local copy of the photographed ones (integrations/siteCatalog), refreshed
+  // weekly, and uses it two ways: a photo of a bare part with no number on it
+  // is compared against these (core/photoMatch), and the website photo of a
+  // part is shown to the customer to confirm it is the one they mean.
+  site: {
+    baseUrl: (process.env.SITE_URL || 'https://cartrends.in').trim().replace(/\/$/, ''),
+    // THE SHOPIFY APP (founder, 3 Oct: "i wanto fetch the images from the
+    // shopify i am developing a app"). With a custom app's Admin API token
+    // (scope read_products, nothing else) the catalogue is read in one bulk
+    // operation: exact SKUs from the variants, unpublished products too.
+    // Without one, the public sitemaps are read instead.
+    shopifyStore: (process.env.SHOPIFY_STORE || '').trim().replace(/^https?:\/\//, '').replace(/\/$/, ''),
+    shopifyToken: (process.env.SHOPIFY_ADMIN_TOKEN || '').trim(),
+    // ...or the app's client ID and secret (founder, 3 Oct): a token is minted
+    // from them by the client-credentials grant, lives 24 hours, and a NEW
+    // one is minted for every lookup (integrations/shopify).
+    shopifyClientId: (process.env.SHOPIFY_CLIENT_ID || '').trim(),
+    shopifyClientSecret: (process.env.SHOPIFY_CLIENT_SECRET || '').trim(),
+    shopifyApiVersion: (process.env.SHOPIFY_API_VERSION || '2025-07').trim(),
+    // Off = no crawl, no comparison, no photos shown; the bot works as before.
+    enabled: bool(process.env.SITE_CATALOG, true),
+    refreshHours: parseFloat(process.env.SITE_CATALOG_REFRESH_HOURS || '168'),
+    // The model comparing a customer's photo with the website's - one extra
+    // call per photo of a bare part (two with describing it). Off = the
+    // website photos are still offered to the customer, by name, to pick from.
+    photoMatchAi: bool(process.env.PHOTO_MATCH_AI, true),
+    // How many website photos are put beside the customer's in one comparison.
+    compareMax: parseInt(process.env.PHOTO_MATCH_MAX || '6', 10),
   },
 
   // THE MODEL: every photo, free-text parse, reply and name the bot asks for

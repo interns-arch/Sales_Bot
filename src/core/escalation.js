@@ -1590,10 +1590,17 @@ function noteInbound(phone) {
   if (norm) helperLastInbound.set(norm, Date.now());
 }
 
+// Has this number written to us recently enough that a plain text reaches
+// them? Outside it a text "sends" and is silently dropped by WhatsApp.
+function windowOpen(phone) {
+  return Date.now() - (helperLastInbound.get(store.normPhone(phone)) || 0) < WINDOW_MS;
+}
+
 module.exports = {
   helperFor,
   noteInbound,
   ensureWindow,
+  windowOpen,
   helperNumbers,
   attach,
   create,

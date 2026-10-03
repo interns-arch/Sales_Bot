@@ -76,6 +76,12 @@ async function main() {
     .warmGstIndex()
     .catch(() => {});
 
+  // Our website's product photos (integrations/siteCatalog): read from
+  // cartrends.in's sitemaps when the copy is missing or a week old, then
+  // checked daily. In the background; a photo arriving before it lands is
+  // simply searched on the web, as before.
+  require('./integrations/siteCatalog').ensureFresh();
+
   // The knowledge base, if one is configured. Reported at boot rather than
   // discovered on the first customer question: "schema missing" is a five
   // second fix when you read it at startup and a mystery when you read it in

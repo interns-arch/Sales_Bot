@@ -24,12 +24,48 @@ const store = require('../store');
 const config = require('../config');
 const chatState = require('./chatState');
 
-const open = chatState.slot('customerCreate'); // chatId -> form in progress
+// chatId -> form in progress. The age limit here is a WEEK on purpose, while
+// the real limit is the six hours below: the janitor must not delete a form
+// before sweep() has seen it, or the note of what lapsed is never written and
+// a late answer is met by a guess again (3 Oct). This module decides when a
+// form is too old; chatState only stops the file growing forever.
+const open = chatState.slot('customerCreate', { maxAgeMs: 7 * 24 * 60 * 60 * 1000 });
 const MAX_AGE_MS = 6 * 60 * 60 * 1000; // a form abandoned at lunch is not resumed at five
+
+// A FORM THAT RAN OUT OF TIME IS REMEMBERED, NOT DROPPED IN SILENCE.
+//
+// 3 Oct, live, Arun Sir: his form for GUPTA MOTOR PARTS stopped at "business
+// type" on 1 Oct, and he answered "Retailer" forty hours later. The form was
+// long gone, so the answer reached nobody - and the staff agent, with no form
+// to look at, replied "Account ban gaya hai sir". Nothing had been created.
+// A one-word answer arriving late must be met with the truth, so the note of
+// what lapsed outlives the form by a week.
+const lapsed = chatState.slot('customerCreate.lapsed', { maxAgeMs: 7 * 24 * 60 * 60 * 1000 });
 
 function sweep() {
   const now = Date.now();
-  for (const [chatId, f] of open) if (now - (f.at || 0) > MAX_AGE_MS) open.delete(chatId);
+  for (const [chatId, f] of open) {
+    if (now - (f.at || 0) <= MAX_AGE_MS) continue;
+    lapsed.set(chatId, {
+      at: Date.now(),
+      name: (f.answers && f.answers.name) || null,
+      phone: (f.answers && f.answers.phone) || null,
+      asked: (fieldAt(f.idx) && fieldAt(f.idx).key) || null,
+      byName: f.byName || null,
+    });
+    open.delete(chatId);
+    store.log('create', `${chatId}: account form for ${(f.answers && f.answers.name) || 'a new customer'} ran out of time - remembered, so a late answer is told the truth`);
+  }
+}
+
+// An account form this chat was filling in that ran out of time, if any. The
+// caller tells them so and offers to start again; `forget` once that is said,
+// so it is said once and not to every later message.
+function lapsedFor(chatId) {
+  return lapsed.get(chatId) || null;
+}
+function forgetLapsed(chatId) {
+  lapsed.delete(chatId);
 }
 
 // ---------------------------------------------------------------- the form
@@ -448,6 +484,7 @@ function fieldAt(i) {
 // question then becomes whose number it is.
 function start(chatId, phone, t, opts) {
   sweep();
+  forgetLapsed(chatId); // a fresh form replaces whatever ran out of time here
   const filler = store.normPhone(phone);
   // A SALES-TEAM MEMBER IS ALWAYS OPENING IT FOR A CUSTOMER (founder, 25
   // Sep): the account's number is the customer's, asked first, and never
@@ -1298,7 +1335,16 @@ function approverName(phone) {
 
 // Forms waiting on a yes, by request id. Kept out of the per-chat slot
 // because the approver answers from THEIR chat, not the customer's.
-const awaiting = chatState.slot('customerCreate.awaiting');
+//
+// A YEAR, not the one-day default (1 Oct, live: GUPTA MOTOR PARTS). The
+// customer filled the whole form, WA-MUPHU0RV went in at 12:11, nobody
+// answered it, and the janitor dropped it 24 hours later. After that Arun Sir
+// replying "OK WA-MUPHU0RV" was told "nahi mila - shayad pehle hi ho chuka
+// hai": not found, probably already done. It had never been done, and there
+// was no longer anything to approve. A request waits until a person DECIDES
+// it, however long that takes - it is a customer wanting to buy from us, and
+// the dashboard goes on showing it as waiting the whole time.
+const awaiting = chatState.slot('customerCreate.awaiting', { maxAgeMs: 365 * 24 * 60 * 60 * 1000 });
 
 function park(form) {
   awaiting.set(form.answers.requestId, { at: Date.now(), chatId: form.chatId, answers: form.answers, byName: form.byName });
@@ -1378,6 +1424,8 @@ module.exports = {
   pending,
   cancel,
   waitingFor,
+  lapsedFor,
+  forgetLapsed,
   parkedFor,
   takeEarlyShopPhoto,
   summary,

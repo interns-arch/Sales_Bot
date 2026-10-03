@@ -257,6 +257,31 @@ const identifyPartFromPhoto = tool(
         why: 'The account form is waiting for a photo of the SHOP FRONT; this photo is that, not a part. Call account_form with action "answer" for it. Do not ask a person about it.',
       });
     }
+    // OUR OWN WEBSITE FIRST (founder, 3 Oct: "fetch the Products Photograph
+    // from website, so that Products are recognized Properly"). cartrends.in
+    // has a photo of tens of thousands of our parts, each under OUR part
+    // number - a far better first look than the open web, whose numbers may
+    // be for another market. The photo is compared with those
+    // (core/photoMatch); what comes back is a candidate the customer confirms
+    // by seeing our photo of it, never an order.
+    const ours = await require('../../core/photoMatch')
+      .identify({ base64: photo.base64, mime: photo.mime, chatId: ctx.chatId, caption: hint, vehicle })
+      .catch(() => null);
+    if (ours && (ours.match || ours.candidates.length)) {
+      const list = (ours.match ? [ours.match, ...ours.candidates.filter((c) => c.partNo !== ours.match.partNo)] : ours.candidates).slice(0, 6);
+      store.log('agent', `${ctx.chatId}: photo matched on our website -> ${ours.match ? ours.match.partNo + ' (' + ours.sure + ')' : list.length + ' candidate(s)'}`);
+      return JSON.stringify({
+        found: true,
+        source: 'our own website catalogue (cartrends.in) — the photo was compared with our product photos',
+        whatThePartIs: ours.what || null,
+        likely: ours.match ? { partNumber: ours.match.partNo, name: ours.match.name, fits: ours.match.vehicle, sure: ours.sure } : null,
+        candidatePartNumbers: list.map((c) => c.partNo),
+        candidates: list.map((c) => ({ partNumber: c.partNo, name: c.name, fits: c.vehicle })),
+        nextStep: ours.match
+          ? `It most likely is ${ours.match.partNo}, but that is NOT confirmed. Call shopify_image with ${ours.match.partNo} so they see our photo of it, and ask if it is the same part. Only after they say yes, check_stock_and_price and go on as usual. If they say no, show the next candidate or ask_a_person (pass these as webCandidates).`
+          : 'One of these may be it; none is confirmed. Call shopify_image with the two or three most likely and ask which one is theirs. check_stock_and_price only on the one they pick. If none is theirs, ask_a_person and pass these as webCandidates.',
+      });
+    }
     if (!config.gemini || !config.gemini.apiKey) {
       return JSON.stringify({ found: false, why: 'web search is not configured', askAPerson: true });
     }
@@ -301,4 +326,88 @@ const identifyPartFromPhoto = tool(
   },
 );
 
-module.exports = { searchTheWeb, identifyPartFromPhoto, _internals: { stripFigures, partNumbersIn, queriesFor, photoQueries, asStored, askGoogle } };
+// THE PRODUCT'S PHOTO, FROM OUR SHOPIFY STORE (founder, 3 Oct: "when we are
+// displaying the product by the bot it should search the shopify for the
+// image of that product (create a tool shopify_image) when we are showing
+// product to the user it should give the image using this tool").
+//
+// Live from the store, a fresh token minted for every call
+// (integrations/shopify). When the store has no photo of a part, or cannot be
+// reached, our website copy (integrations/siteCatalog) is tried. A part whose
+// photo already went to this chat in the last two hours is not sent again:
+// a customer asking the price twice does not need the same picture twice.
+const SHOWN_MS = 2 * 60 * 60 * 1000;
+const shownIn = new Map(); // chatId -> Map(partKey -> at)
+const shopifyImage = tool(
+  async ({ partNumbers }, cfg) => {
+    const ctx = require('../context').contextFrom(cfg);
+    const bot = cfg && cfg.configurable && cfg.configurable.bot;
+    if (!ctx.chatId || !bot || !bot.transport || !bot.transport.sendImage) {
+      return JSON.stringify({ shown: [], why: 'photos cannot be sent in this chat' });
+    }
+    const shopify = require('../../integrations/shopify');
+    const siteCatalog = require('../../integrations/siteCatalog');
+    const seen = shownIn.get(ctx.chatId) || new Map();
+    shownIn.set(ctx.chatId, seen);
+    const asked = [...new Set((partNumbers || []).map((p) => String(p || '').trim().toUpperCase()).filter(Boolean))].slice(0, 3);
+    const alreadyShown = asked.filter((p) => Date.now() - (seen.get(shopify.key(p)) || 0) < SHOWN_MS);
+    const want = asked.filter((p) => !alreadyShown.includes(p));
+
+    let live = [];
+    if (want.length && shopify.ready()) {
+      try {
+        live = await shopify.images(want);
+      } catch (e) {
+        store.log('agent', `${ctx.chatId}: Shopify image lookup failed: ${String((e && e.message) || e).slice(0, 100)}`);
+      }
+    }
+    const shown = [];
+    const noImage = [];
+    for (const p of want) {
+      let img = live.find((r) => r.found && shopify.key(r.partNo) === shopify.key(p));
+      let caption = null;
+      if (img) caption = `${p} — ${img.title || ''}`.trim();
+      else {
+        const c = siteCatalog.byPart(p);
+        const ph = c ? await siteCatalog.photo(c.partNo) : null;
+        if (ph) {
+          img = { buffer: ph.buffer, mime: ph.mime };
+          caption = `${c.partNo} — ${c.name || ''}${c.vehicle ? ' (' + c.vehicle + ')' : ''}`.trim();
+        }
+      }
+      if (!img) {
+        noImage.push(p);
+        continue;
+      }
+      try {
+        await bot.transport.sendImage(ctx.chatId, img.buffer, img.mime, caption);
+        seen.set(shopify.key(p), Date.now());
+        shown.push(p);
+      } catch (e) {
+        store.log('agent', `${ctx.chatId}: photo of ${p} could not be sent: ${String((e && e.message) || e).slice(0, 80)}`);
+        noImage.push(p);
+      }
+    }
+    store.log('agent', `${ctx.chatId}: shopify_image -> shown ${shown.join(', ') || '-'}${noImage.length ? '; no image for ' + noImage.join(', ') : ''}${alreadyShown.length ? '; already shown ' + alreadyShown.join(', ') : ''}`);
+    return JSON.stringify({
+      shown,
+      noImage,
+      alreadyShown,
+      nextStep: shown.length
+        ? 'The photo(s) are in the chat now, each captioned with its part number — do not describe the picture or say "photo bhej di"; just carry on with your reply. When the photo is to confirm a part recognised from their photo, ask in one short line if it is the same part, and add nothing to the cart until they say yes.'
+        : 'No photo was sent. Carry on without one — never say a photo is coming.',
+    });
+  },
+  {
+    name: 'shopify_image',
+    description:
+      "Send the product photo of up to 3 of our part numbers into the chat, from our Shopify store (cartrends.in), each captioned with its part number. " +
+      'Call it whenever you show a part to the customer — a part with its stock or price, a part recognised from their photo (identify_part_from_photo), or parts with similar names they must choose between — so they can SEE the product. ' +
+      'A part with no photo on the store is simply skipped, and one already shown in this chat recently is not sent again. Photos only — never a price.',
+    schema: z.object({
+      partNumbers: z.array(z.string()).min(1).max(3).describe('our part numbers, the ones you are showing, most relevant first'),
+    }),
+  },
+);
+
+module.exports = { searchTheWeb, identifyPartFromPhoto, shopifyImage, _internals: { stripFigures, partNumbersIn, queriesFor, photoQueries, asStored, askGoogle } };

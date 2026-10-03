@@ -234,12 +234,30 @@ async function handle(bot, m) {
     store.log('staff-agent', `${m.from}: reply NOT sent — it says a file was sent, and none was: "${reply.slice(0, 100)}"`);
     return { handled: false, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
   }
+  // "Account ban gaya hai sir" — said to Arun Sir on 3 Oct about GUPTA MOTOR
+  // PARTS, whose form had timed out forty hours earlier. Nothing was created,
+  // nobody was asked, and because the desk had "confirmed" it, nobody chased
+  // it: the customer was still not on the portal two days later. Only the desk
+  // opens an account, so if the desk did not say it this turn, it did not
+  // happen and the desk's own words go instead.
+  if (reply && require('./index')._claimsAccountCreated(reply) && !deskOpenedAnAccount(c.run.said)) {
+    store.log('staff-agent', `${m.from}: reply NOT sent — it says an account was created, and the desk never said so: "${reply.slice(0, 100)}"`);
+    return { handled: false, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
+  }
   // A figure in the reply that the desk never said is one the model made up.
   if (reply && inventedFigure(reply, c.run.said, m.body)) {
     store.log('staff-agent', `${m.from}: reply NOT sent — it has a number the desk never gave: "${reply.slice(0, 100)}"`);
     return { handled: false, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
   }
   return { handled: Boolean(reply), reply: reply || null, deskCalls: c.run.calls, deskSaid: c.run.said };
+}
+
+// The desk's own words this turn, saying an account is open: "account ban gaya",
+// "New customer created", a portal username handed back. Anything else - and
+// silence most of all - means no account was opened.
+function deskOpenedAnAccount(said) {
+  const text = (said || []).join('\n');
+  return /\b(account\s*(ban\s*gaya|ban\s*gayi|khul\s*gaya|created|open)|new\s+customer\s+created|customer\s+created)\b/i.test(text);
 }
 
 // "ledger bhej diya", "PDF sent", "invoice bhej di hai", "attached".
@@ -263,4 +281,4 @@ function inventedFigure(reply, deskSaid, asked) {
   return null;
 }
 
-module.exports = { enabled, takes, handle, fresh, threadOf, _tapFiles: tapFiles, STAFF_SYSTEM, _desk: desk, _inventedFigure: inventedFigure, _claimsFileSent: claimsFileSent };
+module.exports = { enabled, takes, handle, fresh, threadOf, _tapFiles: tapFiles, STAFF_SYSTEM, _desk: desk, _inventedFigure: inventedFigure, _claimsFileSent: claimsFileSent, _deskOpenedAnAccount: deskOpenedAnAccount };

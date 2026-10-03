@@ -49,6 +49,7 @@ const TOOLS = [
   parts.searchPortalCatalogue,
   web.searchTheWeb,
   web.identifyPartFromPhoto,
+  web.shopifyImage,
   commerce.checkStockAndPrice,
   commerce.myDiscounts,
   cart.showCart,
@@ -418,6 +419,17 @@ async function run(who, input, what) {
     return { handled: false, reply: null, paused: false };
   }
 
+  // AN ACCOUNT IS OPEN ONLY WHEN IT IS (3 Oct, live, Arun Sir: "Account ban
+  // gaya hai sir" for GUPTA MOTOR PARTS — the form had timed out, nothing was
+  // filed, nothing created, and two days later the customer was still not on
+  // the portal). Blocked unless a tool in this turn opened the account or found
+  // it already open; the caller then answers for itself, truthfully.
+  if (claimsAccountCreated(reply) && !accountExistsInContext(messages)) {
+    store.log('agent', `${who.chatId} reply NOT sent — it says an account is created, and no tool created or found one: "${reply.slice(0, 100)}"`);
+    require('./lessons').record('account_created', who.chatId, reply, 'no tool created or found an account');
+    return { handled: false, reply: null, paused: false };
+  }
+
   // A PERSON IS CHECKING ONLY WHEN ONE IS (3 Oct, from the live log: ~40
   // "senior se confirm karke batata hoon" / "sales team ko bhej di, call kar
   // lenge" that nobody was ever asked, and nobody came back to). A real
@@ -538,6 +550,25 @@ function claimsAccountPending(reply) {
   const s = String(reply || '');
   return ACCOUNT_PENDING.test(s) && ABOUT_ACCOUNT.test(s);
 }
+
+// "Account ban gaya hai sir" — an account said to EXIST. 3 Oct, live, Arun
+// Sir: his form for GUPTA MOTOR PARTS had timed out forty hours earlier, his
+// "Retailer" reached no form at all, and this is what came back. Nothing had
+// been created; the customer is still not on the portal, and nobody chased it
+// because the desk had said it was done. "Approval ke baad ban jayega" is the
+// future and still passes.
+const ACCOUNT_CREATED =
+  /((ban|bana|banaa)\s*(gaya|gayi|diya|di|liya)\b|create\s*(ho\s*gaya|kar\s*diya|ho\s*gayi)|khul\s*(gaya|gayi)\b|register\s*(ho\s*gaya|kar\s*diya)\b|(is|has\s+been)\s+(created|opened|registered)\b|account\s+is\s+(ready|active|live)\b)/i;
+function claimsAccountCreated(reply) {
+  const s = String(reply || '');
+  return ACCOUNT_CREATED.test(s) && ABOUT_ACCOUNT.test(s);
+}
+// A tool in this turn that actually opened one, or found it already open.
+function accountExistsInContext(messages) {
+  return toolsThisTurn(messages).some((text) =>
+    /"created"\s*:\s*true|"accountId"\s*:\s*"?\d|"account_id"\s*:\s*"?\d|"registered"\s*:\s*true|"alreadyRegistered"\s*:\s*true|"buyerId"\s*:\s*"?\d/.test(text),
+  );
+}
 function accountFiled(chatId) {
   try {
     return Boolean(chatId && require('../core/customerCreate').parkedFor(chatId));
@@ -604,4 +635,4 @@ function textOf(msg) {
 
 const isGreetingOnly = (text) => GREETING_ONLY.test(String(text || ''));
 
-module.exports = { handle, resume, followUp, warmUp, enabled, isGreetingOnly, lastFailure: () => lastFailure, TOOLS, _toolIndex: toolIndex, _threadOf: threadOf, _freshOnGreeting: freshOnGreeting, _markPaused: markPaused, _sessions: sessions, _build: build, _inventedMoney: inventedMoney, _claimsSentForApproval: claimsSentForApproval, _approvalThisTurn: approvalThisTurn, _inventedIds: inventedIds, _claimsAccountPending: claimsAccountPending, _claimsHandoff: claimsHandoff, _claimsOrderPlaced: claimsOrderPlaced };
+module.exports = { handle, resume, followUp, warmUp, enabled, isGreetingOnly, lastFailure: () => lastFailure, TOOLS, _toolIndex: toolIndex, _threadOf: threadOf, _freshOnGreeting: freshOnGreeting, _markPaused: markPaused, _sessions: sessions, _build: build, _inventedMoney: inventedMoney, _claimsSentForApproval: claimsSentForApproval, _approvalThisTurn: approvalThisTurn, _inventedIds: inventedIds, _claimsAccountPending: claimsAccountPending, _claimsAccountCreated: claimsAccountCreated, _claimsHandoff: claimsHandoff, _claimsOrderPlaced: claimsOrderPlaced };

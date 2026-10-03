@@ -34,6 +34,13 @@ process.env.ODOO_DB = '';
 process.env.ODOO_USERNAME = '';
 process.env.ODOO_API_KEY = '';
 process.env.GEMINI_API_KEY = ''; // voice notes are not transcribed in the suite
+// No live Shopify either: the .env holds the real app's client ID and secret,
+// and a test must never mint a token on the store. The tests that need
+// Shopify set a fake store and a fake fetch themselves.
+process.env.SHOPIFY_STORE = '';
+process.env.SHOPIFY_CLIENT_ID = '';
+process.env.SHOPIFY_CLIENT_SECRET = '';
+process.env.SHOPIFY_ADMIN_TOKEN = '';
 // The photo tests have no reader: both AI keys are blanked above and the
 // local character recogniser is gone (it was Windows-only and never ran in
 // production). So parseOrderImage is stood in for where a photo has to be
@@ -6923,6 +6930,343 @@ async function main() {
     } finally {
       for (const k of Object.keys(logins79)) delete logins79[k];
       Object.assign(logins79, was79);
+    }
+  }
+
+  // 1-3 Oct, live, GUPTA MOTOR PARTS: the customer filled in the whole form,
+  // WA-MUPHU0RV reached no approver, expired out of chatState a day later, and
+  // when Arun Sir answered his own stalled form forty hours on he was told
+  // "Account ban gaya hai sir" for a customer who was never created.
+  console.log('\n[80] an account request waits until a person decides it, and nothing says "account ban gaya" until one exists');
+  {
+    const cc80 = require('../src/core/customerCreate');
+    const dw80 = require('../src/core/deliveryWatch');
+    const cs80 = require('../src/core/chatState');
+    const cfg80 = require('../src/config').creation;
+    const apprWas80 = cfg80.accountApprovers;
+    const ARUN80 = '919773900582';
+    const CHAT80 = 'sim-' + ARUN80;
+    const nowWas80 = Date.now;
+    try {
+      cfg80.accountApprovers = { [ARUN80]: 'Arun Sir' };
+
+      // ---- a parked request outlives the one-day janitor ----
+      cc80.park({ chatId: CHAT80, byName: 'Arun Sir', answers: { requestId: 'WA-GUPTA80', name: 'GUPTA MOTOR PARTS', phone: '919039686814', gst: '23BMAPM9644M1ZO', businessType: 'wholesaler' } });
+      const control80 = cs80.slot('smoke.dayOld');
+      control80.set('k', { at: Date.now() });
+      Date.now = () => nowWas80() + 48 * 60 * 60 * 1000; // two days on
+      const stillThere80 = cc80.parked('WA-GUPTA80');
+      const controlGone80 = !control80.has('k');
+      Date.now = nowWas80;
+      check('a request nobody has answered is still waiting two days later', Boolean(stillThere80) && stillThere80.answers.name === 'GUPTA MOTOR PARTS', JSON.stringify(stillThere80 && stillThere80.answers && stillThere80.answers.requestId));
+      check('...while a one-day slot is still swept as before', controlGone80);
+
+      // ---- an approval that reached nobody: alarm, kept, told truthfully ----
+      const form80 = { chatId: CHAT80, byName: null, answers: { requestId: 'WA-NOSEND80', name: 'NOSEND MOTORS', phone: '919000000801', gst: '23BMAPM9644M1ZO', businessType: 'retailer' } };
+      const sendWas80 = customer.transport.sendText;
+      customer.transport.outbox.length = 0;
+      let said80 = '';
+      customer.transport.sendText = async (to, text) => {
+        if (String(to).includes(ARUN80)) throw new Error('simulated: WhatsApp refused it');
+        return sendWas80.call(customer.transport, to, text);
+      };
+      try {
+        await customer.finishNewCustomer({ chatId: CHAT80, from: '919000000801' }, form80, async (text) => { said80 = text; return true; }, require('../src/core/lang').for(CHAT80));
+      } finally {
+        customer.transport.sendText = sendWas80;
+      }
+      check('the customer is told it is NOT approved or created yet, never "sent for approval"', /NAHI hai|NOT approved/i.test(said80) && !/approval ke liye bhej diya/i.test(said80), said80.slice(0, 160));
+      check('...the request is kept, not lost', Boolean(cc80.parked('WA-NOSEND80')));
+      check('...marked undelivered, so it goes out when that approver next writes', dw80.undeliveredFor('WA-NOSEND80').includes(ARUN80), JSON.stringify(dw80.undeliveredFor('WA-NOSEND80')));
+      const admins80 = customer.transport.outbox.filter((o) => (config.adminNumbers || []).some((n) => String(o.to).includes(String(n).slice(-10)))).map((o) => o.text || '').join('\n');
+      check('...and the admins are told, with the request id and the firm', /reached NO approver/i.test(admins80) && /WA-NOSEND80/.test(admins80) && /NOSEND MOTORS/.test(admins80), admins80.slice(0, 200));
+
+      // ---- a form that ran out of time is remembered, and the late answer gets the truth ----
+      cc80.start(CHAT80, ARUN80, require('../src/core/lang').for(CHAT80));
+      Date.now = () => nowWas80() + 40 * 60 * 60 * 1000; // he answers forty hours later
+      const gone80 = cc80.pending(CHAT80); // the sweep runs here
+      Date.now = nowWas80;
+      check('a form left for forty hours is gone, but remembered', gone80 === null && Boolean(cc80.lapsedFor(CHAT80)), JSON.stringify(cc80.lapsedFor(CHAT80)));
+
+      // ---- "Account ban gaya" is not sayable without an account ----
+      const ag80 = require('../src/agent');
+      check('"Account ban gaya hai sir" is read as a claim that one exists', ag80._claimsAccountCreated('Account ban gaya hai sir. Aaj ke order ke liye part numbers bhej dijiye.'));
+      check('...and so is "the account has been created"', ag80._claimsAccountCreated('Your account has been created, sir.'));
+      check('...while "approval ke baad account ban jayega" is the future, and passes', !ag80._claimsAccountCreated('Approval ke baad account ban jayega, sir.'));
+      const st80 = require('../src/agent/staff');
+      check('the staff agent will not say it when the desk never did', !st80._deskOpenedAnAccount(['Kaunsa customer?', 'Unka balance Rs 2,000 hai.']));
+      check('...and will when the desk did', st80._deskOpenedAnAccount(['🆕 *New customer created* — NOSEND MOTORS']));
+    } finally {
+      Date.now = nowWas80;
+      cc80.unpark('WA-GUPTA80');
+      cc80.unpark('WA-NOSEND80');
+      dw80.delivered('WA-NOSEND80', ARUN80);
+      cc80.cancel(CHAT80);
+      cc80.forgetLapsed(CHAT80);
+      cfg80.accountApprovers = apprWas80;
+    }
+  }
+
+  // 3 Oct, founder: "If any field sales person or customer identify a MRP
+  // issue then they can message in WhatsApp bot and then it should go to
+  // Shubham kumar, Alam Sir, ujjwal to check and fix MRP".
+  console.log('\n[81] a wrong MRP, reported on WhatsApp, goes to the MRP team and comes back fixed');
+  {
+    const mi81 = require('../src/core/mrpIssues');
+    const esc81 = require('../src/core/escalation');
+    const cr81 = require('../src/config').creation;
+    const teamWas81 = cr81.mrpTeam;
+    const SHUBHAM = '919122781913', ALAM = '919217030408', UJJWAL = '918178412512', LATE = '919000000819';
+    const CUST81 = '919000000811';
+    const ob = () => customer.transport.outbox;
+    const to = (n) => ob().filter((o) => String(o.to).includes(n)).map((o) => o.text || o.caption || '').join('\n');
+    const say81 = (from, body, extra = {}) => customer.transport.injectIncoming({ id: 'wamid.mrp81-' + Math.random().toString(36).slice(2), from, chatId: 'sim-' + from, isGroup: false, body, mediaType: 'text', ...extra });
+    try {
+      cr81.mrpTeam = { [SHUBHAM]: 'Shubham Kumar', [ALAM]: 'Alam Sir', [UJJWAL]: 'Ujjwal' };
+      for (const n of [SHUBHAM, ALAM, UJJWAL]) esc81.noteInbound(n); // they have written today
+
+      check('"MRP galat hai" is a report', mi81.looksLikeReport('16510M65L10 ka MRP galat hai'));
+      check('...and so is "MRP wrong on portal"', mi81.looksLikeReport('MRP wrong on portal for this part'));
+      check('...but "MRP kya hai?" is a price question', !mi81.looksLikeReport('16510M65L10 ka MRP kya hai?'));
+      check('...and "discount MRP pe change hoga?" is a question too', !mi81.looksLikeReport('discount MRP pe change hoga?'));
+
+      // ---- a customer reports one, with the part number ----
+      ob().length = 0;
+      await say81(CUST81, '16510M65L10 ka MRP galat hai, box pe 445 likha hai');
+      const ack81 = to(CUST81);
+      const id81 = mi81.idIn(ack81);
+      check('the customer gets a report number and is told the team will check it', Boolean(id81) && /note kar liya|noted as/i.test(ack81) && /Shubham Kumar/.test(ack81), ack81.slice(0, 200));
+      check('all three of the team get it — the part, their words, how to close it', [SHUBHAM, ALAM, UJJWAL].every((n) => new RegExp(id81).test(to(n)) && /16510M65L10/.test(to(n)) && /box pe 445/.test(to(n)) && /done/.test(to(n))), to(ALAM).slice(0, 300));
+      check('the bot did not answer the MRP question itself', !/MRP sahi hai|MRP is correct/i.test(ack81));
+
+      // ---- Alam fixes it ----
+      ob().length = 0;
+      await say81(ALAM, `${id81} done MRP 445`);
+      check('the customer is told it is corrected, with the new MRP', /theek kar diya|has been corrected/i.test(to(CUST81)) && /445/.test(to(CUST81)), to(CUST81));
+      check('the rest of the team are told Alam closed it', /Alam Sir ne close/.test(to(SHUBHAM)) && /Alam Sir ne close/.test(to(UJJWAL)), to(SHUBHAM));
+      check('Alam gets a confirmation', new RegExp(id81 + ' close').test(to(ALAM)), to(ALAM));
+      ob().length = 0;
+      await say81(SHUBHAM, `${id81} done`);
+      check('a second "done" is told it was already closed, and by whom', /pehle hi Alam Sir/.test(to(SHUBHAM)) && !to(CUST81), to(SHUBHAM));
+
+      // ---- no part number: asked once, and the next message is filed with it ----
+      ob().length = 0;
+      await say81(CUST81, 'ek part ka MRP galat aa raha hai');
+      check('a report with no part number asks which part', /Kaunse part|Which part/i.test(to(CUST81)) && !to(ALAM), to(CUST81));
+      ob().length = 0;
+      await say81(CUST81, '57300M55R03');
+      const id81b = mi81.idIn(to(CUST81));
+      check('...and the part sent next is filed with their first words', Boolean(id81b) && /57300M55R03/.test(to(ALAM)) && /ek part ka MRP galat/.test(to(ALAM)), to(ALAM).slice(0, 300));
+
+      // ---- Ujjwal swipe-replies "sahi hai" to his copy ----
+      const copy81 = customer.transport.outbox.find((o) => String(o.to).includes(UJJWAL) && new RegExp(id81b).test(o.text || ''));
+      ob().length = 0;
+      await say81(UJJWAL, 'sahi hai', { contextId: copy81 && (copy81.id || copy81.wamid) });
+      check('a swipe-reply "sahi hai" closes it as checked, without the number typed', mi81.get(id81b).status === 'checked' && /kuch badla nahi|nothing was changed/i.test(to(CUST81)), to(CUST81));
+
+      // ---- a team member whose window is shut gets it when they write ----
+      cr81.mrpTeam = { ...cr81.mrpTeam, [LATE]: 'Late Member' };
+      ob().length = 0;
+      await say81(CUST81, '13780M68P01 MRP wrong hai');
+      const id81c = mi81.idIn(to(CUST81));
+      check('a team member who has not written today is kept for later', mi81.get(id81c).pendingTo.includes(LATE), JSON.stringify(mi81.get(id81c).pendingTo));
+      ob().length = 0;
+      await say81(LATE, 'hi');
+      check('...and gets it the moment they write', new RegExp(id81c).test(to(LATE)) && /pahunch nahi paya/.test(to(LATE)) && !mi81.get(id81c).pendingTo.includes(LATE), to(LATE).slice(0, 200));
+
+      // ---- a field sales person reports one ----
+      const SALES81 = '919000000818';
+      config.salesTeamNumbers.push(SALES81);
+      try {
+        ob().length = 0;
+        await say81(SALES81, '43401M68P01 ka MRP portal pe galat hai');
+        const id81d = mi81.idIn(to(SALES81));
+        check('a field sales person reporting one is filed the same way, marked as our sales team', Boolean(id81d) && mi81.get(id81d).staff === true && /our sales team/.test(to(ALAM)) && /43401M68P01/.test(to(ALAM)), to(ALAM).slice(0, 200));
+      } finally {
+        config.salesTeamNumbers.splice(config.salesTeamNumbers.indexOf(SALES81), 1);
+      }
+
+      // ---- anyone else asking after a number ----
+      ob().length = 0;
+      await say81(CUST81, `${id81} ka kya hua`);
+      check('the reporter asking after a number is told where it stands', /ho gaya|is done/i.test(to(CUST81)), to(CUST81));
+    } finally {
+      cr81.mrpTeam = teamWas81;
+    }
+  }
+
+  // 3 Oct, founder: "It should fetch the Products Photograph from website, so
+  // that Products are recognized Properly" — and from the Shopify app being
+  // built. Every outside call here is faked: no website, no Shopify, and the
+  // model is a stand-in (GEMINI_API_KEY is blank in this suite).
+  console.log('\n[82] a photo of a bare part is recognised from our website\'s product photos');
+  {
+    const sc82 = require('../src/integrations/siteCatalog');
+    const pm82 = require('../src/core/photoMatch');
+    const ai82 = require('../src/core/ai');
+    const web82 = require('../src/agent/tools/web');
+    const inc82 = require('../src/agent/incoming');
+    const siteWas82 = { ...config.site };
+    const JPEG82 = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 0xff, 0xd9]);
+    const res82 = (body, { status = 200, type = 'application/json' } = {}) => ({
+      ok: status >= 200 && status < 300,
+      status,
+      headers: { get: () => type },
+      text: async () => (typeof body === 'string' ? body : JSON.stringify(body)),
+      json: async () => (typeof body === 'string' ? JSON.parse(body) : body),
+      arrayBuffer: async () => JPEG82.buffer.slice(JPEG82.byteOffset, JPEG82.byteOffset + JPEG82.length),
+    });
+    try {
+      config.site.enabled = true;
+      config.site.photoMatchAi = true;
+      config.site.shopifyStore = '';
+      config.site.shopifyToken = '';
+
+      // ---- reading the website's listings ----
+      check('a listing title gives the part number, name and car', JSON.stringify(sc82.readTitle('SHOCK ABSORBER | CHEVROLET/BEAT | 1 | #J95259950')) === JSON.stringify({ partNo: 'J95259950', name: 'SHOCK ABSORBER', vehicle: 'CHEVROLET/BEAT' }));
+      const xml82 = `<urlset><url><loc>https://cartrends.in/products/shock-absorber-beat-j95259950</loc><image:image><image:loc>https://cdn.shopify.com/s/a.jpg?v=1</image:loc><image:title>SHOCK ABSORBER | CHEVROLET/BEAT | 1 | #J95259950</image:title><image:caption>CarTrends Chevrolet Beat rear shock absorber</image:caption></image:image></url>
+        <url><loc>https://cartrends.in/products/filter-assembly-oil-chevrolet-enjoy-j9025229</loc><image:image><image:loc>https://cdn.shopify.com/s/b.jpg</image:loc><image:title>FILTER &amp; OIL</image:title></image:image></url>
+        <url><loc>https://cartrends.in/products/strip-polo-6jm854949a9b9</loc></url></urlset>`;
+      const p82 = sc82.parseSitemap(xml82);
+      check('a sitemap gives each product with its photo; the part number from the handle when the title has none', p82.length === 3 && p82[0].partNo === 'J95259950' && p82[0].images[0].includes('a.jpg') && p82[1].partNo === 'J9025229' && p82[1].name === 'FILTER & OIL' && p82[2].images.length === 0, JSON.stringify(p82));
+
+      // ---- the crawl, from the sitemaps ----
+      const pages82 = {
+        'https://cartrends.in/sitemap.xml': '<sitemapindex><sitemap><loc>https://cartrends.in/sitemap_products_1.xml?from=1&amp;to=2</loc></sitemap><sitemap><loc>https://cartrends.in/sitemap_pages_1.xml</loc></sitemap></sitemapindex>',
+        'https://cartrends.in/sitemap_products_1.xml?from=1&to=2': xml82,
+      };
+      const r82 = await sc82.refresh({ delayMs: 0, fetchImpl: async (u) => (pages82[u] ? res82(pages82[u], { type: 'text/xml' }) : res82('', { status: 404 })) });
+      check('the sitemap crawl keeps only the photographed products', r82.source === 'sitemaps' && r82.products === 3 && r82.photographed === 2, JSON.stringify(r82));
+      check('...and a part number finds its photo, however it is written', (sc82.byPart('j95259950') || {}).image === 'https://cdn.shopify.com/s/a.jpg?v=1');
+
+      // ---- the crawl, from the Shopify app (one bulk operation) ----
+      config.site.shopifyStore = 'cartrends.myshopify.com';
+      config.site.shopifyToken = 'shpat_test';
+      check('a store and token switch it to the Shopify app', sc82.shopifyReady());
+      const bulk82 = [
+        // a child line before its parent: Shopify does not promise the order
+        { url: 'https://cdn.shopify.com/s/files/rear-shock-beat.jpg', altText: 'Chevrolet Beat rear shock absorber', __parentId: 'gid://shopify/Product/1' },
+        { id: 'gid://shopify/Product/1', title: 'SHOCK ABSORBER | REAR | CHEVROLET BEAT | #J95259950', handle: 'shock-absorber-rear-beat' },
+        { sku: 'J95259950', __parentId: 'gid://shopify/Product/1' },
+        { id: 'gid://shopify/Product/2', title: 'SHOCK ABSORBER | FRONT | SWIFT 2018 | #41601M68P00', handle: 'shock-front-swift' },
+        { sku: '41601M68P00', __parentId: 'gid://shopify/Product/2' },
+        { url: 'https://cdn.shopify.com/s/files/front-shock-swift.jpg', altText: 'Maruti Swift front shock absorber strut', __parentId: 'gid://shopify/Product/2' },
+        { id: 'gid://shopify/Product/3', title: 'GARNISH | FOG LAMP | HONDA AMAZE | #71109TSVK10', handle: 'garnish-amaze' },
+        { sku: '71109TSVK10', __parentId: 'gid://shopify/Product/3' },
+        { url: 'https://cdn.shopify.com/s/files/garnish-amaze.jpg', __parentId: 'gid://shopify/Product/3' },
+        { id: 'gid://shopify/Product/4', title: 'STRIP | POLO | #6JM854949A9B9', handle: 'strip-polo' },
+        { sku: '6JM854949A9B9', __parentId: 'gid://shopify/Product/4' },
+      ]
+        .map((o) => JSON.stringify(o))
+        .join('\n');
+      const asked82 = [];
+      const fetchShop82 = async (u, opts) => {
+        if (/graphql\.json$/.test(u)) {
+          const body = JSON.parse(opts.body);
+          asked82.push({ q: body.query, token: opts.headers['X-Shopify-Access-Token'] });
+          if (/bulkOperationRunQuery/.test(body.query)) return res82({ data: { bulkOperationRunQuery: { bulkOperation: { id: 'gid://shopify/BulkOperation/9', status: 'CREATED' }, userErrors: [] } } });
+          const n = asked82.filter((a) => /BulkOperation \{/.test(a.q)).length;
+          return res82({ data: { node: n < 2 ? { id: 'gid://shopify/BulkOperation/9', status: 'RUNNING' } : { id: 'gid://shopify/BulkOperation/9', status: 'COMPLETED', objectCount: '11', url: 'https://storage.shopify.test/bulk.jsonl' } } });
+        }
+        if (u === 'https://storage.shopify.test/bulk.jsonl') return res82(bulk82, { type: 'application/jsonl' });
+        return res82('', { status: 404 });
+      };
+      const r82b = await sc82.refresh({ fetchImpl: fetchShop82, pollMs: 1 });
+      check('the Shopify app is asked with its token, through a bulk operation that is waited for', asked82[0].token === 'shpat_test' && /bulkOperationRunQuery/.test(asked82[0].q) && asked82.length >= 3, JSON.stringify(asked82.map((a) => a.q.slice(0, 40))));
+      check('...and the bulk file becomes the catalogue: SKUs with their photos, the unphotographed left out', r82b.source === 'shopify' && r82b.products === 4 && r82b.photographed === 3 && !sc82.byPart('6JM854949A9B9') && (sc82.byPart('41601M68P00') || {}).caption === 'Maruti Swift front shock absorber strut', JSON.stringify(r82b));
+      check('a search for a kind of part on a car finds that one first', (sc82.search({ words: 'rear shocker', vehicle: 'Beat' })[0] || {}).partNo === 'J95259950', JSON.stringify(sc82.search({ words: 'rear shocker', vehicle: 'Beat' })));
+      check('...and a car it does not fit is not offered', !sc82.search({ words: 'shock absorber', vehicle: 'Beat' }).some((c) => c.partNo === '41601M68P00'));
+
+      // The website photos, already on disk, so nothing below fetches.
+      for (const pn of ['J95259950', '41601M68P00', '71109TSVK10']) {
+        fs.mkdirSync(path.join(config.dataDir, 'site-photos'), { recursive: true });
+        fs.writeFileSync(path.join(config.dataDir, 'site-photos', sc82.key(pn) + '.jpg'), JPEG82);
+      }
+
+      // ---- recognising a bare-part photo (the model is a stand-in) ----
+      const calls82 = [];
+      let compareSays82 = { match: 1, sure: 'high', why: 'same mounting eye and spring seat' };
+      ai82._setModel(async (system, user) => {
+        const imgs = (Array.isArray(user) ? user : []).filter((b) => b && b.type === 'image').length;
+        const refs = (Array.isArray(user) ? user : []).filter((b) => b && b.type === 'text' && /^REFERENCE \d/.test(b.text)).map((b) => b.text);
+        calls82.push({ kind: /compare a customer/i.test(system) ? 'compare' : /Say WHAT the component is/i.test(system) ? 'describe' : 'other', imgs, refs });
+        if (/Say WHAT the component is/i.test(system)) return { what: 'rear shock absorber', car: 'Chevrolet Beat', words: ['shocker'] };
+        if (/compare a customer/i.test(system)) return compareSays82;
+        return { lines: [] };
+      });
+      const CUSTPHOTO82 = Buffer.from('customer photo of a shocker').toString('base64');
+      const id82 = await pm82.identify({ base64: CUSTPHOTO82, mime: 'image/jpeg', chatId: 'sim-919000000821', caption: 'iska rate?' });
+      const cmp82 = calls82.find((c) => c.kind === 'compare');
+      check('the model says what the part is, then compares it with our website photos of that kind of part on that car', calls82.map((c) => c.kind).join(',') === 'describe,compare' && cmp82.imgs >= 2 && cmp82.refs.some((r) => /J95259950/.test(r)) && !cmp82.refs.some((r) => /41601M68P00/.test(r)), JSON.stringify(calls82));
+      check('...and the match it is sure of comes back as the likely part', id82 && id82.match && id82.match.partNo === 'J95259950' && id82.sure === 'high', JSON.stringify(id82 && { m: id82.match, s: id82.sure }));
+      compareSays82 = { match: 1, sure: 'low', why: 'could be' };
+      const low82 = await pm82.identify({ base64: CUSTPHOTO82, mime: 'image/jpeg', chatId: 'sim-919000000821' });
+      check('a match the model is NOT sure of is not offered as the one — only the shortlist', low82 && !low82.match && low82.candidates.length >= 1, JSON.stringify(low82 && { m: low82.match, c: low82.candidates.length }));
+      compareSays82 = { match: 1, sure: 'high' };
+
+      // ---- the agent's tool: our website first ----
+      const CHAT82 = 'sim-919000000822';
+      inc82.holdPhoto(CHAT82, { base64: CUSTPHOTO82, mime: 'image/jpeg' });
+      const out82 = JSON.parse(await web82.identifyPartFromPhoto.invoke({ hint: 'iska rate?', vehicle: 'Beat' }, { configurable: { chatId: CHAT82, bot: customer } }));
+      check('identify_part_from_photo answers from our website, with the likely part and how to confirm it', out82.found && /our own website/.test(out82.source) && out82.likely && out82.likely.partNumber === 'J95259950' && /shopify_image/.test(out82.nextStep) && /NOT confirmed/.test(out82.nextStep), JSON.stringify(out82).slice(0, 300));
+
+      // ---- shopify_image: the product photo, live from the store ----
+      // A fake store behind a fake fetch: a token from the client ID and
+      // secret, then the product found by its SKU. "sku:J95259950" also
+      // finds J95259950A, as Shopify's search does — only the exact one counts.
+      Object.assign(config.site, { shopifyStore: 'musclerag.myshopify.com', shopifyToken: '', shopifyClientId: 'cid82', shopifyClientSecret: 'csecret82' });
+      const fetchWas82 = global.fetch;
+      const tokens82 = [];
+      const gql82 = [];
+      global.fetch = async (u, opts = {}) => {
+        if (/musclerag\.myshopify\.com\/admin\/oauth\/access_token$/.test(u)) {
+          tokens82.push(String(opts.body));
+          return res82({ access_token: 'shpat_fresh_' + tokens82.length, expires_in: 86399 });
+        }
+        if (/musclerag\.myshopify\.com\/admin\/api\/.+\/graphql\.json$/.test(u)) {
+          const b = JSON.parse(opts.body);
+          gql82.push(opts.headers['X-Shopify-Access-Token']);
+          if (/productVariants/.test(b.query) && b.variables.q === 'sku:J95259950') {
+            return res82({ data: { productVariants: { nodes: [
+              { sku: 'J95259950A', product: { title: 'WRONG PART', featuredMedia: { preview: { image: { url: 'https://cdn.shopify.com/s/wrong.jpg' } } } } },
+              { sku: 'J95259950', product: { title: 'SHOCK ABSORBER | CHEVROLET BEAT | #J95259950', featuredMedia: { preview: { image: { url: 'https://cdn.shopify.com/s/beat-shock.jpg', altText: 'rear shock' } } } } },
+            ] } } });
+          }
+          if (/productVariants/.test(b.query)) return res82({ data: { productVariants: { nodes: [] } } });
+          return res82({ data: { products: { nodes: [] } } });
+        }
+        if (/^https:\/\/cdn\.shopify\.com\/s\/beat-shock\.jpg/.test(u)) return res82('', { type: 'image/jpeg' });
+        return res82('', { status: 404 });
+      };
+      try {
+        const cfg82 = (chatId) => ({ configurable: { chatId, bot: customer } });
+        customer.transport.outbox.length = 0;
+        const shown82 = JSON.parse(await web82.shopifyImage.invoke({ partNumbers: ['J95259950', 'NOSUCHPART1'] }, cfg82(CHAT82)));
+        const sent82 = customer.transport.outbox.filter((o) => String(o.to).includes('919000000822'));
+        check('shopify_image mints a token from the client ID and secret (client-credentials grant)', tokens82.length === 1 && /grant_type=client_credentials/.test(tokens82[0]) && /client_id=cid82/.test(tokens82[0]) && gql82.every((t) => t === 'shpat_fresh_1'), JSON.stringify(tokens82));
+        check('...finds the product by its exact SKU and sends its photo, captioned with the part number', JSON.stringify(shown82.shown) === '["J95259950"]' && sent82.length === 1 && /J95259950 — SHOCK ABSORBER/.test(JSON.stringify(sent82[0])) && !/WRONG PART/.test(JSON.stringify(sent82)), JSON.stringify(sent82).slice(0, 300));
+        check('...and says plainly which part has no photo', JSON.stringify(shown82.noImage) === '["NOSUCHPART1"]');
+        customer.transport.outbox.length = 0;
+        const again82 = JSON.parse(await web82.shopifyImage.invoke({ partNumbers: ['J95259950'] }, cfg82(CHAT82)));
+        check('the same photo is not sent to the same chat twice in a row', JSON.stringify(again82.alreadyShown) === '["J95259950"]' && !customer.transport.outbox.length && tokens82.length === 1);
+        const other82 = JSON.parse(await web82.shopifyImage.invoke({ partNumbers: ['J95259950'] }, cfg82('sim-919000000824')));
+        check('a NEW token is minted for every call', tokens82.length === 2 && JSON.stringify(other82.shown) === '["J95259950"]' && gql82[gql82.length - 1] === 'shpat_fresh_2', JSON.stringify(tokens82.length));
+        customer.transport.outbox.length = 0;
+        const fallback82 = JSON.parse(await web82.shopifyImage.invoke({ partNumbers: ['71109TSVK10'] }, cfg82('sim-919000000825')));
+        check('a part the store has no photo of is shown from our website copy instead', JSON.stringify(fallback82.shown) === '["71109TSVK10"]' && /71109TSVK10/.test(JSON.stringify(customer.transport.outbox)));
+      } finally {
+        global.fetch = fetchWas82;
+        Object.assign(config.site, { shopifyStore: '', shopifyClientId: '', shopifyClientSecret: '' });
+      }
+
+      // ---- the model switched off: still candidates, from their words ----
+      config.site.photoMatchAi = false;
+      calls82.length = 0;
+      const noAi82 = await pm82.identify({ base64: CUSTPHOTO82, mime: 'image/jpeg', chatId: 'sim-919000000823', caption: 'Amaze fog lamp garnish' });
+      check('with PHOTO_MATCH_AI off no model is asked, and their words still find the website candidates', calls82.length === 0 && noAi82 && (noAi82.candidates[0] || {}).partNo === '71109TSVK10' && !noAi82.match, JSON.stringify(noAi82 && noAi82.candidates.map((c) => c.partNo)));
+    } finally {
+      ai82._setModel(null);
+      Object.assign(config.site, siteWas82);
     }
   }
 

@@ -958,8 +958,25 @@ function docNameIn(text, want) {
   const s = String(text || '').trim();
   const m1 = s.match(want === 'ledger' ? LEDGER_OF : INVOICE_OF);
   const m2 = s.match(DOC_FOR);
-  const raw = (m1 && m1[1]) || (m2 && m2[1]) || '';
+  const raw = (m1 && m1[1]) || (m2 && m2[1]) || (want === 'ledger' ? ledgerLeftover(s) : '');
   return raw.replace(DOC_FILLER, '').replace(/\s+(?:ka|ki|ke|bhejo|bhej\s+do|de\s+do|dedo|please|pls)\s*$/i, '').trim() || null;
+}
+// THE NAME BESIDE THE WORD, with no "ka" / "of" between them (29 Sep, live,
+// Krishna Kumar: "Khanna Motors ⏎ Ledger" sent Gaurav Automobiles' ledger -
+// the customer looked at a minute before). What is left once the ledger word
+// and the filler around it are taken out is the name; nothing left, no name.
+const LEDGER_LEFTOVER_FILLER = new RegExp(
+  '\\b(?:' + LEDGER_WORDS + '|account\\s*statement|pdf|bhejo|bhej\\s+do|bhejna|send|share|de\\s+do|dedo|do|chahiye|chaiye|please|pls|plz|sir|ji|bhai|ka|ki|ke|of|for|the|me|my|mujhe|muje|give|want|need|i|to)\\b',
+  'gi',
+);
+function ledgerLeftover(s) {
+  const left = String(s || '')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(LEDGER_LEFTOVER_FILLER, ' ')
+    .replace(/[^\p{L}\p{N}&.'\s-]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return /\p{L}{2,}/u.test(left) ? left : '';
 }
 
 async function withOdooPartner(row) {
@@ -1738,12 +1755,33 @@ async function handle(bot, m, text, reply, t) {
     // THE CUSTOMER NAMED IN IT wins over the one in hand - a ledger as much as
     // an invoice (30 Sep, live, Ujjwal: "Give me ledger of Arjun motors" sent
     // ujjwal test 1's ledger, the customer he had been working on).
+    let named = null;
     if (!k) {
       const nm = docNameIn(text, want);
       if (nm && !mobileOnly() && !isGenericName(nm) && looksLikeName(nm.replace(/\b(is|us|mere|mera)\b/gi, '').trim() || 'x')) {
+        named = nm;
         const found = await findCustomers(nm).catch(() => ({ top: [] }));
         rows = found.top && found.top.length ? found.top : (await findCustomersFuzzy(nm).catch(() => ({ top: [] }))).top || [];
       }
+    }
+    // A NAME THAT FINDS NOBODY IS NOT THE LAST CUSTOMER. Another customer's
+    // ledger is their money and their bills: asked again, never guessed.
+    if (!k && named && !rows.length) {
+      store.log('sales', `${m.from}: ${want} for "${named}" - no such customer; asked, not the one in hand`);
+      sessions.set(m.chatId, { stage: 'askCustomer', intent: want, items: null, at: Date.now() });
+      return reply(
+        t(
+          `No customer called "${named}" found. Whose ${want}? Send their phone number or GST number (or the exact name).`,
+          `"${named}" naam se koi customer nahi mila. Kiska ${want}? Phone number ya GST number bhejiye (ya poora naam).`,
+        ),
+      );
+    }
+    // A "WHICH ONE?" LIST STILL OPEN: the ledger is for one of those, so the
+    // list is asked again (29 Sep, live: four Rakesh Motors on screen, "ledger"
+    // sent Raju Motors' - the customer before them).
+    if (!k && !rows.length && s && s.stage === 'choose' && s.candidates && s.candidates.length > 1) {
+      start(m.chatId, s.candidates, null, want);
+      return reply(t('Which one?' + String.fromCharCode(10), 'Kaunsa wala?' + String.fromCharCode(10)) + s.candidates.map((r, i) => i + 1 + '. ' + label(r)).join(String.fromCharCode(10)));
     }
     if (!k && !rows.length) {
       // Nobody named: the customer in front of the desk right now - a list

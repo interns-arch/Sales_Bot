@@ -6756,6 +6756,33 @@ async function main() {
               onOld77();
               const named77 = await say77('Give me ledger of Kalra Motors');
               check('"Give me ledger of Kalra Motors" is Kalra\'s, though Old Motors was in hand', /Kalra Motors/.test(named77) && !/Old Motors/.test(named77), named77);
+              // 29 Sep, live, Krishna Kumar: "Khanna Motors ⏎ Ledger" sent the
+              // ledger of the customer looked at a minute before.
+              onOld77();
+              const lines77 = await say77('Kalra Motors\nLedger');
+              check('"Kalra Motors ⏎ Ledger" (name on its own line) is Kalra\'s, not the one in hand', /Kalra Motors/.test(lines77) && !/Old Motors/.test(lines77), lines77);
+              onOld77();
+              const plain77 = await say77('Kalra Motors ledger');
+              check('"Kalra Motors ledger" (no "ka") is Kalra\'s', /Kalra Motors/.test(plain77) && !/Old Motors/.test(plain77), plain77);
+              onOld77();
+              const none77 = await say77('Khanna Motors ledger');
+              check('a named customer who is not found is asked about - the one in hand gets nothing', !/Old Motors/.test(none77) && /Khanna Motors/.test(none77) && /Whose ledger|Kiska ledger/i.test(none77), none77);
+              // 29 Sep, live: four Rakesh Motors listed, "ledger" sent Raju Motors'.
+              onOld77();
+              cs77.slot('sales.session').set(C77, {
+                stage: 'choose',
+                candidates: [
+                  { id: 265, name: 'Kalra Motors', phone: '9811122233' },
+                  { id: 778, name: 'Kalra Motors Two', phone: '9811100078' },
+                ],
+                items: null,
+                at: Date.now(),
+              });
+              const pick77 = await say77('ledger');
+              check('"ledger" with a "which one?" list open asks which one again - nobody\'s ledger is sent', /Which one|Kaunsa wala/i.test(pick77) && !/— ledger|Old Motors/.test(pick77), pick77);
+              const picked77 = await say77('1');
+              check('...and the pick then gets that customer\'s ledger', /Kalra Motors - owes|Kalra Motors.*ledger/i.test(picked77) && !/Old Motors|Which one/i.test(picked77), picked77);
+              cs77.slot('sales.session').delete(C77);
               cs77.slot('sales.session').delete(C77);
               cs77.slot('sales.lookedUp').delete(C77);
               const eng77 = await say77('I want to order');

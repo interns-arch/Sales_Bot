@@ -383,6 +383,19 @@ function cancel(chatId) {
   open.delete(chatId);
 }
 
+// One of our own: the sales team, the account-creation team, an approver.
+function isStaffNumber(phone) {
+  const p = store.normPhone(phone);
+  if (!p) return false;
+  const c = config.creation || {};
+  return (
+    (config.salesTeamNumbers || []).includes(p) ||
+    Boolean((c.team || {})[p]) ||
+    Boolean((c.approvers || {})[p]) ||
+    Boolean((c.accountApprovers || {})[p])
+  );
+}
+
 // The question an open form is waiting on, or null.
 function waitingFor(chatId) {
   const form = pending(chatId);
@@ -809,6 +822,21 @@ async function answer(chatId, m, text, t) {
           reply: t(
             "That is your own number — send the CUSTOMER's WhatsApp number (10 digits).",
             'Ye aapka apna number hai — CUSTOMER ka WhatsApp number bhejiye (10 digit).',
+          ),
+          done: false,
+          form,
+        };
+      }
+      // NOR ANY OTHER STAFF MEMBER'S (24 Sep, live: MIYA JI MOTORS was opened
+      // with Shubham Maurya's own number, and from then on the bot took him
+      // for that shop - "Aap Miya Ji Motors hain", his requests filed as
+      // "customer", the shop's dues held against his orders).
+      if (isStaffNumber(norm)) {
+        store.log('create', `${form.chatId}: ${norm} is a staff number - refused as a customer's phone`);
+        return {
+          reply: t(
+            "That number is one of our own team's — send the CUSTOMER's WhatsApp number (10 digits).",
+            'Ye hamari team ka number hai — CUSTOMER ka WhatsApp number bhejiye (10 digit).',
           ),
           done: false,
           form,

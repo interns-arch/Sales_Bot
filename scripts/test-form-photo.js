@@ -141,6 +141,17 @@ const msg = (o) => ({ chatId, from: phone, body: '', ...o });
   ok(op('Your order has been placed.'), 'order-placed claim caught (English)');
   ok(!op('Order place kar doon? Haan bolein to punch kar dunga.'), 'an offer to place is not a claim');
 
+  // 11c. A staff member's own number is never a customer's phone (24 Sep:
+  // MIYA JI MOTORS was opened with Shubham Maurya's number).
+  config.salesTeamNumbers.push('917355374975');
+  const id4 = '919333333333@cloud';
+  cc.start(id4, '919333333333', t, { forSomeoneElse: true });
+  const f4 = cc.pending(id4);
+  f4.idx = cc.FIELDS.findIndex((x) => x.key === 'phoneFor');
+  const s4 = await cc.answer(id4, { chatId: id4, from: '919333333333', body: '7355374975', mediaType: 'text' }, '7355374975', t);
+  ok(s4 && /team ka number|our own team/i.test(s4.reply || '') && !cc.pending(id4).answers.phone, 'a staff number is refused as the customer phone', s4 && s4.reply);
+  cc.cancel(id4);
+
   // 12. A stopped reply becomes a lesson in the instructions.
   const lessons = require(R + 'agent/lessons');
   ok(lessons.note() === '', 'no lessons before any mistake');

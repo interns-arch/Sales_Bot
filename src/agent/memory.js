@@ -327,6 +327,9 @@ function contextMiddleware({ createMiddleware, z }) {
             ' so they know it is for them. When they ask for parts, check every one and reply with ONE list in two parts — in stock (part, qty, their price) and out of stock — then ask them whether to punch the order for what is in stock. Punch (confirm_order) only on THEIR clear yes. If their number has no account with us, the order cannot be placed: say so and offer to open their account (account_form "start").'
           : '',
         cartNote(chatId),
+        // What the agent got wrong lately and was stopped from sending
+        // (agent/lessons), so it does not try the same thing again.
+        require('./lessons').note(),
         eta
           ? 'ETA OFFER OPEN: after their order ' +
             (eta.soNumber || eta.orderId) +

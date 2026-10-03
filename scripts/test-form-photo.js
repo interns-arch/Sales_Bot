@@ -125,6 +125,16 @@ const msg = (o) => ({ chatId, from: phone, body: '', ...o });
   ok(!cap('Shop ki photo bhejiye — Sales Head ki approval ke baad account khul jayega.'), 'future "approval ke baad khulega" is not');
   ok(!cap('Aapka account active hai, order kar sakte hain.'), 'an open account is not a pending claim');
 
+  // 12. A stopped reply becomes a lesson in the instructions.
+  const lessons = require(R + 'agent/lessons');
+  ok(lessons.note() === '', 'no lessons before any mistake');
+  lessons.record('invented_id', chatId, 'Request ID: ACQ-84920, call 9039686814', 'ACQ-84920 does not exist');
+  const n = lessons.note();
+  ok(/MISTAKES YOU MADE RECENTLY/.test(n) && /ACQ-84920/.test(n) && /Never make one up/.test(n), 'the lesson says what was wrong and the rule', n);
+  ok(!/9039686814/.test(n), 'phone numbers are not kept in a lesson', n);
+  lessons.record('not_a_kind', chatId, 'x');
+  ok(!/not_a_kind/.test(lessons.note()), 'unknown kinds are ignored');
+
   console.log(fails ? `\n${fails} FAILED` : '\nALL PASSED');
   process.exit(fails ? 1 : 0);
 })().catch((e) => { console.error('CRASH', e); process.exit(2); });

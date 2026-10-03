@@ -392,6 +392,7 @@ async function run(who, input, what) {
   const invented = inventedMoney(reply, messages, memory.cartNote(who.chatId));
   if (invented.length) {
     store.log('agent', `${who.chatId} reply NOT sent — it states ${invented.join(', ')}, which no tool gave it: "${reply.slice(0, 100)}"`);
+    require('./lessons').record('invented_money', who.chatId, reply, 'no tool gave ' + invented.join(', '));
     return { handled: false, reply: null, paused: false };
   }
 
@@ -403,6 +404,7 @@ async function run(who, input, what) {
   // request: account_form done with a requestId, or an order sentForApproval.
   if (claimsSentForApproval(reply) && !approvalThisTurn(messages)) {
     store.log('agent', `${who.chatId} reply NOT sent — it says something went for approval, and no tool sent anything: "${reply.slice(0, 100)}"`);
+    require('./lessons').record('false_approval', who.chatId, reply, 'nothing was sent');
     return { handled: false, reply: null, paused: false };
   }
 
@@ -412,6 +414,7 @@ async function run(who, input, what) {
   // form still waited for the shop photo and nothing was filed.
   if (claimsAccountPending(reply) && !approvalThisTurn(messages) && !accountFiled(who.chatId)) {
     store.log('agent', `${who.chatId} reply NOT sent — it says their account is under approval, and none is: "${reply.slice(0, 100)}"`);
+    require('./lessons').record('account_pending', who.chatId, reply, 'no request was filed');
     return { handled: false, reply: null, paused: false };
   }
 
@@ -423,6 +426,7 @@ async function run(who, input, what) {
   const fakeIds = inventedIds(reply, messages, who.chatId);
   if (fakeIds.length) {
     store.log('agent', `${who.chatId} reply NOT sent — it gives ${fakeIds.join(', ')}, which no tool gave it: "${reply.slice(0, 100)}"`);
+    require('./lessons').record('invented_id', who.chatId, reply, fakeIds.join(', ') + ' does not exist');
     return { handled: false, reply: null, paused: false };
   }
 

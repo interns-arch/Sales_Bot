@@ -143,7 +143,8 @@ function build(now = new Date()) {
   const out = [`📋 *Day-end pendency — ${day.ymd}*`, ''];
 
   // 1. What stalled today.
-  out.push(`*1. Aaj payment na aane se ruke orders: ${heldToday.length}*${heldToday.length ? ' (' + money(heldToday.reduce((s, h) => s + h.value, 0)) + ')' : ''}`);
+  const custToday = new Set(heldToday.map((h) => h.buyerId || h.customer)).size;
+  out.push(`*1. Aaj payment na aane se ruke orders: ${heldToday.length}*${heldToday.length ? ` — ${custToday} customer(s), ${money(heldToday.reduce((s, h) => s + h.value, 0))}` : ''}`);
   for (const h of heldToday) out.push(`• ${h.id} — ${h.customer} — ${h.items} item(s)${h.value ? ', ' + money(h.value) : ''}${h.due ? ' — baaki ' + money(h.due) : ''} — ${h.agent.name}`);
   if (!heldToday.length) out.push('• koi nahi');
   if (released.length) out.push(`Payment aane ke baad aaj aage gaye: ${released.map((r) => r.id + (r.soNumber ? ' → SO ' + r.soNumber : '')).join(', ')}`);

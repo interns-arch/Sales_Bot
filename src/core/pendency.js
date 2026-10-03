@@ -191,4 +191,110 @@ async function send(bot, now = new Date()) {
   return { ...r, sent };
 }
 
-module.exports = { held, heldFor, find, view, agentOf, listText, build, send, today, money };
+// ---------------------------------------------------------------- each agent
+
+// Each agent's OWN day-end pendency (founder, 3 Oct: "read customer mapping of
+// all the agent through dealer portal and map agent with there customers and
+// Day end Summary of Agents Customer Pendency should be received, agent
+// mapping jis bhi customer ke saath hai agent gets the data"). For every agent
+// the portal maps customers to (core/agentMap, 31 agents on 3 Oct): their
+// customers' orders held on a payment, and their customers' outstanding
+// (Odoo, one call). -> [{ agent, phone, held: [...], due: { total, customers } }]
+async function agentDigests(now = new Date(), { odooRows } = {}) {
+  const agentMap = require('./agentMap');
+  await agentMap.ensure();
+  const by = new Map();
+  const slot = (name, phone) => {
+    if (!phone) return null;
+    if (!by.has(phone)) by.set(phone, { agent: name, phone, held: [], due: { total: 0, customers: [] } });
+    return by.get(phone);
+  };
+  for (const h of held()) {
+    const s = slot(h.agent.name, h.agent.phone);
+    if (s) s.held.push(h);
+  }
+  let rows = odooRows;
+  if (!rows) {
+    const odoo = require('../integrations/odoo');
+    rows = odoo.enabled() ? await odoo._call('res.partner', 'search_read', [[['credit', '>', 0]]], { fields: ['id', 'name', 'credit'], limit: 20000 }).catch(() => []) : [];
+  }
+  for (const r of rows || []) {
+    const amount = Number(r.credit) || 0;
+    if (amount < 1) continue;
+    const acct = agentMap.forPartner(r.id);
+    if (!acct || !acct.agent) continue;
+    const s = slot(acct.agent, acct.agentPhone);
+    if (!s) continue;
+    s.due.total += amount;
+    s.due.customers.push({ name: acct.name || r.name, amount });
+  }
+  for (const s of by.values()) s.due.customers.sort((a, b) => b.amount - a.amount);
+  return [...by.values()].filter((s) => s.held.length || s.due.total >= 1);
+}
+
+function agentText(d, now = new Date(), greetName = null) {
+  const day = today(now);
+  const heldToday = d.held.filter((h) => h.heldAt >= day.start && h.heldAt < day.end);
+  const name = greetName || d.agent;
+  const out = [`📋 *Aapki day-end pendency — ${day.ymd}*`, `Namaste ${name} ji, aapke customers ka aaj ka hisaab:`, ''];
+  out.push(`*Payment pe ruke orders: ${d.held.length}*${heldToday.length ? ` (aaj ${heldToday.length})` : ''}`);
+  for (const h of d.held) out.push(`• ${h.id} — ${h.customer} — ${h.items} item(s)${h.value ? ', ' + money(h.value) : ''}${h.due ? ' — baaki ' + money(h.due) : ''}${h.heldAt >= day.start ? ' — aaj' : ' — ' + when(h.heldAt)}`);
+  if (!d.held.length) out.push('• koi nahi');
+  else out.push('Payment clear ho jaye to: "recall ORD-…"');
+  out.push('');
+  out.push(`*Aapke customers ka outstanding: ${money(d.due.total)}* — ${d.due.customers.length} customer(s)`);
+  const top = d.due.customers.slice(0, 15);
+  top.forEach((c, i) => out.push(`${i + 1}. ${c.name} — ${money(c.amount)}`));
+  if (d.due.customers.length > top.length) out.push(`… aur ${d.due.customers.length - top.length} customer(s). Kisi ka bhi: "<naam> ka ledger"`);
+  let s = out.join('\n');
+  if (s.length > 3900) s = s.slice(0, 3800).replace(/\n[^\n]*$/, '') + '\n…';
+  return s;
+}
+
+// The message an agent could not be sent (WhatsApp drops a text to anyone who
+// has not written in 24 hours) waits for their next message, the same day.
+const queued = require('./chatState').slot('agentDigest.queue');
+
+async function sendAgents(bot, now = new Date(), opts = {}) {
+  if (!config.agentPendency) return { sent: 0, queued: 0, agents: 0 };
+  const escalation = require('./escalation');
+  const digests = await agentDigests(now, opts);
+  let sent = 0;
+  let later = 0;
+  for (const d of digests) {
+    const to = (config.agentWhatsapp || {})[String(d.phone).slice(-10)] || d.phone;
+    let greet = null;
+    try {
+      greet = require('./staffDirectory').whoIsSync(to).name || null;
+    } catch (_) {
+      greet = null;
+    }
+    const msg = agentText(d, now, greet);
+    if (!escalation.windowOpen(to)) {
+      queued.set(store.normPhone(to), { at: Date.now(), ymd: today(now).ymd, text: msg });
+      later++;
+    }
+    try {
+      await escalation.ensureWindow(bot.transport, to, 'Day-end pendency — details follow');
+      await bot.transport.sendText(to, msg);
+      sent++;
+    } catch (e) {
+      store.log('pendency', `agent pendency to ${d.agent} (${to}) failed: ${String((e && e.message) || e).slice(0, 100)}`);
+    }
+  }
+  store.log('pendency', `agent day-end pendency: ${digests.length} agent(s), sent ${sent}, ${later} kept for when they next write`);
+  return { sent, queued: later, agents: digests.length };
+}
+
+// An agent writing to the bot: the last evening's pendency that may not have
+// reached them — until the next evening's replaces it (20 hours), so an agent
+// who writes first thing in the morning still gets it.
+function takeQueued(phone, now = new Date()) {
+  const p = store.normPhone(phone);
+  const q = p ? queued.get(p) : null;
+  if (!q) return null;
+  queued.delete(p);
+  return now.getTime() - (q.at || 0) < 20 * 60 * 60 * 1000 ? q.text : null;
+}
+
+module.exports = { held, heldFor, find, view, agentOf, listText, build, send, today, money, agentDigests, agentText, sendAgents, takeQueued };

@@ -7586,6 +7586,50 @@ async function main() {
     }
   }
 
+  // 3 Oct, founder: "read customer mapping of all the agent through dealer
+  // portal and map agent with there customers and Day end Summary of Agents
+  // Customer Pendency should be received, agent mapping jis bhi customer ke
+  // saath hai agent gets the data".
+  console.log('\n[88] each agent gets their own customers\' day-end pendency');
+  {
+    const am88 = require('../src/core/agentMap');
+    const pend88 = require('../src/core/pendency');
+    const esc88 = require('../src/core/escalation');
+    am88.fromRows([
+      { id: 501, name: 'Kalra Motors', mobile: '9811000001', odoo_partner_id: 1501, group_name: 'Agent Seema- 9289015775' },
+      { id: 502, name: 'Farman Motors', mobile: '9811000002', odoo_partner_id: 1502, group_name: 'Agent Seema- 9289015775' },
+      { id: 503, name: 'Arjun Motors', mobile: '9811000003', odoo_partner_id: 1503, group_name: 'Agent Roshan Mishra- 9953943927' },
+      { id: 504, name: 'Sundry Shop', mobile: '9811000004', odoo_partner_id: 1504, group_name: 'Sundry Debtors' },
+    ]);
+    const rows88 = [{ id: 1501, credit: 56031 }, { id: 1502, credit: 6856 }, { id: 1503, credit: 289487 }, { id: 1504, credit: 900 }];
+    const held88 = { id: 'ORD-88001', chatId: 'sim-919289015775', status: 'awaitingPayment', heldAt: Date.now(), createdAt: new Date().toISOString(), portalCustomer: { name: 'Kalra Motors', buyerId: 501 }, lines: [{ partNo: '16510M65L10', item: '16510M65L10', qty: 2, price: 250 }] };
+    store.orders().push(held88);
+    try {
+      const d88 = await pend88.agentDigests(new Date(), { odooRows: rows88 });
+      const seema = d88.find((d) => d.phone === '919289015775');
+      const roshan = d88.find((d) => d.phone === '919953943927');
+      check('every agent the portal maps customers to gets a summary of THEIR customers only', d88.length === 2 && seema && roshan && seema.due.customers.length === 2 && roshan.due.customers.length === 1 && Math.round(seema.due.total) === 62887, JSON.stringify(d88.map((d) => [d.agent, d.due.total, d.held.length])));
+      check('...a customer in no agent\'s group goes to nobody', !d88.some((d) => d.due.customers.some((c) => c.name === 'Sundry Shop')));
+      check('...and the held orders of their customers are in it', seema.held.length === 1 && seema.held[0].id === 'ORD-88001' && roshan.held.length === 0);
+      const t88 = pend88.agentText(seema, new Date());
+      check('the message names the held order, how to recall it, and their customers\' outstanding', /Payment pe ruke orders: 1\* \(aaj 1\)/.test(t88) && /ORD-88001 — Kalra Motors/.test(t88) && /recall ORD-/.test(t88) && /Aapke customers ka outstanding: Rs\.62,887\* — 2 customer\(s\)/.test(t88) && /1\. Kalra Motors — Rs\.56,031/.test(t88), t88);
+
+      // Seema has written today; Roshan has not.
+      esc88.noteInbound('919289015775');
+      customer.transport.outbox.length = 0;
+      const s88 = await pend88.sendAgents(customer, new Date(), { odooRows: rows88 });
+      const toSeema = customer.transport.outbox.filter((o) => String(o.to).includes('919289015775'));
+      check('each agent is sent their own', s88.agents === 2 && toSeema.length === 1 && /Namaste Seema ji/.test(toSeema[0].text) && !/Arjun Motors/.test(toSeema[0].text), JSON.stringify(s88));
+      check('...one whose WhatsApp window is shut is kept for when they next write', s88.queued === 1);
+      customer.transport.outbox.length = 0;
+      await customer.transport.injectIncoming({ id: 'wamid.r88', from: '919953943927', chatId: 'sim-919953943927', isGroup: false, body: 'hi', mediaType: 'text' });
+      const toRoshan = customer.transport.outbox.filter((o) => String(o.to).includes('919953943927')).map((o) => o.text || '').join('\n');
+      check('...and gets it the moment they do', /Aapki day-end pendency/.test(toRoshan) && /Arjun Motors — Rs\.2,89,487/.test(toRoshan), toRoshan.slice(0, 200));
+    } finally {
+      held88.status = 'cancelled';
+    }
+  }
+
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

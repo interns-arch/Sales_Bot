@@ -529,6 +529,12 @@ class CustomerBot {
     // An MRP report that may not have reached this team member, or a "fixed"
     // that may not have reached the person who reported it: sent now.
     if (!m.isGroup && !viaAgent) await this.deliverQueuedMrp(m).catch(() => 0);
+    // An agent's own day-end pendency that WhatsApp would not deliver last
+    // evening (their window was shut): sent now, the same day only.
+    if (!m.isGroup && !viaAgent) {
+      const digest = require('../core/pendency').takeQueued(m.from);
+      if (digest) await this.transport.sendText(m.from, digest).catch(() => null);
+    }
 
     // Whatever recording the last message left behind is finished with. A
     // voice note's clip is held only for as long as its own words are being

@@ -42,6 +42,10 @@ function start({ bots, admin }) {
   if (bots && bots.customer && Object.keys(config.pendencyReportTo || {}).length && /^\d{1,2}:\d{2}$/.test(config.pendencyReportTime)) {
     schedule(config.pendencyReportTime, () => require('./pendency').send(bots.customer), 'day-end pendency');
   }
+  // ...and each agent their own customers' pendency, at the same time.
+  if (bots && bots.customer && config.agentPendency && /^\d{1,2}:\d{2}$/.test(config.pendencyReportTime)) {
+    schedule(config.pendencyReportTime, () => require('./pendency').sendAgents(bots.customer), 'agent day-end pendency');
+  }
 
   // 9 am: every customer's outstanding, agent by agent, to Prateek Sir and
   // Arun Sir (core/outstandingReport).

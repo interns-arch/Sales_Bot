@@ -259,6 +259,20 @@ const config = {
   // ka outstanding hai ... complete customer total to prateek sir and arun
   // sir" — "Every ledger should be fetched with Agent mapping Only"): every
   // customer's outstanding, grouped by the agent the portal maps them to.
+  // EACH AGENT'S OWN day-end pendency (founder, 3 Oct: "agent mapping jis bhi
+  // customer ke saath hai agent gets the data"), sent to the number in their
+  // portal group. AGENT_WHATSAPP corrects one that is not the number they use
+  // on WhatsApp: "6204992523:919217030418" (portal number : WhatsApp number).
+  // AGENT_PENDENCY=false switches the agents' messages off.
+  agentPendency: bool(process.env.AGENT_PENDENCY, true),
+  agentWhatsapp: (() => {
+    const out = {};
+    for (const pair of String(process.env.AGENT_WHATSAPP || '').split(',')) {
+      const [a, b] = pair.split(':').map((s) => String(s || '').replace(/\D/g, ''));
+      if (a && b) out[a.slice(-10)] = b.length === 10 ? '91' + b : b;
+    }
+    return out;
+  })(),
   outstandingReportTime: (process.env.OUTSTANDING_REPORT_TIME || '09:00').trim(),
   outstandingReportTo: nameMap(process.env.OUTSTANDING_REPORT_TO || '919999492550:Prateek Sir,919773900582:Arun Sir'),
   // Payment reminders, two days before the collection date (core/collectionReminders).

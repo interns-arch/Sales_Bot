@@ -250,6 +250,17 @@ const config = {
   dailyReportTime: (process.env.DAILY_REPORT_TIME || '20:00').trim(),
   // The CSV report to the Sales Heads: customers created, sales, approvals.
   approvalReportTime: (process.env.APPROVAL_REPORT_TIME || '18:00').trim(),
+  // THE DAY-END PENDENCY (founder, 3 Oct): which orders stalled today because
+  // the payment did not come, and every enquiry still held — agent by agent,
+  // with the customer and what they owe — to Arun Sir and Prateek Sir.
+  pendencyReportTime: (process.env.PENDENCY_REPORT_TIME || '19:00').trim(),
+  pendencyReportTo: nameMap(process.env.PENDENCY_REPORT_TO || '919773900582:Arun Sir,919999492550:Prateek Sir'),
+  // THE MORNING OUTSTANDING (founder, 3 Oct: "Morning mei ... kitna customer
+  // ka outstanding hai ... complete customer total to prateek sir and arun
+  // sir" — "Every ledger should be fetched with Agent mapping Only"): every
+  // customer's outstanding, grouped by the agent the portal maps them to.
+  outstandingReportTime: (process.env.OUTSTANDING_REPORT_TIME || '09:00').trim(),
+  outstandingReportTo: nameMap(process.env.OUTSTANDING_REPORT_TO || '919999492550:Prateek Sir,919773900582:Arun Sir'),
   // Payment reminders, two days before the collection date (core/collectionReminders).
   // REMINDER_TIME=off turns them off.
   reminderTime: (process.env.REMINDER_TIME || '10:00').trim(),

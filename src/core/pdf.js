@@ -111,6 +111,44 @@ async function ledgerPdf(s, c = {}) {
   return toBuffer(doc);
 }
 
+// The morning outstanding, every customer under their agent.
+// r = outstandingReport.build().
+async function outstandingPdf(r) {
+  const doc = new PDFDocument({ size: 'A4', margin: 36, info: { Title: `Outstanding — ${r.ymd}` } });
+  heading(doc, 'CUSTOMER OUTSTANDING — AGENT-WISE', `${dmy(r.ymd)} · Total ${rs(r.total)} · ${r.customers} customer(s)`);
+  // The summary first: one line per agent.
+  table(
+    doc,
+    [
+      { label: 'Agent', width: 260 },
+      { label: 'Customers', width: 80, align: 'right' },
+      { label: 'Outstanding', width: 180, align: 'right' },
+    ],
+    [...r.agents.map((a) => [a.agent, String(a.customers.length), rs(a.total)]), Object.assign(['Total', String(r.customers), rs(r.total)], { bold: true })],
+    { fontSize: 9 },
+  );
+  // Then each agent's customers.
+  for (const a of r.agents) {
+    doc.moveDown(0.8);
+    if (doc.y > doc.page.height - 120) doc.addPage();
+    doc.font('Helvetica-Bold').fontSize(10).text(`${a.agent}${a.agentPhone ? ' (+' + a.agentPhone + ')' : ''} — ${a.customers.length} customer(s), ${rs(a.total)}`);
+    doc.moveDown(0.2);
+    table(
+      doc,
+      [
+        { label: 'Customer', width: 290 },
+        { label: 'Phone', width: 100 },
+        { label: 'Outstanding', width: 130, align: 'right' },
+      ],
+      a.customers.map((c) => [c.name, c.phone || '', rs(c.amount)]),
+      { fontSize: 8 },
+    );
+  }
+  doc.moveDown(0.6);
+  doc.font('Helvetica').fontSize(7).fillColor('#666').text(`Outstanding from Odoo (receivable), agent from the dealer portal's customer groups, as on ${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}.`);
+  return toBuffer(doc);
+}
+
 // The 6 pm report. r = dailyApprovalReport.build().
 async function reportPdf(r) {
   const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 30, info: { Title: `Daily report — ${r.ymd}` } });
@@ -215,4 +253,4 @@ async function reportPdf(r) {
   return toBuffer(doc);
 }
 
-module.exports = { ledgerPdf, reportPdf, rs };
+module.exports = { ledgerPdf, reportPdf, outstandingPdf, rs };

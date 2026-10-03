@@ -7441,6 +7441,104 @@ async function main() {
     check('ask_a_person refuses a part question the bot has not searched for itself', refused84.asked === false && refused84.refused === 'search_first', JSON.stringify(refused84));
   }
 
+  // 3 Oct, founder: the orders that stalled today for payment, enquiries kept
+  // and recalled once the payment is cleared, and the agent-wise pendency to
+  // Arun Sir and Prateek Sir.
+  console.log('\n[85] enquiries held on a payment: kept, recalled, and in the day-end pendency');
+  {
+    const pend85 = require('../src/core/pendency');
+    const pay85 = require('../src/core/payments');
+    const AGENT85 = '919000000851';
+    const CHAT85 = 'sim-' + AGENT85;
+    const teamWas85 = { ...config.creation.team };
+    const dueWas85 = pay85.dueOf;
+    let due85 = 5000;
+    pay85.dueOf = async () => ({ due: due85, owed: due85, chequeAmount: 0, cheques: [] });
+    config.creation.team[AGENT85] = 'Ronak Test';
+    config.salesTeamNumbers.push(AGENT85);
+    const req85 = pay85.open({ chatId: CHAT85, phone: AGENT85, customer: 'Mehta Auto Store', buyerId: 7, due: 5000, orderId: 'ORD-T851' });
+    const order85 = {
+      id: 'ORD-T851', chatId: CHAT85, status: 'awaitingPayment', paymentId: req85.id, punchedBy: AGENT85, heldAt: Date.now(), createdAt: new Date().toISOString(),
+      portalCustomer: { name: 'Mehta Auto Store', buyerId: 7 },
+      lines: [{ item: '16510M65L10', partNo: '16510M65L10', qty: 2, price: 250, available: 40, source: 'portal' }],
+    };
+    store.orders().push(order85);
+    portal.setMockStock([{ part_no: '16510M65L10', name: 'Oil Filter', quantity: 40, price: 250, mrp: 310, vendor: 'Northend' }]);
+    const say85 = (body) => customer.transport.injectIncoming({ id: 'wamid.p85-' + Math.random().toString(36).slice(2), from: AGENT85, chatId: CHAT85, isGroup: false, body, mediaType: 'text' });
+    const to85 = () => customer.transport.outbox.filter((o) => String(o.to).includes(AGENT85)).map((o) => o.text || '').join('\n');
+    try {
+      // ---- the day-end pendency ----
+      const r85 = pend85.build();
+      check('the day-end summary lists today\'s orders that stalled for payment', /Aaj payment na aane se ruke orders: 1/.test(r85.text) && /ORD-T851 — Mehta Auto Store/.test(r85.text), r85.text.slice(0, 300));
+      check('...and the pendency agent by agent, with the customer and what they owe', /\*Ronak Test\* — 1 customer\(s\), 1 enquiry\(s\), baaki Rs\.5,000/.test(r85.text) && /Mehta Auto Store — ORD-T851/.test(r85.text), r85.text);
+      customer.transport.outbox.length = 0;
+      const sent85 = await pend85.send(customer);
+      const toArun = customer.transport.outbox.filter((o) => String(o.to).includes('919773900582')).map((o) => o.text || '').join('\n');
+      const toPrateek = customer.transport.outbox.filter((o) => String(o.to).includes('919999492550')).map((o) => o.text || '').join('\n');
+      check('...and it goes to Arun Sir and Prateek Sir', sent85.sent === 2 && /Day-end pendency/.test(toArun) && /Day-end pendency/.test(toPrateek), JSON.stringify(customer.transport.outbox.map((o) => o.to)));
+
+      // ---- enquiry storage: the agent lists and recalls ----
+      customer.transport.outbox.length = 0;
+      await say85('pending enquiry');
+      check('"pending enquiry" shows the agent\'s held enquiries, numbered', /1\. ORD-T851 — Mehta Auto Store/.test(to85()) && /recall/.test(to85()), to85().slice(0, 300));
+      customer.transport.outbox.length = 0;
+      await say85('recall 1');
+      check('a recall while the customer still owes keeps it saved, and says how much', /abhi bhi Rs\.5,000 baaki|still owes Rs\.5,000/.test(to85()) && order85.status === 'awaitingPayment', to85().slice(0, 200));
+      due85 = 0;
+      customer.transport.outbox.length = 0;
+      await say85('recall ORD-T851');
+      check('once the balance is clear, the recall shows today\'s stock and price and asks before punching', /balance (is )?clear/.test(to85()) && /16510M65L10 x2 — available/.test(to85()) && /Punch karun|Punch it/.test(to85()) && order85.status === 'awaitingPayment', to85().slice(0, 300));
+      customer.transport.outbox.length = 0;
+      await say85('haan');
+      check('"haan" punches the same enquiry — it leaves the held list', order85.status !== 'awaitingPayment' && Boolean(order85.releasedAt) && order85.releasedBy === 'Ronak Test', JSON.stringify({ s: order85.status, so: order85.soNumber, by: order85.releasedBy }));
+      check('...and the payment it waited on is closed, on the agent\'s word', pay85.find(req85.id).status === 'settled' && pay85.find(req85.id).settledBy === 'Ronak Test');
+      check('...and the day-end summary counts it as gone ahead today', /aaj aage gaye:.*ORD-T851 → SO/.test(pend85.build().text));
+    } finally {
+      pay85.dueOf = dueWas85;
+      config.creation.team = teamWas85;
+      config.salesTeamNumbers.splice(config.salesTeamNumbers.indexOf(AGENT85), 1);
+    }
+  }
+
+  // 3 Oct, founder: "Morning mei ... kitna customer ka outstanding hai ...
+  // complete customer total to prateek sir and arun sir" — "Every ledger
+  // should be fetched with Agent mapping Only". Odoo's rows are handed in.
+  console.log('\n[86] the morning outstanding, agent by agent, to Prateek Sir and Arun Sir');
+  {
+    const am86 = require('../src/core/agentMap');
+    const or86 = require('../src/core/outstandingReport');
+    am86.fromRows([
+      { id: 265, name: 'Kalra Motors', mobile: '9811000001', odoo_partner_id: 101, group_name: 'Agent Seema- 9289015775' },
+      { id: 266, name: 'Farman Motors', mobile: '9811000002', odoo_partner_id: 102, group_name: 'Agent Seema- 9289015775' },
+      { id: 267, name: 'Arjun Motors', mobile: '9811000003', odoo_partner_id: 103, group_name: 'Agent Roshan Mishra- 9953943927' },
+      { id: 268, name: 'Unmapped Co', mobile: '9811000004', odoo_partner_id: 104, group_name: 'Sundry Debtors' },
+      { id: 269, name: 'Paid Up Motors', mobile: '9811000005', odoo_partner_id: 105, group_name: 'Agent Seema- 9289015775' },
+    ]);
+    const rows86 = [
+      { id: 101, name: 'Kalra Motors', credit: 56031.24 },
+      { id: 102, name: 'Farman Motors', credit: 6856 },
+      { id: 103, name: 'Arjun Motors', credit: 289487.24 },
+      { id: 104, name: 'Unmapped Co', credit: 500 },
+      { id: 999, name: 'Only In Odoo', credit: 100 },
+      { id: 105, name: 'Paid Up Motors', credit: 0.4 },
+    ];
+    const r86 = await or86.build(new Date(), { odooRows: rows86 });
+    const names86 = r86.agents.map((a) => a.agent);
+    check('every outstanding customer is grouped under the agent the portal maps them to', names86[0] === 'Roshan Mishra' && names86[1] === 'Seema' && r86.agents[1].customers.length === 2 && r86.agents[1].customers[0].name === 'Kalra Motors', JSON.stringify(names86));
+    check('...an account with no agent, and one only in Odoo, are shown apart — never folded into an agent', names86.includes('No agent mapped (Sundry Debtors)') && names86.includes('Not on the portal'), JSON.stringify(names86));
+    check('...the complete total is every customer\'s outstanding, under a rupee left out', Math.round(r86.total) === Math.round(56031.24 + 6856 + 289487.24 + 500 + 100) && r86.customers === 5, String(r86.total));
+    const t86 = or86.text(r86);
+    check('the WhatsApp summary gives the total and each agent\'s customers and amount', /Total: \*Rs\.3,52,974\* — 5 customer\(s\)/.test(t86) && /1\. Roshan Mishra — 1 customer\(s\) — Rs\.2,89,487/.test(t86) && /2\. Seema — 2 customer\(s\) — Rs\.62,887/.test(t86), t86);
+    const pdf86 = await require('../src/core/pdf').outstandingPdf(r86);
+    check('...and the PDF with every customer under their agent is a real PDF', Buffer.isBuffer(pdf86) && pdf86.slice(0, 5).toString() === '%PDF-' && pdf86.length > 1500, String(pdf86 && pdf86.length));
+    customer.transport.outbox.length = 0;
+    const s86 = await or86.send(customer, new Date(), { odooRows: rows86 });
+    const got86 = customer.transport.outbox.map((o) => String(o.to)).join(',');
+    check('it goes to Prateek Sir and Arun Sir', s86.sent === 2 && got86.includes('919999492550') && got86.includes('919773900582'), got86);
+    const pend86 = require('../src/core/pendency');
+    check('the day-end pendency now names the PORTAL\'s agent for a mapped customer', pend86.agentOf({ portalCustomer: { name: 'Kalra Motors', buyerId: 265 }, punchedBy: '919000000851' }).name === 'Seema');
+  }
+
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

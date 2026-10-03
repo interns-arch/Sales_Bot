@@ -343,6 +343,17 @@ const ONLY_AVAILABLE = /\b(avl|avail\w*|in[\s-]?stock|stock\s*(wale|vale|mein|me
 // to SEE the part. Short messages only (the caller checks): "photo of the shop
 // for the account form" is not this.
 const IMAGE_ASK = /\b(image|images|img|photo|photos|pic|pics|picture|foto|tasveer|tasvir)\b/i;
+// "pending enquiry", "held orders", "ruki enquiry", "enquiry list", a bare
+// "recall" — the enquiries held on a payment (core/pendency).
+const PENDING_ENQ = /^\s*(pending|held|ruki|ruke|rukey|hold)\s+(enquir\w*|inquir\w*|enqu\w*|orders?|list)\s*$|^\s*(enquiry|inquiry)\s+(list|pending)\s*$|^\s*recall\s*$/i;
+// "recall ORD-1101", "recall 2", "recall mehta auto".
+const RECALL_ASK = /^\s*recall\s+(.+)$/i;
+const RECALL_YES = /^\s*(haan|han|ha|haa|yes|y|ok|okay|ji|punch|confirm|kar\s*do|kardo|laga\s*do|lagado)\b/i;
+const RECALL_NO = /^\s*(nahi|nhi|nai|no|n|cancel|ruko|abhi\s+nahi)\b/i;
+// The last held list a chat was shown (so "recall 2" means its second line),
+// and the recall waiting for its "haan".
+const recallLists = require('../core/chatState').slot('recall.lists');
+const recallPending = require('../core/chatState').slot('recall.pending');
 
 // A real part number somewhere in it - letters and digits, or a digits-only
 // Hyundai/Toyota number.
@@ -689,6 +700,28 @@ class CustomerBot {
       if (shown.length && !none.length) return reply(t(`Photo sent: ${shown.join(', ')}.`, `Photo bhej di: ${shown.join(', ')}.`));
       if (shown.length) return reply(t(`Photo sent: ${shown.join(', ')}. ${none.join(', ')} has no photo on our store.`, `Photo bhej di: ${shown.join(', ')}. ${none.join(', ')} ki photo hamare store pe nahi hai.`));
       return reply(t(`${none.join(', ')} has no photo on our store (cartrends.in).`, `${none.join(', ')} ki photo hamare store (cartrends.in) pe nahi hai.`));
+    }
+
+    // ENQUIRIES HELD ON A PAYMENT (founder, 3 Oct): "pending enquiry" lists
+    // them; "recall ORD-…" brings one back once the payment is cleared; a
+    // "haan" then punches it (core/pendency, releaseHeldOrder).
+    if (!m.hasMedia) {
+      const said = String(m.body || '').trim();
+      if (PENDING_ENQ.test(said)) {
+        const list = require('../core/pendency').heldFor(m.from);
+        recallLists.set(m.chatId, { at: Date.now(), ids: list.map((h) => h.id) });
+        return reply(require('../core/pendency').listText(list, t));
+      }
+      const rc = said.match(RECALL_ASK);
+      if (rc) return this.handleRecall(m, rc[1], reply, t);
+      const pend = recallPending.get(m.chatId);
+      if (pend && Date.now() - pend.at < 30 * 60 * 1000) {
+        if (RECALL_YES.test(said)) return this.punchRecalled(m, pend.orderId, reply, t);
+        if (RECALL_NO.test(said)) {
+          recallPending.delete(m.chatId);
+          return reply(t(`Okay — ${pend.orderId} stays saved.`, `Theek hai — ${pend.orderId} save rahegi.`));
+        }
+      }
     }
 
     // A CUSTOMER FORM IN PROGRESS owns every message until it is finished,
@@ -2020,20 +2053,20 @@ class CustomerBot {
 
 ${payments.breakdown(hold.detail, t)}
 
-${order.id} is on hold until the remaining ${payments.money(hold.due)} is paid${custPhone.length === 10 ? '; the breakdown and the payment QR went to the customer' : ''}. Once our accountant confirms the payment it goes ahead by itself, and you get the order number here.`,
+${order.id} is on hold until the remaining ${payments.money(hold.due)} is paid${custPhone.length === 10 ? '; the breakdown and the payment QR went to the customer' : ''}. Once our accountant confirms the payment it goes ahead by itself, and you get the order number here. The enquiry is saved: if the payment is cleared another way, send "recall ${order.id}" to punch it.`,
                 `${heldFor.name} — cheque gin liya hai, par baaki abhi pura nahi hua:
 
 ${payments.breakdown(hold.detail, t)}
 
-Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhone.length === 10 ? '; ye detail aur payment QR customer ko bhej diya' : ''}. Accountant ke confirm karte hi order apne aap aage jayega aur order number yahin milega.`,
+Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhone.length === 10 ? '; ye detail aur payment QR customer ko bhej diya' : ''}. Accountant ke confirm karte hi order apne aap aage jayega aur order number yahin milega. Enquiry save hai: payment kisi aur tarah clear ho to "recall ${order.id}" likhiye, punch ho jayega.`,
               ),
             );
           }
           if (hold) {
             return reply(
               t(
-                `${heldFor.name} still owes ${payments.money(hold.due)} — with one invoice on credit, no new order until it is paid. ${order.id} is on hold${custPhone.length === 10 ? '; a gentle reminder with the amount and the payment QR went to the customer' : ''}. Once our accountant confirms the payment it goes ahead by itself, and you get the order number here.`,
-                `${heldFor.name} ka ${payments.money(hold.due)} abhi baaki hai — ek invoice credit billing hai, isliye pay hone tak naya order nahi. ${order.id} hold pe hai${custPhone.length === 10 ? '; customer ko amount aur payment QR ke saath ek vinamra reminder bhej diya' : ''}. Accountant ke confirm karte hi order apne aap aage jayega aur order number yahin milega.`,
+                `${heldFor.name} still owes ${payments.money(hold.due)} — with one invoice on credit, no new order until it is paid. ${order.id} is on hold${custPhone.length === 10 ? '; a gentle reminder with the amount and the payment QR went to the customer' : ''}. Once our accountant confirms the payment it goes ahead by itself, and you get the order number here. The enquiry is saved: if the payment is cleared another way, send "recall ${order.id}" to punch it.`,
+                `${heldFor.name} ka ${payments.money(hold.due)} abhi baaki hai — ek invoice credit billing hai, isliye pay hone tak naya order nahi. ${order.id} hold pe hai${custPhone.length === 10 ? '; customer ko amount aur payment QR ke saath ek vinamra reminder bhej diya' : ''}. Accountant ke confirm karte hi order apne aap aage jayega aur order number yahin milega. Enquiry save hai: payment kisi aur tarah clear ho to "recall ${order.id}" likhiye, punch ho jayega.`,
               ),
             );
           }
@@ -5168,6 +5201,9 @@ Baaki ${payments.money(due.due)} pay hone tak naya order${opts.agent ? ' (' + op
     });
     order.status = 'awaitingPayment';
     order.paymentId = req.id;
+    // KEPT AS AN ENQUIRY (founder, 3 Oct): when it was held, for the day-end
+    // pendency and "recall ORD-…" (core/pendency).
+    order.heldAt = order.heldAt || Date.now();
     store.save();
     store.log(this.key, `${order.id} held: ${customer.name} owes ${payments.money(due.due)} (${req.id})`);
     approvalLog.record({ kind: 'payment', id: req.id, event: 'requested', by: 'bot (order ' + order.id + ')', customer: customer.name, phone: req.phone, detail: 'due ' + payments.money(due.due) + ' before ' + order.id, amount: due.due });
@@ -5400,10 +5436,89 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     return released;
   }
 
+  // "RECALL ORD-1101" (founder, 3 Oct: "baad mei payment aane ke baad I can
+  // pick up same enquiry again and punch once I clear the payment"). The
+  // balance is read again — still due, it stays held and says how much; clear,
+  // today's stock and price are read for exactly the parts and quantities
+  // that were asked, shown, and a "haan" punches it.
+  async handleRecall(m, arg, reply, t) {
+    const pendency = require('../core/pendency');
+    const mine = pendency.heldFor(m.from);
+    const shown = recallLists.get(m.chatId);
+    const ordered = shown && shown.ids ? shown.ids.map((id) => mine.find((h) => h.id === id)).filter(Boolean) : mine;
+    const h = pendency.find(arg, ordered);
+    if (!h) {
+      return reply(t('Which enquiry? Send "pending enquiry" for the list, then "recall ORD-…".', 'Kaunsi enquiry? "pending enquiry" likhkar list dekhiye, phir "recall ORD-…" likhiye.'));
+    }
+    const order = store.orders().find((o) => o.id === h.id);
+    if (!order || order.status !== 'awaitingPayment') {
+      return reply(t(`${h.id} is no longer waiting on a payment.`, `${h.id} ab payment pe ruki nahi hai.`));
+    }
+    const due = await payments.dueOf(order.portalCustomer).catch(() => null);
+    if (!due) return reply(t(`I could not read ${h.customer}'s balance just now — try "recall ${h.id}" again in a minute.`, `${h.customer} ka balance abhi padh nahi paya — ek minute baad phir "recall ${h.id}" likhiye.`));
+    if (!payments.settled(due.due)) {
+      store.log(this.key, `${m.from}: recall ${h.id} — ${h.customer} still owes ${payments.money(due.due)}, kept held`);
+      return reply(
+        t(
+          `${h.customer} still owes ${payments.money(due.due)}, so ${h.id} stays saved. Once it is cleared, send "recall ${h.id}" again.`,
+          `${h.customer} ka abhi bhi ${payments.money(due.due)} baaki hai, isliye ${h.id} save rahegi. Clear hote hi phir "recall ${h.id}" likhiye.`,
+        ),
+      );
+    }
+    // Today's stock and price, for the same parts and quantities.
+    const fresh = await availability
+      .resolve(order.lines.map((l) => ({ item: l.partNo || l.item, qty: l.qty, ref: l.ref, key: l.key })), order.portalCustomer)
+      .catch(() => null);
+    if (fresh && fresh.length === order.lines.length) {
+      order.lines = fresh.map((r, i) => ({ ...order.lines[i], ...r, qty: order.lines[i].qty }));
+      store.save();
+    }
+    recallPending.set(m.chatId, { orderId: order.id, at: Date.now() });
+    const lineOf = (l) => {
+      const have = Number(l.available) || 0;
+      const stock = l.source === 'unidentified' || l.source === 'unknown' ? t('not on the portal', 'portal pe nahi') : have >= l.qty ? 'available' : have > 0 ? t(`only ${have} available`, `sirf ${have} available`) : t('on order', 'on order');
+      return `• ${l.partNo || l.item} x${l.qty} — ${stock}${Number(l.price) ? ' — ' + payments.money(l.price) : ''}`;
+    };
+    store.log(this.key, `${m.from}: recall ${h.id} for ${h.customer} — balance clear, asking to punch`);
+    return reply(
+      t(
+        `✅ ${h.customer}'s balance is clear. ${order.id} with today's stock and price:\n${order.lines.map(lineOf).join('\n')}\n\nPunch it? (yes / no)`,
+        `✅ ${h.customer} ka balance clear hai. ${order.id} aaj ke stock aur rate ke saath:\n${order.lines.map(lineOf).join('\n')}\n\nPunch karun? (haan / nahi)`,
+      ),
+    );
+  }
+
+  async punchRecalled(m, orderId, reply, t) {
+    recallPending.delete(m.chatId);
+    const order = store.orders().find((o) => o.id === orderId);
+    if (!order || order.status !== 'awaitingPayment') return reply(t(`${orderId} is no longer waiting on a payment.`, `${orderId} ab payment pe ruki nahi hai.`));
+    let who = m.from;
+    try {
+      who = require('../core/staffDirectory').whoIsSync(m.from).name || m.from;
+    } catch (_) {
+      /* the number will do */
+    }
+    // The payment request it waited on is closed — on this person's word,
+    // recorded, so the accountant is not later asked about a settled order.
+    const req = order.paymentId ? payments.find(order.paymentId) : null;
+    if (req && req.status !== 'settled') {
+      req.status = 'settled';
+      req.settledBy = who;
+      payments.save(req);
+      approvalLog.record({ kind: 'payment', id: req.id, event: 'settled', by: who, customer: req.customer, detail: 'cleared outside the bot; ' + order.id + ' recalled' });
+    }
+    store.log(this.key, `${m.from}: recalled ${order.id} — punching`);
+    const words = await this.releaseHeldOrder(order, { by: who });
+    return reply(words ? `${order.id}: ${t(words.en, words.hi)}` : t(`${order.id} could not be placed just now — it is saved; try "recall ${order.id}" again.`, `${order.id} abhi place nahi ho paya — save hai; phir "recall ${order.id}" likhiye.`));
+  }
+
   // The order that waited on the payment: placed, or — while placing is off —
   // sent to the Sales Heads for approval. -> the words for the customer.
-  async releaseHeldOrder(order) {
+  async releaseHeldOrder(order, { by = null } = {}) {
     order.status = 'draft';
+    // For the day-end pendency: what went ahead today, and on whose word.
+    order.releasedAt = Date.now();
+    order.releasedBy = by;
     // A salesman's order says so on the approval (not the agent's number as
     // the customer's).
     const placer = String(order.chatId || '').split('@')[0];

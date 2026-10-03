@@ -474,6 +474,14 @@ const gstIndex = {
         this.map = map;
         this.at = Date.now();
         store.log('portal', `GSTIN index built: ${map.size} GSTIN(s) from ${rows.length} customer(s) in ${((Date.now() - t0) / 1000).toFixed(0)}s`);
+        // The same 85-second read gives every customer's AGENT (group_name,
+        // "Agent Jagdish- 8700390286"): kept for the agent-wise reports
+        // (core/agentMap) instead of reading the list a second time.
+        try {
+          require('../core/agentMap').fromRows(rows);
+        } catch (e) {
+          store.log('portal', 'agent map not updated: ' + String((e && e.message) || e).slice(0, 100));
+        }
         return map;
       } catch (e) {
         store.log('portal', 'GSTIN index build failed: ' + String((e && e.message) || e).slice(0, 120));

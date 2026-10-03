@@ -1,0 +1,100 @@
+'use strict';
+// WHOSE CUSTOMER — THE AGENT MAPPING THE PORTAL KEEPS.
+//
+// Founder, 3 Oct: "Every ledger should be fetched with Agent mapping Only."
+// Every customer account on the dealer portal sits in a ledger group named
+// for its agent — "Agent Jagdish- 8700390286", "Agent Seema- 9289015775".
+// That is the mapping: the agent-wise reports (core/outstandingReport, the
+// day-end pendency) group by it and nothing else.
+//
+// The portal has no "which agent" route, only the full customer list
+// (7,621 rows, ~85 s). The GSTIN index already reads it at boot and every six
+// hours (integrations/dealerPortal), so the map is built from that same read
+// and kept on disk — a restart does not have to wait 85 seconds for it.
+const fs = require('fs');
+const path = require('path');
+const config = require('../config');
+const store = require('../store');
+
+const file = () => path.join(config.dataDir, 'agent-map.json');
+const STALE_MS = 20 * 60 * 60 * 1000;
+let loaded = null;
+
+const titleCase = (s) =>
+  String(s || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\b[a-z]/g, (c) => c.toUpperCase());
+
+// "Agent Jagdish- 8700390286" -> { agent: 'Jagdish', agentPhone: '918700390286' }
+// "Agent Rahul Sinha- 8210045690" -> { agent: 'Rahul Sinha', … }
+// "Sundry Debtors", "B2B ACCOUNTS" -> no agent; the group is kept to say why.
+function parseGroup(g) {
+  const s = String(g == null ? '' : g).trim();
+  if (!s || s.toLowerCase() === 'null') return { agent: null, agentPhone: null, group: null };
+  const m = s.match(/^agent\s+(.+?)\s*[-–:]?\s*(\+?\d[\d\s]{8,15})\s*$/i) || s.match(/^agent\s+(.+)$/i);
+  if (m) {
+    const digits = String(m[2] || '').replace(/\D/g, '').slice(-10);
+    return { agent: titleCase(m[1].replace(/[-–:]+$/, '')), agentPhone: digits.length === 10 ? '91' + digits : null, group: s };
+  }
+  return { agent: null, agentPhone: null, group: s };
+}
+
+// The full customer list -> the map, written to disk.
+function fromRows(rows) {
+  const byPartner = {};
+  const byAccount = {};
+  let mapped = 0;
+  for (const r of rows || []) {
+    if (!r || !r.id) continue;
+    const g = parseGroup(r.group_name);
+    if (g.agent) mapped++;
+    const e = { id: r.id, name: r.name || null, phone: r.mobile || r.phone || null, odoo: r.odoo_partner_id || null, ...g };
+    byAccount[r.id] = e;
+    if (r.odoo_partner_id) byPartner[r.odoo_partner_id] = e;
+  }
+  loaded = { at: Date.now(), customers: Object.keys(byAccount).length, mapped, byPartner, byAccount };
+  try {
+    fs.mkdirSync(path.dirname(file()), { recursive: true });
+    fs.writeFileSync(file() + '.tmp', JSON.stringify(loaded));
+    fs.renameSync(file() + '.tmp', file());
+  } catch (e) {
+    store.log('agents', 'agent map not saved: ' + String((e && e.message) || e).slice(0, 100));
+  }
+  store.log('agents', `agent map: ${loaded.customers} customers, ${mapped} mapped to an agent`);
+  return loaded;
+}
+
+function load() {
+  if (loaded) return loaded;
+  try {
+    loaded = JSON.parse(fs.readFileSync(file(), 'utf8'));
+  } catch (_) {
+    loaded = null;
+  }
+  return loaded;
+}
+
+// The map, read from the portal first when it is missing or a day old.
+// Waits for that read (it is what the morning report needs); never throws.
+async function ensure() {
+  const m = load();
+  if (m && Date.now() - (m.at || 0) < STALE_MS) return m;
+  try {
+    await require('../integrations/dealerPortal').warmGstIndex();
+  } catch (_) {
+    /* the copy we have, if any, is used */
+  }
+  return load();
+}
+
+const forPartner = (odooId) => {
+  const m = load();
+  return (m && odooId != null && m.byPartner[odooId]) || null;
+};
+const forAccount = (accountId) => {
+  const m = load();
+  return (m && accountId != null && m.byAccount[accountId]) || null;
+};
+
+module.exports = { parseGroup, fromRows, ensure, load, forPartner, forAccount, _reset: () => { loaded = null; } };

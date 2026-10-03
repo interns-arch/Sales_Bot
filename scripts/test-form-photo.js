@@ -125,6 +125,22 @@ const msg = (o) => ({ chatId, from: phone, body: '', ...o });
   ok(!cap('Shop ki photo bhejiye — Sales Head ki approval ke baad account khul jayega.'), 'future "approval ke baad khulega" is not');
   ok(!cap('Aapka account active hai, order kar sakte hain.'), 'an open account is not a pending claim');
 
+  // 11b. Fake handoffs and fake orders (from the 3 Oct review of the live log).
+  const ho = agent._claimsHandoff;
+  for (const s of [
+    'Swift engine mount bracket ke liye model clear nahi hai, senior se confirm karke aapko batata hoon.',
+    'Ek minute — main kisi se check karwa ke batata hoon',
+    'details sales team ko bhej di hain. Wo call karke confirm kar denge',
+    'Let me get this checked by our specialist — I will confirm shortly.',
+    'Passing this to our team',
+  ]) ok(ho(s), 'handoff claim caught: ' + s.slice(0, 40));
+  for (const s of ['11941M69P00 — MRP Rs.595, abhi stock mein nahi, 7 din mein aa jayega. Kitne piece chahiye?', 'Hello Ji, boliye! Bataiye kya chahiye?', 'Shop ki photo bhejiye — board dikhna chahiye.'])
+    ok(!ho(s), 'not a handoff: ' + s.slice(0, 40));
+  const op = agent._claimsOrderPlaced;
+  ok(op('Order place ho gaya hai ji. Yeh headlight 7 din mein aa jayegi'), 'order-placed claim caught');
+  ok(op('Your order has been placed.'), 'order-placed claim caught (English)');
+  ok(!op('Order place kar doon? Haan bolein to punch kar dunga.'), 'an offer to place is not a claim');
+
   // 12. A stopped reply becomes a lesson in the instructions.
   const lessons = require(R + 'agent/lessons');
   ok(lessons.note() === '', 'no lessons before any mistake');

@@ -21,6 +21,8 @@ const RULES = {
   false_approval: 'Say something went for approval ONLY when a tool did it this turn and returned its request id.',
   account_pending: 'Say an account is under approval ONLY when the instructions name its filed request. An open form is not a request: nothing has been sent.',
   invented_id: 'Give a request / order / reference id ONLY when a tool returned that exact id. Never make one up.',
+  false_handoff: 'Say a senior / the team / someone will check, confirm or call ONLY by calling ask_a_person. If you can answer it with a tool, do; never promise a follow-up nobody will make.',
+  false_order: 'Say an order is placed / punched / booked ONLY when confirm_order (or a status tool) shows it. A part in the cart is not an order.',
 };
 
 function all() {

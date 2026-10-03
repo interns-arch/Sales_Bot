@@ -418,6 +418,27 @@ async function run(who, input, what) {
     return { handled: false, reply: null, paused: false };
   }
 
+  // A PERSON IS CHECKING ONLY WHEN ONE IS (3 Oct, from the live log: ~40
+  // "senior se confirm karke batata hoon" / "sales team ko bhej di, call kar
+  // lenge" that nobody was ever asked, and nobody came back to). A real
+  // question pauses the agent and never reaches here; so this reply is only
+  // true when a question for this chat is already open. Otherwise it is not
+  // sent - and the caller then does ask a person, which makes it true.
+  if (claimsHandoff(reply) && !handoffThisTurn(messages) && !openQuestionFor(who.chatId)) {
+    store.log('agent', `${who.chatId} reply NOT sent — it says a person will check, and nobody was asked: "${reply.slice(0, 100)}"`);
+    require('./lessons').record('false_handoff', who.chatId, reply, 'nobody was asked');
+    return { handled: false, reply: null, paused: false };
+  }
+
+  // AN ORDER IS PLACED ONLY WHEN A TOOL PLACED IT (25 Sep, live: "Order place
+  // ho gaya hai ji. Yeh headlight 7 din mein aa jayegi" - it sat in the cart
+  // and the order was later rejected).
+  if (claimsOrderPlaced(reply) && !orderPlacedInContext(messages)) {
+    store.log('agent', `${who.chatId} reply NOT sent — it says an order was placed, and no tool placed one: "${reply.slice(0, 100)}"`);
+    require('./lessons').record('false_order', who.chatId, reply, 'no order was placed');
+    return { handled: false, reply: null, paused: false };
+  }
+
   // EVERY REQUEST ID IN THE REPLY IS A REAL ONE. 1 Oct, live: "request
   // approval mein hai (Request ID: ACQ-84920)" — no such request, and no id
   // of that shape exists anywhere in the system. An id a tool returned, or
@@ -461,6 +482,49 @@ function approvalThisTurn(messages) {
     if (/"sentForApproval"\s*:\s*true|"sentToAccountant"\s*:\s*true|"paymentDue"\s*:\s*true|"requestId"\s*:\s*"(WA|ORD|DSC|PAY)-|"done"\s*:\s*"sent_for_review"/.test(text)) return true;
   }
   return false;
+}
+
+// "senior se confirm karke batata hoon", "kisi se check karwa ke batata hoon",
+// "sales team ko bhej di, call kar lenge", "our specialist will confirm".
+const HANDOFF =
+  /(senior|specialist|team|kisi|sales\s*head)\s*(se|ko)?\s*(confirm|check|pooch|puch)\w*\s*(kar|karwa)\w*|check\s*karwa\w*\s*(ke|kar)|(sales\s*)?team\s*(ko)?\s*(bhej|bata|bol)\s*(di|diya|dia|deta|raha)|(call|contact)\s*kar\s*(lenge|lega|legi|denge|lengi)|(team|specialist|someone|person)\s+will\s+(check|confirm|call|get\s+back|contact)|get\s+(someone|this)\s+(to\s+)?check|passing\s+this\s+to\s+(our\s+)?team|will\s+(get\s+back|confirm\s+shortly)/i;
+function claimsHandoff(reply) {
+  return HANDOFF.test(String(reply || ''));
+}
+function handoffThisTurn(messages) {
+  return toolsThisTurn(messages).some((t) => /"asked"\s*:\s*true|"alreadyOpen"|"escalationId"|"paused"\s*:\s*true/.test(t));
+}
+function openQuestionFor(chatId) {
+  try {
+    const open = store.load().escalationsOpen || {};
+    return Object.values(open).some((e) => e && e.chatId === chatId && !e.timedOut);
+  } catch (_) {
+    return true; // cannot tell: never block on a failed lookup
+  }
+}
+// "order place ho gaya", "punch ho gaya", "order laga diya", "order has been placed".
+const ORDER_PLACED =
+  /order\s*(place|punch|laga|lag|book)\s*(ho\s*)?(gaya|gayi|diya|di|kar\s*diya)|punch\s*(ho\s*)?(gaya|kar\s*diya)|order\s+(has\s+been\s+|was\s+|is\s+)?(placed|punched|booked)/i;
+function claimsOrderPlaced(reply) {
+  return ORDER_PLACED.test(String(reply || ''));
+}
+// Any tool in what the model can see that placed, booked or found a placed
+// order (an order status read counts: then the order really is placed).
+function orderPlacedInContext(messages) {
+  return (messages || []).some(
+    (m) => (m.getType ? m.getType() : '') === 'tool' && /"placed"\s*:\s*true|"orderNumber"\s*:\s*"?\w|"soNumber"|"sentForApproval"\s*:\s*true|"accepted"\s*:\s*true|"booked"\s*:\s*true|"status"\s*:/.test(textOf(m)),
+  );
+}
+function toolsThisTurn(messages) {
+  const list = messages || [];
+  let start = 0;
+  for (let i = list.length - 1; i >= 0; i--) {
+    if ((list[i].getType ? list[i].getType() : '') === 'human') {
+      start = i + 1;
+      break;
+    }
+  }
+  return list.slice(start).filter((m) => (m.getType ? m.getType() : '') === 'tool').map(textOf);
 }
 
 // "account approval mein hai", "under approval", "create hone ki process mein
@@ -540,4 +604,4 @@ function textOf(msg) {
 
 const isGreetingOnly = (text) => GREETING_ONLY.test(String(text || ''));
 
-module.exports = { handle, resume, followUp, warmUp, enabled, isGreetingOnly, lastFailure: () => lastFailure, TOOLS, _toolIndex: toolIndex, _threadOf: threadOf, _freshOnGreeting: freshOnGreeting, _markPaused: markPaused, _sessions: sessions, _build: build, _inventedMoney: inventedMoney, _claimsSentForApproval: claimsSentForApproval, _approvalThisTurn: approvalThisTurn, _inventedIds: inventedIds, _claimsAccountPending: claimsAccountPending };
+module.exports = { handle, resume, followUp, warmUp, enabled, isGreetingOnly, lastFailure: () => lastFailure, TOOLS, _toolIndex: toolIndex, _threadOf: threadOf, _freshOnGreeting: freshOnGreeting, _markPaused: markPaused, _sessions: sessions, _build: build, _inventedMoney: inventedMoney, _claimsSentForApproval: claimsSentForApproval, _approvalThisTurn: approvalThisTurn, _inventedIds: inventedIds, _claimsAccountPending: claimsAccountPending, _claimsHandoff: claimsHandoff, _claimsOrderPlaced: claimsOrderPlaced };

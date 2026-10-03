@@ -348,8 +348,7 @@ async function showByName(m, name, reply, t, { quiet = false } = {}) {
   store.log('sales', m.from + ' searched the customer "' + name + '": ' + found.total + ' match(es)');
   if (found.top.length === 1) {
     start(m.chatId, found.top, null);
-    const card = await customerCard(found.top[0], t);
-    return reply(card + '\n\n' + t('Is the order for this customer? (yes / no)', 'Order isi customer ke liye hai? (haan / nahi)'));
+    return cardAndAsk(m, found.top[0], reply, t);
   }
   start(m.chatId, found.top, null, 'card');
   const listed = found.top.map((r, i) => i + 1 + '. ' + label(r)).join('\n');
@@ -1293,6 +1292,41 @@ function session(chatId) {
   sweep();
   return sessions.get(chatId) || null;
 }
+// A CUSTOMER FOUND IS NOT AN ORDER (founder, 3 Oct: "when agent search any
+// customer bot not directly ask for order bot firstly confirm customer and
+// then ask inka kya kaam karna hai with option like discount, ladger, invoice
+// order"). After the card, the desk asks what to do for them; only an agent
+// who already asked to ORDER (or sent parts first) is asked about the order.
+function menuText(name, t) {
+  return t(
+    `What do you want to do for ${name || 'them'}?\n1. Order\n2. Ledger\n3. Invoice / bill\n4. Discount\n5. Signed bill\n6. Credit note\n(send the number or the word)`,
+    `${name || 'Inka'} — kya kaam karna hai?\n1. Order lagana\n2. Ledger\n3. Invoice / bill\n4. Discount\n5. Signed bill\n6. Credit note\n(number ya kaam ka naam bhejiye)`,
+  );
+}
+const ORDER_Q = (t) => t('Is the order for this customer? (yes / no)', 'Order isi customer ke liye hai? (haan / nahi)');
+// The card, then the menu — or, with parts already sent, the order question.
+async function cardAndAsk(m, row, reply, t, { items = null } = {}) {
+  const card = await customerCard(row, t);
+  if (items && items.length) return reply(card + '\n\n' + ORDER_Q(t));
+  const s = sessions.get(m.chatId);
+  if (s && s.stage === 'choose') sessions.set(m.chatId, { ...s, menu: true });
+  return reply(card + '\n\n' + menuText(row.name, t));
+}
+// The agent's answer to the menu -> 'order' | 'ledger' | 'invoice' |
+// 'discount' | 'pod' | 'cn' | 'no' | null. "haan" is still an order: the
+// staff agent, and habit, answer the old question that way.
+function readMenu(text) {
+  const s = String(text || '').trim().toLowerCase();
+  if (/^(1|order|ordr|odr|order\s*lagana|order\s*karna|haan|han|ha|haa|yes|y|ok|okay|punch)\b/.test(s)) return 'order';
+  if (/^(2|ledger|ladger|ledgar|ladgar|leger|lejer|khata|khaata|hisab|hisaab|balance|statement)\b/.test(s)) return 'ledger';
+  if (/^(3|invoice|invoic|bill|bil)\b/.test(s)) return 'invoice';
+  if (/^(4|discount|disc|dis)\b/.test(s)) return 'discount';
+  if (/^(5|signed|sign|pod|receiving)\b/.test(s)) return 'pod';
+  if (/^(6|credit\s*note|cn|c\.n\.)\b/.test(s)) return 'cn';
+  if (/^(nahi|nhi|nai|no|n|cancel|galat)\b/.test(s)) return 'no';
+  return null;
+}
+
 function start(chatId, candidates, items, intent, about) {
   sessions.set(chatId, { stage: 'choose', candidates, items: items || null, intent: intent || 'order', about: about || null, at: Date.now() });
   if (intent && intent !== 'order') rememberList(chatId, candidates, intent, about);
@@ -1708,8 +1742,7 @@ async function searchByName(m, name, items, reply, t) {
   start(m.chatId, found.top, items || null);
   store.log('sales', m.from + ' searched "' + name + '": ' + found.total + ' match(es)');
   if (found.top.length === 1) {
-    const card = await customerCard(found.top[0], t);
-    return reply(card + '\n\n' + t('Is the order for this customer? (yes / no)', 'Order isi customer ke liye hai? (haan / nahi)'));
+    return cardAndAsk(m, found.top[0], reply, t, { items });
   }
   const listed = found.top.map((r, i) => i + 1 + '. ' + label(r)).join('\n');
   const more = found.total > found.top.length ? t('\n...and a few more - give me a bit more of the name.', '\n...aur bhi hain, thoda poora naam bata dijiye.') : '';
@@ -1946,10 +1979,9 @@ async function handle(bot, m, text, reply, t) {
     start(m.chatId, rows.slice(0, MAX_CANDIDATES), items);
     store.log('sales', m.from + ' picked the customer by ' + (key.phone ? 'phone' : 'GST') + ' ' + what + ': ' + rows.length + ' account(s)' + (items ? ', with held parts' : ''));
     // One account: everything about it — its due balance included — and
-    // whether the order is for them. The card answers "what does X owe?" too.
+    // what to do for them. The card answers "what does X owe?" too.
     if (rows.length === 1) {
-      const card = await customerCard(rows[0], t);
-      return reply(card + '\n\n' + t('Is the order for this customer? (yes / no)', 'Order isi customer ke liye hai? (haan / nahi)'));
+      return cardAndAsk(m, rows[0], reply, t, { items });
     }
     const listed = rows.slice(0, MAX_CANDIDATES).map((r, i) => i + 1 + '. ' + label(r)).join('\n');
     return reply(t('Which one?\n' + listed, 'Kaunsa wala?\n' + listed));
@@ -1975,6 +2007,29 @@ async function handle(bot, m, text, reply, t) {
 
   // 2. Picking the customer.
   if (s && s.stage === 'choose' && !deskBypass) {
+    // THE MENU ANSWERED (founder, 3 Oct): "inka kya kaam karna hai?" —
+    // order, ledger, invoice, discount, signed bill, credit note.
+    if (s.menu && s.candidates.length === 1) {
+      const want = readMenu(text);
+      const row = s.candidates[0];
+      if (want === 'no') {
+        clear(m.chatId);
+        return reply(t('OK — whose work is it? Send the customer\'s name or number.', 'Theek hai — kis customer ka kaam karna hai? Naam ya number bhejiye.'));
+      }
+      if (want === 'order') return orderFor(bot, m, await choose(m.chatId, 0), reply, t);
+      if (want) {
+        clear(m.chatId);
+        rememberLookedUp(m.chatId, row);
+        store.log('sales', m.from + ' chose ' + want + ' for ' + row.name + ' from the menu');
+        if (want === 'ledger' || want === 'invoice') return deliverFor(bot, m, row, want, reply, t);
+        if (want === 'pod') return lookup.sendPodByName(bot, m, row.name, reply, t);
+        // Discount and credit note are their own forms, started the way the
+        // agent would start them — by the customer's number where there is one.
+        const key = String(row.mobile || row.phone || '').replace(/\D/g, '').slice(-10) || row.name;
+        const ask = want === 'discount' ? `${key} ka discount setup karna hai` : `credit note request ${key}`;
+        return bot.handleMessage({ ...m, body: ask, id: (m.id || 'menu') + ':' + want, contextId: null, buttonId: null });
+      }
+    }
     const pick = readChoice(text, s.candidates.length);
     if (pick === 'no') {
       clear(m.chatId);
@@ -1993,8 +2048,7 @@ async function handle(bot, m, text, reply, t) {
       if (s.intent === 'card') {
         const row = s.candidates[pick];
         start(m.chatId, [row], null);
-        const card = await customerCard(row, t);
-        return reply(card + '\n\n' + t('Is the order for this customer? (yes / no)', 'Order isi customer ke liye hai? (haan / nahi)'));
+        return cardAndAsk(m, row, reply, t);
       }
       if (s.intent && s.intent !== 'order') {
         const row = s.candidates[pick];
@@ -2026,6 +2080,7 @@ async function handle(bot, m, text, reply, t) {
     if (!parseOrderFor(text) && !lookup.parse(text)) {
       const n = s.candidates.length;
       if (n === 1) {
+        if (s.menu) return reply(menuText(s.candidates[0].name, t));
         return reply(t(s.candidates[0].name + ' — is the order for this customer? (yes / no)', s.candidates[0].name + ' — order isi customer ke liye hai? (haan / nahi)'));
       }
       return reply(t('Which customer first - ' + oneOf(n, 'or') + '?', 'Pehle ye bata dijiye kaunsa customer - ' + oneOf(n, 'ya') + '?'));

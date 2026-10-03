@@ -7595,7 +7595,7 @@ async function main() {
       customer.transport.outbox.length = 0;
       await say87('Signed copy');
       const sc87 = to87().find((o) => o.document);
-      check('with "Order isi customer ke liye hai?" waiting, "Signed copy" sends the signed bill of the customer on the card', /Order isi customer ke liye hai|Is the order for this customer/.test(asked87) && Boolean(sc87) && /order 1689/.test(sc87.text), JSON.stringify(to87().map((o) => o.text)).slice(0, 400));
+      check('with the customer card and its question waiting, "Signed copy" sends the signed bill of the customer on the card', /kya kaam karna hai|What do you want to do/.test(asked87) && Boolean(sc87) && /order 1689/.test(sc87.text), JSON.stringify(to87().map((o) => o.text)).slice(0, 400));
       portal.recentOrders = portal.recentOrders.was;
 
       // ---- the customer, their own order only ----
@@ -7715,6 +7715,64 @@ async function main() {
     } finally {
       config.creation.team = teamWas89;
       config.salesTeamNumbers.splice(config.salesTeamNumbers.indexOf(AG89), 1);
+    }
+  }
+
+  // 3 Oct, founder: "when agent search any customer bot not directly ask for
+  // order bot firstly confirm customer and then ask inka kya kaam karna hai
+  // with option like discount, ladger, invoice order in msg".
+  console.log('\n[90] a customer looked up: the card, then "inka kya kaam karna hai?" — order, ledger, invoice, discount, signed bill, credit note');
+  {
+    const AG90 = '919000000901';
+    config.salesTeamNumbers.push(AG90);
+    const teamWas90 = { ...config.creation.team };
+    config.creation.team[AG90] = 'Menu Test';
+    portal.setMockCustomers([{ id: 265, name: 'Kalra Motors', phone: '9910561996', mobile: '9910561996' }]);
+    const say90 = (body) => customer.transport.injectIncoming({ id: 'wamid.m90-' + Math.random().toString(36).slice(2), from: AG90, chatId: 'sim-' + AG90, isGroup: false, body, mediaType: 'text' });
+    const to90 = () => customer.transport.outbox.filter((o) => String(o.to).includes(AG90)).map((o) => o.text || '').join('\n');
+    const lookup90 = async () => {
+      await say90('hi');
+      customer.transport.outbox.length = 0;
+      await say90('check customer Kalra Motors');
+    };
+    try {
+      await lookup90();
+      check('looking a customer up shows the card and asks what to do — not "order isi customer ke liye hai?"', /Kalra Motors — kya kaam karna hai|What do you want to do for Kalra Motors/.test(to90()) && /1\. Order/.test(to90()) && /2\. Ledger/.test(to90()) && /4\. Discount/.test(to90()) && /6\. Credit note/.test(to90()) && !/Order isi customer ke liye hai|Is the order for this customer/.test(to90()), to90().slice(-300));
+      customer.transport.outbox.length = 0;
+      await say90('1');
+      check('"1" (or "order") starts their order', /Kalra Motors/.test(to90()) && /parts|part number/i.test(to90()), to90());
+
+      await lookup90();
+      customer.transport.outbox.length = 0;
+      await say90('ledger');
+      check('"ledger" answers with their ledger', /ledger|Ledger|baaki|Baaki|balance/i.test(to90()) && !/kya kaam karna hai/.test(to90()), to90().slice(0, 200));
+
+      await lookup90();
+      customer.transport.outbox.length = 0;
+      await say90('4');
+      // (The test portal answers two accounts for any number, so the discount
+      // setup asks which; the live portal maps the number to Kalra alone.)
+      check('"4" (or "discount") opens their discount setup', /discount|Kaunsa account|Which account/i.test(to90()) && /Kalra Motors/.test(to90()), to90().slice(0, 300));
+      await say90('cancel');
+
+      await lookup90();
+      customer.transport.outbox.length = 0;
+      await say90('6');
+      check('"6" (or "credit note") opens the credit note request for them', /Kis bill ya order ka|Which bill or order/.test(to90()), to90().slice(0, 200));
+      await say90('cancel');
+
+      await lookup90();
+      customer.transport.outbox.length = 0;
+      await say90('haan');
+      check('the old "haan" still means order, so nobody\'s habit breaks', /parts|part number/i.test(to90()) && /Kalra Motors/.test(to90()), to90());
+
+      customer.transport.outbox.length = 0;
+      await say90('hi');
+      await say90('order karna hai Kalra Motors');
+      check('an agent who asked to ORDER is not asked the menu', !/kya kaam karna hai|What do you want to do/.test(to90()), to90().slice(-200));
+    } finally {
+      config.creation.team = teamWas90;
+      config.salesTeamNumbers.splice(config.salesTeamNumbers.indexOf(AG90), 1);
     }
   }
 

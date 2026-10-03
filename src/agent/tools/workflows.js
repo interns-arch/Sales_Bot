@@ -162,6 +162,17 @@ const accountForm = tool(
             'An account for someone else is opened by our sales team, not on this chat - that person can message us from their own number to open theirs. Tell them that in a line, in their language. Do not ask for anyone\'s GST number or details.',
         });
       }
+      // ALREADY FILED and waiting on the Sales Head: say its real id.
+      const filed = customerCreate.parkedFor(chatId);
+      if (filed) {
+        return JSON.stringify({
+          started: false,
+          withSalesHead: true,
+          requestId: filed.requestId,
+          name: filed.name,
+          note: 'Their account request is already with the Sales Head under this id. Tell them so; they will hear as soon as it is open. Do not open another form.',
+        });
+      }
       // THIS number already has an account: there is nothing to open.
       const already = await customers.resolve(ctx.phone).catch(() => ({ found: null }));
       if (already && already.found === null) return JSON.stringify({ error: 'the portal is not answering, so we cannot tell whether they already have an account — ask them to try again in a few minutes' });
@@ -181,7 +192,23 @@ const accountForm = tool(
       const m = { ...(messageOf(config) || { chatId, from: ctx.phone }), chatId, from: ctx.phone };
       const said = String(answer != null ? answer : m.body || '').trim();
       const step = await customerCreate.answer(chatId, m, said, facts);
-      if (!step) return JSON.stringify({ inProgress: false });
+      // NOT AN ANSWER IS NOT "NO FORM" (1 Oct, live): this said inProgress
+      // false when the form had only passed on a message it could not use,
+      // and the model took the form for finished — "request Sales Head ke
+      // paas bhej di gayi" — while it still waited for the shop photo.
+      if (!step) {
+        const still = customerCreate.waitingFor(chatId);
+        if (still) {
+          return JSON.stringify({
+            inProgress: true,
+            accepted: false,
+            stillWaitingFor: still.key,
+            formAsks: still.ask[1],
+            note: 'That was not an answer to the form, which is still open and waiting for this. NOTHING has been sent for approval and there is NO request id yet. Answer what they said if it was a question, then ask the form\'s question again.',
+          });
+        }
+        return JSON.stringify({ inProgress: false });
+      }
       const reply = capture();
       if (step.done) {
         await bot.finishNewCustomer(m, step.form, reply, facts);
@@ -196,7 +223,13 @@ const accountForm = tool(
     }
 
     // status
-    return JSON.stringify(open ? { inProgress: true, forSomeoneElse: Boolean(open.forSomeoneElse) } : { inProgress: false });
+    if (open) {
+      const still = customerCreate.waitingFor(chatId);
+      return JSON.stringify({ inProgress: true, forSomeoneElse: Boolean(open.forSomeoneElse), stillWaitingFor: still && still.key, sentForApproval: false });
+    }
+    const filed = customerCreate.parkedFor(chatId);
+    if (filed) return JSON.stringify({ inProgress: false, withSalesHead: true, requestId: filed.requestId, name: filed.name });
+    return JSON.stringify({ inProgress: false });
   },
   {
     name: 'account_form',

@@ -406,6 +406,26 @@ async function run(who, input, what) {
     return { handled: false, reply: null, paused: false };
   }
 
+  // AN ACCOUNT IS "UNDER APPROVAL" ONLY WHEN IT IS. 1 Oct, live: "Aapka
+  // account pehle se hi open ho chuka hai ji, request approval mein hai" and
+  // "Sales Head ki approval ke baad ... cart mein add kar dunga" — while the
+  // form still waited for the shop photo and nothing was filed.
+  if (claimsAccountPending(reply) && !approvalThisTurn(messages) && !accountFiled(who.chatId)) {
+    store.log('agent', `${who.chatId} reply NOT sent — it says their account is under approval, and none is: "${reply.slice(0, 100)}"`);
+    return { handled: false, reply: null, paused: false };
+  }
+
+  // EVERY REQUEST ID IN THE REPLY IS A REAL ONE. 1 Oct, live: "request
+  // approval mein hai (Request ID: ACQ-84920)" — no such request, and no id
+  // of that shape exists anywhere in the system. An id a tool returned, or
+  // one this chat really has with the Sales Head, is fine; any other is
+  // made up, and the reply is not sent.
+  const fakeIds = inventedIds(reply, messages, who.chatId);
+  if (fakeIds.length) {
+    store.log('agent', `${who.chatId} reply NOT sent — it gives ${fakeIds.join(', ')}, which no tool gave it: "${reply.slice(0, 100)}"`);
+    return { handled: false, reply: null, paused: false };
+  }
+
   // "(no reply)": the model decided there is nothing to say — a reaction taken
   // back, a sticker after the deal. Handled, and nothing is sent.
   if (/^\(?\s*no reply\s*\)?\.?$/i.test(reply)) return { handled: true, reply: null, paused: false };
@@ -437,6 +457,50 @@ function approvalThisTurn(messages) {
     if (/"sentForApproval"\s*:\s*true|"sentToAccountant"\s*:\s*true|"paymentDue"\s*:\s*true|"requestId"\s*:\s*"(WA|ORD|DSC|PAY)-|"done"\s*:\s*"sent_for_review"/.test(text)) return true;
   }
   return false;
+}
+
+// "account approval mein hai", "under approval", "create hone ki process mein
+// hai" — said about their ACCOUNT, as a thing already happening. ("Approval ke
+// baad khulega" is the future and true while the form is open, so it passes.) (An order waiting on approval is said
+// in other words, and is not judged here.)
+const ACCOUNT_PENDING =
+  /(approval\s*(mein|me|main|pe|par)\s*(hai|h|he)\b|under\s+approval|pending\s+(for\s+)?approval|awaiting\s+approval|approval\s+pending|process\s+(mein|me|main)\s+(hai|h)\b|create\s+hone\s+ki\s+process)/i;
+const ABOUT_ACCOUNT = /\b(account|khata|registration|register|request\s*id)\b/i;
+function claimsAccountPending(reply) {
+  const s = String(reply || '');
+  return ACCOUNT_PENDING.test(s) && ABOUT_ACCOUNT.test(s);
+}
+function accountFiled(chatId) {
+  try {
+    return Boolean(chatId && require('../core/customerCreate').parkedFor(chatId));
+  } catch (_) {
+    return true; // cannot tell: never block on a failed lookup
+  }
+}
+
+// Reference ids in a reply: our own kinds (WA-, ORD-, DSC-, PAY-) and the
+// shapes a model invents for them (ACQ-84920, REQ-1234, Ref: AB12345), and
+// any code written right after "request id" / "ref" / "ticket".
+const ID_KNOWN_KIND = /\b(?:WA|ORD|DSC|PAY|ACQ|REQ|REF|TKT|TCK|APP|APR|CUS|ACC)-[A-Z0-9]*\d[A-Z0-9]*\b/gi;
+const ID_AFTER_WORD = /\b(?:request|req|ref|reference|ticket|application|approval)\s*(?:id|no\.?|number|#)?\s*[:#-]?\s*\(?\s*([A-Z]{1,6}[-/]?[A-Z0-9]*\d[A-Z0-9-]*)/gi;
+function inventedIds(reply, messages, chatId) {
+  const text = String(reply || '');
+  const found = new Set();
+  for (const m of text.matchAll(ID_KNOWN_KIND)) found.add(m[0].toUpperCase());
+  for (const m of text.matchAll(ID_AFTER_WORD)) found.add(m[1].toUpperCase());
+  if (!found.size) return [];
+  let known = '';
+  for (const msg of messages || []) {
+    if ((msg.getType ? msg.getType() : '') === 'tool') known += '\n' + textOf(msg);
+  }
+  try {
+    const filed = chatId && require('../core/customerCreate').parkedFor(chatId);
+    if (filed) known += '\n' + filed.requestId;
+  } catch (_) {
+    /* a lookup that fails only means fewer ids are vouched for */
+  }
+  const flat = known.toUpperCase().replace(/[\s-]/g, '');
+  return [...found].filter((id) => !flat.includes(id.replace(/[\s-]/g, '')));
 }
 
 // Gemini returns content as parts when it feels like it.
@@ -472,4 +536,4 @@ function textOf(msg) {
 
 const isGreetingOnly = (text) => GREETING_ONLY.test(String(text || ''));
 
-module.exports = { handle, resume, followUp, warmUp, enabled, isGreetingOnly, lastFailure: () => lastFailure, TOOLS, _toolIndex: toolIndex, _threadOf: threadOf, _freshOnGreeting: freshOnGreeting, _markPaused: markPaused, _sessions: sessions, _build: build, _inventedMoney: inventedMoney, _claimsSentForApproval: claimsSentForApproval, _approvalThisTurn: approvalThisTurn };
+module.exports = { handle, resume, followUp, warmUp, enabled, isGreetingOnly, lastFailure: () => lastFailure, TOOLS, _toolIndex: toolIndex, _threadOf: threadOf, _freshOnGreeting: freshOnGreeting, _markPaused: markPaused, _sessions: sessions, _build: build, _inventedMoney: inventedMoney, _claimsSentForApproval: claimsSentForApproval, _approvalThisTurn: approvalThisTurn, _inventedIds: inventedIds, _claimsAccountPending: claimsAccountPending };

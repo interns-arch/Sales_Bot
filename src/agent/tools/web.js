@@ -246,6 +246,17 @@ const identifyPartFromPhoto = tool(
     const ctx = require('../context').contextFrom(cfg);
     const photo = ctx.chatId ? require('../incoming').heldPhoto(ctx.chatId) : null;
     if (!photo) return JSON.stringify({ found: false, why: 'there is no recent photo in this chat' });
+    // THE SHOP PHOTO IS NOT A PART (1 Oct, live: Gupta Motor Parts' shop
+    // fronts were searched for here and sent to the specialist as parts).
+    const waiting = ctx.chatId ? require('../../core/customerCreate').waitingFor(ctx.chatId) : null;
+    if (waiting && waiting.type === 'photo') {
+      store.log('agent', `${ctx.chatId}: identify_part_from_photo refused — the account form is waiting for the shop photo`);
+      return JSON.stringify({
+        found: false,
+        notAPart: true,
+        why: 'The account form is waiting for a photo of the SHOP FRONT; this photo is that, not a part. Call account_form with action "answer" for it. Do not ask a person about it.',
+      });
+    }
     if (!config.gemini || !config.gemini.apiKey) {
       return JSON.stringify({ found: false, why: 'web search is not configured', askAPerson: true });
     }

@@ -3282,6 +3282,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   // photo, document, voice note — into facts (pipeline/media.readForAgent,
   // which answers nothing), and give the whole thing to the agent.
   async answerCustomer(m, reply, t) {
+    const formTook = await this.answerFormMedia(m, reply, t);
+    if (formTook !== null) return formTook;
     const read = await readForAgent(this, m);
     let text = String(read.text || '').trim();
     // "26300_02752 40 pcs", "16510m68k10.48 pcs" — straightened out the same
@@ -3299,6 +3301,80 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     // so nothing is answered out of order.
     if (albums.has(m.chatId)) await this.flushAlbum(m.chatId);
     return this.answerRead(m, text, att, reply, t);
+  }
+
+  // AN OPEN ACCOUNT FORM TAKES ITS PHOTO AND PIN DIRECTLY — never through the
+  // model. 1 Oct, live (Gupta Motor Parts, 919039686814): the form asked for
+  // the shop photo, the customer sent two GPS-stamped shop fronts, and the
+  // agent called identify_part_from_photo on both — they went to the
+  // specialist as parts, the form never finished, nothing reached the Sales
+  // Head, and the agent then told the customer a made-up request id was
+  // "with the Sales Head". Which tool a picture goes to is not the model's
+  // call while a form is waiting for one.
+  //   * a photo or a pin at the photo / location / GST step: the form's own
+  //     answer (it checks the shop, reads the GPS stamp, reads a GST
+  //     certificate);
+  //   * a shop-front photo at any other step: kept as the shop photo now, and
+  //     the question they are on is asked again;
+  //   * something WhatsApp could not show us: the same question again —
+  //     never a person (it was escalation #99 that day).
+  // Anything else, and anything the form says is not its answer, goes on to
+  // the agent exactly as before (null).
+  async answerFormMedia(m, reply, t) {
+    const field = customerCreate.waitingFor(m.chatId);
+    const image = Boolean(m.mediaBase64 && /^image\//.test(m.mediaMime || ''));
+    if (!field) {
+      // The form is filed and with the Sales Head; one more shop front sent
+      // after it is still not a part. Looked at only for a chat with a request
+      // from the last day, and only a shop is answered here.
+      const filed = image && customerCreate.parkedFor(m.chatId);
+      if (!filed || Date.now() - (filed.at || 0) > 24 * 60 * 60 * 1000) return null;
+      const look = await require('../core/ai').readShopPhoto(m.mediaBase64, m.mediaMime).catch(() => null);
+      if (!look || !look.isShop) return null;
+      store.log(this.key, `${m.chatId}: a shop photo after ${filed.requestId} was filed - not read as a part`);
+      return reply(
+        t(
+          `We already have your shop photo, thank you. Your account request (${filed.requestId}) is with our Sales Head; you will hear as soon as it is open.`,
+          `Shop ki photo hamare paas aa chuki hai, shukriya. Aapki account request (${filed.requestId}) Sales Head ke paas hai — account khulte hi bata dunga.`,
+        ),
+      );
+    }
+    const pin = Boolean(m.location && Number.isFinite(Number(m.location.lat)));
+    const said = String(m.body || '').trim();
+
+    if (m.unsupported && !said) {
+      store.log(this.key, `${m.chatId}: a message WhatsApp could not show us, while the form waits for ${field.key} - asked again`);
+      return reply(
+        t(
+          `That message did not come through to us. ${field.ask[1]}`,
+          `Aapka pichhla message hum tak nahi pahuncha. ${field.ask[1]}`,
+        ),
+      );
+    }
+
+    if ((image && ['photo', 'location', 'gst'].includes(field.type)) || (pin && field.type === 'location')) {
+      // A photo is still held, so a question about it later can carry it.
+      if (image) require('../agent/incoming').holdPhoto(m.chatId, { base64: m.mediaBase64, mime: m.mediaMime });
+      const step = await customerCreate.answer(m.chatId, { ...m, mediaType: image ? 'image' : 'location' }, said, t);
+      if (!step) return null;
+      store.log(this.key, `${m.chatId}: ${image ? 'photo' : 'location'} went straight to the account form (${field.key})`);
+      if (step.done) return this.finishNewCustomer(m, step.form, reply, t);
+      if (step.review) return this.reviewNewCustomer(m, step, reply, t);
+      return reply(step.reply);
+    }
+
+    if (image) {
+      const early = await customerCreate.takeEarlyShopPhoto(m.chatId, m);
+      if (!early) return null;
+      if (early.already) store.log(this.key, `${m.chatId}: another shop photo while the form waits for ${field.key} - the form has one already`);
+      return reply(
+        t(
+          `${early.already ? 'We already have the shop photo' : 'Got the shop photo' + (early.located ? ' (with its location)' : '')}, thank you.\n\n${field.ask[1]}`,
+          `${early.already ? 'Shop ki photo mil chuki hai' : 'Shop ki photo mil gayi' + (early.located ? ' (location bhi)' : '')}, shukriya.\n\n${field.ask[1]}`,
+        ),
+      );
+    }
+    return null;
   }
 
   // One photo into the chat's album; the timer restarts with each.

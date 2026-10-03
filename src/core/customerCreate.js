@@ -383,6 +383,45 @@ function cancel(chatId) {
   open.delete(chatId);
 }
 
+// The question an open form is waiting on, or null.
+function waitingFor(chatId) {
+  const form = pending(chatId);
+  return form ? fieldAt(form.idx) : null;
+}
+
+// The account request this chat has with the Sales Head, if any — so the
+// agent can say its real id, and never one of its own making.
+function parkedFor(chatId) {
+  for (const [id, req] of awaiting.entries()) {
+    if (req && req.chatId === chatId) return { requestId: id, name: (req.answers && req.answers.name) || null, at: req.at };
+  }
+  return null;
+}
+
+// THE SHOP PHOTO, SENT BEFORE IT WAS ASKED FOR (1 Oct, live: Gupta Motor
+// Parts). A photo that arrives while the form is on another question is
+// looked at once: a shop front with its board is kept as the shop photo —
+// and its GPS stamp as the location — so the form never asks for it again
+// and it is never read as a picture of a part. Anything else is not the
+// form's, and null says so.
+async function takeEarlyShopPhoto(chatId, m) {
+  const form = pending(chatId);
+  if (!form || !m || !m.mediaBase64 || !/^image\//.test(m.mediaMime || '')) return null;
+  const look = await require('./ai').readShopPhoto(m.mediaBase64, m.mediaMime);
+  // A second shop front in the same burst (customers send two or three):
+  // the form already has one; this one is not a part either.
+  if (form.answers.shopPhoto) return look && look.isShop ? { form, already: true, located: form.answers.lat !== undefined } : null;
+  if (!look || !look.isShop || !look.hasBanner) return null;
+  if (look.bannerText) form.answers.bannerText = look.bannerText;
+  takeStampedGps(form, look);
+  form.answers.shopPhoto = { mime: m.mediaMime, bytes: m.mediaBase64.length };
+  form._photo = m.mediaBase64;
+  form.at = Date.now();
+  open.set(chatId, form);
+  store.log('create', `${chatId}: shop photo taken early, at ${(fieldAt(form.idx) || {}).key}${form.answers.lat !== undefined ? ' (with its location)' : ''}`);
+  return { form, located: form.answers.lat !== undefined };
+}
+
 function fieldAt(i) {
   return FIELDS[i] || null;
 }
@@ -1310,6 +1349,9 @@ module.exports = {
   answer,
   pending,
   cancel,
+  waitingFor,
+  parkedFor,
+  takeEarlyShopPhoto,
   summary,
   reviewSummary,
   resumeWithoutGst,

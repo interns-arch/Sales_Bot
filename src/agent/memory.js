@@ -339,8 +339,18 @@ function contextMiddleware({ createMiddleware, z }) {
         form
           ? 'ACCOUNT FORM OPEN: this customer is part-way through opening an account' +
             (form.forSomeoneElse ? ' for someone else' : '') +
-            '. Unless they are plainly asking about something else, their message — or the photo or location they sent — answers the form\'s last question: call account_form with action "answer".'
-          : '',
+            '. Unless they are plainly asking about something else, their message — or the photo or location they sent — answers the form\'s last question: call account_form with action "answer".' +
+            (() => {
+              const f = require('../core/customerCreate').waitingFor(chatId);
+              return f ? ' It is waiting for: ' + f.key + (f.type === 'photo' ? ' (a photo of the SHOP FRONT — a photo they send now is that, never a part to identify)' : '') + '.' : '';
+            })() +
+            ' NOTHING has been sent for approval yet and there is NO request id: never say it went to the Sales Head, and never give an id.'
+          : (() => {
+              const filed = chatId ? require('../core/customerCreate').parkedFor(chatId) : null;
+              return filed
+                ? 'ACCOUNT REQUEST FILED: their account request ' + filed.requestId + (filed.name ? ' (' + filed.name + ')' : '') + ' is with the Sales Head, not yet approved. That is its only id. Nothing can go into a cart until it is approved.'
+                : '';
+            })(),
         st.notes || registered
           ? 'WHAT WE KNOW ABOUT THIS CUSTOMER (background; the tools and the live cart win if they disagree):\n' +
             [registered ? 'Registered with us as ' + registered + '.' : '', st.notes || ''].filter(Boolean).join('\n')

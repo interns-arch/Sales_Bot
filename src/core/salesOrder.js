@@ -1955,8 +1955,26 @@ async function handle(bot, m, text, reply, t) {
     return reply(t('Which one?\n' + listed, 'Kaunsa wala?\n' + listed));
   }
 
+  // 2a. A DESK REQUEST while "Order isi customer ke liye hai?" waits (3 Oct,
+  //     live, 7355374975: "Kalra motors", then "Signed copy" and "Signed bill
+  //     chahiye" each got the order question back and no bill). A signed bill,
+  //     a challan, a track or a bill-status ask is answered — for the customer
+  //     on the card when it names none — and the order question is closed.
+  const deskBypass =
+    s &&
+    s.stage === 'choose' &&
+    (() => {
+      const d = lookup.parseDesk(text);
+      if (!d) return false;
+      if (s.candidates.length === 1) rememberLookedUp(m.chatId, s.candidates[0]);
+      else if (!(d.orderId || d.name)) return false; // several shown, none named: still "which one?"
+      clear(m.chatId);
+      store.log('sales', m.from + ' asked ' + d.kind + ' while the order question waited — answered, question closed');
+      return true;
+    })();
+
   // 2. Picking the customer.
-  if (s && s.stage === 'choose') {
+  if (s && s.stage === 'choose' && !deskBypass) {
     const pick = readChoice(text, s.candidates.length);
     if (pick === 'no') {
       clear(m.chatId);
@@ -1999,7 +2017,9 @@ async function handle(bot, m, text, reply, t) {
     // With a real list open, a name-like reply is a new search; with one card
     // shown, only a customer's exact name is ("swift headlight" after a card
     // is not a customer).
-    if (!parseOrderFor(text) && !lookup.parse(text)) {
+    // A desk request ("signed copy") with several customers shown is not a
+    // customer's name: it gets "which one first?" below, not a name search.
+    if (!parseOrderFor(text) && !lookup.parse(text) && !lookup.parseDesk(text)) {
       const nm = nameAsked(text) || (s.candidates.length > 1 && looksLikeName(text) ? text : await bareName(text));
       if (nm) return searchByName(m, nm, s.items || null, reply, t);
     }
@@ -2128,7 +2148,10 @@ async function handle(bot, m, text, reply, t) {
     if (desk.kind === 'pod') return lookup.sendPod(bot, m, desk.orderId, reply, t);
     if (desk.kind === 'podByName') {
       const inHand = activeCustomer(m.chatId);
-      const name = desk.name || (inHand && inHand.name) || null;
+      // ...or the customer just looked up ("check customer Kalra", then
+      // "signed bill"), who has no order open.
+      const seen = lastLookedUp(m.chatId);
+      const name = desk.name || (inHand && inHand.name) || (seen && seen.name) || null;
       if (!name) return reply(t('Whose signed bill? Send the order number ("1689 ka signed bill") or the customer\'s name.', 'Kiska signed bill? Order number ("1689 ka signed bill") ya customer ka naam bhejiye.'));
       return lookup.sendPodByName(bot, m, name, reply, t);
     }

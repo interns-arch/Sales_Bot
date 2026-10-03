@@ -7430,6 +7430,10 @@ async function main() {
     check('no search yet: the expert is held back — search first', !ph84.mayEscalate('sim-919000000849').ok && /find_part/.test(ph84.mayEscalate('sim-919000000849').why));
     check('the search found nothing: the expert may be asked', ph84.mayEscalate('sim-919000000843').ok);
     check('the search found something: held back until the customer has seen it', !ph84.mayEscalate('sim-919000000842').ok && /check_stock_and_price/.test(ph84.mayEscalate('sim-919000000842').why));
+    // A real reply comes after the search, never in the same millisecond; the
+    // gate counts only what comes after (a "nahi" in the very message that
+    // started the search is not a rejection of its result).
+    await new Promise((r) => setTimeout(r, 5));
     conv84.record('sim-919000000842', 'customer', 'kitne ka hai?');
     check('...a reply that is not a "no" does not open the way', !ph84.mayEscalate('sim-919000000842').ok);
     conv84.record('sim-919000000842', 'customer', 'nahi ye wala nahi hai, dusra chahiye');
@@ -7567,6 +7571,32 @@ async function main() {
       customer.transport.outbox.length = 0;
       await say87('1689 ka bill');
       check('...while "1689 ka bill" is still the ordinary invoice, not the signed copy', !to87().some((o) => o.document && /Signed bill/.test(o.text)));
+
+      // ---- 3 Oct, live (7355374975): a customer looked up, the desk asks
+      // "Order isi customer ke liye hai?", and "Signed copy" got that question
+      // back instead of the bill.
+      portal.setMockCustomers([{ id: 265, name: 'Kalra Motors', phone: '9910561996', mobile: '9910561996' }]);
+      portal.recentOrders = ((was) => {
+        const fn = async () => [{ order_id: 1689, customer_name: 'Kalra Motors', order_date: '2026-10-02T10:00:00' }];
+        fn.was = was;
+        return fn;
+      })(portal.recentOrders);
+      customer.transport.outbox.length = 0;
+      await say87('9910561996');
+      // Two accounts answer here: "Signed copy" first asks which, not a name search.
+      await say87('Signed copy');
+      check('...with two customers shown, a desk request asks which one first — it is not searched as a name', !/No customer called/.test(to87().map((o) => o.text).join(' ')) && /kaunsa customer|Which customer first/i.test(to87().map((o) => o.text).join(' ')), JSON.stringify(to87().map((o) => o.text)).slice(0, 300));
+      // Shubham's own steps: a fresh start, the customer looked up by name, the
+      // card with "Order isi customer ke liye hai?", then "Signed copy".
+      await say87('hi');
+      customer.transport.outbox.length = 0;
+      await say87('check customer Kalra Motors');
+      const asked87 = to87().map((o) => o.text).join(' ');
+      customer.transport.outbox.length = 0;
+      await say87('Signed copy');
+      const sc87 = to87().find((o) => o.document);
+      check('with "Order isi customer ke liye hai?" waiting, "Signed copy" sends the signed bill of the customer on the card', /Order isi customer ke liye hai|Is the order for this customer/.test(asked87) && Boolean(sc87) && /order 1689/.test(sc87.text), JSON.stringify(to87().map((o) => o.text)).slice(0, 400));
+      portal.recentOrders = portal.recentOrders.was;
 
       // ---- the customer, their own order only ----
       portal.order = async (id) => (String(id) === '1689' ? { order_id: 1689, customer_name: 'Mock Customer', buyer_phone: '9000000872' } : { order_id: Number(id), customer_name: 'Someone Else', buyer_phone: '9999999999' });

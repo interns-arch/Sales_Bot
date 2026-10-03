@@ -7261,13 +7261,15 @@ async function main() {
           if (/productVariants/.test(b.query) && b.variables.q === 'sku:J95259950') {
             return res82({ data: { productVariants: { nodes: [
               { sku: 'J95259950A', product: { title: 'WRONG PART', featuredMedia: { preview: { image: { url: 'https://cdn.shopify.com/s/wrong.jpg' } } } } },
-              { sku: 'J95259950', product: { title: 'SHOCK ABSORBER | CHEVROLET BEAT | #J95259950', featuredMedia: { preview: { image: { url: 'https://cdn.shopify.com/s/beat-shock.jpg', altText: 'rear shock' } } } } },
+              // Three photos: the featured one (listed again in media — sent once), a
+              // video (no image — skipped), a side view and the box.
+              { sku: 'J95259950', product: { title: 'SHOCK ABSORBER | CHEVROLET BEAT | #J95259950', featuredMedia: { preview: { image: { url: 'https://cdn.shopify.com/s/beat-shock.jpg', altText: 'rear shock' } } }, media: { nodes: [{ image: { url: 'https://cdn.shopify.com/s/beat-shock.jpg?v=2' } }, {}, { image: { url: 'https://cdn.shopify.com/s/beat-shock-side.jpg' } }, { image: { url: 'https://cdn.shopify.com/s/beat-shock-box.jpg' } }] } } },
             ] } } });
           }
           if (/productVariants/.test(b.query)) return res82({ data: { productVariants: { nodes: [] } } });
           return res82({ data: { products: { nodes: [] } } });
         }
-        if (/^https:\/\/cdn\.shopify\.com\/s\/beat-shock\.jpg/.test(u)) return res82('', { type: 'image/jpeg' });
+        if (/^https:\/\/cdn\.shopify\.com\/s\/beat-shock(-side|-box)?\.jpg/.test(u)) return res82('', { type: 'image/jpeg' });
         return res82('', { status: 404 });
       };
       try {
@@ -7276,7 +7278,8 @@ async function main() {
         const shown82 = JSON.parse(await web82.shopifyImage.invoke({ partNumbers: ['J95259950', 'NOSUCHPART1'] }, cfg82(CHAT82)));
         const sent82 = customer.transport.outbox.filter((o) => String(o.to).includes('919000000822'));
         check('shopify_image mints a token from the client ID and secret (client-credentials grant)', tokens82.length === 1 && /grant_type=client_credentials/.test(tokens82[0]) && /client_id=cid82/.test(tokens82[0]) && gql82.every((t) => t === 'shpat_fresh_1'), JSON.stringify(tokens82));
-        check('...finds the product by its exact SKU and sends its photo, captioned with the part number', JSON.stringify(shown82.shown) === '["J95259950"]' && sent82.length === 1 && /J95259950 — SHOCK ABSORBER/.test(JSON.stringify(sent82[0])) && !/WRONG PART/.test(JSON.stringify(sent82)), JSON.stringify(sent82).slice(0, 300));
+        check('...finds the product by its exact SKU and sends ALL its photos, the first captioned with the part number', JSON.stringify(shown82.shown) === '["J95259950"]' && sent82.length === 3 && /^J95259950 — SHOCK ABSORBER.*\(1\/3\)$/.test(sent82[0].text) && sent82[1].text === 'J95259950 (2/3)' && sent82[2].text === 'J95259950 (3/3)' && !/WRONG PART/.test(JSON.stringify(sent82)), JSON.stringify(sent82.map((o) => o.text)));
+        check('...each photo once — the featured one listed again is not repeated, and a video is skipped', sent82.length === 3);
         check('...and says plainly which part has no photo', JSON.stringify(shown82.noImage) === '["NOSUCHPART1"]');
         customer.transport.outbox.length = 0;
         const again82 = JSON.parse(await web82.shopifyImage.invoke({ partNumbers: ['J95259950'] }, cfg82(CHAT82)));
@@ -7301,7 +7304,7 @@ async function main() {
         customer.transport.outbox.length = 0;
         const stock82 = JSON.parse(await commerce82.checkStockAndPrice.invoke({ partNumbers: ['J95259950'] }, cfg82('sim-919000000826')));
         const pics82 = customer.transport.outbox.filter((o) => String(o.to).includes('919000000826'));
-        check('check_stock_and_price sends the product photo with the result, by itself', JSON.stringify(stock82.productPhotosSent) === '["J95259950"]' && pics82.length === 1 && /J95259950/.test(JSON.stringify(pics82[0])) && stock82.parts.length === 1, JSON.stringify(stock82).slice(0, 300));
+        check('check_stock_and_price sends the product photos with the result, by itself — all of them', JSON.stringify(stock82.productPhotosSent) === '["J95259950"]' && pics82.length === 3 && /J95259950/.test(JSON.stringify(pics82[0])) && stock82.parts.length === 1, JSON.stringify(stock82).slice(0, 300));
         check('...and tells the model the photo is already there, so it does not send it again', /already in the chat/.test(stock82.photoNote || ''));
         customer.transport.outbox.length = 0;
         const list82 = JSON.parse(await commerce82.checkStockAndPrice.invoke({ partNumbers: ['J95259950', '16510M65L10', '13780M68P01', '57300M55R03'] }, cfg82('sim-919000000827')));

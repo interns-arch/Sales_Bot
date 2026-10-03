@@ -536,4 +536,26 @@ async function photo(partNo, { fetchImpl = fetch, width = 512 } = {}) {
   }
 }
 
-module.exports = { refresh, ensureFresh, byPart, search, photo, stats, key, parseSitemap, readTitle, readBulk, tokens, shopifyReady, BULK_QUERY, _use: use, _file: file };
+// EVERY website photo of a part (founder, 3 Oct: "all images of that part"):
+// the first from the disk cache like photo(), the rest fetched as they are.
+// -> [{ buffer, mime }]
+async function photos(partNo, { fetchImpl = fetch, width = 512 } = {}) {
+  const p = byPart(partNo);
+  if (!p || !p.images.length) return [];
+  const first = await photo(partNo, { fetchImpl, width });
+  const rest = await Promise.all(
+    p.images.slice(1).map(async (src) => {
+      try {
+        const r = await fetchImpl(src + (src.includes('?') ? '&' : '?') + 'width=' + width, { signal: AbortSignal.timeout(20000) });
+        if (!r.ok) return null;
+        const mime = String(r.headers.get('content-type') || 'image/jpeg').split(';')[0];
+        return /^image\//.test(mime) ? { buffer: Buffer.from(await r.arrayBuffer()), mime } : null;
+      } catch (_) {
+        return null;
+      }
+    }),
+  );
+  return [first, ...rest].filter(Boolean);
+}
+
+module.exports = { refresh, ensureFresh, byPart, search, photo, photos, stats, key, parseSitemap, readTitle, readBulk, tokens, shopifyReady, BULK_QUERY, _use: use, _file: file };

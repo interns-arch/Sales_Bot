@@ -69,10 +69,15 @@ async function graphql(token, query, variables, fetchImpl = fetch) {
   return j.data;
 }
 
-// A product's first photo, from its featured media, else its first media.
+// EVERY photo of a product (founder, 3 Oct: "it should give all image in the
+// shopify image tool"): the featured one first, then the rest of its images,
+// in the order the store shows them. Videos and 3D models are not photos.
+// "All images of that part" (founder, 3 Oct) — fifty is every photo any of
+// our listings has; it is only a guard against a listing gone wrong.
+const MAX_PER_PART = 50;
 const PRODUCT_FIELDS = `title handle
   featuredMedia { preview { image { url altText } } }
-  media(first: 1) { nodes { preview { image { url altText } } } }`;
+  media(first: ${MAX_PER_PART}) { nodes { ... on MediaImage { image { url altText } } } }`;
 
 const BY_SKU = `query($q: String!) {
   productVariants(first: 10, query: $q) { nodes { sku product { ${PRODUCT_FIELDS} } } }
@@ -83,13 +88,18 @@ const BY_TEXT = `query($q: String!) {
   products(first: 10, query: $q) { nodes { ${PRODUCT_FIELDS} variants(first: 5) { nodes { sku } } } }
 }`;
 
-function imageOf(product) {
-  if (!product) return null;
-  const f = product.featuredMedia && product.featuredMedia.preview && product.featuredMedia.preview.image;
-  const m = product.media && product.media.nodes && product.media.nodes[0] && product.media.nodes[0].preview && product.media.nodes[0].preview.image;
-  const img = (f && f.url && f) || (m && m.url && m) || null;
-  return img ? { url: img.url, alt: img.altText || null } : null;
+// -> [{ url, alt }], featured first, each once, at most MAX_PER_PART.
+function imagesOf(product) {
+  if (!product) return [];
+  const out = [];
+  const add = (img) => {
+    if (img && img.url && !out.some((o) => o.url.split('?')[0] === img.url.split('?')[0])) out.push({ url: img.url, alt: img.altText || null });
+  };
+  add(product.featuredMedia && product.featuredMedia.preview && product.featuredMedia.preview.image);
+  for (const n of (product.media && product.media.nodes) || []) add(n && n.image);
+  return out.slice(0, MAX_PER_PART);
 }
+const imageOf = (product) => imagesOf(product)[0] || null;
 
 // Shopify search is loose ("sku:J95259950" also finds J95259950A): only a
 // product whose SKU — or the "#PART" in its title — is this part counts.
@@ -108,8 +118,8 @@ async function findProduct(token, partNo, fetchImpl) {
   return null;
 }
 
-// The photo of each part number, from the store, with a token minted for
-// this call. -> [{ partNo, found, title, imageUrl, buffer, mime, why }]
+// Every photo of each part number, from the store, with ONE token minted for
+// this call. -> [{ partNo, found, title, photos: [{ buffer, mime, url, alt }], why }]
 async function images(partNumbers, { fetchImpl = fetch, width = 640 } = {}) {
   const list = [...new Set((partNumbers || []).map((p) => String(p || '').trim()).filter(Boolean))].slice(0, 3);
   if (!list.length) return [];
@@ -119,23 +129,37 @@ async function images(partNumbers, { fetchImpl = fetch, width = 640 } = {}) {
   for (const partNo of list) {
     try {
       const product = await findProduct(token, partNo, fetchImpl);
-      const img = imageOf(product);
-      if (!img) {
+      const wanted = imagesOf(product);
+      if (!wanted.length) {
         out.push({ partNo, found: false, why: 'no photo of this part on our store' });
         continue;
       }
-      const src = img.url + (img.url.includes('?') ? '&' : '?') + 'width=' + width;
-      const r = await fetchImpl(src, { signal: AbortSignal.timeout(20000) });
-      if (!r.ok) throw new Error('image HTTP ' + r.status);
-      const mime = String(r.headers.get('content-type') || 'image/jpeg').split(';')[0];
-      if (!/^image\//.test(mime)) throw new Error('not an image: ' + mime);
-      out.push({ partNo, found: true, title: product.title || null, alt: img.alt, imageUrl: img.url, buffer: Buffer.from(await r.arrayBuffer()), mime });
+      // All of them at once; one that will not download is left out, not fatal.
+      const got = await Promise.all(
+        wanted.map(async (img) => {
+          try {
+            const r = await fetchImpl(img.url + (img.url.includes('?') ? '&' : '?') + 'width=' + width, { signal: AbortSignal.timeout(20000) });
+            if (!r.ok) return null;
+            const mime = String(r.headers.get('content-type') || 'image/jpeg').split(';')[0];
+            if (!/^image\//.test(mime)) return null;
+            return { buffer: Buffer.from(await r.arrayBuffer()), mime, url: img.url, alt: img.alt };
+          } catch (_) {
+            return null;
+          }
+        }),
+      );
+      const photos = got.filter(Boolean);
+      if (!photos.length) {
+        out.push({ partNo, found: false, why: 'its photos could not be downloaded' });
+        continue;
+      }
+      out.push({ partNo, found: true, title: product.title || null, photos });
     } catch (e) {
       out.push({ partNo, found: false, why: String((e && e.message) || e).slice(0, 120) });
     }
   }
-  store.log('shopify', `image lookup (fresh token) for ${list.join(', ')}: ${out.filter((o) => o.found).length} found`);
+  store.log('shopify', `image lookup (fresh token) for ${list.join(', ')}: ${out.filter((o) => o.found).map((o) => o.partNo + ' x' + o.photos.length).join(', ') || 'none found'}`);
   return out;
 }
 
-module.exports = { ready, mintToken, images, key, _imageOf: imageOf };
+module.exports = { ready, mintToken, images, key, MAX_PER_PART, _imageOf: imageOf, _imagesOf: imagesOf };

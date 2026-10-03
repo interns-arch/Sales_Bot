@@ -371,33 +371,46 @@ async function sendProductImages(cfg, partNumbers, { force = false } = {}) {
   }
   const shown = [];
   const noImage = [];
+  const photoCount = {};
   for (const p of want) {
-    let img = live.find((r) => r.found && shopify.key(r.partNo) === shopify.key(p));
-    let caption = null;
-    if (img) caption = `${p} — ${img.title || ''}`.trim();
-    else {
+    // EVERY photo the store has of it (founder, 3 Oct: "it should give all
+    // image in the shopify image tool"), featured first, up to ten. The first
+    // carries the part number and title; the rest are numbered "2/4"…
+    const hit = live.find((r) => r.found && shopify.key(r.partNo) === shopify.key(p));
+    let photos = hit ? hit.photos : [];
+    let title = hit ? `${p} — ${hit.title || ''}`.trim() : null;
+    if (!photos.length) {
+      // Not on the store: every photo our website copy has of it.
       const c = siteCatalog.byPart(p);
-      const ph = c ? await siteCatalog.photo(c.partNo) : null;
-      if (ph) {
-        img = { buffer: ph.buffer, mime: ph.mime };
-        caption = `${c.partNo} — ${c.name || ''}${c.vehicle ? ' (' + c.vehicle + ')' : ''}`.trim();
+      const phs = c ? await siteCatalog.photos(c.partNo) : [];
+      if (phs.length) {
+        photos = phs;
+        title = `${c.partNo} — ${c.name || ''}${c.vehicle ? ' (' + c.vehicle + ')' : ''}`.trim();
       }
     }
-    if (!img) {
+    if (!photos.length) {
       noImage.push(p);
       continue;
     }
-    try {
-      await bot.transport.sendImage(ctx.chatId, img.buffer, img.mime, caption);
+    let sent = 0;
+    for (let i = 0; i < photos.length; i++) {
+      const n = photos.length;
+      const caption = i === 0 ? (n > 1 ? `${title} (1/${n})` : title) : `${p} (${i + 1}/${n})`;
+      try {
+        await bot.transport.sendImage(ctx.chatId, photos[i].buffer, photos[i].mime, caption);
+        sent++;
+      } catch (e) {
+        store.log('agent', `${ctx.chatId}: photo ${i + 1} of ${p} could not be sent: ${String((e && e.message) || e).slice(0, 80)}`);
+      }
+    }
+    if (sent) {
       seen.set(shopify.key(p), Date.now());
       shown.push(p);
-    } catch (e) {
-      store.log('agent', `${ctx.chatId}: photo of ${p} could not be sent: ${String((e && e.message) || e).slice(0, 80)}`);
-      noImage.push(p);
-    }
+      photoCount[p] = sent;
+    } else noImage.push(p);
   }
-  store.log('agent', `${ctx.chatId}: product photos -> shown ${shown.join(', ') || '-'}${noImage.length ? '; no image for ' + noImage.join(', ') : ''}${alreadyShown.length ? '; already shown ' + alreadyShown.join(', ') : ''}`);
-  return { shown, noImage, alreadyShown };
+  store.log('agent', `${ctx.chatId}: product photos -> shown ${shown.map((p) => p + ' x' + photoCount[p]).join(', ') || '-'}${noImage.length ? '; no image for ' + noImage.join(', ') : ''}${alreadyShown.length ? '; already shown ' + alreadyShown.join(', ') : ''}`);
+  return { shown, noImage, alreadyShown, photoCount };
 }
 
 const shopifyImage = tool(

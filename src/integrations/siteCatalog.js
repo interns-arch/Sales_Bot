@@ -202,51 +202,105 @@ async function adminGraphql(query, variables, fetchImpl, token) {
   return j.data;
 }
 
-// The bulk file -> catalogue items. Two passes: Shopify does not promise a
-// child line comes after its parent.
-function readBulk(jsonl) {
-  const rows = [];
-  for (const line of String(jsonl || '').split('\n')) {
-    if (!line.trim()) continue;
-    try {
-      rows.push(JSON.parse(line));
-    } catch (_) {
-      /* a torn line is skipped, not fatal */
-    }
-  }
-  const products = new Map();
-  for (const o of rows) if (!o.__parentId && o.id) products.set(o.id, { title: o.title || '', handle: o.handle || '', skus: [], images: [], alt: null });
-  for (const o of rows) {
-    const p = o.__parentId && products.get(o.__parentId);
-    if (!p) continue;
+// The bulk file, ONE LINE AT A TIME. The real one is big (3 Oct: past
+// 318,000 objects before it finished), so it is never held whole in memory —
+// each line is folded into the products as it arrives. Shopify does not
+// promise a child line comes after its parent, so a child that arrives first
+// waits in `early` until its parent does.
+function bulkAccumulator() {
+  const products = new Map(); // id -> { title, handle, skus, images, alt }
+  const early = new Map(); // parent id -> [child rows]
+  const attach = (p, o) => {
     if (Object.prototype.hasOwnProperty.call(o, 'sku')) {
       if (o.sku) p.skus.push(String(o.sku).trim());
     } else if (o.url) {
       if (p.images.length < 3) p.images.push(o.url);
-      if (!p.alt && o.altText) p.alt = String(o.altText);
+      if (!p.alt && o.altText) p.alt = String(o.altText).slice(0, 300);
     }
-  }
-  const base = site().baseUrl;
-  const items = [];
-  const seen = new Set();
-  for (const p of products.values()) {
-    if (!p.images.length) continue;
-    const t = readTitle(p.title);
-    // Every SKU on it, and the "#PART" in its title: one photo, every number
-    // it is sold under.
-    for (const pn of [...new Set([...p.skus, t.partNo].filter(Boolean))]) {
-      const k = key(pn);
-      if (!k || seen.has(k)) continue;
-      seen.add(k);
-      items.push({ p: pn, n: t.name || p.title || null, v: t.vehicle, i: p.images, c: p.alt ? p.alt.slice(0, 300) : null, u: p.handle ? base + '/products/' + p.handle : null });
-    }
-  }
-  return { products: products.size, items };
+  };
+  return {
+    line(text) {
+      if (!text || !text.trim()) return;
+      let o;
+      try {
+        o = JSON.parse(text);
+      } catch (_) {
+        return; // a torn line is skipped, not fatal
+      }
+      if (!o.__parentId) {
+        if (!o.id) return;
+        const p = { title: o.title || '', handle: o.handle || '', skus: [], images: [], alt: null };
+        products.set(o.id, p);
+        for (const c of early.get(o.id) || []) attach(p, c);
+        early.delete(o.id);
+        return;
+      }
+      const p = products.get(o.__parentId);
+      if (p) attach(p, o);
+      else {
+        // Only what attach() reads is kept for a child still waiting.
+        const keep = Object.prototype.hasOwnProperty.call(o, 'sku') ? { sku: o.sku } : o.url ? { url: o.url, altText: o.altText } : null;
+        if (!keep) return;
+        if (!early.has(o.__parentId)) early.set(o.__parentId, []);
+        early.get(o.__parentId).push(keep);
+      }
+    },
+    finish() {
+      const base = site().baseUrl;
+      const items = [];
+      const seen = new Set();
+      for (const p of products.values()) {
+        if (!p.images.length) continue;
+        const t = readTitle(p.title);
+        // Every SKU on it, and the "#PART" in its title: one photo, every
+        // number it is sold under.
+        for (const pn of [...new Set([...p.skus, t.partNo].filter(Boolean))]) {
+          const k = key(pn);
+          if (!k || seen.has(k)) continue;
+          seen.add(k);
+          items.push({ p: pn, n: t.name || p.title || null, v: t.vehicle, i: p.images, c: p.alt, u: p.handle ? base + '/products/' + p.handle : null });
+        }
+      }
+      return { products: products.size, items };
+    },
+  };
 }
 
-async function fromShopify(fetchImpl, { pollMs = 5000, maxWaitMs = 45 * 60 * 1000 } = {}) {
-  // One token for the whole bulk read: it lives 24 hours, the read minutes.
-  const token = await require('./shopify').mintToken(fetchImpl);
+// A whole bulk file at once (tests, and small stores).
+function readBulk(jsonl) {
+  const acc = bulkAccumulator();
+  for (const line of String(jsonl || '').split('\n')) acc.line(line);
+  return acc.finish();
+}
+
+// The download, streamed line by line where the response can stream.
+async function readBulkResponse(r) {
+  const acc = bulkAccumulator();
+  if (r.body && typeof r.body.getReader === 'function') {
+    const reader = r.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        acc.line(buf.slice(0, i));
+        buf = buf.slice(i + 1);
+      }
+    }
+    acc.line(buf + dec.decode());
+  } else {
+    for (const line of String(await r.text()).split('\n')) acc.line(line);
+  }
+  return acc.finish();
+}
+
+// Shopify allows one bulk query per app at a time. A restart in the middle of
+// one (a deploy, 3 Oct) used to ask for a second and be refused, leaving the
+// catalogue empty until the next day: the one already running is taken over.
+async function startOrAdoptBulk(fetchImpl, token) {
   const started = await adminGraphql(
     'mutation($q: String!) { bulkOperationRunQuery(query: $q) { bulkOperation { id status } userErrors { field message } } }',
     { q: BULK_QUERY },
@@ -254,10 +308,23 @@ async function fromShopify(fetchImpl, { pollMs = 5000, maxWaitMs = 45 * 60 * 100
     token,
   );
   const run = started && started.bulkOperationRunQuery;
-  if (!run || (run.userErrors && run.userErrors.length)) {
-    throw new Error('Shopify refused the bulk query: ' + ((run && run.userErrors) || []).map((e) => e.message).join('; '));
+  const errors = ((run && run.userErrors) || []).map((e) => e.message).join('; ');
+  if (run && run.bulkOperation && !errors) return run.bulkOperation.id;
+  if (/already in progress/i.test(errors)) {
+    const cur = await adminGraphql('{ currentBulkOperation { id status } }', {}, fetchImpl, token);
+    const op = cur && cur.currentBulkOperation;
+    if (op && op.id && ['CREATED', 'RUNNING'].includes(op.status)) {
+      store.log('site', `a Shopify bulk read was already running (${op.id}) — waiting for that one`);
+      return op.id;
+    }
   }
-  const id = run.bulkOperation.id;
+  throw new Error('Shopify refused the bulk query: ' + (errors || 'no reason given'));
+}
+
+async function fromShopify(fetchImpl, { pollMs = 15000, maxWaitMs = 3 * 60 * 60 * 1000 } = {}) {
+  // One token for the whole bulk read: it lives 24 hours, the read far less.
+  const token = await require('./shopify').mintToken(fetchImpl);
+  const id = await startOrAdoptBulk(fetchImpl, token);
   const t0 = Date.now();
   let op = null;
   for (;;) {
@@ -270,9 +337,10 @@ async function fromShopify(fetchImpl, { pollMs = 5000, maxWaitMs = 45 * 60 * 100
     if (Date.now() - t0 > maxWaitMs) throw new Error('the Shopify bulk operation was still running after ' + Math.round(maxWaitMs / 60000) + ' minutes');
   }
   if (!op.url) return { source: 'shopify', pages: 1, failed: 0, products: 0, items: [] }; // an empty store gives no file
-  const r = await fetchImpl(op.url, { signal: AbortSignal.timeout(10 * 60 * 1000) });
+  const r = await fetchImpl(op.url, { signal: AbortSignal.timeout(30 * 60 * 1000) });
   if (!r.ok) throw new Error('the Shopify bulk file could not be downloaded: HTTP ' + r.status);
-  const got = readBulk(await r.text());
+  const got = await readBulkResponse(r);
+  store.log('site', `Shopify bulk file read: ${op.objectCount || '?'} objects, ${got.products} products, ${got.items.length} part numbers with a photo`);
   return { source: 'shopify', pages: 1, failed: 0, ...got };
 }
 

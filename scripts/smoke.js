@@ -7174,6 +7174,38 @@ async function main() {
       const r82b = await sc82.refresh({ fetchImpl: fetchShop82, pollMs: 1 });
       check('the Shopify app is asked with its token, through a bulk operation that is waited for', asked82[0].token === 'shpat_test' && /bulkOperationRunQuery/.test(asked82[0].q) && asked82.length >= 3, JSON.stringify(asked82.map((a) => a.q.slice(0, 40))));
       check('...and the bulk file becomes the catalogue: SKUs with their photos, the unphotographed left out', r82b.source === 'shopify' && r82b.products === 4 && r82b.photographed === 3 && !sc82.byPart('6JM854949A9B9') && (sc82.byPart('41601M68P00') || {}).caption === 'Maruti Swift front shock absorber strut', JSON.stringify(r82b));
+      // A restart in the middle of a bulk read (3 Oct, a deploy): Shopify
+      // refuses a second one, so the one already running is taken over — and
+      // its file is read as a stream, a line at a time.
+      const adopt82 = [];
+      const r82c = await sc82.refresh({
+        pollMs: 1,
+        fetchImpl: async (u, opts) => {
+          if (/graphql\.json$/.test(u)) {
+            const q = JSON.parse(opts.body).query;
+            adopt82.push(q.replace(/\s+/g, ' ').slice(0, 40));
+            if (/bulkOperationRunQuery/.test(q)) return res82({ data: { bulkOperationRunQuery: { bulkOperation: null, userErrors: [{ field: null, message: 'A bulk query operation for this app and shop is already in progress: gid://shopify/BulkOperation/77.' }] } } });
+            if (/currentBulkOperation/.test(q)) return res82({ data: { currentBulkOperation: { id: 'gid://shopify/BulkOperation/77', status: 'RUNNING' } } });
+            return res82({ data: { node: { id: 'gid://shopify/BulkOperation/77', status: 'COMPLETED', objectCount: '11', url: 'https://storage.shopify.test/77.jsonl' } } });
+          }
+          if (/77\.jsonl$/.test(u)) {
+            // Delivered in uneven chunks that split lines, as a network does.
+            const bytes = Buffer.from(bulk82);
+            const cuts = [0, 37, 200, 201, 650, bytes.length];
+            const stream = new ReadableStream({
+              start(c) {
+                for (let i = 1; i < cuts.length; i++) c.enqueue(bytes.subarray(cuts[i - 1], cuts[i]));
+                c.close();
+              },
+            });
+            return { ok: true, status: 200, headers: { get: () => 'application/jsonl' }, body: stream, text: async () => { throw new Error('the bulk file must be streamed, not read whole'); } };
+          }
+          return res82('', { status: 404 });
+        },
+      });
+      check('a bulk read already running is taken over, not refused', adopt82.some((q) => /currentBulkOperation/.test(q)) && r82c.source === 'shopify', JSON.stringify(adopt82));
+      check('...and its file is read as a stream, lines split across chunks and all', r82c.photographed === 3 && (sc82.byPart('71109TSVK10') || {}).name === 'GARNISH', JSON.stringify(r82c));
+
       check('a search for a kind of part on a car finds that one first', (sc82.search({ words: 'rear shocker', vehicle: 'Beat' })[0] || {}).partNo === 'J95259950', JSON.stringify(sc82.search({ words: 'rear shocker', vehicle: 'Beat' })));
       check('...and a car it does not fit is not offered', !sc82.search({ words: 'shock absorber', vehicle: 'Beat' }).some((c) => c.partNo === '41601M68P00'));
 

@@ -7380,6 +7380,67 @@ async function main() {
     }
   }
 
+  // 3 Oct, founder: "it should search the part by itself (max 3 turns it should
+  // enable the web search if the bot is not able to understand ... (if the bot
+  // is not confident in first search it can skip the further searches)) it
+  // should ask the expert in the end ... if the user is not satisfy with the
+  // result". The web here is a stand-in; no Gemini is called.
+  console.log('\n[84] the bot hunts for a part itself — three rounds at most — and the expert is the last step');
+  {
+    const ph84 = require('../src/core/partHunt');
+    const conv84 = require('../src/core/conversation');
+    portal.setMockStock([{ part_no: '95860M55T00', name: 'Cabin Filter', quantity: 5, price: 400, mrp: 520, vendor: 'Northend' }]);
+    const nothingOurs = async () => ({ confidence: 'none', candidates: [] });
+    const waits = [];
+    const sleep84 = async (ms) => { waits.push(ms); };
+    const webSays = (answers) => {
+      const asked = [];
+      const fn = async (q) => { asked.push(q); return answers[asked.length - 1] || ''; };
+      fn.asked = asked;
+      return fn;
+    };
+
+    // ---- round 1 finds it: nothing else runs ----
+    const w1 = webSays([]);
+    const h1 = await ph84.hunt({ chatId: 'sim-919000000841', phrase: 'cabin filter brezza', ours: async () => ({ confidence: 'high', candidates: [{ partNo: '95860M55T00', name: 'Cabin Filter', how: 'portal catalogue' }] }), webSearch: w1, sleep: sleep84 });
+    check('a part our own catalogue places ends the hunt in round 1 — the web is never asked', h1.status === 'found' && h1.rounds.length === 1 && w1.asked.length === 0, JSON.stringify(h1.rounds));
+
+    // ---- ours cannot understand it: the web, its number confirmed on the portal ----
+    waits.length = 0;
+    const w2 = webSays(['The OEM part number is 95860-M55T00 for Brezza 2019.']);
+    const h2 = await ph84.hunt({ chatId: 'sim-919000000842', phrase: 'brezza 2019 ka AC jaali', ours: nothingOurs, webSearch: w2, sleep: sleep84 });
+    check('when our own sources cannot understand it, the web is searched and its number confirmed on the portal', h2.status === 'found' && h2.candidates[0].partNo === '95860M55T00' && h2.rounds.length === 2 && w2.asked.length === 1, JSON.stringify(h2));
+    check('...after a backoff wait before the web round', JSON.stringify(waits) === '[1000]', JSON.stringify(waits));
+
+    // ---- the first web search has nothing at all: the rest is skipped ----
+    waits.length = 0;
+    const w3 = webSays(['I could not find anything about this.', 'should never be asked']);
+    const h3 = await ph84.hunt({ chatId: 'sim-919000000843', phrase: 'woh gol wala purza', ours: nothingOurs, webSearch: w3, sleep: sleep84 });
+    check('a web round with no lead at all skips the further searches', h3.status === 'nothing' && w3.asked.length === 1 && h3.rounds.length === 2, JSON.stringify(h3.rounds));
+
+    // ---- leads the portal does not know: one more round, then stop — three at most ----
+    waits.length = 0;
+    const w4 = webSays(['Try 12345X99Z01.', 'Also seen as 12345X99Z02.', 'a fourth round must never happen']);
+    const h4 = await ph84.hunt({ chatId: 'sim-919000000844', phrase: 'some rare bracket', ours: nothingOurs, webSearch: w4, sleep: sleep84 });
+    check('weak leads earn one more round, never more than three in all', h4.status === 'nothing' && h4.rounds.length === 3 && w4.asked.length === 2 && w4.asked[0] !== w4.asked[1], JSON.stringify(h4.rounds));
+    check('...with the waits growing between rounds', JSON.stringify(waits) === '[1000,2000]', JSON.stringify(waits));
+    check('...and the web leads kept for the expert', h4.webCandidates.includes('12345X99Z01') && h4.webCandidates.includes('12345X99Z02'), JSON.stringify(h4.webCandidates));
+
+    // ---- the gate: the expert is the last step ----
+    check('no search yet: the expert is held back — search first', !ph84.mayEscalate('sim-919000000849').ok && /find_part/.test(ph84.mayEscalate('sim-919000000849').why));
+    check('the search found nothing: the expert may be asked', ph84.mayEscalate('sim-919000000843').ok);
+    check('the search found something: held back until the customer has seen it', !ph84.mayEscalate('sim-919000000842').ok && /check_stock_and_price/.test(ph84.mayEscalate('sim-919000000842').why));
+    conv84.record('sim-919000000842', 'customer', 'kitne ka hai?');
+    check('...a reply that is not a "no" does not open the way', !ph84.mayEscalate('sim-919000000842').ok);
+    conv84.record('sim-919000000842', 'customer', 'nahi ye wala nahi hai, dusra chahiye');
+    check('...and the customer saying it is not theirs does', ph84.mayEscalate('sim-919000000842').ok);
+
+    // ---- ask_a_person itself refuses a part question with no search ----
+    const esc84 = require('../src/agent/tools/escalation');
+    const refused84 = JSON.parse(await esc84.askAPerson.invoke({ item: 'brake wala pipe', reason: 'not_in_catalogue', tellCustomer: 'checking' }, { configurable: { chatId: 'sim-919000000848', bot: customer } }));
+    check('ask_a_person refuses a part question the bot has not searched for itself', refused84.asked === false && refused84.refused === 'search_first', JSON.stringify(refused84));
+  }
+
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

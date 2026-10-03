@@ -168,4 +168,43 @@ const searchPortalCatalogue = tool(
   },
 );
 
-module.exports = { lookupKnownPart, searchCatalogueIndex, searchPortalCatalogue };
+// THE BOT SEARCHES ITSELF BEFORE ANYONE IS ASKED (founder, 3 Oct). One call
+// runs the whole hunt (core/partHunt): our own knowledge, then — when that
+// cannot understand it — the web, three rounds at most, a round with no
+// signal ending it early. The expert is only reachable afterwards.
+const findPart = tool(
+  async ({ description, vehicle }, cfg) => {
+    const { contextFrom } = require('../context');
+    const ctx = contextFrom(cfg);
+    const res = await require('../../core/partHunt').hunt({ chatId: ctx.chatId, phrase: description, vehicle, customer: ctx.customer });
+    const tried = res.rounds.map((r) => `round ${r.round}: ${r.source} — ${r.confidence}`).join('; ');
+    const list = res.candidates.map((c) => ({ partNo: c.partNo, name: c.name, how: c.how }));
+    if (res.status === 'found') {
+      return JSON.stringify({ result: 'found', parts: list, searched: tried, nextStep: 'Call check_stock_and_price on it — its photo goes with it — and make sure it is the part they mean. If they say it is not, then ask_a_person.' });
+    }
+    if (res.status === 'options') {
+      return JSON.stringify({ result: 'options', parts: list, searched: tried, nextStep: 'Call check_stock_and_price on these (their photos go with them) and ask which one is theirs. Never pick for them. If they say none is, then ask_a_person.' });
+    }
+    if (res.status === 'not_carried') {
+      return JSON.stringify({ result: 'not_carried', searched: tried, nextStep: 'We were told before that we do not carry this. Tell them so, politely; no person needs asking.' });
+    }
+    return JSON.stringify({
+      result: 'nothing',
+      searched: tried,
+      webCandidates: res.webCandidates,
+      nextStep: 'The bot has searched everywhere it can. NOW ask_a_person — pass "searched" as whatYouTried and webCandidates as they are.',
+    });
+  },
+  {
+    name: 'find_part',
+    description:
+      'Find a part the customer DESCRIBED or named, when you do not already have its exact part number. ONE call runs the whole search, cheapest first: what we were taught before, our catalogue index, the live portal — and, only if none of those can place it, the web (its part numbers checked on the portal), at most three rounds in all. ' +
+      'Returns "found", "options" (several — they choose), "not_carried", or "nothing". ALWAYS call this before ask_a_person for any part question: the specialist is only reachable after it, and only when it found nothing or the customer has said what it found is not theirs.',
+    schema: z.object({
+      description: z.string().describe('what the customer is after, in their own words, e.g. "Brezza 2019 ka cabin filter"'),
+      vehicle: z.string().optional().describe('the car and year if they said, e.g. "Swift 2018 petrol"'),
+    }),
+  },
+);
+
+module.exports = { lookupKnownPart, searchCatalogueIndex, searchPortalCatalogue, findPart };

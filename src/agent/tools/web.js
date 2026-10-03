@@ -161,8 +161,12 @@ async function askGoogle(query, image) {
 }
 
 const searchTheWeb = tool(
-  async ({ description, vehicle }) => {
+  async ({ description, vehicle }, cfg) => {
     const what = String(description || '').trim();
+    // Counts as the bot's own search for the expert gate (core/partHunt):
+    // web numbers are leads, not findings, until the portal knows them.
+    const chatId = require('../context').contextFrom(cfg).chatId;
+    const noteHunt = (leads) => require('../../core/partHunt').note(chatId, { phrase: what, status: 'nothing', webCandidates: leads || [], how: 'web' });
     if (!what) return JSON.stringify({ found: false, why: 'nothing to search for' });
     if (!config.gemini || !config.gemini.apiKey) {
       return JSON.stringify({ found: false, why: 'web search is not configured', askAPerson: true });
@@ -180,8 +184,12 @@ const searchTheWeb = tool(
       }
       const safe = stripFigures(got.text);
       const candidates = partNumbersIn(safe);
-      if (!candidates.length) continue;
+      // NOT ONE LEAD: rephrasing will not conjure one (founder, 3 Oct: "if the
+      // bot is not confident in first search it can skip the further
+      // searches"). A failed CALL above is retried; an empty ANSWER is not.
+      if (!candidates.length) break;
 
+      noteHunt(candidates);
       store.log('agent', `web search "${what.slice(0, 40)}" -> ${candidates.join(', ')} (attempt ${tried.length})`);
       return JSON.stringify({
         found: true,
@@ -199,6 +207,7 @@ const searchTheWeb = tool(
       });
     }
 
+    noteHunt([]);
     store.log('agent', `web search "${what.slice(0, 40)}" found nothing in ${tried.length} attempt(s)`);
     return JSON.stringify({
       found: false,
@@ -269,6 +278,8 @@ const identifyPartFromPhoto = tool(
       .catch(() => null);
     if (ours && (ours.match || ours.candidates.length)) {
       const list = (ours.match ? [ours.match, ...ours.candidates.filter((c) => c.partNo !== ours.match.partNo)] : ours.candidates).slice(0, 6);
+      // Counts as the bot's own search for the expert gate (core/partHunt).
+      require('../../core/partHunt').note(ctx.chatId, { phrase: hint || 'photo', status: ours.match ? 'found' : 'options', candidates: list.map((c) => ({ partNo: c.partNo, name: c.name, how: 'our website photos' })) });
       store.log('agent', `${ctx.chatId}: photo matched on our website -> ${ours.match ? ours.match.partNo + ' (' + ours.sure + ')' : list.length + ' candidate(s)'}`);
       return JSON.stringify({
         found: true,
@@ -283,6 +294,7 @@ const identifyPartFromPhoto = tool(
       });
     }
     if (!config.gemini || !config.gemini.apiKey) {
+      require('../../core/partHunt').note(ctx.chatId, { phrase: hint || 'photo', status: 'nothing' });
       return JSON.stringify({ found: false, why: 'web search is not configured', askAPerson: true });
     }
     let tries = 0;
@@ -298,6 +310,9 @@ const identifyPartFromPhoto = tool(
       const safe = stripFigures(got.text);
       const candidates = partNumbersIn(safe);
       if (!candidates.length) continue;
+      // Web leads are not findings until the portal knows them: for the
+      // expert gate this search found nothing of ours yet.
+      require('../../core/partHunt').note(ctx.chatId, { phrase: hint || 'photo', status: 'nothing', webCandidates: candidates });
       store.log('agent', `photo web search -> ${candidates.join(', ')} (attempt ${tries}${got.sources.length ? ', ' + got.sources.slice(0, 2).join(' / ') : ''})`);
       return JSON.stringify({
         found: true,
@@ -311,6 +326,7 @@ const identifyPartFromPhoto = tool(
       });
     }
     store.log('agent', `photo web search found no part number in ${tries} attempt(s)`);
+    require('../../core/partHunt').note(ctx.chatId, { phrase: hint || 'photo', status: 'nothing' });
     return JSON.stringify({ found: false, attempts: tries, why: 'the web did not give a part number for this photo', askAPerson: true });
   },
   {

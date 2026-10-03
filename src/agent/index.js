@@ -44,6 +44,7 @@ const workflows = require('./tools/workflows');
 const advance = require('./tools/advance');
 
 const TOOLS = [
+  parts.findPart,
   parts.lookupKnownPart,
   parts.searchCatalogueIndex,
   parts.searchPortalCatalogue,

@@ -129,6 +129,23 @@ const askAPerson = tool(
     // is wanted now is his answer.
     if (inFlight.has(key)) return waitForSpecialist(key, null, what);
 
+    // THE EXPERT IS THE LAST STEP (founder, 3 Oct: "it should ask the expert in
+    // the end of process if the bot is not able to find the part ... bot
+    // should use the escalation as the last process if the user is not
+    // satisfy with the result"). A PART question reaches him only after the
+    // bot's own search (find_part / identify_part_from_photo) found nothing,
+    // or found something the customer has since said is not theirs. Business
+    // questions and voice notes are not part searches and go as before.
+    let hunted = null;
+    if (reason === 'not_in_catalogue' || reason === 'no_part_number') {
+      const gate = require('../../core/partHunt').mayEscalate(ctx.chatId);
+      if (!gate.ok) {
+        store.log('agent', `${ctx.chatId}: ask_a_person held back — ${gate.why.slice(0, 90)}`);
+        return JSON.stringify({ asked: false, refused: 'search_first', why: gate.why });
+      }
+      hunted = gate.hunt;
+    }
+
     // WHAT HE NEEDS TO SEE.
     //
     // A bare "customer wants a cabin filter" makes him do the work the bot
@@ -136,8 +153,19 @@ const askAPerson = tool(
     // nothing, that the web suggests two numbers the portal does not carry —
     // turns a question into a confirmation, which is seconds instead of
     // minutes.
-    const tried = String(whatYouTried || '').trim();
-    const leads = (webCandidates || []).filter(Boolean).slice(0, 4);
+    // What the bot's own search did goes with the question, in its own words,
+    // even when the model leaves it out — rounds, and what the customer
+    // turned down.
+    const huntLine = hunted
+      ? [
+          (hunted.rounds || []).map((r) => `R${r.round} ${r.source}: ${r.confidence}`).join(', '),
+          hunted.candidates && hunted.candidates.length ? 'customer said these are not theirs: ' + hunted.candidates.map((c) => c.partNo).join(', ') : '',
+        ]
+          .filter(Boolean)
+          .join(' — ')
+      : '';
+    const tried = [String(whatYouTried || '').trim(), huntLine ? 'Bot searched: ' + huntLine : ''].filter(Boolean).join('\n');
+    const leads = [...new Set([...(webCandidates || []), ...((hunted && hunted.webCandidates) || [])].filter(Boolean))].slice(0, 4);
     const context =
       [
         tried ? 'Already tried: ' + tried : '',
@@ -237,7 +265,7 @@ const askAPerson = tool(
     name: 'ask_a_person',
     description:
       'Hand this question to the specialist at the shop and WAIT for his answer. The customer is told a specialist is reviewing it, and this conversation pauses — possibly for hours — until he replies. ' +
-      'This is the LAST resort. Use it only after lookup_known_part, search_catalogue_index, search_portal_catalogue AND search_the_web have all come back with nothing, or when check_stock_and_price returned status "unidentified", or when answer_business_question found nothing approved. ' +
+      'This is the LAST step. For a PART it is refused until find_part (or identify_part_from_photo for a photo) has searched — and then only if that found nothing, or the customer has said what it found is not theirs. For a business question, use it when answer_business_question found nothing approved. ' +
       'Tell it what you already tried, so he is confirming rather than starting from scratch. ' +
       'Write the customer\'s message yourself in tellCustomer — it is sent the moment this pauses, because you are not running while it waits, so it is ALL they get until he answers. ' +
       'When the same message asked for other parts too, check those FIRST (check_stock_and_price) and put their answer in tellCustomer: every part, in stock or not, then the one you are asking about, named — never only a holding line. Never guess at the part you are asking about.',

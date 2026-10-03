@@ -345,7 +345,9 @@ const shownIn = new Map(); // chatId -> Map(partKey -> at)
 // founder, 3 Oct, "when bot is searching for the product in dealer portal it
 // should call the nested image checking tool and give the image along with
 // product". Never throws. -> { shown, noImage, alreadyShown }
-async function sendProductImages(cfg, partNumbers) {
+// `force`: asked for in so many words ("image do") — sent even if it went
+// to this chat a minute ago.
+async function sendProductImages(cfg, partNumbers, { force = false } = {}) {
   const ctx = require('../context').contextFrom(cfg);
   const bot = cfg && cfg.configurable && cfg.configurable.bot;
   if (!ctx.chatId || !bot || !bot.transport || !bot.transport.sendImage) {
@@ -356,7 +358,7 @@ async function sendProductImages(cfg, partNumbers) {
   const seen = shownIn.get(ctx.chatId) || new Map();
   shownIn.set(ctx.chatId, seen);
   const asked = [...new Set((partNumbers || []).map((p) => String(p || '').trim().toUpperCase()).filter(Boolean))].slice(0, 3);
-  const alreadyShown = asked.filter((p) => Date.now() - (seen.get(shopify.key(p)) || 0) < SHOWN_MS);
+  const alreadyShown = force ? [] : asked.filter((p) => Date.now() - (seen.get(shopify.key(p)) || 0) < SHOWN_MS);
   const want = asked.filter((p) => !alreadyShown.includes(p));
 
   let live = [];

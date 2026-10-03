@@ -7290,6 +7290,61 @@ async function main() {
     }
   }
 
+  // 3 Oct, live, Shubham Maurya (staff): "03C103935C9B9" came back "Rs.302
+  // (available)" with no photo, and "image" got "team se bolkar iski photo
+  // mangwata hoon". Staff go through the desk, not the customer agent's tools.
+  console.log('\n[83] on the sales desk too: the product photo with the portal answer, and "image" sends it');
+  {
+    const S83 = '919000000831';
+    const site83 = { ...config.site };
+    const fetchWas83 = global.fetch;
+    const JPEG83 = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+    const r83 = (body, type = 'application/json', status = 200) => ({
+      ok: status < 300,
+      status,
+      headers: { get: () => type },
+      json: async () => body,
+      text: async () => JSON.stringify(body),
+      arrayBuffer: async () => JPEG83.buffer.slice(JPEG83.byteOffset, JPEG83.byteOffset + JPEG83.length),
+    });
+    global.fetch = async (u, opts = {}) => {
+      if (/\/admin\/oauth\/access_token$/.test(u)) return r83({ access_token: 'shpat_desk', expires_in: 86399 });
+      if (/graphql\.json$/.test(u)) {
+        const b = JSON.parse(opts.body);
+        if (/productVariants/.test(b.query) && b.variables.q === 'sku:03C103935C9B9') {
+          return r83({ data: { productVariants: { nodes: [{ sku: '03C103935C9B9', product: { title: 'GASKET | VW POLO | #03C103935C9B9', featuredMedia: { preview: { image: { url: 'https://cdn.shopify.com/s/gasket.jpg' } } } } }] } } });
+        }
+        if (/productVariants/.test(b.query)) return r83({ data: { productVariants: { nodes: [] } } });
+        return r83({ data: { products: { nodes: [] } } });
+      }
+      if (/cdn\.shopify\.com\/s\/gasket\.jpg/.test(u)) return r83('', 'image/jpeg');
+      return r83('', 'text/plain', 404);
+    };
+    Object.assign(config.site, { shopifyStore: 'musclerag.myshopify.com', shopifyToken: '', shopifyClientId: 'cid83', shopifyClientSecret: 'cs83' });
+    config.salesTeamNumbers.push(S83);
+    const say83 = (body) => customer.transport.injectIncoming({ id: 'wamid.d83-' + Math.random().toString(36).slice(2), from: S83, chatId: 'sim-' + S83, isGroup: false, body, mediaType: 'text' });
+    const toS83 = () => customer.transport.outbox.filter((o) => String(o.to).includes(S83));
+    // The simulator keeps a photo as { photo: true, text: <caption> }.
+    const photoTo = () => toS83().filter((o) => o.photo && /^03C103935C9B9 —/.test(String(o.text || '')));
+    try {
+      portal.setMockStock([{ part_no: '03C103935C9B9', name: 'Gasket', quantity: 6, price: 302, mrp: 350, vendor: 'Northend' }]);
+      customer.transport.outbox.length = 0;
+      await say83('03C103935C9B9 1');
+      check('a staff member sending a part gets its photo with the portal answer', photoTo().length === 1, JSON.stringify(toS83()).slice(0, 400));
+      customer.transport.outbox.length = 0;
+      await say83('image');
+      check('"image" sends the photo of the part being discussed — even though it went a moment ago', photoTo().length === 1 && /Photo bhej di|Photo sent/.test(JSON.stringify(toS83())), JSON.stringify(toS83()).slice(0, 400));
+      check('...and never promises that a person will send it', !/mangwata|team se/i.test(JSON.stringify(toS83())));
+      customer.transport.outbox.length = 0;
+      await say83('image 57300M55R03');
+      check('a part with no photo on the store is said plainly', /57300M55R03 ki photo hamare store|57300M55R03 has no photo/.test(JSON.stringify(toS83())), JSON.stringify(toS83()).slice(0, 300));
+    } finally {
+      global.fetch = fetchWas83;
+      Object.assign(config.site, site83);
+      config.salesTeamNumbers.splice(config.salesTeamNumbers.indexOf(S83), 1);
+    }
+  }
+
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

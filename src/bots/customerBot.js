@@ -339,6 +339,10 @@ const ONLY_WORD = /\b(only|sirf|srf|bas|just|keval|kewal)\b/i;
 // (26 Sep, live: Shubham asked five times; ORD-1069 still went to Prateek sir
 // with all 58 lines).
 const ONLY_AVAILABLE = /\b(avl|avail\w*|in[\s-]?stock|stock\s*(wale|vale|mein|me)|jo\s+(hai|h|stock))\b/i;
+// "image", "photo do iski", "pic bhejo", "iska image" — a staff member asking
+// to SEE the part. Short messages only (the caller checks): "photo of the shop
+// for the account form" is not this.
+const IMAGE_ASK = /\b(image|images|img|photo|photos|pic|pics|picture|foto|tasveer|tasvir)\b/i;
 
 // A real part number somewhere in it - letters and digits, or a digits-only
 // Hyundai/Toyota number.
@@ -667,6 +671,24 @@ class CustomerBot {
     if (!viaAgent && staffAgent.takes(this, m)) {
       const done = await this.askStaffAgent(m);
       if (done !== null) return done;
+    }
+
+    // "IMAGE DO ISKI" (3 Oct, live, Shubham Maurya). "image" reached the desk,
+    // nothing knew it, and he was told "team se bolkar iski photo mangwata
+    // hoon" — a promise nobody was asked to keep. The photo is ours to send:
+    // the part named, else the one(s) just discussed, from our Shopify store,
+    // sent even if it went a minute ago, because it was asked for.
+    if (!m.hasMedia && IMAGE_ASK.test(String(m.body || '')) && String(m.body || '').trim().split(/\s+/).length <= 6 && !customerCreate.pending(m.chatId)) {
+      const named = ai.partNumberIn(String(m.body || ''));
+      const parts = named ? [named] : [...new Set((focus.get(m.chatId) || []).map((i) => i.partNo).filter(Boolean))].slice(0, 3);
+      if (!parts.length) return reply(t('Which part? Send its part number.', 'Kis part ki photo? Part number bhej dijiye.'));
+      const res = await require('../agent/tools/web').sendProductImages({ configurable: { chatId: m.chatId, bot: this } }, parts, { force: true }).catch(() => null);
+      const shown = (res && res.shown) || [];
+      const none = parts.filter((p) => !shown.includes(String(p).toUpperCase()));
+      store.log(this.key, `${m.from}: photo asked for ${parts.join(', ')} — sent ${shown.join(', ') || 'none'}`);
+      if (shown.length && !none.length) return reply(t(`Photo sent: ${shown.join(', ')}.`, `Photo bhej di: ${shown.join(', ')}.`));
+      if (shown.length) return reply(t(`Photo sent: ${shown.join(', ')}. ${none.join(', ')} has no photo on our store.`, `Photo bhej di: ${shown.join(', ')}. ${none.join(', ')} ki photo hamare store pe nahi hai.`));
+      return reply(t(`${none.join(', ')} has no photo on our store (cartrends.in).`, `${none.join(', ')} ki photo hamare store (cartrends.in) pe nahi hai.`));
     }
 
     // A CUSTOMER FORM IN PROGRESS owns every message until it is finished,
@@ -6056,6 +6078,19 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     // get "Kis part ka?". Unidentified lines too: the part a person is being
     // asked about is exactly the one the customer asks about next.
     focus.remember(m.chatId, resolved);
+
+    // THE PRODUCT'S PHOTO, WITH THE PORTAL'S ANSWER — on the desk too (3 Oct,
+    // live, Shubham Maurya: "03C103935C9B9" came back "Rs.302 (available)"
+    // with no picture, because only the customer agent's tools sent photos and
+    // staff go through here). One to three parts the portal knows; a list is
+    // answered as a list. Capped, so a slow store never holds up the price.
+    const shownParts = [...new Set(resolved.filter((l) => l && l.source !== 'unidentified' && l.source !== 'unknown' && l.partNo).map((l) => l.partNo))];
+    if (shownParts.length >= 1 && shownParts.length <= 3) {
+      await Promise.race([
+        require('../agent/tools/web').sendProductImages({ configurable: { chatId: m.chatId, bot: this } }, shownParts).catch(() => null),
+        new Promise((r) => setTimeout(r, 12000)),
+      ]);
+    }
     // Not for a salesman's own number: it would be filed under the customer's name.
     if (!forCustomer) store.upsertCustomer(m.from, (ctx && ctx.name) || '');
 

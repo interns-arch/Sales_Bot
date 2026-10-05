@@ -201,6 +201,44 @@ function creditNotes(events) {
   return out.sort((a, b) => String(b.requestedAt).localeCompare(String(a.requestedAt)));
 }
 
+// A CHEQUE FROM THE FIELD (core/chequeSubmissions): sent by the agent to
+// accounts, entered as a PDC, and the order that waited on it — every step,
+// with who and when.
+function cheques(events) {
+  const out = [];
+  for (const [, list] of grouped(events.filter((e) => e.kind === 'cheque'))) {
+    const sent = list.find((e) => e.event === 'sent to accounts') || {};
+    const entered = list.find((e) => e.event === 'PDC entered');
+    const punched = list.filter((e) => e.event === 'order punched');
+    const kept = list.find((e) => e.event === 'order not punched');
+    let status = 'with accounts';
+    if (punched.length) status = 'order punched';
+    else if (kept) status = 'order kept';
+    else if (entered) status = entered.dueAfter != null && entered.dueAfter >= 1 ? 'entered, still due' : (entered.held || []).length ? 'entered, waiting for confirm' : 'entered';
+    const steps = list.map((e) => ({ at: e.at, step: e.event, who: e.by || null, note: e.event === 'PDC entered' ? [e.amount ? 'Rs.' + Number(e.amount).toLocaleString('en-IN') : null, e.detail, e.dueAfter != null ? 'due after: Rs.' + Number(e.dueAfter).toLocaleString('en-IN') : null].filter(Boolean).join(' · ') : e.detail || null }));
+    out.push({
+      id: list[0].id,
+      at: sent.at || list[0].at,
+      status,
+      customer: sent.customer || (entered && entered.customer) || null,
+      phone: sent.phone || null,
+      agent: sent.by || null,
+      dueAtSend: sent.due != null ? sent.due : null,
+      amount: entered ? entered.amount || null : null,
+      cheque: entered ? entered.detail || null : null,
+      enteredBy: entered ? entered.by || null : null,
+      enteredAt: entered ? entered.at : null,
+      dueAfter: entered && entered.dueAfter != null ? entered.dueAfter : null,
+      orders: entered ? (entered.held || []).join(', ') || null : null,
+      punchedBy: punched.length ? punched[0].by : null,
+      punchedAt: punched.length ? punched[0].at : null,
+      result: punched.map((e) => e.detail).filter(Boolean).join('; ') || null,
+      steps,
+    });
+  }
+  return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+}
+
 function mrpReports(events) {
   const out = [];
   for (const [, list] of grouped(events.filter((e) => e.kind === 'mrp'))) {
@@ -586,6 +624,7 @@ function build() {
   const adv = advanceOrders(events);
   const ex = expertQuestions(events);
   const rp = reports(events);
+  const cq = cheques(events);
   const count = (list, s) => list.filter((x) => x.status === s).length;
   return {
     at: new Date().toISOString(),
@@ -606,6 +645,7 @@ function build() {
       mrp: { total: mrp.length, fixed: count(mrp, 'fixed'), correct: count(mrp, 'already correct'), open: count(mrp, 'open') },
       advance: { total: adv.length, booked: count(adv, 'booked'), waiting: count(adv, 'waiting for customer'), declined: count(adv, 'declined') },
       experts: { total: ex.length, answered: count(ex, 'answered'), waiting: ex.length - count(ex, 'answered') - count(ex, 'never answered'), unanswered: count(ex, 'never answered') },
+      cheques: { total: cq.length, punched: count(cq, 'order punched'), entered: cq.filter((x) => /^entered/.test(x.status) || x.status === 'order kept').length, withAccounts: count(cq, 'with accounts') },
       reports: { total: rp.length, sent: count(rp, 'sent') + count(rp, 'delivered late'), missed: count(rp, 'not delivered') + count(rp, 'failed'), waiting: count(rp, 'waiting for them to write') },
     },
     customers: c,
@@ -617,6 +657,7 @@ function build() {
     advance: adv,
     experts: ex,
     reports: rp,
+    cheques: cq,
   };
 }
 

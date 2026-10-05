@@ -101,6 +101,7 @@
     advance: [['at', 'Offered'], ['decidedAt', 'Booked / declined']],
     experts: [['requestedAt', 'Asked'], ['decidedAt', 'Answered']],
     reports: [['at', 'Sent']],
+    cheques: [['at', 'Sent by agent'], ['enteredAt', 'PDC entered'], ['punchedAt', 'Order punched']],
   };
   const blankRange = (which) => ({ range: 'all', from: '', to: '', by: DATE_BY[which][0][0] });
   let ranges = Object.fromEntries(Object.keys(DATE_BY).map((k) => [k, blankRange(k)]));
@@ -183,6 +184,7 @@
           mrp: { fixed: n(m, 'fixed'), correct: n(m, 'already correct'), open: n(m, 'open') },
           advance: { booked: n(a, 'booked'), waiting: n(a, 'waiting for customer'), declined: n(a, 'declined') },
           experts: { answered: n(x, 'answered'), waiting: n(x, 'waiting') + n(x, 'waiting (customer told)'), unanswered: n(x, 'never answered') },
+          cheques: (() => { const q = rowsOf('cheques'); return { punched: n(q, 'order punched'), entered: q.filter((x) => /^entered/.test(x.status) || x.status === 'order kept').length, withAccounts: n(q, 'with accounts') }; })(),
           reports: { sent: n(r, 'sent') + n(r, 'delivered late'), missed: n(r, 'not delivered') + n(r, 'failed'), waiting: n(r, 'waiting for them to write') },
         };
       })(),
@@ -205,7 +207,7 @@
     return `<span class="pill ${cls}">${esc(s)}</span>${sub ? `<div class="muted" style="font-size:12px;margin-top:3px">${esc(sub)}</div>` : ''}`;
   };
   const pill = (s) => {
-    const cls = /cancel|not delivered|failed|never answered|declined/.test(s) ? 'bad' : /waiting/.test(s) ? 'wait' : /created|placed|approved|settled|issued|fixed|already correct|booked|answered|^sent$|^done$|delivered late/.test(s) ? 'ok' : /reject|refused|not received|expired|inactive|not on portal/.test(s) ? 'bad' : /checking|open/.test(s) ? 'wait' : 'info';
+    const cls = /cancel|not delivered|failed|never answered|declined/.test(s) ? 'bad' : /waiting/.test(s) ? 'wait' : /created|placed|approved|settled|issued|fixed|already correct|booked|answered|^sent$|^done$|punched|PDC entered|delivered late/.test(s) ? 'ok' : /reject|refused|not received|expired|inactive|not on portal/.test(s) ? 'bad' : /checking|open/.test(s) ? 'wait' : 'info';
     return `<span class="pill ${cls}">${esc(s)}</span>`;
   };
 
@@ -305,6 +307,16 @@
       row: (x) => [when(x.requestedAt), esc(x.id), `<b>${esc(x.customer || '—')}</b>`, esc(x.question), esc(x.askedTo || '—'), pill(x.status), esc(x.answeredBy || '—'), esc(x.answer || '—'), done(x.decidedAt), x.minutes != null ? esc(x.minutes + ' min') : '<span class="muted">—</span>'],
       detail: (x) => grid([['Why a person', x.reason], ['Detail', x.detail], ['Answered', when(x.decidedAt)]]),
     },
+    cheques: {
+      label: 'Cheques', statuses: ['with accounts', 'entered', 'entered, still due', 'entered, waiting for confirm', 'order punched', 'order kept'],
+      cols: ['Sent', 'Cheque', 'Customer', 'Agent', 'Status', 'Amount', 'Entered by', 'PDC entered', 'Due after', 'Order', 'Punched by'],
+      row: (c) => [when(c.at), esc(c.id), `<b>${esc(c.customer || '—')}</b>`, esc(c.agent || '—'), pill(c.status), c.amount ? `<span class="num">${rs(c.amount)}</span>` : '<span class="muted">—</span>', esc(c.enteredBy || '—'), done(c.enteredAt), c.dueAfter != null ? `<span class="num">${rs(c.dueAfter)}</span>` : '<span class="muted">—</span>', esc(c.orders || '—'), c.punchedBy ? esc(c.punchedBy) + `<div class="muted">${esc(when(c.punchedAt))}</div>` : '<span class="muted">—</span>'],
+      detail: (c) =>
+        grid([['Customer phone', c.phone], ['Due when sent', c.dueAtSend != null ? rs(c.dueAtSend) : null], ['Cheque', c.cheque], ['Result', c.result]]) +
+        `<div style="margin-top:10px"><b>Every step</b><table style="min-width:0;margin-top:6px"><thead><tr><th>When</th><th>Step</th><th>Who</th><th>Note</th></tr></thead><tbody>${
+          (c.steps || []).map((x) => `<tr><td>${esc(when(x.at))}</td><td>${pill(x.step)}</td><td>${esc(x.who || '—')}</td><td>${esc(x.note || '')}</td></tr>`).join('')
+        }</tbody></table></div>`,
+    },
     reports: {
       label: 'Reports', statuses: ['sent', 'not delivered', 'failed', 'waiting for them to write', 'delivered late'],
       cols: ['Sent', 'Report', 'For day', 'To', 'Status', 'Summary'],
@@ -329,6 +341,7 @@
       <div class="card"><div class="k">MRP reports</div><div class="v">${s.mrp.fixed}</div><div class="d">fixed · ${s.mrp.correct} already correct · ${s.mrp.open ? `<span class="pill wait" style="padding:0 6px">${s.mrp.open} open</span>` : '0 open'}</div>${lbl('mrp')}</div>
       <div class="card"><div class="k">Advance orders</div><div class="v">${s.advance.booked}</div><div class="d">booked · ${s.advance.waiting} waiting · ${s.advance.declined} declined</div>${lbl('advance')}</div>
       <div class="card"><div class="k">Expert questions</div><div class="v">${s.experts.answered}</div><div class="d">answered · ${s.experts.waiting} waiting${s.experts.unanswered ? ` · <span class="pill bad" style="padding:0 6px">${s.experts.unanswered} never answered</span>` : ''}</div>${lbl('experts')}</div>
+      <div class="card"><div class="k">Cheques</div><div class="v">${s.cheques.punched}</div><div class="d">order punched · ${s.cheques.entered} entered · ${s.cheques.withAccounts} with accounts</div>${lbl('cheques')}</div>
       <div class="card"><div class="k">Reports</div><div class="v">${s.reports.sent}</div><div class="d">sent${s.reports.missed ? ` · <span class="pill bad" style="padding:0 6px">${s.reports.missed} not delivered</span>` : ' · 0 not delivered'} · ${s.reports.waiting} waiting</div>${lbl('reports')}</div>
     </div>`;
     const T = TABS[tab];
@@ -416,6 +429,7 @@
     advance: ['id', 'at', 'decidedAt', 'status', 'customer', 'offeredBy', 'offer', 'result'],
     experts: ['id', 'requestedAt', 'decidedAt', 'status', 'customer', 'question', 'reason', 'askedTo', 'answeredBy', 'answer', 'minutes'],
     reports: ['at', 'report', 'day', 'to', 'phone', 'status', 'detail', 'note'],
+    cheques: ['id', 'at', 'status', 'customer', 'phone', 'agent', 'dueAtSend', 'amount', 'cheque', 'enteredBy', 'enteredAt', 'dueAfter', 'orders', 'punchedBy', 'punchedAt', 'result', 'steps'],
   };
   // The portal's facts sit in a nested object: in the file each gets its own
   // column ("Portal: status", "Portal: invoiceNo" …).

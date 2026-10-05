@@ -7569,6 +7569,111 @@ async function main() {
     }
   }
 
+  // Founder, 5 Oct: "if agent send any customer chaque then forward that
+  // chaque image to anurag with customer detail and agent name and when anurag
+  // update the pdc then bot send msg to agent and customer that chaque rs
+  // submitted and if he still due balance show them if not then send his
+  // order recall which is waiting show and when agent or customer confirm the
+  // order order get punch and then send msg".
+  console.log('\n[85b] a cheque photo from an agent: to Anurag, then — once the PDC is on the portal — to the agent and the customer, and the held order punched on "haan"');
+  {
+    const chq = require('../src/core/chequeSubmissions');
+    const pay = require('../src/core/payments');
+    const esc = require('../src/core/escalation');
+    const AG = '919000000855';
+    const CUST = '919811000077';
+    const ANURAG = '919971194578';
+    const teamWas = { ...config.creation.team };
+    const accWas = { ...config.payments.accountants };
+    const dueWas = pay.dueOf;
+    let due = 59200;
+    pay.dueOf = async () => ({ due, owed: due, chequeAmount: 0, cheques: [] });
+    config.creation.team[AG] = 'Cheque Agent';
+    config.payments.accountants = { [ANURAG]: 'Anurag' };
+    config.salesTeamNumbers.push(AG);
+    for (const n of [AG, CUST, ANURAG]) esc.noteInbound(n);
+    portal.setMockCustomers([{ id: 8194, name: 'Jyoti Lubricants', phone: '9811000077', mobile: '9811000077' }]);
+    portal.setMockPdc({ balance: {}, cheques: [{ txn_id: 1001, acc_id: 8194, status: 'cleared', pdc_number: '111111', pdc_amount: '5000.00' }] });
+    portal.setMockStock([{ part_no: '16510M65L10', name: 'Oil Filter', quantity: 40, price: 250, mrp: 310, vendor: 'Northend' }]);
+    const req = pay.open({ chatId: 'sim-' + AG, phone: AG, customer: 'Jyoti Lubricants', buyerId: 8194, due: 59200, orderId: 'ORD-CHQ1' });
+    const order = {
+      id: 'ORD-CHQ1', chatId: 'sim-' + AG, status: 'awaitingPayment', paymentId: req.id, punchedBy: AG, heldAt: Date.now(), createdAt: new Date().toISOString(),
+      portalCustomer: { name: 'Jyoti Lubricants', buyerId: 8194, phone: CUST },
+      lines: [{ item: '16510M65L10', partNo: '16510M65L10', qty: 2, price: 250, available: 40, source: 'portal' }],
+    };
+    store.orders().push(order);
+    const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64');
+    const say = (from, body, extra = {}) => customer.transport.injectIncoming({ id: 'wamid.q85b-' + Math.random().toString(36).slice(2), from, chatId: 'sim-' + from, isGroup: false, body, mediaType: 'text', ...extra });
+    const out = () => customer.transport.outbox;
+    const to = (n) => out().filter((o) => String(o.to).includes(n)).map((o) => o.text || '').join('\n');
+    try {
+      // ---- the photo, with no customer named: asked whose ----
+      out().length = 0;
+      await say(AG, 'cheque', { hasMedia: true, mediaType: 'image', mediaBase64: JPEG, mediaMime: 'image/jpeg' });
+      check('a cheque photo with no customer: the agent is asked whose it is', /kis customer ka|Whose cheque/i.test(to(AG)) && !to(ANURAG), to(AG));
+      out().length = 0;
+      await say(AG, '9811000077');
+      // (The test portal answers two accounts for any number; the live one maps it to one.)
+      check('...a number with two accounts on it: the agent picks', /Kaunsa|Which one/.test(to(AG)) && /Jyoti Lubricants/.test(to(AG)), to(AG));
+      out().length = 0;
+      await say(AG, '2');
+      const id = chq.idIn(to(AG));
+      const toAnurag = out().filter((o) => String(o.to).includes(ANURAG));
+      check('...the mobile number files it and the photo goes to Anurag', Boolean(id) && toAnurag.length === 1 && toAnurag[0].photo === true, JSON.stringify(toAnurag).slice(0, 300));
+      check('...with the customer, the agent, what is due and how to close it', /Jyoti Lubricants/.test(to(ANURAG)) && /Sent by agent: Cheque Agent/.test(to(ANURAG)) && /Due now: Rs\.59,200/.test(to(ANURAG)) && new RegExp('done ' + id).test(to(ANURAG)), to(ANURAG));
+      check('...the agent is told it went, and that they and the customer hear when it is entered', new RegExp(id).test(to(AG)) && /Anurag/.test(to(AG)), to(AG));
+
+      // ---- nothing on the portal yet ----
+      out().length = 0;
+      await say(ANURAG, `done ${id}`);
+      check('"done" before the PDC is on the portal: Anurag is told it is not there yet', /abhi nahi dikha|not .*yet/i.test(to(ANURAG)) && chq.get(id).status === 'with accounts', to(ANURAG));
+
+      // ---- Anurag enters it; the cheque covers the due ----
+      portal.setMockPdc({ balance: {}, cheques: [{ txn_id: 1001, acc_id: 8194, status: 'cleared', pdc_number: '111111', pdc_amount: '5000.00' }, { txn_id: 1376, acc_id: 8194, status: 'collected', pdc_number: '298753', pdc_amount: '59200.00', bank_name: 'Canara Bank', created_user_name: 'Anurag' }] });
+      due = 0;
+      out().length = 0;
+      const found = await customer.checkChequeSub(chq.get(id));
+      check('the watcher finds the new PDC on the customer\'s account', found === true && chq.get(id).status === 'entered' && chq.get(id).entered.txnId === 1376);
+      check('...the agent and the customer are told the cheque amount was submitted', /Rs\.59,200/.test(to(AG)) && /298753/.test(to(AG)) && /submit/i.test(to(AG)) && /Rs\.59,200/.test(to(CUST)) && /submit/i.test(to(CUST)), to(AG) + ' || ' + to(CUST));
+      check('...nothing due: the order that waited is shown with today\'s stock and price, and they are asked to punch it', /ORD-CHQ1/.test(to(AG)) && /16510M65L10 x2 — available/.test(to(AG)) && /Punch karun|Punch it/.test(to(AG)) && /ORD-CHQ1/.test(to(CUST)), to(AG));
+
+      // ---- the customer says "haan" ----
+      out().length = 0;
+      await say(CUST, 'haan');
+      check('the customer\'s "haan" punches the held order', order.status !== 'awaitingPayment' && Boolean(order.releasedAt), JSON.stringify({ s: order.status }));
+      check('...the customer hears the result, and the agent is told who confirmed it', /ORD-CHQ1/.test(to(CUST)) && /ORD-CHQ1/.test(to(AG)) && /confirm/i.test(to(AG)), to(CUST) + ' || ' + to(AG));
+      check('...the payment it waited on is closed', pay.find(req.id).status === 'settled');
+      out().length = 0;
+      await say(AG, 'haan');
+      check('...and a second "haan" from the agent punches nothing twice', !/ORD-CHQ1: /.test(to(AG)), to(AG));
+
+      // ---- still due: shown, nothing offered ----
+      out().length = 0;
+      await say(AG, 'cheque 9811000077', { hasMedia: true, mediaType: 'image', mediaBase64: JPEG, mediaMime: 'image/jpeg' });
+      check('a cheque photo with the mobile number in its caption goes straight to the accounts on that number', /Kis customer ka|Which customer/.test(to(AG)) && /Jyoti Lubricants/.test(to(AG)), to(AG));
+      out().length = 0;
+      await say(AG, '2');
+      const id2 = chq.idIn(to(AG));
+      check('...and is filed', Boolean(id2) && id2 !== id, to(AG));
+      portal.setMockPdc({ balance: {}, cheques: [{ txn_id: 1376, acc_id: 8194, status: 'collected', pdc_number: '298753', pdc_amount: '59200.00' }, { txn_id: 1390, acc_id: 8194, status: 'collected', pdc_number: '300001', pdc_amount: '10000.00' }] });
+      due = 4000;
+      out().length = 0;
+      await customer.checkChequeSub(chq.get(id2));
+      check('...a cheque that leaves a balance: both are told what is still due, and no order is offered', /Rs\.10,000/.test(to(AG)) && /Rs\.4,000/.test(to(AG)) && /Rs\.4,000/.test(to(CUST)) && !/Punch/.test(to(AG)), to(AG));
+
+      // ---- the dashboard ----
+      const row = require('../src/core/dashboardData').build().cheques.find((x) => x.id === id);
+      check('the dashboard shows it: sent by the agent, entered, order punched — with who and when', row && row.agent === 'Cheque Agent' && row.status === 'order punched' && row.amount === 59200 && row.steps.length >= 3, JSON.stringify(row || null).slice(0, 500));
+    } finally {
+      pay.dueOf = dueWas;
+      config.creation.team = teamWas;
+      config.payments.accountants = accWas;
+      config.salesTeamNumbers.splice(config.salesTeamNumbers.indexOf(AG), 1);
+      portal.setMockPdc({ balance: {}, cheques: [] });
+      portal.setMockCustomers([]);
+    }
+  }
+
   // 3 Oct, founder: "Morning mei ... kitna customer ka outstanding hai ...
   // complete customer total to prateek sir and arun sir" — "Every ledger
   // should be fetched with Agent mapping Only". Odoo's rows are handed in.

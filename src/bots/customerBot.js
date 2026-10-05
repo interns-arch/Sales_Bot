@@ -427,6 +427,8 @@ class CustomerBot {
     setTimeout(() => this.catchUpUndelivered().catch((e) => store.log(this.key, 'undelivered catch-up failed: ' + String((e && e.message) || e).slice(0, 80))), 30 * 1000).unref();
     // A cheque that bounces or is rejected: the staff are told (core/chequeWatch).
     require('../core/chequeWatch').start(this);
+    // A cheque an agent sent: looked for on the portal while accounts enter it.
+    this.startChequeSubWatch();
     await this.transport.start();
   }
 
@@ -531,6 +533,7 @@ class CustomerBot {
     // that may not have reached the person who reported it: sent now.
     if (!m.isGroup && !viaAgent) await this.deliverQueuedMrp(m).catch(() => 0);
     if (!m.isGroup && !viaAgent) await this.deliverQueuedCreditNotes(m).catch(() => 0);
+    if (!m.isGroup && !viaAgent) await this.deliverQueuedCheques(m).catch(() => 0);
     // An agent's own day-end pendency that WhatsApp would not deliver last
     // evening (their window was shut): sent now, the same day only.
     if (!m.isGroup && !viaAgent) {
@@ -625,6 +628,11 @@ class CustomerBot {
     // form, and Prateek Sir's / Arun Sir's / the accounts team's answers.
     // (Via the staff agent too: it passes the agent's words to the desk.)
     if (await this.handleCreditNote(m, reply, t)) return true;
+
+    // A CHEQUE an agent photographs for a customer (founder, 5 Oct): to
+    // accounts, and — once the PDC is on the portal — back to the agent and
+    // the customer, with the order that waited on it.
+    if (await this.handleChequeSubmission(m, reply, t)) return true;
 
     // CUSTOMERS TALK TO THE AGENT — AND ONLY TO THE AGENT.
     //
@@ -3350,6 +3358,304 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     for (const r of others.filter((x) => x.role === 'approver' || x.role === 'warehouse')) await this.sendCreditNoteMsg(req, r.phone, `🧾 ${req.id} (${c}) — ${who} ne credit note bana diya${req.cnNumber ? ': ' + req.cnNumber : ''}.`);
     store.log(this.key, `${req.id} issued by ${who}${req.cnNumber ? ' as ' + req.cnNumber : ''}`);
     return reply(t(`${req.id} marked done — the agent is told.`, `${req.id} done — agent ko bata diya.`));
+  }
+
+  // ---------------------------------------------------------- cheques from the field
+  //
+  // core/chequeSubmissions holds the record and the wording; this is the
+  // WhatsApp side. -> true when the message was one of these and is answered.
+  async handleChequeSubmission(m, reply, t) {
+    const chq = require('../core/chequeSubmissions');
+    const p = store.normPhone(m.from);
+    const text = String(m.body || '').trim();
+    if (!p || m._desk) return false;
+
+    // ---- accounts: "done CHQ-0007" (or a swipe-reply "done") — look now ----
+    if (chq.isAccounts(p)) {
+      const id = chq.idIn(text) || chq.forMessage(m.contextId);
+      if (id && (chq.isDone(text) || chq.idIn(text))) {
+        const rec = chq.get(id);
+        if (!rec) return reply(t(`${id} not found.`, `${id} nahi mila.`));
+        if (rec.status !== 'with accounts') return reply(t(`${id} is already done — the agent and the customer were told.`, `${id} pehle hi ho chuka hai — agent aur customer ko bata diya tha.`));
+        const found = await this.checkChequeSub(rec).catch(() => false);
+        if (found) return reply(t(`${id}: the PDC is on the portal — the agent and the customer are told.`, `${id}: PDC portal pe mil gaya — agent aur customer ko bata diya.`));
+        return reply(
+          t(
+            `${id}: no new PDC for ${rec.customer.name} on the portal yet. Enter it there and it is picked up by itself (or send "done ${id}" again).`,
+            `${id}: ${rec.customer.name} ka naya PDC portal pe abhi nahi dikha. Portal pe entry kijiye — apne aap pakad lega (ya phir "done ${id}" bhejiye).`,
+          ),
+        );
+      }
+    }
+
+    // ---- "haan" / "nahi" to punching the order that waited on the cheque ----
+    // Open for 12 hours: a "haan" next week is about something else.
+    const conf = chq.confirms.get(p);
+    if (conf && Date.now() - (conf.at || 0) > 12 * 60 * 60 * 1000) this.dropChequeConfirm(conf);
+    else if (conf && text && !m.hasMedia) {
+      if (/^(haan|han|ha|haa|hn|yes|y|ok|okay|ji|haan\s*ji|punch|confirm|kar\s*do|kardo|laga\s*do|lagado|bhej\s*do)\b/i.test(text)) return this.punchAfterCheque(m, conf, reply, t);
+      if (/^(nahi|nhi|nai|no|n|cancel|ruko|abhi\s+nahi|mat\s+karo)\b/i.test(text)) {
+        this.dropChequeConfirm(conf);
+        approvalLog.record({ kind: 'cheque', id: conf.id, event: 'order not punched', by: this.chequeWho(p), detail: conf.orderIds.join(', ') });
+        return reply(t(`Okay — ${conf.orderIds.join(', ')} is kept; send "recall ${conf.orderIds[0]}" when you want it.`, `Theek hai — ${conf.orderIds.join(', ')} save rahega; jab chahiye "recall ${conf.orderIds[0]}" likhiye.`));
+      }
+    }
+
+    // Everything below is an agent's.
+    if (!this.isOperator(m)) return false;
+
+    // ---- the customer a held cheque photo is for ----
+    const ask = chq.asks.get(m.chatId);
+    if (ask && !m.hasMedia && text) {
+      if (/^(cancel|chhodo|chodo|rehne\s*do|stop)\b/i.test(text)) {
+        chq.asks.delete(m.chatId);
+        return reply(t('Okay — the cheque photo is dropped.', 'Theek hai — cheque photo chhod di.'));
+      }
+      let row = null;
+      if (ask.options && /^\d{1,2}$/.test(text) && ask.options[Number(text) - 1]) row = ask.options[Number(text) - 1];
+      else {
+        const key = salesOrder.readCustomerKey(text) || salesOrder.findKeyIn(text);
+        if (!key) return reply(t("Send the customer's 10-digit mobile number (or \"cancel\").", 'Customer ka 10 digit mobile number bhejiye (ya "cancel").'));
+        const rows = await salesOrder.findByKey(key).catch(() => []);
+        if (!rows.length) return reply(t('No customer on that number — check it and send again.', 'Is number pe koi customer nahi mila — number check karke phir bhejiye.'));
+        if (rows.length > 1) {
+          chq.asks.set(m.chatId, { ...ask, options: rows.slice(0, 5) });
+          return reply(t('Which one?\n', 'Kaunsa?\n') + rows.slice(0, 5).map((r, i) => `${i + 1}. ${r.name}`).join('\n'));
+        }
+        row = rows[0];
+      }
+      chq.asks.delete(m.chatId);
+      return this.fileChequeSub(m, row, ask.photo, ask.caption, reply, t);
+    }
+
+    // ---- a photo with "cheque" in its caption ----
+    const isImage = m.hasMedia && (m.mediaType === 'image' || /^image\//.test(String(m.mediaMime || ''))) && m.mediaBase64;
+    if (isImage && chq.mentionsCheque(text) && !customerCreate.pending(m.chatId)) {
+      return this.chequeFromAgent(m, { base64: m.mediaBase64, mime: m.mediaMime || 'image/jpeg' }, text, reply, t);
+    }
+    return false;
+  }
+
+  // An agent's photo of a cheque: whose it is, then to accounts. Also called
+  // from the photo reader when it sees a payment document (pipeline/media).
+  async chequeFromAgent(m, photo, caption, reply, t) {
+    const chq = require('../core/chequeSubmissions');
+    let row = null;
+    const key = caption ? salesOrder.findKeyIn(caption) || salesOrder.readCustomerKey(caption) : null;
+    if (key) {
+      const rows = await salesOrder.findByKey(key).catch(() => []);
+      if (rows.length === 1) row = rows[0];
+      else if (rows.length > 1) {
+        chq.asks.set(m.chatId, { at: Date.now(), photo, caption, options: rows.slice(0, 5) });
+        return reply(t('Cheque photo received. Which customer?\n', 'Cheque photo mil gayi. Kis customer ka?\n') + rows.slice(0, 5).map((r, i) => `${i + 1}. ${r.name}`).join('\n'));
+      }
+    }
+    if (!row) {
+      const inHand = salesOrder.activeCustomer(m.chatId) || salesOrder.lastLookedUp(m.chatId);
+      if (inHand && (inHand.buyerId || inHand.id)) row = { id: inHand.buyerId || inHand.id, name: inHand.name, phone: inHand.phone || inHand.mobile || (inHand.raw && (inHand.raw.mobile || inHand.raw.phone)) || null };
+    }
+    if (!row) {
+      chq.asks.set(m.chatId, { at: Date.now(), photo, caption, options: null });
+      store.log(this.key, `${m.from}: cheque photo — asking whose`);
+      return reply(t("Cheque photo received. Whose cheque is it? Send the customer's mobile number.", 'Cheque photo mil gayi. Ye cheque kis customer ka hai? Customer ka mobile number bhejiye.'));
+    }
+    return this.fileChequeSub(m, row, photo, caption, reply, t);
+  }
+
+  chequeWho(phone) {
+    try {
+      return require('../core/staffDirectory').whoIsSync(phone).name || '+' + store.normPhone(phone);
+    } catch (_) {
+      return '+' + store.normPhone(phone);
+    }
+  }
+
+  async fileChequeSub(m, row, photo, caption, reply, t) {
+    const chq = require('../core/chequeSubmissions');
+    const portal = require('../integrations/dealerPortal');
+    const buyerId = row.id || row.buyerId || null;
+    const ten = String(row.mobile || row.phone || '').replace(/\D/g, '').slice(-10);
+    const customer = { name: row.name, buyerId, phone: ten.length === 10 ? '91' + ten : null };
+    // The cheques already on the account: the next one is the one accounts enter.
+    const known = buyerId ? await portal.pdcCheques(buyerId, { limit: 50 }).catch(() => []) : [];
+    const due = buyerId ? await payments.dueOf({ name: row.name, buyerId }).catch(() => null) : null;
+    const agentName = this.chequeWho(m.from);
+    const rec = chq.file({ agent: { phone: store.normPhone(m.from), name: agentName, chatId: m.chatId }, customer, photo, caption, due: due ? due.due : null, knownTxns: (known || []).map((c) => c.txn_id) });
+    approvalLog.record({ kind: 'cheque', id: rec.id, event: 'sent to accounts', by: agentName, customer: customer.name, phone: customer.phone, detail: caption || null, due: due ? due.due : null });
+    const text = chq.accountsText(rec);
+    let sure = 0;
+    for (const acc of Object.keys(config.payments.accountants || {})) {
+      const open = escalation.windowOpen(acc);
+      try {
+        if (!open) await escalation.ensureWindow(this.transport, acc, 'Cheque to enter — details follow');
+        const id = this.transport.sendImage ? await this.transport.sendImage(acc, Buffer.from(photo.base64, 'base64'), photo.mime, text) : await this.transport.sendText(acc, text);
+        chq.noteMessage(id, rec.id);
+        deliveryWatch.track(id, { ref: 'notice:' + rec.id, to: acc });
+        if (open) sure++;
+        else rec.pendingTo.push(store.normPhone(acc));
+      } catch (e) {
+        store.log(this.key, `${rec.id}: could not send to accounts ${acc}: ${String((e && e.message) || e).slice(0, 80)}`);
+        rec.pendingTo.push(store.normPhone(acc));
+      }
+    }
+    if (!rec.pendingTo.length) rec.photo = null;
+    chq.put(rec);
+    const names = Object.values(config.payments.accountants || {}).join(', ') || 'accounts';
+    store.log(this.key, `${rec.id}: cheque for ${customer.name} sent to ${names} (${sure} surely)`);
+    return reply(
+      t(
+        `${rec.id} — the cheque photo for ${customer.name} has gone to ${names}. Once it is entered as a PDC on the portal, you and the customer are told${due && !payments.settled(due.due) ? ` (due now ${payments.money(due.due)})` : ''}.`,
+        `${rec.id} — ${customer.name} ki cheque photo ${names} ko bhej di. Portal pe PDC entry hote hi aapko aur customer ko bata dunga${due && !payments.settled(due.due) ? ` (abhi due ${payments.money(due.due)})` : ''}.`,
+      ),
+    );
+  }
+
+  // Accounts whose window was shut get the cheque photo when they next write.
+  async deliverQueuedCheques(m) {
+    const chq = require('../core/chequeSubmissions');
+    const p = store.normPhone(m.from);
+    if (!p || !chq.isAccounts(p)) return 0;
+    let n = 0;
+    for (const rec of chq.open()) {
+      if (!(rec.pendingTo || []).includes(p)) continue;
+      try {
+        const text = '(Pehle pahunch nahi paya tha)\n\n' + chq.accountsText(rec);
+        const id = rec.photo && this.transport.sendImage ? await this.transport.sendImage(p, Buffer.from(rec.photo.base64, 'base64'), rec.photo.mime, text) : await this.transport.sendText(p, text);
+        chq.noteMessage(id, rec.id);
+        rec.pendingTo = rec.pendingTo.filter((x) => x !== p);
+        if (!rec.pendingTo.length) rec.photo = null;
+        chq.put(rec);
+        n++;
+      } catch (_) {
+        /* tried again next time */
+      }
+    }
+    return n;
+  }
+
+  startChequeSubWatch() {
+    if (this._chqTimer) return;
+    const every = Math.max(30, parseInt(process.env.CHEQUE_SUB_CHECK_SEC || '120', 10)) * 1000;
+    const run = async () => {
+      const chq = require('../core/chequeSubmissions');
+      for (const rec of chq.open()) await this.checkChequeSub(rec).catch((e) => store.log(this.key, `${rec.id}: PDC check failed: ${String((e && e.message) || e).slice(0, 80)}`));
+    };
+    this._chqTimer = setInterval(() => run().catch(() => {}), every);
+    if (this._chqTimer.unref) this._chqTimer.unref();
+  }
+
+  // Is the cheque on the portal yet? -> true when found (and everyone told).
+  async checkChequeSub(rec) {
+    if (!rec || rec.status !== 'with accounts' || !rec.customer.buyerId) return false;
+    const chq = require('../core/chequeSubmissions');
+    const rows = await require('../integrations/dealerPortal').pdcCheques(rec.customer.buyerId, { limit: 50 });
+    const c = chq.newCheque(rec, rows);
+    if (!c) return false;
+    await this.chequeEntered(rec, c);
+    return true;
+  }
+
+  async chequeEntered(rec, c) {
+    const chq = require('../core/chequeSubmissions');
+    rec.status = 'entered';
+    rec.entered = { txnId: c.txn_id, number: c.pdc_number || null, amount: Number(c.pdc_amount) || 0, bank: c.bank_name || null, status: c.status || null, by: c.created_user_name || null, at: Date.now() };
+    rec.log.push({ at: Date.now(), event: 'PDC entered', by: c.created_user_name || null });
+    chq.put(rec);
+    require('../core/cheques').forget(rec.customer.buyerId);
+    const d = await payments.dueOf({ name: rec.customer.name, buyerId: rec.customer.buyerId }).catch(() => null);
+    const due = d ? { due: d.due, clear: payments.settled(d.due) } : null;
+    // The order that waited on this payment, with today's stock and price.
+    const held = store.orders().filter((o) => o && o.status === 'awaitingPayment' && o.portalCustomer && Number(o.portalCustomer.buyerId) === Number(rec.customer.buyerId));
+    const heldLines = [];
+    if (due && due.clear) {
+      for (const order of held) {
+        const fresh = await availability.resolve(order.lines.map((l) => ({ item: l.partNo || l.item, qty: l.qty, ref: l.ref, key: l.key })), order.portalCustomer).catch(() => null);
+        if (fresh && fresh.length === order.lines.length) {
+          order.lines = fresh.map((r, i) => ({ ...order.lines[i], ...r, qty: order.lines[i].qty }));
+          store.save();
+        }
+        heldLines.push(`*${order.id}*`);
+        for (const l of order.lines) {
+          const have = Number(l.available) || 0;
+          const stock = l.source === 'unidentified' || l.source === 'unknown' ? 'not on the portal' : have >= l.qty ? 'available' : have > 0 ? `only ${have} available` : 'on order';
+          heldLines.push(`• ${l.partNo || l.item} x${l.qty} — ${stock}${Number(l.price) ? ' — ' + payments.money(l.price) : ''}`);
+        }
+      }
+    }
+    const words = chq.enteredText(rec, c, due, heldLines);
+    approvalLog.record({
+      kind: 'cheque',
+      id: rec.id,
+      event: 'PDC entered',
+      by: c.created_user_name || null,
+      customer: rec.customer.name,
+      amount: Number(c.pdc_amount) || null,
+      detail: `${c.pdc_number ? 'no. ' + c.pdc_number + ' · ' : ''}${c.bank_name || ''}`.trim() || null,
+      dueAfter: due ? due.due : null,
+      held: heldLines.length ? held.map((o) => o.id) : [],
+    });
+    const custPhone = rec.customer.phone;
+    const targets = [{ phone: rec.agent.phone, chatId: rec.agent.chatId, who: 'agent' }];
+    if (custPhone && custPhone !== rec.agent.phone) targets.push({ phone: custPhone, chatId: custPhone + '@cloud', who: 'customer' });
+    for (const x of targets) {
+      const tt = lang.for(x.chatId);
+      try {
+        if (x.who === 'customer' && !escalation.windowOpen(x.phone)) await escalation.ensureWindow(this.transport, x.phone, `Cheque submitted — ${rec.customer.name}`).catch(() => {});
+        const id = x.who === 'agent' ? await this.transport.sendToChat(x.chatId, tt(words.en, words.hi)) : await this.transport.sendText(x.phone, tt(words.en, words.hi));
+        chq.noteMessage(id, rec.id);
+      } catch (e) {
+        store.log(this.key, `${rec.id}: could not tell the ${x.who}: ${String((e && e.message) || e).slice(0, 80)}`);
+      }
+      if (heldLines.length) chq.confirms.set(x.phone, { id: rec.id, orderIds: held.map((o) => o.id), phones: targets.map((y) => y.phone), at: Date.now() });
+    }
+    store.log(this.key, `${rec.id}: PDC ${c.txn_id} (${payments.money(c.pdc_amount)}) on the portal for ${rec.customer.name} — agent and customer told${due ? (due.clear ? ', nothing due' : ', still due ' + payments.money(due.due)) : ''}${heldLines.length ? ', asked to punch ' + held.map((o) => o.id).join(', ') : ''}`);
+  }
+
+  dropChequeConfirm(conf) {
+    const chq = require('../core/chequeSubmissions');
+    for (const ph of conf.phones || []) chq.confirms.delete(ph);
+  }
+
+  // "haan" from the agent or the customer: the held order(s) are punched, and both hear it.
+  async punchAfterCheque(m, conf, reply, t) {
+    const chq = require('../core/chequeSubmissions');
+    this.dropChequeConfirm(conf);
+    const rec = chq.get(conf.id);
+    const who = this.chequeWho(m.from);
+    const results = [];
+    for (const orderId of conf.orderIds) {
+      const order = store.orders().find((o) => o.id === orderId);
+      if (!order || order.status !== 'awaitingPayment') {
+        results.push({ en: `${orderId} is no longer waiting on a payment.`, hi: `${orderId} ab payment pe ruka nahi hai.` });
+        continue;
+      }
+      const req = order.paymentId ? payments.find(order.paymentId) : null;
+      if (req && req.status !== 'settled') {
+        req.status = 'settled';
+        req.settledBy = who;
+        payments.save(req);
+        approvalLog.record({ kind: 'payment', id: req.id, event: 'settled', by: who, customer: req.customer, detail: `cheque ${conf.id} entered; ${order.id} confirmed` });
+      }
+      const words = await this.releaseHeldOrder(order, { by: who });
+      results.push(words ? { en: `${order.id}: ${words.en}`, hi: `${order.id}: ${words.hi}` } : { en: `${order.id} could not be placed just now — it is saved; send "recall ${order.id}".`, hi: `${order.id} abhi place nahi ho paya — save hai; "recall ${order.id}" likhiye.` });
+      approvalLog.record({ kind: 'cheque', id: conf.id, event: 'order punched', by: who, customer: rec ? rec.customer.name : null, detail: `${order.id}: ${words ? words.en : 'could not be placed'}` });
+    }
+    if (rec) {
+      rec.punched = { by: who, at: Date.now(), orders: conf.orderIds };
+      chq.put(rec);
+    }
+    const en = results.map((x) => x.en).join('\n');
+    const hi = results.map((x) => x.hi).join('\n');
+    // The other side hears it too.
+    for (const ph of conf.phones || []) {
+      if (ph === store.normPhone(m.from)) continue;
+      const chatId = rec && ph === rec.agent.phone ? rec.agent.chatId : ph + '@cloud';
+      const tt = lang.for(chatId);
+      const msg = tt(`${who} confirmed it.\n${en}`, `${who} ne confirm kiya.\n${hi}`);
+      await (rec && ph === rec.agent.phone ? this.transport.sendToChat(chatId, msg) : this.transport.sendText(ph, msg)).catch(() => null);
+    }
+    store.log(this.key, `${conf.id}: ${who} confirmed — ${conf.orderIds.join(', ')} punched`);
+    return reply(t(en, hi));
   }
 
   // ---------------------------------------------------------- MRP reports

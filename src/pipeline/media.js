@@ -409,6 +409,12 @@ async function handleMedia(bot, m, reply, t) {
         : "photo not read: " + (ai.imageNote() || "no part number found in it"),
     );
 
+    // AN AGENT'S PHOTO OF A CHEQUE (founder, 5 Oct): to accounts, with the
+    // customer and the agent (customerBot.chequeFromAgent).
+    if (docType === 'payment' && m.mediaBase64 && bot.chequeFromAgent && bot.isOperator && bot.isOperator(m)) {
+      return bot.chequeFromAgent(m, { base64: m.mediaBase64, mime: m.mediaMime || 'image/jpeg' }, String(m.body || '').trim(), reply, t);
+    }
+
     // The sales desk is never sent to the helper (founder, 13 Sep). They are
     // told the photo could not be read, and what to send instead.
     if (require('../core/salesOrder').isSalesPerson(m.from)) {

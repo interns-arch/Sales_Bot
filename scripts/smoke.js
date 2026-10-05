@@ -7702,6 +7702,11 @@ async function main() {
     const AG89 = '919000000891';
     const PRATEEK = '919999492550', ARUN = '919773900582', ANURAG = '919971194578';
     const teamWas89 = { ...config.creation.team };
+    // CREDIT_NOTE_APPROVERS set: the approval step this section tests. By
+    // default nobody approves (founder, 5 Oct) — see [89b].
+    const apprWas89 = config.creditNoteApprovers;
+    const whWas89 = config.creditNoteWarehouse;
+    config.creditNoteApprovers = { [PRATEEK]: 'Prateek Sir', [ARUN]: 'Arun Sir' };
     config.creation.team[AG89] = 'Ronak Test';
     config.salesTeamNumbers.push(AG89);
     for (const n of [AG89, PRATEEK, ARUN, ANURAG]) esc89.noteInbound(n);
@@ -7746,6 +7751,8 @@ async function main() {
       await from89('919000000899', 'credit note request chahiye');
       check('a customer writing "credit note request" does not file one', cn89.all().length === before89);
     } finally {
+      config.creditNoteApprovers = apprWas89;
+      config.creditNoteWarehouse = whWas89;
       config.creation.team = teamWas89;
       config.salesTeamNumbers.splice(config.salesTeamNumbers.indexOf(AG89), 1);
     }
@@ -7762,9 +7769,10 @@ async function main() {
     const speech = require('../src/integrations/speech');
     const AG = '919000000893';
     const PRATEEK = '919999492550', ARUN = '919773900582', ANURAG = '919971194578', SUNNY = '919312464667', THAKUR = '919250940977', RAHUL = '918210045690';
-    const ALL = [PRATEEK, ARUN, ANURAG, SUNNY, THAKUR, RAHUL];
+    const ALL = [ANURAG, SUNNY, THAKUR, RAHUL];
     const teamWas = { ...config.creation.team };
     const accWas = { ...config.payments.accountants };
+    config.creditNoteApprovers = {}; // the default since 5 Oct
     const transcribeWas = speech.transcribe;
     config.creation.team[AG] = 'Voice Agent';
     config.payments.accountants = { [ANURAG]: 'Anurag' };
@@ -7774,7 +7782,8 @@ async function main() {
     const out = () => customer.transport.outbox;
     const to = (n) => out().filter((o) => String(o.to).includes(n)).map((o) => o.text || '').join('\n');
     try {
-      check('the warehouse (Thakur Das, Rahul Sinha) and the accounts team (Anurag, Sunny) are recipients, with Prateek Sir and Arun Sir', ALL.every((n) => cn.recipients().some((r) => r.phone === n)), JSON.stringify(cn.recipients()));
+      check('the warehouse (Thakur Das, Rahul Sinha) and the accounts team (Anurag, Sunny) are the recipients', ALL.every((n) => cn.recipients().some((r) => r.phone === n)), JSON.stringify(cn.recipients()));
+      check('...and Prateek Sir and Arun Sir are not (founder, 5 Oct)', !cn.recipients().some((r) => r.phone === PRATEEK || r.phone === ARUN) && !cn.needsApproval(), JSON.stringify(cn.recipients()));
 
       // ---- one typed message with the whole request ----
       out().length = 0;
@@ -7786,7 +7795,11 @@ async function main() {
       const idT = cn.idIn(to(AG));
       check('on "haan" it is filed and the agent is told who has it', Boolean(idT) && /Thakur Das/.test(to(AG)) && /Sunny/.test(to(AG)), to(AG));
       check('...everyone gets the report — customer, agent, time — and the request in the agent\'s exact words', ALL.every((n) => new RegExp(idT).test(to(n)) && /Customer: \*/.test(to(n)) && /Requested by agent: Voice Agent/.test(to(n)) && /When: /.test(to(n)) && to(n).includes('"' + typed + '"')), ALL.map((n) => n + ': ' + to(n).slice(0, 120)).join(' || '));
-      check('...the warehouse is told it is for their information; accounts how to close it; approvers how to decide', /For your information/.test(to(THAKUR)) && new RegExp('done ' + idT).test(to(SUNNY)) && new RegExp('OK ' + idT).test(to(PRATEEK)));
+      check('...the warehouse is told it is for their information; accounts how to close it, with no approval to wait for', /For your information/.test(to(THAKUR)) && new RegExp('done ' + idT).test(to(SUNNY)) && !/approve/i.test(to(SUNNY)));
+      check('...Prateek Sir and Arun Sir get nothing', !new RegExp(idT).test(to(PRATEEK)) && !new RegExp(idT).test(to(ARUN)));
+      out().length = 0;
+      await customer.transport.injectIncoming({ id: 'wamid.c89b-done', from: SUNNY, chatId: 'sim-' + SUNNY, isGroup: false, body: `done ${idT} CN/26-27/0500`, mediaType: 'text' });
+      check('accounts mark it done straight away; the agent hears the CN number and the warehouse is told', cn.get(idT).status === 'issued' && /CN\/26-27\/0500/.test(to(AG)) && /credit note bana diya/.test(to(THAKUR)) && !to(PRATEEK), to(AG) + ' || ' + to(SUNNY));
 
       // ---- a voice note ----
       let calls = 0;

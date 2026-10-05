@@ -1,15 +1,19 @@
 'use strict';
-// A CREDIT NOTE ASKED FOR BY AN AGENT — approved, issued, and told back.
+// A CREDIT NOTE ASKED FOR BY AN AGENT — issued, and told back.
 //
-// Founder, 3 Oct: "Credit Note Request done by agent should be there which
-// should come to prateek sir, arun sir, accounts Team."
+// Founder, 3 Oct: "Credit Note Request done by agent should be there"; 5 Oct:
+// in any form (a voice note, one message), to the warehouse and the accounts
+// team — and "don't send to Prateek Sir, Arun Sir credit note".
 //
 //   agent:     "credit note request Kalra Motors"  -> a short form, one question
 //              at a time: which bill, why, how much -> CNR-0007
-//   bot ->     Prateek Sir, Arun Sir and the accounts team: the request
-//   approver:  "OK CNR-0007" / "NO CNR-0007 <why>"   (Prateek Sir or Arun Sir)
-//   accounts:  "done CNR-0007 <CN number>"           (after the OK, once issued in Odoo)
+//              or the whole request in one message, or a voice note
+//   bot ->     the accounts team (Anurag, Sunny) and the warehouse (Thakur Das,
+//              Rahul Sinha): the report and the request as made
+//   accounts:  "done CNR-0007 <CN number>"           (once issued in Odoo)
 //   agent:     told at every step
+//   CREDIT_NOTE_APPROVERS, when set, brings back an "OK CNR-0007" / "NO
+//   CNR-0007 <why>" before accounts may mark it done.
 //
 // The bot decides nothing and issues nothing: it carries the request to the
 // people who do, and the answer back. The credit note itself is made in Odoo
@@ -29,6 +33,8 @@ const FORM_MS = 30 * 60 * 1000;
 // ---------------------------------------------------------------- who
 
 const approvers = () => config.creditNoteApprovers || {};
+// An OK is needed before accounts make it only when somebody is set to give it.
+const needsApproval = () => Object.keys(approvers()).length > 0;
 // The accounts team: the payment accountants (Anurag) and CREDIT_NOTE_ACCOUNTS
 // (Sunny). The warehouse (Thakur Das, Rahul Sinha) is told of every request —
 // the goods come back to them — but decides nothing (founder, 5 Oct: "this
@@ -206,7 +212,7 @@ const noteMessage = (wamid, id) => {
 };
 const forMessage = (wamid) => (wamid && byMessage.get(wamid)) || null;
 
-// What Prateek Sir, Arun Sir, the accounts team and the warehouse read: the
+// What the accounts team and the warehouse (and any approver) read: the
 // report — which customer, which agent asked — and the request exactly as the
 // agent made it. A voice note follows this message as it was recorded.
 function requestText(req, role = null) {
@@ -232,10 +238,12 @@ function requestText(req, role = null) {
     role === 'warehouse'
       ? ['', 'For your information — the goods for this credit note may come back to the warehouse.']
       : role === 'accounts'
-        ? ['', `Once Prateek Sir or Arun Sir approves and it is made in Odoo, reply *done ${req.id} <CN number>*.`]
+        ? ['', needsApproval() ? `Once it is approved (OK ${req.id}) and made in Odoo, reply *done ${req.id} <CN number>*.` : `Make it in Odoo, then reply *done ${req.id} <CN number>*.`]
         : role === 'approver'
           ? ['', `Reply *OK ${req.id}* to approve, or *NO ${req.id} <reason>*.`]
-          : ['', `Prateek Sir / Arun Sir: reply *OK ${req.id}* to approve, or *NO ${req.id} <reason>*.`, `Accounts: once approved and made in Odoo, reply *done ${req.id} <CN number>*.`];
+          : needsApproval()
+            ? ['', `Approver: reply *OK ${req.id}* or *NO ${req.id} <reason>*.`, `Accounts: once approved and made in Odoo, reply *done ${req.id} <CN number>*.`]
+            : ['', `Accounts: make it in Odoo, then reply *done ${req.id} <CN number>*.`];
   return [
     `🧾 *Credit note request* — ${req.id}`,
     `Customer: *${c.name}*${c.phone ? ' (+' + c.phone + ')' : ''}${c.found === false ? ' — not found on the portal' : ''}`,
@@ -273,6 +281,7 @@ module.exports = {
   detailOf,
   hasDetail,
   recipients,
+  needsApproval,
   isApprover,
   isAccounts,
   nameOf,

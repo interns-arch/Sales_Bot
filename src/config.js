@@ -281,7 +281,10 @@ const config = {
   // Odoo and reply "done" — and the warehouse, told so the goods are expected.
   creditNoteAccounts: nameMap(process.env.CREDIT_NOTE_ACCOUNTS || '919312464667:Sunny'),
   creditNoteWarehouse: nameMap(process.env.CREDIT_NOTE_WAREHOUSE || '919250940977:Thakur Das,918210045690:Rahul Sinha'),
-  creditNoteApprovers: nameMap(process.env.CREDIT_NOTE_APPROVERS || '919999492550:Prateek Sir,919773900582:Arun Sir'),
+  // Nobody by default (founder, 5 Oct: "don't send to Prateek Sir, Arun Sir
+  // credit note"): the accounts team makes it and replies "done" with no OK
+  // first. Numbers here bring back the approval step for them.
+  creditNoteApprovers: nameMap(process.env.CREDIT_NOTE_APPROVERS || ''),
   outstandingReportTime: (process.env.OUTSTANDING_REPORT_TIME || '09:00').trim(),
   outstandingReportTo: nameMap(process.env.OUTSTANDING_REPORT_TO || '919999492550:Prateek Sir,919773900582:Arun Sir'),
   // Payment reminders, two days before the collection date (core/collectionReminders).

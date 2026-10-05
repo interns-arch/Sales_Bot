@@ -3281,7 +3281,10 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     const others = creditNotes.recipients().filter((r) => r.phone !== p);
     const tellAgent = (text) => this.sendCreditNoteMsg(req, req.agent.phone, text);
     if (d.kind === 'ok' || d.kind === 'no') {
-      if (!creditNotes.isApprover(p)) return reply(t(`Approving ${req.id} is for Prateek Sir or Arun Sir.`, `${req.id} approve karna Prateek Sir ya Arun Sir ka kaam hai.`));
+      if (!creditNotes.isApprover(p)) {
+        if (!creditNotes.needsApproval()) return reply(t(`${req.id} needs no approval — accounts make it in Odoo and reply "done ${req.id} <CN number>".`, `${req.id} ko approval nahi chahiye — accounts Odoo mein bana kar "done ${req.id} <CN number>" likhenge.`));
+        return reply(t(`Approving ${req.id} is for the credit note approvers.`, `${req.id} approve karna approvers ka kaam hai.`));
+      }
       if (req.status !== 'requested') return reply(t(`${req.id} was already ${req.status}${req.decidedBy ? ' by ' + req.decidedBy : ''}.`, `${req.id} pehle hi ${req.status} ho chuka hai${req.decidedBy ? ' (' + req.decidedBy + ')' : ''}.`));
       req.status = d.kind === 'ok' ? 'approved' : 'rejected';
       req.decidedBy = who;
@@ -3309,7 +3312,10 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     }
     // done
     if (!creditNotes.isAccounts(p) && !creditNotes.isApprover(p)) return reply(t('Only the accounts team marks a credit note done.', 'Credit note done sirf accounts team likhti hai.'));
-    if (req.status === 'requested') return reply(t(`${req.id} is not approved yet — Prateek Sir or Arun Sir first.`, `${req.id} abhi approve nahi hua — pehle Prateek Sir ya Arun Sir ka OK chahiye.`));
+    if (req.status === 'requested' && creditNotes.needsApproval()) {
+      const by = creditNotes.recipients().filter((r) => r.role === 'approver').map((r) => r.name).join(' / ');
+      return reply(t(`${req.id} is not approved yet — ${by} first.`, `${req.id} abhi approve nahi hua — pehle ${by} ka OK chahiye.`));
+    }
     if (req.status === 'rejected') return reply(t(`${req.id} was rejected${req.decidedBy ? ' by ' + req.decidedBy : ''} — nothing to issue.`, `${req.id} reject ho chuka hai${req.decidedBy ? ' (' + req.decidedBy + ')' : ''} — banana nahi hai.`));
     if (req.status === 'issued') return reply(t(`${req.id} was already marked done${req.cnNumber ? ' — ' + req.cnNumber : ''}.`, `${req.id} pehle hi done hai${req.cnNumber ? ' — ' + req.cnNumber : ''}.`));
     req.status = 'issued';

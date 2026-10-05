@@ -3484,7 +3484,9 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     // once it is fixed, so the reporter hears what the portal now says even
     // when the team only wrote "done". The portal's figure is the one told;
     // the team's own is kept only when the portal cannot be read.
-    if (close.how !== 'checked' && issue.partNo) {
+    // Read for "sahi hai" too: the dashboard shows what the portal says after
+    // every close, and whether it went up, down or stayed the same.
+    if (issue.partNo) {
       let now = null;
       try {
         const rates = require('../core/rates');
@@ -3494,7 +3496,9 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       } catch (_) {
         /* the team's figure, if they gave one */
       }
-      if (now) {
+      issue.mrpAfter = now || null;
+      issue.mrpReadAt = now ? new Date().toISOString() : null;
+      if (now && close.how !== 'checked') {
         if (issue.newMrp && Math.round(Number(issue.newMrp)) !== Math.round(Number(now))) {
           store.log(this.key, `${issue.id}: team said MRP ${issue.newMrp}, the portal shows ${now}`);
           issue.mrpMismatch = { team: issue.newMrp, portal: now };
@@ -3502,6 +3506,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         issue.newMrp = now;
       }
     }
+    const moved = mrpIssues.change(issue.portalMrp, issue.mrpAfter);
+    issue.mrpChange = moved ? moved.text : null;
     issue.closedBy = p;
     issue.closedByName = mrpIssues.nameOf(p);
     issue.closedAt = new Date().toISOString();
@@ -3517,20 +3523,39 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     }
     issue.reporterPending = !escalation.windowOpen(issue.from);
     mrpIssues.put(issue);
-    approvalLog.record({ kind: 'mrp', id: issue.id, event: close.how, by: issue.closedByName, part: issue.partNo, newMrp: issue.newMrp });
-    store.log(this.key, `${issue.id} ${close.how} by ${issue.closedByName}${issue.newMrp ? ' — new MRP ' + issue.newMrp : ''}`);
+    approvalLog.record({
+      kind: 'mrp',
+      id: issue.id,
+      event: close.how,
+      by: issue.closedByName,
+      part: issue.partNo,
+      newMrp: issue.newMrp,
+      oldMrp: issue.portalMrp || null,
+      mrpAfter: issue.mrpAfter || null,
+      mrpReadAt: issue.mrpReadAt || null,
+      change: moved ? moved.kind : null,
+      remark: moved ? moved.text : null,
+    });
+    store.log(this.key, `${issue.id} ${close.how} by ${issue.closedByName}${issue.newMrp ? ' — new MRP ' + issue.newMrp : ''}${moved ? ' (' + moved.text + ')' : ''}`);
     // The rest of the team, so nobody checks the same box twice.
     const what = close.how === 'checked' ? 'MRP sahi tha, kuch nahi badla' : 'MRP theek kar diya' + (issue.newMrp ? ' (₹' + issue.newMrp + ')' : '');
     for (const mem of mrpIssues.team()) {
       if (mem.phone === p || !escalation.windowOpen(mem.phone)) continue;
       await this.transport.sendText(mem.phone, `${issue.id}${issue.partNo ? ' (' + issue.partNo + ')' : ''} — ${issue.closedByName} ne close kar diya: ${what}.`).catch(() => null);
     }
-    const mrpNow = close.how !== 'checked' && issue.newMrp ? ` — naya MRP ₹${issue.newMrp}` : '';
+    const mrpNow =
+      close.how !== 'checked' && issue.newMrp
+        ? ` — naya MRP ₹${issue.newMrp}${moved ? (moved.kind === 'same' ? ' (pehle jaisa hi)' : ` (pehle ₹${issue.portalMrp}, ${moved.kind === 'increased' ? 'badha' : 'ghata'} ₹${Math.abs(moved.diff)})`) : ''}`
+        : '';
+    const unchanged =
+      close.how !== 'checked' && moved && moved.kind === 'same' && !issue.mrpMismatch
+        ? `\n⚠️ Portal pe MRP abhi bhi ₹${issue.mrpAfter} hai — report ke waqt bhi yahi tha. Badla nahi hai to portal pe theek karke dobara "${issue.id} done" bhejiye.`
+        : '';
     const warn = issue.mrpMismatch ? `
 ⚠️ Aapne ₹${issue.mrpMismatch.team} likha, portal pe abhi ₹${issue.mrpMismatch.portal} dikh raha hai — agent ko portal wala bataya hai. Galat ho to portal pe theek karke dobara "${issue.id} done" bhejiye.` : '';
     const noPart = close.how !== 'checked' && !issue.newMrp ? `
 (Naya MRP portal se nahi padh paya — "${issue.id} done MRP 445" likhenge to agent ko MRP bhi bata dunga.)` : '';
-    return reply(`${issue.id} close${mrpNow} — ${issue.reporterName || 'jinhone bataya tha'} ko bata diya${issue.reporterPending ? ' (unka WhatsApp window band hai, agle message pe phir bhej dunga)' : ''}.${warn}${noPart}`);
+    return reply(`${issue.id} close${mrpNow} — ${issue.reporterName || 'jinhone bataya tha'} ko bata diya${issue.reporterPending ? ' (unka WhatsApp window band hai, agle message pe phir bhej dunga)' : ''}.${warn}${unchanged}${noPart}`);
   }
 
   // Whatever about MRP reports is still owed to the person writing now: a

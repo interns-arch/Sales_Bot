@@ -160,6 +160,22 @@ function teamText(issue) {
     .join('\n');
 }
 
+// The MRP when it was reported against the MRP the portal shows once closed
+// (founder, 5 Oct: "bot check the new mrp and update new mrp on dashboard and
+// if same/increase/decrease remark"). -> { kind, diff, text } or null when
+// either figure was not read.
+function change(before, after) {
+  const a = Number(before);
+  const b = Number(after);
+  if (!(a > 0) || !(b > 0)) return null;
+  const diff = Math.round((b - a) * 100) / 100;
+  const rs = (v) => '₹' + Math.abs(v).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+  const pct = Math.round((Math.abs(diff) / a) * 1000) / 10;
+  if (diff === 0) return { kind: 'same', diff: 0, text: 'same' };
+  if (diff > 0) return { kind: 'increased', diff, text: `increased by ${rs(diff)} (${pct}%)` };
+  return { kind: 'decreased', diff, text: `decreased by ${rs(diff)} (${pct}%)` };
+}
+
 // What the reporter is told when it closes.
 function closedText(issue, t) {
   const part = issue.partNo || t('the part', 'part');
@@ -177,6 +193,7 @@ function closedText(issue, t) {
 }
 
 module.exports = {
+  change,
   looksLikeReport,
   idIn,
   readClose,

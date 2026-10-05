@@ -7073,6 +7073,38 @@ async function main() {
       ob().length = 0;
       await say81(ALAM, `${id81m} done MRP 999`);
       check('a figure the portal does not show: the reporter hears what the portal shows, and the team is warned', /₹330/.test(to(CUST81)) && !/999/.test(to(CUST81)) && /portal pe abhi ₹330/.test(to(ALAM)), to(CUST81) + ' || ' + to(ALAM));
+      {
+        // Founder, 5 Oct: "bot check the new mrp and update new mrp on
+        // dashboard and if same/increase/decrease remark".
+        const mrpRow = (id) => require('../src/core/dashboardData').build().mrp.find((x) => x.id === id);
+        const r1 = mrpRow(id81n);
+        check('the dashboard shows the new MRP read from the portal, with "increased by" and how much', r1 && Number(r1.oldMrp) === 310 && Number(r1.newMrp) === 330 && r1.change === 'increased' && r1.remark === 'increased by ₹20 (6.5%)' && r1.mrpReadAt, JSON.stringify(r1));
+        // decreased
+        ob().length = 0;
+        await say81(CUST81, '41800M79G00 ka MRP zyada hai');
+        const idD = mi81.idIn(to(CUST81));
+        portal.setMockStock([{ part_no: '41800M79G00', name: 'Clutch Plate', quantity: 3, price: 250, mrp: 300, vendor: 'Northend' }]);
+        ob().length = 0;
+        await say81(ALAM, `${idD} done`);
+        const r2 = mrpRow(idD);
+        check('...a lowered MRP: "decreased by", and the team confirmation says so', r2 && r2.change === 'decreased' && r2.remark === 'decreased by ₹30 (9.1%)' && /pehle ₹330, ghata ₹30/.test(to(ALAM)) && /Naya MRP: ₹300 \(pehle ₹330 tha\)/.test(to(CUST81)), JSON.stringify(r2) + ' || ' + to(ALAM));
+        // "done", but the portal shows what it showed at the report
+        ob().length = 0;
+        await say81(CUST81, '41800M79G00 MRP galat hai');
+        const idS = mi81.idIn(to(CUST81));
+        ob().length = 0;
+        await say81(ALAM, `${idS} done`);
+        const r3 = mrpRow(idS);
+        check('..."done" with the portal unchanged: remark "same", and the team member is told it has not changed', r3 && r3.change === 'same' && r3.remark === 'same' && /abhi bhi ₹300/.test(to(ALAM)), JSON.stringify(r3) + ' || ' + to(ALAM));
+        // "sahi hai": the portal is read too
+        ob().length = 0;
+        await say81(CUST81, '41800M79G00 ka MRP check karo galat hai');
+        const idC = mi81.idIn(to(CUST81));
+        ob().length = 0;
+        await say81(ALAM, `${idC} sahi hai`);
+        const r4 = mrpRow(idC);
+        check('..."sahi hai": already correct, and the portal MRP recorded the same', r4 && r4.status === 'already correct' && r4.change === 'same' && Number(r4.newMrp) === 300, JSON.stringify(r4));
+      }
       dp81.listPriceAccountId = listWas81;
 
       // ---- no part number: asked once, and the next message is filed with it ----

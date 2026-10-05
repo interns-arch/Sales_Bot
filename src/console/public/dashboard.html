@@ -289,9 +289,9 @@
     },
     mrp: {
       label: 'MRP reports', statuses: ['open', 'fixed', 'already correct'],
-      cols: ['Reported', 'Report', 'Part', 'Reported by', 'Status', 'MRP when reported', 'New MRP', 'Closed by', 'Closed'],
-      row: (m) => [when(m.requestedAt), esc(m.id), `<b>${esc(m.part || '—')}</b>`, esc(m.reportedBy), pill(m.status), m.oldMrp ? `<span class="num">${rs(m.oldMrp)}</span>` : '<span class="muted">not read</span>', m.newMrp ? `<span class="num">${rs(m.newMrp)}</span>` : m.status === 'fixed' ? '<span class="muted">not given</span>' : '<span class="muted">—</span>', esc(m.closedBy || '—'), done(m.decidedAt)],
-      detail: (m) => grid([['They said', m.said], ['Closed', when(m.decidedAt)]]),
+      cols: ['Reported', 'Report', 'Part', 'Reported by', 'Status', 'MRP when reported', 'New MRP', 'Remark', 'Closed by', 'Closed'],
+      row: (m) => [when(m.requestedAt), esc(m.id), `<b>${esc(m.part || '—')}</b>`, esc(m.reportedBy), pill(m.status), m.oldMrp ? `<span class="num">${rs(m.oldMrp)}</span>` : '<span class="muted">not read</span>', m.newMrp ? `<span class="num">${rs(m.newMrp)}</span>` : m.status === 'fixed' ? '<span class="muted">not given</span>' : '<span class="muted">—</span>', m.remark ? `<span class="pill ${m.change === 'increased' ? 'wait' : m.change === 'decreased' ? 'info' : m.change === 'same' ? (m.status === 'fixed' ? 'bad' : 'ok') : 'info'}">${esc(m.remark)}</span>` : '<span class="muted">—</span>', esc(m.closedBy || '—'), done(m.decidedAt)],
+      detail: (m) => grid([['They said', m.said], ['Closed', when(m.decidedAt)], ['New MRP read from the portal', when(m.mrpReadAt)], ['Remark', m.remark]]),
     },
     advance: {
       label: 'Advance orders', statuses: ['waiting for customer', 'booked', 'declined'],
@@ -412,7 +412,7 @@
     discounts: ['id', 'requestedAt', 'decidedAt', 'status', 'customer', 'asked', 'result', 'createdBy', 'approvedBy', 'rejectedBy'],
     payments: ['id', 'at', 'customer', 'due', 'detail', 'status', 'checkedBy', 'received'],
     creditNotes: ['id', 'requestedAt', 'issuedAt', 'status', 'customer', 'via', 'request', 'reason', 'amount', 'bill', 'requestedBy', 'sentTo', 'decidedBy', 'why', 'issuedBy', 'cnNumber', 'steps'],
-    mrp: ['id', 'requestedAt', 'decidedAt', 'status', 'part', 'reportedBy', 'said', 'oldMrp', 'newMrp', 'closedBy'],
+    mrp: ['id', 'requestedAt', 'decidedAt', 'status', 'part', 'reportedBy', 'said', 'oldMrp', 'newMrp', 'change', 'remark', 'closedBy', 'mrpReadAt'],
     advance: ['id', 'at', 'decidedAt', 'status', 'customer', 'offeredBy', 'offer', 'result'],
     experts: ['id', 'requestedAt', 'decidedAt', 'status', 'customer', 'question', 'reason', 'askedTo', 'answeredBy', 'answer', 'minutes'],
     reports: ['at', 'report', 'day', 'to', 'phone', 'status', 'detail', 'note'],

@@ -214,8 +214,17 @@ function mrpReports(events) {
       part: rep.part || (close && close.part) || null,
       reportedBy: rep.by || null,
       said: rep.detail || null,
-      oldMrp: rep.portalMrp || null,
-      newMrp: close && close.newMrp ? close.newMrp : null,
+      oldMrp: rep.portalMrp || (close && close.oldMrp) || null,
+      newMrp: close ? close.newMrp || close.mrpAfter || null : null,
+      mrpReadAt: close ? close.mrpReadAt || null : null,
+      // same / increased / decreased against the MRP when it was reported.
+      // Recorded at the close since 5 Oct; worked out here for older ones.
+      change: close ? close.change || (require('./mrpIssues').change(rep.portalMrp, close.newMrp || close.mrpAfter) || {}).kind || null : null,
+      remark: close
+        ? close.remark ||
+          (require('./mrpIssues').change(rep.portalMrp, close.newMrp || close.mrpAfter) || {}).text ||
+          (!(close.newMrp || close.mrpAfter) ? 'new MRP not read' : !rep.portalMrp ? 'MRP at report not read' : null)
+        : null,
       closedBy: close ? close.by : null,
     });
   }

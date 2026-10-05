@@ -6750,13 +6750,12 @@ async function main() {
               const thread77 = staff77.threadOf(C77);
               const rev77 = require('../src/core/soReview');
               rev77.open(C77, { orderIds: ['1630'], phone: S77, customerName: 'Mehta Auto Store' });
+              require('../src/core/creditNotes').saveForm(C77, { step: 'bill', customer: { name: 'Old Motors' }, bill: null, reason: null, amount: null, options: null });
               const hi77 = await say77('Hii');
-              // Founder, 5 Oct: "dont loose context until it agent cancel or process complete".
-              check('"Hii" from an agent: greeted, and told what is still open - nothing is closed', /kuch band nahi kiya|nothing is lost/.test(hi77) && /cart — 1 item\(s\) for Old Motors/.test(hi77) && /SO 1630/.test(hi77) && /cancel/.test(hi77), hi77);
-              check('...the draft SO waiting on "Sahi hai?" is still waiting, and the cart with its customer is kept', !!rev77.get(C77) && cart77.status === 'draft' && so77.activeCustomer(C77) && so77.activeCustomer(C77).name === 'Old Motors', hi77);
-              rev77.clear(C77);
-              cart77.status = 'cancelled'; // the agent closes it; what follows is the 30 Sep case: hi with nothing open
-              store.save();
+              check('...a credit note request in progress is closed by the hi too, and named', !require('../src/core/creditNotes').formFor(C77) && /credit note request for Old Motors/.test(hi77), hi77);
+              // Founder, 30 Sep and again 5 Oct: "on hi bot start fresh with fresh context".
+              check('"Hii" from an agent: greeted, told what was closed, asked which customer now', /Old Motors/.test(hi77) && /cart of 1 item/.test(hi77) && /Naya shuru karte hain|Starting fresh/.test(hi77), hi77);
+              check('...and a draft SO waiting on "Sahi hai?" is left as punched, its question closed', !rev77.get(C77) && /SO 1630 left as punched/.test(hi77), hi77);
               // Ronak, 30 Sep: SO 1630 waiting, another customer picked, then "Nhi".
               rev77.open(C77, { orderIds: ['1631'], phone: S77, customerName: 'Mehta Auto Store' });
               cs77.slot('sales.session').set(C77, { stage: 'active', customer: { buyerId: 8366, name: 'Customer Testing' }, at: Date.now() });
@@ -6764,7 +6763,7 @@ async function main() {
               check('with another customer in hand, "Nhi" is not an answer to the old draft SO - nothing is cancelled', !!rev77.get(C77) && !/cancel/i.test(nhi77), nhi77);
               rev77.clear(C77);
               cs77.slot('sales.session').delete(C77);
-              check('...the pending quantity ask is gone (it was not a job, only a question in passing)', !cs77.slot('askQty.pending').get(C77));
+              check('...the customer in hand, the pending quantity ask and the cart are gone', !so77.activeCustomer(C77) && !cs77.slot('askQty.pending').get(C77) && cart77.status === 'cancelled');
               check("...and the staff agent's conversation starts a new thread", staff77.threadOf(C77) !== thread77 && /#\d+$/.test(staff77.threadOf(C77)), staff77.threadOf(C77));
               const led77 = await say77('Ledger');
               check('after hi, "Ledger" asks whose - not the old customer\'s', /Whose ledger|Kiska ledger/i.test(led77) && !/Old Motors/.test(led77), led77);

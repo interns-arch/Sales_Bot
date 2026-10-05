@@ -103,7 +103,7 @@ const createAsk = require('../core/chatState').slot('createAsk');
 // cleared when a staff member says hi (freshStaffStart).
 const FRESH_SLOTS = [
   'sales.session', 'sales.discussing', 'sales.lookedUp', 'sales.lastList', 'sales.lists', 'sales.fileAnalysis', 'salesOrder.heldItems',
-  'quotable', 'rateOptions', 'spokenCar', 'nearAsk', 'createAsk', 'cancelAsk',
+  'quotable', 'rateOptions', 'spokenCar', 'nearAsk', 'createAsk', 'cancelAsk', 'customerCreate',
   'askQty.pending', 'askQty.recent', 'clarify.pending', 'clarify.lastAsked', 'focus', 'vehicle', 'voiceOrder',
 ];
 
@@ -675,7 +675,6 @@ class CustomerBot {
     // customer" still sent ujjwal test 1's ledger.
     if (!m._desk && !m.hasMedia && !m._fresh && this.isOperator(m) && agent.isGreetingOnly(m.body)) {
       m._fresh = this.freshStaffStart(m.chatId);
-      m._kept = (this._stillOpen && this._stillOpen.get(m.chatId)) || [];
     }
 
     // AN ANSWER THAT ARRIVED TOO LATE (3 Oct, live, Arun Sir: "Retailer",
@@ -1076,18 +1075,9 @@ class CustomerBot {
       // A staff member's fresh start (freshStaffStart): what was dropped, and
       // a fresh ask.
       if (m._fresh && this.isOperator(m)) {
-        const kept = (this._stillOpen && this._stillOpen.get(m.chatId)) || [];
-        if (kept.length) {
-          const lines = kept.map((k, i) => `${i + 1}. ${k.what}${k.ask ? ' — ' + k.ask : ''}`).join('\n');
-          greetingReply +=
-            '\n' +
-            t(
-              `Still open (nothing is lost):\n${lines}\nCarry on where you left off, or send "cancel" to close it.`,
-              `Ye kaam abhi chalu hai (kuch band nahi kiya):\n${lines}\nWahin se jaari rakhiye, ya band karna ho to "cancel" likhiye.`,
-            );
-        } else {
-          greetingReply += '\n' + t('Starting fresh — which customer shall we work on?', 'Naya shuru karte hain — kis customer ka kaam hai?');
-        }
+        greetingReply +=
+          (m._fresh.length ? '\n' + t(`Closed what was open: ${m._fresh.join('; ')}.`, `Pichla kaam band kar diya: ${m._fresh.join('; ')}.`) : '') +
+          '\n' + t('Starting fresh — which customer shall we work on?', 'Naya shuru karte hain — kis customer ka kaam hai?');
       }
       await reply(greetingReply);
       // In a group the Cartrends people carry it on from here: no nudge.
@@ -3073,6 +3063,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     }
 
     // ---- the form in progress ----
+    // A "hi" is a fresh start (freshStaffStart closes the form), never an answer.
+    if (f && !voice && agent.isGreetingOnly(text)) return false;
     if (f) {
       // A new request in a voice note while a form waits: the voice note is the request.
       if (voice && creditNotes.mentionsCreditNote(text) && !(f.mode === 'free' && f.step === 'customer')) {
@@ -3464,7 +3456,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
 
     // ---- the customer a held cheque photo is for ----
     const ask = chq.asks.get(m.chatId);
-    if (ask && !m.hasMedia && text) {
+    // A "hi" is a fresh start (freshStaffStart drops the question), never an answer.
+    if (ask && !m.hasMedia && text && !agent.isGreetingOnly(text)) {
       if (/^(cancel|chhodo|chodo|rehne\s*do|stop)\b/i.test(text)) {
         chq.asks.delete(m.chatId);
         return reply(t('Okay — the cheque photo is dropped.', 'Theek hai — cheque photo chhod di.'));
@@ -4848,27 +4841,48 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   // conversation. Orders already sent (for approval, held on a payment,
   // placed) are the order's, not the chat's, and stay as they are.
   // -> the unfinished work that was dropped, in words.
-  // A "hi" forgets WHO was being looked at (the 30 Sep rule: no old
-  // customer's ledger after it) but never a job in progress (founder, 5 Oct:
-  // "dont loose context until it agent cancel or process complete"): the
-  // account form, a discount setup, a credit note, a cheque waiting for its
-  // customer, a cart and the customer it is for, an SO waiting on "sahi hai?"
-  // all stay, and the greeting says what is still open. -> what was let go;
-  // what is still open is left on this._stillOpen[chatId].
+  // A STAFF MEMBER'S "HI" IS A FRESH START (founder, 30 Sep, and again 5 Oct:
+  // "i still want on hi bot start fresh with fresh context when agent say
+  // hi"). Everything open in the chat is closed and named in the greeting:
+  // the customer in hand, the account form (and one set aside), a discount
+  // setup, a credit note request, a cheque waiting for its customer, the
+  // cart, an SO waiting on "sahi hai?". Only a "hi" (or "cancel", or the job
+  // finishing) closes a job — never a clock. -> what was closed.
   freshStaffStart(chatId) {
     const dropped = [];
-    const kept = this.openWork(chatId);
-    const draft = orders.findDraft(chatId);
-    const cartOpen = Boolean(draft && draft.status === 'draft' && draft.lines.length);
     const active = salesOrder.activeCustomer(chatId);
-    if (active && active.name && !cartOpen) dropped.push(active.name);
-    const st = store.load().chatState || {};
-    for (const name of FRESH_SLOTS) {
-      if (cartOpen && (name === 'sales.session' || name === 'salesOrder.heldItems')) continue; // the cart's customer stays with it
-      if (st[name] && Object.prototype.hasOwnProperty.call(st[name], chatId)) delete st[name][chatId];
+    if (active && active.name) dropped.push(active.name);
+    const form = customerCreate.pending(chatId) || customerCreate.paused(chatId);
+    if (form) dropped.push('account form' + (form.answers && form.answers.name ? ' for ' + form.answers.name : ''));
+    customerCreate.dropPaused(chatId);
+    if (discountSetup.pending(chatId)) {
+      dropped.push('discount setup');
+      discountSetup.cancel(chatId);
     }
-    this._stillOpen = this._stillOpen || new Map();
-    this._stillOpen.set(chatId, kept);
+    const cn = creditNotes.formFor(chatId);
+    if (cn) {
+      dropped.push('credit note request' + (cn.customer ? ' for ' + cn.customer.name : ''));
+      creditNotes.dropForm(chatId);
+    }
+    const chq = require('../core/chequeSubmissions');
+    if (chq.asks.get(chatId)) {
+      dropped.push('cheque photo waiting for its customer');
+      chq.asks.delete(chatId);
+    }
+    // A draft SO still waiting on "Sahi hai?" stays as punched; the question
+    // is closed, so no later "no" can delete it (30 Sep, live, Ronak: SO 1630).
+    const review = soReview.get(chatId);
+    if (review) {
+      dropped.push(`SO ${review.orderIds.join(', ')} left as punched, not confirmed`);
+      soReview.clear(chatId);
+    }
+    const draft = orders.findDraft(chatId);
+    if (draft && draft.status === 'draft' && draft.lines.length) {
+      dropped.push(`cart of ${draft.lines.length} item(s)`);
+      orders.cancel(draft);
+    }
+    const st = store.load().chatState || {};
+    for (const name of FRESH_SLOTS) if (st[name] && Object.prototype.hasOwnProperty.call(st[name], chatId)) delete st[name][chatId];
     for (const timers of [nudges, confirmNudges]) {
       if (timers.has(chatId)) {
         clearTimeout(timers.get(chatId));
@@ -4879,30 +4893,6 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     store.save();
     store.log(this.key, `${chatId} said hi — fresh start${dropped.length ? ', dropped: ' + dropped.join('; ') : ''}`);
     return dropped;
-  }
-
-  // Every job still open in this chat, in words, with the question it waits on.
-  openWork(chatId) {
-    const out = [];
-    const form = customerCreate.pending(chatId) || customerCreate.paused(chatId);
-    if (form) {
-      const f = customerCreate.FIELDS[form.idx];
-      const q = f && Array.isArray(f.ask) ? f.ask[1] || f.ask[0] : null;
-      out.push({ what: `naya customer form${form.answers && form.answers.name ? ' — ' + form.answers.name : ''}`, ask: q });
-    }
-    const ds = discountSetup.get(chatId);
-    if (ds) out.push({ what: `discount setup${ds.customer && ds.customer.name ? ' — ' + ds.customer.name : ''}`, ask: null });
-    const cf = creditNotes.formFor(chatId);
-    if (cf) out.push({ what: `credit note request${cf.customer ? ' — ' + cf.customer.name : ''}`, ask: cf.mode === 'free' ? null : creditNotes.question(cf.step, (en, hi) => hi || en) || null });
-    if (require('../core/chequeSubmissions').asks.get(chatId)) out.push({ what: 'cheque photo — kis customer ka hai', ask: 'Customer ka mobile number bhejiye.' });
-    const draft = orders.findDraft(chatId);
-    if (draft && draft.status === 'draft' && draft.lines.length) {
-      const who = salesOrder.activeCustomer(chatId);
-      out.push({ what: `cart — ${draft.lines.length} item(s)${who && who.name ? ' for ' + who.name : ''}`, ask: null });
-    }
-    const review = soReview.get(chatId);
-    if (review) out.push({ what: `SO ${review.orderIds.join(', ')} — "sahi hai?" ka jawab baaki`, ask: null });
-    return out;
   }
 
   // Whether this number decides this request - so a bare "ok" is taken for

@@ -210,15 +210,10 @@ async function handle(bot, m) {
   const who = await require('../core/staffDirectory').whoIs(m.from).catch(() => null);
   const note = require('../core/staffDirectory').describe(who);
   // Just said hi: everything before is gone, and they are told what was left.
-  // A "hi" forgets who was being looked at, never a job still open (founder,
-  // 5 Oct): those are named, so they are carried on, not started again.
-  const kept = (m._kept || []).map((k) => k.what + (k.ask ? ' (waiting on: ' + k.ask + ')' : ''));
   const freshNote = m._fresh
-    ? kept.length
-      ? '[They greeted. Still OPEN and kept (nothing is dropped): ' + kept.join('; ') + '. Greet them by name, name what is still open in one short line each, and say they can carry on or send "cancel" to close it. Their next message most likely carries that work on - pass it to the desk as it is. Do not call the desk for the greeting.]\n'
-      : '[New conversation: they greeted, so everything before is cleared - no customer is selected now.' +
-        (m._fresh.length ? ' No longer in hand: ' + m._fresh.join('; ') + ' (say so in one short line).' : '') +
-        ' Greet them by name and ask which customer or what they want to work on. Do not call the desk for the greeting.]\n'
+    ? '[New conversation: they greeted, so everything before is cleared - no customer is selected now.' +
+      (m._fresh.length ? ' Work left unfinished and now closed: ' + m._fresh.join('; ') + ' (say so in one short line).' : '') +
+      ' Greet them by name and ask which customer or what they want to work on. Do not call the desk for the greeting.]\n'
     : '';
   const content = (note ? note + '\n' : '') + freshNote + String(m.body || '').trim();
   let out;

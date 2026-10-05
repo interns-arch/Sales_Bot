@@ -32,7 +32,6 @@ const config = require('../config');
 const store = require('../store');
 const lookup = require('./customerLookup');
 const chatState = require('./chatState');
-const access = require('./agentAccess');
 
 const CHOOSE_TTL_MS = 15 * 60 * 1000; // picking a customer, answering Confirm SO
 const ACTIVE_TTL_MS = 2 * 60 * 60 * 1000; // ordering for one customer
@@ -156,14 +155,7 @@ function match(query, rows) {
 // "Tanuj R" in it — and match() keeps only the right ones. The whole phrase
 // is asked first because it is the most specific; if the portal knows no name
 // containing it (words in another order, a missing "M/S"), the first word.
-// Every customer search on the desk goes through agentAccess.filter: an agent
-// is shown only their own customers and those with no agent (founder, 5 Oct).
 async function findCustomers(query) {
-  const f = await findCustomersAll(query);
-  const top = access.filter(f.top);
-  return { total: f.total - (f.top.length - top.length), top };
-}
-async function findCustomersAll(query) {
   const phrase = String(query || '').trim();
   const q = words(phrase);
   if (!q.length) return { total: 0, top: [] };
@@ -236,9 +228,6 @@ function readCustomerKey(text) {
 // search, so the GST register gives the firm's name, the name search finds
 // the candidates, and only the one carrying this GSTIN is kept.
 async function findByKey(key) {
-  return access.filter(await findByKeyAll(key));
-}
-async function findByKeyAll(key) {
   const portal = require('../integrations/dealerPortal');
   if (key.phone) {
     // The portal's customer_mobile filter reads the `mobile` column, which
@@ -268,7 +257,7 @@ async function findByKeyAll(key) {
     const firm = await require('../integrations/gst').lookup(key.gst).catch(() => null);
     const names = [firm && firm.name, firm && firm.tradeName, firm && firm.legalName].filter(Boolean);
     for (const n of names) {
-      const found = await findCustomersAll(n).catch(() => ({ top: [] }));
+      const found = await findCustomers(n).catch(() => ({ top: [] }));
       const rows = (found.top || []).filter((r) => String(r.gst_no || '').toUpperCase() === key.gst);
       if (rows.length) return rows;
       // A first word alone brings back more; the GSTIN still decides.
@@ -343,7 +332,6 @@ async function showByName(m, name, reply, t, { quiet = false } = {}) {
     found = await findCustomers(name);
     if (!found.total) found = await findCustomersFuzzy(name);
   } catch (e) {
-    if (e && e.notYours) throw e; // another agent's customer: said once, at the top
     store.log('sales', 'customer search failed: ' + String((e && e.message) || e).slice(0, 140));
     if (quiet) return false;
     return reply(t("I can't open the customer list right now - try again in a minute?", 'Customer list abhi khul nahi rahi - ek minute mein phir bhejiye?'));
@@ -373,7 +361,7 @@ async function bareName(text) {
   if (mobileOnly()) return null;
   const tt = String(text || '').trim();
   if (!looksLikeName(tt) || tt.split(/\s+/).length < 2) return null;
-  const found = await findCustomers(tt).catch(access.orElse(({ top: [] })));
+  const found = await findCustomers(tt).catch(() => ({ top: [] }));
   const q = words(tt);
   // Every word the name's own, or - 4 letters or more - the start of one, or
   // its words run together: "Kalra motor" is Kalra Motors (30 Sep, live,
@@ -847,8 +835,7 @@ async function findCustomersFuzzy(phrase) {
     if (ok) scored.push({ r, total });
   }
   scored.sort((x, y) => x.total - y.total);
-  const top = access.filter(scored.slice(0, MAX_CANDIDATES).map((x) => x.r));
-  return { total: top.length, top };
+  return { total: scored.length, top: scored.slice(0, MAX_CANDIDATES).map((x) => x.r) };
 }
 
 // Who a salesman is talking ABOUT right now - kept apart from "active", which
@@ -1514,7 +1501,6 @@ async function analyseMany(bot, m, many, reply, t) {
   try {
     hits = await customersFor(many.customer);
   } catch (e) {
-    if (e && e.notYours) throw e; // another agent's customer: said once, at the top
     // Not "no such customer": the portal did not answer. 13 Sep, live: a 401
     // SESSION_INACTIVE was told to the founder as "No customer called lagan
     // motors found".
@@ -1741,7 +1727,6 @@ async function searchByName(m, name, items, reply, t) {
   try {
     found = await findCustomers(name);
   } catch (e) {
-    if (e && e.notYours) throw e; // another agent's customer: said once, at the top
     store.log('sales', 'customer search failed: ' + String((e && e.message) || e).slice(0, 140));
     return reply(t("I can't open the customer list right now - try again in a minute?", 'Customer list abhi khul nahi rahi - ek minute mein phir bhejiye?'));
   }
@@ -1805,7 +1790,7 @@ async function handle(bot, m, text, reply, t) {
   const want = wantsPod ? null : LEDGER_RE.test(text) || balanceOnly ? 'ledger' : INVOICE_RE.test(text) && !lookup.parseBill(text) ? 'invoice' : null;
   if (want && (findKeyIn(text) || want === 'invoice' || !lookup.parse(text))) {
     const k = findKeyIn(text);
-    let rows = k ? await findByKey(k).catch(access.orElse([])) : [];
+    let rows = k ? await findByKey(k).catch(() => []) : [];
     // THE CUSTOMER NAMED IN IT wins over the one in hand - a ledger as much as
     // an invoice (30 Sep, live, Ujjwal: "Give me ledger of Arjun motors" sent
     // ujjwal test 1's ledger, the customer he had been working on).
@@ -1814,8 +1799,8 @@ async function handle(bot, m, text, reply, t) {
       const nm = docNameIn(text, want);
       if (nm && !mobileOnly() && !isGenericName(nm) && looksLikeName(nm.replace(/\b(is|us|mere|mera)\b/gi, '').trim() || 'x')) {
         named = nm;
-        const found = await findCustomers(nm).catch(access.orElse(({ top: [] })));
-        rows = found.top && found.top.length ? found.top : (await findCustomersFuzzy(nm).catch(access.orElse(({ top: [] })))).top || [];
+        const found = await findCustomers(nm).catch(() => ({ top: [] }));
+        rows = found.top && found.top.length ? found.top : (await findCustomersFuzzy(nm).catch(() => ({ top: [] }))).top || [];
       }
     }
     // A NAME THAT FINDS NOBODY IS NOT THE LAST CUSTOMER. Another customer's
@@ -1924,7 +1909,7 @@ async function handle(bot, m, text, reply, t) {
   if (s && s.stage === 'askCustomer' && !readCustomerKey(text) && !findKeyIn(text) && looksLikeName(text)) {
     if (mobileOnly()) return reply(askMobile(t));
     if (s.intent === 'ledger' || s.intent === 'invoice') {
-      const found = await findCustomers(text).catch(access.orElse(({ top: [] })));
+      const found = await findCustomers(text).catch(() => ({ top: [] }));
       if (found.top.length === 1) {
         clear(m.chatId);
         return deliverFor(bot, m, found.top[0], s.intent, reply, t);
@@ -1947,7 +1932,6 @@ async function handle(bot, m, text, reply, t) {
     try {
       rows = await findByKey(oKey);
     } catch (e) {
-      if (e && e.notYours) throw e; // another agent's customer: said once, at the top
       store.log('sales', 'order customer by number failed: ' + String((e && e.message) || e).slice(0, 120));
       return reply(t("I can't reach the customer list right now - try again in a minute?", 'Customer list abhi khul nahi rahi - ek minute mein phir bhejiye?'));
     }
@@ -1976,7 +1960,6 @@ async function handle(bot, m, text, reply, t) {
     try {
       rows = await findByKey(key);
     } catch (e) {
-      if (e && e.notYours) throw e; // another agent's customer: said once, at the top
       store.log('sales', 'customer by ' + (key.phone ? 'phone' : 'GST') + ' failed: ' + String((e && e.message) || e).slice(0, 120));
       return reply(t("I can't reach the customer list right now - try again in a minute?", 'Customer list abhi khul nahi rahi - ek minute mein phir bhejiye?'));
     }
@@ -2202,8 +2185,6 @@ async function handle(bot, m, text, reply, t) {
   if (!desk && !parseOrderFor(text) && !lookup.parse(text)) desk = await lookup.classifyDesk(text);
   if (desk) {
     store.log('sales', m.from + ' desk lookup: ' + desk.kind + ' ' + (desk.orderId || desk.part || desk.name || ''));
-    // An order of another agent's customer is not theirs to see (agentAccess).
-    if (desk.orderId) await access.checkOrder(desk.orderId);
     if (desk.kind === 'challan') {
       const portal = require('../integrations/dealerPortal');
       let pdf = null;
@@ -2237,16 +2218,12 @@ async function handle(bot, m, text, reply, t) {
   }
 
   const bill = lookup.parseBill(text);
-  if (bill) {
-    await access.checkOrder(bill.orderId);
-    return lookup.sendBill(bot, m, bill.orderId, reply, t);
-  }
+  if (bill) return lookup.sendBill(bot, m, bill.orderId, reply, t);
 
   // "detail of order 686" / "order 686" - that order, from the portal.
   const orderNo = lookup.parseOrderDetail(text);
   if (orderNo) {
     store.log('sales', m.from + ' asked about order ' + orderNo.orderId);
-    await access.checkOrder(orderNo.orderId);
     return reply(await lookup.orderDetail(orderNo.orderId, t));
   }
 
@@ -2264,7 +2241,6 @@ async function handle(bot, m, text, reply, t) {
       hits = await customersFor(analysisAsk.customer);
       if (hits.needMobile) return reply(askMobile(t));
     } catch (e) {
-      if (e && e.notYours) throw e; // another agent's customer: said once, at the top
       store.log('sales', 'customer search failed: ' + String((e && e.message) || e).slice(0, 120));
     }
     if (analysisAsk.place && hits.top.length > 1) {
@@ -2371,7 +2347,6 @@ async function handle(bot, m, text, reply, t) {
     try {
       found = await customersFor(eng.customer);
     } catch (e) {
-      if (e && e.notYours) throw e; // another agent's customer: said once, at the top
       failed = true;
       store.log('sales', 'customer search failed: ' + String((e && e.message) || e).slice(0, 120));
     }
@@ -2417,7 +2392,6 @@ async function handle(bot, m, text, reply, t) {
     try {
       match = mobileOnly() ? await customersFor(about.customer) : await findCustomers(about.customer);
     } catch (e) {
-      if (e && e.notYours) throw e; // another agent's customer: said once, at the top
       store.log('sales', 'customer search failed: ' + String((e && e.message) || e).slice(0, 140));
       return reply(
         t(
@@ -2512,7 +2486,6 @@ async function handle(bot, m, text, reply, t) {
   try {
     found = mobileOnly() ? await customersFor(req.customer) : await findCustomers(req.customer);
   } catch (e) {
-    if (e && e.notYours) throw e; // another agent's customer: said once, at the top
     store.log('sales', 'customer search failed: ' + String((e && e.message) || e).slice(0, 140));
     if (req.weak) return false;
     return reply(t("I can't open the customer list right now - try again in a minute?", 'Customer list abhi khul nahi rahi - ek minute mein phir bhejiye?'));

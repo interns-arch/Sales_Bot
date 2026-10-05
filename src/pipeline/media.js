@@ -419,13 +419,16 @@ async function handleMedia(bot, m, reply, t) {
     // told the photo could not be read, and what to send instead.
     if (require('../core/salesOrder').isSalesPerson(m.from)) {
       store.log(bot.key, 'desk photo not read - told them, nobody asked');
+      if (docName) return reply(t(`That looks like ${docName}, not a parts list.`, `Ye ${docName} lag raha hai, parts ki list nahi.`));
+      // A shop, a visiting card — what an agent photographs before saying
+      // "new party create" (5 Oct, live, Nirmal). Held half an hour for the
+      // account form, and he is told it can go there.
+      if (m.mediaBase64) require('../core/customerCreate').holdLoosePhoto(m.chatId, m);
       return reply(
-        docName
-          ? t(`That looks like ${docName}, not a parts list.`, `Ye ${docName} lag raha hai, parts ki list nahi.`)
-          : t(
-              "Couldn't read part numbers in this photo - send a clearer photo or type the list (part number and quantity, one per line).",
-              'Is photo se part number nahi padh paya - saaf photo bhejiye ya list type kar dijiye (har line mein part number aur quantity).',
-            ),
+        t(
+          "No part number in this photo. If it is a new customer's shop or visiting card, say \"new party create\" — the photo goes with the form. For parts, send a clearer photo or type the list (part number and quantity).",
+          'Is photo mein part number nahi hai. Agar ye naye customer ki shop ya visiting card ki photo hai to "new party create" likhiye — photo form ke saath lag jayegi. Parts ke liye saaf photo bhejiye ya list type kar dijiye (part number aur quantity).',
+        ),
       );
     }
     const askedHuman = await escalation.create(bot, {

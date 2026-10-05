@@ -7674,6 +7674,70 @@ async function main() {
     }
   }
 
+  // 5 Oct, live, Nirmal (opening Shiv Hardware and Fitting House): every
+  // photo he sent — before the form and during it — was answered "Couldn't
+  // read part numbers"; "Hardware and electrical" turned his chat to English;
+  // and "30000" (the credit limit) got an old line about the shop photo back
+  // instead of the form's next question.
+  console.log('\n[66n] an agent opening an account: his photos go with the form, his language stays, and the form asks its own next question');
+  {
+    const cc = require('../src/core/customerCreate');
+    const ai = require('../src/core/ai');
+    const lang = require('../src/core/lang');
+    const staffAgent = require('../src/agent/staff');
+    const AG = '919000000661';
+    const CH = 'sim-' + AG;
+    const teamWas = { ...config.creation.team };
+    const shopWas = ai.readShopPhoto;
+    const handleWas = staffAgent.handle;
+    config.creation.team[AG] = 'Nirmal Test';
+    config.salesTeamNumbers.push(AG);
+    const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64');
+    const say = (body, extra = {}) => customer.transport.injectIncoming({ id: 'wamid.n66-' + Math.random().toString(36).slice(2), from: AG, chatId: CH, isGroup: false, body, mediaType: 'text', ...extra });
+    const photo = () => say('', { hasMedia: true, mediaType: 'image', mediaBase64: JPEG, mediaMime: 'image/jpeg' });
+    const to = () => customer.transport.outbox.filter((o) => String(o.to).includes(AG)).map((o) => o.text || '').join('\n');
+    try {
+      cc.cancel(CH);
+      lang.set(CH, 'hi');
+      // ---- a photo before "new party create" ----
+      ai.readShopPhoto = async () => ({ isShop: true, hasBanner: true, bannerText: 'SHIV HARDWARE', why: 'board reads' });
+      customer.transport.outbox.length = 0;
+      await photo();
+      check('an agent\'s photo with no part number is not a dead end: he is told it can go with a new account', /new party create/.test(to()) && !/Couldn't read part numbers/.test(to()), to());
+      customer.transport.outbox.length = 0;
+      await say('New party creat');
+      check('...and when he starts the account, the photo is taken into the form as the shop photo', Boolean(cc.pending(CH)) && Boolean(cc.pending(CH).answers.shopPhoto) && /form ke saath|with this form/.test(to()), to());
+
+      // ---- a photo while the form waits on another question: kept, never a parts list ----
+      ai.readShopPhoto = async () => ({ isShop: false, hasBanner: false, bannerText: null, why: 'a visiting card' });
+      customer.transport.outbox.length = 0;
+      await photo();
+      check('a photo during the form (a visiting card) is kept for the approver, in Hinglish, and the question is asked again', /form ke saath rakh li/.test(to()) && !/part number/i.test(to()) && (cc.pending(CH)._extra || []).length === 1, to());
+
+      // ---- a form answer with an English word does not turn the chat English ----
+      await say('Hardware and electrical');
+      check('"Hardware and electrical" as a form answer leaves the chat in Hinglish', lang.of(CH) === 'hi', lang.of(CH));
+
+      // ---- the form moved on: its own next question goes out, not the agent's stale words ----
+      cc.cancel(CH);
+      cc.start(CH, AG, (en, hi) => hi || en, { forSomeoneElse: true });
+      const idx0 = cc.pending(CH).idx;
+      staffAgent.handle = async (bot, m) => {
+        const step = await cc.answer(CH, m, String(m.body || ''), (en, hi) => hi || en);
+        return { handled: true, reply: 'Sir, shop ki photo ke bina naya account create nahi ho payega.', deskCalls: 1, deskSaid: [step ? step.reply : '(the desk said nothing)'] };
+      };
+      customer.transport.outbox.length = 0;
+      await customer.askStaffAgent({ id: 'wamid.n66-x', from: AG, chatId: CH, isGroup: false, body: '7062076762', mediaType: 'text' });
+      check('when the form moves on, the form\'s own next question goes out — not the agent\'s old line', cc.pending(CH).idx !== idx0 && !/shop ki photo ke bina/.test(to()) && to().length > 0, to());
+    } finally {
+      staffAgent.handle = handleWas;
+      ai.readShopPhoto = shopWas;
+      cc.cancel(CH);
+      config.creation.team = teamWas;
+      config.salesTeamNumbers.splice(config.salesTeamNumbers.indexOf(AG), 1);
+    }
+  }
+
   // 3 Oct, founder: "Morning mei ... kitna customer ka outstanding hai ...
   // complete customer total to prateek sir and arun sir" — "Every ledger
   // should be fetched with Agent mapping Only". Odoo's rows are handed in.

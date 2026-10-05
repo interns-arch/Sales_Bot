@@ -560,7 +560,10 @@ class CustomerBot {
     // just sent (a caption counts), remembered per chat, and used by every
     // reply below. A bare "16510M65L10 10" says nothing either way, so the
     // language they last showed us stands.
-    if (!viaAgent) lang.note(m.chatId, m.body || '');
+    // Not from an answer to the account form: "Hardware and electrical", a
+    // name, an email are data, not a language (5 Oct, live, Nirmal: "and"
+    // turned his chat to English, and every reply after it was English).
+    if (!viaAgent && !customerCreate.pending(m.chatId)) lang.note(m.chatId, m.body || '', { staff: salesOrder.isSalesPerson(m.from) || Boolean(customerCreate.agentName(m.from)) });
     const t = lang.for(m.chatId);
 
     // OUR OWN WORDS, SENT BACK TO US.
@@ -765,6 +768,16 @@ class CustomerBot {
       // Heads get to decide whether this account is opened by hand.
       if (step && step.review) return this.reviewNewCustomer(m, step, reply, t);
       if (step) return reply(step.reply);
+      // AN AGENT'S PHOTO WITH THE FORM OPEN (5 Oct, live, Nirmal: shop and
+      // visiting-card photos at the contact-phone and collection-days steps
+      // were each read as a parts list — "Couldn't read part numbers", five
+      // times). A shop front is taken as the shop photo; anything else is
+      // kept for the approver. Never the parts reader, and the question the
+      // form is on is asked again.
+      if (m.hasMedia && m.mediaBase64 && /^image\//.test(String(m.mediaMime || 'image/'))) {
+        const reply2 = await this.formPhotoFromAgent(m, t);
+        if (reply2) return reply(reply2);
+      }
     }
 
     // THE AGENT SETTING UP THE NEW ACCOUNT'S DISCOUNT. Checked before media
@@ -943,7 +956,20 @@ class CustomerBot {
         }
       }
       store.log(this.key, `${m.from} asked to open an account${forElse ? ' for someone else' : ''}${agent ? ' (agent: ' + agent + ')' : ''}`);
-      const opened = customerCreate.start(m.chatId, m.from, t, { forSomeoneElse: forElse });
+      const opened0 = customerCreate.start(m.chatId, m.from, t, { forSomeoneElse: forElse });
+      // Photos sent just before "new party create" (held by the photo reader).
+      let opened = opened0;
+      const before = customerCreate.takeLoosePhotos(m.chatId);
+      if (before.length && customerCreate.pending(m.chatId)) {
+        let shop = false;
+        for (const ph of before) {
+          const early = await customerCreate.takeEarlyShopPhoto(m.chatId, { mediaBase64: ph.b64, mediaMime: ph.mime }).catch(() => null);
+          if (early && !early.already) shop = true;
+          else customerCreate.keepExtraPhoto(m.chatId, { mediaBase64: ph.b64, mediaMime: ph.mime });
+        }
+        store.log(this.key, `${m.from}: ${before.length} photo(s) sent before the form taken into it${shop ? ' (shop photo among them)' : ''}`);
+        opened = t(`(The ${before.length} photo(s) you sent are with this form${shop ? ' — the shop photo is done' : ''}.)\n\n`, `(Aapki bheji ${before.length} photo form ke saath rakh li${shop ? ' — shop ki photo ho gayi' : ''}.)\n\n`) + opened0;
+      }
       // THE NUMBER IN THE REQUEST (founder, 28 Sep): "customer bana do
       // 9812345678" is that customer's account - their number is the form's
       // first answer, not asked for again. The form's own checks still run on
@@ -2920,6 +2946,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
           form._photo && this.transport.sendImage
             ? await this.transport.sendImage(phone, Buffer.from(form._photo, 'base64'), form.answers.shopPhoto.mime, text)
             : await this.transport.sendText(phone, text);
+        if (form._photo) await this.sendFormExtras(phone, form, `${id} — extra photo`);
         customerCreate.noteSummary(sentId, id);
         deliveryWatch.track(sentId, { ref: id, to: phone, requesterChat: this.isOperator(m) ? m.chatId : null });
         reached++;
@@ -4488,6 +4515,28 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     return null;
   }
 
+  // An agent's photo while the account form is open, that the form's own
+  // step did not take. -> the reply, or null when there is no form.
+  async formPhotoFromAgent(m, t) {
+    const field = customerCreate.waitingFor(m.chatId);
+    if (!field) return null;
+    const ask = Array.isArray(field.ask) ? t(field.ask[0], field.ask[1] || field.ask[0]) : '';
+    const early = await customerCreate.takeEarlyShopPhoto(m.chatId, m).catch(() => null);
+    if (early && !early.already) {
+      return t(`Got the shop photo${early.located ? ' (with its location)' : ''}, thank you.\n\n${ask}`, `Shop ki photo mil gayi${early.located ? ' (location bhi)' : ''}, shukriya.\n\n${ask}`);
+    }
+    const n = customerCreate.keepExtraPhoto(m.chatId, m);
+    store.log(this.key, `${m.from}: photo kept with the account form at ${field.key} (${n} extra)`);
+    return t(`Photo received — kept with this form; the approver sees it with the shop photo.\n\n${ask}`, `Photo mil gayi — form ke saath rakh li, approver ko shop photo ke saath jayegi.\n\n${ask}`);
+  }
+
+  // Extra photos of a new account (visiting card…), after the shop photo.
+  async sendFormExtras(to, form, label) {
+    for (const x of (form && form._extra) || []) {
+      await this.transport.sendImage(to, Buffer.from(x.b64, 'base64'), x.mime, label).catch(() => null);
+    }
+  }
+
   // One photo into the chat's album; the timer restarts with each.
   collectPhoto(m, text, attachment, reply, t) {
     let a = albums.get(m.chatId);
@@ -4619,10 +4668,26 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       rememberMsg(m.chatId, id, 'us', text);
       return true;
     };
+    const formBefore = customerCreate.pending(m.chatId);
+    const idxBefore = formBefore ? formBefore.idx : null;
     const res = await staffAgent.handle(this, m).catch((e) => {
       store.log(this.key, 'staff agent threw: ' + String((e && e.message) || e).slice(0, 120));
       return { handled: false, deskCalls: 0, deskSaid: [] };
     });
+    // THE FORM MOVED ON: its next question goes out exactly as the desk asked
+    // it (5 Oct, live, Nirmal: "30000" was taken as the credit limit, the desk
+    // asked for collection days, and the agent sent back an old line about
+    // the shop photo instead — he sent three more photos and asked what was
+    // left).
+    if (formBefore) {
+      const formAfter = customerCreate.pending(m.chatId);
+      const moved = !formAfter || formAfter.idx !== idxBefore;
+      const words = (res.deskSaid || []).filter((w) => w && !/^\(the desk said nothing/.test(w));
+      if (moved && words.length) {
+        if (res.reply && res.reply.trim() !== words[words.length - 1].trim()) store.log(this.key, `staff agent reply replaced by the form's own next question: "${String(res.reply).slice(0, 80)}"`);
+        return send(words[words.length - 1]);
+      }
+    }
     if (res.handled && res.reply) return send(res.reply);
     if (res.deskCalls > 0) {
       const words = (res.deskSaid || []).filter(Boolean);
@@ -5771,6 +5836,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
           form._photo && this.transport.sendImage && form.answers.shopPhoto
             ? await this.transport.sendImage(p, Buffer.from(form._photo, 'base64'), form.answers.shopPhoto.mime, text)
             : await this.transport.sendText(p, text);
+        if (form._photo) await this.sendFormExtras(p, form, `${u.ref} — extra photo`);
         customerCreate.noteSummary(id, u.ref);
         deliveryWatch.track(id, { ref: u.ref, to: p, requesterChat: form.chatId || null });
         deliveryWatch.delivered(u.ref, p);

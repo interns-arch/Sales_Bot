@@ -367,7 +367,9 @@ function commercialDefaults(form) {
 // way to ASK for the form — it only opened by itself when an unregistered
 // number confirmed an order. Spellings are loose on purpose: coustomer,
 // custmer and costumer are all how it actually arrives.
-const WORD_ACCOUNT = '(?:customer|coustomer|custmer|costumer|custumer|account|akaunt|khata|khaata|id)';
+// "party" is the trade's word for a customer account (5 Oct, live, Nirmal:
+// "New party creat").
+const WORD_ACCOUNT = '(?:customer|coustomer|custmer|costumer|custumer|account|akaunt|khata|khaata|id|party|parti|partie)';
 const WORD_MAKE = '(?:creat\\w*|new|naya|nayi|register|registr\\w*|banao|bnao|bana\\s?do|bna\\s?do|bana\\s?dijiye|bna\\s?dijiye|banana|banwana|banwa\\s?do|kholo|khol\\s?do|open|add)';
 const START_RE = new RegExp(
   `\\b${WORD_MAKE}\\b[\\s\\S]{0,24}\\b${WORD_ACCOUNT}\\b` +
@@ -469,6 +471,37 @@ async function takeEarlyShopPhoto(chatId, m) {
   open.set(chatId, form);
   store.log('create', `${chatId}: shop photo taken early, at ${(fieldAt(form.idx) || {}).key}${form.answers.lat !== undefined ? ' (with its location)' : ''}`);
   return { form, located: form.answers.lat !== undefined };
+}
+
+// ANY OTHER PHOTO AN AGENT SENDS WITH THE FORM OPEN — a visiting card, a
+// second view of the shop (5 Oct, live, Nirmal: five photos each answered
+// "Couldn't read part numbers"). Kept with the form, up to three, and sent to
+// the approver with the shop photo. -> how many the form now holds.
+function keepExtraPhoto(chatId, m) {
+  const form = pending(chatId);
+  if (!form || !m || !m.mediaBase64) return 0;
+  form._extra = [...(form._extra || []), { b64: m.mediaBase64, mime: m.mediaMime || 'image/jpeg' }].slice(-3);
+  form.at = Date.now();
+  open.set(chatId, form);
+  store.log('create', `${chatId}: extra photo kept with the form (${form._extra.length})`);
+  return form._extra.length;
+}
+
+// PHOTOS AN AGENT SENDS JUST BEFORE SAYING "NEW PARTY CREATE" (5 Oct, live,
+// Nirmal: two shop photos, then the request). Held half an hour; the form
+// takes them when it starts.
+const loose = require('./chatState').slot('create.loosePhotos', { maxAgeMs: 30 * 60 * 1000 });
+function holdLoosePhoto(chatId, m) {
+  if (!chatId || !m || !m.mediaBase64) return 0;
+  const was = loose.get(chatId);
+  const list = [...((was && was.photos) || []), { b64: m.mediaBase64, mime: m.mediaMime || 'image/jpeg' }].slice(-3);
+  loose.set(chatId, { at: Date.now(), photos: list });
+  return list.length;
+}
+function takeLoosePhotos(chatId) {
+  const was = loose.get(chatId);
+  loose.delete(chatId);
+  return was && Date.now() - (was.at || 0) < 30 * 60 * 1000 ? was.photos || [] : [];
 }
 
 function fieldAt(i) {
@@ -1428,6 +1461,9 @@ module.exports = {
   forgetLapsed,
   parkedFor,
   takeEarlyShopPhoto,
+  keepExtraPhoto,
+  holdLoosePhoto,
+  takeLoosePhotos,
   summary,
   reviewSummary,
   resumeWithoutGst,

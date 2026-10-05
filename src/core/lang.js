@@ -52,9 +52,26 @@ function detect(text) {
   return null;
 }
 
+// OUR OWN STAFF write in the trade's mix: "New party creat", "Hardware and
+// electrical", an email, a name — none of it is a switch to English (5 Oct,
+// live, Nirmal: three plain words turned his chat English and the desk's
+// fixed replies with it). For them English needs two English words and no
+// Hindi one ("please send the price"), or a sentence of four plain words
+// ("Give me ledger of Kalra Motors").
+function detectStaff(text) {
+  const t = String(text || '').trim();
+  if (!t) return null;
+  if (DEVANAGARI.test(t) || HINDI.test(t)) return 'hi';
+  const words = new Set((t.match(new RegExp(ENGLISH.source, 'gi')) || []).map((w) => w.toLowerCase()));
+  if (words.size >= 2) return 'en';
+  // A real English sentence with words we have no marker for: four or more.
+  const plain = t.split(/\s+/).filter((w) => /^[A-Za-z]{2,}$/.test(w));
+  return plain.length >= 4 ? 'en' : null;
+}
+
 // Remember what this customer writes in. Called on every inbound message.
-function note(chatId, text) {
-  const l = detect(text);
+function note(chatId, text, { staff = false } = {}) {
+  const l = staff ? detectStaff(text) : detect(text);
   if (!l || !chatId) return of(chatId);
   const b = bank();
   if (b[chatId] !== l) {
@@ -95,4 +112,4 @@ function set(chatId, l) {
   store.save();
 }
 
-module.exports = { detect, note, of, for: forChat, set };
+module.exports = { detect, detectStaff, note, of, for: forChat, set };

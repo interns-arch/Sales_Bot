@@ -3225,24 +3225,43 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   // kept and sent again when they next write. -> true when surely delivered.
   async sendCreditNoteMsg(req, to, text, isRequest = false, withVoice = false) {
     const open = escalation.windowOpen(to);
+    const ids = [];
+    let failed = null;
     try {
       if (!open) await escalation.ensureWindow(this.transport, to, 'Credit note — details follow');
       const sentId = await this.transport.sendText(to, text);
+      ids.push(sentId);
       if (isRequest) creditNotes.noteMessage(sentId, req.id);
       // The agent's own voice note, exactly as recorded, right under its report.
       if (withVoice && req.voice && this.transport.sendAudio) {
         const vid = await this.transport.sendAudio(to, Buffer.from(req.voice.base64, 'base64'), req.voice.mime || 'audio/ogg');
+        ids.push(vid);
         if (isRequest) creditNotes.noteMessage(vid, req.id);
       }
     } catch (e) {
-      store.log(this.key, `${req.id}: could not send to ${to}: ${String((e && e.message) || e).slice(0, 80)}`);
+      failed = String((e && e.message) || e).slice(0, 120);
+      store.log(this.key, `${req.id}: could not send to ${to}: ${failed.slice(0, 80)}`);
     }
+    if (isRequest) this.trackCreditNoteCopy(req, to, open && !failed ? 'sent' : 'queued', ids, failed);
     if (!open) {
       req.pendingMsgs = [...(req.pendingMsgs || []), { to: store.normPhone(to), text, isRequest, withVoice: Boolean(withVoice && req.voice) }];
       creditNotes.put(req);
       return false;
     }
     return true;
+  }
+
+  // One recipient's copy of a request, for the dashboard's step list.
+  trackCreditNoteCopy(req, to, event, ids = [], why = null) {
+    const p = store.normPhone(to);
+    const r = creditNotes.recipients().find((x) => x.phone === p);
+    try {
+      const dw = require('../core/deliveryWatch');
+      for (const id of ids) if (id) dw.track(id, { ref: 'notice:cn:' + req.id, to: p });
+    } catch (_) {
+      /* tracking never stops a credit note */
+    }
+    approvalLog.record({ kind: 'creditNote', id: req.id, event, to: p, toName: (r && r.name) || null, role: (r && r.role) || null, customer: req.customer.name, detail: why || null });
   }
 
   async deliverQueuedCreditNotes(m) {
@@ -3258,10 +3277,13 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         try {
           const id = await this.transport.sendText(p, '(Pehle pahunch nahi paya tha)\n\n' + x.text);
           if (x.isRequest) creditNotes.noteMessage(id, req.id);
+          const ids = [id];
           if (x.withVoice && req.voice && this.transport.sendAudio) {
             const vid = await this.transport.sendAudio(p, Buffer.from(req.voice.base64, 'base64'), req.voice.mime || 'audio/ogg');
+            ids.push(vid);
             if (x.isRequest) creditNotes.noteMessage(vid, req.id);
           }
+          if (x.isRequest) this.trackCreditNoteCopy(req, p, 'delivered late', ids);
           n++;
         } catch (_) {
           /* tried again next time */

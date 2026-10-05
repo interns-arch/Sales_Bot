@@ -7799,6 +7799,12 @@ async function main() {
       check('...Prateek Sir and Arun Sir get nothing', !new RegExp(idT).test(to(PRATEEK)) && !new RegExp(idT).test(to(ARUN)));
       out().length = 0;
       await customer.transport.injectIncoming({ id: 'wamid.c89b-done', from: SUNNY, chatId: 'sim-' + SUNNY, isGroup: false, body: `done ${idT} CN/26-27/0500`, mediaType: 'text' });
+      {
+        const row = require('../src/core/dashboardData').build().creditNotes.find((x) => x.id === idT);
+        const stepNames = row ? row.steps.map((x) => x.step) : [];
+        check('the dashboard shows it: asked by the agent by message, sent to each of the four, done by Sunny with the CN number', row && row.via === 'message' && row.requestedBy === 'Voice Agent' && row.sentTo.length === 4 && row.sentTo.every((x) => x.status === 'sent') && row.status === 'issued' && row.issuedBy === 'Sunny' && row.cnNumber === 'CN/26-27/0500' && row.issuedAt, JSON.stringify(row).slice(0, 600));
+        check('...with every step in order: requested, sent, done', stepNames[0] === 'requested' && stepNames.filter((x) => x === 'sent').length === 4 && stepNames[stepNames.length - 1] === 'done' && /Voice Agent/.test(row.steps[0].who) && /Sunny/.test(row.steps[row.steps.length - 1].who), JSON.stringify(row && row.steps));
+      }
       check('accounts mark it done straight away; the agent hears the CN number and the warehouse is told', cn.get(idT).status === 'issued' && /CN\/26-27\/0500/.test(to(AG)) && /credit note bana diya/.test(to(THAKUR)) && !to(PRATEEK), to(AG) + ' || ' + to(SUNNY));
 
       // ---- a voice note ----
@@ -7807,6 +7813,9 @@ async function main() {
         calls++;
         return 'Kalra Motors ka credit note banana hai number 9811000001 do piece toote aaye the';
       };
+      const LATE = '919000000894';
+      const whWas = config.creditNoteWarehouse;
+      config.creditNoteWarehouse = { ...whWas, [LATE]: 'Late Warehouse' };
       out().length = 0;
       await say('', { hasMedia: true, mediaType: 'ptt', mediaBase64: Buffer.from('OggS-voice').toString('base64'), mediaMime: 'audio/ogg' });
       check('a voice note about a credit note is taken as the request, and shown back with what it says', /voice note waise hi jayega|voice note goes as it is/i.test(to(AG)) && /do piece toote/.test(to(AG)), to(AG));
@@ -7816,7 +7825,21 @@ async function main() {
       const audioTo = (n) => out().filter((o) => o.audio && String(o.to).includes(n)).length;
       check('...filed, and every recipient gets the report with what the voice note says', Boolean(idV) && ALL.every((n) => new RegExp(idV).test(to(n)) && /voice note from the agent/.test(to(n)) && /do piece toote/.test(to(n))), to(ARUN).slice(0, 300));
       check('...and the SAME voice note, forwarded to each of them', ALL.every((n) => audioTo(n) === 1), JSON.stringify(ALL.map(audioTo)));
-      check('...the recording is not kept once everyone has it', !cn.get(idV).voice && cn.get(idV).hasVoice === true);
+      {
+        const row = require('../src/core/dashboardData').build().creditNotes.find((x) => x.id === idV);
+        const late = row && row.sentTo.find((x) => x.phone === LATE);
+        check('the dashboard: by voice note, and the one who has not written today is waiting for them to write', row && row.via === 'voice note' && late && late.status === 'waiting for them to write' && row.status === 'waiting for accounts', JSON.stringify(row && row.sentTo));
+      }
+      check('...the recording is kept for whoever has not had it yet', Boolean(cn.get(idV).voice));
+      out().length = 0;
+      await customer.transport.injectIncoming({ id: 'wamid.c89b-late', from: LATE, chatId: 'sim-' + LATE, isGroup: false, body: 'hi', mediaType: 'text' });
+      check('...they get the report and the voice note when they write', new RegExp(idV).test(to(LATE)) && audioTo(LATE) === 1, to(LATE).slice(0, 200));
+      {
+        const row = require('../src/core/dashboardData').build().creditNotes.find((x) => x.id === idV);
+        const late = row && row.sentTo.find((x) => x.phone === LATE);
+        check('...and the dashboard shows it delivered late, as a step of its own', late && late.status === 'delivered late' && row.steps.some((x) => x.step === 'delivered late' && /Late Warehouse/.test(x.who)), JSON.stringify(row && row.steps));
+      }
+      config.creditNoteWarehouse = whWas;
       check('the voice note was read once', calls === 1, String(calls));
 
       // ---- a staff voice note about something else is left alone, and read only once ----

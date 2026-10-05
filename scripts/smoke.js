@@ -8197,6 +8197,84 @@ async function main() {
     check('the summary counts every tab', ['creditNotes', 'mrp', 'advance', 'experts', 'reports'].every((k) => d92.summary[k] && typeof d92.summary[k].total === 'number'));
   }
 
+  // Founder, 5 Oct: "one customer has multiple number to order the part and
+  // bot recognize all number in that customer as customer secondary number
+  // and able to punch order or anything they want for that customer ...
+  // admin can search any customer and dashboard show his profile and there has
+  // option to add multiple secondary number which is also deletable".
+  console.log('\n[93] POC: a customer\'s secondary numbers, kept on the dashboard, are that customer to the bot');
+  {
+    const http93 = require('http');
+    const book93 = require('../src/core/pocBook');
+    const cust93 = require('../src/core/customers');
+    const keyWas93 = config.dashboardKey;
+    const portWas93 = config.dashboardPort;
+    config.dashboardKey = 'poc-test-key';
+    config.dashboardPort = 39000 + Math.floor(Math.random() * 900);
+    const SEC = '919811000555';
+    portal.setMockCustomers([{ id: 4321, name: 'Sharma Spares', phone: '9811000444', mobile: '9811000444', gst_no: '07AAAAA0000A1Z5', home_branch_dealer: 23, group_name: 'Agent Seema- 9289015775', balance: '1500' }]);
+    const call = (method, url, body, withKey = true) =>
+      new Promise((resolve) => {
+        const data = body ? JSON.stringify(body) : null;
+        const req = http93.request({ host: '127.0.0.1', port: config.dashboardPort, path: url, method, headers: { ...(withKey ? { 'x-dashboard-key': 'poc-test-key' } : {}), ...(data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {}) } }, (res) => {
+          let b = '';
+          res.on('data', (c) => (b += c));
+          res.on('end', () => resolve({ status: res.statusCode, json: (() => { try { return JSON.parse(b); } catch (_) { return null; } })() }));
+        });
+        req.on('error', () => resolve({ status: 0, json: null }));
+        if (data) req.write(data);
+        req.end();
+      });
+    // The test portal says every number is "Mock Customer"; the live one says
+    // an unknown number is not found — as it is here for the secondary number.
+    const lookupWas93 = portal.lookupCustomer;
+    portal.lookupCustomer = async (m) => (require('../src/core/pocBook').accountFor(m) || store.normPhone(m) !== SEC ? lookupWas93.call(portal, m) : { found: false });
+    portal.setMockStock([{ part_no: 'BP-1001', name: 'Brake Pad', quantity: 40, price: 450, mrp: 600, vendor: 'Northend' }]);
+    const srv93 = require('../src/console/server')._startDashboard();
+    await new Promise((r) => setTimeout(r, 150));
+    try {
+      check('the POC API refuses anyone without the dashboard key', (await call('GET', '/api/poc/search?q=Sharma', null, false)).status === 401);
+      const found = await call('GET', '/api/poc/search?q=Sharma');
+      check('an admin searches a customer by name and finds them', found.status === 200 && found.json.rows.length === 1 && found.json.rows[0].id === 4321 && found.json.rows[0].agent === 'Seema', JSON.stringify(found.json));
+      const prof = await call('GET', '/api/poc/account/4321');
+      check('...opens their profile: name, mobile, GSTIN, agent, and no secondary numbers yet', prof.status === 200 && prof.json.profile.name === 'Sharma Spares' && prof.json.profile.gst === '07AAAAA0000A1Z5' && prof.json.numbers.length === 0, JSON.stringify(prof.json));
+      const added = await call('POST', '/api/poc/account/4321/numbers', { phone: '98110 00555', label: 'Ramesh — shop manager' });
+      check('...adds a secondary number with a name', added.status === 200 && added.json.numbers.length === 1 && added.json.numbers[0].phone === SEC && added.json.numbers[0].label === 'Ramesh — shop manager', JSON.stringify(added.json));
+      check('...the same number twice is refused', (await call('POST', '/api/poc/account/4321/numbers', { phone: '9811000555' })).status === 400);
+      const own = await call('POST', '/api/poc/account/4321/numbers', { phone: '9811000444' });
+      check("...the customer's own number is refused as a secondary", own.status === 400 && /own number/.test(own.json.error), JSON.stringify(own.json));
+      const staff = await call('POST', '/api/poc/account/4321/numbers', { phone: config.salesTeamNumbers[0] || '919217030418' });
+      check('...one of our own staff numbers is refused', staff.status === 400 && /staff/.test(staff.json.error), JSON.stringify(staff.json));
+      check('...and so is something that is not a mobile number', (await call('POST', '/api/poc/account/4321/numbers', { phone: '12345' })).status === 400);
+
+      // ---- the bot: the secondary number IS the customer ----
+      cust93.forget(SEC);
+      const who = await cust93.resolve(SEC);
+      check('the bot resolves the secondary number to that customer\'s account', who.found === true && Number(who.buyerId) === 4321 && who.name === 'Sharma Spares' && who.poc && who.poc.label === 'Ramesh — shop manager', JSON.stringify(who));
+      customer.transport.outbox.length = 0;
+      await customer.transport.injectIncoming({ id: 'wamid.p93-' + Math.random(), from: SEC, chatId: 'sim-' + SEC, isGroup: false, body: 'BP-1001 2', mediaType: 'text' });
+      const draft93 = require('../src/core/orders').findDraft('sim-' + SEC);
+      check('...an order from it is that customer\'s order', Boolean(draft93) && draft93.portalCustomer && Number(draft93.portalCustomer.buyerId) === 4321, JSON.stringify(draft93 && draft93.portalCustomer));
+      if (draft93) require('../src/core/orders').cancel(draft93);
+      const byMobile = await call('GET', '/api/poc/search?q=9811000555');
+      check('searching the secondary number finds the customer too', byMobile.status === 200 && byMobile.json.rows.some((r) => r.id === 4321), JSON.stringify(byMobile.json));
+
+      // ---- deleted: no longer that customer ----
+      const del = await call('DELETE', '/api/poc/account/4321/numbers/919811000555');
+      check('a secondary number can be deleted', del.status === 200 && del.json.numbers.length === 0, JSON.stringify(del.json));
+      const after = await cust93.resolve(SEC);
+      check('...and the bot no longer treats it as that customer', Number(after.buyerId) !== 4321, JSON.stringify(after));
+      const log93 = require('../src/core/approvalLog').between('2000-01-01', '2100-01-01').filter((e) => e.kind === 'poc');
+      check('every add and removal is recorded, with the number', log93.some((e) => e.event === 'number added' && e.phone === SEC) && log93.some((e) => e.event === 'number removed' && e.phone === SEC));
+    } finally {
+      await new Promise((r) => (srv93 ? srv93.close(r) : r()));
+      portal.lookupCustomer = lookupWas93;
+      config.dashboardKey = keyWas93;
+      config.dashboardPort = portWas93;
+      portal.setMockCustomers([]);
+    }
+  }
+
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

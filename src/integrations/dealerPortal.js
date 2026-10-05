@@ -1387,6 +1387,14 @@ module.exports = {
       return { approved: false, superAdminNeeded: Boolean(e && e.superAdminNeeded), why: String((e && e.message) || e).slice(0, 300) };
     }
   },
+  // One ACCOUNT, as the portal keeps it (the dashboard's customer profile).
+  async account(accountId) {
+    const id = Number(accountId);
+    if (!id) return null;
+    if (isMock()) return mockCustomers.find((x) => Number(x.id) === id) || null;
+    const a = await api('GET', '/accounts/' + id, null, true, 'admin');
+    return (a && (a.data || a)) || null;
+  },
   // An ACCOUNT's own mobile, for telling the customer about something done on
   // their account (a discount approved). null when the portal has none.
   async accountPhone(accountId) {
@@ -2037,6 +2045,18 @@ module.exports = {
   },
 
   async lookupCustomer(mobile) {
+    // A CUSTOMER'S SECONDARY NUMBER (core/pocBook, kept on the dashboard) is
+    // that customer: answered with their account — by its own number when it
+    // has one, else as the book keeps it — so the bot orders, bills and
+    // ledgers for them exactly as for the main number.
+    const poc = require('../core/pocBook').accountFor(mobile);
+    if (poc) {
+      const main = poc.phone ? await module.exports.lookupCustomer(poc.phone).catch(() => null) : null;
+      const contact = (poc.numbers || []).find((n) => n.phone === require('../core/pocBook').normMobile(mobile)) || {};
+      const pocInfo = { phone: contact.phone || null, label: contact.label || null, mainPhone: poc.phone || null };
+      if (main && main.found && Number(main.buyerId) === Number(poc.accountId)) return { ...main, poc: pocInfo };
+      return { found: true, buyerId: Number(poc.accountId) || poc.accountId, branchId: poc.branchId || null, name: poc.name || '', gstNo: poc.gstNo || null, canAnalyze: true, canConfirm: true, raw: {}, poc: pocInfo };
+    }
     if (isMock()) {
       return { found: true, buyerId: 1, branchId: 23, name: 'Mock Customer', canAnalyze: true, canConfirm: true };
     }

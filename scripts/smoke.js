@@ -7283,9 +7283,10 @@ async function main() {
         check('...and says plainly which part has no photo', JSON.stringify(shown82.noImage) === '["NOSUCHPART1"]');
         customer.transport.outbox.length = 0;
         const again82 = JSON.parse(await web82.shopifyImage.invoke({ partNumbers: ['J95259950'] }, cfg82(CHAT82)));
-        check('the same photo is not sent to the same chat twice in a row', JSON.stringify(again82.alreadyShown) === '["J95259950"]' && !customer.transport.outbox.length && tokens82.length === 1);
+        // Photos go only when asked (founder, 5 Oct), so asking again is asking: sent again.
+        check('asked for again, the photo is sent again', JSON.stringify(again82.shown) === '["J95259950"]' && customer.transport.outbox.length === 3 && tokens82.length === 2);
         const other82 = JSON.parse(await web82.shopifyImage.invoke({ partNumbers: ['J95259950'] }, cfg82('sim-919000000824')));
-        check('a NEW token is minted for every call', tokens82.length === 2 && JSON.stringify(other82.shown) === '["J95259950"]' && gql82[gql82.length - 1] === 'shpat_fresh_2', JSON.stringify(tokens82.length));
+        check('a NEW token is minted for every call', tokens82.length === 3 && JSON.stringify(other82.shown) === '["J95259950"]' && gql82[gql82.length - 1] === 'shpat_fresh_3', JSON.stringify(tokens82.length));
         customer.transport.outbox.length = 0;
         const fallback82 = JSON.parse(await web82.shopifyImage.invoke({ partNumbers: ['71109TSVK10'] }, cfg82('sim-919000000825')));
         check('a part the store has no photo of is shown from our website copy instead', JSON.stringify(fallback82.shown) === '["71109TSVK10"]' && /71109TSVK10/.test(JSON.stringify(customer.transport.outbox)));
@@ -7304,8 +7305,14 @@ async function main() {
         customer.transport.outbox.length = 0;
         const stock82 = JSON.parse(await commerce82.checkStockAndPrice.invoke({ partNumbers: ['J95259950'] }, cfg82('sim-919000000826')));
         const pics82 = customer.transport.outbox.filter((o) => String(o.to).includes('919000000826'));
-        check('check_stock_and_price sends the product photos with the result, by itself — all of them', JSON.stringify(stock82.productPhotosSent) === '["J95259950"]' && pics82.length === 3 && /J95259950/.test(JSON.stringify(pics82[0])) && stock82.parts.length === 1, JSON.stringify(stock82).slice(0, 300));
-        check('...and tells the model the photo is already there, so it does not send it again', /already in the chat/.test(stock82.photoNote || ''));
+        // Founder, 5 Oct: "i want bot send image only when it agent/customer ask for".
+        check('check_stock_and_price sends NO photo by itself — only when asked', !stock82.productPhotosSent && pics82.length === 0 && stock82.parts.length === 1, JSON.stringify(stock82).slice(0, 300));
+        process.env.AUTO_PRODUCT_PHOTOS = 'true';
+        customer.transport.outbox.length = 0;
+        const auto82 = JSON.parse(await commerce82.checkStockAndPrice.invoke({ partNumbers: ['J95259950'] }, cfg82('sim-919000000828')));
+        delete process.env.AUTO_PRODUCT_PHOTOS;
+        const autoPics82 = customer.transport.outbox.filter((o) => String(o.to).includes('919000000828'));
+        check('...AUTO_PRODUCT_PHOTOS=true brings the automatic photos back, and tells the model they are there', JSON.stringify(auto82.productPhotosSent) === '["J95259950"]' && autoPics82.length === 3 && /already in the chat/.test(auto82.photoNote || ''), JSON.stringify(auto82).slice(0, 300));
         customer.transport.outbox.length = 0;
         const list82 = JSON.parse(await commerce82.checkStockAndPrice.invoke({ partNumbers: ['J95259950', '16510M65L10', '13780M68P01', '57300M55R03'] }, cfg82('sim-919000000827')));
         check('a list of four or more parts is answered as a list — no photos', !list82.productPhotosSent && !customer.transport.outbox.filter((o) => String(o.to).includes('919000000827')).length && list82.parts.length === 4);
@@ -7365,10 +7372,10 @@ async function main() {
       portal.setMockStock([{ part_no: '03C103935C9B9', name: 'Gasket', quantity: 6, price: 302, mrp: 350, vendor: 'Northend' }]);
       customer.transport.outbox.length = 0;
       await say83('03C103935C9B9 1');
-      check('a staff member sending a part gets its photo with the portal answer', photoTo().length === 1, JSON.stringify(toS83()).slice(0, 400));
+      check('a staff member sending a part gets the portal answer and no photo nobody asked for', photoTo().length === 0 && toS83().length > 0, JSON.stringify(toS83()).slice(0, 400));
       customer.transport.outbox.length = 0;
       await say83('image');
-      check('"image" sends the photo of the part being discussed — even though it went a moment ago', photoTo().length === 1 && /Photo bhej di|Photo sent/.test(JSON.stringify(toS83())), JSON.stringify(toS83()).slice(0, 400));
+      check('"image" sends the photo of the part being discussed', photoTo().length === 1 && /Photo bhej di|Photo sent/.test(JSON.stringify(toS83())), JSON.stringify(toS83()).slice(0, 400));
       check('...and never promises that a person will send it', !/mangwata|team se/i.test(JSON.stringify(toS83())));
       customer.transport.outbox.length = 0;
       await say83('image 57300M55R03');

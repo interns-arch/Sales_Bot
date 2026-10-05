@@ -73,7 +73,7 @@ const checkStockAndPrice = tool(
     // never holds up the price.
     const known = [...new Set(lines.map((l, i) => (l && l.source !== 'unidentified' && l.source !== 'unknown' ? l.partNo || wanted[i] : null)).filter(Boolean))];
     let photos = null;
-    if (known.length >= 1 && known.length <= 3) {
+    if (require('./web').autoPhotos() && known.length >= 1 && known.length <= 3) {
       photos = await Promise.race([
         require('./web').sendProductImages(config, known).catch(() => null),
         new Promise((r) => setTimeout(() => r(null), 12000)),

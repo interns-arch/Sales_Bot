@@ -6460,7 +6460,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     // staff go through here). One to three parts the portal knows; a list is
     // answered as a list. Capped, so a slow store never holds up the price.
     const shownParts = [...new Set(resolved.filter((l) => l && l.source !== 'unidentified' && l.source !== 'unknown' && l.partNo).map((l) => l.partNo))];
-    if (shownParts.length >= 1 && shownParts.length <= 3) {
+    if (require('../agent/tools/web').autoPhotos() && shownParts.length >= 1 && shownParts.length <= 3) {
       await Promise.race([
         require('../agent/tools/web').sendProductImages({ configurable: { chatId: m.chatId, bot: this } }, shownParts).catch(() => null),
         new Promise((r) => setTimeout(r, 12000)),

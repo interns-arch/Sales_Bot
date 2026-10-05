@@ -289,8 +289,8 @@ const identifyPartFromPhoto = tool(
         candidatePartNumbers: list.map((c) => c.partNo),
         candidates: list.map((c) => ({ partNumber: c.partNo, name: c.name, fits: c.vehicle })),
         nextStep: ours.match
-          ? `It most likely is ${ours.match.partNo}, but that is NOT confirmed. Call shopify_image with ${ours.match.partNo} so they see our photo of it, and ask if it is the same part. Only after they say yes, check_stock_and_price and go on as usual. If they say no, show the next candidate or ask_a_person (pass these as webCandidates).`
-          : 'One of these may be it; none is confirmed. Call shopify_image with the two or three most likely and ask which one is theirs. check_stock_and_price only on the one they pick. If none is theirs, ask_a_person and pass these as webCandidates.',
+          ? `It most likely is ${ours.match.partNo}, but that is NOT confirmed. Tell them ${ours.match.partNo} and its name and ask if it is the same part (send shopify_image only if they ask to see it). Only after they say yes, check_stock_and_price and go on as usual. If they say no, show the next candidate or ask_a_person (pass these as webCandidates).`
+          : 'One of these may be it; none is confirmed. List the two or three most likely and ask which one is theirs (shopify_image only if they ask to see them). check_stock_and_price only on the one they pick. If none is theirs, ask_a_person and pass these as webCandidates.',
       });
     }
     if (!config.gemini || !config.gemini.apiKey) {
@@ -353,6 +353,15 @@ const identifyPartFromPhoto = tool(
 // photo already went to this chat in the last two hours is not sent again:
 // a customer asking the price twice does not need the same picture twice.
 const SHOWN_MS = 2 * 60 * 60 * 1000;
+
+// ONLY WHEN ASKED (founder, 5 Oct: "i want bot send image only when it
+// agent/customer ask for"). The portal lookups (check_stock_and_price,
+// search_portal_catalogue, the sales desk) used to send each part's photo by
+// themselves; now a photo goes only when the customer or agent asks to see it
+// ("image", "photo bhejo", "pic dikhao") — shopify_image on the customer side,
+// the desk's "image" on the staff side. AUTO_PRODUCT_PHOTOS=true brings the
+// automatic photos back.
+const autoPhotos = () => String(process.env.AUTO_PRODUCT_PHOTOS || '').trim().toLowerCase() === 'true';
 const shownIn = new Map(); // chatId -> Map(partKey -> at)
 
 // The photos of up to 3 parts, into this chat. Shared by the shopify_image
@@ -431,7 +440,8 @@ async function sendProductImages(cfg, partNumbers, { force = false } = {}) {
 
 const shopifyImage = tool(
   async ({ partNumbers }, cfg) => {
-    const { shown, noImage, alreadyShown, why } = await sendProductImages(cfg, partNumbers);
+    // Asked for in so many words: sent even if it went here a minute ago.
+    const { shown, noImage, alreadyShown, why } = await sendProductImages(cfg, partNumbers, { force: true });
     if (why) return JSON.stringify({ shown: [], why });
     return JSON.stringify({
       shown,
@@ -446,7 +456,7 @@ const shopifyImage = tool(
     name: 'shopify_image',
     description:
       "Send the product photo of up to 3 of our part numbers into the chat, from our Shopify store (cartrends.in), each captioned with its part number. " +
-      'check_stock_and_price and search_portal_catalogue already send these photos themselves; call this only for a part you show WITHOUT them — a part recognised from their photo (identify_part_from_photo), or one from a longer list they ask to see. ' +
+      'Call this ONLY when the customer asks to see the part ("image", "photo bhejo", "pic dikhao", "kaisa dikhta hai") — never on your own with a price or a list. ' +
       'A part with no photo on the store is simply skipped, and one already shown in this chat recently is not sent again. Photos only — never a price.',
     schema: z.object({
       partNumbers: z.array(z.string()).min(1).max(3).describe('our part numbers, the ones you are showing, most relevant first'),
@@ -454,4 +464,4 @@ const shopifyImage = tool(
   },
 );
 
-module.exports = { searchTheWeb, identifyPartFromPhoto, shopifyImage, sendProductImages, _internals: { stripFigures, partNumbersIn, queriesFor, photoQueries, asStored, askGoogle } };
+module.exports = { searchTheWeb, identifyPartFromPhoto, shopifyImage, sendProductImages, autoPhotos, _internals: { stripFigures, partNumbersIn, queriesFor, photoQueries, asStored, askGoogle } };

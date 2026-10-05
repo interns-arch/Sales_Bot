@@ -189,7 +189,7 @@ function mayEscalate(chatId) {
     why:
       h.status === 'not_carried'
         ? 'We were told before that we do not carry this — tell them so; no person needs asking.'
-        : `The search found ${shown}. Show it first: check_stock_and_price (its photo goes with it) and ask if it is the part they mean. Only if they say it is not, ask_a_person.`,
+        : `The search found ${shown}. Show it first: check_stock_and_price and ask if it is the part they mean. Only if they say it is not, ask_a_person.`,
   };
 }
 

@@ -169,7 +169,10 @@ function closedText(issue, t) {
       `${issue.id}: hamari team ne ${part} ka MRP check kar liya — system mein jo hai wahi sahi hai, isliye kuch badla nahi.`,
     );
   }
-  const nm = issue.newMrp ? ' ' + t(`It is now ₹${issue.newMrp}.`, `Ab ₹${issue.newMrp} hai.`) : '';
+  const was = issue.portalMrp && issue.newMrp && Math.round(Number(issue.portalMrp)) !== Math.round(Number(issue.newMrp)) ? issue.portalMrp : null;
+  const nm = issue.newMrp
+    ? ' ' + (was ? t(`New MRP: ₹${issue.newMrp} (was ₹${was}).`, `Naya MRP: ₹${issue.newMrp} (pehle ₹${was} tha).`) : t(`New MRP: ₹${issue.newMrp}.`, `Naya MRP: ₹${issue.newMrp}.`))
+    : '';
   return t(`${issue.id}: the MRP of ${part} has been corrected.${nm} Thank you for telling us.`, `${issue.id}: ${part} ka MRP theek kar diya gaya hai.${nm} Batane ke liye shukriya.`);
 }
 

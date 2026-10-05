@@ -7049,6 +7049,29 @@ async function main() {
       await say81(SHUBHAM, `${id81} done`);
       check('a second "done" is told it was already closed, and by whom', /pehle hi Alam Sir/.test(to(SHUBHAM)) && !to(CUST81), to(SHUBHAM));
 
+      // ---- "done" alone: the new MRP is read from the portal (founder, 5 Oct:
+      // "when send done then update that agent with new mrp") ----
+      const dp81 = require('../src/config').dealerPortal;
+      const listWas81 = dp81.listPriceAccountId;
+      dp81.listPriceAccountId = 3822; // the house account MRPs are read from, as live
+      portal.setMockStock([{ part_no: '41800M79G00', name: 'Clutch Plate', quantity: 3, price: 250, mrp: 310, vendor: 'Northend' }]);
+      ob().length = 0;
+      await say81(CUST81, '41800M79G00 ka MRP galat hai');
+      const id81n = mi81.idIn(to(CUST81));
+      check('the portal MRP at the time of the report is kept', mi81.get(id81n) && Number(mi81.get(id81n).portalMrp) === 310, JSON.stringify(mi81.get(id81n)));
+      portal.setMockStock([{ part_no: '41800M79G00', name: 'Clutch Plate', quantity: 3, price: 250, mrp: 330, vendor: 'Northend' }]);
+      ob().length = 0;
+      await say81(ALAM, `${id81n} done`);
+      check('a plain "done" tells the reporter the new MRP, read from the portal, and the old one', /Naya MRP: ₹330|New MRP: ₹330/.test(to(CUST81)) && /310/.test(to(CUST81)), to(CUST81));
+      check('...and the team member sees the new MRP in the confirmation', /naya MRP ₹330/.test(to(ALAM)), to(ALAM));
+      ob().length = 0;
+      await say81(CUST81, '41800M79G00 MRP wrong hai');
+      const id81m = mi81.idIn(to(CUST81));
+      ob().length = 0;
+      await say81(ALAM, `${id81m} done MRP 999`);
+      check('a figure the portal does not show: the reporter hears what the portal shows, and the team is warned', /₹330/.test(to(CUST81)) && !/999/.test(to(CUST81)) && /portal pe abhi ₹330/.test(to(ALAM)), to(CUST81) + ' || ' + to(ALAM));
+      dp81.listPriceAccountId = listWas81;
+
       // ---- no part number: asked once, and the next message is filed with it ----
       ob().length = 0;
       await say81(CUST81, 'ek part ka MRP galat aa raha hai');

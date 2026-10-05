@@ -3357,6 +3357,29 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   async closeMrp(issue, close, p, reply) {
     issue.status = close.how;
     issue.newMrp = close.newMrp || null;
+    // THE NEW MRP, FROM THE PORTAL (founder, 5 Oct: "when mrp team update the
+    // mrp and when send done then update that agent with new mrp"). Read live
+    // once it is fixed, so the reporter hears what the portal now says even
+    // when the team only wrote "done". The portal's figure is the one told;
+    // the team's own is kept only when the portal cannot be read.
+    if (close.how !== 'checked' && issue.partNo) {
+      let now = null;
+      try {
+        const rates = require('../core/rates');
+        const got = await Promise.race([rates.prices([issue.partNo], null), new Promise((r) => setTimeout(() => r(null), 8000))]);
+        const hit = got && got.get(rates.norm(issue.partNo));
+        now = (hit && hit.mrp) || null;
+      } catch (_) {
+        /* the team's figure, if they gave one */
+      }
+      if (now) {
+        if (issue.newMrp && Math.round(Number(issue.newMrp)) !== Math.round(Number(now))) {
+          store.log(this.key, `${issue.id}: team said MRP ${issue.newMrp}, the portal shows ${now}`);
+          issue.mrpMismatch = { team: issue.newMrp, portal: now };
+        }
+        issue.newMrp = now;
+      }
+    }
     issue.closedBy = p;
     issue.closedByName = mrpIssues.nameOf(p);
     issue.closedAt = new Date().toISOString();
@@ -3380,7 +3403,12 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       if (mem.phone === p || !escalation.windowOpen(mem.phone)) continue;
       await this.transport.sendText(mem.phone, `${issue.id}${issue.partNo ? ' (' + issue.partNo + ')' : ''} — ${issue.closedByName} ne close kar diya: ${what}.`).catch(() => null);
     }
-    return reply(`${issue.id} close — ${issue.reporterName || 'jinhone bataya tha'} ko bata diya${issue.reporterPending ? ' (unka WhatsApp window band hai, agle message pe phir bhej dunga)' : ''}.`);
+    const mrpNow = close.how !== 'checked' && issue.newMrp ? ` — naya MRP ₹${issue.newMrp}` : '';
+    const warn = issue.mrpMismatch ? `
+⚠️ Aapne ₹${issue.mrpMismatch.team} likha, portal pe abhi ₹${issue.mrpMismatch.portal} dikh raha hai — agent ko portal wala bataya hai. Galat ho to portal pe theek karke dobara "${issue.id} done" bhejiye.` : '';
+    const noPart = close.how !== 'checked' && !issue.newMrp ? `
+(Naya MRP portal se nahi padh paya — "${issue.id} done MRP 445" likhenge to agent ko MRP bhi bata dunga.)` : '';
+    return reply(`${issue.id} close${mrpNow} — ${issue.reporterName || 'jinhone bataya tha'} ko bata diya${issue.reporterPending ? ' (unka WhatsApp window band hai, agle message pe phir bhej dunga)' : ''}.${warn}${noPart}`);
   }
 
   // Whatever about MRP reports is still owed to the person writing now: a

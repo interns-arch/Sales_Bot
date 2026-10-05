@@ -4518,6 +4518,19 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     return null;
   }
 
+  // A SHOP OR VISITING-CARD PHOTO FROM AN AGENT, no form open: asked whether
+  // to open a new customer for it. His "haan" opens the form (the createAsk
+  // answer above), and the form takes the photo he sent.
+  askOpenForPhoto(m, kind, reply, t) {
+    const q =
+      kind === 'card'
+        ? t('This looks like a visiting card. Open a new customer (party) for it? (yes / no)', 'Ye visiting card lag raha hai. Iska naya customer (party) bana dun? (haan / nahi)')
+        : t("This looks like a shop's photo. Open a new customer (party) for it? (yes / no)", 'Ye shop ki photo lag rahi hai. Iska naya customer (party) bana dun? (haan / nahi)');
+    createAsk.set(m.chatId, { at: Date.now(), question: q });
+    store.log(this.key, `${m.from}: ${kind} photo — asked whether to open a new customer`);
+    return reply(q);
+  }
+
   // An agent's photo while the account form is open, that the form's own
   // step did not take. -> the reply, or null when there is no form.
   async formPhotoFromAgent(m, t) {

@@ -417,17 +417,25 @@ async function handleMedia(bot, m, reply, t) {
 
     // The sales desk is never sent to the helper (founder, 13 Sep). They are
     // told the photo could not be read, and what to send instead.
-    if (require('../core/salesOrder').isSalesPerson(m.from)) {
+    const cc = require('../core/customerCreate');
+    if (require('../core/salesOrder').isSalesPerson(m.from) || cc.agentName(m.from)) {
       store.log(bot.key, 'desk photo not read - told them, nobody asked');
       if (docName) return reply(t(`That looks like ${docName}, not a parts list.`, `Ye ${docName} lag raha hai, parts ki list nahi.`));
-      // A shop, a visiting card — what an agent photographs before saying
-      // "new party create" (5 Oct, live, Nirmal). Held half an hour for the
-      // account form, and he is told it can go there.
-      if (m.mediaBase64) require('../core/customerCreate').holdLoosePhoto(m.chatId, m);
+      // A SHOP OR A VISITING CARD — what an agent photographs when he is
+      // opening a new customer (5 Oct, live, Nirmal: he sent the shop's photo
+      // and was asked for part numbers). Held half an hour for the account
+      // form, and he is asked whether to open one — never for part numbers.
+      if (m.mediaBase64) cc.holdLoosePhoto(m.chatId, m);
+      let kind = docType === 'shop' || docType === 'card' ? docType : null;
+      if (!kind && m.mediaBase64) {
+        const look = await ai.readShopPhoto(m.mediaBase64, m.mediaMime).catch(() => null);
+        if (look && look.isShop) kind = 'shop';
+      }
+      if (kind && bot.askOpenForPhoto) return bot.askOpenForPhoto(m, kind, reply, t);
       return reply(
         t(
-          "No part number in this photo. If it is a new customer's shop or visiting card, say \"new party create\" — the photo goes with the form. For parts, send a clearer photo or type the list (part number and quantity).",
-          'Is photo mein part number nahi hai. Agar ye naye customer ki shop ya visiting card ki photo hai to "new party create" likhiye — photo form ke saath lag jayegi. Parts ke liye saaf photo bhejiye ya list type kar dijiye (part number aur quantity).',
+          'No part number in this photo. Is it for a new customer (shop / visiting card)? Say "new party create" and it goes with the form. If it is an order, type the part numbers and quantities.',
+          'Is photo mein part number nahi mila. Naye customer (party) ki shop ya visiting card hai? "new party create" likhiye — photo form ke saath lag jayegi. Order hai to part number aur quantity type kar dijiye.',
         ),
       );
     }

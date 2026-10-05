@@ -7705,16 +7705,25 @@ async function main() {
       ai.readShopPhoto = async () => ({ isShop: true, hasBanner: true, bannerText: 'SHIV HARDWARE', why: 'board reads' });
       customer.transport.outbox.length = 0;
       await photo();
-      check('an agent\'s photo with no part number is not a dead end: he is told it can go with a new account', /new party create/.test(to()) && !/Couldn't read part numbers/.test(to()), to());
+      check('an agent\'s shop photo is not asked about part numbers: "naya customer (party) bana dun?"', /shop ki photo lag rahi hai/.test(to()) && /naya customer \(party\) bana dun/.test(to()) && !/part number/i.test(to()), to());
+      customer.transport.outbox.length = 0;
+      await say('haan');
+      check('...his "haan" opens the account form, with that photo as the shop photo', Boolean(cc.pending(CH)) && Boolean(cc.pending(CH).answers.shopPhoto) && /form ke saath|with this form/.test(to()), to());
+      // "New party creat" opens it too, and a photo that is not a shop gets no demand for part numbers
+      cc.cancel(CH);
+      ai.readShopPhoto = async () => ({ isShop: false, hasBanner: false, bannerText: null, why: 'not a shop' });
+      customer.transport.outbox.length = 0;
+      await photo();
+      check('a photo that is not a shop: he is asked if it is for a new party, not told to send a clearer photo', /new party create/.test(to()) && !/saaf photo bhejiye|Couldn't read part numbers/.test(to()), to());
       customer.transport.outbox.length = 0;
       await say('New party creat');
-      check('...and when he starts the account, the photo is taken into the form as the shop photo', Boolean(cc.pending(CH)) && Boolean(cc.pending(CH).answers.shopPhoto) && /form ke saath|with this form/.test(to()), to());
+      check('"New party creat" opens the account form, and the photo goes with it', Boolean(cc.pending(CH)) && /form ke saath|with this form/.test(to()), to());
 
       // ---- a photo while the form waits on another question: kept, never a parts list ----
       ai.readShopPhoto = async () => ({ isShop: false, hasBanner: false, bannerText: null, why: 'a visiting card' });
       customer.transport.outbox.length = 0;
       await photo();
-      check('a photo during the form (a visiting card) is kept for the approver, in Hinglish, and the question is asked again', /form ke saath rakh li/.test(to()) && !/part number/i.test(to()) && (cc.pending(CH)._extra || []).length === 1, to());
+      check('a photo during the form (a visiting card) is kept for the approver, in Hinglish, and the question is asked again', /form ke saath rakh li/.test(to()) && !/part number/i.test(to()) && (cc.pending(CH)._extra || []).length === 2, to());
 
       // ---- a form answer with an English word does not turn the chat English ----
       await say('Hardware and electrical');

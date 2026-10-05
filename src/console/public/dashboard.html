@@ -194,6 +194,9 @@
   };
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   const when = (iso) => iso ? new Date(iso).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+  // When a request was DONE (closed, decided, answered) — its own recorded
+  // time, never the time it was asked; a dash while it is not done.
+  const done = (iso) => (iso ? esc(when(iso)) : '<span class="muted">—</span>');
   const rs = (v) => v || v === 0 ? '₹' + Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 }) : '';
   // What the PORTAL says, with a line under it.
   const portalPill = (s, sub) => {
@@ -272,26 +275,26 @@
     },
     creditNotes: {
       label: 'Credit notes', statuses: ['waiting for approval', 'approved, waiting for accounts', 'issued', 'rejected'],
-      cols: ['Requested', 'Request', 'Customer', 'Reason', 'Amount / parts', 'Requested by', 'Status', 'Decided by', 'CN number'],
-      row: (c) => [when(c.requestedAt), esc(c.id), `<b>${esc(c.customer || '—')}</b>`, esc(c.reason), esc(c.amount), esc(c.requestedBy), pill(c.status), esc(c.decidedBy || '—'), esc(c.cnNumber || '—')],
+      cols: ['Requested', 'Request', 'Customer', 'Reason', 'Amount / parts', 'Requested by', 'Status', 'Decided by', 'Decided', 'CN number', 'Issued'],
+      row: (c) => [when(c.requestedAt), esc(c.id), `<b>${esc(c.customer || '—')}</b>`, esc(c.reason), esc(c.amount), esc(c.requestedBy), pill(c.status), esc(c.decidedBy || '—'), done(c.decidedAt), esc(c.cnNumber || '—'), done(c.issuedAt)],
       detail: (c) => grid([['Bill / order', c.bill], ['Decided', when(c.decidedAt)], ['Why rejected', c.why], ['Issued', when(c.issuedAt)], ['Issued by', c.issuedBy]]),
     },
     mrp: {
       label: 'MRP reports', statuses: ['open', 'fixed', 'already correct'],
-      cols: ['Reported', 'Report', 'Part', 'Reported by', 'Status', 'Old MRP', 'New MRP', 'Closed by'],
-      row: (m) => [when(m.requestedAt), esc(m.id), `<b>${esc(m.part || '—')}</b>`, esc(m.reportedBy), pill(m.status), `<span class="num">${rs(m.oldMrp)}</span>`, `<span class="num">${rs(m.newMrp)}</span>`, esc(m.closedBy || '—')],
+      cols: ['Reported', 'Report', 'Part', 'Reported by', 'Status', 'MRP when reported', 'New MRP', 'Closed by', 'Closed'],
+      row: (m) => [when(m.requestedAt), esc(m.id), `<b>${esc(m.part || '—')}</b>`, esc(m.reportedBy), pill(m.status), m.oldMrp ? `<span class="num">${rs(m.oldMrp)}</span>` : '<span class="muted">not read</span>', m.newMrp ? `<span class="num">${rs(m.newMrp)}</span>` : m.status === 'fixed' ? '<span class="muted">not given</span>' : '<span class="muted">—</span>', esc(m.closedBy || '—'), done(m.decidedAt)],
       detail: (m) => grid([['They said', m.said], ['Closed', when(m.decidedAt)]]),
     },
     advance: {
       label: 'Advance orders', statuses: ['waiting for customer', 'booked', 'declined'],
-      cols: ['Offered', 'Order', 'Customer', 'Offered by', 'Parts / ETA', 'Status', 'Result'],
-      row: (a) => [when(a.at), esc(a.id), `<b>${esc(a.customer || '—')}</b>`, esc(a.offeredBy || '—'), esc(a.offer), pill(a.status), esc(a.result || '—')],
+      cols: ['Offered', 'Order', 'Customer', 'Offered by', 'Parts / ETA', 'Status', 'Result', 'Booked / declined'],
+      row: (a) => [when(a.at), esc(a.id), `<b>${esc(a.customer || '—')}</b>`, esc(a.offeredBy || '—'), esc(a.offer || '—'), pill(a.status), esc(a.result || '—'), done(a.decidedAt)],
       detail: (a) => grid([['Decided', when(a.decidedAt)]]),
     },
     experts: {
       label: 'Expert questions', statuses: ['waiting', 'waiting (customer told)', 'answered', 'never answered'],
-      cols: ['Asked', 'Question', 'Customer', 'About', 'Asked to', 'Status', 'Answered by', 'Answer', 'Took'],
-      row: (x) => [when(x.requestedAt), esc(x.id), `<b>${esc(x.customer || '—')}</b>`, esc(x.question), esc(x.askedTo || '—'), pill(x.status), esc(x.answeredBy || '—'), esc(x.answer || '—'), x.minutes != null ? esc(x.minutes + ' min') : '<span class="muted">—</span>'],
+      cols: ['Asked', 'Question', 'Customer', 'About', 'Asked to', 'Status', 'Answered by', 'Answer', 'Answered', 'Took'],
+      row: (x) => [when(x.requestedAt), esc(x.id), `<b>${esc(x.customer || '—')}</b>`, esc(x.question), esc(x.askedTo || '—'), pill(x.status), esc(x.answeredBy || '—'), esc(x.answer || '—'), done(x.decidedAt), x.minutes != null ? esc(x.minutes + ' min') : '<span class="muted">—</span>'],
       detail: (x) => grid([['Why a person', x.reason], ['Detail', x.detail], ['Answered', when(x.decidedAt)]]),
     },
     reports: {

@@ -850,7 +850,8 @@ class CustomerBot {
         if (/^ORD-/.test(decision.requestId)) return this.decideOrder(m, decision, reply, t);
         // A NEW CUSTOMER is approved only by the customer approvers (founder,
         // 29 Sep: Arun Sir). Anyone else is told whose it is, and nothing moves.
-        if (!customerCreate.isAccountApprover(m.from)) return reply(this.accountApproverOnly(t));
+        const wa = customerCreate.parked(decision.requestId);
+        if (!customerCreate.isAccountApprover(m.from, wa || undefined)) return reply(this.accountApproverOnly(t, wa));
         return this.decideNewCustomer(m, decision, reply, t);
       }
       if (decision) {
@@ -2940,8 +2941,9 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   // because that is the half of it a person actually checks — and nothing
   // is created until they answer.
   async finishNewCustomer(m, form, reply, t) {
-    // Only the customer approvers - Arun Sir (founder, 29 Sep).
-    const approvers = customerCreate.accountApprovers();
+    // Opened by an agent -> Arun Sir; by the customer themselves -> Prateek
+    // Sir (founder, 5 Oct).
+    const approvers = customerCreate.accountApprovers(form);
     if (!approvers.length) {
       // Deliberate: without someone to say yes, the credit terms on this
       // account would be nobody's decision.
@@ -4010,7 +4012,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   // and decide whether this firm is opened by hand.
   async reviewNewCustomer(m, step, reply, t) {
     const form = step.form;
-    const approvers = customerCreate.accountApprovers();
+    const approvers = customerCreate.accountApprovers(form);
     if (!approvers.length) {
       store.log(this.key, `${form.answers.requestId} could not verify GST and NO approver is configured`);
       return reply(step.reply);
@@ -4252,7 +4254,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
           'Aapka account pehle se bana hua hai sir — naya banane ki zaroorat nahi. Part number aur quantity bhejiye, order laga deta hoon.',
         ),
       );
-      for (const phone of customerCreate.accountApprovers()) {
+      for (const phone of customerCreate.accountApprovers(req)) {
         if (store.normPhone(phone) === store.normPhone(m.from)) continue;
         try {
           await this.transport.sendText(phone, `${requestId} (${firm}) band — ${who}: account pehle se hai.`);
@@ -4826,10 +4828,13 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   // Only the last three days: one left unanswered last week must not make
   // every bare "ok" ambiguous.
   // "Customer approvals are with Arun Sir" - to an approver who is not one.
-  accountApproverOnly(t) {
-    const own = config.creation.accountApprovers || {};
+  // `form`: the request in question — its own approver is named.
+  accountApproverOnly(t, form) {
+    // Named as the account-approver lists name them (an agent's account, then
+    // a customer's own), before any other list.
+    const own = form ? (form.byName ? config.creation.accountApprovers : config.creation.selfAccountApprovers) || {} : { ...(config.creation.selfAccountApprovers || {}), ...(config.creation.accountApprovers || {}) };
     const names = customerCreate
-      .accountApprovers()
+      .accountApprovers(form || undefined)
       .map((p) => own[p] || customerCreate.approverName(p))
       .join(', ');
     return t(`New-customer approvals are with ${names} now — nothing was changed.`, `Naye customer ka approval ab ${names} karte hain — kuch change nahi hua.`);
@@ -4899,7 +4904,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   // the one request that is theirs, not somebody else's.
   mayDecide(id, phone) {
     const rid = String(id || '').toUpperCase();
-    if (/^WA-/.test(rid)) return customerCreate.isAccountApprover(phone);
+    if (/^WA-/.test(rid)) return customerCreate.isAccountApprover(phone, customerCreate.parked(rid) || undefined);
     if (/^DSC-/.test(rid)) return this.discountApproverNumbers().includes(store.normPhone(phone));
     if (/^ORD-/.test(rid)) {
       const o = store.orders().find((x) => String(x.id).toUpperCase() === rid);
@@ -5919,7 +5924,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       const form = customerCreate.parked(id);
       if (!form) continue;
       const sentAt = Number(form.parkedAt || form.at) || 0;
-      for (const ap of approvers) {
+      for (const ap of customerCreate.accountApprovers(form).map((p) => store.normPhone(p))) {
         if (deliveryWatch.undeliveredFor(id).includes(ap)) continue;
         const before = lastIn(ap).filter((x) => x <= sentAt).pop();
         if (!before || sentAt - before > DAY) {

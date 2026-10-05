@@ -418,6 +418,10 @@ const config = {
     // and only they can approve or reject it. The approvers above keep every
     // other request (orders, the daily report).
     accountApprovers: nameMap(process.env.ACCOUNT_APPROVER_NUMBERS || '919773900582:Arun Sir'),
+    // A CUSTOMER OPENING THEIR OWN ACCOUNT is approved by these instead
+    // (founder, 5 Oct: customer creation done by the customer -> Prateek Sir
+    // only; done by an agent -> Arun Sir only).
+    selfAccountApprovers: nameMap(process.env.SELF_ACCOUNT_APPROVER_NUMBERS || '919999492550:Prateek Sir'),
     // Told when a new customer is approved or rejected (besides the agent who
     // opened it and the customer).
     accountDecisionNotify: nameMap(process.env.ACCOUNT_DECISION_NOTIFY || '919999492550:Prateek Sir'),

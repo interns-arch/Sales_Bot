@@ -6974,6 +6974,34 @@ async function main() {
       check('...while a one-day slot is still swept as before', controlGone80);
 
       // ---- an approval that reached nobody: alarm, kept, told truthfully ----
+      // Founder, 5 Oct: an account an AGENT opened goes to Arun Sir only; one the
+      // customer opened themselves to Prateek Sir only.
+      {
+        const ccA = require('../src/core/customerCreate');
+        const PRATEEK80 = '919999492550';
+        const apprWas = config.creation.accountApprovers;
+        const selfWas = config.creation.selfAccountApprovers;
+        config.creation.accountApprovers = { [ARUN80]: 'Arun Sir' };
+        config.creation.selfAccountApprovers = { [PRATEEK80]: 'Prateek Sir' };
+        const byAgent = ccA.accountApprovers({ byName: 'Nirmal' });
+        const bySelf = ccA.accountApprovers({ byName: null });
+        check('an account an agent opened is approved by Arun Sir only', byAgent.length === 1 && byAgent[0] === ARUN80, JSON.stringify(byAgent));
+        check('...one the customer opened themselves by Prateek Sir only', bySelf.length === 1 && bySelf[0] === PRATEEK80, JSON.stringify(bySelf));
+        check('...and neither may decide the other kind', !ccA.isAccountApprover(ARUN80, { byName: null }) && !ccA.isAccountApprover(PRATEEK80, { byName: 'Nirmal' }));
+        const sentWas = customer.transport.outbox.length;
+        customer.transport.outbox.length = 0;
+        await customer.finishNewCustomer({ chatId: 'sim-919000000809', from: '919000000809' }, { chatId: 'sim-919000000809', byName: null, answers: { requestId: 'WA-SELF80', name: 'SELF MOTORS', phone: '919000000809', gst: '23BMAPM9644M1ZO', businessType: 'retailer' } }, async () => true, require('../src/core/lang').for('sim-919000000809'));
+        const toPr = customer.transport.outbox.filter((o) => String(o.to).includes(PRATEEK80) && /WA-SELF80/.test(o.text || '')).length;
+        const toAr = customer.transport.outbox.filter((o) => String(o.to).includes(ARUN80) && /WA-SELF80/.test(o.text || '')).length;
+        check('...a customer\'s own form is sent to Prateek Sir, not Arun Sir', toPr >= 1 && toAr === 0, JSON.stringify(customer.transport.outbox.map((o) => o.to)));
+        ccA.unpark('WA-SELF80');
+        config.creation.accountApprovers = apprWas;
+        config.creation.selfAccountApprovers = selfWas;
+        void sentWas;
+      }
+      // (a customer's own account: its approver is the one this test refuses)
+      const selfWas80 = config.creation.selfAccountApprovers;
+      config.creation.selfAccountApprovers = { [ARUN80]: 'Arun Sir' };
       const form80 = { chatId: CHAT80, byName: null, answers: { requestId: 'WA-NOSEND80', name: 'NOSEND MOTORS', phone: '919000000801', gst: '23BMAPM9644M1ZO', businessType: 'retailer' } };
       const sendWas80 = customer.transport.sendText;
       customer.transport.outbox.length = 0;
@@ -6990,6 +7018,7 @@ async function main() {
       check('the customer is told it is NOT approved or created yet, never "sent for approval"', /NAHI hai|NOT approved/i.test(said80) && !/approval ke liye bhej diya/i.test(said80), said80.slice(0, 160));
       check('...the request is kept, not lost', Boolean(cc80.parked('WA-NOSEND80')));
       check('...marked undelivered, so it goes out when that approver next writes', dw80.undeliveredFor('WA-NOSEND80').includes(ARUN80), JSON.stringify(dw80.undeliveredFor('WA-NOSEND80')));
+      config.creation.selfAccountApprovers = selfWas80;
       const admins80 = customer.transport.outbox.filter((o) => (config.adminNumbers || []).some((n) => String(o.to).includes(String(n).slice(-10)))).map((o) => o.text || '').join('\n');
       check('...and the admins are told, with the request id and the firm', /reached NO approver/i.test(admins80) && /WA-NOSEND80/.test(admins80) && /NOSEND MOTORS/.test(admins80), admins80.slice(0, 200));
 

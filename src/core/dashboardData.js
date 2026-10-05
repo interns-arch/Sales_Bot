@@ -76,7 +76,7 @@ function customers(events) {
     if (row.status === 'waiting for approval') {
       const dw = require('./deliveryWatch');
       const cfg = require('../config');
-      const names = { ...(cfg.creation.approvers || {}), ...(cfg.creation.accountApprovers || {}) };
+      const names = { ...(cfg.creation.approvers || {}), ...(cfg.creation.selfAccountApprovers || {}), ...(cfg.creation.accountApprovers || {}) };
       const missed = dw.undeliveredFor(row.id);
       if (missed.length) {
         const who = missed.map((p) => names[p] || '+' + p).join(', ');

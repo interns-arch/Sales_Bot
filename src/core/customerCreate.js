@@ -1381,20 +1381,28 @@ function readBareDecision(text) {
 // A customer approver is an approver too: their "OK WA-…" is read as one.
 function isApprover(phone) {
   const p = store.normPhone(phone);
-  return Boolean(config.creation.approvers[p] || (config.creation.accountApprovers || {})[p]);
+  return Boolean(config.creation.approvers[p] || (config.creation.accountApprovers || {})[p] || (config.creation.selfAccountApprovers || {})[p]);
 }
-// Only these approve or reject a NEW CUSTOMER (founder, 29 Sep: Arun Sir).
-// With none configured, the approvers above do, as before.
-function accountApprovers() {
-  const own = Object.keys(config.creation.accountApprovers || {});
-  return own.length ? own : Object.keys(config.creation.approvers || {});
+// WHO APPROVES A NEW CUSTOMER (founder, 5 Oct): one an AGENT opened (the form
+// carries his name, byName) -> ACCOUNT_APPROVER_NUMBERS, Arun Sir; one the
+// customer opened THEMSELVES -> SELF_ACCOUNT_APPROVER_NUMBERS, Prateek Sir.
+// Each list empty falls back as before (the other, then the Sales Heads).
+// Without a form or request: everyone who approves either kind.
+function accountApprovers(form) {
+  const norm = (o) => Object.keys(o || {}).map((p) => store.normPhone(p));
+  const agentSide = norm(config.creation.accountApprovers);
+  const forAgent = agentSide.length ? agentSide : norm(config.creation.approvers);
+  const selfSide = norm(config.creation.selfAccountApprovers);
+  const forSelf = selfSide.length ? selfSide : forAgent;
+  if (form === undefined || form === null) return [...new Set([...forAgent, ...forSelf])];
+  return form.byName ? forAgent : forSelf;
 }
-function isAccountApprover(phone) {
-  return accountApprovers().includes(store.normPhone(phone));
+function isAccountApprover(phone, form) {
+  return accountApprovers(form).includes(store.normPhone(phone));
 }
 function approverName(phone) {
   const p = store.normPhone(phone);
-  return config.creation.approvers[p] || (config.creation.accountApprovers || {})[p] || p;
+  return config.creation.approvers[p] || (config.creation.accountApprovers || {})[p] || (config.creation.selfAccountApprovers || {})[p] || p;
 }
 
 // Forms waiting on a yes, by request id. Kept out of the per-chat slot

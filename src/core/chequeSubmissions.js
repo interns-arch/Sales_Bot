@@ -27,7 +27,7 @@ const chatState = require('./chatState');
 
 const DAY = 24 * 60 * 60 * 1000;
 const subs = chatState.slot('chequeSubs', { maxAgeMs: 30 * DAY }); // id -> record
-const asks = chatState.slot('chequeSubs.ask'); // agent chatId -> { at, photo, caption, options }
+const asks = chatState.slot('chequeSubs.ask', { maxAgeMs: 7 * DAY }); // agent chatId -> { at, photo, caption, options } — kept until cancelled or filed
 const confirms = chatState.slot('chequeSubs.confirm', { maxAgeMs: 2 * DAY }); // phone -> { id, orderIds, at }
 const byMessage = chatState.slot('chequeSubs.byMessage', { maxAgeMs: 30 * DAY }); // wamid -> id
 

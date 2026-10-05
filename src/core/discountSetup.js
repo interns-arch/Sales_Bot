@@ -13,8 +13,11 @@
 const store = require('../store');
 const chatState = require('./chatState');
 
-const open = chatState.slot('discountSetup'); // agent chatId -> { requestId, customer, step, draft, at }
-const MAX_AGE_MS = 6 * 60 * 60 * 1000;
+// Kept until the agent cancels it or it is finished (founder, 5 Oct: "when bot in customer
+// creation or any other process dont loose context until it agent cancel or
+// process complete") — a week, not hours.
+const open = chatState.slot('discountSetup', { maxAgeMs: 7 * 24 * 60 * 60 * 1000 }); // agent chatId -> { requestId, customer, step, draft, at }
+const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 const STEPS = ['type', 'target', 'value', 'minQty', 'maxQty', 'minAmount', 'maxAmount', 'duration', 'confirm', 'more'];
 const SKIP = /^(skip|nahi|nhi|no|na|-|none|kuch nahi|default|n\/a)$/i;

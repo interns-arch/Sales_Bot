@@ -29,8 +29,13 @@ const chatState = require('./chatState');
 // before sweep() has seen it, or the note of what lapsed is never written and
 // a late answer is met by a guess again (3 Oct). This module decides when a
 // form is too old; chatState only stops the file growing forever.
-const open = chatState.slot('customerCreate', { maxAgeMs: 7 * 24 * 60 * 60 * 1000 });
-const MAX_AGE_MS = 6 * 60 * 60 * 1000; // a form abandoned at lunch is not resumed at five
+// Kept longer than MAX_AGE_MS below, so the sweep can note a form as lapsed
+// before the slot janitor throws it away.
+const open = chatState.slot('customerCreate', { maxAgeMs: 30 * 24 * 60 * 60 * 1000 });
+// Kept until the agent cancels it or it is finished (founder, 5 Oct: "when bot in customer
+// creation or any other process dont loose context until it agent cancel or
+// process complete") — a week, not hours.
+const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 // A FORM THAT RAN OUT OF TIME IS REMEMBERED, NOT DROPPED IN SILENCE.
 //
@@ -419,6 +424,32 @@ function pending(chatId) {
 
 function cancel(chatId) {
   open.delete(chatId);
+}
+
+// ANOTHER JOB IN THE MIDDLE OF THE FORM (a discount for some customer): the
+// form is set aside, not thrown away, and taken up again where it stopped.
+const pausedForms = chatState.slot('customerCreate.paused', { maxAgeMs: 7 * 24 * 60 * 60 * 1000 });
+function pause(chatId) {
+  const form = open.get(chatId);
+  if (!form) return false;
+  pausedForms.set(chatId, { ...form, at: Date.now() });
+  open.delete(chatId);
+  store.log('create', `${chatId}: account form paused at ${(fieldAt(form.idx) || {}).key}`);
+  return true;
+}
+const paused = (chatId) => pausedForms.get(chatId) || null;
+// -> the form, open again at the question it stopped on; null if none.
+function resume(chatId) {
+  const form = pausedForms.get(chatId);
+  if (!form || open.get(chatId)) return null;
+  pausedForms.delete(chatId);
+  form.at = Date.now();
+  open.set(chatId, form);
+  store.log('create', `${chatId}: account form resumed at ${(fieldAt(form.idx) || {}).key}`);
+  return form;
+}
+function dropPaused(chatId) {
+  pausedForms.delete(chatId);
 }
 
 // One of our own: the sales team, the account-creation team, an approver.
@@ -1461,6 +1492,10 @@ module.exports = {
   forgetLapsed,
   parkedFor,
   takeEarlyShopPhoto,
+  pause,
+  paused,
+  resume,
+  dropPaused,
   keepExtraPhoto,
   holdLoosePhoto,
   takeLoosePhotos,

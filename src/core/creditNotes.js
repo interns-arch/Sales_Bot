@@ -25,10 +25,13 @@ const chatState = require('./chatState');
 const DAY = 24 * 60 * 60 * 1000;
 const requests = chatState.slot('creditNotes', { maxAgeMs: 120 * DAY }); // id -> request
 const byMessage = chatState.slot('creditNotes.byMessage', { maxAgeMs: 120 * DAY }); // wamid -> id
-const forms = chatState.slot('creditNotes.forms'); // chatId -> form in progress
+const forms = chatState.slot('creditNotes.forms', { maxAgeMs: 7 * DAY }); // chatId -> form in progress
 // A form left half-way stops catching the agent's messages after half an
 // hour: by then "1689" is far more likely an order than this bill.
-const FORM_MS = 30 * 60 * 1000;
+// Kept until the agent cancels it or it is finished (founder, 5 Oct: "when bot in customer
+// creation or any other process dont loose context until it agent cancel or
+// process complete") — a week, not hours.
+const FORM_MS = 7 * DAY;
 
 // ---------------------------------------------------------------- who
 

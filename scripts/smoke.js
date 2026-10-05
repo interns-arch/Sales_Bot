@@ -8209,6 +8209,9 @@ async function main() {
     const cust93 = require('../src/core/customers');
     const keyWas93 = config.dashboardKey;
     const portWas93 = config.dashboardPort;
+    const dbUrlWas93 = config.kb.databaseUrl;
+    config.kb.databaseUrl = ''; // this section: no database, the file
+    book93._reset();
     config.dashboardKey = 'poc-test-key';
     config.dashboardPort = 39000 + Math.floor(Math.random() * 900);
     const SEC = '919811000555';
@@ -8271,7 +8274,74 @@ async function main() {
       portal.lookupCustomer = lookupWas93;
       config.dashboardKey = keyWas93;
       config.dashboardPort = portWas93;
+      config.kb.databaseUrl = dbUrlWas93;
+      book93._reset();
       portal.setMockCustomers([]);
+    }
+  }
+
+  // Founder, 5 Oct: "POC secondary number not stored on database make it store
+  // the secondary database". Against a stand-in Postgres that keeps the table.
+  console.log('\n[93b] POC numbers are stored in the database table bot_poc_numbers, and read back from it');
+  {
+    const book = require('../src/core/pocBook');
+    const kbdb = require('../src/core/kb/db');
+    const cust = require('../src/core/customers');
+    const dbUrlWas = config.kb.databaseUrl;
+    const table = new Map(); // phone -> row
+    const sqlSeen = [];
+    const fakePool = {
+      async query(text, params) {
+        const q = String(text).replace(/\s+/g, ' ').trim();
+        sqlSeen.push(q.slice(0, 40));
+        if (/^CREATE TABLE/i.test(q)) return { rows: [] };
+        if (/^INSERT INTO bot_poc_numbers/i.test(q)) {
+          const [phone, account_id, account_name, account_phone, branch_id, gst_no, label, added_at, added_by] = params;
+          if (!table.has(phone)) table.set(phone, { phone, account_id, account_name, account_phone, branch_id, gst_no, label, added_at: added_at || new Date().toISOString(), added_by });
+          return { rows: [], rowCount: 1 };
+        }
+        if (/^UPDATE bot_poc_numbers/i.test(q)) {
+          for (const r of table.values()) if (Number(r.account_id) === Number(params[0])) Object.assign(r, { account_name: params[1], account_phone: params[2], branch_id: params[3], gst_no: params[4] });
+          return { rows: [] };
+        }
+        if (/^SELECT \* FROM bot_poc_numbers/i.test(q)) return { rows: [...table.values()] };
+        if (/^DELETE FROM bot_poc_numbers/i.test(q)) {
+          const had = table.delete(params[0]);
+          return { rows: [], rowCount: had ? 1 : 0 };
+        }
+        return { rows: [] };
+      },
+      on() {},
+    };
+    // A number kept in the old file before this change.
+    const fs93b = require('fs');
+    const path93b = require('path');
+    fs93b.mkdirSync(config.sharedDir, { recursive: true });
+    fs93b.writeFileSync(path93b.join(config.sharedDir, 'poc-numbers.json'), JSON.stringify({ accounts: { 434: { accountId: 434, name: 'Orix Corporation India Limited', phone: '919820982614', numbers: [{ phone: '919997796792', label: 'Lalit', addedAt: '2026-10-05T11:29:47.581Z', addedBy: 'dashboard' }] } } }));
+    try {
+      config.kb.databaseUrl = 'postgres://stand-in/test';
+      kbdb._setPoolForTests(fakePool);
+      book._reset();
+      await book.ready();
+      check('the table is created by the bot itself, and the numbers kept in the old file are moved into it', sqlSeen.some((x) => /^CREATE TABLE/i.test(x)) && table.has('919997796792') && table.get('919997796792').label === 'Lalit' && !fs93b.existsSync(path93b.join(config.sharedDir, 'poc-numbers.json')), JSON.stringify([...table.keys()]));
+      const out = await book.add({ accountId: 434, name: 'Orix Corporation India Limited', phone: '9820982614' }, '8860101644', { label: 'Rakesh', by: 'dashboard' });
+      check('a number added on the dashboard is a row in bot_poc_numbers', out.ok && table.has('918860101644') && Number(table.get('918860101644').account_id) === 434 && table.get('918860101644').label === 'Rakesh', JSON.stringify(out));
+      // A row put in the database by hand is picked up.
+      table.set('919811177777', { phone: '919811177777', account_id: 434, account_name: 'Orix Corporation India Limited', account_phone: '919820982614', label: 'added by hand', added_at: new Date().toISOString(), added_by: 'sql' });
+      await book.reload();
+      cust.forget('919811177777');
+      const who = await cust.resolve('919811177777');
+      check('...and a number in the table is recognised as that customer when it writes', who.found === true && Number(who.buyerId) === 434 && who.poc && who.poc.label === 'added by hand', JSON.stringify(who));
+      const gone = await book.remove(434, '918860101644', { by: 'dashboard' });
+      check('a number deleted on the dashboard is deleted from the table', gone.ok && !table.has('918860101644'));
+      kbdb._setPoolForTests({ async query() { throw new Error('connection refused'); }, on() {} });
+      const down = await book.add({ accountId: 434, name: 'Orix', phone: '9820982614' }, '9811188888', { label: 'x' });
+      check('with the database down, the dashboard is told the number was NOT saved', Boolean(down.error) && /NOT saved/.test(down.error), JSON.stringify(down));
+    } finally {
+      kbdb._setPoolForTests(null);
+      config.kb.databaseUrl = dbUrlWas;
+      book._reset();
+      try { fs93b.unlinkSync(path93b.join(config.sharedDir, 'poc-numbers.json.moved-to-database')); } catch (_) {}
     }
   }
 

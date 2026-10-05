@@ -432,6 +432,8 @@ class CustomerBot {
     require('../core/chequeWatch').start(this);
     // A cheque an agent sent: looked for on the portal while accounts enter it.
     this.startChequeSubWatch();
+    // Customers' secondary numbers (core/pocBook), from the database, before the first message.
+    require('../core/pocBook').ready().catch(() => false);
     await this.transport.start();
   }
 

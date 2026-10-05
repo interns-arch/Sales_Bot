@@ -146,6 +146,8 @@ function mountDashboard(app) {
   };
   const portalApi = () => require('../integrations/dealerPortal');
   const pocBook = () => require('../core/pocBook');
+  // Every POC route reads the numbers as they are now.
+  app.use('/api/poc', (req, res, next) => pocBook().ready().then(() => next(), () => next()));
   const rowOut = (r) => {
     const g = require('../core/agentMap').parseGroup(r.group_name);
     return { id: r.id, name: r.name, phone: r.mobile || r.phone || null, gst: r.gst_no || null, address: r.address || null, state: r.state_name || null, agent: g.agent || null, pocs: pocBook().numbersOf(r.id).length };
@@ -198,8 +200,8 @@ function mountDashboard(app) {
       res.status(502).json({ error: 'could not add: ' + String((e && e.message) || e).slice(0, 120) });
     }
   });
-  app.delete('/api/poc/account/:id/numbers/:phone', guard, (req, res) => {
-    const out = pocBook().remove(req.params.id, req.params.phone, { by: 'dashboard' });
+  app.delete('/api/poc/account/:id/numbers/:phone', guard, async (req, res) => {
+    const out = await pocBook().remove(req.params.id, req.params.phone, { by: 'dashboard' });
     if (out.error) return res.status(400).json(out);
     res.json({ ok: true, numbers: pocBook().numbersOf(req.params.id) });
   });

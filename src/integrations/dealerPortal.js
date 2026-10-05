@@ -2049,6 +2049,7 @@ module.exports = {
     // that customer: answered with their account — by its own number when it
     // has one, else as the book keeps it — so the bot orders, bills and
     // ledgers for them exactly as for the main number.
+    await require('../core/pocBook').ready().catch(() => false);
     const poc = require('../core/pocBook').accountFor(mobile);
     if (poc) {
       const main = poc.phone ? await module.exports.lookupCustomer(poc.phone).catch(() => null) : null;

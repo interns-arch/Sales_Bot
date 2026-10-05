@@ -43,7 +43,8 @@ async function readForAgent(bot, m) {
 
   if (['ptt', 'audio'].includes(m.mediaType)) {
     if (!m.mediaBase64) return { text: caption, attachment: { kind: 'voice', transcript: null } };
-    const transcript = await speech.transcribe(m.mediaBase64, m.mediaMime).catch(() => null);
+    // Already read when the credit note desk looked at it (customerBot.handleCreditNote).
+    const transcript = m._transcript !== undefined ? m._transcript : await speech.transcribe(m.mediaBase64, m.mediaMime).catch(() => null);
     // Held, so that if the agent asks a person about it, the recording goes too.
     voiceNote.hold(m.chatId, { base64: m.mediaBase64, mime: m.mediaMime || 'audio/ogg', transcript: transcript || undefined });
     if (transcript) lang.note(m.chatId, transcript);
@@ -106,7 +107,7 @@ async function handleMedia(bot, m, reply, t) {
     // Read the recording. Returns null on any failure — no key, Google down,
     // out of quota, mostly [unclear] — and the voice note then reaches a
     // person exactly as it did before any of this existed.
-    const transcript = m.mediaBase64 ? await speech.transcribe(m.mediaBase64, m.mediaMime) : null;
+    const transcript = m._transcript !== undefined ? m._transcript : m.mediaBase64 ? await speech.transcribe(m.mediaBase64, m.mediaMime) : null;
 
     if (transcript) {
       // 1. "nauwa hata do" against a list they actually quoted. Safe to do

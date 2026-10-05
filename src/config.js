@@ -276,6 +276,11 @@ const config = {
   // WHO APPROVES A CREDIT NOTE an agent asks for (founder, 3 Oct): the
   // request goes to these AND the accounts team (payments.accountants), who
   // issue it in Odoo after the OK.
+  // Who else gets every credit note request (founder, 5 Oct): the accounts
+  // team beyond the payment accountants (Anurag is one) — they make it in
+  // Odoo and reply "done" — and the warehouse, told so the goods are expected.
+  creditNoteAccounts: nameMap(process.env.CREDIT_NOTE_ACCOUNTS || '919312464667:Sunny'),
+  creditNoteWarehouse: nameMap(process.env.CREDIT_NOTE_WAREHOUSE || '919250940977:Thakur Das,918210045690:Rahul Sinha'),
   creditNoteApprovers: nameMap(process.env.CREDIT_NOTE_APPROVERS || '919999492550:Prateek Sir,919773900582:Arun Sir'),
   outstandingReportTime: (process.env.OUTSTANDING_REPORT_TIME || '09:00').trim(),
   outstandingReportTo: nameMap(process.env.OUTSTANDING_REPORT_TO || '919999492550:Prateek Sir,919773900582:Arun Sir'),

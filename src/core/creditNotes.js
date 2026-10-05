@@ -29,11 +29,21 @@ const FORM_MS = 30 * 60 * 1000;
 // ---------------------------------------------------------------- who
 
 const approvers = () => config.creditNoteApprovers || {};
-const accounts = () => (config.payments && config.payments.accountants) || {};
+// The accounts team: the payment accountants (Anurag) and CREDIT_NOTE_ACCOUNTS
+// (Sunny). The warehouse (Thakur Das, Rahul Sinha) is told of every request —
+// the goods come back to them — but decides nothing (founder, 5 Oct: "this
+// note send to warehouse person (Thakur Das, Rahul sinha) and account team
+// (Anurag, Sunny)").
+const accounts = () => ({ ...((config.payments && config.payments.accountants) || {}), ...(config.creditNoteAccounts || {}) });
+const warehouse = () => config.creditNoteWarehouse || {};
 function recipients() {
   const out = new Map();
-  for (const [p, n] of Object.entries(approvers())) out.set(store.normPhone(p), { phone: store.normPhone(p), name: n, role: 'approver' });
-  for (const [p, n] of Object.entries(accounts())) if (!out.has(store.normPhone(p))) out.set(store.normPhone(p), { phone: store.normPhone(p), name: n, role: 'accounts' });
+  const add = (o, role) => {
+    for (const [p, n] of Object.entries(o)) if (!out.has(store.normPhone(p))) out.set(store.normPhone(p), { phone: store.normPhone(p), name: n, role });
+  };
+  add(approvers(), 'approver');
+  add(accounts(), 'accounts');
+  add(warehouse(), 'warehouse');
   return [...out.values()];
 }
 const isApprover = (phone) => Object.keys(approvers()).map(store.normPhone).includes(store.normPhone(phone));
@@ -52,6 +62,31 @@ const nameOf = (phone) => {
 const CN_WORD = '(?:credit\\s*note|cn|c\\.n\\.)';
 const ASK_RE = new RegExp(`\\b${CN_WORD}\\b[^\\n]{0,40}\\b(request|req|chahiye|chaiye|chahie|banana|banani|bana\\s*do|banao|bnao|dena|de\\s*do|dedo|issue|raise|create|lagana)\\b|\\b(request|raise|create|issue|banao|bana\\s*do|chahiye)\\b[^\\n]{0,20}\\b${CN_WORD}\\b`, 'i');
 const looksLikeAsk = (text) => ASK_RE.test(String(text || ''));
+// A VOICE NOTE about a credit note: what speech-to-text makes of "credit
+// note" ("credit not", "creditnote", "क्रेडिट नोट"). Spoken, the request word
+// is often missing ("Kalra Motors ka credit note, do piece toot ke aaye").
+const SPOKEN_RE = /\b(credit\s*-?\s*notes?|creditnotes?|credit\s*not|c\s*n\s*request)\b|क्रेडिट\s*नोट/i;
+const mentionsCreditNote = (text) => SPOKEN_RE.test(String(text || '')) || looksLikeAsk(text);
+
+// What is left of a request once its trigger words and the customer's number
+// are taken out. "credit note request Kalra" leaves a name (the step-by-step
+// form follows); "credit note request Kalra 2 piece toote aaye bill 1689 Rs
+// 900" leaves the request itself, filed as the agent wrote it.
+const TRIGGER_WORDS = /\b(credit\s*-?\s*notes?|creditnotes?|credit\s*not|cn|c\.n\.|request|req|chahiye|chaiye|chahie|banana|banani|bana\s*do|banao|bnao|dena|de\s*do|dedo|issue|raise|create|lagana|karna|karni|hai|h|please|pls|sir|ji)\b/gi;
+function detailOf(text) {
+  return String(text || '')
+    .replace(/(?:\+?91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}/g, ' ')
+    .replace(TRIGGER_WORDS, ' ')
+    .replace(/[^\p{L}\p{N}&.,/\s-]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+// More than a name: a number (bill, amount, quantity), a reason, or five words.
+const REASON_WORDS = /\b(return|wapas|vapas|wapis|damag\w*|defect\w*|tut\w*|toot\w*|broken|kharab|short|kam|missing|rate|price|mrp|bhav|scheme|discount|galat|wrong|piece|pcs|pc|bill|invoice|amount|rs|rupees?)\b/i;
+const hasDetail = (text) => {
+  const d = detailOf(text);
+  return /\d/.test(d) || REASON_WORDS.test(d) || d.split(/\s+/).filter(Boolean).length >= 5;
+};
 
 const ID_RE = /\bCNR-(\d{3,})\b/i;
 const idIn = (text) => {
@@ -114,6 +149,15 @@ function question(step, t) {
 }
 
 function summary(f, t) {
+  if (f.mode === 'free') {
+    return [
+      t('Credit note request:', 'Credit note request:'),
+      `• Customer: ${f.customer.name}${f.customer.phone ? ' (+' + f.customer.phone + ')' : ''}${f.customer.found === false ? t(' — not found on the portal', ' — portal pe nahi mila') : ''}`,
+      f.voice
+        ? t(`• Your voice note goes as it is${f.transcript ? ' — it says: "' + f.transcript.slice(0, 300) + '"' : ''}`, `• Aapka voice note waise hi jayega${f.transcript ? ' — usmein hai: "' + f.transcript.slice(0, 300) + '"' : ''}`)
+        : t(`• Your request, as you wrote it: "${String(f.request || '').slice(0, 400)}"`, `• Aapki request, jaise likhi: "${String(f.request || '').slice(0, 400)}"`),
+    ].join('\n');
+  }
   return [
     t('Credit note request:', 'Credit note request:'),
     `• ${t('Customer', 'Customer')}: ${f.customer.name}${f.customer.phone ? ' (+' + f.customer.phone + ')' : ''}${f.customer.found === false ? t(' — not found on the portal', ' — portal pe nahi mila') : ''}`,
@@ -134,14 +178,22 @@ function file(f, agent) {
     agent, // { phone, name, chatId }
     customer: f.customer,
     bill: f.bill || null,
-    reason: f.reason,
-    amount: f.amount,
+    reason: f.reason || null,
+    amount: f.amount || null,
+    // A request sent as one message or a voice note (founder, 5 Oct: "agent
+    // credit note request can be send by in any form voice note, text"):
+    // their exact words, or the recording itself and what it says. The
+    // recording is kept only until everyone has been sent it.
+    request: f.request || null,
+    transcript: f.transcript || null,
+    hasVoice: Boolean(f.voice),
+    voice: f.voice || null,
     sentTo: [],
     pendingTo: [],
     log: [{ at: Date.now(), event: 'requested', by: agent.name || agent.phone }],
   };
   requests.set(id, req);
-  store.log('cn', `${id} requested by ${agent.name || agent.phone} for ${f.customer.name}: ${f.reason.label}, ${f.amount}`);
+  store.log('cn', `${id} requested by ${agent.name || agent.phone} for ${f.customer.name}: ${f.reason ? f.reason.label + ', ' + f.amount : f.voice ? 'voice note' : '"' + String(f.request || '').slice(0, 80) + '"'}`);
   return req;
 }
 const get = (id) => requests.get(String(id || '').toUpperCase()) || null;
@@ -154,8 +206,10 @@ const noteMessage = (wamid, id) => {
 };
 const forMessage = (wamid) => (wamid && byMessage.get(wamid)) || null;
 
-// What Prateek Sir, Arun Sir and the accounts team read.
-function requestText(req) {
+// What Prateek Sir, Arun Sir, the accounts team and the warehouse read: the
+// report — which customer, which agent asked — and the request exactly as the
+// agent made it. A voice note follows this message as it was recorded.
+function requestText(req, role = null) {
   const c = req.customer;
   let agentLine = '';
   try {
@@ -164,17 +218,33 @@ function requestText(req) {
   } catch (_) {
     agentLine = '';
   }
+  const when = new Date(req.at || Date.now()).toLocaleString('en-IN', { timeZone: config.tz || 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const asked = req.reason
+    ? [
+        `Bill / order: ${req.bill || '-'}`,
+        `Reason: ${req.reason.label}${req.reason.note && req.reason.code === 'other' ? ' — ' + req.reason.note : ''}`,
+        `Amount / parts: ${req.amount}`,
+      ]
+    : req.hasVoice
+      ? ['*Request:* voice note from the agent — next message ⬇️', req.transcript ? `(What it says: "${String(req.transcript).slice(0, 600)}")` : '(It could not be transcribed — please listen to it.)']
+      : [`*Request (agent's own words):*`, `"${String(req.request || '').slice(0, 1200)}"`];
+  const action =
+    role === 'warehouse'
+      ? ['', 'For your information — the goods for this credit note may come back to the warehouse.']
+      : role === 'accounts'
+        ? ['', `Once Prateek Sir or Arun Sir approves and it is made in Odoo, reply *done ${req.id} <CN number>*.`]
+        : role === 'approver'
+          ? ['', `Reply *OK ${req.id}* to approve, or *NO ${req.id} <reason>*.`]
+          : ['', `Prateek Sir / Arun Sir: reply *OK ${req.id}* to approve, or *NO ${req.id} <reason>*.`, `Accounts: once approved and made in Odoo, reply *done ${req.id} <CN number>*.`];
   return [
     `🧾 *Credit note request* — ${req.id}`,
-    `Asked by: ${req.agent.name || '+' + req.agent.phone}`,
-    `Customer: ${c.name}${c.phone ? ' (+' + c.phone + ')' : ''}${c.found === false ? ' — not found on the portal' : ''}`,
+    `Customer: *${c.name}*${c.phone ? ' (+' + c.phone + ')' : ''}${c.found === false ? ' — not found on the portal' : ''}`,
     agentLine || null,
-    `Bill / order: ${req.bill || '-'}`,
-    `Reason: ${req.reason.label}${req.reason.note && req.reason.code === 'other' ? ' — ' + req.reason.note : ''}`,
-    `Amount / parts: ${req.amount}`,
+    `Requested by agent: ${req.agent.name || '+' + req.agent.phone}${req.agent.name ? ' (+' + req.agent.phone + ')' : ''}`,
+    `When: ${when}`,
     '',
-    `Prateek Sir / Arun Sir: reply *OK ${req.id}* to approve, or *NO ${req.id} <reason>*.`,
-    `Accounts: once approved and made in Odoo, reply *done ${req.id} <CN number>*.`,
+    ...asked,
+    ...action,
   ]
     .filter((l) => l !== null)
     .join('\n');
@@ -199,6 +269,9 @@ module.exports = {
   noteMessage,
   forMessage,
   requestText,
+  mentionsCreditNote,
+  detailOf,
+  hasDetail,
   recipients,
   isApprover,
   isAccounts,

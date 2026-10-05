@@ -277,7 +277,7 @@
       label: 'Credit notes', statuses: ['waiting for approval', 'approved, waiting for accounts', 'issued', 'rejected'],
       cols: ['Requested', 'Request', 'Customer', 'Reason', 'Amount / parts', 'Requested by', 'Status', 'Decided by', 'Decided', 'CN number', 'Issued'],
       row: (c) => [when(c.requestedAt), esc(c.id), `<b>${esc(c.customer || '—')}</b>`, esc(c.reason), esc(c.amount), esc(c.requestedBy), pill(c.status), esc(c.decidedBy || '—'), done(c.decidedAt), esc(c.cnNumber || '—'), done(c.issuedAt)],
-      detail: (c) => grid([['Bill / order', c.bill], ['Decided', when(c.decidedAt)], ['Why rejected', c.why], ['Issued', when(c.issuedAt)], ['Issued by', c.issuedBy]]),
+      detail: (c) => grid([[c.voice ? 'Voice note says' : "Request (agent's words)", c.request], ['Bill / order', c.bill], ['Decided', when(c.decidedAt)], ['Why rejected', c.why], ['Issued', when(c.issuedAt)], ['Issued by', c.issuedBy]]),
     },
     mrp: {
       label: 'MRP reports', statuses: ['open', 'fixed', 'already correct'],
@@ -403,7 +403,7 @@
     orders: ['id', 'at', 'status', 'customer', 'placedBy', 'approvedBy', 'rejectedBy', 'portalOrder', 'lines', 'amount'],
     discounts: ['id', 'requestedAt', 'decidedAt', 'status', 'customer', 'asked', 'result', 'createdBy', 'approvedBy', 'rejectedBy'],
     payments: ['id', 'at', 'customer', 'due', 'detail', 'status', 'checkedBy', 'received'],
-    creditNotes: ['id', 'requestedAt', 'decidedAt', 'issuedAt', 'status', 'customer', 'bill', 'reason', 'amount', 'requestedBy', 'decidedBy', 'why', 'issuedBy', 'cnNumber'],
+    creditNotes: ['id', 'requestedAt', 'decidedAt', 'issuedAt', 'status', 'customer', 'bill', 'reason', 'amount', 'request', 'requestedBy', 'decidedBy', 'why', 'issuedBy', 'cnNumber'],
     mrp: ['id', 'requestedAt', 'decidedAt', 'status', 'part', 'reportedBy', 'said', 'oldMrp', 'newMrp', 'closedBy'],
     advance: ['id', 'at', 'decidedAt', 'status', 'customer', 'offeredBy', 'offer', 'result'],
     experts: ['id', 'requestedAt', 'decidedAt', 'status', 'customer', 'question', 'reason', 'askedTo', 'answeredBy', 'answer', 'minutes'],

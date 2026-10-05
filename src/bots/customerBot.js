@@ -2963,7 +2963,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   // core/creditNotes holds the record, the form's questions and the wording;
   // this is the WhatsApp side. -> true when the message was one of these.
   async handleCreditNote(m, reply, t) {
-    const text = String(m.body || '').trim();
+    let text = String(m.body || '').trim();
     const p = store.normPhone(m.from);
 
     // ---- an answer from Prateek Sir, Arun Sir or the accounts team ----
@@ -2985,11 +2985,34 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     }
 
     // Everything below is an AGENT's: customers do not raise credit notes here.
-    if (!this.isOperator(m) || m.hasMedia) return false;
+    if (!this.isOperator(m)) return false;
+
+    // A VOICE NOTE (founder, 5 Oct: "agent credit note request can be send by
+    // in any form voice note, text"): read once here — the transcript is kept
+    // on the message, so the media path never pays to read it twice — and
+    // taken only when it is about a credit note, or answers the form open.
+    const isVoice = Boolean(m.hasMedia && ['ptt', 'audio'].includes(m.mediaType) && m.mediaBase64);
+    if (m.hasMedia && !isVoice) return false;
+    let voice = null;
+    const f = creditNotes.formFor(m.chatId);
+    if (isVoice) {
+      if (m._transcript === undefined) m._transcript = (await require('../integrations/speech').transcribe(m.mediaBase64, m.mediaMime).catch(() => null)) || null;
+      const heard = m._transcript;
+      if (!f && !(heard && creditNotes.mentionsCreditNote(heard))) return false;
+      if (f && f.step !== 'customer' && !(f.mode === 'free' && f.step === 'confirm')) {
+        if (!heard) return reply(t("I couldn't make out that voice note — please type it.", 'Voice note samajh nahi aaya — likh kar bhejiye.'));
+      }
+      voice = { base64: m.mediaBase64, mime: m.mediaMime || 'audio/ogg' };
+      text = heard || '';
+    }
 
     // ---- the form in progress ----
-    const f = creditNotes.formFor(m.chatId);
     if (f) {
+      // A new request in a voice note while a form waits: the voice note is the request.
+      if (voice && creditNotes.mentionsCreditNote(text) && !(f.mode === 'free' && f.step === 'customer')) {
+        creditNotes.dropForm(m.chatId);
+        return this.startFreeCreditNote(m, { request: null, transcript: text || null, voice }, reply, t);
+      }
       if (/^(cancel|chhodo|chodo|rehne\s*do|stop|band\s*karo)\b/i.test(text)) {
         creditNotes.dropForm(m.chatId);
         return reply(t('Okay — credit note request dropped.', 'Theek hai — credit note request band kar di.'));
@@ -2998,7 +3021,11 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     }
 
     // ---- a new request ----
+    if (voice) return this.startFreeCreditNote(m, { request: null, transcript: text || null, voice }, reply, t);
     if (!creditNotes.looksLikeAsk(text)) return false;
+    // The whole request in one message — customer, what happened, how much —
+    // is filed as the agent wrote it, not asked again step by step.
+    if (creditNotes.hasDetail(text)) return this.startFreeCreditNote(m, { request: text, transcript: null, voice: null }, reply, t);
     const named = text
       .replace(/\b(credit\s*note|cn|c\.n\.|request|req|chahiye|chaiye|chahie|banana|banani|bana\s*do|banao|bnao|dena|de\s*do|dedo|issue|raise|create|lagana|ka|ki|ke|for|of|a|the|please|pls|sir|ji|customer|party|hai|h)\b/gi, ' ')
       .replace(/[^A-Za-z0-9&.\s+-]/g, ' ')
@@ -3020,6 +3047,51 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     creditNotes.saveForm(m.chatId, form);
     store.log(this.key, `${m.from}: credit note request started${form.customer ? ' for ' + form.customer.name : ''}`);
     return reply((form.customer ? t(`Credit note for ${form.customer.name}.\n`, `${form.customer.name} ka credit note.\n`) : '') + creditNotes.question(form.step, t));
+  }
+
+  // A REQUEST MADE IN ONE GO — a message with its details, or a voice note.
+  // The customer is found from it (a mobile number in it, else the customer
+  // in hand, else a name the portal knows only one account for), or asked;
+  // then the agent confirms once and it is sent as it was made.
+  async startFreeCreditNote(m, { request, transcript, voice }, reply, t) {
+    const said = request || transcript || '';
+    const form = { mode: 'free', step: 'customer', customer: null, options: null, request: request || null, transcript: transcript || null, voice: voice || null };
+    const ph = (String(said).match(/(?:\+?91[\s-]?)?([6-9]\d{4}[\s-]?\d{5})\b/) || [])[1];
+    const inHand = salesOrder.activeCustomer(m.chatId) || salesOrder.lastLookedUp(m.chatId);
+    if (ph) {
+      const r = await this.resolveCreditNoteCustomer(ph.replace(/\D/g, ''));
+      form.customer = r.customer || null;
+    } else if (inHand && inHand.name) {
+      form.customer = { name: inHand.name, accountId: inHand.buyerId || inHand.id || null, phone: inHand.phone ? store.normPhone(inHand.phone) : null, found: true };
+    } else {
+      // The first words after "credit note request" are most often the name:
+      // tried two words, then one, and taken only when exactly one account answers.
+      const words = creditNotes.detailOf(said).split(/\s+/).filter((w) => /^[\p{L}&.]{3,}$/u.test(w));
+      for (const n of [2, 1]) {
+        if (words.length < n) continue;
+        const r = await this.resolveCreditNoteCustomer(words.slice(0, n).join(' ')).catch(() => ({}));
+        if (r.customer && r.customer.found) {
+          form.customer = r.customer;
+          break;
+        }
+      }
+    }
+    store.log(this.key, `${m.from}: credit note request by ${voice ? 'voice note' : 'message'}${form.customer ? ' for ' + form.customer.name : ' — customer to be asked'}${transcript ? ': "' + transcript.slice(0, 80) + '"' : ''}`);
+    if (!form.customer) {
+      creditNotes.saveForm(m.chatId, form);
+      return reply(
+        (voice && !transcript ? t('Got your voice note — it goes as it is.\n', 'Voice note mil gaya — waise hi jayega.\n') : '') +
+          t('Credit note for which customer? Send their name or mobile number.', 'Credit note kis customer ka? Naam ya mobile number bhejiye.'),
+      );
+    }
+    form.step = 'confirm';
+    creditNotes.saveForm(m.chatId, form);
+    return reply(creditNotes.summary(form, t) + '\n\n' + this.creditNoteSendAsk(t));
+  }
+
+  creditNoteSendAsk(t) {
+    const names = creditNotes.recipients().map((r) => r.name).join(', ');
+    return t(`Send it to ${names}? (yes / no)`, `${names} ko bhej dun? (haan / nahi)`);
   }
 
   // A customer by number or name -> { customer } or { options } (two or more
@@ -3050,6 +3122,30 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   }
 
   async answerCreditNoteForm(m, f, text, reply, t) {
+    if (f.mode === 'free') {
+      if (f.step === 'customer') {
+        if (f.options && /^\d{1,2}$/.test(text) && f.options[Number(text) - 1]) f.customer = f.options[Number(text) - 1];
+        else {
+          if (!text) return reply(t('Credit note for which customer? Send their name or mobile number.', 'Credit note kis customer ka? Naam ya mobile number bhejiye.'));
+          const r = await this.resolveCreditNoteCustomer(text);
+          if (r.options) {
+            creditNotes.saveForm(m.chatId, { ...f, options: r.options });
+            return reply(t('Which one?\n', 'Kaunsa?\n') + r.options.map((o, i) => `${i + 1}. ${o.name}${o.phone ? ' (+' + o.phone + ')' : ''}`).join('\n'));
+          }
+          f.customer = r.customer;
+        }
+        f.options = null;
+        f.step = 'confirm';
+        creditNotes.saveForm(m.chatId, f);
+        return reply(creditNotes.summary(f, t) + '\n\n' + this.creditNoteSendAsk(t));
+      }
+      if (/^(haan|han|ha|haa|yes|y|ok|okay|ji|bhej\s*do|send)\b/i.test(text)) return this.submitCreditNote(m, f, reply, t);
+      if (/^(nahi|nhi|no|n|cancel)\b/i.test(text)) {
+        creditNotes.dropForm(m.chatId);
+        return reply(t('Okay — not sent.', 'Theek hai — nahi bheja.'));
+      }
+      return reply(this.creditNoteSendAsk(t));
+    }
     if (f.step === 'customer') {
       if (f.options && /^\d{1,2}$/.test(text) && f.options[Number(text) - 1]) {
         f.customer = f.options[Number(text) - 1];
@@ -3076,7 +3172,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       f.amount = text.slice(0, 200);
       f.step = 'confirm';
       creditNotes.saveForm(m.chatId, f);
-      return reply(creditNotes.summary(f, t) + t('\n\nSend it to Prateek Sir, Arun Sir and accounts? (yes / no)', '\n\nPrateek Sir, Arun Sir aur accounts ko bhej dun? (haan / nahi)'));
+      return reply(creditNotes.summary(f, t) + '\n\n' + this.creditNoteSendAsk(t));
     } else if (f.step === 'confirm') {
       if (/^(haan|han|ha|haa|yes|y|ok|okay|ji|bhej\s*do|send)\b/i.test(text)) return this.submitCreditNote(m, f, reply, t);
       if (/^(nahi|nhi|no|n|cancel)\b/i.test(text)) {
@@ -3098,12 +3194,22 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       agentName = null;
     }
     const req = creditNotes.file(f, { phone: store.normPhone(m.from), name: agentName, chatId: m.chatId });
-    approvalLog.record({ kind: 'creditNote', id: req.id, event: 'requested', by: agentName || m.from, customer: req.customer.name, detail: `${req.reason.label}; ${req.amount}${req.bill ? '; bill ' + req.bill : ''}` });
-    const text = creditNotes.requestText(req);
+    approvalLog.record({
+      kind: 'creditNote',
+      id: req.id,
+      event: 'requested',
+      by: agentName || m.from,
+      customer: req.customer.name,
+      detail: req.reason ? `${req.reason.label}; ${req.amount}${req.bill ? '; bill ' + req.bill : ''}` : null,
+      request: req.request || req.transcript || null,
+      voice: req.hasVoice || undefined,
+    });
     let reached = 0;
     for (const r of creditNotes.recipients()) {
-      if (await this.sendCreditNoteMsg(req, r.phone, text, true)) reached++;
+      if (await this.sendCreditNoteMsg(req, r.phone, creditNotes.requestText(req, r.role), true, req.hasVoice)) reached++;
     }
+    // The recording is kept only while somebody still has to be sent it.
+    if (!(req.pendingMsgs || []).some((x) => x.withVoice)) req.voice = null;
     creditNotes.put(req);
     const names = creditNotes.recipients().map((r) => r.name).join(', ');
     store.log(this.key, `${req.id} sent to ${reached}/${creditNotes.recipients().length}: ${names}`);
@@ -3117,17 +3223,22 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   // One message about a credit note request. A recipient whose 24-hour
   // window is shut may not get it (WhatsApp drops it silently), so it is also
   // kept and sent again when they next write. -> true when surely delivered.
-  async sendCreditNoteMsg(req, to, text, isRequest = false) {
+  async sendCreditNoteMsg(req, to, text, isRequest = false, withVoice = false) {
     const open = escalation.windowOpen(to);
     try {
       if (!open) await escalation.ensureWindow(this.transport, to, 'Credit note — details follow');
       const sentId = await this.transport.sendText(to, text);
       if (isRequest) creditNotes.noteMessage(sentId, req.id);
+      // The agent's own voice note, exactly as recorded, right under its report.
+      if (withVoice && req.voice && this.transport.sendAudio) {
+        const vid = await this.transport.sendAudio(to, Buffer.from(req.voice.base64, 'base64'), req.voice.mime || 'audio/ogg');
+        if (isRequest) creditNotes.noteMessage(vid, req.id);
+      }
     } catch (e) {
       store.log(this.key, `${req.id}: could not send to ${to}: ${String((e && e.message) || e).slice(0, 80)}`);
     }
     if (!open) {
-      req.pendingMsgs = [...(req.pendingMsgs || []), { to: store.normPhone(to), text, isRequest }];
+      req.pendingMsgs = [...(req.pendingMsgs || []), { to: store.normPhone(to), text, isRequest, withVoice: Boolean(withVoice && req.voice) }];
       creditNotes.put(req);
       return false;
     }
@@ -3147,10 +3258,18 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         try {
           const id = await this.transport.sendText(p, '(Pehle pahunch nahi paya tha)\n\n' + x.text);
           if (x.isRequest) creditNotes.noteMessage(id, req.id);
+          if (x.withVoice && req.voice && this.transport.sendAudio) {
+            const vid = await this.transport.sendAudio(p, Buffer.from(req.voice.base64, 'base64'), req.voice.mime || 'audio/ogg');
+            if (x.isRequest) creditNotes.noteMessage(vid, req.id);
+          }
           n++;
         } catch (_) {
           /* tried again next time */
         }
+      }
+      if (req.voice && !(req.pendingMsgs || []).some((x) => x.withVoice)) {
+        req.voice = null;
+        creditNotes.put(req);
       }
     }
     return n;
@@ -3177,7 +3296,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
             req,
             r.phone,
             r.role === 'accounts'
-              ? `✅ ${req.id} (${c}, ${req.amount}) — ${who} ne approve kar diya. Odoo mein bana kar likhiye: *done ${req.id} <CN number>*`
+              ? `✅ ${req.id} (${c}${req.amount ? ', ' + req.amount : ''}) — ${who} ne approve kar diya. Odoo mein bana kar likhiye: *done ${req.id} <CN number>*`
               : `${req.id} (${c}) — ${who} ne approve kar diya.`,
           );
         }
@@ -3200,7 +3319,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     creditNotes.put(req);
     approvalLog.record({ kind: 'creditNote', id: req.id, event: 'issued', by: who, customer: c, detail: req.cnNumber || null });
     await tellAgent(`🧾 ${req.id} (${c}) — credit note ban gaya${req.cnNumber ? ': ' + req.cnNumber : ''} (${who}).`);
-    for (const r of others.filter((x) => x.role === 'approver')) await this.sendCreditNoteMsg(req, r.phone, `🧾 ${req.id} (${c}) — ${who} ne credit note bana diya${req.cnNumber ? ': ' + req.cnNumber : ''}.`);
+    for (const r of others.filter((x) => x.role === 'approver' || x.role === 'warehouse')) await this.sendCreditNoteMsg(req, r.phone, `🧾 ${req.id} (${c}) — ${who} ne credit note bana diya${req.cnNumber ? ': ' + req.cnNumber : ''}.`);
     store.log(this.key, `${req.id} issued by ${who}${req.cnNumber ? ' as ' + req.cnNumber : ''}`);
     return reply(t(`${req.id} marked done — the agent is told.`, `${req.id} done — agent ko bata diya.`));
   }

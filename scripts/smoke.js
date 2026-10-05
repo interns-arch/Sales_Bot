@@ -7751,6 +7751,80 @@ async function main() {
     }
   }
 
+  // Founder, 5 Oct: "agent credit note request can be send by in any form
+  // voice note, text. and this note send to warehouse person (Thakur Das,
+  // Rahul sinha) and account team (Anurag, Sunny) ... if agent send in voice
+  // note forward same voice note ... with summary of credit note".
+  console.log('\n[89b] a credit note request in one message or a voice note: the report and the exact request to approvers, accounts and the warehouse');
+  {
+    const cn = require('../src/core/creditNotes');
+    const esc = require('../src/core/escalation');
+    const speech = require('../src/integrations/speech');
+    const AG = '919000000893';
+    const PRATEEK = '919999492550', ARUN = '919773900582', ANURAG = '919971194578', SUNNY = '919312464667', THAKUR = '919250940977', RAHUL = '918210045690';
+    const ALL = [PRATEEK, ARUN, ANURAG, SUNNY, THAKUR, RAHUL];
+    const teamWas = { ...config.creation.team };
+    const accWas = { ...config.payments.accountants };
+    const transcribeWas = speech.transcribe;
+    config.creation.team[AG] = 'Voice Agent';
+    config.payments.accountants = { [ANURAG]: 'Anurag' };
+    config.salesTeamNumbers.push(AG);
+    for (const n of [AG, ...ALL]) esc.noteInbound(n);
+    const say = (body, extra = {}) => customer.transport.injectIncoming({ id: 'wamid.c89b-' + Math.random().toString(36).slice(2), from: AG, chatId: 'sim-' + AG, isGroup: false, body, mediaType: 'text', ...extra });
+    const out = () => customer.transport.outbox;
+    const to = (n) => out().filter((o) => String(o.to).includes(n)).map((o) => o.text || '').join('\n');
+    try {
+      check('the warehouse (Thakur Das, Rahul Sinha) and the accounts team (Anurag, Sunny) are recipients, with Prateek Sir and Arun Sir', ALL.every((n) => cn.recipients().some((r) => r.phone === n)), JSON.stringify(cn.recipients()));
+
+      // ---- one typed message with the whole request ----
+      out().length = 0;
+      const typed = 'credit note request 9811000001 2 piece toote aaye bill 1689 Rs 900';
+      await say(typed);
+      check('a request with its details in one message is not asked step by step — it is shown back to confirm', !/Kis bill ya order ka|Which bill or order/.test(to(AG)) && /2 piece toote aaye bill 1689 Rs 900/.test(to(AG)) && /bhej dun|Send it/i.test(to(AG)), to(AG));
+      out().length = 0;
+      await say('haan');
+      const idT = cn.idIn(to(AG));
+      check('on "haan" it is filed and the agent is told who has it', Boolean(idT) && /Thakur Das/.test(to(AG)) && /Sunny/.test(to(AG)), to(AG));
+      check('...everyone gets the report — customer, agent, time — and the request in the agent\'s exact words', ALL.every((n) => new RegExp(idT).test(to(n)) && /Customer: \*/.test(to(n)) && /Requested by agent: Voice Agent/.test(to(n)) && /When: /.test(to(n)) && to(n).includes('"' + typed + '"')), ALL.map((n) => n + ': ' + to(n).slice(0, 120)).join(' || '));
+      check('...the warehouse is told it is for their information; accounts how to close it; approvers how to decide', /For your information/.test(to(THAKUR)) && new RegExp('done ' + idT).test(to(SUNNY)) && new RegExp('OK ' + idT).test(to(PRATEEK)));
+
+      // ---- a voice note ----
+      let calls = 0;
+      speech.transcribe = async () => {
+        calls++;
+        return 'Kalra Motors ka credit note banana hai number 9811000001 do piece toote aaye the';
+      };
+      out().length = 0;
+      await say('', { hasMedia: true, mediaType: 'ptt', mediaBase64: Buffer.from('OggS-voice').toString('base64'), mediaMime: 'audio/ogg' });
+      check('a voice note about a credit note is taken as the request, and shown back with what it says', /voice note waise hi jayega|voice note goes as it is/i.test(to(AG)) && /do piece toote/.test(to(AG)), to(AG));
+      out().length = 0;
+      await say('haan');
+      const idV = cn.idIn(to(AG));
+      const audioTo = (n) => out().filter((o) => o.audio && String(o.to).includes(n)).length;
+      check('...filed, and every recipient gets the report with what the voice note says', Boolean(idV) && ALL.every((n) => new RegExp(idV).test(to(n)) && /voice note from the agent/.test(to(n)) && /do piece toote/.test(to(n))), to(ARUN).slice(0, 300));
+      check('...and the SAME voice note, forwarded to each of them', ALL.every((n) => audioTo(n) === 1), JSON.stringify(ALL.map(audioTo)));
+      check('...the recording is not kept once everyone has it', !cn.get(idV).voice && cn.get(idV).hasVoice === true);
+      check('the voice note was read once', calls === 1, String(calls));
+
+      // ---- a staff voice note about something else is left alone, and read only once ----
+      calls = 0;
+      speech.transcribe = async () => {
+        calls++;
+        return 'bhai 16510M65L10 ka rate bata do';
+      };
+      const before = cn.all().length;
+      out().length = 0;
+      await say('', { hasMedia: true, mediaType: 'ptt', mediaBase64: Buffer.from('OggS-other').toString('base64'), mediaMime: 'audio/ogg' });
+      check('a voice note that is not about a credit note files nothing', cn.all().length === before && !/bhej dun/.test(to(AG)));
+      check('...and is transcribed only once on its way through', calls <= 1, String(calls));
+    } finally {
+      speech.transcribe = transcribeWas;
+      config.creation.team = teamWas;
+      config.payments.accountants = accWas;
+      config.salesTeamNumbers.splice(config.salesTeamNumbers.indexOf(AG), 1);
+    }
+  }
+
   // 3 Oct, founder: "when agent search any customer bot not directly ask for
   // order bot firstly confirm customer and then ask inka kya kaam karna hai
   // with option like discount, ladger, invoice order in msg".

@@ -93,6 +93,8 @@ async function sendBill(bot, m, orderId, reply, t) {
 // saying why not (not delivered yet / never dispatched).
 async function sendPod(bot, m, orderId, reply, t) {
   const portal = require('../integrations/dealerPortal');
+  // Another agent's customer's order: refused (core/agentAccess).
+  await require('./agentAccess').checkOrder(orderId);
   let pod = null;
   try {
     pod = await portal.podFor(orderId);

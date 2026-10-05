@@ -497,7 +497,28 @@ class CustomerBot {
     return route.isStaff(phone);
   }
 
+  // Every message runs as its sender (core/agentAccess): an agent's desk
+  // searches show only their own customers and those with no agent. A
+  // request for another agent's customer is answered here, once.
   async handleMessage(m) {
+    const access = require('../core/agentAccess');
+    try {
+      return await access.run(m.from, () => this.handleOne(m));
+    } catch (e) {
+      if (!(e && e.notYours)) throw e;
+      const text = access.notYoursText(e, lang.for(m.chatId));
+      if (m._desk && typeof m._capture === 'function') {
+        m._capture(text);
+        return true;
+      }
+      const sentId = await this.transport.sendToChat(m.chatId, text);
+      conversation.record(m.chatId, 'us', text);
+      rememberMsg(m.chatId, sentId, 'us', text);
+      return true;
+    }
+  }
+
+  async handleOne(m) {
     // For the bot at all? A chat it listens to, not one of our own numbers,
     // not a Cartrends person talking in a group (pipeline/route).
     if (!route.forBot(m)) return false;
@@ -3028,6 +3049,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     const ph = (String(s).match(/(?:\+?91)?([6-9]\d{9})\b/) || [])[1];
     if (ph) {
       const who = await customers.resolve('91' + ph).catch(() => null);
+      // Another agent's customer: refused (core/agentAccess), not filed.
+      if (who && who.found) require('../core/agentAccess').filter([{ id: who.buyerId, name: who.name }]);
       if (who && who.found) return { customer: { name: who.name, accountId: who.buyerId || null, phone: '91' + ph, found: true } };
       return { customer: { name: '+91' + ph, accountId: null, phone: '91' + ph, found: false } };
     }
@@ -3038,7 +3061,9 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       rows = [];
     }
     const words = s.toLowerCase().split(/\s+/).filter((w) => w.length > 1);
-    const hits = rows.filter((r) => words.every((w) => String(r.name || '').toLowerCase().includes(w)));
+    let hits = rows.filter((r) => words.every((w) => String(r.name || '').toLowerCase().includes(w)));
+    if (hits.length) hits = require('../core/agentAccess').filter(hits);
+    else rows = require('../core/agentAccess').filter(rows);
     const list = (hits.length ? hits : rows).slice(0, 5).map((r) => ({ name: r.name, accountId: r.id, phone: String(r.mobile || r.phone || '').replace(/\D/g, '').slice(-10) || null, found: true }));
     if (list.length === 1) return { customer: list[0] };
     if (list.length > 1) {
@@ -4369,7 +4394,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     // with no "whose discount?" and no "this one?", because the desk just said.
     const key = salesOrder.findKeyIn(text);
     if (key) {
-      const rows = await salesOrder.findByKey(key).catch(() => []);
+      const rows = await salesOrder.findByKey(key).catch(require('../core/agentAccess').orElse([]));
       if (rows.length === 1) {
         st.row = rows[0];
         st.step = 'confirmCustomer';
@@ -4599,10 +4624,10 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
           // By phone or GST number first — one account — and by name otherwise.
           const key = salesOrder.readCustomerKey(said);
           let rows = [];
-          if (key) rows = await salesOrder.findByKey(key).catch(() => []);
+          if (key) rows = await salesOrder.findByKey(key).catch(require('../core/agentAccess').orElse([]));
           // Searching by mobile only: a name or a GSTIN is not searched.
           else if (salesOrder.mobileOnly()) return next('customer', salesOrder.askMobile(t));
-          else rows = ((await salesOrder.findCustomers(said).catch(() => ({ top: [] }))).top || []);
+          else rows = ((await salesOrder.findCustomers(said).catch(require('../core/agentAccess').orElse(({ top: [] })))).top || []);
           if (!rows.length) {
             return next(
               'customer',

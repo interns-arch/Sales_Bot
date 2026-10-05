@@ -7783,6 +7783,63 @@ async function main() {
     }
   }
 
+  // Founder, 5 Oct: "An agent sees and acts on only the customers mapped to
+  // them on the portal. Admins ..., Arun Sir and the accounts team still see
+  // everyone. A customer with no agent on the portal any agent/sales head/
+  // admin can see them."
+  console.log('\n[91] an agent works on their own customers only; admins see everyone; a customer with no agent is anyone\'s');
+  {
+    const AG91 = '919000000911'; // a portal agent on the desk
+    const AD91 = '919000000912'; // an admin
+    const agentMap91 = require('../src/core/agentMap');
+    const access91 = require('../src/core/agentAccess');
+    const rows91 = [
+      { id: 265, name: 'Kalra Motors', phone: '9910561996', mobile: '9910561996', group_name: 'Agent Seema- 9289015775' },
+      { id: 266, name: 'Arora Auto', phone: '9910561997', mobile: '9910561997', group_name: 'Agent Testagent- 9000000911' },
+      { id: 267, name: 'Sharma Motors', phone: '9910561998', mobile: '9910561998', group_name: 'Sundry Debtors' },
+      { id: 1, name: 'Mock Customer', phone: '9910561999', group_name: 'Agent Seema- 9289015775' },
+    ];
+    config.salesTeamNumbers.push(AG91, AD91);
+    config.adminNumbers.push(AD91);
+    const teamWas91 = { ...config.creation.team };
+    config.creation.team[AG91] = 'Test Agent';
+    config.creation.team[AD91] = 'Test Admin';
+    portal.setMockCustomers(rows91);
+    agentMap91.fromRows(rows91);
+    const say91 = (from, body) => customer.transport.injectIncoming({ id: 'wamid.a91-' + Math.random().toString(36).slice(2), from, chatId: 'sim-' + from, isGroup: false, body, mediaType: 'text' });
+    const to91 = (who) => customer.transport.outbox.filter((o) => String(o.to).includes(who)).map((o) => o.text || '').join('\n');
+    const ask91 = async (from, body) => {
+      await say91(from, 'hi');
+      customer.transport.outbox.length = 0;
+      await say91(from, body);
+      return to91(from);
+    };
+    try {
+      check('the agent is known by the number in their portal group', access91.agentKeysOf(AG91).has('9000000911') && Boolean(access91.limited(AG91)));
+      check('...an admin is never limited, even with customers of their own', !access91.limited(AD91));
+      let r = await ask91(AG91, 'check customer Kalra Motors');
+      check("another agent's customer is refused, and says whose it is", /agent Seema/.test(r) && /apne customers|your own customers/.test(r) && !/kya kaam karna hai|What do you want to do/.test(r), r.slice(-300));
+      check('...and is never offered as a new account', !/naya account|new account|account khol/i.test(r), r.slice(-200));
+      r = await ask91(AG91, 'check customer Arora Auto');
+      check('their own customer is shown as before', /Arora Auto — kya kaam karna hai|What do you want to do for Arora Auto/.test(r), r.slice(-300));
+      r = await ask91(AG91, 'check customer Sharma Motors');
+      check("a customer with no agent on the portal is anyone's", /Sharma Motors — kya kaam karna hai|What do you want to do for Sharma Motors/.test(r), r.slice(-300));
+      r = await ask91(AG91, 'Kalra Motors ka ledger');
+      check("another agent's customer's ledger is refused", /agent Seema/.test(r) && !/ledger PDF|Ledger —/i.test(r), r.slice(-300));
+      r = await ask91(AG91, '1689 ka signed bill');
+      check("an order of another agent's customer is refused by its number too", /agent Seema/.test(r), r.slice(-300));
+      r = await ask91(AD91, 'check customer Kalra Motors');
+      check('an admin sees every customer', /Kalra Motors — kya kaam karna hai|What do you want to do for Kalra Motors/.test(r), r.slice(-300));
+      check('a background job (no one asking) is never filtered', access91.filter(rows91).length === rows91.length);
+    } finally {
+      config.creation.team = teamWas91;
+      for (const n of [AG91, AD91]) config.salesTeamNumbers.splice(config.salesTeamNumbers.indexOf(n), 1);
+      config.adminNumbers.splice(config.adminNumbers.indexOf(AD91), 1);
+      agentMap91.fromRows([]);
+      portal.setMockCustomers([]);
+    }
+  }
+
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

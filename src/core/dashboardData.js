@@ -135,6 +135,150 @@ function payments(events) {
   return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
 }
 
+// THE REST OF WHAT THE BOT DOES, TRACKED (founder, 5 Oct: "make sure all
+// feature tracking are on dashboard"): credit note requests, wrong-MRP
+// reports, advance orders, questions put to a person, and every scheduled
+// report with whether it reached each recipient.
+const nameFor = (phone) => whoIs(phone) || (phone ? '+' + phone : null);
+
+function creditNotes(events) {
+  const out = [];
+  for (const [, list] of grouped(events.filter((e) => e.kind === 'creditNote'))) {
+    const req = list.find((e) => e.event === 'requested') || {};
+    const ok = list.find((e) => e.event === 'approved');
+    const no = list.find((e) => e.event === 'rejected');
+    const issued = list.find((e) => e.event === 'issued');
+    const parts = String(req.detail || '').split('; ');
+    out.push({
+      id: list[0].id,
+      requestedAt: req.at || list[0].at,
+      decidedAt: (ok || no || {}).at || null,
+      issuedAt: issued ? issued.at : null,
+      status: issued ? 'issued' : no ? 'rejected' : ok ? 'approved, waiting for accounts' : 'waiting for approval',
+      customer: req.customer || (list.find((e) => e.customer) || {}).customer || null,
+      reason: parts[0] || null,
+      amount: parts[1] || null,
+      bill: (parts.find((x) => /^bill /.test(x)) || '').replace(/^bill /, '') || null,
+      requestedBy: req.by || null,
+      decidedBy: (ok || no || {}).by || null,
+      why: no ? no.detail : null,
+      issuedBy: issued ? issued.by : null,
+      cnNumber: issued ? issued.detail : null,
+    });
+  }
+  return out.sort((a, b) => String(b.requestedAt).localeCompare(String(a.requestedAt)));
+}
+
+function mrpReports(events) {
+  const out = [];
+  for (const [, list] of grouped(events.filter((e) => e.kind === 'mrp'))) {
+    const rep = list.find((e) => e.event === 'reported') || {};
+    const close = [...list].reverse().find((e) => e.event === 'fixed' || e.event === 'checked');
+    out.push({
+      id: list[0].id,
+      requestedAt: rep.at || list[0].at,
+      decidedAt: close ? close.at : null,
+      status: close ? (close.event === 'fixed' ? 'fixed' : 'already correct') : 'open',
+      part: rep.part || (close && close.part) || null,
+      reportedBy: rep.by || null,
+      said: rep.detail || null,
+      oldMrp: rep.portalMrp || null,
+      newMrp: close && close.newMrp ? close.newMrp : null,
+      closedBy: close ? close.by : null,
+    });
+  }
+  return out.sort((a, b) => String(b.requestedAt).localeCompare(String(a.requestedAt)));
+}
+
+function advanceOrders(events) {
+  const out = [];
+  for (const [, list] of grouped(events.filter((e) => e.kind === 'advance'))) {
+    const offered = list.find((e) => e.event === 'offered') || {};
+    const last = list[list.length - 1];
+    const booked = list.find((e) => e.event === 'booked');
+    const declined = list.find((e) => e.event === 'declined');
+    out.push({
+      id: list[0].id,
+      at: offered.at || list[0].at,
+      decidedAt: (booked || declined || {}).at || null,
+      status: booked ? 'booked' : declined ? 'declined' : 'waiting for customer',
+      customer: last.customer || offered.customer || null,
+      offeredBy: offered.by || null,
+      offer: offered.detail || null,
+      result: (booked || declined || {}).detail || null,
+    });
+  }
+  return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+}
+
+function expertQuestions(events) {
+  const out = [];
+  for (const [, list] of grouped(events.filter((e) => e.kind === 'expert'))) {
+    const asked = list.find((e) => e.event === 'asked') || {};
+    const ans = list.find((e) => e.event === 'answered');
+    const expired = list.find((e) => e.event === 'expired');
+    const timedOut = list.find((e) => e.event === 'timed out');
+    const first = list[0];
+    const ms = ans && asked.at ? new Date(ans.at) - new Date(asked.at) : null;
+    out.push({
+      id: first.id,
+      requestedAt: asked.at || first.at,
+      decidedAt: ans ? ans.at : null,
+      status: ans ? 'answered' : expired ? 'never answered' : timedOut ? 'waiting (customer told)' : 'waiting',
+      customer: first.customer || (first.phone ? '+' + first.phone : null),
+      question: asked.part || first.part || null,
+      reason: asked.reason || first.reason || null,
+      askedTo: nameFor(asked.to),
+      answeredBy: ans ? nameFor(ans.by) : null,
+      answer: ans ? ans.detail : null,
+      minutes: ms != null ? Math.max(0, Math.round(ms / 60000)) : null,
+      detail: asked.detail || null,
+    });
+  }
+  return out.sort((a, b) => String(b.requestedAt).localeCompare(String(a.requestedAt)));
+}
+
+function reports(events) {
+  const dw = require('./deliveryWatch');
+  const refOf = require('./reportLog').refOf;
+  const by = new Map(); // report|day|recipient -> events
+  for (const e of events.filter((x) => x.kind === 'report')) {
+    const k = e.report + '|' + e.ymd + '|' + e.to;
+    if (!by.has(k)) by.set(k, []);
+    by.get(k).push(e);
+  }
+  const out = [];
+  for (const [, list] of by) {
+    const first = list[0];
+    const last = list[list.length - 1];
+    const sent = list.find((e) => e.event === 'sent');
+    const late = list.find((e) => e.event === 'delivered late');
+    const failedNow = dw.undeliveredFor(refOf(first.report, first.ymd)).includes(first.to);
+    let status = 'sent';
+    if (late) status = 'delivered late';
+    else if (last.event === 'failed') status = 'failed';
+    else if (last.event === 'queued') status = 'waiting for them to write';
+    else if (failedNow) status = 'not delivered';
+    let note = null;
+    if (status === 'not delivered') note = 'WhatsApp refused it: they had not written to the bot in 24 hours, and template messages are blocked until billing is set up in Meta Business Manager.';
+    else if (status === 'waiting for them to write') note = 'Sent the moment they next message the bot (same day).';
+    else if (late) note = 'Handed over when they wrote.';
+    out.push({
+      id: first.report + ' ' + first.ymd + ' ' + first.to,
+      at: (sent || first).at,
+      report: first.report,
+      day: first.ymd,
+      to: first.by || nameFor(first.to),
+      phone: first.to,
+      status,
+      detail: (sent || first).detail || null,
+      deliveredLateAt: late ? late.at : null,
+      note,
+    });
+  }
+  return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+}
+
 function orders(events) {
   const logByOrder = grouped(events.filter((e) => e.kind === 'order'));
   const status = (o) =>
@@ -396,6 +540,11 @@ function build() {
   const o = orders(events);
   const d = discounts(events);
   const p = payments(events);
+  const cn = creditNotes(events);
+  const mrp = mrpReports(events);
+  const adv = advanceOrders(events);
+  const ex = expertQuestions(events);
+  const rp = reports(events);
   const count = (list, s) => list.filter((x) => x.status === s).length;
   return {
     at: new Date().toISOString(),
@@ -412,11 +561,21 @@ function build() {
       },
       discounts: { total: d.length, approved: count(d, 'approved'), waiting: count(d, 'waiting for approval'), rejected: count(d, 'rejected') },
       payments: { total: p.length, settled: count(p, 'settled'), open: p.length - count(p, 'settled') },
+      creditNotes: { total: cn.length, issued: count(cn, 'issued'), waiting: count(cn, 'waiting for approval') + count(cn, 'approved, waiting for accounts'), rejected: count(cn, 'rejected') },
+      mrp: { total: mrp.length, fixed: count(mrp, 'fixed'), correct: count(mrp, 'already correct'), open: count(mrp, 'open') },
+      advance: { total: adv.length, booked: count(adv, 'booked'), waiting: count(adv, 'waiting for customer'), declined: count(adv, 'declined') },
+      experts: { total: ex.length, answered: count(ex, 'answered'), waiting: ex.length - count(ex, 'answered') - count(ex, 'never answered'), unanswered: count(ex, 'never answered') },
+      reports: { total: rp.length, sent: count(rp, 'sent') + count(rp, 'delivered late'), missed: count(rp, 'not delivered') + count(rp, 'failed'), waiting: count(rp, 'waiting for them to write') },
     },
     customers: c,
     orders: o,
     discounts: d,
     payments: p,
+    creditNotes: cn,
+    mrp,
+    advance: adv,
+    experts: ex,
+    reports: rp,
   };
 }
 

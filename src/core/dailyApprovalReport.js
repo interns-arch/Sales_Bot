@@ -165,19 +165,23 @@ async function send(bot, now = new Date()) {
       if (bot.transport.sendDocument) {
         // The PDF to read on the phone (founder, 25 Sep), and the CSV to open
         // in Excel — WhatsApp takes a CSV as text/plain; the .csv name opens it.
-        if (pdf) await bot.transport.sendDocument(phone, pdf, filename.replace(/\.csv$/, '.pdf'), 'application/pdf', r.summary);
-        await bot.transport.sendDocument(phone, Buffer.from(r.csv, 'utf8'), filename, 'text/plain', pdf ? 'Same report as a spreadsheet (CSV)' : r.summary);
+        const ids = [];
+        if (pdf) ids.push(await bot.transport.sendDocument(phone, pdf, filename.replace(/\.csv$/, '.pdf'), 'application/pdf', r.summary));
+        ids.push(await bot.transport.sendDocument(phone, Buffer.from(r.csv, 'utf8'), filename, 'text/plain', pdf ? 'Same report as a spreadsheet (CSV)' : r.summary));
+        require('./reportLog').record('Sales Head daily report', r.ymd, phone, (config.creation.approvers || {})[phone] || null, 'sent', { ids });
       } else {
-        await bot.transport.sendText(phone, r.summary);
+        const id = await bot.transport.sendText(phone, r.summary);
+        require('./reportLog').record('Sales Head daily report', r.ymd, phone, (config.creation.approvers || {})[phone] || null, 'sent', { ids: [id] });
       }
       sent++;
     } catch (e) {
       store.log('report', `daily report to ${phone} failed: ${String((e && e.message) || e).slice(0, 120)} — sending the summary as text`);
       try {
-        await bot.transport.sendText(phone, r.summary);
+        const id = await bot.transport.sendText(phone, r.summary);
         sent++;
+        require('./reportLog').record('Sales Head daily report', r.ymd, phone, (config.creation.approvers || {})[phone] || null, 'sent', { ids: [id], detail: 'summary only — the file could not be sent' });
       } catch (_) {
-        /* logged above */
+        require('./reportLog').record('Sales Head daily report', r.ymd, phone, (config.creation.approvers || {})[phone] || null, 'failed');
       }
     }
   }

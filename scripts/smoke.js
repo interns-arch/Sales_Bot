@@ -69,6 +69,9 @@ config.creation.accountApprovers = {};
 config.creation.accountDecisionNotify = {};
 config.creation.discountSetupNotify = {};
 config.dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'autoflow-smoke-'));
+// The shared folder too (approvals.jsonl, the chat log): it followed DATA_DIR
+// only through the environment, so every run wrote into the project's data/shared.
+config.sharedDir = path.join(config.dataDir, 'shared');
 // The local photo reader (core/ocr) is not started by these tests: it would
 // fetch its language data. Its reading is tested on text it produced ([78]).
 process.env.OCR_FALLBACK = 'false';
@@ -7861,6 +7864,31 @@ async function main() {
       agentMap91.fromRows([]);
       portal.setMockCustomers([]);
     }
+  }
+
+  // Founder, 5 Oct: "make sure all feature tracking are on dashboard". What
+  // the sections above did — MRP reports, credit notes, questions to a person
+  // — is on the dashboard, and so is every scheduled report, with the ones
+  // WhatsApp refused shown as not delivered.
+  console.log('\n[92] every feature is tracked on the dashboard');
+  {
+    const dd92 = require('../src/core/dashboardData');
+    const rl92 = require('../src/core/reportLog');
+    const dw92 = require('../src/core/deliveryWatch');
+    rl92.record('Morning outstanding', '2026-10-05', '919000000921', 'Head One', 'sent', { ids: ['wamid.r92a'] });
+    rl92.record('Morning outstanding', '2026-10-05', '919000000922', 'Head Two', 'sent', { ids: ['wamid.r92b'] });
+    await dw92.onFailed(customer, { id: 'wamid.r92b', to: '919000000922', code: 131047, why: 're-engagement' });
+    rl92.record('Agent pendency', '2026-10-05', '919000000923', 'Agent Three', 'queued');
+    const d92 = dd92.build();
+    check('MRP reports are on it, with the old and the new MRP', d92.mrp.some((x) => x.status === 'fixed' && Number(x.newMrp) === 330 && Number(x.oldMrp) === 310), JSON.stringify(d92.mrp).slice(0, 300));
+    check('...and an open one counts as open', d92.summary.mrp.total === d92.mrp.length);
+    check('credit note requests are on it, with who asked and where each stands', d92.creditNotes.length > 0 && d92.creditNotes.every((x) => x.id && /^CNR-/.test(x.id) && x.status), JSON.stringify(d92.creditNotes).slice(0, 300));
+    check('questions put to a person are on it', d92.experts.length > 0 && d92.experts.some((x) => x.status === 'answered' && x.answer), JSON.stringify(d92.experts.slice(0, 2)).slice(0, 300));
+    const rep92 = (who) => d92.reports.find((r) => r.phone === who);
+    check('a report that arrived shows as sent', rep92('919000000921') && rep92('919000000921').status === 'sent');
+    check('...one WhatsApp refused shows as not delivered, and says why', rep92('919000000922') && rep92('919000000922').status === 'not delivered' && /24 hours/.test(rep92('919000000922').note || ''), JSON.stringify(rep92('919000000922')));
+    check('...one kept for when they write says so', rep92('919000000923') && rep92('919000000923').status === 'waiting for them to write');
+    check('the summary counts every tab', ['creditNotes', 'mrp', 'advance', 'experts', 'reports'].every((k) => d92.summary[k] && typeof d92.summary[k].total === 'number'));
   }
 
   console.log(

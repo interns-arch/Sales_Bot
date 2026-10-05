@@ -75,11 +75,15 @@ async function send(bot, now = new Date(), opts = {}) {
   for (const [phone, name] of Object.entries(config.outstandingReportTo || {})) {
     try {
       await escalation.ensureWindow(bot.transport, phone, 'Morning outstanding — details follow');
-      if (pdf && bot.transport.sendDocument) await bot.transport.sendDocument(phone, pdf, `Cartrends-outstanding-${r.ymd}.pdf`, 'application/pdf', msg);
-      else await bot.transport.sendText(phone, msg);
+      const id =
+        pdf && bot.transport.sendDocument
+          ? await bot.transport.sendDocument(phone, pdf, `Cartrends-outstanding-${r.ymd}.pdf`, 'application/pdf', msg)
+          : await bot.transport.sendText(phone, msg);
       sent++;
+      require('./reportLog').record('Morning outstanding', r.ymd, phone, name, 'sent', { ids: [id], detail: `${money(r.total)} · ${r.customers} customer(s)` });
     } catch (e) {
       store.log('outstanding', `morning outstanding to ${name} failed: ${String((e && e.message) || e).slice(0, 100)}`);
+      require('./reportLog').record('Morning outstanding', r.ymd, phone, name, 'failed', { detail: String((e && e.message) || e).slice(0, 120) });
     }
   }
   store.log('outstanding', `morning outstanding ${r.ymd} sent to ${sent}: ${money(r.total)} across ${r.customers} customer(s), ${r.agents.length} group(s)`);

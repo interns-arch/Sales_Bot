@@ -181,10 +181,12 @@ async function send(bot, now = new Date()) {
   for (const [phone, name] of Object.entries(config.pendencyReportTo || {})) {
     try {
       await escalation.ensureWindow(bot.transport, phone, 'Day-end pendency — details follow');
-      await bot.transport.sendText(phone, r.text);
+      const id = await bot.transport.sendText(phone, r.text);
       sent++;
+      require('./reportLog').record('Day-end pendency', r.ymd, phone, name, 'sent', { ids: [id], detail: `${r.heldToday.length} held today, ${r.pending.length} pending` });
     } catch (e) {
       store.log('pendency', `day-end pendency to ${name} failed: ${String((e && e.message) || e).slice(0, 100)}`);
+      require('./reportLog').record('Day-end pendency', r.ymd, phone, name, 'failed', { detail: String((e && e.message) || e).slice(0, 120) });
     }
   }
   store.log('pendency', `day-end pendency ${r.ymd} sent to ${sent}: ${r.heldToday.length} held today, ${r.pending.length} pending in all`);
@@ -271,15 +273,18 @@ async function sendAgents(bot, now = new Date(), opts = {}) {
     }
     const msg = agentText(d, now, greet);
     if (!escalation.windowOpen(to)) {
-      queued.set(store.normPhone(to), { at: Date.now(), ymd: today(now).ymd, text: msg });
+      queued.set(store.normPhone(to), { at: Date.now(), ymd: today(now).ymd, text: msg, agent: d.agent });
       later++;
+      require('./reportLog').record('Agent pendency', today(now).ymd, to, greet || d.agent, 'queued', { detail: `agent ${d.agent} — WhatsApp window shut, sent when they next write` });
     }
     try {
       await escalation.ensureWindow(bot.transport, to, 'Day-end pendency — details follow');
-      await bot.transport.sendText(to, msg);
+      const id = await bot.transport.sendText(to, msg);
       sent++;
+      require('./reportLog').record('Agent pendency', today(now).ymd, to, greet || d.agent, 'sent', { ids: [id], detail: `agent ${d.agent}` });
     } catch (e) {
       store.log('pendency', `agent pendency to ${d.agent} (${to}) failed: ${String((e && e.message) || e).slice(0, 100)}`);
+      require('./reportLog').record('Agent pendency', today(now).ymd, to, greet || d.agent, 'failed', { detail: String((e && e.message) || e).slice(0, 120) });
     }
   }
   store.log('pendency', `agent day-end pendency: ${digests.length} agent(s), sent ${sent}, ${later} kept for when they next write`);
@@ -294,7 +299,9 @@ function takeQueued(phone, now = new Date()) {
   const q = p ? queued.get(p) : null;
   if (!q) return null;
   queued.delete(p);
-  return now.getTime() - (q.at || 0) < 20 * 60 * 60 * 1000 ? q.text : null;
+  const fresh = now.getTime() - (q.at || 0) < 20 * 60 * 60 * 1000;
+  if (fresh) require('./reportLog').record('Agent pendency', q.ymd, p, q.agent || null, 'delivered late', { detail: 'sent when they wrote' });
+  return fresh ? q.text : null;
 }
 
 module.exports = { held, heldFor, find, view, agentOf, listText, build, send, today, money, agentDigests, agentText, sendAgents, takeQueued };

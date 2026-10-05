@@ -68,7 +68,7 @@
 <body>
 <header>
   <div><h1>Cartrends Bot Dashboard</h1><div class="sub" id="updated">—</div></div>
-  <div class="sub">Customers · Orders · Discounts · Payments — refreshes every minute</div>
+  <div class="sub">Customers · Orders · Discounts · Payments · Credit notes · MRP · Advance orders · Expert questions · Reports — refreshes every minute</div>
   <nav class="links"><a href="/" id="console-link">Console →</a><a href="/logout" class="muted">Sign out</a></nav>
 </header>
 <main id="app"></main>
@@ -96,9 +96,14 @@
     discounts: [['decidedAt', 'Approved / decided'], ['requestedAt', 'Requested']],
     orders: [['at', 'Placed']],
     payments: [['at', 'Date']],
+    creditNotes: [['requestedAt', 'Requested'], ['decidedAt', 'Approved / decided'], ['issuedAt', 'Issued']],
+    mrp: [['requestedAt', 'Reported'], ['decidedAt', 'Closed']],
+    advance: [['at', 'Offered'], ['decidedAt', 'Booked / declined']],
+    experts: [['requestedAt', 'Asked'], ['decidedAt', 'Answered']],
+    reports: [['at', 'Sent']],
   };
   const blankRange = (which) => ({ range: 'all', from: '', to: '', by: DATE_BY[which][0][0] });
-  let ranges = { customers: blankRange('customers'), orders: blankRange('orders'), discounts: blankRange('discounts'), payments: blankRange('payments') };
+  let ranges = Object.fromEntries(Object.keys(DATE_BY).map((k) => [k, blankRange(k)]));
   try {
     const saved = JSON.parse(localStorage.getItem('dashRanges') || 'null');
     if (saved) for (const k of Object.keys(ranges)) if (saved[k]) ranges[k] = { ...ranges[k], ...saved[k] };
@@ -171,6 +176,16 @@
       orders: { placed: n(o, 'placed'), waiting: n(o, 'waiting for approval') + n(o, 'waiting for payment'), rejected: n(o, 'rejected'), refused: n(o, 'refused by portal'), cancelled: n(o, 'cancelled on portal'), value: Math.round(o.filter((x) => x.status === 'placed').reduce((s, x) => s + (Number(x.amount) || 0), 0)) },
       discounts: { approved: n(d, 'approved'), waiting: n(d, 'waiting for approval') + n(d, 'waiting for Super Admin'), rejected: n(d, 'rejected') },
       payments: { settled: n(p, 'settled'), open: p.length - n(p, 'settled') },
+      ...(() => {
+        const cn = rowsOf('creditNotes'), m = rowsOf('mrp'), a = rowsOf('advance'), x = rowsOf('experts'), r = rowsOf('reports');
+        return {
+          creditNotes: { issued: n(cn, 'issued'), waiting: n(cn, 'waiting for approval') + n(cn, 'approved, waiting for accounts'), rejected: n(cn, 'rejected') },
+          mrp: { fixed: n(m, 'fixed'), correct: n(m, 'already correct'), open: n(m, 'open') },
+          advance: { booked: n(a, 'booked'), waiting: n(a, 'waiting for customer'), declined: n(a, 'declined') },
+          experts: { answered: n(x, 'answered'), waiting: n(x, 'waiting') + n(x, 'waiting (customer told)'), unanswered: n(x, 'never answered') },
+          reports: { sent: n(r, 'sent') + n(r, 'delivered late'), missed: n(r, 'not delivered') + n(r, 'failed'), waiting: n(r, 'waiting for them to write') },
+        };
+      })(),
     };
   }
   const saveRange = () => {
@@ -187,7 +202,7 @@
     return `<span class="pill ${cls}">${esc(s)}</span>${sub ? `<div class="muted" style="font-size:12px;margin-top:3px">${esc(sub)}</div>` : ''}`;
   };
   const pill = (s) => {
-    const cls = /cancel/.test(s) ? 'bad' : /created|placed|approved|settled/.test(s) ? 'ok' : /reject|refused|not received|expired|inactive|not on portal/.test(s) ? 'bad' : /waiting|checking/.test(s) ? 'wait' : 'info';
+    const cls = /cancel|not delivered|failed|never answered|declined/.test(s) ? 'bad' : /waiting/.test(s) ? 'wait' : /created|placed|approved|settled|issued|fixed|already correct|booked|answered|^sent$|delivered late/.test(s) ? 'ok' : /reject|refused|not received|expired|inactive|not on portal/.test(s) ? 'bad' : /checking|open/.test(s) ? 'wait' : 'info';
     return `<span class="pill ${cls}">${esc(s)}</span>`;
   };
 
@@ -255,6 +270,36 @@
       row: (p) => [when(p.at), esc(p.id), `<b>${esc(p.customer || '—')}</b>`, `<span class="num">${rs(p.due)}</span>`, pill(p.status), esc(p.checkedBy || '—')],
       detail: (p) => grid([['Detail', p.detail], ['Received', p.received]]),
     },
+    creditNotes: {
+      label: 'Credit notes', statuses: ['waiting for approval', 'approved, waiting for accounts', 'issued', 'rejected'],
+      cols: ['Requested', 'Request', 'Customer', 'Reason', 'Amount / parts', 'Requested by', 'Status', 'Decided by', 'CN number'],
+      row: (c) => [when(c.requestedAt), esc(c.id), `<b>${esc(c.customer || '—')}</b>`, esc(c.reason), esc(c.amount), esc(c.requestedBy), pill(c.status), esc(c.decidedBy || '—'), esc(c.cnNumber || '—')],
+      detail: (c) => grid([['Bill / order', c.bill], ['Decided', when(c.decidedAt)], ['Why rejected', c.why], ['Issued', when(c.issuedAt)], ['Issued by', c.issuedBy]]),
+    },
+    mrp: {
+      label: 'MRP reports', statuses: ['open', 'fixed', 'already correct'],
+      cols: ['Reported', 'Report', 'Part', 'Reported by', 'Status', 'Old MRP', 'New MRP', 'Closed by'],
+      row: (m) => [when(m.requestedAt), esc(m.id), `<b>${esc(m.part || '—')}</b>`, esc(m.reportedBy), pill(m.status), `<span class="num">${rs(m.oldMrp)}</span>`, `<span class="num">${rs(m.newMrp)}</span>`, esc(m.closedBy || '—')],
+      detail: (m) => grid([['They said', m.said], ['Closed', when(m.decidedAt)]]),
+    },
+    advance: {
+      label: 'Advance orders', statuses: ['waiting for customer', 'booked', 'declined'],
+      cols: ['Offered', 'Order', 'Customer', 'Offered by', 'Parts / ETA', 'Status', 'Result'],
+      row: (a) => [when(a.at), esc(a.id), `<b>${esc(a.customer || '—')}</b>`, esc(a.offeredBy || '—'), esc(a.offer), pill(a.status), esc(a.result || '—')],
+      detail: (a) => grid([['Decided', when(a.decidedAt)]]),
+    },
+    experts: {
+      label: 'Expert questions', statuses: ['waiting', 'waiting (customer told)', 'answered', 'never answered'],
+      cols: ['Asked', 'Question', 'Customer', 'About', 'Asked to', 'Status', 'Answered by', 'Answer', 'Took'],
+      row: (x) => [when(x.requestedAt), esc(x.id), `<b>${esc(x.customer || '—')}</b>`, esc(x.question), esc(x.askedTo || '—'), pill(x.status), esc(x.answeredBy || '—'), esc(x.answer || '—'), x.minutes != null ? esc(x.minutes + ' min') : '<span class="muted">—</span>'],
+      detail: (x) => grid([['Why a person', x.reason], ['Detail', x.detail], ['Answered', when(x.decidedAt)]]),
+    },
+    reports: {
+      label: 'Reports', statuses: ['sent', 'not delivered', 'failed', 'waiting for them to write', 'delivered late'],
+      cols: ['Sent', 'Report', 'For day', 'To', 'Status', 'Summary'],
+      row: (r) => [when(r.at), `<b>${esc(r.report)}</b>`, esc(r.day), esc(r.to) + `<div class="muted">+${esc(r.phone)}</div>`, pill(r.status) + (r.note ? `<div class="muted" style="font-size:12px;margin-top:4px">${esc(r.note)}</div>` : ''), esc(r.detail || '')],
+      detail: (r) => grid([['Delivered late', when(r.deliveredLateAt)], ['Note', r.note]]),
+    },
   };
   function grid(pairs) {
     return `<div class="grid">${pairs.filter(([, v]) => v !== null && v !== undefined && v !== '').map(([k, v]) => `<div><span>${esc(k)}:</span> ${esc(v)}</div>`).join('') || '<div class="muted">No more details.</div>'}</div>`;
@@ -269,6 +314,11 @@
       <div class="card"><div class="k">Orders placed</div><div class="v">${s.orders.placed}</div><div class="d">${rs(s.orders.value)} · ${s.orders.waiting} waiting · ${s.orders.rejected} rejected${s.orders.refused ? ` · <span class="pill bad" style="padding:0 6px">${s.orders.refused} refused by portal</span>` : ' · 0 refused by portal'}${s.orders.cancelled ? ` · <span class="pill bad" style="padding:0 6px">${s.orders.cancelled} cancelled on portal</span>` : ' · 0 cancelled on portal'}</div>${lbl('orders')}</div>
       <div class="card"><div class="k">Discounts</div><div class="v">${s.discounts.approved}</div><div class="d">approved · ${s.discounts.waiting} waiting · ${s.discounts.rejected} rejected</div>${lbl('discounts')}</div>
       <div class="card"><div class="k">Payments</div><div class="v">${s.payments.settled}</div><div class="d">settled · ${s.payments.open} open</div>${lbl('payments')}</div>
+      <div class="card"><div class="k">Credit notes</div><div class="v">${s.creditNotes.issued}</div><div class="d">issued · ${s.creditNotes.waiting} waiting · ${s.creditNotes.rejected} rejected</div>${lbl('creditNotes')}</div>
+      <div class="card"><div class="k">MRP reports</div><div class="v">${s.mrp.fixed}</div><div class="d">fixed · ${s.mrp.correct} already correct · ${s.mrp.open ? `<span class="pill wait" style="padding:0 6px">${s.mrp.open} open</span>` : '0 open'}</div>${lbl('mrp')}</div>
+      <div class="card"><div class="k">Advance orders</div><div class="v">${s.advance.booked}</div><div class="d">booked · ${s.advance.waiting} waiting · ${s.advance.declined} declined</div>${lbl('advance')}</div>
+      <div class="card"><div class="k">Expert questions</div><div class="v">${s.experts.answered}</div><div class="d">answered · ${s.experts.waiting} waiting${s.experts.unanswered ? ` · <span class="pill bad" style="padding:0 6px">${s.experts.unanswered} never answered</span>` : ''}</div>${lbl('experts')}</div>
+      <div class="card"><div class="k">Reports</div><div class="v">${s.reports.sent}</div><div class="d">sent${s.reports.missed ? ` · <span class="pill bad" style="padding:0 6px">${s.reports.missed} not delivered</span>` : ' · 0 not delivered'} · ${s.reports.waiting} waiting</div>${lbl('reports')}</div>
     </div>`;
     const T = TABS[tab];
     const tabs = `<div class="tabs">${Object.entries(TABS).map(([k, v]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}">${v.label} (${rowsOf(k).length})</button>`).join('')}</div>`;
@@ -350,6 +400,11 @@
     orders: ['id', 'at', 'status', 'customer', 'placedBy', 'approvedBy', 'rejectedBy', 'portalOrder', 'lines', 'amount'],
     discounts: ['id', 'requestedAt', 'decidedAt', 'status', 'customer', 'asked', 'result', 'createdBy', 'approvedBy', 'rejectedBy'],
     payments: ['id', 'at', 'customer', 'due', 'detail', 'status', 'checkedBy', 'received'],
+    creditNotes: ['id', 'requestedAt', 'decidedAt', 'issuedAt', 'status', 'customer', 'bill', 'reason', 'amount', 'requestedBy', 'decidedBy', 'why', 'issuedBy', 'cnNumber'],
+    mrp: ['id', 'requestedAt', 'decidedAt', 'status', 'part', 'reportedBy', 'said', 'oldMrp', 'newMrp', 'closedBy'],
+    advance: ['id', 'at', 'decidedAt', 'status', 'customer', 'offeredBy', 'offer', 'result'],
+    experts: ['id', 'requestedAt', 'decidedAt', 'status', 'customer', 'question', 'reason', 'askedTo', 'answeredBy', 'answer', 'minutes'],
+    reports: ['at', 'report', 'day', 'to', 'phone', 'status', 'detail', 'note'],
   };
   // The portal's facts sit in a nested object: in the file each gets its own
   // column ("Portal: status", "Portal: invoiceNo" …).

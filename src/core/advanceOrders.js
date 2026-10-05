@@ -142,6 +142,11 @@ async function offer(bot, { order, res, soNumber, to, customerName, agentChat = 
   const id = await bot.transport.sendToChat(to, text);
   if (bot.recordOutgoing) bot.recordOutgoing(to, id, text);
   offers.set(to, o);
+  try {
+    require('./approvalLog').record({ kind: 'advance', id: order.id, event: 'offered', by: agentName || null, customer: o.customerName || null, detail: `ETA ${etaDate}, ${lines.length} part(s): ${eta.map((l) => l.partNo + ' x' + l.qty).join(', ').slice(0, 200)}` });
+  } catch (_) {
+    /* the log is a record, not a gate */
+  }
   store.log('advance', `${order.id}: ETA ${etaDate} offered to ${to} for ${lines.length} part(s) not in stock`);
   return o;
 }

@@ -291,12 +291,12 @@ const config = {
   // human-confirm escalation: confusion par is number ko DM, itni der jawab
   // ka intezar, phir customer ko fallback reply. Helper ka jawab PERMANENTLY
   // seekha jaata hai (core/knowledge.js) — wahi sawal dobara nahi poocha jaata.
-  escalationNumber: digits(process.env.ESCALATION_NUMBER || '917004130460'),
+  escalationNumber: digits(process.env.ESCALATION_NUMBER || '919999492550'),
   // Voice notes go to their OWN person. Nothing else about escalation
   // changes: part questions, documents, rates and everything else still go
   // to escalationNumber exactly as before.
   voiceEscalationNumber: digits(
-    process.env.VOICE_ESCALATION_NUMBER || process.env.ESCALATION_NUMBER || '917004130460',
+    process.env.VOICE_ESCALATION_NUMBER || process.env.ESCALATION_NUMBER || '919999492550',
   ),
   escalationTimeoutMs: Math.max(10, parseFloat(process.env.ESCALATION_TIMEOUT_MIN || '5') * 60) * 1000,
 

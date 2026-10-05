@@ -638,6 +638,8 @@ async function main() {
       check('...with the details: name, GSTIN, address, portal login, who opened and who approved', /UNDELIVERED MOTORS/.test(toAlam) && /08AAPCR8256F1ZU/.test(toAlam) && /Jaipur/.test(toAlam) && /undelivered_motors/.test(toAlam) && /Nirmal/.test(toAlam) && /Arun Sir/.test(toAlam), toAlam);
       // 29 Sep, live: WhatsApp refused Alam ji's copy (no window, no billing).
       const alamMsg = customer.transport.outbox.find((o) => String(o.to).includes('919217030408') && /New customer created/.test(o.text || ''));
+      // Founder, 5 Oct: a bold heading saying what to do with it, and who opened it.
+      check('...headed in bold "CREATE THIS CUSTOMER ON TEZ ERP", with who opened it', Boolean(alamMsg) && /^\*CREATE THIS CUSTOMER ON TEZ ERP\*/.test(alamMsg.text) && /Opened by: /.test(alamMsg.text), alamMsg && alamMsg.text);
       await dw.onFailed(customer, { id: alamMsg && (alamMsg.id || alamMsg.wamid), to: '919217030408', code: 131047, why: 'Re-engagement message' });
       check('a notice WhatsApp refused is kept for that person', dw.undeliveredFor('notice:WA-UNDEL1').includes('919217030408'), JSON.stringify(dw.allUndelivered()));
       customer.transport.outbox.length = 0;

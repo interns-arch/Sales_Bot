@@ -118,6 +118,9 @@ const noticeTexts = require('../core/chatState').slot('notice.texts');
 function accountCreatedText(a, username, openedBy, approvedBy) {
   const line = (k, v) => (v ? `${k}: ${v}` : null);
   return [
+    // What Tez Expert is to do with it, first and in bold (founder, 5 Oct).
+    '*CREATE THIS CUSTOMER ON TEZ ERP*',
+    '',
     `🆕 *New customer created* — ${a.name || a.customer || a.phone}`,
     line('Request', a.requestId || a.id),
     line('WhatsApp', a.phone ? '+' + store.normPhone(a.phone) : null),

@@ -71,7 +71,11 @@ function accountFacts(a) {
       return de.branchName(de.branchFor(a));
     })(),
     openedBy: a.createdByName || null,
+    agentPhone: a.createdByPhone || null,
     openedFor: a.openedFor || null,
+    // The credit terms, for Tez Expert's ERP entry (founder, 6 Oct).
+    collectionDays: a.collectionDays != null ? Number(a.collectionDays) : null,
+    creditLimit: a.creditLimit != null ? Number(a.creditLimit) : null,
   };
 }
 

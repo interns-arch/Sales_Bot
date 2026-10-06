@@ -133,7 +133,12 @@ function accountCreatedText(a, username, openedBy, approvedBy) {
     line('Email', a.email),
     line('Address', a.city || a.state || a.pin ? [a.address, a.city, a.state, a.pin].filter(Boolean).join(', ') : a.address),
     line('Portal login', username),
-    line('Opened by', openedBy),
+    // THE AGENT AND THE CREDIT TERMS, for the ERP entry (founder, 6 Oct: "the
+    // msg must have, credit days, agent name, agent number").
+    line('Agent name', a.createdByName || a.openedBy || (openedBy && !/^(the customer|sales team)$/i.test(openedBy) ? openedBy : null) || 'none (customer opened it)'),
+    line('Agent number', a.createdByPhone || a.agentPhone ? '+' + store.normPhone(a.createdByPhone || a.agentPhone) : null),
+    line('Credit days', a.collectionDays != null && a.collectionDays !== '' ? `${a.collectionDays} days` : null),
+    line('Credit limit', a.creditLimit != null && a.creditLimit !== '' ? 'Rs.' + Number(a.creditLimit).toLocaleString('en-IN') : null),
     line('Approved by', approvedBy),
   ]
     .filter(Boolean)
@@ -850,6 +855,11 @@ class CustomerBot {
         }
       }
       if (decision && customerCreate.isApprover(m.from)) {
+        const fixedId = this.closestOpenId(decision.requestId, m.from);
+        if (fixedId !== decision.requestId) {
+          store.log(this.key, `${m.from}: "${decision.requestId}" read as ${fixedId} (one character off)`);
+          decision.requestId = fixedId;
+        }
         if (/^DSC-/.test(decision.requestId)) return this.decideDiscount(m, decision, reply, t);
         if (/^ORD-/.test(decision.requestId)) return this.decideOrder(m, decision, reply, t);
         // A NEW CUSTOMER is approved only by the customer approvers (founder,
@@ -5003,6 +5013,36 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     return [...new Set(ids)];
   }
 
+  // The portal's rule that a new one clashes with: same customer, same part
+  // (or brand, or all parts) — whatever its status or dates.
+  async conflictingRule(req) {
+    const r = req.rule || {};
+    const norm = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const rules = await portal.listDiscountRules();
+    const mine = rules.filter((x) => Number(x.dealer_id) === Number(req.dealerId));
+    const kind = (x) => String(x.rule_type || '').toUpperCase();
+    if (r.kind === 'part') return mine.find((x) => kind(x) === 'ITEM' && norm(x.part_no) === norm(r.target)) || null;
+    if (r.kind === 'brand') return mine.find((x) => kind(x) === 'BRAND' && norm(x.brand) === norm(r.target)) || null;
+    return mine.find((x) => !x.part_no && !x.brand) || null;
+  }
+
+  // A REQUEST ID WITH A SLIP IN IT (6 Oct, live: "Ok wa-muwbcug3" for
+  // WA-MUWBCUGE got "not found — it may already be done"): the one open
+  // request it is a character away from. Two that close, or none: as typed.
+  closestOpenId(id, phone) {
+    const want = String(id || '').toUpperCase();
+    const open = this.openApprovals().filter((x) => this.mayDecide(x, phone));
+    if (open.includes(want)) return want;
+    const dist = (a, b) => {
+      const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+      for (let j = 1; j <= b.length; j++) d[0][j] = j;
+      for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      return d[a.length][b.length];
+    };
+    const near = open.filter((x) => x.split('-')[0] === want.split('-')[0] && dist(x, want) <= 1);
+    return near.length === 1 ? near[0] : want;
+  }
+
   // One line naming a request, for the "which one?" list.
   approvalLabel(id) {
     const rid = String(id || '').toUpperCase();
@@ -5846,6 +5886,19 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     }
     const made = await this.createDiscountFor(req);
     if (!made.ok) {
+      // A RULE FOR THIS CUSTOMER AND PART IS ALREADY THERE (6 Oct, live: Arun
+      // Sir's "OK DSC-3TRP" got "409 Conflicting discount rule exists for part
+      // — try OK again", twice; again could never work). The approved % goes
+      // onto that rule instead.
+      if (/409|conflict/i.test(String(made.why || '')) && !req._asChange) {
+        const existing = await this.conflictingRule(req).catch(() => null);
+        if (existing) {
+          store.log(this.key, `${req.id}: a rule for it exists (#${existing.rule_id || existing.id}, ${existing.discount_value}%) — changing that one to ${req.rule.value}%`);
+          Object.assign(req, { type: 'change', ruleId: existing.rule_id || existing.id, oldValue: Number(existing.discount_value), _asChange: true });
+          discountSetup.requests.set(req.id, req);
+          return this.discountToPortal(req, by);
+        }
+      }
       store.log(this.key, `${req.id} discount create FAILED: ${made.why}`);
       return { ok: false, why: made.why };
     }

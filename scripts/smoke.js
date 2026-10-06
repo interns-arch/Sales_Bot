@@ -639,7 +639,7 @@ async function main() {
       // 29 Sep, live: WhatsApp refused Alam ji's copy (no window, no billing).
       const alamMsg = customer.transport.outbox.find((o) => String(o.to).includes('919217030408') && /New customer created/.test(o.text || ''));
       // Founder, 5 Oct: a bold heading saying what to do with it, and who opened it.
-      check('...headed in bold "CREATE THIS CUSTOMER ON TEZ ERP", with who opened it', Boolean(alamMsg) && /^\*CREATE THIS CUSTOMER ON TEZ ERP\*/.test(alamMsg.text) && /Opened by: /.test(alamMsg.text), alamMsg && alamMsg.text);
+      check('...headed in bold "CREATE THIS CUSTOMER ON TEZ ERP", with who opened it', Boolean(alamMsg) && /^\*CREATE THIS CUSTOMER ON TEZ ERP\*/.test(alamMsg.text) && /Agent name: /.test(alamMsg.text), alamMsg && alamMsg.text);
       await dw.onFailed(customer, { id: alamMsg && (alamMsg.id || alamMsg.wamid), to: '919217030408', code: 131047, why: 'Re-engagement message' });
       check('a notice WhatsApp refused is kept for that person', dw.undeliveredFor('notice:WA-UNDEL1').includes('919217030408'), JSON.stringify(dw.allUndelivered()));
       customer.transport.outbox.length = 0;
@@ -8701,6 +8701,90 @@ async function main() {
       customer.mayDecide = mayWas;
       customer.decideDiscount = decWas;
       require('../src/core/customerCreate').isApprover = isApprWas;
+    }
+  }
+
+  // Founder, 6 Oct: the Tez ERP message carries the credit days, the agent's name and number.
+  console.log('\n[104] the Tez ERP message has the credit days, the agent name and the agent number');
+  {
+    customer.transport.outbox.length = 0;
+    const teamWas104 = config.creation.accountCreatedTeam;
+    config.creation.accountCreatedTeam = { 919217030408: 'Alam ji' };
+    try {
+      await customer.tellAccountCreatedTeam({ byName: 'Ronak', answers: { name: 'Test Tez Motors', phone: '919811001040', createdByName: 'Ronak', createdByPhone: '919217030415', collectionDays: 15, creditLimit: 100000, city: 'Delhi' } }, { username: 'test_tez_motors' }, 'Arun Sir');
+      const msg = customer.transport.outbox.map((o) => o.text || '').join('\n');
+      check('agent name, agent number, credit days and credit limit are in it', /Agent name: Ronak/.test(msg) && /Agent number: \+919217030415/.test(msg) && /Credit days: 15 days/.test(msg) && /Credit limit: Rs\.1,00,000/.test(msg), msg);
+    } finally {
+      config.creation.accountCreatedTeam = teamWas104;
+    }
+  }
+
+  // 6 Oct, live: "Take off 4T eco 20w40 900ml" stopped at the catalogue's near
+  // matches (a car-care kit, Veedol oils) — the web was never asked.
+  console.log('\n[105] near matches that do not fit the words send the search to the web; lines carry the part name');
+  {
+    const ph = require('../src/core/partHunt');
+    const partsIdx = require('../src/core/parts');
+    const enWas = partsIdx.enabled;
+    const findWas = partsIdx.find;
+    const recallWas = partsIdx.recall;
+    partsIdx.enabled = () => true;
+    partsIdx.recall = async () => null;
+    partsIdx.find = async () => ({ partNo: null, candidates: [{ part_no: 'CT00CS204', name: 'Car Care Kit' }, { part_no: '21636P6P00', name: 'VEEDOL 20W50 1L' }] });
+    portal.setMockStock([{ part_no: 'TOF4T2040900', name: 'TAKEOFF 4T ECO 20W40 900ML', quantity: 12, price: 300, mrp: 380, vendor: 'Northend' }]);
+    try {
+      const web = async () => 'PART: TOF4T2040900 | Takeoff 4T Eco 20W40 900ml engine oil | 95% | boodmo.com';
+      const h = await ph.hunt({ chatId: 'sim-919000001051', phrase: 'Take off 4T eco 20w40 900ml', webSearch: web, sleep: async () => {} });
+      check('near matches whose names do not fit the words do not stop the search: the web finds the part', h.status === 'found' && h.candidates[0].partNo === 'TOF4T2040900', JSON.stringify(h));
+      const h2 = await ph.hunt({ chatId: 'sim-919000001052', phrase: 'Take off 4T eco 20w40 900ml', webSearch: async () => 'NOT FOUND', sleep: async () => {} });
+      check('...and with nothing from the web, the near matches are still offered to choose from', h2.status === 'options' && h2.candidates.some((c) => c.partNo === 'CT00CS204'), JSON.stringify(h2));
+      partsIdx.find = async () => ({ partNo: null, candidates: [{ part_no: 'TOF4T2040900', name: 'TAKEOFF 4T ECO 20W40 900ML' }, { part_no: 'X1', name: 'Something else' }] });
+      const h3 = await ph.hunt({ chatId: 'sim-919000001053', phrase: 'Take off 4T eco 20w40 900ml', webSearch: async () => { throw new Error('web must not be asked'); }, sleep: async () => {} });
+      check('near matches that fit are offered at once, without the web', h3.status === 'options' && h3.candidates.length === 1 && h3.candidates[0].partNo === 'TOF4T2040900', JSON.stringify(h3));
+    } finally {
+      partsIdx.enabled = enWas;
+      partsIdx.find = findWas;
+      partsIdx.recall = recallWas;
+    }
+    const line = require('../src/core/availability').describe({ partNo: '21636P6P00', item: '21636P6P00', name: 'VEEDOL TAKE OFF 4T 20W40 900ML', source: 'portal', available: 5, qty: 1, mrp: 483 }, 'sim-x');
+    check('a stock line carries the part name with its number', /21636P6P00/.test(line) && /VEEDOL TAKE OFF 4T 20W40 900ML/.test(line), line);
+    const staffSays = require('../src/agent/staff')._inventedFigure('21636P6P00 — Veedol', ['{"result":"options","parts":[{"partNo":"21636P6P00"}]}'], 'eco 20w40');
+    check('a part number the staff assistant got from its part search is not refused as invented', !staffSays, String(staffSays));
+  }
+
+  // 6 Oct, live: "Ok wa-muwbcug3" (for WA-MUWBCUGE) was "not found"; "OK
+  // DSC-3TRP" got "409 Conflicting discount rule exists — try again" twice.
+  console.log('\n[106] a request id one character off is read as the open one; a clashing discount changes the rule that is there');
+  {
+    const opWas = customer.openApprovals;
+    const mayWas = customer.mayDecide;
+    customer.openApprovals = () => ['WA-MUWBCUGE', 'DSC-3TRP'];
+    customer.mayDecide = () => true;
+    try {
+      check('"WA-MUWBCUG3" is read as WA-MUWBCUGE', customer.closestOpenId('WA-MUWBCUG3', '919773900582') === 'WA-MUWBCUGE');
+      check('...but an id two characters off, or of another kind, is left as typed', customer.closestOpenId('WA-MUWBCXG3', '919773900582') === 'WA-MUWBCXG3' && customer.closestOpenId('DSC-MUWBCUGE', '919773900582') === 'DSC-MUWBCUGE');
+    } finally {
+      customer.openApprovals = opWas;
+      customer.mayDecide = mayWas;
+    }
+
+    const ds106 = require('../src/core/discountSetup');
+    const createWas = customer.createDiscountFor;
+    const listWas = portal.listDiscountRules;
+    const updWas = portal.updateDiscountRule;
+    const updated = [];
+    customer.createDiscountFor = async () => ({ ok: false, why: 'Dealer Portal POST /discount-rules/ -> HTTP 409 {"detail":"Conflicting discount rule exists for part"}' });
+    portal.listDiscountRules = async () => [{ rule_id: 777, dealer_id: 5106, rule_type: 'ITEM', part_no: '990J0M55TPX010', discount_value: 15, approval_status: 'APPROVED', discount_mode: 'percent' }];
+    portal.updateDiscountRule = async (id, body) => { updated.push({ id, value: body.discount_value }); return { approval_status: 'PENDING' }; };
+    try {
+      const req = { id: 'DSC-T106', type: 'new', dealerId: 5106, customer: 'Rajasthan Car Decor', rule: { kind: 'part', target: '990J0M55TPX010', value: 20 }, status: 'pending', at: Date.now() };
+      ds106.requests.set(req.id, req);
+      const sent = await customer.discountToPortal(req, 'Arun Sir');
+      check('a 409 "rule exists" changes that rule to the approved % instead of failing', sent.ok === true && updated.length === 1 && updated[0].id === 777 && updated[0].value === 20, JSON.stringify({ sent, updated }));
+    } finally {
+      customer.createDiscountFor = createWas;
+      portal.listDiscountRules = listWas;
+      portal.updateDiscountRule = updWas;
     }
   }
 

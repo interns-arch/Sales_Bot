@@ -8653,6 +8653,13 @@ async function main() {
     await rw.run(bot102, { resolve: stub });
     check('they are told once, not at every run', sent102.length === 1, String(sent102.length));
     check('the run reports what it did', r1.told.length === 1);
+    // Several parts for one chat: one message, not one per part.
+    const CH2 = 'sim-919811001022';
+    for (const pn of ['MULTI1', 'MULTI2', 'MULTI3']) inq.record({ item: pn, partNo: pn, qty: 2, customer: '919811001022', chatId: CH2, outcome: 'na', available: 0 });
+    sent102.length = 0;
+    await rw.run(bot102, { resolve: async (lines) => lines.map((l) => (/^MULTI/.test(l.item) ? { source: 'portal', available: 5 } : { source: 'unavailable', available: 0 })) });
+    const toCh2 = sent102.filter((x) => x.to === CH2);
+    check('several parts back for one chat go in ONE message, a line each', toCh2.length === 1 && ['MULTI1', 'MULTI2', 'MULTI3'].every((pn) => toCh2[0].text.includes(pn)), JSON.stringify(sent102));
   }
 
   console.log(

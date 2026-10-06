@@ -71,52 +71,88 @@ function message(q, have, t) {
   );
 }
 
+// Several parts for one chat: ONE message, a line each (6 Oct: staff chats
+// had a hundred waiting enquiries each — a message per part is a flood).
+function listMessage(items, t) {
+  const shown = items.slice(0, 15);
+  const line = (x) => {
+    const want = Math.max(1, Number(x.q.qty) || 1);
+    return t(
+      `• *${x.q.partNo}* — asked ${want} on ${when(x.q.at)}: ${x.have >= want ? 'all available now' : x.have + ' available now'}`,
+      `• *${x.q.partNo}* — ${when(x.q.at)} ko ${want} pooche the: ${x.have >= want ? 'saare stock mein' : x.have + ' stock mein'}`,
+    );
+  };
+  return t(
+    `Namaste 🙏\n\nParts you asked about that were short or not in stock have come in:\n${shown.map(line).join('\n')}${items.length > shown.length ? `\n…and ${items.length - shown.length} more` : ''}\n\nShall I bill any of them? Tell me which.`,
+    `Namaste ji 🙏\n\nAapne jo parts pooche the aur us samay stock mein nahi the / kam the, wo aa gaye hain:\n${shown.map(line).join('\n')}${items.length > shown.length ? `\n…aur ${items.length - shown.length}` : ''}\n\nInmein se kuch bill kar doon? Bataiye kaunse.`,
+  );
+}
+
+// The helpers relay other people's questions: what they asked is not theirs.
+function relayNumbers() {
+  return [config.escalationNumber, config.voiceEscalationNumber].filter(Boolean).map((p) => store.normPhone(p));
+}
+
 async function run(bot, { now = Date.now(), dryRun = false, resolve = null } = {}) {
-  const list = waiting(now).slice(0, MAX_PER_RUN * 3);
+  const relays = relayNumbers();
+  const list = waiting(now).filter(({ q }) => !relays.includes(store.normPhone(q.customer || String(q.chatId).split('@')[0])));
   if (!list.length) return { checked: 0, told: [] };
-  const parts = [...new Set(list.map((x) => norm(x.q.partNo)))].slice(0, 150);
+  // EVERY waiting part is asked about, 150 to a call.
+  const parts = [...new Set(list.map((x) => norm(x.q.partNo)))];
   const ask = resolve || ((lines) => require('./availability').resolve(lines, null));
-  let lines = [];
-  try {
-    lines = await ask(parts.map((p) => ({ item: p, qty: 1 })));
-  } catch (e) {
-    store.log('restock', 'portal not reachable: ' + String((e && e.message) || e).slice(0, 80));
-    return { checked: 0, told: [], error: true };
-  }
   const stock = new Map();
-  lines.forEach((l, i) => {
-    if (l && l.source !== 'unidentified' && l.source !== 'unknown') stock.set(parts[i], Math.max(0, Math.floor(Number(l.available) || 0)));
-  });
+  for (let i = 0; i < parts.length; i += 150) {
+    const chunk = parts.slice(i, i + 150);
+    let lines = [];
+    try {
+      lines = await ask(chunk.map((p) => ({ item: p, qty: 1 })));
+    } catch (e) {
+      store.log('restock', 'portal not reachable: ' + String((e && e.message) || e).slice(0, 80));
+      if (!stock.size) return { checked: 0, told: [], error: true };
+      break;
+    }
+    lines.forEach((l, j) => {
+      if (l && l.source !== 'unidentified' && l.source !== 'unknown') stock.set(chunk[j], Math.max(0, Math.floor(Number(l.available) || 0)));
+    });
+  }
+
+  // What has come in, per chat.
+  const byChat = new Map();
+  for (const x of list) {
+    const have = stock.get(norm(x.q.partNo));
+    if (!have || have <= (Number(x.q.available) || 0)) continue; // nothing more than when they asked
+    if (!byChat.has(x.q.chatId)) byChat.set(x.q.chatId, []);
+    byChat.get(x.q.chatId).push({ ...x, have });
+  }
 
   const escalation = require('./escalation');
   const lang = require('./lang');
   const done = [];
-  for (const { key, q } of list) {
+  for (const [chatId, items] of byChat) {
     if (done.length >= MAX_PER_RUN) break;
-    const have = stock.get(norm(q.partNo));
-    if (!have || have <= (Number(q.available) || 0)) continue; // nothing more than when they asked
-    const t = lang.for(q.chatId);
-    const text = message(q, have, t);
+    const t = lang.for(chatId);
+    const text = items.length === 1 ? message(items[0].q, items[0].have, t) : listMessage(items, t);
     if (dryRun) {
-      done.push({ chatId: q.chatId, partNo: q.partNo, have, text });
+      done.push({ chatId, parts: items.map((x) => x.q.partNo), text });
       continue;
     }
     try {
-      const phone = q.customer || store.normPhone(String(q.chatId).split('@')[0]);
+      const q = items[0].q;
+      const phone = q.customer || store.normPhone(String(chatId).split('@')[0]);
       // Outside their 24-hour window only a template gets through: its one
       // line carries the news on its own.
-      if (phone) await escalation.ensureWindow(bot.transport, phone, `${q.partNo} is back in stock — details follow`, q.partNo);
-      const id = await bot.transport.sendToChat(q.chatId, text);
-      if (bot.recordOutgoing) bot.recordOutgoing(q.chatId, id, text);
-      told.set(key, { at: Date.now(), inquiry: q.id, have });
-      done.push({ chatId: q.chatId, partNo: q.partNo, have });
-      store.log('restock', `${q.partNo}: back in stock (${have}) — told ${q.chatId}, who asked ${q.qty} on ${q.at.slice(0, 10)}`);
+      if (phone) await escalation.ensureWindow(bot.transport, phone, `${items.length === 1 ? q.partNo + ' is' : items.length + ' parts are'} back in stock — details follow`, q.partNo);
+      const id = await bot.transport.sendToChat(chatId, text);
+      if (bot.recordOutgoing) bot.recordOutgoing(chatId, id, text);
+      for (const x of items) told.set(x.key, { at: Date.now(), inquiry: x.q.id, have: x.have });
+      done.push({ chatId, parts: items.map((x) => x.q.partNo) });
+      store.log('restock', `${chatId}: told ${items.length} part(s) back in stock — ${items.map((x) => x.q.partNo + ' (' + x.have + ')').slice(0, 8).join(', ')}`);
     } catch (e) {
-      store.log('restock', `${q.partNo}: could not tell ${q.chatId}: ` + String((e && e.message) || e).slice(0, 80));
+      store.log('restock', `${chatId}: could not tell: ` + String((e && e.message) || e).slice(0, 80));
     }
   }
   store.log('restock', `${dryRun ? 'DRY RUN: would tell' : 'told'} ${done.length} chat(s); ${list.length} enquiry(ies) waiting, ${parts.length} part(s) checked`);
   return { checked: parts.length, told: done };
 }
 
-module.exports = { run, waiting, message, told };
+module.exports = { run, waiting, message, listMessage, told };

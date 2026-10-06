@@ -1473,7 +1473,8 @@ function addDiscount(requestId, rule) {
 // the customer heard nothing and the request sat there. A swipe tells us
 // only the id of the message it quotes; this is what turns that back into
 // a request.
-const summaries = chatState.slot('customerCreate.summaries'); // wamid -> requestId
+// A swipe-reply "ok" on a request summary must find its request after a day too.
+const summaries = chatState.slot('customerCreate.summaries', { maxAgeMs: 30 * 24 * 60 * 60 * 1000 }); // wamid -> requestId
 function noteSummary(wamid, requestId) {
   if (wamid && typeof wamid === 'string') summaries.set(wamid, String(requestId || '').toUpperCase());
 }

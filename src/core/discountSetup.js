@@ -230,7 +230,11 @@ function activeRules(rules, dealerId, now = new Date()) {
 // Head first (founder, 22 Sep), and the portal is only touched after "OK DSC-…".
 // id -> { id, type: 'new'|'change', rule, dealerId, customer, accountRequestId,
 //         ruleId, oldValue, status: 'pending'|'approved', by, chatId, at }
-const requests = chatState.slot('discountRequests');
+// A request waits until Arun Sir DECIDES it, however long that takes (6 Oct,
+// live: DSC-O2WJ, -X698, -0EKV — three of Surender's, never decided — were
+// dropped by the one-day janitor every chat slot gets, and "OK DSC-…" would
+// have found nothing). Kept a year, as account requests are.
+const requests = chatState.slot('discountRequests', { maxAgeMs: 365 * 24 * 60 * 60 * 1000 });
 
 function newId() {
   let id;

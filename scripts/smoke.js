@@ -8574,6 +8574,16 @@ async function main() {
     }
   }
 
+  // 6 Oct, live: three discount requests nobody had decided were dropped after
+  // a day by the chat-state janitor.
+  console.log('\n[99] a discount request waits for its approver, however long');
+  {
+    const ds99 = require('../src/core/discountSetup');
+    const cs99 = require('../src/core/chatState');
+    cs99.slot('discountRequests').set('DSC-OLD99', { id: 'DSC-OLD99', status: 'pending', at: Date.now() - 3 * 24 * 60 * 60 * 1000 });
+    check('a pending discount request three days old is still there to approve', Boolean(ds99.find('DSC-OLD99')) && ds99.find('DSC-OLD99').status === 'pending');
+  }
+
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

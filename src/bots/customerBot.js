@@ -102,6 +102,8 @@ const createAsk = require('../core/chatState').slot('createAsk');
 // Words that name a car part — what makes a message a technical question for
 // the specialist (agentUnavailable). An oil grade ("20w40") counts too.
 const PART_WORDS = /\b(filter|pad|pads|brake|clutch|radiator|bumper|light|lamp|headlight|tail\s*light|bulb|horn|horan|wiper|mirror|oil|belt|bearing|shocker|shock|absorber|sensor|pump|gasket|seal|plug|coil|battery|mat|mats|cover|glass|door|handle|lock|cable|hose|pipe|tyre|tire|rim|mudguard|mud\s*flap|grill|grille|garnish|fender|bonnet|silencer|axle|mount|mounting|bush|link|rod|kit|assy|assembly|piston|ring|valve|nozzle|injector|alternator|starter|motor|fan|compressor|condenser|evaporator|gear|spring|strut|disc|drum|shoe|caliper|cylinder|tank|cap|emblem|logo|wheel|hub|joint|boot|steering|rack|arm|sump|timing|chain|sprocket|panel|spoiler|visor|regulator|actuator|thermostat|relay|fuse|switch|wire|wiring|harness|bracket|clip|clamp|bolt|nut|washer|liner|lining|windshield|windscreen|dicky|boot\s*lid|perfume|coolant|lubricant|grease|\d{1,2}w\d{2})\b/i;
+// A question for the accounts team (Anurag) rather than the parts specialist.
+const ACCOUNTS_Q = /\b(payment|pay|paid|ledger|balance|due|dues|outstanding|invoice|bill|billing|credit\s*note|debit\s*note|cheque|pdc|refund|udhaar|udhar|statement|tds|hold|ruka|ruki|ruke|settle|settlement)\b/i;
 // A Tez Expert saying a new customer is made on Tez ERP (customerBot.handleTezDone).
 const TEZ_DONE = /\b(done|ho\s*gaya|ho\s*gya|ho\s*gaye|ho\s*gye|ban\s*gaya|ban\s*gya|ban\s*gaye|ban\s*gye|bana\s*diya|bana\s*diye|kar\s*diya|kar\s*diye|kr\s*diya|kr\s*diye|created|create\s*(kar|kr)\s*(diya|diye|di)|complete[d]?)\b/i;
 // The numbered "which one?" list put to an approver: their "1", "2" picks from it.
@@ -4759,6 +4761,14 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
           partish.isVehicle(said) ||
           said.split(/\s+/).some((w) => partish.isCarWord(w)) ||
           PART_WORDS.test(said)));
+    // An accounts question goes to the accounts team (Anurag), not the specialist.
+    if (!technical && said && ACCOUNTS_Q.test(said)) {
+      const who = await customers.resolve(m.from).catch(() => null);
+      const sent = await this.toAccounts({ chatId: m.chatId, phone: m.from, name: (who && who.found && who.name) || m.profileName || null }, said, null).catch(() => null);
+      if (sent && sent.sent) {
+        return reply(t('Thank you — I have passed this to our accounts team; they will get back to you.', 'Shukriya — maine ye hamari accounts team ko bhej diya hai, wo aapse sampark karenge.'));
+      }
+    }
     if (!technical) {
       store.log(this.key, `agent could not answer ${m.from} — not technical, answered without a person: "${said.slice(0, 60)}"`);
       return reply(
@@ -6037,6 +6047,35 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     }
     store.log(this.key, `${a.requestId}: new-customer details sent to ${told} of ${Object.keys(team).length} (${Object.values(team).join(', ')})`);
     return told;
+  }
+
+  // AN ACCOUNTS QUESTION, TO THE ACCOUNTS TEAM (founder, 6 Oct: "if any
+  // thing related to accounts team send anurag"): who asked, their number,
+  // what they asked and what the bot already checked. Anurag contacts them;
+  // nothing waits on a reply here. -> { sent, names }
+  async toAccounts(who, question, tried) {
+    const acc = (config.payments && config.payments.accountants) || {};
+    const lines = [
+      '💬 *Accounts question* — from the WhatsApp bot',
+      `From: ${who.name ? who.name + ' ' : ''}(+${store.normPhone(who.phone)})`,
+      `They asked: "${String(question).slice(0, 300)}"`,
+      tried ? `Bot already checked: ${String(tried).slice(0, 200)}` : null,
+      '',
+      'Please reply to them directly on WhatsApp / call them.',
+    ].filter((l) => l !== null);
+    const names = [];
+    for (const [phone, name] of Object.entries(acc)) {
+      try {
+        await escalation.ensureWindow(this.transport, phone, 'Accounts question — details follow', who.name || 'Customer').catch(() => {});
+        const id = await this.transport.sendText(phone, lines.join('\n'));
+        deliveryWatch.track(id, { ref: 'notice:accounts:' + store.normPhone(who.phone), to: phone });
+        names.push(name || phone);
+      } catch (e) {
+        store.log(this.key, `accounts question not sent to ${name || phone}: ` + String((e && e.message) || e).slice(0, 80));
+      }
+    }
+    store.log(this.key, `accounts question from ${who.phone} sent to ${names.join(', ') || 'nobody'}: "${String(question).slice(0, 60)}"`);
+    return { sent: names.length > 0, names };
   }
 
   // MADE ON TEZ ERP (founder, 6 Oct: "when tej expert say done on customer

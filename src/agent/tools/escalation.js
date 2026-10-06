@@ -38,6 +38,8 @@ const { contextFrom } = require('../context');
 // After a restart this map is empty and create() runs again — where it
 // answers from what was learned, so the customer is still answered. Losing
 // the polish is a fair price; losing the customer is not.
+// A question for the accounts team, not the parts specialist.
+const ACCOUNTS_RE = /\b(payment|pay|paid|ledger|balance|due|dues|outstanding|invoice|bill|billing|credit\s*note|cn|debit\s*note|cheque|check|pdc|refund|udhaar|udhar|baaki|baki|statement|tds|hold|ruka|ruki|ruke|account\s*statement|settle|settlement)\b/i;
 const inFlight = new Set();
 const flightKey = (chatId, item) => String(chatId) + '|' + String(item).toLowerCase().trim();
 
@@ -128,6 +130,19 @@ const askAPerson = tool(
     // only get technical question through bot ... bot response customer with
     // itself"). Business, account, a complaint, chit-chat: answered here.
     if (reason === 'business_question') {
+      // AN ACCOUNTS QUESTION GOES TO THE ACCOUNTS TEAM (founder, 6 Oct: "if
+      // any thing related to accounts team send anurag") — payment, a held
+      // order, ledger, balance, bill, credit note, cheque.
+      if (ACCOUNTS_RE.test(what) && bot.toAccounts) {
+        const sent = await bot.toAccounts({ chatId: ctx.chatId, phone: ctx.phone, name: (ctx.customer && ctx.customer.name) || null }, what, String(whatYouTried || '').trim() || null).catch(() => null);
+        if (sent && sent.sent) {
+          return JSON.stringify({
+            asked: true,
+            sentTo: 'our accounts team (' + sent.names.join(', ') + ')',
+            note: 'Tell them, warmly and in a line, that our accounts team has their question and will get back to them. Never promise a time, and never answer the money question yourself.',
+          });
+        }
+      }
       return JSON.stringify({
         asked: false,
         refused: 'not_technical',

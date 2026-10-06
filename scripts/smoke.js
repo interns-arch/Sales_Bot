@@ -8880,6 +8880,23 @@ async function main() {
       const tool = require('../src/agent/tools/escalation').askAPerson || Object.values(require('../src/agent/tools/escalation')).find((x) => x && x.name === 'ask_a_person');
       const res = JSON.parse(await tool.invoke({ item: 'please delete my account from the portal', reason: 'business_question' }, { configurable: { chatId: 'sim-919811001093', phone: '919811001093', bot: customer } }));
       check('the AI\'s "ask a person" for a non-parts question sends nothing to the specialist', res.asked === false && res.refused === 'not_technical' && !asked.some((x) => /delete my account/.test(x)), JSON.stringify(res));
+
+      // 6 Oct, live: "Rakesh motor order payment pe ruka hai" went to Prateek Sir.
+      const ANURAG = '919971194578';
+      const accWas = config.payments.accountants;
+      config.payments.accountants = { [ANURAG]: 'Anurag' };
+      try {
+        customer.transport.outbox.length = 0;
+        const res2 = JSON.parse(await tool.invoke({ item: 'Rakesh motor order payment pe ruka hai', reason: 'business_question', whatYouTried: 'Checked account balance' }, { configurable: { chatId: 'sim-916204992523', phone: '916204992523', bot: customer } }));
+        const toAnurag = customer.transport.outbox.filter((o) => String(o.to).includes(ANURAG)).map((o) => o.text || '').join('\n');
+        check('an accounts question goes to Anurag (with who asked and what), not to the specialist', res2.asked === true && /Anurag/.test(res2.sentTo) && /Rakesh motor order payment pe ruka hai/.test(toAnurag) && /916204992523/.test(toAnurag) && !asked.some((x) => /Rakesh/.test(x)), JSON.stringify(res2) + ' || ' + toAnurag);
+        customer.transport.outbox.length = 0;
+        const out2 = [];
+        await customer.agentUnavailable({ chatId: 'sim-916204992524', from: '916204992524', body: 'mera ledger bhejo' }, 'mera ledger bhejo', async (x) => out2.push(x), (en, hi) => hi || en, null);
+        check('...and with the AI down too', customer.transport.outbox.some((o) => String(o.to).includes(ANURAG) && /mera ledger bhejo/.test(o.text || '')) && /accounts team/.test(out2.join(' ')), out2.join(' '));
+      } finally {
+        config.payments.accountants = accWas;
+      }
     } finally {
       esc109.create = createWas;
     }

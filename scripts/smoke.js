@@ -8584,6 +8584,19 @@ async function main() {
     check('a pending discount request three days old is still there to approve', Boolean(ds99.find('DSC-OLD99')) && ds99.find('DSC-OLD99').status === 'pending');
   }
 
+  // 6 Oct, live: accounts opened without GST reached the portal with no sales
+  // representative — the waiver reopened the form without the agent's name.
+  console.log('\n[100] an account opened without GST still carries the agent who opened it');
+  {
+    const cc100 = require('../src/core/customerCreate');
+    const req = { chatId: 'sim-919217030415', byName: 'Ronak', answers: { phone: '919868039134', requestId: 'WA-T100', createdByName: 'Ronak', createdByPhone: '919217030415', openedFor: 'someone else' } };
+    cc100.resumeWithoutGst(req, (en, hi) => hi || en);
+    const form = require('../src/core/chatState').slot('customerCreate').get('sim-919217030415');
+    const a = (form && form.answers) || {};
+    check('the GST waiver keeps "opened by Ronak" on the form, so the portal gets him as sales representative', a.createdByName === 'Ronak' && a.createdByPhone === '919217030415' && a.gstVerified === false, JSON.stringify(a));
+    cc100.cancel('sim-919217030415');
+  }
+
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

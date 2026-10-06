@@ -1295,7 +1295,18 @@ function resumeWithoutGst(req, t) {
     byName: req.byName || null,
     idx: 0,
     gstWaived: true,
-    answers: { phone: req.answers.phone, gstVerified: false, gstWaiver: req.answers.requestId },
+    forSomeoneElse: req.forSomeoneElse || undefined,
+    answers: {
+      phone: req.answers.phone,
+      gstVerified: false,
+      gstWaiver: req.answers.requestId,
+      // WHO OPENED IT goes on with the form (6 Oct, live: every account Ronak
+      // opened without GST — Dev Auto, Pintu, Allahabad, Asif, Shiv Motors —
+      // reached the portal with no sales representative, so the portal shows
+      // it unmapped, while his GST accounts carry "Ronak").
+      ...(req.answers.createdByName ? { createdByName: req.answers.createdByName, createdByPhone: req.answers.createdByPhone } : {}),
+      ...(req.answers.openedFor ? { openedFor: req.answers.openedFor } : {}),
+    },
   };
   form.idx = FIELDS.findIndex((f) => !f.when || f.when(form));
   open.set(req.chatId, form);

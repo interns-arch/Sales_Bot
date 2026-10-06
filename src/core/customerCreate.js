@@ -85,6 +85,21 @@ const PIN_RE = /^[1-9][0-9]{5}$/;
 
 const SKIP = /^(skip|nahi|nhi|no|na|-|n\/a|none|baad mein|later)$/i;
 
+// "NO GST", HOWEVER IT IS SAID, at the GST question (6 Oct, live: Surender's
+// "gst number not available" was searched as a part, "not available" found a
+// customer called Not Available, "gst number nahi hai customer ke pas" opened
+// that customer's menu; Ronak's "gst nhi hai" / "bina gst kar do" the same).
+// A no / nahi / not / without / bina / unregistered with GST, or a bare "not
+// available" / "nahi hai", is an answer: the firm has no GST number.
+const NO_WORD = String.raw`(no|not|nahi|nhi|nai|nahin|nehi|na|without|bina|nil|none|unregistered|non)`;
+const NO_GST_RE = new RegExp(
+  String.raw`\b${NO_WORD}\b[\s\S]{0,25}\b(gst|gstin)\b` +
+    String.raw`|\b(gst|gstin)\b[\s\S]{0,40}\b${NO_WORD}\b` +
+    String.raw`|^\s*(not\s+available|na\s+hai|nahi\s+hai|nhi\s+hai|nai\s+hai|nahin\s+hai|available\s+nahi(\s+hai)?|nahi\s+h|nhi\s+h|unregistered)\s*[.!]*\s*$`,
+  'i',
+);
+const saysNoGst = (said) => NO_GST_RE.test(String(said || '')) && !/[0-9]{2}[A-Z]{5}[0-9]{4}/i.test(String(said || '').replace(/\s+/g, ''));
+
 // "15/08/1985", "15-8-85", "15.08.1985" -> "15/08/1985"; null when it is not
 // a real date for a living adult.
 function readDob(v) {
@@ -160,6 +175,8 @@ function notAnAnswer(field, m, said) {
     return true;
   }
   if (!said) return false;
+  // "GST nahi hai" at the GST question is its answer, not an aside.
+  if (field.type === 'gst' && saysNoGst(said)) return false;
   if (ASIDE_RE.test(said)) return true;
   // A GST number is one token. A sentence with no GSTIN-looking run in it is
   // something else being said.
@@ -749,7 +766,7 @@ async function answer(chatId, m, text, t) {
   }
 
   // "skip" on an optional field moves on; on a required one it does not.
-  if (SKIP.test(said)) {
+  if (SKIP.test(said) || (field.type === 'gst' && saysNoGst(said))) {
     // The GSTIN is the one field with a reason worth giving. "Ye chhod
     // nahi sakte" invites an argument; saying a firm without GST is opened
     // by a person ends it, and that is what actually happens next.
@@ -1546,5 +1563,5 @@ module.exports = {
   requestIdIn,
   saysAlreadyExists,
   FIELDS,
-  _internals: { GSTIN_RE, PAN_RE, PIN_RE, commercialDefaults, MAX_GST_TRIES, notAnAnswer },
+  _internals: { saysNoGst, GSTIN_RE, PAN_RE, PIN_RE, commercialDefaults, MAX_GST_TRIES, notAnAnswer },
 };

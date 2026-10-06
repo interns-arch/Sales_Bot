@@ -8597,6 +8597,35 @@ async function main() {
     cc100.cancel('sim-919217030415');
   }
 
+  // 6 Oct, live, Surender: "gst number not available" at the GST question was
+  // searched as a part; "gst number nahi hai customer ke pas" opened a menu.
+  console.log('\n[101] "GST nahi hai", however it is said, goes to the no-GST step');
+  {
+    const cc101 = require('../src/core/customerCreate');
+    const t101 = (en, hi) => hi || en;
+    const teamWas = { ...config.creation.team };
+    config.creation.team['918741835695'] = 'Surender';
+    try {
+      for (const said of ['gst number not available', 'gst number nahi hai customer ke pas', 'not available', 'bina gst kar do']) {
+        const CH = 'sim-918741835695-' + said.length;
+        cc101.cancel(CH);
+        cc101.start(CH, '918741835695', t101, { forSomeoneElse: true });
+        await cc101.answer(CH, {}, '8955215170', t101);
+        const r = await cc101.answer(CH, {}, said, t101);
+        check(`"${said}" at the GST question is taken as no GST (goes for the GST review)`, Boolean(r) && (r.review === true || /verify|bina GST/i.test(r.reply || '')), JSON.stringify(r && { reply: r.reply, review: r.review }));
+        cc101.cancel(CH);
+      }
+      const CH2 = 'sim-918741835695-x';
+      cc101.cancel(CH2);
+      cc101.start(CH2, '918741835695', t101, { forSomeoneElse: true });
+      await cc101.answer(CH2, {}, '8955215170', t101);
+      check('a real question at the GST step is still left aside ("brake pad available hai kya")', (await cc101.answer(CH2, {}, 'brake pad available hai kya', t101)) === null);
+      cc101.cancel(CH2);
+    } finally {
+      config.creation.team = teamWas;
+    }
+  }
+
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

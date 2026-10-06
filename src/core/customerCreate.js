@@ -231,7 +231,8 @@ const FIELDS = [
   {
     key: 'businessType',
     req: true,
-    ask: ['Business type? (retailer / wholesaler / garage / fleet)', 'Business type? (retailer / wholesaler / garage / fleet)'],
+    // The category the founder reads on every new account (6 Oct).
+    ask: ['Business type? (retailer / wholesaler / workshop / mechanic / fleet)', 'Business type? (retailer / wholesaler / workshop / mechanic / fleet)'],
   },
   {
     key: 'contactPerson',

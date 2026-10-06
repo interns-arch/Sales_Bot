@@ -4207,7 +4207,30 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         store.log(this.key, `${decision.requestId}: home branch not checked: ${String((e && e.message) || e).slice(0, 80)}`);
       }
       approvalLog.record({ kind: 'account', id: decision.requestId, event: 'approved', by: who, username: account.username, odooPartner: odoo.partnerId || null, ...approvalLog.accountFacts(req.answers) });
-      await this.tellAccountDecision(m, `✅ New customer *${req.answers.name || req.answers.phone}* (${decision.requestId}) — approved by ${who}, account ${account.username} is open.${req.byName ? ' Opened by ' + req.byName + '.' : ''} The customer${req.byName ? ' and the agent have' : ' has'} been told.`);
+      // WHO, WHERE AND WHAT KIND, at a glance (founder, 6 Oct: "Allahabad
+      // automobile is opened asked by whom I should also know that, plus
+      // customer kaunse city se hai? Aur category kya hai?").
+      {
+        const a = req.answers;
+        const agentPhone = a.createdByPhone ? ' (+' + String(a.createdByPhone).replace(/^\+/, '') + ')' : '';
+        const place = [a.city, a.state].filter(Boolean).join(', ');
+        await this.tellAccountDecision(
+          m,
+          [
+            `✅ *New customer: ${a.name || a.phone}* (${decision.requestId})`,
+            `Opened by: ${req.byName ? req.byName + agentPhone : 'the customer themselves'}`,
+            `Approved by: ${who}`,
+            place ? `City: ${place}` : null,
+            a.businessType ? `Category: ${a.businessType}` : null,
+            `Mobile: +${String(a.phone || '').replace(/^\+/, '')}${a.contactPerson ? ' · ' + a.contactPerson : ''}`,
+            a.gstNo ? `GST: ${a.gstNo}` : 'GST: none',
+            `Account: ${account.username}`,
+            `The customer${req.byName ? ' and the agent have' : ' has'} been told.`,
+          ]
+            .filter(Boolean)
+            .join('\n'),
+        );
+      }
       return reply(t(`Done — ${req.answers.name} is open (${account.username}).`, `Ho gaya — ${req.answers.name} ka account khul gaya (${account.username}).`) + branchNote + odooNote);
     } catch (e) {
       // The request STAYS parked: a failed create is worth another try, and

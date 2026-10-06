@@ -46,6 +46,43 @@ function looksValid(gstin) {
   return GSTIN_RE.test(String(gstin || '').replace(/\s/g, '').toUpperCase());
 }
 
+// The GSTIN's last character is a check digit over the first 14 (base 36,
+// weights 1,2,1,2…). -> true when it matches.
+const ALNUM = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+function checksumOk(g) {
+  if (!/^[0-9A-Z]{15}$/.test(g)) return false;
+  let sum = 0;
+  for (let i = 0; i < 14; i++) {
+    const p = ALNUM.indexOf(g[i]) * ((i % 2) + 1);
+    sum += Math.floor(p / 36) + (p % 36);
+  }
+  return ALNUM[(36 - (sum % 36)) % 36] === g[14];
+}
+
+// A ZERO FOR AN O (6 Oct, live, Ronak: "09C0YPS3661H1Z1" twice, told "ye GST
+// number theek nahi lag raha" both times — it is 09COYPS3661H1Z1, CHAUDHARY
+// MOTORS, verified the day before). Letters and digits that look alike are
+// swapped back where the GSTIN's shape says which one belongs: 2 digits of
+// state, 5 PAN letters, 4 digits, a letter, one more, Z, the check. Taken
+// only when the check digit then agrees — so a guess is never kept.
+// -> the corrected GSTIN, or null when there is nothing safe to correct.
+const TO_LETTER = { 0: 'O', 1: 'I', 2: 'Z', 5: 'S', 6: 'G', 8: 'B' };
+const TO_DIGIT = { O: '0', Q: '0', D: '0', I: '1', L: '1', Z: '2', S: '5', G: '6', B: '8' };
+const SHAPE = 'DDLLLLLDDDDLAZA'; // D digit, L letter, A either, Z the letter Z
+function repair(gstin) {
+  const g = String(gstin || '').replace(/[\s\-./]/g, '').toUpperCase();
+  if (g.length !== 15) return null;
+  if (looksValid(g)) return null;
+  const out = [...g].map((c, i) => {
+    const want = SHAPE[i];
+    if (want === 'D' && !/[0-9]/.test(c)) return TO_DIGIT[c] || c;
+    if (want === 'L' && !/[A-Z]/.test(c)) return TO_LETTER[c] || c;
+    if (want === 'Z' && c === '2') return 'Z';
+    return c;
+  }).join('');
+  return looksValid(out) && checksumOk(out) ? out : null;
+}
+
 function stateOf(code, gstin) {
   const c = String(code || String(gstin || '').slice(0, 2)).padStart(2, '0');
   return STATES[c] || STATES[String(Number(c))] || null;
@@ -90,7 +127,8 @@ const cache = require('../core/chatState').slot('gst.lookups'); // gstin -> { at
 const CACHE_MS = 24 * 60 * 60 * 1000;
 
 async function lookup(gstin) {
-  const g = String(gstin || '').replace(/\s/g, '').toUpperCase();
+  const raw = String(gstin || '').replace(/\s/g, '').toUpperCase();
+  const g = repair(raw) || raw; // a 0 typed for an O, and the like
   if (!looksValid(g)) return { error: 'shape' };
   if (!enabled()) return null;
   const kept = cache.get(g);
@@ -178,4 +216,4 @@ async function readFromImage(base64, mediaType) {
   return { gstin: raw };
 }
 
-module.exports = { lookup, looksValid, isLive, describe, enabled, readFromImage, GSTIN_RE, _readGst: readGst };
+module.exports = { lookup, looksValid, repair, checksumOk, isLive, describe, enabled, readFromImage, GSTIN_RE, _readGst: readGst };

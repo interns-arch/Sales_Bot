@@ -1122,6 +1122,13 @@ async function refuseIfTaken(form, field, value, t) {
 
 async function fillFromGst(form, gstin, t) {
   const gst = require('../integrations/gst');
+  // A zero typed for an O, a 1 for an I (6 Oct, live): put right when the
+  // GSTIN's own check digit confirms it (integrations/gst.repair).
+  const fixed = gst.repair(gstin);
+  if (fixed) {
+    store.log('create', `${form.chatId}: GSTIN ${gstin} read as ${fixed} (look-alike characters; check digit agrees)`);
+    gstin = fixed;
+  }
   form.answers._lastGst = gstin;
 
   // ALREADY A CUSTOMER? Asked of the portal BEFORE the GST register, because

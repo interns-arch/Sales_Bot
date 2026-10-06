@@ -121,10 +121,21 @@ async function ourSources(phrase, vehicle) {
   const recalled = await partsIndex.recall(phrase).catch(() => null);
   if (recalled && recalled.partNo) return one(recalled.partNo, recalled.name, 'answered before in other words');
 
+  // NEAR IS NOT THE SAME AS RIGHT (founder, 6 Oct: "when i search eco 20w40
+  // 900ml bot not web search and show diffrent part no"). The index's closest
+  // rows for "Take off 4T eco 20w40 900ml" were a car-care kit and Veedol
+  // oils, and the hunt stopped there as "options". Rows count as options only
+  // when their names fit what was asked; otherwise the web is asked, and they
+  // are kept to show only if the web finds nothing.
+  const close = [];
   if (partsIndex.enabled()) {
     const hit = await partsIndex.find(phrase).catch(() => null);
     if (hit && hit.partNo) return one(hit.partNo, hit.name, 'catalogue index');
-    if (hit && (hit.candidates || []).length) return many(hit.candidates, 'catalogue index');
+    if (hit && (hit.candidates || []).length) {
+      const fitting = hit.candidates.filter((r) => fits(phrase, r));
+      if (fitting.length) return many(fitting, 'catalogue index');
+      close.push(...hit.candidates.slice(0, 5).map((r) => ({ partNo: r.partNo || r.part_no, name: r.name || null, how: 'catalogue index, a near match' })));
+    }
   }
 
   // The portal matches every extra word literally: the car's name, not its
@@ -137,8 +148,28 @@ async function ourSources(phrase, vehicle) {
   const byName = await availability.byName(asked).catch(() => null);
   const rows = (byName && byName.top) || [];
   if (rows.length === 1 && availability.matchTrustworthy(asked, rows[0])) return one(rows[0].partNo, rows[0].name, 'portal catalogue');
-  if (rows.length) return many(rows, 'portal catalogue');
-  return { confidence: 'none', candidates: [] };
+  const fittingRows = rows.filter((r) => fits(phrase, r));
+  if (fittingRows.length) return many(fittingRows, 'portal catalogue');
+  for (const r of rows.slice(0, 5)) if (!close.some((c) => c.partNo === r.partNo)) close.push({ partNo: r.partNo, name: r.name || null, how: 'portal catalogue, a near match' });
+  return { confidence: 'none', candidates: [], close: close.slice(0, 5) };
+}
+
+// Does this catalogue row's name fit what was asked? At least 60% of the
+// words that name something ("takeoff", "eco", "20w40", "900ml" — not "ka",
+// "chahiye", "pcs") appear in its name, number or brand; dealers spell by ear,
+// so the first four letters are enough ("cartend" / "cartrends").
+function fits(asked, row) {
+  const availability = require('./availability');
+  const theirs = [...new Set(availability.distinctiveWords(asked))];
+  if (!theirs.length) return true;
+  const have = String([row.name, row.partNo || row.part_no, row.brand, row.fitment].filter(Boolean).join(' '))
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .split(' ')
+    .filter(Boolean);
+  const joined = have.join('');
+  const hit = theirs.filter((w) => have.some((h) => h === w || (h.length >= 4 && w.length >= 4 && h.slice(0, 4) === w.slice(0, 4))) || (w.length >= 4 && joined.includes(w)));
+  return hit.length / theirs.length >= 0.6;
 }
 
 // ---------------------------------------------------------------- the web

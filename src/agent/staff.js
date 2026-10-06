@@ -58,6 +58,7 @@ WHAT YOU SAY
 - The desk's words are FACTS for you, not your reply. Say it in your own words, short, in the staff member's language (Hinglish to Hinglish, English to English). Keep every number exactly as the desk gave it: order numbers, amounts, part numbers, quantities, dates, GST numbers, rule numbers. Never make up a figure, a status or an order number; never say something was done that the desk did not do.
 - If the desk asked a question, ask it — clearly, one question — and nothing else.
 - A file (a ledger or invoice PDF) has gone to them ONLY when desk returns it in filesSent. "Sending the ledger…" in deskSaid is not a file sent: if filesSent is empty, no file went — give what the desk said instead (the balance, the reason), and never say "bhej diya".
+- EVERY PART is written with its part number AND its name as the desk or find_part gives them — "21636P6P00 — Veedol Take Off 4T 20W40 900ml"; options as a numbered list, one per line.
 - STOCK: they are our own staff, so give the desk's stock numbers as they are — "stock: 45", "8 stock mein abhi, baaki 12 mangwane padenge — ETA 7 din". When they named a quantity, answer it at once: how many we have now and how many are to come, and when. Never answer "jitne chahiye mil jayenge" without the numbers.
 - A price on a part line ("16510M65L10 x2 — Rs.106 (MRP Rs.120 - 12% discount)") is PER PIECE. Never call it a total and never add, multiply or total anything yourself.
 - Respectful and warm, like a helpful colleague: "ji", "sir" where natural; never curt. No filler, no sign-off.
@@ -253,8 +254,14 @@ async function handle(bot, m) {
     store.log('staff-agent', `${m.from}: reply NOT sent — it says an account was created, and the desk never said so: "${reply.slice(0, 100)}"`);
     return { handled: false, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
   }
-  // A figure in the reply that the desk never said is one the model made up.
-  if (reply && inventedFigure(reply, c.run.said, m.body)) {
+  // A figure in the reply that no tool gave is one the model made up. The
+  // part search and the vehicle lookup are tools too (6 Oct, live: the part
+  // numbers find_part gave for "Take off 4T eco 20w40" were refused as
+  // invented, and Shubham got "aapke order mein nahi mila" instead).
+  const toolSaid = msgs
+    .filter((x) => (x.getType ? x.getType() : '') === 'tool')
+    .map((x) => (typeof x.content === 'string' ? x.content : JSON.stringify(x.content || '')));
+  if (reply && inventedFigure(reply, [...c.run.said, ...toolSaid], m.body)) {
     store.log('staff-agent', `${m.from}: reply NOT sent — it has a number the desk never gave: "${reply.slice(0, 100)}"`);
     return { handled: false, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
   }

@@ -401,6 +401,16 @@ function priceOf(line) {
   return '';
 }
 
+// " · Veedol Take Off 4T 20W40 900ml" — the catalogue's name, when it says
+// more than the number already shown; '' otherwise.
+function partName(line, shown) {
+  const n = String(line.name || line.description || '').replace(/\s+/g, ' ').trim();
+  if (!n) return '';
+  const norm = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (norm(n) === norm(shown) || norm(n) === norm(line.partNo)) return '';
+  return ' · ' + n.slice(0, 70);
+}
+
 function describe(line, chatId) {
   const t = lang.for(chatId);
   const name = displayName(line);
@@ -408,7 +418,7 @@ function describe(line, chatId) {
   if (line.source === 'unidentified')
     return `${name} - ` + t('confirming the exact part, will get back to you', 'exact part confirm karke batata hoon');
   // Founder's rule for a not-in-stock item: never say no, say when.
-  if (line.source === 'unavailable') return `${name} - on order, ETA = ${config.onOrderEtaDays} days`;
+  if (line.source === 'unavailable') return `${name} - on order, ETA = ${config.onOrderEtaDays} days` + partName(line, name);
   // THE PRICE, WITHOUT BEING ASKED — but only a price that is theirs.
   //
   // The portal prices against an ACCOUNT. When it knows this customer it
@@ -425,6 +435,10 @@ function describe(line, chatId) {
   // this much Qty and This much I will procure in coming days").
   const have = Math.max(0, Math.floor(Number(line.available) || 0));
   const want = Math.max(1, Math.floor(Number(line.qty) || 1));
+  // The part's NAME with its number (founder, 6 Oct: "also add part number
+  // with part name") — at the end, so the number and quantity that lead the
+  // line are what a swipe-reply onto it reads.
+  const what = partName(line, name);
   if (line.partial) {
     const now = Math.min(have, want);
     return (
@@ -432,13 +446,14 @@ function describe(line, chatId) {
       t(
         `${now} in stock now${price}, ${want - now} to procure — ETA ${config.onOrderEtaDays} days`,
         `${now} stock mein abhi${price}, baaki ${want - now} mangwane padenge — ETA ${config.onOrderEtaDays} din`,
-      )
+      ) +
+      what
     );
   }
   // The asked quantity leads, as on the short line: a swipe-reply onto this
   // list reads each part's quantity from it.
   const asked = line.qty ? ` x${want}` : '';
-  return `${name}${asked} - ` + t(`available${price}${have ? ` (stock: ${have})` : ''}`, `hai${price}${have ? ` (stock: ${have})` : ''}`);
+  return `${name}${asked} - ` + t(`available${price}${have ? ` (stock: ${have})` : ''}`, `hai${price}${have ? ` (stock: ${have})` : ''}`) + what;
 }
 
 module.exports = {

@@ -8662,6 +8662,48 @@ async function main() {
     check('several parts back for one chat go in ONE message, a line each', toCh2.length === 1 && ['MULTI1', 'MULTI2', 'MULTI3'].every((pn) => toCh2[0].text.includes(pn)), JSON.stringify(sent102));
   }
 
+  // 6 Oct, live: Arun Sir's bare "ok" under the request just sent to him got
+  // "6 requests are waiting — which one?" and nothing was approved.
+  console.log('\n[103] a bare "ok" answers the request last put in front of the approver; "2" picks from the list');
+  {
+    const dw = require('../src/core/deliveryWatch');
+    const APPR = '919000000103';
+    const opWas = customer.openApprovals;
+    const mayWas = customer.mayDecide;
+    const isApprWas = require('../src/core/customerCreate').isApprover;
+    const decided = [];
+    const decWas = customer.decideDiscount;
+    let open = ['DSC-A103', 'DSC-B103', 'DSC-C103'];
+    customer.openApprovals = () => open.slice();
+    customer.mayDecide = () => true;
+    require('../src/core/customerCreate').isApprover = (p) => store.normPhone(p) === APPR || isApprWas(p);
+    customer.decideDiscount = async (m, d, reply) => { decided.push(d.requestId + (d.yes ? ':ok' : ':no')); open = open.filter((x) => x !== d.requestId); return reply('done ' + d.requestId); };
+    const say = (body) => customer.transport.injectIncoming({ id: 'wamid.q103-' + Math.random().toString(36).slice(2), from: APPR, chatId: 'sim-' + APPR, isGroup: false, body, mediaType: 'text' });
+    try {
+      dw.track('wamid.x103', { ref: 'DSC-B103', to: APPR });
+      customer.transport.outbox.length = 0;
+      await say('ok');
+      check('"ok" with three waiting decides the one last sent to them', decided[0] === 'DSC-B103:ok', JSON.stringify(decided));
+      check('...and the next one waiting is shown to them straight away', customer.transport.outbox.some((o) => /Agla|Next/.test(o.text || '')), JSON.stringify(customer.transport.outbox.map((o) => (o.text || '').slice(0, 40))));
+      // The next one shown is now the last sent: "ok" again decides it.
+      await say('ok');
+      check('"ok" again decides the one just shown', decided.length === 2 && decided[1] !== 'DSC-B103:ok', JSON.stringify(decided));
+      // With nothing recently sent, the list is numbered and "1" picks.
+      open = ['DSC-D103', 'DSC-E103'];
+      require('../src/core/chatState').slot('delivery.lastRequestSent').delete(APPR);
+      customer.transport.outbox.length = 0;
+      await say('ok');
+      check('nothing sent recently: the list is numbered', /1\. .*DSC-D103/.test(customer.transport.outbox.map((o) => o.text || '').join('\n')), customer.transport.outbox.map((o) => o.text || '').join('\n'));
+      await say('2');
+      check('..."2" decides the second one', decided.includes('DSC-E103:ok'), JSON.stringify(decided));
+    } finally {
+      customer.openApprovals = opWas;
+      customer.mayDecide = mayWas;
+      customer.decideDiscount = decWas;
+      require('../src/core/customerCreate').isApprover = isApprWas;
+    }
+  }
+
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

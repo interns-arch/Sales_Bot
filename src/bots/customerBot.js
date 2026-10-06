@@ -99,6 +99,8 @@ const pendingCancel = require('../core/chatState').slot('cancelAsk');
 // question are read as the answer to it. Any other message means they have
 // moved on, and the question is dropped.
 const createAsk = require('../core/chatState').slot('createAsk');
+// The numbered "which one?" list put to an approver: their "1", "2" picks from it.
+const pickLists = require('../core/chatState').slot('approvals.pickList'); // approver phone -> { at, ids, yes }
 // Everything a chat remembers about the work in hand, all keyed on the chat:
 // cleared when a staff member says hi (freshStaffStart).
 const FRESH_SLOTS = [
@@ -869,25 +871,46 @@ class CustomerBot {
         // DSC-OCDJ got "koi order pending nahi hai"). Swiped onto a request,
         // it decides that one; typed on its own, it decides the request only
         // when exactly one is open - with several, it asks which.
+        const open = this.openApprovals().filter((id) => this.mayDecide(id, m.from));
+        const decideOne = async (d, why) => {
+          store.log(this.key, `"${text}" from ${m.from}: ${why} - ${d.requestId} taken as ${d.yes ? 'OK' : 'NO'}`);
+          pickLists.delete(store.normPhone(m.from));
+          const out = /^DSC-/.test(d.requestId)
+            ? await this.decideDiscount(m, d, reply, t)
+            : /^ORD-/.test(d.requestId)
+              ? await this.decideOrder(m, d, reply, t)
+              : await this.decideNewCustomer(m, d, reply, t);
+          // THE NEXT ONE, straight away: "ok", "ok", "ok" goes through them all.
+          await this.showNextPending(m, t).catch(() => null);
+          return out;
+        };
+        // "1", "2" ... answering the numbered "which one?" list.
+        const num = text.match(/^\s*(\d{1,2})\s*$/);
+        const listed = pickLists.get(store.normPhone(m.from));
+        if (num && listed && Date.now() - listed.at < 30 * 60 * 1000) {
+          const id = listed.ids[Number(num[1]) - 1];
+          if (id && open.includes(id)) return decideOne({ yes: listed.yes, requestId: id }, `picked no. ${num[1]} from the list`);
+        }
         const bare = customerCreate.readBareDecision(text);
         if (bare) {
           const swiped = m.contextId && customerCreate.requestForMessage(m.contextId);
           // A new customer is not theirs to decide unless they are a customer approver.
-          const open = this.openApprovals().filter((id) => this.mayDecide(id, m.from));
-          const pick = swiped && open.includes(swiped) ? [swiped] : open;
-          if (pick.length === 1) {
-            store.log(this.key, `"${text}" from ${m.from}: the only open request is ${pick[0]} - taken as ${bare.yes ? 'OK' : 'NO'}`);
-            const d = { yes: bare.yes, requestId: pick[0] };
-            if (/^DSC-/.test(d.requestId)) return this.decideDiscount(m, d, reply, t);
-            if (/^ORD-/.test(d.requestId)) return this.decideOrder(m, d, reply, t);
-            return this.decideNewCustomer(m, d, reply, t);
-          }
+          let pick = swiped && open.includes(swiped) ? [swiped] : open;
+          // A BARE "ok" ANSWERS THE REQUEST JUST PUT IN FRONT OF THEM (6 Oct,
+          // live: Arun Sir's "ok" under Mohit Auto Bike Point's request got "6
+          // requests are waiting — which one?", and nothing was approved).
           if (pick.length > 1) {
+            const last = deliveryWatch.lastRequestSentTo(m.from);
+            if (last && open.includes(last.ref) && Date.now() - last.at < 30 * 60 * 1000) pick = [last.ref];
+          }
+          if (pick.length === 1) return decideOne({ yes: bare.yes, requestId: pick[0] }, swiped ? 'swiped onto it' : open.length === 1 ? 'the only open request' : 'the request last sent to them');
+          if (pick.length > 1) {
+            pickLists.set(store.normPhone(m.from), { at: Date.now(), ids: pick, yes: bare.yes });
             const w = bare.yes ? 'OK' : 'NO';
             return reply(
               t(
-                `${pick.length} requests are waiting — which one? Reply with its number:\n${pick.map((id) => `*${w} ${id}*`).join('\n')}`,
-                `${pick.length} request pending hain — kaunsa? Number ke saath bhejiye:\n${pick.map((id) => `*${w} ${id}*`).join('\n')}`,
+                `${pick.length} requests are waiting — which one? Reply with its number (1, 2 …):\n${pick.map((id, i) => `${i + 1}. ${this.approvalLabel(id)} — *${w} ${id}*`).join('\n')}`,
+                `${pick.length} request pending hain — kaunsa? Number bhejiye (1, 2 …):\n${pick.map((id, i) => `${i + 1}. ${this.approvalLabel(id)} — *${w} ${id}*`).join('\n')}`,
               ),
             );
           }
@@ -4978,6 +5001,50 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     }
     for (const o of store.orders()) if (o.status === 'approval' && fresh(o.approvalAskedAt)) ids.push(String(o.id).toUpperCase());
     return [...new Set(ids)];
+  }
+
+  // One line naming a request, for the "which one?" list.
+  approvalLabel(id) {
+    const rid = String(id || '').toUpperCase();
+    if (/^WA-/.test(rid)) {
+      const p = customerCreate.parked(rid);
+      const a = (p && p.answers) || {};
+      return (a.kind === 'gst-review' ? 'GST waiver: ' : 'New customer: ') + (a.name || a.phone || rid);
+    }
+    if (/^DSC-/.test(rid)) {
+      const r = discountSetup.find(rid);
+      const who = r && r.customer && (r.customer.name || r.customer);
+      const part = r && r.rule && r.rule.target;
+      return 'Discount: ' + [typeof who === 'string' ? who : null, part, r && r.rule && r.rule.value != null ? r.rule.value + '%' : null].filter(Boolean).join(' · ');
+    }
+    if (/^ORD-/.test(rid)) {
+      const o = store.orders().find((x) => String(x.id).toUpperCase() === rid);
+      return 'Order: ' + ((o && o.portalCustomer && o.portalCustomer.name) || rid);
+    }
+    return rid;
+  }
+
+  // AFTER A DECISION, THE NEXT ONE WAITING ON THIS APPROVER, in full — so a
+  // bare "ok" answers it in turn (deliveryWatch remembers it was put in front
+  // of them).
+  async showNextPending(m, t) {
+    const open = this.openApprovals().filter((id) => this.mayDecide(id, m.from));
+    if (!open.length) return false;
+    const id = open[0];
+    let body = null;
+    if (/^WA-/.test(id)) {
+      const p = customerCreate.parked(id);
+      if (p) body = customerCreate.summary(p, t);
+    } else if (/^DSC-/.test(id)) {
+      const r = discountSetup.find(id);
+      if (r) body = discountSetup.approvalText(r);
+    }
+    if (!body) body = this.approvalLabel(id) + `\n\n*OK ${id}* / *NO ${id}*`;
+    const head = t(`Next (${open.length} waiting):`, `Agla (${open.length} pending):`);
+    const sentId = await this.transport.sendText(m.from, head + '\n\n' + body);
+    deliveryWatch.track(sentId, { ref: id, to: m.from });
+    customerCreate.noteSummary(sentId, id);
+    return true;
   }
 
   // track = { ref, requesterChat }: an approval request, watched for delivery

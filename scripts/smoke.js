@@ -8543,6 +8543,37 @@ async function main() {
     }
   }
 
+  // Founder, 6 Oct: "only send remainder whos chat with bot in 24 hour" — free
+  // inside WhatsApp's window, and no paid template for a reminder.
+  console.log('\n[98] payment reminders go only to customers who wrote in the last 24 hours — no template');
+  {
+    const rem98 = require('../src/core/collectionReminders');
+    const esc98 = require('../src/core/escalation');
+    const odoo98 = require('../src/integrations/odoo');
+    const enabledWas = odoo98.enabled;
+    odoo98.enabled = () => true;
+    const TALKED = '919811000981';
+    const QUIET = '919811000982';
+    esc98.noteInbound(TALKED);
+    const sent98 = [];
+    const bot98 = {
+      transport: {
+        sendTemplate: async (to) => { sent98.push({ to, template: true }); },
+        sendToChat: async (to, text) => { sent98.push({ to, text }); return 'wamid.r98'; },
+        sendText: async (to, text) => { sent98.push({ to, text }); return 'wamid.r98a'; },
+        sendImage: async () => 'wamid.r98i',
+      },
+    };
+    const row = (name, phone, inv) => ({ name, phone, accountId: 1, collectionDays: 15, collectDate: '2026-10-08', invoices: [{ name: inv, date: '2026-09-23', pending: 1000 }], dueAmount: 1000, chequeAmount: 0, totalDue: 1000 });
+    try {
+      const out = await rem98.run(bot98, { list: [row('Talked Motors', TALKED, 'INV/98/1'), row('Quiet Motors', QUIET, 'INV/98/2')] });
+      check('a customer who wrote in the last 24 hours gets the reminder', out.sent.some((r) => r.phone === TALKED) && sent98.some((x) => String(x.to).includes(TALKED) && /yaad|reminder/i.test(x.text || '')), JSON.stringify(out.sent.map((r) => r.name)));
+      check('...one who did not is skipped, and no paid template goes to anyone for it', out.skipped.some((r) => r.phone === QUIET && /24h/.test(r.why)) && !sent98.some((x) => String(x.to).includes(QUIET)) && !sent98.some((x) => x.template && (String(x.to).includes(TALKED) || String(x.to).includes(QUIET))), JSON.stringify(sent98.map((x) => x.to)));
+    } finally {
+      odoo98.enabled = enabledWas;
+    }
+  }
+
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

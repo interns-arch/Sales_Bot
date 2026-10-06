@@ -19,6 +19,32 @@ const sent = chatState.slot('reminders.sent'); // "<invoice>|<collection date>" 
 // customer pays on the due date or a few days after it.
 const REMINDED_FOR_MS = 7 * 24 * 60 * 60 * 1000;
 const byPhone = chatState.slot('reminders.byPhone', { maxAgeMs: REMINDED_FOR_MS }); // phone -> { name, accountId, dueAmount, totalDue, collectDate, invoices, at }
+// ONLY TO A CUSTOMER WHO HAS WRITTEN TO US IN THE LAST DAY (founder, 6 Oct:
+// "only send remainder whos chat with bot in 24 hour"). Inside WhatsApp's
+// 24-hour window a plain message is free; outside it only a paid template
+// gets through, and no template is sent for a reminder. 23 hours, not 24, so
+// a send that takes a moment never lands just past the window.
+const FREE_WINDOW_MS = 23 * 60 * 60 * 1000;
+const NO_WINDOW = 'has not written to us in 24h (no paid template sent)';
+function chattedRecently(phone, now = Date.now()) {
+  const p = store.normPhone(phone);
+  if (!p) return false;
+  const escalation = require('./escalation');
+  if (escalation.windowOpen && escalation.windowOpen(p)) return true;
+  // The in-memory note is empty after a restart: the chat log remembers.
+  try {
+    const last = require('./chatLog')
+      .messages(p, { limit: 200 })
+      .filter((e) => e.dir === 'in')
+      .map((e) => Date.parse(e.at))
+      .filter(Boolean)
+      .pop();
+    return Boolean(last && now - last < FREE_WINDOW_MS);
+  } catch (_) {
+    return false;
+  }
+}
+
 function reminderFor(phone) {
   const r = phone ? byPhone.get(store.normPhone(phone)) : null;
   return r && Date.now() - r.at < REMINDED_FOR_MS ? r : null;
@@ -165,6 +191,10 @@ async function run(bot, { dryRun = false, now = new Date(), list: given = null }
       skipped.push({ ...r, why: 'daily cap reached' });
       continue;
     }
+    if (!chattedRecently(p)) {
+      skipped.push({ ...r, why: NO_WINDOW });
+      continue;
+    }
     if (dryRun) {
       done.push(r);
       continue;
@@ -172,14 +202,7 @@ async function run(bot, { dryRun = false, now = new Date(), list: given = null }
     const chatId = r.phone + '@cloud';
     const t = lang.for(chatId);
     try {
-      // Outside the 24h window only a template is delivered: its one line
-      // carries the reminder on its own.
-      await escalation.ensureWindow(
-        bot.transport,
-        r.phone,
-        `${rs(r.dueAmount)} due on ${pretty(r.collectDate)} — a gentle payment reminder from Cartrends. Thank you!`,
-        r.invoices[0].name,
-      );
+      // Their 24h window is open (checked above): a plain message, free.
       const text = message(r, t);
       const id = await bot.transport.sendToChat(chatId, text);
       if (bot.recordOutgoing) bot.recordOutgoing(chatId, id, text);
@@ -194,14 +217,17 @@ async function run(bot, { dryRun = false, now = new Date(), list: given = null }
     }
   }
   // The admins: who was reminded.
-  if (!dryRun && (done.length || skipped.some((s) => s.why !== 'already reminded'))) {
+  if (!dryRun && (done.length || skipped.some((s) => s.why !== 'already reminded' && s.why !== NO_WINDOW))) {
     const total = done.reduce((s, r) => s + r.dueAmount, 0);
+    const quiet = skipped.filter((s) => s.why === NO_WINDOW);
+    const failed = skipped.filter((s) => s.why !== 'already reminded' && s.why !== NO_WINDOW);
     const text = [
       `🔔 *Payment reminders* — due ${pretty(addDays(ymd(now), 2))}`,
       `Sent: ${done.length} customer(s), ${rs(total)}`,
       ...done.slice(0, 25).map((r) => `• ${r.name} — ${rs(r.dueAmount)}`),
       done.length > 25 ? `…and ${done.length - 25} more` : null,
-      skipped.filter((s) => s.why !== 'already reminded').length ? `Not sent: ${skipped.filter((s) => s.why !== 'already reminded').map((s) => s.name + ' (' + s.why + ')').slice(0, 10).join('; ')}` : null,
+      quiet.length ? `Not sent (not chatted with the bot in 24h, kept free): ${quiet.length} customer(s), ${rs(quiet.reduce((s, r) => s + r.dueAmount, 0))}` : null,
+      failed.length ? `Not sent: ${failed.map((s) => s.name + ' (' + s.why + ')').slice(0, 10).join('; ')}` : null,
     ]
       .filter(Boolean)
       .join('\n');
@@ -218,4 +244,4 @@ async function run(bot, { dryRun = false, now = new Date(), list: given = null }
   return { target: addDays(ymd(now), 2), sent: done, skipped };
 }
 
-module.exports = { run, dueSoon, message, reminderFor, byPhone };
+module.exports = { run, dueSoon, message, reminderFor, byPhone, chattedRecently };

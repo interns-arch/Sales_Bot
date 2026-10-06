@@ -80,7 +80,8 @@
   const q = new URLSearchParams(location.search).get('key');
   if (q) { key = q; try { localStorage.setItem('dashKey', q); } catch (_) {} history.replaceState(null, '', location.pathname); }
 
-  let data = null, tab = 'customers', filter = 'all', search = '', open = new Set();
+  // `searchTyped` is the box exactly as typed (spaces too); `search` is what filters.
+  let data = null, tab = 'customers', filter = 'all', search = '', searchTyped = '', open = new Set();
 
   // DATE FILTER (founder, 28 Sep): every tab, the cards and the downloads show
   // only what happened in the range picked. The day a row belongs to is the
@@ -377,7 +378,7 @@
     const down = Object.entries(data.sources || {}).filter(([, v]) => v !== 'ok');
     const warn = down.length ? `<div class="panel" style="padding:10px 14px;margin-bottom:12px;border-color:var(--wait)"><span class="pill wait">Portal</span> ${down.map(([k, v]) => `${esc(k)}: ${esc(v)}`).join(' · ')} — showing the bot's own record for these.</div>` : '';
     app.innerHTML = warn + cards +
-      `<div class="bar">${tabs}<input type="search" id="q" placeholder="Search name, phone, GSTIN, order, agent…" value="${esc(search)}" /></div>
+      `<div class="bar">${tabs}<input type="search" id="q" placeholder="Search name, phone, GSTIN, order, agent…" value="${esc(searchTyped)}" /></div>
        ${dates}${perDay}
        <div class="bar">${chips}<span style="flex:1"></span>
          <button class="dl" id="dl1" title="Every field of the rows shown below, as an Excel file">⬇ Download Excel (${list.length})</button>
@@ -400,7 +401,9 @@
     const byF = document.getElementById('byF');
     if (byF) byF.onchange = () => { byField = byF.value; saveRange(); render(); };
     const qi = document.getElementById('q');
-    qi.oninput = () => { search = qi.value.trim().toLowerCase(); const pos = qi.selectionStart; render(); const n = document.getElementById('q'); n.focus(); n.setSelectionRange(pos, pos); };
+    // The box keeps what was typed — a space included (6 Oct: trimming it here and
+    // redrawing the box with the trimmed text ate every space as it was typed).
+    qi.oninput = () => { searchTyped = qi.value; search = qi.value.trim().toLowerCase(); const pos = qi.selectionStart; render(); const n = document.getElementById('q'); n.focus(); n.setSelectionRange(pos, pos); };
     document.getElementById('dl1').onclick = () => download(tab, list, filter).catch((e) => alert('Could not make the Excel file: ' + e.message));
     document.getElementById('dlAll').onclick = () => downloadAll().catch((e) => alert('Could not make the Excel file: ' + e.message));
   }

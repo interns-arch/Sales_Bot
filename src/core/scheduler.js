@@ -58,6 +58,14 @@ function start({ bots, admin }) {
     schedule(config.reminderTime, () => require('./collectionReminders').run(bots.customer), 'payment reminders');
   }
 
+  // 11 am and 5 pm: a part that was short or not in stock when someone asked,
+  // and has come in since — they are told (core/restockWatch).
+  if (bots && bots.customer) {
+    for (const hhmm of config.restockTimes || []) {
+      if (/^\d{1,2}:\d{2}$/.test(hhmm)) schedule(hhmm, () => require('./restockWatch').run(bots.customer), 'back-in-stock alerts');
+    }
+  }
+
   if (!config.enableExtraBots) return;
 
   // ---- parked roles ----

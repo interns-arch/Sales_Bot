@@ -419,15 +419,26 @@ function describe(line, chatId) {
   // nobody who was asking. MRP is public and is theirs to see; that account's
   // discount is not.
   const price = priceOf(line);
-  if (line.partial)
+  // THE NUMBERS, for our own staff — this text is the desk's, and customers
+  // are answered by the agent with its own rule (founder, 6 Oct: "It should
+  // tell me how many pieces Cartrends has in stock immediately ... I have
+  // this much Qty and This much I will procure in coming days").
+  const have = Math.max(0, Math.floor(Number(line.available) || 0));
+  const want = Math.max(1, Math.floor(Number(line.qty) || 1));
+  if (line.partial) {
+    const now = Math.min(have, want);
     return (
-      `${name} - ` +
+      `${name} x${want} - ` +
       t(
-        `part now${price}, rest ETA = ${config.onOrderEtaDays} days`,
-        `kuch abhi${price}, baaki ETA = ${config.onOrderEtaDays} days`,
+        `${now} in stock now${price}, ${want - now} to procure — ETA ${config.onOrderEtaDays} days`,
+        `${now} stock mein abhi${price}, baaki ${want - now} mangwane padenge — ETA ${config.onOrderEtaDays} din`,
       )
     );
-  return `${name} - ` + t(`available${price}`, `hai${price}`);
+  }
+  // The asked quantity leads, as on the short line: a swipe-reply onto this
+  // list reads each part's quantity from it.
+  const asked = line.qty ? ` x${want}` : '';
+  return `${name}${asked} - ` + t(`available${price}${have ? ` (stock: ${have})` : ''}`, `hai${price}${have ? ` (stock: ${have})` : ''}`);
 }
 
 module.exports = {

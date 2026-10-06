@@ -2311,7 +2311,9 @@ async function main() {
 
   const withQty = await ask16('58101-1RA00 2');
   check('sales team: a part with a quantity is answered', /58101-1RA00/.test(withQty));
-  check('sales team: the answer carries no order quantity', !/58101-1RA00 x2/.test(withQty));
+  // The quantity asked is answered (founder, 6 Oct: "I have this much Qty and
+  // this much I will procure"), but nothing is put in a cart or confirmed.
+  check('sales team: the answer is no cart and no "confirm?"', !/confirm|cart|punch karun|sahi hai\?/i.test(withQty), withQty);
 
   const bare = await ask16('58101-1RA00');
   check('sales team: a bare part number is answered', /58101-1RA00/.test(bare));
@@ -2764,7 +2766,7 @@ async function main() {
       customer.transport.outbox.length = 0;
       await customer.decideNewCustomer({ chatId: 'sim-' + APPR20, from: APPR20 }, { yes: true, requestId: 'WA-DSC20' }, async () => true, tt20);
       const ok20 = toPrateek20(customer.transport.outbox);
-      check('an approved customer is told to Prateek Sir, with who opened it', /New customer \*KALRA MOTORS\*/.test(ok20) && /approved by Prateek Sir|approved by Arun Sir/.test(ok20) && /Opened by Shubham/.test(ok20), ok20);
+      check('an approved customer is told to Prateek Sir, with who opened it', /New customer: KALRA MOTORS/.test(ok20) && /Approved by: (Prateek Sir|Arun Sir)/.test(ok20) && /Opened by: Shubham/.test(ok20), ok20);
       check('...and to the customer', customer.transport.outbox.some((o) => String(o.to).indexOf('919000000302') >= 0 && /account khul gaya/i.test(o.text || '')));
       const rules20 = await portal.listDiscountRules();
       const made20 = rules20[rules20.length - 1] || {};
@@ -8624,6 +8626,33 @@ async function main() {
     } finally {
       config.creation.team = teamWas;
     }
+  }
+
+  // Founder, 6 Oct: staff are told the stock numbers at once, and whoever asked
+  // for a part we were short of is told when it comes in.
+  console.log('\n[102] stock numbers for staff; a part back in stock is told to whoever asked');
+  {
+    const av102 = require('../src/core/availability');
+    const line = av102.describe({ partNo: '12623M68PA0', item: '12623M68PA0', source: 'partial', partial: true, available: 8, qty: 20, mrp: 135 }, 'sim-919217030421');
+    check('a short part tells staff how many we have and how many are to come', /\b8\b/.test(line) && /\b12\b/.test(line) && /7/.test(line), line);
+    check('a part in stock shows the stock count to staff', /stock: 45/.test(av102.describe({ partNo: 'P1', item: 'P1', source: 'portal', available: 45, qty: 20, mrp: 100 }, 'sim-x')));
+
+    const rw = require('../src/core/restockWatch');
+    const inq = require('../src/core/inquiries');
+    const CH = 'sim-919811001021';
+    inq.record({ item: '12623M68PA0', partNo: '12623M68PA0', qty: 20, customer: '919811001021', chatId: CH, outcome: 'partial', available: 8 });
+    inq.record({ item: 'NOSTOCK1', partNo: 'NOSTOCK1', qty: 2, customer: '919811001021', chatId: CH, outcome: 'na', available: 0 });
+    const sent102 = [];
+    const bot102 = { transport: { sendToChat: async (to, text) => { sent102.push({ to, text }); return 'wamid.r102'; } } };
+    const stub = async (lines) => lines.map((l) => (l.item === '12623M68PA0' ? { source: 'portal', available: 30 } : { source: 'unavailable', available: 0 }));
+    const r1 = await rw.run(bot102, { resolve: stub });
+    const msg = (sent102[0] || {}).text || '';
+    check('a part that has come in since is told to the chat that asked, with their quantity', sent102.length === 1 && sent102[0].to === CH && /12623M68PA0/.test(msg) && /20/.test(msg) && /Bill kar doon|bill it/i.test(msg), JSON.stringify(sent102));
+    check('...a part still not in stock is not', !sent102.some((x) => /NOSTOCK1/.test(x.text)));
+    check('...and the customer is not told how many we hold beyond what they asked', !/\b30\b/.test(msg), msg);
+    await rw.run(bot102, { resolve: stub });
+    check('they are told once, not at every run', sent102.length === 1, String(sent102.length));
+    check('the run reports what it did', r1.told.length === 1);
   }
 
   console.log(

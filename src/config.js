@@ -290,6 +290,11 @@ const config = {
   // Payment reminders, two days before the collection date (core/collectionReminders).
   // REMINDER_TIME=off turns them off.
   reminderTime: (process.env.REMINDER_TIME || '10:00').trim(),
+  // Back-in-stock alerts (core/restockWatch): when, each day. RESTOCK_TIMES=off turns them off.
+  restockTimes: String(process.env.RESTOCK_TIMES || '11:00,17:00')
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => /^\d{1,2}:\d{2}$/.test(s)),
   // The dashboard (/dashboard): its data is shown only with this key. Unset = off.
   dashboardKey: (process.env.DASHBOARD_KEY || '').trim(),
   // A second port that serves ONLY the dashboard (console/server.startDashboard),

@@ -80,6 +80,18 @@ const checkStockAndPrice = tool(
       ]);
     }
 
+    // EVERY ENQUIRY IS KEPT (core/inquiries) — what was asked, how many, and
+    // how many we had. A part short or not in stock is what core/restockWatch
+    // tells them about when it comes back.
+    try {
+      require('../../core/inquiries').recordMany(
+        lines.map((l, i) => (l ? { ...l, qty: qtyAt(i) } : l)).filter(Boolean),
+        { customer: ctx.phone, chatId: ctx.chatId },
+      );
+    } catch (e) {
+      store.log('agent', 'enquiry not recorded: ' + String((e && e.message) || e).slice(0, 80));
+    }
+
     // A PART NUMBER THE PORTAL DOES NOT HAVE EXACTLY IS SEARCHED ON THE WEB
     // (founder, 6 Oct: "agent search web search if part no. exactly not
     // match") — here, at once, not left to the model remembering find_part.

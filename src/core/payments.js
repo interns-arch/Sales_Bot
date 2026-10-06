@@ -155,6 +155,48 @@ function accountantText(req, claim) {
     .join('\n');
 }
 
+// A PAYMENT SCREENSHOT FROM A CUSTOMER (founder, 6 Oct: "when customer get
+// payment remainder bot aske them to send payment screenshot and this screen
+// shot send to anurag with customer summary"). What the accountant reads
+// under the screenshot. `s`: { accountId, agent, reminder, detail (dueOf),
+// screenshots }.
+function screenshotText(req, s = {}) {
+  const en = (a) => a;
+  const r = s.reminder;
+  const when = (d) => new Date(d + 'T00:00:00Z').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  return [
+    `💸 *Payment screenshot* — ${req.id}${s.screenshots > 1 ? ` (${s.screenshots} photos)` : ''}`,
+    `Customer: *${req.customer}*${req.phone ? ` (+${String(req.phone).replace(/^\+/, '')})` : ''}${req.buyerId ? ' · account ' + req.buyerId : ''}`,
+    s.agent ? `Customer's agent (portal): ${s.agent}` : null,
+    r ? `Reminder sent ${new Date(r.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}: ${money(r.dueAmount)} for ${(r.invoices || []).join(', ')} — due ${when(r.collectDate)}` : null,
+    s.detail ? breakdown(s.detail, en) : 'Due on the portal: could not be read just now',
+    s.detail && s.detail.owed > s.detail.due + 1 && !s.detail.chequeAmount ? `Total open balance: ${money(s.detail.owed)}` : null,
+    req.orderId ? `Held order: ${req.orderId} (goes for approval once this is settled)` : null,
+    req.claim ? `Customer wrote: "${String(req.claim).slice(0, 200)}"` : null,
+    '',
+    'Check the account, record what came in on the portal, then reply:',
+    `*OK ${req.id} <amount received>* — e.g. OK ${req.id} ${Math.round((r && r.dueAmount) || req.due || 0)}`,
+    `*NO ${req.id}* — nothing has come in`,
+  ]
+    .filter((l) => l !== null)
+    .join('\n');
+}
+
+// Does this photo look like the payment a customer was asked for? A photo
+// that read as order lines never is. `a` is the read attachment; `caption`
+// what they wrote with it; `reminded` whether a payment reminder went to
+// this number in the last week (core/collectionReminders.reminderFor).
+const PAY_WORDS = /\b(paid|payment|pay\s*(?:kar|ho|kiya|diya|done)|transfer(?:red)?|upi|neft|rtgs|imps|gpay|google\s*pay|phonepe|paytm|screen\s*shot|ss|utr|bhej\s*diya|bhej\s*diye|jama)\b/i;
+const NOT_PAYMENT = new Set(['invoice', 'gatepass', 'challan', 'shop', 'card']);
+function isPaymentShot(a, caption, reminded) {
+  if (!a || a.kind !== 'photo' || a.forForm) return false;
+  if (a.lines && a.lines.length) return false;
+  const types = a.docTypes || [a.docType || null];
+  if (types.includes('payment')) return true;
+  if (PAY_WORDS.test(String(caption || ''))) return true;
+  return Boolean(reminded) && types.every((d) => !NOT_PAYMENT.has(d));
+}
+
 // "OK PAY-7F3K 22002", "ok pay-7f3k ₹22,002.05", "NO PAY-7F3K"
 // -> { yes, requestId, amount|null } or null.
 function readDecision(text) {
@@ -168,4 +210,4 @@ function readDecision(text) {
   };
 }
 
-module.exports = { dueOf, settled, breakdown, open, forChat, find, save, qr, accountantText, readDecision, isAccountant, accountantName, money, requests };
+module.exports = { dueOf, settled, breakdown, open, forChat, find, save, qr, accountantText, screenshotText, isPaymentShot, readDecision, isAccountant, accountantName, money, requests };

@@ -76,7 +76,7 @@ function customers(events) {
     if (row.status === 'waiting for approval') {
       const dw = require('./deliveryWatch');
       const cfg = require('../config');
-      const names = { ...(cfg.creation.approvers || {}), ...(cfg.creation.accountApprovers || {}) };
+      const names = { ...(cfg.creation.approvers || {}), ...(cfg.creation.selfAccountApprovers || {}), ...(cfg.creation.accountApprovers || {}) };
       const missed = dw.undeliveredFor(row.id);
       if (missed.length) {
         const who = missed.map((p) => names[p] || '+' + p).join(', ');
@@ -130,6 +130,229 @@ function payments(events) {
       status: settled ? 'settled' : last.event === 'rejected' ? 'not received' : claim ? 'checking' : 'waiting for payment',
       checkedBy: list.filter((e) => e.event === 'approved' || e.event === 'rejected').map((e) => e.by).filter(Boolean).join(', ') || null,
       received: list.filter((e) => e.event === 'approved').map((e) => e.detail).filter(Boolean).join('; ') || null,
+    });
+  }
+  return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+}
+
+// THE REST OF WHAT THE BOT DOES, TRACKED (founder, 5 Oct: "make sure all
+// feature tracking are on dashboard"): credit note requests, wrong-MRP
+// reports, advance orders, questions put to a person, and every scheduled
+// report with whether it reached each recipient.
+const nameFor = (phone) => whoIs(phone) || (phone ? '+' + phone : null);
+
+// Every step of a credit note, in order, with who did it (founder, 5 Oct:
+// "who reply done every step status shown on dashboard"): asked by the agent
+// (by voice note, one message or the short form), each person's copy — sent,
+// waiting for them to write, handed over late, refused by WhatsApp — any
+// approval, and who marked it done with which CN number.
+function creditNotes(events) {
+  const dw = require('./deliveryWatch');
+  const needsOk = Object.keys(require('../config').creditNoteApprovers || {}).length > 0;
+  const out = [];
+  for (const [, list] of grouped(events.filter((e) => e.kind === 'creditNote'))) {
+    const id = list[0].id;
+    const req = list.find((e) => e.event === 'requested') || {};
+    const ok = list.find((e) => e.event === 'approved');
+    const no = list.find((e) => e.event === 'rejected');
+    const issued = list.find((e) => e.event === 'issued');
+    const parts = String(req.detail || '').split('; ');
+    const via = req.voice ? 'voice note' : req.detail ? 'form' : req.request ? 'message' : null;
+    // Each person's copy: its latest state.
+    const failedTo = dw.undeliveredFor('notice:cn:' + id);
+    const copies = new Map();
+    for (const e of list.filter((x) => x.to && ['sent', 'queued', 'delivered late'].includes(x.event))) {
+      const prev = copies.get(e.to);
+      if (prev && prev.status === 'delivered late') continue;
+      copies.set(e.to, { phone: e.to, name: e.toName || nameFor(e.to), role: e.role || null, status: e.event === 'queued' ? 'waiting for them to write' : e.event, at: e.at });
+    }
+    for (const c of copies.values()) if (c.status !== 'waiting for them to write' && failedTo.includes(c.phone)) c.status = 'not delivered';
+    const sentTo = [...copies.values()];
+    const steps = [];
+    if (req.at) steps.push({ at: req.at, step: 'requested', who: req.by || null, note: via ? 'by ' + via : null });
+    for (const c of sentTo) steps.push({ at: c.at, step: c.status === 'delivered late' ? 'delivered late' : c.status === 'waiting for them to write' ? 'waiting for them to write' : 'sent', who: c.name + (c.role ? ' (' + c.role + ')' : ''), note: c.status === 'not delivered' ? 'WhatsApp refused it — no message from them in 24 hours' : null });
+    if (ok) steps.push({ at: ok.at, step: 'approved', who: ok.by || null, note: null });
+    if (no) steps.push({ at: no.at, step: 'rejected', who: no.by || null, note: no.detail || null });
+    if (issued) steps.push({ at: issued.at, step: 'done', who: issued.by || null, note: issued.detail ? 'CN number ' + issued.detail : null });
+    steps.sort((a, b) => String(a.at).localeCompare(String(b.at)));
+    out.push({
+      id,
+      requestedAt: req.at || list[0].at,
+      decidedAt: (ok || no || {}).at || null,
+      issuedAt: issued ? issued.at : null,
+      status: issued ? 'issued' : no ? 'rejected' : ok ? 'approved, waiting for accounts' : needsOk ? 'waiting for approval' : 'waiting for accounts',
+      customer: req.customer || (list.find((e) => e.customer) || {}).customer || null,
+      via,
+      reason: parts[0] || (req.voice ? 'voice note' : req.request ? 'see request' : null),
+      amount: parts[1] || null,
+      request: req.request || null,
+      voice: Boolean(req.voice),
+      bill: (parts.find((x) => /^bill /.test(x)) || '').replace(/^bill /, '') || null,
+      requestedBy: req.by || null,
+      sentTo,
+      reached: sentTo.filter((c) => c.status === 'sent' || c.status === 'delivered late').length,
+      decidedBy: (ok || no || {}).by || null,
+      why: no ? no.detail : null,
+      issuedBy: issued ? issued.by : null,
+      cnNumber: issued ? issued.detail : null,
+      steps,
+    });
+  }
+  return out.sort((a, b) => String(b.requestedAt).localeCompare(String(a.requestedAt)));
+}
+
+// A CHEQUE FROM THE FIELD (core/chequeSubmissions): sent by the agent to
+// accounts, entered as a PDC, and the order that waited on it — every step,
+// with who and when.
+function cheques(events) {
+  const out = [];
+  for (const [, list] of grouped(events.filter((e) => e.kind === 'cheque'))) {
+    const sent = list.find((e) => e.event === 'sent to accounts') || {};
+    const entered = list.find((e) => e.event === 'PDC entered');
+    const punched = list.filter((e) => e.event === 'order punched');
+    const kept = list.find((e) => e.event === 'order not punched');
+    let status = 'with accounts';
+    if (punched.length) status = 'order punched';
+    else if (kept) status = 'order kept';
+    else if (entered) status = entered.dueAfter != null && entered.dueAfter >= 1 ? 'entered, still due' : (entered.held || []).length ? 'entered, waiting for confirm' : 'entered';
+    const steps = list.map((e) => ({ at: e.at, step: e.event, who: e.by || null, note: e.event === 'PDC entered' ? [e.amount ? 'Rs.' + Number(e.amount).toLocaleString('en-IN') : null, e.detail, e.dueAfter != null ? 'due after: Rs.' + Number(e.dueAfter).toLocaleString('en-IN') : null].filter(Boolean).join(' · ') : e.detail || null }));
+    out.push({
+      id: list[0].id,
+      at: sent.at || list[0].at,
+      status,
+      customer: sent.customer || (entered && entered.customer) || null,
+      phone: sent.phone || null,
+      agent: sent.by || null,
+      dueAtSend: sent.due != null ? sent.due : null,
+      amount: entered ? entered.amount || null : null,
+      cheque: entered ? entered.detail || null : null,
+      enteredBy: entered ? entered.by || null : null,
+      enteredAt: entered ? entered.at : null,
+      dueAfter: entered && entered.dueAfter != null ? entered.dueAfter : null,
+      orders: entered ? (entered.held || []).join(', ') || null : null,
+      punchedBy: punched.length ? punched[0].by : null,
+      punchedAt: punched.length ? punched[0].at : null,
+      result: punched.map((e) => e.detail).filter(Boolean).join('; ') || null,
+      steps,
+    });
+  }
+  return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+}
+
+function mrpReports(events) {
+  const out = [];
+  for (const [, list] of grouped(events.filter((e) => e.kind === 'mrp'))) {
+    const rep = list.find((e) => e.event === 'reported') || {};
+    const close = [...list].reverse().find((e) => e.event === 'fixed' || e.event === 'checked');
+    out.push({
+      id: list[0].id,
+      requestedAt: rep.at || list[0].at,
+      decidedAt: close ? close.at : null,
+      status: close ? (close.event === 'fixed' ? 'fixed' : 'already correct') : 'open',
+      part: rep.part || (close && close.part) || null,
+      reportedBy: rep.by || null,
+      said: rep.detail || null,
+      oldMrp: rep.portalMrp || (close && close.oldMrp) || null,
+      newMrp: close ? close.newMrp || close.mrpAfter || null : null,
+      mrpReadAt: close ? close.mrpReadAt || null : null,
+      // same / increased / decreased against the MRP when it was reported.
+      // Recorded at the close since 5 Oct; worked out here for older ones.
+      change: close ? close.change || (require('./mrpIssues').change(rep.portalMrp, close.newMrp || close.mrpAfter) || {}).kind || null : null,
+      remark: close
+        ? close.remark ||
+          (require('./mrpIssues').change(rep.portalMrp, close.newMrp || close.mrpAfter) || {}).text ||
+          (!(close.newMrp || close.mrpAfter) ? 'new MRP not read' : !rep.portalMrp ? 'MRP at report not read' : null)
+        : null,
+      closedBy: close ? close.by : null,
+    });
+  }
+  return out.sort((a, b) => String(b.requestedAt).localeCompare(String(a.requestedAt)));
+}
+
+function advanceOrders(events) {
+  const out = [];
+  for (const [, list] of grouped(events.filter((e) => e.kind === 'advance'))) {
+    const offered = list.find((e) => e.event === 'offered') || {};
+    const last = list[list.length - 1];
+    const booked = list.find((e) => e.event === 'booked');
+    const declined = list.find((e) => e.event === 'declined');
+    out.push({
+      id: list[0].id,
+      at: offered.at || list[0].at,
+      decidedAt: (booked || declined || {}).at || null,
+      status: booked ? 'booked' : declined ? 'declined' : 'waiting for customer',
+      customer: last.customer || offered.customer || null,
+      offeredBy: offered.by || null,
+      offer: offered.detail || null,
+      result: (booked || declined || {}).detail || null,
+    });
+  }
+  return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+}
+
+function expertQuestions(events) {
+  const out = [];
+  for (const [, list] of grouped(events.filter((e) => e.kind === 'expert'))) {
+    const asked = list.find((e) => e.event === 'asked') || {};
+    const ans = list.find((e) => e.event === 'answered');
+    const expired = list.find((e) => e.event === 'expired');
+    const timedOut = list.find((e) => e.event === 'timed out');
+    const first = list[0];
+    const ms = ans && asked.at ? new Date(ans.at) - new Date(asked.at) : null;
+    out.push({
+      id: first.id,
+      requestedAt: asked.at || first.at,
+      decidedAt: ans ? ans.at : null,
+      status: ans ? 'answered' : expired ? 'never answered' : timedOut ? 'waiting (customer told)' : 'waiting',
+      customer: first.customer || (first.phone ? '+' + first.phone : null),
+      question: asked.part || first.part || null,
+      reason: asked.reason || first.reason || null,
+      askedTo: nameFor(asked.to),
+      answeredBy: ans ? nameFor(ans.by) : null,
+      answer: ans ? ans.detail : null,
+      minutes: ms != null ? Math.max(0, Math.round(ms / 60000)) : null,
+      detail: asked.detail || null,
+    });
+  }
+  return out.sort((a, b) => String(b.requestedAt).localeCompare(String(a.requestedAt)));
+}
+
+function reports(events) {
+  const dw = require('./deliveryWatch');
+  const refOf = require('./reportLog').refOf;
+  const by = new Map(); // report|day|recipient -> events
+  for (const e of events.filter((x) => x.kind === 'report')) {
+    const k = e.report + '|' + e.ymd + '|' + e.to;
+    if (!by.has(k)) by.set(k, []);
+    by.get(k).push(e);
+  }
+  const out = [];
+  for (const [, list] of by) {
+    const first = list[0];
+    const last = list[list.length - 1];
+    const sent = list.find((e) => e.event === 'sent');
+    const late = list.find((e) => e.event === 'delivered late');
+    const failedNow = dw.undeliveredFor(refOf(first.report, first.ymd)).includes(first.to);
+    let status = 'sent';
+    if (late) status = 'delivered late';
+    else if (last.event === 'failed') status = 'failed';
+    else if (last.event === 'queued') status = 'waiting for them to write';
+    else if (failedNow) status = 'not delivered';
+    let note = null;
+    if (status === 'not delivered') note = 'WhatsApp refused it: they had not written to the bot in 24 hours, and template messages are blocked until billing is set up in Meta Business Manager.';
+    else if (status === 'waiting for them to write') note = 'Sent the moment they next message the bot (same day).';
+    else if (late) note = 'Handed over when they wrote.';
+    out.push({
+      id: first.report + ' ' + first.ymd + ' ' + first.to,
+      at: (sent || first).at,
+      report: first.report,
+      day: first.ymd,
+      to: first.by || nameFor(first.to),
+      phone: first.to,
+      status,
+      detail: (sent || first).detail || null,
+      deliveredLateAt: late ? late.at : null,
+      note,
     });
   }
   return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
@@ -396,6 +619,12 @@ function build() {
   const o = orders(events);
   const d = discounts(events);
   const p = payments(events);
+  const cn = creditNotes(events);
+  const mrp = mrpReports(events);
+  const adv = advanceOrders(events);
+  const ex = expertQuestions(events);
+  const rp = reports(events);
+  const cq = cheques(events);
   const count = (list, s) => list.filter((x) => x.status === s).length;
   return {
     at: new Date().toISOString(),
@@ -412,11 +641,23 @@ function build() {
       },
       discounts: { total: d.length, approved: count(d, 'approved'), waiting: count(d, 'waiting for approval'), rejected: count(d, 'rejected') },
       payments: { total: p.length, settled: count(p, 'settled'), open: p.length - count(p, 'settled') },
+      creditNotes: { total: cn.length, issued: count(cn, 'issued'), waiting: count(cn, 'waiting for approval') + count(cn, 'approved, waiting for accounts') + count(cn, 'waiting for accounts'), rejected: count(cn, 'rejected') },
+      mrp: { total: mrp.length, fixed: count(mrp, 'fixed'), correct: count(mrp, 'already correct'), open: count(mrp, 'open') },
+      advance: { total: adv.length, booked: count(adv, 'booked'), waiting: count(adv, 'waiting for customer'), declined: count(adv, 'declined') },
+      experts: { total: ex.length, answered: count(ex, 'answered'), waiting: ex.length - count(ex, 'answered') - count(ex, 'never answered'), unanswered: count(ex, 'never answered') },
+      cheques: { total: cq.length, punched: count(cq, 'order punched'), entered: cq.filter((x) => /^entered/.test(x.status) || x.status === 'order kept').length, withAccounts: count(cq, 'with accounts') },
+      reports: { total: rp.length, sent: count(rp, 'sent') + count(rp, 'delivered late'), missed: count(rp, 'not delivered') + count(rp, 'failed'), waiting: count(rp, 'waiting for them to write') },
     },
     customers: c,
     orders: o,
     discounts: d,
     payments: p,
+    creditNotes: cn,
+    mrp,
+    advance: adv,
+    experts: ex,
+    reports: rp,
+    cheques: cq,
   };
 }
 

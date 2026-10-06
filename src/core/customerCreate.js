@@ -24,12 +24,53 @@ const store = require('../store');
 const config = require('../config');
 const chatState = require('./chatState');
 
-const open = chatState.slot('customerCreate'); // chatId -> form in progress
-const MAX_AGE_MS = 6 * 60 * 60 * 1000; // a form abandoned at lunch is not resumed at five
+// chatId -> form in progress. The age limit here is a WEEK on purpose, while
+// the real limit is the six hours below: the janitor must not delete a form
+// before sweep() has seen it, or the note of what lapsed is never written and
+// a late answer is met by a guess again (3 Oct). This module decides when a
+// form is too old; chatState only stops the file growing forever.
+// Kept longer than MAX_AGE_MS below, so the sweep can note a form as lapsed
+// before the slot janitor throws it away.
+const open = chatState.slot('customerCreate', { maxAgeMs: 30 * 24 * 60 * 60 * 1000 });
+// Kept until the agent cancels it or it is finished (founder, 5 Oct: "when bot in customer
+// creation or any other process dont loose context until it agent cancel or
+// process complete") — a week, not hours.
+const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+// A FORM THAT RAN OUT OF TIME IS REMEMBERED, NOT DROPPED IN SILENCE.
+//
+// 3 Oct, live, Arun Sir: his form for GUPTA MOTOR PARTS stopped at "business
+// type" on 1 Oct, and he answered "Retailer" forty hours later. The form was
+// long gone, so the answer reached nobody - and the staff agent, with no form
+// to look at, replied "Account ban gaya hai sir". Nothing had been created.
+// A one-word answer arriving late must be met with the truth, so the note of
+// what lapsed outlives the form by a week.
+const lapsed = chatState.slot('customerCreate.lapsed', { maxAgeMs: 7 * 24 * 60 * 60 * 1000 });
 
 function sweep() {
   const now = Date.now();
-  for (const [chatId, f] of open) if (now - (f.at || 0) > MAX_AGE_MS) open.delete(chatId);
+  for (const [chatId, f] of open) {
+    if (now - (f.at || 0) <= MAX_AGE_MS) continue;
+    lapsed.set(chatId, {
+      at: Date.now(),
+      name: (f.answers && f.answers.name) || null,
+      phone: (f.answers && f.answers.phone) || null,
+      asked: (fieldAt(f.idx) && fieldAt(f.idx).key) || null,
+      byName: f.byName || null,
+    });
+    open.delete(chatId);
+    store.log('create', `${chatId}: account form for ${(f.answers && f.answers.name) || 'a new customer'} ran out of time - remembered, so a late answer is told the truth`);
+  }
+}
+
+// An account form this chat was filling in that ran out of time, if any. The
+// caller tells them so and offers to start again; `forget` once that is said,
+// so it is said once and not to every later message.
+function lapsedFor(chatId) {
+  return lapsed.get(chatId) || null;
+}
+function forgetLapsed(chatId) {
+  lapsed.delete(chatId);
 }
 
 // ---------------------------------------------------------------- the form
@@ -331,7 +372,9 @@ function commercialDefaults(form) {
 // way to ASK for the form — it only opened by itself when an unregistered
 // number confirmed an order. Spellings are loose on purpose: coustomer,
 // custmer and costumer are all how it actually arrives.
-const WORD_ACCOUNT = '(?:customer|coustomer|custmer|costumer|custumer|account|akaunt|khata|khaata|id)';
+// "party" is the trade's word for a customer account (5 Oct, live, Nirmal:
+// "New party creat").
+const WORD_ACCOUNT = '(?:customer|coustomer|custmer|costumer|custumer|account|akaunt|khata|khaata|id|party|parti|partie)';
 const WORD_MAKE = '(?:creat\\w*|new|naya|nayi|register|registr\\w*|banao|bnao|bana\\s?do|bna\\s?do|bana\\s?dijiye|bna\\s?dijiye|banana|banwana|banwa\\s?do|kholo|khol\\s?do|open|add)';
 const START_RE = new RegExp(
   `\\b${WORD_MAKE}\\b[\\s\\S]{0,24}\\b${WORD_ACCOUNT}\\b` +
@@ -383,6 +426,115 @@ function cancel(chatId) {
   open.delete(chatId);
 }
 
+// ANOTHER JOB IN THE MIDDLE OF THE FORM (a discount for some customer): the
+// form is set aside, not thrown away, and taken up again where it stopped.
+const pausedForms = chatState.slot('customerCreate.paused', { maxAgeMs: 7 * 24 * 60 * 60 * 1000 });
+function pause(chatId) {
+  const form = open.get(chatId);
+  if (!form) return false;
+  pausedForms.set(chatId, { ...form, at: Date.now() });
+  open.delete(chatId);
+  store.log('create', `${chatId}: account form paused at ${(fieldAt(form.idx) || {}).key}`);
+  return true;
+}
+const paused = (chatId) => pausedForms.get(chatId) || null;
+// -> the form, open again at the question it stopped on; null if none.
+function resume(chatId) {
+  const form = pausedForms.get(chatId);
+  if (!form || open.get(chatId)) return null;
+  pausedForms.delete(chatId);
+  form.at = Date.now();
+  open.set(chatId, form);
+  store.log('create', `${chatId}: account form resumed at ${(fieldAt(form.idx) || {}).key}`);
+  return form;
+}
+function dropPaused(chatId) {
+  pausedForms.delete(chatId);
+}
+
+// One of our own: the sales team, the account-creation team, an approver.
+function isStaffNumber(phone) {
+  const p = store.normPhone(phone);
+  if (!p) return false;
+  const c = config.creation || {};
+  return (
+    (config.salesTeamNumbers || []).includes(p) ||
+    Boolean((c.team || {})[p]) ||
+    Boolean((c.approvers || {})[p]) ||
+    Boolean((c.accountApprovers || {})[p])
+  );
+}
+
+// The question an open form is waiting on, or null.
+function waitingFor(chatId) {
+  const form = pending(chatId);
+  return form ? fieldAt(form.idx) : null;
+}
+
+// The account request this chat has with the Sales Head, if any — so the
+// agent can say its real id, and never one of its own making.
+function parkedFor(chatId) {
+  for (const [id, req] of awaiting.entries()) {
+    if (req && req.chatId === chatId) return { requestId: id, name: (req.answers && req.answers.name) || null, at: req.at };
+  }
+  return null;
+}
+
+// THE SHOP PHOTO, SENT BEFORE IT WAS ASKED FOR (1 Oct, live: Gupta Motor
+// Parts). A photo that arrives while the form is on another question is
+// looked at once: a shop front with its board is kept as the shop photo —
+// and its GPS stamp as the location — so the form never asks for it again
+// and it is never read as a picture of a part. Anything else is not the
+// form's, and null says so.
+async function takeEarlyShopPhoto(chatId, m) {
+  const form = pending(chatId);
+  if (!form || !m || !m.mediaBase64 || !/^image\//.test(m.mediaMime || '')) return null;
+  const look = await require('./ai').readShopPhoto(m.mediaBase64, m.mediaMime);
+  // A second shop front in the same burst (customers send two or three):
+  // the form already has one; this one is not a part either.
+  if (form.answers.shopPhoto) return look && look.isShop ? { form, already: true, located: form.answers.lat !== undefined } : null;
+  if (!look || !look.isShop || !look.hasBanner) return null;
+  if (look.bannerText) form.answers.bannerText = look.bannerText;
+  takeStampedGps(form, look);
+  form.answers.shopPhoto = { mime: m.mediaMime, bytes: m.mediaBase64.length };
+  form._photo = m.mediaBase64;
+  form.at = Date.now();
+  open.set(chatId, form);
+  store.log('create', `${chatId}: shop photo taken early, at ${(fieldAt(form.idx) || {}).key}${form.answers.lat !== undefined ? ' (with its location)' : ''}`);
+  return { form, located: form.answers.lat !== undefined };
+}
+
+// ANY OTHER PHOTO AN AGENT SENDS WITH THE FORM OPEN — a visiting card, a
+// second view of the shop (5 Oct, live, Nirmal: five photos each answered
+// "Couldn't read part numbers"). Kept with the form, up to three, and sent to
+// the approver with the shop photo. -> how many the form now holds.
+function keepExtraPhoto(chatId, m) {
+  const form = pending(chatId);
+  if (!form || !m || !m.mediaBase64) return 0;
+  form._extra = [...(form._extra || []), { b64: m.mediaBase64, mime: m.mediaMime || 'image/jpeg' }].slice(-3);
+  form.at = Date.now();
+  open.set(chatId, form);
+  store.log('create', `${chatId}: extra photo kept with the form (${form._extra.length})`);
+  return form._extra.length;
+}
+
+// PHOTOS AN AGENT SENDS JUST BEFORE SAYING "NEW PARTY CREATE" (5 Oct, live,
+// Nirmal: two shop photos, then the request). Held half an hour; the form
+// takes them when it starts.
+const loose = require('./chatState').slot('create.loosePhotos', { maxAgeMs: 30 * 60 * 1000 });
+function holdLoosePhoto(chatId, m) {
+  if (!chatId || !m || !m.mediaBase64) return 0;
+  const was = loose.get(chatId);
+  const list = [...((was && was.photos) || []), { b64: m.mediaBase64, mime: m.mediaMime || 'image/jpeg' }].slice(-3);
+  loose.set(chatId, { at: Date.now(), photos: list });
+  return list.length;
+}
+function takeLoosePhotos(chatId) {
+  const was = loose.get(chatId);
+  loose.delete(chatId);
+  return was && Date.now() - (was.at || 0) < 30 * 60 * 1000 ? was.photos || [] : [];
+}
+
 function fieldAt(i) {
   return FIELDS[i] || null;
 }
@@ -396,6 +548,7 @@ function fieldAt(i) {
 // question then becomes whose number it is.
 function start(chatId, phone, t, opts) {
   sweep();
+  forgetLapsed(chatId); // a fresh form replaces whatever ran out of time here
   const filler = store.normPhone(phone);
   // A SALES-TEAM MEMBER IS ALWAYS OPENING IT FOR A CUSTOMER (founder, 25
   // Sep): the account's number is the customer's, asked first, and never
@@ -775,6 +928,21 @@ async function answer(chatId, m, text, t) {
           form,
         };
       }
+      // NOR ANY OTHER STAFF MEMBER'S (24 Sep, live: MIYA JI MOTORS was opened
+      // with Shubham Maurya's own number, and from then on the bot took him
+      // for that shop - "Aap Miya Ji Motors hain", his requests filed as
+      // "customer", the shop's dues held against his orders).
+      if (isStaffNumber(norm)) {
+        store.log('create', `${form.chatId}: ${norm} is a staff number - refused as a customer's phone`);
+        return {
+          reply: t(
+            "That number is one of our own team's — send the CUSTOMER's WhatsApp number (10 digits).",
+            'Ye hamari team ka number hai — CUSTOMER ka WhatsApp number bhejiye (10 digit).',
+          ),
+          done: false,
+          form,
+        };
+      }
       const taken = await refuseIfTaken(form, 'phone', norm, t);
       if (taken) return taken;
       form.answers.phone = norm;
@@ -954,6 +1122,13 @@ async function refuseIfTaken(form, field, value, t) {
 
 async function fillFromGst(form, gstin, t) {
   const gst = require('../integrations/gst');
+  // A zero typed for an O, a 1 for an I (6 Oct, live): put right when the
+  // GSTIN's own check digit confirms it (integrations/gst.repair).
+  const fixed = gst.repair(gstin);
+  if (fixed) {
+    store.log('create', `${form.chatId}: GSTIN ${gstin} read as ${fixed} (look-alike characters; check digit agrees)`);
+    gstin = fixed;
+  }
   form.answers._lastGst = gstin;
 
   // ALREADY A CUSTOMER? Asked of the portal BEFORE the GST register, because
@@ -1213,25 +1388,42 @@ function readBareDecision(text) {
 // A customer approver is an approver too: their "OK WA-…" is read as one.
 function isApprover(phone) {
   const p = store.normPhone(phone);
-  return Boolean(config.creation.approvers[p] || (config.creation.accountApprovers || {})[p]);
+  return Boolean(config.creation.approvers[p] || (config.creation.accountApprovers || {})[p] || (config.creation.selfAccountApprovers || {})[p]);
 }
-// Only these approve or reject a NEW CUSTOMER (founder, 29 Sep: Arun Sir).
-// With none configured, the approvers above do, as before.
-function accountApprovers() {
-  const own = Object.keys(config.creation.accountApprovers || {});
-  return own.length ? own : Object.keys(config.creation.approvers || {});
+// WHO APPROVES A NEW CUSTOMER (founder, 5 Oct): one an AGENT opened (the form
+// carries his name, byName) -> ACCOUNT_APPROVER_NUMBERS, Arun Sir; one the
+// customer opened THEMSELVES -> SELF_ACCOUNT_APPROVER_NUMBERS, Prateek Sir.
+// Each list empty falls back as before (the other, then the Sales Heads).
+// Without a form or request: everyone who approves either kind.
+function accountApprovers(form) {
+  const norm = (o) => Object.keys(o || {}).map((p) => store.normPhone(p));
+  const agentSide = norm(config.creation.accountApprovers);
+  const forAgent = agentSide.length ? agentSide : norm(config.creation.approvers);
+  const selfSide = norm(config.creation.selfAccountApprovers);
+  const forSelf = selfSide.length ? selfSide : forAgent;
+  if (form === undefined || form === null) return [...new Set([...forAgent, ...forSelf])];
+  return form.byName ? forAgent : forSelf;
 }
-function isAccountApprover(phone) {
-  return accountApprovers().includes(store.normPhone(phone));
+function isAccountApprover(phone, form) {
+  return accountApprovers(form).includes(store.normPhone(phone));
 }
 function approverName(phone) {
   const p = store.normPhone(phone);
-  return config.creation.approvers[p] || (config.creation.accountApprovers || {})[p] || p;
+  return config.creation.approvers[p] || (config.creation.accountApprovers || {})[p] || (config.creation.selfAccountApprovers || {})[p] || p;
 }
 
 // Forms waiting on a yes, by request id. Kept out of the per-chat slot
 // because the approver answers from THEIR chat, not the customer's.
-const awaiting = chatState.slot('customerCreate.awaiting');
+//
+// A YEAR, not the one-day default (1 Oct, live: GUPTA MOTOR PARTS). The
+// customer filled the whole form, WA-MUPHU0RV went in at 12:11, nobody
+// answered it, and the janitor dropped it 24 hours later. After that Arun Sir
+// replying "OK WA-MUPHU0RV" was told "nahi mila - shayad pehle hi ho chuka
+// hai": not found, probably already done. It had never been done, and there
+// was no longer anything to approve. A request waits until a person DECIDES
+// it, however long that takes - it is a customer wanting to buy from us, and
+// the dashboard goes on showing it as waiting the whole time.
+const awaiting = chatState.slot('customerCreate.awaiting', { maxAgeMs: 365 * 24 * 60 * 60 * 1000 });
 
 function park(form) {
   awaiting.set(form.answers.requestId, { at: Date.now(), chatId: form.chatId, answers: form.answers, byName: form.byName });
@@ -1281,7 +1473,8 @@ function addDiscount(requestId, rule) {
 // the customer heard nothing and the request sat there. A swipe tells us
 // only the id of the message it quotes; this is what turns that back into
 // a request.
-const summaries = chatState.slot('customerCreate.summaries'); // wamid -> requestId
+// A swipe-reply "ok" on a request summary must find its request after a day too.
+const summaries = chatState.slot('customerCreate.summaries', { maxAgeMs: 30 * 24 * 60 * 60 * 1000 }); // wamid -> requestId
 function noteSummary(wamid, requestId) {
   if (wamid && typeof wamid === 'string') summaries.set(wamid, String(requestId || '').toUpperCase());
 }
@@ -1310,6 +1503,18 @@ module.exports = {
   answer,
   pending,
   cancel,
+  waitingFor,
+  lapsedFor,
+  forgetLapsed,
+  parkedFor,
+  takeEarlyShopPhoto,
+  pause,
+  paused,
+  resume,
+  dropPaused,
+  keepExtraPhoto,
+  holdLoosePhoto,
+  takeLoosePhotos,
   summary,
   reviewSummary,
   resumeWithoutGst,

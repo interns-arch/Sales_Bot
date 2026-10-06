@@ -64,6 +64,13 @@ class SimTransport {
     store.log(this.botKey, `SIM send -> ${number}: ${text.slice(0, 120).replace(/\n/g, ' | ')}`);
     return id;
   }
+  // A file (a bill, a signed bill, a report), kept the way a photo is.
+  async sendDocument(chatId, buffer, filename, mime, caption) {
+    const id = 'sim-wamid-' + (++simMsgSeq);
+    this.outbox.push({ ts: new Date().toISOString(), to: store.normPhone(chatId), text: caption || '', document: true, filename: filename || null, mime: mime || null, bytes: (buffer && buffer.length) || 0, id });
+    store.log(this.botKey, `SIM send -> ${chatId}: [file ${filename || '?'} ${(buffer && buffer.length) || 0}b] ${String(caption || '').slice(0, 90).replace(/\n/g, ' | ')}`);
+    return id;
+  }
   async sendImage(chatId, buffer, mime, caption) {
     const id = 'sim-wamid-' + (++simMsgSeq);
     this.outbox.push({ ts: new Date().toISOString(), to: store.normPhone(chatId), text: caption || '', photo: true, id });

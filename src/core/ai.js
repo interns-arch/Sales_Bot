@@ -793,7 +793,8 @@ const VISION_PROMPT =
   'carefully and do not merge a line with the one below it. ' +
   'Give "qty" ONLY when the photo states a quantity for the order; omit it otherwise — do not guess 1. ' +
   'ALSO say what the photo IS, in "doc": one of "order" (a request for parts), "invoice" (a tax ' +
-  'invoice or bill), "gatepass", "challan", "payment" (cheque, receipt, UPI screenshot), "part" (a ' +
+  'invoice or bill), "gatepass", "challan", "payment" (cheque, receipt, UPI screenshot), "shop" (the front ' +
+  'of a shop or its signboard, with no parts list), "card" (a visiting or business card), "part" (a ' +
   'photo of the component itself with no readable number), or "other". ' +
   'ALSO read the vehicle REGISTRATION NUMBER if a number plate is visible anywhere in the photo — ' +
   'a customer photographing their car means "this is my car, find me a part for it". Indian plates ' +

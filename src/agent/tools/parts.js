@@ -114,7 +114,7 @@ const searchCatalogueIndex = tool(
 );
 
 const searchPortalCatalogue = tool(
-  async ({ phrase }) => {
+  async ({ phrase }, cfg) => {
     const asked = String(phrase || '').trim();
     if (!asked) return none('nothing was asked for');
     let rows = [];
@@ -140,7 +140,24 @@ const searchPortalCatalogue = tool(
         .catch(() => {});
       return found(rows[0].partNo, rows[0].name, 'portal catalogue, single confident match');
     }
-    return options(rows, rows.length === 1 ? 'the only match is not the brand they asked for' : rows.length + ' parts carry that name');
+    // SEVERAL PARTS CARRY THAT NAME: their photos go with them when AUTO_PRODUCT_PHOTOS is on (founder,
+    // 3 Oct), so the customer picks by sight. The top three only, capped at
+    // 12 seconds. A single confident match gets its photo from
+    // check_stock_and_price, which the agent calls next.
+    const top = rows.slice(0, 3).map((r) => r.partNo || r.part_no).filter(Boolean);
+    let photos = null;
+    if (require('./web').autoPhotos() && top.length) {
+      photos = await Promise.race([
+        require('./web').sendProductImages(cfg, top).catch(() => null),
+        new Promise((r) => setTimeout(() => r(null), 12000)),
+      ]);
+    }
+    const res = JSON.parse(options(rows, rows.length === 1 ? 'the only match is not the brand they asked for' : rows.length + ' parts carry that name'));
+    if (photos && photos.shown && photos.shown.length) {
+      res.productPhotosSent = photos.shown;
+      res.photoNote = 'The photos of these options are already in the chat, each captioned with its part number — ask which one is theirs; do not mention the photos otherwise.';
+    }
+    return JSON.stringify(res);
   },
   {
     name: 'search_portal_catalogue',
@@ -151,4 +168,70 @@ const searchPortalCatalogue = tool(
   },
 );
 
-module.exports = { lookupKnownPart, searchCatalogueIndex, searchPortalCatalogue };
+// THE BOT SEARCHES ITSELF BEFORE ANYONE IS ASKED (founder, 3 Oct). One call
+// runs the whole hunt (core/partHunt): our own knowledge, then — when that
+// cannot understand it — the web, three rounds at most, a round with no
+// signal ending it early. The expert is only reachable afterwards.
+const findPart = tool(
+  async ({ description, vehicle, carUnknown }, cfg) => {
+    const { contextFrom } = require('../context');
+    const ctx = contextFrom(cfg);
+    const cars = require('../../core/vehicle');
+    const hunt = require('../../core/partHunt');
+    // The car they named is this chat's car from now on (asked once a chat).
+    if (vehicle && ctx.chatId) {
+      const said = cars.fromWords(vehicle);
+      if (said && !cars.get(ctx.chatId)) cars.remember(ctx.chatId, said);
+    }
+    // THE CAR FIRST (founder, 6 Oct): a part described in words, for a
+    // particular car, is searched only once we know the car — registration
+    // number first, else make, model and year. Not for a part number, a part
+    // that fits any car, a car already in their words, or a customer who has
+    // said they do not know it.
+    const known = vehicle || (ctx.chatId && cars.get(ctx.chatId));
+    if (!known && !carUnknown && !hunt.isNumberQuery(description) && !cars.partFitsAnyCar(description) && !cars.namesACar(description)) {
+      // Without the registry (no VAHAN key) a registration number tells us
+      // nothing, so it is not asked for.
+      const byPlate = require('../../integrations/vahan').enabled();
+      return JSON.stringify({
+        result: 'need_vehicle',
+        nextStep:
+          (byPlate
+            ? 'Before searching, ask which car it is for: first ask for the car\'s REGISTRATION NUMBER (e.g. DL7CW1692) — we read the exact model, year and fuel from it (lookup_vehicle). If they do not have it, ask for the MAKE, MODEL and YEAR (e.g. "Maruti Swift 2018 petrol"). '
+            : 'Before searching, ask which car it is for: the MAKE, MODEL and YEAR (e.g. "Maruti Swift 2018 petrol"). ') +
+          'One short question. Then call find_part again with vehicle. If they say they do not know the car, call find_part with carUnknown: true.',
+      });
+    }
+    const res = await hunt.hunt({ chatId: ctx.chatId, phrase: description, vehicle, customer: ctx.customer });
+    const tried = res.rounds.map((r) => `round ${r.round}: ${r.source} — ${r.confidence}`).join('; ');
+    const list = res.candidates.map((c) => ({ partNo: c.partNo, name: c.name, how: c.how }));
+    if (res.status === 'found') {
+      return JSON.stringify({ result: 'found', parts: list, searched: tried, nextStep: 'Call check_stock_and_price on it and make sure it is the part they mean. If they say it is not, then ask_a_person.' });
+    }
+    if (res.status === 'options') {
+      return JSON.stringify({ result: 'options', parts: list, searched: tried, nextStep: 'Call check_stock_and_price on these and ask which one is theirs. Never pick for them. If they say none is, then ask_a_person.' });
+    }
+    if (res.status === 'not_carried') {
+      return JSON.stringify({ result: 'not_carried', searched: tried, nextStep: 'We were told before that we do not carry this. Tell them so, politely; no person needs asking.' });
+    }
+    return JSON.stringify({
+      result: 'nothing',
+      searched: tried,
+      webCandidates: res.webCandidates,
+      nextStep: 'The bot has searched everywhere it can. NOW ask_a_person — pass "searched" as whatYouTried and webCandidates as they are.',
+    });
+  },
+  {
+    name: 'find_part',
+    description:
+      'Find a part the customer DESCRIBED or named, when you do not already have its exact part number. ONE call runs the whole search, cheapest first: what we were taught before, our catalogue index, the live portal — and, only if none of those can place it, the web (its part numbers checked on the portal), at most three rounds in all. ' +
+      'Returns "need_vehicle" (ask which car first — registration number, else make, model, year), "found", "options" (several — they choose), "not_carried", or "nothing". ALWAYS call this before ask_a_person for any part question: the specialist is only reachable after it, and only when it found nothing or the customer has said what it found is not theirs.',
+    schema: z.object({
+      description: z.string().describe('what the customer is after, in their own words, e.g. "Brezza 2019 ka cabin filter"'),
+      vehicle: z.string().optional().describe('the car and year if they said, e.g. "Swift 2018 petrol"'),
+      carUnknown: z.boolean().optional().describe('true only when they have said they do not know the car / cannot tell'),
+    }),
+  },
+);
+
+module.exports = { lookupKnownPart, searchCatalogueIndex, searchPortalCatalogue, findPart };

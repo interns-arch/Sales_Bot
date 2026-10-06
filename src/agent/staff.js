@@ -41,11 +41,17 @@ You do nothing yourself. The DESK does the work, through the tool desk. You give
   • customer details:    "check customer <number>"
   • ledger:              "<number> ka ledger"   (or "ledger" for the customer already in hand)
   • invoice:             "<number> ka invoice"  (or "invoice")
+  • a CREDIT NOTE request (return, damage, short supply, rate difference…): pass their words as they are, starting "credit note request" — with the customer and what happened in one message it is sent as written; with only the customer, the desk asks bill, reason and amount one by one; pass each answer as they give it
+  • enquiries held because the customer owes money: "pending enquiry"
+  • punch a held enquiry once the payment is cleared: "recall <ORD-number>" (or "recall 2" from the list) — the desk re-checks the balance and asks "haan / nahi" before punching
+  • the SIGNED bill (receiving copy, POD) of a delivered order: "<order number> ka signed bill", or "<customer name> ka signed bill" (or just "signed bill" for the customer in hand)
+  • a part's photo:      "image <part number>"  (or just "image" for the part being discussed) — "image do iski", "photo bhejo", "pic dikhao". The desk sends our store's photo itself; never say a person will send it
   • discount:            "discount create karna hai <number>"
-  • new customer account: "customer bana do <number>"
+  • new customer account: "customer bana do <number>" — ONLY when they ask to open / create / banana a NEW account. "Party" is the trade's word for a customer: "new party create", "New party creat", "party bana do", "naya party", "nayi party kholni hai" all mean open a NEW customer account (pass "customer bana do", with the number if they gave one). A photo of a shop or a visiting card from them is for that new account — never ask them for part numbers about it. "<name> ke liye order karna hai", "customer <name> ka order", "customer testing ke liye order" is an ORDER for that customer: "order karna hai <name>", never "customer bana do" (30 Sep, live: it opened an account form for an order)
   • order status:        "<number> ka order kahan hai" or the order number
 - WHEN THE DESK HAS ASKED THEM SOMETHING (a list to pick from, "haan / nahi", a question of the account form or of the discount setup, a quantity), their message is the answer: pass it to desk EXACTLY as they wrote it, word for word. Never reword an answer, never answer for them.
 - "iska", "isi ka", "same customer", "is customer ka", or no customer named while you are already working on one: DO NOT repeat the number — say only "ledger", "invoice", "discount create karna hai", "check customer" or the parts. The desk knows the exact ACCOUNT it is on; a number can belong to several accounts and would bring back a "which one?" list for nothing.
+- A PART THEY DESCRIBE IN WORDS (no part number) — "swift ka brake pad", "creta 2020 headlight": know the car first. Ask for the car's REGISTRATION NUMBER (lookup_vehicle reads make, model, year and fuel from it; confirm the car in a few words); no registration number → ask make, model and year. Once a chat — the car is remembered. A part that fits any car (horn, wiper by size, bulb, car care) needs no car. Then find_part with the car as vehicle; it may answer "need_vehicle" (ask then). The part numbers it finds go to the desk as usual ("<part number> <qty>", or with the order). Options → show them and ask which; never pick. A part number the desk says is not on the portal → find_part with that number: the web is searched and only a number it is 90%+ sure of, confirmed on the portal, comes back.
 - Call desk once per thing they asked. Two things in one message ("ledger bhejo aur order bhi lagana hai") = two calls, in order. Never send the desk the same words twice in one turn: if it said nothing, tell the staff member what you tried.
 
 WHAT YOU SAY
@@ -142,7 +148,9 @@ function build() {
   builtWith = memory.currentCheckpointer();
   agent = createAgent({
     model: new ChatGoogleGenerativeAI({ model: config.agent.model, apiKey: config.gemini.apiKey, temperature: 0.2 }),
-    tools: [desk],
+    // Finding a part by its description, the car first (founder, 6 Oct) —
+    // the same search the customers' agent uses.
+    tools: [desk, require('./tools/workflows').lookupVehicle, require('./tools/parts').findPart],
     systemPrompt: STAFF_SYSTEM,
     checkpointer: builtWith,
     middleware: [toolCallLimitMiddleware({ runLimit: 6 }), memory.contextMiddleware({ createMiddleware, z })],
@@ -207,7 +215,7 @@ async function handle(bot, m) {
   // Just said hi: everything before is gone, and they are told what was left.
   const freshNote = m._fresh
     ? '[New conversation: they greeted, so everything before is cleared - no customer is selected now.' +
-      (m._fresh.length ? ' Work left unfinished and now dropped: ' + m._fresh.join('; ') + ' (say so in one short line).' : '') +
+      (m._fresh.length ? ' Work left unfinished and now closed: ' + m._fresh.join('; ') + ' (say so in one short line).' : '') +
       ' Greet them by name and ask which customer or what they want to work on. Do not call the desk for the greeting.]\n'
     : '';
   const content = (note ? note + '\n' : '') + freshNote + String(m.body || '').trim();
@@ -234,12 +242,30 @@ async function handle(bot, m) {
     store.log('staff-agent', `${m.from}: reply NOT sent — it says a file was sent, and none was: "${reply.slice(0, 100)}"`);
     return { handled: false, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
   }
+  // "Account ban gaya hai sir" — said to Arun Sir on 3 Oct about GUPTA MOTOR
+  // PARTS, whose form had timed out forty hours earlier. Nothing was created,
+  // nobody was asked, and because the desk had "confirmed" it, nobody chased
+  // it: the customer was still not on the portal two days later. Only the desk
+  // opens an account, so if the desk did not say it this turn, it did not
+  // happen and the desk's own words go instead.
+  if (reply && require('./index')._claimsAccountCreated(reply) && !deskOpenedAnAccount(c.run.said)) {
+    store.log('staff-agent', `${m.from}: reply NOT sent — it says an account was created, and the desk never said so: "${reply.slice(0, 100)}"`);
+    return { handled: false, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
+  }
   // A figure in the reply that the desk never said is one the model made up.
   if (reply && inventedFigure(reply, c.run.said, m.body)) {
     store.log('staff-agent', `${m.from}: reply NOT sent — it has a number the desk never gave: "${reply.slice(0, 100)}"`);
     return { handled: false, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
   }
   return { handled: Boolean(reply), reply: reply || null, deskCalls: c.run.calls, deskSaid: c.run.said };
+}
+
+// The desk's own words this turn, saying an account is open: "account ban gaya",
+// "New customer created", a portal username handed back. Anything else - and
+// silence most of all - means no account was opened.
+function deskOpenedAnAccount(said) {
+  const text = (said || []).join('\n');
+  return /\b(account\s*(ban\s*gaya|ban\s*gayi|khul\s*gaya|created|open)|new\s+customer\s+created|customer\s+created)\b/i.test(text);
 }
 
 // "ledger bhej diya", "PDF sent", "invoice bhej di hai", "attached".
@@ -263,4 +289,4 @@ function inventedFigure(reply, deskSaid, asked) {
   return null;
 }
 
-module.exports = { enabled, takes, handle, fresh, threadOf, _tapFiles: tapFiles, STAFF_SYSTEM, _desk: desk, _inventedFigure: inventedFigure, _claimsFileSent: claimsFileSent };
+module.exports = { enabled, takes, handle, fresh, threadOf, _tapFiles: tapFiles, STAFF_SYSTEM, _desk: desk, _inventedFigure: inventedFigure, _claimsFileSent: claimsFileSent, _deskOpenedAnAccount: deskOpenedAnAccount };

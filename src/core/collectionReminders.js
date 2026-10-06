@@ -14,6 +14,41 @@ const store = require('../store');
 const chatState = require('./chatState');
 
 const sent = chatState.slot('reminders.sent'); // "<invoice>|<collection date>" -> at
+// The number each reminder went to, so the payment screenshot it asks for is
+// known for one when it comes (customerBot.paymentScreenshot). A week: a
+// customer pays on the due date or a few days after it.
+const REMINDED_FOR_MS = 7 * 24 * 60 * 60 * 1000;
+const byPhone = chatState.slot('reminders.byPhone', { maxAgeMs: REMINDED_FOR_MS }); // phone -> { name, accountId, dueAmount, totalDue, collectDate, invoices, at }
+// ONLY TO A CUSTOMER WHO HAS WRITTEN TO US IN THE LAST DAY (founder, 6 Oct:
+// "only send remainder whos chat with bot in 24 hour"). Inside WhatsApp's
+// 24-hour window a plain message is free; outside it only a paid template
+// gets through, and no template is sent for a reminder. 23 hours, not 24, so
+// a send that takes a moment never lands just past the window.
+const FREE_WINDOW_MS = 23 * 60 * 60 * 1000;
+const NO_WINDOW = 'has not written to us in 24h (no paid template sent)';
+function chattedRecently(phone, now = Date.now()) {
+  const p = store.normPhone(phone);
+  if (!p) return false;
+  const escalation = require('./escalation');
+  if (escalation.windowOpen && escalation.windowOpen(p)) return true;
+  // The in-memory note is empty after a restart: the chat log remembers.
+  try {
+    const last = require('./chatLog')
+      .messages(p, { limit: 200 })
+      .filter((e) => e.dir === 'in')
+      .map((e) => Date.parse(e.at))
+      .filter(Boolean)
+      .pop();
+    return Boolean(last && now - last < FREE_WINDOW_MS);
+  } catch (_) {
+    return false;
+  }
+}
+
+function reminderFor(phone) {
+  const r = phone ? byPhone.get(store.normPhone(phone)) : null;
+  return r && Date.now() - r.at < REMINDED_FOR_MS ? r : null;
+}
 const DEFAULT_COLLECTION_DAYS = 15;
 const MAX_PER_RUN = Number(process.env.REMINDERS_MAX_PER_RUN || 300);
 
@@ -114,8 +149,8 @@ function message(r, t) {
   const cheque = r.chequeAmount ? { en: ` (after the cheque of ${rs(r.chequeAmount)} you gave us — thank you!)`, hi: ` (aapke ${rs(r.chequeAmount)} ke cheque ke baad — shukriya!)` } : { en: '', hi: '' };
   const extra = r.totalDue && r.totalDue > r.dueAmount + 1 ? { en: `\nYour total open balance with us is ${rs(r.totalDue)}.`, hi: `\nAapka kul open balance ${rs(r.totalDue)} hai.` } : { en: '', hi: '' };
   return t(
-    `Namaste ${r.name} ji 😊\n\nThank you for your continued trust in Cartrends — it means a lot to us.\n\nA gentle reminder: ${rs(r.dueAmount)} for ${inv} is due on *${pretty(r.collectDate)}*, in two days${cheque.en}.${extra.en}\n\nYou can pay with the QR below, and just reply "payment done" once it is sent. If it is already on its way, please ignore this — and thank you!\n\nWarm regards,\nTeam Cartrends`,
-    `Namaste ${r.name} ji 😊\n\nCartrends par aapke bharose ke liye dil se shukriya — aapke saath kaam karke hamein hamesha khushi hoti hai.\n\nBas ek chhota sa yaad dilana tha: ${inv} ka ${rs(r.dueAmount)} *${pretty(r.collectDate)}* tak dena hai, yaani 2 din mein${cheque.hi}.${extra.hi}\n\nNeeche diye QR se pay kar sakte hain, aur pay karke bas "payment kar diya" likh dijiye. Agar payment pehle hi bhej diya hai to is message ko ignore kar dijiye — shukriya!\n\nSaadar,\nTeam Cartrends`,
+    `Namaste ${r.name} ji 😊\n\nThank you for your continued trust in Cartrends — it means a lot to us.\n\nA gentle reminder: ${rs(r.dueAmount)} for ${inv} is due on *${pretty(r.collectDate)}*, in two days${cheque.en}.${extra.en}\n\nYou can pay with the QR below. Once it is sent, please share the *payment screenshot* here — it goes straight to our accounts team. If it is already on its way, please ignore this — and thank you!\n\nWarm regards,\nTeam Cartrends`,
+    `Namaste ${r.name} ji 😊\n\nCartrends par aapke bharose ke liye dil se shukriya — aapke saath kaam karke hamein hamesha khushi hoti hai.\n\nBas ek chhota sa yaad dilana tha: ${inv} ka ${rs(r.dueAmount)} *${pretty(r.collectDate)}* tak dena hai, yaani 2 din mein${cheque.hi}.${extra.hi}\n\nNeeche diye QR se pay kar sakte hain. Pay karke *payment ka screenshot* yahin bhej dijiye — seedha hamari accounts team ko chala jayega. Agar payment pehle hi bhej diya hai to is message ko ignore kar dijiye — shukriya!\n\nSaadar,\nTeam Cartrends`,
   );
 }
 
@@ -156,6 +191,10 @@ async function run(bot, { dryRun = false, now = new Date(), list: given = null }
       skipped.push({ ...r, why: 'daily cap reached' });
       continue;
     }
+    if (!chattedRecently(p)) {
+      skipped.push({ ...r, why: NO_WINDOW });
+      continue;
+    }
     if (dryRun) {
       done.push(r);
       continue;
@@ -163,20 +202,14 @@ async function run(bot, { dryRun = false, now = new Date(), list: given = null }
     const chatId = r.phone + '@cloud';
     const t = lang.for(chatId);
     try {
-      // Outside the 24h window only a template is delivered: its one line
-      // carries the reminder on its own.
-      await escalation.ensureWindow(
-        bot.transport,
-        r.phone,
-        `${rs(r.dueAmount)} due on ${pretty(r.collectDate)} — a gentle payment reminder from Cartrends. Thank you!`,
-        r.invoices[0].name,
-      );
+      // Their 24h window is open (checked above): a plain message, free.
       const text = message(r, t);
       const id = await bot.transport.sendToChat(chatId, text);
       if (bot.recordOutgoing) bot.recordOutgoing(chatId, id, text);
       const q = await payments.qr(r.dueAmount, r.name + ' ' + r.invoices[0].name).catch(() => null);
       if (q && bot.transport.sendImage) await bot.transport.sendImage(chatId, q.buffer, q.mime, t(`Pay ${rs(r.dueAmount)} — scan to pay`, `${rs(r.dueAmount)} — scan karke pay kijiye`));
       sent.set(key, Date.now());
+      byPhone.set(p, { name: r.name, accountId: r.accountId, dueAmount: r.dueAmount, totalDue: r.totalDue, collectDate: r.collectDate, invoices: r.invoices.map((i) => i.name), at: Date.now() });
       done.push(r);
       store.log('remind', `payment reminder to ${r.name} (${r.phone}): ${rs(r.dueAmount)} due ${r.collectDate}`);
     } catch (e) {
@@ -184,14 +217,17 @@ async function run(bot, { dryRun = false, now = new Date(), list: given = null }
     }
   }
   // The admins: who was reminded.
-  if (!dryRun && (done.length || skipped.some((s) => s.why !== 'already reminded'))) {
+  if (!dryRun && (done.length || skipped.some((s) => s.why !== 'already reminded' && s.why !== NO_WINDOW))) {
     const total = done.reduce((s, r) => s + r.dueAmount, 0);
+    const quiet = skipped.filter((s) => s.why === NO_WINDOW);
+    const failed = skipped.filter((s) => s.why !== 'already reminded' && s.why !== NO_WINDOW);
     const text = [
       `🔔 *Payment reminders* — due ${pretty(addDays(ymd(now), 2))}`,
       `Sent: ${done.length} customer(s), ${rs(total)}`,
       ...done.slice(0, 25).map((r) => `• ${r.name} — ${rs(r.dueAmount)}`),
       done.length > 25 ? `…and ${done.length - 25} more` : null,
-      skipped.filter((s) => s.why !== 'already reminded').length ? `Not sent: ${skipped.filter((s) => s.why !== 'already reminded').map((s) => s.name + ' (' + s.why + ')').slice(0, 10).join('; ')}` : null,
+      quiet.length ? `Not sent (not chatted with the bot in 24h, kept free): ${quiet.length} customer(s), ${rs(quiet.reduce((s, r) => s + r.dueAmount, 0))}` : null,
+      failed.length ? `Not sent: ${failed.map((s) => s.name + ' (' + s.why + ')').slice(0, 10).join('; ')}` : null,
     ]
       .filter(Boolean)
       .join('\n');
@@ -208,4 +244,4 @@ async function run(bot, { dryRun = false, now = new Date(), list: given = null }
   return { target: addDays(ymd(now), 2), sent: done, skipped };
 }
 
-module.exports = { run, dueSoon, message };
+module.exports = { run, dueSoon, message, reminderFor, byPhone, chattedRecently };

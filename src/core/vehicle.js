@@ -70,4 +70,35 @@ function narrow(chatId, phrase) {
   return add ? `${base} ${add}` : base;
 }
 
-module.exports = { remember, get, clear, narrow, MAX_AGE_MS };
+// WHICH CAR, BEFORE WHICH PART (founder, 6 Oct): "ai agent should firstly ask
+// for the vehical registration number if user dont have registration number
+// ask for the make and model year of the car to get the complete context".
+//
+// Parts that fit any car are not held up by it (agreed 6 Oct): a horn, a
+// wiper blade by its size, a bulb, car care, a charger. A part number is not
+// either — it already says which part.
+const UNIVERSAL = /\b(horn|horan|wiper|bulb|led|perfume|freshener|polish|shampoo|wax|cleaner|cleaning|microfib(?:er|re)|duster|inflator|charger|holder|mount|fuse|dash\s*cam|dashcam|car\s*care|engine\s*oil|gear\s*oil|coolant|tissue|sun\s*shade|neck\s*rest|cushion|cartrends?|cartends?)\b/i;
+function partFitsAnyCar(phrase) {
+  return UNIVERSAL.test(String(phrase || ''));
+}
+// The car is in their own words already ("swift ka brake pad").
+function namesACar(phrase) {
+  const partish = require('./partish');
+  return String(phrase || '')
+    .split(/[^A-Za-z0-9]+/)
+    .some((w) => w && partish.isCarWord(w));
+}
+// "Swift 2018 petrol", "Hyundai Creta 2020 diesel" -> a car record.
+function fromWords(text) {
+  const t = String(text || '').trim();
+  if (!t) return null;
+  const year = (t.match(/\b(19[89]\d|20[0-4]\d)\b/) || [])[1] || null;
+  const fuel = (t.match(/\b(petrol|diesel|cng|hybrid|electric|ev)\b/i) || [])[1] || null;
+  const model = t
+    .replace(/\b(19[89]\d|20[0-4]\d)\b|\b(petrol|diesel|cng|hybrid|electric|ev|model|ka|ki|ke|car|gaadi|gadi)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return model ? { model, year: year ? Number(year) : null, fuel: fuel ? fuel.toUpperCase() : null } : null;
+}
+
+module.exports = { remember, get, clear, narrow, partFitsAnyCar, namesACar, fromWords, MAX_AGE_MS };

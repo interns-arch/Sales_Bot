@@ -348,8 +348,7 @@ async function showByName(m, name, reply, t, { quiet = false } = {}) {
   store.log('sales', m.from + ' searched the customer "' + name + '": ' + found.total + ' match(es)');
   if (found.top.length === 1) {
     start(m.chatId, found.top, null);
-    const card = await customerCard(found.top[0], t);
-    return reply(card + '\n\n' + t('Is the order for this customer? (yes / no)', 'Order isi customer ke liye hai? (haan / nahi)'));
+    return cardAndAsk(m, found.top[0], reply, t);
   }
   start(m.chatId, found.top, null, 'card');
   const listed = found.top.map((r, i) => i + 1 + '. ' + label(r)).join('\n');
@@ -958,8 +957,25 @@ function docNameIn(text, want) {
   const s = String(text || '').trim();
   const m1 = s.match(want === 'ledger' ? LEDGER_OF : INVOICE_OF);
   const m2 = s.match(DOC_FOR);
-  const raw = (m1 && m1[1]) || (m2 && m2[1]) || '';
+  const raw = (m1 && m1[1]) || (m2 && m2[1]) || (want === 'ledger' ? ledgerLeftover(s) : '');
   return raw.replace(DOC_FILLER, '').replace(/\s+(?:ka|ki|ke|bhejo|bhej\s+do|de\s+do|dedo|please|pls)\s*$/i, '').trim() || null;
+}
+// THE NAME BESIDE THE WORD, with no "ka" / "of" between them (29 Sep, live,
+// Krishna Kumar: "Khanna Motors ⏎ Ledger" sent Gaurav Automobiles' ledger -
+// the customer looked at a minute before). What is left once the ledger word
+// and the filler around it are taken out is the name; nothing left, no name.
+const LEDGER_LEFTOVER_FILLER = new RegExp(
+  '\\b(?:' + LEDGER_WORDS + '|account\\s*statement|pdf|bhejo|bhej\\s+do|bhejna|send|share|de\\s+do|dedo|do|chahiye|chaiye|please|pls|plz|sir|ji|bhai|ka|ki|ke|of|for|the|me|my|mujhe|muje|give|want|need|i|to)\\b',
+  'gi',
+);
+function ledgerLeftover(s) {
+  const left = String(s || '')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(LEDGER_LEFTOVER_FILLER, ' ')
+    .replace(/[^\p{L}\p{N}&.'\s-]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return /\p{L}{2,}/u.test(left) ? left : '';
 }
 
 async function withOdooPartner(row) {
@@ -1276,6 +1292,41 @@ function session(chatId) {
   sweep();
   return sessions.get(chatId) || null;
 }
+// A CUSTOMER FOUND IS NOT AN ORDER (founder, 3 Oct: "when agent search any
+// customer bot not directly ask for order bot firstly confirm customer and
+// then ask inka kya kaam karna hai with option like discount, ladger, invoice
+// order"). After the card, the desk asks what to do for them; only an agent
+// who already asked to ORDER (or sent parts first) is asked about the order.
+function menuText(name, t) {
+  return t(
+    `What do you want to do for ${name || 'them'}?\n1. Order\n2. Ledger\n3. Invoice / bill\n4. Discount\n5. Signed bill\n6. Credit note\n(send the number or the word)`,
+    `${name || 'Inka'} — kya kaam karna hai?\n1. Order lagana\n2. Ledger\n3. Invoice / bill\n4. Discount\n5. Signed bill\n6. Credit note\n(number ya kaam ka naam bhejiye)`,
+  );
+}
+const ORDER_Q = (t) => t('Is the order for this customer? (yes / no)', 'Order isi customer ke liye hai? (haan / nahi)');
+// The card, then the menu — or, with parts already sent, the order question.
+async function cardAndAsk(m, row, reply, t, { items = null } = {}) {
+  const card = await customerCard(row, t);
+  if (items && items.length) return reply(card + '\n\n' + ORDER_Q(t));
+  const s = sessions.get(m.chatId);
+  if (s && s.stage === 'choose') sessions.set(m.chatId, { ...s, menu: true });
+  return reply(card + '\n\n' + menuText(row.name, t));
+}
+// The agent's answer to the menu -> 'order' | 'ledger' | 'invoice' |
+// 'discount' | 'pod' | 'cn' | 'no' | null. "haan" is still an order: the
+// staff agent, and habit, answer the old question that way.
+function readMenu(text) {
+  const s = String(text || '').trim().toLowerCase();
+  if (/^(1|order|ordr|odr|order\s*lagana|order\s*karna|haan|han|ha|haa|yes|y|ok|okay|punch)\b/.test(s)) return 'order';
+  if (/^(2|ledger|ladger|ledgar|ladgar|leger|lejer|khata|khaata|hisab|hisaab|balance|statement)\b/.test(s)) return 'ledger';
+  if (/^(3|invoice|invoic|bill|bil)\b/.test(s)) return 'invoice';
+  if (/^(4|discount|disc|dis)\b/.test(s)) return 'discount';
+  if (/^(5|signed|sign|pod|receiving)\b/.test(s)) return 'pod';
+  if (/^(6|credit\s*note|cn|c\.n\.)\b/.test(s)) return 'cn';
+  if (/^(nahi|nhi|nai|no|n|cancel|galat)\b/.test(s)) return 'no';
+  return null;
+}
+
 function start(chatId, candidates, items, intent, about) {
   sessions.set(chatId, { stage: 'choose', candidates, items: items || null, intent: intent || 'order', about: about || null, at: Date.now() });
   if (intent && intent !== 'order') rememberList(chatId, candidates, intent, about);
@@ -1691,8 +1742,7 @@ async function searchByName(m, name, items, reply, t) {
   start(m.chatId, found.top, items || null);
   store.log('sales', m.from + ' searched "' + name + '": ' + found.total + ' match(es)');
   if (found.top.length === 1) {
-    const card = await customerCard(found.top[0], t);
-    return reply(card + '\n\n' + t('Is the order for this customer? (yes / no)', 'Order isi customer ke liye hai? (haan / nahi)'));
+    return cardAndAsk(m, found.top[0], reply, t, { items });
   }
   const listed = found.top.map((r, i) => i + 1 + '. ' + label(r)).join('\n');
   const more = found.total > found.top.length ? t('\n...and a few more - give me a bit more of the name.', '\n...aur bhi hain, thoda poora naam bata dijiye.') : '';
@@ -1731,19 +1781,46 @@ async function handle(bot, m, text, reply, t) {
   //      a portal order number — is answered further down, as before.)
   // "check balance", "due kitna hai": the ledger - its summary is the balance.
   const balanceOnly = /^\s*(?:check|show|batao|bata|dikhao|what(?:'s|\s+is)?)?\s*(?:the\s+)?(?:balance|bal|due|dues|outstanding|baaki|baki|bakaya)(?:\s+(?:check|batao|bata\s+do|dikhao|kitna\s+hai|kitna|hai|please|pls))*[\s?.!]*$/i.test(text);
-  const want = LEDGER_RE.test(text) || balanceOnly ? 'ledger' : INVOICE_RE.test(text) && !lookup.parseBill(text) ? 'invoice' : null;
+  // A SIGNED bill is the receiving copy, not the invoice: "Kalra Motors ka
+  // signed bill" is answered further down (lookup.parseDesk, kind pod).
+  const wantsPod = (() => {
+    const d = lookup.parseDesk(text);
+    return Boolean(d && (d.kind === 'pod' || d.kind === 'podByName'));
+  })();
+  const want = wantsPod ? null : LEDGER_RE.test(text) || balanceOnly ? 'ledger' : INVOICE_RE.test(text) && !lookup.parseBill(text) ? 'invoice' : null;
   if (want && (findKeyIn(text) || want === 'invoice' || !lookup.parse(text))) {
     const k = findKeyIn(text);
     let rows = k ? await findByKey(k).catch(() => []) : [];
     // THE CUSTOMER NAMED IN IT wins over the one in hand - a ledger as much as
     // an invoice (30 Sep, live, Ujjwal: "Give me ledger of Arjun motors" sent
     // ujjwal test 1's ledger, the customer he had been working on).
+    let named = null;
     if (!k) {
       const nm = docNameIn(text, want);
       if (nm && !mobileOnly() && !isGenericName(nm) && looksLikeName(nm.replace(/\b(is|us|mere|mera)\b/gi, '').trim() || 'x')) {
+        named = nm;
         const found = await findCustomers(nm).catch(() => ({ top: [] }));
         rows = found.top && found.top.length ? found.top : (await findCustomersFuzzy(nm).catch(() => ({ top: [] }))).top || [];
       }
+    }
+    // A NAME THAT FINDS NOBODY IS NOT THE LAST CUSTOMER. Another customer's
+    // ledger is their money and their bills: asked again, never guessed.
+    if (!k && named && !rows.length) {
+      store.log('sales', `${m.from}: ${want} for "${named}" - no such customer; asked, not the one in hand`);
+      sessions.set(m.chatId, { stage: 'askCustomer', intent: want, items: null, at: Date.now() });
+      return reply(
+        t(
+          `No customer called "${named}" found. Whose ${want}? Send their phone number or GST number (or the exact name).`,
+          `"${named}" naam se koi customer nahi mila. Kiska ${want}? Phone number ya GST number bhejiye (ya poora naam).`,
+        ),
+      );
+    }
+    // A "WHICH ONE?" LIST STILL OPEN: the ledger is for one of those, so the
+    // list is asked again (29 Sep, live: four Rakesh Motors on screen, "ledger"
+    // sent Raju Motors' - the customer before them).
+    if (!k && !rows.length && s && s.stage === 'choose' && s.candidates && s.candidates.length > 1) {
+      start(m.chatId, s.candidates, null, want);
+      return reply(t('Which one?' + String.fromCharCode(10), 'Kaunsa wala?' + String.fromCharCode(10)) + s.candidates.map((r, i) => i + 1 + '. ' + label(r)).join(String.fromCharCode(10)));
     }
     if (!k && !rows.length) {
       // Nobody named: the customer in front of the desk right now - a list
@@ -1902,17 +1979,57 @@ async function handle(bot, m, text, reply, t) {
     start(m.chatId, rows.slice(0, MAX_CANDIDATES), items);
     store.log('sales', m.from + ' picked the customer by ' + (key.phone ? 'phone' : 'GST') + ' ' + what + ': ' + rows.length + ' account(s)' + (items ? ', with held parts' : ''));
     // One account: everything about it — its due balance included — and
-    // whether the order is for them. The card answers "what does X owe?" too.
+    // what to do for them. The card answers "what does X owe?" too.
     if (rows.length === 1) {
-      const card = await customerCard(rows[0], t);
-      return reply(card + '\n\n' + t('Is the order for this customer? (yes / no)', 'Order isi customer ke liye hai? (haan / nahi)'));
+      return cardAndAsk(m, rows[0], reply, t, { items });
     }
     const listed = rows.slice(0, MAX_CANDIDATES).map((r, i) => i + 1 + '. ' + label(r)).join('\n');
     return reply(t('Which one?\n' + listed, 'Kaunsa wala?\n' + listed));
   }
 
+  // 2a. A DESK REQUEST while "Order isi customer ke liye hai?" waits (3 Oct,
+  //     live, 7355374975: "Kalra motors", then "Signed copy" and "Signed bill
+  //     chahiye" each got the order question back and no bill). A signed bill,
+  //     a challan, a track or a bill-status ask is answered — for the customer
+  //     on the card when it names none — and the order question is closed.
+  const deskBypass =
+    s &&
+    s.stage === 'choose' &&
+    (() => {
+      const d = lookup.parseDesk(text);
+      if (!d) return false;
+      if (s.candidates.length === 1) rememberLookedUp(m.chatId, s.candidates[0]);
+      else if (!(d.orderId || d.name)) return false; // several shown, none named: still "which one?"
+      clear(m.chatId);
+      store.log('sales', m.from + ' asked ' + d.kind + ' while the order question waited — answered, question closed');
+      return true;
+    })();
+
   // 2. Picking the customer.
-  if (s && s.stage === 'choose') {
+  if (s && s.stage === 'choose' && !deskBypass) {
+    // THE MENU ANSWERED (founder, 3 Oct): "inka kya kaam karna hai?" —
+    // order, ledger, invoice, discount, signed bill, credit note.
+    if (s.menu && s.candidates.length === 1) {
+      const want = readMenu(text);
+      const row = s.candidates[0];
+      if (want === 'no') {
+        clear(m.chatId);
+        return reply(t('OK — whose work is it? Send the customer\'s name or number.', 'Theek hai — kis customer ka kaam karna hai? Naam ya number bhejiye.'));
+      }
+      if (want === 'order') return orderFor(bot, m, await choose(m.chatId, 0), reply, t);
+      if (want) {
+        clear(m.chatId);
+        rememberLookedUp(m.chatId, row);
+        store.log('sales', m.from + ' chose ' + want + ' for ' + row.name + ' from the menu');
+        if (want === 'ledger' || want === 'invoice') return deliverFor(bot, m, row, want, reply, t);
+        if (want === 'pod') return lookup.sendPodByName(bot, m, row.name, reply, t);
+        // Discount and credit note are their own forms, started the way the
+        // agent would start them — by the customer's number where there is one.
+        const key = String(row.mobile || row.phone || '').replace(/\D/g, '').slice(-10) || row.name;
+        const ask = want === 'discount' ? `${key} ka discount setup karna hai` : `credit note request ${key}`;
+        return bot.handleMessage({ ...m, body: ask, id: (m.id || 'menu') + ':' + want, contextId: null, buttonId: null });
+      }
+    }
     const pick = readChoice(text, s.candidates.length);
     if (pick === 'no') {
       clear(m.chatId);
@@ -1931,8 +2048,7 @@ async function handle(bot, m, text, reply, t) {
       if (s.intent === 'card') {
         const row = s.candidates[pick];
         start(m.chatId, [row], null);
-        const card = await customerCard(row, t);
-        return reply(card + '\n\n' + t('Is the order for this customer? (yes / no)', 'Order isi customer ke liye hai? (haan / nahi)'));
+        return cardAndAsk(m, row, reply, t);
       }
       if (s.intent && s.intent !== 'order') {
         const row = s.candidates[pick];
@@ -1955,13 +2071,16 @@ async function handle(bot, m, text, reply, t) {
     // With a real list open, a name-like reply is a new search; with one card
     // shown, only a customer's exact name is ("swift headlight" after a card
     // is not a customer).
-    if (!parseOrderFor(text) && !lookup.parse(text)) {
+    // A desk request ("signed copy") with several customers shown is not a
+    // customer's name: it gets "which one first?" below, not a name search.
+    if (!parseOrderFor(text) && !lookup.parse(text) && !lookup.parseDesk(text)) {
       const nm = nameAsked(text) || (s.candidates.length > 1 && looksLikeName(text) ? text : await bareName(text));
       if (nm) return searchByName(m, nm, s.items || null, reply, t);
     }
     if (!parseOrderFor(text) && !lookup.parse(text)) {
       const n = s.candidates.length;
       if (n === 1) {
+        if (s.menu) return reply(menuText(s.candidates[0].name, t));
         return reply(t(s.candidates[0].name + ' — is the order for this customer? (yes / no)', s.candidates[0].name + ' — order isi customer ke liye hai? (haan / nahi)'));
       }
       return reply(t('Which customer first - ' + oneOf(n, 'or') + '?', 'Pehle ye bata dijiye kaunsa customer - ' + oneOf(n, 'ya') + '?'));
@@ -2078,6 +2197,18 @@ async function handle(bot, m, text, reply, t) {
         return true;
       }
       return reply(t('No delivery challan for order ' + desk.orderId + ' yet.', 'Order ' + desk.orderId + ' ka challan abhi nahi bana.'));
+    }
+    // The signed bill — the receiving copy (founder, 3 Oct): by order number,
+    // by customer name, or the customer in hand.
+    if (desk.kind === 'pod') return lookup.sendPod(bot, m, desk.orderId, reply, t);
+    if (desk.kind === 'podByName') {
+      const inHand = activeCustomer(m.chatId);
+      // ...or the customer just looked up ("check customer Kalra", then
+      // "signed bill"), who has no order open.
+      const seen = lastLookedUp(m.chatId);
+      const name = desk.name || (inHand && inHand.name) || (seen && seen.name) || null;
+      if (!name) return reply(t('Whose signed bill? Send the order number ("1689 ka signed bill") or the customer\'s name.', 'Kiska signed bill? Order number ("1689 ka signed bill") ya customer ka naam bhejiye.'));
+      return lookup.sendPodByName(bot, m, name, reply, t);
     }
     if (desk.kind === 'track') return reply(await lookup.trackText(desk.orderId, t));
     if (desk.kind === 'billStatus') return reply(await lookup.invoiceStatusText(desk.orderId, t));

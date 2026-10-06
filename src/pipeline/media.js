@@ -43,7 +43,8 @@ async function readForAgent(bot, m) {
 
   if (['ptt', 'audio'].includes(m.mediaType)) {
     if (!m.mediaBase64) return { text: caption, attachment: { kind: 'voice', transcript: null } };
-    const transcript = await speech.transcribe(m.mediaBase64, m.mediaMime).catch(() => null);
+    // Already read when the credit note desk looked at it (customerBot.handleCreditNote).
+    const transcript = m._transcript !== undefined ? m._transcript : await speech.transcribe(m.mediaBase64, m.mediaMime).catch(() => null);
     // Held, so that if the agent asks a person about it, the recording goes too.
     voiceNote.hold(m.chatId, { base64: m.mediaBase64, mime: m.mediaMime || 'audio/ogg', transcript: transcript || undefined });
     if (transcript) lang.note(m.chatId, transcript);
@@ -78,7 +79,9 @@ async function readForAgent(bot, m) {
     // form asked for, not an order: it goes to the form, unread.
     if (require('../core/customerCreate').pending(m.chatId)) return { text: caption, attachment: { kind: 'photo', forForm: true } };
     const lines = (await ai.parseOrderImage(m.mediaBase64, m.mediaMime)) || [];
-    return { text: caption, attachment: { kind: 'photo', lines, note: lines.length ? null : ai.imageNote() } };
+    // What the photo IS, when it is not an order — "payment" for a UPI
+    // screenshot, a receipt or a cheque (customerBot.paymentScreenshot).
+    return { text: caption, attachment: { kind: 'photo', lines, docType: lines.docType || null, note: lines.length ? null : ai.imageNote() } };
   }
 
   if (m.mediaType === 'document') {
@@ -106,7 +109,7 @@ async function handleMedia(bot, m, reply, t) {
     // Read the recording. Returns null on any failure — no key, Google down,
     // out of quota, mostly [unclear] — and the voice note then reaches a
     // person exactly as it did before any of this existed.
-    const transcript = m.mediaBase64 ? await speech.transcribe(m.mediaBase64, m.mediaMime) : null;
+    const transcript = m._transcript !== undefined ? m._transcript : m.mediaBase64 ? await speech.transcribe(m.mediaBase64, m.mediaMime) : null;
 
     if (transcript) {
       // 1. "nauwa hata do" against a list they actually quoted. Safe to do
@@ -408,17 +411,34 @@ async function handleMedia(bot, m, reply, t) {
         : "photo not read: " + (ai.imageNote() || "no part number found in it"),
     );
 
+    // AN AGENT'S PHOTO OF A CHEQUE (founder, 5 Oct): to accounts, with the
+    // customer and the agent (customerBot.chequeFromAgent).
+    if (docType === 'payment' && m.mediaBase64 && bot.chequeFromAgent && bot.isOperator && bot.isOperator(m)) {
+      return bot.chequeFromAgent(m, { base64: m.mediaBase64, mime: m.mediaMime || 'image/jpeg' }, String(m.body || '').trim(), reply, t);
+    }
+
     // The sales desk is never sent to the helper (founder, 13 Sep). They are
     // told the photo could not be read, and what to send instead.
-    if (require('../core/salesOrder').isSalesPerson(m.from)) {
+    const cc = require('../core/customerCreate');
+    if (require('../core/salesOrder').isSalesPerson(m.from) || cc.agentName(m.from)) {
       store.log(bot.key, 'desk photo not read - told them, nobody asked');
+      if (docName) return reply(t(`That looks like ${docName}, not a parts list.`, `Ye ${docName} lag raha hai, parts ki list nahi.`));
+      // A SHOP OR A VISITING CARD — what an agent photographs when he is
+      // opening a new customer (5 Oct, live, Nirmal: he sent the shop's photo
+      // and was asked for part numbers). Held half an hour for the account
+      // form, and he is asked whether to open one — never for part numbers.
+      if (m.mediaBase64) cc.holdLoosePhoto(m.chatId, m);
+      let kind = docType === 'shop' || docType === 'card' ? docType : null;
+      if (!kind && m.mediaBase64) {
+        const look = await ai.readShopPhoto(m.mediaBase64, m.mediaMime).catch(() => null);
+        if (look && look.isShop) kind = 'shop';
+      }
+      if (kind && bot.askOpenForPhoto) return bot.askOpenForPhoto(m, kind, reply, t);
       return reply(
-        docName
-          ? t(`That looks like ${docName}, not a parts list.`, `Ye ${docName} lag raha hai, parts ki list nahi.`)
-          : t(
-              "Couldn't read part numbers in this photo - send a clearer photo or type the list (part number and quantity, one per line).",
-              'Is photo se part number nahi padh paya - saaf photo bhejiye ya list type kar dijiye (har line mein part number aur quantity).',
-            ),
+        t(
+          'No part number in this photo. Is it for a new customer (shop / visiting card)? Say "new party create" and it goes with the form. If it is an order, type the part numbers and quantities.',
+          'Is photo mein part number nahi mila. Naye customer (party) ki shop ya visiting card hai? "new party create" likhiye — photo form ke saath lag jayegi. Order hai to part number aur quantity type kar dijiye.',
+        ),
       );
     }
     const askedHuman = await escalation.create(bot, {

@@ -29,6 +29,30 @@ function nameMap(v) {
   return out;
 }
 
+// EACH AGENT'S OWN PORTAL LOGIN, by the mobile he writes from (founder,
+// 30 Sep: "when agent ronak punch order then access his account and punch
+// order only for order request come from his number").
+//   919217030415|ronak_sales|ronak@123
+// One entry per agent, separated by a newline or a comma; the fields by "|",
+// because a portal password may itself hold a ":". An optional fourth field
+// is that agent's portal USER id, for the account whose mobile the portal
+// does not hold (GET /PUSH_ORDER/order-for-user answers 404):
+//   919217030415|ronak_sales|ronak@123|1512
+// -> { '9217030415': { username, password, userId } }, keyed by the LAST TEN
+// digits so "+91 92170 30415", "0921703..." and "919217030415" are one number.
+function staffLogins(v) {
+  const out = {};
+  for (const row of String(v || '').split(/[\n,]+/)) {
+    const entry = row.trim();
+    if (!entry || entry.startsWith('#')) continue;
+    const [phoneRaw, user, pass, userIdRaw] = entry.split('|').map((s) => (s == null ? '' : s.trim()));
+    const phone = digits(phoneRaw).slice(-10);
+    if (phone.length !== 10 || !user || !pass) continue;
+    out[phone] = { username: user, password: pass, userId: parseInt(digits(userIdRaw), 10) || null };
+  }
+  return out;
+}
+
 function bool(v, dflt = false) {
   const s = String(v == null ? '' : v).trim().toLowerCase();
   if (!s) return dflt;
@@ -159,6 +183,14 @@ const config = {
     approverPassword: (process.env.DEALER_PORTAL_APPROVER_PASSWORD || '').trim(),
     approverToken: (process.env.DEALER_PORTAL_APPROVER_TOKEN || '').trim(),
 
+    // ONE AGENT, HIS OWN LOGIN. An order that comes from a number listed here
+    // is punched on THAT agent's portal account, not on the bot's shared sales
+    // account — so the portal's own records show Ronak's orders as Ronak's
+    // work, under his user, with nothing else about his messages changed.
+    // Stock and rates are still read on the bot's login: only the punch moves.
+    // A number not listed here punches exactly as before.
+    staffLogins: staffLogins(process.env.DEALER_PORTAL_STAFF_LOGINS),
+
     // Token lifecycle: the portal's access_token expires; these control
     // proactive refresh so no customer request ever hits an expired token.
     tokenLifetimeMs: parseFloat(process.env.DEALER_PORTAL_TOKEN_LIFETIME_HOURS || '8') * 60 * 60 * 1000,
@@ -218,6 +250,43 @@ const config = {
   dailyReportTime: (process.env.DAILY_REPORT_TIME || '20:00').trim(),
   // The CSV report to the Sales Heads: customers created, sales, approvals.
   approvalReportTime: (process.env.APPROVAL_REPORT_TIME || '18:00').trim(),
+  // THE DAY-END PENDENCY (founder, 3 Oct): which orders stalled today because
+  // the payment did not come, and every enquiry still held — agent by agent,
+  // with the customer and what they owe — to Arun Sir and Prateek Sir.
+  pendencyReportTime: (process.env.PENDENCY_REPORT_TIME || '19:00').trim(),
+  pendencyReportTo: nameMap(process.env.PENDENCY_REPORT_TO || '919773900582:Arun Sir,919999492550:Prateek Sir'),
+  // THE MORNING OUTSTANDING (founder, 3 Oct: "Morning mei ... kitna customer
+  // ka outstanding hai ... complete customer total to prateek sir and arun
+  // sir" — "Every ledger should be fetched with Agent mapping Only"): every
+  // customer's outstanding, grouped by the agent the portal maps them to.
+  // EACH AGENT'S OWN day-end pendency (founder, 3 Oct: "agent mapping jis bhi
+  // customer ke saath hai agent gets the data"), sent to the number in their
+  // portal group. AGENT_WHATSAPP corrects one that is not the number they use
+  // on WhatsApp: "6204992523:919217030418" (portal number : WhatsApp number).
+  // AGENT_PENDENCY=false switches the agents' messages off.
+  agentPendency: bool(process.env.AGENT_PENDENCY, true),
+  agentWhatsapp: (() => {
+    const out = {};
+    for (const pair of String(process.env.AGENT_WHATSAPP || '').split(',')) {
+      const [a, b] = pair.split(':').map((s) => String(s || '').replace(/\D/g, ''));
+      if (a && b) out[a.slice(-10)] = b.length === 10 ? '91' + b : b;
+    }
+    return out;
+  })(),
+  // WHO APPROVES A CREDIT NOTE an agent asks for (founder, 3 Oct): the
+  // request goes to these AND the accounts team (payments.accountants), who
+  // issue it in Odoo after the OK.
+  // Who else gets every credit note request (founder, 5 Oct): the accounts
+  // team beyond the payment accountants (Anurag is one) — they make it in
+  // Odoo and reply "done" — and the warehouse, told so the goods are expected.
+  creditNoteAccounts: nameMap(process.env.CREDIT_NOTE_ACCOUNTS || '919312464667:Sunny'),
+  creditNoteWarehouse: nameMap(process.env.CREDIT_NOTE_WAREHOUSE || '919250940977:Thakur Das,918210045690:Rahul Sinha'),
+  // Nobody by default (founder, 5 Oct: "don't send to Prateek Sir, Arun Sir
+  // credit note"): the accounts team makes it and replies "done" with no OK
+  // first. Numbers here bring back the approval step for them.
+  creditNoteApprovers: nameMap(process.env.CREDIT_NOTE_APPROVERS || ''),
+  outstandingReportTime: (process.env.OUTSTANDING_REPORT_TIME || '09:00').trim(),
+  outstandingReportTo: nameMap(process.env.OUTSTANDING_REPORT_TO || '919999492550:Prateek Sir,919773900582:Arun Sir'),
   // Payment reminders, two days before the collection date (core/collectionReminders).
   // REMINDER_TIME=off turns them off.
   reminderTime: (process.env.REMINDER_TIME || '10:00').trim(),
@@ -230,12 +299,12 @@ const config = {
   // human-confirm escalation: confusion par is number ko DM, itni der jawab
   // ka intezar, phir customer ko fallback reply. Helper ka jawab PERMANENTLY
   // seekha jaata hai (core/knowledge.js) — wahi sawal dobara nahi poocha jaata.
-  escalationNumber: digits(process.env.ESCALATION_NUMBER || '917004130460'),
+  escalationNumber: digits(process.env.ESCALATION_NUMBER || '919999492550'),
   // Voice notes go to their OWN person. Nothing else about escalation
   // changes: part questions, documents, rates and everything else still go
   // to escalationNumber exactly as before.
   voiceEscalationNumber: digits(
-    process.env.VOICE_ESCALATION_NUMBER || process.env.ESCALATION_NUMBER || '917004130460',
+    process.env.VOICE_ESCALATION_NUMBER || process.env.ESCALATION_NUMBER || '919999492550',
   ),
   escalationTimeoutMs: Math.max(10, parseFloat(process.env.ESCALATION_TIMEOUT_MIN || '5') * 60) * 1000,
 
@@ -349,12 +418,21 @@ const config = {
     // and only they can approve or reject it. The approvers above keep every
     // other request (orders, the daily report).
     accountApprovers: nameMap(process.env.ACCOUNT_APPROVER_NUMBERS || '919773900582:Arun Sir'),
+    // A CUSTOMER OPENING THEIR OWN ACCOUNT is approved by these instead
+    // (founder, 5 Oct: customer creation done by the customer -> Prateek Sir
+    // only; done by an agent -> Arun Sir only).
+    selfAccountApprovers: nameMap(process.env.SELF_ACCOUNT_APPROVER_NUMBERS || '919999492550:Prateek Sir'),
     // Told when a new customer is approved or rejected (besides the agent who
     // opened it and the customer).
     accountDecisionNotify: nameMap(process.env.ACCOUNT_DECISION_NOTIFY || '919999492550:Prateek Sir'),
     // WHO GETS THE NEW CUSTOMER'S DETAILS once the account is open (founder,
     // 29 Sep: Tez Expert - Alam ji and Shubham Kumar). "phone:name,...".
     accountCreatedTeam: nameMap(process.env.ACCOUNT_CREATED_TEAM || '919217030408:Alam ji,919122781913:Shubham Kumar'),
+    // WHO CHECKS AND FIXES A WRONG MRP (founder, 3 Oct: "if any field sales
+    // person or customer identify a MRP issue ... it should go to Shubham
+    // Kumar, Alam Sir, Ujjwal to check and fix MRP"). Every report goes to all
+    // of them; the first to mark it done closes it for the rest.
+    mrpTeam: nameMap(process.env.MRP_TEAM || '919122781913:Shubham Kumar,919217030408:Alam Sir,918178412512:Ujjwal'),
     // Told when an agent sets up or changes a discount. A notice only: the
     // rule is approved or rejected on the Dealer Portal by a Super Admin.
     discountSetupNotify: nameMap(process.env.DISCOUNT_SETUP_NOTIFY || '919999492550:Prateek Sir'),
@@ -391,6 +469,40 @@ const config = {
         return {};
       }
     })(),
+  },
+
+  // OUR WEBSITE'S PRODUCT PHOTOS (founder, 3 Oct: "It should fetch the
+  // Products Photograph from website, so that Products are recognized
+  // Properly"). cartrends.in is a Shopify store; its sitemaps list every
+  // product with its photo and a title ending "#PARTNO". The bot keeps a
+  // local copy of the photographed ones (integrations/siteCatalog), refreshed
+  // weekly, and uses it two ways: a photo of a bare part with no number on it
+  // is compared against these (core/photoMatch), and the website photo of a
+  // part is shown to the customer to confirm it is the one they mean.
+  site: {
+    baseUrl: (process.env.SITE_URL || 'https://cartrends.in').trim().replace(/\/$/, ''),
+    // THE SHOPIFY APP (founder, 3 Oct: "i wanto fetch the images from the
+    // shopify i am developing a app"). With a custom app's Admin API token
+    // (scope read_products, nothing else) the catalogue is read in one bulk
+    // operation: exact SKUs from the variants, unpublished products too.
+    // Without one, the public sitemaps are read instead.
+    shopifyStore: (process.env.SHOPIFY_STORE || '').trim().replace(/^https?:\/\//, '').replace(/\/$/, ''),
+    shopifyToken: (process.env.SHOPIFY_ADMIN_TOKEN || '').trim(),
+    // ...or the app's client ID and secret (founder, 3 Oct): a token is minted
+    // from them by the client-credentials grant, lives 24 hours, and a NEW
+    // one is minted for every lookup (integrations/shopify).
+    shopifyClientId: (process.env.SHOPIFY_CLIENT_ID || '').trim(),
+    shopifyClientSecret: (process.env.SHOPIFY_CLIENT_SECRET || '').trim(),
+    shopifyApiVersion: (process.env.SHOPIFY_API_VERSION || '2025-07').trim(),
+    // Off = no crawl, no comparison, no photos shown; the bot works as before.
+    enabled: bool(process.env.SITE_CATALOG, true),
+    refreshHours: parseFloat(process.env.SITE_CATALOG_REFRESH_HOURS || '168'),
+    // The model comparing a customer's photo with the website's - one extra
+    // call per photo of a bare part (two with describing it). Off = the
+    // website photos are still offered to the customer, by name, to pick from.
+    photoMatchAi: bool(process.env.PHOTO_MATCH_AI, true),
+    // How many website photos are put beside the customer's in one comparison.
+    compareMax: parseInt(process.env.PHOTO_MATCH_MAX || '6', 10),
   },
 
   // THE MODEL: every photo, free-text parse, reply and name the bot asks for
@@ -483,6 +595,9 @@ const config = {
     // whisker apart is the wiper case - right size, wrong brand, sitting
     // next to each other - and a near-tie is shown rather than chosen.
     margin: parseFloat(process.env.PARTS_MATCH_MARGIN || '0.03'),
+    // A part number from the WEB is taken to the portal only when the search
+    // is at least this sure of it, 0-100 (founder, 6 Oct: "above 90").
+    webMinConfidence: parseFloat(process.env.PART_WEB_MIN_CONFIDENCE || '90'),
     // Recalling a PHRASE a person already answered (core/parts/aliases), not a
     // catalogue row. Both sides are a customer's own words here — "swift ka
     // clutch plate chahiye" against "clutch plate for swift dzire" — and two

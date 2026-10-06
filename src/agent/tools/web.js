@@ -36,6 +36,17 @@ function queriesFor(phrase, vehicle) {
   const what = String(phrase || '').trim();
   const car = String(vehicle || '').trim();
   const base = car ? car + ' ' + what : what;
+  // A PART NUMBER we do not have exactly (core/partHunt): asked as a number,
+  // of any maker — what the part is, the same number on Boodmo, and the
+  // number that replaced it (a superseded number is the commonest reason a
+  // genuine number is not on the portal).
+  if (require('../../core/partHunt').isNumberQuery(what)) {
+    return [
+      `"${what}" auto part number${car ? ' ' + car : ''} — which part is it, and its current OEM part number`,
+      `boodmo.com ${what} part number`,
+      `${what} superseded by new part number replacement OEM India`,
+    ];
+  }
   return [
     'Maruti Suzuki genuine part number for ' + base,
     'boodmo.com ' + base + ' OEM part number',
@@ -124,7 +135,7 @@ function partNumbersIn(text) {
 
 // `image` ({ base64, mime }) goes with the question, so the model searches
 // for what it SEES - the photo of a part with no number on it.
-async function askGoogle(query, image) {
+async function askGoogle(query, image, opts = {}) {
   const url =
     'https://generativelanguage.googleapis.com/v1beta/models/' +
     encodeURIComponent(config.agent.webSearchModel) +
@@ -134,10 +145,11 @@ async function askGoogle(query, image) {
   const parts = [];
   if (image && image.base64) parts.push({ inline_data: { mime_type: image.mime || 'image/jpeg', data: image.base64 } });
   parts.push({
-    text:
-      query +
-      '\n\nAnswer with the manufacturer part number or numbers only, and say which variant each belongs to if they differ. ' +
-      'Do not give any price. If you cannot find a part number, say exactly: NOT FOUND.',
+    text: opts.raw
+      ? query
+      : query +
+        '\n\nAnswer with the manufacturer part number or numbers only, and say which variant each belongs to if they differ. ' +
+        'Do not give any price. If you cannot find a part number, say exactly: NOT FOUND.',
   });
 
   const res = await fetch(url, {
@@ -160,9 +172,53 @@ async function askGoogle(query, image) {
   return { text, sources };
 }
 
+// EVERY WEB NUMBER WITH A CONFIDENCE (founder, 6 Oct: "get the confident
+// meter threshold above 90 then search it in dealer portal"). The model is
+// asked for one line per number — what it is, how sure it is (0-100) and
+// where it read it — and only a number at or above the threshold
+// (config.parts.webMinConfidence, 90) is taken to the portal (core/partHunt).
+const SCORED_FORMAT =
+  '\n\nFor EACH part number you find, write one line exactly like this:\n' +
+  'PART: <part number> | <what part, for which car and variant> | <confidence 0-100>% | <website you read it on>\n' +
+  'Confidence is how sure you are that this exact number is the correct, current part for what was asked ' +
+  '(the car, the year and the part all match, read on a reliable parts site or the maker\'s catalogue = 90 or more; ' +
+  'a guess, a different variant or year, or a forum post = below 90). Do not give any price. ' +
+  'If you cannot find a part number, write exactly: NOT FOUND.';
+
+// "PART: 13780-M68P01 | Air filter, Swift 2018 petrol | 95% | boodmo.com"
+// -> [{ partNo, name, confidence, source }]. A number written any other way
+// carries confidence 0: it is a lead for a person, never an answer.
+function scoredNumbers(text) {
+  const out = [];
+  const seen = new Set();
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const m = line.match(/PART\s*:\s*([^|]+?)\s*\|\s*([^|]*?)\s*\|\s*(\d{1,3})\s*%?\s*(?:\|\s*(.*))?$/i);
+    if (!m) continue;
+    const [no] = partNumbersIn(m[1]);
+    if (!no || seen.has(no)) continue;
+    seen.add(no);
+    out.push({ partNo: no, name: m[2] || null, confidence: Math.min(100, Number(m[3])), source: (m[4] || '').trim() || null });
+  }
+  for (const no of partNumbersIn(String(text || '').replace(/^.*PART\s*:.*$/gim, ''))) {
+    if (!seen.has(no)) {
+      seen.add(no);
+      out.push({ partNo: no, name: null, confidence: 0, source: null });
+    }
+  }
+  return out;
+}
+
+async function askGoogleScored(query) {
+  return askGoogle(query + SCORED_FORMAT, null, { raw: true });
+}
+
 const searchTheWeb = tool(
-  async ({ description, vehicle }) => {
+  async ({ description, vehicle }, cfg) => {
     const what = String(description || '').trim();
+    // Counts as the bot's own search for the expert gate (core/partHunt):
+    // web numbers are leads, not findings, until the portal knows them.
+    const chatId = require('../context').contextFrom(cfg).chatId;
+    const noteHunt = (leads) => require('../../core/partHunt').note(chatId, { phrase: what, status: 'nothing', webCandidates: leads || [], how: 'web' });
     if (!what) return JSON.stringify({ found: false, why: 'nothing to search for' });
     if (!config.gemini || !config.gemini.apiKey) {
       return JSON.stringify({ found: false, why: 'web search is not configured', askAPerson: true });
@@ -180,8 +236,12 @@ const searchTheWeb = tool(
       }
       const safe = stripFigures(got.text);
       const candidates = partNumbersIn(safe);
-      if (!candidates.length) continue;
+      // NOT ONE LEAD: rephrasing will not conjure one (founder, 3 Oct: "if the
+      // bot is not confident in first search it can skip the further
+      // searches"). A failed CALL above is retried; an empty ANSWER is not.
+      if (!candidates.length) break;
 
+      noteHunt(candidates);
       store.log('agent', `web search "${what.slice(0, 40)}" -> ${candidates.join(', ')} (attempt ${tried.length})`);
       return JSON.stringify({
         found: true,
@@ -199,6 +259,7 @@ const searchTheWeb = tool(
       });
     }
 
+    noteHunt([]);
     store.log('agent', `web search "${what.slice(0, 40)}" found nothing in ${tried.length} attempt(s)`);
     return JSON.stringify({
       found: false,
@@ -246,7 +307,46 @@ const identifyPartFromPhoto = tool(
     const ctx = require('../context').contextFrom(cfg);
     const photo = ctx.chatId ? require('../incoming').heldPhoto(ctx.chatId) : null;
     if (!photo) return JSON.stringify({ found: false, why: 'there is no recent photo in this chat' });
+    // THE SHOP PHOTO IS NOT A PART (1 Oct, live: Gupta Motor Parts' shop
+    // fronts were searched for here and sent to the specialist as parts).
+    const waiting = ctx.chatId ? require('../../core/customerCreate').waitingFor(ctx.chatId) : null;
+    if (waiting && waiting.type === 'photo') {
+      store.log('agent', `${ctx.chatId}: identify_part_from_photo refused — the account form is waiting for the shop photo`);
+      return JSON.stringify({
+        found: false,
+        notAPart: true,
+        why: 'The account form is waiting for a photo of the SHOP FRONT; this photo is that, not a part. Call account_form with action "answer" for it. Do not ask a person about it.',
+      });
+    }
+    // OUR OWN WEBSITE FIRST (founder, 3 Oct: "fetch the Products Photograph
+    // from website, so that Products are recognized Properly"). cartrends.in
+    // has a photo of tens of thousands of our parts, each under OUR part
+    // number - a far better first look than the open web, whose numbers may
+    // be for another market. The photo is compared with those
+    // (core/photoMatch); what comes back is a candidate the customer confirms
+    // by seeing our photo of it, never an order.
+    const ours = await require('../../core/photoMatch')
+      .identify({ base64: photo.base64, mime: photo.mime, chatId: ctx.chatId, caption: hint, vehicle })
+      .catch(() => null);
+    if (ours && (ours.match || ours.candidates.length)) {
+      const list = (ours.match ? [ours.match, ...ours.candidates.filter((c) => c.partNo !== ours.match.partNo)] : ours.candidates).slice(0, 6);
+      // Counts as the bot's own search for the expert gate (core/partHunt).
+      require('../../core/partHunt').note(ctx.chatId, { phrase: hint || 'photo', status: ours.match ? 'found' : 'options', candidates: list.map((c) => ({ partNo: c.partNo, name: c.name, how: 'our website photos' })) });
+      store.log('agent', `${ctx.chatId}: photo matched on our website -> ${ours.match ? ours.match.partNo + ' (' + ours.sure + ')' : list.length + ' candidate(s)'}`);
+      return JSON.stringify({
+        found: true,
+        source: 'our own website catalogue (cartrends.in) — the photo was compared with our product photos',
+        whatThePartIs: ours.what || null,
+        likely: ours.match ? { partNumber: ours.match.partNo, name: ours.match.name, fits: ours.match.vehicle, sure: ours.sure } : null,
+        candidatePartNumbers: list.map((c) => c.partNo),
+        candidates: list.map((c) => ({ partNumber: c.partNo, name: c.name, fits: c.vehicle })),
+        nextStep: ours.match
+          ? `It most likely is ${ours.match.partNo}, but that is NOT confirmed. Tell them ${ours.match.partNo} and its name and ask if it is the same part (send shopify_image only if they ask to see it). Only after they say yes, check_stock_and_price and go on as usual. If they say no, show the next candidate or ask_a_person (pass these as webCandidates).`
+          : 'One of these may be it; none is confirmed. List the two or three most likely and ask which one is theirs (shopify_image only if they ask to see them). check_stock_and_price only on the one they pick. If none is theirs, ask_a_person and pass these as webCandidates.',
+      });
+    }
     if (!config.gemini || !config.gemini.apiKey) {
+      require('../../core/partHunt').note(ctx.chatId, { phrase: hint || 'photo', status: 'nothing' });
       return JSON.stringify({ found: false, why: 'web search is not configured', askAPerson: true });
     }
     let tries = 0;
@@ -262,6 +362,9 @@ const identifyPartFromPhoto = tool(
       const safe = stripFigures(got.text);
       const candidates = partNumbersIn(safe);
       if (!candidates.length) continue;
+      // Web leads are not findings until the portal knows them: for the
+      // expert gate this search found nothing of ours yet.
+      require('../../core/partHunt').note(ctx.chatId, { phrase: hint || 'photo', status: 'nothing', webCandidates: candidates });
       store.log('agent', `photo web search -> ${candidates.join(', ')} (attempt ${tries}${got.sources.length ? ', ' + got.sources.slice(0, 2).join(' / ') : ''})`);
       return JSON.stringify({
         found: true,
@@ -275,6 +378,7 @@ const identifyPartFromPhoto = tool(
       });
     }
     store.log('agent', `photo web search found no part number in ${tries} attempt(s)`);
+    require('../../core/partHunt').note(ctx.chatId, { phrase: hint || 'photo', status: 'nothing' });
     return JSON.stringify({ found: false, attempts: tries, why: 'the web did not give a part number for this photo', askAPerson: true });
   },
   {
@@ -290,4 +394,126 @@ const identifyPartFromPhoto = tool(
   },
 );
 
-module.exports = { searchTheWeb, identifyPartFromPhoto, _internals: { stripFigures, partNumbersIn, queriesFor, photoQueries, asStored, askGoogle } };
+// THE PRODUCT'S PHOTO, FROM OUR SHOPIFY STORE (founder, 3 Oct: "when we are
+// displaying the product by the bot it should search the shopify for the
+// image of that product (create a tool shopify_image) when we are showing
+// product to the user it should give the image using this tool").
+//
+// Live from the store, a fresh token minted for every call
+// (integrations/shopify). When the store has no photo of a part, or cannot be
+// reached, our website copy (integrations/siteCatalog) is tried. A part whose
+// photo already went to this chat in the last two hours is not sent again:
+// a customer asking the price twice does not need the same picture twice.
+const SHOWN_MS = 2 * 60 * 60 * 1000;
+
+// ONLY WHEN ASKED (founder, 5 Oct: "i want bot send image only when it
+// agent/customer ask for"). The portal lookups (check_stock_and_price,
+// search_portal_catalogue, the sales desk) used to send each part's photo by
+// themselves; now a photo goes only when the customer or agent asks to see it
+// ("image", "photo bhejo", "pic dikhao") — shopify_image on the customer side,
+// the desk's "image" on the staff side. AUTO_PRODUCT_PHOTOS=true brings the
+// automatic photos back.
+const autoPhotos = () => String(process.env.AUTO_PRODUCT_PHOTOS || '').trim().toLowerCase() === 'true';
+const shownIn = new Map(); // chatId -> Map(partKey -> at)
+
+// The photos of up to 3 parts, into this chat. Shared by the shopify_image
+// tool and — NESTED, so it happens whether or not the model remembers — by the
+// portal lookups themselves (check_stock_and_price, search_portal_catalogue):
+// founder, 3 Oct, "when bot is searching for the product in dealer portal it
+// should call the nested image checking tool and give the image along with
+// product". Never throws. -> { shown, noImage, alreadyShown }
+// `force`: asked for in so many words ("image do") — sent even if it went
+// to this chat a minute ago.
+async function sendProductImages(cfg, partNumbers, { force = false } = {}) {
+  const ctx = require('../context').contextFrom(cfg);
+  const bot = cfg && cfg.configurable && cfg.configurable.bot;
+  if (!ctx.chatId || !bot || !bot.transport || !bot.transport.sendImage) {
+    return { shown: [], noImage: [], alreadyShown: [], why: 'photos cannot be sent in this chat' };
+  }
+  const shopify = require('../../integrations/shopify');
+  const siteCatalog = require('../../integrations/siteCatalog');
+  const seen = shownIn.get(ctx.chatId) || new Map();
+  shownIn.set(ctx.chatId, seen);
+  const asked = [...new Set((partNumbers || []).map((p) => String(p || '').trim().toUpperCase()).filter(Boolean))].slice(0, 3);
+  const alreadyShown = force ? [] : asked.filter((p) => Date.now() - (seen.get(shopify.key(p)) || 0) < SHOWN_MS);
+  const want = asked.filter((p) => !alreadyShown.includes(p));
+
+  let live = [];
+  if (want.length && shopify.ready()) {
+    try {
+      live = await shopify.images(want);
+    } catch (e) {
+      store.log('agent', `${ctx.chatId}: Shopify image lookup failed: ${String((e && e.message) || e).slice(0, 100)}`);
+    }
+  }
+  const shown = [];
+  const noImage = [];
+  const photoCount = {};
+  for (const p of want) {
+    // EVERY photo the store has of it (founder, 3 Oct: "it should give all
+    // image in the shopify image tool"), featured first, up to ten. The first
+    // carries the part number and title; the rest are numbered "2/4"…
+    const hit = live.find((r) => r.found && shopify.key(r.partNo) === shopify.key(p));
+    let photos = hit ? hit.photos : [];
+    let title = hit ? `${p} — ${hit.title || ''}`.trim() : null;
+    if (!photos.length) {
+      // Not on the store: every photo our website copy has of it.
+      const c = siteCatalog.byPart(p);
+      const phs = c ? await siteCatalog.photos(c.partNo) : [];
+      if (phs.length) {
+        photos = phs;
+        title = `${c.partNo} — ${c.name || ''}${c.vehicle ? ' (' + c.vehicle + ')' : ''}`.trim();
+      }
+    }
+    if (!photos.length) {
+      noImage.push(p);
+      continue;
+    }
+    let sent = 0;
+    for (let i = 0; i < photos.length; i++) {
+      const n = photos.length;
+      const caption = i === 0 ? (n > 1 ? `${title} (1/${n})` : title) : `${p} (${i + 1}/${n})`;
+      try {
+        await bot.transport.sendImage(ctx.chatId, photos[i].buffer, photos[i].mime, caption);
+        sent++;
+      } catch (e) {
+        store.log('agent', `${ctx.chatId}: photo ${i + 1} of ${p} could not be sent: ${String((e && e.message) || e).slice(0, 80)}`);
+      }
+    }
+    if (sent) {
+      seen.set(shopify.key(p), Date.now());
+      shown.push(p);
+      photoCount[p] = sent;
+    } else noImage.push(p);
+  }
+  store.log('agent', `${ctx.chatId}: product photos -> shown ${shown.map((p) => p + ' x' + photoCount[p]).join(', ') || '-'}${noImage.length ? '; no image for ' + noImage.join(', ') : ''}${alreadyShown.length ? '; already shown ' + alreadyShown.join(', ') : ''}`);
+  return { shown, noImage, alreadyShown, photoCount };
+}
+
+const shopifyImage = tool(
+  async ({ partNumbers }, cfg) => {
+    // Asked for in so many words: sent even if it went here a minute ago.
+    const { shown, noImage, alreadyShown, why } = await sendProductImages(cfg, partNumbers, { force: true });
+    if (why) return JSON.stringify({ shown: [], why });
+    return JSON.stringify({
+      shown,
+      noImage,
+      alreadyShown,
+      nextStep: shown.length
+        ? 'The photo(s) are in the chat now, each captioned with its part number — do not describe the picture or say "photo bhej di"; just carry on with your reply. When the photo is to confirm a part recognised from their photo, ask in one short line if it is the same part, and add nothing to the cart until they say yes.'
+        : 'No photo was sent. Carry on without one — never say a photo is coming.',
+    });
+  },
+  {
+    name: 'shopify_image',
+    description:
+      "Send the product photo of up to 3 of our part numbers into the chat, from our Shopify store (cartrends.in), each captioned with its part number. " +
+      'Call this ONLY when the customer asks to see the part ("image", "photo bhejo", "pic dikhao", "kaisa dikhta hai") — never on your own with a price or a list. ' +
+      'A part with no photo on the store is simply skipped, and one already shown in this chat recently is not sent again. Photos only — never a price.',
+    schema: z.object({
+      partNumbers: z.array(z.string()).min(1).max(3).describe('our part numbers, the ones you are showing, most relevant first'),
+    }),
+  },
+);
+
+module.exports = { searchTheWeb, identifyPartFromPhoto, shopifyImage, sendProductImages, autoPhotos, _internals: { stripFigures, partNumbersIn, queriesFor, photoQueries, asStored, askGoogle, askGoogleScored, scoredNumbers } };

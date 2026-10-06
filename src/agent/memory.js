@@ -327,6 +327,9 @@ function contextMiddleware({ createMiddleware, z }) {
             ' so they know it is for them. When they ask for parts, check every one and reply with ONE list in two parts — in stock (part, qty, their price) and out of stock — then ask them whether to punch the order for what is in stock. Punch (confirm_order) only on THEIR clear yes. If their number has no account with us, the order cannot be placed: say so and offer to open their account (account_form "start").'
           : '',
         cartNote(chatId),
+        // What the agent got wrong lately and was stopped from sending
+        // (agent/lessons), so it does not try the same thing again.
+        require('./lessons').note(),
         eta
           ? 'ETA OFFER OPEN: after their order ' +
             (eta.soNumber || eta.orderId) +
@@ -339,8 +342,18 @@ function contextMiddleware({ createMiddleware, z }) {
         form
           ? 'ACCOUNT FORM OPEN: this customer is part-way through opening an account' +
             (form.forSomeoneElse ? ' for someone else' : '') +
-            '. Unless they are plainly asking about something else, their message — or the photo or location they sent — answers the form\'s last question: call account_form with action "answer".'
-          : '',
+            '. Unless they are plainly asking about something else, their message — or the photo or location they sent — answers the form\'s last question: call account_form with action "answer".' +
+            (() => {
+              const f = require('../core/customerCreate').waitingFor(chatId);
+              return f ? ' It is waiting for: ' + f.key + (f.type === 'photo' ? ' (a photo of the SHOP FRONT — a photo they send now is that, never a part to identify)' : '') + '.' : '';
+            })() +
+            ' NOTHING has been sent for approval yet and there is NO request id: never say it went to the Sales Head, and never give an id.'
+          : (() => {
+              const filed = chatId ? require('../core/customerCreate').parkedFor(chatId) : null;
+              return filed
+                ? 'ACCOUNT REQUEST FILED: their account request ' + filed.requestId + (filed.name ? ' (' + filed.name + ')' : '') + ' is with the Sales Head, not yet approved. That is its only id. Nothing can go into a cart until it is approved.'
+                : '';
+            })(),
         st.notes || registered
           ? 'WHAT WE KNOW ABOUT THIS CUSTOMER (background; the tools and the live cart win if they disagree):\n' +
             [registered ? 'Registered with us as ' + registered + '.' : '', st.notes || ''].filter(Boolean).join('\n')

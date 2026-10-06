@@ -134,6 +134,78 @@ function mountDashboard(app) {
     res.set('Cache-Control', 'public, max-age=86400');
     res.sendFile(require.resolve('xlsx/dist/xlsx.full.min.js'));
   });
+  // ---- POC: a customer's secondary numbers, kept by hand (core/pocBook) ----
+  // Signed in, or the dashboard key — checked here as well, because the
+  // dashboard's own port has no gate in front of it.
+  const guard = (req, res, next) => {
+    if (!config.dashboardKey) return res.status(503).json({ error: 'DASHBOARD_KEY is not set on the server' });
+    const k = String(req.query.key || req.get('x-dashboard-key') || '');
+    if (signedIn(req) || (!tooMany(req) && keyOk(k))) return next();
+    if (k) missed(req);
+    return res.status(401).json({ error: 'sign in with the dashboard key' });
+  };
+  const portalApi = () => require('../integrations/dealerPortal');
+  const pocBook = () => require('../core/pocBook');
+  // Every POC route reads the numbers as they are now.
+  app.use('/api/poc', (req, res, next) => pocBook().ready().then(() => next(), () => next()));
+  const rowOut = (r) => {
+    const g = require('../core/agentMap').parseGroup(r.group_name);
+    return { id: r.id, name: r.name, phone: r.mobile || r.phone || null, gst: r.gst_no || null, address: r.address || null, state: r.state_name || null, agent: g.agent || null, pocs: pocBook().numbersOf(r.id).length };
+  };
+  // Name, mobile (main or secondary) or GSTIN.
+  app.get('/api/poc/search', guard, async (req, res) => {
+    const q = String(req.query.q || '').trim();
+    if (q.length < 3) return res.json({ rows: [] });
+    try {
+      const so = require('../core/salesOrder');
+      const ten = q.replace(/\D/g, '');
+      let rows;
+      if (/^[6-9]\d{9}$/.test(ten.slice(-10)) && ten.length >= 10 && ten.length <= 12) rows = await so.findByKey({ phone: '91' + ten.slice(-10) });
+      else if (/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]$/i.test(q)) rows = await so.findByKey({ gst: q.toUpperCase() });
+      else rows = await portalApi().searchAccounts(q);
+      res.json({ rows: (rows || []).slice(0, 25).map(rowOut) });
+    } catch (e) {
+      res.status(502).json({ error: 'portal did not answer: ' + String((e && e.message) || e).slice(0, 120) });
+    }
+  });
+  // Every customer that has secondary numbers.
+  app.get('/api/poc/list', guard, (req, res) => res.json({ accounts: pocBook().all() }));
+  // One customer's profile, with their secondary numbers.
+  app.get('/api/poc/account/:id', guard, async (req, res) => {
+    try {
+      const a = await portalApi().account(req.params.id);
+      if (!a) return res.status(404).json({ error: 'No such customer on the portal.' });
+      const due = await require('../core/payments').dueOf({ name: a.name, buyerId: a.id }).catch(() => null);
+      res.json({ profile: { ...rowOut(a), branch: a.home_branch_dealer || a.home_branch_dealer_id || null, email: a.email || null, balance: due ? due.due : null }, numbers: pocBook().numbersOf(a.id) });
+    } catch (e) {
+      res.status(502).json({ error: 'portal did not answer: ' + String((e && e.message) || e).slice(0, 120) });
+    }
+  });
+  app.post('/api/poc/account/:id/numbers', guard, express.json({ limit: '8kb' }), async (req, res) => {
+    try {
+      const a = await portalApi().account(req.params.id);
+      if (!a) return res.status(404).json({ error: 'No such customer on the portal.' });
+      const ownerOf = async (p) => {
+        const r = await portalApi().lookupCustomer(p);
+        return r && r.found && !r.poc ? { buyerId: r.buyerId, name: r.name } : null;
+      };
+      const out = await pocBook().add(
+        { accountId: a.id, name: a.name, phone: a.mobile || a.phone, branchId: a.home_branch_dealer || a.home_branch_dealer_id || null, gstNo: a.gst_no || null },
+        req.body && req.body.phone,
+        { label: req.body && req.body.label, by: 'dashboard', ownerOf },
+      );
+      if (out.error) return res.status(400).json(out);
+      res.json({ ok: true, numbers: pocBook().numbersOf(a.id) });
+    } catch (e) {
+      res.status(502).json({ error: 'could not add: ' + String((e && e.message) || e).slice(0, 120) });
+    }
+  });
+  app.delete('/api/poc/account/:id/numbers/:phone', guard, async (req, res) => {
+    const out = await pocBook().remove(req.params.id, req.params.phone, { by: 'dashboard' });
+    if (out.error) return res.status(400).json(out);
+    res.json({ ok: true, numbers: pocBook().numbersOf(req.params.id) });
+  });
+
   app.get('/api/dashboard', async (req, res) => {
     const key = String(req.query.key || req.get('x-dashboard-key') || '');
     if (!config.dashboardKey) return res.status(503).json({ error: 'DASHBOARD_KEY is not set on the server' });

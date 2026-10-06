@@ -44,11 +44,13 @@ const workflows = require('./tools/workflows');
 const advance = require('./tools/advance');
 
 const TOOLS = [
+  parts.findPart,
   parts.lookupKnownPart,
   parts.searchCatalogueIndex,
   parts.searchPortalCatalogue,
   web.searchTheWeb,
   web.identifyPartFromPhoto,
+  web.shopifyImage,
   commerce.checkStockAndPrice,
   commerce.myDiscounts,
   cart.showCart,
@@ -64,6 +66,7 @@ const TOOLS = [
   fulfilment.lookupCustomer,
   fulfilment.orderStatus,
   fulfilment.invoiceStatus,
+  fulfilment.signedBill,
   fulfilment.reportShortShipment,
   fulfilment.partStatus,
   escalation.askAPerson,
@@ -392,6 +395,7 @@ async function run(who, input, what) {
   const invented = inventedMoney(reply, messages, memory.cartNote(who.chatId));
   if (invented.length) {
     store.log('agent', `${who.chatId} reply NOT sent — it states ${invented.join(', ')}, which no tool gave it: "${reply.slice(0, 100)}"`);
+    require('./lessons').record('invented_money', who.chatId, reply, 'no tool gave ' + invented.join(', '));
     return { handled: false, reply: null, paused: false };
   }
 
@@ -403,6 +407,61 @@ async function run(who, input, what) {
   // request: account_form done with a requestId, or an order sentForApproval.
   if (claimsSentForApproval(reply) && !approvalThisTurn(messages)) {
     store.log('agent', `${who.chatId} reply NOT sent — it says something went for approval, and no tool sent anything: "${reply.slice(0, 100)}"`);
+    require('./lessons').record('false_approval', who.chatId, reply, 'nothing was sent');
+    return { handled: false, reply: null, paused: false };
+  }
+
+  // AN ACCOUNT IS "UNDER APPROVAL" ONLY WHEN IT IS. 1 Oct, live: "Aapka
+  // account pehle se hi open ho chuka hai ji, request approval mein hai" and
+  // "Sales Head ki approval ke baad ... cart mein add kar dunga" — while the
+  // form still waited for the shop photo and nothing was filed.
+  if (claimsAccountPending(reply) && !approvalThisTurn(messages) && !accountFiled(who.chatId)) {
+    store.log('agent', `${who.chatId} reply NOT sent — it says their account is under approval, and none is: "${reply.slice(0, 100)}"`);
+    require('./lessons').record('account_pending', who.chatId, reply, 'no request was filed');
+    return { handled: false, reply: null, paused: false };
+  }
+
+  // AN ACCOUNT IS OPEN ONLY WHEN IT IS (3 Oct, live, Arun Sir: "Account ban
+  // gaya hai sir" for GUPTA MOTOR PARTS — the form had timed out, nothing was
+  // filed, nothing created, and two days later the customer was still not on
+  // the portal). Blocked unless a tool in this turn opened the account or found
+  // it already open; the caller then answers for itself, truthfully.
+  if (claimsAccountCreated(reply) && !accountExistsInContext(messages)) {
+    store.log('agent', `${who.chatId} reply NOT sent — it says an account is created, and no tool created or found one: "${reply.slice(0, 100)}"`);
+    require('./lessons').record('account_created', who.chatId, reply, 'no tool created or found an account');
+    return { handled: false, reply: null, paused: false };
+  }
+
+  // A PERSON IS CHECKING ONLY WHEN ONE IS (3 Oct, from the live log: ~40
+  // "senior se confirm karke batata hoon" / "sales team ko bhej di, call kar
+  // lenge" that nobody was ever asked, and nobody came back to). A real
+  // question pauses the agent and never reaches here; so this reply is only
+  // true when a question for this chat is already open. Otherwise it is not
+  // sent - and the caller then does ask a person, which makes it true.
+  if (claimsHandoff(reply) && !handoffThisTurn(messages) && !openQuestionFor(who.chatId)) {
+    store.log('agent', `${who.chatId} reply NOT sent — it says a person will check, and nobody was asked: "${reply.slice(0, 100)}"`);
+    require('./lessons').record('false_handoff', who.chatId, reply, 'nobody was asked');
+    return { handled: false, reply: null, paused: false };
+  }
+
+  // AN ORDER IS PLACED ONLY WHEN A TOOL PLACED IT (25 Sep, live: "Order place
+  // ho gaya hai ji. Yeh headlight 7 din mein aa jayegi" - it sat in the cart
+  // and the order was later rejected).
+  if (claimsOrderPlaced(reply) && !orderPlacedInContext(messages)) {
+    store.log('agent', `${who.chatId} reply NOT sent — it says an order was placed, and no tool placed one: "${reply.slice(0, 100)}"`);
+    require('./lessons').record('false_order', who.chatId, reply, 'no order was placed');
+    return { handled: false, reply: null, paused: false };
+  }
+
+  // EVERY REQUEST ID IN THE REPLY IS A REAL ONE. 1 Oct, live: "request
+  // approval mein hai (Request ID: ACQ-84920)" — no such request, and no id
+  // of that shape exists anywhere in the system. An id a tool returned, or
+  // one this chat really has with the Sales Head, is fine; any other is
+  // made up, and the reply is not sent.
+  const fakeIds = inventedIds(reply, messages, who.chatId);
+  if (fakeIds.length) {
+    store.log('agent', `${who.chatId} reply NOT sent — it gives ${fakeIds.join(', ')}, which no tool gave it: "${reply.slice(0, 100)}"`);
+    require('./lessons').record('invented_id', who.chatId, reply, fakeIds.join(', ') + ' does not exist');
     return { handled: false, reply: null, paused: false };
   }
 
@@ -439,6 +498,112 @@ function approvalThisTurn(messages) {
   return false;
 }
 
+// "senior se confirm karke batata hoon", "kisi se check karwa ke batata hoon",
+// "sales team ko bhej di, call kar lenge", "our specialist will confirm".
+const HANDOFF =
+  /(senior|specialist|team|kisi|sales\s*head)\s*(se|ko)?\s*(confirm|check|pooch|puch)\w*\s*(kar|karwa)\w*|check\s*karwa\w*\s*(ke|kar)|(sales\s*)?team\s*(ko)?\s*(bhej|bata|bol)\s*(di|diya|dia|deta|raha)|(call|contact)\s*kar\s*(lenge|lega|legi|denge|lengi)|(team|specialist|someone|person)\s+will\s+(check|confirm|call|get\s+back|contact)|get\s+(someone|this)\s+(to\s+)?check|passing\s+this\s+to\s+(our\s+)?team|will\s+(get\s+back|confirm\s+shortly)/i;
+function claimsHandoff(reply) {
+  return HANDOFF.test(String(reply || ''));
+}
+function handoffThisTurn(messages) {
+  return toolsThisTurn(messages).some((t) => /"asked"\s*:\s*true|"alreadyOpen"|"escalationId"|"paused"\s*:\s*true/.test(t));
+}
+function openQuestionFor(chatId) {
+  try {
+    const open = store.load().escalationsOpen || {};
+    return Object.values(open).some((e) => e && e.chatId === chatId && !e.timedOut);
+  } catch (_) {
+    return true; // cannot tell: never block on a failed lookup
+  }
+}
+// "order place ho gaya", "punch ho gaya", "order laga diya", "order has been placed".
+const ORDER_PLACED =
+  /order\s*(place|punch|laga|lag|book)\s*(ho\s*)?(gaya|gayi|diya|di|kar\s*diya)|punch\s*(ho\s*)?(gaya|kar\s*diya)|order\s+(has\s+been\s+|was\s+|is\s+)?(placed|punched|booked)/i;
+function claimsOrderPlaced(reply) {
+  return ORDER_PLACED.test(String(reply || ''));
+}
+// Any tool in what the model can see that placed, booked or found a placed
+// order (an order status read counts: then the order really is placed).
+function orderPlacedInContext(messages) {
+  return (messages || []).some(
+    (m) => (m.getType ? m.getType() : '') === 'tool' && /"placed"\s*:\s*true|"orderNumber"\s*:\s*"?\w|"soNumber"|"sentForApproval"\s*:\s*true|"accepted"\s*:\s*true|"booked"\s*:\s*true|"status"\s*:/.test(textOf(m)),
+  );
+}
+function toolsThisTurn(messages) {
+  const list = messages || [];
+  let start = 0;
+  for (let i = list.length - 1; i >= 0; i--) {
+    if ((list[i].getType ? list[i].getType() : '') === 'human') {
+      start = i + 1;
+      break;
+    }
+  }
+  return list.slice(start).filter((m) => (m.getType ? m.getType() : '') === 'tool').map(textOf);
+}
+
+// "account approval mein hai", "under approval", "create hone ki process mein
+// hai" — said about their ACCOUNT, as a thing already happening. ("Approval ke
+// baad khulega" is the future and true while the form is open, so it passes.) (An order waiting on approval is said
+// in other words, and is not judged here.)
+const ACCOUNT_PENDING =
+  /(approval\s*(mein|me|main|pe|par)\s*(hai|h|he)\b|under\s+approval|pending\s+(for\s+)?approval|awaiting\s+approval|approval\s+pending|process\s+(mein|me|main)\s+(hai|h)\b|create\s+hone\s+ki\s+process)/i;
+const ABOUT_ACCOUNT = /\b(account|khata|registration|register|request\s*id)\b/i;
+function claimsAccountPending(reply) {
+  const s = String(reply || '');
+  return ACCOUNT_PENDING.test(s) && ABOUT_ACCOUNT.test(s);
+}
+
+// "Account ban gaya hai sir" — an account said to EXIST. 3 Oct, live, Arun
+// Sir: his form for GUPTA MOTOR PARTS had timed out forty hours earlier, his
+// "Retailer" reached no form at all, and this is what came back. Nothing had
+// been created; the customer is still not on the portal, and nobody chased it
+// because the desk had said it was done. "Approval ke baad ban jayega" is the
+// future and still passes.
+const ACCOUNT_CREATED =
+  /((ban|bana|banaa)\s*(gaya|gayi|diya|di|liya)\b|create\s*(ho\s*gaya|kar\s*diya|ho\s*gayi)|khul\s*(gaya|gayi)\b|register\s*(ho\s*gaya|kar\s*diya)\b|(is|has\s+been)\s+(created|opened|registered)\b|account\s+is\s+(ready|active|live)\b)/i;
+function claimsAccountCreated(reply) {
+  const s = String(reply || '');
+  return ACCOUNT_CREATED.test(s) && ABOUT_ACCOUNT.test(s);
+}
+// A tool in this turn that actually opened one, or found it already open.
+function accountExistsInContext(messages) {
+  return toolsThisTurn(messages).some((text) =>
+    /"created"\s*:\s*true|"accountId"\s*:\s*"?\d|"account_id"\s*:\s*"?\d|"registered"\s*:\s*true|"alreadyRegistered"\s*:\s*true|"buyerId"\s*:\s*"?\d/.test(text),
+  );
+}
+function accountFiled(chatId) {
+  try {
+    return Boolean(chatId && require('../core/customerCreate').parkedFor(chatId));
+  } catch (_) {
+    return true; // cannot tell: never block on a failed lookup
+  }
+}
+
+// Reference ids in a reply: our own kinds (WA-, ORD-, DSC-, PAY-) and the
+// shapes a model invents for them (ACQ-84920, REQ-1234, Ref: AB12345), and
+// any code written right after "request id" / "ref" / "ticket".
+const ID_KNOWN_KIND = /\b(?:WA|ORD|DSC|PAY|ACQ|REQ|REF|TKT|TCK|APP|APR|CUS|ACC)-[A-Z0-9]*\d[A-Z0-9]*\b/gi;
+const ID_AFTER_WORD = /\b(?:request|req|ref|reference|ticket|application|approval)\s*(?:id|no\.?|number|#)?\s*[:#-]?\s*\(?\s*([A-Z]{1,6}[-/]?[A-Z0-9]*\d[A-Z0-9-]*)/gi;
+function inventedIds(reply, messages, chatId) {
+  const text = String(reply || '');
+  const found = new Set();
+  for (const m of text.matchAll(ID_KNOWN_KIND)) found.add(m[0].toUpperCase());
+  for (const m of text.matchAll(ID_AFTER_WORD)) found.add(m[1].toUpperCase());
+  if (!found.size) return [];
+  let known = '';
+  for (const msg of messages || []) {
+    if ((msg.getType ? msg.getType() : '') === 'tool') known += '\n' + textOf(msg);
+  }
+  try {
+    const filed = chatId && require('../core/customerCreate').parkedFor(chatId);
+    if (filed) known += '\n' + filed.requestId;
+  } catch (_) {
+    /* a lookup that fails only means fewer ids are vouched for */
+  }
+  const flat = known.toUpperCase().replace(/[\s-]/g, '');
+  return [...found].filter((id) => !flat.includes(id.replace(/[\s-]/g, '')));
+}
+
 // Gemini returns content as parts when it feels like it.
 // Money in a reply: "₹450", "Rs 1,050", "Rs.310", "MRP 599", "450 rupees",
 // "INR 99". The numbers, with separators removed.
@@ -472,4 +637,4 @@ function textOf(msg) {
 
 const isGreetingOnly = (text) => GREETING_ONLY.test(String(text || ''));
 
-module.exports = { handle, resume, followUp, warmUp, enabled, isGreetingOnly, lastFailure: () => lastFailure, TOOLS, _toolIndex: toolIndex, _threadOf: threadOf, _freshOnGreeting: freshOnGreeting, _markPaused: markPaused, _sessions: sessions, _build: build, _inventedMoney: inventedMoney, _claimsSentForApproval: claimsSentForApproval, _approvalThisTurn: approvalThisTurn };
+module.exports = { handle, resume, followUp, warmUp, enabled, isGreetingOnly, lastFailure: () => lastFailure, TOOLS, _toolIndex: toolIndex, _threadOf: threadOf, _freshOnGreeting: freshOnGreeting, _markPaused: markPaused, _sessions: sessions, _build: build, _inventedMoney: inventedMoney, _claimsSentForApproval: claimsSentForApproval, _approvalThisTurn: approvalThisTurn, _inventedIds: inventedIds, _claimsAccountPending: claimsAccountPending, _claimsAccountCreated: claimsAccountCreated, _claimsHandoff: claimsHandoff, _claimsOrderPlaced: claimsOrderPlaced };

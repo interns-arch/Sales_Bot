@@ -25,7 +25,10 @@
     "test:watext": "node scripts/test-watext.js",
     "test:discount": "node scripts/test-discount.js",
     "check:portal": "node scripts/check-portal-contracts.js",
-    "test:staff": "node scripts/test-staff-agent.js"
+    "test:staff": "node scripts/test-staff-agent.js",
+    "test:formphoto": "node scripts/test-form-photo.js",
+    "deploy:ec2": "bash scripts/deploy-ec2.sh",
+    "rollback:ec2": "bash scripts/rollback-ec2.sh"
   },
   "dependencies": {
     "@langchain/core": "^1.2.12",

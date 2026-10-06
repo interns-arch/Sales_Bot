@@ -18,6 +18,15 @@ const config = require('../config');
 const store = require('../store');
 const knowledge = require('./knowledge');
 const lang = require('./lang');
+// Every question asked of a person, and its answer, for the dashboard
+// (founder, 5 Oct: "make sure all feature tracking are on dashboard").
+const track = (e, event, extra = {}) => {
+  try {
+    require('./approvalLog').record({ kind: 'expert', id: 'E' + e.id, event, customer: e.customerName || null, phone: e.customerPhone || null, part: e.item || null, reason: e.reason || null, ...extra });
+  } catch (_) {
+    /* the dashboard never stops a question */
+  }
+};
 
 let seq = 0;
 const pending = new Map();
@@ -519,7 +528,10 @@ async function create(
   // helper takes, and keeps the map from growing for the life of the process.
   const DAY = 24 * 60 * 60 * 1000;
   for (const [pid, pe] of pending) {
-    if (pe.askedAt && Date.now() - pe.askedAt > DAY) pending.delete(pid);
+    if (pe.askedAt && Date.now() - pe.askedAt > DAY) {
+      track(pe, 'expired');
+      pending.delete(pid);
+    }
   }
   persist();
 
@@ -732,6 +744,7 @@ async function create(
       e.wamid = await sender.sendText(to, msg);
     }
     store.log('escalate', `E${id} sent to ${to} for "${item}" (${e.kind})`);
+    track(e, 'asked', { to: store.normPhone(to), detail: e.transcript || e.docName || null });
     persist(); // now with the message id a swipe-reply will quote
 
     // The learning record. Deliberately not awaited and never able to throw:
@@ -836,6 +849,7 @@ async function onTimeout(id) {
   const e = pending.get(id);
   if (!e || e.timedOut) return;
   e.timedOut = true;
+  track(e, 'timed out');
   persist();
   // The agent's own question: the agent tells the customer, in its words.
   if (await timeoutToAgent(e)) {
@@ -1312,6 +1326,7 @@ async function closeSiblings(family) {
     if (!v) continue;
     clearTimeout(pe.timer);
     pending.delete(pid);
+    track(pe, 'answered', { by: pe.sentTo || null, detail: v.partNo + ' (same instruction)' });
     try {
       await resolveWithAnswer(pe, v.partNo, 'helper');
       done.push('#' + pid + '  ' + (v.label || v.key) + ' -> ' + prettyPhone(pe.customerPhone));
@@ -1434,6 +1449,7 @@ async function handleReply(m) {
   clearTimeout(e.timer);
   pending.delete(id);
   persist();
+  track(e, 'answered', { by: store.normPhone(m.from), detail: String(answer || '').slice(0, 200) });
 
   // VOICE, DOCUMENT, RATE and NOT_A_PART ask the helper "what should go back
   // to them". Every such answer was being run through the part lookup:
@@ -1590,10 +1606,17 @@ function noteInbound(phone) {
   if (norm) helperLastInbound.set(norm, Date.now());
 }
 
+// Has this number written to us recently enough that a plain text reaches
+// them? Outside it a text "sends" and is silently dropped by WhatsApp.
+function windowOpen(phone) {
+  return Date.now() - (helperLastInbound.get(store.normPhone(phone)) || 0) < WINDOW_MS;
+}
+
 module.exports = {
   helperFor,
   noteInbound,
   ensureWindow,
+  windowOpen,
   helperNumbers,
   attach,
   create,

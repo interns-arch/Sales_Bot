@@ -68,7 +68,7 @@
 <body>
 <header>
   <div><h1>Cartrends Bot Dashboard</h1><div class="sub" id="updated">—</div></div>
-  <div class="sub">Customers · Orders · Discounts · Payments — refreshes every minute</div>
+  <div class="sub">Customers · Orders · Discounts · Payments · Credit notes · MRP · Advance orders · Expert questions · Reports — refreshes every minute</div>
   <nav class="links"><a href="/" id="console-link">Console →</a><a href="/logout" class="muted">Sign out</a></nav>
 </header>
 <main id="app"></main>
@@ -96,9 +96,15 @@
     discounts: [['decidedAt', 'Approved / decided'], ['requestedAt', 'Requested']],
     orders: [['at', 'Placed']],
     payments: [['at', 'Date']],
+    creditNotes: [['requestedAt', 'Requested'], ['decidedAt', 'Approved / decided'], ['issuedAt', 'Issued']],
+    mrp: [['requestedAt', 'Reported'], ['decidedAt', 'Closed']],
+    advance: [['at', 'Offered'], ['decidedAt', 'Booked / declined']],
+    experts: [['requestedAt', 'Asked'], ['decidedAt', 'Answered']],
+    reports: [['at', 'Sent']],
+    cheques: [['at', 'Sent by agent'], ['enteredAt', 'PDC entered'], ['punchedAt', 'Order punched']],
   };
   const blankRange = (which) => ({ range: 'all', from: '', to: '', by: DATE_BY[which][0][0] });
-  let ranges = { customers: blankRange('customers'), orders: blankRange('orders'), discounts: blankRange('discounts'), payments: blankRange('payments') };
+  let ranges = Object.fromEntries(Object.keys(DATE_BY).map((k) => [k, blankRange(k)]));
   try {
     const saved = JSON.parse(localStorage.getItem('dashRanges') || 'null');
     if (saved) for (const k of Object.keys(ranges)) if (saved[k]) ranges[k] = { ...ranges[k], ...saved[k] };
@@ -171,6 +177,17 @@
       orders: { placed: n(o, 'placed'), waiting: n(o, 'waiting for approval') + n(o, 'waiting for payment'), rejected: n(o, 'rejected'), refused: n(o, 'refused by portal'), cancelled: n(o, 'cancelled on portal'), value: Math.round(o.filter((x) => x.status === 'placed').reduce((s, x) => s + (Number(x.amount) || 0), 0)) },
       discounts: { approved: n(d, 'approved'), waiting: n(d, 'waiting for approval') + n(d, 'waiting for Super Admin'), rejected: n(d, 'rejected') },
       payments: { settled: n(p, 'settled'), open: p.length - n(p, 'settled') },
+      ...(() => {
+        const cn = rowsOf('creditNotes'), m = rowsOf('mrp'), a = rowsOf('advance'), x = rowsOf('experts'), r = rowsOf('reports');
+        return {
+          creditNotes: { issued: n(cn, 'issued'), waiting: n(cn, 'waiting for approval') + n(cn, 'approved, waiting for accounts') + n(cn, 'waiting for accounts'), rejected: n(cn, 'rejected') },
+          mrp: { fixed: n(m, 'fixed'), correct: n(m, 'already correct'), open: n(m, 'open') },
+          advance: { booked: n(a, 'booked'), waiting: n(a, 'waiting for customer'), declined: n(a, 'declined') },
+          experts: { answered: n(x, 'answered'), waiting: n(x, 'waiting') + n(x, 'waiting (customer told)'), unanswered: n(x, 'never answered') },
+          cheques: (() => { const q = rowsOf('cheques'); return { punched: n(q, 'order punched'), entered: q.filter((x) => /^entered/.test(x.status) || x.status === 'order kept').length, withAccounts: n(q, 'with accounts') }; })(),
+          reports: { sent: n(r, 'sent') + n(r, 'delivered late'), missed: n(r, 'not delivered') + n(r, 'failed'), waiting: n(r, 'waiting for them to write') },
+        };
+      })(),
     };
   }
   const saveRange = () => {
@@ -179,6 +196,9 @@
   };
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   const when = (iso) => iso ? new Date(iso).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+  // When a request was DONE (closed, decided, answered) — its own recorded
+  // time, never the time it was asked; a dash while it is not done.
+  const done = (iso) => (iso ? esc(when(iso)) : '<span class="muted">—</span>');
   const rs = (v) => v || v === 0 ? '₹' + Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 }) : '';
   // What the PORTAL says, with a line under it.
   const portalPill = (s, sub) => {
@@ -187,7 +207,7 @@
     return `<span class="pill ${cls}">${esc(s)}</span>${sub ? `<div class="muted" style="font-size:12px;margin-top:3px">${esc(sub)}</div>` : ''}`;
   };
   const pill = (s) => {
-    const cls = /cancel/.test(s) ? 'bad' : /created|placed|approved|settled/.test(s) ? 'ok' : /reject|refused|not received|expired|inactive|not on portal/.test(s) ? 'bad' : /waiting|checking/.test(s) ? 'wait' : 'info';
+    const cls = /cancel|not delivered|failed|never answered|declined/.test(s) ? 'bad' : /waiting/.test(s) ? 'wait' : /created|placed|approved|settled|issued|fixed|already correct|booked|answered|^sent$|^done$|punched|PDC entered|delivered late/.test(s) ? 'ok' : /reject|refused|not received|expired|inactive|not on portal/.test(s) ? 'bad' : /checking|open/.test(s) ? 'wait' : 'info';
     return `<span class="pill ${cls}">${esc(s)}</span>`;
   };
 
@@ -209,7 +229,8 @@
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'HTTP ' + r.status);
       data = await r.json();
       document.getElementById('updated').textContent = 'Updated ' + when(data.at);
-      render();
+      // The minute's refresh never redraws the POC page under someone typing.
+      if (tab !== 'poc' || !document.getElementById('pocQ')) render();
     } catch (e) {
       app.innerHTML = `<div class="empty">Could not load: ${esc(e.message)}</div>`;
     }
@@ -255,6 +276,54 @@
       row: (p) => [when(p.at), esc(p.id), `<b>${esc(p.customer || '—')}</b>`, `<span class="num">${rs(p.due)}</span>`, pill(p.status), esc(p.checkedBy || '—')],
       detail: (p) => grid([['Detail', p.detail], ['Received', p.received]]),
     },
+    creditNotes: {
+      label: 'Credit notes', statuses: ['waiting for accounts', 'waiting for approval', 'approved, waiting for accounts', 'issued', 'rejected'],
+      cols: ['Requested', 'Request', 'Customer', 'Requested by', 'Via', 'Sent to', 'Status', 'Done by', 'Done', 'CN number'],
+      row: (c) => [
+        when(c.requestedAt), esc(c.id), `<b>${esc(c.customer || '—')}</b>`, esc(c.requestedBy), esc(c.via || '—'),
+        (c.sentTo || []).length ? c.sentTo.map((x) => `<div style="white-space:nowrap">${esc(x.name)} ${pill(x.status)}</div>`).join('') : '<span class="muted">—</span>',
+        pill(c.status), esc(c.issuedBy || '—'), done(c.issuedAt), esc(c.cnNumber || '—'),
+      ],
+      detail: (c) =>
+        grid([[c.voice ? 'Voice note says' : "Request (agent's words)", c.request], ['Reason', c.reason], ['Amount / parts', c.amount], ['Bill / order', c.bill], ['Why rejected', c.why]]) +
+        `<div style="margin-top:10px"><b>Every step</b><table style="min-width:0;margin-top:6px"><thead><tr><th>When</th><th>Step</th><th>Who</th><th>Note</th></tr></thead><tbody>${
+          (c.steps || []).map((x) => `<tr><td>${esc(when(x.at))}</td><td>${pill(x.step)}</td><td>${esc(x.who || '—')}</td><td>${esc(x.note || '')}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">No steps recorded.</td></tr>'
+        }</tbody></table></div>`,
+    },
+    mrp: {
+      label: 'MRP reports', statuses: ['open', 'fixed', 'already correct'],
+      cols: ['Reported', 'Report', 'Part', 'Reported by', 'Status', 'MRP when reported', 'New MRP', 'Remark', 'Closed by', 'Closed'],
+      row: (m) => [when(m.requestedAt), esc(m.id), `<b>${esc(m.part || '—')}</b>`, esc(m.reportedBy), pill(m.status), m.oldMrp ? `<span class="num">${rs(m.oldMrp)}</span>` : '<span class="muted">not read</span>', m.newMrp ? `<span class="num">${rs(m.newMrp)}</span>` : m.status === 'fixed' ? '<span class="muted">not given</span>' : '<span class="muted">—</span>', m.remark ? `<span class="pill ${m.change === 'increased' ? 'wait' : m.change === 'decreased' ? 'info' : m.change === 'same' ? (m.status === 'fixed' ? 'bad' : 'ok') : 'info'}">${esc(m.remark)}</span>` : '<span class="muted">—</span>', esc(m.closedBy || '—'), done(m.decidedAt)],
+      detail: (m) => grid([['They said', m.said], ['Closed', when(m.decidedAt)], ['New MRP read from the portal', when(m.mrpReadAt)], ['Remark', m.remark]]),
+    },
+    advance: {
+      label: 'Advance orders', statuses: ['waiting for customer', 'booked', 'declined'],
+      cols: ['Offered', 'Order', 'Customer', 'Offered by', 'Parts / ETA', 'Status', 'Result', 'Booked / declined'],
+      row: (a) => [when(a.at), esc(a.id), `<b>${esc(a.customer || '—')}</b>`, esc(a.offeredBy || '—'), esc(a.offer || '—'), pill(a.status), esc(a.result || '—'), done(a.decidedAt)],
+      detail: (a) => grid([['Decided', when(a.decidedAt)]]),
+    },
+    experts: {
+      label: 'Expert questions', statuses: ['waiting', 'waiting (customer told)', 'answered', 'never answered'],
+      cols: ['Asked', 'Question', 'Customer', 'About', 'Asked to', 'Status', 'Answered by', 'Answer', 'Answered', 'Took'],
+      row: (x) => [when(x.requestedAt), esc(x.id), `<b>${esc(x.customer || '—')}</b>`, esc(x.question), esc(x.askedTo || '—'), pill(x.status), esc(x.answeredBy || '—'), esc(x.answer || '—'), done(x.decidedAt), x.minutes != null ? esc(x.minutes + ' min') : '<span class="muted">—</span>'],
+      detail: (x) => grid([['Why a person', x.reason], ['Detail', x.detail], ['Answered', when(x.decidedAt)]]),
+    },
+    cheques: {
+      label: 'Cheques', statuses: ['with accounts', 'entered', 'entered, still due', 'entered, waiting for confirm', 'order punched', 'order kept'],
+      cols: ['Sent', 'Cheque', 'Customer', 'Agent', 'Status', 'Amount', 'Entered by', 'PDC entered', 'Due after', 'Order', 'Punched by'],
+      row: (c) => [when(c.at), esc(c.id), `<b>${esc(c.customer || '—')}</b>`, esc(c.agent || '—'), pill(c.status), c.amount ? `<span class="num">${rs(c.amount)}</span>` : '<span class="muted">—</span>', esc(c.enteredBy || '—'), done(c.enteredAt), c.dueAfter != null ? `<span class="num">${rs(c.dueAfter)}</span>` : '<span class="muted">—</span>', esc(c.orders || '—'), c.punchedBy ? esc(c.punchedBy) + `<div class="muted">${esc(when(c.punchedAt))}</div>` : '<span class="muted">—</span>'],
+      detail: (c) =>
+        grid([['Customer phone', c.phone], ['Due when sent', c.dueAtSend != null ? rs(c.dueAtSend) : null], ['Cheque', c.cheque], ['Result', c.result]]) +
+        `<div style="margin-top:10px"><b>Every step</b><table style="min-width:0;margin-top:6px"><thead><tr><th>When</th><th>Step</th><th>Who</th><th>Note</th></tr></thead><tbody>${
+          (c.steps || []).map((x) => `<tr><td>${esc(when(x.at))}</td><td>${pill(x.step)}</td><td>${esc(x.who || '—')}</td><td>${esc(x.note || '')}</td></tr>`).join('')
+        }</tbody></table></div>`,
+    },
+    reports: {
+      label: 'Reports', statuses: ['sent', 'not delivered', 'failed', 'waiting for them to write', 'delivered late'],
+      cols: ['Sent', 'Report', 'For day', 'To', 'Status', 'Summary'],
+      row: (r) => [when(r.at), `<b>${esc(r.report)}</b>`, esc(r.day), esc(r.to) + `<div class="muted">+${esc(r.phone)}</div>`, pill(r.status) + (r.note ? `<div class="muted" style="font-size:12px;margin-top:4px">${esc(r.note)}</div>` : ''), esc(r.detail || '')],
+      detail: (r) => grid([['Delivered late', when(r.deliveredLateAt)], ['Note', r.note]]),
+    },
   };
   function grid(pairs) {
     return `<div class="grid">${pairs.filter(([, v]) => v !== null && v !== undefined && v !== '').map(([k, v]) => `<div><span>${esc(k)}:</span> ${esc(v)}</div>`).join('') || '<div class="muted">No more details.</div>'}</div>`;
@@ -269,9 +338,16 @@
       <div class="card"><div class="k">Orders placed</div><div class="v">${s.orders.placed}</div><div class="d">${rs(s.orders.value)} · ${s.orders.waiting} waiting · ${s.orders.rejected} rejected${s.orders.refused ? ` · <span class="pill bad" style="padding:0 6px">${s.orders.refused} refused by portal</span>` : ' · 0 refused by portal'}${s.orders.cancelled ? ` · <span class="pill bad" style="padding:0 6px">${s.orders.cancelled} cancelled on portal</span>` : ' · 0 cancelled on portal'}</div>${lbl('orders')}</div>
       <div class="card"><div class="k">Discounts</div><div class="v">${s.discounts.approved}</div><div class="d">approved · ${s.discounts.waiting} waiting · ${s.discounts.rejected} rejected</div>${lbl('discounts')}</div>
       <div class="card"><div class="k">Payments</div><div class="v">${s.payments.settled}</div><div class="d">settled · ${s.payments.open} open</div>${lbl('payments')}</div>
+      <div class="card"><div class="k">Credit notes</div><div class="v">${s.creditNotes.issued}</div><div class="d">issued · ${s.creditNotes.waiting} waiting · ${s.creditNotes.rejected} rejected</div>${lbl('creditNotes')}</div>
+      <div class="card"><div class="k">MRP reports</div><div class="v">${s.mrp.fixed}</div><div class="d">fixed · ${s.mrp.correct} already correct · ${s.mrp.open ? `<span class="pill wait" style="padding:0 6px">${s.mrp.open} open</span>` : '0 open'}</div>${lbl('mrp')}</div>
+      <div class="card"><div class="k">Advance orders</div><div class="v">${s.advance.booked}</div><div class="d">booked · ${s.advance.waiting} waiting · ${s.advance.declined} declined</div>${lbl('advance')}</div>
+      <div class="card"><div class="k">Expert questions</div><div class="v">${s.experts.answered}</div><div class="d">answered · ${s.experts.waiting} waiting${s.experts.unanswered ? ` · <span class="pill bad" style="padding:0 6px">${s.experts.unanswered} never answered</span>` : ''}</div>${lbl('experts')}</div>
+      <div class="card"><div class="k">Cheques</div><div class="v">${s.cheques.punched}</div><div class="d">order punched · ${s.cheques.entered} entered · ${s.cheques.withAccounts} with accounts</div>${lbl('cheques')}</div>
+      <div class="card"><div class="k">Reports</div><div class="v">${s.reports.sent}</div><div class="d">sent${s.reports.missed ? ` · <span class="pill bad" style="padding:0 6px">${s.reports.missed} not delivered</span>` : ' · 0 not delivered'} · ${s.reports.waiting} waiting</div>${lbl('reports')}</div>
     </div>`;
+    const tabs = `<div class="tabs">${Object.entries(TABS).map(([k, v]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}">${v.label} (${rowsOf(k).length})</button>`).join('')}<button data-tab="poc" class="${tab === 'poc' ? 'on' : ''}">POC — customer numbers</button></div>`;
+    if (tab === 'poc') return renderPoc(cards, tabs);
     const T = TABS[tab];
-    const tabs = `<div class="tabs">${Object.entries(TABS).map(([k, v]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}">${v.label} (${rowsOf(k).length})</button>`).join('')}</div>`;
     const inTab = rowsOf(tab); // leaves this tab's range in force below
     const list = inTab.filter((x) => (filter === 'all' || x.status === filter) && (!search || JSON.stringify(x).toLowerCase().includes(search)));
     useTab(tab);
@@ -329,6 +405,96 @@
     document.getElementById('dlAll').onclick = () => downloadAll().catch((e) => alert('Could not make the Excel file: ' + e.message));
   }
 
+
+  // ---------------------------------------------------------------- POC
+  // A CUSTOMER'S SECONDARY NUMBERS (founder, 5 Oct): search any customer,
+  // see their profile, add the other numbers they order from, delete one.
+  // The bot treats every number here as that customer.
+  const poc = { q: '', rows: null, busy: false, msg: '', err: '', sel: null, profile: null, numbers: [] };
+  const pocFetch = async (url, opts = {}) => {
+    const r = await fetch(url, { ...opts, headers: { 'x-dashboard-key': key, ...(opts.body ? { 'Content-Type': 'application/json' } : {}) } });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+    return j;
+  };
+  async function pocSearch() {
+    poc.busy = true; poc.err = ''; poc.msg = ''; poc.sel = null; poc.profile = null; render();
+    try { poc.rows = (await pocFetch('/api/poc/search?q=' + encodeURIComponent(poc.q))).rows; } catch (e) { poc.err = e.message; poc.rows = []; }
+    poc.busy = false; render();
+  }
+  async function pocOpen(id) {
+    poc.sel = id; poc.busy = true; poc.err = ''; poc.msg = ''; render();
+    try { const j = await pocFetch('/api/poc/account/' + encodeURIComponent(id)); poc.profile = j.profile; poc.numbers = j.numbers; } catch (e) { poc.err = e.message; }
+    poc.busy = false; render();
+  }
+  async function pocAdd() {
+    const phone = (document.getElementById('pocPhone') || {}).value || '';
+    const label = (document.getElementById('pocLabel') || {}).value || '';
+    poc.err = ''; poc.msg = '';
+    try {
+      const j = await pocFetch('/api/poc/account/' + encodeURIComponent(poc.sel) + '/numbers', { method: 'POST', body: JSON.stringify({ phone, label }) });
+      poc.numbers = j.numbers; poc.msg = 'Added — the bot now treats ' + phone + ' as ' + poc.profile.name + '.'; poc.phone = ''; poc.label = '';
+    } catch (e) { poc.err = e.message; }
+    render();
+  }
+  async function pocDel(phone) {
+    if (!confirm('Remove +' + phone + ' from ' + poc.profile.name + '? The bot will stop treating it as this customer.')) return;
+    poc.err = ''; poc.msg = '';
+    try {
+      const j = await pocFetch('/api/poc/account/' + encodeURIComponent(poc.sel) + '/numbers/' + encodeURIComponent(phone), { method: 'DELETE' });
+      poc.numbers = j.numbers; poc.msg = '+' + phone + ' removed.';
+    } catch (e) { poc.err = e.message; }
+    render();
+  }
+  function renderPoc(cards, tabs) {
+    const fmt = (p) => (p ? '+' + String(p).replace(/^(\d{2})(\d{5})(\d{5})$/, '$1 $2 $3') : '—');
+    const search = `<div class="bar">${tabs}</div>
+      <div class="panel" style="padding:14px;margin-bottom:12px">
+        <div style="font-weight:600;margin-bottom:4px">POC — a customer's other numbers</div>
+        <div class="muted" style="font-size:13px;margin-bottom:10px">Search a customer by name, mobile or GSTIN. Every number added to them can order and do everything on WhatsApp as that customer.</div>
+        <div class="bar" style="margin:0"><input type="search" id="pocQ" placeholder="Customer name, mobile or GSTIN…" value="${esc(poc.q)}" style="flex:1;min-width:220px" />
+        <button class="dl" id="pocGo">${poc.busy && !poc.sel ? 'Searching…' : 'Search'}</button></div>
+      </div>`;
+    const results = poc.rows === null ? '' : poc.rows.length
+      ? `<div class="panel" style="margin-bottom:12px"><table style="min-width:0"><thead><tr><th>Customer</th><th>Mobile</th><th>GSTIN</th><th>Place</th><th>Agent</th><th class="num">POC numbers</th></tr></thead><tbody>${poc.rows
+          .map((r) => `<tr class="row" data-poc="${esc(r.id)}" style="${String(r.id) === String(poc.sel) ? 'background:var(--hover,rgba(31,95,191,.08))' : ''}"><td><b>${esc(r.name)}</b><div class="muted">account ${esc(r.id)}</div></td><td>${esc(fmt(String(r.phone || '').replace(/\D/g, '').slice(-10) ? '91' + String(r.phone).replace(/\D/g, '').slice(-10) : ''))}</td><td>${esc(r.gst || '—')}</td><td>${esc(r.state || '')}</td><td>${esc(r.agent || '—')}</td><td class="num">${r.pocs ? `<b>${r.pocs}</b>` : '<span class="muted">0</span>'}</td></tr>`)
+          .join('')}</tbody></table></div>`
+      : '<div class="panel" style="margin-bottom:12px"><div class="empty">No customer found.</div></div>';
+    let profile = '';
+    if (poc.sel && poc.profile) {
+      const p = poc.profile;
+      profile = `<div class="panel" style="padding:14px">
+        <div style="font-size:16px;font-weight:600">${esc(p.name)}</div>
+        <div class="muted" style="margin-bottom:10px">account ${esc(p.id)}${p.agent ? ' · agent ' + esc(p.agent) : ''}</div>
+        ${grid([['Main mobile', fmt(String(p.phone || '').replace(/\D/g, '').slice(-10) ? '91' + String(p.phone).replace(/\D/g, '').slice(-10) : '')], ['GSTIN', p.gst], ['Address', [p.address, p.state].filter(Boolean).join(', ')], ['Email', p.email], ['Home branch', p.branch], ['Due now', p.balance != null ? rs(p.balance) : null]])}
+        <div style="margin-top:14px;font-weight:600">Secondary numbers (${poc.numbers.length})</div>
+        ${poc.numbers.length
+          ? `<table style="min-width:0;margin-top:6px"><thead><tr><th>Number</th><th>Name / note</th><th>Added</th><th></th></tr></thead><tbody>${poc.numbers
+              .map((n) => `<tr><td><b>${esc(fmt(n.phone))}</b></td><td>${esc(n.label || '—')}</td><td>${esc(when(n.addedAt))}<div class="muted">${esc(n.addedBy || '')}</div></td><td><button class="dl" data-pocdel="${esc(n.phone)}" style="background:transparent;color:var(--bad,#b42318);border:1px solid currentColor">Delete</button></td></tr>`)
+              .join('')}</tbody></table>`
+          : '<div class="muted" style="margin:6px 0">None yet — only the main mobile orders as this customer.</div>'}
+        <div class="bar" style="margin:12px 0 0"><input id="pocPhone" placeholder="10-digit mobile" inputmode="numeric" style="width:160px" value="${esc(poc.phone || '')}" />
+          <input id="pocLabel" placeholder="Name / note (optional), e.g. Ramesh — shop manager" style="flex:1;min-width:200px" value="${esc(poc.label || '')}" />
+          <button class="dl" id="pocAdd">+ Add number</button></div>
+      </div>`;
+    } else if (poc.sel && poc.busy) profile = '<div class="panel"><div class="empty">Loading the customer…</div></div>';
+    const note = (poc.err ? `<div class="panel" style="padding:10px 14px;margin-bottom:12px;color:var(--bad,#b42318)">${esc(poc.err)}</div>` : '') + (poc.msg ? `<div class="panel" style="padding:10px 14px;margin-bottom:12px">${esc(poc.msg)}</div>` : '');
+    app.innerHTML = cards + search + note + results + profile;
+    app.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => { tab = b.dataset.tab; filter = 'all'; render(); }));
+    const qi = document.getElementById('pocQ');
+    qi.oninput = () => { poc.q = qi.value; };
+    qi.onkeydown = (e) => { if (e.key === 'Enter') pocSearch(); };
+    document.getElementById('pocGo').onclick = pocSearch;
+    app.querySelectorAll('[data-poc]').forEach((r) => (r.onclick = () => pocOpen(r.dataset.poc)));
+    app.querySelectorAll('[data-pocdel]').forEach((b) => (b.onclick = () => pocDel(b.dataset.pocdel)));
+    const add = document.getElementById('pocAdd');
+    if (add) add.onclick = pocAdd;
+    const ph = document.getElementById('pocPhone');
+    if (ph) ph.oninput = () => { poc.phone = ph.value; };
+    const lb = document.getElementById('pocLabel');
+    if (lb) lb.oninput = () => { poc.label = lb.value; };
+  }
+
   // EXCEL DOWNLOAD (founder, 29 Sep: "dashboard data download in xlsx") —
   // exactly the rows shown (tab, status filter, search, the tab's dates),
   // with every field, not only the columns on screen. Dates are Excel dates
@@ -350,6 +516,12 @@
     orders: ['id', 'at', 'status', 'customer', 'placedBy', 'approvedBy', 'rejectedBy', 'portalOrder', 'lines', 'amount'],
     discounts: ['id', 'requestedAt', 'decidedAt', 'status', 'customer', 'asked', 'result', 'createdBy', 'approvedBy', 'rejectedBy'],
     payments: ['id', 'at', 'customer', 'due', 'detail', 'status', 'checkedBy', 'received'],
+    creditNotes: ['id', 'requestedAt', 'issuedAt', 'status', 'customer', 'via', 'request', 'reason', 'amount', 'bill', 'requestedBy', 'sentTo', 'decidedBy', 'why', 'issuedBy', 'cnNumber', 'steps'],
+    mrp: ['id', 'requestedAt', 'decidedAt', 'status', 'part', 'reportedBy', 'said', 'oldMrp', 'newMrp', 'change', 'remark', 'closedBy', 'mrpReadAt'],
+    advance: ['id', 'at', 'decidedAt', 'status', 'customer', 'offeredBy', 'offer', 'result'],
+    experts: ['id', 'requestedAt', 'decidedAt', 'status', 'customer', 'question', 'reason', 'askedTo', 'answeredBy', 'answer', 'minutes'],
+    reports: ['at', 'report', 'day', 'to', 'phone', 'status', 'detail', 'note'],
+    cheques: ['id', 'at', 'status', 'customer', 'phone', 'agent', 'dueAtSend', 'amount', 'cheque', 'enteredBy', 'enteredAt', 'dueAfter', 'orders', 'punchedBy', 'punchedAt', 'result', 'steps'],
   };
   // The portal's facts sit in a nested object: in the file each gets its own
   // column ("Portal: status", "Portal: invoiceNo" …).

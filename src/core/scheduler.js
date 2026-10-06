@@ -37,6 +37,22 @@ function start({ bots, admin }) {
     schedule(config.approvalReportTime, () => require('./dailyApprovalReport').send(bots.customer), 'Sales Head CSV report');
   }
 
+  // 7 pm: the day-end pendency — orders held today for payment, and every
+  // held enquiry agent by agent — to Arun Sir and Prateek Sir (core/pendency).
+  if (bots && bots.customer && Object.keys(config.pendencyReportTo || {}).length && /^\d{1,2}:\d{2}$/.test(config.pendencyReportTime)) {
+    schedule(config.pendencyReportTime, () => require('./pendency').send(bots.customer), 'day-end pendency');
+  }
+  // ...and each agent their own customers' pendency, at the same time.
+  if (bots && bots.customer && config.agentPendency && /^\d{1,2}:\d{2}$/.test(config.pendencyReportTime)) {
+    schedule(config.pendencyReportTime, () => require('./pendency').sendAgents(bots.customer), 'agent day-end pendency');
+  }
+
+  // 9 am: every customer's outstanding, agent by agent, to Prateek Sir and
+  // Arun Sir (core/outstandingReport).
+  if (bots && bots.customer && Object.keys(config.outstandingReportTo || {}).length && /^\d{1,2}:\d{2}$/.test(config.outstandingReportTime)) {
+    schedule(config.outstandingReportTime, () => require('./outstandingReport').send(bots.customer), 'morning outstanding');
+  }
+
   // 10 am: warm payment reminders, two days before each collection date.
   if (bots && bots.customer && /^\d{1,2}:\d{2}$/.test(config.reminderTime)) {
     schedule(config.reminderTime, () => require('./collectionReminders').run(bots.customer), 'payment reminders');

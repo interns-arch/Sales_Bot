@@ -198,9 +198,14 @@ async function sendDailyReport(bots) {
   const transport =
     (Object.values(bots).find((b) => b.transport.mode === 'LIVE' && b.transport.state === 'connected') ||
       bots.customer).transport;
+  const ymd = new Intl.DateTimeFormat('en-CA', { timeZone: config.tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
   for (const n of config.adminNumbers) {
-    await transport.sendText(n, report());
-    await transport.sendText(n, inquiries.lostSalesMessage(1));
+    try {
+      const ids = [await transport.sendText(n, report()), await transport.sendText(n, inquiries.lostSalesMessage(1))];
+      require('./reportLog').record('Admin daily report', ymd, n, null, 'sent', { ids });
+    } catch (e) {
+      require('./reportLog').record('Admin daily report', ymd, n, null, 'failed', { detail: String((e && e.message) || e).slice(0, 120) });
+    }
   }
   store.log('admin', `daily report sent to ${config.adminNumbers.length} admin(s)`);
 }

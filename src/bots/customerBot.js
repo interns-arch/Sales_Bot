@@ -99,6 +99,11 @@ const pendingCancel = require('../core/chatState').slot('cancelAsk');
 // question are read as the answer to it. Any other message means they have
 // moved on, and the question is dropped.
 const createAsk = require('../core/chatState').slot('createAsk');
+// Words that name a car part — what makes a message a technical question for
+// the specialist (agentUnavailable). An oil grade ("20w40") counts too.
+const PART_WORDS = /\b(filter|pad|pads|brake|clutch|radiator|bumper|light|lamp|headlight|tail\s*light|bulb|horn|horan|wiper|mirror|oil|belt|bearing|shocker|shock|absorber|sensor|pump|gasket|seal|plug|coil|battery|mat|mats|cover|glass|door|handle|lock|cable|hose|pipe|tyre|tire|rim|mudguard|mud\s*flap|grill|grille|garnish|fender|bonnet|silencer|axle|mount|mounting|bush|link|rod|kit|assy|assembly|piston|ring|valve|nozzle|injector|alternator|starter|motor|fan|compressor|condenser|evaporator|gear|spring|strut|disc|drum|shoe|caliper|cylinder|tank|cap|emblem|logo|wheel|hub|joint|boot|steering|rack|arm|sump|timing|chain|sprocket|panel|spoiler|visor|regulator|actuator|thermostat|relay|fuse|switch|wire|wiring|harness|bracket|clip|clamp|bolt|nut|washer|liner|lining|windshield|windscreen|dicky|boot\s*lid|perfume|coolant|lubricant|grease|\d{1,2}w\d{2})\b/i;
+// A Tez Expert saying a new customer is made on Tez ERP (customerBot.handleTezDone).
+const TEZ_DONE = /\b(done|ho\s*gaya|ho\s*gya|ho\s*gaye|ho\s*gye|ban\s*gaya|ban\s*gya|ban\s*gaye|ban\s*gye|bana\s*diya|bana\s*diye|kar\s*diya|kar\s*diye|kr\s*diya|kr\s*diye|created|create\s*(kar|kr)\s*(diya|diye|di)|complete[d]?)\b/i;
 // The numbered "which one?" list put to an approver: their "1", "2" picks from it.
 const pickLists = require('../core/chatState').slot('approvals.pickList'); // approver phone -> { at, ids, yes }
 // Everything a chat remembers about the work in hand, all keyed on the chat:
@@ -4502,6 +4507,10 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
           .includes(p) ||
         lossBilling.isApprover(p) ||
         payments.isAccountant(p) ||
+        // A TEZ EXPERT IS STAFF (6 Oct, live: Shubham Kumar's number is also the
+        // portal's "Customer Testing" account, so he was answered as a customer
+        // and every message the model could not answer went to Prateek Sir).
+        Object.keys((config.creation && config.creation.accountCreatedTeam) || {}).map((x) => store.normPhone(x)).includes(p) ||
         customerCreate.agentName(p),
     );
   }
@@ -4734,6 +4743,29 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         GREETING.test(said)
           ? t('Hello! Send me the part number and quantity — I will check it for you.', 'Namaste! Part number aur quantity bhejiye — main check karke batata hoon.')
           : t('👍', '👍'),
+      );
+    }
+
+    // ONLY A TECHNICAL QUESTION GOES TO THE SPECIALIST (founder, 6 Oct:
+    // "prateek sir only get technical question through bot"). A photo, a
+    // voice note, a part number, a part or a car named: him. Anything else —
+    // "Q", "Nhi", "mera naam kya h", "account delete kar do" — the bot answers.
+    const partish = require('../core/partish');
+    const technical =
+      Boolean(attachment && ['photo', 'voice', 'document'].includes(attachment.kind)) ||
+      (said &&
+        (partish.isPartNumber(said) ||
+          Boolean(partish.partNumber(said)) ||
+          partish.isVehicle(said) ||
+          said.split(/\s+/).some((w) => partish.isCarWord(w)) ||
+          PART_WORDS.test(said)));
+    if (!technical) {
+      store.log(this.key, `agent could not answer ${m.from} — not technical, answered without a person: "${said.slice(0, 60)}"`);
+      return reply(
+        t(
+          'I can help with parts, stock and prices, orders, your ledger and bills. Send me the part number or name and the quantity, or tell me what you need.',
+          'Main parts, stock aur price, order, ledger aur bill mein madad kar sakta hoon. Part number ya naam aur quantity bhejiye, ya bataiye kya chahiye.',
+        ),
       );
     }
 
@@ -6020,8 +6052,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     const p = store.normPhone(m.from);
     if (!team[p] || m.isGroup) return false;
     const text = String(m.body || '').trim();
-    const DONE = /\b(done|ho\s*gaya|ho\s*gya|ban\s*gaya|ban\s*gya|bana\s*diya|kar\s*diya|kr\s*diya|created|complete[d]?)\b/i;
-    if (!text || !DONE.test(text)) return false;
+    if (!text || !TEZ_DONE.test(text)) return false;
     const name = team[p];
     const events = approvalLog.between(new Date(Date.now() - 45 * 24 * 60 * 60 * 1000), new Date(Date.now() + 60000)).filter((e) => e.kind === 'account');
     const byId = new Map();
@@ -6040,6 +6071,46 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     // Which customer: named, swiped onto, or the only one waiting.
     const named = (text.match(/\bWA-[A-Z0-9]{4,}\b/i) || [])[0];
     const swiped = m.contextId ? String(deliveryWatch.refFor(m.contextId) || '').replace(/^notice:/, '') : '';
+    // "SARE … X KO CHOR KE" — all of them but the ones named (6 Oct, live:
+    // Shubham Kumar's "Javed ko chor ke sare tez erp pe create kar diye hai").
+    if (!named && !swiped && waiting.length > 1 && /\b(sare|saare|sab|sabhi|all|baki|baaki)\b/i.test(text)) {
+      const said = text.toLowerCase();
+      const firstWord = (x) =>
+        String(facts(x).customer || '')
+          .toLowerCase()
+          .split(/[^a-z0-9]+/)
+          .find((w) => w.length >= 3 && !/^(the|and|motors?|auto|automobiles?|parts?|car|bike|point|service|center|centre|enterprises?|traders?)$/.test(w));
+      const left = waiting.filter(([x]) => {
+        const w = firstWord(x);
+        return w && said.includes(w);
+      });
+      const doneIds = waiting.map(([x]) => x).filter((x) => !left.some(([y]) => y === x));
+      if (doneIds.length) {
+        for (const x of doneIds) approvalLog.record({ kind: 'account', id: x, event: 'tez created', by: name, customer: facts(x).customer, phone: facts(x).phone });
+        store.log(this.key, `${name}: ${doneIds.length} customer(s) made on Tez ERP (${doneIds.join(', ')}), not ${left.map(([x]) => x).join(', ') || '-'}`);
+        const names = doneIds.map((x) => facts(x).customer);
+        const pending = left.map(([x]) => facts(x).customer);
+        const told = [];
+        for (const [other, otherName] of Object.entries(team)) {
+          if (store.normPhone(other) === p) continue;
+          try {
+            await escalation.ensureWindow(this.transport, other, 'Customers made on Tez ERP — details follow', names[0]).catch(() => {});
+            const sid = await this.transport.sendText(other, `✅ Tez ERP pe bana diye, ${name} ne:\n${names.map((n) => '• ' + n).join('\n')}${pending.length ? `\n\nAbhi baaki: ${pending.join(', ')}` : ''}`);
+            deliveryWatch.track(sid, { ref: 'notice:tez:batch', to: other });
+            told.push(otherName || other);
+          } catch (e) {
+            store.log(this.key, `could not tell ${otherName || other} of the Tez ERP batch: ` + String((e && e.message) || e).slice(0, 80));
+          }
+        }
+        const still = left.map(([x]) => facts(x).customer + ' (' + x + ')').join(', ');
+        return reply(
+          t(
+            `Noted ✅ — on Tez ERP:\n${names.map((n) => '• ' + n).join('\n')}${still ? `\n\nStill to do: ${still}` : ''}${told.length ? '\n' + told.join(', ') + ' told.' : ''}`,
+            `Note kar liya ✅ — Tez ERP pe ban gaye:\n${names.map((n) => '• ' + n).join('\n')}${still ? `\n\nAbhi baaki: ${still}` : ''}${told.length ? '\n' + told.join(', ') + ' ko bata diya.' : ''}`,
+          ),
+        );
+      }
+    }
     let id = named ? named.toUpperCase() : /^WA-/i.test(swiped) ? swiped.toUpperCase() : waiting.length === 1 ? waiting[0][0] : null;
     if (named && !byId.has(id)) {
       // One character off, as approvers type them.

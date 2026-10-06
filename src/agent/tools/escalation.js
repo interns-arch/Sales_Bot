@@ -124,6 +124,19 @@ const askAPerson = tool(
     const salesOnly = customerOnlyRefusal(what);
     if (salesOnly) return JSON.stringify({ asked: false, refused: salesOnly.kind, tellCustomer: salesOnly.say });
 
+    // THE SPECIALIST TAKES PARTS QUESTIONS ONLY (founder, 6 Oct: "prateek sir
+    // only get technical question through bot ... bot response customer with
+    // itself"). Business, account, a complaint, chit-chat: answered here.
+    if (reason === 'business_question') {
+      return JSON.stringify({
+        asked: false,
+        refused: 'not_technical',
+        note:
+          'Our specialist takes parts questions only — nothing was sent. Answer it yourself from answer_business_question / answer_general_chat and what you know, warmly and briefly. ' +
+          'If it truly needs our team (closing or deleting an account, a complaint, a payment dispute, a rate negotiation), say their sales representative will contact them about it — never promise a time, and never say it is done.',
+      });
+    }
+
     const key = flightKey(ctx.chatId, what);
     // A re-run of this node. The specialist has already been asked; all that
     // is wanted now is his answer.

@@ -172,6 +172,14 @@ function takes(bot, m) {
   const body = String(m.body || '').trim();
   if (!body) return false;
   const p = store.normPhone(m.from);
+  // A Tez Expert's "done" (customerBot.handleTezDone) is a fixed command, not for the model.
+  if (
+    Object.keys((config.creation && config.creation.accountCreatedTeam) || {})
+      .map((x) => store.normPhone(x))
+      .includes(p) &&
+    /\b(done|ho\s*ga?y[ae]|ban\s*ga?y[ae]|bana\s*diy[ae]|ka?r\s*diy[ae]|created?)\b/i.test(body)
+  )
+    return false;
   // The helper answering escalated questions: exact codes, matched by core/escalation.
   if ([config.escalationNumber, config.voiceEscalationNumber].map(store.normPhone).includes(p)) return false;
   // An approval, or a command naming a request: the desk decides it at once.

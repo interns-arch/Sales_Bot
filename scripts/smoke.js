@@ -8839,8 +8839,49 @@ async function main() {
       out().length = 0;
       await say(SHUBHAMK, 'done WA-TEZ108A');
       check('a second "done" for it says it was already made, and by whom', /pehle hi Alam ji|already marked .* by Alam ji/.test(to(SHUBHAMK)), to(SHUBHAMK));
+
+      // 6 Oct, live: "Javed ko chor ke sare tez erp pe create kar diye hai".
+      for (const [id, nm] of [['WA-TEZ108B', 'JAVED AUTOMOBILE'], ['WA-TEZ108C', 'KUMAR HARDWARE']]) {
+        al.record({ kind: 'account', id, event: 'requested', by: 'Ronak', customer: nm, phone: '919811001082' });
+        al.record({ kind: 'account', id, event: 'approved', by: 'Arun Sir', customer: nm, phone: '919811001082', username: nm.toLowerCase().replace(/ /g, '_') });
+      }
+      check('a Tez Expert is staff, never answered as a customer', customer.isOperator({ from: SHUBHAMK }) === true);
+      out().length = 0;
+      await say(SHUBHAMK, 'Javed ko chor ke sare tez erp pe create kar diye hai');
+      const rows = require('../src/core/dashboardData').build().customers;
+      const rowOf = (id) => rows.find((c) => c.id === id) || {};
+      check('"Javed ko chor ke sare … create kar diye" marks all but Javed made on Tez ERP', rowOf('WA-TEZ108C').tezCreatedBy === 'Shubham Kumar' && !rowOf('WA-TEZ108B').tezCreatedBy, JSON.stringify([rowOf('WA-TEZ108B').tezCreatedBy, rowOf('WA-TEZ108C').tezCreatedBy]));
+      check('...he is told what was noted and what is still to do, and the other Tez Expert hears it', /KUMAR HARDWARE/.test(to(SHUBHAMK)) && /baaki: JAVED AUTOMOBILE|Still to do: JAVED AUTOMOBILE/.test(to(SHUBHAMK)) && /KUMAR HARDWARE/.test(to(ALAM)), to(SHUBHAMK) + ' || ' + to(ALAM));
+      check('...and nothing went to a person as a question', !out().some((o) => /Question \*#/.test(o.text || '')), JSON.stringify(out().map((o) => (o.text || '').slice(0, 50))));
     } finally {
       config.creation.accountCreatedTeam = teamWas;
+    }
+  }
+
+  // Founder, 6 Oct: "prateek sir only get technical question through bot ...
+  // bot response customer with itself".
+  console.log('\n[109] only technical questions reach the specialist; the bot answers the rest itself');
+  {
+    const esc109 = require('../src/core/escalation');
+    const createWas = esc109.create;
+    const asked = [];
+    esc109.create = async (bot, e) => { asked.push(e.item); return { id: 'E109' }; };
+    try {
+      for (const said of ['Q', 'Nhi', 'Mera naam kya h', 'Mujhe kuch nhi chahiye mujhe mera account dlt kar do']) {
+        const out = [];
+        await customer.agentUnavailable({ chatId: 'sim-919811001091', from: '919811001091', body: said }, said, async (x) => out.push(x), (en, hi) => hi || en, null);
+        check(`"${said}" (not technical) is answered by the bot, not sent to the specialist`, !asked.includes(said) && out.length === 1 && !/kisi se check/.test(out[0]), out.join(' | '));
+      }
+      for (const said of ['68p ka radiator', 'brake pad swift', '13780M68P01', 'eco 20w40 900ml']) {
+        const out = [];
+        await customer.agentUnavailable({ chatId: 'sim-919811001092', from: '919811001092', body: said }, said, async (x) => out.push(x), (en, hi) => hi || en, null);
+        check(`"${said}" (a parts question) still goes to the specialist`, asked.includes(said), JSON.stringify(asked));
+      }
+      const tool = require('../src/agent/tools/escalation').askAPerson || Object.values(require('../src/agent/tools/escalation')).find((x) => x && x.name === 'ask_a_person');
+      const res = JSON.parse(await tool.invoke({ item: 'please delete my account from the portal', reason: 'business_question' }, { configurable: { chatId: 'sim-919811001093', phone: '919811001093', bot: customer } }));
+      check('the AI\'s "ask a person" for a non-parts question sends nothing to the specialist', res.asked === false && res.refused === 'not_technical' && !asked.some((x) => /delete my account/.test(x)), JSON.stringify(res));
+    } finally {
+      esc109.create = createWas;
     }
   }
 

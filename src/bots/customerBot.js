@@ -5125,8 +5125,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     store.log(this.key, `${form.answers.requestId}: asking ${by} for the discount rule`);
     return reply(
       t(
-        `Now the discount for ${form.answers.name || 'this customer'}. Brand-wise or part-wise? It is sent for approval, and starts the day it is approved.`,
-        `Ab ${form.answers.name || 'is customer'} ka discount rule set kar lete hain. Brand wise ya Part wise? Approval ke baad lagu hoga.`,
+        `Now the discount for ${form.answers.name || 'this customer'}. Brand-wise or part-wise? It is sent for approval, and starts the day it is approved.\n\nNo discount to set now? Reply *skip*.`,
+        `Ab ${form.answers.name || 'is customer'} ka discount rule set kar lete hain. Brand wise ya Part wise? Approval ke baad lagu hoga.\n\nAbhi discount set nahi karna? *skip* likhiye.`,
       ),
     );
   }
@@ -5334,6 +5334,14 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       m._read = read;
     }
 
+    // "SKIP" AT THE FIRST QUESTION ENDS IT (founder, 6 Oct: "when bot ask for
+    // discount setup on spot if agent say skip it skip that process"). On
+    // Ronak's accounts "skip", "SKip all" and "baad main krte hai" were each
+    // asked "Brand wise ya Part wise?" again. Later in a rule, "skip" still
+    // means "none" for that one field (min qty, end date…).
+    if (!quit && st.step === 'type' && (discountSetup.SKIP.test(said) || /\b(skip|baad\s*(me|mein|main|mai|m)\b|later|abhi\s*nahi|abhi\s*nhi|rehne\s*do|rhne\s*do|nahi\s*chahiye|nhi\s*chahiye|not\s*now)/i.test(String(said || '')) || (read && read.intent === 'skip'))) {
+      quit = true;
+    }
     if (quit) {
       discountSetup.cancel(m.chatId);
       store.log(this.key, `discount setup left (${st.count} rule(s) sent for approval)`);

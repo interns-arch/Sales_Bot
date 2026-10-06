@@ -8788,6 +8788,24 @@ async function main() {
     }
   }
 
+  // Founder, 6 Oct: "skip" at the discount question after a new account ends it;
+  // the question says so.
+  console.log('\n[107] "skip" at the new account\'s discount question ends the discount setup');
+  {
+    const ds107 = require('../src/core/discountSetup');
+    const AG = '919000001070';
+    const t107 = (en, hi) => hi || en;
+    const asked = [];
+    await customer.startDiscountSetup({ chatId: 'sim-' + AG, from: AG }, { byName: 'Ronak', answers: { requestId: 'WA-T107', phone: '919811001070', name: 'Skip Motors' } }, async (x) => asked.push(x), t107);
+    check('the discount question says "skip" if none is to be set', /skip/i.test(asked.join('\n')), asked.join('\n'));
+    for (const said of ['skip', 'SKip all', 'baad main krte hai']) {
+      ds107.save('sim-' + AG, { mode: 'new', accountRequestId: 'WA-T107', phone: '919811001070', customer: 'Skip Motors', setBy: 'Ronak', step: 'type', draft: {}, count: 0 });
+      const out = [];
+      await customer.answerDiscount({ chatId: 'sim-' + AG, from: AG, body: said }, said, async (x) => out.push(x), t107);
+      check(`"${said}" ends it: no discount, nothing asked again`, !ds107.pending('sim-' + AG) && /koi discount rule nahi|No discount rule/i.test(out.join('\n')), out.join('\n'));
+    }
+  }
+
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

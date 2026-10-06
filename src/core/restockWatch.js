@@ -88,9 +88,14 @@ function listMessage(items, t) {
   );
 }
 
-// The helpers relay other people's questions: what they asked is not theirs.
+// Not told: the helpers (they relay other people's questions) and the test
+// numbers (CREATION_TEST_REQUESTERS — 917004130460 had 355 test enquiries on
+// 6 Oct), plus any in RESTOCK_SKIP_NUMBERS.
 function relayNumbers() {
-  return [config.escalationNumber, config.voiceEscalationNumber].filter(Boolean).map((p) => store.normPhone(p));
+  const list = (v) => String(v || '').split(/[,\s]+/).map((x) => x.split(':')[0]).filter(Boolean);
+  return [config.escalationNumber, config.voiceEscalationNumber, ...list(process.env.CREATION_TEST_REQUESTERS), ...list(process.env.RESTOCK_SKIP_NUMBERS)]
+    .filter(Boolean)
+    .map((p) => store.normPhone(p));
 }
 
 async function run(bot, { now = Date.now(), dryRun = false, resolve = null } = {}) {

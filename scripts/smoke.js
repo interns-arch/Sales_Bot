@@ -8345,6 +8345,116 @@ async function main() {
     }
   }
 
+  // Founder, 6 Oct: "when customer get payment remainder bot aske them to send
+  // payment screenshot and this screen shot send to anurag with customer summary".
+  console.log('\n[94] a payment reminder asks for the screenshot; the screenshot goes to Anurag with the customer summary');
+  {
+    const pay = require('../src/core/payments');
+    const rem = require('../src/core/collectionReminders');
+    const esc = require('../src/core/escalation');
+    const ai94 = require('../src/core/ai');
+    const cust94 = require('../src/core/customers');
+    const CUST = '919811000094';
+    const OTHER = '919811000095';
+    const ANURAG = '919971194578';
+    const accWas = { ...config.payments.accountants };
+    const dueWas = pay.dueOf;
+    const readWas = ai94.parseOrderImage;
+    const opWas = customer.isOperator;
+    customer.isOperator = realIsOperator; // the real split: these numbers are customers
+    let due = 22000;
+    pay.dueOf = async () => ({ due, owed: due, chequeAmount: 0, cheques: [] });
+    config.payments.accountants = { [ANURAG]: 'Anurag' };
+    for (const n of [CUST, OTHER, ANURAG]) esc.noteInbound(n);
+    const noLines = (docType) => Object.assign([], { docType });
+    const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64');
+    const out = () => customer.transport.outbox;
+    const to = (n) => out().filter((o) => String(o.to).includes(n)).map((o) => o.text || '').join('\n');
+    const photosTo = (n) => out().filter((o) => String(o.to).includes(n) && o.photo === true).length;
+    const photo = (from, body = '') =>
+      customer.transport.injectIncoming({ id: 'wamid.q94-' + Math.random().toString(36).slice(2), from, chatId: 'sim-' + from, isGroup: false, body, hasMedia: true, mediaType: 'image', mediaBase64: JPEG, mediaMime: 'image/jpeg' });
+    try {
+      const t = (en) => en;
+      const msg = rem.message({ name: 'Sharma Auto', invoices: [{ name: 'INV/26-27/0101', date: '2026-09-23', pending: 22000 }], dueAmount: 22000, collectDate: '2026-10-08', chequeAmount: 0, totalDue: 22000 }, t);
+      check('the reminder asks for the payment screenshot', /payment screenshot/i.test(msg), msg);
+
+      // (The test portal answers every number as Mock Customer, account 1.)
+      cust94.forget(CUST);
+      rem.byPhone.set(CUST, { name: 'Sharma Auto', accountId: 9401, dueAmount: 22000, totalDue: 22000, collectDate: '2026-10-08', invoices: ['INV/26-27/0101'], at: Date.now() });
+
+      // A plain photo, no caption, from a number reminded this week.
+      ai94.parseOrderImage = async () => noLines(null);
+      out().length = 0;
+      await photo(CUST);
+      const req = pay.forChat('sim-' + CUST);
+      check('the screenshot goes to Anurag as a photo, once', photosTo(ANURAG) === 1, JSON.stringify(out().map((o) => ({ to: o.to, photo: o.photo }))));
+      check('...with the customer summary: name, account, the reminder, what is due, and how to answer', /Mock Customer/.test(to(ANURAG)) && /account 1\b/.test(to(ANURAG)) && /INV\/26-27\/0101/.test(to(ANURAG)) && /Rs\.22,000/.test(to(ANURAG)) && Boolean(req) && new RegExp('OK ' + req.id).test(to(ANURAG)), to(ANURAG));
+      check('...and the customer is thanked, and told accounts are checking', /accounts team|accounts team ko/i.test(to(CUST)) && !/confirm(ed)? (ho gaya|kar diya)/i.test(to(CUST)), to(CUST));
+
+      // "payment kar diya" right after: the same payment, not sent again.
+      out().length = 0;
+      const again = await customer.paymentClaimed('sim-' + CUST, CUST, { name: 'Sharma Auto', buyerId: 9401 }, 'payment kar diya');
+      check('"payment kar diya" after the screenshot does not send it to Anurag twice', again.sent && !to(ANURAG), to(ANURAG));
+
+      // Anurag confirms: the customer hears it settled.
+      due = 0;
+      out().length = 0;
+      await customer.transport.injectIncoming({ id: 'wamid.q94-ok', from: ANURAG, chatId: 'sim-' + ANURAG, isGroup: false, body: `OK ${req.id} 22000`, mediaType: 'text' });
+      check('Anurag\'s "OK PAY-…" settles it as before', pay.find(req.id).status === 'settled', JSON.stringify(pay.find(req.id)));
+
+      // A photo of parts from a reminded number is still an order, not a payment.
+      due = 22000;
+      ai94.parseOrderImage = async () => [{ item: '16510M65L10', qty: 2 }];
+      out().length = 0;
+      await photo(CUST);
+      check('a parts photo from a reminded customer is not sent to Anurag', !photosTo(ANURAG), to(ANURAG));
+
+      // Not reminded: only a photo that reads as a payment goes.
+      cust94.forget(OTHER);
+      ai94.parseOrderImage = async () => noLines('shop');
+      out().length = 0;
+      await photo(OTHER);
+      check('an unreminded customer\'s shop photo is not taken as a payment', !photosTo(ANURAG), to(ANURAG));
+      ai94.parseOrderImage = async () => noLines('payment');
+      out().length = 0;
+      await photo(OTHER, 'done');
+      check('...but a photo read as a UPI screenshot goes to Anurag with their summary', photosTo(ANURAG) === 1 && /\+919811000095/.test(to(ANURAG)) && !/Reminder sent/.test(to(ANURAG)), to(ANURAG));
+    } finally {
+      pay.dueOf = dueWas;
+      ai94.parseOrderImage = readWas;
+      config.payments.accountants = accWas;
+      customer.isOperator = opWas;
+    }
+  }
+
+  // 6 Oct, live, Ronak: "09C0YPS3661H1Z1" (a zero for the O of the PAN) was
+  // refused twice as "ye GST number theek nahi lag raha".
+  console.log('\n[95] a GSTIN typed with a 0 for an O is read as the GSTIN it is');
+  {
+    const gst95 = require('../src/integrations/gst');
+    const cc95 = require('../src/core/customerCreate');
+    check('the check digit holds for real GSTINs', gst95.checksumOk('09COYPS3661H1Z1') && gst95.checksumOk('06CIYPK2053H1ZZ'));
+    check('"09C0YPS3661H1Z1" is put right to 09COYPS3661H1Z1', gst95.repair('09C0YPS3661H1Z1') === '09COYPS3661H1Z1');
+    check('...but nothing is guessed when the check digit disagrees', gst95.repair('09C0YPS3661H1Z2') === null);
+    const lookupWas = gst95.lookup;
+    let asked = null;
+    gst95.lookup = async (g) => {
+      asked = g;
+      return { error: 'notfound' };
+    };
+    try {
+      const CH = 'sim-create95';
+      const t95 = (en, hi) => hi || en;
+      cc95.cancel(CH);
+      cc95.start(CH, '919811100095', t95);
+      const r = await cc95.answer(CH, {}, '09C0YPS3661H1Z1', t95);
+      check('in the account form, it is looked up as 09COYPS3661H1Z1 — not refused as "not a GST number"', asked === '09COYPS3661H1Z1' && !/nahi lag raha/.test((r && r.reply) || ''), JSON.stringify({ asked, r: r && r.reply }));
+      cc95.cancel(CH);
+    } finally {
+      gst95.lookup = lookupWas;
+    }
+  }
+
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

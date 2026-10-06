@@ -79,7 +79,9 @@ async function readForAgent(bot, m) {
     // form asked for, not an order: it goes to the form, unread.
     if (require('../core/customerCreate').pending(m.chatId)) return { text: caption, attachment: { kind: 'photo', forForm: true } };
     const lines = (await ai.parseOrderImage(m.mediaBase64, m.mediaMime)) || [];
-    return { text: caption, attachment: { kind: 'photo', lines, note: lines.length ? null : ai.imageNote() } };
+    // What the photo IS, when it is not an order — "payment" for a UPI
+    // screenshot, a receipt or a cheque (customerBot.paymentScreenshot).
+    return { text: caption, attachment: { kind: 'photo', lines, docType: lines.docType || null, note: lines.length ? null : ai.imageNote() } };
   }
 
   if (m.mediaType === 'document') {

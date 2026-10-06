@@ -4611,7 +4611,11 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       if (it.attachment.lines && it.attachment.lines.length) lines.push(...it.attachment.lines);
       else unread++;
     }
-    const attachment = { kind: 'photo', album: a.items.length, unread, lines };
+    // What each photo was and the photos themselves: a few screenshots of one
+    // payment all go to accounts (paymentScreenshot).
+    const docTypes = a.items.map((it) => it.attachment.docType || null);
+    const photos = a.items.filter((it) => it.m.mediaBase64).map((it) => ({ base64: it.m.mediaBase64, mime: it.m.mediaMime || 'image/jpeg' }));
+    const attachment = { kind: 'photo', album: a.items.length, unread, lines, docTypes, photos };
     const text = a.items
       .map((it) => it.text)
       .filter(Boolean)
@@ -4622,6 +4626,25 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
 
   async answerRead(m, text, attachment, reply, t) {
     const read = { attachment };
+    // A PAYMENT SCREENSHOT goes to accounts by itself, not on the model's
+    // word: the agent is only told it went, and thanks them.
+    const shot = await this.paymentScreenshot(m, text, attachment).catch((e) => {
+      store.log(this.key, `${m.chatId}: payment screenshot not forwarded: ${String((e && e.message) || e).slice(0, 100)}`);
+      return null;
+    });
+    if (shot) {
+      read.attachment = { ...attachment, paymentShot: { id: shot.req.id, sent: shot.sent, held: shot.req.orderId || null } };
+      if (!agent.enabled()) {
+        return reply(
+          shot.sent
+            ? t(
+                'Thank you! Your payment screenshot has gone to our accounts team. You will hear from us as soon as they confirm it.',
+                'Shukriya! Aapka payment screenshot hamari accounts team ko bhej diya hai. Confirm hote hi aapko bata denge.',
+              )
+            : t('Thank you! We have your payment screenshot — our team will confirm it shortly.', 'Shukriya! Payment screenshot mil gaya — team jaldi confirm karegi.'),
+        );
+      }
+    }
     if (agent.enabled()) {
       const done = await this.askAgent(m, text, reply, t, read.attachment);
       if (done !== null) return done;
@@ -6144,10 +6167,75 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     }
   }
 
+  // A PAYMENT SCREENSHOT FROM A CUSTOMER (founder, 6 Oct: "when customer get
+  // payment remainder bot aske them to send payment screenshot and this screen
+  // shot send to anurag with customer summary"). The reminder asks for it
+  // (core/collectionReminders); when it comes, the photo goes to the
+  // accountants (Anurag) with who the customer is, their agent, what they
+  // were reminded of, what the portal shows due and any held order — as a
+  // PAY- request he answers "OK PAY-… <amount>" / "NO PAY-…" exactly as
+  // before. A photo is taken as one when vision reads it as a payment, the
+  // caption says so, or — a reminder having gone to this number this week —
+  // it is not an order, a bill or a shop.
+  // -> { sent, req } or null when it is not a payment screenshot.
+  async paymentScreenshot(m, caption, attachment) {
+    if (!attachment || attachment.kind !== 'photo' || m.groupId) return null;
+    const reminder = require('../core/collectionReminders').reminderFor(m.from);
+    if (!payments.isPaymentShot(attachment, caption, Boolean(reminder))) return null;
+    const photos = attachment.photos && attachment.photos.length ? attachment.photos : m.mediaBase64 ? [{ base64: m.mediaBase64, mime: m.mediaMime || 'image/jpeg' }] : [];
+    if (!photos.length) return null;
+    const who = await customers.resolve(m.from).catch(() => null);
+    const customer = who && who.found && who.buyerId ? { name: who.name, buyerId: who.buyerId } : reminder && reminder.accountId ? { name: reminder.name, buyerId: reminder.accountId } : null;
+    // No account on this number: nobody's balance to settle — the agent
+    // handles it (a person is asked).
+    if (!customer) return null;
+    const detail = await payments.dueOf(customer).catch(() => null);
+    let req = payments.forChat(m.chatId);
+    if (!req) req = payments.open({ chatId: m.chatId, phone: store.normPhone(m.from), customer: customer.name, buyerId: customer.buyerId, due: detail ? detail.due : null, orderId: null });
+    else if (detail) req.due = detail.due;
+    req.status = 'checking';
+    req.claim = String(caption || '').trim() || null;
+    req.shotAt = Date.now();
+    req.screenshots = (req.screenshots || 0) + photos.length;
+    payments.save(req);
+    let agentName = null;
+    try {
+      const mapped = require('../core/agentMap').forAccount(customer.buyerId);
+      agentName = (mapped && mapped.agent) || null;
+    } catch (_) {
+      agentName = null;
+    }
+    const text = payments.screenshotText(req, { agent: agentName, reminder, detail, screenshots: photos.length });
+    let sent = 0;
+    for (const acc of Object.keys(config.payments.accountants || {})) {
+      try {
+        await escalation.ensureWindow(this.transport, acc, 'Payment screenshot to check — details follow');
+        for (let i = 0; i < photos.length; i++) {
+          const cap = i === 0 ? text : `${req.id} — ${customer.name} (${i + 1}/${photos.length})`;
+          const sentId = this.transport.sendImage
+            ? await this.transport.sendImage(acc, Buffer.from(photos[i].base64, 'base64'), photos[i].mime, cap)
+            : i === 0
+              ? await this.transport.sendText(acc, text)
+              : null;
+          if (i === 0) deliveryWatch.track(sentId, { ref: req.id, to: acc });
+        }
+        sent++;
+      } catch (e) {
+        store.log(this.key, `${req.id}: could not reach accountant ${acc}: ${String((e && e.message) || e).slice(0, 80)}`);
+      }
+    }
+    store.log(this.key, `${req.id}: payment screenshot from ${customer.name} (${m.from}) — sent to ${sent} accountant(s)${reminder ? ', after the reminder for ' + reminder.collectDate : ''}`);
+    approvalLog.record({ kind: 'payment', id: req.id, event: 'claimed', by: 'customer (' + store.normPhone(m.from) + ')', customer: customer.name, detail: 'payment screenshot' + (req.claim ? ': ' + req.claim.slice(0, 100) : ''), amount: req.due });
+    return { sent: sent > 0, req };
+  }
+
   // The customer says they have paid: the accountant is asked to check.
   // -> { sent, req } | { nothingDue } | { unknown }
   async paymentClaimed(chatId, phone, customer, claim) {
     let req = payments.forChat(chatId);
+    // Their screenshot went to accounts a moment ago (paymentScreenshot): a
+    // "payment kar diya" after it is the same payment, not a second one.
+    if (req && req.status === 'checking' && req.shotAt && Date.now() - req.shotAt < 30 * 60 * 1000) return { sent: true, req };
     if (!req) {
       // No held order, but they are paying what they owe: check it anyway.
       const due = await payments.dueOf(customer).catch(() => null);
@@ -6199,11 +6287,15 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       approvalLog.record({ kind: 'payment', id: req.id, event: 'rejected', by: who, customer: req.customer, detail: 'payment not received' });
       await tell(
         ct(
-          `We have not received the payment yet. ${payments.money(req.due)} is still due — please pay it and let us know.`,
-          `Payment abhi tak nahi aaya hai. ${payments.money(req.due)} abhi baaki hai — pay karke bata dijiye.`,
+          req.due != null
+            ? `We have not received the payment yet. ${payments.money(req.due)} is still due — please pay it and let us know.`
+            : 'We have not received the payment yet — please check and let us know.',
+          req.due != null
+            ? `Payment abhi tak nahi aaya hai. ${payments.money(req.due)} abhi baaki hai — pay karke bata dijiye.`
+            : 'Payment abhi tak nahi aaya hai — check karke bata dijiye.',
         ),
       );
-      await this.sendPaymentQr(req, req.due);
+      if (req.due > 0) await this.sendPaymentQr(req, req.due);
       return reply(t(`Noted — ${req.customer} was told it has not come in.`, `Theek hai — ${req.customer} ko bata diya ki payment nahi aaya.`));
     }
 

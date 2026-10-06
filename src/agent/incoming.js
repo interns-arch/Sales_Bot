@@ -121,6 +121,12 @@ function describeAttachment(a) {
   }
   if (a.kind === 'photo') {
     if (a.forForm) return '[Sent a photo]';
+    // Their payment screenshot, already with accounts (customerBot.paymentScreenshot).
+    if (a.paymentShot) {
+      return a.paymentShot.sent
+        ? `[Sent a PAYMENT SCREENSHOT. It has already gone to our accounts team to check, as ${a.paymentShot.id} — do NOT call payment_done for it. Thank them warmly and say accounts are checking it and they will hear as soon as it is confirmed${a.paymentShot.held ? ', and then their held order goes ahead' : ''}. Never say it is received, confirmed or settled yourself]`
+        : `[Sent a PAYMENT SCREENSHOT, but our accounts team could not be reached just now (${a.paymentShot.id}). Thank them, and ask_a_person so someone checks the payment — the screenshot goes with it]`;
+    }
     // Several photos sent one after another: ONE message, answered once
     // (bots/customerBot answerCustomer).
     if (a.album > 1) {

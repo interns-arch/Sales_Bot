@@ -36,6 +36,17 @@ function queriesFor(phrase, vehicle) {
   const what = String(phrase || '').trim();
   const car = String(vehicle || '').trim();
   const base = car ? car + ' ' + what : what;
+  // A PART NUMBER we do not have exactly (core/partHunt): asked as a number,
+  // of any maker — what the part is, the same number on Boodmo, and the
+  // number that replaced it (a superseded number is the commonest reason a
+  // genuine number is not on the portal).
+  if (require('../../core/partHunt').isNumberQuery(what)) {
+    return [
+      `"${what}" auto part number${car ? ' ' + car : ''} — which part is it, and its current OEM part number`,
+      `boodmo.com ${what} part number`,
+      `${what} superseded by new part number replacement OEM India`,
+    ];
+  }
   return [
     'Maruti Suzuki genuine part number for ' + base,
     'boodmo.com ' + base + ' OEM part number',
@@ -124,7 +135,7 @@ function partNumbersIn(text) {
 
 // `image` ({ base64, mime }) goes with the question, so the model searches
 // for what it SEES - the photo of a part with no number on it.
-async function askGoogle(query, image) {
+async function askGoogle(query, image, opts = {}) {
   const url =
     'https://generativelanguage.googleapis.com/v1beta/models/' +
     encodeURIComponent(config.agent.webSearchModel) +
@@ -134,10 +145,11 @@ async function askGoogle(query, image) {
   const parts = [];
   if (image && image.base64) parts.push({ inline_data: { mime_type: image.mime || 'image/jpeg', data: image.base64 } });
   parts.push({
-    text:
-      query +
-      '\n\nAnswer with the manufacturer part number or numbers only, and say which variant each belongs to if they differ. ' +
-      'Do not give any price. If you cannot find a part number, say exactly: NOT FOUND.',
+    text: opts.raw
+      ? query
+      : query +
+        '\n\nAnswer with the manufacturer part number or numbers only, and say which variant each belongs to if they differ. ' +
+        'Do not give any price. If you cannot find a part number, say exactly: NOT FOUND.',
   });
 
   const res = await fetch(url, {
@@ -158,6 +170,46 @@ async function askGoogle(query, image) {
   const chunks = ((cand.groundingMetadata || {}).groundingChunks || []).slice(0, 4);
   const sources = chunks.map((c) => (c.web && (c.web.title || c.web.uri)) || '').filter(Boolean);
   return { text, sources };
+}
+
+// EVERY WEB NUMBER WITH A CONFIDENCE (founder, 6 Oct: "get the confident
+// meter threshold above 90 then search it in dealer portal"). The model is
+// asked for one line per number — what it is, how sure it is (0-100) and
+// where it read it — and only a number at or above the threshold
+// (config.parts.webMinConfidence, 90) is taken to the portal (core/partHunt).
+const SCORED_FORMAT =
+  '\n\nFor EACH part number you find, write one line exactly like this:\n' +
+  'PART: <part number> | <what part, for which car and variant> | <confidence 0-100>% | <website you read it on>\n' +
+  'Confidence is how sure you are that this exact number is the correct, current part for what was asked ' +
+  '(the car, the year and the part all match, read on a reliable parts site or the maker\'s catalogue = 90 or more; ' +
+  'a guess, a different variant or year, or a forum post = below 90). Do not give any price. ' +
+  'If you cannot find a part number, write exactly: NOT FOUND.';
+
+// "PART: 13780-M68P01 | Air filter, Swift 2018 petrol | 95% | boodmo.com"
+// -> [{ partNo, name, confidence, source }]. A number written any other way
+// carries confidence 0: it is a lead for a person, never an answer.
+function scoredNumbers(text) {
+  const out = [];
+  const seen = new Set();
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const m = line.match(/PART\s*:\s*([^|]+?)\s*\|\s*([^|]*?)\s*\|\s*(\d{1,3})\s*%?\s*(?:\|\s*(.*))?$/i);
+    if (!m) continue;
+    const [no] = partNumbersIn(m[1]);
+    if (!no || seen.has(no)) continue;
+    seen.add(no);
+    out.push({ partNo: no, name: m[2] || null, confidence: Math.min(100, Number(m[3])), source: (m[4] || '').trim() || null });
+  }
+  for (const no of partNumbersIn(String(text || '').replace(/^.*PART\s*:.*$/gim, ''))) {
+    if (!seen.has(no)) {
+      seen.add(no);
+      out.push({ partNo: no, name: null, confidence: 0, source: null });
+    }
+  }
+  return out;
+}
+
+async function askGoogleScored(query) {
+  return askGoogle(query + SCORED_FORMAT, null, { raw: true });
 }
 
 const searchTheWeb = tool(
@@ -464,4 +516,4 @@ const shopifyImage = tool(
   },
 );
 
-module.exports = { searchTheWeb, identifyPartFromPhoto, shopifyImage, sendProductImages, autoPhotos, _internals: { stripFigures, partNumbersIn, queriesFor, photoQueries, asStored, askGoogle } };
+module.exports = { searchTheWeb, identifyPartFromPhoto, shopifyImage, sendProductImages, autoPhotos, _internals: { stripFigures, partNumbersIn, queriesFor, photoQueries, asStored, askGoogle, askGoogleScored, scoredNumbers } };

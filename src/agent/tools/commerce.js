@@ -31,7 +31,7 @@ async function discountsOf(customer) {
 // What each status means, and how the reply is built. Shared with
 // resolve_order_list (agent/tools/workflows), which answers a whole list.
 const STATUS_HELP =
-  'Each part: "in_stock" — their quantity is there; "short" — we can send canSupplyNow of the qtyAsked now and the rest (restOnOrder) comes in about etaDays days: SAY BOTH NUMBERS; "out_of_stock" — none today, it comes in about etaDays days (say that, never "not available"); "not_recognised_by_portal" — never say it does not exist; call find_part with it (the bot searches further — our catalogue, then the web) before any ask_a_person; "not_confirmed_yet" — say you are confirming it. ' +
+  'Each part: "in_stock" — their quantity is there; "short" — we can send canSupplyNow of the qtyAsked now and the rest (restOnOrder) comes in about etaDays days: SAY BOTH NUMBERS; "out_of_stock" — none today, it comes in about etaDays days (say that, never "not available"); "not_recognised_by_portal" — never say it does not exist; when the part carries "searched" the bot has ALREADY searched further (our catalogue, then the web) — follow its searchedNote and do not call find_part again; without "searched", call find_part with it before any ask_a_person; "not_confirmed_yet" — say you are confirming it. ' +
   'When they sent a part number or a list, answer with ONE short list, a line per part: the part, whether it is in stock / how many now and when the rest / out of stock and when, and its price. ' +
   'Where a part has "discount", its line says so: MRP, their discount % and the price after it (GST included) — e.g. "35121M55RB0 — MRP Rs.21310, 10% discount → Rs.19179 (GST incl.)". If yourDiscounts is not empty, end with one line naming them (e.g. "Aapka MARUTI parts par 10% discount laga hai, 26 Sep tak"). ' +
   'The price field is already right for THIS customer — quote it exactly; never calculate, discount, total or convert a price yourself. Never tell them how many we have in stock; the only count you may say is canSupplyNow when we are short. If qtyAsked is null they did not say how many: ask.';
@@ -80,8 +80,44 @@ const checkStockAndPrice = tool(
       ]);
     }
 
+    // A PART NUMBER THE PORTAL DOES NOT HAVE EXACTLY IS SEARCHED ON THE WEB
+    // (founder, 6 Oct: "agent search web search if part no. exactly not
+    // match") — here, at once, not left to the model remembering find_part.
+    // The hunt (core/partHunt) takes the number to the web — what part it is,
+    // Boodmo, the number that replaced it — and only numbers the portal then
+    // confirms come back as found. Three numbers at most, 40 seconds at most.
+    const searched = new Map();
+    const hunt = require('../../core/partHunt');
+    const stuck = lines
+      .map((l, i) => (l && l.source === 'unidentified' && hunt.isNumberQuery(wanted[i]) ? i : -1))
+      .filter((i) => i >= 0)
+      .slice(0, 3);
+    if (stuck.length) {
+      const runs = stuck.map((i) =>
+        hunt
+          .hunt({ chatId: ctx.chatId, phrase: wanted[i], customer: ctx.customer })
+          .then((h) => searched.set(i, h))
+          .catch(() => null),
+      );
+      await Promise.race([Promise.all(runs), new Promise((r) => setTimeout(r, 40000))]);
+    }
+    const searchFacts = (i) => {
+      const h = searched.get(i);
+      if (!h) return {};
+      const parts = (h.candidates || []).map((c) => ({ partNo: c.partNo, name: c.name, how: c.how }));
+      const searchedNote =
+        h.status === 'found'
+          ? 'Not in our catalogue as they typed it; the search says it is ' + parts[0].partNo + '. Tell them so, call check_stock_and_price on it and ask if it is their part.'
+          : h.status === 'options'
+            ? 'Not in our catalogue as they typed it; these are the closest. Call check_stock_and_price on them and ask which is theirs — never pick for them.'
+            : h.status === 'not_carried'
+              ? 'We were told before that we do not carry this — tell them so, politely.'
+              : 'Searched our catalogue and the web: nothing confirmed. Ask them to check the number (a photo of the label helps); if they are sure, ask_a_person — pass webCandidates.';
+      return { searched: { result: h.status, parts, webCandidates: h.webCandidates || [], rounds: (h.rounds || []).map((r) => `${r.source}: ${r.confidence}`).join('; ') }, searchedNote };
+    };
+
     return JSON.stringify({
-      parts: lines.map((l, i) => partFacts(l, { asked: wanted[i], qty: qtyAt(i), qtyGiven: given(i) })),
+      parts: lines.map((l, i) => ({ ...partFacts(l, { asked: wanted[i], qty: qtyAt(i), qtyGiven: given(i) }), ...searchFacts(i) })),
       yourDiscounts: await discountsOf(ctx.customer),
       ...(photos && photos.shown && photos.shown.length
         ? { productPhotosSent: photos.shown, photoNote: 'The product photo(s) for these parts are already in the chat, captioned with the part number. Do not mention them, and do not call shopify_image for these parts.' }

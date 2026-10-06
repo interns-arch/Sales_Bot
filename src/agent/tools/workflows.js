@@ -250,7 +250,7 @@ const accountForm = tool(
 
 // ----------------------------------------------------------- vehicles
 const lookupVehicle = tool(
-  async ({ plate }) => {
+  async ({ plate }, cfg) => {
     if (!vahan.enabled()) return JSON.stringify({ found: false, why: 'vehicle lookup is not available — ask them for the make, model and year' });
     const p = vahan.plateIn(plate) || String(plate || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (!p) return JSON.stringify({ found: false, why: 'that is not a number plate' });
@@ -260,7 +260,10 @@ const lookupVehicle = tool(
     } catch (e) {
       return JSON.stringify({ found: false, why: 'the vehicle registry did not answer — ask for the make, model and year' });
     }
-    if (!car) return JSON.stringify({ found: false, plate: p, why: 'no record for this plate' });
+    if (!car) return JSON.stringify({ found: false, plate: p, why: 'no record for this plate — ask for the make, model and year' });
+    // This chat's car from now on: every part search narrows to it (core/vehicle, partHunt).
+    const chatId = require('../context').contextFrom(cfg).chatId;
+    if (chatId) require('../../core/vehicle').remember(chatId, { ...car, plate: p });
     return JSON.stringify({ found: true, plate: p, maker: car.maker || null, model: car.model || null, variant: car.variant || null, fuel: car.fuel || null, year: car.year || null });
   },
   {

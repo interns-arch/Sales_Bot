@@ -7515,7 +7515,7 @@ async function main() {
 
     // ---- ours cannot understand it: the web, its number confirmed on the portal ----
     waits.length = 0;
-    const w2 = webSays(['The OEM part number is 95860-M55T00 for Brezza 2019.']);
+    const w2 = webSays(['PART: 95860-M55T00 | Cabin filter, Brezza 2019 | 95% | boodmo.com']);
     const h2 = await ph84.hunt({ chatId: 'sim-919000000842', phrase: 'brezza 2019 ka AC jaali', ours: nothingOurs, webSearch: w2, sleep: sleep84 });
     check('when our own sources cannot understand it, the web is searched and its number confirmed on the portal', h2.status === 'found' && h2.candidates[0].partNo === '95860M55T00' && h2.rounds.length === 2 && w2.asked.length === 1, JSON.stringify(h2));
     check('...after a backoff wait before the web round', JSON.stringify(waits) === '[1000]', JSON.stringify(waits));
@@ -8452,6 +8452,94 @@ async function main() {
       cc95.cancel(CH);
     } finally {
       gst95.lookup = lookupWas;
+    }
+  }
+
+  // Founder, 6 Oct: "agent search web search if part no. exactly not match".
+  // A part number not on the portal exactly used to stop at the catalogue's
+  // look-alikes; it now goes to the web. The web here is a stand-in.
+  console.log('\n[96] a part number the portal does not have exactly is searched on the web');
+  {
+    const ph96 = require('../src/core/partHunt');
+    const web96 = require('../src/agent/tools/web');
+    portal.setMockStock([{ part_no: '13780M68P01', name: 'Air Filter | Swift', quantity: 8, price: 300, mrp: 410, vendor: 'Northend' }]);
+    const sleep96 = async () => {};
+    const webSays = (answers) => {
+      const asked = [];
+      const fn = async (q) => { asked.push(q); return answers[asked.length - 1] || ''; };
+      fn.asked = asked;
+      return fn;
+    };
+    check('a part number is told apart from a description or a car', ph96.isNumberQuery('13780M68P0') && ph96.isNumberQuery('26300-02752') && !ph96.isNumberQuery('Swift 2018') && !ph96.isNumberQuery('Brezza 2019 cabin filter') && !ph96.isNumberQuery('DL7CW1692'));
+    check('the web is asked about the number itself, of any maker — not "Maruti Suzuki genuine part number for"', web96._internals.queriesFor('26300-02752').every((q) => /26300-02752/.test(q) && !/Maruti/.test(q)));
+
+    const w1 = webSays(['PART: 13780-M68P01 | Air filter, Swift (replaces 13780M68P0) | 94% | boodmo.com']);
+    const h1 = await ph96.hunt({ chatId: 'sim-919000000961', phrase: '13780M68P0', webSearch: w1, sleep: sleep96 });
+    check('a number not on the portal exactly goes to the web, and the number the web gives is confirmed on the portal', h1.status === 'found' && h1.candidates[0].partNo === '13780M68P01' && w1.asked.length === 1 && h1.rounds[0].confidence === 'none', JSON.stringify(h1));
+
+    // The portal's literal name search (the mock one finds nothing by name).
+    const searchWas96 = portal.searchByName;
+    portal.searchByName = async (q) => (/^13780M/i.test(String(q)) ? { total: 2, top: [{ partNo: '13780M68P01', name: 'Air Filter | Swift' }, { partNo: '13780M74L00', name: 'Air Filter | Wagon R' }] } : { total: 0, top: [] });
+    try {
+    const w2 = webSays(['Nothing found for this number.']);
+    const h2 = await ph96.hunt({ chatId: 'sim-919000000962', phrase: '13780M68P0', webSearch: w2, sleep: sleep96 });
+    check('the web has nothing: the portal number one character away is offered, never picked', h2.status === 'options' && h2.candidates.some((c) => c.partNo === '13780M68P01'), JSON.stringify(h2));
+
+    const commerce96 = require('../src/agent/tools/commerce');
+    const tool96 = commerce96.checkStockAndPrice || Object.values(commerce96).find((t) => t && t.name === 'check_stock_and_price');
+    const out96 = JSON.parse(await tool96.invoke({ partNumbers: ['13780M68P0'], quantities: [2] }, { configurable: { chatId: 'sim-919000000963', bot: customer } }));
+    const p96 = out96.parts && out96.parts[0];
+    check('the stock check searches further by itself for a number the portal does not know, and says what it found', p96 && p96.status === 'not_recognised_by_portal' && p96.searched && p96.searched.parts.some((c) => c.partNo === '13780M68P01') && /check_stock_and_price/.test(p96.searchedNote || ''), JSON.stringify(out96).slice(0, 400));
+    } finally {
+      portal.searchByName = searchWas96;
+    }
+  }
+
+  // Founder, 6 Oct: web numbers only at 90%+ confidence go to the portal; the
+  // car is asked first (registration number, else make, model, year).
+  console.log('\n[97] the web number needs 90% confidence; the car is asked before a part in words');
+  {
+    const ph97 = require('../src/core/partHunt');
+    const cars97 = require('../src/core/vehicle');
+    const vahan97 = require('../src/integrations/vahan');
+    const parts97 = require('../src/agent/tools/parts');
+    const wf97 = require('../src/agent/tools/workflows');
+    portal.setMockStock([{ part_no: '13780M68P01', name: 'Air Filter | Swift', quantity: 8, price: 300, mrp: 410, vendor: 'Northend' }]);
+    const once = (text) => async () => text;
+    const h1 = await ph97.hunt({ chatId: 'sim-919000000971', phrase: '13780M68P0', webSearch: once('PART: 13780-M68P01 | Air filter, Swift | 70% | some forum'), sleep: async () => {} });
+    check('a web number below 90% is never taken to the portal or offered', h1.status !== 'found' && !h1.candidates.some((c) => c.partNo === '13780M68P01') && h1.webCandidates.includes('13780M68P01'), JSON.stringify(h1));
+    const h2 = await ph97.hunt({ chatId: 'sim-919000000972', phrase: '13780M68P0', webSearch: once('PART: 13780-M68P01 | Air filter, Swift | 92% | boodmo.com'), sleep: async () => {} });
+    check('...at 90% or more it is checked on the portal and offered, with how sure the web was', h2.status === 'found' && h2.candidates[0].partNo === '13780M68P01' && /92%/.test(h2.candidates[0].how), JSON.stringify(h2));
+
+    const cfg = (chatId) => ({ configurable: { chatId, bot: customer } });
+    const plateWas97 = vahan97.enabled;
+    vahan97.enabled = () => true;
+    const ask = JSON.parse(await parts97.findPart.invoke({ description: 'brake pad front' }, cfg('sim-919000000973')));
+    vahan97.enabled = plateWas97;
+    check('a part in words with no car known: the registration number is asked first, then make, model, year', ask.result === 'need_vehicle' && /REGISTRATION NUMBER/.test(ask.nextStep) && /MAKE, MODEL and YEAR/.test(ask.nextStep), JSON.stringify(ask));
+    const ask2 = JSON.parse(await parts97.findPart.invoke({ description: 'brake pad front' }, cfg('sim-919000000979')));
+    check('...without the registry configured, make, model and year are asked directly', ask2.result === 'need_vehicle' && !/REGISTRATION/.test(ask2.nextStep) && /MAKE, MODEL and YEAR/.test(ask2.nextStep), JSON.stringify(ask2));
+    const horn = JSON.parse(await parts97.findPart.invoke({ description: 'cartrends horn' }, cfg('sim-919000000974')));
+    check('a part that fits any car (a horn) is searched without asking the car', horn.result !== 'need_vehicle', JSON.stringify(horn));
+    const named = JSON.parse(await parts97.findPart.invoke({ description: 'swift ka brake pad' }, cfg('sim-919000000975')));
+    check('a car already in their words is not asked again', named.result !== 'need_vehicle', JSON.stringify(named));
+    const dunno = JSON.parse(await parts97.findPart.invoke({ description: 'brake pad front', carUnknown: true }, cfg('sim-919000000976')));
+    check('a customer who does not know the car is searched for anyway', dunno.result !== 'need_vehicle', JSON.stringify(dunno));
+    await parts97.findPart.invoke({ description: 'brake pad front', vehicle: 'Hyundai Creta 2020 diesel' }, cfg('sim-919000000977'));
+    const kept = cars97.get('sim-919000000977');
+    check('make, model and year they gave are remembered for the chat', kept && /Creta/i.test(kept.model) && kept.year === 2020 && kept.fuel === 'DIESEL', JSON.stringify(kept));
+    const again = JSON.parse(await parts97.findPart.invoke({ description: 'headlight' }, cfg('sim-919000000977')));
+    check('...so the next part in that chat is not asked about the car again', again.result !== 'need_vehicle', JSON.stringify(again));
+    if (vahan97.setMockVehicles) {
+      vahan97.setMockVehicles({ DL7CW1692: { maker: 'MARUTI SUZUKI INDIA LTD', model: 'SWIFT VXI', fuel: 'PETROL', year: 2018 } });
+      const enabledWas = vahan97.enabled;
+      vahan97.enabled = () => true;
+      try {
+        const car = JSON.parse(await wf97.lookupVehicle.invoke({ plate: 'DL7CW1692' }, cfg('sim-919000000978')));
+        check('a registration number gives the car, and it is remembered for the chat', car.found && cars97.get('sim-919000000978') && /SWIFT/i.test(cars97.get('sim-919000000978').model), JSON.stringify(car));
+      } finally {
+        vahan97.enabled = enabledWas;
+      }
     }
   }
 

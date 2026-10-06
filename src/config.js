@@ -595,6 +595,9 @@ const config = {
     // whisker apart is the wiper case - right size, wrong brand, sitting
     // next to each other - and a near-tie is shown rather than chosen.
     margin: parseFloat(process.env.PARTS_MATCH_MARGIN || '0.03'),
+    // A part number from the WEB is taken to the portal only when the search
+    // is at least this sure of it, 0-100 (founder, 6 Oct: "above 90").
+    webMinConfidence: parseFloat(process.env.PART_WEB_MIN_CONFIDENCE || '90'),
     // Recalling a PHRASE a person already answered (core/parts/aliases), not a
     // catalogue row. Both sides are a customer's own words here — "swift ka
     // clutch plate chahiye" against "clutch plate for swift dzire" — and two

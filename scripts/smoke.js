@@ -8617,6 +8617,15 @@ async function main() {
         check(`"${said}" at the GST question is taken as no GST (goes for the GST review)`, Boolean(r) && (r.review === true || /verify|bina GST/i.test(r.reply || '')), JSON.stringify(r && { reply: r.reply, review: r.review }));
         cc101.cancel(CH);
       }
+      {
+        const CH3 = 'sim-918741835695-w';
+        cc101.cancel(CH3);
+        cc101.start(CH3, '918741835695', t101, { forSomeoneElse: true });
+        await cc101.answer(CH3, {}, '8955215170', t101);
+        const r3 = await cc101.answer(CH3, {}, 'gst number nahi hai', t101);
+        check('the agent is told it went to the approver for the no-GST OK — not "GST number verify nahi ho paya"', /Bina GST ke account ke liye .+ ka OK chahiye/.test(r3.reply) && !/the Sales Head/.test(r3.reply) && /OK aate hi/.test(r3.reply) && !/verify nahi ho paya|aapko call aayega/.test(r3.reply), r3.reply);
+        cc101.cancel(CH3);
+      }
       const CH2 = 'sim-918741835695-x';
       cc101.cancel(CH2);
       cc101.start(CH2, '918741835695', t101, { forSomeoneElse: true });

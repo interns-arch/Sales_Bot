@@ -1022,6 +1022,32 @@ function escalate(form, why, t) {
   Object.assign(form.answers, commercialDefaults(form));
   open.delete(form.chatId);
   store.log('create', `${form.chatId}: GST not verified (${why}) — ${form.answers.requestId} to the Sales Heads`);
+  // SAID AS IT IS (6 Oct, live: Surender's "gst number nahi hai" was answered
+  // "Ye GST number verify nahi ho paya … aapko call aayega" — as if his GST
+  // number had been refused). No GST at all is not a GST that failed: the
+  // agent is told it has gone to the approver and the form carries on here
+  // on their OK.
+  if (why === 'no-gst') {
+    const firstFilled = (...maps) => maps.find((x) => x && Object.keys(x).length) || {};
+    const approvers = form.byName
+      ? firstFilled(config.creation.accountApprovers, config.creation.approvers)
+      : firstFilled(config.creation.selfAccountApprovers, config.creation.approvers);
+    const who = Object.values(approvers)[0] || t('the Sales Head', 'Sales Head');
+    return {
+      reply: form.byName
+        ? t(
+            `Noted — no GST number. An account without GST needs ${who}'s OK, so I have asked ${who} (${form.answers.requestId}). As soon as ${who} says OK, I will ask you the rest of the form here.`,
+            `Theek hai — GST number nahi hai. Bina GST ke account ke liye ${who} ka OK chahiye, maine ${who} ko bhej diya hai (${form.answers.requestId}). ${who} ka OK aate hi baaki form yahin poochunga.`,
+          )
+        : t(
+            'Noted — no GST number. An account without GST needs our team\'s OK; I have asked them, and will carry on here as soon as they say OK.',
+            'Theek hai — GST number nahi hai. Bina GST ke account ke liye hamari team ka OK chahiye; maine bhej diya hai, OK aate hi yahin aage badhenge.',
+          ),
+      done: false,
+      review: true,
+      form,
+    };
+  }
   return {
     reply: t(
       'I could not verify that GST number, so I cannot open the account from here. Our team is checking it and will call you.',

@@ -140,8 +140,11 @@ function accountCreatedText(a, username, openedBy, approvedBy) {
     line('Credit days', a.collectionDays != null && a.collectionDays !== '' ? `${a.collectionDays} days` : null),
     line('Credit limit', a.creditLimit != null && a.creditLimit !== '' ? 'Rs.' + Number(a.creditLimit).toLocaleString('en-IN') : null),
     line('Approved by', approvedBy),
+    '',
+    // What to send back, so the dashboard shows it and the others know (6 Oct).
+    a.requestId || a.id ? `Tez ERP pe bana dene ke baad *done ${a.requestId || a.id}* likhiye (ya is message pe swipe karke *done*).` : null,
   ]
-    .filter(Boolean)
+    .filter((l) => l !== null && l !== false && l !== undefined)
     .join('\n');
 }
 const CREATE_ASK_MS = 10 * 60 * 1000;
@@ -648,6 +651,9 @@ class CustomerBot {
     // accounts, and — once the PDC is on the portal — back to the agent and
     // the customer, with the order that waited on it.
     if (await this.handleChequeSubmission(m, reply, t)) return true;
+
+    // A TEZ EXPERT SAYING A NEW CUSTOMER IS MADE ON TEZ ERP (founder, 6 Oct).
+    if (await this.handleTezDone(m, reply, t)) return true;
 
     // CUSTOMERS TALK TO THE AGENT — AND ONLY TO THE AGENT.
     //
@@ -5999,6 +6005,87 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     }
     store.log(this.key, `${a.requestId}: new-customer details sent to ${told} of ${Object.keys(team).length} (${Object.values(team).join(', ')})`);
     return told;
+  }
+
+  // MADE ON TEZ ERP (founder, 6 Oct: "when tej expert say done on customer
+  // which he created on tez erp this info also store in dashboard ... and
+  // other tez expert get msg that this customer created on erp by tez expert
+  // who done"). A Tez Expert's "done WA-…", or "done" swiped onto the details
+  // the bot sent, or a bare "done" with one customer waiting for them: it is
+  // recorded (the dashboard's Customers tab shows it), the other Tez Experts
+  // are told, and the one who said it hears it is noted.
+  // -> true when this message was that, false otherwise.
+  async handleTezDone(m, reply, t) {
+    const team = (config.creation && config.creation.accountCreatedTeam) || {};
+    const p = store.normPhone(m.from);
+    if (!team[p] || m.isGroup) return false;
+    const text = String(m.body || '').trim();
+    const DONE = /\b(done|ho\s*gaya|ho\s*gya|ban\s*gaya|ban\s*gya|bana\s*diya|kar\s*diya|kr\s*diya|created|complete[d]?)\b/i;
+    if (!text || !DONE.test(text)) return false;
+    const name = team[p];
+    const events = approvalLog.between(new Date(Date.now() - 45 * 24 * 60 * 60 * 1000), new Date(Date.now() + 60000)).filter((e) => e.kind === 'account');
+    const byId = new Map();
+    for (const e of events) {
+      if (!byId.has(e.id)) byId.set(e.id, []);
+      byId.get(e.id).push(e);
+    }
+    const approved = [...byId.entries()].filter(([, l]) => l.some((e) => e.event === 'approved'));
+    const waiting = approved.filter(([, l]) => !l.some((e) => e.event === 'tez created'));
+    const facts = (id) => {
+      const l = byId.get(id) || [];
+      const ap = l.find((e) => e.event === 'approved') || {};
+      const rq = l.find((e) => e.event === 'requested') || {};
+      return { customer: ap.customer || rq.customer || id, phone: ap.phone || rq.phone || null };
+    };
+    // Which customer: named, swiped onto, or the only one waiting.
+    const named = (text.match(/\bWA-[A-Z0-9]{4,}\b/i) || [])[0];
+    const swiped = m.contextId ? String(deliveryWatch.refFor(m.contextId) || '').replace(/^notice:/, '') : '';
+    let id = named ? named.toUpperCase() : /^WA-/i.test(swiped) ? swiped.toUpperCase() : waiting.length === 1 ? waiting[0][0] : null;
+    if (named && !byId.has(id)) {
+      // One character off, as approvers type them.
+      const near = approved.map(([x]) => x).filter((x) => x.length === id.length && [...x].filter((ch, i) => ch !== id[i]).length <= 1);
+      if (near.length === 1) id = near[0];
+    }
+    if (!id) {
+      if (!waiting.length) return false; // a "done" about something else
+      const list = waiting.slice(-10).map(([x]) => `• ${facts(x).customer} — *done ${x}*`).join('\n');
+      return reply(
+        t(
+          `Which customer is made on Tez ERP? ${waiting.length} are waiting:\n${list}`,
+          `Kaunsa customer Tez ERP pe bana? ${waiting.length} pending hain:\n${list}`,
+        ),
+      );
+    }
+    if (!byId.has(id) || !approved.some(([x]) => x === id)) {
+      return reply(t(`${id} is not a customer the bot opened.`, `${id} bot ka khola hua customer nahi hai.`));
+    }
+    const f = facts(id);
+    const already = (byId.get(id) || []).find((e) => e.event === 'tez created');
+    if (already) {
+      return reply(t(`${f.customer} (${id}) was already marked made on Tez ERP by ${already.by}.`, `${f.customer} (${id}) pehle hi ${already.by} ne Tez ERP pe bana diya tha.`));
+    }
+    approvalLog.record({ kind: 'account', id, event: 'tez created', by: name, customer: f.customer, phone: f.phone });
+    store.log(this.key, `${id}: ${f.customer} made on Tez ERP by ${name}`);
+    // The other Tez Experts, so nobody makes it twice.
+    const told = [];
+    for (const [other, otherName] of Object.entries(team)) {
+      if (store.normPhone(other) === p) continue;
+      try {
+        const msg = `✅ *${f.customer}* (${id}) — Tez ERP pe bana diya, ${name} ne. Ise dobara banane ki zarurat nahi.`;
+        await escalation.ensureWindow(this.transport, other, `${f.customer} made on Tez ERP — details follow`, f.customer).catch(() => {});
+        const sid = await this.transport.sendText(other, msg);
+        deliveryWatch.track(sid, { ref: 'notice:tez:' + id, to: other });
+        told.push(otherName || other);
+      } catch (e) {
+        store.log(this.key, `${id}: could not tell ${otherName || other} it is on Tez ERP: ` + String((e && e.message) || e).slice(0, 80));
+      }
+    }
+    return reply(
+      t(
+        `Noted ✅ — ${f.customer} (${id}) is on Tez ERP.${told.length ? ' ' + told.join(', ') + ' told.' : ''}`,
+        `Note kar liya ✅ — ${f.customer} (${id}) Tez ERP pe ban gaya.${told.length ? ' ' + told.join(', ') + ' ko bata diya.' : ''}`,
+      ),
+    );
   }
 
   // NOTICES THAT NEVER ARRIVED (the new-customer details to Tez Expert), sent

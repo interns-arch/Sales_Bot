@@ -207,6 +207,12 @@
     const cls = /^(on portal|invoiced|dispatched|approved|allocated|closed)$/i.test(s) ? 'ok' : /not found|refused|rejected|inactive|cancel/i.test(s) ? 'bad' : /pending|waiting|not on portal yet/i.test(s) ? 'wait' : 'info';
     return `<span class="pill ${cls}">${esc(s)}</span>${sub ? `<div class="muted" style="font-size:12px;margin-top:3px">${esc(sub)}</div>` : ''}`;
   };
+  // Made on Tez ERP too? Said "done" by a Tez Expert (founder, 6 Oct).
+  const tezPill = (c) => {
+    if (!c.tezStatus) return '<span class="muted">—</span>';
+    if (c.tezCreatedBy) return `<span class="pill ok">on Tez ERP</span><div class="muted" style="font-size:12px;margin-top:3px">by ${esc(c.tezCreatedBy)} · ${esc(when(c.tezCreatedAt))}</div>`;
+    return '<span class="pill wait">not yet</span><div class="muted" style="font-size:12px;margin-top:3px">waiting for Tez Expert</div>';
+  };
   const pill = (s) => {
     const cls = /cancel|not delivered|failed|never answered|declined/.test(s) ? 'bad' : /waiting/.test(s) ? 'wait' : /created|placed|approved|settled|issued|fixed|already correct|booked|answered|^sent$|^done$|punched|PDC entered|delivered late/.test(s) ? 'ok' : /reject|refused|not received|expired|inactive|not on portal/.test(s) ? 'bad' : /checking|open/.test(s) ? 'wait' : 'info';
     return `<span class="pill ${cls}">${esc(s)}</span>`;
@@ -240,14 +246,15 @@
   const TABS = {
     customers: {
       label: 'Customers', statuses: ['created', 'waiting for approval', 'rejected'],
-      cols: ['Requested', 'Customer', 'WhatsApp', 'Status (bot)', 'On the portal', 'Opened by', 'Approved / rejected by', 'Home branch'],
-      row: (c) => [when(c.requestedAt), `<b>${esc(c.customer || '—')}</b><div class="muted">${esc(c.id)}</div>`, esc(c.phone), pill(c.status) + (c.approvalNotDelivered ? `<div style="margin-top:4px"><span class="pill bad" style="padding:0 6px">not delivered to ${esc(c.approvalNotDelivered)}</span></div><div class="muted" style="font-size:12px;margin-top:3px">waiting for them to message the bot</div>` : ''), portalPill(c.portalStatus, c.portal && c.portal.account ? 'account ' + c.portal.account : ''), esc(c.openedBy), esc(c.approvedBy || c.rejectedBy || '—'), esc(c.homeBranch || '')],
+      cols: ['Requested', 'Customer', 'WhatsApp', 'Status (bot)', 'On the portal', 'Tez ERP', 'Opened by', 'Approved / rejected by', 'Home branch'],
+      row: (c) => [when(c.requestedAt), `<b>${esc(c.customer || '—')}</b><div class="muted">${esc(c.id)}</div>`, esc(c.phone), pill(c.status) + (c.approvalNotDelivered ? `<div style="margin-top:4px"><span class="pill bad" style="padding:0 6px">not delivered to ${esc(c.approvalNotDelivered)}</span></div><div class="muted" style="font-size:12px;margin-top:3px">waiting for them to message the bot</div>` : ''), portalPill(c.portalStatus, c.portal && c.portal.account ? 'account ' + c.portal.account : ''), tezPill(c), esc(c.openedBy), esc(c.approvedBy || c.rejectedBy || '—'), esc(c.homeBranch || '')],
       detail: (c) => grid([
         ['Portal', c.portalStatus], ['Portal account id', c.portal && c.portal.account], ['Portal name', c.portal && c.portal.name], ['Portal dealer', c.portal && c.portal.dealer], ['Accounts on this number', c.portal && c.portal.accounts],
         ['GSTIN', c.gst], ['Business type', c.businessType], ['Contact', c.contactPerson], ['Contact phone', c.contactPhone],
         ['Email', c.email], ['Address', c.address], ['Home branch', c.homeBranch], ['Location', c.location],
         ['Owner DOB', c.dob], ['Bank', c.bank], ['Portal login', c.portalLogin], ['Odoo partner', c.odooPartner],
-        ['Opened by', c.openedBy], ['Approved by', c.approvedBy], ['Rejected by', c.rejectedBy], ['Decided', when(c.decidedAt)], ['Note', c.note],
+        ['Opened by', c.openedBy], ['Approved by', c.approvedBy], ['Rejected by', c.rejectedBy], ['Decided', when(c.decidedAt)],
+        ['Tez ERP', c.tezStatus], ['Made on Tez ERP by', c.tezCreatedBy], ['Made on Tez ERP', c.tezCreatedAt ? when(c.tezCreatedAt) : null], ['Note', c.note],
       ]),
     },
     orders: {
@@ -507,7 +514,7 @@
     id: 'Request / order', requestedAt: 'Requested', decidedAt: 'Decided', at: 'Date', status: 'Status', customer: 'Customer',
     customerId: 'Customer portal id', phone: 'WhatsApp', gst: 'GSTIN', businessType: 'Business type', contactPerson: 'Contact person',
     contactPhone: 'Contact phone', email: 'Email', address: 'Address', dob: 'Owner DOB', bank: 'Bank', location: 'Location',
-    homeBranch: 'Home branch', openedBy: 'Opened by', approvedBy: 'Approved by', rejectedBy: 'Rejected by', portalLogin: 'Portal login',
+    homeBranch: 'Home branch', tezCreatedBy: 'Tez ERP by', tezCreatedAt: 'Tez ERP at', openedBy: 'Opened by', approvedBy: 'Approved by', rejectedBy: 'Rejected by', portalLogin: 'Portal login',
     odooPartner: 'Odoo partner', note: 'Note', placedBy: 'Placed by', portalOrder: 'Portal order', lines: 'Parts', amount: 'Amount (Rs)',
     paymentHold: 'Payment hold', asked: 'Asked', result: 'Result', createdBy: 'Created by', due: 'Due (Rs)', detail: 'Detail',
     checkedBy: 'Checked by', received: 'Received',
@@ -515,7 +522,7 @@
   const DATES = new Set(['requestedAt', 'decidedAt', 'at']);
   const MONEY = new Set(['amount', 'due', 'received']);
   const EMPTY = {
-    customers: ['id', 'requestedAt', 'decidedAt', 'status', 'customer', 'phone', 'gst', 'openedBy', 'approvedBy', 'rejectedBy', 'homeBranch'],
+    customers: ['id', 'requestedAt', 'decidedAt', 'status', 'customer', 'phone', 'gst', 'openedBy', 'approvedBy', 'rejectedBy', 'homeBranch', 'tezCreatedBy', 'tezCreatedAt'],
     orders: ['id', 'at', 'status', 'customer', 'placedBy', 'approvedBy', 'rejectedBy', 'portalOrder', 'lines', 'amount'],
     discounts: ['id', 'requestedAt', 'decidedAt', 'status', 'customer', 'asked', 'result', 'createdBy', 'approvedBy', 'rejectedBy'],
     payments: ['id', 'at', 'customer', 'due', 'detail', 'status', 'checkedBy', 'received'],

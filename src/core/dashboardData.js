@@ -42,6 +42,8 @@ function customers(events) {
     const last = list[list.length - 1];
     const done = list.find((e) => e.event === 'approved');
     const rej = list.find((e) => e.event === 'rejected');
+    // Made on Tez ERP too, by the Tez Expert who said "done" (founder, 6 Oct).
+    const tez = list.find((e) => e.event === 'tez created');
     const facts = { ...req, ...(rej || {}), ...(done || {}) };
     out.push({
       id: last.id,
@@ -68,6 +70,9 @@ function customers(events) {
       portalLogin: facts.username || null,
       odooPartner: facts.odooPartner || null,
       note: rej && rej.note ? rej.note : null,
+      tezCreatedBy: tez ? tez.by : null,
+      tezCreatedAt: tez ? tez.at : null,
+      tezStatus: tez ? 'on Tez ERP' : done ? 'not on Tez ERP yet' : null,
     });
     // WAITING, AND THE APPROVER NEVER GOT IT (founder, 29 Sep): Arun Sir had
     // not written to the bot for 24 hours, so WhatsApp refused the request.

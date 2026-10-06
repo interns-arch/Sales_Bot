@@ -8806,6 +8806,35 @@ async function main() {
     }
   }
 
+  // Founder, 6 Oct: a Tez Expert's "done" is shown on the dashboard, and the
+  // other Tez Experts are told who made it on Tez ERP.
+  console.log('\n[108] a Tez Expert\'s "done": on the dashboard, and the other Tez Experts told');
+  {
+    const al = require('../src/core/approvalLog');
+    const ALAM = '919217030408';
+    const SHUBHAMK = '919122781913';
+    const teamWas = config.creation.accountCreatedTeam;
+    config.creation.accountCreatedTeam = { [ALAM]: 'Alam ji', [SHUBHAMK]: 'Shubham Kumar' };
+    al.record({ kind: 'account', id: 'WA-TEZ108A', event: 'requested', by: 'Ronak', customer: 'Tez One Motors', phone: '919811001081' });
+    al.record({ kind: 'account', id: 'WA-TEZ108A', event: 'approved', by: 'Arun Sir', customer: 'Tez One Motors', phone: '919811001081', username: 'tez_one_motors' });
+    const say = (from, body, extra = {}) => customer.transport.injectIncoming({ id: 'wamid.q108-' + Math.random().toString(36).slice(2), from, chatId: 'sim-' + from, isGroup: false, body, mediaType: 'text', ...extra });
+    const out = () => customer.transport.outbox;
+    const to = (n) => out().filter((o) => String(o.to).includes(n)).map((o) => o.text || '').join('\n');
+    try {
+      out().length = 0;
+      await say(ALAM, 'done WA-TEZ108A');
+      check('"done WA-…" from a Tez Expert is noted, and they are told so', /Tez ERP pe ban gaya|is on Tez ERP/.test(to(ALAM)), to(ALAM));
+      check('...the other Tez Expert hears who made it', /Tez One Motors/.test(to(SHUBHAMK)) && /Alam ji/.test(to(SHUBHAMK)), to(SHUBHAMK));
+      const row = require('../src/core/dashboardData').build().customers.find((c) => c.id === 'WA-TEZ108A');
+      check('...and the dashboard shows it made on Tez ERP, by whom', row && row.tezCreatedBy === 'Alam ji' && row.tezStatus === 'on Tez ERP', JSON.stringify(row && { by: row.tezCreatedBy, st: row.tezStatus }));
+      out().length = 0;
+      await say(SHUBHAMK, 'done WA-TEZ108A');
+      check('a second "done" for it says it was already made, and by whom', /pehle hi Alam ji|already marked .* by Alam ji/.test(to(SHUBHAMK)), to(SHUBHAMK));
+    } finally {
+      config.creation.accountCreatedTeam = teamWas;
+    }
+  }
+
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

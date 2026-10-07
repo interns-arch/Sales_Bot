@@ -43,22 +43,38 @@ const TYPES = new Set([
 
 // ---------------------------------------------------------------- who
 const norm = (p) => store.normPhone(String(p || '').replace(/^sim-/, '').split('@')[0]) || null;
+// EVERY NUMBER THE CONFIG NAMES is ours: admins, sales team, approvers, the
+// accounts / MRP / Tez / warehouse teams, report recipients, the bot's own
+// lines (7 Oct, backfill: Shubham Kumar, on the Tez and MRP teams only, and
+// the old test number came out as the two busiest "customers"). The one list
+// of customers in it — numbers that only ever ask — is left out. Test and
+// skip numbers come from the environment.
+const NOT_STAFF_KEYS = new Set(['inquiryOnlyNumbers']);
+const PHONE = /^(?:\+?91)?[6-9]\d{9}$/;
+let staffCache = null;
 function staffNumbers() {
-  const c = config;
-  const keys = (o) => Object.keys(o || {});
-  return new Set(
-    [
-      ...(c.adminNumbers || []),
-      ...(c.salesTeamNumbers || []),
-      ...keys(c.creation && c.creation.team),
-      ...keys(c.creation && c.creation.approvers),
-      ...keys(c.creation && c.creation.accountApprovers),
-      c.escalationNumber,
-      c.voiceEscalationNumber,
-    ]
-      .filter(Boolean)
-      .map((p) => store.normPhone(p)),
-  );
+  if (staffCache && Date.now() - staffCache.at < 60000) return staffCache.set;
+  const out = new Set();
+  const take = (v) => {
+    const d = String(v || '').replace(/[^\d+]/g, '');
+    if (PHONE.test(d)) out.add(store.normPhone(d));
+  };
+  const walk = (v, depth) => {
+    if (depth > 4 || v == null) return;
+    if (typeof v === 'string' || typeof v === 'number') return take(v);
+    if (Array.isArray(v)) return v.forEach((x) => walk(x, depth + 1));
+    if (typeof v === 'object')
+      for (const [k, x] of Object.entries(v)) {
+        if (NOT_STAFF_KEYS.has(k)) continue;
+        take(k); // name maps are keyed by the number
+        walk(x, depth + 1);
+      }
+  };
+  walk(config, 0);
+  for (const name of ['CREATION_TEST_REQUESTERS', 'RESTOCK_SKIP_NUMBERS', 'GROUP_DEFAULT_MEMBERS', 'BEHAVIOR_SKIP_NUMBERS'])
+    for (const x of String(process.env[name] || '').split(/[,\s]+/)) take(x.split(':')[0]);
+  staffCache = { at: Date.now(), set: out };
+  return out;
 }
 const isStaff = (phone) => Boolean(phone) && staffNumbers().has(store.normPhone(phone));
 
@@ -315,6 +331,7 @@ module.exports = {
   TYPES,
   KEEP_DAYS,
   _reset: () => {
+    staffCache = null;
     tableReady = false;
     offered.clear();
     seenMessages.clear();

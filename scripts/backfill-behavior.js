@@ -109,6 +109,14 @@ async function main() {
 
   const del = await db.query("DELETE FROM bot_customer_events WHERE data ? 'backfill'", [], null);
   console.log('earlier backfill rows removed:', del ? del.rowCount : 0);
+  // Live rows for a number that counts as staff now (a list grew since).
+  const phones = await db.query('SELECT DISTINCT phone FROM bot_customer_events WHERE phone IS NOT NULL', [], null);
+  const staff = ((phones && phones.rows) || []).map((r) => r.phone).filter((p) => behavior.isStaff(p));
+  if (staff.length) {
+    const gone = await db.query('DELETE FROM bot_customer_events WHERE phone = ANY($1) AND account_id IS NULL', [staff], null);
+    await db.query('UPDATE bot_customer_events SET phone = NULL WHERE phone = ANY($1)', [staff], null);
+    console.log(`staff numbers' rows removed: ${gone ? gone.rowCount : 0} (${staff.length} number(s))`);
+  }
   let written = 0;
   for (let i = 0; i < rows.length; i += 400) {
     const chunk = rows.slice(i, i + 400);

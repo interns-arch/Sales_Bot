@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   MessagesSquare, Bot, FlaskConical, Megaphone, ScrollText, Package, Search, ArrowDown, Radio, Pause, ArrowLeft,
-  FileText, Image as ImageIcon, Mic, Send, Loader2, Users, X,
+  FileText, Image as ImageIcon, Mic, Send, Loader2, Users, X, Sparkles,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -207,6 +207,7 @@ function Thread({ id, chat, live, onBack }) {
   const [msgs, setMsgs] = useState(null);
   const [meta, setMeta] = useState({ name: '', role: '' });
   const [newBelow, setNewBelow] = useState(0);
+  const [habitsOpen, setHabitsOpen] = useState(false);
   const box = useRef(null);
   const sig = useRef('');
   const first = useRef(true);
@@ -266,8 +267,12 @@ function Thread({ id, chat, live, onBack }) {
             {role ? <Badge variant={roleVariant(role)} className="px-1.5 py-0 text-[10px]">{role}</Badge> : null}
           </div>
         </div>
+        <Button variant={habitsOpen ? 'secondary' : 'ghost'} size="sm" onClick={() => setHabitsOpen((v) => !v)} title="What this customer usually does, counted from their messages and orders">
+          <Sparkles />Habits
+        </Button>
         <Button variant="ghost" size="icon" className="hidden lg:inline-flex" onClick={onBack} title="Close"><X /></Button>
       </div>
+      <AnimatePresence initial={false}>{habitsOpen ? <Habits phone={chat ? chat.phone : id} /> : null}</AnimatePresence>
       <div className="relative min-h-0 flex-1">
         <div
           ref={box}
@@ -299,6 +304,50 @@ function Thread({ id, chat, live, onBack }) {
         </AnimatePresence>
       </div>
     </>
+  );
+}
+
+// A CUSTOMER'S OBSERVED HABITS (core/behavior): counted from what they did —
+// messages, enquiries, orders — each with the number it rests on.
+function Habits({ phone }) {
+  const [d, setD] = useState(null);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    let live = true;
+    api('/api/behavior/' + encodeURIComponent(String(phone || '').replace(/\D/g, '')))
+      .then((j) => live && setD(j))
+      .catch((e) => live && setErr(e.message));
+    return () => { live = false; };
+  }, [phone]);
+  const p = d && d.profile;
+  return (
+    <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.2 }} className="overflow-hidden border-b bg-muted/30">
+      <div className="max-h-64 overflow-y-auto scroll-thin px-4 py-3 text-sm">
+        {err ? (
+          <div className="text-bad">{err}</div>
+        ) : !d ? (
+          <div className="space-y-2"><Skeleton className="h-3 w-2/3" /><Skeleton className="h-3 w-1/2" /></div>
+        ) : d.staff ? (
+          <div className="text-muted-foreground">A staff number — habits are kept for customers only.</div>
+        ) : !p || !p.traits.length ? (
+          <div className="text-muted-foreground">Not enough yet — {p ? p.events : 0} event(s) recorded. Habits show after a few messages and orders.</div>
+        ) : (
+          <>
+            <div className="mb-2 text-xs text-muted-foreground">
+              From {p.counts.messages} messages, {p.counts.enquiries} part enquiries and {p.counts.orders} orders{p.since ? ' since ' + when(p.since) : ''}. Facts only — never shown to the customer.
+            </div>
+            <ul className="space-y-1">
+              {p.traits.map((t) => (
+                <li key={t.key} className="flex gap-2">
+                  <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-info" />
+                  <span>{t.text}</span>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
+    </motion.div>
   );
 }
 

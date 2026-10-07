@@ -28,6 +28,11 @@ function sweep() {
 
 function remember(chatId, car) {
   if (!chatId || !car || (!car.maker && !car.model)) return null;
+  try {
+    require('./behavior').record('vehicle', { phone: chatId, chatId, maker: car.maker || null, model: car.model || null, year: car.year || null, fuel: car.fuel || null });
+  } catch (_) {
+    /* a record, never a gate */
+  }
   sweep();
   const keep = {
     plate: car.plate || null,

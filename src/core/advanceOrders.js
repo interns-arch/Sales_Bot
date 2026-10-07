@@ -182,6 +182,11 @@ async function accept(bot, chatId) {
   const approvalLog = require('./approvalLog');
   approvalLog.record({ kind: 'advance', id: o.orderId, event: 'booked', by: o.customerName || chatId, customer: o.customerName || null, detail: `advance order ${res.soNumber}, ETA ${o.etaDate}, ${o.lines.length} part(s)` });
   store.log('advance', `${o.orderId}: customer accepted ETA ${o.etaDate} - advance order ${res.soNumber} on the portal`);
+  try {
+    require('./behavior').record('eta_offer_accepted', { phone: chatId, accountId: o.ctx && o.ctx.buyerId, chatId, orderId: o.orderId, parts: o.lines.length });
+  } catch (_) {
+    /* a record, never a gate */
+  }
   return { offer: o, soNumber: res.unallocatedOrderId || res.soNumber, res };
 }
 
@@ -195,6 +200,11 @@ function decline(chatId) {
     /* the log is a record, not a gate */
   }
   store.log('advance', `${o.orderId}: customer declined the ETA - nothing booked`);
+  try {
+    require('./behavior').record('eta_offer_declined', { phone: chatId, accountId: o.ctx && o.ctx.buyerId, chatId, orderId: o.orderId, parts: o.lines.length });
+  } catch (_) {
+    /* a record, never a gate */
+  }
   return o;
 }
 

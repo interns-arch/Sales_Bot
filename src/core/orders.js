@@ -165,6 +165,34 @@ function removeItem(order, item) {
   return order.lines.length < before;
 }
 
+// A PLACED ORDER, as a customer-behaviour fact (core/behavior): against the
+// customer's number when they ordered themselves, against their portal account
+// when an agent ordered for them.
+function recordPlaced(order) {
+  try {
+    const behavior = require('./behavior');
+    // The agent's cart keeps the account object here; the bot's, the number.
+    const who = behavior.norm(typeof order.customer === 'string' ? order.customer : order.chatId);
+    const byStaff = behavior.isStaff(who);
+    const config = require('../config');
+    const placedLines = (order.lines || []).filter((l) => l.partNo && l.source !== 'unidentified');
+    const rateOf = (l) => Number(l.rate || l.price || 0);
+    behavior.record('order_placed', {
+      phone: byStaff ? null : who,
+      accountId: (order.portalCustomer && order.portalCustomer.buyerId) || (order.customer && typeof order.customer === 'object' && order.customer.buyerId) || null,
+      chatId: order.chatId,
+      orderId: order.id,
+      so: order.soNumber || null,
+      via: byStaff ? 'agent' : 'self',
+      ...(byStaff ? { by: (config.creation.team || {})[who] || null } : {}),
+      lines: placedLines.slice(0, 60).map((l) => ({ partNo: l.partNo, qty: Number(l.qty) || 0, rate: rateOf(l) || null, mrp: Number(l.mrp) || null, disc: Number(l.discountPercent) || null })),
+      value: Math.round(placedLines.reduce((s, l) => s + rateOf(l) * (Number(l.qty) || 0), 0)),
+    });
+  } catch (_) {
+    /* a record, never a gate */
+  }
+}
+
 function cancel(order) {
   order.status = 'cancelled';
   store.save();
@@ -445,6 +473,7 @@ async function punch(order, opts = {}) {
   store.save();
   // The bot's number and the portal's, kept together (core/orderMap).
   require('./orderMap').record(order).catch(() => false);
+  recordPlaced(order);
 
   const backordered = order.lines.filter((l) => l.source === 'unavailable' || l.partial);
   return {

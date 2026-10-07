@@ -57,6 +57,11 @@ function record({ item, partNo, qty, customer, chatId, outcome, available }) {
   if (outcome === 'na') {
     store.log('inquiry', `SALE LOSS: "${row.item}" x${row.qty} for ${row.customer || 'customer'} — not available`);
   }
+  try {
+    require('./behavior').record('part_enquiry', { phone: row.customer, chatId: row.chatId, partNo: row.partNo, item: row.item.slice(0, 80), qty: row.qty, outcome: row.outcome });
+  } catch (_) {
+    /* a record, never a gate */
+  }
   return row;
 }
 

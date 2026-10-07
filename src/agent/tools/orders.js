@@ -100,6 +100,12 @@ const addToOrder = tool(
     const order = draftFor(ctx, true);
     if (!order) return JSON.stringify({ error: 'no conversation to attach a cart to' });
     orders.addLines(order, resolved);
+    try {
+      const behavior = require('../../core/behavior');
+      for (const i of wanted) behavior.tookPart(ctx.chatId, ctx.phone, i.partNumber);
+    } catch (_) {
+      /* a record, never a gate */
+    }
     return cartState(order);
   },
   {
@@ -290,6 +296,12 @@ const cancelOrder = tool(
     const order = draftFor(contextFrom(config), false);
     if (!order) return NO_CART;
     orders.cancel(order);
+    try {
+      const ctx = contextFrom(config);
+      require('../../core/behavior').record('order_cancelled', { phone: ctx.phone, accountId: ctx.customer && ctx.customer.buyerId, chatId: ctx.chatId, orderId: order.id, lines: (order.lines || []).length });
+    } catch (_) {
+      /* a record, never a gate */
+    }
     return JSON.stringify({ cancelled: true, cart: 'empty' });
   },
   {

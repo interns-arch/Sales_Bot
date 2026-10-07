@@ -212,6 +212,11 @@ const findPart = tool(
       return JSON.stringify({ result: 'found', parts: list, searched: tried, nextStep: 'Call check_stock_and_price on it and make sure it is the part they mean. If they say it is not, then ask_a_person.' });
     }
     if (res.status === 'options') {
+      try {
+        require('../../core/behavior').optionsOffered(ctx.chatId, ctx.phone, list.map((c) => c.partNo));
+      } catch (_) {
+        /* a record, never a gate */
+      }
       return JSON.stringify({ result: 'options', parts: list, searched: tried, nextStep: 'Call check_stock_and_price on these and ask which one is theirs. Never pick for them. If they say none is, then ask_a_person.' });
     }
     if (res.status === 'not_carried') {

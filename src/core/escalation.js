@@ -440,6 +440,15 @@ async function create(
 ) {
   // The gate chain handed this to a person - noted for the shadow log only.
   require('../pipeline/shadow').noteHandoff(reason);
+  // ...and as a customer-behaviour fact; after options were shown, it is an
+  // offered alternative turned down (core/behavior).
+  try {
+    const behavior = require('./behavior');
+    behavior.record('escalation', { phone: customerPhone || chatId, chatId, reason: reason || null, kind: kind || null });
+    behavior.turnedDown(chatId, customerPhone || chatId, 'asked for a person');
+  } catch (_) {
+    /* a record, never a gate */
+  }
 
   // The customer SPOKE this message and the text path could not finish it.
   // The words the helper is about to read are a machine's best guess, so the

@@ -589,6 +589,15 @@ class CustomerBot {
     // name, an email are data, not a language (5 Oct, live, Nirmal: "and"
     // turned his chat to English, and every reply after it was English).
     if (!viaAgent && !customerCreate.pending(m.chatId)) lang.note(m.chatId, m.body || '', { staff: salesOrder.isSalesPerson(m.from) || Boolean(customerCreate.agentName(m.from)) });
+    // WHAT THEY DID, as a fact (core/behavior): text / photo / voice, the
+    // language, a price, stock, discount or person asked for. Staff are not.
+    if (!viaAgent) {
+      try {
+        require('../core/behavior').message(m);
+      } catch (_) {
+        /* a record, never a gate */
+      }
+    }
     const t = lang.for(m.chatId);
 
     // OUR OWN WORDS, SENT BACK TO US.
@@ -4916,6 +4925,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     const who = await customers.resolve(m.from).catch(() => null);
     // In a group, replies are addressed by the name their account carries.
     if (m.groupId && who && who.found && who.name) require('../core/groupChat').noteName(m.chatId, who.name);
+    // Their observed habits, ready for the agent's prompt (core/behavior).
+    await require('../core/behavior').profile.warm({ phone: m.from, accountId: who && who.found ? who.buyerId : null });
     const res = await agent.handle({
       bot: this,
       chatId: m.chatId,

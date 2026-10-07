@@ -461,6 +461,21 @@ function start(bots) {
     });
   });
 
+  // A CUSTOMER'S OBSERVED HABITS (core/behavior): the profile counted from
+  // their events, and the latest events it rests on. Signed in, like the chats.
+  app.get('/api/behavior/:phone', async (req, res) => {
+    try {
+      const behavior = require('../core/behavior');
+      const phone = behavior.norm(req.params.phone);
+      const acct = Number(req.query.account) || (await require('../core/customers').resolve(phone).then((c) => (c && c.found ? c.buyerId : null)).catch(() => null));
+      const profile = await behavior.profile.forCustomer({ phone, accountId: acct }, { fresh: true });
+      const recent = (await behavior.list({ phone, accountId: acct }, { limit: 40 })).map((e) => ({ type: e.type, at: e.at, data: e.data }));
+      res.json({ phone, accountId: acct || null, staff: behavior.isStaff(phone), profile, recent });
+    } catch (e) {
+      res.status(500).json({ error: String((e && e.message) || e).slice(0, 160) });
+    }
+  });
+
   // The photos and voice notes themselves. chatLog generates the name, so
   // anything that is not a plain file name is a probe, not a request.
   app.get('/api/media/:name', (req, res) => {

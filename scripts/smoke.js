@@ -9249,6 +9249,107 @@ async function main() {
     }
   }
 
+  // 7 Oct, founder: "Make the WhatsApp bot capable of understanding and
+  // remembering useful behavioral patterns about individual customers … Only
+  // store behavior that can be supported by actual conversation/order events."
+  console.log('\n[105] customer behaviour: objective events, a profile counted from them, no labels');
+  {
+    const behavior = require('../src/core/behavior');
+    const B = behavior.profile;
+    behavior._reset();
+    const CUST = '919000001051';
+    const STAFF = '919000001052';
+    const teamWas = { ...config.creation.team };
+    config.creation.team[STAFF] = 'Behaviour Agent';
+    try {
+      // ---- what is recorded, and for whom
+      const ev = (text, extra = {}) => behavior.message({ id: 'wamid.b105-' + Math.random(), from: CUST, chatId: CUST + '@cloud', body: text, mediaType: 'text', ...extra });
+      const r1 = ev('43401M68P01 2 rate kya hai');
+      check('a customer message is recorded: kind, language, part number, price asked', r1 && r1.data.kind === 'text' && r1.data.hasPartNo === true && r1.data.asks.price === true && r1.data.lang, JSON.stringify(r1));
+      const voice = behavior.message({ id: 'wamid.b105-v', from: CUST, chatId: CUST + '@cloud', body: '', mediaType: 'ptt' });
+      check('...a voice note is recorded as voice', voice && voice.data.kind === 'voice');
+      check('...the same message id is counted once', behavior.message({ id: 'wamid.b105-v', from: CUST, chatId: CUST + '@cloud', body: '', mediaType: 'ptt' }) === null);
+      check('a staff number is never the subject of a message event', behavior.message({ id: 'wamid.b105-s', from: STAFF, chatId: STAFF + '@cloud', body: 'Kumar Moters ka ledger', mediaType: 'text' }) === null);
+      const agentOrder = behavior.record('order_placed', { phone: STAFF, accountId: 8051, orderId: 'ORD-B1', via: 'agent', lines: [{ partNo: 'P1', qty: 2 }], value: 500 });
+      check("an agent's order is recorded against the customer's account, not the agent", agentOrder && agentOrder.phone === null && agentOrder.accountId === 8051);
+      check('an unknown event type is refused', behavior.record('personality', { phone: CUST, label: 'x' }) === null);
+
+      // ---- through the bot itself
+      const inq = require('../src/core/inquiries');
+      inq.record({ item: 'B105PART', partNo: 'B105PART', qty: 3, customer: CUST, chatId: CUST + '@cloud', outcome: 'available', available: 9 });
+      await customer.transport.injectIncoming({ id: 'wamid.b105-live', from: CUST, chatId: CUST + '@cloud', isGroup: false, body: 'stock hai kya 16510M65L10', mediaType: 'text' });
+      await behavior.flush();
+      const listed = await behavior.list({ phone: CUST });
+      check('a part enquiry from the bot is an event', listed.some((e) => e.type === 'part_enquiry' && e.data.partNo === 'B105PART' && e.data.qty === 3));
+      check('a live WhatsApp message through the bot is an event, with stock asked', listed.some((e) => e.type === 'message' && e.data.asks && e.data.asks.stock));
+      check('with no database the events are kept in the file, not lost', require('fs').existsSync(behavior._fallbackFile()));
+
+      // ---- alternatives: taken, or a person asked for instead
+      behavior.optionsOffered('chat-b105', CUST, ['OPTA1', 'OPTB2']);
+      const took = behavior.tookPart('chat-b105', CUST, 'optb2');
+      check('taking one of the offered options is an accepted alternative', took && took.type === 'alternative_accepted' && took.data.partNo === 'OPTB2');
+      behavior.optionsOffered('chat-b105', CUST, ['OPTC1', 'OPTD2']);
+      const no = behavior.turnedDown('chat-b105', CUST, 'asked for a person');
+      check('asking for a person after options is a turned-down alternative', no && no.type === 'alternative_rejected');
+      check('...and without options shown first, a hand-off is not a rejection', behavior.turnedDown('chat-b105', CUST, 'asked for a person') === null);
+
+      // ---- the profile: counted, with thresholds
+      const at = (daysAgo) => new Date(Date.now() - daysAgo * 86400000).toISOString();
+      const E = [];
+      const msg = (d, data) => E.push({ type: 'message', at: at(d), data: { kind: 'text', lang: 'hi', chars: 14, hasPartNo: true, asks: {}, ...data } });
+      for (let i = 0; i < 8; i++) msg(i, { asks: i < 4 ? { price: true } : {} });
+      msg(9, { asks: { discount: true } });
+      msg(10, { asks: { discount: true } });
+      msg(11, { kind: 'photo', chars: 0, hasPartNo: false });
+      for (const [d, so] of [[2, 'SO1'], [9, 'SO2'], [16, 'SO3'], [23, 'SO4']])
+        E.push({ type: 'order_placed', at: at(d), data: { orderId: 'ORD-' + so, so, via: 'self', lines: [{ partNo: '16510M65L10', qty: 5, disc: 12 }, { partNo: 'X' + d, qty: 2 }], value: 4000 } });
+      E.push({ type: 'alternative_accepted', at: at(3), data: { partNo: 'OPTB2' } });
+      E.push({ type: 'alternative_rejected', at: at(4), data: {} });
+      E.push({ type: 'vehicle', at: at(5), data: { maker: 'Maruti', model: 'Swift' } });
+      E.push({ type: 'vehicle', at: at(6), data: { maker: 'Maruti', model: 'Swift' } });
+      E.sort((a, b) => b.at.localeCompare(a.at));
+      const p = B.build(E, { brands: new Map([['16510M65L10', 'Maruti Genuine']]) });
+      const keys = p.traits.map((t) => t.key);
+      const text = p.traits.map((t) => t.text).join(' | ');
+      for (const k of ['language', 'orderingMethod', 'shortMessages', 'givesPartNumbers', 'priceFirst', 'discountAsks', 'topBought', 'repeatPurchases', 'brands', 'typicalQty', 'typicalOrderValue', 'orderFrequency', 'lastOrder', 'alternatives', 'vehicles', 'discountOnOrders'])
+        check(`profile trait "${k}" is counted from the events`, keys.includes(k), text);
+      check('every trait says how many events it rests on', p.traits.every((t) => Number.isFinite(t.evidence) && t.evidence > 0));
+      check('repeat purchases name the part bought in several orders', /16510M65L10 \(4 orders\)/.test(text), text);
+      check('order frequency is the real gap between orders (7 days)', /every 7 days/.test(text), text);
+      check('no label is ever a judgement of the customer', !B.FORBIDDEN.test(text) && !/cheap|difficult|rude|lazy|bad customer/i.test(text), text);
+      const few = B.build(E.filter((e) => e.type === 'message').slice(0, 2));
+      check('two messages are too few to say anything about language or style', !few.traits.some((t) => ['language', 'shortMessages', 'priceFirst'].includes(t.key)), JSON.stringify(few.traits));
+      const note = B.note(p);
+      check("the agent's note says it is background and never to be told to the customer", /OBSERVED HABITS/.test(note) && /never mention it/.test(note) && /keep the reply short/.test(note) && /put the price first/.test(note), note);
+      check('no events, no note', B.note(B.build([])) === '');
+
+      // ---- warmed, then read in the prompt
+      const warmed = await B.warm({ phone: CUST });
+      check('the profile is built for a customer from their recorded events', warmed && warmed.events >= 4 && B.cached({ phone: CUST }) === warmed, JSON.stringify(warmed && warmed.counts));
+
+      // ---- with a database: one INSERT per event, read back by phone or account
+      const kbdb = require('../src/core/kb/db');
+      const urlWas = config.kb.databaseUrl;
+      const sqls = [];
+      config.kb.databaseUrl = 'postgres://stand-in/test';
+      kbdb._setPoolForTests({ async query(sql, params) { sqls.push({ sql, params }); return /SELECT/.test(sql) ? { rows: [] } : { rows: [], rowCount: 1 }; }, on() {} });
+      behavior._reset();
+      try {
+        behavior.record('escalation', { phone: CUST, chatId: CUST + '@cloud', reason: 'not_in_catalogue' });
+        await behavior.flush();
+        check('with the database up, the event is one INSERT into bot_customer_events', sqls.some((q) => /CREATE TABLE IF NOT EXISTS bot_customer_events/.test(q.sql)) && sqls.some((q) => /INSERT INTO bot_customer_events/.test(q.sql) && q.params[0] === CUST && q.params[2] === 'escalation'), JSON.stringify(sqls.map((q) => q.sql.slice(0, 50))));
+        await behavior.list({ phone: CUST, accountId: 8051 });
+        check('...and read back by phone or portal account', sqls.some((q) => /SELECT phone, account_id, type/.test(q.sql) && q.params[0] === CUST && q.params[1] === 8051));
+      } finally {
+        kbdb._setPoolForTests(null);
+        config.kb.databaseUrl = urlWas;
+        behavior._reset();
+      }
+    } finally {
+      config.creation.team = teamWas;
+    }
+  }
+
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

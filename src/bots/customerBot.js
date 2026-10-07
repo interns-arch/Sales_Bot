@@ -4129,11 +4129,25 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       }
       store.log(this.key, decision.requestId + ' (GST review) waived by ' + who);
       const first = customerCreate.resumeWithoutGst(req, t);
-      await this.transport.sendText(
-        req.answers.phone,
-        t('Thank you for waiting. Let us carry on — ', 'Intezaar ke liye shukriya. Aage badhte hain — ') + '\n' + '\n' + first,
-      );
-      return reply(t('Done — the form is open again without GST.', 'Ho gaya — bina GST ke form phir se khul gaya.'));
+      // TO THE CHAT THE FORM IS OPEN IN (7 Oct, live: Arun Sir's OK on
+      // Ronak's WA-MUWPYC61 sent the next question to the CUSTOMER's number;
+      // Ronak, whose chat the form reopened in, heard nothing). An agent's
+      // form: the agent, told who said OK and for whom. A customer's own: them.
+      const formChat = req.chatId || req.answers.phone;
+      const ft = lang.for(formChat);
+      const firm = req.answers.name || (req.answers.phone ? '+' + req.answers.phone : decision.requestId);
+      const lead = req.byName
+        ? ft(`✅ ${who} said OK to opening ${firm} without GST (${decision.requestId}). Let us carry on with the form —`, `✅ ${who} ne ${firm} ka account bina GST ke kholne ka OK de diya (${decision.requestId}). Form aage badhate hain —`)
+        : ft('Thank you for waiting. Let us carry on —', 'Intezaar ke liye shukriya. Aage badhte hain —');
+      try {
+        await escalation.ensureWindow(this.transport, store.normPhone(String(formChat).split('@')[0]), `${decision.requestId} — form continues`, decision.requestId).catch(() => {});
+        const id = await this.transport.sendToChat(formChat, lead + '\n\n' + first);
+        this.recordOutgoing(formChat, id, lead + '\n\n' + first);
+      } catch (e) {
+        store.log(this.key, `${decision.requestId}: could not tell ${formChat} the form is open again: ${String((e && e.message) || e).slice(0, 80)}`);
+      }
+      approvalLog.record({ kind: 'account', id: decision.requestId, event: 'gst waived', by: who, ...approvalLog.accountFacts(req.answers) });
+      return reply(t(`Done — the form is open again without GST; ${req.byName ? req.byName : 'the customer'} has the next question.`, `Ho gaya — bina GST ke form phir se khul gaya; agla sawal ${req.byName ? req.byName : 'customer'} ko chala gaya.`));
     }
 
     if (!decision.yes) {

@@ -9060,6 +9060,25 @@ async function main() {
     store.save();
   }
 
+  // 7 Oct, live: Arun Sir's OK on Ronak's no-GST request (WA-MUWPYC61) sent
+  // the form's next question to the CUSTOMER's number; Ronak heard nothing.
+  console.log('\n[97] a no-GST request approved: the next question goes to the agent who opened the form');
+  {
+    const cc = require('../src/core/customerCreate');
+    const AG = '919000000971';
+    const CUSTN = '919000000972';
+    cc.park({ chatId: 'sim-' + AG, byName: 'Waiver Agent', answers: { requestId: 'WA-GSTW97', kind: 'gst-review', phone: CUSTN, name: 'Waiver Motors', createdByName: 'Waiver Agent', createdByPhone: AG } });
+    customer.transport.outbox.length = 0;
+    let said = '';
+    await customer.decideNewCustomer({ from: '919773900582', chatId: 'sim-919773900582' }, { yes: true, requestId: 'WA-GSTW97' }, async (x) => { said = x; return true; }, (en, hi) => hi || en);
+    const toAgent = customer.transport.outbox.filter((o) => String(o.to).includes(AG)).map((o) => o.text || '').join('\n');
+    const toCust = customer.transport.outbox.filter((o) => String(o.to).includes(CUSTN)).map((o) => o.text || '').join('\n');
+    check('the agent is told the OK came and gets the next question of the form', /bina GST ke kholne ka OK|said OK to opening/.test(toAgent) && /Waiver Motors/.test(toAgent) && Boolean(cc.pending('sim-' + AG)), toAgent);
+    check('...and the customer is sent nothing', !toCust, toCust);
+    check('...the approver is told who has the next question', /Waiver Agent/.test(said), said);
+    cc.cancel('sim-' + AG);
+  }
+
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

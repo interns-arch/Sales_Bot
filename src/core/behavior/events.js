@@ -206,6 +206,45 @@ async function list({ phone, accountId } = {}, { days = KEEP_DAYS, limit = 3000 
   return rows.sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, limit);
 }
 
+// A placed order as event facts — the same for a live punch and the backfill.
+// Against the customer's number when they ordered themselves, against their
+// portal account when an agent ordered for them.
+function orderFacts(order) {
+  // The agent's cart keeps the account object as order.customer; the bot's, the number.
+  const who = norm(typeof order.customer === 'string' ? order.customer : order.chatId);
+  const byStaff = isStaff(who);
+  const placedLines = (order.lines || []).filter((l) => l.partNo && l.source !== 'unidentified');
+  const rateOf = (l) => Number(l.rate || l.price || 0);
+  return {
+    phone: byStaff ? null : who,
+    accountId: (order.portalCustomer && order.portalCustomer.buyerId) || (order.customer && typeof order.customer === 'object' && order.customer.buyerId) || null,
+    chatId: order.chatId,
+    orderId: order.id,
+    so: order.soNumber || null,
+    via: byStaff ? 'agent' : 'self',
+    ...(byStaff ? { by: ((config.creation && config.creation.team) || {})[who] || null } : {}),
+    lines: placedLines.slice(0, 60).map((l) => ({ partNo: l.partNo, qty: Number(l.qty) || 0, rate: rateOf(l) || null, mrp: Number(l.mrp) || null, disc: Number(l.discountPercent) || null })),
+    value: Math.round(placedLines.reduce((s, l) => s + rateOf(l) * (Number(l.qty) || 0), 0)),
+  };
+}
+// One inbound chat-log entry (core/chatLog) as message facts — the backfill's
+// reading of what message() records live.
+function messageFacts(entry) {
+  const body = String(entry.text || '');
+  const typedText = entry.kind === 'text' ? body : '';
+  const lang = typedText.trim() ? require('../lang').detect(typedText) : null;
+  return {
+    phone: entry.phone,
+    chatId: entry.chatId,
+    kind: ['voice', 'photo', 'file'].includes(entry.kind) ? entry.kind : 'text',
+    ...(lang ? { lang } : {}),
+    chars: typedText.trim().length,
+    hasPartNo: hasPartNumber(typedText),
+    asks: asksIn(typedText),
+    ...(entry.group ? { group: true } : {}),
+  };
+}
+
 // ---------------------------------------------------------------- the hooks
 // One inbound message. Called once per message from the customer bot.
 function message(m, { text } = {}) {
@@ -261,6 +300,9 @@ module.exports = {
   record,
   list,
   flush,
+  orderFacts,
+  messageFacts,
+  ensureTable,
   message,
   optionsOffered,
   tookPart,

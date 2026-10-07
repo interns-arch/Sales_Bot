@@ -913,12 +913,18 @@ class CustomerBot {
           await this.showNextPending(m, t).catch(() => null);
           return out;
         };
-        // "1", "2" ... answering the numbered "which one?" list.
-        const num = text.match(/^\s*(\d{1,2})\s*$/);
+        // "1", "2" ... answering the numbered "which one?" list — and "Ok 1",
+        // "ok  1", "1 ok", "no 2" (7 Oct, live, Arun Sir: "Ok  1" was read as
+        // an order and Mohit Auto Bike Point's account sat waiting). A yes or
+        // no word with the number decides which way; a bare number goes the
+        // way the list was asked.
+        const num = text.match(/^\s*(?:(ok+|okay|haan|han|ha|yes|approve|approved|no|nahi|nhi|reject)\s*[,.]?\s*)?(\d{1,2})\s*[.)]?\s*(?:(ok+|okay|haan|yes|approve|no|nahi|reject))?\s*[.!]*\s*$/i);
         const listed = pickLists.get(store.normPhone(m.from));
         if (num && listed && Date.now() - listed.at < 30 * 60 * 1000) {
-          const id = listed.ids[Number(num[1]) - 1];
-          if (id && open.includes(id)) return decideOne({ yes: listed.yes, requestId: id }, `picked no. ${num[1]} from the list`);
+          const id = listed.ids[Number(num[2]) - 1];
+          const word = String(num[1] || num[3] || '').toLowerCase();
+          const yes = word ? !/^(no|nahi|nhi|reject)$/.test(word) : listed.yes;
+          if (id && open.includes(id)) return decideOne({ yes, requestId: id }, `picked no. ${num[2]} from the list`);
         }
         const bare = customerCreate.readBareDecision(text);
         if (bare) {

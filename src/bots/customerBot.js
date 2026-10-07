@@ -926,6 +926,14 @@ class CustomerBot {
           const yes = word ? !/^(no|nahi|nhi|reject)$/.test(word) : listed.yes;
           if (id && open.includes(id)) return decideOne({ yes, requestId: id }, `picked no. ${num[2]} from the list`);
         }
+        // "1" with no list open: the ONE request just put in front of them
+        // ("Next (11 waiting): … Mohit Auto Bike Point") — 7 Oct, live, Arun
+        // Sir's "1" there was asked for a customer's mobile number.
+        if (num && Number(num[2]) === 1 && !(listed && Date.now() - listed.at < 30 * 60 * 1000)) {
+          const last = deliveryWatch.lastRequestSentTo(m.from);
+          const word = String(num[1] || num[3] || '').toLowerCase();
+          if (last && open.includes(last.ref) && Date.now() - last.at < 30 * 60 * 1000) return decideOne({ yes: !/^(no|nahi|nhi|reject)$/.test(word), requestId: last.ref }, 'answered "1" under the request last sent to them');
+        }
         const bare = customerCreate.readBareDecision(text);
         if (bare) {
           const swiped = m.contextId && customerCreate.requestForMessage(m.contextId);
@@ -4116,7 +4124,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       customerCreate.unpark(decision.requestId);
       if (!decision.yes) {
         store.log(this.key, decision.requestId + ' (GST review) rejected by ' + who);
-        approvalLog.record({ kind: 'account', id: decision.requestId, event: 'rejected', by: who, note: 'GST review', ...approvalLog.accountFacts(req.answers) });
+        const why = decision.why ? ': ' + decision.why : '';
+        approvalLog.record({ kind: 'account', id: decision.requestId, event: 'rejected', by: who, note: 'GST review' + why, ...approvalLog.accountFacts(req.answers) });
         await this.transport.sendText(
           req.answers.phone,
           t(
@@ -4124,7 +4133,9 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
             'Account kholne se pehle team ko kuch check karna hai — aapko call aayega.',
           ),
         );
-        await this.tellAccountDecision(m, `❌ ${req.answers.name || req.answers.phone} (${decision.requestId}) — GST not verified, rejected by ${who}. The customer was told we will call.`);
+        // THE AGENT WHO OPENED IT is told too (7 Oct, QA: only the customer was).
+        if (req.byName) await this.tellAccountAgent(req, (tt) => tt(`❌ ${req.answers.name || req.answers.phone} (${decision.requestId}) — ${who} did not OK opening it without GST${why}. The customer was told we will call.`, `❌ ${req.answers.name || req.answers.phone} (${decision.requestId}) — ${who} ne bina GST ke kholne ka OK nahi diya${why}. Customer ko bata diya ki call karenge.`));
+        await this.tellAccountDecision(m, `❌ ${req.answers.name || req.answers.phone} (${decision.requestId}) — GST not verified, rejected by ${who}${why}. The customer was told we will call.`);
         return reply(t('Rejected. The customer was told we will call.', 'Reject kar diya. Customer ko bata diya ki call karenge.'));
       }
       store.log(this.key, decision.requestId + ' (GST review) waived by ' + who);
@@ -4153,8 +4164,10 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     if (!decision.yes) {
       customerCreate.unpark(decision.requestId);
       for (const r of discountSetup.forAccount(decision.requestId)) discountSetup.drop(r.id);
-      store.log(this.key, `${decision.requestId} rejected by ${who}`);
-      approvalLog.record({ kind: 'account', id: decision.requestId, event: 'rejected', by: who, ...approvalLog.accountFacts(req.answers) });
+      // THE REASON he gave ("NO WA-… GST galat hai") goes to the agent and the log.
+      const why = decision.why ? ': ' + decision.why : '';
+      store.log(this.key, `${decision.requestId} rejected by ${who}${why}`);
+      approvalLog.record({ kind: 'account', id: decision.requestId, event: 'rejected', by: who, ...(decision.why ? { note: decision.why } : {}), ...approvalLog.accountFacts(req.answers) });
       await escalation.ensureWindow(this.transport, req.answers.phone, 'Your account — details follow', req.answers.name || 'Account').catch(() => {});
       await this.transport.sendText(
         req.answers.phone,
@@ -4163,8 +4176,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
           'Account ke liye thodi aur jaankari chahiye — team aapko call karegi.',
         ),
       );
-      await this.tellAccountAgent(req, (tt) => tt(`❌ The account request for ${req.answers.name || req.answers.phone} (${decision.requestId}) was not approved by ${who}. The customer has been told.`, `❌ ${req.answers.name || req.answers.phone} ka account request (${decision.requestId}) ${who} ne approve nahi kiya. Customer ko bata diya hai.`));
-      await this.tellAccountDecision(m, `❌ New customer *${req.answers.name || req.answers.phone}* (${decision.requestId}) — rejected by ${who}.${req.byName ? ' Opened by ' + req.byName + '.' : ''} The customer${req.byName ? ' and the agent have' : ' has'} been told.`);
+      await this.tellAccountAgent(req, (tt) => tt(`❌ The account request for ${req.answers.name || req.answers.phone} (${decision.requestId}) was not approved by ${who}${why}. The customer has been told.`, `❌ ${req.answers.name || req.answers.phone} ka account request (${decision.requestId}) ${who} ne approve nahi kiya${why}. Customer ko bata diya hai.`));
+      await this.tellAccountDecision(m, `❌ New customer *${req.answers.name || req.answers.phone}* (${decision.requestId}) — rejected by ${who}${why}.${req.byName ? ' Opened by ' + req.byName + '.' : ''} The customer${req.byName ? ' and the agent have' : ' has'} been told.`);
       return reply(t(`Rejected. ${req.answers.name} was told.`, `Reject kar diya. ${req.answers.name} ko bata diya.`));
     }
 
@@ -5881,7 +5894,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       discountSetup.drop(req.id);
       store.log(this.key, `${req.id} (discount) rejected by ${who}`);
       approvalLog.record({ kind: 'discount', id: req.id, event: 'rejected', by: who, customer: req.customer, detail: what });
-      await tell(t(`❌ Discount request ${req.id} (${what}) was not approved by ${who}. Nothing was set on the portal.`, `❌ Discount request ${req.id} (${what}) ${who} ne approve nahi kiya. Portal pe kuch set nahi hua.`));
+      await tell(t(`❌ Discount request ${req.id} (${what}) was not approved by ${who}${decision.why ? ': ' + decision.why : ''}. Nothing was set on the portal.`, `❌ Discount request ${req.id} (${what}) ${who} ne approve nahi kiya${decision.why ? ': ' + decision.why : ''}. Portal pe kuch set nahi hua.`));
       // The customer, on their own number (29 Sep: an agent's decision goes to both).
       const custPhone = await this.discountCustomerPhone(req, req.accountId).catch(() => null);
       if (custPhone) {
@@ -7058,7 +7071,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       // it get approved or decline send msg to both"): the agent's chat, AND
       // the customer on their own number.
       if (order.requestedBy) {
-        await tell(ct(`${pcR.name ? pcR.name + "'s o" : 'O'}rder ${order.id} was not approved by ${byWhom}${isLoss ? ' (loss billing)' : ''}. The customer has been told.`, `${pcR.name ? pcR.name + ' ka o' : 'O'}rder ${order.id} ${isLoss ? who : 'Sales Head'} ne approve nahi kiya${isLoss ? ' (loss billing)' : ''}. Customer ko bata diya hai.`));
+        await tell(ct(`${pcR.name ? pcR.name + "'s o" : 'O'}rder ${order.id} was not approved by ${byWhom}${isLoss ? ' (loss billing)' : ''}${decision.why ? ': ' + decision.why : ''}. The customer has been told.`, `${pcR.name ? pcR.name + ' ka o' : 'O'}rder ${order.id} ${isLoss ? who : 'Sales Head'} ne approve nahi kiya${isLoss ? ' (loss billing)' : ''}${decision.why ? ': ' + decision.why : ''}. Customer ko bata diya hai.`));
         const custChatR = this.customerChatOf(order);
         if (custChatR) {
           const cr = lang.for(custChatR);

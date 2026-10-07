@@ -1433,9 +1433,14 @@ function summary(form, t) {
 function readDecision(text) {
   // Stripped of WhatsApp markup FIRST — the bot asks for the format in bold,
   // and copying bold text brings the asterisks back with it. See core/waText.
-  const m = require('./waText').unformat(text).match(/^(ok|yes|haan|approve|no|nahi|reject)\s+((?:WA|DSC|ORD)-[A-Z0-9]+)$/i);
+  // A REASON MAY FOLLOW (7 Oct, QA: "NO WA-QA985 GST galat hai" was taken as
+  // a note, not a rejection, and the approver was asked to decide again).
+  const m = require('./waText')
+    .unformat(String(text || '').trim())
+    .match(/^(ok+|okay|yes|haan|approve|approved|no|nahi|nhi|reject|rejected)\s*[,:-]?\s*((?:WA|DSC|ORD)-[A-Z0-9]+)(?![A-Z0-9])[\s,.:;-]*([\s\S]*)$/i);
   if (!m) return null;
-  return { yes: /^(ok|yes|haan|approve)$/i.test(m[1]), requestId: m[2].toUpperCase() };
+  const why = String(m[3] || '').trim();
+  return { yes: /^(ok+|okay|yes|haan|approve|approved)$/i.test(m[1]), requestId: m[2].toUpperCase(), ...(why ? { why: why.slice(0, 200) } : {}) };
 }
 
 // "ok", "ok'", "haan", "approved", "no" - a decision with no request id. The

@@ -9079,6 +9079,85 @@ async function main() {
     cc.cancel('sim-' + AG);
   }
 
+  // QA, 7 Oct — the founder: "why bot not respond if arun sir approve
+  // anything . test as a QA engineer all the process". Arun Sir's own ways of
+  // answering, as live WhatsApp sends them (mediaType "text", never the
+  // simulator's "chat"), each must be answered and must decide what he meant.
+  console.log('\n[98] QA: every way the account approver answers is answered, and decides the request he meant');
+  {
+    const cc = require('../src/core/customerCreate');
+    const ARUN = '919773900582';
+    const AG = '919000000981';
+    const apprWas = config.creation.accountApprovers;
+    config.creation.accountApprovers = { [ARUN]: 'Arun Sir' };
+    const teamWas = { ...config.creation.team };
+    config.creation.team[AG] = 'QA Agent';
+    config.salesTeamNumbers.push(AG);
+    require('../src/core/escalation').noteInbound(ARUN);
+    require('../src/core/escalation').noteInbound(AG);
+    // Requests left waiting by earlier sections are set aside, so "Next" and
+    // the numbered list hold only this section's own.
+    const stashed = cc.parkedIds().map((id) => cc.parked(id)).filter(Boolean);
+    for (const r of stashed) cc.unpark(r.answers.requestId);
+    const say = (body) => customer.transport.injectIncoming({ id: 'wamid.qa98-' + Math.random(), from: ARUN, chatId: ARUN + '@cloud', isGroup: false, body, mediaType: 'text' });
+    const toArun = () => customer.transport.outbox.filter((o) => String(o.to).includes(ARUN)).map((o) => o.text || '').join('\n');
+    const toAg = () => customer.transport.outbox.filter((o) => String(o.to).includes(AG)).map((o) => o.text || '').join('\n');
+    const form = (n, extra = {}) => ({ chatId: 'sim-' + AG, byName: 'QA Agent', answers: { requestId: 'WA-QA98' + n, name: 'QA Motors ' + n, phone: '91900000099' + n, gstNo: '07AAAAA000' + n + 'A1Z5', businessType: 'retailer', contactPerson: 'QA', email: 'qa' + n + '@example.com', address: 'Shop ' + n, city: 'Delhi', state: 'Delhi', pin: '110001', createdByName: 'QA Agent', createdByPhone: AG, ...extra } });
+    const sendFor = async (n) => customer.finishNewCustomer({ chatId: 'sim-' + AG, from: AG }, form(n), async () => true, (en, hi) => hi || en);
+    try {
+      // ---- a bare "Ok" under the request just sent ----
+      await sendFor(1);
+      await sendFor(2);
+      customer.transport.outbox.length = 0;
+      await say('Ok');
+      check('QA: a bare "Ok" decides the request just sent to him, and he gets an answer', !cc.parked('WA-QA982') && toArun().length > 0, toArun().slice(0, 300));
+      check('...the agent hears the account is open', /khul gaya|is open|account ban gaya|approve/i.test(toAg()), toAg().slice(0, 300));
+      // ---- "1" under the "Next" that follows ----
+      check('...and the next one waiting is put in front of him', /Agla|Next/.test(toArun()) && /WA-QA981/.test(toArun()), toArun().slice(-300));
+      customer.transport.outbox.length = 0;
+      await say('1');
+      check('QA: "1" under that "Next" decides it — not a question about a customer', !cc.parked('WA-QA981') && !/mobile number ya poora naam|Kis customer/i.test(toArun()), toArun().slice(0, 300));
+      // ---- "ok" then "Ok  1", each under the one just put in front of him ----
+      cc.park(form(3));
+      cc.park(form(4));
+      customer.transport.outbox.length = 0;
+      await say('ok');
+      const shown = toArun();
+      const nextId = (shown.match(/(?:Agla|Next)[^\n]*\n[\s\S]*?((?:WA|DSC|ORD)-[A-Z0-9]+)/) || [])[1];
+      check('QA: "ok" decides one and puts the next in front of him', shown.length > 0 && Boolean(nextId), shown.slice(0, 300));
+      customer.transport.outbox.length = 0;
+      await say('Ok  1');
+      const gone = nextId && (/^WA-/.test(nextId) ? !cc.parked(nextId) : !customer.openApprovals().includes(nextId));
+      check('QA: "Ok  1" under it decides that one — never "pick the customer first"', gone && toArun().length > 0 && !/pick the customer first|customer chuniye/i.test(toArun()), nextId + ' || ' + toArun().slice(0, 300));
+      // ---- lower-case id ----
+      const left = cc.parked('WA-QA983') ? 'wa-qa983' : cc.parked('WA-QA984') ? 'wa-qa984' : (cc.park(form(4)), 'wa-qa984');
+      customer.transport.outbox.length = 0;
+      await say('ok ' + left);
+      check('QA: "ok wa-…" in lower case is decided and answered', !cc.parked(left.toUpperCase()) && toArun().length > 0, toArun().slice(0, 300));
+      // ---- NO with a reason ----
+      cc.park(form(5));
+      customer.transport.outbox.length = 0;
+      await say('NO WA-QA985 GST galat hai');
+      check('QA: "NO WA-… <reason>" rejects it, answers him, and tells the agent', !cc.parked('WA-QA985') && toArun().length > 0 && /WA-QA985|QA Motors 5/.test(toAg()) && /GST galat hai/.test(toAg()), toArun().slice(0, 200) + ' || ' + toAg().slice(0, 200));
+      // ---- a no-GST request ----
+      cc.park({ chatId: 'sim-' + AG, byName: 'QA Agent', answers: { requestId: 'WA-QA986', kind: 'gst-review', phone: '919000000996', name: 'QA Motors 6', createdByName: 'QA Agent', createdByPhone: AG } });
+      customer.transport.outbox.length = 0;
+      await say('OK WA-QA986');
+      check('QA: a no-GST OK — he is answered, and the AGENT gets the next question', toArun().length > 0 && /bina GST ke kholne ka OK|said OK to opening/.test(toAg()), toArun().slice(0, 200) + ' || ' + toAg().slice(0, 200));
+      cc.cancel('sim-' + AG);
+      // ---- nothing waiting ----
+      customer.transport.outbox.length = 0;
+      await say('Ok');
+      check('QA: "Ok" with nothing waiting is still answered', toArun().length > 0, toArun());
+    } finally {
+      for (const id of cc.parkedIds()) if (/^WA-QA98/.test(id)) cc.unpark(id);
+      for (const r of stashed) cc.park(r);
+      config.creation.accountApprovers = apprWas;
+      config.creation.team = teamWas;
+      config.salesTeamNumbers.splice(config.salesTeamNumbers.indexOf(AG), 1);
+    }
+  }
+
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

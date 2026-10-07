@@ -99,6 +99,9 @@ const pendingCancel = require('../core/chatState').slot('cancelAsk');
 // question are read as the answer to it. Any other message means they have
 // moved on, and the question is dropped.
 const createAsk = require('../core/chatState').slot('createAsk');
+// An order waiting on its customer's or agent's OK (requestOrderConfirm):
+// phone -> { orderId, phones, at }. Kept until they answer (a week).
+const orderConfirms = require('../core/chatState').slot('orders.selfConfirm', { maxAgeMs: 7 * 24 * 60 * 60 * 1000 });
 // Words that name a car part — what makes a message a technical question for
 // the specialist (agentUnavailable). An oil grade ("20w40") counts too.
 const PART_WORDS = /\b(filter|pad|pads|brake|clutch|radiator|bumper|light|lamp|headlight|tail\s*light|bulb|horn|horan|wiper|mirror|oil|belt|bearing|shocker|shock|absorber|sensor|pump|gasket|seal|plug|coil|battery|mat|mats|cover|glass|door|handle|lock|cable|hose|pipe|tyre|tire|rim|mudguard|mud\s*flap|grill|grille|garnish|fender|bonnet|silencer|axle|mount|mounting|bush|link|rod|kit|assy|assembly|piston|ring|valve|nozzle|injector|alternator|starter|motor|fan|compressor|condenser|evaporator|gear|spring|strut|disc|drum|shoe|caliper|cylinder|tank|cap|emblem|logo|wheel|hub|joint|boot|steering|rack|arm|sump|timing|chain|sprocket|panel|spoiler|visor|regulator|actuator|thermostat|relay|fuse|switch|wire|wiring|harness|bracket|clip|clamp|bolt|nut|washer|liner|lining|windshield|windscreen|dicky|boot\s*lid|perfume|coolant|lubricant|grease|\d{1,2}w\d{2})\b/i;
@@ -658,6 +661,9 @@ class CustomerBot {
     // accounts, and — once the PDC is on the portal — back to the agent and
     // the customer, with the order that waited on it.
     if (await this.handleChequeSubmission(m, reply, t)) return true;
+
+    // "OK" / "nahi" to an order sent to them for confirmation (founder, 7 Oct).
+    if (await this.handleOrderSelfConfirm(m, reply, t)) return true;
 
     // A TEZ EXPERT SAYING A NEW CUSTOMER IS MADE ON TEZ ERP (founder, 6 Oct).
     if (await this.handleTezDone(m, reply, t)) return true;
@@ -2240,8 +2246,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
                 return reply(
                   this.chequeCoveredNote(order, t) +
                     t(
-                      `${forCustomer.name}'s order (${order.id}) has gone to the Sales Head for approval. Once approved it is placed on the portal and you get the order number here.`,
-                      `${forCustomer.name} ka order (${order.id}) Sales Head ko approval ke liye bhej diya. Approve hote hi portal pe place hoga aur order number yahin milega.`,
+                      config.dealerPortal.selfConfirm ? `${forCustomer.name}'s order (${order.id}) is above for you to confirm — reply OK and it is punched.` : `${forCustomer.name}'s order (${order.id}) has gone to the Sales Head for approval. Once approved it is placed on the portal and you get the order number here.`,
+                      config.dealerPortal.selfConfirm ? `${forCustomer.name} ka order (${order.id}) upar hai — OK likhiye, punch ho jayega.` : `${forCustomer.name} ka order (${order.id}) Sales Head ko approval ke liye bhej diya. Approve hote hi portal pe place hoga aur order number yahin milega.`,
                     ),
                 );
               }
@@ -6890,13 +6896,13 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     } catch (e) {
       store.log(this.key, `${order.id}: placing after the payment failed: ${String((e && e.message) || e).slice(0, 100)}`);
       const sent = await this.requestOrderApproval(order, byAgent);
-      return sent ? { en: `Your order ${order.id} has gone for approval.`, hi: `Aapka order ${order.id} approval ke liye bhej diya hai.` } : null;
+      return sent ? (config.dealerPortal.selfConfirm ? { en: `Your order ${order.id} is sent to you above — reply OK to punch it.`, hi: `Aapka order ${order.id} upar bheja hai — OK likhiye, punch ho jayega.` } : { en: `Your order ${order.id} has gone for approval.`, hi: `Aapka order ${order.id} approval ke liye bhej diya hai.` }) : null;
     }
     if (res && (res.blocked || res.loss)) {
       const sent = await this.requestOrderApproval(order, { ...byAgent, ...(res.loss ? { loss: res.loss } : {}) });
       // Cost and loss are ours: the customer hears of a final check only.
       if (sent && res.loss) return { en: `Your order ${order.id} goes through one final check now — you get the order number as soon as it is placed.`, hi: `Aapka order ${order.id} ab ek final check se guzar raha hai — place hote hi order number mil jayega.` };
-      return sent ? { en: `Your order ${order.id} has gone for approval.`, hi: `Aapka order ${order.id} approval ke liye bhej diya hai.` } : null;
+      return sent ? (config.dealerPortal.selfConfirm ? { en: `Your order ${order.id} is sent to you above — reply OK to punch it.`, hi: `Aapka order ${order.id} upar bheja hai — OK likhiye, punch ho jayega.` } : { en: `Your order ${order.id} has gone for approval.`, hi: `Aapka order ${order.id} approval ke liye bhej diya hai.` }) : null;
     }
     if (res && res.soNumber) return { en: `Your order is placed — order no. ${res.soNumber}.`, hi: `Aapka order place ho gaya — order no. ${res.soNumber}.` };
     return null;
@@ -6914,6 +6920,9 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
   // -> how many approvers it reached. The cart is taken out of the draft
   // state while it waits, so what the customer adds next starts a new cart.
   async requestOrderApproval(order, opts = {}) {
+    // To the customer / agent, not the Sales Heads (founder, 7 Oct). Loss
+    // billing still needs Prateek Sir.
+    if (!opts.loss && config.dealerPortal.selfConfirm) return this.requestOrderConfirm(order, opts);
     const inStock = (l) => l.source !== 'unidentified' && l.source !== 'unknown' && l.source !== 'unavailable' && (Number(l.available) || 0) > 0;
     const pc = order.portalCustomer || {};
     // order.customer is the agent's customer RECORD, not a name — printed as
@@ -6993,7 +7002,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
   }
 
   // "OK ORD-12" / "NO ORD-12" from a Sales Head.
-  async decideOrder(m, decision, reply, t) {
+  async decideOrder(m, decision, reply, t, opts = {}) {
     const order = store.orders().find((o) => String(o.id).toUpperCase() === decision.requestId);
     if (!order) return reply(t(`${decision.requestId} not found.`, `${decision.requestId} nahi mila.`));
     if (order.status === 'confirmed') return reply(t(`${order.id} is already placed — portal order ${order.soNumber}.`, `${order.id} pehle hi place ho chuka hai — portal order ${order.soNumber}.`));
@@ -7003,8 +7012,10 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       store.log(this.key, `${m.from} tried to decide loss-billing order ${order.id} but is not a loss approver`);
       return reply(t(`${order.id} is a loss billing order — only ${lossBilling.approverNames()} can approve or reject it.`, `${order.id} loss billing order hai — ise sirf ${lossBilling.approverNames()} approve ya reject kar sakte hain.`));
     }
-    if (!isLoss && !customerCreate.isApprover(m.from)) return reply(t('Only the Sales Head can approve that.', 'Ye sirf Sales Head approve kar sakte hain.'));
-    const who = isLoss ? lossBilling.approverName(m.from) : customerCreate.approverName(m.from);
+    // Confirmed by the customer / agent it was sent to (requestOrderConfirm).
+    const selfOk = Boolean(opts.selfBy) && order.approvalKind === 'self';
+    if (!isLoss && !selfOk && !customerCreate.isApprover(m.from)) return reply(t('Only the Sales Head can approve that.', 'Ye sirf Sales Head approve kar sakte hain.'));
+    const who = selfOk ? opts.selfBy : isLoss ? lossBilling.approverName(m.from) : customerCreate.approverName(m.from);
     const byWhom = isLoss ? who : 'the Sales Head';
     const ct = lang.for(order.chatId);
     const tell = async (text) => {
@@ -7056,6 +7067,13 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       const full = String((e && e.message) || e);
       // Recorded once, by core/orders.confirm, for every punch the portal refuses.
       store.log(this.key, `${order.id} approved by ${who} but the portal refused it: ${full.slice(0, 600)}`);
+      // A CUSTOMER confirmed it: told gently; the order waits for the team.
+      if (selfOk && !this.isOperator(m)) {
+        order.status = 'approval';
+        store.save();
+        approvalLog.record({ kind: 'order', id: order.id, event: 'failed', by: who, customer: (order.portalCustomer && order.portalCustomer.name) || null, detail: 'portal: ' + full.slice(0, 160) });
+        return reply(t(`Thank you — ${order.id} could not be placed this minute; our team is on it and you get the order number here as soon as it is in.`, `Shukriya — ${order.id} abhi place nahi ho paya; hamari team dekh rahi hai, place hote hi order number yahin milega.`));
+      }
       // 25 Sep: MIYA JI MOTORS's order came back 409 "Customer credit control
       // blocked order confirmation" — a credit limit or overdue bills. That
       // is for the Sales Head to clear on the portal, so it is named as such.
@@ -7142,7 +7160,142 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     // Parts on order: the customer is offered them with an ETA, and they are
     // booked in advance only on a yes.
     await this.offerEta(order, res, so);
+    if (selfOk) {
+      const mine = store.normPhone(m.from);
+      const toldAlready = [order.chatId, custChat].filter(Boolean).some((c) => store.normPhone(String(c).split('@')[0].replace(/^sim-/, '')) === mine);
+      if (toldAlready) return true;
+    }
     return reply(t(`Placed — ${order.id} is portal order ${so}.\n${punched}`, `Place ho gaya — ${order.id} portal order ${so} hai.\n${punched}`));
+  }
+
+
+  // THE ORDER, IN FULL, TO THE CUSTOMER AND THE AGENT — their OK punches it
+  // (founder, 7 Oct: "when you send for approval first send order detail with
+  // customer/agent with (part no. part name, quantity everything) and when
+  // customer/agent(of customer) reply ok then punch order and send him with
+  // dealer portal order id"). -> how many of them it reached.
+  async requestOrderConfirm(order, opts = {}) {
+    const inStock = (l) => l.source !== 'unidentified' && l.source !== 'unknown' && l.source !== 'unavailable' && (Number(l.available) || 0) > 0;
+    const pc = order.portalCustomer || {};
+    const custName = pc.name || (order.customer && typeof order.customer === 'object' ? order.customer.name : order.customer) || '';
+    const punchable = order.lines.filter(inStock);
+    const left = order.lines.filter((l) => !inStock(l));
+    const rs = (v) => '₹' + Math.round(Number(v) || 0).toLocaleString('en-IN');
+    let total = 0;
+    const rows = punchable.map((l, i) => {
+      const qty = Math.min(Number(l.qty) || 0, Number(l.available) || 0);
+      const rate = Number(l.rate) || Number(l.price) || Number(l.mrp) || 0;
+      total += qty * rate;
+      const name = l.name || l.partName || l.description || '';
+      return `${i + 1}. ${l.partNo || l.item}${name ? ' — ' + name : ''} × ${qty}${rate ? ` @ ${rs(rate)} = ${rs(qty * rate)}` : ''}${qty < (Number(l.qty) || 0) ? ` (asked ${l.qty}, ${qty} in stock)` : ''}`;
+    });
+    const text = (tt) =>
+      tt(
+        [
+          `🧾 *Please confirm your order — ${order.id}*`,
+          custName ? `Customer: ${custName}` : null,
+          opts.by ? `Placed by: ${opts.by}` : null,
+          '',
+          ...rows,
+          '',
+          `*Total: ${rs(total)}* (incl. GST)`,
+          left.length ? `(${left.length} item(s) not in stock — not in this order)` : null,
+          '',
+          'If it is all correct, reply *OK* — the order is punched and you get the dealer portal order number. Reply *NO* to cancel it.',
+        ]
+          .filter((l) => l !== null)
+          .join('\n'),
+        [
+          `🧾 *Order confirm kijiye — ${order.id}*`,
+          custName ? `Customer: ${custName}` : null,
+          opts.by ? `Lagaya: ${opts.by}` : null,
+          '',
+          ...rows,
+          '',
+          `*Total: ${rs(total)}* (GST sahit)`,
+          left.length ? `(${left.length} item stock mein nahi — is order mein nahi)` : null,
+          '',
+          'Sab sahi hai to *OK* likhiye — order punch ho jayega aur dealer portal order number aapko milega. Nahi chahiye to *NO* likhiye.',
+        ]
+          .filter((l) => l !== null)
+          .join('\n'),
+      );
+    if (!punchable.length) {
+      store.log(this.key, `${order.id}: nothing in stock — not sent for confirmation`);
+      return 0;
+    }
+    // Who: the chat it came from (the customer, or the agent who placed it)
+    // and, for an agent's order, the customer on their own number.
+    const targets = [];
+    if (order.chatId) targets.push(order.chatId);
+    const custChat = order.requestedBy || opts.by ? this.customerChatOf({ ...order, requestedBy: order.requestedBy || opts.by }) : null;
+    if (custChat && !targets.includes(custChat)) targets.push(custChat);
+    order.requestedBy = order.requestedBy || opts.by || null;
+    const phones = [];
+    let reached = 0;
+    for (const chat of targets) {
+      const phone = store.normPhone(String(chat).split('@')[0].replace(/^sim-/, ''));
+      try {
+        if (chat !== order.chatId) await escalation.ensureWindow(this.transport, phone, `Order ${order.id} — please confirm`, order.id).catch(() => {});
+        const msg = text(lang.for(chat));
+        const id = await this.transport.sendToChat(chat, msg);
+        this.recordOutgoing(chat, id, msg);
+        reached++;
+        phones.push(phone);
+      } catch (e) {
+        store.log(this.key, `${order.id}: could not send for confirmation to ${chat}: ${String((e && e.message) || e).slice(0, 80)}`);
+      }
+    }
+    if (!reached) return 0;
+    order.status = 'approval';
+    order.approvalKind = 'self';
+    order.approvalAskedAt = new Date().toISOString();
+    order.selfConfirm = { phones, at: Date.now(), total: Math.round(total) };
+    store.save();
+    for (const ph of phones) orderConfirms.set(ph, { orderId: order.id, phones, at: Date.now() });
+    store.log(this.key, `${order.id} sent to ${phones.join(', ')} to confirm (${punchable.length} line(s), ${rs(total)})`);
+    approvalLog.record({ kind: 'order', id: order.id, event: 'requested', by: opts.by ? opts.by + ' (sales team)' : 'customer', customer: custName, detail: `sent to the customer/agent to confirm: ${punchable.length} line(s)`, amount: Math.round(total) });
+    return reached;
+  }
+
+  // Their OK punches it; their NO cancels it.
+  async handleOrderSelfConfirm(m, reply, t) {
+    const p = store.normPhone(m.from);
+    const text = String(m.body || '').trim();
+    if (!p || m.hasMedia || !text) return false;
+    const conf = orderConfirms.get(p);
+    if (!conf) return false;
+    const order = store.orders().find((o) => o.id === conf.orderId);
+    if (!order || order.status !== 'approval' || order.approvalKind !== 'self') {
+      for (const ph of conf.phones || [p]) orderConfirms.delete(ph);
+      return false;
+    }
+    const yes = /^(ok+|okay|haan|han|ha|haa|hn|yes|y|ji|haan\s*ji|confirm|punch|kar\s*do|kardo|laga\s*do|lagado|sahi\s*hai|theek\s*hai|thik\s*hai)\b/i.test(text);
+    const no = /^(no|nahi|nhi|nai|n|cancel|mat\s*karo|rehne\s*do|nahi\s*chahiye)\b/i.test(text);
+    if (!yes && !no) return false;
+    for (const ph of conf.phones || [p]) orderConfirms.delete(ph);
+    let who = null;
+    try {
+      who = require('../core/staffDirectory').whoIsSync(m.from).name || null;
+    } catch (_) {
+      who = null;
+    }
+    who = who || (order.portalCustomer && order.portalCustomer.name) || '+' + p;
+    if (no) {
+      order.status = 'cancelled';
+      order.rejectedBy = who;
+      store.save();
+      approvalLog.record({ kind: 'order', id: order.id, event: 'rejected', by: who, customer: (order.portalCustomer && order.portalCustomer.name) || null, detail: 'not confirmed by the customer/agent' });
+      for (const ph of conf.phones || []) {
+        if (ph === p) continue;
+        const chat = ph === store.normPhone(String(order.chatId || '').split('@')[0].replace(/^sim-/, '')) ? order.chatId : ph + '@cloud';
+        await this.transport.sendToChat(chat, lang.for(chat)(`${order.id} was cancelled by ${who}.`, `${order.id} ${who} ne cancel kar diya.`)).catch(() => null);
+      }
+      store.log(this.key, `${order.id} cancelled by ${who} at the confirmation`);
+      return reply(t(`Okay — ${order.id} is cancelled, nothing was punched.`, `Theek hai — ${order.id} cancel kar diya, kuch punch nahi hua.`));
+    }
+    store.log(this.key, `${order.id} confirmed by ${who} — punching`);
+    return this.decideOrder(m, { yes: true, requestId: order.id }, reply, t, { selfBy: who });
   }
 
   // The customer's own chat for an order: the chat itself when they placed it,

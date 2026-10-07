@@ -165,6 +165,11 @@ const config = {
     // exactly as it will in production, and stops at the last step.
     // Set ORDER_CONFIRM_ENABLED=true in .env to go live.
     confirmEnabled: String(process.env.ORDER_CONFIRM_ENABLED || '').trim().toLowerCase() === 'true',
+    // AN ORDER THAT WOULD GO FOR APPROVAL is confirmed by the customer / the
+    // agent instead (founder, 7 Oct): the full order to them, and their OK
+    // punches it. Loss billing still goes to Prateek Sir. ORDER_SELF_CONFIRM=
+    // false sends orders to the Sales Heads again.
+    selfConfirm: String(process.env.ORDER_SELF_CONFIRM || 'true').trim().toLowerCase() !== 'false',
 
     // SEPARATE admin identity for the data-entry script. The sales bot must not
     // hold the right to create users or move product prices — it runs all day

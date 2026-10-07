@@ -230,7 +230,9 @@ const confirmOrder = tool(
         sentForApproval: true,
         requestId: order.id,
         ...chequeFacts(order),
-        why: 'orders are placed once the Sales Head approves them. It has gone to him; the customer will get the portal order number when he does. Say exactly that — it is NOT placed yet.',
+        why: require('../../config').dealerPortal.selfConfirm
+          ? 'the full order (parts, names, quantities, prices, total) has just been sent to them to check; when they reply OK it is punched and they get the dealer portal order number. Say in one line that it is above for them to confirm with OK — it is NOT placed yet.'
+          : 'orders are placed once the Sales Head approves them. It has gone to him; the customer will get the portal order number when he does. Say exactly that — it is NOT placed yet.',
       });
     }
     // LOSS BILLING (founder, 30 Sep): below our cost, so it waits for Prateek

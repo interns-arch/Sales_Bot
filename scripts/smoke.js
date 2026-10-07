@@ -3023,6 +3023,7 @@ async function main() {
   // saved as M/S Maan Motors - so the buyer must be the customer PICKED.
   console.log('');
   console.log('[21] a salesman ordering for a customer');
+  config.dealerPortal.selfConfirm = false; // this section tests the Sales Head approval mode (ORDER_SELF_CONFIRM=false)
   const salesOrder21 = require('../src/core/salesOrder');
   const SALES21 = '919000000211';
   config.salesTeamNumbers.push(SALES21);
@@ -3139,6 +3140,7 @@ async function main() {
   // part is named "Part | Position | Car | Variant | #PartNo", and that one
   // string goes into part_name AND attribute_desc, with quantity 1 / India.
   console.log('');
+  config.dealerPortal.selfConfirm = true; // back to the default (founder, 7 Oct)
   console.log('[22] catalogue names for new inventory');
   const naming22 = require('../src/core/partNaming');
   const listed22 = await naming22.nameFor({ partNo: '41800M79G00', partName: 'shocker', brand: 'MARUTI' });
@@ -6242,6 +6244,7 @@ async function main() {
   // 26 Sep, live: Shubham asked "Only avl item punch Krna hai" five ways, and
   // ORD-1069 still reached Prateek sir with all 58 lines.
   console.log('\n[71] "only available items": the cart and the approval carry only what is in stock');
+  config.dealerPortal.selfConfirm = false; // this section tests the Sales Head approval mode (ORDER_SELF_CONFIRM=false)
   {
     const S71 = '919000000711';
     const C71 = 'sim-' + S71;
@@ -6921,6 +6924,7 @@ async function main() {
   // punch order only for order request come from his number". An order from a
   // number with its own portal login goes in on THAT login, by that user;
   // everyone else's still goes in on the bot's shared sales account.
+  config.dealerPortal.selfConfirm = true; // back to the default (founder, 7 Oct)
   console.log('\n[79] an agent with his own portal login punches on it, and nobody else does');
   {
     const logins79 = config.dealerPortal.staffLogins;
@@ -8992,6 +8996,42 @@ async function main() {
       config.creation.team = teamWas;
       config.salesTeamNumbers.splice(config.salesTeamNumbers.indexOf(AG), 1);
     }
+  }
+
+  // Founder, 7 Oct: "when you send for approval first send order detail with
+  // customer/agent with (part no. part name, quantity everything) and when
+  // customer/agent(of customer) reply ok then punch order and send him with
+  // dealer portal order id".
+  console.log('\n[95] an order that would go for approval goes to the customer/agent in full; their OK punches it');
+  {
+    const CUST = '919000000951';
+    const make = (id) => {
+      const o = {
+        id, chatId: 'sim-' + CUST, status: 'draft', createdAt: new Date().toISOString(),
+        portalCustomer: { buyerId: 1, branchId: 23, name: 'Confirm Motors', canConfirm: true, canAnalyze: true },
+        lines: [{ item: 'BP-1001', partNo: 'BP-1001', name: 'Brake Pad', qty: 2, available: 40, source: 'portal', price: 450, rate: 450, vendors: [{ name: 'Northend', dealerId: 23, qty: 40, price: 450, mrp: 600 }] }],
+      };
+      store.orders().push(o);
+      return o;
+    };
+    portal.setMockStock([{ part_no: 'BP-1001', name: 'Brake Pad', quantity: 40, price: 450, mrp: 600, vendor: 'Northend' }]);
+    const say = (body) => customer.transport.injectIncoming({ id: 'wamid.c95-' + Math.random(), from: CUST, chatId: 'sim-' + CUST, isGroup: false, body, mediaType: 'text' });
+    const to = (n) => customer.transport.outbox.filter((o) => String(o.to).includes(n)).map((o) => o.text || '').join('\n');
+    const o1 = make('ORD-T951');
+    customer.transport.outbox.length = 0;
+    const sent = await customer.requestOrderApproval(o1);
+    const msg = to(CUST);
+    check('the full order goes to the customer: part no., name, quantity, rate, line total, total', sent >= 1 && /BP-1001 — Brake Pad × 2 @ ₹450 = ₹900/.test(msg) && /Total: ₹900/.test(msg) && /OK/.test(msg), msg);
+    check('...and not to the Sales Heads', !customer.transport.outbox.some((o) => /919999492550|919773900582/.test(String(o.to)) && /ORD-T951/.test(o.text || '')));
+    check('...the order waits on their confirmation', o1.status === 'approval' && o1.approvalKind === 'self');
+    customer.transport.outbox.length = 0;
+    await say('ok');
+    check('their OK punches it, and they get the dealer portal order number', o1.status === 'confirmed' && Boolean(o1.soNumber) && new RegExp(String(o1.soNumber)).test(to(CUST)), JSON.stringify({ s: o1.status, so: o1.soNumber }) + ' || ' + to(CUST));
+    const o2 = make('ORD-T952');
+    await customer.requestOrderApproval(o2);
+    customer.transport.outbox.length = 0;
+    await say('nahi');
+    check('their NO cancels it, and nothing is punched', o2.status === 'cancelled' && !o2.soNumber && /cancel/i.test(to(CUST)), to(CUST));
   }
 
   console.log(

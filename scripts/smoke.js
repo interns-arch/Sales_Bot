@@ -9350,6 +9350,55 @@ async function main() {
     }
   }
 
+  // 7 Oct, QA review: bugs found by calling every tool and reading the guards.
+  console.log('\n[106] QA: a change is not a yes, a changed quantity keeps their price, "order placed" is checked');
+  {
+    // ---- an order waiting for the customer's own OK: only a plain yes / no decides it
+    const CUST = '919000001061';
+    const make = (id) => {
+      const o = {
+        id, chatId: 'sim-' + CUST, status: 'draft', createdAt: new Date().toISOString(),
+        portalCustomer: { buyerId: 1, branchId: 23, name: 'QA Confirm Motors', canConfirm: true, canAnalyze: true },
+        lines: [{ item: 'BP-1001', partNo: 'BP-1001', name: 'Brake Pad', qty: 2, available: 40, source: 'portal', price: 450, rate: 450, vendors: [{ name: 'Northend', dealerId: 23, qty: 40, price: 450, mrp: 600 }] }],
+      };
+      store.orders().push(o);
+      return o;
+    };
+    portal.setMockStock([{ part_no: 'BP-1001', name: 'Brake Pad', quantity: 40, price: 450, mrp: 600, vendor: 'Northend' }]);
+    const say = (body) => customer.transport.injectIncoming({ id: 'wamid.q106-' + Math.random(), from: CUST, chatId: 'sim-' + CUST, isGroup: false, body, mediaType: 'text' });
+    const o = make('ORD-T1061');
+    await customer.requestOrderApproval(o);
+    await say('ok 5 piece aur add karo');
+    check('"ok 5 piece aur add karo" does NOT punch the order waiting for their OK', o.status === 'approval' && !o.soNumber, o.status);
+    await say('no 2nd wala hatao');
+    check('"no 2nd wala hatao" does NOT cancel it either', o.status === 'approval', o.status);
+    await say('haan sahi hai');
+    check('a plain "haan sahi hai" punches it', o.status === 'confirmed' && Boolean(o.soNumber), o.status);
+    const o2 = make('ORD-T1062');
+    await customer.requestOrderApproval(o2);
+    await say('nahi nahi');
+    check('a plain "nahi nahi" cancels it', o2.status === 'cancelled' && !o2.soNumber, o2.status);
+
+    // ---- "make it 6" keeps the price their account gets
+    const availability106 = require('../src/core/availability');
+    const acct = { found: true, buyerId: 1, branchId: 23, name: 'QA Price Motors', canAnalyze: true, canConfirm: true };
+    const draft = orders.getOrCreateDraft('sim-919000001062', acct);
+    orders.addLines(draft, await availability106.resolve([{ item: 'BP-1001', qty: 2 }], acct));
+    const before = Number(draft.lines[0].rate || draft.lines[0].price);
+    await orders.setQty(draft, 'BP-1001', 6);
+    const after = Number(draft.lines[0].rate || draft.lines[0].price);
+    check('changing the quantity keeps the rate priced for their account (not MRP)', before > 0 && after === before && draft.lines[0].qty === 6 && before < 600, JSON.stringify({ before, after }));
+    check('...and the line keeps the name it was shown by', draft.lines[0].item === 'BP-1001' || /brake/i.test(draft.lines[0].item), draft.lines[0].item);
+    orders.cancel(draft);
+
+    // ---- "order placed" needs an order the tools placed, not any stock check
+    const agentQa = require('../src/agent');
+    const tool = (content) => ({ getType: () => 'tool', content });
+    check('a stock check is not proof an order was placed', !agentQa._orderPlacedInContext([tool('{"parts":[{"partNo":"BP-1001","status":"in_stock"}]}')]));
+    check('...a placed order is', agentQa._orderPlacedInContext([tool('{"placed":true,"orderNumber":"SO-20001"}')]));
+    check('...and an order read back from the portal is', agentQa._orderPlacedInContext([tool('{"customer":"X","orders":[{"orderId":512,"salesOrder":"235866"}]}')]));
+  }
+
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

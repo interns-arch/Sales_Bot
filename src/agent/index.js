@@ -210,7 +210,11 @@ function configFor({ chatId, phone, customer, bot, message }) {
       customer: customer || null,
       bot,
     },
-    recursionLimit: Math.max(8, config.agent.maxToolCalls * 2 + 2),
+    // Each tool call costs the model step, the tool step and the middleware's
+    // own; ×2 ran the staff assistant out of steps long before its tool budget
+    // (7 Oct, live). The tool-call limit is the real cap; this only must not
+    // trip before it.
+    recursionLimit: Math.max(16, config.agent.maxToolCalls * 4 + 6),
   };
 }
 
@@ -524,9 +528,13 @@ function claimsOrderPlaced(reply) {
 }
 // Any tool in what the model can see that placed, booked or found a placed
 // order (an order status read counts: then the order really is placed).
+// An order really exists in what the tools said: placed, sent for approval,
+// booked, or read back from the portal (order_status). NOT any "status": — a
+// stock check carries one on every line (7 Oct, QA: that made this guard
+// pass after any stock check, so "order lag gaya" went out unchecked).
 function orderPlacedInContext(messages) {
   return (messages || []).some(
-    (m) => (m.getType ? m.getType() : '') === 'tool' && /"placed"\s*:\s*true|"orderNumber"\s*:\s*"?\w|"soNumber"|"sentForApproval"\s*:\s*true|"accepted"\s*:\s*true|"booked"\s*:\s*true|"status"\s*:/.test(textOf(m)),
+    (m) => (m.getType ? m.getType() : '') === 'tool' && /"placed"\s*:\s*true|"orderNumber"\s*:\s*"?\w|"soNumber"|"sentForApproval"\s*:\s*true|"accepted"\s*:\s*true|"booked"\s*:\s*true|"salesOrder"\s*:|"portalOrderId"\s*:\s*"?\w|"orders"\s*:\s*\[\s*\{/.test(textOf(m)),
   );
 }
 function toolsThisTurn(messages) {
@@ -637,4 +645,4 @@ function textOf(msg) {
 
 const isGreetingOnly = (text) => GREETING_ONLY.test(String(text || ''));
 
-module.exports = { handle, resume, followUp, warmUp, enabled, isGreetingOnly, lastFailure: () => lastFailure, TOOLS, _toolIndex: toolIndex, _threadOf: threadOf, _freshOnGreeting: freshOnGreeting, _markPaused: markPaused, _sessions: sessions, _build: build, _inventedMoney: inventedMoney, _claimsSentForApproval: claimsSentForApproval, _approvalThisTurn: approvalThisTurn, _inventedIds: inventedIds, _claimsAccountPending: claimsAccountPending, _claimsAccountCreated: claimsAccountCreated, _claimsHandoff: claimsHandoff, _claimsOrderPlaced: claimsOrderPlaced };
+module.exports = { handle, resume, followUp, warmUp, enabled, isGreetingOnly, lastFailure: () => lastFailure, TOOLS, _toolIndex: toolIndex, _threadOf: threadOf, _freshOnGreeting: freshOnGreeting, _markPaused: markPaused, _sessions: sessions, _build: build, _inventedMoney: inventedMoney, _claimsSentForApproval: claimsSentForApproval, _approvalThisTurn: approvalThisTurn, _inventedIds: inventedIds, _claimsAccountPending: claimsAccountPending, _claimsAccountCreated: claimsAccountCreated, _claimsHandoff: claimsHandoff, _claimsOrderPlaced: claimsOrderPlaced, _orderPlacedInContext: orderPlacedInContext };

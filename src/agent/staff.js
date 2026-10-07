@@ -135,7 +135,7 @@ const desk = tool(
   {
     name: 'desk',
     description:
-      'Tell the sales desk what to do, in one plain instruction ("order karna hai 9811122233 16510M65L10 2", "9811122233 ka ledger", "discount create karna hai 9811122233", "customer bana do 9811122233", "check customer 9811122233") — or, when the desk has asked the staff member something, pass their answer EXACTLY as they wrote it. Returns what the desk did and said, as facts for your reply.',
+      'Tell the sales desk what to do, in one plain instruction ("order karna hai 9811122233 16510M65L10 2", "9811122233 ka ledger", "discount create karna hai 9811122233", "customer bana do 9811122233", "check customer 9811122233") — or, when the desk has asked the staff member something, pass their answer EXACTLY as they wrote it. A LIST of several parts goes to the desk in ONE call, all lines exactly as they wrote them — never one line at a time (7 Oct, live: a three-line list, sent line by line, ran the assistant out of steps). Returns what the desk did and said, as facts for your reply.',
     schema: z.object({ say: z.string().describe('the instruction for the desk, or the staff member\'s answer word for word') }),
   },
 );
@@ -160,6 +160,11 @@ function build() {
   });
   return agent;
 }
+
+// Graph steps for one staff turn. Each tool call costs the model step, the
+// tool step and the middleware's own (7 Oct, live: 16 ran out after three desk
+// calls — Roshan's three-line list — under a budget of six tool calls).
+const STAFF_STEPS = 6 * 4 + 6;
 
 // WHICH STAFF MESSAGES the agent takes. -> true when this one is for it.
 const APPROVAL_WORDS = /^\s*(ok+|okay|okk+|haan|ha+n?|yes|yess|y|no|nahi|nhi|approve[d]?|reject(ed)?|done|theek|thik)\b[\s\S]{0,40}$/i;
@@ -232,7 +237,7 @@ async function handle(bot, m) {
   const content = (note ? note + '\n' : '') + freshNote + String(m.body || '').trim();
   let out;
   try {
-    out = await build().invoke({ messages: [{ role: 'user', content }] }, { configurable: c, recursionLimit: 16 });
+    out = await build().invoke({ messages: [{ role: 'user', content }] }, { configurable: c, recursionLimit: STAFF_STEPS });
   } catch (e) {
     store.log('staff-agent', `${m.from} failed after ${c.run.calls} desk call(s): ` + String((e && e.message) || e).slice(0, 140));
     return { handled: false, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };

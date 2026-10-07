@@ -7314,8 +7314,17 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       for (const ph of conf.phones || [p]) orderConfirms.delete(ph);
       return false;
     }
-    const yes = /^(ok+|okay|haan|han|ha|haa|hn|yes|y|ji|haan\s*ji|confirm|punch|kar\s*do|kardo|laga\s*do|lagado|sahi\s*hai|theek\s*hai|thik\s*hai)\b/i.test(text);
-    const no = /^(no|nahi|nhi|nai|n|cancel|mat\s*karo|rehne\s*do|nahi\s*chahiye)\b/i.test(text);
+    // THE WHOLE MESSAGE IS THE ANSWER, or it is not one (7 Oct, QA: "ok 5 piece
+    // aur add karo" punched the order as it stood, and "no 2nd wala hatao"
+    // cancelled all of it). A yes or a no with only polite words around it
+    // decides; anything more is a change or a question — it goes to the agent
+    // and the order keeps waiting for a plain yes.
+    const POLITE = '(?:\\s*(?:ji|sir|bhai|bhaiya|please|pls|plz|ok|hai|h|kar\\s*do|kardo|karo|do|now|abhi|👍|\u{1F64F}|[.!,]))*'; // folded hands, read only — never sent
+    const said = text.replace(/\s+/g, ' ').trim();
+    const YES_W = '(?:ok+|okay|haan|han|ha|haa|hn|yes|y|ji|confirm|confirmed|punch|kar\\s*do|kardo|laga\\s*do|lagado|sahi\\s*hai|sahi|theek\\s*hai|thik\\s*hai|done|👍)';
+    const NO_W = '(?:no|nahi|nhi|nai|n|cancel|cancel\\s*kar\\s*do|mat\\s*karo|rehne\\s*do|nahi\\s*chahiye)';
+    const yes = said.length <= 40 && new RegExp('^' + YES_W + '(?:\\s*' + YES_W + ')*' + POLITE + '$', 'iu').test(said);
+    const no = said.length <= 40 && new RegExp('^' + NO_W + '(?:\\s*' + NO_W + ')*' + POLITE + '$', 'iu').test(said);
     if (!yes && !no) return false;
     for (const ph of conf.phones || [p]) orderConfirms.delete(ph);
     let who = null;

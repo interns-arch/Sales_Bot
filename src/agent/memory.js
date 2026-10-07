@@ -358,6 +358,23 @@ function contextMiddleware({ createMiddleware, z }) {
           ? 'WHAT WE KNOW ABOUT THIS CUSTOMER (background; the tools and the live cart win if they disagree):\n' +
             [registered ? 'Registered with us as ' + registered + '.' : '', st.notes || ''].filter(Boolean).join('\n')
           : '',
+        // AN ORDER WAITING FOR THEIR OWN OK (bots/customerBot requestOrderConfirm):
+        // a plain yes / no is taken before you; anything else reaches you, and
+        // must not be read as a yes (7 Oct, QA: "ok 5 piece aur add karo").
+        (() => {
+          try {
+            const conf = require('../core/chatState').slot('orders.selfConfirm', { maxAgeMs: 7 * 24 * 60 * 60 * 1000 }).get(require('../store').normPhone(configurable.phone || ''));
+            const o = conf && require('../store').orders().find((x) => x.id === conf.orderId && x.status === 'approval');
+            if (!o) return '';
+            return (
+              'ORDER WAITING FOR THEIR OK: ' + o.id + ' (' + (o.lines || []).map((l) => (l.partNo || l.item) + ' x' + l.qty).join(', ') + ') was sent to them to confirm and is NOT placed yet. ' +
+              'A plain "haan / ok / yes" places it and "nahi / cancel" cancels it — both are handled before you, so this message is neither. ' +
+              'If they want it changed (a quantity, a part added or removed), tell them in one line: reply "nahi" to cancel ' + o.id + ', then send the corrected list and it will be sent to them again. Never say it is placed.'
+            );
+          } catch (_) {
+            return '';
+          }
+        })(),
         // OBSERVED HABITS (core/behavior): counted from their past messages
         // and orders, warmed before this turn; empty with too little to say.
         (() => {

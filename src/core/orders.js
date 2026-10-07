@@ -148,8 +148,14 @@ async function setQty(order, item, qty) {
     store.save();
     return true;
   }
-  const fresh = await availability.resolveOne(line.partNo || line.item, qty);
-  Object.assign(line, fresh, { requested: line.requested || line.item });
+  // RE-PRICED AS THIS ORDER'S CUSTOMER (7 Oct, QA: "2 hi chahiye" turned a
+  // line priced Rs.246 for their account into MRP Rs.280 — the re-check went
+  // out with no customer, so the portal priced it for nobody).
+  const who = (order.customer && typeof order.customer === 'object' ? order.customer : null) || order.portalCustomer || undefined;
+  const fresh = await availability.resolveOne(line.partNo || line.item, qty, who);
+  // The line keeps the name it was shown by ("Brake Pad"): the re-check is
+  // asked by part number and would rename it to that.
+  Object.assign(line, fresh, { item: line.item || fresh.item, requested: line.requested || line.item });
   store.save();
   return true;
 }

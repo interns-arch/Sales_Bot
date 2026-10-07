@@ -596,6 +596,26 @@ async function portalCustomers(list) {
   });
 }
 
+// THE EMAIL AS ODOO HAS IT NOW (founder, 7 Oct: "in dashboard pintu's email
+// address still show same update this"). The form's email is what was typed
+// when the account was asked for; an email changed later in Odoo is the one
+// shown — one read for every customer, cached five minutes. The form's stays
+// in emailOnForm when they differ.
+async function odooEmails(list) {
+  const odoo = require('../integrations/odoo');
+  if (!odoo.enabled()) return;
+  const ids = [...new Set(list.map((c) => Number(c.odooPartner)).filter((n) => n > 0))].slice(0, 400);
+  if (!ids.length) return;
+  const rows = await cached('odooEmails:' + ids.join(','), () => odoo._call('res.partner', 'read', [ids], { fields: ['id', 'email'] }));
+  const byId = new Map((rows || []).map((r) => [Number(r.id), r.email || null]));
+  for (const c of list) {
+    const now = byId.get(Number(c.odooPartner));
+    if (now === undefined || !now) continue;
+    if (c.email && String(c.email).trim().toLowerCase() !== String(now).trim().toLowerCase()) c.emailOnForm = c.email;
+    c.email = now;
+  }
+}
+
 async function buildLive() {
   const out = build();
   out.sources = { bot: 'ok' };
@@ -611,6 +631,7 @@ async function buildLive() {
     step('customers', async () => {
       await enrich(out.customers);
       await portalCustomers(out.customers);
+      await odooEmails(out.customers).catch(() => null);
     }),
     step('orders', () => portalOrders(out.orders)),
     step('discounts', () => portalDiscounts(out.discounts)),

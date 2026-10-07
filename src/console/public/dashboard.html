@@ -251,7 +251,7 @@
       detail: (c) => grid([
         ['Portal', c.portalStatus], ['Portal account id', c.portal && c.portal.account], ['Portal name', c.portal && c.portal.name], ['Portal dealer', c.portal && c.portal.dealer], ['Accounts on this number', c.portal && c.portal.accounts],
         ['GSTIN', c.gst], ['Business type', c.businessType], ['Contact', c.contactPerson], ['Contact phone', c.contactPhone],
-        ['Email', c.email], ['Address', c.address], ['Home branch', c.homeBranch], ['Location', c.location],
+        ['Email', c.email], ['Email on the form (changed since in Odoo)', c.emailOnForm], ['Address', c.address], ['Home branch', c.homeBranch], ['Location', c.location],
         ['Owner DOB', c.dob], ['Bank', c.bank], ['Portal login', c.portalLogin], ['Odoo partner', c.odooPartner],
         ['Opened by', c.openedBy], ['Approved by', c.approvedBy], ['Rejected by', c.rejectedBy], ['Decided', when(c.decidedAt)],
         ['Tez ERP', c.tezStatus], ['Made on Tez ERP by', c.tezCreatedBy], ['Made on Tez ERP', c.tezCreatedAt ? when(c.tezCreatedAt) : null], ['Note', c.note],

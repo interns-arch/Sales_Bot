@@ -5804,7 +5804,9 @@ async function main() {
     const CHNONE = 'sim-create64-none';
     cc64.cancel(CHNONE);
     cc64.start(CHNONE, '917355374975', t64);
-    const none64 = await cc64.answer(CHNONE, {}, 'skip', t64);
+    await cc64.answer(CHNONE, {}, 'skip', t64); // firm name and address are asked first (7 Oct)
+    await cc64.answer(CHNONE, {}, 'None Motors', t64);
+    const none64 = await cc64.answer(CHNONE, {}, 'Shop 1, Main Road, Jaipur', t64);
     check('a customer with no GST is handed to a person, not refused', none64.review === true && none64.form.answers.gstProblem === 'no-gst');
 
     // The register being down is OUR problem. The account still cannot be
@@ -8626,7 +8628,9 @@ async function main() {
         cc101.cancel(CH3);
         cc101.start(CH3, '918741835695', t101, { forSomeoneElse: true });
         await cc101.answer(CH3, {}, '8955215170', t101);
-        const r3 = await cc101.answer(CH3, {}, 'gst number nahi hai', t101);
+        await cc101.answer(CH3, {}, 'gst number nahi hai', t101); // firm name and address first (7 Oct)
+        await cc101.answer(CH3, {}, 'Waiver Test Motors', t101);
+        const r3 = await cc101.answer(CH3, {}, 'Shop 4, Station Road, Kota', t101);
         check('the agent is told it went to the approver for the no-GST OK — not "GST number verify nahi ho paya"', /Bina GST ke account ke liye .+ ka OK chahiye/.test(r3.reply) && !/the Sales Head/.test(r3.reply) && /OK aate hi/.test(r3.reply) && !/verify nahi ho paya|aapko call aayega/.test(r3.reply), r3.reply);
         cc101.cancel(CH3);
       }
@@ -9155,6 +9159,58 @@ async function main() {
       config.creation.accountApprovers = apprWas;
       config.creation.team = teamWas;
       config.salesTeamNumbers.splice(config.salesTeamNumbers.indexOf(AG), 1);
+    }
+  }
+
+  // 7 Oct, founder: no GST — ask the basics (firm name, address) first, send
+  // them to Arun Sir with the agent and the customer's number, and his OK
+  // swiped onto that message decides that request.
+  console.log('\n[99] no GST: firm name and address first, then to Arun Sir; his swiped "ok" decides that one');
+  {
+    const cc = require('../src/core/customerCreate');
+    const ARUN = '919773900582';
+    const AG = '919000000991';
+    const CH = 'sim-' + AG;
+    const tt = (en, hi) => hi || en;
+    const apprWas = config.creation.accountApprovers;
+    config.creation.accountApprovers = { [ARUN]: 'Arun Sir' };
+    const teamWas = { ...config.creation.team };
+    config.creation.team[AG] = 'Nogst Agent';
+    require('../src/core/escalation').noteInbound(ARUN);
+    require('../src/core/escalation').noteInbound(AG);
+    const toArun = () => customer.transport.outbox.filter((o) => String(o.to).includes(ARUN));
+    const toAg = () => customer.transport.outbox.filter((o) => String(o.to).includes(AG)).map((o) => o.text || '').join('\n');
+    const ans = (s) => cc.answer(CH, { from: AG, chatId: CH, body: s, mediaType: 'text' }, s, tt);
+    try {
+      cc.cancel(CH);
+      cc.start(CH, AG, tt, { forSomeoneElse: true });
+      await ans('9000000992');
+      const s1 = await ans('gst nahi hai');
+      check('no GST: the firm name is asked first — nothing sent for approval yet', /Firm ya shop ka naam/.test(s1.reply) && !s1.review && /Arun Sir/.test(s1.reply), s1.reply);
+      const s2 = await ans('Nogst Auto Parts');
+      check('...then the full address', /pura address/i.test(s2.reply) && !s2.review, s2.reply);
+      const short = await ans('Delhi');
+      check('...a one-word address is asked again', /Pura address/.test(short.reply) && !short.review, short.reply);
+      const s3 = await ans('Shop 12, Karol Bagh, New Delhi');
+      check('...then it goes for approval', s3.review === true && Boolean(s3.form.answers.requestId), JSON.stringify(s3.reply));
+      const rid = s3.form.answers.requestId;
+      customer.transport.outbox.length = 0;
+      await customer.reviewNewCustomer({ from: AG, chatId: CH }, s3, async () => true, tt);
+      const sent = toArun().find((o) => (o.text || '').includes(rid));
+      const body = (sent && sent.text) || '';
+      check('Arun Sir reads firm, address, agent and customer number', /Firm: Nogst Auto Parts/.test(body) && /Address: Shop 12, Karol Bagh/.test(body) && /Agent: Nogst Agent/.test(body) && /Customer number: \+919000000992/.test(body) && /swipe/i.test(body), body);
+      // another request sent after it, so "the last one sent" is not this one
+      cc.park({ chatId: 'sim-919000000993', byName: 'Other', answers: { requestId: 'WA-NOGST2', kind: 'gst-review', phone: '919000000994', name: 'Other Motors', gstProblem: 'no-gst' } });
+      customer.transport.outbox.length = 0;
+      await customer.transport.injectIncoming({ id: 'wamid.n99-ok', from: ARUN, chatId: ARUN + '@cloud', isGroup: false, body: 'ok', mediaType: 'text', contextId: sent && sent.id });
+      check('his "ok" swiped onto that message decides THAT request', !cc.parked(rid) && Boolean(cc.parked('WA-NOGST2')), cc.parkedIds().join(','));
+      check('...the agent gets the next question — not the firm name or address again', /Nogst Auto Parts/.test(toAg()) && /Business type/i.test(toAg()) && !/Firm ya shop ka naam|pura address/i.test(toAg()), toAg());
+      check('...and the form carries the name and address', cc.pending(CH) && cc.pending(CH).answers.name === 'Nogst Auto Parts' && /Karol Bagh/.test(cc.pending(CH).answers.address), JSON.stringify(cc.pending(CH) && cc.pending(CH).answers));
+    } finally {
+      cc.unpark('WA-NOGST2');
+      cc.cancel(CH);
+      config.creation.accountApprovers = apprWas;
+      config.creation.team = teamWas;
     }
   }
 

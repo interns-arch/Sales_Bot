@@ -661,6 +661,28 @@ async function answer(chatId, m, text, t) {
   let said = String(text || '').trim();
   form.at = Date.now();
 
+  // NO GST: THE BASICS ASKED BEFORE THE APPROVAL (founder, 7 Oct) — firm
+  // name, then address. Read as typed; anything that is not text is passed on.
+  if (form.preGst) {
+    if (!said || (m && (m.mediaBase64 || m.location))) return null;
+    if (QUIT.test(said) || (said.length <= 90 && QUIT_IN.test(said))) {
+      open.delete(chatId);
+      store.log('create', `${chatId}: customer form cancelled (no-GST basics)`);
+      return { reply: t('Theek hai, rehne dete hain. Jab kahiye tab bana denge.', 'Theek hai, rehne dete hain. Jab kahiye tab bana denge.'), done: false, quit: true, form };
+    }
+    if (form.preGst === 'name') {
+      if (said.length < 2) return { reply: t('Firm / shop name?', 'Firm ya shop ka naam?'), done: false, form };
+      form.answers.name = said.slice(0, 120);
+      form.preGst = 'address';
+      open.set(chatId, form);
+      return { reply: t('Full shop address (with area and city)?', 'Shop ka pura address (area aur city ke saath)?'), done: false, form };
+    }
+    if (said.length < 8) return { reply: t('Please send the full address — shop / street, area and city.', 'Pura address bhejiye — shop/gali, area aur city.'), done: false, form };
+    form.answers.address = said.slice(0, 300);
+    delete form.preGst;
+    return escalate(form, 'no-gst', t);
+  }
+
   // GEMINI READS THE TYPED REPLY (founder, 29 Sep) against what this field
   // wants and the chat so far: an answer (its value pulled out of the
   // sentence), a skip, a way out, a message of its own, or unclear. The value
@@ -779,6 +801,23 @@ async function answer(chatId, m, text, t) {
     // nahi sakte" invites an argument; saying a firm without GST is opened
     // by a person ends it, and that is what actually happens next.
     if (field.type === 'gst' && !form.gstWaived) {
+      // THE BASICS FIRST (founder, 7 Oct): firm name and address are asked
+      // before it goes to the approver, who reads them with the agent and
+      // the customer's number and decides on something more than a number.
+      if (!form.answers.name || !form.answers.address) {
+        form.preGst = form.answers.name ? 'address' : 'name';
+        open.set(form.chatId, form);
+        store.log('create', `${form.chatId}: no GST — asking firm name and address before the approval`);
+        const who = noGstApprover(form, t);
+        return {
+          reply: t(
+            `Noted — no GST number. An account without GST needs ${who}'s OK. Two basic details first, then I send it to ${who}:\n` + (form.preGst === 'name' ? 'Firm / shop name?' : 'Full shop address (with area and city)?'),
+            `Theek hai — GST number nahi hai. Bina GST ke account ke liye ${who} ka OK chahiye. Pehle 2 basic details, phir ${who} ko bhejta hoon:\n` + (form.preGst === 'name' ? 'Firm ya shop ka naam?' : 'Shop ka pura address (area aur city ke saath)?'),
+          ),
+          done: false,
+          form,
+        };
+      }
       return escalate(form, 'no-gst', t);
     }
     if (field.req && field.type !== 'location' && field.type !== 'photo') {
@@ -1013,6 +1052,16 @@ const MAX_GST_TRIES = 3;
 // with the GSTINs that were tried, and THEY decide whether this account is
 // opened by hand. Nothing is created either way — this is a hand-off, not
 // a rejection the customer has to argue with.
+// Who says OK to an account without GST: an agent's form goes to the account
+// approvers (Arun Sir), a customer's own to the self-account approvers.
+function noGstApprover(form, t) {
+  const firstFilled = (...maps) => maps.find((x) => x && Object.keys(x).length) || {};
+  const approvers = form.byName
+    ? firstFilled(config.creation.accountApprovers, config.creation.approvers)
+    : firstFilled(config.creation.selfAccountApprovers, config.creation.approvers);
+  return Object.values(approvers)[0] || t('the Sales Head', 'Sales Head');
+}
+
 function escalate(form, why, t) {
   // An unverified GSTIN is never kept as THE GSTIN — an account must not
   // carry a number nobody confirmed. It is recorded as something that was
@@ -1036,11 +1085,7 @@ function escalate(form, why, t) {
   // agent is told it has gone to the approver and the form carries on here
   // on their OK.
   if (why === 'no-gst') {
-    const firstFilled = (...maps) => maps.find((x) => x && Object.keys(x).length) || {};
-    const approvers = form.byName
-      ? firstFilled(config.creation.accountApprovers, config.creation.approvers)
-      : firstFilled(config.creation.selfAccountApprovers, config.creation.approvers);
-    const who = Object.values(approvers)[0] || t('the Sales Head', 'Sales Head');
+    const who = noGstApprover(form, t);
     return {
       reply: form.byName
         ? t(
@@ -1319,17 +1364,21 @@ function reviewSummary(form, t) {
     'no-gst': 'the customer says they have no GST number',
     unavailable: 'the GST service could not be reached',
   }[a.gstProblem] || `registration is ${String(a.gstProblem || '').replace(/^status:/, '')}, not Active`;
+  const agentNo = a.createdByPhone ? ' (+' + a.createdByPhone + ')' : '';
   return [
-    `*GST not verified* — ${a.requestId}`,
-    form.byName ? `Bheja: ${form.byName}` : form.forSomeoneElse ? `Bheja: ${form.phone} (kisi aur ke liye)` : `Customer: ${a.phone}`,
+    a.gstProblem === 'no-gst' ? `*No GST — OK chahiye* — ${a.requestId}` : `*GST not verified* — ${a.requestId}`,
+    '',
+    a.name ? `Firm: ${a.name}` : null,
+    a.address ? `Address: ${a.address}` : null,
+    a.phone ? `Customer number: +${a.phone}` : null,
+    form.byName ? `Agent: ${form.byName}${agentNo}` : form.forSomeoneElse ? `Bheja: +${form.phone} (kisi aur ke liye)` : 'Bheja: customer khud',
     '',
     `Problem: ${why}`,
     a.gstTried && a.gstTried.length ? `Tried: ${a.gstTried.join(', ')}` : null,
-    a.name ? `Firm (unverified): ${a.name}` : null,
     '',
     t(
-      `Reply *OK ${a.requestId}* to let them fill the form without GST, or *NO ${a.requestId}* and we will call them instead.`,
-      `*OK ${a.requestId}* bhejiye to bina GST ke form bhar lenge, ya *NO ${a.requestId}* — phir hum call kar lenge.`,
+      `Swipe this message and reply *OK* to let them fill the form without GST, or *NO* and we will call them instead. (Or type *OK ${a.requestId}* / *NO ${a.requestId}*.)`,
+      `Is message pe swipe karke *OK* likhiye to bina GST ke form bhar lenge, ya *NO* — phir hum call kar lenge. (Ya *OK ${a.requestId}* / *NO ${a.requestId}* likhiye.)`,
     ),
   ]
     .filter((l) => l !== null)
@@ -1358,9 +1407,12 @@ function resumeWithoutGst(req, t) {
       // it unmapped, while his GST accounts carry "Ronak").
       ...(req.answers.createdByName ? { createdByName: req.answers.createdByName, createdByPhone: req.answers.createdByPhone } : {}),
       ...(req.answers.openedFor ? { openedFor: req.answers.openedFor } : {}),
+      // THE BASICS GIVEN BEFORE THE OK are not asked again.
+      ...(req.answers.name ? { name: req.answers.name } : {}),
+      ...(req.answers.address ? { address: req.answers.address } : {}),
     },
   };
-  form.idx = FIELDS.findIndex((f) => !f.when || f.when(form));
+  form.idx = FIELDS.findIndex((f) => (!f.when || f.when(form)) && form.answers[f.key] === undefined);
   open.set(req.chatId, form);
   store.log('create', req.chatId + ': GST waived on ' + req.answers.requestId + ' — form reopened');
   return t(FIELDS[form.idx].ask[1], FIELDS[form.idx].ask[1]);

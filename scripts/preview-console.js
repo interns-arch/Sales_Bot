@@ -1,0 +1,19 @@
+// Preview the console and dashboard UI on this PC — no bot, no live systems.
+// The portal, Odoo and Gemini are blanked, the data folder is a temp one, and
+// the only "bot" is a simulator. Run: node scripts/preview-console.js
+const os = require('os');
+const path = require('path');
+for (const k of Object.keys(process.env)) if (/^(DEALER_PORTAL_|ODOO_|GEMINI|GOOGLE_API|WA_|CLOUD_|DATABASE_URL|KB_DB|PG)/.test(k)) process.env[k] = '';
+process.env.DATA_DIR = process.env.PREVIEW_DATA || path.join(os.tmpdir(), 'autoflow-preview');
+process.env.SHARED_DIR = process.env.DATA_DIR;
+process.env.DASHBOARD_KEY = process.env.DASHBOARD_KEY_PREVIEW || 'preview';
+process.env.PORT = process.env.PREVIEW_PORT || '3099';
+process.env.DASHBOARD_PORT = '';
+require('dotenv').config = () => ({});
+// A saved dashboard.json in the preview folder is shown instead of the empty one.
+const saved = path.join(process.env.DATA_DIR, 'dash.json');
+if (require('fs').existsSync(saved)) require('../src/core/dashboardData').buildLive = async () => ({ ...JSON.parse(require('fs').readFileSync(saved, 'utf8')), at: new Date().toISOString() });
+const { SimTransport } = require('../src/wa/transport');
+const t = new SimTransport('customer', 'Customer Bot');
+require('../src/console/server').start({ customer: { transport: t } });
+console.log('preview on http://localhost:' + process.env.PORT + '  (key: ' + process.env.DASHBOARD_KEY + ')');

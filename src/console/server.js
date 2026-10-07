@@ -67,7 +67,13 @@ function missed(req) {
   misses.set(ip, { n: fresh ? m.n + 1 : 1, at: fresh ? m.at : Date.now() });
   store.log('console', `wrong dashboard key from ${ip}`);
 }
-const OPEN_PATHS = new Set(['/webhook/wa', '/login', '/logout', '/dashboard', '/dashboard/xlsx.js', '/api/dashboard', '/favicon.ico']);
+// THE REACT APP (web/, built into public/app): its scripts and styles hold no
+// data, so they load before sign-in — the dashboard asks for its key in-page.
+const APP_DIR = path.join(__dirname, 'public', 'app');
+const APP_INDEX = path.join(APP_DIR, 'index.html');
+const isAppAsset = (p) => p.startsWith('/app/assets/');
+const hasApp = () => require('fs').existsSync(APP_INDEX);
+const OPEN_PATHS = new Set(['/webhook/wa', '/login', '/logout', '/dashboard', '/dashboard/classic', '/dashboard/xlsx.js', '/api/dashboard', '/favicon.ico']);
 
 function loginPage(msg, next) {
   const esc = (s) => String(s || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -103,7 +109,7 @@ function mountGate(app) {
     res.redirect(303, '/login');
   });
   app.use((req, res, next) => {
-    if (OPEN_PATHS.has(req.path)) return next();
+    if (OPEN_PATHS.has(req.path) || isAppAsset(req.path)) return next();
     if (signedIn(req)) return next();
     const k = req.get('x-dashboard-key');
     if (k && !tooMany(req) && keyOk(k)) {
@@ -125,7 +131,10 @@ function mountGate(app) {
 // needs DASHBOARD_KEY (?key= or the x-dashboard-key header).
 function mountDashboard(app) {
   app.get('/', (req, res) => res.redirect('/dashboard'));
-  app.get('/dashboard', (req, res) => res.sendFile(path.join(__dirname, 'public', 'dashboard.html')));
+  // The React dashboard; the old page stays at /dashboard/classic.
+  app.get('/dashboard', (req, res) => res.sendFile(hasApp() ? APP_INDEX : path.join(__dirname, 'public', 'dashboard.html')));
+  app.get('/dashboard/classic', (req, res) => res.sendFile(path.join(__dirname, 'public', 'dashboard.html')));
+  app.use('/app/assets', express.static(path.join(APP_DIR, 'assets'), { immutable: true, maxAge: '365d', fallthrough: false }));
   // The Excel writer the page builds its downloads with (founder, 29 Sep:
   // "dashboard data download in xlsx") - the xlsx package the server already
   // has, served from here rather than a CDN. A library, no data: open like
@@ -253,6 +262,9 @@ function start(bots) {
   // Everything below needs the dashboard key (mountGate) - the static pages
   // included, so the gate goes in before them.
   mountGate(app);
+  // The React console at / (signed in); the old one stays at /classic.
+  app.get(['/', '/console'], (req, res, next) => (hasApp() ? res.sendFile(APP_INDEX) : next()));
+  app.get('/classic', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
   app.use(express.static(path.join(__dirname, 'public')));
 
   // ---- Meta Cloud API webhook (GET = verify handshake, POST = messages) ----

@@ -1,0 +1,628 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  MessagesSquare, Bot, FlaskConical, Megaphone, ScrollText, Package, Search, ArrowDown, Radio, Pause, ArrowLeft,
+  FileText, Image as ImageIcon, Mic, Send, Loader2, Users, X,
+} from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
+import { Input, Textarea, Select, Label } from '@/components/ui/input';
+import { Skeleton } from '@/components/ui/table';
+import { cn, fmtPhone, when } from '@/lib/utils';
+
+// ---------------------------------------------------------------- api
+async function api(path, opts = {}) {
+  const r = await fetch(path, { credentials: 'same-origin', ...opts });
+  if (r.status === 401) {
+    location.href = '/login?next=' + encodeURIComponent(location.pathname);
+    throw new Error('signed out');
+  }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+  return j;
+}
+const post = (p, body) => api(p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+
+// Runs fn now and every ms while `on`; never two at once.
+function usePoll(fn, ms, on = true) {
+  const saved = useRef(fn);
+  saved.current = fn;
+  useEffect(() => {
+    if (!on) return undefined;
+    let alive = true;
+    let busy = false;
+    let ran = false;
+    // A hidden tab skips the repeats (not the first load), and catches up
+    // the moment it is looked at again.
+    const tick = async () => {
+      if (busy || (ran && document.hidden)) return;
+      busy = true;
+      ran = true;
+      try { await saved.current(); } catch { /* shown by the caller */ } finally { busy = false; }
+    };
+    const onShow = () => !document.hidden && alive && tick();
+    tick();
+    const t = setInterval(() => alive && tick(), ms);
+    document.addEventListener('visibilitychange', onShow);
+    return () => { alive = false; clearInterval(t); document.removeEventListener('visibilitychange', onShow); };
+  }, [ms, on]);
+}
+
+const SECTIONS = [
+  ['chats', 'Chats', MessagesSquare],
+  ['bots', 'Bots', Bot],
+  ['sim', 'Simulator', FlaskConical],
+  ['engage', 'Customers & offers', Megaphone],
+  ['orders', 'Orders', Package],
+  ['log', 'Activity log', ScrollText],
+];
+
+export default function Console() {
+  const [section, setSection] = useState(() => (location.hash || '').slice(1) || 'chats');
+  useEffect(() => { history.replaceState(null, '', '#' + section); }, [section]);
+  return (
+    <div className="mx-auto flex max-w-[1500px] flex-col gap-4 p-4 sm:p-6 lg:flex-row">
+      <aside className="lg:w-52 lg:shrink-0">
+        <nav className="flex gap-1 overflow-x-auto scroll-thin lg:sticky lg:top-20 lg:flex-col">
+          {SECTIONS.map(([k, label, Icon]) => (
+            <button
+              key={k}
+              onClick={() => setSection(k)}
+              className={cn(
+                'relative flex items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-sm font-medium transition-colors cursor-pointer',
+                section === k ? 'text-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+              )}
+            >
+              {section === k && <motion.span layoutId="side-pill" className="absolute inset-0 rounded-md bg-card shadow-sm ring-1 ring-border" transition={{ type: 'spring', bounce: 0.15, duration: 0.35 }} />}
+              <Icon className="relative h-4 w-4" />
+              <span className="relative">{label}</span>
+            </button>
+          ))}
+        </nav>
+      </aside>
+      <section className="min-w-0 flex-1">
+        <motion.div key={section} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.16 }}>
+            {section === 'chats' && <Chats />}
+            {section === 'bots' && <Bots />}
+            {section === 'sim' && <Simulator />}
+            {section === 'engage' && <Engage />}
+            {section === 'orders' && <Orders />}
+            {section === 'log' && <ActivityLog />}
+        </motion.div>
+      </section>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- chats
+const roleVariant = (role) => (/admin/.test(role) ? 'bad' : /sales team|data entry|helper/.test(role) ? 'info' : 'secondary');
+const initials = (s) => String(s || '?').replace(/^\+?\d[\d\s]*$/, '#').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+const msgKey = (m, i) => m.id || m.wamid || `${m.at}|${m.dir}|${i}`;
+
+function Chats() {
+  const [chats, setChats] = useState(null);
+  const [q, setQ] = useState('');
+  const [who, setWho] = useState('all');
+  const [live, setLive] = useState(true);
+  const [openId, setOpenId] = useState(() => new URLSearchParams(location.search).get('chat') || null);
+  const listSig = useRef('');
+
+  usePoll(async () => {
+    const r = await api('/api/chats');
+    const rows = r.chats || [];
+    // Unchanged list, untouched screen: nothing re-renders, nothing jumps.
+    const sig = rows.map((c) => [c.key, c.at, c.count, c.name, c.role].join('|')).join('\n');
+    if (sig !== listSig.current) {
+      listSig.current = sig;
+      setChats(rows);
+    }
+  }, 3000, live);
+
+  const shown = useMemo(() => {
+    const t = q.trim().toLowerCase();
+    return (chats || []).filter((c) => {
+      if (who === 'customers' && c.role && c.role !== 'customer') return false;
+      if (who === 'staff' && (!c.role || c.role === 'customer')) return false;
+      return !t || `${c.phone} ${c.name || ''} ${c.last || ''} ${c.role || ''}`.toLowerCase().includes(t);
+    });
+  }, [chats, q, who]);
+  const current = (chats || []).find((c) => c.key === openId) || null;
+
+  return (
+    <Card className="grid h-[calc(100dvh-7.5rem)] min-h-[520px] grid-cols-1 overflow-hidden lg:grid-cols-[340px_minmax(0,1fr)]">
+      {/* list */}
+      <div className={cn('flex min-h-0 min-w-0 flex-col lg:border-r', openId && 'hidden lg:flex')}>
+        <div className="space-y-2 border-b p-3">
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Input className="pl-9" placeholder="Search number, name, word" value={q} onChange={(e) => setQ(e.target.value)} />
+            </div>
+            <Button variant={live ? 'secondary' : 'outline'} size="icon" onClick={() => setLive((v) => !v)} title={live ? 'Live — click to pause' : 'Paused — click to go live'}>
+              {live ? <Radio className="text-ok" /> : <Pause />}
+            </Button>
+          </div>
+          <div className="flex gap-1">
+            {[['all', 'All'], ['customers', 'Customers'], ['staff', 'Staff']].map(([k, l]) => (
+              <button key={k} onClick={() => setWho(k)} className={cn('rounded-md px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors', who === k ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent')}>{l}</button>
+            ))}
+            <span className="ml-auto self-center text-xs text-muted-foreground">{shown.length}</span>
+          </div>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto scroll-thin">
+          {chats === null ? (
+            <div className="space-y-3 p-3">{Array.from({ length: 8 }).map((_, i) => <div key={i} className="flex gap-3"><Skeleton className="h-10 w-10 rounded-full" /><div className="flex-1 space-y-2"><Skeleton className="h-3 w-2/3" /><Skeleton className="h-3 w-full" /></div></div>)}</div>
+          ) : shown.length ? (
+            shown.map((c) => (
+              <button
+                key={c.key}
+                onClick={() => setOpenId(c.key)}
+                className={cn('flex w-full gap-3 border-b border-border/60 px-3 py-2.5 text-left transition-colors cursor-pointer hover:bg-muted/60', openId === c.key && 'bg-muted')}
+              >
+                <div className={cn('grid h-10 w-10 shrink-0 place-items-center rounded-full text-xs font-semibold', c.role && c.role !== 'customer' ? 'bg-info-bg text-info' : 'bg-muted text-muted-foreground')}>
+                  {c.group ? <Users className="h-4 w-4" /> : initials(c.name || c.phone)}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="truncate text-sm font-medium">{c.name || fmtPhone(c.phone) || c.chatId}</span>
+                    <span className="shrink-0 text-[11px] text-muted-foreground">{when(c.at)}</span>
+                  </div>
+                  <div className="truncate text-xs text-muted-foreground">
+                    {c.lastDir === 'out' ? <span className="text-ok">Bot: </span> : null}
+                    {c.last || ''}
+                  </div>
+                  <div className="mt-1 flex items-center gap-1.5">
+                    {c.role ? <Badge variant={roleVariant(c.role)} className="px-1.5 py-0 text-[10px]">{c.role}</Badge> : null}
+                    <span className="text-[10px] text-muted-foreground">{c.count} msg</span>
+                  </div>
+                </div>
+              </button>
+            ))
+          ) : (
+            <div className="p-8 text-center text-sm text-muted-foreground">No chats match.</div>
+          )}
+        </div>
+      </div>
+      {/* thread */}
+      <div className={cn('flex min-h-0 min-w-0 flex-col', !openId && 'hidden lg:flex')}>
+        {openId ? (
+          <Thread key={openId} id={openId} chat={current} live={live} onBack={() => setOpenId(null)} />
+        ) : (
+          <div className="grid flex-1 place-items-center text-center text-sm text-muted-foreground">
+            <div>
+              <MessagesSquare className="mx-auto mb-2 h-8 w-8 opacity-40" />
+              Pick a chat to read it.
+            </div>
+          </div>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+// One chat. Keyed by id in the parent, so switching chats is a clean mount:
+// an answer for the chat you left can never draw over the one you opened.
+function Thread({ id, chat, live, onBack }) {
+  const [msgs, setMsgs] = useState(null);
+  const [meta, setMeta] = useState({ name: '', role: '' });
+  const [newBelow, setNewBelow] = useState(0);
+  const box = useRef(null);
+  const sig = useRef('');
+  const first = useRef(true);
+  const nearBottom = () => {
+    const b = box.current;
+    return !b || b.scrollTop + b.clientHeight >= b.scrollHeight - 80;
+  };
+
+  const count = useRef(0);
+  const liveRef = useRef(live);
+  liveRef.current = live;
+  const load = useCallback(async () => {
+    if (!liveRef.current && sig.current) return; // paused: keep what is on screen
+    const r = await api('/api/chats/' + encodeURIComponent(id));
+    const list = r.messages || [];
+    const last = list[list.length - 1] || {};
+    const s = list.length + '|' + (last.at || '') + '|' + String(last.text || '').length;
+    setMeta((m) => (m.name === r.name && m.role === r.role ? m : { name: r.name, role: r.role }));
+    if (s === sig.current) return; // nothing new: no render, no jump
+    const grew = sig.current && list.length > count.current;
+    const stay = nearBottom();
+    sig.current = s;
+    count.current = list.length;
+    setMsgs(list);
+    if (grew && !stay) setNewBelow((n) => n + 1);
+  }, [id]);
+  usePoll(load, 3000);
+
+  // First paint: straight to the newest. Later: follow only if already there.
+  useLayoutEffect(() => {
+    const b = box.current;
+    if (!b || !msgs) return;
+    if (first.current) {
+      b.scrollTop = b.scrollHeight;
+      first.current = false;
+    } else if (b.scrollTop + b.clientHeight >= b.scrollHeight - 200) {
+      b.scrollTo({ top: b.scrollHeight, behavior: 'smooth' });
+    }
+  }, [msgs]);
+
+  const toBottom = () => {
+    box.current && box.current.scrollTo({ top: box.current.scrollHeight, behavior: 'smooth' });
+    setNewBelow(0);
+  };
+  const name = (chat && chat.name) || meta.name || fmtPhone(id) || id;
+  const role = (chat && chat.role) || meta.role;
+
+  return (
+    <>
+      <div className="flex items-center gap-3 border-b px-4 py-3">
+        <Button variant="ghost" size="icon" className="lg:hidden" onClick={onBack}><ArrowLeft /></Button>
+        <div className={cn('grid h-9 w-9 place-items-center rounded-full text-xs font-semibold', role && role !== 'customer' ? 'bg-info-bg text-info' : 'bg-muted text-muted-foreground')}>{initials(name)}</div>
+        <div className="min-w-0 flex-1">
+          <div className="truncate font-medium">{name}</div>
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <span>{fmtPhone(chat ? chat.phone : id)}</span>
+            {role ? <Badge variant={roleVariant(role)} className="px-1.5 py-0 text-[10px]">{role}</Badge> : null}
+          </div>
+        </div>
+        <Button variant="ghost" size="icon" className="hidden lg:inline-flex" onClick={onBack} title="Close"><X /></Button>
+      </div>
+      <div className="relative min-h-0 flex-1">
+        <div
+          ref={box}
+          onScroll={() => newBelow && nearBottom() && setNewBelow(0)}
+          className="absolute inset-0 overflow-y-auto scroll-thin bg-[radial-gradient(var(--border)_1px,transparent_1px)] [background-size:18px_18px] px-3 py-4 sm:px-6"
+        >
+          {msgs === null ? (
+            <div className="space-y-3">{[60, 40, 70, 30, 55].map((w, i) => <Skeleton key={i} className={cn('h-12 rounded-2xl', i % 2 ? 'ml-auto' : '')} style={{ width: w + '%' }} />)}</div>
+          ) : msgs.length ? (
+            <AnimatePresence initial={false}>
+              {msgs.map((m, i) => <Bubble key={msgKey(m, i)} m={m} />)}
+            </AnimatePresence>
+          ) : (
+            <div className="pt-10 text-center text-sm text-muted-foreground">No messages.</div>
+          )}
+        </div>
+        <AnimatePresence>
+          {newBelow ? (
+            <motion.button
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 10 }}
+              onClick={toBottom}
+              className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground shadow-lg cursor-pointer"
+            >
+              <ArrowDown className="h-3.5 w-3.5" /> New messages
+            </motion.button>
+          ) : null}
+        </AnimatePresence>
+      </div>
+    </>
+  );
+}
+
+function Bubble({ m }) {
+  if (m.dir === 'note')
+    return (
+      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="my-3 text-center">
+        <span className="rounded-full bg-wait-bg px-3 py-1 text-[11px] text-wait">{m.text} · {when(m.at)}</span>
+      </motion.div>
+    );
+  const out = m.dir === 'out';
+  const src = m.media ? '/api/media/' + encodeURIComponent(m.media) : '';
+  return (
+    <motion.div
+      layout="position"
+      initial={{ opacity: 0, y: 8, scale: 0.98 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={{ duration: 0.2 }}
+      className={cn('my-1.5 flex', out ? 'justify-end' : 'justify-start')}
+    >
+      <div
+        className={cn(
+          'max-w-[85%] rounded-2xl px-3.5 py-2 text-sm shadow-sm sm:max-w-[70%]',
+          out ? 'rounded-br-md bg-bubble-out' : 'rounded-bl-md border bg-bubble-in',
+        )}
+      >
+        {src && m.kind === 'photo' ? (
+          <a href={src} target="_blank" rel="noreferrer"><img src={src} loading="lazy" alt="" className="mb-1.5 max-h-72 rounded-lg" /></a>
+        ) : src && m.kind === 'voice' ? (
+          <audio controls preload="none" src={src} className="mb-1.5 w-60 max-w-full" />
+        ) : src ? (
+          <a href={src} target="_blank" rel="noreferrer" className="mb-1.5 flex items-center gap-2 rounded-lg border bg-background/60 px-3 py-2 text-xs hover:bg-background"><FileText className="h-4 w-4" />Open the file</a>
+        ) : null}
+        {m.text ? <div className="whitespace-pre-wrap break-words">{m.text}</div> : null}
+        <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-muted-foreground">
+          {m.kind === 'photo' ? <ImageIcon className="h-3 w-3" /> : m.kind === 'voice' ? <Mic className="h-3 w-3" /> : null}
+          {out ? 'Bot' : 'They'} · {when(m.at)}
+        </div>
+      </div>
+    </motion.div>
+  );
+}
+
+// ---------------------------------------------------------------- bots
+function Bots() {
+  const [st, setSt] = useState(null);
+  const [msg, setMsg] = useState('');
+  usePoll(async () => setSt(await api('/api/status')), 5000);
+  const act = async (name, label) => {
+    setMsg('');
+    try { await post('/api/actions/' + name); setMsg(label + ' — done.'); } catch (e) { setMsg(label + ': ' + e.message); }
+  };
+  return (
+    <div className="space-y-4">
+      <Header title="Bots" sub={st ? (st.portalMock ? 'Dealer Portal: MOCK' : 'Dealer Portal: LIVE') + ' · TZ ' + st.tz : 'Loading…'} />
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {st
+          ? Object.entries(st.bots).map(([k, b], i) => (
+              <motion.div key={k} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.04 }}>
+                <Card className="p-4">
+                  <div className="flex items-center justify-between">
+                    <div className="font-medium">{b.label}</div>
+                    <Badge variant={b.mode === 'LIVE' ? 'ok' : 'wait'}>{b.mode}</Badge>
+                  </div>
+                  <div className="mt-1 text-sm text-muted-foreground">{b.state}{b.number ? ' · ' + b.number : ''}</div>
+                  {b.roles && b.roles.length > 1 ? <div className="mt-2"><Badge variant="secondary">shared line: {b.roles.join(' + ')}</Badge></div> : null}
+                  {b.qrDataUrl ? <img src={b.qrDataUrl} alt="QR" className="mt-3 w-44 rounded-md bg-white p-2" /> : null}
+                </Card>
+              </motion.div>
+            ))
+          : Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className="h-24 rounded-xl" />)}
+      </div>
+      <Card className="p-4">
+        <div className="mb-3 text-sm font-medium">Run now</div>
+        <div className="flex flex-wrap gap-2">
+          {[['broadcast', 'Stock broadcast'], ['ivr-followup', 'IVR follow-up'], ['invoice-chase', 'Invoice chase'], ['stock-highlights', 'Stock highlights']].map(([k, l]) => (
+            <Button key={k} variant="outline" size="sm" onClick={() => act(k, l)}>{l}</Button>
+          ))}
+        </div>
+        {msg ? <div className="mt-3 text-sm text-muted-foreground">{msg}</div> : null}
+      </Card>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- simulator
+function Simulator() {
+  const [bot, setBot] = useState('customer');
+  const [from, setFrom] = useState('919810000001');
+  const [group, setGroup] = useState('');
+  const [body, setBody] = useState('');
+  const [media, setMedia] = useState(false);
+  const [file, setFile] = useState(null);
+  const [sending, setSending] = useState(false);
+  const [err, setErr] = useState('');
+  const [outbox, setOutbox] = useState([]);
+  usePoll(async () => setOutbox(((await api('/api/sim/' + bot + '/outbox')).outbox || []).slice(-40).reverse()), 3000);
+  const send = async () => {
+    setSending(true); setErr('');
+    try {
+      const payload = { from, body, isGroup: Boolean(group.trim()), chatName: group.trim(), hasMedia: media };
+      if (file) {
+        const dataUrl = await new Promise((ok, fail) => { const rd = new FileReader(); rd.onload = () => ok(rd.result); rd.onerror = fail; rd.readAsDataURL(file); });
+        payload.mediaBase64 = String(dataUrl).split(',')[1];
+        payload.mediaMime = (String(dataUrl).match(/^data:([^;]+);/) || [])[1] || 'image/jpeg';
+      }
+      await post('/api/sim/' + bot + '/message', payload);
+      setBody(''); setMedia(false); setFile(null);
+    } catch (e) { setErr(e.message); }
+    setSending(false);
+  };
+  return (
+    <div className="space-y-4">
+      <Header title="Simulator" sub="Send a message to a bot as someone else. Works only while the bot runs in simulation, never on the live line." />
+      <div className="grid gap-4 xl:grid-cols-2">
+        <Card className="space-y-3 p-4">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="space-y-1"><Label>Bot</Label>
+              <Select className="w-full" value={bot} onChange={(e) => setBot(e.target.value)}>
+                <option value="customer">Customer bot</option><option value="purchase">Purchase bot</option><option value="warehouse">Warehouse bot</option><option value="finance">Finance bot</option><option value="helpdesk">Helpdesk bot</option>
+              </Select>
+            </div>
+            <div className="space-y-1"><Label>From number</Label><Input value={from} onChange={(e) => setFrom(e.target.value)} /></div>
+            <div className="space-y-1"><Label>Group (blank = direct)</Label><Input value={group} onChange={(e) => setGroup(e.target.value)} /></div>
+          </div>
+          <div className="space-y-1"><Label>Message</Label><Textarea value={body} onChange={(e) => setBody(e.target.value)} placeholder={'Brake Pad - 5'} onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send(); }} /></div>
+          <div className="flex flex-wrap items-center gap-4 text-sm">
+            <label className="flex items-center gap-2"><input type="checkbox" checked={media} onChange={(e) => setMedia(e.target.checked)} />carries an attachment</label>
+            <input type="file" accept="image/*" onChange={(e) => setFile(e.target.files[0] || null)} className="text-xs" />
+          </div>
+          <div className="flex items-center gap-3">
+            <Button onClick={send} disabled={sending || (!body.trim() && !file)}>{sending ? <Loader2 className="animate-spin" /> : <Send />}Send to bot</Button>
+            <span className="text-xs text-muted-foreground">Ctrl+Enter</span>
+            {err ? <span className="text-sm text-bad">{err}</span> : null}
+          </div>
+        </Card>
+        <Card className="flex max-h-[520px] flex-col">
+          <div className="border-b px-4 py-3 text-sm font-medium">Bot outbox</div>
+          <div className="min-h-0 flex-1 overflow-y-auto scroll-thin p-2">
+            <AnimatePresence initial={false}>
+              {outbox.length ? outbox.map((m, i) => (
+                <motion.div key={(m.id || m.ts) + '|' + i} layout initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} className="rounded-lg px-3 py-2 hover:bg-muted/50">
+                  <div className="flex items-center gap-2 text-xs"><span className="font-medium text-info">→ {m.to}</span><span className="text-muted-foreground">{String(m.ts || '').slice(11, 19)}</span></div>
+                  <div className="mt-0.5 whitespace-pre-wrap break-words text-sm">{m.text}</div>
+                </motion.div>
+              )) : <div className="p-6 text-center text-sm text-muted-foreground">Nothing sent yet.</div>}
+            </AnimatePresence>
+          </div>
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- customers & offers
+function Engage() {
+  const [count, setCount] = useState(null);
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [offer, setOffer] = useState('');
+  const [cn, setCn] = useState({ phone: '', number: '', amount: '', reason: '' });
+  const [cross, setCross] = useState('');
+  const [msg, setMsg] = useState({});
+  const say = (k, v) => setMsg((m) => ({ ...m, [k]: v }));
+  const loadCount = async () => setCount((await api('/api/customers')).customers.length);
+  useEffect(() => {
+    loadCount().catch(() => {});
+    api('/api/cross-sell').then((cs) => setCross(Object.entries(cs.crossSell || {}).map(([k, v]) => k + ': ' + v.join(', ')).join('\n'))).catch(() => {});
+  }, []);
+  const run = async (k, fn) => {
+    say(k, '…');
+    try { say(k, await fn()); } catch (e) { say(k, 'Error: ' + e.message); }
+  };
+  return (
+    <div className="space-y-4">
+      <Header title="Customers & offers" sub={count == null ? 'Loading…' : count + ' customer(s) registered for broadcasts'} />
+      <div className="grid gap-4 xl:grid-cols-3">
+        <Card className="space-y-3 p-4">
+          <div className="font-medium">Add customer</div>
+          <Input placeholder="Name (optional)" value={name} onChange={(e) => setName(e.target.value)} />
+          <Input placeholder="919899…" value={phone} onChange={(e) => setPhone(e.target.value)} />
+          <Button onClick={() => run('add', async () => { await post('/api/customers', { name: name.trim(), phone: phone.trim() }); setName(''); setPhone(''); await loadCount(); return 'Added.'; })}>Add customer</Button>
+          {msg.add ? <div className="text-sm text-muted-foreground">{msg.add}</div> : null}
+        </Card>
+        <Card className="space-y-3 p-4">
+          <div className="font-medium">Broadcast an offer</div>
+          <Textarea placeholder="🎉 Special offer: 10% off on all Maruti Genuine Parts this week!" value={offer} onChange={(e) => setOffer(e.target.value)} />
+          <Button
+            variant="destructive"
+            disabled={!offer.trim()}
+            onClick={() => {
+              if (!confirm(`Send this offer to ALL ${count || ''} customers on WhatsApp?`)) return;
+              run('offer', async () => { const r = await post('/api/actions/broadcast-offer', { text: offer.trim() }); return 'Sent to ' + r.sentTo + ' customer(s).'; });
+            }}
+          >
+            <Megaphone />Broadcast to all customers
+          </Button>
+          {msg.offer ? <div className="text-sm text-muted-foreground">{msg.offer}</div> : null}
+        </Card>
+        <Card className="space-y-3 p-4">
+          <div className="font-medium">Issue & share a credit note</div>
+          <Input placeholder="Customer phone" value={cn.phone} onChange={(e) => setCn({ ...cn, phone: e.target.value })} />
+          <div className="flex gap-2">
+            <Input placeholder="CN number (optional)" value={cn.number} onChange={(e) => setCn({ ...cn, number: e.target.value })} />
+            <Input placeholder="Amount Rs." value={cn.amount} onChange={(e) => setCn({ ...cn, amount: e.target.value })} />
+          </div>
+          <Input placeholder="Reason (e.g. rate difference)" value={cn.reason} onChange={(e) => setCn({ ...cn, reason: e.target.value })} />
+          <Button onClick={() => run('cn', async () => { const r = await post('/api/credit-notes', { customerPhone: cn.phone.trim(), cnNumber: cn.number.trim(), amount: parseFloat(cn.amount) || 0, reason: cn.reason.trim() }); setCn({ phone: '', number: '', amount: '', reason: '' }); return 'CN ' + r.creditNote.cnNumber + ' shared on WhatsApp.'; })}>Issue & send on WhatsApp</Button>
+          {msg.cn ? <div className="text-sm text-muted-foreground">{msg.cn}</div> : null}
+        </Card>
+      </div>
+      <Card className="space-y-3 p-4">
+        <div className="font-medium">Cross-sell map</div>
+        <div className="text-xs text-muted-foreground">One per line: Item: Related A, Related B</div>
+        <Textarea className="min-h-[140px] font-mono text-xs" value={cross} onChange={(e) => setCross(e.target.value)} />
+        <Button
+          variant="outline"
+          onClick={() =>
+            run('cross', async () => {
+              const map = {};
+              for (const line of cross.split('\n')) {
+                const [item, rel] = line.split(':');
+                if (item && rel) map[item.trim()] = rel.split(',').map((x) => x.trim()).filter(Boolean);
+              }
+              await post('/api/cross-sell', { crossSell: map });
+              return 'Saved.';
+            })
+          }
+        >
+          Save cross-sell map
+        </Button>
+        {msg.cross ? <span className="ml-3 text-sm text-muted-foreground">{msg.cross}</span> : null}
+      </Card>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- orders
+function Orders() {
+  const [orders, setOrders] = useState(null);
+  const [pos, setPos] = useState(null);
+  usePoll(async () => {
+    setOrders((await api('/api/orders')).orders || []);
+    setPos(await api('/api/pos').then((r) => r.pos || []).catch(() => null));
+  }, 10000);
+  return (
+    <div className="space-y-4">
+      <Header title="Orders" sub="The bot's own order book (newest 50)." />
+      <Card className="overflow-hidden">
+        <div className="overflow-x-auto scroll-thin">
+          <table className="w-full min-w-[700px] text-sm">
+            <thead><tr className="border-b text-xs text-muted-foreground">{['Order', 'SO#', 'Status', 'Customer', 'Lines'].map((h) => <th key={h} className="h-10 px-3 text-left font-medium">{h}</th>)}</tr></thead>
+            <tbody>
+              {orders === null ? (
+                <tr><td colSpan={5} className="p-4"><Skeleton className="h-20" /></td></tr>
+              ) : orders.length ? orders.map((x) => (
+                <tr key={x.id} className="border-b hover:bg-muted/40">
+                  <td className="px-3 py-2.5 font-mono text-xs">{x.id}</td>
+                  <td className="px-3 py-2.5">{x.soNumber || '—'}</td>
+                  <td className="px-3 py-2.5"><Badge variant="secondary">{x.status}</Badge></td>
+                  <td className="px-3 py-2.5">{x.customer}</td>
+                  <td className="px-3 py-2.5 text-xs">{(x.lines || []).map((l, i) => <div key={i}>{l.item} × {l.qty} <span className="text-muted-foreground">({l.source})</span></div>)}</td>
+                </tr>
+              )) : <tr><td colSpan={5} className="p-8 text-center text-muted-foreground">No orders.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+      {pos && pos.length ? (
+        <Card className="overflow-hidden">
+          <div className="border-b px-4 py-3 text-sm font-medium">Purchase orders</div>
+          <div className="overflow-x-auto scroll-thin">
+            <table className="w-full min-w-[700px] text-sm">
+              <tbody>
+                {pos.map((x) => (
+                  <tr key={x.id} className="border-b">
+                    <td className="px-3 py-2.5 font-mono text-xs">{x.id}</td><td className="px-3 py-2.5">{x.poNumber || '—'}</td><td className="px-3 py-2.5">{x.vendorName}</td>
+                    <td className="px-3 py-2.5"><Badge variant="secondary">{x.status}</Badge></td><td className="px-3 py-2.5 text-xs">{(x.lines || []).map((l) => l.item + ' × ' + l.qty).join(', ')}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      ) : null}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- log
+function ActivityLog() {
+  const [logs, setLogs] = useState(null);
+  const [q, setQ] = useState('');
+  const [live, setLive] = useState(true);
+  usePoll(async () => setLogs((await api('/api/logs')).logs || []), 4000, live);
+  const shown = (logs || []).filter((l) => !q || `${l.tag} ${l.msg}`.toLowerCase().includes(q.toLowerCase()));
+  return (
+    <div className="space-y-4">
+      <Header title="Activity log" sub="The newest 120 lines of what the bot did." />
+      <Card className="overflow-hidden">
+        <div className="flex items-center gap-2 border-b p-3">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input className="pl-9" placeholder="Filter the log" value={q} onChange={(e) => setQ(e.target.value)} />
+          </div>
+          <Button variant={live ? 'secondary' : 'outline'} size="sm" onClick={() => setLive((v) => !v)}>{live ? <><Radio className="text-ok" />Live</> : <><Pause />Paused</>}</Button>
+        </div>
+        <div className="max-h-[calc(100vh-15rem)] overflow-y-auto scroll-thin p-2 font-mono text-xs">
+          {logs === null ? <Skeleton className="m-2 h-40" /> : shown.map((l, i) => (
+            <div key={l.ts + '|' + i} className="flex gap-3 rounded px-2 py-1 hover:bg-muted/50">
+              <span className="shrink-0 text-muted-foreground">{String(l.ts).slice(11, 19)}</span>
+              <span className="shrink-0 text-info">[{l.tag}]</span>
+              <span className="whitespace-pre-wrap break-words">{l.msg}</span>
+            </div>
+          ))}
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+const Header = ({ title, sub }) => (
+  <div>
+    <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+    {sub ? <p className="text-sm text-muted-foreground">{sub}</p> : null}
+  </div>
+);

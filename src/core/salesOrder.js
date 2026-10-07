@@ -2196,11 +2196,38 @@ async function handle(bot, m, text, reply, t) {
   if (asksAboutIt) {
     const mp = await require('./orderMap').portalIdFor(botRef);
     if (!mp.portalOrderId) {
+      // Not on the portal yet: the bot's own copy of it — customer, every
+      // line, what it waits on (founder, 7 Oct: "how agent see order detail
+      // with this code ORD-1083").
+      const own = store.orders().find((o) => String(o.id).toUpperCase() === botRef);
+      const STAGE = {
+        draft: ['a cart, not confirmed yet', 'cart hai, abhi confirm nahi hua'],
+        awaitingPayment: ['held for payment', 'payment ke liye ruka hai'],
+        approval: [own && own.approvalKind === 'self' ? 'waiting for the customer/agent to reply OK' : own && own.approvalKind === 'loss' ? 'waiting for the loss billing OK' : 'waiting for the Sales Head\'s OK', own && own.approvalKind === 'self' ? 'customer/agent ke OK ka intezaar' : own && own.approvalKind === 'loss' ? 'loss billing OK ka intezaar' : 'Sales Head ke OK ka intezaar'],
+        cancelled: ['cancelled', 'cancel ho chuka'],
+        rejected: ['rejected', 'reject ho chuka'],
+        'eta-offered': ['parts on order, ETA offered', 'parts on order, ETA bheja hai'],
+      };
+      const stage = own ? STAGE[own.status] || [own.status, own.status] : null;
+      const rs = (v) => '₹' + Math.round(Number(v) || 0).toLocaleString('en-IN');
+      const lines = own
+        ? (own.lines || []).map((l, i) => {
+            const rate = Number(l.rate) || Number(l.price) || Number(l.mrp) || 0;
+            const have = Number(l.available) || 0;
+            const stock = l.source === 'unidentified' || l.source === 'unknown' ? t('not on the portal', 'portal pe nahi') : have >= l.qty ? t('in stock', 'stock mein') : have > 0 ? t(`only ${have} in stock`, `sirf ${have} stock mein`) : t('on order', 'on order');
+            const nm = String(l.name || (l._raw && l._raw.part_name) || '').split('|').map((x) => x.trim()).filter(Boolean).slice(0, 2).join(', ');
+            return `${i + 1}. ${l.partNo || l.item}${nm ? ' — ' + nm : ''} × ${l.qty}${rate ? ' @ ' + rs(rate) : ''} (${stock})`;
+          })
+        : [];
+      const pc = (own && own.portalCustomer) || {};
       return reply(
         t(
-          `${botRef} is not on the dealer portal yet${mp.status ? ' (' + mp.status + ')' : ''} — it has no portal order number.`,
-          `${botRef} abhi dealer portal pe punch nahi hua${mp.status ? ' (' + mp.status + ')' : ''} — iska portal order number abhi nahi hai.`,
-        ),
+          `*${botRef}* — not on the dealer portal yet${stage ? ' (' + stage[0] + ')' : ''}, so no portal order number.`,
+          `*${botRef}* — abhi dealer portal pe punch nahi hua${stage ? ' (' + stage[1] + ')' : ''}, isliye portal order number abhi nahi hai.`,
+        ) +
+          (own
+            ? `\n${pc.name ? 'Customer: ' + pc.name + '\n' : ''}${own.requestedBy ? t('Placed by: ', 'Lagaya: ') + own.requestedBy + '\n' : ''}${own.createdAt ? t('Made: ', 'Bana: ') + new Date(own.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) + '\n' : ''}\n${lines.join('\n') || t('(no lines)', '(koi line nahi)')}`
+            : ''),
       );
     }
     const swapped = text.replace(new RegExp(botRef, 'i'), mp.portalOrderId);

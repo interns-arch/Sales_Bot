@@ -7186,7 +7186,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       const qty = Math.min(Number(l.qty) || 0, Number(l.available) || 0);
       const rate = Number(l.rate) || Number(l.price) || Number(l.mrp) || 0;
       total += qty * rate;
-      const name = l.name || l.partName || l.description || '';
+      const name = String(l.name || l.partName || l.description || (l._raw && l._raw.part_name) || '').split('|').map((x) => x.trim()).filter(Boolean).slice(0, 2).join(', ');
       return `${i + 1}. ${l.partNo || l.item}${name ? ' — ' + name : ''} × ${qty}${rate ? ` @ ${rs(rate)} = ${rs(qty * rate)}` : ''}${qty < (Number(l.qty) || 0) ? ` (asked ${l.qty}, ${qty} in stock)` : ''}`;
     });
     const text = (tt) =>

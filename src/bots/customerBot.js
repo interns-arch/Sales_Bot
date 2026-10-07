@@ -661,6 +661,15 @@ class CustomerBot {
     // holding the box can check.
     if (!viaAgent && (await this.handleMrp(m, reply, t))) return true;
 
+    // CREDIT DAYS ARE ALWAYS 1 (founder, 7 Oct): asked by a customer or by our
+    // staff, the answer is the same and comes from here, never the model. Not
+    // while the account form is open — its answers are data.
+    if (!customerCreate.pending(m.chatId) && require('../core/creditTerms').isCreditDaysAsk(m.body)) {
+      const staffAsk = this.isOperator(m) || salesOrder.isSalesPerson(m.from) || Boolean(customerCreate.agentName(m.from));
+      store.log(this.key, `${m.from}: asked about credit days ("${String(m.body).slice(0, 60)}") — always 1, cannot be changed`);
+      return reply(require('../core/creditTerms').answer(t, { staff: staffAsk }));
+    }
+
     // A CREDIT NOTE an agent asks for (founder, 3 Oct): the agent's short
     // form, and Prateek Sir's / Arun Sir's / the accounts team's answers.
     // (Via the staff agent too: it passes the agent's words to the desk.)

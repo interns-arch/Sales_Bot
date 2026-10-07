@@ -1227,7 +1227,10 @@ module.exports = {
   // Never throws past the caller: a failed creation must be reported, not
   // retried blindly, because a half-succeeded retry makes duplicate accounts.
   async createCustomer(fields, { asApprovalRequest = false } = {}) {
-    if (isMock()) return { mock: true, accountId: 'MOCK-CUST-1', username: fields.username };
+    // Credit days are 1 for every customer account (core/creditTerms); a
+    // request's "credit period" becomes its collection days.
+    fields = require('../core/creditTerms').lock(fields);
+    if (isMock()) return { mock: true, accountId: 'MOCK-CUST-1', username: fields.username, creditDays: fields.creditDays, collectionDays: fields.collectionDays };
     const body = {
       name: fields.name,
       phone: fields.phone,
@@ -1662,7 +1665,9 @@ module.exports = {
   // A customer's details changed on the portal: only the fields sent (name,
   // phone, email, gst_no, address, credit_days, credit_limit, dealer_category).
   async updateCustomer(accountId, fields) {
-    if (isMock()) return { ok: true, mock: true };
+    // Credit days are never changed (core/creditTerms): 1, whatever was asked.
+    if (fields && fields.credit_days != null) fields = { ...fields, credit_days: require('../core/creditTerms').CREDIT_DAYS };
+    if (isMock()) return { ok: true, mock: true, fields };
     const data = await api('PUT', '/users/customer/' + encodeURIComponent(accountId) + '/update', fields, true, 'admin');
     store.log('portal', `customer ${accountId} updated: ${JSON.stringify(fields).slice(0, 120)}`);
     return data;

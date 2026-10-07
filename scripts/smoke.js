@@ -9399,6 +9399,35 @@ async function main() {
     check('...and an order read back from the portal is', agentQa._orderPlacedInContext([tool('{"customer":"X","orders":[{"orderId":512,"salesOrder":"235866"}]}')]));
   }
 
+  // 7 Oct, founder: "credit billing day/credit day is always 1 for all
+  // customers no one can change or ask for change … only collection day and
+  // credit limit set by agent and update".
+  console.log('\n[107] credit days are always 1: never created otherwise, never changed, and asking gets the same answer');
+  {
+    const ct = require('../src/core/creditTerms');
+    const made = await portal.createCustomer({ name: 'Credit Test Motors', phone: '9000001071', username: 'credit_test_motors', password: 'x', creditDays: 30, creditLimit: 50000 });
+    check('an account is created with credit days 1, whatever the request said', made.creditDays === 1, JSON.stringify(made));
+    check("...a request's credit period becomes its collection days", made.collectionDays === 30, JSON.stringify(made));
+    const kept = await portal.createCustomer({ name: 'Credit Test 2', phone: '9000001072', username: 'credit_test_2', password: 'x', creditDays: 7, collectionDays: 15 });
+    check('...and collection days the agent gave are kept as given', kept.creditDays === 1 && kept.collectionDays === 15, JSON.stringify(kept));
+    const upd = await portal.updateCustomer(1071, { credit_days: 45, credit_limit: 80000 });
+    check('an update can never change credit days', upd.fields.credit_days === 1 && upd.fields.credit_limit === 80000, JSON.stringify(upd));
+
+    const ASK = '919000001073';
+    const say = (body, from = ASK) => customer.transport.injectIncoming({ id: 'wamid.c107-' + Math.random(), from, chatId: 'sim-' + from, isGroup: false, body, mediaType: 'text' });
+    const toAsk = () => customer.transport.outbox.filter((o) => String(o.to).includes(ASK)).map((o) => o.text || '').join('\n');
+    for (const ask of ['credit days 30 kar do', 'credit period badhao please', '15 din ka credit chahiye']) {
+      customer.transport.outbox.length = 0;
+      await say(ask);
+      check(`"${ask}" is told credit days are always 1 and cannot be changed`, /hamesha 1|always 1|1 hi fix|fixed at 1/i.test(toAsk()) && /change nahi|cannot be changed|can.t be changed/i.test(toAsk()), toAsk());
+    }
+    check("...and staff hear that they set collection days and the credit limit", /collection days/i.test(toAsk()) && /credit limit/i.test(toAsk()), toAsk());
+    customer.transport.outbox.length = 0;
+    await say('credit limit 50000 kar do');
+    check('a credit LIMIT request is not answered with the credit-days line', !/hamesha 1|always 1|1 hi fix/i.test(toAsk()), toAsk());
+    check('a customer hears it politely, sent to their sales agent', /sales agent|sales team/i.test(ct.answer((en, hi) => hi || en)), ct.answer((en, hi) => hi || en));
+  }
+
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

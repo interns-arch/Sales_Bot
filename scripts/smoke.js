@@ -9214,6 +9214,41 @@ async function main() {
     }
   }
 
+  // 7 Oct, founder: "if customer/agent give exact part no. then dont ask for
+  // car name model or registration number" — and Anik Sir (an admin) got a
+  // back-in-stock alert for parts he had checked.
+  console.log('\n[104] a part number never brings "which car?"; admins get no back-in-stock alerts');
+  {
+    const { findPart } = require('../src/agent/tools/parts');
+    const hunt104 = require('../src/core/partHunt');
+    const huntWas = hunt104.hunt;
+    hunt104.hunt = async () => ({ status: 'nothing', rounds: [], candidates: [], webCandidates: [] });
+    try {
+      for (const d of ['CTWBSI26P-16 Inch - 10 Set', '16510M65L10', '26310-2F011 oil filter housing']) {
+        const out = JSON.parse(await findPart.invoke({ description: d }, { configurable: { chatId: 'sim-919000001041' } }));
+        check(`"${d}" is searched, not met with "which car?"`, out.result !== 'need_vehicle', JSON.stringify(out).slice(0, 160));
+      }
+      const words = JSON.parse(await findPart.invoke({ description: 'brake pad' }, { configurable: { chatId: 'sim-919000001042' } }));
+      check('...a part in words with no car still asks which car', words.result === 'need_vehicle', JSON.stringify(words).slice(0, 160));
+    } finally {
+      hunt104.hunt = huntWas;
+    }
+
+    const rw = require('../src/core/restockWatch');
+    const inq = require('../src/core/inquiries');
+    const ADMIN = '919000001043';
+    const adminsWas = config.adminNumbers;
+    config.adminNumbers = [...(config.adminNumbers || []), ADMIN];
+    try {
+      inq.record({ item: 'ADMINPART1', partNo: 'ADMINPART1', qty: 2, customer: ADMIN, chatId: 'sim-' + ADMIN, outcome: 'na', available: 0 });
+      const sent = [];
+      await rw.run({ transport: { sendToChat: async (to, text) => { sent.push({ to, text }); return 'wamid.r104'; } } }, { resolve: async (lines) => lines.map(() => ({ source: 'portal', available: 9 })) });
+      check('an admin is not sent "the parts you asked about have come in"', !sent.some((x) => String(x.to).includes(ADMIN)), JSON.stringify(sent).slice(0, 200));
+    } finally {
+      config.adminNumbers = adminsWas;
+    }
+  }
+
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

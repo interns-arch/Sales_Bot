@@ -88,12 +88,14 @@ function listMessage(items, t) {
   );
 }
 
-// Not told: the helpers (they relay other people's questions) and the test
+// Not told: the helpers (they relay other people's questions), the admins, and the test
 // numbers (CREATION_TEST_REQUESTERS — 917004130460 had 355 test enquiries on
 // 6 Oct), plus any in RESTOCK_SKIP_NUMBERS.
 function relayNumbers() {
   const list = (v) => String(v || '').split(/[,\s]+/).map((x) => x.split(':')[0]).filter(Boolean);
-  return [config.escalationNumber, config.voiceEscalationNumber, ...list(process.env.CREATION_TEST_REQUESTERS), ...list(process.env.RESTOCK_SKIP_NUMBERS)]
+  // ADMINS TOO (7 Oct, founder: "why anik sir getting stock msg" — parts he
+  // checked on 12 Sep came back as a "they have come in" alert).
+  return [config.escalationNumber, config.voiceEscalationNumber, ...(config.adminNumbers || []), ...list(process.env.CREATION_TEST_REQUESTERS), ...list(process.env.RESTOCK_SKIP_NUMBERS)]
     .filter(Boolean)
     .map((p) => store.normPhone(p));
 }

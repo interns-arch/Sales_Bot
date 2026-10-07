@@ -189,7 +189,10 @@ const findPart = tool(
     // that fits any car, a car already in their words, or a customer who has
     // said they do not know it.
     const known = vehicle || (ctx.chatId && cars.get(ctx.chatId));
-    if (!known && !carUnknown && !hunt.isNumberQuery(description) && !cars.partFitsAnyCar(description) && !cars.namesACar(description)) {
+    // A part number ANYWHERE in it is enough too ("CTWBSI26P-16 Inch", 7 Oct, live:
+    // Ronak was asked which car for our own wiper codes).
+    const hasNumber = String(description || '').split(/[\s,;/()]+/).some((w) => require('../../core/partish').isPartNumber(w));
+    if (!known && !carUnknown && !hasNumber && !hunt.isNumberQuery(description) && !cars.partFitsAnyCar(description) && !cars.namesACar(description)) {
       // Without the registry (no VAHAN key) a registration number tells us
       // nothing, so it is not asked for.
       const byPlate = require('../../integrations/vahan').enabled();

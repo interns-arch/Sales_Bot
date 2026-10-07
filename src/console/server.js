@@ -426,14 +426,18 @@ function start(bots) {
     if (store.normPhone(config.voiceEscalationNumber) === p) roles.push('voice helper');
     return roles.length ? roles.join(' · ') : 'customer';
   };
+  // STAFF BY THEIR OWN NAME first (7 Oct, founder: Shubham Maurya's chat read
+  // "Miya Ji Motors" — an account opened with his number); then the customer.
   const knownName = (phone) => {
     const p = store.normPhone(phone);
+    const team = (config.creation && config.creation.team) || {};
+    if (team[p]) return team[p];
     const hit = store.customers().find((c) => store.normPhone(c.phone) === p);
     return (hit && hit.name) || '';
   };
   app.get('/api/chats', (req, res) => {
     const rows = chatLog.chats({ limit: Number(req.query.limit) || 200 });
-    res.json({ chats: rows.map((c) => ({ ...c, role: roleOf(c.phone), name: c.name || knownName(c.phone) })) });
+    res.json({ chats: rows.map((c) => ({ ...c, role: roleOf(c.phone), name: ((config.creation && config.creation.team) || {})[store.normPhone(c.phone)] || c.name || knownName(c.phone) })) });
   });
   app.get('/api/chats/:id', (req, res) => {
     const id = req.params.id;

@@ -395,6 +395,11 @@ const config = {
     qrImage: (process.env.PAYMENT_QR_IMAGE || '').trim(),
     // Below this, a balance counts as settled.
     settledBelow: Number(process.env.PAYMENT_SETTLED_BELOW || 1),
+    // ORDER ON CREDIT WHILE THERE IS ROOM (founder, 7 Oct): an amount due does
+    // not hold a new order while the order fits in the credit limit still
+    // free and no bill is past its collection days. CREDIT_ROOM=false holds
+    // on any amount due, as before.
+    creditRoom: String(process.env.CREDIT_ROOM || 'true').toLowerCase() !== 'false',
     // How often held orders are re-checked against the portal's balance, so
     // a payment made straight to the bank releases the order by itself.
     heldCheckMinutes: Number(process.env.HELD_ORDER_CHECK_MINUTES || 15),

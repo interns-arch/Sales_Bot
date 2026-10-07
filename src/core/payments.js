@@ -210,4 +210,48 @@ function readDecision(text) {
   };
 }
 
-module.exports = { dueOf, settled, breakdown, open, forChat, find, save, qr, accountantText, screenshotText, isPaymentShot, readDecision, isAccountant, accountantName, money, requests };
+// ROOM ON CREDIT FOR THIS ORDER (founder, 7 Oct: "if customer A has credit
+// limit of 50000 and collection day has 30 days and he order product of 10000
+// still he has credit limit 40000 left so he can order again until credit
+// limit reached or collection day end"). The portal's own credit control for
+// the account: the limit, what of it is free after their cheques and the
+// orders already punched but not billed, and the bills past their collection
+// days. -> { ok: true, limit, available, orderValue, left }
+//    | { ok: false, why: 'overdue' | 'limit' | 'no limit', … }
+//    | null when it cannot be read (then the order is held, as before).
+async function creditRoom(customer, orderValue) {
+  if (!config.payments.creditRoom || !customer || !customer.buyerId) return null;
+  const cc = await require('../integrations/dealerPortal').creditControl(customer.buyerId).catch(() => null);
+  if (!cc) return null;
+  const n = (v) => (v == null || v === '' ? null : Number(v));
+  const limit = n(cc.credit_limit);
+  const available = n(cc.available_credit_after_pdc);
+  const overdue = n(cc.uncovered_overdue_amount) || 0;
+  const overdueBills = (cc.overdue_invoices || []).length;
+  const value = round2(orderValue || 0);
+  if (!(limit > 0) || available == null) return { ok: false, why: 'no limit', limit, available };
+  // Overdue means NOT COVERED: bills past their days that the customer's
+  // cheques already cover do not count (live, 7 Oct: Kalra Motors had ten
+  // overdue bills, all covered — Rs 0 uncovered — and 1,00,000 free).
+  if (overdue > 0 || cc.credit_days_blocked === true) return { ok: false, why: 'overdue', limit, available, overdue, overdueBills };
+  if (cc.credit_limit_blocked === true || value > available) return { ok: false, why: 'limit', limit, available, orderValue: value };
+  return { ok: true, limit, available, orderValue: value, left: round2(available - value) };
+}
+
+// Why it was held, in a line, when it was the credit and not only the due.
+function roomText(room, t) {
+  if (!room || room.ok) return '';
+  if (room.why === 'limit')
+    return t(
+      `Your credit limit is ${money(room.limit)}; ${money(Math.max(0, room.available))} of it is free, and this order is ${money(room.orderValue)}.`,
+      `Aapki credit limit ${money(room.limit)} hai; usmein ${money(Math.max(0, room.available))} khaali hai, aur ye order ${money(room.orderValue)} ka hai.`,
+    );
+  if (room.why === 'overdue')
+    return t(
+      `A bill is past its collection days${room.overdue ? ' (' + money(room.overdue) + ' overdue)' : ''}.`,
+      `Ek bill collection ke dinon se purana ho gaya hai${room.overdue ? ' (' + money(room.overdue) + ' overdue)' : ''}.`,
+    );
+  return '';
+}
+
+module.exports = { creditRoom, roomText, dueOf, settled, breakdown, open, forChat, find, save, qr, accountantText, screenshotText, isPaymentShot, readDecision, isAccountant, accountantName, money, requests };

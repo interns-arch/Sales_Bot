@@ -6427,6 +6427,22 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       }
       return null;
     }
+    // ROOM ON CREDIT (founder, 7 Oct): something is due, but this order fits in
+    // the credit limit still free and no bill is past its collection days —
+    // it goes ahead, and the due is collected on its days as usual.
+    const orderValue = (order.lines || []).reduce((s, l) => {
+      if (l.source === 'unidentified' || l.source === 'unknown' || l.source === 'unavailable') return s;
+      const qty = Math.min(Number(l.qty) || 0, Number(l.available) > 0 ? Number(l.available) : Number(l.qty) || 0);
+      return s + qty * (Number(l.rate) || Number(l.price) || Number(l.mrp) || 0);
+    }, 0);
+    const room = await payments.creditRoom(customer, orderValue).catch(() => null);
+    if (room && room.ok) {
+      order.creditRoom = room;
+      store.log(this.key, `${order.id}: ${customer.name} owes ${payments.money(due.due)} but the order (${payments.money(room.orderValue)}) fits the credit free (${payments.money(room.available)} of ${payments.money(room.limit)}), nothing overdue - not held`);
+      approvalLog.record({ kind: 'payment', id: 'CREDIT-' + order.id, event: 'on credit', by: 'bot', customer: customer.name, detail: `due ${payments.money(due.due)}; order ${payments.money(room.orderValue)}; free ${payments.money(room.available)} of ${payments.money(room.limit)}; left ${payments.money(room.left)}`, amount: room.orderValue });
+      return null;
+    }
+    if (room) store.log(this.key, `${order.id}: held on credit — ${room.why}${room.why === 'limit' ? ' (order ' + payments.money(room.orderValue) + ', free ' + payments.money(room.available) + ' of ' + payments.money(room.limit) + ')' : room.why === 'overdue' ? ' (' + payments.money(room.overdue || 0) + ' overdue, ' + (room.overdueBills || 0) + ' bill(s))' : ''}`);
     const custChat = opts.customerPhone ? store.normPhone(opts.customerPhone) + '@cloud' : null;
     if (custChat) {
       const ct = lang.for(custChat);
@@ -6452,7 +6468,8 @@ Baaki ${payments.money(due.due)} pay hone tak naya order${opts.agent ? ' (' + op
           );
       try {
         await escalation.ensureWindow(this.transport, store.normPhone(opts.customerPhone), 'Payment due — details follow', customer.name);
-        const id = await this.transport.sendToChat(custChat, text);
+        const why = payments.roomText(room, ct);
+        const id = await this.transport.sendToChat(custChat, why ? text + '\n\n' + why : text);
         this.recordOutgoing(custChat, id, text);
       } catch (e) {
         store.log(this.key, `${order.id}: could not tell ${customer.name} about the due: ${String((e && e.message) || e).slice(0, 80)}`);
@@ -6475,11 +6492,17 @@ Baaki ${payments.money(due.due)} pay hone tak naya order${opts.agent ? ' (' + op
     store.log(this.key, `${order.id} held: ${customer.name} owes ${payments.money(due.due)} (${req.id})`);
     approvalLog.record({ kind: 'payment', id: req.id, event: 'requested', by: 'bot (order ' + order.id + ')', customer: customer.name, phone: req.phone, detail: 'due ' + payments.money(due.due) + ' before ' + order.id, amount: due.due });
     const qrSent = await this.sendPaymentQr(req, due.due);
-    return { req, due: due.due, owed: due.owed, chequeAmount: due.chequeAmount || 0, cheques: due.cheques || [], detail: due, qrSent };
+    return { req, due: due.due, owed: due.owed, chequeAmount: due.chequeAmount || 0, cheques: due.cheques || [], detail: due, qrSent, room };
   }
 
   // A customer's own order held for an earlier balance: said gently.
   gentleDueText(customer, hold, t) {
+    const why = payments.roomText(hold && hold.room, t);
+    const base = this.gentleDueBase(customer, hold, t);
+    return why ? base + '\n\n' + why : base;
+  }
+
+  gentleDueBase(customer, hold, t) {
     const name = customer && customer.name ? customer.name : '';
     if (hold.chequeAmount > 0) {
       return t(

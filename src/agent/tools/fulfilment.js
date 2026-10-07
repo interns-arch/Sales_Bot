@@ -51,12 +51,27 @@ const orderStatus = tool(
   async ({ orderId }, config) => {
     const ctx = contextFrom(config);
     const id = String(orderId || '').trim();
+    const orderMap = require('../../core/orderMap');
     try {
-      if (id) return JSON.stringify(await customerLookup.trackFacts(id));
-      // No order named: their recent ones, so they can say which.
+      if (id) {
+        // "ORD-1101" is the bot's own number: its PORTAL order is looked up,
+        // never portal order 1101 (somebody else's).
+        const m = await orderMap.portalIdFor(id);
+        if (m.botOrderId && !m.portalOrderId) {
+          return JSON.stringify({ botOrderId: m.botOrderId, punched: false, status: m.status, note: 'This order has not been placed on the dealer portal yet (still a cart, held for payment, or waiting for approval) - say so; there is no portal order number yet.' });
+        }
+        const facts = await customerLookup.trackFacts(m.portalOrderId);
+        return JSON.stringify({ ...facts, portalOrderId: m.portalOrderId, botOrderId: m.botOrderId || null, note: 'portalOrderId is THE order number to give them (bills, delivery and tracking go by it); botOrderId is our own reference for the same order.' });
+      }
       const who = await customers.resolve(ctx.phone);
       if (!who || !who.found) return JSON.stringify({ orders: [], why: 'this number has no account, so there are no orders to show' });
-      return JSON.stringify(await customerLookup.orderListFacts(who));
+      const list = await customerLookup.orderListFacts(who);
+      for (const o of (list && list.orders) || []) {
+        const pair = await orderMap.byPortalId(o.orderId).catch(() => null);
+        o.portalOrderId = o.orderId;
+        if (pair) o.botOrderId = pair.botOrderId;
+      }
+      return JSON.stringify(list);
     } catch (e) {
       return JSON.stringify({ error: 'the portal did not answer', askAPerson: true });
     }
@@ -73,7 +88,9 @@ const orderStatus = tool(
 const invoiceStatus = tool(
   async ({ orderId }) => {
     try {
-      return JSON.stringify(await customerLookup.invoiceFacts(String(orderId).trim()));
+      const m = await require('../../core/orderMap').portalIdFor(String(orderId).trim());
+      if (m.botOrderId && !m.portalOrderId) return JSON.stringify({ botOrderId: m.botOrderId, punched: false, note: 'Not placed on the portal yet, so there is no bill.' });
+      return JSON.stringify({ ...(await customerLookup.invoiceFacts(m.portalOrderId)), portalOrderId: m.portalOrderId, botOrderId: m.botOrderId || null });
     } catch (e) {
       return JSON.stringify({ error: 'the portal did not answer', askAPerson: true });
     }
@@ -91,8 +108,10 @@ const invoiceStatus = tool(
 // signature, address and amounts, so an order on another account is refused
 // without saying whose it is.
 const signedBill = tool(
-  async ({ orderId }, config) => {
+  async ({ orderId: asked }, config) => {
     const ctx = contextFrom(config);
+    // An ORD- number is the bot's: its portal order is the one signed for.
+    const orderId = asked ? (await require('../../core/orderMap').portalIdFor(asked)).portalOrderId || asked : asked;
     const bot = config && config.configurable && config.configurable.bot;
     if (!bot || !ctx.chatId) return JSON.stringify({ sent: false, why: 'files cannot be sent in this chat' });
     const portal = require('../../integrations/dealerPortal');

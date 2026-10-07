@@ -443,6 +443,8 @@ async function punch(order, opts = {}) {
   order.status = 'confirmed';
   order.confirmedAt = new Date().toISOString();
   store.save();
+  // The bot's number and the portal's, kept together (core/orderMap).
+  require('./orderMap').record(order).catch(() => false);
 
   const backordered = order.lines.filter((l) => l.source === 'unavailable' || l.partial);
   return {

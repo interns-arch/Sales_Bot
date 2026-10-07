@@ -2179,6 +2179,37 @@ async function handle(bot, m, text, reply, t) {
   // Desk lookups (founder, 14 Sep): where an order is, its challan, bill made
   // or not, the shortage list, one part's history, goods coming in. Before
   // "486 ka bill", which sends the bill PDF: "639 ka bill bana?" asks a question.
+  // THE BOT'S ORDER NUMBER (ORD-1101) means its PORTAL order (core/orderMap,
+  // founder 7 Oct): asked on its own, the desk answers with both numbers and
+  // the order; with "bill", "challan", "signed", "track" the request goes on
+  // with the portal number in its place. Approvals and "recall ORD-…" are
+  // handled before the desk and never reach here.
+  const botRef = require('./orderMap').botIdIn(text);
+  // Only a QUESTION about the order: "ORD-1101", "ORD-1101 status / kahan /
+  // portal number / bill / challan / signed bill". A command naming it
+  // ("cancel ORD-1101", "recall ORD-…", "OK ORD-…") is never taken here.
+  const restOfIt = botRef ? text.replace(new RegExp(botRef, 'i'), ' ').replace(/[^\p{L}\p{N}\s]/gu, ' ').trim() : '';
+  const asksAboutIt =
+    botRef &&
+    !/\b(cancel|cancle|hatao|hata\s*do|delete|remove|band|recall|ok|no|approve|reject|done|punch|confirm)\b/i.test(text) &&
+    (!restOfIt || /\b(status|kahan|kaha|kidhar|number|portal|detail|details|id|kya|batao|bill|invoice|challan|signed|sign|pod|track|dispatch|deliver)\w*/i.test(restOfIt));
+  if (asksAboutIt) {
+    const mp = await require('./orderMap').portalIdFor(botRef);
+    if (!mp.portalOrderId) {
+      return reply(
+        t(
+          `${botRef} is not on the dealer portal yet${mp.status ? ' (' + mp.status + ')' : ''} — it has no portal order number.`,
+          `${botRef} abhi dealer portal pe punch nahi hua${mp.status ? ' (' + mp.status + ')' : ''} — iska portal order number abhi nahi hai.`,
+        ),
+      );
+    }
+    const swapped = text.replace(new RegExp(botRef, 'i'), mp.portalOrderId);
+    if (!/\b(bill|invoice|challan|signed|sign|pod|track|kahan|kaha|status|dispatch|deliver)\w*/i.test(text)) {
+      store.log('sales', m.from + ' asked about ' + botRef + ' = portal order ' + mp.portalOrderId);
+      return reply(t(`${botRef} = portal order *${mp.portalOrderId}*\n`, `${botRef} = portal order *${mp.portalOrderId}*\n`) + (await lookup.orderDetail(mp.portalOrderId, t)));
+    }
+    text = swapped;
+  }
   let desk = lookup.parseDesk(text);
   // Not one of the known phrasings, but it sounds like one: the model sorts it
   // (only when a desk word is in it, and only with a number that is really there).

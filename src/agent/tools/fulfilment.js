@@ -71,6 +71,14 @@ const orderStatus = tool(
         o.portalOrderId = o.orderId;
         if (pair) o.botOrderId = pair.botOrderId;
       }
+      // Their orders not on the portal yet — held for payment, waiting for
+      // their OK, a cart — with every line (founder, 7 Oct: they never
+      // remember ORD-1083).
+      const open = orderMap.openFor({ buyerId: who.buyerId, name: who.name, chatId: ctx.chatId }).map((o) => orderMap.ownOrderFacts(o));
+      if (open.length) {
+        list.notOnPortalYet = open;
+        list.note = 'notOnPortalYet are their orders not placed on the dealer portal yet — tell them each one in full (parts, quantities, what it is waiting on); they have no portal order number yet.';
+      }
       return JSON.stringify(list);
     } catch (e) {
       return JSON.stringify({ error: 'the portal did not answer', askAPerson: true });

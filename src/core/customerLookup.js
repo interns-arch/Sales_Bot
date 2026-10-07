@@ -194,26 +194,39 @@ async function ordersFor(row, t) {
   // picked: "Kalra" also brings Kalra Car Decor's orders.
   const mine = rows.filter((o) => same(o.customer_name, row.name) || same(o.buyer_name, row.name));
   const list = (mine.length ? mine : rows).slice(0, 5);
-  if (!list.length) return t('Nothing on ' + row.name + "'s account yet.", row.name + ' ke naam pe abhi koi order nahi hai.');
-  const lines = list.map(
-    (o) =>
-      '• ' +
-      o.order_id +
-      (o.odoo_so_name ? ' · SO ' + o.odoo_so_name : '') +
-      ' · ' +
-      day(o.order_date) +
-      (Array.isArray(o.lines) && o.lines.length ? ' · ' + o.lines.length + ' item' : '') +
-      ' · ' +
-      where(o, t),
-  );
-  return (
-    t(
-      row.name + ' - last ' + list.length + ' order' + (list.length > 1 ? 's' : '') + ':',
-      row.name + ' ke pichhle ' + list.length + ' order:',
-    ) +
-    '\n' +
-    lines.join('\n')
-  );
+  // NOT ON THE PORTAL YET (founder, 7 Oct): held for payment, waiting for an
+  // OK, a cart — nobody remembers ORD-1083, so they are shown here in full.
+  const orderMap = require('./orderMap');
+  const open = orderMap.openFor({ buyerId: row.id || row.buyerId || null, name: row.name });
+  const openText = open.length
+    ? t(`Not on the portal yet (${open.length}):`, `Abhi portal pe nahi (${open.length}):`) + '\n' + open.map((o) => orderMap.ownOrderText(o, t)).join('\n\n')
+    : '';
+  if (!list.length && !open.length) return t('Nothing on ' + row.name + "'s account yet.", row.name + ' ke naam pe abhi koi order nahi hai.');
+  const lines = [];
+  for (const o of list) {
+    const pair = await orderMap.byPortalId(o.order_id).catch(() => null);
+    lines.push(
+      '• *' +
+        o.order_id +
+        '*' +
+        (pair ? ' (' + pair.botOrderId + ')' : '') +
+        (o.odoo_so_name ? ' · SO ' + o.odoo_so_name : '') +
+        ' · ' +
+        day(o.order_date) +
+        ' · ' +
+        where(o, t),
+    );
+    // Every part in it, with the quantity (and the name when the portal gives one).
+    for (const l of (Array.isArray(o.lines) ? o.lines : []).slice(0, 12)) {
+      const nm = orderMap.cleanName({ name: l.part_name || l.name });
+      lines.push(`   – ${l.part_no}${nm ? ' — ' + nm : ''} × ${Number(l.final_quantity) || Number(l.quantity) || Number(l.requested_qty) || ''}`);
+    }
+    if (Array.isArray(o.lines) && o.lines.length > 12) lines.push(`   – … ${o.lines.length - 12} more`);
+  }
+  const portalText = list.length
+    ? t(row.name + ' - last ' + list.length + ' order' + (list.length > 1 ? 's' : '') + ' on the portal:', row.name + ' ke pichhle ' + list.length + ' order (portal):') + '\n' + lines.join('\n')
+    : '';
+  return [openText, portalText].filter(Boolean).join('\n\n');
 }
 
 async function ledgerFor(row, t) {

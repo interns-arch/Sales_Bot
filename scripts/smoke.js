@@ -8982,7 +8982,7 @@ async function main() {
       customer.transport.outbox.length = 0;
       await customer.transport.injectIncoming({ id: 'wamid.m94-' + Math.random(), from: AG, chatId: 'sim-' + AG, isGroup: false, body: 'ORD-T942 ka status', mediaType: 'text' });
       const toAg2 = customer.transport.outbox.filter((o) => String(o.to).includes(AG)).map((o) => o.text || '').join('\n');
-      check('...one not punched yet is said to have no portal number yet', /punch nahi hua|not on the dealer portal yet/.test(toAg2) && /awaitingPayment/.test(toAg2), toAg2);
+      check('...one not punched yet is said to have no portal number yet', /punch nahi hua|not on the dealer portal yet/.test(toAg2) && /payment ke liye ruka hai|held for payment/.test(toAg2), toAg2);
 
       // ---- the customer asks (the agent's tool) ----
       const ful = require('../src/agent/tools/fulfilment');
@@ -9032,6 +9032,32 @@ async function main() {
     customer.transport.outbox.length = 0;
     await say('nahi');
     check('their NO cancels it, and nothing is punched', o2.status === 'cancelled' && !o2.soNumber && /cancel/i.test(to(CUST)), to(CUST));
+  }
+
+  // Founder, 7 Oct: "agent or customer dont remember ORD-1083 code so if he
+  // want the detail bot must told them about the order with full information".
+  console.log('\n[96] a customer\'s orders, in full, without the order number');
+  {
+    const lookup96 = require('../src/core/customerLookup');
+    const CUST = '919000000961';
+    const held = {
+      id: 'ORD-T961', chatId: 'sim-' + CUST, status: 'awaitingPayment', createdAt: new Date().toISOString(), requestedBy: 'Ronak',
+      portalCustomer: { buyerId: 1, name: 'Mock Customer' },
+      lines: [
+        { item: '13780M75T00', partNo: '13780M75T00', qty: 5, available: 5, rate: 272.8, source: 'portal', _raw: { part_name: 'Air Filter| | Maruti Swift 4th Gen' } },
+        { item: '13780M81R10', partNo: '13780M81R10', qty: 5, available: 0, rate: 263.12, source: 'portal' },
+      ],
+    };
+    store.orders().push(held);
+    const desk = await lookup96.ordersFor({ id: 1, name: 'Mock Customer' }, (en, hi) => hi || en);
+    check('the agent asking a customer\'s orders sees one not on the portal yet, in full: number, what it waits on, who, every part', /ORD-T961/.test(desk) && /payment ke liye ruka hai/.test(desk) && /Ronak/.test(desk) && /13780M75T00 — Air Filter, Maruti Swift 4th Gen × 5 @ ₹273 \(stock mein\)/.test(desk) && /13780M81R10 × 5 @ ₹263 \(on order\)/.test(desk), desk);
+    check('...and the portal\'s orders with their parts', /\(portal\)/.test(desk) && /– /.test(desk), desk);
+    const ful = require('../src/agent/tools/fulfilment');
+    const facts = JSON.parse(await ful.orderStatus.invoke({}, { configurable: { chatId: 'sim-' + CUST, phone: CUST, bot: customer } }));
+    const mineOpen = (facts.notOnPortalYet || []).find((o) => o.botOrderId === 'ORD-T961');
+    check('the customer asking "mera order" gets it too, with every line, without giving the number', mineOpen && mineOpen.lines.length === 2 && mineOpen.lines[0].name === 'Air Filter, Maruti Swift 4th Gen' && /payment/.test(mineOpen.waitingOn), JSON.stringify(facts).slice(0, 500));
+    held.status = 'cancelled';
+    store.save();
   }
 
   console.log(

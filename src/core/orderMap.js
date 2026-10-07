@@ -122,4 +122,71 @@ async function portalIdFor(text) {
   return { portalOrderId: n || null, botOrderId: n ? ((await byPortalId(n)) || {}).botOrderId || null : null };
 }
 
-module.exports = { record, byBotId, byPortalId, portalIdFor, botIdIn };
+// A CUSTOMER'S ORDERS THE PORTAL DOES NOT HAVE YET (founder, 7 Oct: "agent
+// or customer dont remember ORD-1083 code so if he want the detail bot must
+// told them about the order with full information"): held for payment,
+// waiting for an OK, a cart with lines, parts offered with an ETA. Found by
+// the account, else by the name, else by the chat.
+const OPEN = ['draft', 'awaitingPayment', 'approval', 'eta-offered'];
+function openFor({ buyerId = null, name = null, chatId = null } = {}) {
+  const same = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+  return store
+    .orders()
+    .filter((o) => o && OPEN.includes(o.status) && !o.soNumber && (o.lines || []).length)
+    .filter((o) => {
+      const pc = o.portalCustomer || {};
+      if (buyerId && pc.buyerId) return Number(pc.buyerId) === Number(buyerId);
+      if (name && pc.name) return same(pc.name, name);
+      return chatId && o.chatId === chatId;
+    })
+    .slice(-5);
+}
+const cleanName = (l) =>
+  String(l.name || l.partName || (l._raw && l._raw.part_name) || '')
+    .split('|')
+    .map((x) => x.trim())
+    .filter(Boolean)
+    .slice(0, 2)
+    .join(', ');
+// What an order not on the portal waits on, in words. -> [en, hi]
+function stageOf(o) {
+  if (o.status === 'awaitingPayment') return ['held for payment', 'payment ke liye ruka hai'];
+  if (o.status === 'approval')
+    return o.approvalKind === 'self'
+      ? ['waiting for the customer/agent to reply OK', 'customer/agent ke OK ka intezaar']
+      : o.approvalKind === 'loss'
+        ? ['waiting for the final check', 'final check ka intezaar']
+        : ["waiting for the Sales Head's OK", 'Sales Head ke OK ka intezaar'];
+  if (o.status === 'eta-offered') return ['parts on order, ETA offered', 'parts on order, ETA bheja hai'];
+  if (o.status === 'draft') return ['a cart, not confirmed yet', 'cart hai, abhi confirm nahi hua'];
+  return [o.status, o.status];
+}
+// One such order, in full: its number, what it waits on, who, when, every line.
+function ownOrderText(o, t, { internal = true } = {}) {
+  const rs = (v) => '₹' + Math.round(Number(v) || 0).toLocaleString('en-IN');
+  const st = stageOf(o);
+  const when = o.createdAt ? new Date(o.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short' }) : null;
+  const lines = (o.lines || []).map((l, i) => {
+    const rate = Number(l.rate) || Number(l.price) || Number(l.mrp) || 0;
+    const have = Number(l.available) || 0;
+    const stock = l.source === 'unidentified' || l.source === 'unknown' ? t('not on the portal', 'portal pe nahi') : have >= l.qty ? t('in stock', 'stock mein') : have > 0 ? t(`only ${have} in stock`, `sirf ${have} stock mein`) : t('on order', 'on order');
+    const nm = cleanName(l);
+    return `   ${i + 1}. ${l.partNo || l.item}${nm ? ' — ' + nm : ''} × ${l.qty}${rate ? ' @ ' + rs(rate) : ''} (${stock})`;
+  });
+  return [
+    `*${o.id}*${when ? ' · ' + when : ''} · ${t(st[0], st[1])}${internal && o.requestedBy ? ' · ' + t('placed by ', 'lagaya: ') + o.requestedBy : ''}`,
+    ...lines,
+  ].join('\n');
+}
+// For the customer agent: the same, as facts.
+function ownOrderFacts(o) {
+  return {
+    botOrderId: o.id,
+    onPortal: false,
+    waitingOn: stageOf(o)[0],
+    made: o.createdAt || null,
+    lines: (o.lines || []).map((l) => ({ partNo: l.partNo || l.item, name: cleanName(l) || null, qty: l.qty, rate: Number(l.rate) || Number(l.price) || Number(l.mrp) || null, inStock: (Number(l.available) || 0) >= l.qty })),
+  };
+}
+
+module.exports = { record, byBotId, byPortalId, portalIdFor, botIdIn, openFor, ownOrderText, ownOrderFacts, cleanName };

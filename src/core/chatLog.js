@@ -117,10 +117,43 @@ function incoming(bot, m) {
     name: clean(m.chatName || ''),
     group: Boolean(m.isGroup),
     kind: kindOf(m),
-    media: m.mediaBase64 ? keep(Buffer.from(m.mediaBase64, "base64"), m.mediaMime) : null,
+    // NOT KEPT BY DEFAULT (founder, 6 Oct: "store only customer shop photo,
+    // chaque photo, payment screenshot, credit note voice note and there
+    // location. dont store there ladger, invoice, order list, voice note of
+    // order"). A message that is one of those is kept by the handler that
+    // recognises it (keepMedia below), and joined back to this line.
+    media: null,
     mime: m.mediaMime || undefined,
+    id: m.id || undefined,
     text: clean(m.body),
   });
+}
+
+// ONE OF THE KINDS WORTH KEEPING, recognised by its handler: the shop photo
+// the account form took, a cheque photo, a payment screenshot, a credit note
+// voice note. `label` names it ("shop photo", "cheque", …). Kept once.
+const keptIds = new Set();
+function keepMedia(m, label) {
+  if (!m || !m.mediaBase64) return null;
+  if (m.id && keptIds.has(m.id)) return null;
+  const name = keep(Buffer.from(m.mediaBase64, 'base64'), m.mediaMime);
+  if (!name) return null;
+  if (m.id) keptIds.add(m.id);
+  write({
+    at: new Date().toISOString(),
+    bot: 'customer',
+    dir: 'in',
+    chatId: String(m.chatId || m.from || ''),
+    phone: digits(m.from),
+    group: Boolean(m.isGroup),
+    kind: kindOf(m),
+    media: name,
+    mime: m.mediaMime || undefined,
+    keptFor: String(label || 'kept'),
+    ref: m.id || undefined,
+    text: '',
+  });
+  return name;
 }
 
 // A message the bot sent. `to` is a chat id or a number, as the transports use.
@@ -133,7 +166,10 @@ function outgoing(bot, to, text, kind, wamid, media) {
     phone: digits(to),
     group: String(to || '').indexOf('@g.us') >= 0,
     kind: kind || 'text',
-    media: media && media.buffer ? keep(media.buffer, media.mime) : null,
+    // What the bot sends (ledgers, invoices, QR codes, product photos, the
+    // photos it forwards) is not kept: the originals worth keeping are kept
+    // when they come in (keepMedia).
+    media: null,
     mime: (media && media.mime) || undefined,
     text: clean(text),
     wamid: wamid && typeof wamid === 'string' ? wamid : undefined,
@@ -185,7 +221,16 @@ function tail(bytes = TAIL_BYTES) {
       } catch (e) {}
     }
   }
-  return out;
+  // A kept photo / voice note joins the message it came with (keepMedia).
+  const byId = new Map();
+  for (const e of out) if (e.dir === 'in' && e.id && !e.keptFor) byId.set(e.id, e);
+  return out.filter((e) => {
+    if (!e.keptFor || !e.ref || !byId.has(e.ref)) return true;
+    const orig = byId.get(e.ref);
+    orig.media = e.media;
+    orig.keptFor = e.keptFor;
+    return false;
+  });
 }
 
 function keyOf(e) {
@@ -219,4 +264,4 @@ function messages(id, { limit = 400 } = {}) {
   return rows.slice(-limit);
 }
 
-module.exports = { incoming, outgoing, note, chats, messages, _file: file, _tail: tail, _mediaDir: mediaDir };
+module.exports = { incoming, outgoing, note, chats, messages, keepMedia, _file: file, _tail: tail, _mediaDir: mediaDir };

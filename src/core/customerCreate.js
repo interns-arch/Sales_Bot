@@ -516,6 +516,7 @@ async function takeEarlyShopPhoto(chatId, m) {
   takeStampedGps(form, look);
   form.answers.shopPhoto = { mime: m.mediaMime, bytes: m.mediaBase64.length };
   form._photo = m.mediaBase64;
+  require('./chatLog').keepMedia(m, 'shop photo'); // one of the kinds kept (6 Oct)
   form.at = Date.now();
   open.set(chatId, form);
   store.log('create', `${chatId}: shop photo taken early, at ${(fieldAt(form.idx) || {}).key}${form.answers.lat !== undefined ? ' (with its location)' : ''}`);
@@ -530,6 +531,7 @@ function keepExtraPhoto(chatId, m) {
   const form = pending(chatId);
   if (!form || !m || !m.mediaBase64) return 0;
   form._extra = [...(form._extra || []), { b64: m.mediaBase64, mime: m.mediaMime || 'image/jpeg' }].slice(-3);
+  require('./chatLog').keepMedia(m, 'customer creation');
   form.at = Date.now();
   open.set(chatId, form);
   store.log('create', `${chatId}: extra photo kept with the form (${form._extra.length})`);
@@ -544,6 +546,7 @@ function holdLoosePhoto(chatId, m) {
   if (!chatId || !m || !m.mediaBase64) return 0;
   const was = loose.get(chatId);
   const list = [...((was && was.photos) || []), { b64: m.mediaBase64, mime: m.mediaMime || 'image/jpeg' }].slice(-3);
+  require('./chatLog').keepMedia(m, 'customer creation');
   loose.set(chatId, { at: Date.now(), photos: list });
   return list.length;
 }
@@ -648,6 +651,10 @@ function fieldWants(field, form) {
 async function answer(chatId, m, text, t) {
   const form = pending(chatId);
   if (!form) return null;
+  // EVERYTHING SENT FOR A NEW CUSTOMER IS KEPT (founder, 7 Oct: "also store all
+  // customer creation information") — shop photo, visiting card, GST
+  // certificate, any photo or file sent while the account form is open.
+  if (m && m.mediaBase64 && !/^(ptt|audio)$/i.test(String(m.mediaType || ''))) require('./chatLog').keepMedia(m, 'customer creation');
   const field = fieldAt(form.idx);
   if (!field) return null;
 
@@ -872,11 +879,12 @@ async function answer(chatId, m, text, t) {
     if (look && look.bannerText) form.answers.bannerText = look.bannerText;
 
     // The bytes are NOT kept in state.json: it is rewritten whole on every
-    // save and a photo in it would be copied on every write. chatLog already
-    // stored this image on disk when it arrived; the approver is sent the
+    // save and a photo in it would be copied on every write. It is kept on
+    // disk, as a shop photo (chatLog.keepMedia); the approver is sent the
     // picture itself, which is what they actually look at.
     form.answers.shopPhoto = { mime: m.mediaMime, bytes: m.mediaBase64.length };
     form._photo = m.mediaBase64;
+    require('./chatLog').keepMedia(m, 'shop photo');
 
     // THE CAMERA MAY HAVE ANSWERED THE NEXT QUESTION ALREADY. A photo taken
     // at the shop often carries a GPS fix, and when it does, asking for a

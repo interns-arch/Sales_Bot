@@ -8902,6 +8902,98 @@ async function main() {
     }
   }
 
+  // Founder, 7 Oct: keep only the shop photo, cheque photo, payment screenshot
+  // and credit-note voice note — not ledgers, invoices, order lists, order voice notes.
+  console.log('\n[110] only the kinds worth keeping are stored on disk');
+  {
+    const cl = require('../src/core/chatLog');
+    const fs110 = require('fs');
+    const count = () => { try { return fs110.readdirSync(cl._mediaDir()).length; } catch (_) { return 0; } };
+    const before = count();
+    const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64');
+    const order = { id: 'wamid.k110a', from: '919811001100', chatId: 'sim-919811001100', mediaBase64: JPG, mediaMime: 'image/jpeg', mediaType: 'image', body: 'order list' };
+    cl.incoming('customer', order);
+    cl.outgoing('customer', '919811001100', '[file] ledger.pdf', 'file', 'wamid.k110b', { buffer: Buffer.from('%PDF-1.4'), mime: 'application/pdf' });
+    check('an order-list photo coming in and a ledger PDF going out are not stored', count() === before, String(count() - before));
+    const shop = { id: 'wamid.k110c', from: '919811001100', chatId: 'sim-919811001100', mediaBase64: JPG, mediaMime: 'image/jpeg', mediaType: 'image', body: '' };
+    cl.incoming('customer', shop);
+    cl.keepMedia(shop, 'shop photo');
+    cl.keepMedia(shop, 'shop photo');
+    check('a shop photo is stored, once', count() === before + 1, String(count() - before));
+    const msgs = cl.messages('919811001100');
+    const row = msgs.find((e) => e.id === 'wamid.k110c');
+    check('...and shown on the message it came with, labelled', row && row.media && row.keptFor === 'shop photo' && !msgs.some((e) => e.keptFor && e.ref === 'wamid.k110c' && e !== row), JSON.stringify(row));
+  }
+
+  // Founder, 7 Oct: "bot must store on order punch bot order id and dealer
+  // portal order id both are mapped. and give dealer portal order id when
+  // customer/agent ask for".
+  console.log('\n[94] the bot\'s order number and the portal\'s, kept together, and the portal\'s given when asked');
+  {
+    const om = require('../src/core/orderMap');
+    const kbdb = require('../src/core/kb/db');
+    const AG = '919000000941';
+    const CUST = '919000000942';
+    config.salesTeamNumbers.push(AG);
+    const teamWas = { ...config.creation.team };
+    config.creation.team[AG] = 'Map Agent';
+    const dbUrlWas = config.kb.databaseUrl;
+    const rows = [];
+    try {
+      // ---- the punch writes the pair, to the database too ----
+      config.kb.databaseUrl = 'postgres://stand-in/test';
+      kbdb._setPoolForTests({
+        async query(text, params) {
+          if (/^\s*INSERT INTO bot_order_map/i.test(text)) rows.push(params);
+          return { rows: [] };
+        },
+        on() {},
+      });
+      portal.setMockStock([{ part_no: 'BP-1001', name: 'Brake Pad', quantity: 40, price: 450, mrp: 600, vendor: 'Northend' }]);
+      const order = {
+        id: 'ORD-T941', chatId: 'sim-' + CUST, status: 'draft', createdAt: new Date().toISOString(),
+        portalCustomer: { buyerId: 1, branchId: 23, name: 'Mock Customer', canConfirm: true, canAnalyze: true },
+        lines: [{ item: 'BP-1001', partNo: 'BP-1001', qty: 1, available: 40, source: 'portal', price: 450, vendors: [{ name: 'Northend', dealerId: 23, qty: 40, price: 450, mrp: 600 }] }],
+      };
+      store.orders().push(order);
+      const res = await require('../src/core/orders').confirm(order);
+      await new Promise((r) => setTimeout(r, 20));
+      check('a punched order keeps both numbers: ORD-T941 and the portal\'s', Boolean(res.soNumber) && order.soNumber === res.soNumber, JSON.stringify(res).slice(0, 200));
+      check('...and the pair is written to the database table bot_order_map', rows.some((p) => p[0] === 'ORD-T941' && p[1] === String(res.soNumber)), JSON.stringify(rows));
+      kbdb._setPoolForTests(null);
+      config.kb.databaseUrl = '';
+      const portalId = String(order.soNumber);
+
+      const byBot = await om.portalIdFor('ORD-T941');
+      check('"ORD-T941" means its portal order, never portal order 941', byBot.portalOrderId === portalId && byBot.botOrderId === 'ORD-T941', JSON.stringify(byBot));
+      const byPortal = await om.portalIdFor(portalId);
+      check('...and the portal number finds the bot\'s', byPortal.botOrderId === 'ORD-T941', JSON.stringify(byPortal));
+
+      // ---- an agent asks ----
+      customer.transport.outbox.length = 0;
+      await customer.transport.injectIncoming({ id: 'wamid.m94-' + Math.random(), from: AG, chatId: 'sim-' + AG, isGroup: false, body: 'ORD-T941', mediaType: 'text' });
+      const toAg = customer.transport.outbox.filter((o) => String(o.to).includes(AG)).map((o) => o.text || '').join('\n');
+      check('an agent asking "ORD-T941" gets the portal order number and the order', new RegExp('ORD-T941 = portal order \\*' + portalId + '\\*').test(toAg), toAg.slice(0, 300));
+      store.orders().push({ id: 'ORD-T942', chatId: 'sim-' + CUST, status: 'awaitingPayment', lines: [], createdAt: new Date().toISOString() });
+      customer.transport.outbox.length = 0;
+      await customer.transport.injectIncoming({ id: 'wamid.m94-' + Math.random(), from: AG, chatId: 'sim-' + AG, isGroup: false, body: 'ORD-T942 ka status', mediaType: 'text' });
+      const toAg2 = customer.transport.outbox.filter((o) => String(o.to).includes(AG)).map((o) => o.text || '').join('\n');
+      check('...one not punched yet is said to have no portal number yet', /punch nahi hua|not on the dealer portal yet/.test(toAg2) && /awaitingPayment/.test(toAg2), toAg2);
+
+      // ---- the customer asks (the agent's tool) ----
+      const ful = require('../src/agent/tools/fulfilment');
+      const facts = JSON.parse(await ful.orderStatus.invoke({ orderId: 'ORD-T941' }, { configurable: { chatId: 'sim-' + CUST, phone: CUST, bot: customer } }));
+      check('the customer\'s order status for "ORD-T941" is the portal order\'s, with both numbers', facts.portalOrderId === portalId && facts.botOrderId === 'ORD-T941' && String(facts.orderId) === portalId, JSON.stringify(facts).slice(0, 300));
+      const notYet = JSON.parse(await ful.orderStatus.invoke({ orderId: 'ORD-T942' }, { configurable: { chatId: 'sim-' + CUST, phone: CUST, bot: customer } }));
+      check('...and an order not on the portal yet says so, with no number made up', notYet.punched === false && !notYet.portalOrderId, JSON.stringify(notYet));
+    } finally {
+      kbdb._setPoolForTests(null);
+      config.kb.databaseUrl = dbUrlWas;
+      config.creation.team = teamWas;
+      config.salesTeamNumbers.splice(config.salesTeamNumbers.indexOf(AG), 1);
+    }
+  }
+
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

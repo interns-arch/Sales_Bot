@@ -3110,6 +3110,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       }
       voice = { base64: m.mediaBase64, mime: m.mediaMime || 'audio/ogg' };
       text = heard || '';
+      require('../core/chatLog').keepMedia(m, 'credit note voice note'); // one of the kinds kept (6 Oct)
     }
 
     // ---- the form in progress ----
@@ -3541,6 +3542,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   // from the photo reader when it sees a payment document (pipeline/media).
   async chequeFromAgent(m, photo, caption, reply, t) {
     const chq = require('../core/chequeSubmissions');
+    require('../core/chatLog').keepMedia(m, 'cheque'); // one of the kinds kept (6 Oct)
     let row = null;
     const key = caption ? salesOrder.findKeyIn(caption) || salesOrder.readCustomerKey(caption) : null;
     if (key) {
@@ -6530,6 +6532,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     if (!attachment || attachment.kind !== 'photo' || m.groupId) return null;
     const reminder = require('../core/collectionReminders').reminderFor(m.from);
     if (!payments.isPaymentShot(attachment, caption, Boolean(reminder))) return null;
+    require('../core/chatLog').keepMedia(m, 'payment screenshot'); // one of the kinds kept (6 Oct)
     const photos = attachment.photos && attachment.photos.length ? attachment.photos : m.mediaBase64 ? [{ base64: m.mediaBase64, mime: m.mediaMime || 'image/jpeg' }] : [];
     if (!photos.length) return null;
     const who = await customers.resolve(m.from).catch(() => null);

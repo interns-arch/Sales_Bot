@@ -10544,6 +10544,48 @@ async function main() {
       am131._reset();
     }
   }
+  // 8 Oct, live (Shubham Maurya): a salesman's order with only an ETA part —
+  // "SO nahi banaya" — and nothing went to the purchase bot.
+  console.log('\n[132] a salesman\'s order with nothing in stock goes to the purchase bot for an ETA');
+  {
+    const ph = require('../src/integrations/procureHub');
+    const so = require('../src/core/salesOrder');
+    const calls = [];
+    ph._setMock(async (method, p, body) => {
+      calls.push({ method, p, body });
+      if (method === 'POST' && p === '/api/advance-orders') return { id: 777, status: 'asking', lines: body.lines.map((l, i) => ({ id: 7770 + i, part_number: String(l.part_number).toUpperCase(), qty: l.qty, status: 'asking' })) };
+      return { id: 777, status: 'asking', lines: [] };
+    });
+    const S = '919000001321';
+    config.salesTeamNumbers.push(S);
+    const wasOn = config.dealerPortal.confirmEnabled;
+    const selfWas = config.dealerPortal.selfConfirm;
+    config.dealerPortal.confirmEnabled = true;
+    portal.setMockStock([{ part_no: '45201M76T01', name: 'Tie Rod End', quantity: 0, price: 1953, mrp: 2170, vendor: 'K' }]);
+    portal.setMockCustomers([{ id: 8366, name: 'Testwala Motors', phone: '9122781913', home_branch_dealer: 23 }]);
+    so._resetDirectory();
+    const say = async (body) => {
+      customer.transport.outbox.length = 0;
+      await dm(customer, S, body);
+      return sent(customer);
+    };
+    try {
+      await say('Testwala Motors ka SO bana do' + String.fromCharCode(10) + '45201M76T01 1');
+      await say('haan');
+      markAsked('sim-' + S);
+      const out = await say('haan');
+      const create = calls.find((c) => c.method === 'POST' && c.p === '/api/advance-orders');
+      check('the out-of-stock part goes to the purchase bot (ProcureHub) for an ETA', Boolean(create) && create.body.lines.some((l) => /45201M76T01/i.test(l.part_number)), JSON.stringify(calls.map((c) => c.p)) + ' || ' + out);
+      const toS = customer.transport.outbox.filter((o) => String(o.to).includes(S)).map((o) => o.text || '').join(String.fromCharCode(10));
+      check('...the salesman is told no SO was made, and that the purchase bot was asked — in HIS chat, not the escalation number', /SO nahi banaya|no SO was made/.test(toS) && /Purchase bot|purchase bot/.test(toS) && !customer.transport.outbox.some((o) => /917004130460/.test(String(o.to)) && /Purchase bot/i.test(o.text || '')), toS);
+    } finally {
+      ph._setMock(null);
+      config.dealerPortal.confirmEnabled = wasOn;
+      config.dealerPortal.selfConfirm = selfWas;
+      portal.setMockStock([]);
+      portal.setMockCustomers([]);
+    }
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

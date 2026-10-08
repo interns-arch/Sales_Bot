@@ -2385,6 +2385,16 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
           // there is punched). The list stays open.
           if (result.nothingInStock) {
             const names = (result.skipped || []).map((l) => l.requested || l.item).join(', ');
+            // TO THE PURCHASE BOT FOR AN ETA (8 Oct, live, Shubham Maurya:
+            // 45201M76T01 for Customer Testing — "SO nahi banaya", and nothing
+            // went to 30414). The same step the approval path takes.
+            if (etaAsk.enabled()) this.markPlacedBy(order, m);
+            const offered = etaAsk.enabled() ? await this.offerEta(order, { skipped: result.skipped || order.lines, short: [] }, null).catch(() => null) : null;
+            if (offered && offered.viaPurchase) {
+              // The purchase-bot step has told this chat what it asked (📦 …).
+              order.status = 'eta-offered';
+              store.save();
+            }
             return reply(
               t(
                 `None of these is in stock right now, so no SO was made: ${names}.`,
@@ -2453,6 +2463,13 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
             order,
             customerName: forCustomer ? forCustomer.name : null,
           });
+          // What could not go in — not in stock, or the rest of a short line —
+          // to the purchase bot for an ETA, as on the approval path (it tells
+          // this chat what it asked).
+          if (etaAsk.enabled() && ((result.skipped || []).length || (result.short || []).length)) {
+            this.markPlacedBy(order, m);
+            await this.offerEta(order, result, soNumber).catch(() => null);
+          }
           return true;
         } catch (e) {
           store.log(this.key, 'confirm failed: ' + e.message);
@@ -7593,6 +7610,21 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
   // Offer the parts that could not be punched to the customer, with their ETA
   // (core/advanceOrders). With no customer number on a salesman's order, the
   // salesman is asked instead. The salesman hears either way.
+  // The salesman placing it from this chat, on the order, so the purchase
+  // bot's answer comes back to HIM (core/etaAsk agentFor) — not to the
+  // escalation number (8 Oct: Shubham's order's ETA went to 70041 30460).
+  markPlacedBy(order, m) {
+    if (order.requestedBy || !salesOrder.isSalesPerson(m.from)) return;
+    let name = null;
+    try {
+      name = require('../core/staffDirectory').whoIsSync(m.from).name || null;
+    } catch (_) {
+      name = null;
+    }
+    order.requestedBy = name || '+' + store.normPhone(m.from);
+    order.chatId = order.chatId || m.chatId;
+  }
+
   async offerEta(order, res, so) {
     // THROUGH THE PURCHASE BOT (founder, 8 Oct): the list goes to ProcureHub
     // (+91 92170 30414) for "in how many days", its answer to the agent, and

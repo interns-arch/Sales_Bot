@@ -66,6 +66,11 @@ const RE_FOR = new RegExp(
   'i',
 );
 const RE_KE_LIYE = /^([^\n]{2,60}?)\s+ke\s+liye\b([\s\S]*)$/i;
+// "order karna hai National trading company", "mujhe order karna hai Kalra
+// Motors" — the verb first, the customer after (8 Oct, live, Mukesh Bhagat:
+// this read as nothing, no customer was picked, and his photo of parts was
+// answered as his own enquiry). Weak: only a real customer counts.
+const RE_ORDER_KARNA = /^(?:(?:mujhe|mujhko|muje|mujha|hame|hume|humein|hamein)\s+)?(?:order|so)\s+(?:karna|krna|lagana|lgana|punch\s+karna|banana|bnana|dena)\s+(?:hai|h|ha|he|hain)\s+(?:for\s+|ka\s+)?([^\n:,]{2,60}?)\s*(?:[:,\n]([\s\S]*))?$/i;
 // "punch this order", "ye order punch kr do", "punch this order and give me
 // order id" - an order with no customer named in it.
 const PUNCH_THIS =
@@ -73,7 +78,7 @@ const PUNCH_THIS =
 // "Kalra ka order kab aayega" asks about an order; it does not place one.
 const STATUS = /\b(kab|status|kahan|kaha|aaya|aayega|aya|dispatch|deliver|delivery|track|pahuncha|bheja|gaya)\b/i;
 const LEAD =
-  /^\s*[:,-]?\s*(?:punch\s*kar\s*do|punch\s*karo|punch|bana\s*do|banao|bana|laga\s*do|lagao|daal\s*do|dalo|kar\s*do|karo|please|pls|plz|bhai|sir|ji)?\s*[:,-]?\s*/i;
+  /^\s*[:,-]?\s*(?:karna\s*(?:hai|h|ha|he)|krna\s*(?:hai|h|ha)|punch\s*kar\s*do|punch\s*karo|punch|bana\s*do|banao|bana|laga\s*do|lagao|daal\s*do|dalo|kar\s*do|karo|please|pls|plz|bhai|sir|ji)?\s*[:,-]?\s*/i;
 
 function cleanItems(rest) {
   let s = String(rest || '');
@@ -110,6 +115,10 @@ function parseOrderFor(text) {
   else if ((m = t.match(RE_KE_LIYE))) {
     [, name, rest] = m;
     weak = true;
+  } else if ((m = t.match(RE_ORDER_KARNA))) {
+    [, name, rest] = m;
+    // "order karna hai brake pad" names a part, not a customer.
+    weak = /\b(pad|pads|filter|plate|shocker|absorber|bumper|lamp|light|clutch|brake|oil|belt|bearing|mirror|glass|wiper|horn|bulb|kit|assy|arm|coil|part|parts|tyre|battery|mat|cover|seat)\b/i.test(name);
   } else return null;
   name = cleanName(name);
   if (name.length < 2 || PART_LIKE.test(name)) return null;

@@ -10004,6 +10004,41 @@ async function main() {
       portal.setMockStock([]);
     }
   }
+  // 8 Oct, live, Mukesh Bhagat: "order karna hai National trading company",
+  // then a photo of parts — no customer was picked, and the parts were
+  // answered as his own enquiry.
+  console.log('\n[119] staff: "order karna hai <customer>" picks the customer, and the parts after it are that customer\'s order');
+  {
+    const so119 = require('../src/core/salesOrder');
+    check('"order karna hai National trading company" names the customer', so119.parseOrderFor('order karna hai National trading company').customer === 'National trading company' && !so119.parseOrderFor('order karna hai National trading company').weak);
+    check('"order karna hai brake pad" is not taken as a customer', so119.parseOrderFor('order karna hai brake pad').weak === true);
+    check('"X ka order karna hai" carries no "karna hai" as parts', so119.parseOrderFor('National trading company ka order karna hai').items === null);
+    check('"Customer ka 10-digit mobile number" is not an invented figure', require('../src/agent/staff')._inventedFigure('Customer ka 10-digit mobile number bhejiye', [], 'x') === null);
+    const S119 = '919000000219';
+    config.salesTeamNumbers.push(S119);
+    const selfWas = config.dealerPortal.selfConfirm;
+    portal.setMockStock([{ part_no: '54500C7000', name: 'SUSPENSION ARM | I20 ELITE', quantity: 5, price: 900, mrp: 1000, vendor: 'K' }]);
+    portal.setMockCustomers([{ id: 9119, name: 'National Trading Company', home_branch_dealer: 23, address: 'Delhi (IN)', group_name: '' }]);
+    so119._resetDirectory();
+    const say = async (body) => {
+      customer.transport.outbox.length = 0;
+      await dm(customer, S119, body);
+      return sent(customer);
+    };
+    try {
+      const a = await say('order karna hai National trading company');
+      check('...the salesman is shown National Trading Company and asked to confirm', /National Trading Company/.test(a) && /isi customer ke liye|this customer/i.test(a), a);
+      await say('haan');
+      await say('54500C7000 2');
+      const d = orders.findDraft('sim-' + S119);
+      check('...the parts become National Trading Company\'s draft (buyer 9119), not his own number', !!d && !!d.portalCustomer && d.portalCustomer.buyerId === 9119, JSON.stringify(d && d.portalCustomer));
+    } finally {
+      orders.clearDraft && orders.clearDraft('sim-' + S119);
+      config.dealerPortal.selfConfirm = selfWas;
+      portal.setMockStock([]);
+      portal.setMockCustomers([]);
+    }
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

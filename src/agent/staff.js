@@ -312,6 +312,10 @@ function inventedFigure(reply, deskSaid, asked) {
     const tok = raw.replace(/[,]/g, '').replace(/[.-]+$/, '');
     if (!tok) continue;
     if (/^\d+$/.test(tok) && Number(tok) <= 12) continue;
+    // "10-digit mobile number", "7 din" — a count of something, not a figure
+    // (8 Oct, live: "Customer ka 10-digit mobile number" was refused, and
+    // Mukesh Bhagat was never asked whose order it was).
+    if (/^\d{1,2}-?(DIGIT|DIGITS|DIN|DAY|DAYS|ANK)$/.test(tok)) continue;
     if (!seen.includes(tok.replace(/\s/g, ''))) return tok;
   }
   return null;

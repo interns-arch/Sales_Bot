@@ -866,10 +866,17 @@ class CustomerBot {
       store.log(this.key, `${m.from}: account form paused for a discount request: "${String(m.body || '').slice(0, 60)}"`);
       customerCreate.pause(m.chatId);
     }
-    if (customerCreate.pending(m.chatId)) {
+    // A YES OR NO TO "ORDER MEIN DAAL DOON?" is the order's, not the form's
+    // (8 Oct, live, Alam: his "YES" to the parts he had just sent was read by
+    // an open account form, which asked for the customer's number again).
+    const yesForOrder = Boolean(voiceOrder.get(m.chatId)) && !m.hasMedia && (NEAR_YES.test(String(m.body || '').trim()) || NEAR_NO.test(String(m.body || '').trim()));
+    if (customerCreate.pending(m.chatId) && !yesForOrder) {
       const said = String((m.body || '')).trim();
       const step = await customerCreate.answer(m.chatId, m, said, t);
       if (step && step.done) return this.finishNewCustomer(m, step.form, reply, t);
+      // The customer's number is already a customer: the form is closed and
+      // the agent is ordering for THAT customer now (8 Oct, live, Alam).
+      if (step && step.existing && salesOrder.isSalesPerson(m.from)) return this.orderForExisting(m, step, reply, t);
       // The GSTIN would not verify. The customer is off the form; the Sales
       // Heads get to decide whether this account is opened by hand.
       if (step && step.review) return this.reviewNewCustomer(m, step, reply, t);
@@ -7803,6 +7810,37 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
 
     store.log(this.key, `chat reply: "${out.text.slice(0, 60)}"`);
     return reply(out.text);
+  }
+
+  // A NEW-ACCOUNT FORM THAT TURNED OUT TO BE AN EXISTING CUSTOMER (8 Oct,
+  // live, Alam: SAI CAR ACCESSORIES' number, refused "send a different one"
+  // while he only wanted their order). That customer is picked — as if he had
+  // named them — and any parts he sent meanwhile go on their order.
+  async orderForExisting(m, step, reply, t) {
+    let rows = await salesOrder.findByKey({ phone: step.existing.phone }).catch(() => []);
+    if (!rows || !rows.length) return reply(step.reply);
+    // The account the duplicate check named, when the number finds several.
+    const named = String(step.existing.name || '').trim().toLowerCase();
+    const same = named ? rows.filter((r) => String(r.name || '').trim().toLowerCase() === named) : [];
+    if (same.length === 1) rows = same;
+    salesOrder.start(m.chatId, rows.slice(0, 5), salesOrder.takeItems(m.chatId));
+    store.log(this.key, `${m.from}: form closed — ${rows[0].name} is already a customer; ordering for them`);
+    if (rows.length === 1) {
+      const picked = await salesOrder.choose(m.chatId, 0).catch(() => null);
+      const name = (picked && picked.customer && picked.customer.name) || rows[0].name;
+      if (picked && picked.items) {
+        await reply(step.reply);
+        const lines = require('../core/ai').parseLinesBlock(picked.items) || [];
+        if (lines.length) return this.processOrderLines(m, lines, reply, t(`Order for ${name}:`, `${name} ka order:`));
+      }
+      return reply(
+        [
+          step.reply,
+          t(`Ordering for *${name}* now — send the part numbers and quantities.`, `Ab order *${name}* ke liye — part number aur quantity bhejiye.`),
+        ].join('\n\n'),
+      );
+    }
+    return reply([step.reply, t('Which one?', 'Kaunsa wala?'), rows.slice(0, 5).map((r, i) => `${i + 1}. ${r.name}`).join('\n')].join('\n\n'));
   }
 
   // ONE ANSWER TO "KAUNSA PART?" (core/choiceQueue): the part picked goes in

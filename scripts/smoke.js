@@ -6169,9 +6169,13 @@ async function main() {
     const openOther = cc66.start(CHO, '919873261929', t66, { forSomeoneElse: true });
     check('opening one for someone else asks whose it is first', /[Kk]iska account/.test(openOther));
     portal66._setMockDuplicates([{ phone: '919999888777', name: 'Already Here' }]);
-    check('...and a number already on the portal is refused there too',
-      /pehle se hamare paas registered/i.test((await cc66.answer(CHO, {}, '9999888777', t66)).reply));
+    // 8 Oct, live (Alam): an agent giving a number that is already a customer
+    // wants that customer's order, not "send a different one" — the form closes.
+    const dupStep = await cc66.answer(CHO, {}, '9999888777', t66);
+    check('...and a number already on the portal is that customer: no new account, the form closes, the customer is handed on',
+      /Already Here pehle se hamara customer hai/i.test(dupStep.reply) && dupStep.closed === true && dupStep.existing && dupStep.existing.phone === '919999888777' && !cc66.pending(CHO), JSON.stringify(dupStep && { r: dupStep.reply, e: dupStep.existing }));
     portal66._setMockDuplicates([]);
+    cc66.start(CHO, '919873261929', t66, { forSomeoneElse: true });
     const afterNum = await cc66.answer(CHO, {}, '9812345678', t66);
     check('...then it carries on to the GST number', /GST number/i.test(afterNum.reply));
     const oAns = cc66.pending(CHO).answers;
@@ -10164,6 +10168,50 @@ async function main() {
     check('MRP only, x3: per piece and total', av.priceOf({ qty: 3, mrp: 500 }) === ' — MRP Rs.500/pc · 3 pcs = Rs.1,500');
     check('the grouped list shows the total too', /→ \*₹1,202\*\/pc · total \*₹12,020\*/.test(av.groupedList([{ partNo: 'X1', qty: 10, rate: 1202, mrp: 1500, discountPercent: 20, pricedForCustomer: true, source: 'portal' }], 'x').text));
     check('the staff agent may repeat the desk\'s total', require('../src/agent/staff')._inventedFigure('544569100110C7 x10 — Rs.1202/pc · 10 pcs = Rs.12,020', ['544569100110C7 x10 — Rs.1202/pc (MRP Rs.1500 - 20% discount) · 10 pcs = Rs.12,020 - hai'], 'x') === null);
+  }
+  // 8 Oct, live (Alam): an open account form ate his "YES" to the parts he had
+  // just sent, and refused SAI CAR ACCESSORIES' number four times.
+  console.log('\n[125] an open account form never holds an agent\'s order hostage');
+  {
+    const cc = require('../src/core/customerCreate');
+    const vo = require('../src/core/voiceOrder');
+    const S = '919000001251';
+    config.salesTeamNumbers.push(S);
+    const chat = 'sim-' + S;
+    cc.cancel(chat);
+    cc.start(chat, S, (en, hi) => hi || en, { forSomeoneElse: true });
+    portal.setMockStock([{ part_no: '544569100110C7', name: 'Cover', quantity: 20, price: 1202, mrp: 1500, vendor: 'K' }]);
+    portal.setMockCustomers([{ id: 7712, name: 'SAI CAR ACCESSORIES', phone: '9899657278', home_branch_dealer: 23 }]);
+    portal._setMockDuplicates([{ phone: '919899657278', name: 'SAI CAR ACCESSORIES' }]);
+    const say = async (body) => {
+      customer.transport.outbox.length = 0;
+      await dm(customer, S, body);
+      return sent(customer);
+    };
+    try {
+      check('the form is open, asking for the customer\'s number', Boolean(cc.pending(chat)));
+      const a = await say('9899657278');
+      check('the customer\'s number that is already a customer closes the form', !cc.pending(chat), a);
+      check('...says so, and the agent is now ordering for SAI CAR ACCESSORIES', /SAI CAR ACCESSORIES pehle se hamara customer hai/.test(a) && /Ab order \*SAI CAR ACCESSORIES\* ke liye/.test(a), a);
+      check('...which is the customer picked for the order', ((require('../src/core/salesOrder').activeCustomer(chat) || {}).name || '') === 'SAI CAR ACCESSORIES');
+      // A yes waiting on parts, with a form open, goes to the parts.
+      require('../src/core/salesOrder').clear(chat);
+      cc.start(chat, S, (en, hi) => hi || en, { forSomeoneElse: true });
+      vo.remember(chat, [{ item: '544569100110C7', qty: 10 }], '544569100110C7 10', 'text');
+      const waiting = Boolean(vo.get(chat));
+      if (waiting) {
+        await say('YES');
+        check('with parts waiting for a yes, "YES" is not taken by the form', Boolean(cc.pending(chat)) && !vo.get(chat));
+      } else {
+        check('voiceOrder can hold lines for the test', false, 'no vo.hold');
+      }
+    } finally {
+      cc.cancel(chat);
+      vo.clear && vo.clear(chat);
+      portal._setMockDuplicates([]);
+      portal.setMockStock([]);
+      portal.setMockCustomers([]);
+    }
   }
   console.log(
     failures === 0

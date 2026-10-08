@@ -2636,6 +2636,8 @@ module.exports = {
   match,
   label,
   activeCustomer,
+  start,
+  choose,
   discussing,
   parseAbout,
   prettyPartName,

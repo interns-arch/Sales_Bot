@@ -1237,6 +1237,24 @@ async function refuseIfTaken(form, field, value, t) {
       form,
     };
   }
+  // THE CUSTOMER'S OWN NUMBER, from a sales agent: that customer already
+  // exists, so there is no account to open — the form closes and the agent
+  // goes on to that customer's order (8 Oct, live, Alam: SAI CAR ACCESSORIES'
+  // number was refused "send a different one" four times while he only
+  // wanted to place their order, and every answer went back into the form).
+  if (field === 'phone' && form.byName) {
+    open.delete(form.chatId);
+    return {
+      reply: t(
+        `${r.name || 'This customer'} is already our customer (${value.slice(-10)}) — no new account needed. The new-account form is closed.`,
+        `${r.name || 'Ye customer'} pehle se hamara customer hai (${value.slice(-10)}) — naya account nahi banega. New account form band kar diya.`,
+      ),
+      done: false,
+      closed: true,
+      existing: { phone: value, name: r.name || null },
+      form,
+    };
+  }
   return {
     reply: t(
       'That ' + what + ' is already registered with us' + whose + '. Please send a different one.',

@@ -10586,6 +10586,31 @@ async function main() {
       portal.setMockCustomers([]);
     }
   }
+  // 8 Oct, live (Ronak): Moto Speed's "MARUTI ACCESSORIES 30% — 30%" (rule
+  // #3855, REJECTED by the Super Admin) was listed among their discount rules
+  // as if they had it.
+  console.log('\n[133] a rule rejected on the portal is not listed as the customer\'s discount');
+  {
+    const C133 = 'sim-919000001331';
+    portal._setMockDiscountRules([
+      { rule_id: 3855, dealer_id: 256, rule_type: 'BRAND', brand: 'MARUTI ACCESSORIES', discount_value: 30, discount_mode: 'PERCENT', approval_status: 'REJECTED', is_active: true, rule_name: 'Moto Speed MARUTI ACCESSORIES 30%' },
+      { rule_id: 3856, dealer_id: 256, rule_type: 'ITEM', part_no: '990J0M999GR210', discount_value: 50.59, discount_mode: 'PERCENT', approval_status: 'PENDING', is_active: true, rule_name: 'Moto Speed 990J0M999GR210 50.59%' },
+      { rule_id: 3001, dealer_id: 256, rule_type: 'BRAND', brand: 'BOSCH', discount_value: 10, discount_mode: 'PERCENT', approval_status: 'APPROVED', is_active: true, rule_name: 'Moto Speed BOSCH 10%' },
+    ]);
+    const ds133 = require('../src/core/discountSetup');
+    try {
+      let said = '';
+      const st = { dealerId: 256, customer: 'Moto Speed Car Seat Covers' };
+      await customer.showDiscountRules({ chatId: C133, from: '919000001331' }, st, async (x) => { said = x; }, (en, hi) => hi);
+      check('the rejected 30% is not offered as one of their rules', !/^\d+\. .*MARUTI ACCESSORIES 30%/m.test(said) && st.rules.every((r) => r.id !== 3855), said);
+      check('...it is named as rejected on the portal, not applied', /reject — lagta nahi: Moto Speed MARUTI ACCESSORIES 30% \(#3855\)/.test(said), said);
+      check('...the pending one says it is not applied yet', /50\.59% \(⏳ Super Admin approval baaki — abhi lagta nahi\)/.test(said), said);
+      check('...and the approved one is listed plainly', /\d+\. Moto Speed BOSCH 10% — 10%$/m.test(said), said);
+    } finally {
+      ds133.cancel(C133);
+      portal._setMockDiscountRules([]);
+    }
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

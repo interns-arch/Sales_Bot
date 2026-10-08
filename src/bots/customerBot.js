@@ -5440,6 +5440,16 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     } catch (e) {
       store.log(this.key, 'discount rules could not be read: ' + String((e && e.message) || e).slice(0, 80));
     }
+    // REJECTED ON THE PORTAL IS NOT THE CUSTOMER'S DISCOUNT (8 Oct, live,
+    // Ronak: Moto Speed's "MARUTI ACCESSORIES 30% — 30%", rule #3855, rejected
+    // by the Super Admin, was listed among their rules as if they had it). Not
+    // offered to change; named underneath as rejected. A pending one says so.
+    const statusOf = (r) => String((r && r.approval_status) || '').toUpperCase();
+    const rejected = rules.filter((r) => statusOf(r) === 'REJECTED');
+    rules = rules.filter((r) => statusOf(r) !== 'REJECTED');
+    const rejectedNote = rejected.length
+      ? '\n\n' + t('Rejected on the portal — not applied: ', 'Dealer Portal pe reject — lagta nahi: ') + rejected.map((r) => `${r.rule_name || r.brand || r.part_no || 'All parts'} (#${r.rule_id || r.id})`).join(', ')
+      : '';
     st.rules = rules.slice(0, 9).map((r) => ({
       id: r.rule_id || r.id,
       name: r.rule_name,
@@ -5452,26 +5462,28 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       maxQty: r.max_qty || null,
       validFrom: r.valid_from || null,
       validTo: r.valid_to || null,
+      status: statusOf(r) || null,
     }));
     if (!st.rules.length) {
       st.step = 'type';
       discountSetup.save(m.chatId, st);
       return this.askDiscount(
         m,
-        t(`${st.customer} has no discount rule yet. A new one — brand-wise or part-wise?`, `${st.customer} ka abhi koi discount rule nahi hai. Naya rule — Brand wise ya Part wise?`),
+        t(`${st.customer} has no discount rule yet. A new one — brand-wise or part-wise?`, `${st.customer} ka abhi koi discount rule nahi hai. Naya rule — Brand wise ya Part wise?`) + rejectedNote,
         this.discountTypeButtons(t),
         t,
       );
     }
     st.step = 'pickRule';
     discountSetup.save(m.chatId, st);
+    const pending = t(' (⏳ awaiting Super Admin approval — not applied yet)', ' (⏳ Super Admin approval baaki — abhi lagta nahi)');
     const list = st.rules
-      .map((r, i) => `${i + 1}. ${r.name || r.brand || r.partNo || 'All parts'} — ${r.value}${String(r.mode).toUpperCase() === 'FLAT' ? ' (flat ₹)' : '%'}`)
+      .map((r, i) => `${i + 1}. ${r.name || r.brand || r.partNo || 'All parts'} — ${r.value}${String(r.mode).toUpperCase() === 'FLAT' ? ' (flat ₹)' : '%'}${r.status === 'PENDING' ? pending : ''}`)
       .join('\n');
     return reply(
       t(
-        `${st.customer}'s discount rules:\n${list}\n\nWhich one to change? Send its number — or "new" for a new rule.`,
-        `${st.customer} ke discount rules:\n${list}\n\nKaunsa change karna hai? Number bhejiye — ya naye rule ke liye "naya".`,
+        `${st.customer}'s discount rules:\n${list}${rejectedNote}\n\nWhich one to change? Send its number — or "new" for a new rule.`,
+        `${st.customer} ke discount rules:\n${list}${rejectedNote}\n\nKaunsa change karna hai? Number bhejiye — ya naye rule ke liye "naya".`,
       ),
     );
   }

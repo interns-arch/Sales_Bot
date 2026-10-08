@@ -2730,6 +2730,8 @@ async function main() {
     };
     const text20 = (out) => out.map((o) => o.text || '').join('\n');
     const dscIn20 = (out) => ((text20(out).match(/DSC-[A-Z0-9]{4}/) || [])[0]);
+    const discountSetup20 = () => require('../src/core/discountSetup').get(agentChat20);
+    const discountSetup20Cancel = () => require('../src/core/discountSetup').cancel(agentChat20);
     try {
       // ---- a new account: the agent's brand rule ----
       const form20 = {
@@ -2787,13 +2789,36 @@ async function main() {
       await customer.startDiscountSetup({ chatId: agentChat20, from: AGENT20 }, form21, (text) => customer.askDiscount({ chatId: agentChat20, from: AGENT20 }, text), tt20);
       await say20(AGENT20, 'Part wise', 'DSC_PART');
       const mrp21 = text20(await say20(AGENT20, '16510M65L10'));
-      check('part-wise: the portal MRP is shown and the discount asked in %', /MRP ₹200/.test(mrp21) && /Kitna discount \(%\)/.test(mrp21) && !/bechna/.test(mrp21));
+      // 8 Oct, founder: "give agent an option … in sale rate or in percentage".
+      check('part-wise: the portal MRP is shown and the agent asked HOW — percentage or sale rate', /MRP ₹200/.test(mrp21) && /Discount kaise set karna hai/.test(mrp21) && /Percentage \(%\)/.test(mrp21) && /Sale rate \(₹\)/.test(mrp21), mrp21);
+      check('...percentage: the discount asked in %', /Kitna discount \(%\)/.test(text20(await say20(AGENT20, '1'))));
       check('...and the price it sells at is shown', /MRP ₹200 pe 15% discount: ₹170 mein bikega/.test(text20(await say20(AGENT20, '15'))));
       for (let i = 0; i < 4; i++) await say20(AGENT20, 'skip');
       await say20(AGENT20, '30 din');
       const sent21 = await say20(AGENT20, 'Haan', 'DSC_YES');
       check('...and nothing about it goes to the Sales Head', !sent21.some((o) => o.to === APPR20));
       await say20(AGENT20, 'Bas itna', 'DSC_MORE_NO');
+
+      // ---- the SALE RATE way (8 Oct): ₹170 on MRP ₹200 is set as 15% ----
+      const form21b = { chatId: agentChat20, byName: 'Shubham', answers: { ...form20.answers, requestId: 'WA-DSC21B', phone: '919000000305' } };
+      cc20.park(form21b);
+      await customer.startDiscountSetup({ chatId: agentChat20, from: AGENT20 }, form21b, (text) => customer.askDiscount({ chatId: agentChat20, from: AGENT20 }, text), tt20);
+      await say20(AGENT20, 'Part wise', 'DSC_PART');
+      await say20(AGENT20, '16510M65L10');
+      check('...sale rate: the rate is asked, below the MRP', /Sale rate kitna \(₹\)\? \(MRP ₹200 se kam\)/.test(text20(await say20(AGENT20, '2'))));
+      check('...a rate at or above the MRP is asked again', /MRP \(₹200\) se kam sale rate/.test(text20(await say20(AGENT20, '250'))));
+      const rate21 = text20(await say20(AGENT20, '170'));
+      check('...₹170 on MRP ₹200 is worked out as 15% — the discount is set in %', /₹170 \/ MRP ₹200 = 15% discount/.test(rate21) && discountSetup20().draft.value === 15, rate21);
+      discountSetup20Cancel();
+      const form21c = { chatId: agentChat20, byName: 'Shubham', answers: { ...form20.answers, requestId: 'WA-DSC21C', phone: '919000000306' } };
+      cc20.park(form21c);
+      await customer.startDiscountSetup({ chatId: agentChat20, from: AGENT20 }, form21c, (text) => customer.askDiscount({ chatId: agentChat20, from: AGENT20 }, text), tt20);
+      await say20(AGENT20, 'Part wise', 'DSC_PART');
+      await say20(AGENT20, '16510M65L10');
+      check('..."₹150" given at the how-question is the sale rate at once (25%)', /₹150 \/ MRP ₹200 = 25% discount/.test(text20(await say20(AGENT20, '₹150'))));
+      discountSetup20Cancel();
+      cc20.unpark('WA-DSC21B');
+      cc20.unpark('WA-DSC21C');
       // rejected with the account: the rule goes with it
       const waiting21 = ds20.forAccount('WA-DSC21').map((r) => r.id);
       customer.transport.outbox.length = 0;

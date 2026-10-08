@@ -48,6 +48,17 @@ function readNumber(text) {
   return m ? Number(m[1]) : null;
 }
 
+// HOW the agent wants to set it: 'percent', 'rate', or null.
+//   "1", "percentage", "%", "12%", "pratishat"  -> percent
+//   "2", "sale rate", "rate", "₹1500", "1500 mein bechna" -> rate
+function readMode(text) {
+  const t = String(text || '').toLowerCase().trim();
+  if (!t) return null;
+  if (/^1\b|%|percent|percentage|pct|pratishat|parsent|prasent|discount\s*(%|percent)/.test(t)) return 'percent';
+  if (/^2\b|₹|\brs\.?\b|rupe|rupay|\brate\b|sale\s*rate|sel+ing|price|\bmein\s*(bech|de)|bechna|bechenge|net\s*rate|amount/.test(t)) return 'rate';
+  return null;
+}
+
 // "30 din", "3 mahine", "1 saal", "6 months", "2 week" -> days; "hamesha" -> null (no end)
 function readDuration(text) {
   const t = String(text || '').toLowerCase().trim();
@@ -371,6 +382,7 @@ function wantsSetup(text) {
 const CHANGE_RE = WANTS_RE;
 
 module.exports = {
+  readMode,
   open, get, pending, save, cancel, STEPS, SKIP, LATER, YES, NO, readNumber, readDuration, ruleName, describe, toPortal,
   requests, file, find, drop, forAccount, approvalText, pctFromPrice, priceAt, money, CHANGE_RE, wantsSetup, ruleFor, activeRules, opensFrom,
 };

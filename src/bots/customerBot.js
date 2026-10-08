@@ -198,6 +198,9 @@ const DISCOUNT_STEP = {
       ? 'The brand the discount is on (a car or parts maker, e.g. Maruti, Bosch, Cartrends). value: the brand name alone.'
       : 'The part number the discount is on. value: the part number alone, as written.',
   price: () => 'The lowest price in rupees the part may be sold at. value: the number only.',
+  valueMode: () => 'How the agent wants to set the discount: as a percentage, or as the sale rate in rupees. value: "percent" or "rate" (keep a number if they gave one, with its % or ₹).',
+  changeMode: () => 'How the agent wants to set the new discount: as a percentage, or as the sale rate in rupees. value: "percent" or "rate" (keep a number if they gave one, with its % or ₹).',
+  saleRate: () => 'The rate in rupees the part is to be sold at, below its MRP. value: the number only.',
   value: () => 'How much discount, in percent. value: the number only, e.g. 10.',
   minQty: () => 'The minimum quantity for the discount to apply; nothing given means 1 (that is a skip). value: a whole number.',
   maxQty: () => 'The maximum quantity the discount applies to, if any (none is a skip). value: a whole number.',
@@ -5453,6 +5456,12 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     return replyReader.readReply({ question, reply: said, options, phone: store.normPhone(m.from) });
   }
 
+  // "Discount kaise set karna hai — percentage (%) mein ya sale rate (₹) mein?"
+  discountModeQuestion(target, mrp, t) {
+    const head = target && mrp ? `${target} — MRP ${discountSetup.money(mrp)}.\n` : '';
+    return head + t('How do you want to set the discount?\n1. Percentage (%)\n2. Sale rate (₹)', 'Discount kaise set karna hai?\n1. Percentage (%) mein\n2. Sale rate (₹) mein');
+  }
+
   async answerDiscount(m, said, reply, t) {
     const st = discountSetup.get(m.chatId);
     const d = st.draft;
@@ -5652,11 +5661,11 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
           if (mrp) {
             d.mrp = mrp;
             return next(
-              'changeValue',
+              'changeMode',
               t(
-                `${rule.partNo} — MRP ${money(mrp)}. Now ${rule.value}% off: sells at ${money(discountSetup.priceAt(mrp, rule.value))}.\nNew discount %?`,
-                `${rule.partNo} — MRP ${money(mrp)}. Abhi ${rule.value}% discount: ${money(discountSetup.priceAt(mrp, rule.value))} mein bikta hai.\nNaya discount %?`,
-              ),
+                `${rule.partNo} — MRP ${money(mrp)}. Now ${rule.value}% off: sells at ${money(discountSetup.priceAt(mrp, rule.value))}.\n`,
+                `${rule.partNo} — MRP ${money(mrp)}. Abhi ${rule.value}% discount: ${money(discountSetup.priceAt(mrp, rule.value))} mein bikta hai.\n`,
+              ) + this.discountModeQuestion(null, null, t),
             );
           }
         }
@@ -5671,6 +5680,41 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         d.value = pct;
         d.minPrice = price;
         return this.sendDiscountChange(m, st, submit, reply, t);
+      }
+      // PERCENTAGE OR SALE RATE — the answer to discountModeQuestion. A value
+      // given straight away ("12%", "₹1500") is taken as it is.
+      case 'valueMode':
+      case 'changeMode': {
+        const change = st.step === 'changeMode';
+        const how = discountSetup.readMode(said);
+        // "1" / "2" pick the way; only a figure given WITH it ("12%", "₹1500")
+        // is the value itself.
+        const v = /^\s*[12]\s*[.)]?\s*$/.test(said) ? null : discountSetup.readNumber(said);
+        if (how === 'percent' && v) {
+          st.step = change ? 'changeValue' : 'value';
+          discountSetup.save(m.chatId, st);
+          return this.answerDiscount(m, said, reply, t);
+        }
+        if (how === 'rate' && v) {
+          st.step = change ? 'changePrice' : 'saleRate';
+          discountSetup.save(m.chatId, st);
+          return this.answerDiscount(m, said, reply, t);
+        }
+        if (how === 'percent') return next(change ? 'changeValue' : 'value', t('How much discount, in %?', 'Kitna discount (%)?'));
+        if (how === 'rate') return next(change ? 'changePrice' : 'saleRate', t(`Sale rate, in ₹? (below the MRP ${money(d.mrp)})`, `Sale rate kitna (₹)? (MRP ${money(d.mrp)} se kam)`));
+        return next(st.step, this.discountModeQuestion(null, null, t));
+      }
+      case 'saleRate': {
+        const price = discountSetup.readNumber(said);
+        const pct = discountSetup.pctFromPrice(d.mrp, price);
+        if (pct === null) return next('saleRate', t(`A sale rate below the MRP (${money(d.mrp)}), in ₹ — like ${money(Math.round(d.mrp * 0.85))}.`, `MRP (${money(d.mrp)}) se kam sale rate, ₹ mein — jaise ${money(Math.round(d.mrp * 0.85))}.`));
+        d.value = pct;
+        d.saleRate = price;
+        store.log(this.key, `${m.from}: discount by sale rate — ${money(price)} on MRP ${money(d.mrp)} = ${pct}%`);
+        return next(
+          'minQty',
+          t(`${money(price)} against MRP ${money(d.mrp)} = ${pct}% discount.\nMinimum quantity? (default 1 — "skip")`, `${money(price)} / MRP ${money(d.mrp)} = ${pct}% discount.\nMinimum quantity? (default 1 — "skip" likh dijiye)`),
+        );
       }
       case 'changeValue': {
         const v = discountSetup.readNumber(said);
@@ -5730,7 +5774,9 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         const mrp = await this.mrpOf(d.target, st.accountId);
         if (mrp) {
           d.mrp = mrp;
-          return next('value', t(`${d.target} — MRP ${money(mrp)}. How much discount, in %?`, `${d.target} — MRP ${money(mrp)}. Kitna discount (%)?`));
+          // PERCENTAGE OR SALE RATE (founder, 8 Oct: "give agent an option
+          // like part wise discount setup in sale rate or in percentage").
+          return next('valueMode', this.discountModeQuestion(d.target, mrp, t));
         }
         return next('value', t(`${d.target} — the portal has no MRP for it. How much discount, in %?`, `${d.target} — portal pe MRP nahi mila. Kitna discount (%)?`));
       }

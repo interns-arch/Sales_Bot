@@ -5990,7 +5990,9 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     // (founder, 28 Sep). The bot never approves a rule itself.
     body.approval_status = 'PENDING';
     try {
-      const made = await portal.createDiscountRule(body);
+      // On the agent's own portal login, so the portal shows who created it.
+      const agentPhone = req.byPhone || store.normPhone(String(req.chatId || '').split('@')[0].replace(/^sim-/, ''));
+      const made = await portal.createDiscountRule(body, { by: agentPhone });
       const id = made && (made.rule_id || made.id);
       const live = String((made && made.approval_status) || '').toUpperCase() === 'APPROVED';
       if (id && !live && req.chatId) require('../core/discountWatch').watch(id, { chatId: req.chatId, name: body.rule_name, customerPhone: await this.discountCustomerPhone(req, accountId), customerName: name });

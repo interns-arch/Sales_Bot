@@ -10434,6 +10434,22 @@ async function main() {
     const ps = await u.promptSizes();
     check('the system prompts are measured in tokens', ps.prompts.length >= 3 && ps.prompts[0].tokens > 1000 && ps.totalTokens > 5000, JSON.stringify(ps.prompts.map((x) => [x.name, x.tokens])));
   }
+  // Founder, 8 Oct: "if discount created by ronak then why it say discount
+  // created by admin_bot on dealer portal ... i want agent name".
+  console.log('\n[129] a discount rule is created on the agent\'s own portal login');
+  {
+    const dp129 = config.dealerPortal;
+    const was = dp129.staffLogins;
+    dp129.staffLogins = { ...(was || {}), 9217030415: { username: 'ronak_sales', password: 'x', userId: 1227 } };
+    try {
+      const made = await portal.createDiscountRule({ rule_type: 'BRAND', brand: 'MARUTI', discount_mode: 'percent', discount_value: 10, rule_name: 'T129' }, { by: '919217030415' });
+      check('a rule Ronak set up goes in on ronak_sales, not admin_bot', made && made.requested_by_username === 'ronak_sales', JSON.stringify(made));
+      const other = await portal.createDiscountRule({ rule_type: 'BRAND', brand: 'MARUTI', discount_mode: 'percent', discount_value: 10, rule_name: 'T129b' }, { by: '919000000000' });
+      check('an agent with no portal login of his own: the admin login, as before', other && !other.requested_by_username);
+    } finally {
+      dp129.staffLogins = was;
+    }
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

@@ -1326,14 +1326,32 @@ module.exports = {
     const data = await api('GET', '/discount-rules/', null, true, 'admin');
     return Array.isArray(data) ? data : (data && (data.items || data.data || data.results)) || [];
   },
-  async createDiscountRule(body) {
+  // `opts.by`: the mobile of the agent who set it up. THE PORTAL NAMES WHO
+  // CREATED A RULE FROM THE LOGIN THAT SENT IT (requested_by — DiscountRuleCreate
+  // has no field for it), so a rule from an agent whose own login we hold is
+  // created on that login (founder, 8 Oct: "if discount created by ronak then
+  // why it say discount created by admin_bot ... i want agent name"). Refused
+  // there (no permission) -> the admin login, as before.
+  async createDiscountRule(body, opts = {}) {
     if (isMock()) {
-      const rule = { id: mockDiscountRules.length + 1, ...body };
+      const rule = { id: mockDiscountRules.length + 1, ...body, ...(staffLoginFor(opts.by) ? { requested_by_username: staffLoginFor(opts.by).username } : {}) };
       mockDiscountRules.push(rule);
       return rule;
     }
     await assertRuleDealer(body);
-    const data = await api('POST', '/discount-rules/', body, true, 'admin');
+    const login = staffLoginFor(opts.by);
+    let data = null;
+    if (login) {
+      try {
+        data = await api('POST', '/discount-rules/', body, true, punchAs(opts.by));
+        store.log('portal', `discount rule created on ${login.username}'s own login`);
+      } catch (e) {
+        if (!(e && [401, 403].includes(e.status))) throw e;
+        store.log('portal', `${login.username}'s login may not create discount rules (HTTP ${e.status}) — created on the admin login`);
+        data = null;
+      }
+    }
+    if (!data) data = await api('POST', '/discount-rules/', body, true, 'admin');
     forgetDiscountRules();
     store.log('portal', `discount rule created: "${body.rule_name || ''}" (${body.rule_type}, ${body.discount_value}${body.discount_mode === 'percent' ? '%' : ''})`);
     return data;

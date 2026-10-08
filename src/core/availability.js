@@ -151,18 +151,27 @@ async function repairUnknown(prepared, resolved, ctx) {
 }
 
 async function resolve(lines, ctx) {
+  // A PART NUMBER WITH A SPACE IN IT ("CT001 GREEN", 8 Oct, live, Bhupendra):
+  // the number reader cut it to "CT001", which is 35 other parts. A line that
+  // IS a catalogue number, written with or without its space, is used whole.
+  const whole = await require('./parts')
+    .exactNumbers((lines || []).map((l) => l && l.item).filter((x) => /[\s-]/.test(String(x || '').trim())))
+    .catch(() => null);
   // Last guard before the portal. A blank part number is rejected with a 422
   // that takes the whole batch down with it, so a single bad line from any
   // parser path would lose every good line beside it.
   const prepared = (lines || [])
     .filter((l) => l && String(l.item || '').trim())
     .map((l) => {
+    const exact = whole && whole.get(String(l.item || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
+    if (exact) l = { ...l, item: exact };
     const alias = knowledge.lookupAlias(l.item);
     return {
       item: l.item,
       // alias wins; then a part number embedded in the customer's words; then
       // the phrase itself if it already IS a part number.
       partNo:
+        exact ||
         alias ||
         extractPartNo(l.item) ||
         (looksLikePartNumber(l.item) ? require('./partish').joined(l.item) : null),

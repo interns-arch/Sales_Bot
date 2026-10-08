@@ -402,6 +402,17 @@ async function nearNumbers(text, limit = 8) {
 // handwritten list: the end of a Hyundai number, 54500-C7000, and the part's
 // name). -> [{ partNo, name }] or null when the index is off. Capped: a piece
 // that is in hundreds of numbers says nothing on its own.
+// CATALOGUE NUMBERS WRITTEN WITH A SPACE OR A DASH ("CT001 GREEN"): -> Map of
+// the number run together ("CT001GREEN") -> the catalogue's own spelling, for
+// the ones that are a whole catalogue number. null when the index is off.
+async function exactNumbers(texts) {
+  if (!enabled()) return null;
+  const want = [...new Set((texts || []).map((x) => parse.normPartNo(x)).filter((x) => x.length >= 5))].slice(0, 200);
+  if (!want.length) return new Map();
+  const r = await db.query('SELECT part_no, norm_part_no FROM bot_parts WHERE active AND norm_part_no = ANY($1)', [want], null);
+  return new Map(((r && r.rows) || []).map((x) => [x.norm_part_no, x.part_no]));
+}
+
 async function containing(fragment, limit = 400) {
   if (!enabled()) return null;
   const want = parse.normPartNo(fragment);
@@ -515,6 +526,7 @@ module.exports = {
   byModelCode,
   nearNumbers,
   containing,
+  exactNumbers,
   _resetTrigram: () => {
     trgm = null;
   },

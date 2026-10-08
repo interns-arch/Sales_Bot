@@ -7961,7 +7961,15 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     // pad for the wrong car is a return, not a sale.
     const choices = [];
     const lines = [];
+    // Catalogue numbers with a space in them ("CT001 GREEN"): whole, never cut
+    // to their first word (8 Oct, live, Bhupendra).
+    const wholeNos = await parts.exactNumbers(requestedLines.map((l) => l && l.item).filter((x) => /[\s-]/.test(String(x || '').trim()))).catch(() => null);
     for (const l of requestedLines) {
+      const wholeNo = wholeNos && wholeNos.get(String((l && l.item) || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
+      if (wholeNo) {
+        lines.push({ ...l, item: wholeNo, requested: l.requested || l.item });
+        continue;
+      }
       // A line that already CARRIES a part number is a part number, even
       // when the label printed the name beside it. 12 Sep: a photo read as
       // "11610M55RA1 MOUNTING COMP ENG RH" went to the name search, came

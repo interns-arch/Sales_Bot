@@ -10250,6 +10250,28 @@ async function main() {
     check('a plain "ok" right after the confirmation still punches it', o2.status === 'confirmed' && Boolean(o2.soNumber), JSON.stringify({ s: o2.status }));
     portal.setMockStock([]);
   }
+  // 8 Oct, live (Bhupendra): "CT001 GREEN" was cut to "CT001" — 35 other parts.
+  console.log('\n[127] a catalogue number with a space in it is used whole');
+  {
+    const idx = require('../src/core/parts');
+    const was = idx.exactNumbers;
+    idx.exactNumbers = async (xs) => new Map((xs || []).filter((x) => /CT001\s*GREEN/i.test(x)).map(() => ['CT001GREEN', 'CT001 GREEN']));
+    portal.setMockStock([
+      { part_no: 'CT001 GREEN', name: 'Coolant | Green 1 Ltr', quantity: 30, price: 180, mrp: 250, vendor: 'K' },
+      { part_no: 'CT001000', name: 'ACTUATOR ASSEMBLY CLUTCH', quantity: 2, price: 900, mrp: 1000, vendor: 'K' },
+    ]);
+    try {
+      const l = (await require('../src/core/availability').resolve([{ item: 'CT001 GREEN', qty: 1 }], null))[0];
+      check('"CT001 GREEN" is checked as CT001 GREEN, and found', l && l.partNo === 'CT001 GREEN' && l.source !== 'unidentified', JSON.stringify(l && { p: l.partNo, s: l.source }));
+      customer.transport.outbox.length = 0;
+      await dm(customer, '919000001271', 'CT001 GREEN 2\n16510M65L10 1\nCT001000 1');
+      const out = sent(customer);
+      check('...in a list too: not cut to CT001', /CT001 GREEN/.test(out) && !/1\. \*CT001\*/.test(out), out);
+    } finally {
+      idx.exactNumbers = was;
+      portal.setMockStock([]);
+    }
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

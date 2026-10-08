@@ -310,6 +310,11 @@ async function byModelCode(phrase, opts = {}) {
     null,
   );
   if (!r) return null;
+  // BY MEANING WHEN THE WORDS DO NOT MATCH (8 Oct: the trade's names — "disc
+  // plate" for the catalogue's "Clutch Plate" — kept failing one word at a
+  // time). Among the parts with this model code, the nearest in meaning; only
+  // a close one, and never one of another code.
+  if (!r.rows.length) return byCodeMeaning(code, words.inCatalogueWords(phrase), opts);
   // THE PART ITSELF FIRST (live, 7 Oct: "68p radiator" found the catalogue's
   // "Radiator / Cooling / Belt" rows before "Radiator", 17700M68P00). A name
   // whose first section IS what they asked ranks above one that merely
@@ -334,6 +339,28 @@ async function byModelCode(phrase, opts = {}) {
     .filter((x) => x.score === best)
     .slice(0, opts.limit || 8)
     .map(({ score: _s, ...x }) => x);
+}
+
+async function byCodeMeaning(code, phrase, opts = {}) {
+  const vec = await embeddings.embed(phrase).catch(() => null);
+  if (!vec) return [];
+  const r = await db.query(
+    `SELECT part_no, name, brand, fitment, 1 - (embedding <=> $2::vector) AS similarity
+       FROM bot_parts
+      WHERE active AND embedding IS NOT NULL AND norm_part_no ~ $1
+      ORDER BY embedding <=> $2::vector
+      LIMIT 5`,
+    ['^[0-9]{5}' + code, embeddings.toSqlVector(vec)],
+    null,
+  );
+  const rows = ((r && r.rows) || []).filter((x) => Number(x.similarity) >= (opts.meaningThreshold || config.parts.codeMeaningThreshold));
+  if (!rows.length) return [];
+  // The best, and any that are as good (sizes of the same part).
+  const best = Number(rows[0].similarity);
+  store.log('parts', `"${phrase.slice(0, 40)}" by meaning within ${code}: ${rows[0].part_no} (${best.toFixed(2)})`);
+  return rows
+    .filter((x) => best - Number(x.similarity) < 0.02 && String(x.name || '').split('|')[0].trim() === String(rows[0].name || '').split('|')[0].trim())
+    .map((x) => ({ partNo: x.part_no, name: x.name, brand: x.brand || null, fitment: x.fitment || null, byMeaning: true }));
 }
 
 // ------------------------------------------------------------------ near numbers

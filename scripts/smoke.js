@@ -9769,6 +9769,36 @@ async function main() {
     }
   }
 
+  // 8 Oct, live: "Disc plate 66r original" — the web timed out once and the
+  // hunt stopped; the web was asked without the maker or what "66r" means.
+  console.log('\n[113] a web round that fails is retried; the web is asked about a model code properly; meaning only when sure');
+  {
+    const hunt113 = require('../src/core/partHunt');
+    const p113 = require('../src/core/parts');
+    const av113 = require('../src/core/availability');
+    const saved = { enabled: p113.enabled, byModelCode: p113.byModelCode, recall: p113.recall, find: p113.find, nearNumbers: p113.nearNumbers, byName: av113.byName, resolve: av113.resolve };
+    try {
+      p113.enabled = () => false;
+      av113.byName = async () => ({ total: 0, top: [] });
+      av113.resolve = async (lines) => lines.map((l) => ({ ...l, partNo: l.item, source: 'portal', name: 'Clutch Plate' }));
+      let calls = 0;
+      const web = async () => {
+        calls++;
+        if (calls === 1) throw new Error('The operation was aborted due to timeout');
+        return 'PART: 22400M66R00 | clutch plate, Maruti K-series | 96% | boodmo.com';
+      };
+      const h = await hunt113.hunt({ phrase: 'qa113 disc plate 66r original', webSearch: web, sleep: async () => {} });
+      check('a web round that times out is not "found nothing": the next one is asked, and finds it', calls === 2 && h.status === 'found' && h.candidates[0].partNo === '22400M66R00', JSON.stringify({ calls, status: h.status, rounds: h.rounds }));
+      const q = require('../src/agent/tools/web')._internals.queriesFor('Disc plate 66r original');
+      check('the web is asked about a Maruti clutch plate with model code M66R', /Maruti Suzuki/.test(q[0]) && /clutch plate/.test(q[0]) && /M66R/.test(q[0]) && !/original/i.test(q[0]), q[0]);
+      check('the default bar for "nearest in meaning" is high (0.68)', config.parts.codeMeaningThreshold >= 0.68);
+    } finally {
+      Object.assign(p113, { enabled: saved.enabled, byModelCode: saved.byModelCode, recall: saved.recall, find: saved.find, nearNumbers: saved.nearNumbers });
+      av113.byName = saved.byName;
+      av113.resolve = saved.resolve;
+    }
+  }
+
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

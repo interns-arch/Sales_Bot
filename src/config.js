@@ -608,7 +608,7 @@ const config = {
     // Flash Lite: this call reads search results, which is the one job in
     // the loop where the bigger model earns its latency.
     webSearchModel: process.env.AGENT_WEB_SEARCH_MODEL || 'gemini-3.5-flash',
-    webSearchTimeoutMs: parseInt(process.env.AGENT_WEB_SEARCH_TIMEOUT_MS || '20000', 10),
+    webSearchTimeoutMs: parseInt(process.env.AGENT_WEB_SEARCH_TIMEOUT_MS || '25000', 10),
     // How long a question may sit with the specialist before the paused
     // conversation is given up on. Longer than escalation's own five-minute
     // nudge on purpose: a hard part can take him an afternoon, and the
@@ -628,6 +628,10 @@ const config = {
     // whisker apart is the wiper case - right size, wrong brand, sitting
     // next to each other - and a near-tie is shown rather than chosen.
     margin: parseFloat(process.env.PARTS_MATCH_MARGIN || '0.03'),
+    // Within one model code ("66r"), how close in MEANING a part's name must
+    // be when the words do not match ("disc plate" / "Clutch Plate"). The code
+    // has already narrowed it to one car family.
+    codeMeaningThreshold: parseFloat(process.env.PARTS_CODE_MEANING_THRESHOLD || '0.68'),
     // A part number from the WEB is taken to the portal only when the search
     // is at least this sure of it, 0-100 (founder, 6 Oct: "above 90").
     webMinConfidence: parseFloat(process.env.PART_WEB_MIN_CONFIDENCE || '90'),

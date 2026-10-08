@@ -145,6 +145,8 @@ async function ourSources(phrase, vehicle) {
   ]);
   if (recalled && recalled.partNo && !knowledge.isDemoted(phrase, recalled.partNo)) return one(recalled.partNo, recalled.name, 'answered before in other words');
   // "68p ka radiator": the model code and the part's name (core/parts byModelCode).
+  // Found by MEANING, not by its words: shown to choose from, never picked.
+  if (coded && coded.length && coded.some((c) => c.byMeaning)) return many(coded, 'model code, and the nearest part in meaning — to confirm');
   if (coded && coded.length === 1) return one(coded[0].partNo, coded[0].name, 'model code and part name, our catalogue');
   if (coded && coded.length > 1) return many(coded, 'model code and part name, our catalogue');
 
@@ -236,7 +238,9 @@ async function webRound(query, webSearch, customer) {
     text = (await webSearch(query)) || '';
   } catch (e) {
     store.log('hunt', 'web round failed: ' + String((e && e.message) || e).slice(0, 80));
-    return { confidence: 'none', confirmed: [], leads: [] };
+    // FAILED is not "found nothing" (8 Oct, live: a timeout ended the hunt and
+    // the customer was shown unrelated rows): the next round is still tried.
+    return { confidence: 'error', confirmed: [], leads: [] };
   }
   const scored = scoredNumbers(stripFigures(text));
   const leads = scored.map((s) => s.partNo);
@@ -312,6 +316,10 @@ async function hunt({ chatId, phrase, vehicle, customer, ours = ourSources, webS
     r.confirmed = r.confirmed.filter((c) => normNo(c.partNo) !== own);
     if (r.confidence === 'high' && !r.confirmed.length) r.confidence = r.leads.length ? 'low' : 'none';
     if (r.confidence === 'low' && !r.leads.length) r.confidence = 'none';
+    if (r.confidence === 'error') {
+      rounds.push({ round, source: 'web', query: queries[round - 2], confidence: 'error', found: 0, ms: Date.now() - t });
+      continue;
+    }
     rounds.push({ round, source: 'web', query: queries[round - 2], confidence: r.confidence, found: r.leads.length, ms: Date.now() - t });
     leads.push(...r.leads);
     if (r.confidence === 'high') return finish(r.confirmed.length === 1 ? 'found' : 'options', r.confirmed);

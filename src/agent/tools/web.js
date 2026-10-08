@@ -49,6 +49,19 @@ function queriesFor(phrase, vehicle) {
   }
   // THE MAKER OF THEIR CAR, not always Maruti (QA review, 7 Oct): "creta
   // brake pad" was searched as a Maruti Suzuki part.
+  // A MODEL CODE ("66r") is Maruti's, and the web is told what it is and what
+  // the part is called (8 Oct, live: "genuine OEM part number for Disc plate
+  // 66r original" — no maker, no meaning, and nothing came back).
+  const words = require('../../core/partWords');
+  const code = words.modelCodeIn(base);
+  if (code) {
+    const named = words.inCatalogueWords(base).replace(new RegExp('\\bm?' + code.slice(1) + '\\b', 'i'), '').replace(/\b(original|genuine|new)\b/gi, '').replace(/\s+/g, ' ').trim();
+    return [
+      `Maruti Suzuki genuine part number for ${named}, model code ${code} (the part number looks like XXXXX${code}XX)`,
+      `boodmo.com Maruti ${named} ${code} part number`,
+      `Maruti Suzuki ${named} ${code} OEM part number India`,
+    ];
+  }
   const maker = makerOf(base);
   return [
     (maker ? maker + ' genuine part number for ' : 'genuine OEM part number for ') + base,

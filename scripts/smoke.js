@@ -10086,6 +10086,28 @@ async function main() {
     check('on order under its own heading, numbered on', /⏳ \*On order — ETA \d+ (days|din)\*\n2\. \*548304V000\*/.test(g), g);
     check('not on the portal last', /❌ \*(Not on the portal|Portal pe nahi mila)\*\n3\. 79MA1-Gear/.test(g), g);
   }
+  // 8 Oct, live (Shubham Maurya, a 23-line photo): four lines with several
+  // matches vanished, and the founder wants each group as its own message.
+  console.log('\n[122] every line of a list is shown: in stock, on order, to choose, not on the portal — one message each');
+  {
+    const av122 = require('../src/core/availability');
+    const g = av122.groupedList(
+      [
+        { partNo: '12911M74L00', partName: 'Piston Ring', qty: 8, available: 8, mrp: 160, source: 'portal' },
+        { partNo: '45201M76T01', partName: 'Tie Rod End', qty: 1, mrp: 2170, source: 'unavailable' },
+      ],
+      'sim-919000001221',
+      { choose: [{ asked: '76G-Disc Rotor', qty: 2, top: [{ partNo: '55311M76G31', name: 'Brake Disc|  | Alto 800 / Alto K10 | #55311M76G31' }, { partNo: '55311M76G21', name: 'Brake Disc' }] }], notFound: [{ asked: '83402M82P', near: [] }] },
+    );
+    check('four groups, four messages', g.blocks.map((b) => b.kind).join(',') === 'available,onOrder,choose,notFound', JSON.stringify(g.blocks.map((b) => b.kind)));
+    check('the in-stock message names the part', /12911M74L00\* — Piston Ring/.test(g.blocks[0].text));
+    check('the on-order message names the part', /45201M76T01\* — Tie Rod End/.test(g.blocks[1].text));
+    check('the line with several matches is shown with every option', /76G-Disc Rotor x2/.test(g.blocks[2].text) && /55311M76G31/.test(g.blocks[2].text) && /55311M76G21/.test(g.blocks[2].text), g.blocks[2].text);
+    check('the numbering runs on, and "9 no." maps to the lines shown', /^4\. 83402M82P/m.test(g.blocks[3].text) && g.numbered.map((l) => l.partNo).join(',') === '12911M74L00,45201M76T01');
+    const ph122 = require('../src/core/partHunt');
+    const h = await ph122.hunt({ phrase: '74L Rear Drum', webSearch: null, ours: async () => ({ confidence: 'medium', candidates: [{ partNo: 'J96682912', name: 'Brake Drum' }, { partNo: '43511M74L00', name: 'Brake Drum | Rear' }] }) });
+    check('a part offered for "74L Rear Drum" must carry M74L', h.candidates.map((c) => c.partNo).join(',') === '43511M74L00', JSON.stringify(h.candidates));
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

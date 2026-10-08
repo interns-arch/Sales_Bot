@@ -8031,7 +8031,15 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     // "front ya rear?" — the way the sales desk does it. Dumping 592 parts, or
     // asking them to look up a part number, is not an answer.
     let askText = '';
-    if (choices.length) {
+    // A LIST with lines that match several parts: every one of them is shown,
+    // with its options, in the list's own "choose" message — asking about the
+    // first and dropping the rest lost four lines of a 23-line photo (8 Oct,
+    // live, Shubham Maurya). One line on its own is still asked about.
+    const listed = requestedLines.length >= 3;
+    const listChoices = listed ? choices : [];
+    if (choices.length && listed) {
+      store.log(this.key, `${choices.length} line(s) with several matches shown together: ${choices.map((c) => c.asked).join(', ').slice(0, 120)}`);
+    } else if (choices.length) {
       const c = choices[0]; // one question at a time; the rest keep until this is settled
       const q = clarify.nextQuestion(c.top, [], m.chatId);
       // Asking the identical question twice tells the customer nobody is
@@ -8065,6 +8073,32 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       askText = askText ? nf + '\n\n' + askText : nf;
     }
 
+    // What goes under a grouped list (its not-found and choose groups are in
+    // the list itself), and what goes anywhere else (both said in full).
+    const chooseText = listChoices.length ? availability.groupedList([], m.chatId, { choose: listChoices, header: false }).text : '';
+    const askInsideList = (nfText && askText.startsWith(nfText) ? askText.slice(nfText.length) : askText).trim();
+    askText = [askText, chooseText].filter(Boolean).join('\n\n');
+    // A grouped list, one message per group, the last one carrying `tail`.
+    const sendGrouped = async (g, { lead = '', tail = '' } = {}) => {
+      const msgs = g.blocks.map((b) => b.text);
+      if (!msgs.length) msgs.push('');
+      msgs[0] = [lead, g.header, msgs[0]].filter(Boolean).join('\n\n');
+      msgs[msgs.length - 1] = [msgs[msgs.length - 1], tail].filter(Boolean).join('\n\n');
+      if (m._capture) {
+        m._capture(msgs.join('\n\n'));
+        return [];
+      }
+      const ids = [];
+      for (const text of msgs) {
+        const styled = profiles.polish(m.from, text);
+        const id = await this.transport.sendToChat(m.chatId, styled);
+        conversation.record(m.chatId, 'us', styled);
+        rememberMsg(m.chatId, id, 'us', styled);
+        ids.push(id);
+      }
+      return ids;
+    };
+
     // A line the portal could not price or place is not something the customer
     // can buy, so it does not belong in their cart. Keeping "checking" lines
     // there is how one chat ended up holding fourteen items across three hours
@@ -8094,6 +8128,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         const names = unknown.map((u) => u.requested || u.item);
         head.push(t(`Checking ${names.join(', ')} - will confirm shortly.`, `${names.join(', ')} check kar raha hoon, thodi der mein batata hoon.`));
       }
+      if (chooseText) head.push(chooseText);
       if (!nearQueue.length) {
         store.log(this.key, `${noMatch.length} part number(s) with no match - told not available, nobody asked`);
         if (!usable.length) return reply(head.join('\n\n'));
@@ -8116,10 +8151,11 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     if (this.inquiryOnly(m.from, m.chatId) && usable.length) {
       // One grouped list (founder, 8 Oct): what is here, on order and not on
       // the portal together — the not-found group out of the question below.
-      const shown = availability.groupedList(usable, m.chatId, { notFound: nfRows }).text;
-      if (nfText && askText.startsWith(nfText)) askText = askText.slice(nfText.length).trim();
+      const g = availability.groupedList(usable, m.chatId, { notFound: nfRows, choose: listChoices });
       store.log(this.key, `inquiry-only number ${m.from}: answered ${usable.length} line(s), no draft`);
       const NL = String.fromCharCode(10, 10);
+      // Two or more groups: one message each (founder, 8 Oct).
+      const several = g.blocks.length > 1;
       // A SALESMAN with no customer picked yet: the parts are kept, and he
       // is asked whose order it is — by phone or GST number, so the portal
       // and Odoo know who is billed and where it ships (founder, 25 Sep).
@@ -8132,9 +8168,11 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
           `To order ${n > 1 ? 'these ' + n + ' parts' : 'this'}, which customer is it for? Send the customer's ${salesOrder.mobileOnly() ? '10-digit mobile number' : 'phone number or GST number'}.`,
           `Order karna hai to ${n > 1 ? 'ye ' + n + ' parts' : 'ye'} kis customer ke liye hai? Customer ka ${salesOrder.mobileOnly() ? '10 digit mobile number' : 'phone number ya GST number'} bhejiye.`,
         );
-        return reply([shown, askText, ask].filter(Boolean).join(NL));
+        if (several) return sendGrouped(g, { tail: [askInsideList, ask].filter(Boolean).join(NL) }).then(() => true);
+        return reply([g.text, askInsideList, ask].filter(Boolean).join(NL));
       }
-      return reply(askText ? shown + NL + askText : shown);
+      if (several) return sendGrouped(g, { tail: askInsideList }).then(() => true);
+      return reply(askInsideList ? g.text + NL + askInsideList : g.text);
     }
     const checking = resolved.filter((l) => l.source === 'unknown');
     if (!usable.length) {
@@ -8186,9 +8224,9 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         const order2 = orders.getOrCreateDraft(m.chatId, m.from);
         if (ctx) order2.portalCustomer = ctx;
         orders.addLines(order2, priced, { replace: opts.fromPhoto === true });
-        return reply(`${orders.ack(priced, order2, unknown)}\n\n${shown}\n\n${question}`);
+        return reply([orders.ack(priced, order2, unknown), shown, question, askText].filter(Boolean).join('\n\n'));
       }
-      return reply(`${shown}\n\n${question}`);
+      return reply([shown, question, askText].filter(Boolean).join('\n\n'));
     }
 
     const order = orders.getOrCreateDraft(m.chatId, m.from);
@@ -8238,13 +8276,14 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     // box and gets back everything they have sent since breakfast.
     //
     // So the test is what THIS photo produced, not that it was a photo.
-    const wholeCartIsTheNews = opts.fromPhoto && requestedLines.length >= 3;
-    // The grouped list (founder, 8 Oct) — unless the file carried several of
-    // the customer's own order numbers, which keep their own grouping.
+    const wholeCartIsTheNews = requestedLines.length >= 3 && (opts.fromPhoto || !opts.quiet);
+    // The grouped list (founder, 8 Oct), one message per group — unless the
+    // file carried several of the customer's own order numbers, which keep
+    // their own grouping.
     const manyRefs = new Set(order.lines.map((l) => l.ref).filter(Boolean)).size > 1;
-    if (wholeCartIsTheNews && nfText && askText.startsWith(nfText)) askText = askText.slice(nfText.length).trim();
+    const grouped = wholeCartIsTheNews && !manyRefs ? availability.groupedList(order.lines, m.chatId, { notFound: nfRows, choose: listChoices }) : null;
     const body = wholeCartIsTheNews
-      ? `${heading || `Order ${order.id}:`}\n${manyRefs ? orders.summary(order) : availability.groupedList(order.lines, m.chatId, { notFound: nfRows }).text}\n\n${t('Confirm sir?', 'Confirm karun sir?')}`
+      ? `${heading || `Order ${order.id}:`}\n${grouped ? grouped.text : orders.summary(order)}\n\n${t('Confirm sir?', 'Confirm karun sir?')}`
       : (heading && !opts.fromPhoto ? heading + '\n' : '') + orders.ack(usable, order, unknown);
     const msg = expiredNote ? `${expiredNote}\n\n${body}` : body;
     // Ask for the confirmation once they stop adding parts, not on every line.
@@ -8260,7 +8299,18 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     // The caller sends its own fuller message (salesOrder's check before a
     // punch), so this one would only say half of it first.
     if (opts.quiet) return true;
-    const outText = askText ? `${msg}\n\n${askText}` : msg;
+    // In stock, on order, to choose, not on the portal: one message each,
+    // "confirm?" under the last (founder, 8 Oct). Every message is numbered
+    // the same way, so "9 no. hata do" swiped onto any of them works.
+    if (grouped && grouped.blocks.length > 1) {
+      const ids = await sendGrouped(grouped, {
+        lead: [expiredNote, heading || `Order ${order.id}:`].filter(Boolean).join('\n\n'),
+        tail: [askInsideList, t('Confirm sir?', 'Confirm karun sir?')].filter(Boolean).join('\n\n'),
+      });
+      for (const id of ids) lists.remember(m.chatId, id, grouped.numbered);
+      return true;
+    }
+    const outText = (grouped ? askInsideList : askText) ? `${msg}\n\n${grouped ? askInsideList : askText}` : msg;
     // Same styling as reply(), reached directly: this runs in its own method,
     // outside the handleMessage closure that defines say().
     // The staff agent reads this and writes its own (handleMessage, m._capture).
@@ -8274,7 +8324,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     rememberMsg(m.chatId, sentId, 'us', styled);
     // Only a NUMBERED reply can be answered with "Leave 9no. Item", and the
     // cart summary is the only numbered thing the bot sends.
-    if (wholeCartIsTheNews) lists.remember(m.chatId, sentId, order.lines);
+    if (wholeCartIsTheNews) lists.remember(m.chatId, sentId, grouped ? grouped.numbered : order.lines);
     return true;
   }
 

@@ -386,7 +386,18 @@ async function hunt({ chatId, phrase, vehicle, customer, ours = ourSources, webS
   }
   const rounds = [];
   const leads = [];
+  // A MAKER'S MODEL CODE they wrote ("74L Rear Drum") is not optional: a part
+  // offered must carry it in its number (8 Oct, live: two non-Maruti
+  // "J9668…" numbers were offered for "74L-Rear Drum").
+  const code = require('./partWords').modelCodeIn(asked);
   const finish = (status, candidates = []) => {
+    if (code && candidates.length && (status === 'found' || status === 'options')) {
+      const kept = candidates.filter((c) => normNo(c.partNo).includes(code));
+      if (kept.length !== candidates.length) store.log('hunt', `"${asked.slice(0, 40)}": ${candidates.length - kept.length} without model code ${code} dropped`);
+      candidates = kept;
+      if (!kept.length) status = 'nothing';
+      else if (status === 'found' && kept.length > 1) status = 'options';
+    }
     const result = { status, candidates, rounds, webCandidates: [...new Set(leads)].slice(0, 6) };
     if (chatId) hunts.set(chatId, { at: Date.now(), phrase: asked, ...result });
     store.log('hunt', `${chatId || '-'} "${asked.slice(0, 50)}": ${rounds.map((r) => `R${r.round} ${r.source} ${r.confidence}`).join(' → ')} => ${status}${candidates.length ? ' ' + candidates.map((c) => c.partNo).join(', ') : ''}`);

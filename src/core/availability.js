@@ -505,7 +505,13 @@ function moneyLine(line, t) {
   } else if (Number.isFinite(mrp) && mrp > 0) bits.push(`MRP ${rupees(mrp)}`);
   return bits;
 }
-function groupedList(lines, chatId, { notFound = [], start = 1, header = true } = {}) {
+// `choose`: [{ asked, qty, top: [{ partNo, name }] }] — lines with several
+// possible parts, every one shown with its options (8 Oct, live: only the
+// first was asked, and four lines of a 23-line photo vanished).
+// -> also `blocks`: [{ kind, text }], one per group, for one message each
+// (founder, 8 Oct: "in stock product with part name, other msg show eta part
+// with name, other msg show not in stock with part no and name").
+function groupedList(lines, chatId, { notFound = [], choose = [], start = 1, header = true } = {}) {
   const t = lang.for(chatId);
   let n = start;
   const nameOf = (l) => {
@@ -519,6 +525,10 @@ function groupedList(lines, chatId, { notFound = [], start = 1, header = true } 
   const later = lines.filter((l) => l && l.source === 'unavailable');
   const checking = lines.filter((l) => l && (l.source === 'unknown' || l.source === 'unidentified'));
   const blocks = [];
+  const kinds = [];
+  const push = blocks.push.bind(blocks);
+  blocks.push = (text) => (kinds.push(kindNow), push(text));
+  let kindNow = 'available';
   if (ok.length) {
     blocks.push(
       [t('✅ *Available*', '✅ *Available*')]
@@ -535,6 +545,7 @@ function groupedList(lines, chatId, { notFound = [], start = 1, header = true } 
         .join('\n'),
     );
   }
+  kindNow = 'onOrder';
   if (later.length) {
     blocks.push(
       [t(`⏳ *On order — ETA ${config.onOrderEtaDays} days*`, `⏳ *On order — ETA ${config.onOrderEtaDays} din*`)]
@@ -542,19 +553,37 @@ function groupedList(lines, chatId, { notFound = [], start = 1, header = true } 
         .join('\n'),
     );
   }
+  kindNow = 'checking';
   if (checking.length) {
     blocks.push([t('🔎 *Checking — will confirm shortly*', '🔎 *Check kar raha hoon — thodi der mein batata hoon*')].concat(checking.map((l) => `${n++}. ${displayName(l)}`)).join('\n'));
   }
+  kindNow = 'choose';
+  if (choose.length) {
+    blocks.push(
+      [t('❓ *Several parts match — send the right part number and qty*', '❓ *Inme kai part milte hain — sahi part number aur qty bhejiye*')]
+        .concat(
+          choose.map(
+            (c) =>
+              `${n++}. ${c.asked}${c.qty ? ` x${c.qty}` : ''}\n` +
+              (c.top || []).slice(0, 5).map((o) => `   • *${o.partNo}*${o.name ? ' — ' + String(o.name).replace(/\s*\|\s*\|?\s*/g, ' | ').replace(/\s*#\S+\s*$/, '').slice(0, 60) : ''}`).join('\n'),
+          ),
+        )
+        .join('\n'),
+    );
+  }
+  kindNow = 'notFound';
   if (notFound.length) {
     blocks.push(
       [t('❌ *Not on the portal*', '❌ *Portal pe nahi mila*')]
-        .concat(notFound.map((x) => `${n++}. ${x.asked}${x.near && x.near.length ? t(` — closest: ${x.near.join(', ')}`, ` — milta-julta: ${x.near.join(', ')}`) : ''}`))
+        .concat(notFound.map((x) => `${n++}. ${x.asked}${x.name ? ' — ' + x.name : ''}${x.near && x.near.length ? t(` — closest: ${x.near.join(', ')}`, ` — milta-julta: ${x.near.join(', ')}`) : ''}`))
         .join('\n'),
     );
   }
   const total = n - start;
-  const top = header && total > 1 ? t(`📋 *${total} parts checked*`, `📋 *${total} parts check kiye*`) + '\n\n' : '';
-  return { text: top + blocks.join('\n\n'), next: n };
+  const top = header && total > 1 ? t(`📋 *${total} parts checked*`, `📋 *${total} parts check kiye*`) : '';
+  // `numbered`: the lines in the order they were numbered, so "9 no. hata do"
+  // finds the ninth one shown.
+  return { text: (top ? top + '\n\n' : '') + blocks.join('\n\n'), next: n, header: top, blocks: blocks.map((text, i) => ({ kind: kinds[i], text })), numbered: [...ok, ...later, ...checking] };
 }
 
 module.exports = {

@@ -7892,25 +7892,39 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     }
 
     const resolved = await availability.resolve(lines, ctx);
-    // AN INCOMPLETE NUMBER — "C7000 ARM", "2857 clutch set" (founder, 8 Oct:
-    // "if user give incomplete part no. then bot also web search and find
-    // actual part no."; live the same day, Mukesh's handwritten list): the
-    // portal did not know the piece, so the whole number is looked for — our
-    // catalogue, then the web — and only a number the portal knows is used.
-    // Several numbers: they choose. Five at a time, so a long list stays quick.
+    // A LINE THE PORTAL DID NOT KNOW IS SEARCHED, NOT JUST REPORTED (founder,
+    // 8 Oct: "some of product are on dealer portal but not able to find fix
+    // this use web search or give related product"; live the same day,
+    // Mukesh's lists: "73M90-Clutch", "79M-Water", "C7000 ARM", "83402M69R00").
+    //   * a piece of a number with the part's name ("C7000 ARM", "73M90
+    //     Clutch") -> the whole number: our catalogue, then the web;
+    //   * anything else -> the full part search (core/partHunt): a model code
+    //     with a part ("79M water"), a number a character or two off
+    //     ("83402M69R00" -> 83402M69R10), the web.
+    // Only a number the portal knows is used. One -> it is that line; several
+    // -> they choose. Up to 12 lines, 4 at a time, 45 s each at most.
     const askedAs = (i) => (lines[i] && (lines[i].requested || lines[i].item)) || '';
-    const pieces = resolved.map((l, i) => ({ l, i })).filter(({ l, i }) => l && l.source === 'unidentified' && partHunt.fragmentIn(askedAs(i)));
-    for (let k = 0; k < pieces.length; k += 5) {
+    // "76G-Disc", "79M-Water": a model code joined to the part's name.
+    const spaced = (x) => String(x || '').replace(/\b([A-Za-z0-9]{2,6})-([A-Za-z]{3,})\b/g, '$1 $2').trim();
+    const lost = resolved.map((l, i) => ({ l, i })).filter(({ l, i }) => l && l.source === 'unidentified' && spaced(askedAs(i)).length >= 3).slice(0, 12);
+    const within = (p) => Promise.race([p, new Promise((r) => setTimeout(() => r(null), 45000))]);
+    for (let k = 0; k < lost.length; k += 4) {
       await Promise.all(
-        pieces.slice(k, k + 5).map(async ({ l, i }) => {
-          const asked = askedAs(i);
-          const got = await partHunt.completeNumber({ text: asked, customer: ctx }).catch(() => null);
-          if (!got || !got.candidates.length) return;
+        lost.slice(k, k + 4).map(async ({ l, i }) => {
+          const asked = spaced(askedAs(i));
+          const got = await within(
+            (partHunt.fragmentIn(asked)
+              ? partHunt.completeNumber({ text: asked, customer: ctx })
+              : partHunt.hunt({ chatId: m.chatId, phrase: asked, customer: ctx })
+            ).catch(() => null),
+          );
+          if (!got || !got.candidates || !got.candidates.length) return;
+          store.log(this.key, `"${askedAs(i)}" not on the portal as written -> ${got.status}: ${got.candidates.map((c) => c.partNo).join(', ')}`);
           if (got.status === 'found') {
-            const again = await availability.resolve([{ ...lines[i], item: got.candidates[0].partNo, requested: asked }], ctx).catch(() => null);
+            const again = await availability.resolve([{ ...lines[i], item: got.candidates[0].partNo, requested: askedAs(i) }], ctx).catch(() => null);
             if (again && again[0] && again[0].source !== 'unidentified') resolved[i] = again[0];
           } else {
-            choices.push({ asked, total: got.candidates.length, top: got.candidates.map((c) => ({ partNo: c.partNo, name: c.name })), qty: l.qty, ref: l.ref, key: l.key });
+            choices.push({ asked: askedAs(i), total: got.candidates.length, top: got.candidates.slice(0, 6).map((c) => ({ partNo: c.partNo, name: c.name })), qty: l.qty, ref: l.ref, key: l.key });
             resolved[i] = null;
           }
         }),

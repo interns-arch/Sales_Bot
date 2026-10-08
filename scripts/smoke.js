@@ -10039,6 +10039,36 @@ async function main() {
       portal.setMockCustomers([]);
     }
   }
+  // Founder, 8 Oct: "some of product are on dealer portal but not able to find
+  // fix this use web search or give related product" (Mukesh's list:
+  // "73M90-Clutch", "83402M69R00" -> "portal pe nahi mila").
+  console.log('\n[120] a list line the portal does not know is searched: the whole number, or the close ones to choose from');
+  {
+    const ph120 = require('../src/core/partHunt');
+    const huntWas = ph120.hunt;
+    const completeWas = ph120.completeNumber;
+    const asked = [];
+    ph120.completeNumber = async ({ text }) => (asked.push('piece:' + text), /73M90 Clutch/.test(text) ? { status: 'found', candidates: [{ partNo: '22400M73M90', name: 'Clutch Plate' }], rounds: [] } : { status: 'nothing', candidates: [], rounds: [] });
+    ph120.hunt = async ({ phrase }) => (asked.push('hunt:' + phrase), /83402M69R00/.test(phrase) ? { status: 'options', candidates: [{ partNo: '83402M69R10', name: 'Door Glass | Rear Side | WagonR' }, { partNo: '43402M69R00', name: 'Wheel Hub / Bearing | Front' }], rounds: [] } : { status: 'nothing', candidates: [], rounds: [] });
+    portal.setMockStock([
+      { part_no: '22400M73M90', name: 'Clutch Plate', quantity: 4, price: 2000, mrp: 2400, vendor: 'K' },
+      { part_no: '83402M69R10', name: 'Door Glass | Rear Side | WagonR', quantity: 2, price: 900, mrp: 1000, vendor: 'K' },
+      { part_no: '43402M69R00', name: 'Wheel Hub / Bearing | Front', quantity: 2, price: 700, mrp: 800, vendor: 'K' },
+    ]);
+    try {
+      customer.transport.outbox.length = 0;
+      await dm(customer, '919000001201', '73M90-Clutch 1' + String.fromCharCode(10) + '83402M69R00 2');
+      const out = sent(customer);
+      check('"73M90-Clutch" is looked for as the piece 73M90 with "Clutch"', asked.includes('piece:73M90 Clutch'), JSON.stringify(asked));
+      check('"83402M69R00" goes to the full part search', asked.includes('hunt:83402M69R00'), JSON.stringify(asked));
+      check('...the clutch line is answered as 22400M73M90, not "nahi mila"', /22400M73M90/.test(out) && !/73M90-Clutch - portal pe nahi mila/.test(out), out);
+      check('...and the close numbers for 83402M69R00 are offered to choose from', /83402M69R10/.test(out) && /43402M69R00/.test(out), out);
+    } finally {
+      ph120.hunt = huntWas;
+      ph120.completeNumber = completeWas;
+      portal.setMockStock([]);
+    }
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

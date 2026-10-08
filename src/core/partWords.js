@@ -77,7 +77,7 @@ const GROUPS = [
   // Where on the car.
   ['left', 'lh', 'lhs'],
   ['right', 'rh', 'rhs'],
-  ['front', 'fr', 'agla', 'aage'],
+  ['front', 'fr', 'frt', 'agla', 'aage'],
   ['rear', 'rr', 'back', 'peeche', 'pichla', 'piche'],
 ];
 const OF = new Map();

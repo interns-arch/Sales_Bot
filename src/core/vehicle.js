@@ -89,6 +89,9 @@ function partFitsAnyCar(phrase) {
 // The car is in their own words already ("swift ka brake pad").
 function namesACar(phrase) {
   const partish = require('./partish');
+  // "68p ka radiator": a maker's model code names the car the way the trade
+  // does (core/partWords; QA review, 7 Oct).
+  if (require('./partWords').modelCodeIn(phrase)) return true;
   return String(phrase || '')
     .split(/[^A-Za-z0-9]+/)
     .some((w) => w && partish.isCarWord(w));

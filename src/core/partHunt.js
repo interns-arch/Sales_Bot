@@ -78,9 +78,14 @@ async function numberSources(phrase) {
   if (alias) return one(alias, null, 'taught to us before');
   const refused = knowledge.notCarried(phrase);
   if (refused) return { confidence: 'not_carried', candidates: [], since: refused.at };
+  // The exact number, and numbers a character or two away ANYWHERE in it
+  // (trigram, core/parts nearNumbers) — the portal's prefix search below only
+  // ever caught a typo near the end.
+  const near = [];
   if (partsIndex.enabled()) {
-    const hit = await partsIndex.find(phrase).catch(() => null);
+    const [hit, fuzzy] = await Promise.all([partsIndex.find(phrase).catch(() => null), partsIndex.nearNumbers(phrase).catch(() => null)]);
     if (hit && hit.partNo && hit.exact) return one(hit.partNo, hit.name, 'catalogue index, exact number');
+    for (const r of fuzzy || []) if (distance(normNo(r.partNo), want) <= 2) near.push({ partNo: r.partNo, name: r.name || null, how: 'a close part number in our catalogue' });
   }
   const rows = [];
   // The portal matches text literally: the number as typed, the bare number,
@@ -97,9 +102,10 @@ async function numberSources(phrase) {
   if (exact.length === 1) return one(exact[0].partNo, exact[0].name, 'portal catalogue, exact number');
   const close = rows
     .filter((r) => r.partNo && Math.abs(normNo(r.partNo).length - want.length) <= 2 && distance(normNo(r.partNo), want) <= 2)
-    .slice(0, 5)
     .map((r) => ({ partNo: r.partNo, name: r.name || null, how: 'a close part number on the portal' }));
-  return { confidence: 'none', candidates: [], close };
+  for (const n of near) if (!close.some((c) => normNo(c.partNo) === normNo(n.partNo))) close.push(n);
+  close.sort((a, b) => distance(normNo(a.partNo), want) - distance(normNo(b.partNo), want));
+  return { confidence: 'none', candidates: [], close: close.slice(0, 5) };
 }
 
 // -> { confidence: 'high'|'medium'|'none'|'not_carried', candidates: [{ partNo, name, how }] }
@@ -118,8 +124,29 @@ async function ourSources(phrase, vehicle) {
   if (fam) return many(fam.family.variants.map((v) => ({ partNo: v.partNo, name: fam.family.subject + ' ' + v.label })), 'a range we stock');
   const refused = knowledge.notCarried(phrase);
   if (refused) return { confidence: 'not_carried', candidates: [], since: refused.at };
-  const recalled = await partsIndex.recall(phrase).catch(() => null);
-  if (recalled && recalled.partNo) return one(recalled.partNo, recalled.name, 'answered before in other words');
+
+  // EVERY SOURCE THAT COSTS A ROUND TRIP, AT ONCE (QA review, 7 Oct): the
+  // phrase memory, the model-code query, the catalogue index and the portal
+  // used to be asked one after another. The answers are still TAKEN in that
+  // order — only the waiting is shared.
+  // The portal matches every extra word literally: the car's name, not its
+  // year or fuel ("swift 2018 petrol" would narrow to nothing).
+  const carWords = String(vehicle || '')
+    .replace(/\(.*?\)|\b(19|20)\d{2}\b|\b(petrol|diesel|cng|hybrid|electric|ev|model)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const asked = carWords ? `${carWords} ${phrase}` : phrase;
+  const indexOn = partsIndex.enabled();
+  const [recalled, coded, indexHit, byName] = await Promise.all([
+    partsIndex.recall(phrase).catch(() => null),
+    indexOn ? partsIndex.byModelCode(phrase).catch(() => null) : null,
+    indexOn ? partsIndex.find(phrase).catch(() => null) : null,
+    availability.byName(asked).catch(() => null),
+  ]);
+  if (recalled && recalled.partNo && !knowledge.isDemoted(phrase, recalled.partNo)) return one(recalled.partNo, recalled.name, 'answered before in other words');
+  // "68p ka radiator": the model code and the part's name (core/parts byModelCode).
+  if (coded && coded.length === 1) return one(coded[0].partNo, coded[0].name, 'model code and part name, our catalogue');
+  if (coded && coded.length > 1) return many(coded, 'model code and part name, our catalogue');
 
   // NEAR IS NOT THE SAME AS RIGHT (founder, 6 Oct: "when i search eco 20w40
   // 900ml bot not web search and show diffrent part no"). The index's closest
@@ -128,8 +155,8 @@ async function ourSources(phrase, vehicle) {
   // when their names fit what was asked; otherwise the web is asked, and they
   // are kept to show only if the web finds nothing.
   const close = [];
-  if (partsIndex.enabled()) {
-    const hit = await partsIndex.find(phrase).catch(() => null);
+  if (indexOn) {
+    const hit = indexHit;
     if (hit && hit.partNo) return one(hit.partNo, hit.name, 'catalogue index');
     if (hit && (hit.candidates || []).length) {
       const fitting = hit.candidates.filter((r) => fits(phrase, r));
@@ -138,18 +165,20 @@ async function ourSources(phrase, vehicle) {
     }
   }
 
-  // The portal matches every extra word literally: the car's name, not its
-  // year or fuel ("swift 2018 petrol" would narrow to nothing).
-  const carWords = String(vehicle || '')
-    .replace(/\(.*?\)|\b(19|20)\d{2}\b|\b(petrol|diesel|cng|hybrid|electric|ev|model)\b/gi, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  const asked = carWords ? `${carWords} ${phrase}` : phrase;
-  const byName = await availability.byName(asked).catch(() => null);
   const rows = (byName && byName.top) || [];
   if (rows.length === 1 && availability.matchTrustworthy(asked, rows[0])) return one(rows[0].partNo, rows[0].name, 'portal catalogue');
   const fittingRows = rows.filter((r) => fits(phrase, r));
   if (fittingRows.length) return many(fittingRows, 'portal catalogue');
+  // IN THE CATALOGUE'S WORDS (core/partWords): "dikki ka shocker" is "back
+  // door ka absorber" on the portal. Asked once more, only when it differs.
+  const theirs = require('./partWords').inCatalogueWords(phrase);
+  if (theirs !== String(phrase).toLowerCase().replace(/\s+/g, ' ').trim()) {
+    const again = await availability.byName(carWords ? `${carWords} ${theirs}` : theirs).catch(() => null);
+    const rows2 = (again && again.top) || [];
+    if (rows2.length === 1 && availability.matchTrustworthy(theirs, rows2[0])) return one(rows2[0].partNo, rows2[0].name, 'portal catalogue, in its own words');
+    const fit2 = rows2.filter((r) => fits(phrase, r) || fits(theirs, r));
+    if (fit2.length) return many(fit2, 'portal catalogue, in its own words');
+  }
   for (const r of rows.slice(0, 5)) if (!close.some((c) => c.partNo === r.partNo)) close.push({ partNo: r.partNo, name: r.name || null, how: 'portal catalogue, a near match' });
   return { confidence: 'none', candidates: [], close: close.slice(0, 5) };
 }
@@ -168,7 +197,15 @@ function fits(asked, row) {
     .split(' ')
     .filter(Boolean);
   const joined = have.join('');
-  const hit = theirs.filter((w) => have.some((h) => h === w || (h.length >= 4 && w.length >= 4 && h.slice(0, 4) === w.slice(0, 4))) || (w.length >= 4 && joined.includes(w)));
+  const words = require('./partWords');
+  const no = String(row.partNo || row.part_no || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  // A model code ("68p") is in the number (17700M68P00); a trade name
+  // ("shocker") may be written the catalogue's way ("absorber").
+  const hit = theirs.filter((w) => {
+    const code = words.modelCodeIn(w);
+    if (code && no.includes(code)) return true;
+    return words.synonymsOf(w).some((s) => have.some((h) => h === s || (h.length >= 4 && s.length >= 4 && h.slice(0, 4) === s.slice(0, 4))) || (s.length >= 4 && joined.includes(s.replace(/\s+/g, ''))));
+  });
   return hit.length / theirs.length >= 0.6;
 }
 
@@ -314,7 +351,16 @@ function mayEscalate(chatId) {
   } catch (_) {
     rejected = false;
   }
-  if (rejected) return { ok: true, hunt: h };
+  if (rejected) {
+    // A TAUGHT ANSWER THEY SAID WAS WRONG counts against those words
+    // (core/knowledge noteMiss) — once per hunt (QA review, 7 Oct).
+    if (!h.missNoted) {
+      const learned = (h.candidates || []).filter((c) => /taught to us before|answered before in other words/.test(String(c.how || '')));
+      for (const c of learned) require('./knowledge').noteMiss(h.phrase, c.partNo);
+      if (learned.length && chatId) hunts.set(chatId, { ...h, missNoted: true });
+    }
+    return { ok: true, hunt: h };
+  }
   const shown = (h.candidates || []).map((c) => c.partNo).join(', ');
   return {
     ok: false,

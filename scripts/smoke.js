@@ -9517,6 +9517,128 @@ async function main() {
     check('who wrote to us, and when, is kept in saved state — not lost on a restart', Boolean(require('../src/core/chatState').slot('wa.lastInbound').get('919000001084')));
   }
 
+  // 7 Oct, Phase 2 of the QA review: part search.
+  console.log('\n[109] Phase 2: model codes, spec words, trade names, typos anywhere, the most specific taught phrase, "galat" unlearns');
+  {
+    const words109 = require('../src/core/partWords');
+    const partsIdx = require('../src/core/parts');
+    const avail109 = require('../src/core/availability');
+    const hunt109 = require('../src/core/partHunt');
+    const know109 = require('../src/core/knowledge');
+    const saved = { enabled: partsIdx.enabled, byModelCode: partsIdx.byModelCode, recall: partsIdx.recall, find: partsIdx.find, nearNumbers: partsIdx.nearNumbers, byName: avail109.byName };
+    try {
+      // ---- spec words are sizes, not part numbers
+      check('"eco 20w40 900ml" holds no part number', require('../src/core/ai').partNumberIn('eco 20w40 900ml') === null && require('../src/core/partish').isNameQuery('eco 20w40 900ml'));
+      check('...and is searched as words, not as a number', !hunt109.isNumberQuery('eco 20w40 900ml'));
+      check('a real part number is still one', require('../src/core/ai').partNumberIn('16510M65L10 5') === '16510M65L10');
+
+      // ---- "68p ka radiator"
+      check('"68p" is read as the model code M68P; "12v" and "10 pcs" are not codes', words109.modelCodeIn('68p ka radiator') === 'M68P' && !words109.modelCodeIn('12v bulb') && !words109.modelCodeIn('10 pcs radiator'));
+      check('a model code names the car — no "which car?"', require('../src/core/vehicle').namesACar('68p ka radiator'));
+      partsIdx.enabled = () => true;
+      partsIdx.recall = async () => null;
+      partsIdx.find = async () => null;
+      partsIdx.nearNumbers = async () => null;
+      avail109.byName = async () => ({ total: 0, top: [] });
+      partsIdx.byModelCode = async (p) => (/radiator/.test(p) ? [{ partNo: '17700M68P00', name: 'Radiator| | Baleno / Swift' }, { partNo: '17700M68P20', name: 'Radiator| | Baleno / Swift' }] : []);
+      const h1 = await hunt109.hunt({ phrase: '68p ka radiator', webSearch: null });
+      check('"68p ka radiator" finds the M68P radiators from the catalogue', h1.status === 'options' && h1.candidates.map((c) => c.partNo).join(',') === '17700M68P00,17700M68P20', JSON.stringify(h1.candidates));
+      const fp = JSON.parse(await require('../src/agent/tools/parts').findPart.invoke({ description: '68p ka radiator' }, { configurable: { chatId: 'sim-919000001091' } }));
+      check('...and find_part searches it without asking which car', fp.result !== 'need_vehicle', JSON.stringify(fp).slice(0, 120));
+
+      // ---- the ranking inside byModelCode, on a stand-in database
+      partsIdx.byModelCode = saved.byModelCode;
+      partsIdx.enabled = saved.enabled;
+      const kbdb109 = require('../src/core/kb/db');
+      const urlWas = config.kb.databaseUrl;
+      config.kb.databaseUrl = 'postgres://stand-in/test';
+      partsIdx._resetTrigram();
+      kbdb109._setPoolForTests({
+        async query(sql) {
+          if (/CREATE/.test(sql)) return { rows: [] };
+          return {
+            rows: [
+              { part_no: '17511M68PA0', name: 'Radiator / Cooling / Belt| | Baleno' },
+              { part_no: '17700M68P00', name: 'Radiator|  | Baleno' },
+              { part_no: '16100M68K00', name: 'Oil Cooler / Filter| | A-Star' },
+            ],
+          };
+        },
+        on() {},
+      });
+      try {
+        const ranked = await partsIdx.byModelCode('68p ka radiator');
+        check('the radiator itself ranks above the catalogue\'s "Radiator / Cooling / Belt" rows', ranked && ranked.length === 1 && ranked[0].partNo === '17700M68P00', JSON.stringify(ranked));
+      } finally {
+        kbdb109._setPoolForTests(null);
+        config.kb.databaseUrl = urlWas;
+        partsIdx._resetTrigram();
+      }
+      partsIdx.enabled = () => true;
+      partsIdx.byModelCode = async () => null;
+
+      // ---- trade names: "shocker" is the catalogue's "absorber"; a second search in its words
+      check('"rear shocker" fits "Absorber Assembly Rear Shock"', avail109.matchTrustworthy('rear shocker', { partNo: '41800M79G99', name: 'Absorber Assembly Rear Shock | Maruti' }));
+      check('"68p radiator" fits 17700M68P00 and not 17700M79G00', avail109.matchTrustworthy('68p radiator', { partNo: '17700M68P00', name: 'Radiator' }) && !avail109.matchTrustworthy('68p radiator', { partNo: '17700M79G00', name: 'Radiator' }));
+      const asked109 = [];
+      avail109.byName = async (q) => {
+        asked109.push(q);
+        return /back door/.test(q) ? { total: 1, top: [{ partNo: '81850M68P00', name: 'Back Door Absorber | Swift' }] } : { total: 0, top: [] };
+      };
+      const h2 = await hunt109.hunt({ phrase: 'dikki ka shocker', webSearch: null });
+      check('"dikki ka shocker" is searched again as "back door … absorber" and found', h2.status === 'found' && h2.candidates[0].partNo === '81850M68P00' && asked109.some((q) => /back door/.test(q)), JSON.stringify({ asked109, h2: h2.candidates }));
+
+      // ---- a part number with a typo in the middle
+      avail109.byName = async () => ({ total: 0, top: [] });
+      partsIdx.nearNumbers = async () => [{ partNo: '16510M65L10', name: 'Oil Filter', similarity: 0.7 }];
+      const h3 = await hunt109.hunt({ phrase: '16510M66L10', webSearch: null });
+      check('a number with a typo in the middle still finds the right one to offer', h3.status === 'options' && h3.candidates.some((c) => c.partNo === '16510M65L10'), JSON.stringify(h3));
+
+      // ---- the most specific taught phrase; a car not named is not assumed
+      know109.learnAlias('qa109 brake pad swift', '55810M68P00', 'test');
+      know109.learnAlias('qa109 brake pad', '55810MAAAAA', 'test');
+      check('the longest taught phrase wins', know109.lookupAlias('qa109 brake pad swift 2 set') === '55810M68P00');
+      check('a car in the question that the taught phrase does not name is not assumed', know109.lookupAlias('creta qa109 brake pad') === null);
+
+      // ---- "galat": twice wrong, no longer given
+      const CH109 = 'sim-919000001092';
+      know109.learnAlias('qa109 wiper motor', 'WM-1', 'test');
+      for (let i = 0; i < 2; i++) {
+        await hunt109.hunt({ chatId: CH109, phrase: 'qa109 wiper motor', webSearch: null });
+        await new Promise((r) => setTimeout(r, 5));
+        require('../src/core/conversation').record(CH109, 'customer', 'galat hai ye wala nahi');
+        hunt109.mayEscalate(CH109);
+      }
+      check('a taught answer said "galat" twice is not given for those words again', know109.lookupAlias('qa109 wiper motor') === null);
+      know109.learnAlias('qa109 wiper motor', 'WM-1', 'test');
+      check('...until someone teaches it afresh', know109.lookupAlias('qa109 wiper motor') === 'WM-1');
+
+      // ---- the portal is asked once for the same words
+      avail109.byName = saved.byName;
+      const searchWas = portal.searchByName;
+      // The cache is for the live portal only; look like one for this check.
+      const mockDesc = Object.getOwnPropertyDescriptor(portal, 'isMock');
+      Object.defineProperty(portal, 'isMock', { get: () => false, configurable: true });
+      let calls109 = 0;
+      portal.searchByName = async () => {
+        calls109++;
+        return { total: 1, top: [{ partNo: 'QA109', name: 'QA 109 part' }] };
+      };
+      await avail109.byName('qa109 cache words');
+      await avail109.byName('QA109  cache words');
+      portal.searchByName = searchWas;
+      Object.defineProperty(portal, 'isMock', mockDesc);
+      check('the same name search within two minutes is asked of the portal once', calls109 === 1, String(calls109));
+
+      // ---- the web is asked about the right maker
+      const q109 = require('../src/agent/tools/web')._internals.queriesFor('creta brake pad');
+      check('a Creta part is searched on the web as Hyundai, not Maruti', /^Hyundai/.test(q109[0]) && !/Maruti/.test(q109[0]), q109[0]);
+    } finally {
+      Object.assign(partsIdx, { enabled: saved.enabled, byModelCode: saved.byModelCode, recall: saved.recall, find: saved.find, nearNumbers: saved.nearNumbers });
+      avail109.byName = saved.byName;
+    }
+  }
+
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

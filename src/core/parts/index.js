@@ -275,6 +275,101 @@ async function find(text, opts = {}) {
   return { partNo: best.part_no, name: best.name, similarity: sim, exact: false, candidates: rows };
 }
 
+// ------------------------------------------------------------------ by model code
+//
+// "68p ka radiator" (QA review, 7 Oct): the code names the car the way the
+// trade does, and the part word names the family — one query, no vectors.
+// Every part word has to be in the name (in the catalogue's words or theirs:
+// "shocker" finds "Absorber"); the code has to sit right after the 5-digit
+// family (17700 M68P 00). -> [{ partNo, name, brand, fitment }] (maybe empty),
+// or null when there is nothing to ask with.
+async function byModelCode(phrase, opts = {}) {
+  if (!enabled()) return null;
+  const words = require('../partWords');
+  const code = words.modelCodeIn(phrase);
+  if (!code) return null;
+  const partish = require('../partish');
+  const partWords = require('../availability')
+    .distinctiveWords(phrase)
+    .filter((w) => !words.modelCodeIn(w) && !partish.isCarWord(w) && !partish.isFiller(w) && !partish.isYear(w));
+  if (!partWords.length) return null; // a car with no part named: "which part?"
+  const params = ['^[0-9]{5}' + code];
+  const conds = partWords.map((w) => {
+    params.push(words.synonymsOf(w).map((s) => '%' + s + '%'));
+    return `name ILIKE ANY($${params.length}::text[])`;
+  });
+  params.push(40);
+  ensureTrigram().catch(() => false); // the regex uses the trigram index once it exists
+  const r = await db.query(
+    `SELECT part_no, name, brand, fitment FROM bot_parts
+      WHERE active AND norm_part_no ~ $1 AND ${conds.join(' AND ')}
+      ORDER BY usage_count DESC, part_no
+      LIMIT $${params.length}`,
+    params,
+    null,
+  );
+  if (!r) return null;
+  // THE PART ITSELF FIRST (live, 7 Oct: "68p radiator" found the catalogue's
+  // "Radiator / Cooling / Belt" rows before "Radiator", 17700M68P00). A name
+  // whose first section IS what they asked ranks above one that merely
+  // contains the words; when such rows exist, only they are offered.
+  // Where on the car is matched anywhere in the name (the SQL already did);
+  // the part's own words are what the first section has to be.
+  const isPos = (w) => partish.isPositionWord(w) || ['left', 'right', 'front', 'rear'].some((p) => words.synonymsOf(p).includes(w));
+  const groups = partWords.filter((w) => !isPos(w)).map((w) => words.synonymsOf(w).map((s) => s.toLowerCase()));
+  const named = new Set(groups.flat());
+  const GENERIC = /^(assembly|assy|asm|comp|complete|set|kit|unit|sub|a|s|and|with)$/;
+  const head = (name) => ' ' + String(name || '').split('|')[0].toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim() + ' ';
+  const score = (name) => {
+    let h = head(name);
+    if (!groups.every((syn) => syn.some((s) => h.includes(' ' + s + ' ')))) return 1;
+    for (const s of [...named].sort((a, b) => b.length - a.length)) h = h.split(' ' + s + ' ').join(' ');
+    const left = h.split(' ').filter((w) => w && !GENERIC.test(w) && !isPos(w) && !named.has(w));
+    return left.length ? 2 : 3; // 3: "Radiator", "Oil Filter", "Absorber Assembly Rear Shock"
+  };
+  const rows = r.rows.map((x) => ({ partNo: x.part_no, name: x.name, brand: x.brand || null, fitment: x.fitment || null, score: score(x.name) }));
+  const best = Math.max(0, ...rows.map((x) => x.score));
+  return rows
+    .filter((x) => x.score === best)
+    .slice(0, opts.limit || 8)
+    .map(({ score: _s, ...x }) => x);
+}
+
+// ------------------------------------------------------------------ near numbers
+//
+// A part number with a typo ANYWHERE in it (QA review, 7 Oct: the portal
+// search only ever caught one in the last characters). Trigram similarity on
+// the stored numbers (pg_trgm); the extension and its index are set up once,
+// in the background — until the index exists the query is only slower.
+let trgm = null; // null = not tried, true / false = known
+async function ensureTrigram() {
+  if (trgm !== null) return trgm;
+  const r = await db.query('CREATE EXTENSION IF NOT EXISTS pg_trgm', undefined, null);
+  trgm = Boolean(r);
+  if (trgm) {
+    db.query('CREATE INDEX IF NOT EXISTS bot_parts_norm_trgm_idx ON bot_parts USING gin (norm_part_no gin_trgm_ops)', undefined, null).then(
+      (x) => store.log('parts', x ? 'trigram index on part numbers ready' : 'trigram index could not be built — near-number search stays slow'),
+    );
+  } else {
+    store.log('parts', 'pg_trgm is not available — near part numbers come from the portal only');
+  }
+  return trgm;
+}
+// -> [{ partNo, name, similarity }] closest first, or [] / null.
+async function nearNumbers(text, limit = 8) {
+  if (!enabled()) return null;
+  const want = parse.normPartNo(text);
+  if (want.length < 6 || !(await ensureTrigram())) return null;
+  const r = await db.query(
+    `SELECT part_no, name, similarity(norm_part_no, $1) AS sim FROM bot_parts
+      WHERE active AND norm_part_no % $1
+      ORDER BY sim DESC, part_no LIMIT $2`,
+    [want, limit],
+    null,
+  );
+  return r ? r.rows.map((x) => ({ partNo: x.part_no, name: x.name, similarity: Number(x.sim) })) : null;
+}
+
 // REMEMBER A PART THE BOT JUST WORKED OUT.
 //
 // The catalogue export fills this table in one go, but the bot also resolves
@@ -373,6 +468,11 @@ module.exports = {
   importFile,
   embedPending,
   find,
+  byModelCode,
+  nearNumbers,
+  _resetTrigram: () => {
+    trgm = null;
+  },
   remember,
   stats,
   searchableText: parse.searchableText,

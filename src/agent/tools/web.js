@@ -47,11 +47,32 @@ function queriesFor(phrase, vehicle) {
       `${what} superseded by new part number replacement OEM India`,
     ];
   }
+  // THE MAKER OF THEIR CAR, not always Maruti (QA review, 7 Oct): "creta
+  // brake pad" was searched as a Maruti Suzuki part.
+  const maker = makerOf(base);
   return [
-    'Maruti Suzuki genuine part number for ' + base,
+    (maker ? maker + ' genuine part number for ' : 'genuine OEM part number for ') + base,
     'boodmo.com ' + base + ' OEM part number',
     base + ' OEM part number India',
   ];
+}
+const MAKER_OF = [
+  [/\b(maruti|suzuki|swift|dzire|baleno|wagon\s?-?r|alto|celerio|ertiga|brezza|ciaz|eeco|ignis|s-?presso|fronx|xl6|ritz|zen|esteem|omni|gypsy|k10|jimny|grand\s*vitara)\b/i, 'Maruti Suzuki'],
+  [/\b(hyundai|creta|i10|i20|verna|venue|santro|aura|xcent|eon|alcazar|exter|tucson|elantra)\b/i, 'Hyundai'],
+  [/\b(tata|nexon|punch|altroz|tiago|tigor|harrier|safari|indica|indigo|zest|bolt)\b/i, 'Tata'],
+  [/\b(mahindra|scorpio|bolero|xuv\d*|thar|marazzo|kuv|tuv)\b/i, 'Mahindra'],
+  [/\b(kia|seltos|sonet|carens)\b/i, 'Kia'],
+  [/\b(toyota|innova|fortuner|etios|glanza|camry|hyryder)\b/i, 'Toyota'],
+  [/\b(honda|city|amaze|jazz|wr-?v|brio|civic)\b/i, 'Honda'],
+  [/\b(renault|kwid|duster|triber|kiger)\b/i, 'Renault'],
+  [/\b(ford|figo|ecosport|endeavour|aspire|freestyle)\b/i, 'Ford'],
+  [/\b(volkswagen|vw|polo|vento|ameo|taigun|virtus)\b/i, 'Volkswagen'],
+  [/\b(skoda|rapid|octavia|superb|kushaq|slavia)\b/i, 'Skoda'],
+  [/\b(nissan|magnite|micra|sunny|terrano|kicks)\b/i, 'Nissan'],
+];
+function makerOf(text) {
+  for (const [re, maker] of MAKER_OF) if (re.test(String(text || ''))) return maker;
+  return null;
 }
 
 // A number AS OUR PORTAL STORES IT: capitals, no dashes or spaces.

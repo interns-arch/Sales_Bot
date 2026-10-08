@@ -95,7 +95,9 @@ function stripNoPrefix(tok) {
 }
 
 function isPartToken(tok) {
-  return !QTY_UNIT_TOKEN.test(tok);
+  // A size or grade is not a part number either: "20w40", "900ml", "12v55w"
+  // (QA review, 7 Oct: "eco 20w40 900ml" went to the portal as a number).
+  return !QTY_UNIT_TOKEN.test(tok) && !require('./partWords').isSpecToken(tok);
 }
 
 // A photo caption that is ONLY a quantity — the single most common way

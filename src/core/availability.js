@@ -263,9 +263,21 @@ async function byName(query) {
     store.log('avail', 'not searched as a part (' + require('./partish').classify(query) + '): ' + String(query).slice(0, 40));
     return { total: 0, top: [] };
   }
+  // ASKED ONCE A COUPLE OF MINUTES (QA review, 7 Oct): one hunt sends the same
+  // words to the portal from three places, and the portal's own cache only
+  // answers when it is down.
+  // (Not for the test portal, whose stock the tests change under it.)
+  const ck = portal.isMock ? null : String(query).toLowerCase().replace(/\s+/g, ' ').trim();
+  const hit = ck && nameCache.get(ck);
+  if (hit && Date.now() - hit.at < NAME_CACHE_MS) return hit.r;
   const r = await portal.searchByName(query, 60);
-  return r && r.top ? r : { total: 0, top: [] };
+  const out = r && r.top ? r : { total: 0, top: [] };
+  if (ck) nameCache.set(ck, { at: Date.now(), r: out });
+  if (nameCache.size > 500) nameCache.delete(nameCache.keys().next().value);
+  return out;
 }
+const NAME_CACHE_MS = 2 * 60 * 1000;
+const nameCache = new Map();
 
 // Is this something we should look up by name? Not a part number, not a
 // question, not a car, and not a phrase a human has already taught us.
@@ -334,9 +346,16 @@ const MATCH_FILLER =
 // would send every Maruti question to a list.
 const SYNONYMS = [['maruti', 'suzuki', 'msil']];
 
+// The trade's names for the same thing — dikki / back door, shocker /
+// absorber, silencer / muffler … — live in core/partWords (QA review, 7 Oct).
 function synonymsOf(word) {
   for (const group of SYNONYMS) if (group.includes(word)) return group;
-  return [word];
+  return require('./partWords').synonymsOf(word);
+}
+// "68p" names the model code inside a Maruti number (17700M68P00).
+function codeMatches(word, partNo) {
+  const code = require('./partWords').modelCodeIn(word);
+  return Boolean(code) && String(partNo || '').toUpperCase().replace(/[^A-Z0-9]/g, '').includes(code);
 }
 
 // The words in a message that actually name something. Exported because the
@@ -365,7 +384,7 @@ function matchTrustworthy(asked, row) {
 
   const have = new Set(words(String(row.name || '') + ' ' + String(row.partNo || '')));
   for (const w of theirs) {
-    let found = false;
+    let found = codeMatches(w, row.partNo);
     for (const alias of synonymsOf(w)) {
       for (const h of have) {
         // "cartend" against "cartrends", "bottel" against "bottle": dealers

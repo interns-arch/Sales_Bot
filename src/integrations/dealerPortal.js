@@ -2417,13 +2417,41 @@ module.exports = {
     store.log('portal', `advance order placed: ${result.soNumber} (unallocated ${result.unallocatedOrderId || '-'})`);
     return result;
   },
+  // BEFORE AN ADVANCE ORDER: has this customer had these parts punched in the
+  // last 45 days? (POST /purchase-orders/advance_order_analysis — the portal's
+  // own check, on the root SO lines.) -> [{ partNo, orders: [{ orderId, qty,
+  // daysAgo, status, delivered }] }] for the parts that need a look; [] when
+  // none, or when the check could not be made (it never blocks a booking).
+  async advanceOrderAnalysis(buyerId, lines) {
+    if (isMock() || !buyerId || !(lines || []).length) return [];
+    try {
+      const data = await api('POST', '/purchase-orders/advance_order_analysis', {
+        selected_buyer_id: Number(buyerId),
+        parts: lines.map((l) => ({ part_no: portalPartNo(l.partNo || l.item), part_name: String(l.item || '').slice(0, 120), quantity: Number(l.qty) || 1 })),
+      });
+      return ((data && data.matches) || [])
+        .filter((x) => x && x.requires_action)
+        .map((x) => ({
+          partNo: x.part_no,
+          orders: (x.orders || [])
+            .filter((o) => o.requires_action)
+            .map((o) => ({ orderId: o.order_id, qty: o.ordered_quantity, daysAgo: o.days_since_order, status: o.order_status || o.delivery_status || null, delivered: Boolean(o.is_delivered) })),
+        }));
+    } catch (e) {
+      store.log('portal', `advance order analysis for ${buyerId} failed: ${String((e && e.message) || e).slice(0, 100)}`);
+      return [];
+    }
+  },
   _advanceBody: (adv) => advanceBody(adv),
   _mockAdvance: () => mockAdvance,
 };
 
 function advanceBody(adv) {
   const ctx = adv.ctx || {};
-  const days = adv.etaDate ? Math.max(1, Math.round((new Date(adv.etaDate + 'T00:00:00Z') - Date.now()) / 86400000)) : null;
+  // Each line's TAT: the days the purchase bot gave for it, else from its own
+  // date, else the order's.
+  const daysTo = (d) => (d ? Math.max(1, Math.round((new Date(d + 'T00:00:00Z') - Date.now()) / 86400000)) : null);
+  const days = daysTo(adv.etaDate);
   const body = {
     user_id: dp.userId,
     ...(ctx.buyerId ? { selected_buyer_id: Number(ctx.buyerId) } : {}),
@@ -2431,7 +2459,7 @@ function advanceBody(adv) {
     include_unallocated: true,
     allow_empty_dealers: true,
     client_source: 'whatsapp-bot',
-    remarks: `Advance order - customer accepted ETA${adv.etaDate ? ' ' + adv.etaDate : ''} on WhatsApp (${adv.id})`,
+    remarks: adv.remarks || `Advance order - customer accepted ETA${adv.etaDate ? ' ' + adv.etaDate : ''} on WhatsApp (${adv.id})`,
     lines: adv.lines.map((l) => ({
       part_no: portalPartNo(l.partNo || l.item),
       ...(l.partName || l.item ? { part_name: l.partName || l.item } : {}),
@@ -2440,7 +2468,7 @@ function advanceBody(adv) {
       shortfall: Number(l.qty) || 1,
       dealers: [],
       ...(l.price != null ? { price: Number(l.price) } : {}),
-      ...(days ? { tat_days: days } : {}),
+      ...(l.tatDays > 0 || daysTo(l.etaDate) || days ? { tat_days: l.tatDays > 0 ? Number(l.tatDays) : daysTo(l.etaDate) || days } : {}),
     })),
   };
   const branch = ctx.branchId || dp.sourceBranchDealerId;

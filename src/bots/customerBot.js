@@ -7564,7 +7564,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     // not asked. ADVANCE_VIA_PURCHASE=false goes back to the customer offer.
     if (etaAsk.enabled()) {
       try {
-        const a = await etaAsk.ask(this, { order, res, soNumber: so });
+        const a = await etaAsk.ask(this, { order, res, soNumber: so, customerChat: this.customerChatOf(order) });
         return a ? { viaPurchase: true, ask: a } : null;
       } catch (e) {
         const why = String((e && e.message) || e).slice(0, 160);
@@ -7678,6 +7678,9 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     }
     const rows = r.book.map((l) => `• ${l.partNo} × ${l.qty}${l.etaDate ? ' — ' + advanceOrders.pretty(l.etaDate) : ''}`).join('\n');
     await this.toApprovers(`📦 *Advance order* ${r.orderNo} — ${rec.customerName || 'customer'} (${rec.orderId}), purchase bot ETA agreed by ${rec.agentName || 'the agent'}:\n${rows}${r.purchaseFailed ? `\n⚠️ ProcureHub was not told (${r.purchaseFailed}) — please tell purchase to order ${etaAsk.ref(rec)}.` : ''}`).catch(() => {});
+    // The customer is told it is booked, on their own number — unless they
+    // are the one who just said HAAN.
+    r.customerTold = rec.customerChat && store.normPhone(String(rec.customerChat).split('@')[0]) !== store.normPhone(m.from) ? await etaAsk.tellCustomer(this, r) : false;
     return reply(etaAsk.bookedText(r, t));
   }
 

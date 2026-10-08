@@ -6443,7 +6443,8 @@ async function main() {
           { item: 'JJ-1', partNo: 'JJ-1', qty: 3, source: 'unavailable', available: 0, mrp: 200 },
           { item: 'KK-2', partNo: 'KK-2', qty: 5, source: 'unavailable', available: 0, mrp: 300 },
         ]);
-        d71e.portalCustomer = { buyerId: 347, name: 'Purchase Test Motors' };
+        d71e.portalCustomer = { buyerId: 347, name: 'Purchase Test Motors', phone: '9000000732' };
+        const CC71b = '919000000732@cloud';
         await customer.requestOrderApproval(d71e, { by: 'Test Agent' }).catch(() => {});
         d71e.status = 'approval';
         orders.confirm = async () => ({ soNumber: 'SO-71E', placed: [{ soNumber: 'SO-71E' }], punchedLines: [{ partNo: 'AA-1', qty: 4 }], skipped: [{ partNo: 'JJ-1', qty: 3 }, { partNo: 'KK-2', qty: 5 }], short: [] });
@@ -6458,7 +6459,7 @@ async function main() {
         check('...not the part that was punched', create71b && !/AA-1/.test(JSON.stringify(create71b.body.lines)));
         const asked71b = toChat71b(AC71b);
         check('the agent is told purchase was asked', /purchase bot/i.test(asked71b) && /ETA-501/.test(asked71b) && /JJ-1/.test(asked71b) && /92170 30414/.test(asked71b), asked71b);
-        check('...the customer is offered nothing, and nothing is booked yet', !adv71.pending(AC71b) && portal._mockAdvance().length === nAdv71b);
+        check('...the customer is offered nothing, and nothing is booked yet', !adv71.pending(AC71b) && !adv71.pending(CC71b) && !/purchase bot|ETA-501/i.test(toChat71b(CC71b)) && portal._mockAdvance().length === nAdv71b, toChat71b(CC71b));
 
         customer.transport.outbox.length = 0;
         await eta71b.poll(customer);
@@ -6485,6 +6486,9 @@ async function main() {
         const conf71b = calls71b.find((c) => c.p === '/api/advance-orders/501/confirm');
         check('...ProcureHub is told to order them from the vendors', Boolean(conf71b) && conf71b.body.line_ids.length === 2, JSON.stringify(calls71b.map((c) => c.method + ' ' + c.p)));
         check('...the agent gets the portal order number', /punch ho gaya|punched on the dealer portal/i.test(after71b) && /ADV-/.test(after71b), after71b);
+        const cust71b = toChat71b(CC71b);
+        check('...and the customer is told it is booked: the parts, the order no. and the date', /Advance mein book|Booked in advance/.test(cust71b) && /ADV-/.test(cust71b) && /JJ-1 × 3/.test(cust71b) && /KK-2 × 2/.test(cust71b), cust71b);
+        check('...the agent hears the customer was told', /Customer ko bhi bata diya|customer has been told/i.test(after71b), after71b);
         check('...and the ask is closed', eta71b.awaiting(A71b).length === 0);
 
         // NAHI, named by its ref; a bare "nahi" after something else was sent is not taken.

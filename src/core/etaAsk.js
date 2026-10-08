@@ -139,7 +139,7 @@ function answerText(rec, t) {
 
 // The parts of `order` that were not punched -> ProcureHub, and the agent told.
 // -> the ask, or null when nothing was left out.
-async function ask(bot, { order, res, soNumber = null }) {
+async function ask(bot, { order, res, soNumber = null, customerChat = null }) {
   const lines = advanceOrders.notPunched(order, res);
   if (!lines.length) return null;
   const pc = order.portalCustomer || {};
@@ -160,6 +160,8 @@ async function ask(bot, { order, res, soNumber = null }) {
     actorUserId: order.actorUserId || null,
     punchedBy: order.punchedBy || null,
     customerName: pc.name || null,
+    // Told once it is booked (founder, 8 Oct) — never asked.
+    customerChat: customerChat || null,
     lines,
     agentChat: agent.chat,
     agentName: agent.name,
@@ -343,10 +345,27 @@ async function decide(bot, id, yes) {
 function bookedText(r, t) {
   const rows = r.book.map((l) => `• ${l.partNo} × ${l.qty}${l.etaDate ? ' — ' + advanceOrders.pretty(l.etaDate) : ''}`).join('\n');
   const who = r.rec.customerName || 'customer';
+  const told = r.customerTold ? t(' The customer has been told too.', ' Customer ko bhi bata diya.') : '';
   return t(
-    `✅ Advance order punched on the dealer portal — order no. *${r.orderNo}* for ${who} (${r.rec.orderId}):\n${rows}\n\n${r.purchaseFailed ? `⚠️ Purchase could not be told (${r.purchaseFailed}) — the Sales Head has been asked to pass it on.` : 'Purchase is ordering them from the vendor.'}`,
-    `✅ Dealer portal pe advance order punch ho gaya — order no. *${r.orderNo}*, ${who} (${r.rec.orderId}):\n${rows}\n\n${r.purchaseFailed ? `⚠️ Purchase ko confirm nahi ho paya (${r.purchaseFailed}) — Sales Head ko bata diya hai.` : 'Purchase vendor se mangwa raha hai.'}`,
+    `✅ Advance order punched on the dealer portal — order no. *${r.orderNo}* for ${who} (${r.rec.orderId}):\n${rows}\n\n${r.purchaseFailed ? `⚠️ Purchase could not be told (${r.purchaseFailed}) — the Sales Head has been asked to pass it on.` : 'Purchase is ordering them from the vendor.'}${told}`,
+    `✅ Dealer portal pe advance order punch ho gaya — order no. *${r.orderNo}*, ${who} (${r.rec.orderId}):\n${rows}\n\n${r.purchaseFailed ? `⚠️ Purchase ko confirm nahi ho paya (${r.purchaseFailed}) — Sales Head ko bata diya hai.` : 'Purchase vendor se mangwa raha hai.'}${told}`,
   );
+}
+
+// THE CUSTOMER HEARS IT IS BOOKED (founder, 8 Oct): the parts, the order no.
+// and the date — on their own number. -> true when sent.
+async function tellCustomer(bot, r) {
+  const chat = r.rec.customerChat;
+  if (!chat) return false;
+  const t = require('./lang').for(chat);
+  const text = advanceOrders.bookedText({ lines: r.book, etaDate: r.etaDate || r.book.map((l) => l.etaDate).filter(Boolean).sort().pop() }, r.orderNo, t);
+  try {
+    await tell(bot, chat, text);
+    return true;
+  } catch (e) {
+    store.log('advance', `${ref(r.rec)}: booked, but the customer (${chat}) could not be told: ${String((e && e.message) || e).slice(0, 80)}`);
+    return false;
+  }
 }
 
 module.exports = {
@@ -360,6 +379,7 @@ module.exports = {
   readDecision,
   decide,
   bookedText,
+  tellCustomer,
   readAnswer,
   agentFor,
   purchaseLabel,

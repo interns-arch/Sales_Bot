@@ -97,4 +97,21 @@ const forAccount = (accountId) => {
   return (m && accountId != null && m.byAccount[accountId]) || null;
 };
 
-module.exports = { parseGroup, fromRows, ensure, load, forPartner, forAccount, _reset: () => { loaded = null; } };
+// IS THIS ACCOUNT ON THE PORTAL'S CUSTOMER LIST? The list leaves archived and
+// inactive accounts out; the name search does not (8 Oct, live: Chaudhary
+// Motors is two accounts, 7980 and 7981 — same name, same phone. 7981 is
+// archived, the search still returned it, Ronak picked it, and the portal
+// refused the punch: "missing, inactive, or archived"). -> true | false, or
+// null when it cannot be told: no list, a list two days old, or an account
+// opened after the list was read (its id is above every id on it).
+const LISTED_TRUST_MS = 48 * 60 * 60 * 1000;
+function listed(accountId) {
+  const m = load();
+  const id = Number(accountId);
+  if (!m || !m.byAccount || !id || Date.now() - (m.at || 0) > LISTED_TRUST_MS) return null;
+  if (m.byAccount[id]) return true;
+  if (m.maxId === undefined) m.maxId = Math.max(0, ...Object.keys(m.byAccount).map(Number).filter(Number.isFinite));
+  return id > m.maxId ? null : false;
+}
+
+module.exports = { parseGroup, fromRows, ensure, load, forPartner, forAccount, listed, _reset: () => { loaded = null; } };

@@ -8008,6 +8008,10 @@ async function main() {
     check('it goes to Prateek Sir and Arun Sir', s86.sent === 2 && got86.includes('919999492550') && got86.includes('919773900582'), got86);
     const pend86 = require('../src/core/pendency');
     check('the day-end pendency now names the PORTAL\'s agent for a mapped customer', pend86.agentOf({ portalCustomer: { name: 'Kalra Motors', buyerId: 265 }, punchedBy: '919000000851' }).name === 'Seema');
+    // A five-account "customer list" left behind would make every later
+    // fixture account look archived (agentMap.listed).
+    fs.rmSync(path.join(config.dataDir, 'agent-map.json'), { force: true });
+    am86._reset();
   }
 
   // 3 Oct, founder: "Signed copy of bill (recieving of product) should also
@@ -8124,6 +8128,8 @@ async function main() {
       check('...and gets it the moment they do', /Aapki day-end pendency/.test(toRoshan) && /Arjun Motors — Rs\.2,89,487/.test(toRoshan), toRoshan.slice(0, 200));
     } finally {
       held88.status = 'cancelled';
+      fs.rmSync(path.join(config.dataDir, 'agent-map.json'), { force: true });
+      am88._reset();
     }
   }
 
@@ -10501,6 +10507,41 @@ async function main() {
     } finally {
       ds.cancel(chat);
       portal._setMockBrands([]);
+    }
+  }
+  // 8 Oct, live (Ronak): Chaudhary Motors is two portal accounts, 7980 and
+  // 7981, same name and phone. 7981 is archived; the name search still gave
+  // it, he picked it, and the punch was refused ("missing, inactive, or
+  // archived"). Founder: "hide archived accounts".
+  console.log('\n[131] an archived / inactive account is not offered to the agent');
+  {
+    const am131 = require('../src/core/agentMap');
+    const so131 = require('../src/core/salesOrder');
+    am131.fromRows([
+      { id: 7980, name: 'Chaudhary Motors', mobile: '9560492690', odoo_partner_id: 51325, group_name: null },
+      { id: 8000, name: 'Listed Motors', mobile: '9000000130', odoo_partner_id: 52000, group_name: null },
+    ]);
+    portal.setMockCustomers([
+      { id: 7980, name: 'Chaudhary Motors', phone: '9560492690' },
+      { id: 7981, name: 'Chaudhary Motors', phone: '9560492690' },
+      { id: 8500, name: 'Chaudhary Motors Loni', phone: '9000000131' },
+    ]);
+    try {
+      const f = await so131.findCustomers('Chaudhary Motors');
+      const ids = f.top.map((r) => r.id).sort().join(',');
+      check('the archived duplicate (not on the customer list) is not offered; the live account is', ids.includes('7980') && !ids.includes('7981'), ids);
+      check('...an account opened after the list was read is still offered', ids.includes('8500'), ids);
+      check('...and the hidden one is named', (f.hidden || []).map((r) => r.id).join(',') === '7981', JSON.stringify(f.hidden));
+      portal.setMockCustomers([{ id: 7981, name: 'Chaudhary Motors', phone: '9560492690' }]);
+      const g = await so131.findCustomers('Chaudhary Motors');
+      check('only the archived one: nothing offered, and it is known why', g.total === 0 && (g.hidden || []).length === 1);
+      fs.rmSync(path.join(config.dataDir, 'agent-map.json'), { force: true });
+      am131._reset();
+      check('no customer list read yet: nothing is hidden', am131.listed(7981) === null);
+    } finally {
+      portal.setMockCustomers([]);
+      fs.rmSync(path.join(config.dataDir, 'agent-map.json'), { force: true });
+      am131._reset();
     }
   }
   console.log(

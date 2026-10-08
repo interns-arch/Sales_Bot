@@ -164,6 +164,19 @@ function match(query, rows) {
 // "Tanuj R" in it — and match() keeps only the right ones. The whole phrase
 // is asked first because it is the most specific; if the portal knows no name
 // containing it (words in another order, a missing "M/S"), the first word.
+// ARCHIVED AND INACTIVE ACCOUNTS ARE NOT OFFERED (founder, 8 Oct: "hide
+// archived accounts"). The portal's search returns them, unmarked, beside the
+// live account of the same shop, and an order punched on one is refused
+// (core/agentMap.listed). -> { keep, hidden }
+function activeOnly(rows) {
+  const agentMap = require('./agentMap');
+  const keep = [];
+  const hidden = [];
+  for (const r of rows || []) (agentMap.listed(r && r.id) === false ? hidden : keep).push(r);
+  if (hidden.length) store.log('sales', `not offered (archived / inactive on the portal): ${hidden.map((r) => r.id + ' ' + r.name).join(', ').slice(0, 200)}`);
+  return { keep, hidden };
+}
+
 async function findCustomers(query) {
   const phrase = String(query || '').trim();
   const q = words(phrase);
@@ -176,8 +189,8 @@ async function findCustomers(query) {
     q.length > 1 ? portal.searchAccounts(q[0]) : Promise.resolve([]),
   ]);
   const rows = full.length ? full : firstWord;
-  const all = match(phrase, rows);
-  return { total: all.length, top: all.slice(0, MAX_CANDIDATES) };
+  const { keep: all, hidden } = activeOnly(match(phrase, rows));
+  return { total: all.length, top: all.slice(0, MAX_CANDIDATES), hidden };
 }
 
 // THE CUSTOMER BY PHONE OR GST NUMBER (founder, 25 Sep): "first he needs
@@ -260,7 +273,7 @@ async function findByKey(key) {
     for (const r of await portal.searchAccountsByMobile(key.phone).catch(() => [])) {
       if (!rows.some((x) => Number(x.id) === Number(r.id))) rows.push(r);
     }
-    return rows;
+    return activeOnly(rows).keep;
   }
   if (key.gst) {
     const firm = await require('../integrations/gst').lookup(key.gst).catch(() => null);
@@ -271,7 +284,7 @@ async function findByKey(key) {
       if (rows.length) return rows;
       // A first word alone brings back more; the GSTIN still decides.
       const wide = await portal.searchAccounts(String(n).split(/\s+/)[0]).catch(() => []);
-      const hit = wide.filter((r) => String(r.gst_no || '').toUpperCase() === key.gst);
+      const hit = activeOnly(wide.filter((r) => String(r.gst_no || '').toUpperCase() === key.gst)).keep;
       if (hit.length) return hit;
     }
     return [];
@@ -337,9 +350,14 @@ function nameAsked(text) {
 async function showByName(m, name, reply, t, { quiet = false } = {}) {
   if (mobileOnly()) return quiet ? false : reply(askMobile(t));
   let found;
+  let hidden = [];
   try {
     found = await findCustomers(name);
-    if (!found.total) found = await findCustomersFuzzy(name);
+    hidden = found.hidden || [];
+    if (!found.total) {
+      found = await findCustomersFuzzy(name);
+      hidden = hidden.concat(found.hidden || []);
+    }
   } catch (e) {
     store.log('sales', 'customer search failed: ' + String((e && e.message) || e).slice(0, 140));
     if (quiet) return false;
@@ -347,6 +365,16 @@ async function showByName(m, name, reply, t, { quiet = false } = {}) {
   }
   if (!found.total) {
     if (quiet) return false;
+    // Only archived / inactive accounts by that name: said so, not "not found".
+    if (hidden.length) {
+      const ids = [...new Set(hidden.map((r) => r.id))].slice(0, 4).join(', ');
+      return reply(
+        t(
+          `"${name}" is on the portal only as an archived / inactive account (ID ${ids}) — an order cannot be punched on it. Get it made active on the portal, or send the customer's mobile number.`,
+          `"${name}" portal pe sirf archived / inactive account hai (ID ${ids}) — is pe order punch nahi hoga. Portal pe active karwaiye, ya customer ka mobile number bhejiye.`,
+        ),
+      );
+    }
     return reply(
       t(
         'No customer or shop called "' + name + '". Try their phone number or GST number, or another part of the name.',
@@ -844,7 +872,8 @@ async function findCustomersFuzzy(phrase) {
     if (ok) scored.push({ r, total });
   }
   scored.sort((x, y) => x.total - y.total);
-  return { total: scored.length, top: scored.slice(0, MAX_CANDIDATES).map((x) => x.r) };
+  const { keep, hidden } = activeOnly(scored.map((x) => x.r));
+  return { total: keep.length, top: keep.slice(0, MAX_CANDIDATES), hidden };
 }
 
 // Who a salesman is talking ABOUT right now - kept apart from "active", which

@@ -5527,6 +5527,42 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     };
     const skipHint = t(' ("skip" if none)', ' (nahi hai to "skip")');
 
+    // "BRAND WISE OR PART WISE?" ANSWERED WITH THE BRAND ITSELF (8 Oct, live,
+    // Ronak: "MARUTI ACCESSORIES - 30%", "MARUTI ACCESSORIES", "Brand -
+    // MARUTI ACCESSORIES" — each met with the same question again, four times).
+    // A brand the portal knows is brand-wise with that brand; a part number is
+    // part-wise with that part; a % with it is the discount.
+    if (st.step === 'type' && said && !m.buttonId) {
+      const rest = String(said).replace(/^\s*(brand|part|item)\s*(wise|vise)?\s*[-:–]?\s*/i, '').trim();
+      const pct = rest.match(/(\d{1,2}(?:\.\d+)?)\s*%/);
+      const name = rest.replace(/[-–:,]?\s*\d{1,2}(?:\.\d+)?\s*%.*$/, '').trim();
+      if (name && name.length >= 2) {
+        const pn = ai.partNumberIn(name);
+        if (pn && !/^\s*brand/i.test(said)) {
+          d.kind = 'part';
+          st.step = 'target';
+          discountSetup.save(m.chatId, st);
+          store.log(this.key, `${m.chatId}: discount type read from "${said}" — part-wise, ${pn}`);
+          return this.answerDiscount(m, pn, reply, t);
+        }
+        if (!/^\s*part|^\s*item/i.test(said)) {
+          const brands = await portal.listBrands(name).catch(() => []);
+          const pick = brands.find((b) => b.toLowerCase() === name.toLowerCase()) || (brands.length === 1 ? brands[0] : null);
+          if (pick) {
+            d.kind = 'brand';
+            d.target = pick;
+            store.log(this.key, `${m.chatId}: discount type read from "${said}" — brand-wise, ${pick}${pct ? ', ' + pct[1] + '%' : ''}`);
+            if (pct) {
+              st.step = 'value';
+              discountSetup.save(m.chatId, st);
+              return this.answerDiscount(m, pct[1], reply, t);
+            }
+            return next('value', t(`${d.target} — how much discount, in %?`, `${d.target} — kitna discount (%)?`));
+          }
+        }
+      }
+    }
+
     // GEMINI READS THE REPLY (founder, 29 Sep): against what this step wants
     // and the chat so far. What it makes of it replaces the patterns below;
     // the value it pulls out goes through each step's own checks, as typed.

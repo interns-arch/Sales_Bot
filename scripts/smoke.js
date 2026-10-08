@@ -10467,6 +10467,42 @@ async function main() {
     check('...but no record named as the account: still refused, never guessed', one(shop, 'Someone Else') === null);
     check('two different shops on one partner are still refused', one([{ dealer_id: '1', dealer_contact: '9000000001', dealer_address: 'Karol Bagh' }, { dealer_id: '2', dealer_contact: '9000000002', dealer_address: 'Jaipur' }], 'x') === null);
   }
+  // 8 Oct, live (Ronak): "Brand wise ya Part wise?" answered "MARUTI
+  // ACCESSORIES - 30%" was asked again, four times.
+  console.log('\n[131] "brand wise or part wise?" answered with the brand (and %) moves on');
+  {
+    const ds = require('../src/core/discountSetup');
+    const cc = require('../src/core/customerCreate');
+    const AG = '919000001311';
+    const chat = 'sim-' + AG;
+    portal._setMockBrands(['MARUTI ACCESSORIES', 'MARUTI', 'CARTRENDS']);
+    const say = async (body) => {
+      customer.transport.outbox.length = 0;
+      await customer.transport.injectIncoming({ from: AG, chatId: chat, isGroup: false, body, mediaType: 'chat' });
+      return customer.transport.outbox.map((o) => o.text || '').join('\n');
+    };
+    const begin = async () => {
+      ds.cancel(chat);
+      const form = { chatId: chat, byName: 'Ronak', answers: { requestId: 'WA-D131', phone: '919000001312', name: 'MOTO SPEED', businessType: 'retailer', contactPerson: 'Iqbal', email: 'm@example.com', gstNo: '06CIYPK2053H1ZZ', city: 'Delhi', state: 'Delhi', pin: '110005', address: 'Karol Bagh' } };
+      cc.park(form);
+      await customer.startDiscountSetup({ chatId: chat, from: AG }, form, (text) => customer.askDiscount({ chatId: chat, from: AG }, text), (en, hi) => hi);
+    };
+    try {
+      await begin();
+      const a = await say('MARUTI ACCESSORIES - 30%');
+      const st = ds.get(chat);
+      check('"MARUTI ACCESSORIES - 30%": brand-wise, that brand, 30%, on to the minimum quantity', st && st.draft.kind === 'brand' && st.draft.target === 'MARUTI ACCESSORIES' && st.draft.value === 30 && /Minimum quantity/.test(a), a + ' || ' + JSON.stringify(st && st.draft));
+      await begin();
+      const b = await say('Brand - MARUTI ACCESSORIES');
+      check('"Brand - MARUTI ACCESSORIES": the brand is kept, the % is asked', ds.get(chat).draft.target === 'MARUTI ACCESSORIES' && /kitna discount|how much discount/.test(b), b);
+      await begin();
+      const c = await say('Brand wise');
+      check('"Brand wise" alone still asks which brand', /Kaunsa brand|Which brand/.test(c), c);
+    } finally {
+      ds.cancel(chat);
+      portal._setMockBrands([]);
+    }
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

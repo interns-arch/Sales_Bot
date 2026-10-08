@@ -9972,6 +9972,38 @@ async function main() {
       ag117.noteSuccess();
     }
   }
+  // Founder, 8 Oct: "if user give incomplete part no. then bot also web search
+  // and find actual part no." (live: Mukesh's list — "C7000 ARM", "2857 clutch set").
+  console.log('\n[118] an incomplete part number with the part name: the whole number from our catalogue, else the web, on the portal');
+  {
+    const ph = require('../src/core/partHunt');
+    const partsIdx = require('../src/core/parts');
+    const portal = require('../src/integrations/dealerPortal');
+    check('"C7000 ARM" is a piece + a name', JSON.stringify(ph.fragmentIn('C7000 ARM')) === '{"fragment":"C7000","words":"ARM"}');
+    check('"2857 clutch set" is a piece + a name', ph.fragmentIn('2857 clutch set') && ph.fragmentIn('2857 clutch set').fragment === '2857');
+    check('a whole number, a model code, a size, a year are not pieces', !ph.fragmentIn('22400M66R00') && !ph.fragmentIn('Disc plate 66r original') && !ph.fragmentIn('12v bulb') && !ph.fragmentIn('swift 2018 bumper'));
+    const containingWas = partsIdx.containing;
+    partsIdx.containing = async (f) => [
+      { partNo: '54500C7000', name: 'SUSPENSION ARM | I20 ELITE | FRONT' },
+      { partNo: '28113C7000', name: 'Air Filter | I 20 Elite | Petrol' },
+      { partNo: '54650C7000', name: 'SHOCKER | I20 ELITE | FRONT LH' },
+    ].filter((r) => r.partNo.includes(f));
+    portal.setMockStock([{ part_no: '54500C7000', name: 'SUSPENSION ARM | I20 ELITE | FRONT', quantity: 3, price: 900, mrp: 1000 }, { part_no: '97133C7100', name: 'AIR FILTER | I20 ACTIVE', quantity: 2, price: 300, mrp: 350 }]);
+    try {
+      const a = await ph.completeNumber({ text: 'C7000 ARM', webSearch: null });
+      check('"C7000 ARM" -> 54500C7000 from the catalogue, on the portal', a && a.status === 'found' && a.candidates[0].partNo === '54500C7000', JSON.stringify(a));
+      const web = async () => 'PART: 97133C7100 | AIR FILTER I20 ACTIVE | 95% | hyundai\n';
+      const b = await ph.completeNumber({ text: 'C7100 air filter', webSearch: web });
+      check('"C7100 air filter" not in our catalogue -> the web\'s 97133C7100, which the portal knows', b && b.status === 'found' && b.candidates[0].partNo === '97133C7100', JSON.stringify(b));
+      const c = await ph.completeNumber({ text: 'C9999 arm', webSearch: async () => 'PART: 54500C7000 | ARM | 95%\n' });
+      check('a web number that does not contain the piece is not taken', c && c.status === 'nothing', JSON.stringify(c));
+      const h = await ph.hunt({ phrase: 'C7000 ARM', webSearch: null });
+      check('find_part\'s hunt does the same', h.status === 'found' && h.candidates[0].partNo === '54500C7000', JSON.stringify(h.candidates));
+    } finally {
+      partsIdx.containing = containingWas;
+      portal.setMockStock([]);
+    }
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

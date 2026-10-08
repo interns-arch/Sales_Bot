@@ -398,6 +398,22 @@ async function nearNumbers(text, limit = 8) {
   return r ? r.rows.map((x) => ({ partNo: x.part_no, name: x.name, similarity: Number(x.sim) })) : null;
 }
 
+// PART NUMBERS CONTAINING A PIECE OF ONE ("C7000 ARM" — 8 Oct, live, a
+// handwritten list: the end of a Hyundai number, 54500-C7000, and the part's
+// name). -> [{ partNo, name }] or null when the index is off. Capped: a piece
+// that is in hundreds of numbers says nothing on its own.
+async function containing(fragment, limit = 400) {
+  if (!enabled()) return null;
+  const want = parse.normPartNo(fragment);
+  if (want.length < 4) return null;
+  const r = await db.query(
+    `SELECT part_no, name FROM bot_parts WHERE active AND norm_part_no LIKE '%' || $1 || '%' ORDER BY length(norm_part_no), part_no LIMIT $2`,
+    [want, limit],
+    null,
+  );
+  return r ? r.rows.map((x) => ({ partNo: x.part_no, name: x.name })) : null;
+}
+
 // REMEMBER A PART THE BOT JUST WORKED OUT.
 //
 // The catalogue export fills this table in one go, but the bot also resolves
@@ -498,6 +514,7 @@ module.exports = {
   find,
   byModelCode,
   nearNumbers,
+  containing,
   _resetTrigram: () => {
     trgm = null;
   },

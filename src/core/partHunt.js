@@ -283,6 +283,96 @@ async function webRound(query, webSearch, customer, asked = null) {
   return { confidence: confirmed.length ? 'high' : 'low', confirmed, leads };
 }
 
+// ------------------------------------------------- an incomplete number
+
+// "C7000 ARM", "B4000 arm", "2857 clutch set": a PIECE of a part number with
+// the part's name (8 Oct, live, Mukesh: a handwritten list — 54500-C7000 is
+// a Hyundai arm, written the way the trade says it). -> { fragment, words }
+// or null. A whole part number, a model code ("68p"), a size ("12v") or a
+// year is not a piece.
+function fragmentIn(text) {
+  const words = require('./partWords');
+  const partish = require('./partish');
+  const toks = String(text || '').trim().split(/\s+/).filter(Boolean);
+  for (const tok of toks) {
+    const n = normNo(tok);
+    if (n.length < 4 || n.length > 8 || !/\d/.test(n)) continue;
+    if (/^(19|20)\d\d$/.test(n) || words.isSpecToken(tok) || (n.length <= 5 && words.modelCodeIn(tok) && /^M?\d{2}[A-Z]$/.test(n))) continue;
+    if (/^\d{4}$/.test(n) && toks.length === 1) continue;
+    if (partish.isPartNumber(tok) && n.length >= 9) continue;
+    const rest = toks.filter((t) => t !== tok).join(' ').trim();
+    return { fragment: n, words: rest };
+  }
+  return null;
+}
+
+// THE WHOLE NUMBER FOR A PIECE OF ONE (founder, 8 Oct: "if user give
+// incomplete part no. then bot also web search and find actual part no.").
+// Our catalogue first — numbers containing the piece whose name is the part
+// they wrote — then the web, asked for the full number; every answer is a
+// number that CONTAINS the piece and that the portal knows.
+// -> { status: 'found'|'options'|'nothing', candidates, rounds, webCandidates }
+async function completeNumber({ text, vehicle, customer, webSearch = undefined, webOnlyIfKnownPiece = false } = {}) {
+  const f = fragmentIn(text);
+  if (!f) return null;
+  const rounds = [];
+  const has = (c) => normNo(c.partNo).includes(f.fragment);
+  const named = (row) => !f.words || fits(require('./partWords').inCatalogueWords(f.words), row) || fits(f.words, row);
+  const onPortal = async (cands) => {
+    let lines = [];
+    try {
+      lines = await require('./availability').resolve(cands.map((c) => ({ item: c.partNo, qty: 1 })), customer || null);
+    } catch (_) {
+      return [];
+    }
+    return cands
+      .map((c, i) => (lines[i] && lines[i].source !== 'unidentified' && lines[i].source !== 'unknown' ? { ...c, name: lines[i].partName || c.name || null } : null))
+      .filter(Boolean);
+  };
+  // 1. Our catalogue.
+  const t0 = Date.now();
+  const rows = (await require('./parts').containing(f.fragment).catch(() => null)) || [];
+  const fit = rows.filter(named);
+  rounds.push({ round: 1, source: 'our catalogue (numbers containing ' + f.fragment + ')', confidence: fit.length ? 'high' : 'none', found: fit.length, ms: Date.now() - t0 });
+  if (fit.length && fit.length <= 6) {
+    const ok = await onPortal(fit.map((r) => ({ partNo: r.partNo, name: r.name, how: `the catalogue's number containing ${f.fragment}` })));
+    if (ok.length) {
+      store.log('hunt', `"${String(text).slice(0, 40)}": piece ${f.fragment} -> ${ok.map((c) => c.partNo).join(', ')} (catalogue)`);
+      return { status: ok.length === 1 ? 'found' : 'options', candidates: ok, rounds, webCandidates: [] };
+    }
+  }
+  // 2. The web, for the full number. (find_part's hunt skips this for a
+  // piece no number of ours contains — "qa113" — its own web search follows.)
+  const search = webOnlyIfKnownPiece && !rows.length ? null : webSearch === undefined ? defaultWebSearch() : webSearch;
+  const leads = [];
+  if (search) {
+    const what = [f.words, vehicle].filter(Boolean).join(' ') || 'car part';
+    const queries = [
+      `Full genuine OEM part number that contains "${f.fragment}" for: ${what}. The customer wrote only part of the number ("${String(text).trim()}"). Give the complete part number(s).`,
+      `"${f.fragment}" ${what} part number`,
+    ];
+    for (const [i, q] of queries.entries()) {
+      const t = Date.now();
+      const r = await webRound(q, search, customer, f.words || null);
+      const conf = r.confirmed.filter(has);
+      leads.push(...r.leads.filter((l) => normNo(l).includes(f.fragment)));
+      rounds.push({ round: 2 + i, source: 'web', query: q, confidence: conf.length ? 'high' : r.confidence === 'error' ? 'error' : 'none', found: conf.length, ms: Date.now() - t });
+      if (conf.length) {
+        store.log('hunt', `"${String(text).slice(0, 40)}": piece ${f.fragment} -> ${conf.map((c) => c.partNo).join(', ')} (web, on the portal)`);
+        return { status: conf.length === 1 ? 'found' : 'options', candidates: conf, rounds, webCandidates: [...new Set(leads)].slice(0, 6) };
+      }
+      if (r.confidence !== 'error' && !r.leads.length) break;
+    }
+  }
+  // 3. Several in our catalogue with that name: they choose.
+  if (fit.length > 6) {
+    const ok = await onPortal(fit.slice(0, 6).map((r) => ({ partNo: r.partNo, name: r.name, how: `a catalogue number containing ${f.fragment}` })));
+    if (ok.length) return { status: 'options', candidates: ok, rounds, webCandidates: [...new Set(leads)].slice(0, 6) };
+  }
+  store.log('hunt', `"${String(text).slice(0, 40)}": piece ${f.fragment} — no full number found`);
+  return { status: 'nothing', candidates: [], rounds, webCandidates: [...new Set(leads)].slice(0, 6) };
+}
+
 // ---------------------------------------------------------------- the hunt
 
 // -> { status: 'found'|'options'|'not_carried'|'nothing', candidates, rounds, webCandidates }
@@ -305,6 +395,16 @@ async function hunt({ chatId, phrase, vehicle, customer, ours = ourSources, webS
   if (!asked) return finish('nothing');
 
   const search = webSearch === undefined ? defaultWebSearch() : webSearch;
+  // A PIECE OF A NUMBER WITH THE PART'S NAME ("C7000 ARM"): the whole number
+  // first — our catalogue, then the web (completeNumber).
+  if (fragmentIn(asked) && !require('./knowledge').lookupAlias(asked)) {
+    const done = await completeNumber({ text: asked, vehicle, customer, webSearch: search, webOnlyIfKnownPiece: true });
+    if (done) {
+      rounds.push(...done.rounds);
+      leads.push(...done.webCandidates);
+      if (done.status !== 'nothing') return finish(done.status, done.candidates);
+    }
+  }
   const queries = require('../agent/tools/web')._internals.queriesFor(asked, vehicle);
   const own = normNo(asked);
   // The web rounds: each failed one is retried with the next query; a round
@@ -438,4 +538,4 @@ function mayEscalate(chatId) {
   };
 }
 
-module.exports = { hunt, note, last, mayEscalate, isNumberQuery, MAX_ROUNDS, BACKOFF_MS, _ourSources: ourSources, _REJECTED: REJECTED };
+module.exports = { hunt, completeNumber, fragmentIn, note, last, mayEscalate, isNumberQuery, MAX_ROUNDS, BACKOFF_MS, _ourSources: ourSources, _REJECTED: REJECTED };

@@ -30,6 +30,7 @@ const parts = require('../core/parts');
 const kb = require('../core/kb');
 const clarify = require('../core/clarify');
 const lang = require('../core/lang');
+const partHunt = require('../core/partHunt');
 const askQty = require('../core/askQty');
 const conversation = require('../core/conversation');
 const smallTalk = require('../core/smallTalk');
@@ -7842,6 +7843,14 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         lines.push({ ...l, item: tokenIn, requested: l.requested || l.item });
         continue;
       }
+      // A PIECE OF A NUMBER with the part's name ("04000 Air filter"): to the
+      // portal as the piece, then the whole number is looked for below — a
+      // search by meaning took "04000 air filter" for our own CT004010.
+      const piece = partHunt.fragmentIn(l.item);
+      if (piece && !tokenIn) {
+        lines.push({ ...l, item: piece.fragment, requested: l.requested || l.item });
+        continue;
+      }
       if (!availability.isNameQuery(l.item)) {
         lines.push(l);
         continue;
@@ -7883,6 +7892,31 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     }
 
     const resolved = await availability.resolve(lines, ctx);
+    // AN INCOMPLETE NUMBER — "C7000 ARM", "2857 clutch set" (founder, 8 Oct:
+    // "if user give incomplete part no. then bot also web search and find
+    // actual part no."; live the same day, Mukesh's handwritten list): the
+    // portal did not know the piece, so the whole number is looked for — our
+    // catalogue, then the web — and only a number the portal knows is used.
+    // Several numbers: they choose. Five at a time, so a long list stays quick.
+    const askedAs = (i) => (lines[i] && (lines[i].requested || lines[i].item)) || '';
+    const pieces = resolved.map((l, i) => ({ l, i })).filter(({ l, i }) => l && l.source === 'unidentified' && partHunt.fragmentIn(askedAs(i)));
+    for (let k = 0; k < pieces.length; k += 5) {
+      await Promise.all(
+        pieces.slice(k, k + 5).map(async ({ l, i }) => {
+          const asked = askedAs(i);
+          const got = await partHunt.completeNumber({ text: asked, customer: ctx }).catch(() => null);
+          if (!got || !got.candidates.length) return;
+          if (got.status === 'found') {
+            const again = await availability.resolve([{ ...lines[i], item: got.candidates[0].partNo, requested: asked }], ctx).catch(() => null);
+            if (again && again[0] && again[0].source !== 'unidentified') resolved[i] = again[0];
+          } else {
+            choices.push({ asked, total: got.candidates.length, top: got.candidates.map((c) => ({ partNo: c.partNo, name: c.name })), qty: l.qty, ref: l.ref, key: l.key });
+            resolved[i] = null;
+          }
+        }),
+      );
+    }
+    for (let i = resolved.length - 1; i >= 0; i--) if (resolved[i] === null) resolved.splice(i, 1);
     // What this message was about, so "iska rate" in the next one does not
     // get "Kis part ka?". Unidentified lines too: the part a person is being
     // asked about is exactly the one the customer asks about next.

@@ -178,6 +178,10 @@ function mountDashboard(app) {
     }
   });
   // Every customer that has secondary numbers.
+  // HOW THE BOT IS DOING (core/metrics; QA review): reply times, model turns
+  // and how they ended, portal latency and errors, crashes — last N hours.
+  // On the dashboard's own port too, behind the same key.
+  app.get('/api/metrics', guard, (req, res) => res.json(require('../core/metrics').summary(Math.min(720, Math.max(1, Number(req.query.hours) || 24)))));
   app.get('/api/poc/list', guard, (req, res) => res.json({ accounts: pocBook().all() }));
   // One customer's profile, with their secondary numbers.
   app.get('/api/poc/account/:id', guard, async (req, res) => {
@@ -486,9 +490,6 @@ function start(bots) {
     });
   });
 
-  // How the bot is doing (core/metrics): reply times, model turns and how they
-  // ended, portal latency and errors, crashes — over the last N hours.
-  app.get('/api/metrics', (req, res) => res.json(require('../core/metrics').summary(Math.min(720, Math.max(1, Number(req.query.hours) || 24)))));
   app.get('/api/logs', (req, res) => res.json({ logs: store.load().logs.slice(-120).reverse() }));
 
   // ---- parked roles (ENABLE_EXTRA_BOTS=true) ----

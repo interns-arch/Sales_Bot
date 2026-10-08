@@ -2199,7 +2199,8 @@ async function handle(bot, m, text, reply, t) {
       // Not on the portal yet: the bot's own copy of it — customer, every
       // line, what it waits on (founder, 7 Oct: "how agent see order detail
       // with this code ORD-1083").
-      const own = store.orders().find((o) => String(o.id).toUpperCase() === botRef);
+      // Live, or — closed and older than a month — in the archive (core/orderArchive).
+      const own = store.orders().find((o) => String(o.id).toUpperCase() === botRef) || (await require('./orderArchive').find(botRef).catch(() => null));
       const STAGE = {
         draft: ['a cart, not confirmed yet', 'cart hai, abhi confirm nahi hua'],
         awaitingPayment: ['held for payment', 'payment ke liye ruka hai'],

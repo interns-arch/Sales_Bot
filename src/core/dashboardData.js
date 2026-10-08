@@ -363,12 +363,15 @@ function reports(events) {
   return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
 }
 
-function orders(events) {
+function orders(events, archived = []) {
   const logByOrder = grouped(events.filter((e) => e.kind === 'order'));
   const status = (o) =>
     ({ confirmed: 'placed', approval: 'waiting for approval', awaitingPayment: 'waiting for payment', rejected: 'rejected' })[o.status] || null;
   const out = [];
-  for (const o of store.orders()) {
+  // Live orders and the closed ones moved to the archive (core/orderArchive).
+  const live = store.orders();
+  const ids = new Set(live.map((o) => o.id));
+  for (const o of [...live, ...(archived || []).filter((a) => !ids.has(a.id))]) {
     // A punch the portal refused is shown whatever state the order was left
     // in - a cart confirmed straight from the chat stays a draft when the
     // portal says no, and used to vanish from here.
@@ -617,7 +620,8 @@ async function odooEmails(list) {
 }
 
 async function buildLive() {
-  const out = build();
+  const archived = await require('./orderArchive').list().catch(() => []);
+  const out = build(archived);
   out.sources = { bot: 'ok' };
   const step = async (name, fn) => {
     try {
@@ -639,10 +643,10 @@ async function buildLive() {
   return out;
 }
 
-function build() {
+function build(archived = []) {
   const events = approvalLog.between('2000-01-01', '2100-01-01');
   const c = customers(events);
-  const o = orders(events);
+  const o = orders(events, archived);
   const d = discounts(events);
   const p = payments(events);
   const cn = creditNotes(events);

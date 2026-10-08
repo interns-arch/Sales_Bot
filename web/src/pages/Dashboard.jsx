@@ -155,8 +155,61 @@ function LoadingView() {
 }
 
 // ---------------------------------------------------------------- page
+// HOW THE BOT IS DOING (core/metrics; QA review): the last 24 hours.
+function useHealth(dashKey, ready) {
+  const [h, setH] = useState(null);
+  useEffect(() => {
+    if (!ready) return undefined;
+    let live = true;
+    const get = () =>
+      fetch('/api/metrics?hours=24', { credentials: 'same-origin', headers: dashKey ? { 'x-dashboard-key': dashKey } : {} })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => live && j && setH(j))
+        .catch(() => {});
+    get();
+    const t = setInterval(get, 60000);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, [dashKey, ready]);
+  return h;
+}
+const secs = (ms) => (ms == null ? '—' : ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(ms < 10000 ? 1 : 0) + ' s');
+
+function HealthStrip({ h }) {
+  if (!h) return null;
+  const o = (h.agentTurns && h.agentTurns.outcomes) || {};
+  const guarded = Object.entries(o).filter(([k]) => k.startsWith('guard:')).reduce((s, [, n]) => s + n, 0);
+  const items = [
+    ['Reply time (typical / slow)', h.replies.n ? `${secs(h.replies.p50)} / ${secs(h.replies.p90)}` : '—', `${h.replies.n} replies`, h.replies.p90 > 30000 ? 'wait' : 'ok'],
+    ['AI turns', String(h.agentTurns.n), `${o.replied || 0} answered · ${o.paused || 0} to a person · ${guarded} caught & rewritten`, 'ok'],
+    ['AI problems', String((o.timeout || 0) + (o.failed || 0)), `${o.timeout || 0} too slow · ${o.failed || 0} failed`, (o.timeout || 0) + (o.failed || 0) ? 'bad' : 'ok'],
+    ['Dealer portal', h.portal.n ? secs(h.portal.p90) : '—', `${h.portal.errors} errors of ${h.portal.n} calls`, h.portal.errors ? 'wait' : 'ok'],
+    ['Messages the bot failed on', String(h.crashes), h.crashes ? 'customers were told, admins alerted' : 'none', h.crashes ? 'bad' : 'ok'],
+  ];
+  return (
+    <Card className="p-4">
+      <div className="mb-3 flex items-center justify-between">
+        <div className="text-sm font-semibold">Bot health — last 24 hours</div>
+        <span className="text-xs text-muted-foreground">from the bot's own measurements</span>
+      </div>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        {items.map(([k, v, sub, tone]) => (
+          <div key={k} className="rounded-lg border bg-muted/30 px-3 py-2.5">
+            <div className="text-xs text-muted-foreground">{k}</div>
+            <div className={cn('mt-0.5 text-lg font-semibold tabular-nums', tone === 'bad' ? 'text-bad' : tone === 'wait' ? 'text-wait' : '')}>{v}</div>
+            <div className="text-xs text-muted-foreground">{sub}</div>
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
 export default function Dashboard() {
   const { key, data, state, error, busy, load, signIn } = useDashboard();
+  const health = useHealth(key, state === 'ready');
   const [tab, setTab] = useState(() => store.get('dashTab', 'customers'));
   const [filter, setFilter] = useState('all');
   const [typed, setTyped] = useState('');
@@ -248,6 +301,8 @@ export default function Dashboard() {
           <div>Portal: {down.map(([k, v]) => `${k}: ${v}`).join(' · ')} — showing the bot's own record for these.</div>
         </div>
       ) : null}
+
+      <HealthStrip h={health} />
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         {cards.map(([w, icon, title, value, sub], i) => (

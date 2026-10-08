@@ -9711,6 +9711,34 @@ async function main() {
     check('...and no longer says rates come from the team', !/rate aur billing wahi dekhte/.test(st110.SYSTEM) && /never from you/.test(st110.SYSTEM));
   }
 
+  // 8 Oct, Phase 4 of the QA review: closed orders leave state.json.
+  console.log('\n[111] Phase 4: closed orders older than a month move to the archive, the dashboard still shows them');
+  {
+    const arch = require('../src/core/orderArchive');
+    const old = new Date(Date.now() - 45 * 86400000).toISOString();
+    const recent = new Date(Date.now() - 2 * 86400000).toISOString();
+    store.orders().push(
+      { id: 'ORD-A1111', chatId: 'sim-919000001111', status: 'confirmed', createdAt: old, confirmedAt: old, soNumber: 'SO-A1111', portalCustomer: { buyerId: 1, name: 'Archive Motors' }, lines: [{ item: 'BP-1001', partNo: 'BP-1001', qty: 2, rate: 450 }] },
+      { id: 'ORD-A1112', chatId: 'sim-919000001111', status: 'cancelled', createdAt: old },
+      { id: 'ORD-A1113', chatId: 'sim-919000001111', status: 'confirmed', createdAt: recent, confirmedAt: recent, soNumber: 'SO-A1113' },
+      { id: 'ORD-A1114', chatId: 'sim-919000001111', status: 'approval', createdAt: old, approvalKind: 'self' },
+    );
+    store.save();
+    const r111 = await arch.run();
+    const liveIds = store.orders().map((o) => o.id);
+    check('closed orders older than a month leave the live state', r111.moved >= 2 && !liveIds.includes('ORD-A1111') && !liveIds.includes('ORD-A1112'), JSON.stringify(r111));
+    check('...recent ones and anything still open stay', liveIds.includes('ORD-A1113') && liveIds.includes('ORD-A1114'));
+    check('...and with no database they are kept in the archive file, not lost', require('fs').existsSync(require('path').join(config.dataDir, 'orders-archive.jsonl')));
+    const back = await arch.find('ORD-A1111');
+    check('an archived order is still found by its number', back && back.soNumber === 'SO-A1111' && back.portalCustomer.name === 'Archive Motors');
+    const listed = await arch.list();
+    check('...and listed for the dashboard', listed.some((o) => o.id === 'ORD-A1111'));
+    const dash = await require('../src/core/dashboardData').buildLive();
+    check('the dashboard still shows the archived placed order', (dash.orders || []).some((o) => o.id === 'ORD-A1111' && o.status === 'placed'), JSON.stringify((dash.orders || []).map((o) => o.id).slice(0, 12)));
+    const again = await arch.run();
+    check('running it again moves nothing twice', again.moved === 0);
+  }
+
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

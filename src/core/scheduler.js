@@ -28,6 +28,10 @@ async function run(fn, name) {
 }
 
 function start({ bots, admin }) {
+  // CLOSED ORDERS LEAVE state.json (core/orderArchive; QA review Phase 4):
+  // nightly, and once a few minutes after a start.
+  schedule('03:15', () => require('./orderArchive').run(), 'order archive');
+  setTimeout(() => run(() => require('./orderArchive').run(), 'order archive (after start)'), 5 * 60 * 1000).unref();
   if (admin && bots && config.adminNumbers.length && /^\d{1,2}:\d{2}$/.test(config.dailyReportTime)) {
     schedule(config.dailyReportTime, () => admin.sendDailyReport(bots), 'daily admin report');
   }

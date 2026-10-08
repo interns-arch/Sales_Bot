@@ -533,7 +533,7 @@ const config = {
     apiKey: (process.env.GEMINI_API_KEY || '').trim(),
     // gemini-2.5-flash is RETIRED (404 "no longer available to new users").
     // 3.5-flash read the test label correctly in 3s on 21 Sep.
-    visionModel: (process.env.GEMINI_VISION_MODEL || 'gemini-3.5-flash').trim(),
+    visionModel: (process.env.GEMINI_VISION_MODEL || 'gemini-3.5-flash-lite').trim(),
     timeoutMs: parseInt(process.env.GEMINI_VISION_TIMEOUT_MS || '30000', 10),
   },
 
@@ -610,7 +610,7 @@ const config = {
     // so there is no second vendor and no second bill. Flash rather than
     // Flash Lite: this call reads search results, which is the one job in
     // the loop where the bigger model earns its latency.
-    webSearchModel: process.env.AGENT_WEB_SEARCH_MODEL || 'gemini-3.5-flash',
+    webSearchModel: process.env.AGENT_WEB_SEARCH_MODEL || 'gemini-3.5-flash-lite',
     webSearchTimeoutMs: parseInt(process.env.AGENT_WEB_SEARCH_TIMEOUT_MS || '25000', 10),
     // How long a question may sit with the specialist before the paused
     // conversation is given up on. Longer than escalation's own five-minute
@@ -721,7 +721,7 @@ const config = {
     // note in the Kalra replay went to a person instead of being read.
     // gemini-3.5-flash transcribes the same file fine. (gemini-3.5-transcribe
     // exists and is cheaper, but returned an empty transcript for our opus.)
-    model: (process.env.GEMINI_MODEL || 'gemini-3.5-flash').trim(),
+    model: (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim(),
     timeoutMs: parseInt(process.env.GEMINI_TIMEOUT_MS || '15000', 10),
     // Inline audio has to fit in the request. A WhatsApp voice note is opus at
     // roughly 1KB/second, so 8MB is minutes of speech — far past anything a

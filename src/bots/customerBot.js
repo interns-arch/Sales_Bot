@@ -8044,18 +8044,18 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       }
     }
 
+    // The not-found lines, kept as rows too: a list reply shows them in its
+    // own "not on the portal" group (availability.groupedList).
+    let nfRows = [];
+    let nfText = '';
     if (notFound.length) {
       const nums = notFound.map((l) => l.requested || l.partNo || l.item);
       let nf;
       if (desk) {
         const near = await this.nearParts(nums, { ctx, t, qtys: new Map(notFound.map((l) => [l.requested || l.partNo || l.item, l.qty])) });
-        nf = nums
-          .map((n) =>
-            near.get(n)
-              ? t(`${n} - not on the portal; closest: ${near.get(n).join(', ')}`, `${n} - portal pe nahi mila; milta-julta: ${near.get(n).join(', ')}`)
-              : t(`${n} - not on the portal`, `${n} - portal pe nahi mila`),
-          )
-          .join('\n');
+        nfRows = nums.map((n) => ({ asked: n, near: near.get(n) || [] }));
+        nf = availability.groupedList([], m.chatId, { notFound: nfRows, header: false }).text;
+        nfText = nf;
       } else {
         nf = t(
           `${nums.join(', ')} - not found on the portal. Please check the part number.`,
@@ -8114,7 +8114,10 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     // alone: no cart is built, nothing is remembered to confirm, and they are
     // never asked "confirm?" about an order they were never going to place.
     if (this.inquiryOnly(m.from, m.chatId) && usable.length) {
-      const shown = usable.map((l) => availability.describe(l, m.chatId)).join(String.fromCharCode(10));
+      // One grouped list (founder, 8 Oct): what is here, on order and not on
+      // the portal together — the not-found group out of the question below.
+      const shown = availability.groupedList(usable, m.chatId, { notFound: nfRows }).text;
+      if (nfText && askText.startsWith(nfText)) askText = askText.slice(nfText.length).trim();
       store.log(this.key, `inquiry-only number ${m.from}: answered ${usable.length} line(s), no draft`);
       const NL = String.fromCharCode(10, 10);
       // A SALESMAN with no customer picked yet: the parts are kept, and he
@@ -8236,8 +8239,12 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     //
     // So the test is what THIS photo produced, not that it was a photo.
     const wholeCartIsTheNews = opts.fromPhoto && requestedLines.length >= 3;
+    // The grouped list (founder, 8 Oct) — unless the file carried several of
+    // the customer's own order numbers, which keep their own grouping.
+    const manyRefs = new Set(order.lines.map((l) => l.ref).filter(Boolean)).size > 1;
+    if (wholeCartIsTheNews && nfText && askText.startsWith(nfText)) askText = askText.slice(nfText.length).trim();
     const body = wholeCartIsTheNews
-      ? `${heading || `Order ${order.id}:`}\n${orders.summary(order)}\n\n${t('Confirm sir?', 'Confirm karun sir?')}`
+      ? `${heading || `Order ${order.id}:`}\n${manyRefs ? orders.summary(order) : availability.groupedList(order.lines, m.chatId, { notFound: nfRows }).text}\n\n${t('Confirm sir?', 'Confirm karun sir?')}`
       : (heading && !opts.fromPhoto ? heading + '\n' : '') + orders.ack(usable, order, unknown);
     const msg = expiredNote ? `${expiredNote}\n\n${body}` : body;
     // Ask for the confirmation once they stop adding parts, not on every line.

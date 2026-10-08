@@ -475,7 +475,90 @@ function describe(line, chatId) {
   return `${name}${asked} - ` + t(`available${price}${have ? ` (stock: ${have})` : ''}`, `hai${price}${have ? ` (stock: ${have})` : ''}`) + what;
 }
 
+// THE ONE FORMAT FOR A LIST OF PARTS (founder, 8 Oct: "reply msg of bot
+// always in format" — the grouped list he picked). Grouped by what can be
+// done with each part, numbered straight through, one part per block:
+//
+//   📋 *9 parts checked*
+//
+//   ✅ *Available*
+//   1. *22400M73M90* — Clutch Plate
+//      Qty 1 · MRP ₹2,400 · 12% off → *₹2,112* · stock 4
+//
+//   ⏳ *On order — ETA 7 days*
+//   2. *548304V000* — Qty 6
+//
+//   ❌ *Not on the portal*
+//   3. 79MA1-Gear
+//
+// `notFound`: [{ asked, near: [part numbers] }]. -> { text, next } (`next`
+// = the number the following group should start from).
+const rupees = (n) => '₹' + Math.round(Number(n)).toLocaleString('en-IN');
+function moneyLine(line, t) {
+  const rate = Number(line.rate);
+  const mrp = Number(line.mrp);
+  const pct = Number(line.discountPercent);
+  const bits = [];
+  if (line.pricedForCustomer && Number.isFinite(rate) && rate > 0) {
+    if (Number.isFinite(mrp) && mrp > rate) bits.push(`MRP ${rupees(mrp)}`, ...(pct > 0 ? [`${pct}% off → *${rupees(rate)}*`] : [`*${rupees(rate)}*`]));
+    else bits.push(`*${rupees(rate)}*`);
+  } else if (Number.isFinite(mrp) && mrp > 0) bits.push(`MRP ${rupees(mrp)}`);
+  return bits;
+}
+function groupedList(lines, chatId, { notFound = [], start = 1, header = true } = {}) {
+  const t = lang.for(chatId);
+  let n = start;
+  const nameOf = (l) => {
+    const name = String(l.partName || l.name || l.description || '').replace(/\s+/g, ' ').trim();
+    const no = l.partNo || displayName(l);
+    const norm = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    return name && norm(name) !== norm(no) ? ` — ${name.slice(0, 60)}` : '';
+  };
+  const head = (l) => `${n++}. *${l.partNo || displayName(l)}*${nameOf(l)}`;
+  const ok = lines.filter((l) => l && !['unavailable', 'unknown', 'unidentified'].includes(l.source));
+  const later = lines.filter((l) => l && l.source === 'unavailable');
+  const checking = lines.filter((l) => l && (l.source === 'unknown' || l.source === 'unidentified'));
+  const blocks = [];
+  if (ok.length) {
+    blocks.push(
+      [t('✅ *Available*', '✅ *Available*')]
+        .concat(
+          ok.map((l) => {
+            const have = Math.max(0, Math.floor(Number(l.available) || 0));
+            const want = Math.max(1, Math.floor(Number(l.qty) || 1));
+            const bits = [`Qty ${want}`, ...moneyLine(l, t)];
+            if (l.partial) bits.push(t(`only ${Math.min(have, want)} in stock, rest ETA ${config.onOrderEtaDays} days`, `abhi ${Math.min(have, want)} stock mein, baaki ETA ${config.onOrderEtaDays} din`));
+            else if (have) bits.push(`stock ${have}`);
+            return `${head(l)}\n   ${bits.join(' · ')}`;
+          }),
+        )
+        .join('\n'),
+    );
+  }
+  if (later.length) {
+    blocks.push(
+      [t(`⏳ *On order — ETA ${config.onOrderEtaDays} days*`, `⏳ *On order — ETA ${config.onOrderEtaDays} din*`)]
+        .concat(later.map((l) => `${head(l)}\n   ${[`Qty ${Math.max(1, Math.floor(Number(l.qty) || 1))}`, ...moneyLine(l, t)].join(' · ')}`))
+        .join('\n'),
+    );
+  }
+  if (checking.length) {
+    blocks.push([t('🔎 *Checking — will confirm shortly*', '🔎 *Check kar raha hoon — thodi der mein batata hoon*')].concat(checking.map((l) => `${n++}. ${displayName(l)}`)).join('\n'));
+  }
+  if (notFound.length) {
+    blocks.push(
+      [t('❌ *Not on the portal*', '❌ *Portal pe nahi mila*')]
+        .concat(notFound.map((x) => `${n++}. ${x.asked}${x.near && x.near.length ? t(` — closest: ${x.near.join(', ')}`, ` — milta-julta: ${x.near.join(', ')}`) : ''}`))
+        .join('\n'),
+    );
+  }
+  const total = n - start;
+  const top = header && total > 1 ? t(`📋 *${total} parts checked*`, `📋 *${total} parts check kiye*`) + '\n\n' : '';
+  return { text: top + blocks.join('\n\n'), next: n };
+}
+
 module.exports = {
+  groupedList,
   groupedPart,
   priceOf,
   matchTrustworthy,

@@ -787,7 +787,7 @@ async function main() {
   // This fixture's image ALREADY carries quantities ("Brake Pad - 5"), so the
   // caption must NOT overwrite them — a number the customer wrote inside the
   // picture beats a loose one in the caption.
-  check('image quantities win over the caption', /Brake Pad x ?5/i.test(photoMsg));
+  check('image quantities win over the caption', /Brake Pad x ?5/i.test(photoMsg) || /Brake Pad\n\s*Qty 5/i.test(photoMsg));
   ai5d.parseOrderImage = readWas5d;
   // And the caption-only path is unit-tested directly:
   check('bare caption quantities parsed', ai.bareQty('3pise') === 3 && ai.bareQty('2pc') === 2 && ai.bareQty('Ye hai ji') === null);
@@ -2323,7 +2323,7 @@ async function main() {
   check('sales team: never asked "how many do you need"', !/how many|kitni quantity/i.test(bare));
 
   const gone = await ask16('04465-0K290 1');
-  check('sales team: out of stock still gets the ETA line', /ETA = [0-9]+ days/.test(gone));
+  check('sales team: out of stock still gets the ETA line', /ETA = [0-9]+ days|ETA [0-9]+ (days|din)/.test(gone));
 
   // Voice goes through read-back and "haan" — the one path that ends in
   // processOrderLines from a stored confirmation rather than a typed message.
@@ -10068,6 +10068,23 @@ async function main() {
       ph120.completeNumber = completeWas;
       portal.setMockStock([]);
     }
+  }
+  // Founder, 8 Oct: "reply msg of bot always in format" — the grouped list.
+  console.log('\n[121] a list of parts is answered as one grouped list: available, on order, not on the portal');
+  {
+    const av121 = require('../src/core/availability');
+    const g = av121.groupedList(
+      [
+        { partNo: '22400M73M90', partName: 'Clutch Plate', qty: 1, available: 4, rate: 2112, mrp: 2400, discountPercent: 12, pricedForCustomer: true, source: 'portal' },
+        { partNo: '548304V000', qty: 6, mrp: 900, source: 'unavailable' },
+      ],
+      'sim-919000001211',
+      { notFound: [{ asked: '79MA1-Gear', near: [] }] },
+    ).text;
+    check('it opens with how many parts were checked', /^📋 \*3 parts/.test(g), g);
+    check('available: numbered, number in bold with its name, then qty, MRP, discount and the price', /✅ \*Available\*\n1\. \*22400M73M90\* — Clutch Plate\n   Qty 1 · MRP ₹2,400 · 12% off → \*₹2,112\* · stock 4/.test(g), g);
+    check('on order under its own heading, numbered on', /⏳ \*On order — ETA \d+ (days|din)\*\n2\. \*548304V000\*/.test(g), g);
+    check('not on the portal last', /❌ \*(Not on the portal|Portal pe nahi mila)\*\n3\. 79MA1-Gear/.test(g), g);
   }
   console.log(
     failures === 0

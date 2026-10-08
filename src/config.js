@@ -2,6 +2,13 @@
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 
+// THE ONE GEMINI MODEL (founder, 8 Oct: "make gemini 3.5 flash lite as
+// permanent model for every input and output"). Chat, staff, summaries,
+// photos, reply reading, voice notes and web search all use it; no .env
+// setting overrides it. Embeddings (EMBEDDING_MODEL) are a different kind of
+// model and stay separate.
+const GEMINI_MODEL = 'gemini-3.5-flash-lite';
+
 function digits(v) {
   return String(v || '').replace(/\D/g, '');
 }
@@ -533,7 +540,7 @@ const config = {
     apiKey: (process.env.GEMINI_API_KEY || '').trim(),
     // gemini-2.5-flash is RETIRED (404 "no longer available to new users").
     // 3.5-flash read the test label correctly in 3s on 21 Sep.
-    visionModel: (process.env.GEMINI_VISION_MODEL || 'gemini-3.5-flash-lite').trim(),
+    visionModel: GEMINI_MODEL,
     timeoutMs: parseInt(process.env.GEMINI_VISION_TIMEOUT_MS || '30000', 10),
   },
 
@@ -557,7 +564,7 @@ const config = {
     // The name it answers to and signs off as. Appears in the system prompt
     // and nowhere else, so changing it here changes it everywhere.
     name: process.env.AGENT_NAME || 'Prateek',
-    model: process.env.AGENT_MODEL || 'gemini-3.5-flash-lite',
+    model: GEMINI_MODEL,
     // ON unless switched off. The agent is the ONLY way a customer is
     // answered now — there is no template path behind it — so "off" means
     // every customer message goes straight to a person with one fixed line
@@ -601,7 +608,7 @@ const config = {
     // One at a time would be a summarising call on every turn.
     summaryBatch: parseInt(process.env.AGENT_SUMMARY_BATCH || '6', 10),
     // Writing a summary is reading, not judgement: the cheap model does it.
-    summaryModel: (process.env.AGENT_SUMMARY_MODEL || process.env.AGENT_MODEL || 'gemini-3.5-flash-lite').trim(),
+    summaryModel: GEMINI_MODEL,
     // The backstop: a summary that keeps failing, or one turn that went round
     // and round, never makes the request longer than this.
     contextMaxMessages: parseInt(process.env.AGENT_CONTEXT_MAX_MESSAGES || '60', 10),
@@ -610,7 +617,7 @@ const config = {
     // so there is no second vendor and no second bill. Flash rather than
     // Flash Lite: this call reads search results, which is the one job in
     // the loop where the bigger model earns its latency.
-    webSearchModel: process.env.AGENT_WEB_SEARCH_MODEL || 'gemini-3.5-flash-lite',
+    webSearchModel: GEMINI_MODEL,
     webSearchTimeoutMs: parseInt(process.env.AGENT_WEB_SEARCH_TIMEOUT_MS || '25000', 10),
     // How long a question may sit with the specialist before the paused
     // conversation is given up on. Longer than escalation's own five-minute
@@ -721,7 +728,7 @@ const config = {
     // note in the Kalra replay went to a person instead of being read.
     // gemini-3.5-flash transcribes the same file fine. (gemini-3.5-transcribe
     // exists and is cheaper, but returned an empty transcript for our opus.)
-    model: (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim(),
+    model: GEMINI_MODEL,
     timeoutMs: parseInt(process.env.GEMINI_TIMEOUT_MS || '15000', 10),
     // Inline audio has to fit in the request. A WhatsApp voice note is opus at
     // roughly 1KB/second, so 8MB is minutes of speech — far past anything a

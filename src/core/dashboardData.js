@@ -554,6 +554,18 @@ async function portalDiscounts(list) {
     // The portal decides now: a Sales Head's "OK" on WhatsApp was never
     // approval there.
     d.status = status(r);
+    // ...and the result says so (8 Oct: DSC-N22W read "approved on WhatsApp;
+    // rule #3855 on the portal" while the Super Admin had rejected it). The
+    // WhatsApp step is kept beside it.
+    const said = {
+      approved: 'Approved by the Super Admin on the portal — the discount applies',
+      rejected: 'Rejected by the Super Admin on the portal — no discount',
+      'waiting for Super Admin': 'Waiting for the Super Admin on the portal — no discount yet',
+      'inactive on portal': 'Switched off on the portal — no discount',
+      expired: 'Expired on the portal — no discount',
+      'not on portal': 'Not on the portal — no discount',
+    }[d.status];
+    if (said) d.result = said + (d.result ? ` (WhatsApp: ${d.result})` : '');
     // Decided on the portal: its last update is when the Super Admin said
     // yes or no - the date a "discounts approved on 28 Sep" count reads.
     if (r && !d.decidedAt && /approved|rejected|expired/.test(d.status)) d.decidedAt = r.updated_at || null;
@@ -565,18 +577,28 @@ async function portalDiscounts(list) {
   for (const r of rules) {
     const id = Number(r.rule_id || r.id);
     if (seen.has(id) || !r.dealer_id) continue;
-    if (!(r.rule_metadata && r.rule_metadata.source === 'whatsapp-bot')) continue;
+    let meta = r.rule_metadata;
+    if (typeof meta === 'string') {
+      try {
+        meta = JSON.parse(meta);
+      } catch (_) {
+        meta = null;
+      }
+    }
+    if (!(meta && meta.source === 'whatsapp-bot')) continue;
     list.push({
       id: 'RULE-' + id,
       ruleId: id,
       requestedAt: r.created_at || null,
       decidedAt: /^(APPROVED|REJECTED)$/i.test(String(r.approval_status || '')) ? r.updated_at || null : null,
       status: status(r),
-      customer: String(r.rule_name || '').replace(/\s+\S+\s+-?[\d.]+%?$/, '').trim() || null,
+      customer: String(r.rule_name || '').replace(/\s*\(by [^)]*\)\s*$/i, '').replace(/\s+\S+\s+-?[\d.]+%?$/, '').trim() || null,
       asked: facts(r).on + ' ' + (facts(r).value || ''),
       result: null,
-      createdBy: r.requested_by_name || r.requested_by || (r.rule_metadata && r.rule_metadata.setBy) || 'portal',
-      source: r.rule_metadata && r.rule_metadata.source === 'whatsapp-bot' ? 'bot' : 'portal',
+      // The agent who asked: the bot's rules are sent on its own login when
+      // the agent's is not held, and the portal then says "admin bot".
+      createdBy: meta.setBy || r.requested_by_name || r.requested_by || 'portal',
+      source: 'bot',
       portal: facts(r),
     });
   }

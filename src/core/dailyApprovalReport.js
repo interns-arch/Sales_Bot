@@ -83,6 +83,8 @@ function build(now = new Date()) {
   for (const e of events) last.set(e.kind + ':' + e.id, e);
   const pending = [...last.values()].filter((e) => e.event === 'requested');
   const count = (kind, event) => events.filter((e) => e.kind === kind && e.event === event).length;
+  // OK'd on WhatsApp today with no word from the portal yet.
+  const discountsWaiting = [...last.values()].filter((e) => e.kind === 'discount' && e.event === 'approved').length;
 
   const lines = [];
   lines.push(row([`Cartrends daily report — ${ymd}`]));
@@ -132,7 +134,14 @@ function build(now = new Date()) {
     `📊 *Daily report — ${ymd}*`,
     `Customers created: ${created.length}` + (count('account', 'rejected') ? ` (rejected ${count('account', 'rejected')})` : ''),
     `Orders placed: ${sales.length} — Rs ${total.toLocaleString('en-IN')}`,
-    `Discounts approved: ${count('discount', 'approved')}` + (count('discount', 'rejected') ? `, rejected ${count('discount', 'rejected')}` : ''),
+    // A discount is approved only when the Super Admin approves it on the
+    // portal (founder, 8 Oct): Arun Sir's OK on WhatsApp ("approved") sends it
+    // there, and the portal's answer comes back as "portal approved" /
+    // "portal rejected" (core/discountWatch). 8 Oct: "Discounts approved: 3"
+    // counted DSC-N22W, which the Super Admin had rejected.
+    `Discounts approved by the Super Admin: ${count('discount', 'portal approved')}` +
+      (count('discount', 'rejected') + count('discount', 'portal rejected') ? `, rejected ${count('discount', 'rejected') + count('discount', 'portal rejected')}` : '') +
+      (discountsWaiting ? `, waiting for the Super Admin ${discountsWaiting}` : ''),
     `Orders approved: ${count('order', 'approved')}` + (count('order', 'rejected') ? `, rejected ${count('order', 'rejected')}` : '') + (count('order', 'failed') ? `, refused by the portal ${count('order', 'failed')}` : ''),
     count('payment', 'settled') || pending.some((e) => e.kind === 'payment') ? `Payments settled: ${count('payment', 'settled')}` + (pending.filter((e) => e.kind === 'payment').length ? `, waiting ${pending.filter((e) => e.kind === 'payment').length}` : '') : null,
     count('advance', 'booked') || count('advance', 'declined') ? `Advance orders (ETA accepted): ${count('advance', 'booked')}` + (count('advance', 'declined') ? `, declined ${count('advance', 'declined')}` : '') : null,

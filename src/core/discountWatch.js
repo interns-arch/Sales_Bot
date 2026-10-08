@@ -20,10 +20,12 @@ const GIVE_UP_MS = 14 * 24 * 60 * 60 * 1000;
 
 // customerPhone: the CUSTOMER the rule is for (founder, 29 Sep: "the approved
 // msg goes to agent but not to customer ... send msg to both that agent and
-// customer"). Told too, on their own number, when the portal decides.
-function watch(ruleId, { chatId, name, what, customerPhone, customerName }) {
+// customer"). Told too, on their own number, when the portal approves it.
+// requestId: the DSC-… it came from, so the day's report pairs the Super
+// Admin's decision with the WhatsApp one.
+function watch(ruleId, { chatId, name, what, customerPhone, customerName, requestId }) {
   if (!ruleId || !chatId) return;
-  waiting.set(String(ruleId), { chatId, name: name || null, what: what || null, customerPhone: customerPhone || null, customerName: customerName || null, at: Date.now() });
+  waiting.set(String(ruleId), { chatId, name: name || null, what: what || null, customerPhone: customerPhone || null, customerName: customerName || null, requestId: requestId || null, at: Date.now() });
   store.log('discount', `rule ${ruleId} is waiting for the Super Admin on the portal (${name || what || ''})`);
 }
 
@@ -67,9 +69,20 @@ async function checkOnce(bot) {
     }
     if (!text) continue;
     waiting.delete(String(w.ruleId));
-    // THE CUSTOMER TOO, on an approval or a rejection (not on a rule that
-    // simply vanished - nobody decided anything they need to hear about).
-    const custChat = w.customerPhone && (status === 'APPROVED' || status === 'REJECTED') ? store.normPhone(w.customerPhone) + '@cloud' : null;
+    // The Super Admin's decision, for the day's report: "approved" there is
+    // the only approval that gives a discount (founder, 8 Oct).
+    if (status === 'APPROVED' || status === 'REJECTED') {
+      try {
+        require('./approvalLog').record({ kind: 'discount', id: w.requestId || 'RULE-' + w.ruleId, event: status === 'APPROVED' ? 'portal approved' : 'portal rejected', by: 'Super Admin', customer: w.customerName || null, detail: `rule #${w.ruleId} ${label}` });
+      } catch (_) {
+        /* the log is a record, not a gate */
+      }
+    }
+    // THE CUSTOMER TOO — only on an approval (founder, 8 Oct: "if in portal
+    // discount rejected then discount not shown in anywhere, discount only
+    // show when it approve by super admin"). A rejection reaches the agent,
+    // never the customer.
+    const custChat = w.customerPhone && status === 'APPROVED' ? store.normPhone(w.customerPhone) + '@cloud' : null;
     const toCustomer = custChat && custChat.split('@')[0] !== String(w.chatId).split('@')[0] ? customerText(status, r, w, lang.for(custChat)) : null;
     if (toCustomer) text += t('\n\nThe customer has been told as well.', '\n\nCustomer ko bhi bata diya hai.');
     const told = [];
@@ -104,15 +117,9 @@ function customerText(status, r, w, t) {
   const on = r ? (String(r.rule_type).toUpperCase() === 'ITEM' ? 'part ' + r.part_no : r.brand ? r.brand + ' parts' : 'all parts') : null;
   const pct = r && r.discount_value != null ? r.discount_value + '%' : null;
   const till = r && r.valid_to ? new Date(r.valid_to).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : null;
-  if (status === 'APPROVED') {
-    return t(
-      `Good news, ${who} — a ${pct ? pct + ' ' : ''}discount${on ? ' on ' + on : ''} is now set on your account${till ? ', valid till ' + till : ''}. It applies on your orders from now. Thank you for your business!`,
-      `Khushkhabri ${who} — aapke account pe${on ? ' ' + on + ' par' : ''} ${pct ? pct + ' ka ' : ''}discount set ho gaya hai${till ? ', ' + till + ' tak' : ''}. Ab se aapke orders pe lagega. Dhanyavaad!`,
-    );
-  }
   return t(
-    `Dear ${who}, the discount requested for your account${on ? ' on ' + on : ''} could not be approved this time. Your sales representative will be happy to talk it over with you.`,
-    `${who}, aapke account ke liye${on ? ' ' + on + ' par' : ''} jo discount maanga gaya tha, woh is baar approve nahi ho paya. Aapke sales representative aapse is baare mein baat kar lenge.`,
+    `Good news, ${who} — a ${pct ? pct + ' ' : ''}discount${on ? ' on ' + on : ''} is now set on your account${till ? ', valid till ' + till : ''}. It applies on your orders from now. Thank you for your business!`,
+    `Khushkhabri ${who} — aapke account pe${on ? ' ' + on + ' par' : ''} ${pct ? pct + ' ka ' : ''}discount set ho gaya hai${till ? ', ' + till + ' tak' : ''}. Ab se aapke orders pe lagega. Dhanyavaad!`,
   );
 }
 

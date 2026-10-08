@@ -5466,16 +5466,13 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     } catch (e) {
       store.log(this.key, 'discount rules could not be read: ' + String((e && e.message) || e).slice(0, 80));
     }
-    // REJECTED ON THE PORTAL IS NOT THE CUSTOMER'S DISCOUNT (8 Oct, live,
-    // Ronak: Moto Speed's "MARUTI ACCESSORIES 30% — 30%", rule #3855, rejected
-    // by the Super Admin, was listed among their rules as if they had it). Not
-    // offered to change; named underneath as rejected. A pending one says so.
-    const statusOf = (r) => String((r && r.approval_status) || '').toUpperCase();
-    const rejected = rules.filter((r) => statusOf(r) === 'REJECTED');
-    rules = rules.filter((r) => statusOf(r) !== 'REJECTED');
-    const rejectedNote = rejected.length
-      ? '\n\n' + t('Rejected on the portal — not applied: ', 'Dealer Portal pe reject — lagta nahi: ') + rejected.map((r) => `${r.rule_name || r.brand || r.part_no || 'All parts'} (#${r.rule_id || r.id})`).join(', ')
-      : '';
+    // ONLY WHAT THE SUPER ADMIN APPROVED IS THE CUSTOMER'S DISCOUNT (founder,
+    // 8 Oct: "if in portal discount rejected then discount not shown in
+    // anywhere, discount only show when it approve by super admin"; live,
+    // Ronak: Moto Speed's "MARUTI ACCESSORIES 30% — 30%", rule #3855, rejected,
+    // was listed among their rules as if they had it). Rejected, still pending
+    // and expired rules are not listed.
+    rules = rules.filter((r) => String(r.approval_status || '').toUpperCase() === 'APPROVED' && !(r.valid_to && new Date(r.valid_to).getTime() < Date.now()));
     st.rules = rules.slice(0, 9).map((r) => ({
       id: r.rule_id || r.id,
       name: r.rule_name,
@@ -5488,28 +5485,26 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       maxQty: r.max_qty || null,
       validFrom: r.valid_from || null,
       validTo: r.valid_to || null,
-      status: statusOf(r) || null,
     }));
     if (!st.rules.length) {
       st.step = 'type';
       discountSetup.save(m.chatId, st);
       return this.askDiscount(
         m,
-        t(`${st.customer} has no discount rule yet. A new one — brand-wise or part-wise?`, `${st.customer} ka abhi koi discount rule nahi hai. Naya rule — Brand wise ya Part wise?`) + rejectedNote,
+        t(`${st.customer} has no discount rule yet. A new one — brand-wise or part-wise?`, `${st.customer} ka abhi koi discount rule nahi hai. Naya rule — Brand wise ya Part wise?`),
         this.discountTypeButtons(t),
         t,
       );
     }
     st.step = 'pickRule';
     discountSetup.save(m.chatId, st);
-    const pending = t(' (⏳ awaiting Super Admin approval — not applied yet)', ' (⏳ Super Admin approval baaki — abhi lagta nahi)');
     const list = st.rules
-      .map((r, i) => `${i + 1}. ${r.name || r.brand || r.partNo || 'All parts'} — ${r.value}${String(r.mode).toUpperCase() === 'FLAT' ? ' (flat ₹)' : '%'}${r.status === 'PENDING' ? pending : ''}`)
+      .map((r, i) => `${i + 1}. ${r.name || r.brand || r.partNo || 'All parts'} — ${r.value}${String(r.mode).toUpperCase() === 'FLAT' ? ' (flat ₹)' : '%'}`)
       .join('\n');
     return reply(
       t(
-        `${st.customer}'s discount rules:\n${list}${rejectedNote}\n\nWhich one to change? Send its number — or "new" for a new rule.`,
-        `${st.customer} ke discount rules:\n${list}${rejectedNote}\n\nKaunsa change karna hai? Number bhejiye — ya naye rule ke liye "naya".`,
+        `${st.customer}'s discount rules:\n${list}\n\nWhich one to change? Send its number — or "new" for a new rule.`,
+        `${st.customer} ke discount rules:\n${list}\n\nKaunsa change karna hai? Number bhejiye — ya naye rule ke liye "naya".`,
       ),
     );
   }
@@ -6086,7 +6081,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       const made = await portal.createDiscountRule(body, { by: agentPhone });
       const id = made && (made.rule_id || made.id);
       const live = String((made && made.approval_status) || '').toUpperCase() === 'APPROVED';
-      if (id && !live && req.chatId) require('../core/discountWatch').watch(id, { chatId: req.chatId, name: body.rule_name, customerPhone: await this.discountCustomerPhone(req, accountId), customerName: name });
+      if (id && !live && req.chatId) require('../core/discountWatch').watch(id, { chatId: req.chatId, name: body.rule_name, customerPhone: await this.discountCustomerPhone(req, accountId), customerName: name, requestId: req.id });
       return { ok: true, name: body.rule_name, ruleId: id, live };
     } catch (e) {
       return { ok: false, name: body.rule_name, why: String((e && e.message) || e).slice(0, 100) };
@@ -6128,7 +6123,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   // discountApprovers). His decision goes to Prateek Sir (discountSetupNotify):
   // approved - the rule is on the Dealer Portal and Prateek Sir is asked to
   // approve or reject it there as Super Admin; rejected - nothing is written.
-  // The agent is told either way, and the customer too when it is rejected.
+  // The agent is told either way; the customer only once the Super Admin
+  // approves it on the portal (core/discountWatch).
   async decideDiscount(m, decision, reply, t) {
     const req = discountSetup.find(decision.requestId);
     if (!req) return reply(t(`${decision.requestId} not found — it may already be done.`, `${decision.requestId} nahi mila — shayad pehle hi ho chuka hai.`));
@@ -6157,20 +6153,9 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       store.log(this.key, `${req.id} (discount) rejected by ${who}`);
       approvalLog.record({ kind: 'discount', id: req.id, event: 'rejected', by: who, customer: req.customer, detail: what });
       await tell(t(`❌ Discount request ${req.id} (${what}) was not approved by ${who}${decision.why ? ': ' + decision.why : ''}. Nothing was set on the portal.`, `❌ Discount request ${req.id} (${what}) ${who} ne approve nahi kiya${decision.why ? ': ' + decision.why : ''}. Portal pe kuch set nahi hua.`));
-      // The customer, on their own number (29 Sep: an agent's decision goes to both).
-      const custPhone = await this.discountCustomerPhone(req, req.accountId).catch(() => null);
-      if (custPhone) {
-        const cc = custPhone + '@cloud';
-        const ct = lang.for(cc);
-        const text = ct(`Dear ${req.customer || 'customer'} ji, the discount requested for your account could not be approved this time. Your sales representative will be happy to talk it over with you.`, `${req.customer || ''} ji, aapke account ke liye jo discount maanga gaya tha, woh is baar approve nahi ho paya. Aapke sales representative aapse is baare mein baat kar lenge.`);
-        try {
-          await escalation.ensureWindow(this.transport, custPhone, 'Your discount — details follow').catch(() => {});
-          const id = await this.transport.sendToChat(cc, text);
-          this.recordOutgoing(cc, id, text);
-        } catch (e) {
-          /* the agent was told */
-        }
-      }
+      // Not the customer (founder, 8 Oct: a discount is shown only once the
+      // Super Admin approves it — a rejected one, nowhere). The agent talks
+      // to them.
       await this.tellDiscountSetup(req, { rejectedBy: who }, req.by).catch(() => {});
       return reply(t(`Rejected ${req.id}. ${req.by || 'The agent'} and Prateek Sir were told.`, `${req.id} reject kar diya. ${req.by || 'Agent'} aur Prateek Sir ko bata diya.`));
     }
@@ -6217,8 +6202,10 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       for (const k of keep) if (now[k] !== undefined) body[k] = now[k];
       body.discount_value = req.rule.value;
       body.valid_from = discountSetup.opensFrom(now.valid_from);
-      body.rule_name = discountSetup.ruleName(req.customer, req.rule.target, req.rule.value);
-      body.rule_metadata = { ...(now.rule_metadata || {}), source: 'whatsapp-bot', requestId: req.id, changedFrom: req.oldValue, setBy: by || null };
+      body.rule_name = discountSetup.ruleName(req.customer, req.rule.target, req.rule.value, req.by);
+      // setBy: the agent who asked (the dashboard's "created by"); the
+      // WhatsApp approver beside it.
+      body.rule_metadata = { ...(now.rule_metadata || {}), source: 'whatsapp-bot', requestId: req.id, changedFrom: req.oldValue, setBy: req.by || by || null, okOnWhatsApp: by || null };
       let updated;
       try {
         updated = await portal.updateDiscountRule(req.ruleId, body);
@@ -6229,7 +6216,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       }
       discountSetup.drop(req.id);
       const live = String((updated && updated.approval_status) || 'PENDING').toUpperCase() === 'APPROVED';
-      if (!live && req.chatId) require('../core/discountWatch').watch(req.ruleId, { chatId: req.chatId, name: body.rule_name, what, customerPhone: await this.discountCustomerPhone(req, req.accountId), customerName: req.customer });
+      if (!live && req.chatId) require('../core/discountWatch').watch(req.ruleId, { chatId: req.chatId, name: body.rule_name, what, customerPhone: await this.discountCustomerPhone(req, req.accountId), customerName: req.customer, requestId: req.id });
       store.log(this.key, `${req.id}: rule ${req.ruleId} changed to ${req.rule.value}% on the portal — ${live ? 'APPROVED' : 'waiting for the Super Admin'}`);
       approvalLog.record({ kind: 'discount', id: req.id, event: 'sent to portal', by: by || null, customer: req.customer, detail: `${what} (rule #${req.ruleId})` });
       return { ok: true, ruleId: req.ruleId, name: body.rule_name, live };

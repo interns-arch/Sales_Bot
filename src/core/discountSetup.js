@@ -71,8 +71,14 @@ function readDuration(text) {
   return { days: Math.round(n), label: `${n} days` };
 }
 
-function ruleName(customer, target, value) {
-  return `${String(customer || '').trim()} ${String(target || '').trim()} ${value}%`.replace(/\s+/g, ' ').trim();
+// `by`: the agent who asked, written into the name the PORTAL shows (founder,
+// 8 Oct: "show agent name who request for discount in dealer portal"). The
+// portal names a rule's requester from the login that sent it, and for an
+// agent whose own login the bot does not hold that is "admin bot".
+function ruleName(customer, target, value, by = null) {
+  const base = `${String(customer || '').trim()} ${String(target || '').trim()} ${value}%`.replace(/\s+/g, ' ').trim();
+  const who = String(by || '').replace(/[()]/g, '').trim();
+  return who ? `${base} (by ${who})` : base;
 }
 
 // One rule, written out for the agent to check.
@@ -146,7 +152,7 @@ function toPortal(r, target, customerName, from = new Date()) {
     priority: 100,
     // The name carries the customer as the PORTAL has them, which may differ
     // from what was typed into the form.
-    rule_name: ruleName(customerName || r.customer, r.target, r.value),
+    rule_name: ruleName(customerName || r.customer, r.target, r.value, r.setBy),
     rule_metadata: {
       source: 'whatsapp-bot',
       requestId: r.requestId,

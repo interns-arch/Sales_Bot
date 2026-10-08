@@ -2784,7 +2784,9 @@ async function main() {
       check('...as PENDING, for the Super Admin to approve there', made20.approval_status === 'PENDING', made20.approval_status);
       const watch20 = require('../src/core/discountWatch');
       check('...and it is watched for that approval', watch20.pending().some((w) => String(w.ruleId) === String(made20.rule_id || made20.id)));
-      check('...for the customer as the portal has them, for 3 months from today', made20.dealer_id === 1 && made20.rule_name === 'Mock Customer CARTRENDS 12%' && Date.parse(made20.valid_to) - Date.parse(made20.valid_from) > 85 * 864e5);
+      check('...for the customer as the portal has them, for 3 months from today', made20.dealer_id === 1 && /^Mock Customer CARTRENDS 12%/.test(made20.rule_name) && Date.parse(made20.valid_to) - Date.parse(made20.valid_from) > 85 * 864e5, made20.rule_name);
+      // Founder, 8 Oct: "show agent name who request for discount in dealer portal".
+      check('...its name on the portal says which agent asked for it', / \(by [^)]+\)$/.test(made20.rule_name), made20.rule_name);
       check('a customer registering themselves is not asked for a discount', !ds20.pending('sim-919000000302'));
 
       // ---- a part-wise rule, set in % ----
@@ -2836,8 +2838,8 @@ async function main() {
       // Only the sales team sets discounts (founder, 25 Sep): the agent names
       // the customer by phone, is shown the account, and says yes first.
       portal._setMockDiscountRules([
-        { id: 501, rule_id: 501, rule_type: 'BRAND', brand: 'CARTRENDS', dealer_id: 1, discount_mode: 'PERCENT', discount_value: 12, is_active: true, rule_name: 'Mock Customer CARTRENDS 12%' },
-        { id: 502, rule_id: 502, rule_type: 'BRAND', brand: 'BOSCH', dealer_id: 999, discount_mode: 'PERCENT', discount_value: 5, is_active: true, rule_name: 'Other BOSCH 5%' },
+        { id: 501, rule_id: 501, rule_type: 'BRAND', brand: 'CARTRENDS', dealer_id: 1, discount_mode: 'PERCENT', discount_value: 12, is_active: true, approval_status: 'APPROVED', rule_name: 'Mock Customer CARTRENDS 12%' },
+        { id: 502, rule_id: 502, rule_type: 'BRAND', brand: 'BOSCH', dealer_id: 999, discount_mode: 'PERCENT', discount_value: 5, is_active: true, approval_status: 'APPROVED', rule_name: 'Other BOSCH 5%' },
       ]);
       portal.setMockCustomers([{ id: 1, name: 'Mock Customer', phone: '919000000304', gst_no: '07AAAAA0000A1Z5', address: 'Karol Bagh, Delhi', credit_limit: '50000.00', credit_days: 7, balance: '1200' }]);
       const teamWas22 = cr20.team;
@@ -2861,7 +2863,8 @@ async function main() {
       check('Arun Sir\'s OK: Prateek Sir is told and asked to approve rule #501 on Super Admin', /Approved by Arun Sir/.test(note22) && /Discount change\* by Shubham/.test(note22) && /12% → \*15%\*/.test(note22) && /approve or reject rule #501 on the Dealer Portal \(Super Admin\)/.test(note22), note22);
       check('...with a short brief about the customer (what the portal knows, and discounts now)', /Customer: \*Mock Customer\*\n/.test(note22) && /Discounts now: /.test(note22), note22);
       const rule22 = (await portal.listDiscountRules())[0];
-      check('...and the change is on the portal now, only the discount changed', rule22.discount_value === 15 && rule22.brand === 'CARTRENDS' && rule22.rule_name === 'Mock Customer CARTRENDS 15%', JSON.stringify(rule22));
+      check('...and the change is on the portal now, only the discount changed', rule22.discount_value === 15 && rule22.brand === 'CARTRENDS' && rule22.rule_name === 'Mock Customer CARTRENDS 15% (by Shubham)', JSON.stringify(rule22));
+      check('...waiting for the Super Admin again, as the portal puts any change', rule22.approval_status === 'PENDING', rule22.approval_status);
       check('...and the agent is told it waits for the Super Admin', ok22d.some((o) => String(o.to).indexOf(AGENT20) >= 0 && /Dealer Portal pe approval ke liye bhej diya/.test(o.text || '') && /rule #501/.test(o.text || '')), text20(ok22d));
       // The Super Admin approves it on the portal: the agent hears it.
       rule22.approval_status = 'APPROVED';
@@ -2898,7 +2901,9 @@ async function main() {
       const no23 = await say20(ARUN20, 'NO ' + id23);
       check('Arun Sir\'s NO: nothing changes on the portal', (await portal.listDiscountRules())[0].discount_value === 15);
       check('...Prateek Sir is told it was rejected by Arun Sir', /Rejected by Arun Sir/.test(toPrateek20(no23)) && /Nothing was set on the Dealer Portal/.test(toPrateek20(no23)), toPrateek20(no23));
-      check('...and the agent and the customer are told', no23.some((o) => String(o.to).indexOf(AGENT20) >= 0 && /approve nahi kiya/.test(o.text || '')) && no23.some((o) => String(o.to).indexOf(CUST22) >= 0), JSON.stringify(no23.map((o) => o.to)));
+      // Founder, 8 Oct: a discount is shown only once the Super Admin
+      // approves it — a rejected one reaches the agent, never the customer.
+      check('...and the agent is told — not the customer', no23.some((o) => String(o.to).indexOf(AGENT20) >= 0 && /approve nahi kiya/.test(o.text || '')) && !no23.some((o) => String(o.to).indexOf(CUST22) >= 0), JSON.stringify(no23.map((o) => o.to)));
       cr20.team = teamWas22;
 
       // ---- a yes typed any way at all (29 Sep, live: a sales agent) ----
@@ -10602,13 +10607,49 @@ async function main() {
       let said = '';
       const st = { dealerId: 256, customer: 'Moto Speed Car Seat Covers' };
       await customer.showDiscountRules({ chatId: C133, from: '919000001331' }, st, async (x) => { said = x; }, (en, hi) => hi);
-      check('the rejected 30% is not offered as one of their rules', !/^\d+\. .*MARUTI ACCESSORIES 30%/m.test(said) && st.rules.every((r) => r.id !== 3855), said);
-      check('...it is named as rejected on the portal, not applied', /reject — lagta nahi: Moto Speed MARUTI ACCESSORIES 30% \(#3855\)/.test(said), said);
-      check('...the pending one says it is not applied yet', /50\.59% \(⏳ Super Admin approval baaki — abhi lagta nahi\)/.test(said), said);
-      check('...and the approved one is listed plainly', /\d+\. Moto Speed BOSCH 10% — 10%$/m.test(said), said);
+      // Founder, 8 Oct: "discount only show when it approve by super admin".
+      check('the rejected 30% is shown nowhere in their rules', !/MARUTI ACCESSORIES|30%/.test(said) && st.rules.every((r) => r.id !== 3855), said);
+      check('...nor the one still waiting for the Super Admin', !/990J0M999GR210|50\.59/.test(said) && st.rules.every((r) => r.id !== 3856), said);
+      check('...only the approved one', st.rules.length === 1 && /1\. Moto Speed BOSCH 10% — 10%$/m.test(said), said);
     } finally {
       ds133.cancel(C133);
       portal._setMockDiscountRules([]);
+    }
+  }
+  // Founder, 8 Oct: "if in portal discount rejected then discount not shown
+  // in anywhere, discount only show when it approve by super admin". Live:
+  // Moto Speed was WhatsApped about its rejected request, and the day's report
+  // said "Discounts approved: 3" counting one the Super Admin had rejected.
+  console.log('\n[134] a discount the Super Admin rejects reaches the agent, never the customer; the day counts only his approvals');
+  {
+    const dw134 = require('../src/core/discountWatch');
+    const rep134 = require('../src/core/dailyApprovalReport');
+    const al134 = require('../src/core/approvalLog');
+    const AG134 = 'sim-919000001341';
+    const CU134 = '919000001342';
+    const sharedWas134 = config.sharedDir;
+    config.sharedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'autoflow-134-'));
+    dw134._clear();
+    portal._setMockDiscountRules([
+      { rule_id: 7001, dealer_id: 9, rule_type: 'BRAND', brand: 'BOSCH', discount_value: 20, discount_mode: 'PERCENT', approval_status: 'REJECTED', is_active: true, rule_name: 'Rej Motors BOSCH 20% (by Ronak)' },
+      { rule_id: 7002, dealer_id: 9, rule_type: 'BRAND', brand: 'MINDA', discount_value: 5, discount_mode: 'PERCENT', approval_status: 'APPROVED', is_active: true, rule_name: 'Rej Motors MINDA 5% (by Ronak)' },
+    ]);
+    try {
+      for (const [id, rule] of [['DSC-T134', 7001], ['DSC-T13B', 7002], ['DSC-T13C', 7003]]) al134.record({ kind: 'discount', id, event: 'approved', by: 'Arun Sir', customer: 'Rej Motors', detail: `approved on WhatsApp; rule #${rule} on the portal for the Super Admin` });
+      dw134.watch(7001, { chatId: AG134, name: 'Rej Motors BOSCH 20% (by Ronak)', customerPhone: CU134, customerName: 'Rej Motors', requestId: 'DSC-T134' });
+      dw134.watch(7002, { chatId: AG134, name: 'Rej Motors MINDA 5% (by Ronak)', customerPhone: CU134, customerName: 'Rej Motors', requestId: 'DSC-T13B' });
+      customer.transport.outbox.length = 0;
+      await dw134.checkOnce(customer);
+      const toCust = customer.transport.outbox.filter((o) => String(o.to).includes(CU134)).map((o) => o.text || '').join('\n');
+      const toAgent = customer.transport.outbox.filter((o) => o.to === AG134).map((o) => o.text || '').join('\n');
+      check('the Super Admin\'s rejection reaches the agent', /reject/i.test(toAgent) && /BOSCH 20%/.test(toAgent), toAgent);
+      check('...and never the customer, who hears only of the approved one', !/BOSCH|20%|approve nahi|could not be approved/i.test(toCust) && /MINDA/.test(toCust) && /5%/.test(toCust), toCust);
+      const r134 = rep134.build();
+      check('the day\'s report counts only what the Super Admin approved', /Discounts approved by the Super Admin: 1, rejected 1, waiting for the Super Admin 1/.test(r134.summary), r134.summary);
+    } finally {
+      dw134._clear();
+      portal._setMockDiscountRules([]);
+      config.sharedDir = sharedWas134;
     }
   }
   // 8 Oct, live (Shubham Maurya): "order cancel karna hai ya koi part

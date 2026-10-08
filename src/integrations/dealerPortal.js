@@ -1391,7 +1391,9 @@ module.exports = {
     if (isMock()) {
       const r = mockDiscountRules.find((x) => x.id === ruleId || x.rule_id === ruleId);
       if (!r) throw Object.assign(new Error('rule ' + ruleId + ' not found'), { status: 404 });
-      Object.assign(r, body);
+      // As the portal does (8 Oct, live: rule 3855, REJECTED, came back
+      // PENDING after a PUT): any change goes back to the Super Admin.
+      Object.assign(r, body, { approval_status: 'PENDING' });
       return r;
     }
     // Moving a rule to another dealer is checked like a new one.

@@ -349,6 +349,11 @@ function contextMiddleware({ createMiddleware, z }) {
             ' so they know it is for them. When they ask for parts, check every one and reply with ONE list in two parts — in stock (part, qty, their price) and out of stock — then ask them whether to punch the order for what is in stock. Punch (confirm_order) only on THEIR clear yes. If their number has no account with us, the order cannot be placed: say so and offer to open their account (account_form "start").'
           : '',
         cartNote(chatId),
+        // THE CHAT'S LANGUAGE, for a message that carries none ("hi", "ok", a
+        // part number) — a fresh conversation after "hi" has no history to
+        // read it from (8 Oct, live test: "Hello! What do you need?" to a
+        // Hinglish customer).
+        chatId ? 'CHAT LANGUAGE so far: ' + (require('../core/lang').of(chatId) === 'en' ? 'English' : 'Hinglish') + ' — use it when their message has no language of its own.' : '',
         // What the agent got wrong lately and was stopped from sending
         // (agent/lessons), so it does not try the same thing again.
         require('./lessons').note(chatId),

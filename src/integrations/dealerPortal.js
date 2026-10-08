@@ -686,8 +686,10 @@ async function dealersByPartner(fresh = false) {
   return byPartner;
 }
 // Several dealer records that are ONE shop — the same phone or the same
-// address — -> the one to use: named as the account is, else the oldest.
-// null when they are different shops.
+// address — -> the one named exactly as the account is. null when none or
+// several are, or when they are different shops: records on one phone can be
+// different firms ("Jainam Enterprises Ct" / "M/S Adinath Traders", 61 of 130
+// on the live portal, 8 Oct), and a discount must never be guessed onto one.
 function oneShop(list, accountName) {
   const digits = (v) => String(v || '').replace(/\D/g, '').slice(-10);
   const words = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -696,7 +698,7 @@ function oneShop(list, accountName) {
     list.every((d) => words(d.dealer_address) && words(d.dealer_address) === words(list[0].dealer_address));
   if (!sameShop) return null;
   const named = list.filter((d) => words(d.dealer_name) === words(accountName));
-  return named.length === 1 ? named[0] : [...list].sort((a, b) => Number(a.dealer_id) - Number(b.dealer_id))[0];
+  return named.length === 1 ? named[0] : null;
 }
 
 async function dealerIdForAccount(accountId, known = null) {

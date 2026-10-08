@@ -10464,7 +10464,7 @@ async function main() {
       { dealer_id: '7441', dealer_name: 'Suraj Mal Hanuman Sahai', dealer_contact: '9352646831', dealer_address: 'H-42, Budhsingh Pura Pratap Nagar, Jaipur' },
     ];
     check('same phone, same address: one shop, the record named as the account (7441)', (one(shop, 'Suraj Mal Hanuman Sahai') || {}).dealer_id === '7441');
-    check('...no name match: the oldest record', (one(shop, 'Someone Else') || {}).dealer_id === '7441');
+    check('...but no record named as the account: still refused, never guessed', one(shop, 'Someone Else') === null);
     check('two different shops on one partner are still refused', one([{ dealer_id: '1', dealer_contact: '9000000001', dealer_address: 'Karol Bagh' }, { dealer_id: '2', dealer_contact: '9000000002', dealer_address: 'Jaipur' }], 'x') === null);
   }
   console.log(

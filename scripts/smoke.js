@@ -10454,6 +10454,19 @@ async function main() {
       dp129.staffLogins = was;
     }
   }
+  // 8 Oct, live (Surendra): Suraj Mal Hanuman Sahai's discount was refused —
+  // "2 dealer records share Odoo partner 2115 (7441, 7442)" — the same shop twice.
+  console.log('\n[130] two dealer records that are one shop are one customer for a discount');
+  {
+    const one = portal._oneShop;
+    const shop = [
+      { dealer_id: '7442', dealer_name: 'Surajmal Hanumansahay', dealer_contact: '9352646831', dealer_address: 'H-42, Budhsingh Pura Pratap Nagar, Jaipur' },
+      { dealer_id: '7441', dealer_name: 'Suraj Mal Hanuman Sahai', dealer_contact: '9352646831', dealer_address: 'H-42, Budhsingh Pura Pratap Nagar, Jaipur' },
+    ];
+    check('same phone, same address: one shop, the record named as the account (7441)', (one(shop, 'Suraj Mal Hanuman Sahai') || {}).dealer_id === '7441');
+    check('...no name match: the oldest record', (one(shop, 'Someone Else') || {}).dealer_id === '7441');
+    check('two different shops on one partner are still refused', one([{ dealer_id: '1', dealer_contact: '9000000001', dealer_address: 'Karol Bagh' }, { dealer_id: '2', dealer_contact: '9000000002', dealer_address: 'Jaipur' }], 'x') === null);
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

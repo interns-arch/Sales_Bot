@@ -685,6 +685,20 @@ async function dealersByPartner(fresh = false) {
   store.log('portal', `dealer index: ${rows.length} dealer(s), ${byPartner.size} with an Odoo partner`);
   return byPartner;
 }
+// Several dealer records that are ONE shop — the same phone or the same
+// address — -> the one to use: named as the account is, else the oldest.
+// null when they are different shops.
+function oneShop(list, accountName) {
+  const digits = (v) => String(v || '').replace(/\D/g, '').slice(-10);
+  const words = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const sameShop =
+    list.every((d) => digits(d.dealer_contact) && digits(d.dealer_contact) === digits(list[0].dealer_contact)) ||
+    list.every((d) => words(d.dealer_address) && words(d.dealer_address) === words(list[0].dealer_address));
+  if (!sameShop) return null;
+  const named = list.filter((d) => words(d.dealer_name) === words(accountName));
+  return named.length === 1 ? named[0] : [...list].sort((a, b) => Number(a.dealer_id) - Number(b.dealer_id))[0];
+}
+
 async function dealerIdForAccount(accountId, known = null) {
   const id = Number(accountId);
   if (!id) return { dealerId: null, why: 'no account id' };
@@ -703,7 +717,21 @@ async function dealerIdForAccount(accountId, known = null) {
     let list = (await dealersByPartner()).get(partner) || [];
     if (!list.length) list = (await dealersByPartner(true)).get(partner) || []; // a dealer made since the last read
     const active = list.filter((d) => d.is_active !== false);
-    const pick = active.length ? active : list;
+    let pick = active.length ? active : list;
+    // THE SAME SHOP TWICE (8 Oct, live, Surendra: Suraj Mal Hanuman Sahai,
+    // account 646 — dealers 7441 "Suraj Mal Hanuman Sahai" and 7442
+    // "Surajmal Hanumansahay", one address, one phone, one Odoo partner; every
+    // discount for them was refused). Records that are one shop — the same
+    // phone or the same address — are one customer: the record named as the
+    // account is named is used, else the oldest. Different shops on one
+    // partner are still refused.
+    if (pick.length > 1) {
+      const one = oneShop(pick, acct && acct.name);
+      if (one) {
+        store.log('portal', `account ${id}: dealers ${pick.map((d) => d.dealer_id).join(', ')} are one shop — using ${one.dealer_id}; the duplicate should be merged on the portal`);
+        pick = [one];
+      }
+    }
     result =
       pick.length === 1
         ? { dealerId: Number(pick[0].dealer_id), dealerName: pick[0].dealer_name || null, odooPartnerId: partner, accountId: id, accountName: acct.name || null }
@@ -1455,6 +1483,7 @@ module.exports = {
   dealerIdForAccount,
   _setMockDealerFor: (accountId, result) => mockDealerOf.set(Number(accountId), result),
   _resetDealerCache: () => { acctDealer.clear(); mockDealerOf.clear(); },
+  _oneShop: oneShop,
   _setMockDiscountRules: (list) => {
     mockDiscountRules.length = 0;
     for (const r of list || []) mockDiscountRules.push(r);

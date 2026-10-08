@@ -10108,6 +10108,53 @@ async function main() {
     const h = await ph122.hunt({ phrase: '74L Rear Drum', webSearch: null, ours: async () => ({ confidence: 'medium', candidates: [{ partNo: 'J96682912', name: 'Brake Drum' }, { partNo: '43511M74L00', name: 'Brake Drum | Rear' }] }) });
     check('a part offered for "74L Rear Drum" must carry M74L', h.candidates.map((c) => c.partNo).join(',') === '43511M74L00', JSON.stringify(h.candidates));
   }
+  // Founder, 8 Oct: "in multiple part available bot ask agent/customer which
+  // one one by one and then give final draft of available part cart".
+  console.log('\n[123] lines with several matches are asked one by one, then the final draft');
+  {
+    const ph123 = require('../src/core/partHunt');
+    const cq = require('../src/core/choiceQueue');
+    const huntWas = ph123.hunt;
+    const completeWas = ph123.completeNumber;
+    ph123.completeNumber = async () => ({ status: 'nothing', candidates: [], rounds: [] });
+    ph123.hunt = async ({ phrase }) =>
+      /76G Disc/.test(phrase)
+        ? { status: 'options', candidates: [{ partNo: '55311M76G31', name: 'Brake Disc | Alto' }, { partNo: '55311M76G21', name: 'Brake Disc | Alto K10' }], rounds: [] }
+        : /12620M86J20/.test(phrase)
+          ? { status: 'options', candidates: [{ partNo: '12620M86J30', name: 'Flywheel' }, { partNo: '12620M86J10', name: 'Flywheel' }], rounds: [] }
+          : { status: 'nothing', candidates: [], rounds: [] };
+    portal.setMockStock([
+      { part_no: '12911M74L00', name: 'Piston Ring', quantity: 9, price: 144, mrp: 160, vendor: 'K' },
+      { part_no: '55311M76G21', name: 'Brake Disc | Alto K10', quantity: 4, price: 900, mrp: 1000, vendor: 'K' },
+      { part_no: '55311M76G31', name: 'Brake Disc | Alto', quantity: 4, price: 900, mrp: 1000, vendor: 'K' },
+      { part_no: '12620M86J30', name: 'Flywheel', quantity: 2, price: 1800, mrp: 2000, vendor: 'K' },
+    ]);
+    const P = '919000001231';
+    const say = async (body) => {
+      customer.transport.outbox.length = 0;
+      await dm(customer, P, body);
+      return sent(customer);
+    };
+    try {
+      const a = await say('12911M74L00 8\n76G-Disc Rotor 2\n12620M86J20 1');
+      check('the list comes back with the first question, 1 of 2', /12911M74L00/.test(a) && /❓ \*1\/2 — 76G-Disc Rotor x2\*/.test(a) && /1\. \*55311M76G31\*/.test(a) && !/Confirm karun sir\?/.test(a), a);
+      const b = await say('2');
+      check('"2" takes the second option and asks the next line', /55311M76G21/.test(b) && /❓ \*2\/2 — 12620M86J20/.test(b), b);
+      const c = await say('skip');
+      check('after the last, the final draft with the picked part and a confirm', /Final draft/.test(c) && /12911M74L00/.test(c) && /55311M76G21/.test(c) && !/12620M86J30/.test(c) && /Confirm karun sir\?/.test(c), c);
+      const d = orders.findDraft('sim-' + P);
+      check('...and the cart holds exactly those parts', d && d.lines.map((l) => l.partNo).sort().join(',') === '12911M74L00,55311M76G21', JSON.stringify(d && d.lines.map((l) => l.partNo)));
+      check('the queue is done', !cq.get('sim-' + P));
+      check('"sab 1st" takes the first option for all the rest', (cq.start('x123', [{ asked: 'a', top: [{ partNo: 'A1' }, { partNo: 'A2' }] }, { asked: 'b', top: [{ partNo: 'B1' }] }]), cq.settle('x123', cq.read('x123', 'sab 1st')).map((p) => p.partNo).join(',') === 'A1,B1'));
+    } finally {
+      ph123.hunt = huntWas;
+      ph123.completeNumber = completeWas;
+      orders.clearDraft && orders.clearDraft('sim-' + P);
+      cq.clear('sim-' + P);
+      cq.clear('x123');
+      portal.setMockStock([]);
+    }
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

@@ -31,6 +31,7 @@ const kb = require('../core/kb');
 const clarify = require('../core/clarify');
 const lang = require('../core/lang');
 const partHunt = require('../core/partHunt');
+const choiceQueue = require('../core/choiceQueue');
 const askQty = require('../core/askQty');
 const conversation = require('../core/conversation');
 const smallTalk = require('../core/smallTalk');
@@ -117,7 +118,7 @@ const pickLists = require('../core/chatState').slot('approvals.pickList'); // ap
 const FRESH_SLOTS = [
   'sales.session', 'sales.discussing', 'sales.lookedUp', 'sales.lastList', 'sales.lists', 'sales.fileAnalysis', 'salesOrder.heldItems',
   'quotable', 'rateOptions', 'spokenCar', 'nearAsk', 'createAsk', 'cancelAsk', 'customerCreate',
-  'askQty.pending', 'askQty.recent', 'clarify.pending', 'clarify.lastAsked', 'focus', 'vehicle', 'voiceOrder',
+  'askQty.pending', 'askQty.recent', 'clarify.pending', 'clarify.lastAsked', 'choiceQueue', 'focus', 'vehicle', 'voiceOrder',
 ];
 
 // A NOTICE KEPT UNTIL IT ARRIVES (the new-customer details to Tez Expert):
@@ -729,6 +730,15 @@ class CustomerBot {
     // the sales team asking on a customer's behalf. Those are commands with
     // powers — ledgers, approvals, any customer's orders — that the customer's
     // agent must never have, and they stay exactly as they were.
+    // AN ANSWER TO "KAUNSA PART?" — a list's lines with several matches,
+    // asked one by one (core/choiceQueue), customer or staff alike: "1",
+    // "2nd", a part number, "skip", "sab 1st". Anything else goes on as usual.
+    if (choiceQueue.get(m.chatId) && !m.hasMedia) {
+      const said = String(m.body || '').trim();
+      const answer = choiceQueue.read(m.chatId, said);
+      if (answer) return this.answerChoice(m, answer, reply, t);
+    }
+
     if (!this.isOperator(m)) {
       const asWritten = async (text) => {
         const sentId = await this.transport.sendToChat(m.chatId, text);
@@ -7795,6 +7805,70 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     return reply(out.text);
   }
 
+  // ONE ANSWER TO "KAUNSA PART?" (core/choiceQueue): the part picked goes in
+  // — the cart, the salesman's held parts, or nowhere for an enquiry — and the
+  // next line is asked; after the last, the final draft (founder, 8 Oct).
+  async answerChoice(m, answer, reply, t) {
+    const q = choiceQueue.get(m.chatId);
+    if (!q) return false;
+    const ctx = q.ctx || null;
+    const made = choiceQueue.settle(m.chatId, answer);
+    const said = [];
+    if (made.length) {
+      const got = await availability.resolve(made.map((p) => ({ item: p.partNo, qty: p.qty, requested: p.partNo })), ctx).catch(() => []);
+      const usable = got.filter((l) => l && l.source !== 'unidentified' && l.source !== 'unknown');
+      if (usable.length) {
+        if (q.mode === 'draft') {
+          const order = orders.getOrCreateDraft(m.chatId, m.from);
+          if (ctx) order.portalCustomer = ctx;
+          orders.addLines(order, usable);
+        } else if (q.mode === 'held') {
+          salesOrder.holdItems(m.chatId, usable);
+        }
+      }
+      for (const l of got) said.push('✅ ' + availability.describe(l, m.chatId));
+      store.log(this.key, `${m.chatId}: picked ${made.map((p) => p.partNo).join(', ')} (${q.mode})`);
+    } else {
+      store.log(this.key, `${m.chatId}: skipped "${(q.items[q.idx - 1] || {}).asked || '?'}"`);
+    }
+    const next = choiceQueue.question(m.chatId);
+    if (next) return reply([said.join('\n'), next].filter(Boolean).join('\n\n'));
+
+    // The last one: the final draft.
+    choiceQueue.clear(m.chatId);
+    if (q.mode === 'draft') {
+      const order = orders.findDraft(m.chatId);
+      if (!order || !order.lines.length) return reply([said.join('\n'), t('Nothing is in the cart.', 'Cart mein koi part nahi hai.')].filter(Boolean).join('\n\n'));
+      const g = availability.groupedList(order.lines, m.chatId, { header: false });
+      cancelConfirmNudge(m.chatId);
+      order.confirmAskedAt = new Date().toISOString();
+      store.save();
+      const text = [said.join('\n'), t(`🛒 *Final draft — ${order.lines.length} part(s)*`, `🛒 *Final draft — ${order.lines.length} part*`), g.text, t('Confirm sir?', 'Confirm karun sir?')].filter(Boolean).join('\n\n');
+      const styled = profiles.polish(m.from, text);
+      const id = await this.transport.sendToChat(m.chatId, styled);
+      conversation.record(m.chatId, 'us', styled);
+      rememberMsg(m.chatId, id, 'us', styled);
+      lists.remember(m.chatId, id, g.numbered);
+      return true;
+    }
+    if (q.mode === 'held') {
+      salesOrder.orderAsked(m.chatId);
+      const n = salesOrder.heldCount(m.chatId);
+      return reply(
+        [
+          said.join('\n'),
+          t(
+            `To order ${n > 1 ? 'these ' + n + ' parts' : 'this'}, which customer is it for? Send the customer's ${salesOrder.mobileOnly() ? '10-digit mobile number' : 'phone number or GST number'}.`,
+            `Order karna hai to ${n > 1 ? 'ye ' + n + ' parts' : 'ye'} kis customer ke liye hai? Customer ka ${salesOrder.mobileOnly() ? '10 digit mobile number' : 'phone number ya GST number'} bhejiye.`,
+          ),
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
+      );
+    }
+    return reply(said.join('\n') || t('OK.', 'Theek hai.'));
+  }
+
   // Requested lines -> portal availability -> draft order.
   async processOrderLines(m, requestedLines, reply, heading, opts = {}) {
     const t = lang.for(m.chatId);
@@ -8075,7 +8149,17 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
 
     // What goes under a grouped list (its not-found and choose groups are in
     // the list itself), and what goes anywhere else (both said in full).
-    const chooseText = listChoices.length ? availability.groupedList([], m.chatId, { choose: listChoices, header: false }).text : '';
+    // Lines with several matches are asked one by one after the list
+    // (core/choiceQueue): the first question goes under it, and the rest
+    // follow each answer; the final draft after the last (founder, 8 Oct).
+    let firstQuestion = '';
+    if (listChoices.length) {
+      const held = salesOrder.isSalesPerson(m.from) && !salesOrder.activeCustomer(m.chatId) && !(config.inquiryOnlyNumbers || []).includes(store.normPhone(m.from));
+      const mode = this.inquiryOnly(m.from, m.chatId) ? (held ? 'held' : 'inquiry') : 'draft';
+      choiceQueue.start(m.chatId, listChoices, { mode, ctx: ctx || null });
+      firstQuestion = choiceQueue.question(m.chatId) || '';
+    }
+    const chooseText = firstQuestion;
     const askInsideList = (nfText && askText.startsWith(nfText) ? askText.slice(nfText.length) : askText).trim();
     askText = [askText, chooseText].filter(Boolean).join('\n\n');
     // A grouped list, one message per group, the last one carrying `tail`.
@@ -8151,7 +8235,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     if (this.inquiryOnly(m.from, m.chatId) && usable.length) {
       // One grouped list (founder, 8 Oct): what is here, on order and not on
       // the portal together — the not-found group out of the question below.
-      const g = availability.groupedList(usable, m.chatId, { notFound: nfRows, choose: listChoices });
+      const g = availability.groupedList(usable, m.chatId, { notFound: nfRows });
       store.log(this.key, `inquiry-only number ${m.from}: answered ${usable.length} line(s), no draft`);
       const NL = String.fromCharCode(10, 10);
       // Two or more groups: one message each (founder, 8 Oct).
@@ -8162,17 +8246,20 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       // Answered, the parts become that customer's draft.
       if (salesOrder.isSalesPerson(m.from) && !(config.inquiryOnlyNumbers || []).includes(store.normPhone(m.from))) {
         salesOrder.holdItems(m.chatId, usable);
-        salesOrder.orderAsked(m.chatId);
+        // Lines still to choose: "whose order?" comes after the last one.
+        if (!firstQuestion) salesOrder.orderAsked(m.chatId);
         const n = salesOrder.heldCount(m.chatId);
         const ask = t(
           `To order ${n > 1 ? 'these ' + n + ' parts' : 'this'}, which customer is it for? Send the customer's ${salesOrder.mobileOnly() ? '10-digit mobile number' : 'phone number or GST number'}.`,
           `Order karna hai to ${n > 1 ? 'ye ' + n + ' parts' : 'ye'} kis customer ke liye hai? Customer ka ${salesOrder.mobileOnly() ? '10 digit mobile number' : 'phone number ya GST number'} bhejiye.`,
         );
-        if (several) return sendGrouped(g, { tail: [askInsideList, ask].filter(Boolean).join(NL) }).then(() => true);
-        return reply([g.text, askInsideList, ask].filter(Boolean).join(NL));
+        const tail = [askInsideList, firstQuestion || ask].filter(Boolean).join(NL);
+        if (several) return sendGrouped(g, { tail }).then(() => true);
+        return reply([g.text, tail].filter(Boolean).join(NL));
       }
-      if (several) return sendGrouped(g, { tail: askInsideList }).then(() => true);
-      return reply(askInsideList ? g.text + NL + askInsideList : g.text);
+      const tail = [askInsideList, firstQuestion].filter(Boolean).join(NL);
+      if (several) return sendGrouped(g, { tail }).then(() => true);
+      return reply(tail ? g.text + NL + tail : g.text);
     }
     const checking = resolved.filter((l) => l.source === 'unknown');
     if (!usable.length) {
@@ -8281,15 +8368,18 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     // file carried several of the customer's own order numbers, which keep
     // their own grouping.
     const manyRefs = new Set(order.lines.map((l) => l.ref).filter(Boolean)).size > 1;
-    const grouped = wholeCartIsTheNews && !manyRefs ? availability.groupedList(order.lines, m.chatId, { notFound: nfRows, choose: listChoices }) : null;
+    const grouped = wholeCartIsTheNews && !manyRefs ? availability.groupedList(order.lines, m.chatId, { notFound: nfRows }) : null;
     const body = wholeCartIsTheNews
-      ? `${heading || `Order ${order.id}:`}\n${grouped ? grouped.text : orders.summary(order)}\n\n${t('Confirm sir?', 'Confirm karun sir?')}`
+      ? `${heading || `Order ${order.id}:`}\n${grouped ? grouped.text : orders.summary(order)}${firstQuestion ? '' : `\n\n${t('Confirm sir?', 'Confirm karun sir?')}`}`
       : (heading && !opts.fromPhoto ? heading + '\n' : '') + orders.ack(usable, order, unknown);
     const msg = expiredNote ? `${expiredNote}\n\n${body}` : body;
     // Ask for the confirmation once they stop adding parts, not on every line.
     // A photo of several parts already asks, under the list: that IS the ask.
     // A second one 40 s later repeated all 30 lines (13 Sep, live).
-    if (wholeCartIsTheNews && !opts.quiet) {
+    // Lines still to choose: the confirm comes with the final draft.
+    if (firstQuestion) {
+      cancelConfirmNudge(m.chatId);
+    } else if (wholeCartIsTheNews && !opts.quiet) {
       cancelConfirmNudge(m.chatId);
       order.confirmAskedAt = new Date().toISOString();
       store.save();
@@ -8305,12 +8395,13 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     if (grouped && grouped.blocks.length > 1) {
       const ids = await sendGrouped(grouped, {
         lead: [expiredNote, heading || `Order ${order.id}:`].filter(Boolean).join('\n\n'),
-        tail: [askInsideList, t('Confirm sir?', 'Confirm karun sir?')].filter(Boolean).join('\n\n'),
+        tail: [askInsideList, firstQuestion || t('Confirm sir?', 'Confirm karun sir?')].filter(Boolean).join('\n\n'),
       });
       for (const id of ids) lists.remember(m.chatId, id, grouped.numbered);
       return true;
     }
-    const outText = (grouped ? askInsideList : askText) ? `${msg}\n\n${grouped ? askInsideList : askText}` : msg;
+    const below = grouped ? [askInsideList, firstQuestion].filter(Boolean).join('\n\n') : askText;
+    const outText = below ? `${msg}\n\n${below}` : msg;
     // Same styling as reply(), reached directly: this runs in its own method,
     // outside the handleMessage closure that defines say().
     // The staff agent reads this and writes its own (handleMessage, m._capture).

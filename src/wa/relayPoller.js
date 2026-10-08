@@ -88,7 +88,8 @@ function start(bots) {
   };
 
   // One event, start to finish: handed to the transports, then acknowledged —
-  // or, after MAX_ATTEMPTS failures, let go.
+  // or, after MAX_ATTEMPTS failures, let go. A burst (see below) is one event
+  // carrying the ids of every message in it.
   const handle = async (evt) => {
     let failed = false;
     for (const t of cloudTransports) {
@@ -100,20 +101,83 @@ function start(bots) {
       }
     }
     if (!evt.id) return; // an old relay: nothing to acknowledge
+    const ids = evt.ids || [evt.id];
     if (!failed) {
       attempts.delete(evt.id);
-      return ack([evt.id]);
+      return ack(ids);
     }
     const n = (attempts.get(evt.id) || 0) + 1;
     attempts.set(evt.id, n);
     if (n >= MAX_ATTEMPTS) {
       store.log('relay', 'event ' + evt.id + ' failed ' + n + ' times - dropping it');
       attempts.delete(evt.id);
-      return ack([evt.id]);
+      return ack(ids);
     }
   };
 
-  setInterval(async () => {
+  // Into the chat's own queue, after whatever it is already doing.
+  const enqueue = (key, evt) => {
+    const ids = (evt.ids || [evt.id]).filter(Boolean);
+    for (const id of ids) inFlight.add(id);
+    const next = (chains.get(key) || Promise.resolve())
+      .then(() => handle(evt))
+      .catch((e) => store.log('relay', 'event failed: ' + String((e && e.message) || e).slice(0, 120)))
+      .finally(() => {
+        for (const id of ids) inFlight.delete(id);
+        if (chains.get(key) === next) chains.delete(key);
+      });
+    chains.set(key, next);
+  };
+
+  // A CUSTOMER'S BURST IS ONE MESSAGE (QA review Phase 3). "brake pad" /
+  // "swift ka" / "2 set", typed in three goes, was three turns and three
+  // replies. A plain typed message from a customer waits burstMs for the next;
+  // each one that comes in time joins it (up to burstMaxMs from the first),
+  // and the bot gets them as one message, its lines in order. Staff, photos,
+  // voice, swipe-replies and groups are never held: they are commands, or
+  // carry something a join would lose.
+  const held = new Map(); // chat -> { events, first, timer }
+  const holdable = (evt) => {
+    if (!(config.relay.burstMs > 0)) return null;
+    try {
+      const msg = evt.body.entry[0].changes[0].value.messages[0];
+      if (!msg || msg.type !== 'text' || !msg.text || typeof msg.text.body !== 'string') return null;
+      if (msg.context || msg.group_id || msg.group) return null;
+      if (require('../core/behavior').isStaff(msg.from)) return null;
+      return msg;
+    } catch (_) {
+      return null;
+    }
+  };
+  const merged = (events) => {
+    if (events.length === 1) return events[0];
+    // The LAST message's envelope (its id is the one typing and read receipts
+    // go to, its time is when they finished), with every line in order.
+    const last = events[events.length - 1];
+    const body = JSON.parse(JSON.stringify(last.body));
+    body.entry[0].changes[0].value.messages[0].text.body = events.map((e) => e.body.entry[0].changes[0].value.messages[0].text.body).join('\n');
+    return { ...last, body, ids: events.map((e) => e.id).filter(Boolean) };
+  };
+  const flush = (key) => {
+    const h = held.get(key);
+    if (!h) return;
+    clearTimeout(h.timer);
+    held.delete(key);
+    if (h.events.length > 1) store.log('relay', `${key}: ${h.events.length} quick messages answered as one`);
+    enqueue(key, merged(h.events));
+  };
+  const hold = (key, evt) => {
+    const now = Date.now();
+    const h = held.get(key) || { events: [], first: now, timer: null };
+    h.events.push(evt);
+    for (const id of [evt.id].filter(Boolean)) inFlight.add(id);
+    clearTimeout(h.timer);
+    const wait = Math.max(0, Math.min(config.relay.burstMs, h.first + config.relay.burstMaxMs - now));
+    h.timer = setTimeout(() => flush(key), wait);
+    held.set(key, h);
+  };
+
+  const timer = setInterval(async () => {
     // Only the PULL is guarded now: answering happens on the chats' own queues.
     if (busy) return;
     busy = true;
@@ -141,16 +205,14 @@ function start(bots) {
           store.log('relay', 'WA_APP_SECRET is set but the relay sends no raw body - signatures cannot be checked until Render runs the new relay');
         }
         taken++;
-        if (evt.id) inFlight.add(evt.id);
         const key = chatOf(evt);
-        const next = (chains.get(key) || Promise.resolve())
-          .then(() => handle(evt))
-          .catch((e) => store.log('relay', 'event failed: ' + String((e && e.message) || e).slice(0, 120)))
-          .finally(() => {
-            if (evt.id) inFlight.delete(evt.id);
-            if (chains.get(key) === next) chains.delete(key);
-          });
-        chains.set(key, next);
+        if (holdable(evt)) {
+          hold(key, evt);
+          continue;
+        }
+        // Anything else from this chat goes after the burst it follows.
+        flush(key);
+        enqueue(key, evt);
       }
       await ack(rejected);
       if (taken) store.log('relay', `${taken} webhook event(s) taken (${chains.size} chat queue(s) busy)`);
@@ -164,6 +226,7 @@ function start(bots) {
     }
   }, Math.max(2000, config.relay.pollMs));
   store.log('relay', `webhook relay poller on: ${config.relay.url} (har ${config.relay.pollMs}ms)`);
+  return { stop: () => clearInterval(timer) };
 }
 
 module.exports = { start, _verify: verify };

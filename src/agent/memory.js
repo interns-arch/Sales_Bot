@@ -276,6 +276,24 @@ async function summarize({ summary, notes, messages }) {
 // dynamicSystemPromptMiddleware, which APPENDS to the system message — and
 // was handed the whole prompt again with the cart on the end, so every model
 // call until now carried the system prompt twice.
+// WHO THE CUSTOMER IS OUTLIVES A "HI" (QA review Phase 3). A greeting starts
+// a fresh conversation (founder, 28 Sep) — and the notes lived in that
+// conversation's state, so "hi" also forgot who they are. The notes (never the
+// conversation) are kept per chat here, and a fresh conversation starts with
+// them.
+const customerNotes = require('../core/chatState').slot('agent.customerNotes', { maxAgeMs: 365 * 86400000 });
+const chatIdOfRuntime = (runtime) => {
+  const c = (runtime && (runtime.configurable || (runtime.config && runtime.config.configurable) || (runtime.context && runtime.context.configurable))) || {};
+  return c.chatId || null;
+};
+function keepNotes(chatId, notes) {
+  if (chatId && notes && String(notes).trim()) customerNotes.set(chatId, { notes: String(notes).slice(0, 800), at: Date.now() });
+}
+function notesFor(chatId) {
+  const v = chatId ? customerNotes.get(chatId) : null;
+  return (v && v.notes) || '';
+}
+
 function contextMiddleware({ createMiddleware, z }) {
   return createMiddleware({
     name: 'ConversationMemory',
@@ -287,13 +305,15 @@ function contextMiddleware({ createMiddleware, z }) {
       summarizedThrough: z.number().default(0),
     }),
 
-    beforeModel: async (state) => {
+    beforeModel: async (state, runtime) => {
       const list = state.messages || [];
       const p = plan(list, state.summarizedThrough || 0);
       if (!p.fold) return undefined;
       const [from, to] = p.fold;
-      const out = await summarize({ summary: state.summary, notes: state.notes, messages: list.slice(from, to) });
+      const chatId = chatIdOfRuntime(runtime);
+      const out = await summarize({ summary: state.summary, notes: state.notes || notesFor(chatId), messages: list.slice(from, to) });
       if (!out) return undefined;
+      keepNotes(chatId, out.notes);
       store.log('agent', `conversation summary brought up to date: ${to - from} message(s) folded in, ${list.length - to} still in view`);
       return { summary: out.summary, notes: out.notes, summarizedThrough: to };
     },
@@ -331,7 +351,7 @@ function contextMiddleware({ createMiddleware, z }) {
         cartNote(chatId),
         // What the agent got wrong lately and was stopped from sending
         // (agent/lessons), so it does not try the same thing again.
-        require('./lessons').note(),
+        require('./lessons').note(chatId),
         eta
           ? 'ETA OFFER OPEN: after their order ' +
             (eta.soNumber || eta.orderId) +
@@ -356,10 +376,15 @@ function contextMiddleware({ createMiddleware, z }) {
                 ? 'ACCOUNT REQUEST FILED: their account request ' + filed.requestId + (filed.name ? ' (' + filed.name + ')' : '') + ' is with the Sales Head, not yet approved. That is its only id. Nothing can go into a cart until it is approved.'
                 : '';
             })(),
-        st.notes || registered
-          ? 'WHAT WE KNOW ABOUT THIS CUSTOMER (background; the tools and the live cart win if they disagree):\n' +
-            [registered ? 'Registered with us as ' + registered + '.' : '', st.notes || ''].filter(Boolean).join('\n')
-          : '',
+        (() => {
+          // This conversation's notes, or — fresh after a "hi" — the ones kept
+          // from before it (who they are, never what was said).
+          const notes = st.notes || notesFor(chatId);
+          return notes || registered
+            ? 'WHAT WE KNOW ABOUT THIS CUSTOMER (background; the tools and the live cart win if they disagree):\n' +
+                [registered ? 'Registered with us as ' + registered + '.' : '', notes || ''].filter(Boolean).join('\n')
+            : '';
+        })(),
         // AN ORDER WAITING FOR THEIR OWN OK (bots/customerBot requestOrderConfirm):
         // a plain yes / no is taken before you; anything else reaches you, and
         // must not be read as a yes (7 Oct, QA: "ok 5 piece aur add karo").
@@ -419,6 +444,8 @@ function cartNote(chatId) {
 }
 
 module.exports = {
+  _keepNotes: keepNotes,
+  _notesFor: notesFor,
   setupCheckpointer,
   currentCheckpointer,
   isDurable,

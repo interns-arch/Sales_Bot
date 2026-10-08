@@ -224,6 +224,12 @@ const config = {
     // message — the slowest part of the whole round trip. 1.2s halves the
     // felt delay and also keeps the free Render instance awake.
     pollMs: parseInt(process.env.WEBHOOK_RELAY_POLL_MS || '1200', 10),
+    // A CUSTOMER'S BURST IS ONE MESSAGE (QA review Phase 3): plain typed
+    // messages from one customer arriving within this long of each other are
+    // answered together, once — "brake pad", "swift ka", "2 set" is one
+    // question. 0 = off. Never for staff, photos, swipe-replies or groups.
+    burstMs: parseInt(process.env.WEBHOOK_BURST_MS || '2200', 10),
+    burstMaxMs: parseInt(process.env.WEBHOOK_BURST_MAX_MS || '6000', 10),
   },
 
   adminNumbers: list(process.env.ADMIN_NUMBERS).map(digits).filter(Boolean),

@@ -419,6 +419,26 @@ const RATE_STRIP =
 const GREETING =
   /^\s*(hi+|hey+|hello+|helo|hlo|namaste|namaskar|namashkar|ram ram|jai shree ?ram|jai sree ?ram|jai shri ?ram|radhe radhe|salaam|salam|assalam[ou] ?alaikum|gd (mrng|morning|evening)|good (morning|afternoon|evening)|shubh prabhat|sir ?ji|bhai ?ji|hello ?ji|hi ?ji)\s*[!.?]*\s*$/i;
 
+// A reply as the messages a person would send: split on blank lines into two
+// or three short parts, never inside a list (a line ending in ":" stays with
+// what follows it, and a part that is itself a list stays whole). Anything
+// longer, or a single part, is one message as written.
+const BUBBLE_PACE = Number(process.env.BUBBLE_PACE || 1); // tests: 0
+function bubbles(text) {
+  const t = String(text || '').trim();
+  const raw = t.split(/\n[ \t]*\n/).map((s) => s.trim()).filter(Boolean);
+  if (raw.length < 2) return [t];
+  const parts = [];
+  for (const p of raw) {
+    const prev = parts[parts.length - 1];
+    const listy = /^\s*(?:[-*•]|\d+[.)]|[A-Z0-9]{5,}\s*[—–-])/m.test(p);
+    if (prev && (/:\s*$/.test(prev) || listy)) parts[parts.length - 1] = prev + '\n\n' + p;
+    else parts.push(p);
+  }
+  if (parts.length < 2 || parts.length > 3 || parts.some((p) => p.length > 700)) return [t];
+  return parts;
+}
+
 class CustomerBot {
   constructor() {
     this.key = 'customer';
@@ -4983,7 +5003,17 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
           ),
       );
     } else if (res.reply) {
-      out = await reply(res.reply);
+      // AS A PERSON TEXTS (QA review Phase 3): a reply the model wrote as two
+      // or three short parts, a blank line apart, goes as that many messages,
+      // with the typing dots and a reading-speed pause between them.
+      const parts = bubbles(res.reply);
+      for (let i = 0; i < parts.length; i++) {
+        if (i) {
+          if (this.transport.sendTyping && m.id) Promise.resolve(this.transport.sendTyping(m.id)).catch(() => {});
+          await new Promise((r) => setTimeout(r, Math.min(1600, 500 + parts[i].length * 12) * BUBBLE_PACE));
+        }
+        out = await reply(parts[i]);
+      }
     }
     // How long they waited, message to answer (core/metrics).
     const since = Number(m.sentAt) || Number(m.receivedAt) || null;
@@ -8393,3 +8423,4 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
 }
 
 module.exports = CustomerBot;
+module.exports._bubbles = bubbles;

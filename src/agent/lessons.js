@@ -23,6 +23,8 @@ const RULES = {
   invented_id: 'Give a request / order / reference id ONLY when a tool returned that exact id. Never make one up.',
   false_handoff: 'Say a senior / the team / someone will check, confirm or call ONLY by calling ask_a_person. If you can answer it with a tool, do; never promise a follow-up nobody will make.',
   false_order: 'Say an order is placed / punched / booked ONLY when confirm_order (or a status tool) shows it. A part in the cart is not an order.',
+  // Was missing, so these were never kept (QA review Phase 3).
+  account_created: 'Say an account is created / open ONLY when the account form tool created it or a tool found it on the portal.',
 };
 
 function all() {
@@ -42,7 +44,7 @@ function scrub(text) {
 function record(kind, chatId, reply, detail) {
   if (!RULES[kind]) return;
   const list = all();
-  list.push({ at: Date.now(), kind, wrote: scrub(reply), detail: detail ? scrub(detail) : null });
+  list.push({ at: Date.now(), kind, chatId: chatId || null, wrote: scrub(reply), detail: detail ? scrub(detail) : null });
   const cutoff = Date.now() - KEEP_DAYS * 24 * 60 * 60 * 1000;
   const kept = list.filter((l) => l.at >= cutoff).slice(-60);
   list.length = 0;
@@ -52,7 +54,11 @@ function record(kind, chatId, reply, detail) {
 }
 
 // The lessons, for the instructions. '' when there are none.
-function note() {
+//
+// EVERY CHAT GETS THE RULE; ONLY ITS OWN CHAT GETS THE EXAMPLE (QA review
+// Phase 3): what the agent wrote to one customer carries their name, firm and
+// parts, and was shown to everyone else.
+function note(chatId) {
   const cutoff = Date.now() - KEEP_DAYS * 24 * 60 * 60 * 1000;
   const recent = all().filter((l) => l.at >= cutoff);
   if (!recent.length) return '';
@@ -60,7 +66,8 @@ function note() {
   for (const kind of Object.keys(RULES)) {
     const of = recent.filter((l) => l.kind === kind);
     if (!of.length) continue;
-    lines.push(`- ${RULES[kind]} (Caught ${of.length} time(s) lately, e.g.: ${of.slice(-PER_KIND).map((l) => '"' + l.wrote + '"' + (l.detail ? ' [' + l.detail + ']' : '')).join('; ')})`);
+    const mine = chatId ? of.filter((l) => l.chatId === chatId).slice(-PER_KIND) : [];
+    lines.push(`- ${RULES[kind]} (Caught ${of.length} time(s) lately${mine.length ? ', here too, e.g.: ' + mine.map((l) => '"' + l.wrote + '"' + (l.detail ? ' [' + l.detail + ']' : '')).join('; ') : ''})`);
   }
   return lines.length ? 'MISTAKES YOU MADE RECENTLY — these replies were stopped before sending. Do not repeat them:\n' + lines.join('\n') : '';
 }

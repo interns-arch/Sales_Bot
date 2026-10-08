@@ -9639,6 +9639,78 @@ async function main() {
     }
   }
 
+  // 7 Oct, Phase 3 of the QA review: the human feel.
+  console.log('\n[110] Phase 3: a burst is one message, who they are survives "hi", replies come as short messages, lessons stay private');
+  {
+    // ---- a customer's quick messages, answered once (wa/relayPoller)
+    const poller = require('../src/wa/relayPoller');
+    const relayWas = { ...config.relay };
+    const fetchWas = global.fetch;
+    const evt = (id, from, body, extra = {}) => ({
+      id,
+      body: { entry: [{ changes: [{ value: { metadata: {}, contacts: [{ wa_id: from }], messages: [{ id: 'wamid.' + id, from, timestamp: String(Math.floor(Date.now() / 1000)), type: 'text', text: { body }, ...extra }] } }] }] },
+    });
+    const polls = [
+      [evt('b1', '919000001101', 'brake pad'), evt('b2', '919000001101', 'swift ka')],
+      [evt('b3', '919000001101', '2 set'), evt('s1', '919773900582', 'OK WA-QA1101')],
+      [],
+      [],
+      [],
+    ];
+    const acked = [];
+    global.fetch = async (url, opts) => {
+      if (/\/pull/.test(url)) return { ok: true, json: async () => polls.shift() || [] };
+      if (/\/ack/.test(url)) {
+        acked.push(...JSON.parse(opts.body).ids);
+        return { ok: true, json: async () => ({}) };
+      }
+      return fetchWas(url, opts);
+    };
+    const handled = [];
+    const fakeCloud = { mode: 'CLOUD', handleWebhook: async (body) => handled.push(body.entry[0].changes[0].value.messages[0]) };
+    Object.assign(config.relay, { url: 'http://relay.test', secret: 'x', pollMs: 2000, burstMs: 2200, burstMaxMs: 6000 });
+    const run110 = poller.start({ customer: { transport: fakeCloud } });
+    await new Promise((r) => setTimeout(r, 9500));
+    run110.stop();
+    global.fetch = fetchWas;
+    Object.assign(config.relay, relayWas);
+    const cust = handled.filter((m) => m.from === '919000001101');
+    check('three quick messages from a customer reach the bot as ONE, lines in order', cust.length === 1 && cust[0].text.body === 'brake pad\nswift ka\n2 set', JSON.stringify(handled.map((m) => m.text && m.text.body)));
+    check('...under the last message\'s id, and every one of them is acknowledged', cust[0] && cust[0].id === 'wamid.b3' && ['b1', 'b2', 'b3'].every((id) => acked.includes(id)), JSON.stringify(acked));
+    check('a staff member\'s message is never held or joined', handled.some((m) => m.from === '919773900582' && m.text.body === 'OK WA-QA1101'));
+
+    // ---- who they are outlives a "hi"
+    const mem110 = require('../src/agent/memory');
+    mem110._keepNotes('919000001102@cloud', 'Runs Sharma Auto, Karol Bagh. Mostly Swift parts.');
+    check('the notes about who a customer is are kept beyond the conversation', /Sharma Auto/.test(mem110._notesFor('919000001102@cloud')) && mem110._notesFor('919000001103@cloud') === '');
+
+    // ---- replies as a person texts them
+    const bubbles = require('../src/bots/customerBot')._bubbles;
+    check('an answer and a question go as two messages', JSON.stringify(bubbles('16510M65L10 stock mein hai ji.\n\nKitne piece chahiye?')) === JSON.stringify(['16510M65L10 stock mein hai ji.', 'Kitne piece chahiye?']));
+    check('...a list stays with the line that introduces it', bubbles('Yeh options hain:\n\n1. 13780M68P00\n2. 13780M68PA0\n\nKaunsa chahiye?').length === 2 && /options hain:\n\n1\./.test(bubbles('Yeh options hain:\n\n1. 13780M68P00\n2. 13780M68PA0\n\nKaunsa chahiye?')[0]));
+    check('...and one part, or more than three, is sent as written', bubbles('Ek hi line').length === 1 && bubbles('a\n\nb\n\nc\n\nd').length === 1);
+    const agentMod110 = require('../src/agent');
+    const handleWas = agentMod110.handle;
+    agentMod110.handle = async () => ({ handled: true, reply: 'Ji, 16510M65L10 stock mein hai.\n\nKitne piece chahiye?' });
+    const sent110 = [];
+    await customer.askAgent({ id: 'wamid.c110', from: '919000001104', chatId: '919000001104@cloud', body: 'oil filter hai?', mediaType: 'text' }, 'oil filter hai?', async (x) => sent110.push(x), (en, hi) => hi || en);
+    agentMod110.handle = handleWas;
+    check('the customer gets them as two separate messages, in order', sent110.length === 2 && /stock mein hai/.test(sent110[0]) && /Kitne piece/.test(sent110[1]), JSON.stringify(sent110));
+
+    // ---- lessons: the rule for everyone, the example only where it happened
+    const lessons110 = require('../src/agent/lessons');
+    lessons110.record('invented_money', '919000001105@cloud', 'Sharma ji, total ₹9,999 hoga', 'no tool gave 9999');
+    check('another chat gets the rule but not that customer\'s words', /Write only prices/.test(lessons110.note('919000001106@cloud')) && !/Sharma/.test(lessons110.note('919000001106@cloud')));
+    check('...the chat it happened in sees its own example', /Sharma ji/.test(lessons110.note('919000001105@cloud')));
+    lessons110.record('account_created', '919000001105@cloud', 'Account ban gaya hai', 'none created');
+    check('a false "account created" is kept as a lesson too (it was dropped)', /account is created \/ open ONLY/.test(lessons110.note('919000001107@cloud')));
+
+    // ---- one persona: what the main prompt welcomes, small talk may say
+    const st110 = require('../src/core/smallTalk');
+    check('small talk may say "kripya" and "of course", as the main prompt does', st110.fenceFails('Ji kripya part number bhej dijiye') === null && st110.fenceFails('Of course sir, send the part number.') === null, String(st110.fenceFails('Ji kripya part number bhej dijiye')));
+    check('...and no longer says rates come from the team', !/rate aur billing wahi dekhte/.test(st110.SYSTEM) && /never from you/.test(st110.SYSTEM));
+  }
+
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

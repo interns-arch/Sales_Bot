@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { LayoutDashboard, MessagesSquare, LogOut, Moon, Sun, Monitor } from 'lucide-react';
+import { LayoutDashboard, MessagesSquare, LogOut, Moon, Sun, Monitor, Cpu } from 'lucide-react';
 import { cn, store } from '@/lib/utils';
 import Dashboard from '@/pages/Dashboard.jsx';
 import Console from '@/pages/Console.jsx';
+import LlmUsage from '@/pages/LlmUsage.jsx';
 
 // One app, two screens: /dashboard (the team's numbers, key-protected) and the
 // console at / (chats and bot tools, behind the sign-in). The server sends the
 // same page for both; the address decides which one shows.
-const screenOf = (p) => (/^\/dashboard/.test(p) ? 'dashboard' : 'console');
+const screenOf = (p) => (/^\/dashboard\/llm/.test(p) ? 'llm' : /^\/dashboard/.test(p) ? 'dashboard' : 'console');
 
 function useTheme() {
   const [mode, setMode] = useState(() => store.get('theme', 'system'));
@@ -36,7 +37,7 @@ export default function App() {
   const go = (to) => {
     if (to === screen) return;
     if (to === 'console') return void (location.href = '/');
-    history.pushState(null, '', '/dashboard');
+    history.pushState(null, '', to === 'llm' ? '/dashboard/llm' : '/dashboard');
     setScreen(to);
   };
   const ThemeIcon = mode === 'dark' ? Moon : mode === 'light' ? Sun : Monitor;
@@ -57,6 +58,7 @@ export default function App() {
             {[
               ['dashboard', 'Dashboard', LayoutDashboard],
               ['console', 'Console', MessagesSquare],
+              ['llm', 'LLM usage', Cpu],
             ].map(([k, label, Icon]) => (
               <button
                 key={k}
@@ -86,7 +88,7 @@ export default function App() {
           </div>
         </div>
       </header>
-      <main className="flex-1">{screen === 'dashboard' ? <Dashboard /> : <Console />}</main>
+      <main className="flex-1">{screen === 'dashboard' ? <Dashboard /> : screen === 'llm' ? <LlmUsage /> : <Console />}</main>
     </div>
   );
 }

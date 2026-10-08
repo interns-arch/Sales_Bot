@@ -224,7 +224,7 @@ function parseJson(raw) {
 let summarizer = null; // tests swap in a stand-in
 async function defaultSummarizer(system, user) {
   const { ChatGoogleGenerativeAI } = require('@langchain/google-genai');
-  const model = new ChatGoogleGenerativeAI({ model: config.agent.summaryModel, apiKey: config.gemini.apiKey, temperature: 0 });
+  const model = new ChatGoogleGenerativeAI({ model: config.agent.summaryModel, apiKey: config.gemini.apiKey, temperature: 0, callbacks: [require('../core/llmUsage').langchainCallback('chat summary', config.agent.summaryModel)] });
   const call = model.invoke([
     { role: 'system', content: system },
     { role: 'user', content: user },

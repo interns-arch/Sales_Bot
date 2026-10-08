@@ -97,6 +97,8 @@ async function embed(text) {
   try {
     const data = await res.json();
     vec = ((data.embedding || {}).values || data.values || null);
+    // The embedding API reports no token count: about 4 characters a token.
+    require('../llmUsage').record({ feature: 'embedding (search)', model, inputTokens: Math.ceil(clean.length / 4) });
   } catch (e) {
     store.log('kb', 'embedding reply was not JSON: ' + String((e && e.message) || e).slice(0, 80));
     return null;
@@ -189,6 +191,7 @@ async function embedBatch(texts) {
     try {
       const data = await res.json();
       vectors = (data.embeddings || []).map((e) => (e && e.values) || null);
+      require('../llmUsage').record({ feature: 'embedding (batch)', model, inputTokens: Math.ceil(need.reduce((s, n) => s + n.text.length, 0) / 4) });
     } catch (e) {
       store.log('kb', 'batch embedding reply was not JSON');
       continue;

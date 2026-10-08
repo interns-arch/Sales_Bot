@@ -86,9 +86,11 @@ async function transcribe(base64, mime) {
     if (!res.ok) {
       const body = await res.text().catch(() => '');
       store.log('speech', `Gemini HTTP ${res.status}${body ? ' — ' + body.slice(0, 160) : ''}`);
+      require('../core/llmUsage').record({ feature: 'voice note', model: config.speech.model, ok: false });
       return null;
     }
     const data = await res.json();
+    require('../core/llmUsage').record({ feature: 'voice note', model: config.speech.model, ...require('../core/llmUsage').fromGemini(data) });
     const text = ((((data.candidates || [])[0] || {}).content || {}).parts || [])
       .map((p) => p.text || '')
       .join('')

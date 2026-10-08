@@ -10272,6 +10272,34 @@ async function main() {
       portal.setMockStock([]);
     }
   }
+  // Founder, 8 Oct: "measure the cost of LLM calls and the number of LLM calls
+  // ... use the litellm library ... make function in python".
+  console.log('\n[128] every LLM call is counted and priced (LiteLLM, in Python)');
+  {
+    const u = require('../src/core/llmUsage');
+    const pong = await u.ping();
+    check('the Python cost helper answers', pong && pong.ok === true, JSON.stringify(pong));
+    const p = await u.price('gemini-3.5-flash-lite', 10000, 500);
+    check('a call is priced: 10,000 tokens in + 500 out, by LiteLLM or the LLM_PRICES table', p.costUsd > 0 && /litellm|fallback/.test(p.pricedBy), JSON.stringify(p));
+    const t = await u.countTokens('gemini-3.5-flash-lite', 'You are Prateek, the Cartrends sales assistant.');
+    check('tokens of a text are counted', t.tokens > 5, JSON.stringify(t));
+    const rows = [];
+    u._setSinkForTests((r) => rows.push(r));
+    try {
+      u.record({ feature: 'web search', model: 'gemini-3.5-flash-lite', ...u.fromGemini({ usageMetadata: { promptTokenCount: 812, candidatesTokenCount: 40, thoughtsTokenCount: 10 } }), ms: 900 });
+      const cb = u.langchainCallback('customer agent', 'gemini-3.5-flash-lite');
+      cb.handleChatModelStart({}, [], 'run1');
+      cb.handleLLMEnd({ generations: [[{ message: { usage_metadata: { input_tokens: 9100, output_tokens: 120 } } }]] }, 'run1');
+      check('a direct Gemini call is recorded with Google\'s token counts', rows[0] && rows[0].feature === 'web search' && rows[0].inputTokens === 812 && rows[0].outputTokens === 50);
+      check('an agent model call is recorded through the LangChain callback', rows[1] && rows[1].feature === 'customer agent' && rows[1].inputTokens === 9100 && rows[1].outputTokens === 120);
+      const agg = u._aggregate([{ at: new Date().toISOString(), feature: 'a', inputTokens: 10, outputTokens: 2, costUsd: 0.5, ok: true }, { at: new Date().toISOString(), feature: 'a', inputTokens: 5, outputTokens: 1, costUsd: 0.25, ok: false }]);
+      check('the report counts calls, failures, tokens and cost', agg.totals.calls === 2 && agg.totals.failed === 1 && agg.totals.inputTokens === 15 && agg.totals.costUsd === 0.75 && agg.byFeature[0].calls === 2);
+    } finally {
+      u._setSinkForTests(null);
+    }
+    const ps = await u.promptSizes();
+    check('the system prompts are measured in tokens', ps.prompts.length >= 3 && ps.prompts[0].tokens > 1000 && ps.totalTokens > 5000, JSON.stringify(ps.prompts.map((x) => [x.name, x.tokens])));
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

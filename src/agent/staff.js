@@ -151,7 +151,7 @@ function build() {
   if (agent && builtWith === memory.currentCheckpointer()) return agent;
   builtWith = memory.currentCheckpointer();
   agent = createAgent({
-    model: new ChatGoogleGenerativeAI({ model: config.agent.model, apiKey: config.gemini.apiKey, temperature: 0.2, maxRetries: config.agent.modelRetries }),
+    model: new ChatGoogleGenerativeAI({ model: config.agent.model, apiKey: config.gemini.apiKey, temperature: 0.2, maxRetries: config.agent.modelRetries, callbacks: [require('../core/llmUsage').langchainCallback('staff agent', config.agent.model)] }),
     // Finding a part by its description, the car first (founder, 6 Oct) —
     // the same search the customers' agent uses.
     tools: [desk, require('./tools/workflows').lookupVehicle, require('./tools/parts').findPart],

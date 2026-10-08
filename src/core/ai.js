@@ -530,7 +530,7 @@ function partsOf(user) {
     .filter(Boolean);
 }
 
-async function geminiJson(system, user, { modelName, tools, timeoutMs } = {}) {
+async function geminiJson(system, user, { modelName, tools, timeoutMs, feature: feature0 } = {}) {
   const g = config.gemini;
   if (!g.apiKey) throw new Error('no Gemini key');
   const url =
@@ -540,23 +540,36 @@ async function geminiJson(system, user, { modelName, tools, timeoutMs } = {}) {
   // 500-class is the model being busy — worth one more ask. 429 is not: it is
   // either "slow down" or a spent quota, and neither is fixed by hammering.
   const RETRY_ON = new Set([500, 502, 503, 504]);
+  const usage = require('./llmUsage');
+  const parts = partsOf(user);
+  const feature = feature0 || (parts.some((p) => p.inline_data) ? 'photo / file reading' : 'text reading');
+  const usedModel = modelName || g.visionModel;
   let res = null;
   for (let attempt = 0; attempt < 3; attempt++) {
     if (attempt) await new Promise((r) => setTimeout(r, 1000 * attempt));
-    res = await fetch(url + '?key=' + encodeURIComponent(g.apiKey), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: system ? { parts: [{ text: String(system) }] } : undefined,
-        contents: [{ parts: partsOf(user) }],
-        ...(tools ? { tools } : {}),
-      }),
-      signal: AbortSignal.timeout(timeoutMs || g.timeoutMs),
-    });
+    const t0 = Date.now();
+    try {
+      res = await fetch(url + '?key=' + encodeURIComponent(g.apiKey), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: system ? { parts: [{ text: String(system) }] } : undefined,
+          contents: [{ parts }],
+          ...(tools ? { tools } : {}),
+        }),
+        signal: AbortSignal.timeout(timeoutMs || g.timeoutMs),
+      });
+    } catch (e) {
+      usage.record({ feature, model: usedModel, ms: Date.now() - t0, ok: false });
+      throw e;
+    }
+    if (!res.ok) usage.record({ feature, model: usedModel, ms: Date.now() - t0, ok: false });
+    else res._ms = Date.now() - t0;
     if (res.ok || !RETRY_ON.has(res.status)) break;
   }
   if (!res.ok) throw new Error('Gemini API HTTP ' + res.status + ' ' + (await res.text()).slice(0, 160));
   const data = await res.json();
+  usage.record({ feature, model: usedModel, ...usage.fromGemini(data), ms: res._ms });
   const text = (((data.candidates || [])[0] || {}).content?.parts || []).map((p) => p.text || '').join('');
   const json = text.match(/\{[\s\S]*\}/);
   if (!json) throw new Error('no JSON in the Gemini reply');
@@ -971,6 +984,7 @@ const GST_PHOTO_PROMPT =
 
 async function readGstPhoto(base64, mediaType) {
   const g = config.gemini;
+  const photoKind = 'GST photo';
   if (!g.apiKey || !base64) return null;
   try {
     const url =
@@ -991,8 +1005,12 @@ async function readGstPhoto(base64, mediaType) {
       });
       if (res.ok || !RETRY_ON.has(res.status)) break;
     }
-    if (!res || !res.ok) throw new Error('HTTP ' + (res && res.status));
+    if (!res || !res.ok) {
+      require('./llmUsage').record({ feature: photoKind, model: g.visionModel, ok: false });
+      throw new Error('HTTP ' + (res && res.status));
+    }
     const data = await res.json();
+    require('./llmUsage').record({ feature: photoKind, model: g.visionModel, ...require('./llmUsage').fromGemini(data) });
     const text = (((data.candidates || [])[0] || {}).content?.parts || []).map((p) => p.text || '').join('');
     const json = text.match(/\{[\s\S]*\}/);
     if (!json) throw new Error('no JSON in the reply');
@@ -1007,6 +1025,7 @@ async function readGstPhoto(base64, mediaType) {
 
 async function readShopPhoto(base64, mediaType) {
   const g = config.gemini;
+  const photoKind = 'shop photo';
   if (!g.apiKey || !base64) return null;
   try {
     const url =
@@ -1029,8 +1048,12 @@ async function readShopPhoto(base64, mediaType) {
       });
       if (res.ok || !RETRY_ON.has(res.status)) break;
     }
-    if (!res || !res.ok) throw new Error('HTTP ' + (res && res.status));
+    if (!res || !res.ok) {
+      require('./llmUsage').record({ feature: photoKind, model: g.visionModel, ok: false });
+      throw new Error('HTTP ' + (res && res.status));
+    }
     const data = await res.json();
+    require('./llmUsage').record({ feature: photoKind, model: g.visionModel, ...require('./llmUsage').fromGemini(data) });
     const text = (((data.candidates || [])[0] || {}).content?.parts || []).map((p) => p.text || '').join('');
     const json = text.match(/\{[\s\S]*\}/);
     if (!json) throw new Error('no JSON in the reply');

@@ -186,18 +186,30 @@ async function askGoogle(query, image, opts = {}) {
         'Do not give any price. If you cannot find a part number, say exactly: NOT FOUND.',
   });
 
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{ role: 'user', parts }],
-      tools: [{ google_search: {} }],
-    }),
-    signal: AbortSignal.timeout(config.agent.webSearchTimeoutMs),
-  });
-  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const usage = require('../../core/llmUsage');
+  const t0 = Date.now();
+  let res;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts }],
+        tools: [{ google_search: {} }],
+      }),
+      signal: AbortSignal.timeout(config.agent.webSearchTimeoutMs),
+    });
+  } catch (e) {
+    usage.record({ feature: 'web search', model: config.agent.webSearchModel, ms: Date.now() - t0, ok: false });
+    throw e;
+  }
+  if (!res.ok) {
+    usage.record({ feature: 'web search', model: config.agent.webSearchModel, ms: Date.now() - t0, ok: false });
+    throw new Error('HTTP ' + res.status);
+  }
 
   const j = await res.json();
+  usage.record({ feature: image && image.base64 ? 'web search (photo)' : 'web search', model: config.agent.webSearchModel, ...usage.fromGemini(j), ms: Date.now() - t0 });
   const cand = (j.candidates || [])[0];
   if (!cand) return { text: '', sources: [] };
   const text = (cand.content && cand.content.parts ? cand.content.parts : []).map((p) => p.text || '').join('');

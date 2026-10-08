@@ -661,6 +661,13 @@ const config = {
   //
   // With DATABASE_URL unset the whole feature is OFF and the bot behaves
   // exactly as it did before: it asks a person. Nothing degrades silently.
+  // LLM CALLS, COUNTED AND PRICED (core/llmUsage, priced by LiteLLM in
+  // scripts/llm/llm_cost.py). LLM_PRICES (JSON, USD per 1M tokens) prices a
+  // model LiteLLM does not know yet; LLM_USD_TO_INR shows the cost in rupees.
+  llmUsage: {
+    usdToInr: Number(process.env.LLM_USD_TO_INR || 84),
+  },
+
   kb: {
     databaseUrl: (process.env.DATABASE_URL || '').trim(),
     ssl: /^(1|true|yes)$/i.test(process.env.DATABASE_SSL || ''),

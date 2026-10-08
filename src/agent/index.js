@@ -139,6 +139,8 @@ function build() {
       // LangChain retries a failed call six times by default; with no
       // deadline that held a chat for minutes (QA review, 7 Oct).
       maxRetries: config.agent.modelRetries,
+      // Every model call counted and priced (core/llmUsage, LiteLLM).
+      callbacks: [require('../core/llmUsage').langchainCallback('customer agent', config.agent.model)],
     }),
     tools: TOOLS,
     systemPrompt: SYSTEM + '\n\n' + toolIndex(TOOLS),

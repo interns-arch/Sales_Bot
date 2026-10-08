@@ -182,6 +182,20 @@ function mountDashboard(app) {
   // and how they ended, portal latency and errors, crashes — last N hours.
   // On the dashboard's own port too, behind the same key.
   app.get('/api/metrics', guard, (req, res) => res.json(require('../core/metrics').summary(Math.min(720, Math.max(1, Number(req.query.hours) || 24)))));
+  // LLM CALLS: how many, the tokens, and what they cost — priced by LiteLLM
+  // (core/llmUsage, scripts/llm/llm_cost.py). Founder, 8 Oct.
+  const llm = () => require('../core/llmUsage');
+  const safe = (fn) => async (req, res) => {
+    try {
+      res.json(await fn(req));
+    } catch (e) {
+      res.status(500).json({ error: String((e && e.message) || e).slice(0, 160) });
+    }
+  };
+  app.get('/api/llm-usage', guard, safe((req) => llm().summary(req.query.days)));
+  app.get('/api/llm-usage/calls', guard, safe(async (req) => ({ calls: await llm().recent(req.query.limit) })));
+  app.get('/api/llm-usage/prompts', guard, safe(() => llm().promptSizes()));
+  app.get('/dashboard/llm', (req, res) => res.sendFile(hasApp() ? APP_INDEX : path.join(__dirname, 'public', 'dashboard.html')));
   app.get('/api/poc/list', guard, (req, res) => res.json({ accounts: pocBook().all() }));
   // One customer's profile, with their secondary numbers.
   app.get('/api/poc/account/:id', guard, async (req, res) => {

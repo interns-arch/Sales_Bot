@@ -1167,7 +1167,8 @@ function mockAnalyze(lines) {
       });
     if (!row) return normaliseLine(line, { known: false, available: 0, vendors: [], partNo: key });
     const qty = num(row.quantity);
-    return normaliseLine(line, {
+    // The catalogue's name, carried the way the live portal's part_name is.
+    return { partName: row.part_name || row.name || null, ...normaliseLine(line, {
       known: true,
       available: qty,
       vendors: qty > 0 ? [{ name: row.vendor || 'Portal', qty, price: num(row.price), mrp: num(row.mrp), tatDays: 0 }] : [],
@@ -1175,7 +1176,7 @@ function mockAnalyze(lines) {
       mrp: num(row.mrp),
       partNo: row.part_no || key,
       name: row.name || line.item,
-    });
+    }) };
   });
 }
 

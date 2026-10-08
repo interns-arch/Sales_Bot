@@ -168,6 +168,37 @@ const searchPortalCatalogue = tool(
   },
 );
 
+// "alloys for Fronx, Grand Vitara and Scorpio Classic and maruti steering and
+// parcel trays" -> ["alloys for Fronx, Grand Vitara, Scorpio Classic",
+// "maruti steering", "parcel trays"]: the pieces that name a part, each with
+// the cars listed after it. null when it names one part (a part for several
+// cars is still one part here).
+const CAR_WORDS_EXTRA = new Set(['grand', 'classic', 'new', 'old', 'plus', 'neo', 'sport', 'cross', 'nexa', 'model', 'lxi', 'vxi', 'zxi', 'ldi', 'vdi', 'zdi', 'diesel', 'petrol', 'cng']);
+function partsInList(description) {
+  const partish = require('../../core/partish');
+  const pieces = String(description || '')
+    .split(/,|;|\n|&|\band\b|\baur\b|\btatha\b/i)
+    .map((x) => x.trim())
+    .filter(Boolean);
+  if (pieces.length < 2) return null;
+  const namesPart = (s) =>
+    s
+      .split(/\s+/)
+      .filter((w) => w.length > 2 && !partish.isCarWord(w) && !partish.isMaker(w) && !partish.isFiller(w) && !partish.isPositionWord(w) && !partish.isYear(w))
+      .some((w) => !CAR_WORDS_EXTRA.has(w.toLowerCase()));
+  // A piece with no part of its own belongs to its neighbour: cars after a
+  // part ("alloys for Fronx, Baleno"), a side before one ("front and rear
+  // bumper").
+  const out = [];
+  let lead = '';
+  for (const p of pieces) {
+    if (namesPart(p)) out.push(lead ? lead + ' and ' + p : p), (lead = '');
+    else if (out.length) out[out.length - 1] += ', ' + p;
+    else lead = lead ? lead + ' and ' + p : p;
+  }
+  return out.length > 1 ? out : null;
+}
+
 // THE BOT SEARCHES ITSELF BEFORE ANYONE IS ASKED (founder, 3 Oct). One call
 // runs the whole hunt (core/partHunt): our own knowledge, then — when that
 // cannot understand it — the web, three rounds at most, a round with no
@@ -205,8 +236,19 @@ const findPart = tool(
           'One short question. Then call find_part again with vehicle. If they say they do not know the car, call find_part with carUnknown: true.',
       });
     }
+    // SEVERAL PARTS IN ONE DESCRIPTION (8 Oct, live test: "Maruti steering
+    // wheel and parcel trays" went as one search and neither was found) —
+    // sent back to be searched one part at a time.
+    const several = partsInList(description);
+    if (several) {
+      return JSON.stringify({
+        result: 'several_parts',
+        parts: several,
+        nextStep: 'This names several different parts. Call find_part once for EACH of these, together in this same turn (a part for several cars: one call per car). Then quote every one that was found, with its price.',
+      });
+    }
     const res = await hunt.hunt({ chatId: ctx.chatId, phrase: description, vehicle, customer: ctx.customer });
-    const tried = res.rounds.map((r) => `round ${r.round}: ${r.source} — ${r.confidence}`).join('; ');
+    const tried =res.rounds.map((r) => `round ${r.round}: ${r.source} — ${r.confidence}`).join('; ');
     const list = res.candidates.map((c) => ({ partNo: c.partNo, name: c.name, how: c.how }));
     if (res.status === 'found') {
       return JSON.stringify({ result: 'found', parts: list, searched: tried, nextStep: 'Call check_stock_and_price on it and make sure it is the part they mean. If they say it is not, then ask_a_person.' });
@@ -232,7 +274,7 @@ const findPart = tool(
   {
     name: 'find_part',
     description:
-      'Find a part the customer DESCRIBED or named, when you do not already have its exact part number. ONE call runs the whole search, cheapest first: what we were taught before, our catalogue index, the live portal — and, only if none of those can place it, the web (its part numbers checked on the portal), at most three rounds in all. ' +
+      'Find a part the customer DESCRIBED or named, when you do not already have its exact part number. ONE PART PER CALL: a message asking for several parts ("alloys for Fronx, Baleno and Scorpio, steering and parcel tray") is several calls, one per part and car, made together in the same turn — never the whole list in one description. One call runs the whole search: what our team taught, the web (its part numbers checked on the portal, by number and by name), then our catalogue. ' +
       'Returns "need_vehicle" (ask which car first — registration number, else make, model, year), "found", "options" (several — they choose), "not_carried", or "nothing". ALWAYS call this before ask_a_person for any part question: the specialist is only reachable after it, and only when it found nothing or the customer has said what it found is not theirs.',
     schema: z.object({
       description: z.string().describe('what the customer is after, in their own words, e.g. "Brezza 2019 ka cabin filter"'),
@@ -242,4 +284,4 @@ const findPart = tool(
   },
 );
 
-module.exports = { lookupKnownPart, searchCatalogueIndex, searchPortalCatalogue, findPart };
+module.exports = { lookupKnownPart, searchCatalogueIndex, searchPortalCatalogue, findPart, _partsInList: partsInList };

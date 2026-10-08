@@ -326,8 +326,13 @@ function composeAskBody(e) {
   // identify is identified from its neighbours - the other lines of the list
   // say which car, which brand - and a name says whether this is a regular.
   const who = e.customerName ? `${e.customerName} (${prettyPhone(e.customerPhone)})` : prettyPhone(e.customerPhone);
-  const whole = e.context && String(e.context).trim() && String(e.context).trim() !== String(e.item || '').trim()
-    ? `\n\n_Their message:_\n${String(e.context).trim().slice(0, 700)}`
+  // The context is either their whole message or — from the agent — what the
+  // bot already searched; labelled as what it is (8 Oct, live test: the bot's
+  // search notes were shown as "Their message").
+  const ctxText = e.context ? String(e.context).trim() : '';
+  const searchNotes = /^Already tried:|^Bot searched:/.test(ctxText);
+  const whole = ctxText && ctxText !== String(e.item || '').trim()
+    ? `\n\n${searchNotes ? '_What the bot already searched:_' : '_Their message:_'}\n${ctxText.slice(0, 700)}`
     : '';
   const head = `Question *#${e.id}* — ${who}\n_customer's inquiry_${whole}`;
 
@@ -336,6 +341,18 @@ function composeAskBody(e) {
   // reader stops trusting the second line anywhere it appears.
   const raw = e.item && e.item !== e.partNo ? `\n_"${e.item}"_` : '';
 
+  // ASKED BY NAME, no part number at all (8 Oct, live test: the message read
+  // "null" where the number should be, and "This part number is not in the
+  // portal catalogue" for a part nobody had numbered).
+  if (e.reason === 'NOT_IN_CATALOGUE' && !e.partNo) {
+    return (
+      `${head}\n\n_"${e.item || '?'}"_${qty}\n\n` +
+      `The bot could not find this part on the portal.\n\n` +
+      `*Reply:*\n` +
+      `• the part number(s) — one per line for a list\n` +
+      `• *not available* — if we do not deal in it`
+    );
+  }
   if (e.reason === 'NOT_IN_CATALOGUE') {
     return (
       `${head}\n\n${e.partNo}${qty}${raw}\n\n` +
@@ -392,9 +409,11 @@ Sent ${e.docName || 'a document'}.${raw}
 _"${e.item}"_
 
 ` +
-      `Not a parts question — needs a person.
+      (e.botFailed ? `The bot could not finish answering this — please reply to them.
 
-` +
+` : `Not a parts question — needs a person.
+
+`) +
       `*Reply:* what should go back to them`
     );
   }
@@ -446,7 +465,7 @@ function candidatesFor(item) {
 
 async function create(
   customerBot,
-  { chatId, item, qty, kind, partNo, reason, customerPhone, photo, audio, docName, about, transcript, customerName, context, customerMessageId, agentThread },
+  { chatId, item, qty, kind, partNo, reason, customerPhone, photo, audio, docName, about, transcript, customerName, context, customerMessageId, agentThread, botFailed },
 ) {
   // The gate chain handed this to a person - noted for the shadow log only.
   require('../pipeline/shadow').noteHandoff(reason);
@@ -669,6 +688,7 @@ async function create(
     // Why this could not be answered — decides which of the three questions
     // gets asked. Defaults to the commonest case.
     reason: reason || (partNo ? 'NOT_IN_CATALOGUE' : 'NO_PART_NUMBER'),
+    botFailed: Boolean(botFailed),
     customerPhone: customerPhone || String(chatId || '').replace(/@.*$/, ''),
     customerName: customerName || null,
     // The id of the CUSTOMER message that raised this, for the learning

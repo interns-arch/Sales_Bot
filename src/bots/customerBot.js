@@ -4873,6 +4873,9 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         qty: 1,
         kind: 'inquiry',
         reason: 'NOT_A_PART',
+        // The model ran out of time or failed — not "not a parts question"
+        // (8 Oct, live test: an alloy-wheel list was labelled that way).
+        botFailed: true,
         photo: incoming.heldPhoto(m.chatId) || undefined,
       });
     } catch (e) {

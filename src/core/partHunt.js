@@ -255,7 +255,7 @@ async function webRound(query, webSearch, customer, asked = null) {
   } catch (_) {
     lines = [];
   }
-  const portalName = (l) => l.name || (l._raw && (l._raw.part_name || l._raw.name)) || l.desc || null;
+  const portalName = (l) => l.partName || l.name || (l._raw && (l._raw.part_name || l._raw.name)) || l.desc || null;
   const confirmed = lines
     .map((l, i) =>
       l && l.source !== 'unidentified' && l.source !== 'unknown'
@@ -271,7 +271,12 @@ async function webRound(query, webSearch, customer, asked = null) {
     .filter((c) => {
       if (!asked || isNumberQuery(asked)) return true;
       const words = require('./partWords');
-      const ok = c.name ? fits(words.inCatalogueWords(asked), c) || fits(asked, c) : false;
+      // A LIST in one description ("alloys for Fronx, Baleno and Scorpio,
+      // steering and parcel tray" — 8 Oct, live test): the part has to match
+      // ONE of its items, not every word of the whole list.
+      const items = String(asked).split(/,|;|\n|&|\band\b|\baur\b|\btatha\b/i).map((x) => x.trim()).filter((x) => x.length > 2);
+      const pieces = items.length > 1 ? [asked, ...items] : [asked];
+      const ok = c.name ? pieces.some((p) => fits(words.inCatalogueWords(p), c) || fits(p, c)) : false;
       if (!ok) store.log('hunt', `web ${c.partNo}: on the portal as "${String(c.name || '?').slice(0, 50)}" — not the part asked ("${String(asked).slice(0, 40)}"), kept as a lead`);
       return ok;
     });

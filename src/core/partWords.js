@@ -71,6 +71,8 @@ const GROUPS = [
   ['belt', 'patta', 'patti'],
   ['seal', 'oil seal'],
   ['coolant', 'radiator water', 'antifreeze'],
+  ['parcel shelf', 'parcel tray', 'parcel tre', 'parcel trey', 'dicky board', 'dikki board'],
+  ['alloy wheel', 'alloy', 'alloys', 'alloy wheels', 'alloy rim', 'mag wheel'],
   ['cabin filter', 'ac jaali', 'ac jali', 'ac filter', 'ac ki jaali', 'pollen filter'],
   // Where on the car.
   ['left', 'lh', 'lhs'],

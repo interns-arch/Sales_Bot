@@ -9928,6 +9928,21 @@ async function main() {
     }
   }
 
+  console.log('\n[116] several parts in one find_part are sent back one by one; a web-found part carries the portal name');
+  {
+    const split = require('../src/agent/tools/parts')._partsInList;
+    const many = split('Need alloys for fronks,Grand vitara,baleno and scorpio classic Oe and maruti steering and parcel trays can qoute price');
+    check('the alloy list is three parts: alloys (with its four cars), steering, parcel trays', Array.isArray(many) && many.length === 3 && /fronks.*Grand vitara.*baleno.*scorpio/i.test(many[0]) && /steering/i.test(many[1]) && /parcel/i.test(many[2]));
+    check('one part for several cars stays one search', split('alloys for Fronx, Baleno and Scorpio') === null);
+    check('"front and rear bumper" stays one part', split('front and rear bumper') === null);
+    check('"brake pad and shoe" is two', JSON.stringify(split('brake pad and shoe')) === '["brake pad","shoe"]');
+    check('a single part is not split', split('Disc plate 66r original') === null);
+    const portal = require('../src/integrations/dealerPortal');
+    portal.setMockStock([{ part_no: '43210M74T60QC8', name: 'ALLOY WHEEL | FRONX', quantity: 4, price: 7800, mrp: 9800 }]);
+    const l = (await require('../src/core/availability').resolve([{ item: '43210M74T60QC8', qty: 1 }], null))[0];
+    check('the resolved line carries the portal\'s part name', l && l.partName === 'ALLOY WHEEL | FRONX');
+    portal.setMockStock([]);
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

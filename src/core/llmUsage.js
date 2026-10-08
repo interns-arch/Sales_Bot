@@ -20,6 +20,10 @@ const store = require('../store');
 
 const SCRIPT = path.join(__dirname, '..', '..', 'scripts', 'llm', 'llm_cost.py');
 const TIMEOUT_MS = 5000;
+// Importing LiteLLM takes ~5 s on the server (8 Oct, live): the helper's first
+// answers get longer.
+const FIRST_TIMEOUT_MS = 30000;
+let answered = false;
 
 // ---------------------------------------------------------------- the Python helper
 let worker = null;
@@ -55,6 +59,7 @@ function start() {
       } catch (_) {
         continue;
       }
+      answered = true;
       const w = waiting.get(msg.id);
       if (w) {
         clearTimeout(w.timer);
@@ -74,7 +79,7 @@ function start() {
       waiting.delete(id);
     }
   };
-  worker.on('exit', (code) => gone('exit ' + code));
+  worker.on('exit', (code) => ((answered = false), gone('exit ' + code)));
   worker.on('error', (e) => gone(String((e && e.message) || e).slice(0, 80)));
   return worker;
 }
@@ -88,7 +93,7 @@ function ask(req) {
     const timer = setTimeout(() => {
       waiting.delete(id);
       resolve(null);
-    }, TIMEOUT_MS);
+    }, answered ? TIMEOUT_MS : FIRST_TIMEOUT_MS);
     waiting.set(id, { resolve, timer });
     try {
       w.stdin.write(JSON.stringify({ ...req, id }) + '\n');
@@ -249,7 +254,7 @@ async function summary(days = 7) {
       q(`SELECT count(*)::int calls, count(*) FILTER (WHERE NOT ok)::int failed, COALESCE(sum(input_tokens),0)::bigint input_tokens, COALESCE(sum(output_tokens),0)::bigint output_tokens, COALESCE(sum(cost_usd),0) cost_usd FROM bot_llm_calls WHERE at >= $1`),
       q(`SELECT feature, count(*)::int calls, COALESCE(sum(input_tokens),0)::bigint input_tokens, COALESCE(sum(output_tokens),0)::bigint output_tokens, COALESCE(sum(cost_usd),0) cost_usd, round(avg(ms))::int avg_ms FROM bot_llm_calls WHERE at >= $1 GROUP BY feature ORDER BY cost_usd DESC, calls DESC`),
       q(`SELECT model, count(*)::int calls, COALESCE(sum(input_tokens),0)::bigint input_tokens, COALESCE(sum(output_tokens),0)::bigint output_tokens, COALESCE(sum(cost_usd),0) cost_usd FROM bot_llm_calls WHERE at >= $1 GROUP BY model ORDER BY cost_usd DESC`),
-      q(`SELECT to_char(at AT TIME ZONE 'Asia/Kolkata','YYYY-MM-DD') day, count(*)::int calls, COALESCE(sum(input_tokens+output_tokens),0)::bigint tokens, COALESCE(sum(cost_usd),0) cost_usd FROM bot_llm_calls WHERE at >= $1 GROUP BY 1 ORDER BY 1`),
+      q(`SELECT to_char(at AT TIME ZONE 'Asia/Kolkata','YYYY-MM-DD') AS day, count(*)::int calls, COALESCE(sum(input_tokens+output_tokens),0)::bigint tokens, COALESCE(sum(cost_usd),0) cost_usd FROM bot_llm_calls WHERE at >= $1 GROUP BY 1 ORDER BY 1`),
     ]);
     if (tot && feat && mod && day) {
       const n = (x) => Number(x || 0);

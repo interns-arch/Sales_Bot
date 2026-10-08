@@ -152,6 +152,11 @@ async function main() {
       if (on) store.log('boot', 'agent: ready');
     })
     .catch((e) => store.log('boot', 'agent could not start: ' + String((e && e.message) || e).slice(0, 90)));
+  // The LLM cost helper (LiteLLM, ~5 s to load) started now, not on the first call.
+  require('./core/llmUsage')
+    .ping()
+    .then((p) => store.log('boot', 'LLM cost helper: ' + (p && p.ok ? 'LiteLLM ' + (p.litellm || 'not installed — fallback prices') : 'not answering')))
+    .catch(() => {});
 
   store.log('boot', 'ready. Console: http://localhost:' + config.consolePort);
 }

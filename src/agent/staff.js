@@ -244,8 +244,10 @@ async function handle(bot, m) {
     );
   } catch (e) {
     store.log('staff-agent', `${m.from} failed after ${c.run.calls} desk call(s): ` + String((e && e.message) || e).slice(0, 140));
+    require('./index').noteFailure(String((e && e.message) || e));
     return { handled: false, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
   }
+  require('./index').noteSuccess();
   const msgs = (out && out.messages) || [];
   let reply = '';
   for (let i = msgs.length - 1; i >= 0 && !reply; i--) {

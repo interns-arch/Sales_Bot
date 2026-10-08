@@ -419,6 +419,11 @@ function cancelNudge(chatId) {
 const RATE_STRIP =
   /\b(rate|rates|price|prices|cost|mrp|kimat|keemat|daam|kya|kitna|kitni|hai|ka|ki|ke|batao|bataiye|bhejo|bhej do|send|share|do|what|is|the|of|for)\b/gi;
 
+// The model cannot run at all (out of credit, quota, key) — to a customer and
+// to staff alike (founder, 8 Oct).
+const SYSTEM_DOWN = (t) =>
+  t('Sorry — our system is down right now. Please try again in a little while.', 'Maaf kijiye — abhi hamara system down hai. Thodi der baad dobara try kariye.');
+
 const GREETING =
   /^\s*(hi+|hey+|hello+|helo|hlo|namaste|namaskar|namashkar|ram ram|jai shree ?ram|jai sree ?ram|jai shri ?ram|radhe radhe|salaam|salam|assalam[ou] ?alaikum|gd (mrng|morning|evening)|good (morning|afternoon|evening)|shubh prabhat|sir ?ji|bhai ?ji|hello ?ji|hi ?ji)\s*[!.?]*\s*$/i;
 
@@ -4819,6 +4824,14 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     // question to him.
     await this.alertModelDown().catch(() => {});
 
+    // OUT OF CREDIT / QUOTA / KEY: everyone is told to try again shortly —
+    // nothing goes to a person (founder, 8 Oct: "if credit of gemini end bot
+    // show try again. we are down"). The admins were alerted just above.
+    if (agent.modelDown && agent.modelDown()) {
+      store.log(this.key, `model is down — ${m.from} told to try again: "${String(text || '').slice(0, 40)}"`);
+      return reply(SYSTEM_DOWN(t));
+    }
+
     // A GREETING or a courtesy is answered here, never sent to a person.
     const said = String(text || '').trim();
     if (!attachment && said && (GREETING.test(said) || /^(ok+|okay|thik|theek|theek hai|thik hai|thanks?|thank you|thx|dhanyawad|shukriya|haan|ha|ji|hmm+|👍)[\s!.]*$/i.test(said))) {
@@ -4897,7 +4910,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       '⚠️ *The bot\'s AI is down* — customers are not getting proper answers.',
       credits ? 'Reason: the Gemini account is out of credit (HTTP 402 "prepayment credits are depleted").' : 'Reason: ' + f.message.slice(0, 200),
       credits ? 'Fix: add credits at https://ai.studio/projects (Billing).' : 'Check the Gemini key / quota.',
-      'Until then: greetings are answered by the bot; other messages go to a person.',
+      'Until then: customers and staff who write are told "system down, try again shortly"; approvals still work.',
     ].join('\n');
     for (const n of config.adminNumbers || []) {
       try {
@@ -4947,6 +4960,14 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       store.log(this.key, `staff agent gave no usable reply after ${res.deskCalls} desk call(s) — the desk's own words are sent`);
       if (words.length) return send(words.join('\n\n'));
       return true;
+    }
+    // The model is down (credit, quota, key): the same "try again" the
+    // customers get. Approvals, buttons and media never come here.
+    if (agent.modelDown && agent.modelDown()) {
+      store.log(this.key, `model is down — staff ${m.from} told to try again`);
+      await this.alertModelDown().catch(() => {});
+      const t = lang.for(m.chatId);
+      return send(SYSTEM_DOWN(t));
     }
     store.log(this.key, `staff agent could not run for ${m.from} — the desk answers directly`);
     return null;

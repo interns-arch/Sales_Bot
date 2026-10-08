@@ -9943,6 +9943,35 @@ async function main() {
     check('the resolved line carries the portal\'s part name', l && l.partName === 'ALLOY WHEEL | FRONX');
     portal.setMockStock([]);
   }
+  // Founder, 8 Oct: "if credit of gemini end bot show try again. we are down".
+  console.log('\n[117] Gemini out of credit: customers and staff are told the system is down, try again — nothing goes to a person');
+  {
+    const ag117 = require('../src/agent');
+    const esc117 = require('../src/core/escalation');
+    const createWas = esc117.create;
+    const alertWas = customer.alertModelDown;
+    const asked = [];
+    esc117.create = async (bot, e) => { asked.push(e.item); return { id: 'E117' }; };
+    customer.alertModelDown = async () => {};
+    try {
+      ag117.noteFailure('Gemini API HTTP 402 {"error":{"code":402,"message":"Your prepayment credits are depleted"}}');
+      check('a 402 marks the model as down', ag117.modelDown());
+      for (const said of ['Hi', '22400M66R00 ka rate', 'mera ledger bhejo']) {
+        const out = [];
+        await customer.agentUnavailable({ chatId: 'sim-919811001170', from: '919811001170', body: said }, said, async (x) => out.push(x), (en, hi) => hi || en, null);
+        check(`"${said}" -> system down, try again`, out.length === 1 && /system down/.test(out[0]) && /try kariye/.test(out[0]), JSON.stringify(out));
+      }
+      check('...and nothing was sent to a person', asked.length === 0, JSON.stringify(asked));
+      ag117.noteFailure('The operation was aborted due to timeout');
+      check('one timed-out turn is not "down"', !ag117.modelDown());
+      ag117.noteSuccess();
+      check('a turn that runs clears it', !ag117.modelDown());
+    } finally {
+      esc117.create = createWas;
+      customer.alertModelDown = alertWas;
+      ag117.noteSuccess();
+    }
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

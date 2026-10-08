@@ -335,6 +335,16 @@ async function followUp({ bot, chatId, phone, note }) {
 
 // The last time the model could not run, and why (null once it runs again).
 let lastFailure = null;
+// The model could not run AT ALL — out of credit, quota, key — as opposed to
+// one turn that failed. Kept for the customers' agent and the staff agent alike.
+const DOWN = /\b(402|429|401|403)\b|credits? (are )?depleted|RESOURCE_EXHAUSTED|quota|billing|API key/i;
+function noteFailure(msg) {
+  lastFailure = { at: Date.now(), message: String(msg || '').slice(0, 300), down: DOWN.test(String(msg || '')) };
+}
+// Down in the last 10 minutes, and nothing has run since.
+function modelDown() {
+  return Boolean(lastFailure && lastFailure.down && Date.now() - lastFailure.at < 10 * 60 * 1000);
+}
 
 async function run(who, input, what, opts = {}) {
   const started = Date.now();
@@ -352,11 +362,7 @@ async function run(who, input, what, opts = {}) {
     // Why, kept: "the model could not run at all" (credits, quota, key) is a
     // different thing from one bad turn — customerBot tells the admins once
     // and answers greetings itself instead of sending each to a person.
-    lastFailure = {
-      at: Date.now(),
-      message: msg.slice(0, 300),
-      down: /\b(402|429|401|403)\b|credits? (are )?depleted|RESOURCE_EXHAUSTED|quota|billing|API key/i.test(msg),
-    };
+    noteFailure(msg);
     return { handled: false, reply: null, paused: false };
   }
   lastFailure = null;
@@ -630,4 +636,4 @@ function textOf(msg) {
 
 const isGreetingOnly = (text) => GREETING_ONLY.test(String(text || ''));
 
-module.exports = { handle, resume, followUp, warmUp, enabled, isGreetingOnly, lastFailure: () => lastFailure, TOOLS, _toolIndex: toolIndex, _threadOf: threadOf, _freshOnGreeting: freshOnGreeting, _markPaused: markPaused, _sessions: sessions, _build: build, _inventedMoney: inventedMoney, _claimsSentForApproval: claimsSentForApproval, _approvalThisTurn: approvalThisTurn, _inventedIds: inventedIds, _claimsAccountPending: claimsAccountPending, _claimsAccountCreated: claimsAccountCreated, _claimsHandoff: claimsHandoff, _claimsOrderPlaced: claimsOrderPlaced, _orderPlacedInContext: orderPlacedInContext, _firstViolation: firstViolation, _run: run, REPAIR_MARK, _setAgentForTests: (a) => { agent = a; builtWith = a ? memory.currentCheckpointer() : null; } };
+module.exports = { handle, resume, followUp, warmUp, enabled, isGreetingOnly, lastFailure: () => lastFailure, noteFailure, noteSuccess: () => { lastFailure = null; }, modelDown, TOOLS, _toolIndex: toolIndex, _threadOf: threadOf, _freshOnGreeting: freshOnGreeting, _markPaused: markPaused, _sessions: sessions, _build: build, _inventedMoney: inventedMoney, _claimsSentForApproval: claimsSentForApproval, _approvalThisTurn: approvalThisTurn, _inventedIds: inventedIds, _claimsAccountPending: claimsAccountPending, _claimsAccountCreated: claimsAccountCreated, _claimsHandoff: claimsHandoff, _claimsOrderPlaced: claimsOrderPlaced, _orderPlacedInContext: orderPlacedInContext, _firstViolation: firstViolation, _run: run, REPAIR_MARK, _setAgentForTests: (a) => { agent = a; builtWith = a ? memory.currentCheckpointer() : null; } };

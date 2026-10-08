@@ -7519,17 +7519,18 @@ async function main() {
       return fn;
     };
 
-    // ---- round 1 finds it: nothing else runs ----
+    // ---- a part asked by NAME: the web first (founder, 8 Oct); with nothing
+    // from the web, our own catalogue places it ----
     const w1 = webSays([]);
     const h1 = await ph84.hunt({ chatId: 'sim-919000000841', phrase: 'cabin filter brezza', ours: async () => ({ confidence: 'high', candidates: [{ partNo: '95860M55T00', name: 'Cabin Filter', how: 'portal catalogue' }] }), webSearch: w1, sleep: sleep84 });
-    check('a part our own catalogue places ends the hunt in round 1 — the web is never asked', h1.status === 'found' && h1.rounds.length === 1 && w1.asked.length === 0, JSON.stringify(h1.rounds));
+    check('a part asked by name goes to the web first; with nothing there, our own catalogue places it', h1.status === 'found' && w1.asked.length === 1 && h1.rounds[0].source === 'web' && h1.rounds[h1.rounds.length - 1].source === 'our catalogue', JSON.stringify(h1.rounds));
 
     // ---- ours cannot understand it: the web, its number confirmed on the portal ----
     waits.length = 0;
     const w2 = webSays(['PART: 95860-M55T00 | Cabin filter, Brezza 2019 | 95% | boodmo.com']);
     const h2 = await ph84.hunt({ chatId: 'sim-919000000842', phrase: 'brezza 2019 ka AC jaali', ours: nothingOurs, webSearch: w2, sleep: sleep84 });
-    check('when our own sources cannot understand it, the web is searched and its number confirmed on the portal', h2.status === 'found' && h2.candidates[0].partNo === '95860M55T00' && h2.rounds.length === 2 && w2.asked.length === 1, JSON.stringify(h2));
-    check('...after a backoff wait before the web round', JSON.stringify(waits) === '[1000]', JSON.stringify(waits));
+    check('a part asked by name: the web finds the number, the portal has it and its name matches ("AC jaali" is the Cabin Filter) — shown', h2.status === 'found' && h2.candidates[0].partNo === '95860M55T00' && h2.rounds.length === 1 && w2.asked.length === 1, JSON.stringify(h2));
+    check('...with no wait before the first web search', JSON.stringify(waits) === '[]', JSON.stringify(waits));
 
     // ---- the first web search has nothing at all: the rest is skipped ----
     waits.length = 0;
@@ -7542,7 +7543,7 @@ async function main() {
     const w4 = webSays(['Try 12345X99Z01.', 'Also seen as 12345X99Z02.', 'a fourth round must never happen']);
     const h4 = await ph84.hunt({ chatId: 'sim-919000000844', phrase: 'some rare bracket', ours: nothingOurs, webSearch: w4, sleep: sleep84 });
     check('weak leads earn one more round, never more than three in all', h4.status === 'nothing' && h4.rounds.length === 3 && w4.asked.length === 2 && w4.asked[0] !== w4.asked[1], JSON.stringify(h4.rounds));
-    check('...with the waits growing between rounds', JSON.stringify(waits) === '[1000,2000]', JSON.stringify(waits));
+    check('...with a wait before the second', JSON.stringify(waits) === '[1000]', JSON.stringify(waits));
     check('...and the web leads kept for the expert', h4.webCandidates.includes('12345X99Z01') && h4.webCandidates.includes('12345X99Z02'), JSON.stringify(h4.webCandidates));
 
     // ---- the gate: the expert is the last step ----
@@ -9796,6 +9797,34 @@ async function main() {
       Object.assign(p113, { enabled: saved.enabled, byModelCode: saved.byModelCode, recall: saved.recall, find: saved.find, nearNumbers: saved.nearNumbers });
       av113.byName = saved.byName;
       av113.resolve = saved.resolve;
+    }
+  }
+
+  // 8 Oct, founder: "first search on web when part name come … then search
+  // that part in dealer portal if it find the same part with name match and
+  // score 90+ then show".
+  console.log('\n[114] a part by name: web first, then the portal — shown only with the same name and 90%+');
+  {
+    const hunt114 = require('../src/core/partHunt');
+    const av114 = require('../src/core/availability');
+    const p114 = require('../src/core/parts');
+    const saved = { resolve: av114.resolve, byName: av114.byName, enabled: p114.enabled };
+    try {
+      p114.enabled = () => false;
+      av114.byName = async () => ({ total: 0, top: [] });
+      av114.resolve = async (lines) => lines.map((l) => ({ ...l, partNo: l.item, source: 'portal', name: l.item === '22400M66R00' ? 'Clutch Plate | Ignis / Swift' : 'Radiator | Swift' }));
+      const right = await hunt114.hunt({ phrase: 'Disc plate 66r original', webSearch: async () => 'PART: 22400M66R00 | clutch plate | 95% | boodmo.com', sleep: async () => {} });
+      check('"Disc plate 66r original": the web\'s number, on the portal as "Clutch Plate", is shown', right.status === 'found' && right.candidates[0].partNo === '22400M66R00' && right.rounds[0].source === 'web', JSON.stringify(right.rounds));
+      const wrongName = await hunt114.hunt({ phrase: 'qa114b disc plate 66r', webSearch: async () => 'PART: 17700M66R00 | clutch plate | 97% | boodmo.com', sleep: async () => {} });
+      check('...a web number the portal knows as a different part (Radiator) is NOT shown', !(wrongName.candidates || []).some((c) => c.partNo === '17700M66R00'), JSON.stringify(wrongName.candidates));
+      const unsure = await hunt114.hunt({ phrase: 'qa114c disc plate 66r', webSearch: async () => 'PART: 22400M66R00 | clutch plate | 80% | boodmo.com', sleep: async () => {} });
+      check('...nor one the web is under 90% sure of', !(unsure.candidates || []).some((c) => /web/.test(String(c.how))), JSON.stringify(unsure.candidates));
+      const typed = await hunt114.hunt({ phrase: '22400M66R00', webSearch: async () => { throw new Error('the web must not be asked first for a typed number'); }, sleep: async () => {} });
+      check('a typed part number still goes to the portal first', typed.rounds[0].source === 'our catalogue', JSON.stringify(typed.rounds));
+    } finally {
+      av114.resolve = saved.resolve;
+      av114.byName = saved.byName;
+      p114.enabled = saved.enabled;
     }
   }
 

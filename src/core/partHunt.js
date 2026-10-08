@@ -230,7 +230,7 @@ function defaultWebSearch() {
 // scoredNumbers). Only a number at or above config.parts.webMinConfidence
 // (90) is taken to the portal; the rest are leads for a person, never shown
 // to the customer as their part.
-async function webRound(query, webSearch, customer) {
+async function webRound(query, webSearch, customer, asked = null) {
   const { stripFigures, scoredNumbers } = require('../agent/tools/web')._internals;
   const min = require('../config').parts.webMinConfidence;
   let text = '';
@@ -255,13 +255,26 @@ async function webRound(query, webSearch, customer) {
   } catch (_) {
     lines = [];
   }
+  const portalName = (l) => l.name || (l._raw && (l._raw.part_name || l._raw.name)) || l.desc || null;
   const confirmed = lines
     .map((l, i) =>
       l && l.source !== 'unidentified' && l.source !== 'unknown'
-        ? { partNo: l.partNo || sure[i].partNo, name: l.name || sure[i].name || null, how: `web (${sure[i].confidence}% sure${sure[i].source ? ', ' + sure[i].source : ''}), confirmed on the portal`, confidence: sure[i].confidence }
+        ? { partNo: l.partNo || sure[i].partNo, name: portalName(l) || sure[i].name || null, how: `web (${sure[i].confidence}% sure${sure[i].source ? ', ' + sure[i].source : ''}), confirmed on the portal`, confidence: sure[i].confidence }
         : null,
     )
-    .filter(Boolean);
+    .filter(Boolean)
+    // THE SAME PART BY NAME (founder, 8 Oct: "if it find the same part with
+    // name match and score 90+ then show"): for a part asked by name, the
+    // portal's name for the web's number has to be that part — in the
+    // catalogue's words ("disc plate" is its "Clutch Plate"), a model code in
+    // the number. A number whose portal name is something else stays a lead.
+    .filter((c) => {
+      if (!asked || isNumberQuery(asked)) return true;
+      const words = require('./partWords');
+      const ok = c.name ? fits(words.inCatalogueWords(asked), c) || fits(asked, c) : false;
+      if (!ok) store.log('hunt', `web ${c.partNo}: on the portal as "${String(c.name || '?').slice(0, 50)}" — not the part asked ("${String(asked).slice(0, 40)}"), kept as a lead`);
+      return ok;
+    });
   return { confidence: confirmed.length ? 'high' : 'low', confirmed, leads };
 }
 
@@ -286,6 +299,62 @@ async function hunt({ chatId, phrase, vehicle, customer, ours = ourSources, webS
   };
   if (!asked) return finish('nothing');
 
+  const search = webSearch === undefined ? defaultWebSearch() : webSearch;
+  const queries = require('../agent/tools/web')._internals.queriesFor(asked, vehicle);
+  const own = normNo(asked);
+  // The web rounds: each failed one is retried with the next query; a round
+  // with not a single lead ends them (rephrasing will not find one).
+  const webRounds = async (first, last) => {
+    for (let round = first; round <= last; round++) {
+      const qi = round - first;
+      if (!queries[qi]) break;
+      if (qi && BACKOFF_MS[Math.min(qi, BACKOFF_MS.length - 1)]) await sleep(BACKOFF_MS[Math.min(qi, BACKOFF_MS.length - 1)]);
+      const t = Date.now();
+      const r = await webRound(queries[qi], search, customer, asked);
+      r.leads = r.leads.filter((l) => normNo(l) !== own);
+      r.confirmed = r.confirmed.filter((c) => normNo(c.partNo) !== own);
+      if (r.confidence === 'high' && !r.confirmed.length) r.confidence = r.leads.length ? 'low' : 'none';
+      if (r.confidence === 'low' && !r.leads.length) r.confidence = 'none';
+      rounds.push({ round, source: 'web', query: queries[qi], confidence: r.confidence, found: r.leads.length, ms: Date.now() - t });
+      if (r.confidence === 'error') continue;
+      leads.push(...r.leads);
+      if (r.confidence === 'high') return r.confirmed;
+      if (r.confidence === 'none') break;
+    }
+    return null;
+  };
+
+  // A PART ASKED BY NAME: THE WEB FIRST (founder, 8 Oct: "first search on web
+  // when part name come as like Disc plate 66r original, and find the part
+  // no. and then search that part in dealer portal if it find the same part
+  // with name match and score 90+ then show"). Only what a person on our team
+  // already taught for these words comes before it — their own answer,
+  // instant. A typed part number still goes to the portal first.
+  if (!isNumberQuery(asked) && search) {
+    const knowledge = require('./knowledge');
+    const taught = knowledge.lookupAlias(asked);
+    if (taught) {
+      rounds.push({ round: 1, source: 'taught by our team', confidence: 'high', found: 1, ms: 0 });
+      return finish('found', [{ partNo: taught, name: null, how: 'taught to us before' }]);
+    }
+    const refused = knowledge.notCarried(asked);
+    if (refused) {
+      rounds.push({ round: 1, source: 'taught by our team', confidence: 'not_carried', found: 0, ms: 0 });
+      return finish('not_carried');
+    }
+    const fromWeb = await webRounds(1, 2);
+    if (fromWeb && fromWeb.length) return finish(fromWeb.length === 1 ? 'found' : 'options', fromWeb);
+    // Nothing the web named passed the portal and the name check: our own
+    // catalogue, as before.
+    const t1 = Date.now();
+    const r1b = await ours(asked, vehicle);
+    rounds.push({ round: rounds.length + 1, source: 'our catalogue', confidence: r1b.confidence, found: r1b.candidates.length, ms: Date.now() - t1 });
+    if (r1b.confidence === 'not_carried') return finish('not_carried');
+    if (r1b.confidence === 'high') return finish('found', r1b.candidates);
+    if (r1b.confidence === 'medium') return finish('options', r1b.candidates);
+    return (r1b.close || []).length ? finish('options', r1b.close) : finish('nothing');
+  }
+
   // Round 1 — ours.
   const t0 = Date.now();
   const r1 = await ours(asked, vehicle);
@@ -300,32 +369,12 @@ async function hunt({ chatId, phrase, vehicle, customer, ours = ourSources, webS
   const fallback = () => (close.length ? finish('options', close) : finish('nothing'));
 
   // We could not understand it ourselves: the web is enabled.
-  const search = webSearch === undefined ? defaultWebSearch() : webSearch;
   if (!search) {
     rounds.push({ round: 2, source: 'web', confidence: 'unavailable', found: 0, ms: 0 });
     return fallback();
   }
-  const queries = require('../agent/tools/web')._internals.queriesFor(asked, vehicle);
-  for (let round = 2; round <= MAX_ROUNDS; round++) {
-    if (BACKOFF_MS[round - 1]) await sleep(BACKOFF_MS[round - 1]);
-    const t = Date.now();
-    const r = await webRound(queries[round - 2], search, customer);
-    // The number they typed, echoed back by the web, is not a lead.
-    const own = normNo(asked);
-    r.leads = r.leads.filter((l) => normNo(l) !== own);
-    r.confirmed = r.confirmed.filter((c) => normNo(c.partNo) !== own);
-    if (r.confidence === 'high' && !r.confirmed.length) r.confidence = r.leads.length ? 'low' : 'none';
-    if (r.confidence === 'low' && !r.leads.length) r.confidence = 'none';
-    if (r.confidence === 'error') {
-      rounds.push({ round, source: 'web', query: queries[round - 2], confidence: 'error', found: 0, ms: Date.now() - t });
-      continue;
-    }
-    rounds.push({ round, source: 'web', query: queries[round - 2], confidence: r.confidence, found: r.leads.length, ms: Date.now() - t });
-    leads.push(...r.leads);
-    if (r.confidence === 'high') return finish(r.confirmed.length === 1 ? 'found' : 'options', r.confirmed);
-    // Not a single lead: rephrasing will not find one. The rest is skipped.
-    if (r.confidence === 'none') break;
-  }
+  const fromWeb = await webRounds(2, MAX_ROUNDS);
+  if (fromWeb && fromWeb.length) return finish(fromWeb.length === 1 ? 'found' : 'options', fromWeb);
   return fallback();
 }
 

@@ -339,7 +339,7 @@ function displayName(line) {
 // either. "Cartend ka Horan 5 SET" against a remembered "cartend horn" was
 // refused on the word "set", which is a unit of counting, not a part.
 const MATCH_FILLER =
-  /^(number|no|nos|pcs|pc|piece|pieces|qty|quantity|set|sets|pair|pairs|pack|packet|box|dozen|ka|ki|ke|ko|hai|liye|lie|mujhe|hume|humein|bhai|chahiye|chaiye|chahiyega|wala|wali|lena|leni|jaldi|urgent|batao|bata|new|old|latest|model|type|size|sizes|inch|inches|for|the|and|with|please|plz|sir|kitne|kitna|kitni|kya|kaun|kaunsi|milega|milegi|price|rate|mrp|cost|stock|available|avl|dena|bhejo|bhej|bhejna|bhejiye)$/i;
+  /^(number|no|nos|pcs|pc|piece|pieces|qty|quantity|set|sets|pair|pairs|pack|packet|box|dozen|ka|ki|ke|ko|hai|liye|lie|mujhe|hume|humein|bhai|chahiye|chaiye|chahiyega|wala|wali|lena|leni|jaldi|urgent|batao|bata|new|old|latest|original|genuine|orignal|model|type|size|sizes|inch|inches|for|the|and|with|please|plz|sir|kitne|kitna|kitni|kya|kaun|kaunsi|milega|milegi|price|rate|mrp|cost|stock|available|avl|dena|bhejo|bhej|bhejna|bhejiye)$/i;
 
 // Words that name the SAME thing. A customer writes "Maruti Suzuki"; the
 // catalogue writes "MARUTI". Treating the missing half as a contradiction

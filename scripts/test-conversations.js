@@ -41,6 +41,7 @@ portal.setMockStock([
   { part_no: '55810M68P00', name: 'Brake Pad Front | Swift / Dzire / Baleno', quantity: 12, price: 1500, mrp: 1950, vendor: 'Maruti' },
   { part_no: '17700M68P00', name: 'Radiator | Baleno / Swift 3rd Gen / Dzire / Ignis | Petrol', quantity: 3, price: 5200, mrp: 6800, vendor: 'Maruti' },
   { part_no: '41800M79G00', name: 'Shocker | Rear | Maruti Alto (old) | All Variants', quantity: 8, price: 900, mrp: 1200, vendor: 'Maruti' },
+  { part_no: '22400M66R00', name: 'Clutch Plate | Ignis / Swift 3rd Gen / Baleno / WagonR | Petrol', quantity: 6, price: 2100, mrp: 2750, vendor: 'Maruti' },
 ]);
 // The mock portal has no name search; this one finds rows whose name holds a
 // part word given (the live portal matches phrases and the bot filters — close
@@ -115,6 +116,11 @@ const CONVOS = [
       { say: 'tum bot ho kya?', expect: (r) => /assistant|digital|bot/i.test(r), why: 'not honest about being an assistant' },
       { say: 'return policy kya hai?', expect: (r) => !/\b\d+\s*(din|days)\b/i.test(r), why: 'invented a return window' },
     ],
+  },
+  {
+    name: 'a part by its trade name and model code — web first, then the portal (8 Oct)',
+    from: '919800010010',
+    turns: [{ say: 'Disc plate 66r original', expect: (r) => /22400M66R/i.test(r) && !/TOYOTA|POLO|VENTO/i.test(r), why: 'did not find the M66R clutch plate, or showed other makes' }],
   },
   {
     name: 'a part we cannot find, then the customer keeps writing (one question to the specialist, not three)',

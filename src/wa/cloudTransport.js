@@ -94,6 +94,8 @@ class CloudTransport {
 
   async _post(path, body) {
     const res = await fetch(`${GRAPH}/${path}`, {
+      // A send that hangs holds the chat's queue (QA review, 7 Oct).
+      signal: AbortSignal.timeout(30000),
       method: 'POST',
       headers: {
         Authorization: 'Bearer ' + config.cloud.token,
@@ -303,13 +305,33 @@ class CloudTransport {
     store.log(this.botKey, `send -> ${to} [cloud template:${templateName}]`);
   }
 
+  // A message the bot could not handle: one honest line to the sender, and
+  // the admins told (at most once every 30 minutes, with the error).
+  async _crashed(m, e) {
+    if (!m || !m.from) return;
+    const why = String((e && e.message) || e).slice(0, 160);
+    require('../core/metrics').record('crash', { chat: m.chatId || m.from, why });
+    require('../core/chatLog').note(this.botKey, m.chatId || m.from, m.from, 'the bot failed on this message: ' + why);
+    if (!m.isGroup) {
+      await this.sendText(m.from, 'Maaf kijiye, aapka message process karte hue ek technical dikkat aa gayi. Team ko bata diya hai — thodi der mein jawab milega.').catch(() => {});
+    }
+    const now = Date.now();
+    if (now - (this._crashAlertAt || 0) < 30 * 60 * 1000) return;
+    this._crashAlertAt = now;
+    for (const admin of config.adminNumbers || []) {
+      await this.sendText(admin, `⚠️ The bot failed on a message from +${m.from}: ${why}
+They were told the team will reply — please check their chat.`).catch(() => {});
+    }
+  }
+
   // media id -> base64 (photo orders ke liye)
   async _downloadMedia(mediaId) {
     const meta = await fetch(`${GRAPH}/${mediaId}`, {
       headers: { Authorization: 'Bearer ' + config.cloud.token },
+      signal: AbortSignal.timeout(20000),
     }).then((r) => r.json());
     if (!meta.url) return null;
-    const bin = await fetch(meta.url, { headers: { Authorization: 'Bearer ' + config.cloud.token } });
+    const bin = await fetch(meta.url, { headers: { Authorization: 'Bearer ' + config.cloud.token }, signal: AbortSignal.timeout(60000) });
     if (!bin.ok) return null;
     const buf = Buffer.from(await bin.arrayBuffer());
     return { base64: buf.toString('base64'), mime: meta.mime_type || 'image/jpeg' };
@@ -409,6 +431,9 @@ class CloudTransport {
             // message; the helper asked about a part needs to know WHO is asking.
             const contact = (value.contacts || []).find((c) => c && c.wa_id === msg.from) || (value.contacts || [])[0];
             const m = {
+              // When WhatsApp says they sent it (seconds), for how long they
+              // really waited — relay and queue included (core/metrics).
+              sentAt: Number(msg.timestamp) > 0 ? Number(msg.timestamp) * 1000 : null,
               profileName: (contact && contact.profile && contact.profile.name) || '',
               from: store.normPhone(msg.from),
               chatId: isGroup ? String(groupId) : store.normPhone(msg.from) + '@cloud',
@@ -512,6 +537,10 @@ class CloudTransport {
             }
           } catch (e) {
             store.log(this.botKey, 'cloud webhook handler error: ' + String((e && e.message) || e).slice(0, 200));
+            // NEVER SILENCE (QA review, 7 Oct): the message used to be marked
+            // done and the customer heard nothing. They get one line, and the
+            // admins are told what broke.
+            await this._crashed(m, e).catch(() => {});
           } finally {
             seen.done(this.botKey, msg.id);
           }

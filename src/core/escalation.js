@@ -36,7 +36,17 @@ const pending = new Map();
 // the window is closed — it returns a message id and silently fails to deliver
 // (error 131047 arrives asynchronously via webhook). The only reliable fix is
 // to send an approved template first to re-open the window.
-const helperLastInbound = new Map();
+// Kept in chat state, not memory (QA review, 7 Oct): a restart forgot every
+// open window, so the next message to each of them went out as a template
+// first. A Map-like face over the persisted slot.
+const lastInboundSlot = require('./chatState').slot('wa.lastInbound', { maxAgeMs: 26 * 60 * 60 * 1000 });
+const helperLastInbound = {
+  get: (k) => {
+    const v = lastInboundSlot.get(k);
+    return v && typeof v === 'object' ? v.at : Number(v) || 0;
+  },
+  set: (k, at) => lastInboundSlot.set(k, { at }),
+};
 
 // Part questions get a "could not confirm" follow-up when the helper is slow;
 // these reasons never do (see create()).

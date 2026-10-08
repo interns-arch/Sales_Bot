@@ -53,18 +53,72 @@ function load() {
   return state;
 }
 
-function save() {
+// WRITTEN EVEN UNDER STEADY TRAFFIC (QA review, 7 Oct). Every change pushed
+// the 150 ms write back again, so while messages kept coming nothing reached
+// the disk, and a crash or a deploy lost it. Now a change waits at most
+// MAX_WAIT_MS, a stop (SIGTERM / SIGINT, as a deploy sends) writes at once,
+// and the file is compact — a third smaller and quicker to write than the
+// pretty-printed one.
+const MAX_WAIT_MS = 2000;
+let pendingSince = 0;
+function writeNow() {
   clearTimeout(writeTimer);
-  writeTimer = setTimeout(() => {
-    try {
-      fs.mkdirSync(config.dataDir, { recursive: true });
-      const tmp = FILE + '.tmp';
-      fs.writeFileSync(tmp, JSON.stringify(state, null, 2));
-      fs.renameSync(tmp, FILE);
-    } catch (e) {
-      console.error('[store] write failed:', e.message);
+  writeTimer = null;
+  pendingSince = 0;
+  if (!state) return;
+  try {
+    fs.mkdirSync(config.dataDir, { recursive: true });
+    const tmp = FILE + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(state));
+    fs.renameSync(tmp, FILE);
+  } catch (e) {
+    console.error('[store] write failed:', e.message);
+  }
+}
+function save() {
+  const now = Date.now();
+  if (!pendingSince) pendingSince = now;
+  clearTimeout(writeTimer);
+  if (now - pendingSince >= MAX_WAIT_MS) return writeNow();
+  writeTimer = setTimeout(writeNow, 150);
+}
+let flushHooked = false;
+function hookFlushOnExit() {
+  if (flushHooked) return;
+  flushHooked = true;
+  for (const sig of ['SIGTERM', 'SIGINT']) {
+    process.once(sig, () => {
+      if (writeTimer) writeNow();
+      process.exit(0);
+    });
+  }
+  process.on('exit', () => {
+    if (writeTimer) writeNow();
+  });
+}
+
+// THE LOG, KEPT 30 DAYS (QA review, 7 Oct: the 500 lines in state.json held
+// 85 minutes). Every line also goes to DATA_DIR/logs/YYYY-MM-DD.jsonl.
+const LOG_KEEP_DAYS = 30;
+let logStream = null;
+let logDay = '';
+function logFile(entry) {
+  try {
+    const day = entry.ts.slice(0, 10);
+    if (day !== logDay || !logStream) {
+      const dir = path.join(config.dataDir, 'logs');
+      fs.mkdirSync(dir, { recursive: true });
+      if (logStream) logStream.end();
+      logStream = fs.createWriteStream(path.join(dir, day + '.jsonl'), { flags: 'a' });
+      logStream.on('error', () => {});
+      logDay = day;
+      const cutoff = new Date(Date.now() - LOG_KEEP_DAYS * 86400000).toISOString().slice(0, 10);
+      for (const f of fs.readdirSync(dir)) if (/^\d{4}-\d{2}-\d{2}\.jsonl$/.test(f) && f.slice(0, 10) < cutoff) fs.unlinkSync(path.join(dir, f));
     }
-  }, 150);
+    logStream.write(JSON.stringify(entry) + '\n');
+  } catch (_) {
+    /* the console still has it */
+  }
 }
 
 function nextSeq(name) {
@@ -76,7 +130,9 @@ function nextSeq(name) {
 
 function log(tag, msg) {
   const s = load();
-  s.logs.push({ ts: new Date().toISOString(), tag, msg });
+  const entry = { ts: new Date().toISOString(), tag, msg };
+  s.logs.push(entry);
+  logFile(entry);
   if (s.logs.length > 500) s.logs.splice(0, s.logs.length - 500);
   save();
   console.log(`[${tag}] ${msg}`);
@@ -197,11 +253,7 @@ function pos() {
 // Tests only: write NOW rather than in 150 ms, and read the file again the
 // way a freshly started process would.
 function _flushNow() {
-  clearTimeout(writeTimer);
-  fs.mkdirSync(config.dataDir, { recursive: true });
-  const tmp = FILE + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(state, null, 2));
-  fs.renameSync(tmp, FILE);
+  writeNow();
 }
 function _reload() {
   state = null;
@@ -210,6 +262,8 @@ function _reload() {
 
 module.exports = {
   _flushNow,
+  writeNow,
+  hookFlushOnExit,
   _reload,
   load,
   save,

@@ -151,7 +151,7 @@ function build() {
   if (agent && builtWith === memory.currentCheckpointer()) return agent;
   builtWith = memory.currentCheckpointer();
   agent = createAgent({
-    model: new ChatGoogleGenerativeAI({ model: config.agent.model, apiKey: config.gemini.apiKey, temperature: 0.2 }),
+    model: new ChatGoogleGenerativeAI({ model: config.agent.model, apiKey: config.gemini.apiKey, temperature: 0.2, maxRetries: config.agent.modelRetries }),
     // Finding a part by its description, the car first (founder, 6 Oct) —
     // the same search the customers' agent uses.
     tools: [desk, require('./tools/workflows').lookupVehicle, require('./tools/parts').findPart],
@@ -238,7 +238,10 @@ async function handle(bot, m) {
   const content = (note ? note + '\n' : '') + freshNote + String(m.body || '').trim();
   let out;
   try {
-    out = await build().invoke({ messages: [{ role: 'user', content }] }, { configurable: c, recursionLimit: STAFF_STEPS });
+    // The same deadline and the same shared limit as the customers' agent.
+    out = await require('../core/limiter').run('agent', config.agent.maxConcurrent, () =>
+      build().invoke({ messages: [{ role: 'user', content }] }, { configurable: c, recursionLimit: STAFF_STEPS, signal: AbortSignal.timeout(config.agent.turnTimeoutMs) }),
+    );
   } catch (e) {
     store.log('staff-agent', `${m.from} failed after ${c.run.calls} desk call(s): ` + String((e && e.message) || e).slice(0, 140));
     return { handled: false, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };

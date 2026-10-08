@@ -136,6 +136,9 @@ function build() {
       // the variation we want is in WHICH tool it picks, not in how creatively
       // it words a part number.
       temperature: 0.2,
+      // LangChain retries a failed call six times by default; with no
+      // deadline that held a chat for minutes (QA review, 7 Oct).
+      maxRetries: config.agent.modelRetries,
     }),
     tools: TOOLS,
     systemPrompt: SYSTEM + '\n\n' + toolIndex(TOOLS),
@@ -333,14 +336,19 @@ async function followUp({ bot, chatId, phone, note }) {
 // The last time the model could not run, and why (null once it runs again).
 let lastFailure = null;
 
-async function run(who, input, what) {
+async function run(who, input, what, opts = {}) {
   const started = Date.now();
   let out = null;
   try {
-    out = await build().invoke(input, configFor({ ...who }));
+    // ONE DEADLINE PER TURN, and only so many turns at once on this box
+    // (QA review, 7 Oct): no deadline existed, and every chat ran in parallel.
+    out = await require('../core/limiter').run('agent', config.agent.maxConcurrent, () =>
+      build().invoke(input, { ...configFor({ ...who }), signal: AbortSignal.timeout(config.agent.turnTimeoutMs) }),
+    );
   } catch (e) {
     const msg = String((e && e.message) || e);
     store.log('agent', what + ' failed: ' + msg.slice(0, 140));
+    require('../core/metrics').record('agent_turn', { chat: who.chatId, what, ms: Date.now() - started, outcome: /abort|timeout/i.test(msg) ? 'timeout' : 'failed' });
     // Why, kept: "the model could not run at all" (credits, quota, key) is a
     // different thing from one bad turn — customerBot tells the admins once
     // and answers greetings itself instead of sending each to a person.
@@ -358,7 +366,9 @@ async function run(who, input, what) {
 
   const stop = pausedAt(out);
   markPaused(who.chatId, Boolean(stop));
+  const metric = (outcome) => require('../core/metrics').record('agent_turn', { chat: who.chatId, what, ms: Date.now() - started, tools: calls.length, outcome });
   if (stop) {
+    metric('paused');
     store.log(
       'agent',
       `${who.chatId} ${Date.now() - started}ms, PAUSED for the specialist (#${stop.escalationId || '?'}), tools: ${calls.join(' > ') || 'none'}`,
@@ -386,93 +396,68 @@ async function run(who, input, what) {
   }
 
   store.log('agent', `${who.chatId} ${Date.now() - started}ms, tools: ${calls.length ? calls.join(' > ') : 'none'}`);
-  // EVERY PRICE IN THE REPLY CAME FROM A TOOL.
-  //
-  // The model writes every word now — tools hand it facts, not sentences — so
-  // it also writes the price. That is only safe if the price it writes is one
-  // the portal gave it. A figure found nowhere in what the tools returned (or
-  // in the live cart) is one it made up, rounded or multiplied: "5 x ₹310 =
-  // ₹1,550" is exactly the total the prompt forbids. Such a reply is not
-  // sent; the caller answers the old way instead, whose prices come straight
-  // from the portal. A guard like this can only lose a reply, never produce a
-  // wrong one.
-  const invented = inventedMoney(reply, messages, memory.cartNote(who.chatId));
-  if (invented.length) {
-    store.log('agent', `${who.chatId} reply NOT sent — it states ${invented.join(', ')}, which no tool gave it: "${reply.slice(0, 100)}"`);
-    require('./lessons').record('invented_money', who.chatId, reply, 'no tool gave ' + invented.join(', '));
-    return { handled: false, reply: null, paused: false };
-  }
-
-  // NOTHING IS "SENT FOR APPROVAL" UNLESS IT WAS. 25 Sep, live: the account
-  // form was still waiting for a shop photo when the reply said "request
-  // Sales Head (Jain sir) ke paas approval ke liye chali gayi hai" — no
-  // request existed, no approver had it, and the customer believed it was in
-  // hand. A reply that says so needs a tool, THIS turn, that returned a
-  // request: account_form done with a requestId, or an order sentForApproval.
-  if (claimsSentForApproval(reply) && !approvalThisTurn(messages)) {
-    store.log('agent', `${who.chatId} reply NOT sent — it says something went for approval, and no tool sent anything: "${reply.slice(0, 100)}"`);
-    require('./lessons').record('false_approval', who.chatId, reply, 'nothing was sent');
-    return { handled: false, reply: null, paused: false };
-  }
-
-  // AN ACCOUNT IS "UNDER APPROVAL" ONLY WHEN IT IS. 1 Oct, live: "Aapka
-  // account pehle se hi open ho chuka hai ji, request approval mein hai" and
-  // "Sales Head ki approval ke baad ... cart mein add kar dunga" — while the
-  // form still waited for the shop photo and nothing was filed.
-  if (claimsAccountPending(reply) && !approvalThisTurn(messages) && !accountFiled(who.chatId)) {
-    store.log('agent', `${who.chatId} reply NOT sent — it says their account is under approval, and none is: "${reply.slice(0, 100)}"`);
-    require('./lessons').record('account_pending', who.chatId, reply, 'no request was filed');
-    return { handled: false, reply: null, paused: false };
-  }
-
-  // AN ACCOUNT IS OPEN ONLY WHEN IT IS (3 Oct, live, Arun Sir: "Account ban
-  // gaya hai sir" for GUPTA MOTOR PARTS — the form had timed out, nothing was
-  // filed, nothing created, and two days later the customer was still not on
-  // the portal). Blocked unless a tool in this turn opened the account or found
-  // it already open; the caller then answers for itself, truthfully.
-  if (claimsAccountCreated(reply) && !accountExistsInContext(messages)) {
-    store.log('agent', `${who.chatId} reply NOT sent — it says an account is created, and no tool created or found one: "${reply.slice(0, 100)}"`);
-    require('./lessons').record('account_created', who.chatId, reply, 'no tool created or found an account');
-    return { handled: false, reply: null, paused: false };
-  }
-
-  // A PERSON IS CHECKING ONLY WHEN ONE IS (3 Oct, from the live log: ~40
-  // "senior se confirm karke batata hoon" / "sales team ko bhej di, call kar
-  // lenge" that nobody was ever asked, and nobody came back to). A real
-  // question pauses the agent and never reaches here; so this reply is only
-  // true when a question for this chat is already open. Otherwise it is not
-  // sent - and the caller then does ask a person, which makes it true.
-  if (claimsHandoff(reply) && !handoffThisTurn(messages) && !openQuestionFor(who.chatId)) {
-    store.log('agent', `${who.chatId} reply NOT sent — it says a person will check, and nobody was asked: "${reply.slice(0, 100)}"`);
-    require('./lessons').record('false_handoff', who.chatId, reply, 'nobody was asked');
-    return { handled: false, reply: null, paused: false };
-  }
-
-  // AN ORDER IS PLACED ONLY WHEN A TOOL PLACED IT (25 Sep, live: "Order place
-  // ho gaya hai ji. Yeh headlight 7 din mein aa jayegi" - it sat in the cart
-  // and the order was later rejected).
-  if (claimsOrderPlaced(reply) && !orderPlacedInContext(messages)) {
-    store.log('agent', `${who.chatId} reply NOT sent — it says an order was placed, and no tool placed one: "${reply.slice(0, 100)}"`);
-    require('./lessons').record('false_order', who.chatId, reply, 'no order was placed');
-    return { handled: false, reply: null, paused: false };
-  }
-
-  // EVERY REQUEST ID IN THE REPLY IS A REAL ONE. 1 Oct, live: "request
-  // approval mein hai (Request ID: ACQ-84920)" — no such request, and no id
-  // of that shape exists anywhere in the system. An id a tool returned, or
-  // one this chat really has with the Sales Head, is fine; any other is
-  // made up, and the reply is not sent.
-  const fakeIds = inventedIds(reply, messages, who.chatId);
-  if (fakeIds.length) {
-    store.log('agent', `${who.chatId} reply NOT sent — it gives ${fakeIds.join(', ')}, which no tool gave it: "${reply.slice(0, 100)}"`);
-    require('./lessons').record('invented_id', who.chatId, reply, fakeIds.join(', ') + ' does not exist');
+  // THE REPLY IS CHECKED BEFORE IT IS SENT (see firstViolation). A reply
+  // that fails gets ONE rewrite, told exactly what was wrong (QA review,
+  // 7 Oct: every trip used to end in a fixed line or a person); the rewrite
+  // is checked the same way, and a second failure falls back as before.
+  const bad = firstViolation(reply, messages, who.chatId);
+  if (bad) {
+    metric('guard:' + bad.kind);
+    store.log('agent', `${who.chatId} reply NOT sent — ${bad.log}: "${reply.slice(0, 100)}"`);
+    require('./lessons').record(bad.kind, who.chatId, reply, bad.lesson);
+    if (config.agent.repair && !opts.repaired) {
+      const note = `${REPAIR_MARK} your last reply was NOT sent to the customer, because ${bad.fix}. Write the reply to them again, correctly — they have not seen the one that was stopped. Do not mention this note.]`;
+      const again = await run(who, { messages: [{ role: 'user', content: note }] }, what + ' (rewrite)', { repaired: true });
+      store.log('agent', `${who.chatId} rewrite after ${bad.kind}: ${again.handled ? (again.paused ? 'paused for the specialist' : 'sent') : 'failed again — fallback answers'}`);
+      return again;
+    }
     return { handled: false, reply: null, paused: false };
   }
 
   // "(no reply)": the model decided there is nothing to say — a reaction taken
   // back, a sticker after the deal. Handled, and nothing is sent.
-  if (/^\(?\s*no reply\s*\)?\.?$/i.test(reply)) return { handled: true, reply: null, paused: false };
+  if (/^\(?\s*no reply\s*\)?\.?$/i.test(reply)) {
+    metric('silent');
+    return { handled: true, reply: null, paused: false };
+  }
+  metric(reply ? 'replied' : 'silent');
   return { handled: true, reply: reply || null, paused: false };
+}
+
+// The note a rewrite starts with. It is not the customer speaking: the turn
+// it belongs to began with their last real message (see thisTurnStart).
+const REPAIR_MARK = '[Check before sending:';
+const isRepairNote = (m) => (m.getType ? m.getType() : '') === 'human' && textOf(m).startsWith(REPAIR_MARK);
+
+// EVERY REPLY, CHECKED. -> null, or { kind, log, lesson, fix } for the first
+// thing wrong: a price, a request or an id no tool gave; something "sent for
+// approval", "under approval", "created", "with a person" or "placed" that is
+// not. A guard like these can only lose a reply, never produce a wrong one.
+function firstViolation(reply, messages, chatId) {
+  // 25 Sep: "5 x ₹310 = ₹1,550" — a total the prompt forbids, from no tool.
+  const invented = inventedMoney(reply, messages, memory.cartNote(chatId));
+  if (invented.length)
+    return { kind: 'invented_money', log: `it states ${invented.join(', ')}, which no tool gave it`, lesson: 'no tool gave ' + invented.join(', '), fix: `it states ${invented.join(', ')} — a figure no tool gave you. Quote prices exactly as the tools returned them, never a total or a sum you worked out` };
+  // 25 Sep: "request Sales Head ke paas approval ke liye chali gayi hai" — nothing was filed.
+  if (claimsSentForApproval(reply) && !approvalThisTurn(messages))
+    return { kind: 'false_approval', log: 'it says something went for approval, and no tool sent anything', lesson: 'nothing was sent', fix: 'it says something was sent for approval, and nothing was. Say that only after a tool has really sent it' };
+  // 1 Oct: "request approval mein hai" while the form still waited for a photo.
+  if (claimsAccountPending(reply) && !approvalThisTurn(messages) && !accountFiled(chatId))
+    return { kind: 'account_pending', log: 'it says their account is under approval, and none is', lesson: 'no request was filed', fix: 'it says their account is under approval, and no request was filed. Say only what the account form tool reported' };
+  // 3 Oct: "Account ban gaya hai sir" — nothing was created.
+  if (claimsAccountCreated(reply) && !accountExistsInContext(messages))
+    return { kind: 'account_created', log: 'it says an account is created, and no tool created or found one', lesson: 'no tool created or found an account', fix: 'it says an account was created, and no tool created or found one' };
+  // 3 Oct: ~40 "senior se confirm karke batata hoon" that nobody was asked.
+  if (claimsHandoff(reply) && !handoffThisTurn(messages) && !openQuestionFor(chatId))
+    return { kind: 'false_handoff', log: 'it says a person will check, and nobody was asked', lesson: 'nobody was asked', fix: 'it says a person will check, and nobody was asked. Answer from what the tools gave you, or call ask_a_person if a person really must check' };
+  // 25 Sep: "Order place ho gaya hai ji" — it sat in the cart.
+  if (claimsOrderPlaced(reply) && !orderPlacedInContext(messages))
+    return { kind: 'false_order', log: 'it says an order was placed, and no tool placed one', lesson: 'no order was placed', fix: 'it says an order was placed, and no tool placed one. An order is placed only by confirm_order, after their clear yes' };
+  // 1 Oct: "(Request ID: ACQ-84920)" — no such request, no such shape.
+  const fakeIds = inventedIds(reply, messages, chatId);
+  if (fakeIds.length)
+    return { kind: 'invented_id', log: `it gives ${fakeIds.join(', ')}, which no tool gave it`, lesson: fakeIds.join(', ') + ' does not exist', fix: `it gives ${fakeIds.join(', ')} — an id no tool gave you. Never make up a request or order number` };
+  return null;
 }
 
 // "approval ke liye bhej diya", "request Sales Head ke paas chali gayi",
@@ -488,7 +473,7 @@ function approvalThisTurn(messages) {
   const list = messages || [];
   let start = 0;
   for (let i = list.length - 1; i >= 0; i--) {
-    if ((list[i].getType ? list[i].getType() : '') === 'human') {
+    if ((list[i].getType ? list[i].getType() : '') === 'human' && !isRepairNote(list[i])) {
       start = i + 1;
       break;
     }
@@ -541,7 +526,7 @@ function toolsThisTurn(messages) {
   const list = messages || [];
   let start = 0;
   for (let i = list.length - 1; i >= 0; i--) {
-    if ((list[i].getType ? list[i].getType() : '') === 'human') {
+    if ((list[i].getType ? list[i].getType() : '') === 'human' && !isRepairNote(list[i])) {
       start = i + 1;
       break;
     }
@@ -645,4 +630,4 @@ function textOf(msg) {
 
 const isGreetingOnly = (text) => GREETING_ONLY.test(String(text || ''));
 
-module.exports = { handle, resume, followUp, warmUp, enabled, isGreetingOnly, lastFailure: () => lastFailure, TOOLS, _toolIndex: toolIndex, _threadOf: threadOf, _freshOnGreeting: freshOnGreeting, _markPaused: markPaused, _sessions: sessions, _build: build, _inventedMoney: inventedMoney, _claimsSentForApproval: claimsSentForApproval, _approvalThisTurn: approvalThisTurn, _inventedIds: inventedIds, _claimsAccountPending: claimsAccountPending, _claimsAccountCreated: claimsAccountCreated, _claimsHandoff: claimsHandoff, _claimsOrderPlaced: claimsOrderPlaced, _orderPlacedInContext: orderPlacedInContext };
+module.exports = { handle, resume, followUp, warmUp, enabled, isGreetingOnly, lastFailure: () => lastFailure, TOOLS, _toolIndex: toolIndex, _threadOf: threadOf, _freshOnGreeting: freshOnGreeting, _markPaused: markPaused, _sessions: sessions, _build: build, _inventedMoney: inventedMoney, _claimsSentForApproval: claimsSentForApproval, _approvalThisTurn: approvalThisTurn, _inventedIds: inventedIds, _claimsAccountPending: claimsAccountPending, _claimsAccountCreated: claimsAccountCreated, _claimsHandoff: claimsHandoff, _claimsOrderPlaced: claimsOrderPlaced, _orderPlacedInContext: orderPlacedInContext, _firstViolation: firstViolation, _run: run, REPAIR_MARK, _setAgentForTests: (a) => { agent = a; builtWith = a ? memory.currentCheckpointer() : null; } };

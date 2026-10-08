@@ -339,9 +339,17 @@ async function api(method, urlPath, body, retry = true, as = 'sales', timeoutMs 
   // rather than the password.
   await ensureToken(as);
 
-  const ck = cacheKey(method, urlPath, body);
+  // ONLY READS ARE CACHED (QA review, 7 Oct): every answer was kept and
+  // replayed when the portal could not be reached — an order confirm, an
+  // account create, a discount rule included — so a write that never happened
+  // could come back as "done". Reads: GET, and the POSTs that only look
+  // (analyze, commercial-analyze, searches). Keyed by who asked, too.
+  const readOnly = method === 'GET' || /\/(?:PUSH_ORDER\/)?(?:commercial-)?analyze|\/search/i.test(urlPath);
+  const ck = readOnly ? as + '|' + cacheKey(method, urlPath, body) : null;
 
   let res;
+  const t0 = Date.now();
+  const measure = (ok, status) => require('../core/metrics').record('portal', { method, path: String(urlPath).split('?')[0].replace(/\/\d+(?=\/|$)/g, '/:id').slice(0, 80), ms: Date.now() - t0, ok, status });
   try {
     // A full URL is used as it is: a few portal routes sit outside /api/v1
     // (GET /api/orders/track/{id}).
@@ -355,8 +363,9 @@ async function api(method, urlPath, body, retry = true, as = 'sales', timeoutMs 
       signal: AbortSignal.timeout(timeoutMs || dp.timeoutMs),
     });
   } catch (fetchErr) {
+    measure(false, /abort|timeout/i.test(String(fetchErr && fetchErr.message)) ? 'timeout' : 'network');
     // Network error during a token refresh window — serve from cache if warm.
-    const cached = cacheGet(ck);
+    const cached = ck ? cacheGet(ck) : undefined;
     if (cached !== undefined) {
       store.log('portal', `api ${method} ${urlPath} fetch failed, serving from cache: ${String(fetchErr.message || fetchErr).slice(0, 100)}`);
       return cached;
@@ -374,6 +383,7 @@ async function api(method, urlPath, body, retry = true, as = 'sales', timeoutMs 
     s.expiresAt = 0;
     return api(method, urlPath, body, false, as, timeoutMs);
   }
+  measure(res.ok, res.status);
   if (!res.ok) {
     const text = await res.text().catch(() => '');
     let parsed = null;
@@ -386,8 +396,8 @@ async function api(method, urlPath, body, retry = true, as = 'sales', timeoutMs 
   }
 
   const data = await res.json();
-  // ---- Cache the successful response ----
-  cacheSet(ck, data);
+  // ---- Cache the successful response (reads only) ----
+  if (ck) cacheSet(ck, data);
   return data;
 }
 

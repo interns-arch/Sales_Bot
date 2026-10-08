@@ -182,6 +182,10 @@ process.on('uncaughtException', (err) => {
   process.exit(1);
 });
 
+// A deploy stops the container with SIGTERM: what is waiting to be saved is
+// written first (store.hookFlushOnExit; QA review, 7 Oct).
+store.hookFlushOnExit();
+
 main().catch((e) => {
   console.error('fatal:', e);
   process.exit(1);

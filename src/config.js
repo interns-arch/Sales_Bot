@@ -568,6 +568,18 @@ const config = {
     // A runaway loop costs money and makes a customer wait. Measured: a
     // normal part-and-price turn is 2 to 4 tool calls.
     maxToolCalls: parseInt(process.env.AGENT_MAX_TOOL_CALLS || '10', 10),
+    // RELIABILITY (QA review, 7 Oct). One turn may not run longer than this —
+    // there was no deadline, and LangChain retries a model call six times.
+    turnTimeoutMs: parseInt(process.env.AGENT_TURN_TIMEOUT_MS || '60000', 10),
+    modelRetries: parseInt(process.env.AGENT_MODEL_RETRIES || '2', 10),
+    // How many agent turns (customer + staff) run at once on this box; the
+    // rest wait their turn (each chat already runs one at a time).
+    maxConcurrent: parseInt(process.env.AGENT_MAX_CONCURRENT || '6', 10),
+    // A turn still running after this gets one "ek minute" line (customers).
+    holdingAfterMs: parseInt(process.env.AGENT_HOLDING_AFTER_MS || '15000', 10),
+    // A reply a guard stopped gets ONE rewrite with the reason, before the
+    // fixed fallback answers.
+    repair: String(process.env.AGENT_REPAIR || 'true').toLowerCase() !== 'false',
 
     // THE CONTEXT — a running summary, and the last K messages word for word.
     // The thread itself keeps everything; this only decides what is SENT. See

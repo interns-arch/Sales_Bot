@@ -9428,6 +9428,95 @@ async function main() {
     check('a customer hears it politely, sent to their sales agent', /sales agent|sales team/i.test(ct.answer((en, hi) => hi || en)), ct.answer((en, hi) => hi || en));
   }
 
+  // 7 Oct, Phase 1 of the QA review: safety and reliability.
+  console.log('\n[108] Phase 1: a cap on parallel turns, a deadline, one rewrite after a guard, no silent crash, saved under load');
+  {
+    // ---- only N at once, the rest wait their turn
+    const limiter = require('../src/core/limiter');
+    let now = 0;
+    let peak = 0;
+    const done = [];
+    await Promise.all(
+      [1, 2, 3, 4, 5].map((i) =>
+        limiter.run('qa108', 2, async () => {
+          now++;
+          peak = Math.max(peak, now);
+          await new Promise((r) => setTimeout(r, 30));
+          now--;
+          done.push(i);
+        }),
+      ),
+    );
+    check('no more than the limit run at once, and every one runs, in order', peak === 2 && done.join(',') === '1,2,3,4,5', JSON.stringify({ peak, done }));
+
+    // ---- the agent: a rewrite after a guard, and a deadline
+    const agent108 = require('../src/agent');
+    const msg = (type, content, extra = {}) => ({ getType: () => type, content, ...extra });
+    const calls = [];
+    const scripted = (replies) => ({
+      async invoke(input, cfg) {
+        calls.push({ input, cfg });
+        const said = input && input.messages ? input.messages[0].content : '';
+        const r = replies.shift();
+        return { messages: [msg('human', 'rate batao 16510M65L10'), msg('tool', '{"parts":[{"partNo":"16510M65L10","price":"Rs.246"}]}', { name: 'check_stock_and_price' }), ...(said.startsWith(agent108.REPAIR_MARK) ? [msg('ai', 'old'), msg('human', said)] : []), msg('ai', r)] };
+      },
+    });
+    const who = { bot: customer, chatId: 'sim-919000001081', phone: '919000001081', customer: null };
+    agent108._setAgentForTests(scripted(['16510M65L10 — 5 pc ka total ₹9,999 hoga ji', '16510M65L10 — ₹246 per piece ji, kitne chahiye?']));
+    const fixed = await agent108._run(who, { messages: [{ role: 'user', content: 'rate batao 16510M65L10' }] }, 'turn');
+    check('a reply with a price no tool gave is NOT sent — the model rewrites it once, told why', fixed.handled === true && /₹246/.test(fixed.reply || '') && !/9,999/.test(fixed.reply || ''), JSON.stringify(fixed));
+    check('...the rewrite note names the problem and is not the customer speaking', calls.length === 2 && String(calls[1].input.messages[0].content).startsWith(agent108.REPAIR_MARK) && /9,?999/.test(calls[1].input.messages[0].content));
+    calls.length = 0;
+    agent108._setAgentForTests(scripted(['total ₹9,999 ji', 'phir bhi total ₹8,888 ji']));
+    const twice = await agent108._run(who, { messages: [{ role: 'user', content: 'rate batao' }] }, 'turn');
+    check('a rewrite that is still wrong is not sent either — one rewrite only, then the fallback', twice.handled === false && calls.length === 2);
+    const wasTimeout = config.agent.turnTimeoutMs;
+    config.agent.turnTimeoutMs = 60;
+    agent108._setAgentForTests({ invoke: (input, cfg) => new Promise((ok, no) => cfg.signal.addEventListener('abort', () => no(new Error('This operation was aborted')))) });
+    const t0 = Date.now();
+    const slow = await agent108._run(who, { messages: [{ role: 'user', content: 'hello' }] }, 'turn');
+    check('a turn past its deadline is stopped, not left hanging', slow.handled === false && Date.now() - t0 < 2000, String(Date.now() - t0) + 'ms');
+    config.agent.turnTimeoutMs = wasTimeout;
+    agent108._setAgentForTests(null);
+    const m108 = require('../src/core/metrics').summary(1);
+    check('every turn is measured: replied, guarded, timed out', m108.agentTurns.n >= 4 && m108.agentTurns.outcomes.timeout >= 1 && m108.agentTurns.outcomes['guard:invented_money'] >= 2 && m108.agentTurns.outcomes.replied >= 1, JSON.stringify(m108.agentTurns));
+
+    // ---- a message the bot crashes on is never silence
+    const { CloudTransport } = require('../src/wa/cloudTransport');
+    const ct = new CloudTransport('customer', 'Customer Bot');
+    const sent108 = [];
+    ct.sendText = async (to, text) => {
+      sent108.push({ to, text });
+      return 'wamid.c108';
+    };
+    const adminsWas = config.adminNumbers;
+    config.adminNumbers = ['919000001089'];
+    await ct._crashed({ from: '919000001082', chatId: '919000001082@cloud' }, new Error('boom'));
+    await ct._crashed({ from: '919000001083', chatId: '919000001083@cloud' }, new Error('boom again'));
+    config.adminNumbers = adminsWas;
+    check('a message the bot failed on gets an honest line back', sent108.some((s) => s.to === '919000001082' && /technical dikkat/.test(s.text)), JSON.stringify(sent108));
+    check('...and the admins are told — once, not for every failure', sent108.filter((s) => s.to === '919000001089').length === 1 && /boom/.test(sent108.find((s) => s.to === '919000001089').text));
+
+    // ---- saved even while changes keep coming
+    const stateFile = require('path').join(config.dataDir, 'state.json');
+    try {
+      require('fs').unlinkSync(stateFile);
+    } catch (_) {
+      /* not there yet */
+    }
+    for (let i = 0; i < 50; i++) {
+      store.load().seq.qa108 = i;
+      store.save();
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    check('state.json is written within seconds even when changes never pause', require('fs').existsSync(stateFile) && JSON.parse(require('fs').readFileSync(stateFile, 'utf8')).seq.qa108 >= 1);
+    check('...and the log goes to a daily file too', require('fs').existsSync(require('path').join(config.dataDir, 'logs')));
+
+    // ---- the 24-hour window survives a restart
+    require('../src/core/escalation').noteInbound('919000001084');
+    check('who wrote to us, and when, is kept in saved state — not lost on a restart', Boolean(require('../src/core/chatState').slot('wa.lastInbound').get('919000001084')));
+  }
+
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

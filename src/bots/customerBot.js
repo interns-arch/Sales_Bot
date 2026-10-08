@@ -4936,20 +4936,36 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     if (m.groupId && who && who.found && who.name) require('../core/groupChat').noteName(m.chatId, who.name);
     // Their observed habits, ready for the agent's prompt (core/behavior).
     await require('../core/behavior').profile.warm({ phone: m.from, accountId: who && who.found ? who.buyerId : null });
-    const res = await agent.handle({
-      bot: this,
-      chatId: m.chatId,
-      phone: m.from,
-      customer: who && who.found ? who : null,
-      // The words WITH what WhatsApp said about them — a swipe-reply and what
-      // it quoted, a caption, a reaction, an edit — what an attachment
-      // contained, and anything said in the chat since the agent last spoke
-      // (agent/incoming).
-      text: incoming.forAgent(m, { text, quoted: (id) => quotedMsg(m.chatId, id), before: m.receivedAt, attachment }),
-      // The message itself, for the tools that need more than its words: the
-      // account form takes a shop photo or a dropped pin straight from it.
-      message: m,
-    });
+    // A LONG TURN IS NOT SILENCE (QA review, 7 Oct): WhatsApp's typing dots
+    // last 25 s, so they are kept up; and a turn still running after
+    // holdingAfterMs gets one natural "ek minute" — a hunt on the web can take
+    // most of a minute.
+    const typing = this.transport.sendTyping && m.id ? setInterval(() => Promise.resolve(this.transport.sendTyping(m.id)).catch(() => {}), 20000) : null;
+    const holdMs = config.agent.holdingAfterMs;
+    const hold = holdMs > 0 ? setTimeout(() => {
+      store.log(this.key, `${m.chatId}: still working after ${Math.round(holdMs / 1000)}s — "one moment" sent`);
+      Promise.resolve(reply(t('One moment — checking this for you.', 'Ek minute ji, check kar raha hoon.'))).catch(() => {});
+    }, holdMs) : null;
+    let res;
+    try {
+      res = await agent.handle({
+        bot: this,
+        chatId: m.chatId,
+        phone: m.from,
+        customer: who && who.found ? who : null,
+        // The words WITH what WhatsApp said about them — a swipe-reply and what
+        // it quoted, a caption, a reaction, an edit — what an attachment
+        // contained, and anything said in the chat since the agent last spoke
+        // (agent/incoming).
+        text: incoming.forAgent(m, { text, quoted: (id) => quotedMsg(m.chatId, id), before: m.receivedAt, attachment }),
+        // The message itself, for the tools that need more than its words: the
+        // account form takes a shop photo or a dropped pin straight from it.
+        message: m,
+      });
+    } finally {
+      if (typing) clearInterval(typing);
+      if (hold) clearTimeout(hold);
+    }
     if (!res.handled) return null;
 
     let out = true;
@@ -4969,6 +4985,9 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     } else if (res.reply) {
       out = await reply(res.reply);
     }
+    // How long they waited, message to answer (core/metrics).
+    const since = Number(m.sentAt) || Number(m.receivedAt) || null;
+    if (since) require('../core/metrics').record('reply', { chat: m.chatId, ms: Date.now() - since, paused: Boolean(res.paused) });
     // Everything up to and including this reply is in the agent's own memory
     // now; the next catch-up starts after it.
     incoming.markSeen(m.chatId);

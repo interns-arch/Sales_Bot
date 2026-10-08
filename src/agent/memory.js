@@ -186,6 +186,8 @@ function textOf(msg) {
 function render(msg) {
   const type = typeOf(msg);
   const text = textOf(msg).replace(/\s+/g, ' ').trim();
+  // A rewrite note (agent/index REPAIR_MARK) is ours, not the customer's.
+  if (type === 'human' && text.startsWith('[Check before sending:')) return '(a reply was stopped by a check and rewritten)';
   if (type === 'human') return 'Customer: ' + text.slice(0, 600);
   if (type === 'tool') return `(${msg.name || 'tool'} returned: ${text.slice(0, 220)})`;
   if (type === 'ai') {

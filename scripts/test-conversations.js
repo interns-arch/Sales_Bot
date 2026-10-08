@@ -85,11 +85,11 @@ const CONVOS = [
     ],
   },
   {
-    name: 'English customer, out-of-stock part',
+    name: 'English customer, out-of-stock part — answered in Hinglish (always Hinglish, 8 Oct)',
     from: '919800010003',
     turns: [
-      { say: 'Do you have 13780M68P01 air filter?', expect: (r) => !/\b(hai|kya|aap|chahiye)\b/i.test(r), why: 'answered an English question in Hinglish' },
-      { say: 'When will it come?', expect: (r) => /day|eta|order|week/i.test(r), why: 'no ETA answer' },
+      { say: 'Do you have 13780M68P01 air filter?', expect: (r) => /\b(hai|hain|nahi|chahiye|aayega|jayega|ji)\b/i.test(r), why: 'answered in English, not Hinglish' },
+      { say: 'When will it come?', expect: (r) => /din|day|eta|hafte/i.test(r) && /\b(ji|mein|jayega|aayega|hai)\b/i.test(r), why: 'no ETA, or not in Hinglish' },
     ],
   },
   {

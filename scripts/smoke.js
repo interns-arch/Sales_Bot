@@ -48,7 +48,10 @@ process.env.SHOPIFY_ADMIN_TOKEN = '';
 // actually returned for scripts/fixtures/test_order.png. The suite is about
 // what the bot does with the lines, not about who read them off the picture.
 process.env.ORDER_CONFIRM_ENABLED = 'true'; // mock portal — safe to punch here
-process.env.PHOTO_ALBUM_WAIT_MS = '0'; // each photo answered at once; the album has its own test
+process.env.PHOTO_ALBUM_WAIT_MS = '0';
+// This suite tests replies in both languages; the live default — always
+// Hinglish (founder, 8 Oct) — is tested in its own section.
+process.env.ALWAYS_HINGLISH = 'false'; // each photo answered at once; the album has its own test
 
 const path = require('path');
 const fs = require('fs');
@@ -9737,6 +9740,31 @@ async function main() {
     check('the dashboard still shows the archived placed order', (dash.orders || []).some((o) => o.id === 'ORD-A1111' && o.status === 'placed'), JSON.stringify((dash.orders || []).map((o) => o.id).slice(0, 12)));
     const again = await arch.run();
     check('running it again moves nothing twice', again.moved === 0);
+  }
+
+  // 8 Oct, founder: "bot always talk in hinglish".
+  console.log('\n[112] always Hinglish: every reply in Hinglish, whatever they wrote in');
+  {
+    const was112 = process.env.ALWAYS_HINGLISH;
+    process.env.ALWAYS_HINGLISH = 'true';
+    try {
+      const lang112 = require('../src/core/lang');
+      lang112.note('sim-919000001121', 'Please send me the price of this part');
+      check('an English-writing chat still gets the Hinglish side of every fixed reply', lang112.of('sim-919000001121') === 'hi' && lang112.for('sim-919000001121')('Removed.', 'Hata diya.') === 'Hata diya.');
+      const ASK = '919000001122';
+      customer.transport.outbox.length = 0;
+      await customer.transport.injectIncoming({ id: 'wamid.h112', from: ASK, chatId: 'sim-' + ASK, isGroup: false, body: 'Please increase my credit days to 30', mediaType: 'text' });
+      const got = customer.transport.outbox.filter((o) => String(o.to).includes(ASK)).map((o) => o.text || '').join('\n');
+      check('...an English question is answered in Hinglish', /hamesha 1|1 hi fix/.test(got) && !/cannot be changed/.test(got), got);
+      // The prompt, built at load, under the default.
+      delete require.cache[require.resolve('../src/agent/prompt')];
+      const p112 = require('../src/agent/prompt');
+      check("the agent's instructions say Hinglish always, never English or Devanagari", /ALWAYS HINGLISH/.test(p112.SYSTEM) && /Never a reply wholly in English, never Devanagari/.test(p112.SYSTEM) && !/your reply is entirely in English/.test(p112.SYSTEM));
+    } finally {
+      if (was112 === undefined) delete process.env.ALWAYS_HINGLISH;
+      else process.env.ALWAYS_HINGLISH = was112;
+      delete require.cache[require.resolve('../src/agent/prompt')];
+    }
   }
 
   console.log(

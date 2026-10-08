@@ -63,8 +63,10 @@ const GROUPS = [
   ['bulb', 'globe'],
   ['wagon r', 'wagonr', 'wagnor', 'wagnar'],
   ['dzire', 'desire', 'dezire'],
-  ['clutch disc', 'clutch plate'],
-  ['clutch cover', 'pressure plate'],
+  // The first name is the catalogue's (8 Oct, live: "Disc plate 66r" —
+  // 22400M66R00 is "Clutch Plate", and "disc" + "plate" matched nothing).
+  ['clutch plate', 'disc plate', 'disk plate', 'clutch disc', 'clutch disk', 'disc clutch', 'clutch plat'],
+  ['pressure plate', 'clutch cover', 'pressure plat', 'cover assy'],
   ['pad', 'pads', 'brake pad', 'disc pad'],
   ['belt', 'patta', 'patti'],
   ['seal', 'oil seal'],

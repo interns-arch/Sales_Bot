@@ -9538,6 +9538,8 @@ async function main() {
       // ---- "68p ka radiator"
       check('"68p" is read as the model code M68P; "12v" and "10 pcs" are not codes', words109.modelCodeIn('68p ka radiator') === 'M68P' && !words109.modelCodeIn('12v bulb') && !words109.modelCodeIn('10 pcs radiator'));
       check('a model code names the car — no "which car?"', require('../src/core/vehicle').namesACar('68p ka radiator'));
+      // 8 Oct, live: "Disc plate 66r original" was offered Toyota and VW plates.
+      check('"disc plate" is the catalogue name "clutch plate"', words109.inCatalogueWords('Disc plate 66r original') === 'clutch plate 66r original');
       partsIdx.enabled = () => true;
       partsIdx.recall = async () => null;
       partsIdx.find = async () => null;

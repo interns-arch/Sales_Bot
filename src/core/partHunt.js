@@ -180,7 +180,11 @@ async function ourSources(phrase, vehicle) {
     if (fit2.length) return many(fit2, 'portal catalogue, in its own words');
   }
   for (const r of rows.slice(0, 5)) if (!close.some((c) => c.partNo === r.partNo)) close.push({ partNo: r.partNo, name: r.name || null, how: 'portal catalogue, a near match' });
-  return { confidence: 'none', candidates: [], close: close.slice(0, 5) };
+  // A MODEL CODE THEY GAVE IS NOT OPTIONAL (8 Oct, live: "Disc plate 66r"
+  // was offered Toyota and VW plates). A near match must carry it.
+  const code = require('./partWords').modelCodeIn(phrase);
+  const near = code ? close.filter((c) => normNo(c.partNo).includes(code)) : close;
+  return { confidence: 'none', candidates: [], close: near.slice(0, 5) };
 }
 
 // Does this catalogue row's name fit what was asked? At least 60% of the

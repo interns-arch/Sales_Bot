@@ -289,8 +289,9 @@ async function byModelCode(phrase, opts = {}) {
   const code = words.modelCodeIn(phrase);
   if (!code) return null;
   const partish = require('../partish');
+  // In the catalogue's own words first: "disc plate" is its "clutch plate".
   const partWords = require('../availability')
-    .distinctiveWords(phrase)
+    .distinctiveWords(words.inCatalogueWords(phrase))
     .filter((w) => !words.modelCodeIn(w) && !partish.isCarWord(w) && !partish.isFiller(w) && !partish.isYear(w));
   if (!partWords.length) return null; // a car with no part named: "which part?"
   const params = ['^[0-9]{5}' + code];

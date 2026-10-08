@@ -10155,6 +10155,16 @@ async function main() {
       portal.setMockStock([]);
     }
   }
+  // 8 Oct, live, Alam: "544569100110C7 x10 — Rs.1202" read as ten for 1202.
+  console.log('\n[124] more than one piece: the price per piece and the line total');
+  {
+    const av = require('../src/core/availability');
+    check('x10 at Rs.1202 says /pc and the total', av.priceOf({ qty: 10, rate: 1202, mrp: 1500, discountPercent: 20, pricedForCustomer: true }) === ' — Rs.1202/pc (MRP Rs.1500 - 20% discount) · 10 pcs = Rs.12,020');
+    check('one piece is unchanged', av.priceOf({ qty: 1, rate: 1202, mrp: 1500, discountPercent: 20, pricedForCustomer: true }) === ' — Rs.1202 (MRP Rs.1500 - 20% discount)');
+    check('MRP only, x3: per piece and total', av.priceOf({ qty: 3, mrp: 500 }) === ' — MRP Rs.500/pc · 3 pcs = Rs.1,500');
+    check('the grouped list shows the total too', /→ \*₹1,202\*\/pc · total \*₹12,020\*/.test(av.groupedList([{ partNo: 'X1', qty: 10, rate: 1202, mrp: 1500, discountPercent: 20, pricedForCustomer: true, source: 'portal' }], 'x').text));
+    check('the staff agent may repeat the desk\'s total', require('../src/agent/staff')._inventedFigure('544569100110C7 x10 — Rs.1202/pc · 10 pcs = Rs.12,020', ['544569100110C7 x10 — Rs.1202/pc (MRP Rs.1500 - 20% discount) · 10 pcs = Rs.12,020 - hai'], 'x') === null);
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

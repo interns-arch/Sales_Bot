@@ -405,6 +405,11 @@ function priceOf(line) {
   const money = (n) => 'Rs.' + Math.round(Number(n));
   const rate = Number(line.rate);
   const mrp = Number(line.mrp);
+  // MORE THAN ONE PIECE: the rate is per piece, and the line's total is said
+  // (8 Oct, live, Alam: "544569100110C7 x10 — Rs.1202" read as ten for 1202).
+  const qty = Math.max(1, Math.floor(Number(line.qty) || 1));
+  const each = (n) => (qty > 1 ? `${money(n)}/pc` : money(n));
+  const total = (n) => (qty > 1 ? ` · ${qty} pcs = Rs.${Math.round(Number(n) * qty).toLocaleString('en-IN')}` : '');
   if (line.pricedForCustomer && Number.isFinite(rate) && rate > 0) {
     // Their approved discount, shown as what it is: MRP, the % off, and the
     // price after it. (That GST is inside MRP is said by the agent from the
@@ -412,11 +417,11 @@ function priceOf(line) {
     // analysis's own wording, and an availability answer must not read as one.)
     const pct = Number(line.discountPercent);
     if (Number.isFinite(mrp) && mrp > rate) {
-      return pct > 0 ? ` — ${money(rate)} (MRP ${money(mrp)} - ${pct}% discount)` : ` — ${money(rate)} (MRP ${money(mrp)})`;
+      return (pct > 0 ? ` — ${each(rate)} (MRP ${money(mrp)} - ${pct}% discount)` : ` — ${each(rate)} (MRP ${money(mrp)})`) + total(rate);
     }
-    return ` — ${money(rate)}`;
+    return ` — ${each(rate)}` + total(rate);
   }
-  if (Number.isFinite(mrp) && mrp > 0) return ` — MRP ${money(mrp)}`;
+  if (Number.isFinite(mrp) && mrp > 0) return ` — MRP ${each(mrp)}` + total(mrp);
   return '';
 }
 
@@ -499,10 +504,15 @@ function moneyLine(line, t) {
   const mrp = Number(line.mrp);
   const pct = Number(line.discountPercent);
   const bits = [];
+  // More than one piece: per piece, and the line's total (8 Oct, live, Alam).
+  const qty = Math.max(1, Math.floor(Number(line.qty) || 1));
+  const pc = qty > 1 ? '/pc' : '';
+  const total = (n) => (qty > 1 ? [`total *${rupees(Number(n) * qty)}*`] : []);
   if (line.pricedForCustomer && Number.isFinite(rate) && rate > 0) {
-    if (Number.isFinite(mrp) && mrp > rate) bits.push(`MRP ${rupees(mrp)}`, ...(pct > 0 ? [`${pct}% off → *${rupees(rate)}*`] : [`*${rupees(rate)}*`]));
-    else bits.push(`*${rupees(rate)}*`);
-  } else if (Number.isFinite(mrp) && mrp > 0) bits.push(`MRP ${rupees(mrp)}`);
+    if (Number.isFinite(mrp) && mrp > rate) bits.push(`MRP ${rupees(mrp)}${pc}`, ...(pct > 0 ? [`${pct}% off → *${rupees(rate)}*${pc}`] : [`*${rupees(rate)}*${pc}`]));
+    else bits.push(`*${rupees(rate)}*${pc}`);
+    bits.push(...total(rate));
+  } else if (Number.isFinite(mrp) && mrp > 0) bits.push(`MRP ${rupees(mrp)}${pc}`, ...total(mrp));
   return bits;
 }
 // `choose`: [{ asked, qty, top: [{ partNo, name }] }] — lines with several

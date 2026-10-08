@@ -10213,6 +10213,43 @@ async function main() {
       portal.setMockCustomers([]);
     }
   }
+  // 8 Oct, live (Ronak): his "yes" to "Ye do parts order mein add karne
+  // hain?" for Samrat Motors was taken as the OK for ORD-1104 (Puneet Motors),
+  // asked 15 hours earlier.
+  console.log('\n[126] a bare yes confirms a waiting order only when that is the question on screen');
+  {
+    const CUST = '919000001261';
+    const chat = 'sim-' + CUST;
+    const make = (id) => {
+      const o = {
+        id, chatId: chat, status: 'draft', createdAt: new Date().toISOString(),
+        portalCustomer: { buyerId: 1, branchId: 23, name: 'Puneet Test', canConfirm: true, canAnalyze: true },
+        lines: [{ item: 'BP-1001', partNo: 'BP-1001', name: 'Brake Pad', qty: 2, available: 40, source: 'portal', price: 450, rate: 450, vendors: [{ name: 'Northend', dealerId: 23, qty: 40, price: 450, mrp: 600 }] }],
+      };
+      store.orders().push(o);
+      return o;
+    };
+    portal.setMockStock([{ part_no: 'BP-1001', name: 'Brake Pad', quantity: 40, price: 450, mrp: 600, vendor: 'Northend' }]);
+    const say = (body, extra = {}) => customer.transport.injectIncoming({ id: 'wamid.c126-' + Math.random(), from: CUST, chatId: chat, isGroup: false, body, mediaType: 'text', ...extra });
+    const o1 = make('ORD-T1261');
+    await customer.requestOrderApproval(o1);
+    const askId = (customer.transport.outbox.filter((o) => String(o.to).includes(CUST)).slice(-1)[0] || {}).id || null;
+    // The bot says something else in this chat after asking.
+    require('../src/core/conversation').record(chat, 'us', 'Ye do parts order mein add karne hain? 41601M76M00 x1');
+    { const tt = require('../src/core/conversation').turns(chat); tt[tt.length - 1].at = Date.now() + 60000; }
+    await say('yes');
+    check('a "yes" after the bot has asked something else is not the OK for the waiting order', o1.status === 'approval' && !o1.soNumber, JSON.stringify({ s: o1.status }));
+    if (askId) {
+      await say('ok', { contextId: askId });
+      check('...a swipe-reply onto the confirmation still confirms it', o1.status === 'confirmed' && Boolean(o1.soNumber), JSON.stringify({ s: o1.status }));
+    }
+    require('../src/core/conversation').clear(chat);
+    const o2 = make('ORD-T1262');
+    await customer.requestOrderApproval(o2);
+    await say('ok');
+    check('a plain "ok" right after the confirmation still punches it', o2.status === 'confirmed' && Boolean(o2.soNumber), JSON.stringify({ s: o2.status }));
+    portal.setMockStock([]);
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

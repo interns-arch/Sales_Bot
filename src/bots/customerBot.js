@@ -7422,6 +7422,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     if (custChat && !targets.includes(custChat)) targets.push(custChat);
     order.requestedBy = order.requestedBy || opts.by || null;
     const phones = [];
+    const msgIds = {};
     let reached = 0;
     for (const chat of targets) {
       const phone = store.normPhone(String(chat).split('@')[0].replace(/^sim-/, ''));
@@ -7432,6 +7433,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         this.recordOutgoing(chat, id, msg);
         reached++;
         phones.push(phone);
+        if (id) msgIds[phone] = id;
       } catch (e) {
         store.log(this.key, `${order.id}: could not send for confirmation to ${chat}: ${String((e && e.message) || e).slice(0, 80)}`);
       }
@@ -7442,7 +7444,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     order.approvalAskedAt = new Date().toISOString();
     order.selfConfirm = { phones, at: Date.now(), total: Math.round(total) };
     store.save();
-    for (const ph of phones) orderConfirms.set(ph, { orderId: order.id, phones, at: Date.now() });
+    for (const ph of phones) orderConfirms.set(ph, { orderId: order.id, phones, at: Date.now(), msgId: msgIds[ph] || null });
     store.log(this.key, `${order.id} sent to ${phones.join(', ')} to confirm (${punchable.length} line(s), ${rs(total)})`);
     approvalLog.record({ kind: 'order', id: order.id, event: 'requested', by: opts.by ? opts.by + ' (sales team)' : 'customer', customer: custName, detail: `sent to the customer/agent to confirm: ${punchable.length} line(s)`, amount: Math.round(total) });
     return reached;
@@ -7450,6 +7452,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
 
   // Their OK punches it; their NO cancels it.
   async handleOrderSelfConfirm(m, reply, t) {
+    const CONFIRM_FRESH_MS = 2 * 60 * 60 * 1000;
     const p = store.normPhone(m.from);
     const text = String(m.body || '').trim();
     if (!p || m.hasMedia || !text) return false;
@@ -7472,6 +7475,22 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     const yes = said.length <= 40 && new RegExp('^' + YES_W + '(?:\\s*' + YES_W + ')*' + POLITE + '$', 'iu').test(said);
     const no = said.length <= 40 && new RegExp('^' + NO_W + '(?:\\s*' + NO_W + ')*' + POLITE + '$', 'iu').test(said);
     if (!yes && !no) return false;
+    // ONLY WHEN IT IS THE QUESTION ON SCREEN (8 Oct, live, Ronak: his "yes" to
+    // "Ye do parts order mein add karne hain?" for Samrat Motors punched
+    // ORD-1104 — Puneet Motors, asked 15 hours earlier; only the portal's
+    // credit block stopped it). A bare yes or no decides a waiting order only
+    // when the bot has said nothing in this chat since asking, and within
+    // CONFIRM_FRESH_MS; a swipe-reply onto the confirmation always does.
+    const swiped = Boolean(m.contextId && conf.msgId && m.contextId === conf.msgId);
+    if (!swiped) {
+      const since = Number(conf.at) || 0;
+      const stale = Date.now() - since > CONFIRM_FRESH_MS;
+      const saidSince = conversation.turns(m.chatId).some((x) => x.role === 'us' && x.at > since + 3000);
+      if (stale || saidSince) {
+        store.log(this.key, `${m.from}: "${said.slice(0, 20)}" not taken as the answer to ${order.id} — ${stale ? 'asked ' + Math.round((Date.now() - since) / 60000) + ' min ago' : 'other messages since'}`);
+        return false;
+      }
+    }
     for (const ph of conf.phones || [p]) orderConfirms.delete(ph);
     let who = null;
     try {

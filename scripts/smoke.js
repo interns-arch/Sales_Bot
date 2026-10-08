@@ -10611,6 +10611,66 @@ async function main() {
       portal._setMockDiscountRules([]);
     }
   }
+  // 8 Oct, live (Shubham Maurya): "order cancel karna hai ya koi part
+  // hatana hai?", the cart rebuilt, "Order finalize karein?" — his "Ha"
+  // cancelled ORD-1135.
+  console.log('\n[133] a cancel question overtaken by later messages does not take a later "Ha"');
+  {
+    const C = '919000001331';
+    const chat = 'sim-' + C;
+    portal.setMockStock([{ part_no: '16510M65L10', name: 'Oil Filter', quantity: 20, price: 100, mrp: 120, vendor: 'K' }]);
+    const say = async (body) => {
+      customer.transport.outbox.length = 0;
+      await dm(customer, C, body);
+      return sent(customer);
+    };
+    try {
+      await say('16510M65L10 2');
+      const q = await say('rehne do');
+      check('the cancel question is asked', /Poora order cancel kar dun|Cancel the whole order/.test(q), q);
+      // The bot says something else in this chat afterwards.
+      require('../src/core/conversation').record(chat, 'us', 'Order finalize karein?');
+      { const tt = require('../src/core/conversation').turns(chat); tt[tt.length - 1].at = Date.now() + 60000; }
+      await say('Ha');
+      const d = orders.findDraft(chat);
+      check('...a later "Ha" does not cancel the order', Boolean(d) && d.status !== 'cancelled', JSON.stringify(d && d.status));
+      require('../src/core/conversation').clear(chat);
+      await say('16510M65L10 2');
+      const q2 = await say('rehne do');
+      const r2 = await say('haan');
+      check('...while it IS the question on screen, "haan" still cancels', /cancel kar diya|cancelled/.test(r2) && !orders.findDraft(chat), q2 + ' || ' + r2);
+    } finally {
+      const d = orders.findDraft(chat);
+      if (d) orders.cancel(d);
+      portal.setMockStock([]);
+    }
+  }
+  // 8 Oct, live (Shubham Maurya): "phirse cart bnao" was answered "cart clear
+  // kar di hai" and nothing was cleared — the next part went onto the old line.
+  console.log('\n[134] "phirse cart bnao" really clears the cart');
+  {
+    const C = '919000001341';
+    const chat = 'sim-' + C;
+    portal.setMockStock([{ part_no: '16510M65L10', name: 'Oil Filter', quantity: 20, price: 100, mrp: 120, vendor: 'K' }]);
+    const say = async (body) => {
+      customer.transport.outbox.length = 0;
+      await dm(customer, C, body);
+      return sent(customer);
+    };
+    try {
+      await say('16510M65L10 1');
+      const old = orders.findDraft(chat);
+      const r = await say('phirse cart bnao');
+      check('the old cart is cleared, and said so with its number', old && old.status === 'cancelled' && !orders.findDraft(chat) && new RegExp(old.id).test(r), r);
+      await say('16510M65L10 1');
+      const d = orders.findDraft(chat);
+      check('...the part sent next is x1 in a new cart, not x2 on the old one', d && d.id !== old.id && d.lines.length === 1 && d.lines[0].qty === 1, JSON.stringify(d && d.lines.map((l) => l.qty)));
+    } finally {
+      const d = orders.findDraft(chat);
+      if (d) orders.cancel(d);
+      portal.setMockStock([]);
+    }
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

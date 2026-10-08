@@ -1260,6 +1260,17 @@ class CustomerBot {
     // hai?". Checked before the cart request below, which also listens for
     // "poora": 13 Sep, live, "Poora" showed the cart, and "Poora kr do
     // cancel" got "Thoda aur detail bata dijiye?".
+    // ONLY WHILE IT IS THE QUESTION ON SCREEN (8 Oct, live, Shubham Maurya:
+    // "order cancel karna hai ya koi part hatana hai?", then the cart was
+    // rebuilt and the bot asked "Order finalize karein?" — his "Ha" to that
+    // cancelled ORD-1135). Anything the bot has said since closes it.
+    if (pendingCancel.has(m.chatId)) {
+      const askedAt = pendingCancel.get(m.chatId);
+      if (conversation.turns(m.chatId).some((x) => x.role === 'us' && x.at > askedAt + 15000)) {
+        pendingCancel.delete(m.chatId);
+        store.log(this.key, `${m.chatId}: the cancel question was overtaken by later messages — closed, "${text.slice(0, 20)}" is not its answer`);
+      }
+    }
     if (pendingCancel.has(m.chatId) && Date.now() - pendingCancel.get(m.chatId) <= CANCEL_ASK_MS) {
       const said = voiceOrder.readAnswer(text);
       const onePart = /\b(ek|one|sirf|bas|only|koi)\b[^\n]*\b(part|item|line|cheez|saman|samaan)\b/i.test(text);
@@ -1285,6 +1296,21 @@ class CustomerBot {
         pendingCancel.delete(m.chatId);
         return reply(t('OK, the order stays as it is.', 'Theek hai, order waisa hi rahega.'));
       }
+    }
+
+    // "PHIRSE CART BNAO" — start the cart again (8 Oct, live, Shubham
+    // Maurya: nothing did this, the chat reply said "cart clear kar di hai",
+    // and the next part was added onto the old line: x2 instead of x1).
+    if (/^(?:(?:phir\s*se|phirse|dobara|dubara|naya|nya|new|fresh)\s+(?:cart|order|list)(?:\s+(?:bana\w*|bna\w*|banao|bnao|start|shuru|karo|kro|do))*|(?:cart|order|list)\s+(?:clear|khali|khaali|empty|saaf|reset)(?:\s+(?:kar|kr|karo|kro|do|dijiye))*)[\s.!]*$/i.test(text)) {
+      const old = orders.findDraft(m.chatId);
+      pendingCancel.delete(m.chatId);
+      if (old && old.lines.length) {
+        const n = old.lines.length;
+        orders.cancel(old);
+        store.log(this.key, `"${text}" — cart ${old.id} (${n} item(s)) cleared to start again`);
+        return reply(t(`The old cart (${old.id}, ${n} item${n > 1 ? 's' : ''}) is cleared — send the parts for the new one.`, `Purana cart (${old.id}, ${n} item) hata diya — naye cart ke parts bhejiye.`));
+      }
+      return reply(t('The cart is empty — send the parts.', 'Cart khaali hai — parts bhejiye.'));
     }
 
     if (/^(list|order|cart|poora|full)$/i.test(text)) {

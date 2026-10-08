@@ -5649,6 +5649,7 @@ async function main() {
   // approval". This is that form asked in chat — and the approval stays,
   // because the fields it gates are credit and discount.
   console.log('\n[64] a new customer, asked for one question at a time');
+  process.env.NO_GST_EARLY_APPROVAL = 'true'; // this section tests the OLD no-GST flow (an early approval)
   const cc64 = require('../src/core/customerCreate');
   const cfg64 = require('../src/config').creation;
   const hadAppr64 = cfg64.approvers;
@@ -5873,6 +5874,7 @@ async function main() {
   // number, so the picture went to the helper as "could not read the part
   // number" — a person was sent a photo of a car and asked to find a part
   // nobody had named. The registration plate in it is the answer.
+  delete process.env.NO_GST_EARLY_APPROVAL; // back to the default after the old no-GST flow above
   console.log('\n[65] a photo with a number plate is a car, not an unreadable part');
   const media65 = require('../src/pipeline/media');
   const ai65 = require('../src/core/ai');
@@ -8612,6 +8614,7 @@ async function main() {
   // 6 Oct, live, Surender: "gst number not available" at the GST question was
   // searched as a part; "gst number nahi hai customer ke pas" opened a menu.
   console.log('\n[101] "GST nahi hai", however it is said, goes to the no-GST step');
+  process.env.NO_GST_EARLY_APPROVAL = 'true'; // this section tests the OLD no-GST flow (an early approval)
   {
     const cc101 = require('../src/core/customerCreate');
     const t101 = (en, hi) => hi || en;
@@ -8651,6 +8654,7 @@ async function main() {
 
   // Founder, 6 Oct: staff are told the stock numbers at once, and whoever asked
   // for a part we were short of is told when it comes in.
+  delete process.env.NO_GST_EARLY_APPROVAL; // back to the default after the old no-GST flow above
   console.log('\n[102] stock numbers for staff; a part back in stock is told to whoever asked');
   {
     const av102 = require('../src/core/availability');
@@ -9170,6 +9174,7 @@ async function main() {
   // them to Arun Sir with the agent and the customer's number, and his OK
   // swiped onto that message decides that request.
   console.log('\n[99] no GST: firm name and address first, then to Arun Sir; his swiped "ok" decides that one');
+  process.env.NO_GST_EARLY_APPROVAL = 'true'; // this section tests the OLD no-GST flow (an early approval)
   {
     const cc = require('../src/core/customerCreate');
     const ARUN = '919773900582';
@@ -9221,6 +9226,7 @@ async function main() {
   // 7 Oct, founder: "if customer/agent give exact part no. then dont ask for
   // car name model or registration number" — and Anik Sir (an admin) got a
   // back-in-stock alert for parts he had checked.
+  delete process.env.NO_GST_EARLY_APPROVAL; // back to the default after the old no-GST flow above
   console.log('\n[104] a part number never brings "which car?"; admins get no back-in-stock alerts');
   {
     const { findPart } = require('../src/agent/tools/parts');
@@ -9825,6 +9831,75 @@ async function main() {
       av114.resolve = saved.resolve;
       av114.byName = saved.byName;
       p114.enabled = saved.enabled;
+    }
+  }
+
+  // 8 Oct, founder: "if customer has no gst no. then bot firstly ask each and
+  // every question … and when form complete then send for approval dont send
+  // for approval before … in no gst form approval msg are highligted that this
+  // customer has no gst … along with this give all info of customer, photo,
+  // and location".
+  console.log('\n[115] no GST: the whole form first, then ONE approval marked NO GST, with every detail, the photo and the location');
+  {
+    const cc = require('../src/core/customerCreate');
+    const AG = '919000001151';
+    const CH = 'sim-' + AG;
+    const tt = (en, hi) => hi || en;
+    const teamWas = { ...config.creation.team };
+    config.creation.team[AG] = 'NoGst Agent';
+    try {
+      cc.cancel(CH);
+      cc.start(CH, AG, tt, { forSomeoneElse: true });
+      await cc.answer(CH, {}, '9000001152', tt);
+      const s1 = await cc.answer(CH, {}, 'gst nahi hai', tt);
+      check('"GST nahi hai": nothing goes for approval — the form carries on', !s1.review && !s1.done && /Baaki form bhar lete hain/.test(s1.reply) && /Firm ya shop ka naam/.test(s1.reply) && !cc.parkedIds().some((id) => (cc.parked(id).answers || {}).phone === '919000001152'), s1.reply);
+      // every question, in turn, until the form asks for the photo
+      const answersFor = { name: 'QA NoGst Motors', businessType: 'retailer', contactPerson: 'Ramesh', contactPhone: 'same', panNo: 'skip', email: 'qa115@example.com', address: 'Shop 5, Main Road, Karol Bagh', city: 'Delhi', state: 'Delhi', pin: '110005', creditLimit: '50000', collectionDays: '15' };
+      let step = null;
+      for (let i = 0; i < 20; i++) {
+        const f = cc.waitingFor(CH);
+        if (!f || f.type === 'photo' || f.type === 'location') break;
+        step = await cc.answer(CH, {}, answersFor[f.key] || 'skip', tt);
+      }
+      const f = cc.waitingFor(CH);
+      check('...every question is asked — the PAN too, which a GSTIN would have answered — up to the shop photo', f && f.type === 'photo' && cc.pending(CH).answers.name === 'QA NoGst Motors' && cc.pending(CH).answers.email === 'qa115@example.com', JSON.stringify(f));
+      // the photo with a GPS stamp, then done
+      const form = cc.pending(CH);
+      form.answers.shopPhoto = { mime: 'image/jpeg' };
+      form._photo = 'iVBORw0KGgo=';
+      form.answers.lat = 28.6519;
+      form.answers.lng = 77.1909;
+      form.answers.locationFrom = 'stamp';
+      Object.assign(form.answers, require('../src/core/customerCreate')._internals.commercialDefaults(form), { kind: 'customer', requestId: 'WA-QA115' });
+      const text = cc.summary(form, tt);
+      check('the approval says NO GST first, and that they want an account without it', /^\*⚠️ NO GST — QA NoGst Motors wants to become a customer WITHOUT GST\*/.test(text) && /Why: the customer has no GST number/.test(text), text.slice(0, 200));
+      check('...with every detail: firm, contact, email, address, PIN, credit terms, who opened it', ['Firm: QA NoGst Motors', 'Contact: Ramesh', 'Email: qa115@example.com', 'Address: Shop 5, Main Road, Karol Bagh', 'PIN: 110005', 'Collection days: 15', 'GSTIN: NONE'].every((x) => text.includes(x)), text);
+      check('...and the location as a map link', /maps\.google\.com\/\?q=28\.6519,77\.1909/.test(text));
+      const sentTo = [];
+      const sendImageWas = customer.transport.sendImage;
+      customer.transport.sendImage = async (to, buf, mime, caption) => {
+        sentTo.push({ to, caption, photo: true });
+        return 'wamid.p115';
+      };
+      const apprWas = config.creation.accountApprovers;
+      config.creation.accountApprovers = { '919773900582': 'Arun Sir' };
+      try {
+        await customer.finishNewCustomer({ chatId: CH, from: AG }, form, async () => true, tt);
+      } finally {
+        customer.transport.sendImage = sendImageWas;
+        config.creation.accountApprovers = apprWas;
+      }
+      check('ONE approval goes, at the end — with the shop photo and the NO GST summary on it', sentTo.some((s) => s.photo && String(s.to).includes('919773900582') && /NO GST/.test(s.caption)), JSON.stringify(sentTo.map((s) => [s.to, String(s.caption).slice(0, 60)])));
+      cc.unpark('WA-QA115');
+
+      // a customer WITH a GSTIN: unchanged
+      cc.start('sim-919000001153', '919000001153', tt);
+      const withGst = cc.summary({ answers: { requestId: 'WA-QA115B', name: 'GST Motors', gstNo: '07AABCU9603R1ZM', gstVerified: true, phone: '919000001153', kind: 'customer' }, phone: '919000001153' }, tt);
+      check('a customer with a verified GSTIN: the approval is the usual one, no NO GST flag', /^\*New customer\* — WA-QA115B/.test(withGst) && !/NO GST/.test(withGst));
+      cc.cancel('sim-919000001153');
+    } finally {
+      cc.cancel(CH);
+      config.creation.team = teamWas;
     }
   }
 

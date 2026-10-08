@@ -801,9 +801,12 @@ async function answer(chatId, m, text, t) {
     // nahi sakte" invites an argument; saying a firm without GST is opened
     // by a person ends it, and that is what actually happens next.
     if (field.type === 'gst' && !form.gstWaived) {
-      // THE BASICS FIRST (founder, 7 Oct): firm name and address are asked
-      // before it goes to the approver, who reads them with the agent and
-      // the customer's number and decides on something more than a number.
+      // THE WHOLE FORM FIRST, ONE APPROVAL AT THE END (founder, 8 Oct: "if
+      // customer has no gst no. then bot firstly ask each and every question …
+      // and when form complete then send for approval — dont send for approval
+      // before"). The form carries on without a GSTIN; the approval it ends in
+      // says, at the top, that this firm has no GST.
+      if (noGstFullForm()) return withoutGst(form, 'no-gst', t);
       if (!form.answers.name || !form.answers.address) {
         form.preGst = form.answers.name ? 'address' : 'name';
         open.set(form.chatId, form);
@@ -1062,6 +1065,31 @@ function noGstApprover(form, t) {
   return Object.values(approvers)[0] || t('the Sales Head', 'Sales Head');
 }
 
+// THE FORM GOES ON WITHOUT A GSTIN (founder, 8 Oct). Nothing goes to anyone
+// now: every question is asked, and the one approval at the end carries "NO
+// GST" at the top (summary). NO_GST_EARLY_APPROVAL=true restores the old way —
+// an approval for the waiver first, then the form.
+const noGstFullForm = () => String(process.env.NO_GST_EARLY_APPROVAL || 'false').toLowerCase() !== 'true';
+function withoutGst(form, why, t) {
+  const tried = form.gstTried || [];
+  for (const g of [form.answers.gstNo, form.answers._lastGst]) if (g && !tried.includes(g)) tried.push(g);
+  if (tried.length) form.answers.gstTried = tried;
+  delete form.answers.gstNo;
+  delete form.answers._lastGst;
+  delete form.answers._firm;
+  form.answers.gstVerified = false;
+  form.answers.gstProblem = why;
+  form.gstWaived = true; // the GST question is not asked again
+  store.log('create', `${form.chatId}: no verified GST (${why}) — the rest of the form, one approval at the end`);
+  const who = noGstApprover(form, t);
+  const lead =
+    why === 'no-gst'
+      ? t(`Noted — no GST. Let us fill the rest of the form; when it is complete it goes to ${who} for approval, marked "no GST".`, `Theek hai — GST nahi hai. Baaki form bhar lete hain; poora hone par ${who} ko approval ke liye jayega, "bina GST" likh ke.`)
+      : t(`That GST number could not be verified, so we carry on without it; the form goes to ${who} for approval, marked "no GST".`, `Ye GST number verify nahi ho paya, isliye bina GST ke aage badhte hain; form ${who} ko approval ke liye jayega, "bina GST" likh ke.`);
+  const next = advance(form, t);
+  return { ...next, reply: next.reply ? lead + '\n\n' + next.reply : lead };
+}
+
 function escalate(form, why, t) {
   // An unverified GSTIN is never kept as THE GSTIN — an account must not
   // carry a number nobody confirmed. It is recorded as something that was
@@ -1122,7 +1150,9 @@ function gstFail(form, why, message, t) {
   if (last && !form.gstTried.includes(last)) form.gstTried.push(last);
   form.answers.gstTried = form.gstTried;
 
-  if (form.gstTries >= MAX_GST_TRIES) return escalate(form, why, t);
+  // Three numbers that would not verify: the same as no GST — the rest of the
+  // form, and one approval at the end that says so (founder, 8 Oct).
+  if (form.gstTries >= MAX_GST_TRIES) return noGstFullForm() ? withoutGst(form, why, t) : escalate(form, why, t);
 
   const left = MAX_GST_TRIES - form.gstTries;
   open.set(form.chatId, form);
@@ -1424,8 +1454,13 @@ function summary(form, t) {
   const a = form.answers;
   if (a.kind === 'gst-review') return reviewSummary(form, t);
   const line = (label, v) => (v === undefined || v === null || v === '' ? null : `${label}: ${v}`);
+  // NO GST, SAID FIRST (founder, 8 Oct): the approver sees before anything else
+  // that this firm has no (verified) GST and wants an account without it.
+  const noGst = a.gstVerified === false && !a.gstNo;
+  const whyNoGst = { 'no-gst': 'the customer has no GST number', shape: 'the GST number given was not a valid GSTIN', notfound: 'the GST number given is not on the GST register', unavailable: 'the GST service could not be reached' }[a.gstProblem] || (a.gstProblem ? 'GST registration is ' + String(a.gstProblem).replace(/^status:/, '') : 'no GST number');
   return [
-    `*New customer* — ${a.requestId}`,
+    noGst ? `*⚠️ NO GST — ${a.name || 'this firm'} wants to become a customer WITHOUT GST* — ${a.requestId}` : `*New customer* — ${a.requestId}`,
+    noGst ? `Why: ${whyNoGst}${a.gstTried && a.gstTried.length ? ' (tried: ' + a.gstTried.join(', ') + ')' : ''}. OK opens the account without GST.` : null,
     form.byName ? `Bheja: ${form.byName}` : form.forSomeoneElse ? `Bheja: ${form.phone} (kisi aur ke liye)` : `Bheja: customer khud (${a.phone})`,
     '',
     line('Firm', a.name),
@@ -1434,7 +1469,7 @@ function summary(form, t) {
     line('Mobile', a.phone),
     a.contactPhone && a.contactPhone !== a.phone ? 'Contact phone: ' + a.contactPhone : null,
     line('GSTIN', a.gstNo ? `${a.gstNo}${a.gstVerified ? ' (verified)' : ''}` : null),
-    a.gstVerified === false ? `GSTIN: NOT VERIFIED — waived on ${a.gstWaiver}` : null,
+    a.gstVerified === false ? (a.gstWaiver ? `GSTIN: NOT VERIFIED — waived on ${a.gstWaiver}` : 'GSTIN: NONE — account without GST') : null,
     line('Constitution', a.constitution),
     line('PAN', a.panNo),
     line('Email', a.email),
@@ -1451,7 +1486,7 @@ function summary(form, t) {
       const de = require('./dataEntryRequests');
       return 'Home branch: ' + de.branchName(de.branchFor(a)) + ' (from location)';
     })(),
-    a.lat ? `Location: ${a.lat}, ${a.lng}` : a.locationNote ? 'Location: ' + a.locationNote : null,
+    a.lat ? `Location: ${a.lat}, ${a.lng} — https://maps.google.com/?q=${a.lat},${a.lng}` : a.locationNote ? 'Location: ' + a.locationNote : null,
     '',
     a.bannerText ? 'Board reads: ' + a.bannerText : null,
     a.photoNote ? 'Photo: ' + a.photoNote : null,

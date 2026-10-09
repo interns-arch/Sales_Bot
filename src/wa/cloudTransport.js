@@ -141,6 +141,40 @@ class CloudTransport {
   // The INBOUND side still understands a tap (see the webhook parser below),
   // because buttons already sent sit in customers' chats and can be tapped
   // days later.
+  //
+  // THE ONE EXCEPTION: an APPROVAL REQUEST to an approver (founder, 9 Oct:
+  // "when msg send for approval add button of done and rejected"). Approvers
+  // are staff, not customers. The tap's id is "OK <id>" / "NO <id>" — the very
+  // words they could type — so customerCreate.readDecision reads a tap and a
+  // typed answer the same way. WhatsApp caps a button body at 1024 characters:
+  // a longer request goes as text first, the buttons under it.
+  async sendApproval(number, text, requestId) {
+    const to = store.normPhone(number);
+    const id = String(requestId || '').toUpperCase();
+    let body = String(text || '');
+    let firstId = null;
+    if (body.length > 1000) {
+      firstId = await this.sendText(to, body);
+      body = `${id} — approve?`;
+    }
+    const data = await this._post(`${config.cloud.phoneNumberId}/messages`, {
+      messaging_product: 'whatsapp',
+      to,
+      type: 'interactive',
+      interactive: {
+        type: 'button',
+        body: { text: body },
+        action: {
+          buttons: [
+            { type: 'reply', reply: { id: `OK ${id}`, title: '✅ Done' } },
+            { type: 'reply', reply: { id: `NO ${id}`, title: '❌ Rejected' } },
+          ],
+        },
+      },
+    });
+    store.log(this.botKey, `send -> ${to} [cloud]: [Done/Rejected ${id}] ${body.slice(0, 100).replace(/\n/g, ' | ')}`);
+    return (data && data.messages && data.messages[0] && data.messages[0].id) || firstId;
+  }
 
   // Send a FILE. Two steps: upload the bytes to get a media id, then send a
   // message referencing it. A 71-line order does not belong in a chat bubble —

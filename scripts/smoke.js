@@ -2759,11 +2759,17 @@ async function main() {
       const sent20 = await say20(AGENT20, 'Haan', 'DSC_YES');
       const id20 = dscIn20(sent20) || ((toArun20(sent20).match(/DSC-[A-Z0-9]{4}/) || [])[0]);
       check('the discount goes to Arun Sir for approval, with OK / NO', /OK DSC-/.test(toArun20(sent20)) && /KALRA MOTORS/.test(toArun20(sent20)), toArun20(sent20));
+      // Founder, 9 Oct: "when msg send for approval add button of done and rejected".
+      const btn20 = sent20.find((o) => String(o.to).indexOf(ARUN20) >= 0 && o.buttons);
+      check('...with ✅ Done / ❌ Rejected buttons that answer OK / NO', btn20 && btn20.buttons[0] === 'OK ' + id20 && btn20.buttons[1] === 'NO ' + id20, JSON.stringify(btn20 && btn20.buttons));
       check('...not to the Sales Head, and nothing to Prateek Sir yet', !sent20.some((o) => o.to === APPR20) && !toPrateek20(sent20));
       check('...the agent is told it is with Arun Sir', /Arun Sir ko approval ke liye bhej diya/.test(text20(sent20)), text20(sent20));
       await say20(AGENT20, 'Bas itna', 'DSC_MORE_NO');
       check('someone else cannot decide it', /sirf Arun Sir/.test(text20(await say20(APPR20, 'OK ' + id20))));
-      const ok20d = await say20(ARUN20, 'OK ' + id20);
+      // A TAP on ✅ Done, as the Cloud webhook delivers it (mediaType "interactive").
+      customer.transport.outbox.length = 0;
+      await customer.transport.injectIncoming({ from: ARUN20, chatId: 'sim-' + ARUN20, isGroup: false, body: 'OK ' + id20, buttonId: 'OK ' + id20, mediaType: 'interactive' });
+      const ok20d = customer.transport.outbox;
       const note20 = toPrateek20(ok20d);
       check('Arun Sir\'s OK is told to Prateek Sir: approved by Arun Sir, who set it, for whom, what', /Approved by Arun Sir/.test(note20) && /Discount setup\* by Shubham/.test(note20) && /KALRA MOTORS/.test(note20) && /Brand CARTRENDS — \*12%\*/.test(note20) && /new account WA-DSC20 is approved/.test(note20), note20);
       check('...and the agent is told Arun Sir approved it', customer.transport.outbox.some((o) => String(o.to).indexOf(AGENT20) >= 0 && /Arun Sir ne .* approve kar diya/.test(o.text || '')));
@@ -7191,14 +7197,20 @@ async function main() {
       const sendWas80 = customer.transport.sendText;
       customer.transport.outbox.length = 0;
       let said80 = '';
+      const apprWas80 = customer.transport.sendApproval;
       customer.transport.sendText = async (to, text) => {
         if (String(to).includes(ARUN80)) throw new Error('simulated: WhatsApp refused it');
         return sendWas80.call(customer.transport, to, text);
+      };
+      customer.transport.sendApproval = async (to, text, rid) => {
+        if (String(to).includes(ARUN80)) throw new Error('simulated: WhatsApp refused it');
+        return apprWas80.call(customer.transport, to, text, rid);
       };
       try {
         await customer.finishNewCustomer({ chatId: CHAT80, from: '919000000801' }, form80, async (text) => { said80 = text; return true; }, require('../src/core/lang').for(CHAT80));
       } finally {
         customer.transport.sendText = sendWas80;
+        customer.transport.sendApproval = apprWas80;
       }
       check('the customer is told it is NOT approved or created yet, never "sent for approval"', /NAHI hai|NOT approved/i.test(said80) && !/approval ke liye bhej diya/i.test(said80), said80.slice(0, 160));
       check('...the request is kept, not lost', Boolean(cc80.parked('WA-NOSEND80')));

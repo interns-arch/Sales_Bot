@@ -3155,9 +3155,10 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         const sentId =
           form._photo && this.transport.sendImage
             ? await this.transport.sendImage(phone, Buffer.from(form._photo, 'base64'), form.answers.shopPhoto.mime, text)
-            : await this.transport.sendText(phone, text);
+            : await this.sendForApproval(phone, text, id);
         if (form._photo) await this.sendFormExtras(phone, form, `${id} — extra photo`);
         customerCreate.noteSummary(sentId, id);
+        if (form._photo) customerCreate.noteSummary(await this.sendApprovalButtons(phone, id, form.answers.name), id);
         deliveryWatch.track(sentId, { ref: id, to: phone, requesterChat: this.isOperator(m) ? m.chatId : null });
         reached++;
       } catch (e) {
@@ -4212,7 +4213,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       try {
         // Outside the 24h window a plain text is silently dropped (escalation.ensureWindow).
         await escalation.ensureWindow(this.transport, phone, 'Account approval coming — details follow');
-        const sentId = await this.transport.sendText(phone, text);
+        const sentId = await this.sendForApproval(phone, text, form.answers.requestId);
         customerCreate.noteSummary(sentId, form.answers.requestId);
         deliveryWatch.track(sentId, { ref: form.answers.requestId, to: phone, requesterChat: this.isOperator(m) ? m.chatId : null });
       } catch (e) {
@@ -5339,10 +5340,26 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     }
     if (!body) body = this.approvalLabel(id) + `\n\n*OK ${id}* / *NO ${id}*`;
     const head = t(`Next (${open.length} waiting):`, `Agla (${open.length} pending):`);
-    const sentId = await this.transport.sendText(m.from, head + '\n\n' + body);
+    const sentId = await this.sendForApproval(m.from, head + '\n\n' + body, id);
     deliveryWatch.track(sentId, { ref: id, to: m.from });
     customerCreate.noteSummary(sentId, id);
     return true;
+  }
+
+  // AN APPROVAL REQUEST GOES WITH ✅ Done / ❌ Rejected BUTTONS (founder, 9 Oct).
+  // A tap arrives as "OK <id>" / "NO <id>" — what the approver could type —
+  // so it is read like the typed answer. A transport without buttons (the
+  // whatsapp-web line) sends the plain text, which already says what to type.
+  async sendForApproval(phone, text, requestId) {
+    if (requestId && typeof this.transport.sendApproval === 'function') return this.transport.sendApproval(phone, text, requestId);
+    return this.transport.sendText(phone, text);
+  }
+
+  // The buttons alone, under a request that went as a photo (an account's shop
+  // photo carries the summary as its caption, and a photo takes no buttons).
+  async sendApprovalButtons(phone, requestId, label) {
+    if (typeof this.transport.sendApproval !== 'function') return null;
+    return this.transport.sendApproval(phone, `${requestId}${label ? ` (${label})` : ''} — approve?`, requestId).catch(() => null);
   }
 
   // track = { ref, requesterChat }: an approval request, watched for delivery
@@ -5353,7 +5370,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       try {
         // Outside the 24h window a plain text is silently dropped (escalation.ensureWindow).
         await escalation.ensureWindow(this.transport, phone, 'Discount approval coming — details follow');
-        const id = await this.transport.sendText(phone, text);
+        const id = track && track.ref ? await this.sendForApproval(phone, text, track.ref) : await this.transport.sendText(phone, text);
         if (track) deliveryWatch.track(id, { ...track, to: phone });
         // A swipe-reply onto it names this request (customerCreate.requestForMessage).
         if (track && track.ref) customerCreate.noteSummary(id, track.ref);
@@ -6108,8 +6125,9 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     for (const phone of to) {
       try {
         await escalation.ensureWindow(this.transport, phone, 'Discount approval coming — details follow').catch(() => {});
-        const id = await this.transport.sendText(phone, text);
+        const id = await this.sendForApproval(phone, text, req.id);
         deliveryWatch.track(id, { ref: req.id, to: phone, requesterChat: requesterChat || null });
+        customerCreate.noteSummary(id, req.id);
         reached++;
       } catch (e) {
         deliveryWatch.markUndelivered(req.id, phone, String((e && e.message) || e).slice(0, 120));
@@ -6538,7 +6556,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         }
         try {
           const text = t('Waiting for you (it could not be delivered earlier):\n\n', 'Aapke liye ruka hua tha (pehle pahunch nahi paya tha):\n\n') + discountSetup.approvalText(dreq);
-          const id = await this.transport.sendText(p, text);
+          const id = await this.sendForApproval(p, text, u.ref);
           deliveryWatch.track(id, { ref: u.ref, to: p, requesterChat: dreq.chatId || null });
           deliveryWatch.delivered(u.ref, p);
           sent++;
@@ -6558,9 +6576,10 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         const id =
           form._photo && this.transport.sendImage && form.answers.shopPhoto
             ? await this.transport.sendImage(p, Buffer.from(form._photo, 'base64'), form.answers.shopPhoto.mime, text)
-            : await this.transport.sendText(p, text);
+            : await this.sendForApproval(p, text, u.ref);
         if (form._photo) await this.sendFormExtras(p, form, `${u.ref} — extra photo`);
         customerCreate.noteSummary(id, u.ref);
+        if (form._photo && form.answers.shopPhoto) customerCreate.noteSummary(await this.sendApprovalButtons(p, u.ref, form.answers.name), u.ref);
         deliveryWatch.track(id, { ref: u.ref, to: p, requesterChat: form.chatId || null });
         deliveryWatch.delivered(u.ref, p);
         sent++;

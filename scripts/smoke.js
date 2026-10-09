@@ -10894,6 +10894,25 @@ async function main() {
         portal._setMockDiscountRules([]);
       }
 
+      // Slice 4: a credit note request, the reason chosen by the model.
+      const cnBad = await call(byName('request_credit_note'), { reason: 'return', send: false });
+      check('a credit note with no amount asks for it', /amount/.test(cnBad.needs || ''), JSON.stringify(cnBad));
+      const cnPrev = await call(byName('request_credit_note'), { reason: 'damaged', note: '2 pcs tute aaye', bill: 'CT-DL-1', amount: '2 x P001061', send: false });
+      check('send:false shows it and sends nothing', /Damaged/.test(cnPrev.preview || '') && /Tool Motors/.test(cnPrev.preview || ''), JSON.stringify(cnPrev));
+      const subWas136 = customer.submitCreditNote;
+      let cnForm136 = null;
+      customer.submitCreditNote = async (m, f, reply) => {
+        cnForm136 = { chat: m.chatId, f };
+        require('../src/core/creditNotes').file(f, { phone: store.normPhone(m.from), name: 'Test', chatId: m.chatId });
+        return reply('CNR sent');
+      };
+      try {
+        const cnSent = await call(byName('request_credit_note'), { reason: 'damaged', note: '2 pcs tute aaye', bill: 'CT-DL-1', amount: '2 x P001061', send: true });
+        check('send:true files it for the chosen customer, the reason as chosen', cnSent.sent === true && /^CNR-/.test(cnSent.requestId || '') && cnForm136 && cnForm136.f.customer.accountId === 1361 && cnForm136.f.reason.code === 'damaged' && cnForm136.chat === chat136, JSON.stringify(cnSent));
+      } finally {
+        customer.submitCreditNote = subWas136;
+      }
+
       so136.clear(chat136);
       check('...and nothing is sent for nobody once no customer is chosen', /no customer is chosen/.test((await call(byName('send_ledger'), {})).error || ''));
     } finally {

@@ -373,6 +373,58 @@ const requestDiscount = tool(
   },
 );
 
-const TOOLS = [findCustomer, useCustomer, showCart, addToOrder, changeQuantity, removeFromOrder, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, requestDiscount];
+// ---------------------------------------------------------------- credit note
+// Slice 4: a credit note request for the chosen customer. The desk asked
+// bill, reason and amount one by one and guessed the reason from words
+// (creditNotes.readReason: "wapas", "tuta", "kam aaya"…). The model chooses
+// the reason from the fixed list and calls this; filing and sending to the
+// accounts team and the warehouse are the desk's own (submitCreditNote).
+const requestCreditNote = tool(
+  async ({ reason, note, bill, amount, send }, config) => {
+    const row = chosenRow(config);
+    if (!row) return NOT_CHOSEN;
+    const c = cfgOf(config);
+    const creditNotes = require('../../core/creditNotes');
+    const r = creditNotes.REASONS.find(([code]) => code === reason);
+    if (!r) return JSON.stringify({ error: 'reason must be one of: ' + creditNotes.REASONS.map(([code]) => code).join(', ') });
+    if (!amount) return JSON.stringify({ needs: 'the amount, or which parts and how many' });
+    const f = {
+      customer: { name: row.name, accountId: Number(row.id), phone: row.phone || row.mobile || null, found: true },
+      bill: bill || null,
+      reason: { code: r[0], label: r[1], note: note || null },
+      amount: String(amount).slice(0, 200),
+    };
+    const tt = t(chatOf(config));
+    if (!send) return JSON.stringify({ preview: creditNotes.summary(f, tt), next: 'show this and ask whether to send it; on their yes call again with the same fields and send:true' });
+    const bot = c.bot;
+    if (!bot || !bot.submitCreditNote) return JSON.stringify({ sent: false, why: 'it cannot be sent from here' });
+    let said = '';
+    await bot.submitCreditNote({ chatId: chatOf(config), from: c.phone }, f, async (x) => {
+      said = String(x || '');
+      return true;
+    }, tt);
+    // The request just filed from this chat, read off the records.
+    const mine = creditNotes
+      .all()
+      .filter((x) => x.agent && x.agent.chatId === chatOf(config))
+      .sort((a, b) => (b.at || 0) - (a.at || 0))[0];
+    store.log('staff-tools', `${chatOf(config)}: request_credit_note ${row.name} ${r[0]} -> ${mine ? mine.id : '?'}`);
+    return JSON.stringify({ sent: Boolean(mine), requestId: mine ? mine.id : null, deskSaid: said, note: 'it is a REQUEST: accounts and the warehouse decide; their answer comes back to this chat' });
+  },
+  {
+    name: 'request_credit_note',
+    description:
+      'Ask for a credit note for the chosen customer — a return, damaged goods, short supply, a rate difference, a scheme/discount, or other. First call with send:false to show it; only after the staff member says yes, the same call with send:true. It goes to the accounts team and the warehouse; never say a credit note is issued.',
+    schema: z.object({
+      reason: z.enum(['return', 'damaged', 'short', 'rate', 'scheme', 'other']),
+      note: z.string().optional().describe('what happened, in their words'),
+      bill: z.string().optional().describe('the bill / invoice number, if they gave one'),
+      amount: z.string().optional().describe('the amount, or the parts and quantities'),
+      send: z.boolean(),
+    }),
+  },
+);
+
+const TOOLS = [findCustomer, useCustomer, showCart, addToOrder, changeQuantity, removeFromOrder, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, requestDiscount, requestCreditNote];
 
 module.exports = { TOOLS, findCustomer, useCustomer, placeOrder, _found: found, _leftOut: leftOut };

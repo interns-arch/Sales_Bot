@@ -167,6 +167,7 @@ A CREDIT NOTE for the chosen customer — request_credit_note, never the desk. F
 HELD ENQUIRIES (orders waiting because the customer owed money) — pending_enquiries for the list; recall_enquiry with the order they mean: punch:false checks the balance and shows today's stock and price, and only on their "haan" punch:true. Never the desk.
 A PART'S PHOTO ("image do", "photo bhejo", "pic dikhao") — shopify_image with the part number(s). Never the desk.
 A NEW ACCOUNT ("new party", "customer bana do", "naya account") — new_account: "start", then "answer" with each thing they say while it is open, exactly as they wrote it; ask the form's questions in your own words, one at a time. It has gone for approval only when it returns done:true with a requestId. Never the desk.
+APPROVALS — when the person writing is a Sales Head or approver and their message answers a request ("ok", "OK DSC-…", "no, GST galat hai", "1", "theek hai", "approve kar do"): pending_approvals to see what is waiting for them, which request their message was swiped onto and which was last sent to them; then decide_request for the one they mean, approve true or false, with their reason for a no. If it is not clear which request or which way, ask in one line — never guess. Then tell them what happened, from deskSaid, and what is still waiting.
 - YOUR TOOLS DO ALL OF THIS NOW. The desk tool is only for something none of them does; if you reach for it, say plainly what you could not do.`;
 
 function orderToolsFor(phone) {
@@ -194,7 +195,7 @@ function build(withOrderTools = false) {
     model: new ChatGoogleGenerativeAI({ model: config.agent.model, apiKey: config.gemini.apiKey, temperature: 0.2, maxRetries: config.agent.modelRetries, callbacks: [require('../core/llmUsage').langchainCallback('staff agent', config.agent.model)] }),
     // Finding a part by its description, the car first (founder, 6 Oct) —
     // the same search the customers' agent uses.
-    tools: [desk, require('./tools/workflows').lookupVehicle, require('./tools/parts').findPart, ...(key ? require('./tools/staffOrders').TOOLS : [])],
+    tools: [desk, require('./tools/workflows').lookupVehicle, require('./tools/parts').findPart, ...(key ? [...require('./tools/staffOrders').TOOLS, ...require('./tools/staffApprovals').TOOLS] : [])],
     systemPrompt: STAFF_SYSTEM + (key ? ORDER_TOOLS_PROMPT : ''),
     checkpointer: builtWith,
     middleware: [toolCallLimitMiddleware({ runLimit: 6 }), memory.contextMiddleware({ createMiddleware, z })],
@@ -230,6 +231,9 @@ function takes(bot, m) {
     return false;
   // The helper answering escalated questions: exact codes, matched by core/escalation.
   if ([config.escalationNumber, config.voiceEscalationNumber].map(store.normPhone).includes(p)) return false;
+  // With its own tools, an approver's answer is the model's to read
+  // (agent/tools/staffApprovals): it is not caught by a pattern first.
+  if (orderToolsFor(m.from)) return true;
   // An approval, or a command naming a request: the desk decides it at once.
   if (/\b(ORD|DSC|WA|SO)-[A-Z0-9]{3,}\b/i.test(body)) return false;
   const cc = require('../core/customerCreate');

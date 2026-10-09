@@ -10960,6 +10960,34 @@ async function main() {
         config.salesTeamNumbers.splice(config.salesTeamNumbers.indexOf(S136), 1);
       }
 
+      // Slice 7: an approver's decision, read by the model, carried out by the desk.
+      const appr136 = require('../src/agent/tools/staffApprovals');
+      const aByName = (n) => appr136.TOOLS.find((x) => x.name === n);
+      const openWas136 = customer.openApprovals;
+      const mayWas136 = customer.mayDecide;
+      const decWas136 = customer.decideDiscount;
+      let decided136 = null;
+      customer.openApprovals = () => ['DSC-T136', 'ORD-T136'];
+      customer.mayDecide = (id) => id === 'DSC-T136';
+      customer.decideDiscount = async (m, d, reply) => {
+        decided136 = d;
+        return reply('done ' + d.requestId);
+      };
+      require('../src/core/discountSetup').requests.set('DSC-T136', { id: 'DSC-T136', customer: 'Tool Motors', type: 'new', rule: { kind: 'brand', target: 'BOSCH', value: 12 }, by: 'Test Agent', at: Date.now(), status: 'pending' });
+      try {
+        const pa = JSON.parse(await aByName('pending_approvals').invoke({}, cfg136));
+        check('pending_approvals shows only what is theirs to decide, in words', pa.waiting.length === 1 && pa.waiting[0].requestId === 'DSC-T136' && /BOSCH 12%/.test(pa.waiting[0].what), JSON.stringify(pa));
+        const notMine = JSON.parse(await aByName('decide_request').invoke({ requestId: 'ORD-T136', approve: true }, cfg136));
+        check('...one that is not theirs is refused', /not theirs/.test(notMine.error || '') && !decided136, JSON.stringify(notMine));
+        const no = JSON.parse(await aByName('decide_request').invoke({ requestId: 'dsc-t136', approve: false, reason: 'margin kam hai' }, cfg136));
+        check('decide_request carries out their NO, with the reason, through the desk', no.decided === true && decided136 && decided136.yes === false && decided136.requestId === 'DSC-T136' && decided136.why === 'margin kam hai', JSON.stringify(decided136));
+      } finally {
+        customer.openApprovals = openWas136;
+        customer.mayDecide = mayWas136;
+        customer.decideDiscount = decWas136;
+        require('../src/core/discountSetup').requests.delete('DSC-T136');
+      }
+
       so136.clear(chat136);
       check('...and nothing is sent for nobody once no customer is chosen', /no customer is chosen/.test((await call(byName('send_ledger'), {})).error || ''));
     } finally {

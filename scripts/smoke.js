@@ -11054,6 +11054,44 @@ async function main() {
       confs137.delete(C137);
     }
   }
+  // Founder, 9 Oct: "AI checks replies" — a second model call checks each reply
+  // against what the tools did (agent/verifier); the patterns are the backup.
+  console.log('\n[138] the reply check is a model call, with the patterns as backup');
+  {
+    const ai138 = require('../src/core/ai');
+    const vf138 = require('../src/agent/verifier');
+    const ag138 = require('../src/agent');
+    const envWas138 = process.env.CUSTOMER_AGENT_DECIDES;
+    process.env.CUSTOMER_AGENT_DECIDES = '9000001380';
+    const seen138 = [];
+    ai138._setModel(async (system, user) => {
+      seen138.push(system === vf138.SYSTEM ? 'check' : 'other');
+      const u = JSON.parse(user);
+      if (system === vf138.SYSTEM) {
+        const placed = (u.toolResults || []).some((x) => /"placed":true/.test(x));
+        return /punch ho gaya/.test(u.reply) && !placed ? { ok: false, problem: 'it says the order is placed, and no tool placed it' } : { ok: true };
+      }
+      return { reply: 'Order abhi place nahi hua — "haan" bolein to punch kar dun?' };
+    });
+    const msg = (type, content) => ({ getType: () => type, content });
+    try {
+      const bad = await vf138.check('Order punch ho gaya hai ji 👍', { theyWrote: 'final', toolResults: ['{"placed":false,"why":"stock changed"}'] });
+      check('a reply claiming what no tool did is stopped by the check', bad && bad.ok === false && /placed/.test(bad.problem), JSON.stringify(bad));
+      const good = await vf138.check('Order punch ho gaya hai ji — SO-1', { theyWrote: 'final', toolResults: ['{"placed":true,"orderNumber":"SO-1"}'] });
+      check('...and one the tools support goes', good && good.ok === true);
+      const again = await vf138.rewrite('Order punch ho gaya hai ji', 'it says placed', { toolResults: ['{"placed":false}'] });
+      check('a stopped reply is written again from the same facts', /nahi hua/.test(again || ''), again);
+      const who138 = { chatId: '919000001380@cloud', phone: '919000001380' };
+      const v1 = await ag138._checkReply('Order punch ho gaya hai ji', [msg('human', 'final'), msg('tool', '{"placed":false}')], who138);
+      check('the customer agent uses the model check for the customers on the agentic path', v1 && v1.kind === 'ai_check' && seen138.includes('check'), JSON.stringify(v1));
+      ai138._setModel(null);
+      const v2 = await ag138._checkReply('Order place ho gaya hai ji', [msg('human', 'final'), msg('tool', '{"placed":false}')], who138);
+      check('...and the patterns when no model can check', v2 && v2.kind === 'false_order', JSON.stringify(v2));
+    } finally {
+      ai138._setModel(null);
+      process.env.CUSTOMER_AGENT_DECIDES = envWas138 === undefined ? '' : envWas138;
+    }
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

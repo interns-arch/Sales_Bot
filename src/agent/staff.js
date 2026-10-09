@@ -303,6 +303,29 @@ async function handle(bot, m) {
     reply = reply.trim();
   }
   store.log('staff-agent', `${m.from} ${Date.now() - started}ms, ${c.run.calls} desk call(s)`);
+  // THE AI REPLY CHECK (founder, 9 Oct: "AI checks replies"), for the staff
+  // on the agentic path: a second model call checks the reply against what
+  // the tools and the desk said this turn (agent/verifier). Stopped → written
+  // again from the same facts with no tools, and checked once more. The
+  // patterns below run only when the check cannot be made.
+  if (reply && orderToolsFor(m.from)) {
+    const verifier = require('./verifier');
+    const facts = [
+      ...c.run.said,
+      ...msgs.filter((x) => (x.getType ? x.getType() : '') === 'tool').map((x) => (typeof x.content === 'string' ? x.content : JSON.stringify(x.content || ''))),
+      filesSince(bot, m.chatId, filesAtStart).length ? 'files sent this turn: ' + filesSince(bot, m.chatId, filesAtStart).join(', ') : 'no file was sent this turn',
+    ];
+    const v = await verifier.check(reply, { theyWrote: m.body, toolResults: facts });
+    if (v && v.ok) return { handled: true, reply, deskCalls: c.run.calls, deskSaid: c.run.said };
+    if (v) {
+      store.log('staff-agent', `${m.from}: reply NOT sent — the reply check says: ${v.problem}: "${reply.slice(0, 100)}"`);
+      const again = await verifier.rewrite(reply, v.problem, { theyWrote: m.body, toolResults: facts });
+      const v2 = again ? await verifier.check(again, { theyWrote: m.body, toolResults: facts }) : null;
+      if (again && v2 && v2.ok) return { handled: true, reply: again, deskCalls: c.run.calls, deskSaid: c.run.said };
+      store.log('staff-agent', `${m.from}: the rewrite did not pass either — not sent`);
+      return { handled: false, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
+    }
+  }
   // "Ledger bhej diya" with no file sent this turn is a thing that did not
   // happen: not said. The desk's own words go instead.
   if (reply && claimsFileSent(reply) && filesSince(bot, m.chatId, filesAtStart).length === 0) {

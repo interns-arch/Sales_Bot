@@ -410,7 +410,7 @@ async function run(who, input, what, opts = {}) {
   // that fails gets ONE rewrite, told exactly what was wrong (QA review,
   // 7 Oct: every trip used to end in a fixed line or a person); the rewrite
   // is checked the same way, and a second failure falls back as before.
-  const bad = firstViolation(reply, messages, who.chatId);
+  const bad = await checkReply(reply, messages, who);
   if (bad) {
     metric('guard:' + bad.kind);
     store.log('agent', `${who.chatId} reply NOT sent — ${bad.log}: "${reply.slice(0, 100)}"`);
@@ -438,6 +438,28 @@ async function run(who, input, what, opts = {}) {
 // it belongs to began with their last real message (see thisTurnStart).
 const REPAIR_MARK = '[Check before sending:';
 const isRepairNote = (m) => (m.getType ? m.getType() : '') === 'human' && textOf(m).startsWith(REPAIR_MARK);
+
+// THE REPLY CHECK. For the customers the model decides for (core/agentic),
+// a second model call checks the reply against what the tools did this turn
+// (agent/verifier — founder, 9 Oct: "AI checks replies"); the patterns below
+// run only when that check cannot be made. Everyone else: the patterns.
+// -> the same shape as firstViolation.
+async function checkReply(reply, messages, who) {
+  if (reply && require('../core/agentic').customerDecides(who.phone)) {
+    let start = 0;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if ((messages[i].getType ? messages[i].getType() : '') === 'human' && !isRepairNote(messages[i])) {
+        start = i;
+        break;
+      }
+    }
+    const tools = messages.slice(start).filter((x) => (x.getType ? x.getType() : '') === 'tool').map(textOf);
+    const v = await require('./verifier').check(reply, { theyWrote: messages[start] ? textOf(messages[start]) : '', toolResults: [...tools, memory.cartNote(who.chatId) || ''] });
+    if (v && v.ok) return null;
+    if (v) return { kind: 'ai_check', log: 'the reply check says: ' + v.problem, lesson: v.problem, fix: `${v.problem} — say only what the tools did and gave` };
+  }
+  return firstViolation(reply, messages, who.chatId);
+}
 
 // EVERY REPLY, CHECKED. -> null, or { kind, log, lesson, fix } for the first
 // thing wrong: a price, a request or an id no tool gave; something "sent for
@@ -640,4 +662,4 @@ function textOf(msg) {
 
 const isGreetingOnly = (text) => GREETING_ONLY.test(String(text || ''));
 
-module.exports = { handle, resume, followUp, warmUp, enabled, isGreetingOnly, lastFailure: () => lastFailure, noteFailure, noteSuccess: () => { lastFailure = null; }, modelDown, TOOLS, _toolIndex: toolIndex, _threadOf: threadOf, _freshOnGreeting: freshOnGreeting, _markPaused: markPaused, _sessions: sessions, _build: build, _inventedMoney: inventedMoney, _claimsSentForApproval: claimsSentForApproval, _approvalThisTurn: approvalThisTurn, _inventedIds: inventedIds, _claimsAccountPending: claimsAccountPending, _claimsAccountCreated: claimsAccountCreated, _claimsHandoff: claimsHandoff, _claimsOrderPlaced: claimsOrderPlaced, _orderPlacedInContext: orderPlacedInContext, _firstViolation: firstViolation, _run: run, REPAIR_MARK, _setAgentForTests: (a) => { agent = a; builtWith = a ? memory.currentCheckpointer() : null; } };
+module.exports = { handle, resume, followUp, warmUp, enabled, isGreetingOnly, lastFailure: () => lastFailure, noteFailure, noteSuccess: () => { lastFailure = null; }, modelDown, TOOLS, _toolIndex: toolIndex, _threadOf: threadOf, _freshOnGreeting: freshOnGreeting, _markPaused: markPaused, _sessions: sessions, _build: build, _inventedMoney: inventedMoney, _claimsSentForApproval: claimsSentForApproval, _approvalThisTurn: approvalThisTurn, _inventedIds: inventedIds, _claimsAccountPending: claimsAccountPending, _claimsAccountCreated: claimsAccountCreated, _claimsHandoff: claimsHandoff, _claimsOrderPlaced: claimsOrderPlaced, _orderPlacedInContext: orderPlacedInContext, _firstViolation: firstViolation, _checkReply: checkReply, _run: run, REPAIR_MARK, _setAgentForTests: (a) => { agent = a; builtWith = a ? memory.currentCheckpointer() : null; } };

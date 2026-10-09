@@ -171,6 +171,7 @@ const quotable = require('../core/chatState').slot('quotable');
 // it. chatId -> { base, parts: [{ partNo, name }], at }
 const rateOptions = require('../core/chatState').slot('rateOptions');
 const discountSetup = require('../core/discountSetup');
+const bulkDiscount = require('../core/bulkDiscount');
 const replyReader = require('../core/replyReader');
 
 // PHOTOS SENT TOGETHER ARE ANSWERED TOGETHER (answerCustomer): how long after
@@ -953,7 +954,7 @@ class CustomerBot {
       // A DISCOUNT is decided by its own approvers (30 Sep: Arun Sir), who
       // need not be Sales Heads otherwise; decideDiscount checks who.
       const discountApprover = this.discountApproverNumbers().includes(store.normPhone(m.from));
-      if (decision && /^DSC-/.test(decision.requestId) && (discountApprover || customerCreate.isApprover(m.from))) return this.decideDiscount(m, decision, reply, t);
+      if (decision && /^DS[CB]-/.test(decision.requestId) && (discountApprover || customerCreate.isApprover(m.from))) return this.decideDiscount(m, decision, reply, t);
       // A LOSS BILLING order is decided by its own approver (Prateek Sir);
       // decideOrder checks which kind of order it is and who may decide it.
       const lossApprover = lossBilling.isApprover(m.from);
@@ -963,7 +964,7 @@ class CustomerBot {
         const openD = bareD ? this.openApprovals().filter((id) => this.mayDecide(id, m.from)) : [];
         if (bareD && openD.length === 1) {
           const d = { yes: bareD.yes, requestId: openD[0] };
-          return /^DSC-/.test(d.requestId) ? this.decideDiscount(m, d, reply, t) : this.decideOrder(m, d, reply, t);
+          return /^DS[CB]-/.test(d.requestId) ? this.decideDiscount(m, d, reply, t) : this.decideOrder(m, d, reply, t);
         }
       }
       if (decision && customerCreate.isApprover(m.from)) {
@@ -972,7 +973,7 @@ class CustomerBot {
           store.log(this.key, `${m.from}: "${decision.requestId}" read as ${fixedId} (one character off)`);
           decision.requestId = fixedId;
         }
-        if (/^DSC-/.test(decision.requestId)) return this.decideDiscount(m, decision, reply, t);
+        if (/^DS[CB]-/.test(decision.requestId)) return this.decideDiscount(m, decision, reply, t);
         if (/^ORD-/.test(decision.requestId)) return this.decideOrder(m, decision, reply, t);
         // A NEW CUSTOMER is approved only by the customer approvers (founder,
         // 29 Sep: Arun Sir). Anyone else is told whose it is, and nothing moves.
@@ -997,7 +998,7 @@ class CustomerBot {
         const decideOne = async (d, why) => {
           store.log(this.key, `"${text}" from ${m.from}: ${why} - ${d.requestId} taken as ${d.yes ? 'OK' : 'NO'}`);
           pickLists.delete(store.normPhone(m.from));
-          const out = /^DSC-/.test(d.requestId)
+          const out = /^DS[CB]-/.test(d.requestId)
             ? await this.decideDiscount(m, d, reply, t)
             : /^ORD-/.test(d.requestId)
               ? await this.decideOrder(m, d, reply, t)
@@ -5270,7 +5271,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   mayDecide(id, phone) {
     const rid = String(id || '').toUpperCase();
     if (/^WA-/.test(rid)) return customerCreate.isAccountApprover(phone, customerCreate.parked(rid) || undefined);
-    if (/^DSC-/.test(rid)) return this.discountApproverNumbers().includes(store.normPhone(phone));
+    if (/^DS[CB]-/.test(rid)) return this.discountApproverNumbers().includes(store.normPhone(phone));
     if (/^ORD-/.test(rid)) {
       const o = store.orders().find((x) => String(x.id).toUpperCase() === rid);
       return o && o.approvalKind === 'loss' ? lossBilling.isApprover(phone) : customerCreate.isApprover(phone);
@@ -5291,8 +5292,11 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     for (const [id, r] of discountSetup.requests) {
       if (!r || r.status === 'approved' || r.status === 'rejected' || !fresh(r.at)) continue;
       if (r.accountRequestId && customerCreate.parked(r.accountRequestId)) continue; // not sent yet: waits on its account
+      if (r.batchId) continue; // decided with its batch (below)
       ids.push(String(id).toUpperCase());
     }
+    // A bulk batch is one decision (core/bulkDiscount).
+    for (const b of bulkDiscount.open()) if (fresh(b.at)) ids.push(String(b.id).toUpperCase());
     for (const o of store.orders()) if (o.status === 'approval' && fresh(o.approvalAskedAt)) ids.push(String(o.id).toUpperCase());
     return [...new Set(ids)];
   }
@@ -5335,6 +5339,10 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       const a = (p && p.answers) || {};
       return (a.kind === 'gst-review' ? 'GST waiver: ' : 'New customer: ') + (a.name || a.phone || rid);
     }
+    if (rid.startsWith('DSB-')) {
+      const b = bulkDiscount.get(rid);
+      return 'Bulk discount: ' + [b && b.customer, b ? (b.requestIds || []).length + ' rules' : null].filter(Boolean).join(' · ');
+    }
     if (/^DSC-/.test(rid)) {
       const r = discountSetup.find(rid);
       const who = r && r.customer && (r.customer.name || r.customer);
@@ -5359,6 +5367,9 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     if (/^WA-/.test(id)) {
       const p = customerCreate.parked(id);
       if (p) body = customerCreate.summary(p, t);
+    } else if (id.startsWith('DSB-')) {
+      const b = bulkDiscount.get(id);
+      if (b) body = bulkDiscount.approvalText(b);
     } else if (/^DSC-/.test(id)) {
       const r = discountSetup.find(id);
       if (r) body = discountSetup.approvalText(r);
@@ -5618,6 +5629,20 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       return this.askDiscount(m, text, buttons, t);
     };
     const skipHint = t(' ("skip" if none)', ' (nahi hai to "skip")');
+
+    // BULK, FROM AN EXCEL FILE (founder, 9 Oct): at the brand / part question
+    // a sheet of rules instead of one (core/bulkDiscount); "format" sends the
+    // template; then one yes sends them all for approval as one batch.
+    if (['type', 'target', 'bulkConfirm'].includes(st.step) && bulkDiscount.isSheetFile(m)) return this.bulkDiscountFile(m, st, reply, t);
+    if (['type', 'target'].includes(st.step) && ['format', 'template', 'sample', 'excel format', 'excel template', 'bulk', 'excel'].includes(String(said || '').trim().toLowerCase())) return this.sendBulkTemplate(m, st, reply, t);
+    if (st.step === 'bulkConfirm') {
+      if (discountSetup.YES.test(said) || m.buttonId === 'DSC_YES') return this.bulkDiscountSend(m, st, reply, t);
+      if (discountSetup.NO.test(said) || discountSetup.LATER.test(said)) {
+        discountSetup.cancel(m.chatId);
+        return reply(t('Okay — nothing sent.', 'Theek hai — kuch nahi bheja.'));
+      }
+      return reply(t('Send these for approval? (yes / no) — or send a corrected file.', 'Ye approval ke liye bhej dun? (haan / nahi) — ya theek ki hui file bhejiye.'));
+    }
 
     // "BRAND WISE OR PART WISE?" ANSWERED WITH THE BRAND ITSELF (8 Oct, live,
     // Ronak: "MARUTI ACCESSORIES - 30%", "MARUTI ACCESSORIES", "Brand -
@@ -5925,7 +5950,9 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         const part = m.buttonId === 'DSC_PART' || /^part|^item/i.test(said);
         if (!brand && !part) return next('type', t('Brand-wise or part-wise?', 'Brand wise ya Part wise?'), this.discountTypeButtons(t));
         d.kind = brand ? 'brand' : 'part';
-        return next('target', brand ? t('Which brand?', 'Kaunsa brand?') : t('Which part number?', 'Kaunsa part number?'));
+        // Several at once: an Excel file (core/bulkDiscount).
+        const bulkHint = st.accountRequestId ? '' : t('\n(Many at once? Send an Excel file — "format" for the template.)', '\n(Bahut saare ek saath? Excel file bhejiye — template ke liye "format" likhiye.)');
+        return next('target', (brand ? t('Which brand?', 'Kaunsa brand?') : t('Which part number?', 'Kaunsa part number?')) + bulkHint);
       }
       case 'target': {
         if (!said) return next('target', d.kind === 'brand' ? t('Which brand?', 'Kaunsa brand?') : t('Which part number?', 'Kaunsa part number?'));
@@ -6123,11 +6150,156 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       const made = await portal.createDiscountRule(body, { by: agentPhone });
       const id = made && (made.rule_id || made.id);
       const live = String((made && made.approval_status) || '').toUpperCase() === 'APPROVED';
-      if (id && !live && req.chatId) require('../core/discountWatch').watch(id, { chatId: req.chatId, name: body.rule_name, customerPhone: await this.discountCustomerPhone(req, accountId), customerName: name, requestId: req.id });
+      if (id && !live && req.chatId) require('../core/discountWatch').watch(id, { chatId: req.chatId, name: body.rule_name, customerPhone: await this.discountCustomerPhone(req, accountId), customerName: name, requestId: req.id, batchId: req.batchId || null });
       return { ok: true, name: body.rule_name, ruleId: id, live };
     } catch (e) {
       return { ok: false, name: body.rule_name, why: String((e && e.message) || e).slice(0, 100) };
     }
+  }
+
+  // ---- BULK DISCOUNTS FROM AN EXCEL FILE (founder, 9 Oct) — core/bulkDiscount ----
+
+  // "format": our template, for the kind chosen (both when none is yet).
+  async sendBulkTemplate(m, st, reply, t) {
+    const kinds = st.draft && st.draft.kind ? [st.draft.kind] : ['brand', 'part'];
+    if (!this.transport.sendDocument) return reply(t('Files cannot be sent here.', 'Yahan file nahi bhej sakte.'));
+    for (const k of kinds) {
+      const buf = bulkDiscount.template(k);
+      await this.transport.sendDocument(m.chatId, buf, `Discount template - ${k === 'brand' ? 'brand wise' : 'part wise'}.xlsx`, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', t(`Fill one row per ${k === 'brand' ? 'brand' : 'part'} and send it back`, `Har ${k === 'brand' ? 'brand' : 'part'} ki ek row bhariye aur wapas bhejiye`));
+    }
+    return reply(
+      t(
+        `Template sent. One row per ${kinds.length === 1 ? kinds[0] : 'brand or part'}: the discount % (or, part-wise, the sale rate), and only if needed min/max quantity, min/max amount, valid days. Send the filled file here.`,
+        `Template bhej diya. Har ${kinds.length === 1 ? kinds[0] : 'brand ya part'} ki ek row: discount % (ya part wise mein sale rate), aur zaroorat ho to min/max qty, min/max amount, valid days. Bhari hui file yahin bhejiye.`,
+      ),
+    );
+  }
+
+  // The sheet: read, every row checked, and the agent shown what is ready.
+  async bulkDiscountFile(m, st, reply, t) {
+    if (st.accountRequestId) return reply(t('A bulk file is for an existing customer. For this new account, set the rules one by one.', 'Bulk file existing customer ke liye hai. Is naye account ke rule ek-ek karke set kijiye.'));
+    if (!st.dealerId || !st.accountId) return reply(t('Choose the customer first.', 'Pehle customer chuniye.'));
+    let table = [];
+    try {
+      table = bulkDiscount.tableOf(Buffer.from(m.mediaBase64, 'base64'));
+    } catch (e) {
+      return reply(t('That file could not be opened — send it as .xlsx or .csv.', 'Ye file khul nahi rahi — .xlsx ya .csv bhejiye.'));
+    }
+    if (!table.length) return reply(t('The file is empty.', 'File khali hai.'));
+    await reply(t(`Reading ${table.length} row(s)…`, `${table.length} row padh raha hoon…`));
+    const kind = st.draft && st.draft.kind ? st.draft.kind : null;
+    const read = await bulkDiscount.readRules(table, kind);
+    const checked = await bulkDiscount.checkAll(read.rules, { row: { id: st.accountId, name: st.customer }, dealer: { dealerId: st.dealerId }, bot: this });
+    for (const s of read.skipped || []) checked.bad.push({ row: s.row, target: null, why: s.why });
+    checked.bad.sort((a, b) => (a.row || 0) - (b.row || 0));
+    st.bulk = { ok: checked.ok, bad: checked.bad, by: read.by, file: m.fileName || null };
+    if (checked.ok.length) st.step = 'bulkConfirm';
+    discountSetup.save(m.chatId, st);
+    store.log(this.key, `${m.chatId}: bulk discount file for ${st.customer} — ${checked.ok.length} ready, ${checked.bad.length} not (read by ${read.by})`);
+    const text = bulkDiscount.summaryText(st.customer, checked, t, read.by);
+    return reply(
+      text +
+        '\n\n' +
+        (checked.ok.length
+          ? t(`Send these ${checked.ok.length} for approval? (yes / no) — or send a corrected file.`, `Ye ${checked.ok.length} approval ke liye bhej dun? (haan / nahi) — ya theek ki hui file bhejiye.`)
+          : t('Correct the file and send it again ("format" for the template).', 'File theek karke dobara bhejiye (template ke liye "format").')),
+    );
+  }
+
+  // The yes: every ready rule filed under one batch, and the batch to the
+  // discount approver as ONE message (OK / NO DSB-… decides them all).
+  async bulkDiscountSend(m, st, reply, t) {
+    const ok = (st.bulk && st.bulk.ok) || [];
+    if (!ok.length) return reply(t('Nothing to send.', 'Bhejne ko kuch nahi hai.'));
+    const row = st.lookedUpRow || {};
+    const batch = bulkDiscount.file({ customer: st.customer, accountId: st.accountId, dealerId: st.dealerId, odooPartnerId: st.odooPartnerId || null, phone: row.phone || row.mobile || null, by: st.setBy || null, chatId: m.chatId }, ok);
+    discountSetup.cancel(m.chatId);
+    const to = this.discountApproverNumbers();
+    const names = { ...(config.creation.approvers || {}), ...(config.creation.discountApprovers || {}) };
+    const text = bulkDiscount.approvalText(batch);
+    let reached = 0;
+    for (const phone of to) {
+      try {
+        await escalation.ensureWindow(this.transport, phone, 'Bulk discount approval coming — details follow').catch(() => {});
+        const id = await this.transport.sendText(phone, text);
+        deliveryWatch.track(id, { ref: batch.id, to: phone, requesterChat: m.chatId });
+        customerCreate.noteSummary(id, batch.id);
+        reached++;
+      } catch (e) {
+        deliveryWatch.markUndelivered(batch.id, phone, String((e && e.message) || e).slice(0, 120));
+        store.log(this.key, `${batch.id}: could not send to ${phone}: ` + String((e && e.message) || e).slice(0, 80));
+      }
+    }
+    const who = to.map((p) => names[p] || '+' + p).join(', ');
+    return reply(
+      t(
+        `${batch.id}: ${ok.length} discount rule(s) for ${st.customer} sent to ${who} for approval. Nothing is on the portal until they say OK; then each goes to the Super Admin.`,
+        `${batch.id}: ${st.customer} ke ${ok.length} discount rule ${who} ko approval ke liye bhej diye. Unke OK tak portal pe kuch nahi; phir har rule Super Admin ke paas jayega.`,
+      ) + (reached ? '' : t(' (They could not be reached just now — it goes when they write.)', ' (Abhi nahi pahunch paye — unke likhte hi chala jayega.)')),
+    );
+  }
+
+  // "OK DSB-…" / "NO DSB-…": every rule in the batch at once. An OK puts each
+  // on the portal for the Super Admin, exactly as a single rule's OK does
+  // (discountToPortal); the agent and Prateek Sir each get one message.
+  async decideDiscountBatch(m, decision, reply, t) {
+    const batch = bulkDiscount.get(decision.requestId);
+    if (!batch || batch.status !== 'pending') return reply(t(`${decision.requestId} not found — it may already be decided.`, `${decision.requestId} nahi mila — shayad pehle hi decide ho chuka hai.`));
+    const me = store.normPhone(m.from);
+    const approvers = this.discountApproverNumbers();
+    const names = { ...(config.creation.approvers || {}), ...(config.creation.discountApprovers || {}) };
+    if (!approvers.includes(me)) return reply(t(`Only ${approvers.map((p) => names[p] || '+' + p).join(', ')} can decide ${batch.id}.`, `${batch.id} sirf ${approvers.map((p) => names[p] || '+' + p).join(', ')} decide kar sakte hain.`));
+    const who = names[me] || customerCreate.approverName(m.from);
+    deliveryWatch.delivered(batch.id, me);
+    const reqs = bulkDiscount.requestsOf(batch);
+    const tellAgent = async (text) => {
+      if (!batch.chatId) return;
+      try {
+        const id = await this.transport.sendToChat(batch.chatId, text);
+        this.recordOutgoing(batch.chatId, id, text);
+      } catch (_) {
+        /* the decision stands either way */
+      }
+    };
+    const notify = async (text) => {
+      for (const p of Object.keys(config.creation.discountSetupNotify || {})) {
+        if (store.normPhone(p) === me) continue;
+        try {
+          await escalation.ensureWindow(this.transport, p, 'Bulk discount — details follow').catch(() => {});
+          await this.transport.sendText(p, text);
+        } catch (_) {
+          /* told on the dashboard either way */
+        }
+      }
+    };
+    if (!decision.yes) {
+      for (const r of reqs) discountSetup.drop(r.id);
+      bulkDiscount.close(batch.id, 'rejected');
+      approvalLog.record({ kind: 'discount', id: batch.id, event: 'rejected', by: who, customer: batch.customer, detail: `bulk: ${reqs.length} rule(s)${decision.why ? ' — ' + decision.why : ''}` });
+      await tellAgent(t(`❌ Bulk discount ${batch.id} (${reqs.length} rules for ${batch.customer}) was not approved by ${who}${decision.why ? ': ' + decision.why : ''}. Nothing was set on the portal.`, `❌ Bulk discount ${batch.id} (${batch.customer} ke ${reqs.length} rule) ${who} ne approve nahi kiye${decision.why ? ': ' + decision.why : ''}. Portal pe kuch set nahi hua.`));
+      await notify(`❌ *Rejected by ${who}* — bulk discount ${batch.id}\nCustomer: *${batch.customer}* · ${reqs.length} rule(s)${batch.by ? ' · asked by ' + batch.by : ''}${decision.why ? '\nReason: ' + decision.why : ''}\nNothing was set on the Dealer Portal.`);
+      return reply(t(`Rejected ${batch.id} (${reqs.length} rules).`, `${batch.id} reject kar diya (${reqs.length} rule).`));
+    }
+    const done = [];
+    const failed = [];
+    for (const r of reqs) {
+      const sent = await this.discountToPortal(r, who).catch((e) => ({ ok: false, why: String((e && e.message) || e).slice(0, 100) }));
+      if (sent.ok) {
+        done.push({ r, sent });
+        approvalLog.record({ kind: 'discount', id: r.id, event: 'approved', by: who, customer: r.customer, detail: `${r.rule.target} ${r.rule.value}% — bulk ${batch.id}; rule #${sent.ruleId} on the portal for the Super Admin` });
+      } else failed.push({ r, why: sent.why });
+    }
+    bulkDiscount.close(batch.id, 'approved');
+    const ids = done.map((x) => '#' + x.sent.ruleId).join(', ');
+    const failedLines = failed.map((x) => `• ${x.r.rule.target}: ${x.why}`).join('\n');
+    await tellAgent(
+      t(
+        `✅ ${who} approved bulk discount ${batch.id} for ${batch.customer}: ${done.length} rule(s) are on the Dealer Portal for the Super Admin (${ids || '—'}). The discount applies once the Super Admin approves each.${failed.length ? `\n\n${failed.length} could not be put on the portal:\n${failedLines}` : ''}`,
+        `✅ ${who} ne ${batch.customer} ka bulk discount ${batch.id} approve kar diya: ${done.length} rule Dealer Portal pe Super Admin ke liye hain (${ids || '—'}). Super Admin ke approve karte hi discount lagega.${failed.length ? `\n\n${failed.length} portal pe nahi gaye:\n${failedLines}` : ''}`,
+      ),
+    );
+    await notify(`✅ *Approved by ${who}* — bulk discount ${batch.id}\nCustomer: *${batch.customer}* · ${done.length} rule(s)${batch.by ? ' · asked by ' + batch.by : ''}\nOn the Dealer Portal: ${ids || '—'}\nPlease approve or reject them on the Dealer Portal (Super Admin) — customers get each discount once it is approved there.${failed.length ? `\nNot put on the portal (${failed.length}):\n${failedLines}` : ''}`);
+    return reply(t(`Approved ${batch.id}: ${done.length} rule(s) on the portal for the Super Admin${failed.length ? `, ${failed.length} failed` : ''}.`, `${batch.id} approve: ${done.length} rule portal pe Super Admin ke liye${failed.length ? `, ${failed.length} nahi gaye` : ''}.`));
   }
 
   // WHO DECIDES A DISCOUNT ON WHATSAPP (config.creation.discountApprovers -
@@ -6169,6 +6341,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   // The agent is told either way; the customer only once the Super Admin
   // approves it on the portal (core/discountWatch).
   async decideDiscount(m, decision, reply, t) {
+    // A bulk batch (core/bulkDiscount): every rule in it at once.
+    if (String(decision.requestId || '').toUpperCase().startsWith('DSB-')) return this.decideDiscountBatch(m, decision, reply, t);
     const req = discountSetup.find(decision.requestId);
     if (!req) return reply(t(`${decision.requestId} not found — it may already be done.`, `${decision.requestId} nahi mila — shayad pehle hi ho chuka hai.`));
     const me = store.normPhone(m.from);
@@ -6259,7 +6433,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       }
       discountSetup.drop(req.id);
       const live = String((updated && updated.approval_status) || 'PENDING').toUpperCase() === 'APPROVED';
-      if (!live && req.chatId) require('../core/discountWatch').watch(req.ruleId, { chatId: req.chatId, name: body.rule_name, what, customerPhone: await this.discountCustomerPhone(req, req.accountId), customerName: req.customer, requestId: req.id });
+      if (!live && req.chatId) require('../core/discountWatch').watch(req.ruleId, { chatId: req.chatId, name: body.rule_name, what, customerPhone: await this.discountCustomerPhone(req, req.accountId), customerName: req.customer, requestId: req.id, batchId: req.batchId || null });
       store.log(this.key, `${req.id}: rule ${req.ruleId} changed to ${req.rule.value}% on the portal — ${live ? 'APPROVED' : 'waiting for the Super Admin'}`);
       approvalLog.record({ kind: 'discount', id: req.id, event: 'sent to portal', by: by || null, customer: req.customer, detail: `${what} (rule #${req.ruleId})` });
       return { ok: true, ruleId: req.ruleId, name: body.rule_name, live };

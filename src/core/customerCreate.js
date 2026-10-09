@@ -1542,7 +1542,7 @@ function readDecision(text) {
   // a note, not a rejection, and the approver was asked to decide again).
   const m = require('./waText')
     .unformat(String(text || '').trim())
-    .match(/^(ok+|okay|yes|haan|approve|approved|no|nahi|nhi|reject|rejected)\s*[,:-]?\s*((?:WA|DSC|ORD)-[A-Z0-9]+)(?![A-Z0-9])[\s,.:;-]*([\s\S]*)$/i);
+    .match(/^(ok+|okay|yes|haan|approve|approved|no|nahi|nhi|reject|rejected)\s*[,:-]?\s*((?:WA|DSC|DSB|ORD)-[A-Z0-9]+)(?![A-Z0-9])[\s,.:;-]*([\s\S]*)$/i);
   if (!m) return null;
   const why = String(m[3] || '').trim();
   return { yes: /^(ok+|okay|yes|haan|approve|approved)$/i.test(m[1]), requestId: m[2].toUpperCase(), ...(why ? { why: why.slice(0, 200) } : {}) };

@@ -28,6 +28,10 @@ function summaryOf(id) {
     const a = (p && p.answers) || {};
     return { requestId: id, kind: a.kind === 'gst-review' ? 'account without verified GST' : 'new customer account', customer: a.name || (a.phone ? '+' + a.phone : null), by: (p && p.byName) || 'the customer' };
   }
+  if (id.startsWith('DSB-')) {
+    const b = require('../../core/bulkDiscount').get(id) || {};
+    return { requestId: id, kind: 'bulk discount', customer: b.customer || null, what: `${(b.requestIds || []).length} rules from an Excel file`, by: b.by || null };
+  }
   if (id.startsWith('DSC-')) {
     const r = discountSetup.find(id) || {};
     const rule = r.rule || {};
@@ -86,7 +90,7 @@ const decideRequest = tool(
       return true;
     };
     const tt = t(c.chatId);
-    if (id.startsWith('DSC-')) await bot.decideDiscount(m, d, reply, tt);
+    if (id.startsWith('DSC-') || id.startsWith('DSB-')) await bot.decideDiscount(m, d, reply, tt);
     else if (id.startsWith('ORD-')) await bot.decideOrder(m, d, reply, tt);
     else await bot.decideNewCustomer(m, d, reply, tt);
     store.log('staff-tools', `${c.chatId}: decide_request ${id} -> ${d.yes ? 'OK' : 'NO'}${d.why ? ' (' + d.why.slice(0, 60) + ')' : ''}`);

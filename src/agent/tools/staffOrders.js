@@ -283,48 +283,10 @@ const requestDiscount = tool(
     }
     if (!dealer || !dealer.dealerId) return JSON.stringify({ error: 'a discount cannot be set for this customer: ' + ((dealer && dealer.why) || 'their dealer record is not found') + '. The portal team must fix the account first.' });
 
-    const d = { kind: input.kind };
-    if (input.kind === 'brand') {
-      const brands = await portal.listBrands(input.target).catch(() => []);
-      const exact = brands.find((b) => String(b).toLowerCase() === String(input.target).trim().toLowerCase());
-      const pick = exact || (brands.length === 1 ? brands[0] : null);
-      if (!pick && brands.length > 1) return JSON.stringify({ needsChoice: 'brand', options: brands.slice(0, 8), next: 'ask which of these brands' });
-      if (!pick) return JSON.stringify({ error: `"${input.target}" is not a brand on the portal — ask for the brand name again` });
-      d.target = pick;
-    } else {
-      const [line] = await require('../../core/availability').resolve([{ item: String(input.target).trim(), qty: 1 }]).catch(() => []);
-      if (!line || line.source === 'unidentified' || line.source === 'unknown') return JSON.stringify({ error: `${input.target} is not on the portal — ask for the part number again` });
-      d.target = line.partNo || String(input.target).trim();
-      const mrp = bot && bot.mrpOf ? await bot.mrpOf(d.target, accountId).catch(() => null) : null;
-      if (mrp) d.mrp = mrp;
-    }
-
-    // How much: a % off, or — for a part with an MRP — the price to sell at.
-    if (input.salePrice != null) {
-      if (!d.mrp) return JSON.stringify({ error: 'the portal has no MRP for ' + d.target + ', so a sale price cannot be turned into a % — ask for the % instead' });
-      const pct = discountSetup.pctFromPrice(d.mrp, Number(input.salePrice));
-      if (pct === null) return JSON.stringify({ error: `the sale price must be below the MRP (₹${d.mrp})` });
-      d.value = pct;
-      d.minPrice = Number(input.salePrice);
-    } else if (input.percent != null) {
-      if (!(Number(input.percent) > 0 && Number(input.percent) < 100)) return JSON.stringify({ error: 'the discount must be a % between 0 and 100' });
-      d.value = Number(input.percent);
-    } else {
-      return JSON.stringify({ needs: 'how much — a % off' + (d.mrp ? `, or the price to sell at (MRP ₹${d.mrp})` : ''), target: d.target });
-    }
-    d.minQty = input.minQty != null ? Math.max(1, Math.round(Number(input.minQty))) : 1;
-    d.maxQty = input.maxQty != null ? Math.round(Number(input.maxQty)) : null;
-    if (d.maxQty != null && d.maxQty < d.minQty) return JSON.stringify({ error: `the maximum quantity must be at least ${d.minQty}` });
-    d.minAmount = input.minAmount != null ? Number(input.minAmount) : null;
-    d.maxAmount = input.maxAmount != null ? Number(input.maxAmount) : null;
-    d.days = input.validDays != null && Number(input.validDays) > 0 ? Math.round(Number(input.validDays)) : null;
-    d.durationLabel = d.days ? `${d.days} days` : 'no end date';
-    d.ruleName = discountSetup.ruleName(row.name, d.target, d.value);
-
-    // A rule for the same thing already on the portal: this changes it.
-    const probe = { rule: { kind: d.kind, target: d.target }, dealerId: dealer.dealerId };
-    const existing = bot && bot.conflictingRule ? await bot.conflictingRule(probe).catch(() => null) : null;
-    const change = existing ? { ruleId: existing.rule_id || existing.id, oldValue: Number(existing.discount_value) } : null;
+    // The checks a single rule and every row of a bulk sheet share (core/discountCheck).
+    const checked = await require('../../core/discountCheck').checkRule(input, { row, dealer, bot });
+    if (!checked.ok) return JSON.stringify(checked.needsChoice ? { needsChoice: checked.needsChoice, options: checked.options, next: 'ask which of these' } : checked.needs ? { needs: checked.needs } : { error: checked.why });
+    const { d, change } = checked;
 
     if (!input.send) {
       return JSON.stringify({
@@ -555,6 +517,63 @@ const newAccount = tool(
   },
 );
 
-const TOOLS = [findCustomer, useCustomer, showCart, addToOrder, changeQuantity, removeFromOrder, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, requestDiscount, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount];
+// ---------------------------------------------------------------- bulk discount
+// Many rules from one Excel file (founder, 9 Oct; core/bulkDiscount). "start"
+// opens the discount setup for the chosen customer at the brand/part step and
+// sends the template; the file they send back is read when it arrives (a file
+// goes to the desk, never to the model) and they are shown which rows are
+// ready; "send" after their yes files the batch for approval.
+const bulkDiscountTool = tool(
+  async ({ action, kind }, config) => {
+    const c = cfgOf(config);
+    const bot = c.bot;
+    const chatId = chatOf(config);
+    const discountSetup = require('../../core/discountSetup');
+    const capture = [];
+    const reply = async (x) => {
+      if (x) capture.push(String(x));
+      return true;
+    };
+    const m = { ...(c.message || {}), chatId, from: c.phone };
+    if (action === 'cancel') {
+      discountSetup.cancel(chatId);
+      return JSON.stringify({ cancelled: true });
+    }
+    if (action === 'send') {
+      const st = discountSetup.get(chatId);
+      if (!st || st.step !== 'bulkConfirm') return JSON.stringify({ sent: false, why: 'no checked file is waiting — they must send the Excel first' });
+      await bot.bulkDiscountSend(m, st, reply, t(chatId));
+      return JSON.stringify({ sent: true, deskSaid: capture, note: 'it is REQUESTED: waiting for the approver\'s OK, then the Super Admin on the portal' });
+    }
+    const row = chosenRow(config);
+    if (!row) return NOT_CHOSEN;
+    if (!bot || !bot.sendBulkTemplate) return JSON.stringify({ error: 'it cannot be done from here' });
+    const dealer = await require('../../integrations/dealerPortal').dealerIdForAccount(Number(row.id), row).catch(() => null);
+    if (!dealer || !dealer.dealerId) return JSON.stringify({ error: 'a discount cannot be set for this customer: ' + ((dealer && dealer.why) || 'their dealer record is not found') });
+    const st = {
+      mode: 'change',
+      step: 'target',
+      draft: { kind: kind === 'part' ? 'part' : 'brand' },
+      count: 0,
+      setBy: (require('../../core/staffDirectory').whoIsSync(c.phone) || {}).name || null,
+      customer: row.name,
+      accountId: Number(row.id),
+      dealerId: dealer.dealerId,
+      odooPartnerId: dealer.odooPartnerId || null,
+      lookedUpRow: row,
+    };
+    discountSetup.save(chatId, st);
+    await bot.sendBulkTemplate(m, st, reply, t(chatId));
+    return JSON.stringify({ started: true, templateSent: true, deskSaid: capture, next: 'ask them to fill it (or their own sheet) and send the Excel here; when it arrives they are shown which rows are ready — then, on their yes, bulk_discount send' });
+  },
+  {
+    name: 'bulk_discount',
+    description:
+      'Many discount rules for the chosen customer from one Excel file — brand-wise or part-wise, each row a % or a sale rate, with optional min/max quantity, min/max amount and days. "start" with the kind sends them the template and waits for their file (it is read when it arrives, and they see which rows are ready). "send" only after their yes to those rows — one batch goes for approval. "cancel" to drop it.',
+    schema: z.object({ action: z.enum(['start', 'send', 'cancel']), kind: z.enum(['brand', 'part']).optional() }),
+  },
+);
+
+const TOOLS = [findCustomer, useCustomer, showCart, addToOrder, changeQuantity, removeFromOrder, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, requestDiscount, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
 
 module.exports = { TOOLS, findCustomer, useCustomer, placeOrder, _found: found, _leftOut: leftOut };

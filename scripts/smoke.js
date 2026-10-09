@@ -11092,6 +11092,101 @@ async function main() {
       process.env.CUSTOMER_AGENT_DECIDES = envWas138 === undefined ? '' : envWas138;
     }
   }
+  // Founder, 9 Oct: "bulk discount setup using bot where agent select brand
+  // wise or part wise and then they give excel file which has multiple
+  // partwise or brand wise with discount or sale rate with minimum and max.
+  // credit or quantity".
+  console.log('\n[139] bulk discount from an Excel file: read, checked, one approval, one message each');
+  {
+    const XLSX139 = require('xlsx');
+    const bd139 = require('../src/core/bulkDiscount');
+    const ds139 = require('../src/core/discountSetup');
+    const dw139 = require('../src/core/discountWatch');
+    const A139 = '919000001391';
+    const chat139 = 'sim-' + A139;
+    const ARUN139 = Object.keys(config.creation.discountApprovers || {})[0] || '919773900582';
+    const sheetOf = (rows) => {
+      const wb = XLSX139.utils.book_new();
+      XLSX139.utils.book_append_sheet(wb, XLSX139.utils.aoa_to_sheet(rows), 'S');
+      return XLSX139.write(wb, { type: 'buffer', bookType: 'xlsx' }).toString('base64');
+    };
+    const sendFile = (b64, name) => customer.transport.injectIncoming({ id: 'wamid.f139-' + Math.random(), from: A139, chatId: chat139, isGroup: false, body: '', hasMedia: true, mediaBase64: b64, mediaMime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', fileName: name, mediaType: 'document' });
+    const say139 = (from, chat, body) => customer.transport.injectIncoming({ id: 'wamid.t139-' + Math.random(), from, chatId: chat, isGroup: false, body, hasMedia: false, mediaType: 'chat' });
+    const outTo = (pred) => customer.transport.outbox.filter((o) => pred(String(o.to))).map((o) => o.text || '').join('\n');
+    config.salesTeamNumbers.push(A139);
+    const opWas139 = customer.isOperator;
+    customer.isOperator = realIsOperator;
+    portal._setMockBrands(['BOSCH', 'MINDA', 'MARUTI SUZUKI']);
+    portal._setMockDiscountRules([]);
+    dw139._clear();
+    try {
+      // The setup at the brand question, for Bulk Motors (account 1391).
+      ds139.save(chat139, { mode: 'change', step: 'target', draft: { kind: 'brand' }, count: 0, setBy: 'Test Agent', customer: 'Bulk Motors', accountId: 1391, dealerId: 1391, odooPartnerId: null, lookedUpRow: { id: 1391, name: 'Bulk Motors', phone: '9000001392' } });
+      customer.transport.outbox.length = 0;
+      await say139(A139, chat139, 'format');
+      check('"format" sends the template', customer.transport.outbox.some((o) => String(o.to).includes(A139) && /Discount template/.test(String(o.filename || ''))), JSON.stringify(customer.transport.outbox.map((o) => o.filename || o.text || '').slice(0, 3)));
+
+      customer.transport.outbox.length = 0;
+      await sendFile(sheetOf([['Brand', 'Discount %', 'Min Qty', 'Max Qty', 'Min Amount', 'Max Amount', 'Valid Days'], ['BOSCH', 12, 1, '', '', '', ''], ['MINDA', 8, 5, 100, '', '', 90], ['NOTABRAND', 5, '', '', '', '', ''], ['BOSCH', 10, '', '', '', '', '']]), 'disc.xlsx');
+      const sum = outTo((to) => to === chat139);
+      const st139 = ds139.get(chat139);
+      check('the file is read and every row checked: 2 ready', st139 && st139.step === 'bulkConfirm' && st139.bulk.ok.length === 2, sum);
+      check('...a brand not on the portal and a repeated row are shown as NOT taken, with why', /NOTABRAND/.test(sum) && /not a brand/.test(sum) && /already in this sheet/.test(sum), sum);
+      check('...MINDA with its min qty, max qty and days', st139.bulk.ok.some((x) => x.d.target === 'MINDA' && x.d.value === 8 && x.d.minQty === 5 && x.d.maxQty === 100 && x.d.days === 90));
+      check('...and nothing is sent before the yes', !outTo((to) => to.includes(ARUN139)), outTo((to) => to.includes(ARUN139)));
+
+      customer.transport.outbox.length = 0;
+      await say139(A139, chat139, 'haan');
+      const toArun = outTo((to) => to.includes(ARUN139));
+      const dsb = (toArun.match(/DSB-[A-Z0-9]{4}/) || [])[0];
+      check('the yes sends ONE bulk approval to the approver', Boolean(dsb) && (toArun.match(/Bulk discount/g) || []).length === 1 && /BOSCH — 12%/.test(toArun) && /MINDA — 8%/.test(toArun), toArun);
+      const batch139 = bd139.get(dsb);
+      check('...two discount requests are filed under that batch', batch139 && batch139.requestIds.length === 2 && batch139.requestIds.every((id) => (ds139.find(id) || {}).batchId === dsb));
+      const open139 = customer.openApprovals();
+      check('...waiting as one decision, not two', open139.includes(dsb) && !batch139.requestIds.some((id) => open139.includes(id)), JSON.stringify(open139));
+
+      customer.transport.outbox.length = 0;
+      await say139(ARUN139, 'sim-' + ARUN139, 'OK ' + dsb);
+      const rules139 = await portal.listDiscountRules();
+      const mine139 = rules139.filter((r) => Number(r.dealer_id) === 1391);
+      check('"OK DSB-…" puts every rule on the portal for the Super Admin, named with the agent', mine139.length === 2 && mine139.every((r) => r.approval_status === 'PENDING' && / \(by Test Agent\)$/.test(r.rule_name)), JSON.stringify(mine139.map((r) => [r.brand, r.discount_value, r.approval_status, r.rule_name])));
+      const toAgent = outTo((to) => to === chat139);
+      check('...the agent gets ONE message for the batch', (toAgent.match(new RegExp(dsb, 'g')) || []).length === 1 && /2 rule/.test(toAgent), toAgent);
+      check('...and the batch is decided', bd139.get(dsb).status === 'approved' && !customer.openApprovals().includes(dsb));
+
+      // The Super Admin approves both: one message to the agent, one to the customer.
+      for (const r of mine139) r.approval_status = 'APPROVED';
+      customer.transport.outbox.length = 0;
+      await dw139.checkOnce(customer);
+      const agentMsgs = customer.transport.outbox.filter((o) => o.to === chat139);
+      const custMsgs = customer.transport.outbox.filter((o) => String(o.to).includes('9000001392'));
+      check('when the Super Admin approves them, the agent gets one message for the batch', agentMsgs.length === 1 && /2 (approved|Dealer Portal pe approve)/.test(agentMsgs[0].text), JSON.stringify(agentMsgs.map((o) => o.text)));
+      check('...and the customer one message listing them', custMsgs.length === 1 && /BOSCH/.test(custMsgs[0].text) && /MINDA/.test(custMsgs[0].text), JSON.stringify(custMsgs.map((o) => o.text)));
+
+      // THE MODEL reads a sheet that is not our template (headers of its own).
+      const ai139 = require('../src/core/ai');
+      ai139._setModel(async (system, user) => {
+        if (system !== bd139.SYSTEM) return {};
+        const u = JSON.parse(user);
+        const rows = u.rows.slice(1);
+        return { rules: rows.map((r) => ({ row: r.row, kind: 'brand', target: r.cells[0], percent: Number(String(r.cells[1]).replace('%', '')), minQty: r.cells[2] ? Number(r.cells[2]) : null })), skipped: [] };
+      });
+      try {
+        const table = bd139.tableOf(Buffer.from(sheetOf([['Company', 'Disc', 'MOQ'], ['BOSCH', '15%', 3]]), 'base64'));
+        const read = await bd139.readRules(table, 'brand');
+        check('a sheet with its own headers is read by the model', read.by === 'model' && read.rules.length === 1 && read.rules[0].target === 'BOSCH' && read.rules[0].percent === 15 && read.rules[0].minQty === 3, JSON.stringify(read));
+      } finally {
+        ai139._setModel(null);
+      }
+    } finally {
+      customer.isOperator = opWas139;
+      config.salesTeamNumbers.splice(config.salesTeamNumbers.indexOf(A139), 1);
+      ds139.cancel(chat139);
+      portal._setMockBrands([]);
+      portal._setMockDiscountRules([]);
+      dw139._clear();
+    }
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

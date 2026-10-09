@@ -10945,6 +10945,21 @@ async function main() {
       }
       check('a part\'s photo is the staff assistant\'s own tool too', Boolean(byName('shopify_image')));
 
+      // Slice 6: a new account, the form driven by the model.
+      config.salesTeamNumbers.push(S136);
+      try {
+        const na0 = await call(byName('new_account'), { action: 'start' });
+        check('new_account starts the form and gives its first question', na0.started === true && na0.nextQuestion, JSON.stringify(na0));
+        const na1 = await call(byName('new_account'), { action: 'answer', answer: '9811136000' });
+        check('...each answer goes to the form, which asks the next thing', na1.inProgress === true && (na1.formSays || na1.formAsks), JSON.stringify(na1).slice(0, 200));
+        const na2 = await call(byName('new_account'), { action: 'status' });
+        check('...nothing is sent for approval mid-form', na2.inProgress === true && na2.sentForApproval === false, JSON.stringify(na2));
+        const na3 = await call(byName('new_account'), { action: 'cancel' });
+        check('...and "cancel" drops it', na3.cancelled === true && !require('../src/core/customerCreate').pending(chat136));
+      } finally {
+        config.salesTeamNumbers.splice(config.salesTeamNumbers.indexOf(S136), 1);
+      }
+
       so136.clear(chat136);
       check('...and nothing is sent for nobody once no customer is chosen', /no customer is chosen/.test((await call(byName('send_ledger'), {})).error || ''));
     } finally {

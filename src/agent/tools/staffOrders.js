@@ -485,6 +485,76 @@ const recallEnquiry = tool(
   },
 );
 
-const TOOLS = [findCustomer, useCustomer, showCart, addToOrder, changeQuantity, removeFromOrder, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, requestDiscount, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage];
+// ---------------------------------------------------------------- new account
+// Slice 6: a NEW customer account, opened by the salesman for a customer. The
+// form (core/customerCreate) still holds what an account needs and checks it
+// (the GST register, the shop photo, the location, a number already taken);
+// the model starts it, asks its questions in its own words and hands each
+// answer over — the desk used to decide from patterns whether a message was
+// "customer bana do", an answer, or something else.
+const newAccount = tool(
+  async ({ action, answer }, config) => {
+    const c = cfgOf(config);
+    const bot = c.bot;
+    const chatId = chatOf(config);
+    if (!chatId || !bot) return JSON.stringify({ error: 'no chat to open an account in' });
+    const customerCreate = require('../../core/customerCreate');
+    const facts = (en) => en;
+    if (action === 'cancel') {
+      customerCreate.cancel(chatId);
+      return JSON.stringify({ cancelled: true });
+    }
+    const open = customerCreate.pending(chatId);
+    if (action === 'start') {
+      if (open) return JSON.stringify({ alreadyInProgress: true, note: 'a form is already open — use answer with what they say' });
+      const first = customerCreate.start(chatId, c.phone, facts, { forSomeoneElse: true });
+      store.log('staff-tools', `${chatId}: new_account start`);
+      return JSON.stringify({ started: true, nextQuestion: first });
+    }
+    if (action === 'answer') {
+      if (!open) return JSON.stringify({ inProgress: false, note: 'no account form is open — start one if they want a new account' });
+      const m = { ...(c.message || { chatId, from: c.phone }), chatId, from: c.phone };
+      const said = String(answer != null ? answer : m.body || '').trim();
+      const step = await customerCreate.answer(chatId, m, said, facts);
+      if (!step) {
+        const still = customerCreate.waitingFor(chatId);
+        if (still) return JSON.stringify({ inProgress: true, accepted: false, stillWaitingFor: still.key, formAsks: still.ask[1], note: 'not an answer to the form, which still waits for this; nothing is sent yet' });
+        return JSON.stringify({ inProgress: false });
+      }
+      const said2 = [];
+      const reply = async (x) => {
+        if (x) said2.push(String(x));
+        return true;
+      };
+      if (step.done) {
+        await bot.finishNewCustomer(m, step.form, reply, facts);
+        return JSON.stringify({ done: true, requestId: (step.form && step.form.answers && step.form.answers.requestId) || null, whatHappened: said2 });
+      }
+      if (step.review) {
+        await bot.reviewNewCustomer(m, step, reply, facts);
+        return JSON.stringify({ done: 'sent_for_review', whatHappened: said2 });
+      }
+      return JSON.stringify({ inProgress: Boolean(customerCreate.pending(chatId)), formSays: step.reply || null });
+    }
+    if (open) {
+      const still = customerCreate.waitingFor(chatId);
+      return JSON.stringify({ inProgress: true, stillWaitingFor: still && still.key, sentForApproval: false });
+    }
+    const filed = customerCreate.parkedFor(chatId);
+    if (filed) return JSON.stringify({ inProgress: false, withApprover: true, requestId: filed.requestId, name: filed.name });
+    return JSON.stringify({ inProgress: false });
+  },
+  {
+    name: 'new_account',
+    description:
+      'Open a NEW customer account on the portal for a customer of this salesman ("new party", "customer bana do", "naya account"). action "start"; then "answer" with each thing they say, exactly as they wrote it, while the form is open (a photo or location pin they send reaches the form by itself); "cancel" if they drop it; "status" to check. It returns the form\'s next question (nextQuestion / formSays): ask it in your own words, one at a time. It has gone for approval ONLY when it returns done:true with a requestId.',
+    schema: z.object({
+      action: z.enum(['start', 'answer', 'cancel', 'status']),
+      answer: z.string().optional().describe('their answer, exactly as they wrote it'),
+    }),
+  },
+);
+
+const TOOLS = [findCustomer, useCustomer, showCart, addToOrder, changeQuantity, removeFromOrder, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, requestDiscount, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount];
 
 module.exports = { TOOLS, findCustomer, useCustomer, placeOrder, _found: found, _leftOut: leftOut };

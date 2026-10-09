@@ -103,6 +103,15 @@ const desk = tool(
     if (!bot || !m) return JSON.stringify({ error: 'the desk cannot be reached from here' });
     const text = String(say || '').trim();
     if (!text) return JSON.stringify({ error: 'nothing to tell the desk' });
+    // A MOBILE NUMBER THEY NEVER GAVE is not sent (9 Oct, live: "3" became
+    // "9811122233"). Every 10-digit number must be in their message or in
+    // this chat's recent conversation.
+    const seen = (String(m.body || '') + '\n' + require('../core/conversation').turns(m.chatId).slice(-12).map((x) => x.text || '').join('\n')).replace(/\D+/g, ' ');
+    const made = (text.match(/\b[6-9]\d{9}\b/g) || []).filter((p) => !seen.includes(p));
+    if (made.length) {
+      store.log('staff-agent', `${m.from}: desk NOT told "${text.slice(0, 60)}" — ${made.join(', ')} was never given`);
+      return JSON.stringify({ done: false, error: `${made.join(', ')} is not a number they gave. Pass their own words to the desk exactly — a "3" picked from a list is "3".` });
+    }
     const said = [];
     const run = c.run || (c.run = { calls: 0, said: [] });
     run.calls += 1;
@@ -136,7 +145,7 @@ const desk = tool(
   {
     name: 'desk',
     description:
-      'Tell the sales desk what to do, in one plain instruction ("order karna hai 9811122233 16510M65L10 2", "9811122233 ka ledger", "discount create karna hai 9811122233", "customer bana do 9811122233", "check customer 9811122233") — or, when the desk has asked the staff member something, pass their answer EXACTLY as they wrote it. A LIST of several parts goes to the desk in ONE call, all lines exactly as they wrote them — never one line at a time (7 Oct, live: a three-line list, sent line by line, ran the assistant out of steps). Returns what the desk did and said, as facts for your reply.',
+      'Tell the sales desk what to do, in one plain instruction ("order karna hai <their customer number> <part number> <qty>", "<number> ka ledger", "discount create karna hai <number>", "customer bana do <number>", "check customer <number>" — always the number THEY gave, never one from these examples) — or, when the desk has asked the staff member something, pass their answer EXACTLY as they wrote it. A LIST of several parts goes to the desk in ONE call, all lines exactly as they wrote them — never one line at a time (7 Oct, live: a three-line list, sent line by line, ran the assistant out of steps). Returns what the desk did and said, as facts for your reply.',
     schema: z.object({ say: z.string().describe('the instruction for the desk, or the staff member\'s answer word for word') }),
   },
 );
@@ -235,11 +244,29 @@ function takes(bot, m) {
   // With its own tools, an approver's answer is the model's to read
   // (agent/tools/staffApprovals): it is not caught by a pattern first.
   if (orderToolsFor(m.from)) return true;
+  // A NUMBER PICKED FROM THE LIST WE JUST SHOWED goes straight to the desk,
+  // which holds that list (9 Oct, live, Pratik: "3" under three Sea Hawk
+  // accounts reached the desk as "9811122233" — the example number in this
+  // file — and he was told no such customer exists).
+  if (pickFromList(m.chatId, body)) return false;
   // An approval, or a command naming a request: the desk decides it at once.
   if (/\b(ORD|DSC|WA|SO)-[A-Z0-9]{3,}\b/i.test(body)) return false;
   const cc = require('../core/customerCreate');
   if (cc.isApprover(p) && APPROVAL_WORDS.test(body)) return false;
   return true;
+}
+
+// "3" (or "3.", "no 3") while the last thing we sent this chat was a numbered
+// list with at least that many lines. -> true when it is a pick from it.
+function pickFromList(chatId, body) {
+  const n = String(body || '').trim().replace(/^(no\.?|number|option)\s*/i, '').replace(/[.)\s]+$/, '');
+  if (!/^\d{1,2}$/.test(n)) return false;
+  const turns = require('../core/conversation').turns(chatId);
+  const last = [...turns].reverse().find((x) => x.role === 'us');
+  if (!last) return false;
+  // The conversation keeps a message on one line: "… 1. Sea Hawk Branch 2. …".
+  const items = (String(last.text || '').match(/(?:^|\s)\*?\d{1,2}[.)]\s/g) || []).length;
+  return items >= 2 && Number(n) >= 1 && Number(n) <= items;
 }
 
 // A FRESH CONVERSATION ON "HI" (founder, 30 Sep: an agent done with one
@@ -390,4 +417,4 @@ function inventedFigure(reply, deskSaid, asked) {
   return null;
 }
 
-module.exports = { enabled, takes, handle, fresh, threadOf, _tapFiles: tapFiles, STAFF_SYSTEM, _desk: desk, _orderToolsFor: orderToolsFor, _build: build, _inventedFigure: inventedFigure, _claimsFileSent: claimsFileSent, _deskOpenedAnAccount: deskOpenedAnAccount };
+module.exports = { enabled, takes, handle, fresh, threadOf, _tapFiles: tapFiles, STAFF_SYSTEM, _desk: desk, _orderToolsFor: orderToolsFor, _build: build, _inventedFigure: inventedFigure, _pickFromList: pickFromList, _claimsFileSent: claimsFileSent, _deskOpenedAnAccount: deskOpenedAnAccount };

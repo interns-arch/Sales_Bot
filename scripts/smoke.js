@@ -11187,6 +11187,21 @@ async function main() {
       dw139._clear();
     }
   }
+  // 9 Oct, live (Pratik): "3" under three Sea Hawk accounts reached the desk
+  // as "9811122233" — the example number in the staff assistant's own
+  // instructions — and he was told no such customer exists.
+  console.log('\n[140] a number picked from the list goes to the desk as it is; no made-up number reaches it');
+  {
+    const st140 = require('../src/agent/staff');
+    const conv140 = require('../src/core/conversation');
+    const chat140 = 'sim-919000001401';
+    conv140.record(chat140, 'us', 'Sea Hawk ke multiple accounts hain. Kaunsa?\n\n1. Sea Hawk Branch (Delhi)\n2. Sea Hawk Travels Hyderabad\n3. Sea Hawk Travels Gurgaon');
+    check('"3" under a 3-line list is a pick, for the desk', st140._pickFromList(chat140, '3') === true && st140._pickFromList(chat140, '3.') === true);
+    check('...a number beyond the list, or text, is not', st140._pickFromList(chat140, '7') === false && st140._pickFromList(chat140, 'Sea hawk ke lie hai') === false);
+    check('the staff assistant\'s instructions carry no example mobile number', !/9811122233/.test(st140._desk.description));
+    const out = JSON.parse(await st140._desk.invoke({ say: '9811122233' }, { configurable: { bot: customer, message: { chatId: chat140, from: '919000001401', body: '3' } } }));
+    check('a mobile number they never gave is not passed to the desk', out.done === false && /not a number they gave/.test(out.error || ''), JSON.stringify(out));
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

@@ -10555,6 +10555,17 @@ async function main() {
       fs.rmSync(path.join(config.dataDir, 'agent-map.json'), { force: true });
       am131._reset();
       check('no customer list read yet: nothing is hidden', am131.listed(7981) === null);
+      // 9 Oct, live (Rajeev): "Gurukripa automobiles" / "Guru kripa
+      // automobiles" found nobody — the portal has "Guru Kirpa Automobiles".
+      portal.setMockCustomers([
+        { id: 9100, name: 'Guru Kirpa Automobiles', phone: '9310691135' },
+        { id: 9101, name: 'Guru Kripa Motors', phone: '9000000132' },
+        { id: 9102, name: 'Guru Nanak Auto Parts', phone: '9000000133' },
+      ]);
+      const gk1 = await so131.findCustomers('Guru kripa automobiles');
+      check('a swapped pair of letters ("kripa" for "Kirpa") still finds the customer', gk1.top.length === 1 && gk1.top[0].id === 9100, JSON.stringify(gk1.top));
+      const gk2 = await so131.findCustomers('Gurukripa automobiles');
+      check('...and the words run together offer the close names to pick from', gk2.top.some((r) => r.id === 9100) && !gk2.top.some((r) => r.id === 9102), JSON.stringify(gk2.top));
     } finally {
       portal.setMockCustomers([]);
       fs.rmSync(path.join(config.dataDir, 'agent-map.json'), { force: true });

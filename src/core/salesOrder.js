@@ -190,7 +190,14 @@ async function findCustomers(query) {
   ]);
   const rows = full.length ? full : firstWord;
   const { keep: all, hidden } = activeOnly(match(phrase, rows));
-  return { total: all.length, top: all.slice(0, MAX_CANDIDATES), hidden };
+  // Found, but only archived: that is the answer, not a reason to guess.
+  if (all.length || hidden.length) return { total: all.length, top: all.slice(0, MAX_CANDIDATES), hidden };
+  // NOTHING BY THAT SPELLING: the names that are CLOSE, every caller alike
+  // (9 Oct, live, Rajeev: "Gurukripa automobiles" and "Guru kripa automobiles"
+  // found nobody — the portal has "Guru Kirpa Automobiles"). Several close
+  // ones come back as the list to pick from.
+  const near = await findCustomersFuzzy(phrase, firstWord.concat(full));
+  return { ...near, hidden: hidden.concat(near.hidden || []) };
 }
 
 // THE CUSTOMER BY PHONE OR GST NUMBER (founder, 25 Sep): "first he needs
@@ -225,9 +232,7 @@ const isGstinOnly = (text) => GSTIN_IN.test(String(text || '').trim().replace(/\
 // for the mobile number in it; { needMobile: true } when there is none.
 async function customersFor(name) {
   if (!mobileOnly()) {
-    let f = await findCustomers(name);
-    if (!f.total) f = await findCustomersFuzzy(name);
-    return f;
+    return findCustomers(name);
   }
   const k = findKeyIn(name);
   if (k && k.phone) {
@@ -354,10 +359,6 @@ async function showByName(m, name, reply, t, { quiet = false } = {}) {
   try {
     found = await findCustomers(name);
     hidden = found.hidden || [];
-    if (!found.total) {
-      found = await findCustomersFuzzy(name);
-      hidden = hidden.concat(found.hidden || []);
-    }
   } catch (e) {
     store.log('sales', 'customer search failed: ' + String((e && e.message) || e).slice(0, 140));
     if (quiet) return false;
@@ -811,9 +812,11 @@ function parseAboutMany(text) {
   return { customer: name, intent: 'analysis', items, many: true, place };
 }
 
-// A typed name one or two letters off: "Kalara mortor" for Kalra Motors. The
+// A typed name one or two letters off: "Kalara mortor" for Kalra Motors,
+// "Guru kripa" / "Gurukripa" for Guru Kirpa (9 Oct, live, Rajeev). The
 // portal's search is a plain substring match, so it finds nothing; ask it for
-// the first letters and keep the names whose words are close to what was typed.
+// the first letters and keep the names that are close to what was typed.
+// Distance counts a swapped pair of letters as one ("kripa" / "kirpa").
 function editDistance(a, b) {
   a = String(a || '').toLowerCase();
   b = String(b || '').toLowerCase();
@@ -822,57 +825,87 @@ function editDistance(a, b) {
   for (let i = 1; i <= a.length; i++) {
     for (let j = 1; j <= b.length; j++) {
       d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
     }
   }
   return d[a.length][b.length];
 }
-async function findCustomersFuzzy(phrase) {
-  const typed = words(phrase).filter((w) => w.length >= 4);
-  if (!typed.length) return { total: 0, top: [] };
+// Words every second shop has: they say nothing about WHICH shop, and a typed
+// "automobile" must not have to match "Auto".
+const GENERIC_NAME_WORDS = new Set('auto autos automobile automobiles automotive motor motors parts part spare spares store stores traders trader trading enterprise enterprises agency agencies and co company pvt ltd private limited the services service garage car cars accessories workshop sales centre center india new'.split(' '));
+// How far apart two words may be: none on a short word, one up to 5 letters,
+// two up to 10, three beyond.
+const allowed = (len) => (len <= 3 ? 0 : len <= 5 ? 1 : len <= 10 ? 2 : 3);
+// ...a misspelt one too: "mortor" is "motors".
+const isGenericWord = (x) =>
+  GENERIC_NAME_WORDS.has(x) || (x.length >= 5 && [...GENERIC_NAME_WORDS].some((g) => g.length >= 5 && g[0] === x[0] && editDistance(x, g) <= 2));
+const coreWords = (s) => {
+  const w = words(s);
+  const core = w.filter((x) => !isGenericWord(x));
+  return core.length ? core : w;
+};
+async function findCustomersFuzzy(phrase, seen0 = []) {
+  const typed = coreWords(phrase).filter((w) => w.length >= 3);
+  if (!typed.length || typed.join('').length < 4) return { total: 0, top: [] };
   const portal = require('../integrations/dealerPortal');
-  // The first word with one letter taken out, each variant an exact lookup:
-  // "kalara" -> ... "kalra" -> Kalra Motors. Never a two-letter prefix.
   const first = typed[0];
-  const variants = [];
-  for (let i = 0; i < first.length; i++) {
-    const v = first.slice(0, i) + first.slice(i + 1);
-    if (v.length >= 4 && !variants.includes(v)) variants.push(v);
-  }
-  // All variants at once, and every answer kept: the first one with rows
-  // is not the right one ("alara" -> Balaram Jeppesen), the closest one is.
-  const answers = await Promise.all(
-    variants.slice(0, 10).map((v) => portal.searchAccounts(v).catch(() => [])),
-  );
+  const queries = [];
+  const ask = (q) => { if (q && q.length >= 4 && !queries.includes(q)) queries.push(q); };
+  // The first letters of the first word ("guru" for "gurukripa" and for
+  // "guru kripa"), and the first word with one letter taken out: "kalara" ->
+  // ... "kalra" -> Kalra Motors. Never a two-letter prefix.
+  ask(first.slice(0, 4));
+  for (let i = 0; i < first.length; i++) ask(first.slice(0, i) + first.slice(i + 1));
+  // All at once, and every answer kept: the first one with rows is not the
+  // right one ("alara" -> Balaram Jeppesen), the closest one is.
+  const answers = await Promise.all(queries.slice(0, 10).map((v) => portal.searchAccounts(v).catch(() => [])));
   const seen = new Set();
   const rows = [];
-  for (const list of answers) {
+  for (const list of [seen0 || []].concat(answers)) {
     for (const r of list) {
-      if (seen.has(r.id)) continue;
+      if (!r || seen.has(r.id)) continue;
       seen.add(r.id);
       rows.push(r);
     }
   }
-  // Close means: same first letter, and one letter off on a short word, two
-  // on a longer one. "anuj" is not "tanuj"; "mortor" is "motors".
+  // Close means: same first letter, and within allowed() — word by word, or
+  // the words run together ("gurukripa" is "Guru Kirpa"). "anuj" is not "tanuj".
   const close = (w, n) => {
     if (!n || w[0] !== n[0]) return 99;
     const d = editDistance(w, n);
-    return d <= (w.length <= 5 ? 1 : 2) ? d : 99;
+    return d <= allowed(Math.max(w.length, n.length)) ? d : 99;
   };
+  const typedRun = typed.join('');
   const scored = [];
   for (const r of rows) {
-    const nameWords = words(r.name);
+    const nameWords = coreWords(r.name);
     let total = 0;
     let ok = true;
     for (const w of typed) {
-      const best = Math.min(99, ...nameWords.map((n) => close(w, n)));
+      const best = Math.min(99, ...nameWords.map((n) => (n.startsWith(w) && w.length >= 3 ? 0 : close(w, n))));
       if (best >= 99) { ok = false; break; }
       total += best;
     }
-    if (ok) scored.push({ r, total });
+    if (!ok) {
+      // Run together, compared with the same number of the name's words run
+      // together: "gurukripa" against "gurukirpa".
+      const run = nameWords.join('');
+      const head = run.slice(0, typedRun.length + 1);
+      const d = Math.min(close(typedRun, run), close(typedRun, head), close(typedRun, run.slice(0, typedRun.length)));
+      if (d < 99) { ok = true; total = d; }
+    }
+    if (!ok) continue;
+    // "Kalara mortor": Kalra Motors before Kalra Car Decor — the shop words
+    // typed decide between names the core word already found.
+    const all = words(r.name);
+    const full = words(phrase).every((w) => w.length < 3 || all.some((n) => n.startsWith(w) || close(w, n) < 99));
+    scored.push({ r, total, full });
   }
-  scored.sort((x, y) => x.total - y.total);
-  const { keep, hidden } = activeOnly(scored.map((x) => x.r));
+  const fullOnes = scored.filter((x) => x.full);
+  const pool = fullOnes.length ? fullOnes : scored;
+  pool.sort((x, y) => x.total - y.total);
+  const { keep, hidden } = activeOnly(pool.map((x) => x.r));
+  if (keep.length) store.log('sales', `"${phrase}" matched nobody exactly; close: ${keep.slice(0, MAX_CANDIDATES).map((r) => r.name).join(', ').slice(0, 160)}`);
   return { total: keep.length, top: keep.slice(0, MAX_CANDIDATES), hidden };
 }
 
@@ -1838,7 +1871,7 @@ async function handle(bot, m, text, reply, t) {
       if (nm && !mobileOnly() && !isGenericName(nm) && looksLikeName(nm.replace(/\b(is|us|mere|mera)\b/gi, '').trim() || 'x')) {
         named = nm;
         const found = await findCustomers(nm).catch(() => ({ top: [] }));
-        rows = found.top && found.top.length ? found.top : (await findCustomersFuzzy(nm).catch(() => ({ top: [] }))).top || [];
+        rows = found.top || [];
       }
     }
     // A NAME THAT FINDS NOBODY IS NOT THE LAST CUSTOMER. Another customer's

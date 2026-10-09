@@ -1284,7 +1284,7 @@ async function resolveWithAnswer(e, chosen, source) {
 // the customer if it is sent as a swipe-reply, which is the deliberate way to
 // say "yes, send exactly this".
 const CHATTER =
-  /^(ok(ay)?|thik|theek|haan|han|ji|hmm+|kk|done|sure|yes sir|got it|noted|dekh(ta|ke)?\s*(hu|hoon|lunga)?|batata\s*hoon|baad\s*me(in)?|call\s*me|ring\s*me|busy|abhi\s*nahi|kal\s*batata)\b/i;
+  /^(hi+|hey|hello|helo|namaste|namaskar|good\s*(morning|afternoon|evening)|ok(ay)?|thik|theek|haan|han|ji|hmm+|kk|done|sure|yes sir|got it|noted|dekh(ta|ke)?\s*(hu|hoon|lunga)?|batata\s*hoon|baad\s*me(in)?|call\s*me|ring\s*me|busy|abhi\s*nahi|kal\s*batata)\b/i;
 function chatter(text) {
   const t = String(text || '').trim();
   if (!t) return true;
@@ -1387,6 +1387,15 @@ async function handleReply(m) {
 
   // Record that this helper messaged us — the 24h Cloud API window is now open.
   helperLastInbound.set(store.normPhone(m.from), Date.now());
+
+  // WHAT NEVER REACHED HIM GOES FIRST (9 Oct, live: Prateek Sir's "Hi" at
+  // 12:46 was read as the answer to question #133, the message stopped here,
+  // and the discount notices WhatsApp had refused him earlier that day were
+  // never sent again). His window is open now, whatever this message is.
+  if (anyBot) {
+    await anyBot.resendUndelivered?.(m).catch(() => 0);
+    await anyBot.deliverQueuedNotices?.(m).catch(() => 0);
+  }
 
   // "OK ORD-12", "NO DSC-7F3K", "OK WA-…" are decisions on a request, not an
   // answer to a question — Prateek sir is both the helper and a Sales Head,

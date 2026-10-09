@@ -75,6 +75,8 @@ const TOOLS = [
   workflows.lookupVehicle,
   workflows.myAccount,
   advance.etaOffer,
+  // Answers a pattern used to read before the agent saw them (core/agentic).
+  ...require('./tools/customerChecks').TOOLS,
 ];
 
 // EVERY TOOL, ONE LINE EACH, in the prompt (founder, 26 Sep: "agent should be

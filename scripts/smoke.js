@@ -11001,6 +11001,59 @@ async function main() {
       portal.setMockCustomers([]);
     }
   }
+  // Founder, 9 Oct: "make the agent fully agentic". A customer's OK on an
+  // order sent to them to check, and a wrong-MRP report, go to the customer
+  // agent's own tools (agent/tools/customerChecks) for the customers
+  // CUSTOMER_AGENT_DECIDES names — not to a pattern first.
+  console.log('\n[137] the customer agent reads the order-check answer and MRP reports itself');
+  {
+    const ag137 = require('../src/core/agentic');
+    const ck137 = require('../src/agent/tools/customerChecks');
+    const C137 = '919000001370';
+    const chat137 = C137 + '@cloud';
+    const envWas137 = process.env.CUSTOMER_AGENT_DECIDES;
+    process.env.CUSTOMER_AGENT_DECIDES = '9000001370';
+    const cfg137 = { configurable: { chatId: chat137, phone: C137, bot: customer, message: { chatId: chat137, from: C137, body: 'ok' } } };
+    const o137 = orders.getOrCreateDraft(chat137, C137);
+    orders.addLines(o137, [{ item: 'P001061', partNo: 'P001061', qty: 2, source: 'portal', available: 8, price: 195 }]);
+    o137.status = 'approval';
+    o137.approvalKind = 'self';
+    store.save();
+    const confs137 = require('../src/core/chatState').slot('orders.selfConfirm', { maxAgeMs: 7 * 24 * 60 * 60 * 1000 });
+    confs137.set(C137, { orderId: o137.id, at: Date.now(), phones: [C137], msgId: null });
+    const opWas137 = customer.isOperator;
+    customer.isOperator = realIsOperator;
+    const decWas137 = customer.decideOrder;
+    let decided137 = null;
+    customer.decideOrder = async (m, d, reply) => {
+      decided137 = d;
+      o137.status = 'confirmed';
+      o137.soNumber = 'SO-137';
+      store.save();
+      return reply('placed SO-137');
+    };
+    try {
+      check('the switch names the customers the model decides for', ag137.customerDecides('919000001370') === true && ag137.customerDecides('919000001371') === false);
+      const gate = await customer.handleOrderSelfConfirm({ chatId: chat137, from: C137, body: 'ok' }, async () => true, (en) => en);
+      check('their "ok" is not read by the pattern for them', gate === false && !decided137 && o137.status === 'approval');
+      const ans = JSON.parse(await ck137.answerOrderCheck.invoke({ yes: true }, cfg137));
+      check('answer_order_check carries out their yes — placed, with the order number', ans.placed === true && ans.orderNumber === 'SO-137' && decided137 && decided137.requestId === o137.id, JSON.stringify(ans));
+      const none = JSON.parse(await ck137.answerOrderCheck.invoke({ yes: true }, cfg137));
+      check('...and with nothing waiting it says so, placing nothing', none.waiting === false, JSON.stringify(none));
+
+      const mrpGate = await customer.handleMrp({ chatId: chat137, from: C137, body: 'P001061 ka MRP galat hai, box pe 210 likha hai' }, async () => true, (en) => en);
+      check('a wrong-MRP report is not caught by the pattern for them', mrpGate === false);
+      const rep = JSON.parse(await ck137.reportWrongMrp.invoke({ partNumber: 'P001061', whatTheySaid: 'P001061 ka MRP galat hai, box pe 210 likha hai' }, cfg137));
+      check('report_wrong_mrp files it with the MRP team', rep.reported === true && /^MRP-/.test(rep.reportId || ''), JSON.stringify(rep));
+      const st137 = JSON.parse(await ck137.mrpReportStatus.invoke({}, cfg137));
+      check('mrp_report_status says where it stands', st137.reportId === rep.reportId && /being checked/.test(st137.status), JSON.stringify(st137));
+    } finally {
+      customer.decideOrder = decWas137;
+      customer.isOperator = opWas137;
+      process.env.CUSTOMER_AGENT_DECIDES = envWas137 === undefined ? '' : envWas137;
+      confs137.delete(C137);
+    }
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

@@ -3931,6 +3931,10 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   async handleMrp(m, reply, t) {
     const text = String(m.body || '').trim();
     const p = store.normPhone(m.from);
+    // A customer the agent decides for reports a wrong MRP, or asks about one,
+    // through its tools (report_wrong_mrp, mrp_report_status) — not a pattern.
+    // The MRP team's own "MRP-0007 done" stays here.
+    if (require('../core/agentic').customerDecides(m.from) && !this.isOperator(m) && !mrpIssues.isTeam(p)) return false;
     const id = mrpIssues.idIn(text) || (mrpIssues.isTeam(p) && mrpIssues.forMessage(m.contextId)) || null;
 
     // ---- a report number: the team closing it, or anyone asking after it ----
@@ -7601,6 +7605,9 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     const p = store.normPhone(m.from);
     const text = String(m.body || '').trim();
     if (!p || m.hasMedia || !text) return false;
+    // The customer agent reads this answer itself (answer_order_check) for
+    // those it decides for (core/agentic) — not this pattern.
+    if (require('../core/agentic').customerDecides(m.from) && !this.isOperator(m)) return false;
     const conf = orderConfirms.get(p);
     if (!conf) return false;
     const order = store.orders().find((o) => o.id === conf.orderId);
@@ -7636,6 +7643,30 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         return false;
       }
     }
+    return this.answerOrderCheck(m, yes, reply, t);
+  }
+
+  // The order waiting for this number's check, or null (answer_order_check).
+  orderCheckFor(phone) {
+    const c = orderConfirms.get(store.normPhone(phone));
+    return (c && c.orderId) || null;
+  }
+
+  // THE ANSWER TO "CHECK YOUR ORDER, REPLY OK" carried out: yes punches it
+  // through the Sales Head path (decideOrder, selfBy), no cancels it. Reached
+  // from the pattern above, or from the customer agent's answer_order_check.
+  // -> what decideOrder / the cancel reply returns; false when no order is
+  // waiting for this number's check.
+  async answerOrderCheck(m, yes, reply, t) {
+    const p = store.normPhone(m.from);
+    const conf = orderConfirms.get(p);
+    if (!conf) return false;
+    const order = store.orders().find((o) => o.id === conf.orderId);
+    if (!order || order.status !== 'approval' || order.approvalKind !== 'self') {
+      for (const ph of conf.phones || [p]) orderConfirms.delete(ph);
+      return false;
+    }
+    const no = !yes;
     for (const ph of conf.phones || [p]) orderConfirms.delete(ph);
     let who = null;
     try {

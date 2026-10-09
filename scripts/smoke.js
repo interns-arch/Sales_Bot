@@ -10845,6 +10845,28 @@ async function main() {
       check('place_order places it and says so only with the order number', p.placed === true && p.orderNumber === 'SO-136', JSON.stringify(p));
       check('...the 8 not in stock go to the purchase bot for an ETA', etaArgs136 && etaArgs136.so === 'SO-136' && etaArgs136.res.short.length === 1 && etaArgs136.res.short[0].asked === 16 && etaArgs136.res.short[0].punched === 8, JSON.stringify(etaArgs136));
       check('...punched on the salesman\'s own number', d136.punchedBy === S136, d136.punchedBy);
+
+      // Slice 2: the chosen customer's documents, by their own tools.
+      const noLedger = await call(byName('send_ledger'), {});
+      check('send_ledger with no ledger to send says so — never "sent"', noLedger.sent === false && noLedger.why, JSON.stringify(noLedger));
+      const ledWas136 = so136.sendLedgerPdf;
+      let ledgerFor136 = null;
+      so136.sendLedgerPdf = async (bot, m, row) => {
+        ledgerFor136 = { chat: m.chatId, account: Number(row.id) };
+        return true;
+      };
+      try {
+        const led = await call(byName('send_ledger'), {});
+        check('send_ledger sends the chosen customer\'s ledger into the salesman\'s chat', led.sent === true && ledgerFor136 && ledgerFor136.chat === chat136 && ledgerFor136.account === 1361, JSON.stringify(ledgerFor136));
+      } finally {
+        so136.sendLedgerPdf = ledWas136;
+      }
+      const inv136 = await call(byName('list_invoices'), {});
+      check('list_invoices says why when it cannot read them', Array.isArray(inv136.invoices) && inv136.invoices.length === 0 && inv136.why, JSON.stringify(inv136));
+      const pod136 = await call(byName('send_signed_bill'), { orderId: '999136' });
+      check('send_signed_bill with no signed bill says so — never "sent"', pod136.sent === false && pod136.why, JSON.stringify(pod136));
+      so136.clear(chat136);
+      check('...and nothing is sent for nobody once no customer is chosen', /no customer is chosen/.test((await call(byName('send_ledger'), {})).error || ''));
     } finally {
       customer.offerEta = etaWas136;
       customer.holdForPayment = holdWas136;

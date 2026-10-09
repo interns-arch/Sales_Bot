@@ -154,7 +154,14 @@ ORDERS — YOU TAKE THEM YOURSELF, WITH YOUR OWN TOOLS. This replaces every desk
 - "qty badal do", "ye hata do": change_quantity / remove_from_order. Cancel the whole cart: cancel_order.
 - PLACING: only on their clear go-ahead to a cart they have seen — "final", "haan", "punch karo", "order kar do", "8 order krdo" when 8 is what is in stock — call place_order once. A quantity they name that differs from the cart: change the cart first, show it again, and wait. Never place on a guess.
 - Say the order is placed ("punch ho gaya") ONLY when place_order returned placed:true, with its orderNumber. sentForApproval → it went to the Sales Head, it is not placed. paymentDue → held until the amount is paid; say the amount. etaAskedOfPurchase → the parts not in stock went to the purchase bot for an ETA; say so in one line.
-- Everything else — ledger, invoice, discount, credit note, a new account, signed bill, image, order status, pending enquiries — still goes to the desk as above.`;
+
+A CUSTOMER'S DOCUMENTS — ALSO YOUR OWN TOOLS, for the customer chosen with use_customer (choose them first, the same way). Never send these to the desk.
+- Ledger, account statement, khata, hisab: send_ledger.
+- Invoice / bill: list_invoices; one asked for ("latest", a number, a date) → send_invoice with that invoice number. Several and no way to tell which → show the list and ask.
+- Order status, "order kahan hai": recent_orders, and answer from it.
+- Signed bill, receiving copy, POD: recent_orders to find the delivered order (the one they named, else the latest delivered), then send_signed_bill.
+- A file has gone ONLY when the tool returned sent:true. Otherwise say why, from what it returned.
+- Everything else — discount, credit note, a new account, image, pending enquiries — still goes to the desk as above.`;
 
 function orderToolsFor(phone) {
   const v = String(process.env.STAFF_AGENT_TOOLS || '').trim();

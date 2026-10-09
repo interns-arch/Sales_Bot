@@ -81,6 +81,8 @@ const useCustomer = tool(
     salesOrder.start(chatId, [row], null, 'order');
     const chosen = await salesOrder.choose(chatId, 0);
     if (!chosen || !chosen.customer) return JSON.stringify({ error: 'the account could not be opened — try again' });
+    // The account row itself, for the ledger, invoices and orders below.
+    found.set(chatId, { ...last, chosen: row, at: Date.now() });
     let card = null;
     try {
       card = await salesOrder.customerCard(row, t(chatId));
@@ -162,6 +164,98 @@ const placeOrder = tool(
   },
 );
 
-const TOOLS = [findCustomer, useCustomer, showCart, addToOrder, changeQuantity, removeFromOrder, cancelOrder, placeOrder];
+// ---------------------------------------------------------------- documents
+// The chosen customer's ledger, invoices, orders and signed bills — slice 2.
+// Which invoice or which order is the model's choice, from the lists these
+// return; the desk used to pick them out of the message with patterns.
+
+// The account row use_customer chose, or null.
+function chosenRow(config) {
+  const chatId = chatOf(config);
+  const f = chatId ? found.get(chatId) : null;
+  const active = chatId ? salesOrder.activeCustomer(chatId) : null;
+  if (!f || !f.chosen || !active) return null;
+  return Number(f.chosen.id) === Number(active.buyerId || f.chosen.id) ? f.chosen : null;
+}
+const NOT_CHOSEN = JSON.stringify({ error: 'no customer is chosen yet — find_customer, then use_customer' });
+// The message the senders expect: where to send, and who asked.
+const msgOf = (config) => ({ chatId: chatOf(config), from: cfgOf(config).phone || null });
+
+const sendLedger = tool(
+  async (_input, config) => {
+    const row = chosenRow(config);
+    if (!row) return NOT_CHOSEN;
+    const bot = cfgOf(config).bot;
+    if (!bot) return JSON.stringify({ sent: false, why: 'files cannot be sent from here' });
+    const ok = await salesOrder.sendLedgerPdf(bot, msgOf(config), row, t(chatOf(config))).catch(() => false);
+    return JSON.stringify(ok ? { sent: true, file: 'ledger PDF of ' + row.name } : { sent: false, why: 'the ledger could not be made — the account may not be linked to Odoo, or Odoo did not answer' });
+  },
+  { name: 'send_ledger', description: 'Send the chosen customer\'s ledger (account statement, khata, hisab) as a PDF into this chat. Say it was sent only when this returns sent:true.', schema: z.object({}) },
+);
+
+const listInvoices = tool(
+  async (_input, config) => {
+    const row = chosenRow(config);
+    if (!row) return NOT_CHOSEN;
+    const odoo = require('../../integrations/odoo');
+    const full = await salesOrder.withOdooPartner(row).catch(() => row);
+    if (!odoo.enabled() || !full.odoo_partner_id) return JSON.stringify({ invoices: [], why: 'this account is not linked to Odoo, so its invoices cannot be read' });
+    let list = [];
+    try {
+      list = await odoo.invoices(full.odoo_partner_id, { limit: 5 });
+    } catch (_) {
+      return JSON.stringify({ invoices: [], why: 'the invoices could not be read just now — try again in a minute' });
+    }
+    return JSON.stringify({ invoices: list.map((v) => ({ invoice: v.name, date: v.date || null, total: v.total, paid: Boolean(v.paid), pending: v.pending || 0 })) });
+  },
+  { name: 'list_invoices', description: 'List the chosen customer\'s latest invoices (newest first), to say which they have or to pick one to send.', schema: z.object({}) },
+);
+
+const sendInvoice = tool(
+  async ({ invoice }, config) => {
+    const row = chosenRow(config);
+    if (!row) return NOT_CHOSEN;
+    const bot = cfgOf(config).bot;
+    const odoo = require('../../integrations/odoo');
+    const full = await salesOrder.withOdooPartner(row).catch(() => row);
+    if (!bot || !odoo.enabled() || !full.odoo_partner_id) return JSON.stringify({ sent: false, why: 'invoices cannot be read for this account' });
+    const list = await odoo.invoices(full.odoo_partner_id, { limit: 20 }).catch(() => []);
+    const inv = list.find((v) => String(v.name) === String(invoice));
+    if (!inv) return JSON.stringify({ sent: false, why: 'no such invoice for this customer — use list_invoices' });
+    const ok = await salesOrder.sendInvoicePdf(bot, msgOf(config), full, inv, t(chatOf(config))).catch(() => false);
+    return JSON.stringify(ok ? { sent: true, file: 'invoice ' + inv.name } : { sent: false, why: 'the PDF of ' + inv.name + ' is not on the portal yet' });
+  },
+  { name: 'send_invoice', description: 'Send one invoice of the chosen customer as a PDF into this chat. Pass the invoice number exactly as list_invoices gave it. Say it was sent only when this returns sent:true.', schema: z.object({ invoice: z.string() }) },
+);
+
+const recentOrders = tool(
+  async (_input, config) => {
+    const row = chosenRow(config);
+    if (!row) return NOT_CHOSEN;
+    const facts = await require('../../core/customerLookup').orderListFacts(row).catch(() => null);
+    return JSON.stringify(facts || { orders: [], why: 'the orders could not be read just now' });
+  },
+  { name: 'recent_orders', description: 'The chosen customer\'s recent orders on the dealer portal: order number, date, status, invoice, dispatch. For "order kahan hai", order status, and to pick the order for a signed bill.', schema: z.object({}) },
+);
+
+const sendSignedBill = tool(
+  async ({ orderId }, config) => {
+    if (!chosenRow(config)) return NOT_CHOSEN;
+    const bot = cfgOf(config).bot;
+    if (!bot) return JSON.stringify({ sent: false, why: 'files cannot be sent from here' });
+    let said = null;
+    const ok = await require('../../core/customerLookup')
+      .sendPod(bot, msgOf(config), String(orderId), async (x) => {
+        said = String(x || '');
+        return true;
+      }, t(chatOf(config)))
+      .catch(() => false);
+    // sendPod answers in words when there is no file; a file sent returns true without words.
+    return JSON.stringify(ok === true && !said ? { sent: true, file: 'signed bill of order ' + orderId } : { sent: false, why: said || 'the signed bill could not be fetched' });
+  },
+  { name: 'send_signed_bill', description: 'Send the SIGNED bill (receiving copy, POD) of one of the chosen customer\'s delivered orders into this chat. Pass the portal order number from recent_orders. Say it was sent only when this returns sent:true.', schema: z.object({ orderId: z.string() }) },
+);
+
+const TOOLS = [findCustomer, useCustomer, showCart, addToOrder, changeQuantity, removeFromOrder, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill];
 
 module.exports = { TOOLS, findCustomer, useCustomer, placeOrder, _found: found, _leftOut: leftOut };

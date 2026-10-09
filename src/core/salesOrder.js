@@ -2712,5 +2712,9 @@ module.exports = {
   whenBlocked,
   afterPunch,
   handle,
+  // The staff assistant's own tools (agent/tools/staffOrders) send these.
+  sendLedgerPdf,
+  sendInvoicePdf,
+  withOdooPartner,
   _resetDirectory,
 };

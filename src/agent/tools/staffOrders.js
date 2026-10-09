@@ -256,6 +256,123 @@ const sendSignedBill = tool(
   { name: 'send_signed_bill', description: 'Send the SIGNED bill (receiving copy, POD) of one of the chosen customer\'s delivered orders into this chat. Pass the portal order number from recent_orders. Say it was sent only when this returns sent:true.', schema: z.object({ orderId: z.string() }) },
 );
 
-const TOOLS = [findCustomer, useCustomer, showCart, addToOrder, changeQuantity, removeFromOrder, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill];
+// ---------------------------------------------------------------- discount
+// Slice 3: a discount for the chosen customer. The desk walked a step form
+// (Brand wise ya Part wise? — which — how much — min qty — max — amounts —
+// how long — send?) and read each answer with patterns (readMode, SKIP,
+// readDuration's "3 mahine"). Here the model gathers what the salesman wants
+// in its own conversation and calls this once to check it, once to send it;
+// the checks and the approval route are the desk's own.
+const requestDiscount = tool(
+  async (input, config) => {
+    const row = chosenRow(config);
+    if (!row) return NOT_CHOSEN;
+    const c = cfgOf(config);
+    const bot = c.bot;
+    const chatId = chatOf(config);
+    const tt = t(chatId);
+    const portal = require('../../integrations/dealerPortal');
+    const discountSetup = require('../../core/discountSetup');
+    const accountId = Number(row.id);
+    // Rules name the DEALER the portal bills this account as.
+    let dealer;
+    try {
+      dealer = await portal.dealerIdForAccount(accountId, row);
+    } catch (_) {
+      return JSON.stringify({ error: 'the portal did not answer — try again in a minute' });
+    }
+    if (!dealer || !dealer.dealerId) return JSON.stringify({ error: 'a discount cannot be set for this customer: ' + ((dealer && dealer.why) || 'their dealer record is not found') + '. The portal team must fix the account first.' });
+
+    const d = { kind: input.kind };
+    if (input.kind === 'brand') {
+      const brands = await portal.listBrands(input.target).catch(() => []);
+      const exact = brands.find((b) => String(b).toLowerCase() === String(input.target).trim().toLowerCase());
+      const pick = exact || (brands.length === 1 ? brands[0] : null);
+      if (!pick && brands.length > 1) return JSON.stringify({ needsChoice: 'brand', options: brands.slice(0, 8), next: 'ask which of these brands' });
+      if (!pick) return JSON.stringify({ error: `"${input.target}" is not a brand on the portal — ask for the brand name again` });
+      d.target = pick;
+    } else {
+      const [line] = await require('../../core/availability').resolve([{ item: String(input.target).trim(), qty: 1 }]).catch(() => []);
+      if (!line || line.source === 'unidentified' || line.source === 'unknown') return JSON.stringify({ error: `${input.target} is not on the portal — ask for the part number again` });
+      d.target = line.partNo || String(input.target).trim();
+      const mrp = bot && bot.mrpOf ? await bot.mrpOf(d.target, accountId).catch(() => null) : null;
+      if (mrp) d.mrp = mrp;
+    }
+
+    // How much: a % off, or — for a part with an MRP — the price to sell at.
+    if (input.salePrice != null) {
+      if (!d.mrp) return JSON.stringify({ error: 'the portal has no MRP for ' + d.target + ', so a sale price cannot be turned into a % — ask for the % instead' });
+      const pct = discountSetup.pctFromPrice(d.mrp, Number(input.salePrice));
+      if (pct === null) return JSON.stringify({ error: `the sale price must be below the MRP (₹${d.mrp})` });
+      d.value = pct;
+      d.minPrice = Number(input.salePrice);
+    } else if (input.percent != null) {
+      if (!(Number(input.percent) > 0 && Number(input.percent) < 100)) return JSON.stringify({ error: 'the discount must be a % between 0 and 100' });
+      d.value = Number(input.percent);
+    } else {
+      return JSON.stringify({ needs: 'how much — a % off' + (d.mrp ? `, or the price to sell at (MRP ₹${d.mrp})` : ''), target: d.target });
+    }
+    d.minQty = input.minQty != null ? Math.max(1, Math.round(Number(input.minQty))) : 1;
+    d.maxQty = input.maxQty != null ? Math.round(Number(input.maxQty)) : null;
+    if (d.maxQty != null && d.maxQty < d.minQty) return JSON.stringify({ error: `the maximum quantity must be at least ${d.minQty}` });
+    d.minAmount = input.minAmount != null ? Number(input.minAmount) : null;
+    d.maxAmount = input.maxAmount != null ? Number(input.maxAmount) : null;
+    d.days = input.validDays != null && Number(input.validDays) > 0 ? Math.round(Number(input.validDays)) : null;
+    d.durationLabel = d.days ? `${d.days} days` : 'no end date';
+    d.ruleName = discountSetup.ruleName(row.name, d.target, d.value);
+
+    // A rule for the same thing already on the portal: this changes it.
+    const probe = { rule: { kind: d.kind, target: d.target }, dealerId: dealer.dealerId };
+    const existing = bot && bot.conflictingRule ? await bot.conflictingRule(probe).catch(() => null) : null;
+    const change = existing ? { ruleId: existing.rule_id || existing.id, oldValue: Number(existing.discount_value) } : null;
+
+    if (!input.send) {
+      return JSON.stringify({
+        preview: discountSetup.describe(d, tt),
+        sellsAt: d.mrp ? discountSetup.priceAt(d.mrp, d.value) : null,
+        mrp: d.mrp || null,
+        changesExistingRule: change ? { rule: change.ruleId, from: change.oldValue + '%', to: d.value + '%' } : null,
+        next: 'show this to the staff member and ask whether to send it for approval; on their yes call request_discount again with the same fields and send:true',
+      });
+    }
+    if (!bot || !bot.discountToApprover) return JSON.stringify({ sent: false, why: 'the request cannot be sent from here' });
+    const by = (require('../../core/staffDirectory').whoIsSync(c.phone) || {}).name || null;
+    const req = discountSetup.file({
+      type: change ? 'change' : 'new',
+      rule: d,
+      customer: row.name,
+      accountId,
+      dealerId: dealer.dealerId,
+      odooPartnerId: dealer.odooPartnerId || row.odoo_partner_id || null,
+      phone: row.phone || row.mobile || null,
+      by,
+      chatId,
+      ...(change || {}),
+    });
+    require('../../core/approvalLog').record({ kind: 'discount', id: req.id, event: 'requested', by, customer: row.name, detail: `${change ? 'change ' + change.oldValue + '% → ' : ''}${d.kind} ${d.target} ${d.value}%` });
+    const sent = await bot.discountToApprover(req, chatId);
+    store.log('staff-tools', `${chatId}: request_discount ${req.id} ${row.name} ${d.target} ${d.value}% -> ${sent.ok ? 'sent to ' + sent.approvers : 'NOT sent: ' + sent.why}`);
+    return JSON.stringify(sent.ok ? { sent: true, requestId: req.id, approvers: sent.approvers, note: 'it waits for their OK on WhatsApp, then for the Super Admin on the portal — it is not applied yet' } : { sent: false, why: sent.why });
+  },
+  {
+    name: 'request_discount',
+    description:
+      'Ask for a discount for the chosen customer — brand-wise (all parts of one brand) or part-wise (one part number). First call with send:false: it checks the brand or part on the portal, works out the % from a sale price, and returns the rule to show. Only after the staff member says yes to that rule, call again with the same fields and send:true — it then goes to the Sales Head for approval, and to the Super Admin on the portal after. Never say a discount is set or applied: it is only requested.',
+    schema: z.object({
+      kind: z.enum(['brand', 'part']),
+      target: z.string().describe('the brand name or the part number, as they gave it'),
+      percent: z.number().optional().describe('the discount in %'),
+      salePrice: z.number().optional().describe('part-wise only: the price per piece to sell at, instead of a %'),
+      minQty: z.number().optional().describe('minimum quantity (1 when not said)'),
+      maxQty: z.number().optional(),
+      minAmount: z.number().optional(),
+      maxAmount: z.number().optional(),
+      validDays: z.number().optional().describe('how many days it lasts from approval; leave out for no end date'),
+      send: z.boolean().describe('false to check and preview; true only after their yes to the preview'),
+    }),
+  },
+);
+
+const TOOLS = [findCustomer, useCustomer, showCart, addToOrder, changeQuantity, removeFromOrder, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, requestDiscount];
 
 module.exports = { TOOLS, findCustomer, useCustomer, placeOrder, _found: found, _leftOut: leftOut };

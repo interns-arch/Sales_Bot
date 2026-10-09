@@ -161,7 +161,9 @@ A CUSTOMER'S DOCUMENTS — ALSO YOUR OWN TOOLS, for the customer chosen with use
 - Order status, "order kahan hai": recent_orders, and answer from it.
 - Signed bill, receiving copy, POD: recent_orders to find the delivered order (the one they named, else the latest delivered), then send_signed_bill.
 - A file has gone ONLY when the tool returned sent:true. Otherwise say why, from what it returned.
-- Everything else — discount, credit note, a new account, image, pending enquiries — still goes to the desk as above.`;
+
+A DISCOUNT for the chosen customer — request_discount, never the desk. Find out from them, in your own words, what they want: brand-wise or part-wise, which brand or part, how much (a % — or, part-wise, the price to sell at), and only if they say so a minimum/maximum quantity, amounts or how long. Ask only for what is missing; never walk them through a form. Then request_discount with send:false, show the rule it returns (with the sale price when it gives one, and the old % when it changes an existing rule), and ask "approval ke liye bhej dun?". On their yes, the same call with send:true. It is REQUESTED then — waiting for Arun Sir's OK and the Super Admin on the portal — never say it is set or applied. Options (needsChoice) → ask which; an error → say it plainly.
+- Everything else — credit note, a new account, image, pending enquiries — still goes to the desk as above.`;
 
 function orderToolsFor(phone) {
   const v = String(process.env.STAFF_AGENT_TOOLS || '').trim();

@@ -10865,6 +10865,35 @@ async function main() {
       check('list_invoices says why when it cannot read them', Array.isArray(inv136.invoices) && inv136.invoices.length === 0 && inv136.why, JSON.stringify(inv136));
       const pod136 = await call(byName('send_signed_bill'), { orderId: '999136' });
       check('send_signed_bill with no signed bill says so — never "sent"', pod136.sent === false && pod136.why, JSON.stringify(pod136));
+      // Slice 3: a discount for the chosen customer, checked, previewed, sent.
+      portal._setMockBrands(['MARUTI SUZUKI', 'MARUTI ACCESSORIES', 'BOSCH']);
+      portal._setMockDiscountRules([]);
+      const toApprWas136 = customer.discountToApprover;
+      let filed136 = null;
+      customer.discountToApprover = async (req) => {
+        filed136 = req;
+        return { ok: true, approvers: 'Arun Sir' };
+      };
+      try {
+        const amb = await call(byName('request_discount'), { kind: 'brand', target: 'maruti', percent: 10, send: false });
+        check('a brand that is several on the portal is asked about, not guessed', amb.needsChoice === 'brand' && amb.options.length >= 2 && !filed136, JSON.stringify(amb));
+        const needs = await call(byName('request_discount'), { kind: 'brand', target: 'BOSCH', send: false });
+        check('...with no % it asks for one', /how much/.test(needs.needs || ''), JSON.stringify(needs));
+        const prev = await call(byName('request_discount'), { kind: 'brand', target: 'bosch', percent: 12, send: false });
+        check('send:false previews the rule and sends nothing', /BOSCH/.test(prev.preview || '') && /12%/.test(prev.preview || '') && !filed136, JSON.stringify(prev));
+        const sent = await call(byName('request_discount'), { kind: 'brand', target: 'bosch', percent: 12, send: true });
+        check('send:true files it and sends it for approval — for the chosen customer', sent.sent === true && filed136 && filed136.customer === 'Tool Motors' && filed136.accountId === 1361 && filed136.rule.target === 'BOSCH' && filed136.rule.value === 12 && filed136.type === 'new', JSON.stringify(filed136 && { c: filed136.customer, a: filed136.accountId, r: filed136.rule }));
+        check('...and says it is requested, not set', /not applied yet/.test(sent.note || ''), JSON.stringify(sent));
+        portal._setMockDiscountRules([{ rule_id: 9136, dealer_id: 1361, rule_type: 'BRAND', brand: 'BOSCH', discount_mode: 'PERCENT', discount_value: 8, approval_status: 'APPROVED', is_active: true, rule_name: 'Tool Motors BOSCH 8%' }]);
+        filed136 = null;
+        const chg = await call(byName('request_discount'), { kind: 'brand', target: 'BOSCH', percent: 15, send: false });
+        check('an existing rule for it is shown as a change (8% → 15%)', chg.changesExistingRule && chg.changesExistingRule.rule === 9136 && chg.changesExistingRule.from === '8%', JSON.stringify(chg));
+      } finally {
+        customer.discountToApprover = toApprWas136;
+        portal._setMockBrands([]);
+        portal._setMockDiscountRules([]);
+      }
+
       so136.clear(chat136);
       check('...and nothing is sent for nobody once no customer is chosen', /no customer is chosen/.test((await call(byName('send_ledger'), {})).error || ''));
     } finally {

@@ -10675,6 +10675,63 @@ async function main() {
       config.sharedDir = sharedWas134;
     }
   }
+  // 8 Oct, live (Bhupendra, Kwality Motors): "Final" reached the desk as the
+  // same line again (P001061 x8 became x16); "8 order krdo" under "Ye order
+  // punch kar dun?" was read as nothing, and the chat layer said "8 pieces ka
+  // order punch kar diya hai" — nothing was punched (ORD-1124).
+  console.log('\n[135] an order is only ever said to be punched when it was; "8 order krdo" punches the 8');
+  {
+    const st135 = require('../src/core/smallTalk');
+    check('small talk may not say an order was punched', /done/.test(st135.fenceFails('Theek hai Bhupendra ji, 8 pieces ka order punch kar diya hai.', 'x') || ''));
+    check('...nor booked, placed or cancelled', ['Order place ho gaya hai', 'I have placed your order', 'order cancel kar diya', 'booking ho gayi'].every((s) => st135.fenceFails(s, 'x')));
+    check('...but may ask about it', st135.fenceFails('Kya main ye order punch kar dun?', 'x') === null && st135.fenceFails('Ji Bhupendra ji, aur koi kaam ho toh batayiye!', 'x') === null);
+    check('"order krdo" / "kr do" is a yes like "kar do"', ['order krdo', 'punch kr do', 'krdo'].every((s) => ai.CONFIRM_RE.test(s)));
+
+    const C135 = '919000001351';
+    const chat135 = 'sim-' + C135;
+    portal.setMockStock([{ part_no: 'P001061', name: 'Test Part', quantity: 8, price: 195, mrp: 200, vendor: 'K' }]);
+    const said135 = [];
+    const desk135 = (body) => customer.handleMessage({ id: 'wamid.d135-' + Math.random(), from: C135, chatId: chat135, isGroup: false, body, hasMedia: false, mediaType: 'chat', _desk: true, _capture: (x) => said135.push(x) });
+    try {
+      await desk135('P001061 8');
+      const d1 = orders.findDraft(chat135);
+      check('(the line is in the cart)', d1 && d1.lines.length === 1 && d1.lines[0].qty === 8, JSON.stringify(d1 && d1.lines.map((l) => [l.partNo, l.qty])));
+      said135.length = 0;
+      await desk135('P001061 8');
+      const d2 = orders.findDraft(chat135);
+      check('the staff assistant sending the same line again does not double it', d2.lines[0].qty === 8, String(d2.lines[0].qty));
+      check('...the cart is shown and the punch asked', /punch kar dun|place this order/i.test(said135.join('\n')), said135.join(' || '));
+
+      // 16 asked, 8 in stock, the punch asked: "5 order krdo" is a change, "8 order krdo" a yes.
+      d2.lines[0].qty = 16;
+      d2.lines[0].available = 8;
+      d2.lines[0].source = 'portal';
+      d2.portalCustomer = { buyerId: 1, name: 'Kwality Test', branchId: 23 };
+      d2.confirmAskedAt = new Date().toISOString();
+      store.save();
+      const confWas135 = orders.confirm;
+      let punched135 = 0;
+      orders.confirm = async () => {
+        punched135++;
+        return { soNumber: 'SO-135', placed: [{ soNumber: 'SO-135' }], punchedLines: [{ partNo: 'P001061', qty: 8 }], skipped: [], short: [{ partNo: 'P001061', asked: 16, punched: 8 }] };
+      };
+      try {
+        await dm(customer, C135, '5 order krdo');
+        check('"5 order krdo" (not what the punch would send) does not punch', punched135 === 0);
+        orders.findDraft(chat135).confirmAskedAt = new Date().toISOString();
+        customer.transport.outbox.length = 0;
+        await dm(customer, C135, '8 order krdo');
+        const out135 = customer.transport.outbox.filter((o) => o.to === chat135).map((o) => o.text || '').join('\n');
+        check('"8 order krdo" under the ask punches the 8 in stock', punched135 === 1 && /SO-135/.test(out135), out135);
+      } finally {
+        orders.confirm = confWas135;
+      }
+    } finally {
+      const left = orders.findDraft(chat135);
+      if (left) orders.cancel(left);
+      portal.setMockStock([]);
+    }
+  }
   // 8 Oct, live (Shubham Maurya): "order cancel karna hai ya koi part
   // hatana hai?", the cart rebuilt, "Order finalize karein?" — his "Ha"
   // cancelled ORD-1135.

@@ -324,7 +324,7 @@ function parseLinesBlock(rawText) {
 // Every way a dealer says yes on WhatsApp. "hn", "ji", "kar do", "bhej do"
 // were all missing, and a customer agreeing was answered with silence.
 const CONFIRM_RE =
-  /^(yes+|yup|yeah|confirm(ed)?|ok(ay)?( ji)?|done|haan+|han+|hn+|ha|ji( haan| han)?|thik( hai)?|theek( hai)?|sahi( hai)?|pakka|final|bilkul|confirm (karo|kar ?do)|kar ?do|bhej ?do|bhej ?dijiye|order (laga ?do|lga ?do|kar ?do|bana ?do|daal ?do|punch kar ?do|place kar ?do)|laga ?do|lga ?do|punch kar ?do|book it|place (the )?order|de ?do( ji)?|dedo( ji)?|de ?dijiye|bhejo( ji)?|send it|send kar ?do)\b/i;
+  /^(yes+|yup|yeah|confirm(ed)?|ok(ay)?( ji)?|done|haan+|han+|hn+|ha|ji( haan| han)?|thik( hai)?|theek( hai)?|sahi( hai)?|pakka|final|bilkul|confirm (karo|ka?r ?do)|ka?r ?do|bhej ?do|bhej ?dijiye|order (laga ?do|lga ?do|ka?r ?do|bana ?do|daal ?do|punch ka?r ?do|place ka?r ?do)|laga ?do|lga ?do|punch ka?r ?do|book it|place (the )?order|de ?do( ji)?|dedo( ji)?|de ?dijiye|bhejo( ji)?|send it|send ka?r ?do)\b/i;
 // A HARD cancel: the customer used the word.
 // Also "poora kr do cancel", "sab cancel", "poora order cancel kar do" - the
 // word WHOLE is said, so there is nothing to ask. 13 Sep, live: "Poora kr do

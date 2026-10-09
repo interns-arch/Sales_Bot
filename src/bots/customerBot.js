@@ -371,6 +371,23 @@ const JUST_ACK =
 
 // "only", "sirf", "bas": a yes to part of the list.
 const ONLY_WORD = /\b(only|sirf|srf|bas|just|keval|kewal)\b/i;
+
+// "8 ORDER KRDO" UNDER "Ye order punch kar dun?" (8 Oct, live, Bhupendra:
+// P001061 x16 in the cart, 8 in stock — read as nothing, and the chat layer
+// answered "8 pieces ka order punch kar diya hai" with nothing punched). A
+// quantity plus "order / punch kar do", while the ask is on screen, is a yes
+// when that quantity is exactly what the punch would send — the in-stock
+// quantity of the lines that can be punched. Any other number is a change,
+// and is not taken as a yes.
+const QTY_YES = /^\s*(\d{1,4})\s*(?:pcs?|pieces?|nos?)?\s*(?:ka\s+|hi\s+)*(?:order|punch|bill)\s*(?:ka?r|kr)\s*(?:do|de|dijiye|dena|doo)\b[\s.!]*$/i;
+function namesPunchQty(order, text) {
+  const m = String(text || '').match(QTY_YES);
+  if (!m || !order || !order.confirmAskedAt || !(order.lines || []).length) return false;
+  const willPunch = order.lines
+    .filter((l) => l.source !== 'unidentified' && l.source !== 'unknown' && l.source !== 'unavailable')
+    .reduce((s, l) => s + Math.min(Number(l.qty) || 0, Number(l.available) || 0), 0);
+  return willPunch > 0 && Number(m[1]) === willPunch;
+}
 // "only avl item punch krna hai", "sirf available part", "jo stock mein hai"
 // (26 Sep, live: Shubham asked five times; ORD-1069 still went to Prateek sir
 // with all 58 lines).
@@ -1753,6 +1770,10 @@ class CustomerBot {
     }
 
     const parsed = await ai.parseCustomerMessage(text, availability.catalogNames());
+    if (parsed.intent !== 'confirm' && namesPunchQty(orders.findDraft(m.chatId), text)) {
+      store.log(this.key, `"${text}" names the quantity the ask would punch — a yes`);
+      parsed.intent = 'confirm';
+    }
 
     switch (parsed.intent) {
       // Rates are not quoted over WhatsApp — the founder's rule, and the
@@ -8568,6 +8589,25 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         return reply([orders.ack(priced, order2, unknown), shown, question, askText].filter(Boolean).join('\n\n'));
       }
       return reply([shown, question, askText].filter(Boolean).join('\n\n'));
+    }
+
+    // THE STAFF ASSISTANT SAYING THE SAME LINES AGAIN is not more of them (8
+    // Oct, live, Bhupendra: his "Final" reached the desk as "order karna hai
+    // 9310303071 P001061 8" — the line already in the cart — and P001061 x8
+    // became x16). Within a few minutes of the cart being quoted, lines that
+    // are exactly what it holds, part for part and quantity for quantity, are
+    // not added again: the cart is shown and the punch asked.
+    const held = m._desk && opts.fromPhoto !== true ? orders.findDraft(m.chatId) : null;
+    if (held && held.lines.length && Date.now() - Date.parse(held.quotedAt || 0) < 5 * 60 * 1000) {
+      const np = (x) => availability.normPart(x.partNo || x.item || '');
+      const same = usable.length && usable.every((l) => held.lines.some((h) => np(h) === np(l) && Number(h.qty) === Number(l.qty)));
+      if (same) {
+        if (ctx) held.portalCustomer = ctx;
+        held.confirmAskedAt = new Date().toISOString();
+        store.save();
+        store.log(this.key, `${held.id}: the same ${usable.length} line(s) sent again — not added twice; asking to punch`);
+        return reply(t(`${orders.summary(held)}\n\nShall I place this order?`, `${orders.summary(held)}\n\nYe order punch kar dun?`));
+      }
     }
 
     const order = orders.getOrCreateDraft(m.chatId, m.from);

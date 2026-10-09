@@ -256,6 +256,7 @@ function fenceFails(text, context) {
   if (t.split('\n').length > 2) return 'more than two lines';
   if (MONEY.test(t)) return 'mentions money or a rate';
   if (PROMISE.test(t)) return 'promises an order or a date';
+  if (CLAIMS_DONE.test(t)) return 'says something was done';
   if (STOCK_CLAIM.test(t)) return 'claims stock it has not checked';
   if (AI_TELL.test(t)) return 'assistant boilerplate';
   // A part number may only be repeated back, never introduced.
@@ -278,6 +279,14 @@ const NO_HUMAN =
 // reply may not mention the team or say what anyone WILL do.
 const PASSED_ON =
   /\bteam\b|\b(bata diya|passing (this|it)|passed (this|it)|forwarded|informed|get back to you|will (contact|call|reach|get back|confirm|arrange|send|check))\b|\b\w+(enge|egi|ega|lenge|legi|lega|denge|degi|dega|yenge|yegi|yega)\b/i;
+
+// SMALL TALK DOES NOTHING, so it may never say something was done (8 Oct,
+// live, Bhupendra: "8 order krdo" under "Ye order punch kar dun?" reached the
+// chat layer, which answered "8 pieces ka order punch kar diya hai" — nothing
+// was punched). An order, a booking, a cancel or an approval is only ever
+// reported by the step that did it.
+const CLAIMS_DONE =
+  /\b(punch|place|book|confirm|cancel|approve|submit)\w*\s*(kar\s*|kr\s*)?(diya|diye|di|dia|ho\s*gaya|ho\s*gayi|ho\s*gaye|hogaya|ho\s*chuka)\b|\border\s+(lag|lga|laga|place|punch|book|confirm|bana|ban)\w*\s*(kar\s*|kr\s*)?(diya|diye|gaya|gayi|hua|ho\s*gaya|hogaya)\b|\b(i|we)\s*('ve|\s+have)\s+(placed|punched|booked|confirmed|cancell?ed|approved|submitted)\b|\b(order|it)\s+(is|has been|was)\s+(placed|punched|booked|confirmed|cancell?ed)\b/i;
 
 // text -> { action, text } | null. Never throws: a failure here must leave the
 // bot exactly as silent as it used to be, not break the message.

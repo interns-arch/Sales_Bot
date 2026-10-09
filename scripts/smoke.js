@@ -10792,6 +10792,70 @@ async function main() {
       portal.setMockStock([]);
     }
   }
+  // Founder, 9 Oct: "make the agent fully agentic no regex or deterministic
+  // code used". A salesman's order is taken by the staff assistant's own tools
+  // (agent/tools/staffOrders): the model decides, the tools only do. Called
+  // here the way the model calls them, without a model.
+  console.log('\n[136] the staff assistant takes an order with its own tools');
+  {
+    const so136 = require('../src/core/salesOrder');
+    const st136 = require('../src/agent/staff');
+    const tools136 = require('../src/agent/tools/staffOrders');
+    const envWas136 = process.env.STAFF_AGENT_TOOLS;
+    process.env.STAFF_AGENT_TOOLS = '9000001360,9000001369';
+    check('the order tools are on only for the numbers named', st136._orderToolsFor('919000001360') === true && st136._orderToolsFor('919000001361') === false);
+    process.env.STAFF_AGENT_TOOLS = 'true';
+    check('...or for everyone', st136._orderToolsFor('919000001361') === true);
+    process.env.STAFF_AGENT_TOOLS = envWas136 === undefined ? '' : envWas136;
+
+    const S136 = '919000001360';
+    const chat136 = 'sim-' + S136;
+    portal.setMockCustomers([{ id: 1361, name: 'Tool Motors', phone: '9000001361', gst_no: '07AAAAA1361A1Z5', address: 'Delhi', credit_limit: '50000.00', credit_days: 1, balance: '0' }]);
+    portal.setMockStock([{ part_no: 'P001061', name: 'Test Part', quantity: 8, price: 195, mrp: 200, vendor: 'K' }]);
+    so136.clear(chat136);
+    const etaWas136 = customer.offerEta;
+    const holdWas136 = customer.holdForPayment;
+    const confWas136 = orders.confirm;
+    let etaArgs136 = null;
+    customer.offerEta = async (order, res, so) => {
+      etaArgs136 = { res, so };
+      return null;
+    };
+    customer.holdForPayment = async () => null;
+    orders.confirm = async (order) => {
+      order.status = 'confirmed';
+      order.soNumber = 'SO-136';
+      return { soNumber: 'SO-136', placed: [{ soNumber: 'SO-136' }], skipped: [], short: [{ partNo: 'P001061', asked: 16, punched: 8 }], punchedLines: [{ partNo: 'P001061', qty: 8 }] };
+    };
+    const cfg136 = { configurable: { chatId: chat136, phone: S136, bot: customer } };
+    const call = async (tl, input) => JSON.parse(await tl.invoke(input, cfg136));
+    const byName = (n) => tools136.TOOLS.find((x) => x.name === n);
+    try {
+      const noOne = await call(byName('add_to_order'), { items: [{ partNumber: 'P001061', qty: 1 }] });
+      check('nothing goes in a cart before a customer is chosen', /no customer is chosen/.test(noOne.error || ''), JSON.stringify(noOne));
+      const f = await call(byName('find_customer'), { name: 'Tool Motors' });
+      check('find_customer finds the account and chooses nothing', f.found === 1 && f.customers[0].accountId === 1361 && !so136.activeCustomer(chat136), JSON.stringify(f));
+      const u = await call(byName('use_customer'), { accountId: 1361 });
+      check('use_customer makes it the customer the cart is for', u.customer && u.customer.accountId === 1361 && Boolean(so136.activeCustomer(chat136)), JSON.stringify(u).slice(0, 200));
+      check('...an account not in the last search is refused', /find_customer first/.test((await call(byName('use_customer'), { accountId: 999 })).error || ''));
+      const a = await call(byName('add_to_order'), { items: [{ partNumber: 'P001061', qty: 16 }] });
+      const d136 = orders.findDraft(chat136);
+      check('add_to_order puts it in the cart, priced for that customer', d136 && d136.lines.length === 1 && d136.lines[0].qty === 16 && d136.portalCustomer && Number(d136.portalCustomer.buyerId) === 1361, JSON.stringify(a).slice(0, 200));
+      const p = await call(byName('place_order'), {});
+      check('place_order places it and says so only with the order number', p.placed === true && p.orderNumber === 'SO-136', JSON.stringify(p));
+      check('...the 8 not in stock go to the purchase bot for an ETA', etaArgs136 && etaArgs136.so === 'SO-136' && etaArgs136.res.short.length === 1 && etaArgs136.res.short[0].asked === 16 && etaArgs136.res.short[0].punched === 8, JSON.stringify(etaArgs136));
+      check('...punched on the salesman\'s own number', d136.punchedBy === S136, d136.punchedBy);
+    } finally {
+      customer.offerEta = etaWas136;
+      customer.holdForPayment = holdWas136;
+      orders.confirm = confWas136;
+      const left = orders.findDraft(chat136);
+      if (left) orders.cancel(left);
+      so136.clear(chat136);
+      portal.setMockStock([]);
+      portal.setMockCustomers([]);
+    }
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

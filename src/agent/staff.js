@@ -141,24 +141,52 @@ const desk = tool(
   },
 );
 
+// ORDERS WITH ITS OWN TOOLS (founder, 9 Oct: "make the agent fully agentic no
+// regex or deterministic code used"). The model takes the order itself
+// (agent/tools/staffOrders); the desk keeps every other workflow until each
+// moves the same way. STAFF_AGENT_TOOLS=true for everyone, or a list of staff
+// numbers to try it on first.
+const ORDER_TOOLS_PROMPT = `
+
+ORDERS — YOU TAKE THEM YOURSELF, WITH YOUR OWN TOOLS. This replaces every desk instruction above about an order, parts for an order, or placing one: never send those to the desk.
+- WHICH CUSTOMER: find_customer with the phone number, GST number or name they gave. One match → use_customer with it. Several → show them numbered (name, phone, place) and ask which one, then use_customer. Show the customer's details from use_customer in a few lines (balance, credit limit, collection days, agent) and ask what to order. "iska", "same customer" means the customer already chosen — do not search again.
+- PARTS: add_to_order with each part number and quantity exactly as they wrote them; a list is ONE call. Then show the cart from what it returned — each line with part number, name, qty, price per piece and stock — and ask "Order place kar dun?". A message that only repeats what is already in the cart is not more of it: never add it again.
+- "qty badal do", "ye hata do": change_quantity / remove_from_order. Cancel the whole cart: cancel_order.
+- PLACING: only on their clear go-ahead to a cart they have seen — "final", "haan", "punch karo", "order kar do", "8 order krdo" when 8 is what is in stock — call place_order once. A quantity they name that differs from the cart: change the cart first, show it again, and wait. Never place on a guess.
+- Say the order is placed ("punch ho gaya") ONLY when place_order returned placed:true, with its orderNumber. sentForApproval → it went to the Sales Head, it is not placed. paymentDue → held until the amount is paid; say the amount. etaAskedOfPurchase → the parts not in stock went to the purchase bot for an ETA; say so in one line.
+- Everything else — ledger, invoice, discount, credit note, a new account, signed bill, image, order status, pending enquiries — still goes to the desk as above.`;
+
+function orderToolsFor(phone) {
+  const v = String(process.env.STAFF_AGENT_TOOLS || '').trim();
+  if (!v || v.toLowerCase() === 'false') return false;
+  if (v.toLowerCase() === 'true') return true;
+  const p = store.normPhone(phone).slice(-10);
+  return v.split(',').some((x) => store.normPhone(x).slice(-10) === p);
+}
+
 // ---------------------------------------------------------------- the agent
-let agent = null;
+const agents = new Map(); // with the order tools? -> agent
 let builtWith = null;
 function enabled() {
   return Boolean(config.agent.staffEnabled && config.agent.enabled && config.gemini && config.gemini.apiKey);
 }
-function build() {
-  if (agent && builtWith === memory.currentCheckpointer()) return agent;
-  builtWith = memory.currentCheckpointer();
-  agent = createAgent({
+function build(withOrderTools = false) {
+  if (builtWith !== memory.currentCheckpointer()) {
+    agents.clear();
+    builtWith = memory.currentCheckpointer();
+  }
+  const key = Boolean(withOrderTools);
+  if (agents.has(key)) return agents.get(key);
+  const agent = createAgent({
     model: new ChatGoogleGenerativeAI({ model: config.agent.model, apiKey: config.gemini.apiKey, temperature: 0.2, maxRetries: config.agent.modelRetries, callbacks: [require('../core/llmUsage').langchainCallback('staff agent', config.agent.model)] }),
     // Finding a part by its description, the car first (founder, 6 Oct) —
     // the same search the customers' agent uses.
-    tools: [desk, require('./tools/workflows').lookupVehicle, require('./tools/parts').findPart],
-    systemPrompt: STAFF_SYSTEM,
+    tools: [desk, require('./tools/workflows').lookupVehicle, require('./tools/parts').findPart, ...(key ? require('./tools/staffOrders').TOOLS : [])],
+    systemPrompt: STAFF_SYSTEM + (key ? ORDER_TOOLS_PROMPT : ''),
     checkpointer: builtWith,
     middleware: [toolCallLimitMiddleware({ runLimit: 6 }), memory.contextMiddleware({ createMiddleware, z })],
   });
+  agents.set(key, agent);
   return agent;
 }
 
@@ -240,7 +268,7 @@ async function handle(bot, m) {
   try {
     // The same deadline and the same shared limit as the customers' agent.
     out = await require('../core/limiter').run('agent', config.agent.maxConcurrent, () =>
-      build().invoke({ messages: [{ role: 'user', content }] }, { configurable: c, recursionLimit: STAFF_STEPS, signal: AbortSignal.timeout(config.agent.turnTimeoutMs) }),
+      build(orderToolsFor(m.from)).invoke({ messages: [{ role: 'user', content }] }, { configurable: c, recursionLimit: STAFF_STEPS, signal: AbortSignal.timeout(config.agent.turnTimeoutMs) }),
     );
   } catch (e) {
     store.log('staff-agent', `${m.from} failed after ${c.run.calls} desk call(s): ` + String((e && e.message) || e).slice(0, 140));
@@ -321,4 +349,4 @@ function inventedFigure(reply, deskSaid, asked) {
   return null;
 }
 
-module.exports = { enabled, takes, handle, fresh, threadOf, _tapFiles: tapFiles, STAFF_SYSTEM, _desk: desk, _inventedFigure: inventedFigure, _claimsFileSent: claimsFileSent, _deskOpenedAnAccount: deskOpenedAnAccount };
+module.exports = { enabled, takes, handle, fresh, threadOf, _tapFiles: tapFiles, STAFF_SYSTEM, _desk: desk, _orderToolsFor: orderToolsFor, _build: build, _inventedFigure: inventedFigure, _claimsFileSent: claimsFileSent, _deskOpenedAnAccount: deskOpenedAnAccount };

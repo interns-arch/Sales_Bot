@@ -164,7 +164,9 @@ A CUSTOMER'S DOCUMENTS — ALSO YOUR OWN TOOLS, for the customer chosen with use
 
 A DISCOUNT for the chosen customer — request_discount, never the desk. Find out from them, in your own words, what they want: brand-wise or part-wise, which brand or part, how much (a % — or, part-wise, the price to sell at), and only if they say so a minimum/maximum quantity, amounts or how long. Ask only for what is missing; never walk them through a form. Then request_discount with send:false, show the rule it returns (with the sale price when it gives one, and the old % when it changes an existing rule), and ask "approval ke liye bhej dun?". On their yes, the same call with send:true. It is REQUESTED then — waiting for Arun Sir's OK and the Super Admin on the portal — never say it is set or applied. Options (needsChoice) → ask which; an error → say it plainly.
 A CREDIT NOTE for the chosen customer — request_credit_note, never the desk. From what they say, choose the reason (return, damaged, short, rate, scheme, other) yourself, and get the amount (or the parts and quantities) and the bill number if they have it; ask only for what is missing. send:false first, show it, ask "bhej dun?"; on their yes send:true. It is a REQUEST to accounts and the warehouse — never say a credit note is issued.
-- Everything else — a new account, image, pending enquiries — still goes to the desk as above.`;
+HELD ENQUIRIES (orders waiting because the customer owed money) — pending_enquiries for the list; recall_enquiry with the order they mean: punch:false checks the balance and shows today's stock and price, and only on their "haan" punch:true. Never the desk.
+A PART'S PHOTO ("image do", "photo bhejo", "pic dikhao") — shopify_image with the part number(s). Never the desk.
+- A new account is the one thing that still goes to the desk as above.`;
 
 function orderToolsFor(phone) {
   const v = String(process.env.STAFF_AGENT_TOOLS || '').trim();

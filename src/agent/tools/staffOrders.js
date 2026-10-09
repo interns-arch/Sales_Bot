@@ -425,6 +425,66 @@ const requestCreditNote = tool(
   },
 );
 
-const TOOLS = [findCustomer, useCustomer, showCart, addToOrder, changeQuantity, removeFromOrder, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, requestDiscount, requestCreditNote];
+// ---------------------------------------------------------------- held enquiries
+// Slice 5: orders held because the customer owed money ("pending enquiry",
+// "recall ORD-…"). The desk read "recall 2" / "recall ORD-1234" and a later
+// "haan" with patterns; here the model picks the order from the list and
+// says when to punch it.
+const pendingEnquiries = tool(
+  async (_input, config) => {
+    const c = cfgOf(config);
+    const held = require('../../core/pendency').heldFor(c.phone);
+    return JSON.stringify({
+      held: held.map((h, i) => ({ n: i + 1, order: h.id, customer: h.customer, items: h.items, value: h.value || null, owed: h.due || null, heldAt: h.heldAt ? new Date(h.heldAt).toISOString().slice(0, 10) : null })),
+      note: held.length ? 'held until the customer pays; recall_enquiry to check and punch one' : 'nothing is held for this staff member',
+    });
+  },
+  { name: 'pending_enquiries', description: 'The orders this staff member took that are held because the customer owes money.', schema: z.object({}) },
+);
+
+const recallEnquiry = tool(
+  async ({ order: orderId, punch }, config) => {
+    const c = cfgOf(config);
+    const bot = c.bot;
+    const order = store.orders().find((o) => o.id === String(orderId));
+    if (!order || order.status !== 'awaitingPayment') return JSON.stringify({ error: `${orderId} is not waiting on a payment — pending_enquiries for the list` });
+    const payments = require('../../core/payments');
+    const due = await payments.dueOf(order.portalCustomer).catch(() => null);
+    if (!due) return JSON.stringify({ error: 'the balance could not be read just now — try again in a minute' });
+    if (!payments.settled(due.due)) return JSON.stringify({ held: true, owed: payments.money(due.due), note: 'it stays held until this is paid' });
+    if (!punch) {
+      // Today's stock and price, re-read, to show before it is punched.
+      const fresh = await require('../../core/availability')
+        .resolve(order.lines.map((l) => ({ item: l.partNo || l.item, qty: l.qty, ref: l.ref, key: l.key })), order.portalCustomer)
+        .catch(() => null);
+      if (fresh && fresh.length === order.lines.length) {
+        order.lines = fresh.map((r, i) => ({ ...order.lines[i], ...r, qty: order.lines[i].qty }));
+        store.save();
+      }
+      return JSON.stringify({
+        balanceClear: true,
+        customer: order.portalCustomer && order.portalCustomer.name,
+        lines: order.lines.map((l) => ({ partNo: l.partNo || l.item, qty: l.qty, inStock: Number(l.available) || 0, price: l.price != null ? l.price : null })),
+        next: 'show these with today\'s stock and ask "punch karun?"; on their yes call again with punch:true',
+      });
+    }
+    if (!bot || !bot.punchRecalled) return JSON.stringify({ error: 'it cannot be punched from here' });
+    let said = '';
+    await bot.punchRecalled({ chatId: chatOf(config), from: c.phone }, order.id, async (x) => {
+      said = String(x || '');
+      return true;
+    }, t(chatOf(config)));
+    const after = store.orders().find((o) => o.id === order.id) || order;
+    return JSON.stringify({ placed: after.status === 'confirmed', orderNumber: after.soNumber || null, status: after.status, deskSaid: said });
+  },
+  {
+    name: 'recall_enquiry',
+    description:
+      'A held order (from pending_enquiries), once the customer has paid. punch:false re-checks the balance and today\'s stock and price, to show. Only after the staff member says to punch it, punch:true places it. Say it is placed only when this returns placed:true with an orderNumber.',
+    schema: z.object({ order: z.string().describe('the order id, e.g. ORD-1234'), punch: z.boolean() }),
+  },
+);
+
+const TOOLS = [findCustomer, useCustomer, showCart, addToOrder, changeQuantity, removeFromOrder, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, requestDiscount, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage];
 
 module.exports = { TOOLS, findCustomer, useCustomer, placeOrder, _found: found, _leftOut: leftOut };

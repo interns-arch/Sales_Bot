@@ -10913,6 +10913,38 @@ async function main() {
         customer.submitCreditNote = subWas136;
       }
 
+      // Slice 5: an order held for payment, listed and recalled by the model's choice.
+      const held136 = orders.getOrCreateDraft('sim-919000001368', '919000001368');
+      orders.addLines(held136, [{ item: 'P001061', partNo: 'P001061', qty: 2, source: 'portal', available: 8, price: 195 }]);
+      held136.portalCustomer = { buyerId: 1361, name: 'Tool Motors', branchId: 23 };
+      held136.punchedBy = S136;
+      held136.status = 'awaitingPayment';
+      store.save();
+      config.salesTeamNumbers.push(S136);
+      let pend136;
+      try {
+        pend136 = await call(byName('pending_enquiries'), {});
+      } finally {
+        config.salesTeamNumbers.splice(config.salesTeamNumbers.indexOf(S136), 1);
+      }
+      check('pending_enquiries lists the salesman\'s held order', (pend136.held || []).some((h) => h.order === held136.id), JSON.stringify(pend136));
+      const rc0 = await call(byName('recall_enquiry'), { order: held136.id, punch: false });
+      check('recall_enquiry punch:false shows today\'s stock and punches nothing', rc0.balanceClear === true && rc0.lines.length === 1 && held136.status === 'awaitingPayment', JSON.stringify(rc0));
+      const prWas136 = customer.punchRecalled;
+      customer.punchRecalled = async (m, id, reply) => {
+        const o = store.orders().find((x) => x.id === id);
+        o.status = 'confirmed';
+        o.soNumber = 'SO-136R';
+        return reply(id + ' placed');
+      };
+      try {
+        const rc1 = await call(byName('recall_enquiry'), { order: held136.id, punch: true });
+        check('...punch:true places it and says so with the order number', rc1.placed === true && rc1.orderNumber === 'SO-136R', JSON.stringify(rc1));
+      } finally {
+        customer.punchRecalled = prWas136;
+      }
+      check('a part\'s photo is the staff assistant\'s own tool too', Boolean(byName('shopify_image')));
+
       so136.clear(chat136);
       check('...and nothing is sent for nobody once no customer is chosen', /no customer is chosen/.test((await call(byName('send_ledger'), {})).error || ''));
     } finally {

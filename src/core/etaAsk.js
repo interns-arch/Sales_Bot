@@ -306,6 +306,15 @@ async function decide(bot, id, yes) {
     store.log('advance', `${ref(rec)} (${rec.orderId}): ${rec.agentName || 'agent'} said NAHI — cancelled at ProcureHub, nothing booked`);
     return { declined: true, rec };
   }
+  // A DUE BALANCE BOOKS NOTHING (founder, 9 Oct: "if customer has due balance
+  // it never punch order") — an advance order included. The ask stays open:
+  // HAAN again once the balance is paid.
+  const payments = require('./payments');
+  const due = rec.ctx ? await payments.dueOf(rec.ctx).catch(() => null) : null;
+  if (due && !payments.settled(due.due)) {
+    store.log('advance', `${ref(rec)} (${rec.orderId}): ${rec.customerName || 'customer'} owes ${payments.money(due.due)} — advance order not booked`);
+    return { bookingFailed: true, rec, why: `${rec.customerName || 'the customer'} has ${payments.money(due.due)} due — nothing is booked until it is paid; send HAAN again after`, book: [] , dueHeld: true };
+  }
   const book = rec.lines.filter((l) => l.available && l.bookQty > 0).map((l) => ({ partNo: l.partNo, item: l.item, qty: l.bookQty, price: l.price, etaDate: l.etaDate, tatDays: l.days }));
   const etaDate = book.map((l) => l.etaDate).filter(Boolean).sort().pop() || null;
   const portal = require('../integrations/dealerPortal');

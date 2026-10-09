@@ -8010,6 +8010,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     const r = await etaAsk.decide(this, rec.id, answer === 'yes');
     if (r.none) return false;
     if (r.declined) return reply(t(`OK — nothing booked for ${rec.orderId}; purchase has been told to cancel ${etaAsk.ref(rec)}.`, `Theek hai — ${rec.orderId} ka kuch book nahi kiya; purchase ko ${etaAsk.ref(rec)} cancel bhej diya.`));
+    // A due balance: nothing booked, nobody asked to book it by hand.
+    if (r.dueHeld) return reply(t(`Not booked: ${r.why}.`, `Book nahi kiya: ${r.why}.`));
     if (r.bookingFailed) {
       await this.toApprovers(`⚠️ Advance order for ${rec.customerName || 'customer'} (${rec.orderId}, ${etaAsk.ref(rec)}) — ${rec.agentName || 'the agent'} agreed to the purchase bot's ETA, but the portal refused it: ${r.why}\nParts:\n${r.book.map((l) => `• ${l.partNo} × ${l.qty}${l.etaDate ? ' — ' + advanceOrders.pretty(l.etaDate) : ''}`).join('\n')}\nPlease book it on the portal by hand.`).catch(() => {});
       return reply(t(`The portal did not take the advance order (${r.why.slice(0, 120)}). The Sales Head has the details to book it by hand; you can also send *HAAN ${etaAsk.ref(rec)}* again.`, `Portal ne advance order nahi liya (${r.why.slice(0, 120)}). Sales Head ko details bhej di hain, wo haath se book karenge; aap dobara *HAAN ${etaAsk.ref(rec)}* bhi bhej sakte hain.`));

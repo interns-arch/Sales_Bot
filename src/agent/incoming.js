@@ -48,6 +48,10 @@ const whose = (q) => (q.dir === 'us' ? 'OUR' : 'THEIR OWN');
 // The notes for one message, and the words themselves, as one block.
 function envelope(m, { text, quoted, attachment } = {}) {
   const notes = [];
+  // An update another app had us send them (POST /api/notify/customer):
+  // the order it was about, so a reply to it is understood.
+  const update = m && m.from && !m.isGroup ? require('../core/notifyContext').noteFor(m.from) : null;
+  if (update) notes.push(update);
 
   if (m.forwarded) {
     notes.push(

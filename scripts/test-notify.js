@@ -72,6 +72,18 @@ const post = async (body, key) => {
   refuse = 'CloudAPI: (#131042) Business eligibility payment issue';
   const failed = await post({ phone: '9810012345' }, 'notify-key-for-test');
   check('WhatsApp refusing it is reported as not sent, with Meta\'s reason', failed.status === 502 && failed.body.sent === false && /131042/.test(failed.body.error), failed);
+  // THE ORDER CONTEXT: kept against the number, and put in front of the
+  // customer's next message to the agent — once.
+  refuse = null;
+  const withCtx = await post({ phone: '9810012399', params: ['ORD-77', 'Dispatched today'], context: { orderNo: 'ORD-77', items: '16510M68K10 x2', eta: '12 Oct' } }, 'notify-key-for-test');
+  check('an update with the order context is sent', withCtx.status === 200 && withCtx.body.sent, withCtx);
+  const env = require('../src/agent/incoming').envelope({ from: '919810012399', chatId: '919810012399@cloud' }, { text: 'kab tak aayega?' });
+  check('their reply reaches the agent with the order in front of it', /ORD-77/.test(env) && /16510M68K10 x2/.test(env) && /eta: 12 Oct/.test(env) && /kab tak aayega\?$/.test(env), env);
+  const env2 = require('../src/agent/incoming').envelope({ from: '919810012399', chatId: '919810012399@cloud' }, { text: 'ok' });
+  check('...only once — the next message has no note', !/ORD-77/.test(env2), env2);
+  const other = require('../src/agent/incoming').envelope({ from: '919810000000', chatId: '919810000000@cloud' }, { text: 'hi' });
+  check('another customer gets no note', other === 'hi', other);
+
   // The same API on the public dashboard port (the other app's address).
   refuse = null;
   const r2 = await fetch(`http://127.0.0.1:${process.env.DASHBOARD_PORT}/api/notify/customer`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': 'notify-key-for-test' }, body: JSON.stringify({ phone: '9810012348', name: 'Suresh' }) });

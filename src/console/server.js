@@ -260,7 +260,7 @@ function mountNotify(app, bots) {
   // (founder, 10 Oct): it sends
   // the customer's number, the bot sends them the approved template. Before
   // the gate, with its own key (NOTIFY_API_KEY, header x-api-key).
-  //   POST /api/notify/customer  { "phone": "9810012345", "name": "Ramesh", "params": ["..."] }
+  //   POST /api/notify/customer  { "phone": "9810012345", "params": ["ORD-12", "dispatched"], "context": "<the order, words or an object>" }
   //   -> 200 { sent: true, to, template, messageId } | 4xx/5xx { sent: false, error }
   app.post('/api/notify/customer', express.json({ limit: '8kb' }), async (req, res) => {
     const n = config.notify || {};
@@ -288,6 +288,17 @@ function mountNotify(app, bots) {
     try {
       const messageId = await transport.sendTemplate(to, n.template, n.lang, components);
       store.log('notify', `template ${n.template} sent to ${to} for the other app${body.name ? ' (' + String(body.name).slice(0, 40) + ')' : ''}`);
+      // THE BOT TAKES IT FROM HERE AS A CUSTOMER CHAT: what was sent, and the
+      // order context the app gave, are kept against the number — their reply
+      // reaches the agent with it (core/notifyContext) — and the message is in
+      // the chat log like any other the bot sent.
+      const said = params.length ? `[${n.template}] ` + params.map((v) => String(v == null ? '' : v)).join(' · ') : `[${n.template}]`;
+      require('../core/notifyContext').record(to, { template: n.template, text: said, context: body.context != null ? body.context : body.order });
+      try {
+        require('../core/chatLog').outgoing('customer', to, said, 'text', messageId || null);
+      } catch (_) {
+        /* the log is a record, never a gate */
+      }
       return res.json({ sent: true, to, template: n.template, messageId: messageId || null });
     } catch (e) {
       const why = String((e && e.message) || e).slice(0, 300);

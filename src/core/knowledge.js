@@ -361,9 +361,38 @@ function forgetAlias(phrase) {
 //
 // Fire-and-forget: the customer whose question taught us this has already been
 // answered, and a database that is down must cost nothing but the recall.
+// Who said it, as weight: a person on our team, then old chats, then the bot.
+function aliasTrust(source) {
+  const s = String(source || 'human');
+  if (/^(helper|admin|console|human|expert)$/.test(s)) return 3;
+  if (/^historical/.test(s)) return 2;
+  return 1;
+}
+
 function learnAlias(phrase, partNo, source, opts = {}) {
   const k = key(phrase);
   if (!k || !partNo) return null;
+  const aliases = bank().aliases;
+  const existing = aliases[k];
+  // A CONFLICT IS KEPT, NOT SILENTLY OVERWRITTEN (search repair, 9 Oct). A
+  // person's answer (helper, admin, console) outranks history, which outranks
+  // what the bot worked out itself (portal, memory): a lower source never
+  // replaces a different part a higher one gave. Every disagreement is recorded
+  // in aliasConflicts for the team to look at.
+  if (existing && String(existing.partNo).toUpperCase() !== String(partNo).toUpperCase()) {
+    const was = aliasTrust(existing.source);
+    const now = aliasTrust(source);
+    const kept = now < was;
+    const conflicts = (bank().aliasConflicts = bank().aliasConflicts || []);
+    conflicts.push({ phrase: k, had: existing.partNo, hadSource: existing.source, offered: String(partNo), offeredSource: source || 'human', kept: kept ? 'had' : 'offered', at: new Date().toISOString() });
+    if (conflicts.length > 200) conflicts.splice(0, conflicts.length - 200);
+    store.log('knowledge', `conflict on "${k}": ${existing.partNo} (${existing.source}) vs ${partNo} (${source || 'human'}) — kept ${kept ? existing.partNo : partNo}`);
+    if (kept) {
+      store.save();
+      return existing;
+    }
+  }
+  // Into the phrase memory too — only once it is not a conflict lost above.
   if (!isPartShaped(k)) {
     try {
       require('./parts')
@@ -374,8 +403,6 @@ function learnAlias(phrase, partNo, source, opts = {}) {
       // below still works, exactly as before this existed.
     }
   }
-  const aliases = bank().aliases;
-  const existing = aliases[k];
   // Taught afresh: whatever "galat" was held against these words is cleared.
   if (bank().misses) delete bank().misses[missKey(phrase, partNo)];
   aliases[k] = {

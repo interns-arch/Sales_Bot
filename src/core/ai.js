@@ -16,6 +16,10 @@ const UNITS = '(?:pcs?|nos?\\.?|box(?:es)?|sets?|pkts?|packets?|ltrs?|litres?|qt
 function parseLine(line) {
   const t = line.replace(/[–—]/g, '-').trim();
   if (!t || t.length < 2) return null;
+  // A TRADE CODE AND ITS SIZE in one token, "CTWB-18" (the 18-inch wiper),
+  // is one item — not CTWB x18 (search repair, 9 Oct). Only with the hyphen
+  // touching both sides: "Brake Pad - 5" is still five brake pads.
+  if (/^[A-Za-z]{3,6}-\d{1,3}$/.test(t)) return { item: t.toUpperCase(), qty: 1, price: null };
 
   // qty-first: "10 x Brake Pad", "2 pcs 55810m75J30"
   let m = t.match(new RegExp(`^(\\d+)\\s*(?:x|${UNITS})?\\s+(.+?)(?:\\s*[-@]\\s*(?:rs\\.?\\s*)?(\\d+(?:\\.\\d+)?))?$`, 'i'));

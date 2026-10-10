@@ -8952,7 +8952,10 @@ async function main() {
       const h = await ph.hunt({ chatId: 'sim-919000001051', phrase: 'Take off 4T eco 20w40 900ml', webSearch: web, sleep: async () => {} });
       check('near matches whose names do not fit the words do not stop the search: the web finds the part', h.status === 'found' && h.candidates[0].partNo === 'TOF4T2040900', JSON.stringify(h));
       const h2 = await ph.hunt({ chatId: 'sim-919000001052', phrase: 'Take off 4T eco 20w40 900ml', webSearch: async () => 'NOT FOUND', sleep: async () => {} });
-      check('...and with nothing from the web, the near matches are still offered to choose from', h2.status === 'options' && h2.candidates.some((c) => c.partNo === 'CT00CS204'), JSON.stringify(h2));
+      // Search repair, 9 Oct: a near match has to name the product asked — a
+      // car-care kit and a 20W50 oil are not "Take off 4T eco 20w40", and
+      // offering them is a guess (live: "car part" got five random parts).
+      check('...and with nothing from the web, near matches that are another product are NOT offered', h2.status === 'nothing' && !h2.candidates.length, JSON.stringify(h2));
       partsIdx.find = async () => ({ partNo: null, candidates: [{ part_no: 'TOF4T2040900', name: 'TAKEOFF 4T ECO 20W40 900ML' }, { part_no: 'X1', name: 'Something else' }] });
       const h3 = await ph.hunt({ chatId: 'sim-919000001053', phrase: 'Take off 4T eco 20w40 900ml', webSearch: async () => { throw new Error('web must not be asked'); }, sleep: async () => {} });
       check('near matches that fit are offered at once, without the web', h3.status === 'options' && h3.candidates.length === 1 && h3.candidates[0].partNo === 'TOF4T2040900', JSON.stringify(h3));

@@ -21,6 +21,7 @@
     "test:agent": "node scripts/test-agent.js",
     "test:loop": "node scripts/test-loop.js",
     "test:aliases": "node scripts/test-part-aliases.js",
+    "test:search": "node scripts/test-search.js",
     "test:gst": "node scripts/test-gst.js",
     "test:watext": "node scripts/test-watext.js",
     "test:discount": "node scripts/test-discount.js",

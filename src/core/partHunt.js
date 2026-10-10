@@ -44,10 +44,32 @@ function isNumberQuery(phrase) {
   const partish = require('./partish');
   if (partish.isPartNumber(t)) return true;
   if (partish.isVehicle(t) || partish.isQuestion(t)) return false;
+  // A trade code and a size ("CTWB 18", "CTWB-18"): a number, asked of our
+  // catalogue first — the web does not know an in-house code.
+  if (codeSizeOf(t)) return true;
   // Groups the way Hyundai, Kia and Toyota print them: each one carries a
   // digit, so "Brezza 2019 cabin filter" is words, not a number.
   if (!/^[A-Za-z0-9]{3,}(?:[- ][A-Za-z0-9]{2,}){1,3}$/.test(t) || normNo(t).length < 8) return false;
   return t.split(/[- ]/).every((g) => /\d/.test(g));
+}
+
+// "CTWB 18" -> its readings, only when the code is not a vehicle ("Swift 18").
+function codeSizeOf(text) {
+  const readings = require('./parts/codeSize').parse(text);
+  if (!readings.length) return null;
+  const partish = require('./partish');
+  const ok = readings.filter((r) => !partish.isVehicle(r.code.toLowerCase()));
+  return ok.length ? ok : null;
+}
+
+// Catalogue rows whose number contains `code`: the index when it is on, the
+// portal's literal search otherwise (or as well, when the index has none).
+async function rowsContaining(code) {
+  const partsIndex = require('./parts');
+  const rows = partsIndex.enabled() ? (await partsIndex.containing(code, 400).catch(() => null)) || [] : [];
+  if (rows.length) return rows;
+  const r = await require('./availability').byName(code).catch(() => null);
+  return (r && r.top) || [];
 }
 
 // How many characters apart two part numbers are (insert, delete, change).
@@ -59,6 +81,10 @@ function distance(a, b) {
   }
   return d[a.length][b.length];
 }
+// How far a "close" number may be. An all-digit number of ten or more (Tata's
+// 546488606301) is one edit: two digits off is another part, not a typo (8 Oct,
+// live: a rear bumper skin was offered 544588506301, a different part).
+const closeEdits = (want) => (/^\d{10,}$/.test(normNo(want)) ? 1 : 2);
 
 // A PART NUMBER THAT IS NOT OURS EXACTLY GOES TO THE WEB (founder, 6 Oct:
 // "agent search web search if part no. exactly not match"). Round 1 used to
@@ -72,12 +98,20 @@ async function numberSources(phrase) {
   const knowledge = require('./knowledge');
   const availability = require('./availability');
   const partsIndex = require('./parts');
+  const lookalike = require('./parts/lookalike');
   const want = normNo(phrase);
   const one = (partNo, name, how) => ({ confidence: 'high', candidates: [{ partNo, name: name || null, how }] });
   const alias = knowledge.lookupAlias(phrase);
   if (alias) return one(alias, null, 'taught to us before');
   const refused = knowledge.notCarried(phrase);
   if (refused) return { confidence: 'not_carried', candidates: [], since: refused.at };
+  // A TRADE CODE AND A SIZE ("CTWB 18", "CTWBI8"): the catalogue rows that
+  // start with the code and carry the size (core/parts/codeSize).
+  if (codeSizeOf(phrase)) {
+    const cs = await require('./parts/codeSize').resolve(phrase, rowsContaining);
+    if (cs.status === 'found') return { confidence: 'high', candidates: cs.candidates };
+    if (cs.status === 'options') return { confidence: 'medium', candidates: cs.candidates };
+  }
   // The exact number, and numbers a character or two away ANYWHERE in it
   // (trigram, core/parts nearNumbers) — the portal's prefix search below only
   // ever caught a typo near the end.
@@ -85,13 +119,21 @@ async function numberSources(phrase) {
   if (partsIndex.enabled()) {
     const [hit, fuzzy] = await Promise.all([partsIndex.find(phrase).catch(() => null), partsIndex.nearNumbers(phrase).catch(() => null)]);
     if (hit && hit.partNo && hit.exact) return one(hit.partNo, hit.name, 'catalogue index, exact number');
-    for (const r of fuzzy || []) if (distance(normNo(r.partNo), want) <= 2) near.push({ partNo: r.partNo, name: r.name || null, how: 'a close part number in our catalogue' });
+    for (const r of fuzzy || []) {
+      if (lookalike.same(r.partNo, want)) near.push({ partNo: r.partNo, name: r.name || null, how: `the same number with look-alike characters read differently (${lookalike.swaps(want, r.partNo)})`, lookalike: true });
+      else if (distance(normNo(r.partNo), want) <= closeEdits(want)) near.push({ partNo: r.partNo, name: r.name || null, how: 'a close part number in our catalogue' });
+    }
   }
   const rows = [];
   // The portal matches text literally: the number as typed, the bare number,
   // and its first six characters (the part's family — a typo further in
   // still finds its neighbours, which are then filtered by distance).
-  for (const q of [...new Set([phrase, want, want.slice(0, 6)])]) {
+  // ...and, for a look-alike letter typed or read for a digit ("16510M66LIO"),
+  // the number up to its first look-alike letter, so the literal search
+  // still reaches its neighbours.
+  const firstOdd = want.search(/[ODQILSBZG]/);
+  const clean = firstOdd >= 5 ? want.slice(0, firstOdd) : null;
+  for (const q of [...new Set([phrase, want, want.slice(0, 6), clean].filter(Boolean))]) {
     const r = await availability.byName(q).catch(() => null);
     for (const row of (r && r.top) || []) if (!rows.some((x) => normNo(x.partNo) === normNo(row.partNo))) rows.push(row);
   }
@@ -100,10 +142,18 @@ async function numberSources(phrase) {
     return got === want || (want.length >= 6 && got.endsWith(want));
   });
   if (exact.length === 1) return one(exact[0].partNo, exact[0].name, 'portal catalogue, exact number');
+  // THE SAME NUMBER, LOOK-ALIKES READ THE OTHER WAY: every catalogue number
+  // that folds to the same thing ("CTWBI8" / "CTWB18", "LIO" / "L10"). One
+  // is the part; several are for them to choose.
+  const alike = [];
+  for (const r of rows) if (r.partNo && lookalike.same(r.partNo, want) && !alike.some((a) => normNo(a.partNo) === normNo(r.partNo))) alike.push({ partNo: r.partNo, name: r.name || null, how: `the same number with look-alike characters read differently (${lookalike.swaps(want, r.partNo)})` });
+  for (const n of near) if (n.lookalike && !alike.some((a) => normNo(a.partNo) === normNo(n.partNo))) alike.push({ partNo: n.partNo, name: n.name, how: n.how });
+  if (alike.length === 1) return { confidence: 'high', candidates: alike };
+  if (alike.length > 1) return { confidence: 'medium', candidates: alike.slice(0, 5) };
   const close = rows
-    .filter((r) => r.partNo && Math.abs(normNo(r.partNo).length - want.length) <= 2 && distance(normNo(r.partNo), want) <= 2)
+    .filter((r) => r.partNo && Math.abs(normNo(r.partNo).length - want.length) <= 2 && distance(normNo(r.partNo), want) <= closeEdits(want))
     .map((r) => ({ partNo: r.partNo, name: r.name || null, how: 'a close part number on the portal' }));
-  for (const n of near) if (!close.some((c) => normNo(c.partNo) === normNo(n.partNo))) close.push(n);
+  for (const n of near) if (!n.lookalike && !close.some((c) => normNo(c.partNo) === normNo(n.partNo))) close.push(n);
   close.sort((a, b) => distance(normNo(a.partNo), want) - distance(normNo(b.partNo), want));
   return { confidence: 'none', candidates: [], close: close.slice(0, 5) };
 }
@@ -186,7 +236,55 @@ async function ourSources(phrase, vehicle) {
   // was offered Toyota and VW plates). A near match must carry it.
   const code = require('./partWords').modelCodeIn(phrase);
   const near = code ? close.filter((c) => normNo(c.partNo).includes(code)) : close;
-  return { confidence: 'none', candidates: [], close: near.slice(0, 5) };
+  // A NEAR MATCH NAMES THE PRODUCT ASKED (search repair, 9 Oct, live: "car
+  // part", "M k car" and "Moto sepd" were each offered five unrelated parts;
+  // "REVERCE LAMP WITH REFLECTOR RH" got rows that were no lamp). Nothing
+  // said what the product is -> no near matches; they are asked instead.
+  // A FULL NUMBER WRITTEN BESIDE THE NAME ("546488606301 REAR BUMPER SKIN"):
+  // a near match is near THAT number too, not just another bumper skin.
+  const typedNo = typedNumberIn(phrase);
+  const nearNo = (c) => !typedNo || distance(normNo(c.partNo), normNo(typedNo)) <= closeEdits(typedNo);
+  return { confidence: 'none', candidates: [], close: near.filter((c) => namesTheProduct(phrase, c) && nearNo(c)).slice(0, 5) };
+}
+
+// A whole part number written in the request, beside words or alone.
+function typedNumberIn(phrase) {
+  return require('./partish').partNumber(phrase) || (String(phrase).match(/(?:^|[^A-Za-z0-9])(\d{8,14})(?![A-Za-z0-9])/) || [])[1] || null;
+}
+
+// THE WORDS THAT SAY WHAT THE PRODUCT IS: not the car, its maker, a position,
+// or "part" / "gaadi" / "assy". "SPLASH SHIELD ASSY - FRONT" -> splash, shield.
+const NOT_A_PRODUCT = /^(car|cars|gaadi|gadi|gari|part|parts|spare|spares|saman|samaan|item|items|assy|assembly|asy|comp|complete|front|rear|back|left|right|lh|rh|upper|lower|inner|outer|side|wala|wali|vala|vali|naya|purana|pura|this|that|wahi|same|last|time|bhi|aur|wo|woh|ye|yeh)$/i;
+function productWords(asked) {
+  const availability = require('./availability');
+  const makerOf = require('../agent/tools/web')._internals.makerOf;
+  return [...new Set(availability.distinctiveWords(asked))].filter((w) => !NOT_A_PRODUCT.test(w) && !makerOf(w) && !require('./partWords').modelCodeIn(w) && !/\d/.test(w));
+}
+// Does the row carry those words — in the catalogue's own
+// words too, by the first four letters ("reverce" / "reverse")? No product
+// word at all: nothing can be shown as a near match.
+function namesTheProduct(asked, row) {
+  const mine = productWords(asked);
+  if (!mine.length) return false;
+  const words = require('./partWords');
+  const have = String([row.name, row.partNo || row.part_no, row.brand].filter(Boolean).join(' ')).toLowerCase().replace(/[^a-z0-9]+/g, ' ').split(' ').filter(Boolean);
+  // At least half of them: "TAIL LAMP" is not "reverse lamp with reflector".
+  const hits = mine.filter((w) =>
+    [w, ...words.synonymsOf(w), ...words.synonymsOf(words.inCatalogueWords(w))].some((s) =>
+      have.some((h) => h === s || (h.length >= 4 && s.length >= 4 && (h.slice(0, 4) === s.slice(0, 4) || distance(h, s) <= 1))),
+    ),
+  );
+  return hits.length >= Math.ceil(mine.length / 2);
+}
+
+// THE CAR'S MAKER, and a row that names ANOTHER one (search repair, 9 Oct,
+// live: "SPLASH SHIELD ASSY - FRONT" for a Mahindra Scorpio-N was offered
+// Hyundai and Toyota shields). A row naming no maker is not a conflict.
+function otherMaker(wanted, row) {
+  if (!wanted) return false;
+  const makerOf = require('../agent/tools/web')._internals.makerOf;
+  const theirs = makerOf(String(row.name || '').replace(/\bcity\b/gi, ' '));
+  return Boolean(theirs && theirs !== wanted);
 }
 
 // Does this catalogue row's name fit what was asked? At least 60% of the
@@ -375,7 +473,7 @@ async function completeNumber({ text, vehicle, customer, webSearch = undefined, 
 
 // ---------------------------------------------------------------- the hunt
 
-// -> { status: 'found'|'options'|'not_carried'|'nothing', candidates, rounds, webCandidates }
+// -> { status: 'found'|'options'|'not_carried'|'nothing'|'unverified', candidates, rounds, webCandidates }
 async function hunt({ chatId, phrase, vehicle, customer, ours = ourSources, webSearch = undefined, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   const asked = String(phrase || '').trim();
   // THE CAR THIS CHAT IS ABOUT, when the search was not told one: from the
@@ -390,7 +488,27 @@ async function hunt({ chatId, phrase, vehicle, customer, ours = ourSources, webS
   // offered must carry it in its number (8 Oct, live: two non-Maruti
   // "J9668…" numbers were offered for "74L-Rear Drum").
   const code = require('./partWords').modelCodeIn(asked);
+  const errorsBefore = require('./availability').nameSearchErrors();
+  const makerOf = require('../agent/tools/web')._internals.makerOf;
+  const wantedMaker = makerOf(asked) || makerOf(vehicle || '');
   const finish = (status, candidates = []) => {
+    // OPTIONS FOR ANOTHER MAKER'S CAR ARE NOT OPTIONS (a number they typed
+    // themselves is theirs, whatever its name says — only options are cut).
+    if (wantedMaker && status === 'options' && candidates.length) {
+      const kept = candidates.filter((c) => !otherMaker(wantedMaker, c));
+      if (kept.length !== candidates.length) store.log('hunt', `"${asked.slice(0, 40)}": ${candidates.length - kept.length} option(s) for a car other than ${wantedMaker} dropped`);
+      candidates = kept;
+      if (!kept.length) status = 'nothing';
+    }
+    // A NUMBER THEY WROTE beside the name ("546488606301 REAR BUMPER SKIN"):
+    // an option far from it is another part of the same kind, not theirs.
+    const typed = typedNumberIn(asked);
+    if (typed && status === 'options' && candidates.length) {
+      const kept = candidates.filter((c) => /taught|answered before/.test(String(c.how || '')) || distance(normNo(c.partNo), normNo(typed)) <= closeEdits(typed) || normNo(c.partNo).includes(normNo(typed)));
+      if (kept.length !== candidates.length) store.log('hunt', `"${asked.slice(0, 40)}": ${candidates.length - kept.length} option(s) far from the number written (${typed}) dropped`);
+      candidates = kept;
+      if (!kept.length) status = 'nothing';
+    }
     if (code && candidates.length && (status === 'found' || status === 'options')) {
       const kept = candidates.filter((c) => normNo(c.partNo).includes(code));
       if (kept.length !== candidates.length) store.log('hunt', `"${asked.slice(0, 40)}": ${candidates.length - kept.length} without model code ${code} dropped`);
@@ -398,6 +516,9 @@ async function hunt({ chatId, phrase, vehicle, customer, ours = ourSources, webS
       if (!kept.length) status = 'nothing';
       else if (status === 'found' && kept.length > 1) status = 'options';
     }
+    // NOTHING FOUND WHILE THE PORTAL WAS FAILING is not "we don't have it":
+    // the search could not be checked (search repair, 9 Oct).
+    if (status === 'nothing' && require('./availability').nameSearchErrors() > errorsBefore) status = 'unverified';
     const result = { status, candidates, rounds, webCandidates: [...new Set(leads)].slice(0, 6) };
     if (chatId) hunts.set(chatId, { at: Date.now(), phrase: asked, ...result });
     store.log('hunt', `${chatId || '-'} "${asked.slice(0, 50)}": ${rounds.map((r) => `R${r.round} ${r.source} ${r.confidence}`).join(' → ')} => ${status}${candidates.length ? ' ' + candidates.map((c) => c.partNo).join(', ') : ''}`);
@@ -408,7 +529,7 @@ async function hunt({ chatId, phrase, vehicle, customer, ours = ourSources, webS
   const search = webSearch === undefined ? defaultWebSearch() : webSearch;
   // A PIECE OF A NUMBER WITH THE PART'S NAME ("C7000 ARM"): the whole number
   // first — our catalogue, then the web (completeNumber).
-  if (fragmentIn(asked) && !require('./knowledge').lookupAlias(asked)) {
+  if (fragmentIn(asked) && !codeSizeOf(asked) && !require('./knowledge').lookupAlias(asked)) {
     const done = await completeNumber({ text: asked, vehicle, customer, webSearch: search, webOnlyIfKnownPiece: true });
     if (done) {
       rounds.push(...done.rounds);
@@ -519,7 +640,7 @@ function mayEscalate(chatId) {
   if (!h) {
     return { ok: false, why: 'Search first: call find_part with their words (identify_part_from_photo for a photo). The expert is the last step, only after the bot has searched itself — our catalogue, then the web.' };
   }
-  if (h.status === 'nothing') return { ok: true, hunt: h };
+  if (h.status === 'nothing' || h.status === 'unverified') return { ok: true, hunt: h };
   let rejected = false;
   try {
     rejected = require('./conversation')
@@ -549,4 +670,4 @@ function mayEscalate(chatId) {
   };
 }
 
-module.exports = { hunt, completeNumber, fragmentIn, note, last, mayEscalate, isNumberQuery, MAX_ROUNDS, BACKOFF_MS, _ourSources: ourSources, _REJECTED: REJECTED };
+module.exports = { hunt, completeNumber, fragmentIn, note, last, mayEscalate, isNumberQuery, codeSizeOf, MAX_ROUNDS, BACKOFF_MS, _ourSources: ourSources, _REJECTED: REJECTED, _namesTheProduct: namesTheProduct, _otherMaker: otherMaker };

@@ -562,4 +562,4 @@ const shopifyImage = tool(
   },
 );
 
-module.exports = { searchTheWeb, identifyPartFromPhoto, shopifyImage, sendProductImages, autoPhotos, _internals: { stripFigures, partNumbersIn, queriesFor, photoQueries, asStored, askGoogle, askGoogleScored, scoredNumbers } };
+module.exports = { searchTheWeb, identifyPartFromPhoto, shopifyImage, sendProductImages, autoPhotos, _internals: { stripFigures, partNumbersIn, queriesFor, photoQueries, asStored, askGoogle, askGoogleScored, scoredNumbers, makerOf } };

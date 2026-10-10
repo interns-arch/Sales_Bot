@@ -93,7 +93,7 @@ async function repairUnknown(prepared, resolved, ctx) {
     const candidate =
       prepared[i].partNo && (partish.isPartNumber(prepared[i].partNo) || groupedPart(prepared[i].partNo))
         ? prepared[i].partNo
-        : groupedPart(prepared[i].item);
+        : groupedPart(prepared[i].item) || (require('./partHunt').codeSizeOf(prepared[i].item) ? String(prepared[i].item).trim() : null);
     if (candidate) {
       stuck.push(i);
       askedAs.set(i, candidate);
@@ -105,9 +105,31 @@ async function repairUnknown(prepared, resolved, ctx) {
   const fixes = new Map();
   // A handwritten list of 22 parts had 13 stuck; six repairs left seven of
   // them to a person (13 Sep, live).
+  const lookalike = require('./parts/lookalike');
   for (const i of stuck.slice(0, 30)) {
     const asked = askedAs.get(i);
+    // A TRADE CODE AND A SIZE ("CTWB 18" -> CTWBSI26P-18INCH): one row that
+    // starts with the code and carries the size (core/parts/codeSize).
+    if (require('./partHunt').codeSizeOf(asked)) {
+      const partsIndex = require('./parts');
+      const cs = await require('./parts/codeSize')
+        .resolve(asked, async (code) => {
+          const own = partsIndex.enabled() ? (await partsIndex.containing(code, 400).catch(() => null)) || [] : [];
+          return own.length ? own : ((await portal.searchByName(code, 50).catch(() => null)) || {}).top || [];
+        })
+        .catch(() => null);
+      if (cs && cs.status === 'found') {
+        fixes.set(i, cs.candidates[0].partNo);
+        store.log('avail', `"${asked}" read as code ${cs.reading.code} size ${cs.reading.size}: ${cs.candidates[0].partNo}`);
+        continue;
+      }
+    }
     const variants = [asked];
+    // A look-alike letter for a digit ("16510M66LIO"): the number up to it,
+    // so the literal search still reaches its neighbours (compared folded below).
+    const bare = norm(asked);
+    const odd = bare.search(/[ODQILSBZG]/);
+    if (odd >= 5 && odd < bare.length) variants.push(bare.slice(0, odd));
     // The same groups with nothing between them (Hyundai, Kia, Toyota) ...
     if (/[- ]/.test(asked)) variants.push(asked.replace(/[- ]+/g, ''));
     // ... or an M where the label printed a hyphen (Maruti).
@@ -120,10 +142,13 @@ async function repairUnknown(prepared, resolved, ctx) {
         store.log('avail', 'catalogue search for ' + v + ' failed: ' + String((e && e.message) || e).slice(0, 90));
       }
       const want = norm(v);
-      const hit = rows.filter((r) => {
+      let hit = rows.filter((r) => {
         const got = norm(r.partNo);
         return got === want || got.endsWith(want);
       });
+      // Not the literal number: the one that reads the same with look-alike
+      // characters ("LIO" / "L10") — only when exactly one does.
+      if (!hit.length) hit = rows.filter((r) => lookalike.same(r.partNo, asked));
       if (hit.length === 1) {
         fixes.set(i, hit[0].partNo);
         store.log('avail', 'part ' + asked + ' not in the pricing call; catalogue says ' + hit[0].partNo);
@@ -281,11 +306,17 @@ async function byName(query) {
   if (hit && Date.now() - hit.at < NAME_CACHE_MS) return hit.r;
   const r = await portal.searchByName(query, 60);
   const out = r && r.top ? r : { total: 0, top: [] };
-  if (ck) nameCache.set(ck, { at: Date.now(), r: out });
+  if (out.error) nameErrors++;
+  if (ck && !out.error) nameCache.set(ck, { at: Date.now(), r: out });
   if (nameCache.size > 500) nameCache.delete(nameCache.keys().next().value);
   return out;
 }
 const NAME_CACHE_MS = 2 * 60 * 1000;
+// When the portal's name search last FAILED (not "found nothing"): a search
+// that found nothing while the portal was failing is unverified, not a no.
+// Counted, not timed: two searches in the same millisecond are still told apart.
+let nameErrors = 0;
+const nameSearchErrors = () => nameErrors;
 const nameCache = new Map();
 
 // Is this something we should look up by name? Not a part number, not a
@@ -617,6 +648,7 @@ module.exports = {
   describe,
   displayName,
   byName,
+  nameSearchErrors,
   isNameQuery,
   sameItem,
   normPart,

@@ -5500,7 +5500,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         discountSetup.save(m.chatId, st);
         return reply(t('Which account?\n', 'Kaunsa account?\n') + st.candidates.map((r, i) => `${i + 1}. ${r.name}${r.state_name ? ' (' + r.state_name + ')' : ''}`).join('\n'));
       }
-      const what = key.phone ? key.phone.slice(-10) : key.gst;
+      const what = key.phone ? key.phone.slice(-10) : key.gst || "account " + key.accountId;
       discountSetup.save(m.chatId, st);
       return reply(t(`No customer on the portal with ${what}. Send the right customer's number.`, `${what} pe portal mein koi customer nahi mila. Sahi customer ka number bhejiye.`));
     }
@@ -5796,8 +5796,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
               'customer',
               key
                 ? t(
-                    `No customer on the portal with ${key.phone ? key.phone.slice(-10) : key.gst}. Open the account first ("customer bana do") — its discount is asked for at the end — or send another number.`,
-                    `${key.phone ? key.phone.slice(-10) : key.gst} pe portal mein koi customer nahi hai. Pehle customer banaiye ("customer bana do") — discount wahi end mein poochha jayega — ya dusra number bhejiye.`,
+                    `No customer on the portal with ${key.phone ? key.phone.slice(-10) : key.gst || "account " + key.accountId}. Open the account first ("customer bana do") — its discount is asked for at the end — or send another number.`,
+                    `${key.phone ? key.phone.slice(-10) : key.gst || "account " + key.accountId} pe portal mein koi customer nahi hai. Pehle customer banaiye ("customer bana do") — discount wahi end mein poochha jayega — ya dusra number bhejiye.`,
                   )
                 : t(`No customer called "${said}". Send the phone number or GST number.`, `"${said}" naam ka customer nahi mila. Phone number ya GST number bhejiye.`),
             );

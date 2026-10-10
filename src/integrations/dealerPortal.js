@@ -1653,7 +1653,8 @@ module.exports = {
       return { total: rows.length, top: out.slice(0, limit) };
     } catch (e) {
       store.log('portal', `search "${q}" failed: ${String((e && e.message) || e).slice(0, 120)}`);
-      return { total: 0, top: [] };
+      // FAILED, not "no match": callers that care can tell the two apart.
+      return { total: 0, top: [], error: String((e && e.message) || e).slice(0, 120) };
     }
   },
 
@@ -2389,6 +2390,10 @@ module.exports = {
     //    one hopeless part can never drag a fixable one down with it.
     for (const p of refused) {
       let done = false;
+      // A spelling the portal could not ANSWER (timeout, 5xx) is not one it
+      // refused: if any failed that way, the part is "checking", never "not
+      // recognised" (search repair, 9 Oct — an outage read as not found).
+      let broke = null;
       for (const [label, rewrite] of VARIANTS) {
         const candidate = rewrite(p.partNo);
         if (candidate === p.partNo || !candidate) continue;
@@ -2397,11 +2402,15 @@ module.exports = {
           store.log('portal', `analyze: "${p.partNo}" resolved as "${candidate}" (${label})`);
           done = true;
           break;
-        } catch {
-          // try the next spelling
+        } catch (e3) {
+          // a refusal: try the next spelling; anything else: the portal failed
+          if (!invalidPartsFrom(e3).length) broke = e3;
         }
       }
-      if (!done) {
+      if (!done && broke) {
+        store.log('portal', `analyze: "${p.partNo}" could not be checked: ${String(broke.message || broke).slice(0, 100)}`);
+        out[p.slot] = failed(p.line, 'unknown');
+      } else if (!done) {
         store.log('portal', `analyze: portal does not know "${p.partNo}" in any spelling`);
         out[p.slot] = failed(p.line, 'unidentified');
       }

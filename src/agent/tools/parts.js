@@ -261,6 +261,14 @@ const findPart = tool(
       }
       return JSON.stringify({ result: 'options', parts: list, searched: tried, nextStep: 'Call check_stock_and_price on these and ask which one is theirs. Never pick for them. If they say none is, then ask_a_person.' });
     }
+    if (res.status === 'unverified') {
+      return JSON.stringify({
+        result: 'unverified',
+        searched: tried,
+        webCandidates: res.webCandidates,
+        nextStep: 'The dealer portal could not be reached while searching, so this is NOT a "we do not have it". Never say it is unavailable. Tell them in one line you are checking it and will confirm; ask_a_person with "searched" as whatYouTried.',
+      });
+    }
     if (res.status === 'not_carried') {
       return JSON.stringify({ result: 'not_carried', searched: tried, nextStep: 'We were told before that we do not carry this. Tell them so, politely; no person needs asking.' });
     }
@@ -275,7 +283,7 @@ const findPart = tool(
     name: 'find_part',
     description:
       'Find a part the customer DESCRIBED or named, when you do not already have its exact part number. ONE PART PER CALL: a message asking for several parts ("alloys for Fronx, Baleno and Scorpio, steering and parcel tray") is several calls, one per part and car, made together in the same turn — never the whole list in one description. One call runs the whole search: what our team taught, the web (its part numbers checked on the portal, by number and by name), then our catalogue. ' +
-      'Returns "need_vehicle" (ask which car first — registration number, else make, model, year), "found", "options" (several — they choose), "not_carried", or "nothing". ALWAYS call this before ask_a_person for any part question: the specialist is only reachable after it, and only when it found nothing or the customer has said what it found is not theirs.',
+      'Returns "need_vehicle" (ask which car first — registration number, else make, model, year), "found", "options" (several — they choose), "not_carried", "unverified" (the portal could not be checked — never say unavailable), or "nothing". ALWAYS call this before ask_a_person for any part question: the specialist is only reachable after it, and only when it found nothing or the customer has said what it found is not theirs.',
     schema: z.object({
       description: z.string().describe('what the customer is after, in their own words, e.g. "Brezza 2019 ka cabin filter"'),
       vehicle: z.string().optional().describe('the car and year if they said, e.g. "Swift 2018 petrol"'),

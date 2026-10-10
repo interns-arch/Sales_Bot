@@ -152,10 +152,25 @@ function match(query, rows) {
   for (const r of rows) {
     const n = words(r.name);
     if (!n.length) continue;
-    if (!q.every((w) => wordHit(w, n))) continue;
+    // A WORD THAT IS THE PLACE OR THE AGENT, not the name (search repair,
+    // 9 Oct): "Chaudhary Motors Loni", "Kalra Motors Gurgaon", "Anuj Ronak
+    // wala" — the account's address, city, state or agent carries it. At least
+    // one word must still be the name's.
+    const nameHits = q.filter((w) => wordHit(w, n));
+    if (!nameHits.length) continue;
+    if (nameHits.length < q.length) {
+      let agent = null;
+      try {
+        agent = require('./agentMap').forAccount(r.id);
+      } catch (_) {
+        agent = null;
+      }
+      const place = words([r.address, r.city, r.city_name, r.state_name, r.group_name, agent && agent.agent].filter(Boolean).join(' '));
+      if (!place.length || !q.every((w) => wordHit(w, n) || wordHit(w, place))) continue;
+    }
     const exact = q.every((w) => n.includes(w));
     const whole = n.join(' ') === q.join(' ');
-    out.push({ r, score: (whole ? 1000 : 0) + (exact ? 100 : 0) - (n.length - q.length) });
+    out.push({ r, score: (whole ? 1000 : 0) + (exact ? 100 : 0) - (n.length - q.length) - (q.length - nameHits.length) * 5 });
   }
   return out.sort((a, b) => b.score - a.score).map((x) => x.r);
 }
@@ -242,8 +257,14 @@ async function customersFor(name) {
   return { total: 0, top: [], needMobile: true };
 }
 
+// THE ACCOUNT'S OWN ID, said as one ("account id 7980", "customer id: 7980",
+// "a/c no 7980", "cust #7980") — search repair, 9 Oct. A bare number is not
+// an id: it is a quantity, a pick from a list, or part of a phone number.
+const ACCOUNT_ID_IN = /\b(?:account|acct|acc|a\/c|customer|cust|party)\s*(?:id|no\.?|number|#)\s*[:#-]?\s*(\d{2,7})\b/i;
 function readCustomerKey(text) {
   const t = String(text || '').trim();
+  const a = t.match(ACCOUNT_ID_IN);
+  if (a && t.replace(ACCOUNT_ID_IN, '').replace(/[\s.,:!?-]+/g, '').length === 0) return { accountId: Number(a[1]) };
   const g = t.replace(/\s+/g, ' ').match(GSTIN_IN);
   if (g && !mobileOnly()) return { gst: g[1].toUpperCase() };
   const p = t.match(PHONE_IN);
@@ -256,6 +277,10 @@ function readCustomerKey(text) {
 // the candidates, and only the one carrying this GSTIN is kept.
 async function findByKey(key) {
   const portal = require('../integrations/dealerPortal');
+  if (key.accountId) {
+    const a = await portal.account(key.accountId).catch(() => null);
+    return a && a.id ? activeOnly([a]).keep : [];
+  }
   if (key.phone) {
     // The portal's customer_mobile filter reads the `mobile` column, which
     // accounts the bot opened leave empty (the number is in `phone`) — live,
@@ -322,6 +347,8 @@ const INFO_RE = /\b(customer|party|client|account|khata|gst|gstin)\b[\s\S]{0,40}
 // A phone number or GSTIN anywhere in a sentence.
 function findKeyIn(text) {
   const s = String(text || '');
+  const a = s.match(ACCOUNT_ID_IN);
+  if (a) return { accountId: Number(a[1]) };
   const g = s.toUpperCase().match(/\b[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]\b/);
   if (g && !mobileOnly()) return { gst: g[0] };
   const p = s.replace(/[\s-]/g, ' ').match(/(?:\+?91\s?)?\b([6-9]\d{9})\b/) || s.replace(/[\s-]/g, '').match(/(?:\+?91)?([6-9]\d{9})/);
@@ -2006,7 +2033,7 @@ async function handle(bot, m, text, reply, t) {
       store.log('sales', 'order customer by number failed: ' + String((e && e.message) || e).slice(0, 120));
       return reply(t("I can't reach the customer list right now - try again in a minute?", 'Customer list abhi khul nahi rahi - ek minute mein phir bhejiye?'));
     }
-    const what = oKey.phone ? oKey.phone.slice(-10) : oKey.gst;
+    const what = oKey.phone ? oKey.phone.slice(-10) : oKey.gst || "account " + oKey.accountId;
     const items = [takeItems(m.chatId), partsAfterKey(text, oKey)].filter(Boolean).join('\n') || null;
     if (!rows.length) {
       if (items) holdItems(m.chatId, require('./ai').parseLinesBlock(items) || []);
@@ -2034,7 +2061,7 @@ async function handle(bot, m, text, reply, t) {
       store.log('sales', 'customer by ' + (key.phone ? 'phone' : 'GST') + ' failed: ' + String((e && e.message) || e).slice(0, 120));
       return reply(t("I can't reach the customer list right now - try again in a minute?", 'Customer list abhi khul nahi rahi - ek minute mein phir bhejiye?'));
     }
-    const what = key.phone ? key.phone.slice(-10) : key.gst;
+    const what = key.phone ? key.phone.slice(-10) : key.gst || "account " + key.accountId;
     if (!rows.length) {
       return reply(askToOpen(m, what, key, t));
     }

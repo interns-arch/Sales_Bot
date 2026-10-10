@@ -223,7 +223,15 @@ const findPart = tool(
     // A part number ANYWHERE in it is enough too ("CTWBSI26P-16 Inch", 7 Oct, live:
     // Ronak was asked which car for our own wiper codes).
     const hasNumber = String(description || '').split(/[\s,;/()]+/).some((w) => require('../../core/partish').isPartNumber(w));
-    if (!known && !carUnknown && !hasNumber && !hunt.isNumberQuery(description) && !cars.partFitsAnyCar(description) && !cars.namesACar(description)) {
+    // OUR CATALOGUE SAYS IT FITS EVERY CAR (10 Oct, live, Shubham: "Ec star
+    // 0w20", an engine oil, was asked "kis gaadi ke liye?" twice): when the
+    // rows carrying every word asked are "All Cars" products, no car is asked.
+    const forAllCars = async () => {
+      const rows = ((await require('../../core/availability').byName(description).catch(() => null)) || {}).top || [];
+      const same = rows.filter((r) => hunt._carriesEveryWord(description, r));
+      return same.length > 0 && same.every((r) => /\ball\s*(cars|vehicles|models)\b|\buniversal\b/i.test(String(r.name || '')));
+    };
+    if (!known && !carUnknown && !hasNumber && !hunt.isNumberQuery(description) && !cars.partFitsAnyCar(description) && !cars.namesACar(description) && !(await forAllCars())) {
       // Without the registry (no VAHAN key) a registration number tells us
       // nothing, so it is not asked for.
       const byPlate = require('../../integrations/vahan').enabled();

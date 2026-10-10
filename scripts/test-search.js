@@ -56,6 +56,9 @@ const CATALOGUE = [
   { partNo: 'CT001 GREEN', name: 'Coolant | Green 1 Ltr | All Cars' },
   { partNo: '92406T7300', name: 'REVERSE LAMP RH | HYUNDAI' },
   { partNo: '92405T7300', name: 'REVERSE LAMP LH | HYUNDAI' },
+  { partNo: 'Ecstar 0w-20', name: 'ENGINE OIL 0W20 | PUNCH/ALTROZ/SAFARI/HARRIER' },
+  { partNo: 'SERVO ECSTAR 0W20', name: 'Car Engine Oil | 0w20 3.5 Ltrs Pack | All Cars | All Variants' },
+  { partNo: 'SERVO ECSTAR 0W20_1824', name: 'Car Engine Oil | 0w20 3.5 Ltrs Pack | All Cars | All Variants' },
 ].map((r) => ({ ...r, available: 5, price: 100 }));
 const N = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 let portalDown = false;
@@ -141,7 +144,7 @@ const nos = (h) => (h.candidates || []).map((c) => c.partNo);
   knowledge.learnAlias('cartrends ka wiper 18', 'CTWBSI26P-20INCH', 'admin');
   check('a person correcting a person wins (and is recorded)', knowledge.lookupAlias('cartrends ka wiper 18') === 'CTWBSI26P-20INCH');
   const hTaught = await hunt('cartrends ka wiper 18');
-  check('a taught phrase is found first next time', hTaught.status === 'found' && nos(hTaught)[0] === 'CTWBSI26P-20INCH', nos(hTaught));
+  check('a taught phrase leads next time', nos(hTaught)[0] === 'CTWBSI26P-20INCH', nos(hTaught));
 
   console.log('\n[6] customers');
   portal.setMockCustomers([
@@ -163,6 +166,28 @@ const nos = (h) => (h.candidates || []).map((c) => c.partNo);
   check('a bare "7980" is not', salesOrder.readCustomerKey('7980') === null);
   const byId = await salesOrder.findByKey({ accountId: 7980 });
   check('...and finds that account', byId.length === 1 && byId[0].id === 7980, byId);
+
+  console.log('\n[8] several products by one name; a request that names nothing (live, 10 Oct, Shubham)');
+  const hEc = await hunt('Ec star 0w20');
+  check('"Ec star 0w20" -> all three Ecstar oils, to choose from (live: one, out of stock)', hEc.status === 'options' && ['Ecstar 0w-20', 'SERVO ECSTAR 0W20', 'SERVO ECSTAR 0W20_1824'].every((n) => nos(hEc).includes(n)), hEc.status + ' ' + nos(hEc));
+  const hPn = await hunt('part number');
+  check('"part number": nothing offered (live: five random parts)', !nos(hPn).length, hPn.status + ' ' + nos(hPn));
+  knowledge.learnAlias('ec star 0w20', 'SERVO ECSTAR 0W20_1824', 'helper');
+  const hEc2 = await hunt('ec star 0w20');
+  check('a taught answer leads, and the other products by that name still come (live: the lesson hid them)', nos(hEc2)[0] === 'SERVO ECSTAR 0W20_1824' && nos(hEc2).includes('SERVO ECSTAR 0W20') && nos(hEc2).includes('Ecstar 0w-20'), nos(hEc2));
+  const hW = await hunt('cartrends wiper 18');
+  check('"cartrends wiper 18" is the 18-inch blade, not every blade', nos(hW).length >= 1 && !nos(hW).some((n) => /-(12|14|20|22|24|26)INCH/.test(n)), nos(hW));
+
+  console.log('\n[9] a quantity that can be read two ways is asked, never guessed');
+  const doubts = require('../src/agent/tools/orders')._doubtsAbout;
+  const d1 = await doubts([{ partNumber: 'SERVO ECSTAR 0W20', qty: 1824 }], [{ partNo: 'SERVO ECSTAR 0W20', mrp: 1614, price: 1100 }]);
+  check('"Servo ecstar 0w20_1824" as x1824: asked whether 1824 is the quantity or part of SERVO ECSTAR 0W20_1824 (live)', d1.length === 1 && d1[0].why === 'part_of_number' && /SERVO ECSTAR 0W20_1824/.test(d1[0].ask), d1);
+  const d2 = await doubts([{ partNumber: '16510M66L10', qty: 120 }], [{ partNo: '16510M66L10', mrp: 120, price: 100 }]);
+  check('a quantity equal to the MRP: asked, quantity or price?', d2.length === 1 && d2[0].why === 'price_or_qty', d2);
+  const d3 = await doubts([{ partNumber: '16510M66L10', qty: 500 }], [{ partNo: '16510M66L10', mrp: 120, price: 100 }]);
+  check('500 pieces of one part: asked to confirm', d3.length === 1 && d3[0].why === 'large_qty', d3);
+  const d4 = await doubts([{ partNumber: '16510M66L10', qty: 4 }], [{ partNo: '16510M66L10', mrp: 120, price: 100 }]);
+  check('4 pieces: no question', d4.length === 0, d4);
 
   console.log('\n[7] measured on this set');
   const SET = [

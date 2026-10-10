@@ -167,13 +167,30 @@ async function ourSources(phrase, vehicle) {
   const one = (partNo, name, how) => ({ confidence: 'high', candidates: [{ partNo, name: name || null, how }] });
   const many = (rows, how) => ({ confidence: 'medium', candidates: rows.slice(0, 5).map((r) => ({ partNo: r.partNo || r.part_no, name: r.name || null, how })) });
 
+  // SEVERAL PRODUCTS BY THE SAME NAME ARE ALL SHOWN (10 Oct, live, Shubham:
+  // "Ec star 0w20" was answered with one oil, out of stock — the catalogue
+  // also holds SERVO ECSTAR 0W20 and SERVO ECSTAR 0W20_1824). What was found
+  // first leads; every other row that carries ALL the words asked comes with
+  // it, as options to choose from.
+  const sameKind = async (first, rowsIn) => {
+    const rows = rowsIn || ((await availability.byName(phrase).catch(() => null)) || {}).top || [];
+    const others = rows.filter((r) => r.partNo && normNo(r.partNo) !== normNo(first.partNo) && carriesEveryWord(phrase, r));
+    if (!others.length) return { confidence: 'high', candidates: [first] };
+    return { confidence: 'medium', candidates: [first, ...others.map((r) => ({ partNo: r.partNo, name: r.name || null, how: 'the same product name in our catalogue' }))].slice(0, 6) };
+  };
+
   const alias = knowledge.lookupAlias(phrase);
-  if (alias) return one(alias, null, 'taught to us before');
+  if (alias) return sameKind({ partNo: alias, name: null, how: 'taught to us before' });
   const fam = knowledge.familyFor(phrase);
   if (fam && fam.variant) return one(fam.variant.partNo, fam.family.subject, 'a size of a range we stock');
   if (fam) return many(fam.family.variants.map((v) => ({ partNo: v.partNo, name: fam.family.subject + ' ' + v.label })), 'a range we stock');
   const refused = knowledge.notCarried(phrase);
   if (refused) return { confidence: 'not_carried', candidates: [], since: refused.at };
+  // NOTHING SAYS WHAT THE PRODUCT IS ("part number", "car part", "M k car" —
+  // 10 Oct, live: "Search for part number" was offered five random parts):
+  // there is nothing to search; they are asked instead. A size or grade
+  // alone ("0w20") is something.
+  if (!productWords(phrase).length && !/\d/.test(phrase)) return { confidence: 'none', candidates: [], close: [] };
 
   // EVERY SOURCE THAT COSTS A ROUND TRIP, AT ONCE (QA review, 7 Oct): the
   // phrase memory, the model-code query, the catalogue index and the portal
@@ -193,7 +210,7 @@ async function ourSources(phrase, vehicle) {
     indexOn ? partsIndex.find(phrase).catch(() => null) : null,
     availability.byName(asked).catch(() => null),
   ]);
-  if (recalled && recalled.partNo && !knowledge.isDemoted(phrase, recalled.partNo)) return one(recalled.partNo, recalled.name, 'answered before in other words');
+  if (recalled && recalled.partNo && !knowledge.isDemoted(phrase, recalled.partNo)) return sameKind({ partNo: recalled.partNo, name: recalled.name || null, how: 'answered before in other words' }, (byName && byName.top) || null);
   // "68p ka radiator": the model code and the part's name (core/parts byModelCode).
   // Found by MEANING, not by its words: shown to choose from, never picked.
   if (coded && coded.length && coded.some((c) => c.byMeaning)) return many(coded, 'model code, and the nearest part in meaning — to confirm');
@@ -209,7 +226,7 @@ async function ourSources(phrase, vehicle) {
   const close = [];
   if (indexOn) {
     const hit = indexHit;
-    if (hit && hit.partNo) return one(hit.partNo, hit.name, 'catalogue index');
+    if (hit && hit.partNo) return sameKind({ partNo: hit.partNo, name: hit.name || null, how: 'catalogue index' }, (byName && byName.top) || null);
     if (hit && (hit.candidates || []).length) {
       const fitting = hit.candidates.filter((r) => fits(phrase, r));
       if (fitting.length) return many(fitting, 'catalogue index');
@@ -219,6 +236,12 @@ async function ourSources(phrase, vehicle) {
 
   const rows = (byName && byName.top) || [];
   if (rows.length === 1 && availability.matchTrustworthy(asked, rows[0])) return one(rows[0].partNo, rows[0].name, 'portal catalogue');
+  // Several rows that each carry every word asked: all of them, to choose from.
+  const everyWord = rows.filter((r) => carriesEveryWord(phrase, r));
+  // One row carries every word, size included ("cartrends wiper 18"): that
+  // is the part, not every blade that merely fits most of the words.
+  if (everyWord.length === 1) return one(everyWord[0].partNo, everyWord[0].name, 'portal catalogue, every word asked');
+  if (everyWord.length > 1) return many(everyWord, 'portal catalogue, every word asked');
   const fittingRows = rows.filter((r) => fits(phrase, r));
   if (fittingRows.length) return many(fittingRows, 'portal catalogue');
   // IN THE CATALOGUE'S WORDS (core/partWords): "dikki ka shocker" is "back
@@ -245,6 +268,27 @@ async function ourSources(phrase, vehicle) {
   const typedNo = typedNumberIn(phrase);
   const nearNo = (c) => !typedNo || distance(normNo(c.partNo), normNo(typedNo)) <= closeEdits(typedNo);
   return { confidence: 'none', candidates: [], close: near.filter((c) => namesTheProduct(phrase, c) && nearNo(c)).slice(0, 5) };
+}
+
+// Does the row carry EVERY word that names something — sizes and grades
+// included ("0w20", "18")? Spelt by ear: four letters, or inside a joined word
+// ("star" in "ECSTAR"). Stricter than fits(): it decides what is the SAME
+// product, not what is near.
+function carriesEveryWord(asked, row) {
+  const availability = require('./availability');
+  const mine = [
+    ...new Set([
+      ...availability.distinctiveWords(asked),
+      ...String(asked || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').split(' ').filter((w) => /^\d{2,}$/.test(w)),
+    ]),
+  ].filter((w) => !NOT_A_PRODUCT.test(w));
+  if (!mine.length) return false;
+  const have = String([row.name, row.partNo || row.part_no, row.brand].filter(Boolean).join(' ')).toLowerCase().replace(/[^a-z0-9]+/g, ' ').split(' ').filter(Boolean);
+  const joined = have.join('');
+  const words = require('./partWords');
+  return mine.every((w) => /^\d+$/.test(w)
+    ? have.some((h) => h === w || new RegExp('^' + w + '(inch|in|mm|cm|l|ltr|ml)?$').test(h))
+    : words.synonymsOf(w).some((x) => have.some((h) => h === x || (h.length >= 4 && x.length >= 4 && h.slice(0, 4) === x.slice(0, 4))) || (x.length >= 4 && joined.includes(x.replace(/\s+/g, '')))));
 }
 
 // A whole part number written in the request, beside words or alone.
@@ -571,8 +615,14 @@ async function hunt({ chatId, phrase, vehicle, customer, ours = ourSources, webS
     const knowledge = require('./knowledge');
     const taught = knowledge.lookupAlias(asked);
     if (taught) {
-      rounds.push({ round: 1, source: 'taught by our team', confidence: 'high', found: 1, ms: 0 });
-      return finish('found', [{ partNo: taught, name: null, how: 'taught to us before' }]);
+      // What was taught leads, and every product by the same name comes with
+      // it (ourSources sameKind) — a lesson adds to the results, never hides
+      // the rest (10 Oct, live, Shubham: "ye bhi part show hona chahiye").
+      const t0 = Date.now();
+      const r = await ours(asked, vehicle);
+      const cands = r.candidates && r.candidates.length ? r.candidates : [{ partNo: taught, name: null, how: 'taught to us before' }];
+      rounds.push({ round: 1, source: 'taught by our team', confidence: 'high', found: cands.length, ms: Date.now() - t0 });
+      return finish(cands.length > 1 ? 'options' : 'found', cands);
     }
     const refused = knowledge.notCarried(asked);
     if (refused) {
@@ -670,4 +720,4 @@ function mayEscalate(chatId) {
   };
 }
 
-module.exports = { hunt, completeNumber, fragmentIn, note, last, mayEscalate, isNumberQuery, codeSizeOf, MAX_ROUNDS, BACKOFF_MS, _ourSources: ourSources, _REJECTED: REJECTED, _namesTheProduct: namesTheProduct, _otherMaker: otherMaker };
+module.exports = { hunt, completeNumber, fragmentIn, note, last, mayEscalate, isNumberQuery, codeSizeOf, MAX_ROUNDS, BACKOFF_MS, _ourSources: ourSources, _REJECTED: REJECTED, _namesTheProduct: namesTheProduct, _carriesEveryWord: carriesEveryWord, _otherMaker: otherMaker };

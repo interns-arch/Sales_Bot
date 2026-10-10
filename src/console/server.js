@@ -254,35 +254,15 @@ function mountDashboard(app) {
   });
 }
 
-// THE DASHBOARD ALONE, ON ITS OWN PORT (founder, 28 Sep: "deploy the
-// dashboard" - reachable by the team, not only through an SSH tunnel). The
-// console on consolePort serves chats, media, customer lists, a simulator that
-// posts as any customer and a broadcast to every customer - none of it behind a
-// key - so that port stays on 127.0.0.1. This one serves the dashboard page and
-// its key-checked data, and nothing else: no static folder, no other route.
-function startDashboard() {
-  if (!config.dashboardPort) return null;
-  const app = express();
-  app.disable('x-powered-by');
-  mountDashboard(app);
-  app.use((req, res) => res.sendStatus(404));
-  return app.listen(config.dashboardPort, () => {
-    store.log('boot', `dashboard (only) on port ${config.dashboardPort}${config.dashboardKey ? '' : ' — DASHBOARD_KEY is not set, it will show nothing'}`);
-  });
-}
-
-function start(bots) {
-  startDashboard();
-  const app = express();
-  // The RAW body is kept: a re-serialised object hashes differently, so the
-  // Meta signature can only be checked against the bytes that arrived.
-  app.use(express.json({ limit: '15mb', verify: (req, res, buf) => { req.rawBody = buf; } }));
-  // ANOTHER APP MESSAGES A CUSTOMER THROUGH US (founder, 10 Oct): it sends
+// ANOTHER APP MESSAGES A CUSTOMER THROUGH US — mounted on the console and on
+// the public dashboard port (3011), so the other app has one fixed address.
+function mountNotify(app, bots) {
+  // (founder, 10 Oct): it sends
   // the customer's number, the bot sends them the approved template. Before
   // the gate, with its own key (NOTIFY_API_KEY, header x-api-key).
   //   POST /api/notify/customer  { "phone": "9810012345", "name": "Ramesh", "params": ["..."] }
   //   -> 200 { sent: true, to, template, messageId } | 4xx/5xx { sent: false, error }
-  app.post('/api/notify/customer', async (req, res) => {
+  app.post('/api/notify/customer', express.json({ limit: '8kb' }), async (req, res) => {
     const n = config.notify || {};
     if (!n.apiKey) return res.status(503).json({ sent: false, error: 'NOTIFY_API_KEY is not set on the server' });
     if (tooMany(req)) return res.status(429).json({ sent: false, error: 'too many wrong keys — wait 15 minutes' });
@@ -315,6 +295,35 @@ function start(bots) {
       return res.status(502).json({ sent: false, to, error: why });
     }
   });
+
+}
+
+// THE DASHBOARD ALONE, ON ITS OWN PORT (founder, 28 Sep: "deploy the
+// dashboard" - reachable by the team, not only through an SSH tunnel). The
+// console on consolePort serves chats, media, customer lists, a simulator that
+// posts as any customer and a broadcast to every customer - none of it behind a
+// key - so that port stays on 127.0.0.1. This one serves the dashboard page and
+// its key-checked data, and nothing else: no static folder, no other route.
+function startDashboard(bots) {
+  if (!config.dashboardPort) return null;
+  const app = express();
+  app.disable('x-powered-by');
+  // The other app's customer message (mountNotify): its own key, its own body.
+  if (bots) mountNotify(app, bots);
+  mountDashboard(app);
+  app.use((req, res) => res.sendStatus(404));
+  return app.listen(config.dashboardPort, () => {
+    store.log('boot', `dashboard (only) on port ${config.dashboardPort}${config.dashboardKey ? '' : ' — DASHBOARD_KEY is not set, it will show nothing'}`);
+  });
+}
+
+function start(bots) {
+  startDashboard(bots);
+  const app = express();
+  // The RAW body is kept: a re-serialised object hashes differently, so the
+  // Meta signature can only be checked against the bytes that arrived.
+  app.use(express.json({ limit: '15mb', verify: (req, res, buf) => { req.rawBody = buf; } }));
+  mountNotify(app, bots);
 
   // Everything below needs the dashboard key (mountGate) - the static pages
   // included, so the gate goes in before them.

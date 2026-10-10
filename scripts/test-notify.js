@@ -14,7 +14,7 @@ fs.writeFileSync(path.join(scratch, 'state.json'), '{}');
 process.env.DATA_DIR = scratch;
 process.env.CONSOLE_PORT = String(39000 + (process.pid % 900));
 process.env.PORT = process.env.CONSOLE_PORT;
-process.env.DASHBOARD_PORT = '0';
+process.env.DASHBOARD_PORT = String(39900 + (process.pid % 90));
 process.env.DASHBOARD_KEY = 'dash-key-for-test';
 process.env.NOTIFY_API_KEY = 'notify-key-for-test';
 process.env.CUSTOMER_NOTIFY_TEMPLATE = 'customer_hello';
@@ -72,6 +72,13 @@ const post = async (body, key) => {
   refuse = 'CloudAPI: (#131042) Business eligibility payment issue';
   const failed = await post({ phone: '9810012345' }, 'notify-key-for-test');
   check('WhatsApp refusing it is reported as not sent, with Meta\'s reason', failed.status === 502 && failed.body.sent === false && /131042/.test(failed.body.error), failed);
+  // The same API on the public dashboard port (the other app's address).
+  refuse = null;
+  const r2 = await fetch(`http://127.0.0.1:${process.env.DASHBOARD_PORT}/api/notify/customer`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': 'notify-key-for-test' }, body: JSON.stringify({ phone: '9810012348', name: 'Suresh' }) });
+  const b2 = await r2.json().catch(() => ({}));
+  check('the public dashboard port answers it too, and sends the template', r2.status === 200 && b2.sent && sent[sent.length - 1].to === '919810012348', b2);
+  const r3 = await fetch(`http://127.0.0.1:${process.env.DASHBOARD_PORT}/api/notify/customer`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ phone: '9810012348' }) });
+  check('...and refuses a call without the key there too', r3.status === 401, r3.status);
   console.log(`\n${pass} passed, ${fail} failed`);
   try {
     fs.rmSync(scratch, { recursive: true, force: true });

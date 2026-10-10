@@ -21,17 +21,23 @@ async function nameOf(phone) {
 }
 
 const askTeacher = tool(
-  async ({ term }, config) => {
+  async ({ term, stillAsk }, config) => {
     const c = cfgOf(config);
     const m = c.message || {};
     const r = await learning.askTeacher(c.bot, {
       term,
+      stillAsk: Boolean(stillAsk),
       message: m.body || term,
       phone: c.phone,
       chatId: c.chatId,
       name: (await nameOf(c.phone)) || m.profileName || null,
     });
     if (r.known) return JSON.stringify({ known: true, meaning: r.known, note: 'already taught — use this meaning and answer now' });
+    if (r.possiblySame)
+      return JSON.stringify({
+        possiblySame: r.possiblySame,
+        note: 'words already taught that are close to it in meaning or spelling. If one is the same word, use its meaning and answer now. If none is, call ask_teacher again with stillAsk:true.',
+      });
     return JSON.stringify({
       ...r,
       note: 'asked Shubham Maurya. Tell them in one short line you are checking this and will come back; do not guess the meaning. When he answers, they are told and their message is read again.',
@@ -41,7 +47,10 @@ const askTeacher = tool(
     name: 'ask_teacher',
     description:
       'A word, short form, slang or local-language phrase in their message that you do not understand and that is not in the learned words — ask Shubham Maurya what it means instead of guessing. Only for a word whose meaning you really cannot tell; never for a part number or a name.',
-    schema: z.object({ term: z.string().describe('the exact word or phrase as they wrote it') }),
+    schema: z.object({
+      term: z.string().describe('the exact word or phrase as they wrote it'),
+      stillAsk: z.boolean().optional().describe('true only after possiblySame came back and none of them is this word'),
+    }),
   },
 );
 

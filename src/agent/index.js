@@ -262,7 +262,7 @@ async function handle({ bot, chatId, phone, customer, text, message }) {
   // Their own words, not the notes in front of them.
   freshOnGreeting(chatId, message && typeof message.body === 'string' ? message.body : said);
   // What the bot has been taught (core/learning): the words in this message, the lessons.
-  const learned = require('../core/learning').promptBlock(said);
+  const learned = await require('../core/learning').promptBlock(said).catch(() => '');
   return await run({ bot, chatId, phone, customer, message }, { messages: [{ role: 'user', content: learned + said }] }, 'turn');
 }
 

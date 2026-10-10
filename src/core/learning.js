@@ -90,10 +90,11 @@ function teachSlang(term, meaning, by, example = null) {
   if (!k || !String(meaning || '').trim()) return null;
   const s = read('slang');
   const prev = s[k] || { examples: [], uses: 0 };
-  s[k] = { ...prev, meaning: String(meaning).trim().slice(0, 300), taughtBy: by || null, at: new Date().toISOString() };
+  s[k] = { ...prev, term: String(term).trim(), meaning: String(meaning).trim().slice(0, 300), taughtBy: by || null, at: new Date().toISOString() };
   if (example && !prev.examples.includes(example)) s[k].examples = [...prev.examples, String(example).slice(0, 200)].slice(-5);
   write('slang');
   store.log('learning', `learned "${k}" = ${s[k].meaning} (from ${by || '?'})`);
+  vectorSave(k, s[k]).catch(() => null);
   return s[k];
 }
 
@@ -104,7 +105,81 @@ function forget(term) {
   delete s[k];
   write('slang');
   store.log('learning', `forgot "${k}"`);
+  require('./kb/db')
+    .query('DELETE FROM bot_slang WHERE norm_term = $1', [k])
+    .catch(() => null);
   return true;
+}
+
+// ---------------------------------------------------------------- the vector store
+// RAG over what was taught (founder, 10 Oct: "use rag and vector db so he know
+// the context of that word"). Each word is embedded WITH its meaning and the
+// sentences it was used in (migrations/009_slang); each message is embedded
+// and the nearest words come back — a different spelling, a different
+// sentence, the same meaning. The JSON folder stays the readable copy and the
+// fallback when the database or the embedding model is not there.
+const MATCH = Number(process.env.SLANG_MATCH || 0.6); // cosine similarity to count as the same word in context
+let schemaReady = null;
+function vectorOn() {
+  try {
+    return require('./kb/db').configured() && require('./kb/embeddings').available();
+  } catch (_) {
+    return false;
+  }
+}
+async function ensureSchema() {
+  if (!schemaReady)
+    schemaReady = (async () => {
+      const sql = fs.readFileSync(path.join(__dirname, '../../migrations/009_slang.sql'), 'utf8');
+      const ok = await require('./kb/db').query(sql, [], null);
+      if (!ok) schemaReady = null; // try again next time
+      return Boolean(ok);
+    })();
+  return schemaReady;
+}
+const contextText = (e) => `${e.term}: ${e.meaning}.${(e.examples || []).length ? ' Used like: ' + e.examples.join(' | ') : ''}`;
+
+async function vectorSave(k, e) {
+  if (!vectorOn() || !(await ensureSchema())) return false;
+  const em = require('./kb/embeddings');
+  const vec = await em.embed(contextText(e));
+  if (!vec) return false;
+  const res = await require('./kb/db').query(
+    `INSERT INTO bot_slang (term, norm_term, meaning, examples, taught_by, embedding)
+     VALUES ($1, $2, $3, $4, $5, $6::vector)
+     ON CONFLICT (norm_term) DO UPDATE SET term = EXCLUDED.term, meaning = EXCLUDED.meaning, examples = EXCLUDED.examples,
+       taught_by = EXCLUDED.taught_by, embedding = EXCLUDED.embedding, updated_at = now()`,
+    [e.term || k, k, e.meaning, e.examples || [], e.taughtBy || null, em.toSqlVector(vec)],
+    null,
+  );
+  return Boolean(res);
+}
+
+// -> [{ term, meaning, examples, similarity }] nearest to this text, by meaning.
+async function nearestWords(text, limit = 5) {
+  if (!Object.keys(read('slang')).length || !vectorOn() || !(await ensureSchema())) return [];
+  const em = require('./kb/embeddings');
+  const vec = await em.embed(String(text || '').slice(0, 1000)).catch(() => null);
+  if (!vec) return [];
+  const res = await require('./kb/db').query(
+    `SELECT term, norm_term, meaning, examples, 1 - (embedding <=> $1::vector) AS similarity
+       FROM bot_slang WHERE embedding IS NOT NULL
+      ORDER BY embedding <=> $1::vector LIMIT $2`,
+    [em.toSqlVector(vec), limit],
+    { rows: [] },
+  );
+  return ((res && res.rows) || []).filter((r) => Number(r.similarity) >= MATCH);
+}
+
+// Words taught while the database was down, or before it existed: embedded now.
+async function syncVectors() {
+  if (!vectorOn() || !(await ensureSchema())) return 0;
+  const have = await require('./kb/db').query('SELECT norm_term FROM bot_slang WHERE embedding IS NOT NULL', [], { rows: [] });
+  const done = new Set(((have && have.rows) || []).map((r) => r.norm_term));
+  let n = 0;
+  for (const [k, e] of Object.entries(read('slang'))) if (!done.has(k) && (await vectorSave(k, e).catch(() => false))) n++;
+  if (n) store.log('learning', `${n} learned word(s) added to the vector store`);
+  return n;
 }
 
 // ---------------------------------------------------------------- lessons
@@ -167,9 +242,15 @@ async function sendTo(bot, phone, text, ref = null) {
 }
 
 // A word the agent did not understand -> { known } | { asked, id }.
-async function askTeacher(bot, { term, message, phone, chatId, name }) {
+async function askTeacher(bot, { term, message, phone, chatId, name, stillAsk = false }) {
   const known = meaningOf(term);
   if (known) return { known };
+  // Taught already under another spelling or in other words? The agent
+  // decides whether one of these is the same word (stillAsk when none is).
+  if (!stillAsk) {
+    const near = await nearestWords(`${term} — ${message || ''}`, 3).catch(() => []);
+    if (near.length) return { possiblySame: near.map((r) => ({ term: r.term, meaning: r.meaning, usedLike: (r.examples || []).slice(-1)[0] || null })) };
+  }
   const asks = read('asks');
   const waiter = { phone: store.normPhone(phone), chatId, name: name || null, message: String(message || '').slice(0, 500), at: Date.now() };
   const open = Object.entries(asks).find(([, a]) => a.status === 'open' && norm(a.term) === norm(term));
@@ -256,16 +337,37 @@ function buttonDecision(m) {
 
 // What the agent should know before reading this message: the learned words
 // in it, and every approved lesson. '' when there is nothing.
-function promptBlock(text) {
-  const words = wordsIn(text);
-  for (const w of words) {
-    const e = read('slang')[w.term];
+let synced = false;
+async function promptBlock(text) {
+  if (!synced) {
+    synced = true;
+    syncVectors().catch(() => 0);
+  }
+  // By meaning from the vector store, and by exact word from the folder (what
+  // the store has not embedded yet, or when it cannot be reached).
+  const near = await nearestWords(text).catch(() => []);
+  const byTerm = new Map();
+  for (const r of near) byTerm.set(r.norm_term, { term: r.term, meaning: r.meaning, examples: r.examples || [] });
+  for (const w of wordsIn(text)) if (!byTerm.has(w.term)) byTerm.set(w.term, { term: w.term, meaning: w.meaning, examples: (read('slang')[w.term] || {}).examples || [] });
+  const words = [...byTerm.entries()];
+  for (const [k] of words) {
+    const e = read('slang')[k];
     if (e) e.uses = (e.uses || 0) + 1;
   }
-  if (words.length) write('slang');
+  if (words.length) {
+    write('slang');
+    require('./kb/db')
+      .query('UPDATE bot_slang SET uses = uses + 1, last_used_at = now() WHERE norm_term = ANY($1)', [words.map(([k]) => k)])
+      .catch(() => null);
+  }
   const lessons = approvedLessons().slice(-30);
   const parts = [];
-  if (words.length) parts.push('Words in this message the bot has been taught: ' + words.map((w) => `"${w.term}" = ${w.meaning}`).join('; ') + '.');
+  if (words.length)
+    parts.push(
+      'Words taught to the bot that may be in this message (spelling may differ — use the meaning when it fits): ' +
+        words.map(([, w]) => `"${w.term}" = ${w.meaning}${w.examples.length ? ` (used like: "${w.examples[w.examples.length - 1]}")` : ''}`).join('; ') +
+        '.',
+    );
   if (lessons.length) parts.push('Lessons from past mistakes — always follow: ' + lessons.map((l) => l.lesson).join(' | '));
   return parts.length ? `[Learned: ${parts.join(' ')}]\n` : '';
 }
@@ -299,6 +401,8 @@ module.exports = {
   wordsIn,
   teachSlang,
   forget,
+  nearestWords,
+  syncVectors,
   approvedLessons,
   pendingLessons,
   addLesson,

@@ -311,7 +311,7 @@ async function handle(bot, m) {
   // What the bot has been taught (core/learning), and - when Shubham Maurya
   // is writing - what is waiting for him to teach or decide.
   const learning = require('../core/learning');
-  const learned = (learning.isTeacher(m.from) ? learning.teacherNote() : '') + learning.promptBlock(m.body);
+  const learned = (learning.isTeacher(m.from) ? learning.teacherNote() : '') + (await learning.promptBlock(m.body).catch(() => ''));
   const content = (note ? note + '\n' : '') + freshNote + learned + String(m.body || '').trim();
   let out;
   try {

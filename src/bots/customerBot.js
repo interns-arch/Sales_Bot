@@ -494,6 +494,9 @@ class CustomerBot {
     // Discount rules waiting for the Super Admin on the portal: the agent is
     // told when one is approved (core/discountWatch).
     require('../core/discountWatch').start(this);
+    // Accounts agents opened, waiting for their agent group on the portal
+    // (core/agentGroups): tried again every six hours.
+    require('../core/agentGroups').start();
     // Orders punched and then cancelled on the portal: marked, and the
     // customer (and the salesman) told (core/cancelWatch).
     require('../core/cancelWatch').start(this);
@@ -4456,6 +4459,14 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
           }
           branchNote = t(` Home branch: ${dataEntry.branchName(now ? now.id : want)}.`, ` Home branch: ${dataEntry.branchName(now ? now.id : want)}.`);
         }
+        // THE AGENT WHO OPENED IT is its agent on the portal too
+        // (dealerPortal.setAgentGroup): without the group it shows "Agent: —"
+        // and is missing from the agent's reports.
+        // Refused by the portal today: kept and tried again (core/agentGroups).
+        if (created && req.answers.createdByName && req.answers.createdByPhone)
+          await require('../core/agentGroups')
+            .assign(created.id, created.name, req.answers.createdByName, req.answers.createdByPhone)
+            .catch((e) => store.log(this.key, `${decision.requestId}: agent group not set: ${String((e && e.message) || e).slice(0, 80)}`));
       } catch (e) {
         store.log(this.key, `${decision.requestId}: home branch not checked: ${String((e && e.message) || e).slice(0, 80)}`);
       }

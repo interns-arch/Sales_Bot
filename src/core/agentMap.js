@@ -114,4 +114,20 @@ function listed(accountId) {
   return id > m.maxId ? null : false;
 }
 
-module.exports = { parseGroup, fromRows, ensure, load, forPartner, forAccount, listed, _reset: () => { loaded = null; } };
+// An agent group just set on the portal (dealerPortal.setAgentGroup): in the
+// map now, not at its next six-hourly read.
+function note(accountId, agentName, phone) {
+  const m = load();
+  if (!m || !m.byAccount || !accountId) return;
+  const p = String(phone || '').replace(/\D/g, '').slice(-10);
+  const prev = m.byAccount[accountId] || { id: Number(accountId) };
+  m.byAccount[accountId] = { ...prev, agent: String(agentName || '').trim() || null, agentPhone: p ? '91' + p : null, group: `Agent ${String(agentName || '').trim()}${p ? '- ' + p : ''}` };
+  try {
+    fs.writeFileSync(file() + '.tmp', JSON.stringify(m));
+    fs.renameSync(file() + '.tmp', file());
+  } catch (_) {
+    /* kept in memory until the next read */
+  }
+}
+
+module.exports = { parseGroup, fromRows, ensure, load, forPartner, forAccount, listed, note, _reset: () => { loaded = null; } };

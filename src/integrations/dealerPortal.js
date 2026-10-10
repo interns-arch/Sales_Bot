@@ -1699,6 +1699,30 @@ module.exports = {
   // keyed by AccountId. (/dealers/{id} is a different table: /dealers/8328
   // is another company, not account 8328. Never used for this.)
   // -> { id, name } as the portal has it now, or null.
+  // WHOSE CUSTOMER, ON THE PORTAL (10 Oct, live: Bhaskar Automobiles, opened
+  // by Ronak, showed "Agent: —"). An account the bot creates gets the agent as
+  // its sales representative (AcHead2Name) but NO agent group, and the group
+  // ("Agent Amit kumar- 6204992523") is what the agent mapping, the agent-wise
+  // reports and the pendency read. Set with the portal's own mapping route.
+  // -> the mapping row { id, Name, GroupName, AcHead2Name, … } or null.
+  async agentMappingOf(accountId, customerName) {
+    if (isMock()) return { id: accountId, Name: customerName, GroupName: '', AcHead2Name: '' };
+    const data = await api('GET', '/account/update/customer-agent-mapping?limit=25&q=' + encodeURIComponent(customerName || ''), null, true, 'admin');
+    return ((data && data.items) || []).find((x) => Number(x.id) === Number(accountId)) || null;
+  },
+  // "Agent Ronak- 9217030415" — the portal's own form of a group name.
+  agentGroupName(agentName, phone) {
+    const p = String(phone || '').replace(/\D/g, '').slice(-10);
+    return `Agent ${String(agentName || '').trim()}${p ? '- ' + p : ''}`;
+  },
+  async setAgentGroup(accountId, agentName, phone) {
+    const group = this.agentGroupName(agentName, phone);
+    if (isMock()) return { ok: true, mock: true, group };
+    await api('PATCH', '/account/update/customer-agent-mapping/' + encodeURIComponent(accountId), { agent_name: String(agentName).trim(), group_name: group }, true, 'admin');
+    store.log('portal', `account ${accountId}: agent group set to "${group}"`);
+    return { ok: true, group };
+  },
+
   async homeBranchOf(accountId, customerName) {
     if (isMock()) return { id: 23, name: 'BIJWASAN WAREHOUSE' };
     const data = await api('GET', '/account/update/customer-branch-mapping?limit=25&q=' + encodeURIComponent(customerName || ''), null, true, 'admin');

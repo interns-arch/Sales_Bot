@@ -125,6 +125,8 @@ const FRESH_SLOTS = [
 // "notice:<request>|<phone>" -> { text, at } until delivered; then
 // { done: true } so it is never queued twice (customerBot.deliverQueuedNotices).
 const noticeTexts = require('../core/chatState').slot('notice.texts');
+// approver phone -> the day (IST) his still-open requests were last sent again (resendPendingNextDay)
+const dailyResend = require('../core/chatState').slot('approvals.dailyResend', { maxAgeMs: 3 * 24 * 60 * 60 * 1000 });
 
 // The new customer, in full, for Tez Expert (config.creation.accountCreatedTeam).
 // `a` is the form's answers - or the approval log's facts, which name them
@@ -611,6 +613,7 @@ class CustomerBot {
     // An approver writing opens their window: whatever never reached them goes
     // now, before their message is read (their "OK WA-…" can then follow).
     if (!m.isGroup && !viaAgent) await this.resendUndelivered(m).catch(() => 0);
+    if (!m.isGroup && !viaAgent) await this.resendPendingNextDay(m).catch(() => 0);
     if (!m.isGroup && !viaAgent) await this.deliverQueuedNotices(m).catch(() => 0);
     // An MRP report that may not have reached this team member, or a "fixed"
     // that may not have reached the person who reported it: sent now.
@@ -6798,6 +6801,60 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         store.log(this.key, `${u.ref}: could not send again to ${p}: ` + String((e && e.message) || e).slice(0, 80));
       }
     }
+    return sent;
+  }
+
+  // EVERYTHING STILL WAITING ON HIM, AGAIN THE NEXT DAY (founder, 10 Oct:
+  // "resend arun sir all the pending approval request of discount and customer
+  // when he say hii to next day if he rejected that approval then dont send
+  // again"). His first message of the day brings back each account and
+  // discount request from an earlier day that is still open for him —
+  // approved or rejected ones are no longer open (openApprovals), so they
+  // never come back. Once a day; orders are not part of it.
+  async resendPendingNextDay(m) {
+    const p = store.normPhone(m.from);
+    if (!p || !(customerCreate.isApprover(p) || this.discountApproverNumbers().includes(p))) return 0;
+    const day = (ms) => new Date(ms).toLocaleDateString('en-CA', { timeZone: config.tz || 'Asia/Kolkata' });
+    const today = day(Date.now());
+    if (dailyResend.get(p) === today) return 0;
+    dailyResend.set(p, today);
+    const sentAt = (id) => {
+      const at = /^WA-/.test(id) ? (customerCreate.parked(id) || {}).at : /^DSB-/.test(id) ? (bulkDiscount.get(id) || {}).at : (discountSetup.find(id) || {}).at;
+      const ms = typeof at === 'number' ? at : Date.parse(at || '');
+      return Number.isFinite(ms) ? ms : null;
+    };
+    const ids = this.openApprovals()
+      .filter((id) => /^(WA|DSC|DSB)-/.test(id) && this.mayDecide(id, p))
+      .filter((id) => {
+        const ms = sentAt(id);
+        return ms && day(ms) !== today;
+      });
+    if (!ids.length) return 0;
+    const t = lang.for(m.chatId);
+    const lead = t('Still waiting for your approval:\n\n', 'Abhi bhi aapke approval ka intezaar hai:\n\n');
+    let sent = 0;
+    for (const id of ids) {
+      try {
+        let msgId = null;
+        if (/^DSC-/.test(id)) msgId = await this.sendForApproval(p, lead + discountSetup.approvalText(discountSetup.find(id)), id);
+        else if (/^DSB-/.test(id)) msgId = await this.sendForApproval(p, lead + bulkDiscount.approvalText(bulkDiscount.get(id)), id);
+        else {
+          const form = customerCreate.parked(id);
+          const text = lead + customerCreate.summary(form, t);
+          msgId =
+            form._photo && this.transport.sendImage && form.answers.shopPhoto
+              ? await this.transport.sendImage(p, Buffer.from(form._photo, 'base64'), form.answers.shopPhoto.mime, text)
+              : await this.sendForApproval(p, text, id);
+          if (form._photo && form.answers.shopPhoto) customerCreate.noteSummary(await this.sendApprovalButtons(p, id, form.answers.name), id);
+        }
+        customerCreate.noteSummary(msgId, id);
+        deliveryWatch.track(msgId, { ref: id, to: p });
+        sent++;
+      } catch (e) {
+        store.log(this.key, `${id}: could not send again to ${p}: ` + String((e && e.message) || e).slice(0, 80));
+      }
+    }
+    store.log(this.key, `${p} wrote on a new day: ${sent} request(s) still waiting sent again (${ids.join(', ')})`);
     return sent;
   }
 

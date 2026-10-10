@@ -1394,6 +1394,7 @@ async function handleReply(m) {
   // never sent again). His window is open now, whatever this message is.
   if (anyBot) {
     await anyBot.resendUndelivered?.(m).catch(() => 0);
+    await anyBot.resendPendingNextDay?.(m).catch(() => 0);
     await anyBot.deliverQueuedNotices?.(m).catch(() => 0);
   }
 

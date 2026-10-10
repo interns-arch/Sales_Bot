@@ -77,6 +77,8 @@ const TOOLS = [
   advance.etaOffer,
   // Answers a pattern used to read before the agent saw them (core/agentic).
   ...require('./tools/customerChecks').TOOLS,
+  // Learning (core/learning): a word it does not understand, a mistake it was told about.
+  ...require('./tools/learning').LEARN_TOOLS,
 ];
 
 // EVERY TOOL, ONE LINE EACH, in the prompt (founder, 26 Sep: "agent should be
@@ -145,7 +147,7 @@ function build() {
       callbacks: [require('../core/llmUsage').langchainCallback('customer agent', config.agent.model)],
     }),
     tools: TOOLS,
-    systemPrompt: SYSTEM + '\n\n' + toolIndex(TOOLS),
+    systemPrompt: SYSTEM + require('./tools/learning').LEARNING_PROMPT + '\n\n' + toolIndex(TOOLS),
     // The conversation, keyed on chat id. Durable, because a paused question
     // has to survive a deploy — see memory.js.
     checkpointer: builtWith,
@@ -259,7 +261,9 @@ async function handle({ bot, chatId, phone, customer, text, message }) {
   if (!said) return { handled: false, reply: null };
   // Their own words, not the notes in front of them.
   freshOnGreeting(chatId, message && typeof message.body === 'string' ? message.body : said);
-  return await run({ bot, chatId, phone, customer, message }, { messages: [{ role: 'user', content: said }] }, 'turn');
+  // What the bot has been taught (core/learning): the words in this message, the lessons.
+  const learned = require('../core/learning').promptBlock(said);
+  return await run({ bot, chatId, phone, customer, message }, { messages: [{ role: 'user', content: learned + said }] }, 'turn');
 }
 
 // THE SPECIALIST HAS ANSWERED.

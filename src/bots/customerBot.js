@@ -614,6 +614,12 @@ class CustomerBot {
     // now, before their message is read (their "OK WA-…" can then follow).
     if (!m.isGroup && !viaAgent) await this.resendUndelivered(m).catch(() => 0);
     if (!m.isGroup && !viaAgent) await this.resendPendingNextDay(m).catch(() => 0);
+    // Shubham Maurya's tap on a lesson's Approve / Reject (core/learning).
+    const lessonTap = !viaAgent && require('../core/learning').buttonDecision(m);
+    if (lessonTap) {
+      await this.transport.sendText(m.from, lessonTap).catch(() => null);
+      return true;
+    }
     if (!m.isGroup && !viaAgent) await this.deliverQueuedNotices(m).catch(() => 0);
     // An MRP report that may not have reached this team member, or a "fixed"
     // that may not have reached the person who reported it: sent now.

@@ -205,8 +205,8 @@ function build(withOrderTools = false) {
     model: new ChatGoogleGenerativeAI({ model: config.agent.model, apiKey: config.gemini.apiKey, temperature: 0.2, maxRetries: config.agent.modelRetries, callbacks: [require('../core/llmUsage').langchainCallback('staff agent', config.agent.model)] }),
     // Finding a part by its description, the car first (founder, 6 Oct) —
     // the same search the customers' agent uses.
-    tools: [desk, require('./tools/workflows').lookupVehicle, require('./tools/parts').findPart, ...(key ? [...require('./tools/staffOrders').TOOLS, ...require('./tools/staffApprovals').TOOLS] : [])],
-    systemPrompt: STAFF_SYSTEM + (key ? ORDER_TOOLS_PROMPT : ''),
+    tools: [desk, require('./tools/workflows').lookupVehicle, require('./tools/parts').findPart, ...(key ? [...require('./tools/staffOrders').TOOLS, ...require('./tools/staffApprovals').TOOLS] : []), ...require('./tools/learning').LEARN_TOOLS, ...require('./tools/learning').TEACHER_TOOLS],
+    systemPrompt: STAFF_SYSTEM + (key ? ORDER_TOOLS_PROMPT : '') + require('./tools/learning').LEARNING_PROMPT,
     checkpointer: builtWith,
     middleware: [toolCallLimitMiddleware({ runLimit: 6 }), memory.contextMiddleware({ createMiddleware, z })],
   });
@@ -308,7 +308,11 @@ async function handle(bot, m) {
       (m._fresh.length ? ' Work left unfinished and now closed: ' + m._fresh.join('; ') + ' (say so in one short line).' : '') +
       ' Greet them by name and ask which customer or what they want to work on. Do not call the desk for the greeting.]\n'
     : '';
-  const content = (note ? note + '\n' : '') + freshNote + String(m.body || '').trim();
+  // What the bot has been taught (core/learning), and - when Shubham Maurya
+  // is writing - what is waiting for him to teach or decide.
+  const learning = require('../core/learning');
+  const learned = (learning.isTeacher(m.from) ? learning.teacherNote() : '') + learning.promptBlock(m.body);
+  const content = (note ? note + '\n' : '') + freshNote + learned + String(m.body || '').trim();
   let out;
   try {
     // The same deadline and the same shared limit as the customers' agent.

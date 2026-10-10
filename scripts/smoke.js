@@ -1252,8 +1252,8 @@ async function main() {
   const hist = conversation.recent(CCHAT);
   check('both sides of the thread are kept', /Customer: 16510M65L10 2/.test(hist) && /Us: 16510M65L10/.test(hist));
   check('the thread is in order', hist.indexOf('16510M65L10 2') < hist.indexOf('pakka?'));
-  conversation.record(CCHAT, 'customer', 'x'.repeat(500));
-  check('one message cannot flood the memory', conversation.turns(CCHAT).every((t) => t.text.length <= 300));
+  conversation.record(CCHAT, 'customer', 'x'.repeat(5000));
+  check('one message cannot flood the memory (1500 a turn — a whole list fits, a novel does not)', conversation.turns(CCHAT).every((t) => t.text.length <= 1500));
   for (let i = 0; i < 40; i++) conversation.record(CCHAT, 'customer', 'line ' + i);
   check('the memory is capped', conversation.turns(CCHAT).length <= conversation.MAX);
 

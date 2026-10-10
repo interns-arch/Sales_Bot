@@ -10332,7 +10332,7 @@ async function main() {
   }
   // Founder, 8 Oct: "in multiple part available bot ask agent/customer which
   // one one by one and then give final draft of available part cart".
-  console.log('\n[123] lines with several matches are asked one by one, then the final draft');
+  console.log('\n[123] lines the bot cannot decide go to Prateek Sir with buttons; his pick is carted and learned');
   {
     const ph123 = require('../src/core/partHunt');
     const cq = require('../src/core/choiceQueue');
@@ -10358,15 +10358,23 @@ async function main() {
       return sent(customer);
     };
     try {
+      // Founder, 10 Oct: a line the bot cannot decide goes to Prateek Sir with
+      // its options to tap — "Prateek only" — and his pick is carted and learned.
+      const choicesSent = [];
+      const sendChoicesWas = customer.transport.sendChoices.bind(customer.transport);
+      customer.transport.sendChoices = async (to, text, choices) => (choicesSent.push({ to: store.normPhone(to), text, choices }), sendChoicesWas(to, text, choices));
       const a = await say('12911M74L00 8\n76G-Disc Rotor 2\n12620M86J20 1');
-      check('the list comes back with the first question, 1 of 2', /12911M74L00/.test(a) && /❓ \*1\/2 — 76G-Disc Rotor x2\*/.test(a) && /1\. \*55311M76G31\*/.test(a) && !/Confirm karun sir\?/.test(a), a);
-      const b = await say('2');
-      check('"2" takes the second option and asks the next line', /55311M76G21/.test(b) && /❓ \*2\/2 — 12620M86J20/.test(b), b);
-      const c = await say('skip');
-      check('after the last, the final draft with the picked part and a confirm', /Final draft/.test(c) && /12911M74L00/.test(c) && /55311M76G21/.test(c) && !/12620M86J30/.test(c) && /Confirm karun sir\?/.test(c), c);
+      check('the list says the unclear lines went to Prateek Sir', /12911M74L00/.test(a) && /Prateek Sir/.test(a) && /76G-Disc Rotor x2/.test(a) && !/❓ \*1\/2/.test(a), a);
+      const asks = choicesSent.filter((o) => o.to === store.normPhone(config.escalationNumber) && o.text.includes('_"76G-Disc Rotor"_'));
+      const ask = asks[asks.length - 1];
+      check('...as a question with a numbered button for each option', ask && ask.choices.length === 2 && ask.choices[0].title === '1. 55311M76G31' && /^#\d+ 55311M76G21$/.test(ask.choices[1].id), ask && ask.choices);
+      customer.transport.outbox.length = 0;
+      await customer.transport.injectIncoming({ from: config.escalationNumber, chatId: 'sim-' + config.escalationNumber, isGroup: false, body: ask.choices[1].id, buttonId: ask.choices[1].id, mediaType: 'interactive' });
       const d = orders.findDraft('sim-' + P);
-      check('...and the cart holds exactly those parts', d && d.lines.map((l) => l.partNo).sort().join(',') === '12911M74L00,55311M76G21', JSON.stringify(d && d.lines.map((l) => l.partNo)));
-      check('the queue is done', !cq.get('sim-' + P));
+      check('his tap puts that part in their cart', d && d.lines.some((l) => l.partNo === '55311M76G21'), JSON.stringify(d && d.lines.map((l) => l.partNo)));
+      check('...is said in their chat', /55311M76G21/.test(sent(customer)));
+      check('...and is learned for next time', knowledge.lookupAlias('76G-Disc Rotor') === '55311M76G21');
+      check('the one-by-one queue is not used any more', !cq.get('sim-' + P));
       check('"sab 1st" takes the first option for all the rest', (cq.start('x123', [{ asked: 'a', top: [{ partNo: 'A1' }, { partNo: 'A2' }] }, { asked: 'b', top: [{ partNo: 'B1' }] }]), cq.settle('x123', cq.read('x123', 'sab 1st')).map((p) => p.partNo).join(',') === 'A1,B1'));
     } finally {
       ph123.hunt = huntWas;

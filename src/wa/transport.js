@@ -64,6 +64,14 @@ class SimTransport {
     store.log(this.botKey, `SIM send -> ${number}: ${text.slice(0, 120).replace(/\n/g, ' | ')}`);
     return id;
   }
+  // A choice to tap (cloudTransport.sendChoices): kept with its options.
+  async sendChoices(number, text, choices) {
+    const id = 'sim-wamid-' + (++simMsgSeq);
+    this.outbox.push({ ts: new Date().toISOString(), to: store.normPhone(number), text, id, choices: (choices || []).slice(0, 10) });
+    if (this.outbox.length > 200) this.outbox.splice(0, this.outbox.length - 200);
+    store.log(this.botKey, `SIM send -> ${number}: [choices ${(choices || []).map((c) => c.title).join('/')}] ${String(text).slice(0, 80).replace(/\n/g, ' | ')}`);
+    return id;
+  }
   // An approval request with its ✅ Done / ❌ Rejected buttons (cloudTransport).
   async sendApproval(number, text, requestId, titles = null) {
     const id = 'sim-wamid-' + (++simMsgSeq);

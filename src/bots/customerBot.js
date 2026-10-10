@@ -8729,11 +8729,45 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     // (core/choiceQueue): the first question goes under it, and the rest
     // follow each answer; the final draft after the last (founder, 8 Oct).
     let firstQuestion = '';
-    if (listChoices.length) {
-      const held = salesOrder.isSalesPerson(m.from) && !salesOrder.activeCustomer(m.chatId) && !(config.inquiryOnlyNumbers || []).includes(store.normPhone(m.from));
-      const mode = this.inquiryOnly(m.from, m.chatId) ? (held ? 'held' : 'inquiry') : 'draft';
-      choiceQueue.start(m.chatId, listChoices, { mode, ctx: ctx || null });
-      firstQuestion = choiceQueue.question(m.chatId) || '';
+    // PRATEEK SIR CHOOSES (founder, 10 Oct: "if bot not able to decide which
+    // part ... send to prateek sir ... with number button ... if bot not able
+    // find any part this part request also goes to prateek sir"; asked who
+    // picks: "Prateek only"). Every line with several matches — and every
+    // line with none — goes to him as a question with its options to tap. His
+    // answer is checked on the portal, put in this chat's cart, said here, and
+    // learned (escalation.resolveWithAnswer: the alias and the vector store).
+    const unsure = listChoices.map((c) => ({ asked: c.asked, qty: c.qty, options: c.top, reason: 'AMBIGUOUS' }));
+    for (const r of nfRows) unsure.push({ asked: r.asked, qty: (notFound.find((l) => (l.requested || l.partNo || l.item) === r.asked) || {}).qty || 1, options: (r.near || []).map((n) => ({ partNo: n.partNo, name: n.name || null })), reason: 'NOT_IN_CATALOGUE' });
+    if (unsure.length) {
+      const inquiry = this.inquiryOnly(m.from, m.chatId) && !(salesOrder.isSalesPerson(m.from) && !salesOrder.activeCustomer(m.chatId));
+      const sent = [];
+      for (const u of unsure) {
+        const asked = await escalation
+          .create(this, {
+            chatId: m.chatId,
+            item: u.asked,
+            qty: u.qty,
+            kind: inquiry ? 'inquiry' : 'order',
+            reason: u.reason,
+            partNo: u.reason === 'NOT_IN_CATALOGUE' ? u.asked : null,
+            options: u.options,
+            customerPhone: m.from,
+            customerName: m.profileName || null,
+            context: (m.body || '').slice(0, 400),
+          })
+          .catch((e) => {
+            store.log(this.key, `"${u.asked}": could not ask Prateek Sir: ${String((e && e.message) || e).slice(0, 80)}`);
+            return null;
+          });
+        if (asked !== null) sent.push(`${u.asked}${u.qty > 1 ? ' x' + u.qty : ''}`);
+      }
+      if (sent.length) {
+        store.log(this.key, `${sent.length} line(s) sent to Prateek Sir to choose: ${sent.join(', ').slice(0, 160)}`);
+        firstQuestion = t(
+          `❓ Checking ${sent.length === 1 ? 'this part' : 'these ' + sent.length + ' parts'} with Prateek Sir — added to the cart and told here as soon as he confirms:\n${sent.map((x) => '• ' + x).join('\n')}`,
+          `❓ ${sent.length === 1 ? 'Ye part' : 'Ye ' + sent.length + ' part'} Prateek Sir se confirm kar raha hoon — confirm hote hi cart mein add karke yahin bata dunga:\n${sent.map((x) => '• ' + x).join('\n')}`,
+        );
+      }
     }
     const chooseText = firstQuestion;
     const askInsideList = (nfText && askText.startsWith(nfText) ? askText.slice(nfText.length) : askText).trim();

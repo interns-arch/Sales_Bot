@@ -74,6 +74,7 @@ function snapshot(e) {
     qty: e.qty,
     kind: e.kind,
     candidates: e.candidates || [],
+    options: e.options || [],
     askedAt: e.askedAt,
     wamid: e.wamid || null,
     customerMessageId: e.customerMessageId || null,
@@ -320,7 +321,27 @@ function composeAsk(e) {
     : text + note;
 }
 
+// THE BOT FOUND SEVERAL PARTS AND COULD NOT CHOOSE (founder, 10 Oct: "if bot
+// not able to decide which part ... send to prateek sir to know which part
+// customer/agent asking for ... with number button"). Or found none, with
+// what is near. He taps a number, or types the right part number; either way
+// it is checked on the portal, put in their cart, and learned.
+function composeChoice(e) {
+  const qty = e.qty && e.qty > 1 ? `  (qty ${e.qty})` : '';
+  const who = e.customerName ? `${e.customerName} (${prettyPhone(e.customerPhone)})` : prettyPhone(e.customerPhone);
+  const ctxText = e.context ? String(e.context).trim() : '';
+  const whole = ctxText && ctxText !== String(e.item || '').trim() ? `\n\n_Their message:_\n${ctxText.slice(0, 400)}` : '';
+  const clean = (n) => String(n || '').replace(/\s*#\S+\s*$/, '').split('|').map((x) => x.trim()).filter(Boolean).join(' | ').slice(0, 60);
+  const opts = e.options.map((o, i) => `${i + 1}. *${o.partNo}*${o.name ? ' — ' + clean(o.name) : ''}`).join('\n');
+  const found = e.reason === 'AMBIGUOUS' ? 'The bot found these and cannot tell which one they mean:' : 'Not found on the portal. Nearest the bot found:';
+  return (
+    `Question *#${e.id}* — ${who}${whole}\n\n_"${e.item}"_${qty}\n\n${found}\n${opts}\n\n` +
+    `*Reply:* tap the number — or type the correct part no. · *no* — not available`
+  );
+}
+
 function composeAskBody(e) {
+  if (e.options && e.options.length) return composeChoice(e);
   const qty = e.qty && e.qty > 1 ? `  (qty ${e.qty})` : '';
   // WHO is asking, and the whole message it came from. A part a helper has to
   // identify is identified from its neighbours - the other lines of the list
@@ -465,7 +486,7 @@ function candidatesFor(item) {
 
 async function create(
   customerBot,
-  { chatId, item, qty, kind, partNo, reason, customerPhone, photo, audio, docName, about, transcript, customerName, context, customerMessageId, agentThread, botFailed },
+  { chatId, item, qty, kind, partNo, reason, customerPhone, photo, audio, docName, about, transcript, customerName, context, customerMessageId, agentThread, botFailed, options },
 ) {
   // The gate chain handed this to a person - noted for the shadow log only.
   require('../pipeline/shadow').noteHandoff(reason);
@@ -720,6 +741,9 @@ async function create(
     // answered twice: once by resolveWithAnswer, once by the agent resuming.
     agentThread: agentThread || null,
     candidates,
+    // The parts the bot found and could not choose between (founder, 10 Oct):
+    // shown to the helper as buttons to tap, a typed number picks one too.
+    options: (options || []).filter((o) => o && o.partNo).slice(0, 10).map((o) => ({ partNo: o.partNo, name: o.name || null })),
     timer: null,
     askedAt: Date.now(),
   };
@@ -778,6 +802,16 @@ async function create(
         await sender.sendAudio(to, Buffer.from(e.audio.base64, 'base64'), e.audio.mime);
       } catch (aerr) {
         store.log('escalate', `E${id}: voice send failed (${String(aerr.message || aerr).slice(0, 80)})`);
+      }
+    } else if (e.options.length && sender.sendChoices) {
+      // The options as buttons (three or fewer) or a list: each carries
+      // "#<id> <part no>", read by handleReply as his answer to this question.
+      const choices = e.options.map((o, i) => ({ id: `#${id} ${o.partNo}`, title: `${i + 1}. ${o.partNo}`, description: o.name ? String(o.name).split('|')[0].trim() : null }));
+      if (msg.length > 1000) {
+        e.wamid = await sender.sendText(to, msg);
+        await sender.sendChoices(to, `#${id} — which part?`, choices);
+      } else {
+        e.wamid = await sender.sendChoices(to, msg, choices);
       }
     } else {
       e.wamid = await sender.sendText(to, msg);
@@ -1567,7 +1601,8 @@ async function handleReply(m) {
   // an option number, or the part number typed directly
   let chosen = answer;
   const opt = answer.match(/^(\d)$/);
-  if (opt && e.candidates[parseInt(opt[1], 10) - 1]) chosen = e.candidates[parseInt(opt[1], 10) - 1];
+  if (opt && e.options && e.options[parseInt(opt[1], 10) - 1]) chosen = e.options[parseInt(opt[1], 10) - 1].partNo;
+  else if (opt && e.candidates[parseInt(opt[1], 10) - 1]) chosen = e.candidates[parseInt(opt[1], 10) - 1];
 
   // Words to a question about a part — "ye discontinued hai" — are relayed as
   // written too. Looked up, a sentence came back 'We could not confirm "ye

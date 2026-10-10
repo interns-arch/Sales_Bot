@@ -148,6 +148,32 @@ class CloudTransport {
   // words they could type — so customerCreate.readDecision reads a tap and a
   // typed answer the same way. WhatsApp caps a button body at 1024 characters:
   // a longer request goes as text first, the buttons under it.
+  // A CHOICE, TAPPED (founder, 10 Oct: "ask prateek sir with number button
+  // like in list (if list give 3 suggestion this part msg has three button 123
+  // and if it has four then four button)"). WhatsApp allows three reply
+  // buttons; four to ten go as a list (one "Choose" button opening the rows).
+  // choices: [{ id, title, description? }] — the id comes back as the body.
+  async sendChoices(number, text, choices, { button = 'Choose' } = {}) {
+    const to = store.normPhone(number);
+    const list = (choices || []).slice(0, 10);
+    if (!list.length) return this.sendText(to, text);
+    const body = { text: String(text || '').slice(0, 1024) || 'Choose one:' };
+    const interactive =
+      list.length <= 3
+        ? { type: 'button', body, action: { buttons: list.map((c) => ({ type: 'reply', reply: { id: String(c.id).slice(0, 256), title: String(c.title).slice(0, 20) } })) } }
+        : {
+            type: 'list',
+            body,
+            action: {
+              button: String(button).slice(0, 20),
+              sections: [{ title: 'Options', rows: list.map((c) => ({ id: String(c.id).slice(0, 200), title: String(c.title).slice(0, 24), ...(c.description ? { description: String(c.description).slice(0, 72) } : {}) })) }],
+            },
+          };
+    const data = await this._post(`${config.cloud.phoneNumberId}/messages`, { messaging_product: 'whatsapp', to, type: 'interactive', interactive });
+    store.log(this.botKey, `send -> ${to} [cloud]: [choices ${list.map((c) => c.title).join('/')}] ${body.text.slice(0, 80).replace(/\n/g, ' | ')}`);
+    return (data && data.messages && data.messages[0] && data.messages[0].id) || null;
+  }
+
   // titles: [yes, no] for the two buttons, when 'Approve' / 'Reject' is not
   // what the answer means (a credit request to Prateek Sir: done / reject).
   async sendApproval(number, text, requestId, titles = null) {

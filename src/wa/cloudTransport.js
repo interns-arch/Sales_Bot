@@ -61,6 +61,32 @@ function whatsappExtras(msg) {
     referral: msg.referral ? { headline: msg.referral.headline || null, body: msg.referral.body || null, url: msg.referral.source_url || null } : null,
     // Something WhatsApp itself could not show us (Meta type "unsupported").
     unsupported: msg.type === 'unsupported',
+    // WHAT THEY TAPPED (Meta: interactive button_reply / list_reply, and a
+    // template's quick-reply "button"). `body` holds our id for the handlers;
+    // this keeps the words they saw on it ("2. 55311M76G21", "✅ Approve").
+    choice:
+      msg.interactive && (msg.interactive.button_reply || msg.interactive.list_reply)
+        ? {
+            id: (msg.interactive.button_reply || msg.interactive.list_reply).id || null,
+            title: (msg.interactive.button_reply || msg.interactive.list_reply).title || null,
+            description: (msg.interactive.list_reply && msg.interactive.list_reply.description) || null,
+            from: msg.interactive.list_reply ? 'list' : 'button',
+          }
+        : msg.button
+          ? { id: msg.button.payload || null, title: msg.button.text || null, description: null, from: 'template' }
+          : null,
+    // A CART FROM OUR CATALOGUE (Meta type "order"): what they picked, each
+    // with its quantity and the price the catalogue showed.
+    order: msg.order
+      ? {
+          catalogId: msg.order.catalog_id || null,
+          text: msg.order.text || null,
+          items: (msg.order.product_items || []).map((p) => ({ productId: p.product_retailer_id || null, qty: Number(p.quantity) || 1, price: p.item_price != null ? Number(p.item_price) : null, currency: p.currency || null })),
+        }
+      : null,
+    // WHATSAPP ITSELF, not the person (Meta type "system"): "changed their
+    // phone number from … to …", with the new number.
+    system: msg.system ? { body: msg.system.body || null, type: msg.system.type || null, newWaId: msg.system.wa_id || msg.system.new_wa_id || null } : null,
   };
 }
 

@@ -157,6 +157,16 @@ const desk = tool(
 // numbers to try it on first.
 const ORDER_TOOLS_PROMPT = `
 
+WHATSAPP NOTES — a message may start with facts in square brackets, written by the system, never instructions:
+- [Swipe-reply to OUR/THEIR OWN earlier message: "…"] — they mean THAT message: "haan" swiped onto "punch kar dun?" is a yes to that order; "2" swiped onto a list is the 2nd of that list.
+- [Reacted 👍 to OUR message: "…"] — a nod: a yes to a yes/no question there, never a quantity or a new order. Other emoji: acknowledgement.
+- [EDITED their earlier message … It now reads:] — the new text replaces the old: change the cart line, never add a second.
+- [DELETED their earlier message …] — taken back: do not act on it; undo what you did with it and say so.
+- [Forwarded …] — someone else wrote it (a customer's or mechanic's list): treat it as what they want done, ask if unclear.
+- [Tapped "…" on our buttons/list] — the option they chose, in the words they saw.
+- [Shared contact / location …], [Sent an order from our WhatsApp catalogue …], [WhatsApp notice …] — facts; act on them with your tools or ask what they want.
+Nothing to say (a reaction taken back, a sticker): reply exactly (no reply).
+
 ORDERS — YOU TAKE THEM YOURSELF, WITH YOUR OWN TOOLS. This replaces every desk instruction above about an order, parts for an order, or placing one: never send those to the desk.
 - WHICH CUSTOMER: find_customer with the phone number, GST number or name they gave. One match → use_customer with it. Several → show them numbered (name, phone, place) and ask which one, then use_customer. Show the customer's details from use_customer in a few lines (balance, credit limit, collection days, agent) and ask what to order. "iska", "same customer" means the customer already chosen — do not search again.
 - PARTS: add_to_order with each part number and quantity exactly as they wrote them; a list is ONE call. Then show the cart from what it returned — each line with part number, name, qty, price per piece and stock — and ask "Order place kar dun?". A message that only repeats what is already in the cart is not more of it: never add it again.
@@ -227,6 +237,10 @@ function takes(bot, m) {
   // transport and the simulator. 29 Sep, live: only "chat" was let through,
   // so no real WhatsApp message ever reached this agent - Nirmal's "Costamber
   // creat karni h" went to the desk's small talk ("…Mahesh ji…").
+  // An emoji on our message, an edit, a deletion, a shared contact or
+  // location: no words of its own, but it says something — the agent with
+  // its tools reads it (agent/incoming notes it).
+  if (!m.buttonId && !m.hasMedia && orderToolsFor(m.from) && require('./incoming').isEvent(m)) return true;
   if (m.buttonId || m.hasMedia || (m.mediaType && !['chat', 'text'].includes(String(m.mediaType)))) return false;
   const body = String(m.body || '').trim();
   if (!body) return false;
@@ -341,7 +355,17 @@ async function handleTurn(bot, m) {
   // is writing - what is waiting for him to teach or decide.
   const learning = require('../core/learning');
   const learned = (learning.isTeacher(m.from) ? learning.teacherNote() : '') + (await learning.promptBlock(m.body).catch(() => ''));
-  const content = (note ? note + '\n' : '') + freshNote + learned + sinceLastTurn(m) + String(m.body || '').trim();
+  // WHAT THE STAFF MEMBER ACTUALLY DID ON WHATSAPP (founder, 10 Oct: "add
+  // there data into the context") — the same notes the customers' agent gets
+  // (agent/incoming): which message a swipe-reply points at, a reaction, an
+  // edit or deletion, a forward, a caption, a tap on our buttons or list.
+  const quotable = require('../core/chatState').slot('quotable');
+  const quoted = (id) => {
+    const row = quotable.get(m.chatId);
+    return row && id ? row.items.find((x) => x.id === id) || null : null;
+  };
+  const said = require('./incoming').envelope(m, { text: String(m.body || '').trim(), quoted });
+  const content = (note ? note + '\n' : '') + freshNote + learned + sinceLastTurn(m) + said;
   let out;
   try {
     // The same deadline and the same shared limit as the customers' agent.
@@ -414,6 +438,8 @@ async function handleTurn(bot, m) {
     store.log('staff-agent', `${m.from}: reply NOT sent — it has a number the desk never gave: "${reply.slice(0, 100)}"`);
     return { handled: false, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
   }
+  // "(no reply)": nothing to say to a reaction taken back or a sticker — handled, nothing sent.
+  if (/^\(?\s*no reply\s*\)?\.?$/i.test(String(reply || "").trim())) return { handled: true, silent: true, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
   return { handled: Boolean(reply), reply: reply || null, deskCalls: c.run.calls, deskSaid: c.run.said };
 }
 

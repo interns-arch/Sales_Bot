@@ -5094,6 +5094,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       }
     }
     if (res.handled && res.reply) return send(res.reply);
+    if (res.handled && res.silent) return true;
     if (res.deskCalls > 0) {
       const words = (res.deskSaid || []).filter(Boolean);
       store.log(this.key, `staff agent gave no usable reply after ${res.deskCalls} desk call(s) — the desk's own words are sent`);

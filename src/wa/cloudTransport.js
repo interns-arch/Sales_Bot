@@ -166,13 +166,13 @@ class CloudTransport {
         body: { text: body },
         action: {
           buttons: [
-            { type: 'reply', reply: { id: `OK ${id}`, title: '✅ Done' } },
-            { type: 'reply', reply: { id: `NO ${id}`, title: '❌ Rejected' } },
+            { type: 'reply', reply: { id: `OK ${id}`, title: '✅ Approve' } },
+            { type: 'reply', reply: { id: `NO ${id}`, title: '❌ Reject' } },
           ],
         },
       },
     });
-    store.log(this.botKey, `send -> ${to} [cloud]: [Done/Rejected ${id}] ${body.slice(0, 100).replace(/\n/g, ' | ')}`);
+    store.log(this.botKey, `send -> ${to} [cloud]: [Approve/Reject ${id}] ${body.slice(0, 100).replace(/\n/g, ' | ')}`);
     return (data && data.messages && data.messages[0] && data.messages[0].id) || firstId;
   }
 

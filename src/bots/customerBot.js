@@ -6221,7 +6221,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     for (const phone of to) {
       try {
         await escalation.ensureWindow(this.transport, phone, 'Bulk discount approval coming — details follow').catch(() => {});
-        const id = await this.transport.sendText(phone, text);
+        const id = await this.sendForApproval(phone, text, batch.id);
         deliveryWatch.track(id, { ref: batch.id, to: phone, requesterChat: m.chatId });
         customerCreate.noteSummary(id, batch.id);
         reached++;

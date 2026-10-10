@@ -70,7 +70,7 @@ class SimTransport {
     const rid = String(requestId || '').toUpperCase();
     this.outbox.push({ ts: new Date().toISOString(), to: store.normPhone(number), text, id, buttons: [`OK ${rid}`, `NO ${rid}`] });
     if (this.outbox.length > 200) this.outbox.splice(0, this.outbox.length - 200);
-    store.log(this.botKey, `SIM send -> ${number}: [Done/Rejected ${rid}] ${String(text).slice(0, 100).replace(/\n/g, ' | ')}`);
+    store.log(this.botKey, `SIM send -> ${number}: [Approve/Reject ${rid}] ${String(text).slice(0, 100).replace(/\n/g, ' | ')}`);
     return id;
   }
   // A file (a bill, a signed bill, a report), kept the way a photo is.

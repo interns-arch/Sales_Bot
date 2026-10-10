@@ -188,6 +188,29 @@ const confirmOrder = tool(
             '. When they say they have paid, call payment_done. It is NOT placed and NOT sent for approval yet.',
         });
       }
+      // OVER THE CREDIT STILL FREE (founder, 10 Oct): ask humbly for the due or
+      // at least the amount over; if they cannot pay and still want it,
+      // ask_credit_exception takes it to Prateek Sir.
+      if (hold && hold.room && hold.room.why === 'limit') {
+        const r = hold.room;
+        return JSON.stringify({
+          placed: false,
+          paymentDue: true,
+          overCreditLimit: true,
+          amountDue: 'Rs.' + hold.due,
+          creditLimit: 'Rs.' + r.limit,
+          creditFree: 'Rs.' + Math.max(0, r.available),
+          orderValue: 'Rs.' + r.orderValue,
+          overBy: 'Rs.' + r.excess,
+          orderId: order.id,
+          paymentRequest: hold.req.id,
+          qrSent: hold.qrSent,
+          why:
+            'The order is more than the credit still free. Very humbly, in their language: thank them, say the order is ' + ('Rs.' + r.orderValue) + ' and ' + ('Rs.' + Math.max(0, r.available)) + ' of the ' + ('Rs.' + r.limit) + ' limit is free, so it is ' + ('Rs.' + r.excess) + ' over; we are sorry we cannot go ahead on credit as it is — kindly pay the due ' + ('Rs.' + hold.due) + ', or at least ' + ('Rs.' + r.excess) + ', and it goes ahead at once' +
+            (hold.qrSent ? ' (the payment QR has been sent)' : '') +
+            '. If they then say they cannot pay but still want the order, call ask_credit_exception with what they said. It is NOT placed.',
+        });
+      }
       if (hold) {
         return JSON.stringify({
           placed: false,

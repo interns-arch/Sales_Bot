@@ -65,7 +65,7 @@ class SimTransport {
     return id;
   }
   // An approval request with its ✅ Done / ❌ Rejected buttons (cloudTransport).
-  async sendApproval(number, text, requestId) {
+  async sendApproval(number, text, requestId, titles = null) {
     const id = 'sim-wamid-' + (++simMsgSeq);
     const rid = String(requestId || '').toUpperCase();
     this.outbox.push({ ts: new Date().toISOString(), to: store.normPhone(number), text, id, buttons: [`OK ${rid}`, `NO ${rid}`] });

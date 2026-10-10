@@ -617,6 +617,12 @@ class CustomerBot {
     // now, before their message is read (their "OK WA-…" can then follow).
     if (!m.isGroup && !viaAgent) await this.resendUndelivered(m).catch(() => 0);
     if (!m.isGroup && !viaAgent) await this.resendPendingNextDay(m).catch(() => 0);
+    // Prateek Sir's Done / Reject on an order over the credit limit (core/creditException).
+    const crx = !viaAgent && !m.isGroup ? await require('../core/creditException').decide(this, m).catch(() => null) : null;
+    if (crx) {
+      await this.transport.sendText(m.from, crx).catch(() => null);
+      return true;
+    }
     // Shubham Maurya's tap on a lesson's Approve / Reject (core/learning).
     const lessonTap = !viaAgent && require('../core/learning').buttonDecision(m);
     if (lessonTap) {
@@ -5417,8 +5423,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   // A tap arrives as "OK <id>" / "NO <id>" — what the approver could type —
   // so it is read like the typed answer. A transport without buttons (the
   // whatsapp-web line) sends the plain text, which already says what to type.
-  async sendForApproval(phone, text, requestId) {
-    if (requestId && typeof this.transport.sendApproval === 'function') return this.transport.sendApproval(phone, text, requestId);
+  async sendForApproval(phone, text, requestId, titles = null) {
+    if (requestId && typeof this.transport.sendApproval === 'function') return this.transport.sendApproval(phone, text, requestId, titles);
     return this.transport.sendText(phone, text);
   }
 
@@ -7033,7 +7039,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       approvalLog.record({ kind: 'payment', id: 'CREDIT-' + order.id, event: 'on credit', by: 'bot', customer: customer.name, detail: `due ${payments.money(due.due)}; order ${payments.money(room.orderValue)}; free ${payments.money(room.available)} of ${payments.money(room.limit)}; left ${payments.money(room.left)}`, amount: room.orderValue });
       return null;
     }
-    if (room) store.log(this.key, `${order.id}: held on credit — ${room.why}${room.why === 'limit' ? ' (order ' + payments.money(room.orderValue) + ', free ' + payments.money(room.available) + ' of ' + payments.money(room.limit) + ')' : room.why === 'overdue' ? ' (' + payments.money(room.overdue || 0) + ' overdue, ' + (room.overdueBills || 0) + ' bill(s))' : ''}`);
+    if (room) store.log(this.key, `${order.id}: held on credit — ${room.why}${room.why === 'limit' ? ' (order ' + payments.money(room.orderValue) + ', free ' + payments.money(room.available) + ' of ' + payments.money(room.limit) + ')' : room.why === 'credit days' ? ' (' + payments.money(room.overdue || 0) + ' overdue, ' + (room.overdueBills || 0) + ' bill(s))' : ''}`);
     const custChat = opts.customerPhone ? store.normPhone(opts.customerPhone) + '@cloud' : null;
     if (custChat) {
       const ct = lang.for(custChat);
@@ -7059,7 +7065,7 @@ Baaki ${payments.money(due.due)} pay hone tak naya order${opts.agent ? ' (' + op
           );
       try {
         await escalation.ensureWindow(this.transport, store.normPhone(opts.customerPhone), 'Payment due — details follow', customer.name);
-        const why = payments.roomText(room, ct);
+        const why = payments.roomText(room, ct, due.due);
         const id = await this.transport.sendToChat(custChat, why ? text + '\n\n' + why : text);
         this.recordOutgoing(custChat, id, text);
       } catch (e) {
@@ -7076,6 +7082,9 @@ Baaki ${payments.money(due.due)} pay hone tak naya order${opts.agent ? ' (' + op
     });
     order.status = 'awaitingPayment';
     order.paymentId = req.id;
+    // What the credit said, for a request to Prateek Sir if they cannot pay (core/creditException).
+    order.creditHold = { due: due.due, room: room || null };
+    if (opts.customerPhone) order.customerPhone = store.normPhone(opts.customerPhone);
     // KEPT AS AN ENQUIRY (founder, 3 Oct): when it was held, for the day-end
     // pendency and "recall ORD-…" (core/pendency).
     order.heldAt = order.heldAt || Date.now();
@@ -7088,7 +7097,7 @@ Baaki ${payments.money(due.due)} pay hone tak naya order${opts.agent ? ' (' + op
 
   // A customer's own order held for an earlier balance: said gently.
   gentleDueText(customer, hold, t) {
-    const why = payments.roomText(hold && hold.room, t);
+    const why = payments.roomText(hold && hold.room, t, hold && hold.due);
     const base = this.gentleDueBase(customer, hold, t);
     return why ? base + '\n\n' + why : base;
   }

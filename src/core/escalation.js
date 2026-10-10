@@ -1402,6 +1402,8 @@ async function handleReply(m) {
   // answer to a question — Prateek sir is both the helper and a Sales Head,
   // and with one question open, "OK …" would otherwise be read as its answer.
   if (require('./customerCreate').readDecision(String(m.body || '').trim())) return false;
+  // His Done / Reject on an order over the credit limit (core/creditException).
+  if (/\bCRX-\d+\b/i.test(String(m.body || ''))) return false;
 
   const text = (m.body || '').trim();
 

@@ -79,6 +79,8 @@ const TOOLS = [
   ...require('./tools/customerChecks').TOOLS,
   // Learning (core/learning): a word it does not understand, a mistake it was told about.
   ...require('./tools/learning').LEARN_TOOLS,
+  // Over the credit limit and cannot pay: to Prateek Sir (core/creditException).
+  ...require('./tools/creditException').TOOLS,
 ];
 
 // EVERY TOOL, ONE LINE EACH, in the prompt (founder, 26 Sep: "agent should be

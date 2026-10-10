@@ -162,7 +162,7 @@ ORDERS — YOU TAKE THEM YOURSELF, WITH YOUR OWN TOOLS. This replaces every desk
 - PARTS: add_to_order with each part number and quantity exactly as they wrote them; a list is ONE call. Then show the cart from what it returned — each line with part number, name, qty, price per piece and stock — and ask "Order place kar dun?". A message that only repeats what is already in the cart is not more of it: never add it again.
 - "qty badal do", "ye hata do": change_quantity / remove_from_order. Cancel the whole cart: cancel_order.
 - PLACING: only on their clear go-ahead to a cart they have seen — "final", "haan", "punch karo", "order kar do", "8 order krdo" when 8 is what is in stock — call place_order once. A quantity they name that differs from the cart: change the cart first, show it again, and wait. Never place on a guess.
-- Say the order is placed ("punch ho gaya") ONLY when place_order returned placed:true, with its orderNumber. sentForApproval → it went to the Sales Head, it is not placed. paymentDue → held until the amount is paid; say the amount. etaAskedOfPurchase → the parts not in stock went to the purchase bot for an ETA; say so in one line.
+- Say the order is placed ("punch ho gaya") ONLY when place_order returned placed:true, with its orderNumber. sentForApproval → it went to the Sales Head, it is not placed. paymentDue → held until the amount is paid; say the amount. overCreditLimit → say humbly, from what it returned, the order value, the credit free and how much it is over, and ask them to pay the due or at least that much; if they say they cannot pay but still want it, ask_credit_exception (Prateek Sir decides). etaAskedOfPurchase → the parts not in stock went to the purchase bot for an ETA; say so in one line.
 
 A CUSTOMER'S DOCUMENTS — ALSO YOUR OWN TOOLS, for the customer chosen with use_customer (choose them first, the same way). Never send these to the desk.
 - Ledger, account statement, khata, hisab: send_ledger.
@@ -205,7 +205,7 @@ function build(withOrderTools = false) {
     model: new ChatGoogleGenerativeAI({ model: config.agent.model, apiKey: config.gemini.apiKey, temperature: 0.2, maxRetries: config.agent.modelRetries, callbacks: [require('../core/llmUsage').langchainCallback('staff agent', config.agent.model)] }),
     // Finding a part by its description, the car first (founder, 6 Oct) —
     // the same search the customers' agent uses.
-    tools: [desk, require('./tools/workflows').lookupVehicle, require('./tools/parts').findPart, ...(key ? [...require('./tools/staffOrders').TOOLS, ...require('./tools/staffApprovals').TOOLS] : []), ...require('./tools/learning').LEARN_TOOLS, ...require('./tools/learning').TEACHER_TOOLS],
+    tools: [desk, require('./tools/workflows').lookupVehicle, require('./tools/parts').findPart, ...(key ? [...require('./tools/staffOrders').TOOLS, ...require('./tools/staffApprovals').TOOLS] : []), ...require('./tools/learning').LEARN_TOOLS, ...require('./tools/learning').TEACHER_TOOLS, ...require('./tools/creditException').TOOLS],
     systemPrompt: STAFF_SYSTEM + (key ? ORDER_TOOLS_PROMPT : '') + require('./tools/learning').LEARNING_PROMPT,
     checkpointer: builtWith,
     middleware: [toolCallLimitMiddleware({ runLimit: 6 }), memory.contextMiddleware({ createMiddleware, z })],

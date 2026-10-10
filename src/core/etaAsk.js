@@ -310,12 +310,19 @@ async function decide(bot, id, yes) {
   // it never punch order") — an advance order included. The ask stays open:
   // HAAN again once the balance is paid.
   const payments = require('./payments');
+  const book = rec.lines.filter((l) => l.available && l.bookQty > 0).map((l) => ({ partNo: l.partNo, item: l.item, qty: l.bookQty, price: l.price, etaDate: l.etaDate, tatDays: l.days }));
   const due = rec.ctx ? await payments.dueOf(rec.ctx).catch(() => null) : null;
   if (due && !payments.settled(due.due)) {
-    store.log('advance', `${ref(rec)} (${rec.orderId}): ${rec.customerName || 'customer'} owes ${payments.money(due.due)} — advance order not booked`);
-    return { bookingFailed: true, rec, why: `${rec.customerName || 'the customer'} has ${payments.money(due.due)} due — nothing is booked until it is paid; send HAAN again after`, book: [] , dueHeld: true };
+    // The same credit rule as an order (founder, 10 Oct): credit days left on
+    // the portal and it fits in the credit still free — booked.
+    const value = book.reduce((s, l) => s + (Number(l.price) || 0) * (Number(l.qty) || 0), 0);
+    const room = await payments.creditRoom(rec.ctx, value).catch(() => null);
+    if (!(room && room.ok)) {
+      store.log('advance', `${ref(rec)} (${rec.orderId}): ${rec.customerName || 'customer'} owes ${payments.money(due.due)}${room ? ' (' + room.why + ')' : ''} — advance order not booked`);
+      return { bookingFailed: true, rec, why: `${rec.customerName || 'the customer'} has ${payments.money(due.due)} due${room && room.why === 'limit' ? ' and this is more than the credit still free' : room && room.why === 'credit days' ? ' and a bill is unpaid past its credit days' : ''} — nothing is booked until it is paid; send HAAN again after`, book: [], dueHeld: true };
+    }
+    store.log('advance', `${ref(rec)} (${rec.orderId}): ${rec.customerName || 'customer'} owes ${payments.money(due.due)} but ${payments.money(room.left)} credit stays free after it — booked`);
   }
-  const book = rec.lines.filter((l) => l.available && l.bookQty > 0).map((l) => ({ partNo: l.partNo, item: l.item, qty: l.bookQty, price: l.price, etaDate: l.etaDate, tatDays: l.days }));
   const etaDate = book.map((l) => l.etaDate).filter(Boolean).sort().pop() || null;
   const portal = require('../integrations/dealerPortal');
   let res;

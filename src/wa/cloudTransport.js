@@ -148,7 +148,9 @@ class CloudTransport {
   // words they could type — so customerCreate.readDecision reads a tap and a
   // typed answer the same way. WhatsApp caps a button body at 1024 characters:
   // a longer request goes as text first, the buttons under it.
-  async sendApproval(number, text, requestId) {
+  // titles: [yes, no] for the two buttons, when 'Approve' / 'Reject' is not
+  // what the answer means (a credit request to Prateek Sir: done / reject).
+  async sendApproval(number, text, requestId, titles = null) {
     const to = store.normPhone(number);
     const id = String(requestId || '').toUpperCase();
     let body = String(text || '');
@@ -166,8 +168,8 @@ class CloudTransport {
         body: { text: body },
         action: {
           buttons: [
-            { type: 'reply', reply: { id: `OK ${id}`, title: '✅ Approve' } },
-            { type: 'reply', reply: { id: `NO ${id}`, title: '❌ Reject' } },
+            { type: 'reply', reply: { id: `OK ${id}`, title: ((titles && titles[0]) || '✅ Approve').slice(0, 20) } },
+            { type: 'reply', reply: { id: `NO ${id}`, title: ((titles && titles[1]) || '❌ Reject').slice(0, 20) } },
           ],
         },
       },

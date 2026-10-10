@@ -1354,6 +1354,40 @@ async function main() {
     tables: [],
   });
   check('a customer order PDF yields its lines', pdfOrder.length === 3);
+  // CREDIT DAYS AND CREDIT LIMIT DECIDE AN ORDER (founder, 10 Oct); collection
+  // days only decide reminders. Over the free credit: asked humbly, and
+  // Prateek Sir decides when they cannot pay (core/creditException).
+  {
+    const payments0 = require('../src/core/payments');
+    const portal0 = require('../src/integrations/dealerPortal');
+    const realCc = portal0.creditControl;
+    const was = config.payments.creditRoom;
+    config.payments.creditRoom = true;
+    const cc = (o) => (portal0.creditControl = async () => ({ credit_limit: 50000, available_credit_after_pdc: 40000, credit_days: 1, collection_days: 30, uncovered_overdue_amount: 0, ...o }));
+    cc({ collection_overdue_amount: 9000 });
+    check('credit: fits the free credit, only collection-overdue -> punched', (await payments0.creditRoom({ buyerId: 1 }, 12000)).ok === true);
+    cc({ uncovered_overdue_amount: 3000 });
+    check('credit: a bill unpaid past its credit days -> held', (await payments0.creditRoom({ buyerId: 1 }, 12000)).why === 'credit days');
+    cc({ credit_days: 0 });
+    check('credit: no credit days on the account -> held', (await payments0.creditRoom({ buyerId: 1 }, 12000)).why === 'no credit days');
+    cc({ available_credit_after_pdc: 5000 });
+    const over = await payments0.creditRoom({ buyerId: 1 }, 12000);
+    check('credit: over the free credit -> held, with the amount over', over.why === 'limit' && over.excess === 7000, over);
+    check('...asked humbly for the due or at least the amount over', /Rs\.8,506/.test(payments0.roomText(over, (en) => en, 8506)) && /at least Rs\.7,000/.test(payments0.roomText(over, (en) => en, 8506)));
+    const crx0 = require('../src/core/creditException');
+    const said = [];
+    const fakeBot = { transport: { sendText: async (p, x) => (said.push([p, x]), 'w') }, sendForApproval: async (p, x, id, titles) => (said.push([p, x, id, titles]), 'w') };
+    const heldOrder = { id: 'ORD-CRX1', chatId: '919217030415@cloud', status: 'awaitingPayment', heldAt: Date.now(), portalCustomer: { name: 'Test Motors' }, lines: [{ partNo: 'P1', qty: 4, available: 9, rate: 3000, source: 'portal' }], creditHold: { due: 8506, room: over } };
+    store.orders().push(heldOrder);
+    const asked = await crx0.ask(fakeBot, { order: heldOrder, reason: 'payment nahi ho payega', phone: '919217030415', chatId: '919217030415@cloud', name: 'Ronak' });
+    const toPrateek = said.find((x) => x[2] === asked.id);
+    check('credit: cannot pay -> Prateek Sir gets every detail with Done / Reject', toPrateek && /Rs\.7,000 over/.test(toPrateek[1]) && /P1 × 4/.test(toPrateek[1]) && /Done/.test(toPrateek[3][0]), toPrateek);
+    const reply0 = await crx0.decide(fakeBot, { from: crx0.deciders()[0].phone, buttonId: 'OK ' + asked.id, body: 'OK ' + asked.id });
+    check('...his Done tells the agent it was placed manually', /manually/.test(reply0) && said.some((x) => x[0] === '919217030415' && /manual/.test(x[1])) && heldOrder.status === 'manual');
+    check('...only Prateek Sir decides it', (await crx0.decide(fakeBot, { from: '919217030415', body: 'OK ' + asked.id })) === null);
+    portal0.creditControl = realCc;
+    config.payments.creditRoom = was;
+  }
   check('...with the right quantities', pdfOrder.map((l) => l.qty).join(',') === '10,5,20');
   // THE MODEL DECIDES WHAT A PDF IS (10 Oct, live: Pratik's DELPO…pdf, a
   // customer's purchase order with HSN and GST columns, was thrown out as

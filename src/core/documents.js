@@ -115,10 +115,51 @@ function isOurPaperwork(text) {
   return OUR_PAPERWORK.test(String(text || ''));
 }
 
-// PDF -> order lines, or []. All the judgement lives here so the bot does not
-// have to hold it.
-function orderLinesFrom(doc) {
+// WHAT THE PDF IS, READ BY THE MODEL (10 Oct, live: Pratik's
+// "DELPO0810262955.pdf" — a customer's purchase order — was called "our own
+// paperwork" because it had the words "purchase order", HSN and GST in it, and
+// went to Prateek Sir as a question. Founder: "dont make regex determinsitic
+// changes"). The model reads the text and says what it is: an order to buy
+// parts (a purchase order, requirement or pending list — GST and HSN columns
+// or not), our own paperwork sent back to ask about it, or something else.
+const DOC_SYSTEM =
+  'You read the text of a PDF that a car-parts dealer (Cartrends) received on WhatsApp from a customer or a sales agent. ' +
+  'Decide what it is. "order": someone wants to buy parts — a purchase order (PO), requirement list, enquiry or pending list, even with GST, HSN, rates and totals in it. ' +
+  '"our_paperwork": Cartrends\' own tax invoice, sales order, delivery challan, ledger, statement or credit/debit note, sent back to ask about it. "other": anything else. ' +
+  'For "order", list every part line exactly as written: partNo (the part number, or null when there is none), description, qty (a number; 1 when not given). Never invent a line. ' +
+  'buyer: who is buying, when the document says (name, gstin), else null. ' +
+  'Return ONLY JSON: {"kind": "order"|"our_paperwork"|"other", "lines": [{"partNo": string|null, "description": string|null, "qty": number}], "buyer": {"name": string|null, "gstin": string|null}|null, "summary": string}.';
+
+// -> { kind, lines, buyer, summary } from the model, or null when there is none.
+async function readDocument(doc, fileName = '') {
+  const ai = require('./ai');
+  if (!doc || !String(doc.text || '').trim() || !ai.modelAvailable() && !ai._stubbed()) return null;
+  const rows = tableLines(doc.tables);
+  const user = `File: ${fileName || 'a PDF'}\n\nText:\n${String(doc.text).slice(0, 12000)}${rows ? `\n\nTable rows:\n${rows.slice(0, 8000)}` : ''}`;
+  try {
+    const r = await ai._model(DOC_SYSTEM, user, { feature: 'pdf reading' });
+    if (!r || !r.kind) return null;
+    const lines = (Array.isArray(r.lines) ? r.lines : [])
+      .map((l) => ({ item: String((l && (l.partNo || l.description)) || '').trim(), qty: Number(l && l.qty) > 0 ? Number(l.qty) : 1, qtyMissing: !(Number(l && l.qty) > 0), description: (l && l.description) || null }))
+      .filter((l) => l.item);
+    store.log('doc', `pdf read by the model: ${r.kind}, ${lines.length} line(s)${r.buyer && r.buyer.name ? `, buyer ${r.buyer.name}` : ''} — ${String(r.summary || '').slice(0, 80)}`);
+    return { kind: r.kind, lines, buyer: r.buyer || null, summary: r.summary || null };
+  } catch (e) {
+    store.log('doc', 'pdf model read failed: ' + String((e && e.message) || e).slice(0, 100));
+    return null;
+  }
+}
+
+// PDF -> order lines, or []. The model decides (readDocument); the old word
+// check below is only for when there is no model at all.
+async function orderLinesFrom(doc, fileName = '') {
   if (!doc) return [];
+  const read = await readDocument(doc, fileName);
+  if (read) return read.kind === 'order' ? require('./ai')._internals.sanitizeOrderLines(read.lines, null) : [];
+  return orderLinesByWords(doc);
+}
+
+function orderLinesByWords(doc) {
   const ai = require('./ai');
   const text = String(doc.text || '');
   if (isOurPaperwork(text)) {
@@ -133,4 +174,4 @@ function orderLinesFrom(doc) {
   return ai._internals.sanitizeOrderLines(lines, text);
 }
 
-module.exports = { readPdf, tableLines, cleanupRendered, orderLinesFrom, isOurPaperwork };
+module.exports = { readPdf, tableLines, cleanupRendered, orderLinesFrom, readDocument, isOurPaperwork };

@@ -1346,15 +1346,35 @@ async function main() {
 
   check(
     'a real invoice yields no order lines',
-    documents.orderLinesFrom({ how: 'text', text: 'TAX INVOICE\nGST 06CIYPK2053H1ZZ\nHSN 8708\nCGST', tables: [] }).length === 0
+    (await documents.orderLinesFrom({ how: 'text', text: 'TAX INVOICE\nGST 06CIYPK2053H1ZZ\nHSN 8708\nCGST', tables: [] })).length === 0
   );
-  const pdfOrder = documents.orderLinesFrom({
+  const pdfOrder = await documents.orderLinesFrom({
     how: 'text',
     text: 'PARTS REQUIREMENT\n16510M65L10 10\n55810M75J30 5\n13780M76SA0 20',
     tables: [],
   });
   check('a customer order PDF yields its lines', pdfOrder.length === 3);
   check('...with the right quantities', pdfOrder.map((l) => l.qty).join(',') === '10,5,20');
+  // THE MODEL DECIDES WHAT A PDF IS (10 Oct, live: Pratik's DELPO…pdf, a
+  // customer's purchase order with HSN and GST columns, was thrown out as
+  // "our own paperwork"). Stand-in model: a purchase order is an order.
+  {
+    const ai0 = require('../src/core/ai');
+    const seen = [];
+    ai0._setModel(async (system, user) => {
+      seen.push(String(user));
+      return /PURCHASE ORDER/.test(String(user))
+        ? { kind: 'order', lines: [{ partNo: '16510M65L10', description: 'Oil filter', qty: 10 }, { partNo: null, description: 'Wiper blade 18 inch', qty: 4 }], buyer: { name: 'Delhi Fleet', gstin: null }, summary: 'PO' }
+        : { kind: 'our_paperwork', lines: [], buyer: null, summary: 'invoice' };
+    });
+    const po = await documents.orderLinesFrom({ how: 'text', text: 'PURCHASE ORDER DELPO0810262955\nHSN 8421 CGST 9%\n16510M65L10 Oil filter 10\nWiper blade 18 inch 4', tables: [] }, 'DELPO0810262955.pdf');
+    check('a purchase order with HSN/GST is read as an order (model decides)', po.length === 2 && po[0].item === '16510M65L10' && po[0].qty === 10, po);
+    check('...a line with no part number keeps its description', po[1] && po[1].item === 'Wiper blade 18 inch' && po[1].qty === 4, po);
+    check('...and the model was given the file name and text', seen.some((u) => u.includes('DELPO0810262955.pdf') && u.includes('16510M65L10')));
+    const inv = await documents.orderLinesFrom({ how: 'text', text: 'TAX INVOICE CT-26-27/1234', tables: [] });
+    check('our own invoice gives no order lines (model decides)', inv.length === 0);
+    ai0._setModel(null);
+  }
 
   // Both readers are optional. With Python missing they must return null and
   // leave the bot exactly as it was, not throw.

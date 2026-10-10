@@ -57,7 +57,7 @@ async function readForAgent(bot, m) {
   if (/pdf/i.test(m.mediaMime || '')) {
     const doc = await documents.readPdf(m.mediaBase64).catch(() => null);
     let lines = [];
-    if (doc && doc.how === 'text') lines = documents.orderLinesFrom(doc) || [];
+    if (doc && doc.how === 'text') lines = (await documents.orderLinesFrom(doc, m.fileName)) || [];
     else if (doc && doc.how === 'render' && doc.images.length) {
       for (const img of doc.images) {
         const page = await ai.parseOrderImage(fs.readFileSync(img).toString('base64'), 'image/png');
@@ -190,7 +190,7 @@ async function handleMedia(bot, m, reply, t) {
     const doc = await documents.readPdf(m.mediaBase64);
     let lines = [];
     if (doc && doc.how === 'text') {
-      lines = documents.orderLinesFrom(doc);
+      lines = await documents.orderLinesFrom(doc, m.fileName);
     } else if (doc && doc.how === 'render' && doc.images.length) {
       for (const img of doc.images) {
         const page = await ai.parseOrderImage(fs.readFileSync(img).toString('base64'), 'image/png');

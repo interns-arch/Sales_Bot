@@ -384,13 +384,15 @@ class CloudTransport {
   // template send — business-initiated messages (24h window ke bahar) ke liye
   async sendTemplate(number, templateName, langCode, components) {
     const to = store.normPhone(number);
-    await this._post(`${config.cloud.phoneNumberId}/messages`, {
+    const data = await this._post(`${config.cloud.phoneNumberId}/messages`, {
       messaging_product: 'whatsapp',
       to,
       type: 'template',
       template: { name: templateName, language: { code: langCode || 'en' }, ...(components ? { components } : {}) },
     });
     store.log(this.botKey, `send -> ${to} [cloud template:${templateName}]`);
+    // The message id, for a caller that reports what was sent.
+    return (data && data.messages && data.messages[0] && data.messages[0].id) || null;
   }
 
   // A message the bot could not handle: one honest line to the sender, and

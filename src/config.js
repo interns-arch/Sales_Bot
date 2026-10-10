@@ -319,6 +319,14 @@ const config = {
     .filter((s) => /^\d{1,2}:\d{2}$/.test(s)),
   // The dashboard (/dashboard): its data is shown only with this key. Unset = off.
   dashboardKey: (process.env.DASHBOARD_KEY || '').trim(),
+  // ANOTHER APP ASKS US TO MESSAGE A CUSTOMER (founder, 10 Oct): it calls
+  // POST /api/notify/customer with the customer's number, and the bot sends
+  // them this approved WhatsApp template. Its own key — never the dashboard's.
+  notify: {
+    apiKey: (process.env.NOTIFY_API_KEY || '').trim(),
+    template: (process.env.CUSTOMER_NOTIFY_TEMPLATE || '').trim(),
+    lang: (process.env.CUSTOMER_NOTIFY_TEMPLATE_LANG || 'en').trim(),
+  },
   // A second port that serves ONLY the dashboard (console/server.startDashboard),
   // for opening to the team. 0 / unset = off.
   dashboardPort: parseInt(process.env.DASHBOARD_PORT || '0', 10) || 0,

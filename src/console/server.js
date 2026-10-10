@@ -277,6 +277,45 @@ function start(bots) {
   // The RAW body is kept: a re-serialised object hashes differently, so the
   // Meta signature can only be checked against the bytes that arrived.
   app.use(express.json({ limit: '15mb', verify: (req, res, buf) => { req.rawBody = buf; } }));
+  // ANOTHER APP MESSAGES A CUSTOMER THROUGH US (founder, 10 Oct): it sends
+  // the customer's number, the bot sends them the approved template. Before
+  // the gate, with its own key (NOTIFY_API_KEY, header x-api-key).
+  //   POST /api/notify/customer  { "phone": "9810012345", "name": "Ramesh", "params": ["..."] }
+  //   -> 200 { sent: true, to, template, messageId } | 4xx/5xx { sent: false, error }
+  app.post('/api/notify/customer', async (req, res) => {
+    const n = config.notify || {};
+    if (!n.apiKey) return res.status(503).json({ sent: false, error: 'NOTIFY_API_KEY is not set on the server' });
+    if (tooMany(req)) return res.status(429).json({ sent: false, error: 'too many wrong keys — wait 15 minutes' });
+    if (!sameSecret(req.get('x-api-key') || '', n.apiKey)) {
+      missed(req);
+      return res.status(401).json({ sent: false, error: 'wrong or missing x-api-key' });
+    }
+    if (!n.template) return res.status(503).json({ sent: false, error: 'CUSTOMER_NOTIFY_TEMPLATE is not set on the server' });
+    const body = req.body || {};
+    const digits = String(body.phone || '').replace(/\D/g, '');
+    const ten = digits.slice(-10);
+    if (!/^[6-9]\d{9}$/.test(ten) || (digits.length > 10 && !/^(91|091|0)?[6-9]\d{9}$/.test(digits))) {
+      return res.status(400).json({ sent: false, error: 'phone must be an Indian mobile number (10 digits, optionally with 91)' });
+    }
+    const to = '91' + ten;
+    // The template's {{1}}, {{2}} …: what the app sends, else the name alone.
+    const params = Array.isArray(body.params) ? body.params : body.name ? [body.name] : [];
+    const components = params.length
+      ? [{ type: 'body', parameters: params.slice(0, 10).map((v) => ({ type: 'text', text: String(v == null ? '' : v).slice(0, 500) || '-' })) }]
+      : undefined;
+    const transport = bots.customer && bots.customer.transport;
+    if (!transport || typeof transport.sendTemplate !== 'function') return res.status(503).json({ sent: false, error: 'the WhatsApp line is not on the Cloud API here' });
+    try {
+      const messageId = await transport.sendTemplate(to, n.template, n.lang, components);
+      store.log('notify', `template ${n.template} sent to ${to} for the other app${body.name ? ' (' + String(body.name).slice(0, 40) + ')' : ''}`);
+      return res.json({ sent: true, to, template: n.template, messageId: messageId || null });
+    } catch (e) {
+      const why = String((e && e.message) || e).slice(0, 300);
+      store.log('notify', `template ${n.template} to ${to} FAILED: ${why}`);
+      return res.status(502).json({ sent: false, to, error: why });
+    }
+  });
+
   // Everything below needs the dashboard key (mountGate) - the static pages
   // included, so the gate goes in before them.
   mountGate(app);

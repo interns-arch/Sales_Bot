@@ -151,6 +151,7 @@ const placeOrder = tool(
       if (res.skipped.length || res.short.length) {
         const asked = await bot.offerEta(order, res, out.orderNumber || null).catch(() => null);
         if (asked && asked.viaPurchase) out.etaAskedOfPurchase = { ref: require('../../core/etaAsk').ref(asked.ask), parts: asked.ask.lines.length, note: 'the purchase bot was asked when these come; its answer comes to this chat' };
+        else if (asked && asked.consentAsked) out.etaQuestionAsked = { parts: asked.lines.length, note: 'they were asked in a separate message whether to get these on ETA; their yes is taken by the bot itself and goes to the purchase bot — do not ask it again' };
       }
     }
     store.log('staff-tools', `${c.chatId}: place_order ${order.id} -> ${out.placed ? 'placed ' + (out.orderNumber || '') : JSON.stringify(out).slice(0, 120)}`);

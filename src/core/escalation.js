@@ -75,6 +75,7 @@ function snapshot(e) {
     kind: e.kind,
     candidates: e.candidates || [],
     options: e.options || [],
+    batchId: e.batchId || null,
     askedAt: e.askedAt,
     wamid: e.wamid || null,
     customerMessageId: e.customerMessageId || null,
@@ -486,7 +487,7 @@ function candidatesFor(item) {
 
 async function create(
   customerBot,
-  { chatId, item, qty, kind, partNo, reason, customerPhone, photo, audio, docName, about, transcript, customerName, context, customerMessageId, agentThread, botFailed, options },
+  { chatId, item, qty, kind, partNo, reason, customerPhone, photo, audio, docName, about, transcript, customerName, context, customerMessageId, agentThread, botFailed, options, batchId },
 ) {
   // The gate chain handed this to a person - noted for the shadow log only.
   require('../pipeline/shadow').noteHandoff(reason);
@@ -743,6 +744,8 @@ async function create(
     candidates,
     // The parts the bot found and could not choose between (founder, 10 Oct):
     // shown to the helper as buttons to tap, a typed number picks one too.
+    // The order this line belongs to, held until every line is answered (core/partBatch).
+    batchId: batchId || null,
     options: (options || []).filter((o) => o && o.partNo).slice(0, 10).map((o) => ({ partNo: o.partNo, name: o.name || null })),
     timer: null,
     askedAt: Date.now(),
@@ -861,7 +864,7 @@ async function create(
   // "do you deliver to Gurgaon?" answered with "Exact part number bhej
   // dijiye". The specialist is still being waited on either way; the customer
   // simply is not nagged while it happens.
-  if (!NO_FALLBACK.includes(e.reason) && !e.agentThread) {
+  if (!NO_FALLBACK.includes(e.reason) && !e.agentThread && !e.batchId) {
     // last line of defence: a rejected promise inside a timer is unhandled and
     // would crash the process minutes after the message that started it
     e.timer = setTimeout(() => {
@@ -1248,6 +1251,15 @@ async function resolveWithAnswer(e, chosen, source) {
   const teachable = !['VOICE', 'DOCUMENT', 'NOT_A_PART', 'RATE'].includes(e.reason);
   if (source !== 'memory' && teachable) knowledge.learnAlias(e.item, chosen, source || 'helper');
 
+  // PART OF A HELD ORDER (core/partBatch): the phrase is learned by meaning
+  // too, and the customer hears nothing until every line is answered — then
+  // the whole order is searched on the portal and said at once.
+  if (e.batchId) {
+    if (teachable && source !== 'memory') require('./parts').rememberPhrase({ phrase: e.item, partNo: chosen, partName: null, source: source || 'helper' }).catch(() => {});
+    await require('./partBatch').answered(e.customerBot, e, chosen);
+    return true;
+  }
+
   // The AGENT asked this one, and is still waiting mid-conversation. Its
   // thread gets the part number and writes the reply itself; answering from
   // here as well would be the second of two answers to the same person.
@@ -1549,6 +1561,13 @@ async function handleReply(m) {
     return teachFromWords(e, id, answer, { learn: false });
   }
 
+  if (/^(no|nahi|nhi|not available|na)\b/i.test(answer) && e.batchId) {
+    if (!RELAY_REASONS.includes(e.reason)) knowledge.markNotCarried(e.partNo || e.item, 'helper');
+    const r = await require('./partBatch').answered(e.customerBot, e, null);
+    store.log('escalate', `#${id} helper said NOT available (held order)`);
+    await ack(e, `✅ *#${id}* — "${e.partNo || e.item}" not available.${r.left ? ` ${r.left} more question(s) on this order still open.` : ' All answered — the result has gone to ' + prettyPhone(e.customerPhone) + '.'}` + waitingLine());
+    return true;
+  }
   if (/^(no|nahi|nhi|not available|na)\b/i.test(answer)) {
     await e.customerBot.transport.sendToChat(
       e.chatId,
@@ -1624,6 +1643,12 @@ async function handleReply(m) {
   // a part number into silence and had no way to know it had landed, gone to
   // the right customer, or been remembered — so they had no reason to trust it
   // and no way to notice when it broke.
+  if (e.batchId) {
+    const b = require('./partBatch').get(e.batchId);
+    const open = b ? Object.keys(b.waiting).filter((q) => !(b.waiting[q] in b.answers)).length : 0;
+    await ack(e, `✅ *#${id}* — ${chosen} noted.${open ? ` ${open} more question(s) on this order still open.` : ' All answered — the result has gone to ' + prettyPhone(e.customerPhone) + '.'}` + waitingLine());
+    return true;
+  }
   await ack(e, `✅ *#${id} done* — ${chosen} sent to ${prettyPhone(e.customerPhone)}.` + waitingLine());
   return true;
 }

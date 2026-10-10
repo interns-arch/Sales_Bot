@@ -729,6 +729,8 @@ class CustomerBot {
     // A yes/no to an ETA offer (core/advanceOrders) - customer or salesman -
     // is taken before anything else reads it.
     if (await this.answerEtaOffer(m, reply, t)) return true;
+    // Their yes/no to "ETA order?" (core/etaConsent).
+    if (!viaAgent && (await this.answerEtaConsent(m, reply, t))) return true;
     // The agent's HAAN/NAHI to the purchase bot's ETA (core/etaAsk).
     if (!viaAgent && (await this.answerPurchaseEta(m, reply, t))) return true;
 
@@ -7713,6 +7715,17 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
           ),
         );
       }
+      if (offered && offered.consentAsked) {
+        order.status = 'eta-offered';
+        order.approvedBy = who;
+        store.save();
+        return reply(
+          t(
+            `Nothing in ${order.id} is in stock, so nothing was placed now. Whoever placed it has been asked whether to get these ${offered.lines.length} part(s) on ETA; on their yes the list goes to the purchase bot, and the vendor's MRP and days come back for their OK before anything is booked.`,
+            `${order.id} mein abhi kuch stock mein nahi hai, isliye abhi kuch place nahi hua. Order lagane wale se poocha hai ki ye ${offered.lines.length} part ETA pe mangwane hain; unke haan pe list purchase bot ko jayegi, aur vendor ka MRP aur din unke OK ke liye aayega — tabhi book hoga.`,
+          ),
+        );
+      }
       if (offered) {
         order.status = 'eta-offered';
         order.approvedBy = who;
@@ -7989,14 +8002,32 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     order.chatId = order.chatId || m.chatId;
   }
 
-  async offerEta(order, res, so) {
+  async offerEta(order, res, so, opts = {}) {
     // THROUGH THE PURCHASE BOT (founder, 8 Oct): the list goes to ProcureHub
     // (+91 92170 30414) for "in how many days", its answer to the agent, and
     // the agent's HAAN books the advance order (core/etaAsk). The customer is
     // not asked. ADVANCE_VIA_PURCHASE=false goes back to the customer offer.
     if (etaAsk.enabled()) {
+      // ASKED FIRST, SEPARATELY (founder, 10 Oct: "bot always ask for eta
+      // order to agent/customer sepratly (and when agent/customer say yes for
+      // ETA then bot only send msg to purchase bot"). Their yes
+      // (answerEtaConsent) sends it to the purchase bot; opts.consented skips this.
+      if (!opts.consented && order.chatId) {
+        const lines = advanceOrders.notPunched(order, res);
+        if (!lines.length) return null;
+        const rec = require('../core/etaConsent').open(order.chatId, { order, res, so, customerChat: this.customerChatOf(order), lines });
+        const q = require('../core/etaConsent').text(rec, lang.for(order.chatId));
+        try {
+          const id = await this.transport.sendToChat(order.chatId, q);
+          this.recordOutgoing(order.chatId, id, q);
+        } catch (e) {
+          store.log(this.key, `${order.id}: ETA question not sent: ${String((e && e.message) || e).slice(0, 80)}`);
+        }
+        store.log(this.key, `${order.id}: asked ${order.chatId} whether to order ${lines.length} part(s) on ETA`);
+        return { consentAsked: true, lines };
+      }
       try {
-        const a = await etaAsk.ask(this, { order, res, soNumber: so, customerChat: this.customerChatOf(order) });
+        const a = await etaAsk.ask(this, { order, res, soNumber: so, customerChat: opts.customerChat !== undefined ? opts.customerChat : this.customerChatOf(order) });
         return a ? { viaPurchase: true, ask: a } : null;
       } catch (e) {
         const why = String((e && e.message) || e).slice(0, 160);
@@ -8088,6 +8119,38 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
   // reply that is plainly about it: swiped onto the answer we sent, naming
   // "ETA-12", or a bare yes/no while that answer is the last thing we sent
   // them. Anything else goes on to be handled as usual. true when it was one.
+  // THE ANSWER TO "ETA ORDER?" (core/etaConsent), read by the model against
+  // the question; anything that is not a yes or a no goes on as usual and
+  // the question stands. A yes sends the parts to the purchase bot.
+  async answerEtaConsent(m, reply, t) {
+    if (m.isGroup) return false;
+    const ec = require('../core/etaConsent');
+    const rec = ec.get(m.chatId);
+    if (!rec) return false;
+    const said = String(m.body || '').trim();
+    if (!said || said.split(/\s+/).length > 12) return false;
+    const read = await replyReader
+      .readFormReply({ flow: 'ordering out-of-stock parts on ETA', step: YESNO('get these out-of-stock parts on ETA through purchase (a no, or not wanting them, is a no)'), question: ec.text(rec, t), reply: said, phone: store.normPhone(m.from) })
+      .catch(() => null);
+    // No model behind the bot: the same plain yes/no reading an ETA offer uses.
+    const v = !read ? (ai.modelAvailable() ? null : advanceOrders.readReply(said, m.buttonId)) : read.intent === 'answer' ? String(read.value).toLowerCase() : read.intent === 'quit' ? 'no' : null;
+    if (v !== 'yes' && v !== 'no') return false;
+    ec.close(m.chatId);
+    if (v === 'no') {
+      store.log(this.key, `${rec.orderId}: ETA order declined by ${m.from}`);
+      return reply(t('OK — no ETA order for these parts.', 'Theek hai — in parts ka ETA order nahi karenge.'));
+    }
+    const order = store.orders().find((o) => o.id === rec.orderId);
+    if (!order) return reply(t(`${rec.orderId} is no longer here — please send the parts again.`, `${rec.orderId} ab nahi mila — parts dobara bhej dijiye.`));
+    const a = await this.offerEta(order, rec.res, rec.so, { consented: true, customerChat: rec.customerChat });
+    store.log(this.key, `${rec.orderId}: ETA order agreed by ${m.from} — ${a && a.viaPurchase ? 'sent to the purchase bot' : 'not sent'}`);
+    return reply(
+      a && a.viaPurchase
+        ? t(`Sent to purchase (${etaAsk.ref(a.ask)}). Once the vendor confirms, you get each part's MRP and days here for your OK — the advance order is booked only after that.`, `Purchase ko bhej diya (${etaAsk.ref(a.ask)}). Vendor confirm karte hi har part ka MRP aur din yahin aayega, aapke OK ke baad hi advance order book hoga.`)
+        : t('Sorry — it could not be sent to purchase just now. The Sales Head has been told.', 'Maaf kijiye — abhi purchase ko nahi bhej paya. Sales Head ko bata diya hai.'),
+    );
+  }
+
   async answerPurchaseEta(m, reply, t) {
     if (m.isGroup) return false;
     const open = etaAsk.awaiting(m.from);
@@ -8738,7 +8801,12 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     // learned (escalation.resolveWithAnswer: the alias and the vector store).
     const unsure = listChoices.map((c) => ({ asked: c.asked, qty: c.qty, options: c.top, reason: 'AMBIGUOUS' }));
     for (const r of nfRows) unsure.push({ asked: r.asked, qty: (notFound.find((l) => (l.requested || l.partNo || l.item) === r.asked) || {}).qty || 1, options: (r.near || []).map((n) => ({ partNo: n.partNo, name: n.name || null })), reason: 'NOT_IN_CATALOGUE' });
-    if (unsure.length) {
+    // The second run, once he has answered everything (core/partBatch), asks nobody.
+    if (unsure.length && !opts.fromBatch) {
+      // THE WHOLE ORDER WAITS FOR HIM (founder, 10 Oct: "untill sir not reply
+      // bot don't send available stock"): nothing of it is said or carted
+      // until every question is answered; then it is run again as one.
+      const batchId = require('../core/partBatch').open(m, requestedLines, heading, opts);
       const inquiry = this.inquiryOnly(m.from, m.chatId) && !(salesOrder.isSalesPerson(m.from) && !salesOrder.activeCustomer(m.chatId));
       const sent = [];
       for (const u of unsure) {
@@ -8754,18 +8822,25 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
             customerPhone: m.from,
             customerName: m.profileName || null,
             context: (m.body || '').slice(0, 400),
+            batchId,
           })
           .catch((e) => {
             store.log(this.key, `"${u.asked}": could not ask Prateek Sir: ${String((e && e.message) || e).slice(0, 80)}`);
             return null;
           });
-        if (asked !== null) sent.push(`${u.asked}${u.qty > 1 ? ' x' + u.qty : ''}`);
+        if (typeof asked === 'number') {
+          require('../core/partBatch').add(batchId, asked, u.asked);
+          sent.push(`${u.asked}${u.qty > 1 ? ' x' + u.qty : ''}`);
+        }
       }
+      require('../core/partBatch').drop(batchId);
       if (sent.length) {
         store.log(this.key, `${sent.length} line(s) sent to Prateek Sir to choose: ${sent.join(', ').slice(0, 160)}`);
-        firstQuestion = t(
-          `❓ Checking ${sent.length === 1 ? 'this part' : 'these ' + sent.length + ' parts'} with Prateek Sir — added to the cart and told here as soon as he confirms:\n${sent.map((x) => '• ' + x).join('\n')}`,
-          `❓ ${sent.length === 1 ? 'Ye part' : 'Ye ' + sent.length + ' part'} Prateek Sir se confirm kar raha hoon — confirm hote hi cart mein add karke yahin bata dunga:\n${sent.map((x) => '• ' + x).join('\n')}`,
+        return reply(
+          t(
+            `❓ ${sent.length === 1 ? 'This part needs' : 'These ' + sent.length + ' parts need'} Prateek Sir's confirmation:\n${sent.map((x) => '• ' + x).join('\n')}\n\nAs soon as he confirms, the whole order is checked on the portal and you get the full result — in stock, on order (ETA) and not available.`,
+            `❓ ${sent.length === 1 ? 'Ye part' : 'Ye ' + sent.length + ' part'} Prateek Sir se confirm kar raha hoon:\n${sent.map((x) => '• ' + x).join('\n')}\n\nUnke confirm karte hi poora order portal pe check karke result bhejunga — stock mein, on order (ETA) aur jo available nahi hai.`,
+          ),
         );
       }
     }

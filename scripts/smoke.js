@@ -6519,6 +6519,12 @@ async function main() {
         await customer.decideOrder({ from: '919999492550', chatId: 'sim-919999492550' }, { requestId: d71e.id, yes: true }, async () => {}, (en) => en);
         orders.confirm = stockWas71b;
         customer.isOperator = opWas71b;
+        // Founder, 10 Oct: asked first, separately — only their yes goes to the purchase bot.
+        const q71b = toChat71b(AC71b);
+        check('the agent is asked separately whether to get the out-of-stock parts on ETA', q71b.includes('ETA order?') && q71b.includes('JJ-1') && q71b.includes('KK-2'), q71b);
+        check('...and the purchase bot is not asked before their yes', !calls71b.some((c) => c.method === 'POST' && c.p === '/api/advance-orders'));
+        customer.transport.outbox.length = 0;
+        await customer.transport.injectIncoming({ id: 'wamid.s71b-eta', from: A71b, chatId: AC71b, isGroup: false, body: 'haan', hasMedia: false, mediaType: 'chat' });
         const create71b = calls71b.find((c) => c.method === 'POST' && c.p === '/api/advance-orders');
         check('the parts not in stock go to the purchase bot (ProcureHub), for that customer', Boolean(create71b) && create71b.body.lines.map((l) => l.part_number).join(',') === 'JJ-1,KK-2' && create71b.body.external_ref === d71e.id + '-ADV' && create71b.body.customer.portal_id === 347, JSON.stringify(create71b && create71b.body));
         check('...not the part that was punched', create71b && !/AA-1/.test(JSON.stringify(create71b.body.lines)));
@@ -6568,7 +6574,9 @@ async function main() {
         await customer.decideOrder({ from: '919999492550', chatId: 'sim-919999492550' }, { requestId: d71f.id, yes: true }, async (x) => { decided71b = x; }, (en) => en);
         orders.confirm = stockWas71b;
         customer.isOperator = opWas71b;
-        check('with nothing in stock, the approver hears the list went to the purchase bot', /purchase bot/i.test(decided71b) && /ETA-502/.test(decided71b), decided71b);
+        check('with nothing in stock, the approver hears whoever placed it was asked about ETA', /asked whether to get these 1 part/.test(decided71b), decided71b);
+        await customer.transport.injectIncoming({ id: 'wamid.s71b-eta2', from: A71b, chatId: AC71b, isGroup: false, body: 'haan', hasMedia: false, mediaType: 'chat' });
+        check('...and their yes sends it to the purchase bot', calls71b.filter((c) => c.method === 'POST' && c.p === '/api/advance-orders').length === 2);
         const ph502 = phOrders71b.get('502');
         ph502.status = 'quoted';
         ph502.lines[0] = { ...ph502.lines[0], status: 'available', tat_days: 7, available_qty: 2 };
@@ -10370,9 +10378,15 @@ async function main() {
       check('...as a question with a numbered button for each option', ask && ask.choices.length === 2 && ask.choices[0].title === '1. 55311M76G31' && /^#\d+ 55311M76G21$/.test(ask.choices[1].id), ask && ask.choices);
       customer.transport.outbox.length = 0;
       await customer.transport.injectIncoming({ from: config.escalationNumber, chatId: 'sim-' + config.escalationNumber, isGroup: false, body: ask.choices[1].id, buttonId: ask.choices[1].id, mediaType: 'interactive' });
+      check('one answer is not enough — nothing is said to them yet', !orders.findDraft('sim-' + P) || !orders.findDraft('sim-' + P).lines.some((l) => l.partNo === '55311M76G21'));
+      const ask2 = choicesSent.filter((o) => o.text.includes('_"12620M86J20"_')).pop();
+      const id2 = (ask2.text.match(/\*#(\d+)\*/) || [])[1];
+      customer.transport.outbox.length = 0;
+      await customer.transport.injectIncoming({ from: config.escalationNumber, chatId: 'sim-' + config.escalationNumber, isGroup: false, body: '#' + id2 + ' no', mediaType: 'chat' });
+      const result = customer.transport.outbox.filter((o) => o.to === 'sim-' + P || o.to === P).map((o) => o.text || '').join('\n');
       const d = orders.findDraft('sim-' + P);
-      check('his tap puts that part in their cart', d && d.lines.some((l) => l.partNo === '55311M76G21'), JSON.stringify(d && d.lines.map((l) => l.partNo)));
-      check('...is said in their chat', /55311M76G21/.test(sent(customer)));
+      check('his last answer brings the whole order, searched again: his pick in the cart', d && d.lines.some((l) => l.partNo === '55311M76G21') && d.lines.some((l) => l.partNo === '12911M74L00'), JSON.stringify(d && d.lines.map((l) => l.partNo)));
+      check('...said in their chat with what he said is not available', /55311M76G21/.test(result) && /Not available|Available nahi/.test(result) && /12620M86J20/.test(result), result);
       check('...and is learned for next time', knowledge.lookupAlias('76G-Disc Rotor') === '55311M76G21');
       check('the one-by-one queue is not used any more', !cq.get('sim-' + P));
       check('"sab 1st" takes the first option for all the rest', (cq.start('x123', [{ asked: 'a', top: [{ partNo: 'A1' }, { partNo: 'A2' }] }, { asked: 'b', top: [{ partNo: 'B1' }] }]), cq.settle('x123', cq.read('x123', 'sab 1st')).map((p) => p.partNo).join(',') === 'A1,B1'));
@@ -10666,11 +10680,13 @@ async function main() {
       await say('Testwala Motors ka SO bana do' + String.fromCharCode(10) + '45201M76T01 1');
       await say('haan');
       markAsked('sim-' + S);
+      const asked = await say('haan');
+      check('the salesman is asked separately whether to get the out-of-stock part on ETA', /ETA order\?/.test(asked) && /45201M76T01/.test(asked) && !calls.some((c) => c.method === 'POST' && c.p === '/api/advance-orders'), asked);
       const out = await say('haan');
       const create = calls.find((c) => c.method === 'POST' && c.p === '/api/advance-orders');
       check('the out-of-stock part goes to the purchase bot (ProcureHub) for an ETA', Boolean(create) && create.body.lines.some((l) => /45201M76T01/i.test(l.part_number)), JSON.stringify(calls.map((c) => c.p)) + ' || ' + out);
       const toS = customer.transport.outbox.filter((o) => String(o.to).includes(S)).map((o) => o.text || '').join(String.fromCharCode(10));
-      check('...the salesman is told no SO was made, and that the purchase bot was asked — in HIS chat, not the escalation number', /SO nahi banaya|no SO was made/.test(toS) && /Purchase bot|purchase bot/.test(toS) && !customer.transport.outbox.some((o) => /917004130460/.test(String(o.to)) && /Purchase bot/i.test(o.text || '')), toS);
+      check('...the salesman is told it went to purchase — in HIS chat, not the escalation number', /Purchase ko bhej diya|Sent to purchase/.test(toS) && !customer.transport.outbox.some((o) => /917004130460/.test(String(o.to)) && /Purchase bot/i.test(o.text || '')), toS);
     } finally {
       ph._setMock(null);
       config.dealerPortal.confirmEnabled = wasOn;

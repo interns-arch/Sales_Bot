@@ -122,6 +122,65 @@ const changeQuantity = forChosen(cart.changeQuantity);
 const removeFromOrder = forChosen(cart.removeFromOrder);
 const cancelOrder = forChosen(cart.cancelOrder);
 
+// LESS DISCOUNT ON A PART, FOR THIS ORDER (founder, 10 Oct: "add a feature
+// agent can reduce the discount on part while punching order"). Only DOWN from
+// what the cart line carries — a higher % is a discount request and goes to
+// approval (request_discount). Kept on the line (discountCap), so the punch
+// sends it in place of the customer's rule (dealerPortal.discountForPunch).
+const reduceDiscount = tool(
+  async ({ partNo, percent, salePrice }, config) => {
+    const c = cfgOf(config);
+    const customer = c.chatId ? salesOrder.activeCustomer(c.chatId) : null;
+    if (!customer) return JSON.stringify({ error: 'no customer is chosen yet — find_customer, then use_customer' });
+    const order = orders.findDraft(c.chatId);
+    if (!order || !order.lines.length) return JSON.stringify({ error: 'the cart is empty' });
+    const norm = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const line = order.lines.find((l) => norm(l.partNo || l.item) === norm(partNo));
+    if (!line) return JSON.stringify({ error: `${partNo} is not in the cart`, inCart: order.lines.map((l) => l.partNo || l.item) });
+    const mrp = Number(line.mrp) || 0;
+    const now = Number(line.discountPercent) || 0;
+    let pct = percent;
+    if (pct == null && salePrice != null) {
+      if (!mrp) return JSON.stringify({ error: `${line.partNo || line.item} has no MRP here — give the discount as a %` });
+      pct = Math.round((1 - Number(salePrice) / mrp) * 10000) / 100;
+    }
+    pct = Number(pct);
+    if (!Number.isFinite(pct) || pct < 0) return JSON.stringify({ error: 'give the new discount as a % (0 or more), or the sale price per piece' });
+    if (pct >= now) {
+      return JSON.stringify({
+        changed: false,
+        currentPercent: now,
+        why: pct === now ? 'that is already the discount on this part' : `this can only LOWER the discount (it is ${now}% now); a higher discount is a request for approval — request_discount`,
+      });
+    }
+    const round2 = (v) => Math.round(v * 100) / 100;
+    line.discountCap = pct;
+    line.discountPercent = pct;
+    if (mrp) line.rate = line.price = round2(mrp * (1 - pct / 100));
+    store.save();
+    store.log('staff-tools', `${c.chatId}: reduce_discount ${order.id} ${line.partNo || line.item} ${now}% -> ${pct}%`);
+    return JSON.stringify({
+      changed: true,
+      partNo: line.partNo || line.item,
+      from: now + '%',
+      to: pct + '%',
+      pricePerPiece: line.rate != null ? 'Rs.' + line.rate : null,
+      mrp: mrp ? 'Rs.' + mrp : null,
+      note: 'only for this order — the customer\'s discount rule is unchanged. Show the cart line with the new price.',
+    });
+  },
+  {
+    name: 'reduce_discount',
+    description:
+      'Give LESS discount on one part in the chosen customer\'s cart, for this order only — "is part pe 10% hi lagao", "ye 180 mein do". The new % (or the sale price per piece) must be lower than the discount the line has now; it is used when the order is punched instead of the customer\'s discount rule. A HIGHER discount is never this — that is request_discount, for approval.',
+    schema: z.object({
+      partNo: z.string().describe('the part in the cart'),
+      percent: z.number().optional().describe('the new, lower discount %'),
+      salePrice: z.number().optional().describe('or: the price per piece to sell at (MRP minus the new discount)'),
+    }),
+  },
+);
+
 // What the punch left out — not in stock, or the rest of a short line — read
 // off the cart after it (core/orders keeps each line's stock on it).
 function leftOut(order) {
@@ -575,6 +634,6 @@ const bulkDiscountTool = tool(
   },
 );
 
-const TOOLS = [findCustomer, useCustomer, showCart, addToOrder, changeQuantity, removeFromOrder, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, requestDiscount, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
+const TOOLS = [findCustomer, useCustomer, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, requestDiscount, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
 
 module.exports = { TOOLS, findCustomer, useCustomer, placeOrder, _found: found, _leftOut: leftOut };

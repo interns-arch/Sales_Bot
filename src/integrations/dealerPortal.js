@@ -882,13 +882,28 @@ async function discountForPunch(order) {
     if (!rule) {
       const theirs = rules.filter((r) => Number(r.dealer_id) === Number(dealerId));
       if (theirs.length) store.log('portal', `${order.id}: no discount at punch on ${partNo} (brand "${raw.brand || l.brand || '-'}") — dealer ${dealerId} has ${theirs.length} rule(s)`);
-      return l;
+      if (l.discountCap == null) return l;
     }
-    const pct = Number(rule.discount_value);
+    // THE AGENT'S LOWER % (founder, 10 Oct: "agent can reduce the discount on
+    // part while punching order"; agent/tools/staffOrders reduce_discount).
+    // Only ever lower than the rule — a higher % goes through request_discount
+    // and its approval — and the portal is told it is an override, not the
+    // rule's own figure.
+    const rulePct = rule ? Number(rule.discount_value) : Number(raw.discount_percent) || Number(l.discountPercent) || 0;
+    const cap = l.discountCap != null && Number.isFinite(Number(l.discountCap)) ? Number(l.discountCap) : null;
+    const pct = cap !== null && cap < rulePct ? cap : rulePct;
+    // No rule, and the agent's figure is not lower: the line goes as it was.
+    if (!rule && pct === rulePct) return l;
     const mrp = Number(raw.mrp) || Number(l.mrp) || 0;
     raw.part_no = partNo;
     raw.discount_percent = pct;
-    raw.discount_rule = { id: rule.rule_id || rule.id || null, name: rule.rule_name || null };
+    if (rule && pct === rulePct) raw.discount_rule = { id: rule.rule_id || rule.id || null, name: rule.rule_name || null };
+    else {
+      delete raw.discount_rule;
+      delete raw.discount_rule_id;
+      raw.admin_discount_override_percent = pct;
+      store.log('portal', `${order.id}: ${partNo} at ${pct}% — the agent reduced it from ${rulePct}%`);
+    }
     if (mrp) {
       raw.mrp = mrp;
       raw.price = round2(mrp * (1 - pct / 100));

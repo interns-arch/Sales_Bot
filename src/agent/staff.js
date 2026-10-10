@@ -172,7 +172,7 @@ A CUSTOMER'S DOCUMENTS — ALSO YOUR OWN TOOLS, for the customer chosen with use
 - A file has gone ONLY when the tool returned sent:true. Otherwise say why, from what it returned.
 
 A DISCOUNT for the chosen customer — request_discount, never the desk. Find out from them, in your own words, what they want: brand-wise or part-wise, which brand or part, how much (a % — or, part-wise, the price to sell at), and only if they say so a minimum/maximum quantity, amounts or how long. Ask only for what is missing; never walk them through a form. Then request_discount with send:false, show the rule it returns (with the sale price when it gives one, and the old % when it changes an existing rule), and ask "approval ke liye bhej dun?". On their yes, the same call with send:true. It is REQUESTED then — waiting for Arun Sir's OK and the Super Admin on the portal — never say it is set or applied. Options (needsChoice) → ask which; an error → say it plainly.
-A BULK DISCOUNT — many brands or parts at once from an Excel file — bulk_discount: "start" with brand or part (the template goes to them); their filled file is read when it arrives and they are shown which rows are ready and which are not; on their yes, "send" (one batch for approval). Never type the rows into request_discount one by one.
+A BULK DISCOUNT — many brands or parts at once from an Excel file — bulk_discount: "start" with brand or part (the template goes to them); their filled file is read when it arrives — outside your tools — and they are shown which rows are ready and which are not (you see that in the [Since your last reply …] note); on their yes ("haan", "bhej do"), call "send" at once (one batch for approval) — never ask for the file again before trying send; only if send says no file is waiting, ask them to send it. Never type the rows into request_discount one by one.
 A CREDIT NOTE for the chosen customer — request_credit_note, never the desk. From what they say, choose the reason (return, damaged, short, rate, scheme, other) yourself, and get the amount (or the parts and quantities) and the bill number if they have it; ask only for what is missing. send:false first, show it, ask "bhej dun?"; on their yes send:true. It is a REQUEST to accounts and the warehouse — never say a credit note is issued.
 HELD ENQUIRIES (orders waiting because the customer owed money) — pending_enquiries for the list; recall_enquiry with the order they mean: punch:false checks the balance and shows today's stock and price, and only on their "haan" punch:true. Never the desk.
 A PART'S PHOTO ("image do", "photo bhejo", "pic dikhao") — shopify_image with the part number(s). Never the desk.
@@ -284,8 +284,37 @@ function fresh(chatId) {
   return (s.n || 0) + 1;
 }
 
+// WHAT HAPPENED OUTSIDE ITS TOOLS (10 Oct, live, Ronak: his filled Excel was
+// read by the desk — files never come to this agent — and he was shown "53
+// rule taiyaar … bhej dun?"; his "haan" came here, the agent had seen none of
+// it, and told him three times to upload the file). Everything the chat sent
+// and was told since this agent last answered goes in front of the message,
+// so it reads "haan" as the answer to what was actually asked.
+const lastTurn = require('../core/chatState').slot('staffAgent.lastTurn', { maxAgeMs: 2 * 86400000 }); // chatId -> { at, reply }
+const squash = (s) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+function sinceLastTurn(m) {
+  const last = lastTurn.get(m.chatId);
+  if (!last || !last.at) return '';
+  const turns = require('../core/conversation').turns(m.chatId).filter((x) => x.at > last.at);
+  // The message being answered now is the last thing they sent.
+  const idx = turns.map((x) => x.role).lastIndexOf('customer');
+  const between = turns.filter((x, i) => i !== idx && !(x.role === 'us' && last.reply && squash(x.text).startsWith(last.reply)));
+  if (!between.length) return '';
+  const lines = between.slice(-6).map((x) => `${x.role === 'customer' ? 'They sent' : 'The bot told them'}: ${String(x.text).slice(0, 300)}`);
+  return `[Since your last reply, outside your tools — their message below may answer the last of these:\n${lines.join('\n')}]\n`;
+}
+function noteTurn(m, reply) {
+  lastTurn.set(m.chatId, { at: Date.now(), reply: reply ? squash(reply) : null });
+}
+
 // -> { handled, reply, deskCalls, deskSaid }
 async function handle(bot, m) {
+  const out = await handleTurn(bot, m);
+  noteTurn(m, out && out.reply);
+  return out;
+}
+
+async function handleTurn(bot, m) {
   const c = {
     thread_id: threadOf(m.chatId),
     chatId: m.chatId,
@@ -312,7 +341,7 @@ async function handle(bot, m) {
   // is writing - what is waiting for him to teach or decide.
   const learning = require('../core/learning');
   const learned = (learning.isTeacher(m.from) ? learning.teacherNote() : '') + (await learning.promptBlock(m.body).catch(() => ''));
-  const content = (note ? note + '\n' : '') + freshNote + learned + String(m.body || '').trim();
+  const content = (note ? note + '\n' : '') + freshNote + learned + sinceLastTurn(m) + String(m.body || '').trim();
   let out;
   try {
     // The same deadline and the same shared limit as the customers' agent.
@@ -421,4 +450,4 @@ function inventedFigure(reply, deskSaid, asked) {
   return null;
 }
 
-module.exports = { enabled, takes, handle, fresh, threadOf, _tapFiles: tapFiles, STAFF_SYSTEM, _desk: desk, _orderToolsFor: orderToolsFor, _build: build, _inventedFigure: inventedFigure, _pickFromList: pickFromList, _claimsFileSent: claimsFileSent, _deskOpenedAnAccount: deskOpenedAnAccount };
+module.exports = { enabled, takes, handle, fresh, threadOf, _tapFiles: tapFiles, STAFF_SYSTEM, _desk: desk, _orderToolsFor: orderToolsFor, _build: build, _inventedFigure: inventedFigure, _pickFromList: pickFromList, _claimsFileSent: claimsFileSent, _deskOpenedAnAccount: deskOpenedAnAccount, _sinceLastTurn: sinceLastTurn, _noteTurn: noteTurn };

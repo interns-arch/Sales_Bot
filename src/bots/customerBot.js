@@ -3357,11 +3357,21 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     }
     form.step = 'confirm';
     creditNotes.saveForm(m.chatId, form);
-    return reply(creditNotes.summary(form, t) + '\n\n' + this.creditNoteSendAsk(t));
+    return reply(creditNotes.summary(form, t) + '\n\n' + (await this.creditNoteSendAsk(t, form)));
   }
 
-  creditNoteSendAsk(t) {
-    const names = creditNotes.recipients().map((r) => r.name).join(', ');
+  // The customer's home branch, read once from the portal: a Mansarovar
+  // customer's request goes to the Mansarovar team too (creditNotes.recipients).
+  async creditNoteBranch(f) {
+    const c = f && f.customer;
+    if (!c || !c.accountId || c.homeBranch !== undefined) return;
+    const b = await portal.homeBranchOf(c.accountId, c.name).catch(() => null);
+    c.homeBranch = b ? b.id : null;
+  }
+
+  async creditNoteSendAsk(t, f = null) {
+    await this.creditNoteBranch(f);
+    const names = creditNotes.recipients(f).map((r) => r.name).join(', ');
     return t(`Send it to ${names}? (yes / no)`, `${names} ko bhej dun? (haan / nahi)`);
   }
 
@@ -3408,14 +3418,14 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         f.options = null;
         f.step = 'confirm';
         creditNotes.saveForm(m.chatId, f);
-        return reply(creditNotes.summary(f, t) + '\n\n' + this.creditNoteSendAsk(t));
+        return reply(creditNotes.summary(f, t) + '\n\n' + (await this.creditNoteSendAsk(t, f)));
       }
       if (/^(haan|han|ha|haa|yes|y|ok|okay|ji|bhej\s*do|send)\b/i.test(text)) return this.submitCreditNote(m, f, reply, t);
       if (/^(nahi|nhi|no|n|cancel)\b/i.test(text)) {
         creditNotes.dropForm(m.chatId);
         return reply(t('Okay — not sent.', 'Theek hai — nahi bheja.'));
       }
-      return reply(this.creditNoteSendAsk(t));
+      return reply(await this.creditNoteSendAsk(t, f));
     }
     if (f.step === 'customer') {
       if (f.options && /^\d{1,2}$/.test(text) && f.options[Number(text) - 1]) {
@@ -3443,7 +3453,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       f.amount = text.slice(0, 200);
       f.step = 'confirm';
       creditNotes.saveForm(m.chatId, f);
-      return reply(creditNotes.summary(f, t) + '\n\n' + this.creditNoteSendAsk(t));
+      return reply(creditNotes.summary(f, t) + '\n\n' + (await this.creditNoteSendAsk(t, f)));
     } else if (f.step === 'confirm') {
       if (/^(haan|han|ha|haa|yes|y|ok|okay|ji|bhej\s*do|send)\b/i.test(text)) return this.submitCreditNote(m, f, reply, t);
       if (/^(nahi|nhi|no|n|cancel)\b/i.test(text)) {
@@ -3464,6 +3474,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     } catch (_) {
       agentName = null;
     }
+    await this.creditNoteBranch(f);
     const req = creditNotes.file(f, { phone: store.normPhone(m.from), name: agentName, chatId: m.chatId });
     approvalLog.record({
       kind: 'creditNote',
@@ -3476,14 +3487,14 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       voice: req.hasVoice || undefined,
     });
     let reached = 0;
-    for (const r of creditNotes.recipients()) {
+    for (const r of creditNotes.recipients(req)) {
       if (await this.sendCreditNoteMsg(req, r.phone, creditNotes.requestText(req, r.role), true, req.hasVoice)) reached++;
     }
     // The recording is kept only while somebody still has to be sent it.
     if (!(req.pendingMsgs || []).some((x) => x.withVoice)) req.voice = null;
     creditNotes.put(req);
-    const names = creditNotes.recipients().map((r) => r.name).join(', ');
-    store.log(this.key, `${req.id} sent to ${reached}/${creditNotes.recipients().length}: ${names}`);
+    const names = creditNotes.recipients(req).map((r) => r.name).join(', ');
+    store.log(this.key, `${req.id} sent to ${reached}/${creditNotes.recipients(req).length}: ${names}`);
     return reply(
       reached
         ? t(`${req.id} sent to ${names}. Their answer comes back here.`, `${req.id} ${names} ko bhej diya. Unka jawab yahin aayega.`)
@@ -3525,7 +3536,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   // One recipient's copy of a request, for the dashboard's step list.
   trackCreditNoteCopy(req, to, event, ids = [], why = null) {
     const p = store.normPhone(to);
-    const r = creditNotes.recipients().find((x) => x.phone === p);
+    const r = creditNotes.recipients(req).find((x) => x.phone === p);
     try {
       const dw = require('../core/deliveryWatch');
       for (const id of ids) if (id) dw.track(id, { ref: 'notice:cn:' + req.id, to: p });
@@ -3571,7 +3582,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   async decideCreditNote(req, d, p, reply, t) {
     const who = creditNotes.nameOf(p);
     const c = req.customer.name;
-    const others = creditNotes.recipients().filter((r) => r.phone !== p);
+    const others = creditNotes.recipients(req).filter((r) => r.phone !== p);
     const tellAgent = (text) => this.sendCreditNoteMsg(req, req.agent.phone, text);
     if (d.kind === 'ok' || d.kind === 'no') {
       if (!creditNotes.isApprover(p)) {

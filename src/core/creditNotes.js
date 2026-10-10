@@ -45,7 +45,10 @@ const needsApproval = () => Object.keys(approvers()).length > 0;
 // (Anurag, Sunny)").
 const accounts = () => ({ ...((config.payments && config.payments.accountants) || {}), ...(config.creditNoteAccounts || {}) });
 const warehouse = () => config.creditNoteWarehouse || {};
-function recipients() {
+// req (or the form): a Mansarovar customer's request also goes to the
+// Mansarovar team (config.creditNoteMansarovar), told like the warehouse.
+const MANSAROVAR = 1078;
+function recipients(req = null) {
   const out = new Map();
   const add = (o, role) => {
     for (const [p, n] of Object.entries(o)) if (!out.has(store.normPhone(p))) out.set(store.normPhone(p), { phone: store.normPhone(p), name: n, role });
@@ -53,6 +56,7 @@ function recipients() {
   add(approvers(), 'approver');
   add(accounts(), 'accounts');
   add(warehouse(), 'warehouse');
+  if (req && req.customer && Number(req.customer.homeBranch) === MANSAROVAR) add(config.creditNoteMansarovar || {}, 'branch');
   return [...out.values()];
 }
 const isApprover = (phone) => Object.keys(approvers()).map(store.normPhone).includes(store.normPhone(phone));
@@ -238,8 +242,8 @@ function requestText(req, role = null) {
       ? ['*Request:* voice note from the agent — next message ⬇️', req.transcript ? `(What it says: "${String(req.transcript).slice(0, 600)}")` : '(It could not be transcribed — please listen to it.)']
       : [`*Request (agent's own words):*`, `"${String(req.request || '').slice(0, 1200)}"`];
   const action =
-    role === 'warehouse'
-      ? ['', 'For your information — the goods for this credit note may come back to the warehouse.']
+    role === 'warehouse' || role === 'branch'
+      ? ['', 'For your information — the goods for this credit note may come back to the warehouse.' + (role === 'branch' ? ' (Home branch: Mansarovar.)' : '')]
       : role === 'accounts'
         ? ['', needsApproval() ? `Once it is approved (OK ${req.id}) and made in Odoo, reply *done ${req.id} <CN number>*.` : `Make it in Odoo, then reply *done ${req.id} <CN number>*.`]
         : role === 'approver'

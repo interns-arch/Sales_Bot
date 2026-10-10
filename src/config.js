@@ -303,6 +303,10 @@ const config = {
   // credit note"): the accounts team makes it and replies "done" with no OK
   // first. Numbers here bring back the approval step for them.
   creditNoteApprovers: nameMap(process.env.CREDIT_NOTE_APPROVERS || ''),
+  // A customer whose home branch is Mansarovar: the request goes to Surender ji
+  // too (founder, 10 Oct: "in credit note if customer has home branch
+  // mansarover then bot send the credit note request to surender ji").
+  creditNoteMansarovar: nameMap(process.env.CREDIT_NOTE_MANSAROVAR || '918741835695:Surender'),
   outstandingReportTime: (process.env.OUTSTANDING_REPORT_TIME || '09:00').trim(),
   outstandingReportTo: nameMap(process.env.OUTSTANDING_REPORT_TO || '919999492550:Prateek Sir,919773900582:Arun Sir'),
   // Payment reminders, two days before the collection date (core/collectionReminders).

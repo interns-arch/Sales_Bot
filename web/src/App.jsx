@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { LayoutDashboard, MessagesSquare, LogOut, Moon, Sun, Monitor, Cpu } from 'lucide-react';
+import { LayoutDashboard, MessagesSquare, LogOut, Moon, Sun, Monitor, Cpu, ShoppingCart } from 'lucide-react';
 import { cn, store } from '@/lib/utils';
 import Dashboard from '@/pages/Dashboard.jsx';
 import Console from '@/pages/Console.jsx';
@@ -9,6 +9,10 @@ import LlmUsage from '@/pages/LlmUsage.jsx';
 // One app, two screens: /dashboard (the team's numbers, key-protected) and the
 // console at / (chats and bot tools, behind the sign-in). The server sends the
 // same page for both; the address decides which one shows.
+// The purchase bot (ProcureHub) is its own app on its own port: its tab opens
+// it in a new browser tab (founder, 10 Oct).
+const PURCHASE_BOT_URL = 'http://52.66.83.8:4008';
+
 const screenOf = (p) => (/^\/dashboard\/llm/.test(p) ? 'llm' : /^\/dashboard/.test(p) ? 'dashboard' : 'console');
 
 function useTheme() {
@@ -35,6 +39,7 @@ export default function App() {
   // The console needs the sign-in cookie; the dashboard can open with its key
   // alone, so moving to the console from it is a full load through the gate.
   const go = (to) => {
+    if (to === 'purchase') return void window.open(PURCHASE_BOT_URL, '_blank', 'noopener');
     if (to === screen) return;
     if (to === 'console') return void (location.href = '/');
     history.pushState(null, '', to === 'llm' ? '/dashboard/llm' : '/dashboard');
@@ -58,6 +63,7 @@ export default function App() {
             {[
               ['dashboard', 'Dashboard', LayoutDashboard],
               ['console', 'Console', MessagesSquare],
+              ['purchase', 'Purchase bot', ShoppingCart],
               ['llm', 'LLM usage', Cpu],
             ].map(([k, label, Icon]) => (
               <button

@@ -2575,7 +2575,7 @@ module.exports = {
     // agent whose portal login we hold -> it is punched as him, by his user.
     const on = await punchIdentity(order);
     const body = buildConfirmRequest({ ...priced, punchUserId: on.userId });
-    const data = await api('POST', dp.confirmPath, body, true, on.as);
+    const data = await api('POST', dp.confirmPath, body, true, on.as, dp.punchTimeoutMs || 300000);
     const result = readConfirmResponse(data);
     store.log('portal', `sales order punched: ${result.soNumber}${on.as === 'sales' ? '' : ' on ' + on.as.replace('staff:', '') + "'s own login"}`);
     // A discount sent and not kept: said once, per part, so it is not found
@@ -2610,7 +2610,7 @@ module.exports = {
     // On the agent's own login too, when the booking came from his number.
     const on = await punchIdentity(adv);
     if (on.userId) body.user_id = on.userId;
-    const data = await api('POST', dp.confirmPath, body, true, on.as);
+    const data = await api('POST', dp.confirmPath, body, true, on.as, dp.punchTimeoutMs || 300000);
     const result = readConfirmResponse(data);
     store.log('portal', `advance order placed: ${result.soNumber} (unallocated ${result.unallocatedOrderId || '-'})`);
     return result;

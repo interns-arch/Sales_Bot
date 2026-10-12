@@ -155,6 +155,57 @@ function staffLoginFor(phone) {
   return (dp.staffLogins || {})[p] || null;
 }
 
+// THE AGENT'S PORTAL LOGIN, for a new account's sales representative (founder,
+// 12 Oct: "add all agents login on server"). In order:
+//   1. the login the bot holds for the number he wrote from
+//      (DEALER_PORTAL_STAFF_LOGINS) — exact;
+//   2. his name against the portal's own list of valid sales agents
+//      (GET /users/customer/sales-agent-options, 63 logins on 12 Oct): the
+//      login that is his name exactly ("Shubham Kumar" -> shubham_kumar),
+//      else the ONE login holding every word of it ("NK Jain" -> nk_jain,
+//      "Nirmal" -> nirmal_sales, "Alam" -> ALAM123); two such, no guess;
+//   3. null — the field is left off rather than refused.
+// The list is read once per 6 hours (it answers slowly, ~60 s).
+let repOptions = { at: 0, list: null, loading: null };
+async function salesAgentOptions() {
+  if (repOptions.list && Date.now() - repOptions.at < 6 * 60 * 60 * 1000) return repOptions.list;
+  if (repOptions.loading) return repOptions.loading;
+  repOptions.loading = (async () => {
+    try {
+      const d = await api('GET', '/users/customer/sales-agent-options', null, true, 'admin', 120000);
+      const list = (Array.isArray(d) ? d : (d && (d.items || d.data || d.options)) || []).map((x) => String(typeof x === 'object' && x ? x.username || x.login || '' : x || '').trim()).filter(Boolean);
+      repOptions = { at: Date.now(), list, loading: null };
+      return list;
+    } catch (e) {
+      store.log('portal', 'sales-agent options not read: ' + String((e && e.message) || e).slice(0, 100));
+      repOptions.loading = null;
+      return repOptions.list || [];
+    }
+  })();
+  return repOptions.loading;
+}
+const repWords = (s) => String(s || '').toLowerCase().split(/[^a-z0-9]+|(?<=[a-z])(?=\d)|(?<=\d)(?=[a-z])/).filter(Boolean);
+function matchRepLogin(name, options) {
+  const want = repWords(name).filter((w) => !/^(sir|ji|mr)$/.test(w));
+  if (!want.length) return null;
+  const exact = options.filter((u) => repWords(u).join(' ') === want.join(' '));
+  if (exact.length === 1) return exact[0];
+  const all = options.filter((u) => {
+    const have = new Set(repWords(u));
+    return want.every((w) => have.has(w));
+  });
+  return all.length === 1 ? all[0] : null;
+}
+async function salesRepLogin(phone, name) {
+  if (!phone && !name) return null;
+  const own = staffLoginFor(phone);
+  if (own && own.username) return own.username;
+  if (!name || isMock()) return null;
+  const hit = matchRepLogin(name, await salesAgentOptions());
+  store.log('portal', `sales representative for "${name}": ${hit || 'no single portal login matches — left off'}`);
+  return hit;
+}
+
 // The identity an order from this number is punched on: that agent's own
 // login when he has one, else 'sales' — the shared account, as before.
 function punchAs(phone) {
@@ -1314,14 +1365,12 @@ module.exports = {
       // the obvious spellings are wrong there: it is state_name not state,
       // pin_code not pincode, primary_contact_person not contact_person,
       // and destination_latitude not latitude.
-      // The portal now checks it against its LOGINS (12 Oct, live: WA-MV3SKQJH
+      // The portal checks it against its LOGINS (12 Oct, live: WA-MV3SKQJH
       // refused — "Sales representative login 'Rajeev' is not an active
-      // Portal user"; his login is rajeev_sales). So the agent's own portal
-      // username from DEALER_PORTAL_STAFF_LOGINS, by the number he wrote
-      // from; the display name only for an agent the bot holds no login for.
-      ...(fields.createdByName || fields.createdByPhone
-        ? { sales_representative_name: (staffLoginFor(fields.createdByPhone) || {}).username || fields.createdByName }
-        : {}),
+      // Portal user"; his login is rajeev_sales). salesRepLogin finds the
+      // login; none found, the field is left off so the account is still made
+      // (its agent is set by the agent mapping after).
+      ...(await salesRepLogin(fields.createdByPhone, fields.createdByName).then((u) => (u ? { sales_representative_name: u } : {}))),
       ...(fields.createdByEmail ? { sales_representative_email: fields.createdByEmail } : {}),
       ...(fields.contactPerson ? { primary_contact_person: fields.contactPerson } : {}),
       ...(fields.businessType ? { business_type: fields.businessType } : {}),

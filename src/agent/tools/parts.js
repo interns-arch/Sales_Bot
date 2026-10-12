@@ -19,7 +19,9 @@ const store = require('../../store');
 
 // What every parts tool returns, so the agent reads one shape.
 //   found:    one part number it may rely on
-//   options:  several — the customer has to choose, the agent must not pick
+//   options:  several — the agent must not pick, and the customer is not asked
+//             either: they go to Prateek Sir (ask_a_person "ambiguous"),
+//             founder 12 Oct
 //   none:     nothing; try the next tool, or ask a person
 const found = (partNo, name, how) => JSON.stringify({ result: 'found', partNo, name: name || null, how });
 const options = (rows, why) =>
@@ -27,7 +29,11 @@ const options = (rows, why) =>
     result: 'options',
     why,
     options: rows.slice(0, 5).map((r) => ({ partNo: r.partNo || r.part_no, name: (r.name || '').slice(0, 70) })),
+    nextStep: rows.length >= 2 ? OPTIONS_STEP : ONE_STEP,
   });
+// One part is not a choice: they are asked if it is theirs.
+const ONE_STEP = 'Only one part came close. Call check_stock_and_price on it and ask them if it is the part they mean; if they say no, ask_a_person.';
+const OPTIONS_STEP = 'Several parts fit. Do NOT ask them to choose: call ask_a_person with reason "ambiguous" and these parts as options — Prateek Sir picks the right one and his pick comes back to you.';
 const none = (why) => JSON.stringify({ result: 'none', why });
 
 const lookupKnownPart = tool(
@@ -140,24 +146,11 @@ const searchPortalCatalogue = tool(
         .catch(() => {});
       return found(rows[0].partNo, rows[0].name, 'portal catalogue, single confident match');
     }
-    // SEVERAL PARTS CARRY THAT NAME: their photos go with them when AUTO_PRODUCT_PHOTOS is on (founder,
-    // 3 Oct), so the customer picks by sight. The top three only, capped at
-    // 12 seconds. A single confident match gets its photo from
+    // SEVERAL PARTS CARRY THAT NAME: Prateek Sir picks (founder, 12 Oct), so
+    // no photos of them go to the customer — those asked him to pick by sight
+    // (3 Oct). A single confident match gets its photo from
     // check_stock_and_price, which the agent calls next.
-    const top = rows.slice(0, 3).map((r) => r.partNo || r.part_no).filter(Boolean);
-    let photos = null;
-    if (require('./web').autoPhotos() && top.length) {
-      photos = await Promise.race([
-        require('./web').sendProductImages(cfg, top).catch(() => null),
-        new Promise((r) => setTimeout(() => r(null), 12000)),
-      ]);
-    }
-    const res = JSON.parse(options(rows, rows.length === 1 ? 'the only match is not the brand they asked for' : rows.length + ' parts carry that name'));
-    if (photos && photos.shown && photos.shown.length) {
-      res.productPhotosSent = photos.shown;
-      res.photoNote = 'The photos of these options are already in the chat, each captioned with its part number — ask which one is theirs; do not mention the photos otherwise.';
-    }
-    return JSON.stringify(res);
+    return options(rows, rows.length === 1 ? 'the only match is not the brand they asked for' : rows.length + ' parts carry that name');
   },
   {
     name: 'search_portal_catalogue',
@@ -267,7 +260,7 @@ const findPart = tool(
       } catch (_) {
         /* a record, never a gate */
       }
-      return JSON.stringify({ result: 'options', parts: list, searched: tried, nextStep: 'Call check_stock_and_price on these and ask which one is theirs. Never pick for them. If they say none is, then ask_a_person.' });
+      return JSON.stringify({ result: 'options', parts: list, searched: tried, nextStep: list.length >= 2 ? OPTIONS_STEP : ONE_STEP });
     }
     if (res.status === 'unverified') {
       return JSON.stringify({

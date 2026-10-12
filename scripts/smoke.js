@@ -10324,7 +10324,10 @@ async function main() {
       const out = sent(customer);
       check('"73M90-Clutch" is looked for as the piece 73M90 with "Clutch"', asked.includes('piece:73M90 Clutch'), JSON.stringify(asked));
       check('"83402M69R00" goes to the full part search', asked.includes('hunt:83402M69R00'), JSON.stringify(asked));
-      check('...the clutch line is answered as 22400M73M90, not "nahi mila"', /22400M73M90/.test(out) && !/73M90-Clutch - portal pe nahi mila/.test(out), out);
+      // Founder, 12 Oct: options go to Prateek Sir however short the list,
+      // and the whole order waits for him (10 Oct) — the clutch line is
+      // answered with the rest once he picks.
+      check('...the clutch line is never "nahi mila"; the order waits for Prateek Sir', !/73M90-Clutch - portal pe nahi mila/.test(out) && /Prateek Sir/.test(out), out);
       check('...and the close numbers for 83402M69R00 are offered to choose from', /83402M69R10/.test(out) && /43402M69R00/.test(out), out);
     } finally {
       ph120.hunt = huntWas;

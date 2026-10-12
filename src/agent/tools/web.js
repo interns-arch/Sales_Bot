@@ -388,7 +388,7 @@ const identifyPartFromPhoto = tool(
         candidates: list.map((c) => ({ partNumber: c.partNo, name: c.name, fits: c.vehicle })),
         nextStep: ours.match
           ? `It most likely is ${ours.match.partNo}, but that is NOT confirmed. Tell them ${ours.match.partNo} and its name and ask if it is the same part (send shopify_image only if they ask to see it). Only after they say yes, check_stock_and_price and go on as usual. If they say no, show the next candidate or ask_a_person (pass these as webCandidates).`
-          : 'One of these may be it; none is confirmed. List the two or three most likely and ask which one is theirs (shopify_image only if they ask to see them). check_stock_and_price only on the one they pick. If none is theirs, ask_a_person and pass these as webCandidates.',
+          : 'One of these may be it; none is confirmed. Do not ask them to choose: call ask_a_person with reason "ambiguous" and the two or three most likely as options — Prateek Sir picks (founder, 12 Oct); check_stock_and_price on his pick.',
       });
     }
     if (!config.gemini || !config.gemini.apiKey) {

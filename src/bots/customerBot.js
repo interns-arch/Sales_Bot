@@ -8809,22 +8809,24 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     // with its options, in the list's own "choose" message — asking about the
     // first and dropping the rest lost four lines of a 23-line photo (8 Oct,
     // live, Shubham Maurya). One line on its own is still asked about.
+    // THE OPTIONS GO TO PRATEEK SIR HOWEVER SHORT THE LIST (founder, 12 Oct:
+    // "if bot not sure about which part is correct and want to give option
+    // then this option goes to prateek sir to choose"). Until then a list of
+    // one or two lines asked the asker "kaunsa chahiye?". Still the asker's:
+    // a single line matching MANY parts, where the question is about their
+    // car or side ("kaunsi gaadi?", "front ya rear?") — facts only they have.
     const listed = requestedLines.length >= 3;
-    const listChoices = listed ? choices : [];
-    if (choices.length && listed) {
-      store.log(this.key, `${choices.length} line(s) with several matches shown together: ${choices.map((c) => c.asked).join(', ').slice(0, 120)}`);
-    } else if (choices.length) {
-      const c = choices[0]; // one question at a time; the rest keep until this is settled
+    let listChoices = choices;
+    if (choices.length === 1 && !listed && (choices[0].top || []).length > 6) {
+      const c = choices[0];
       const q = clarify.nextQuestion(c.top, [], m.chatId);
-      // Asking the identical question twice tells the customer nobody is
-      // reading. If we have nothing new to ask, show what we have instead.
       if (q && !clarify.alreadyAsked(m.chatId, q.text)) {
         clarify.ask(m.chatId, { base: c.asked, qty: c.qty, ref: c.ref, key: c.key }, q);
         askText = q.text;
-      } else {
-        askText = clarify.offer(m.chatId, { base: c.asked, qty: c.qty, ref: c.ref, key: c.key }, c.top);
+        listChoices = [];
       }
     }
+    if (listChoices.length) store.log(this.key, `${listChoices.length} line(s) with several matches go to Prateek Sir: ${listChoices.map((c) => c.asked).join(', ').slice(0, 120)}`);
 
     // The not-found lines, kept as rows too: a list reply shows them in its
     // own "not on the portal" group (availability.groupedList).
@@ -8861,7 +8863,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     // answer is checked on the portal, put in this chat's cart, said here, and
     // learned (escalation.resolveWithAnswer: the alias and the vector store).
     const unsure = listChoices.map((c) => ({ asked: c.asked, qty: c.qty, options: c.top, reason: 'AMBIGUOUS' }));
-    for (const r of nfRows) unsure.push({ asked: r.asked, qty: (notFound.find((l) => (l.requested || l.partNo || l.item) === r.asked) || {}).qty || 1, options: (r.near || []).map((n) => ({ partNo: n.partNo, name: n.name || null })), reason: 'NOT_IN_CATALOGUE' });
+    for (const r of nfRows) unsure.push({ asked: r.asked, qty: (notFound.find((l) => (l.requested || l.partNo || l.item) === r.asked) || {}).qty || 1, options: (r.near || []).map((n) => (typeof n === 'string' ? { partNo: n.split(/\s/)[0], name: null } : { partNo: n.partNo, name: n.name || null })).filter((o) => o.partNo), reason: 'NOT_IN_CATALOGUE' });
     // The second run, once he has answered everything (core/partBatch), asks nobody.
     if (unsure.length && !opts.fromBatch) {
       // THE WHOLE ORDER WAITS FOR HIM (founder, 10 Oct: "untill sir not reply

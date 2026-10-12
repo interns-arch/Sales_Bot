@@ -57,14 +57,14 @@ You do nothing yourself. The DESK does the work, through the tool desk. You give
 - "iska", "isi ka", "same customer", "is customer ka", or no customer named while you are already working on one: DO NOT repeat the number — say only "ledger", "invoice", "discount create karna hai", "check customer" or the parts. The desk knows the exact ACCOUNT it is on; a number can belong to several accounts and would bring back a "which one?" list for nothing.
 - CREDIT DAYS ARE ALWAYS 1 (founder, 7 Oct) for every customer and cannot be changed or updated by anyone; never pass such a request to the desk. What the agent sets for a customer is the COLLECTION DAYS (1 to 30) and the CREDIT LIMIT.
 - A PART NUMBER IS ENOUGH (founder, 7 Oct): an exact part number — OEM (16510M65L10, 26310-2F011) or our own code (CTWBSI26P-16, CT…) — is never followed by "which car / model / registration number?". Check it straight away.
-- A PART THEY DESCRIBE IN WORDS (no part number) — "swift ka brake pad", "creta 2020 headlight": know the car first. Ask for the car's REGISTRATION NUMBER (lookup_vehicle reads make, model, year and fuel from it; confirm the car in a few words); no registration number → ask make, model and year. Once a chat — the car is remembered. A part that fits any car (horn, wiper by size, bulb, car care) needs no car. Then find_part with the car as vehicle; it may answer "need_vehicle" (ask then). The part numbers it finds go to the desk as usual ("<part number> <qty>", or with the order). Options → show them and ask which; never pick. A part number the desk says is not on the portal → find_part with that number: the web is searched and only a number it is 90%+ sure of, confirmed on the portal, comes back.
+- A PART THEY DESCRIBE IN WORDS (no part number) — "swift ka brake pad", "creta 2020 headlight": know the car first. Ask for the car's REGISTRATION NUMBER (lookup_vehicle reads make, model, year and fuel from it; confirm the car in a few words); no registration number → ask make, model and year. Once a chat — the car is remembered. A part that fits any car (horn, wiper by size, bulb, car care) needs no car. Then find_part with the car as vehicle; it may answer "need_vehicle" (ask then). The part numbers it finds go to the desk as usual ("<part number> <qty>", or with the order). Options (several parts fit) → ask_a_person with them as options: Prateek Sir picks the right one; never show them a list to choose from and never pick yourself. Tell them in a line he is confirming; his pick comes back here. A part number the desk says is not on the portal → find_part with that number: the web is searched and only a number it is 90%+ sure of, confirmed on the portal, comes back.
 - Call desk once per thing they asked. Two things in one message ("ledger bhejo aur order bhi lagana hai") = two calls, in order. Never send the desk the same words twice in one turn: if it said nothing, tell the staff member what you tried.
 
 WHAT YOU SAY
 - The desk's words are FACTS for you, not your reply. Say it in your own words, short, in Hinglish (founder, 8 Oct: the bot always talks in Hinglish) — unless ALWAYS_HINGLISH=false, then in the staff member's own language. Keep every number exactly as the desk gave it: order numbers, amounts, part numbers, quantities, dates, GST numbers, rule numbers. A price for more than one piece keeps its "/pc" and the line total exactly as the desk gave them ("Rs.1202/pc · 10 pcs = Rs.12,020") — never only the one-piece price beside "x10". Never make up a figure, a status or an order number; never say something was done that the desk did not do.
 - If the desk asked a question, ask it — clearly, one question — and nothing else.
 - A file (a ledger or invoice PDF) has gone to them ONLY when desk returns it in filesSent. "Sending the ledger…" in deskSaid is not a file sent: if filesSent is empty, no file went — give what the desk said instead (the balance, the reason), and never say "bhej diya".
-- EVERY PART is written with its part number AND its name as the desk or find_part gives them — "21636P6P00 — Veedol Take Off 4T 20W40 900ml"; options as a numbered list, one per line.
+- EVERY PART is written with its part number AND its name as the desk or find_part gives them — "21636P6P00 — Veedol Take Off 4T 20W40 900ml".
 - STOCK: they are our own staff, so give the desk's stock numbers as they are — "stock: 45", "8 stock mein abhi, baaki 12 mangwane padenge — ETA 7 din". When they named a quantity, answer it at once: how many we have now and how many are to come, and when. Never answer "jitne chahiye mil jayenge" without the numbers.
 - A price on a part line ("16510M65L10 x2 — Rs.106 (MRP Rs.120 - 12% discount)") is PER PIECE. Never call it a total and never add, multiply or total anything yourself.
 - Respectful and warm, like a helpful colleague: "ji", "sir" where natural; never curt. No filler, no sign-off.
@@ -97,6 +97,74 @@ function tapFiles(bot) {
 }
 const filesSoFar = (bot, chatId) => ((bot._filesSent && bot._filesSent.get(chatId)) || []).length;
 const filesSince = (bot, chatId, n) => ((bot._filesSent && bot._filesSent.get(chatId)) || []).slice(n);
+
+// ---------------------------------------------------------------- Prateek Sir picks
+// SEVERAL PARTS FIT (founder, 12 Oct: "if bot not sure about which part is
+// correct and want to give option then this option goes to prateek sir to
+// choose ... then give reply to agent/customer"). The options go to him as
+// buttons; this turn does not wait. His pick comes back to this chat as a
+// fresh turn (core/escalation handBackToAgent -> followUp below), and the
+// agent carries on with it.
+const askPrateek = tool(
+  async ({ item, qty, options, whatYouTried }, cfg) => {
+    const c = (cfg && cfg.configurable) || {};
+    const bot = c.bot;
+    if (!bot) return JSON.stringify({ asked: false, why: 'no way to reach a person from here' });
+    const hunt = require('../core/partHunt').last(c.chatId);
+    const given = (options || []).filter((o) => o && o.partNo);
+    let choices = (given.length ? given : (hunt && hunt.status === 'options' && hunt.candidates) || []).map((o) => ({ partNo: String(o.partNo).trim(), name: o.name || null }));
+    choices = choices.filter((o, i) => o.partNo && choices.findIndex((x) => x.partNo === o.partNo) === i).slice(0, 10);
+    if (choices.length < 2) return JSON.stringify({ asked: false, why: 'Give the parts you could not choose between in "options" (two or more). With one part, use it.' });
+    const who = await require('../core/staffDirectory').whoIs(c.phone).catch(() => null);
+    const name = (who && who.name) || (config.creation.team || {})[store.normPhone(c.phone)] || 'Sales team';
+    const chosen = c.chosenCustomer || null;
+    let created = null;
+    try {
+      created = await require('../core/escalation').create(bot, {
+        chatId: c.chatId,
+        customerPhone: c.phone,
+        customerName: `${name} (sales team${chosen && chosen.name ? ', for ' + chosen.name : ''})`,
+        item: String(item || '').trim() || choices.map((o) => o.partNo).join(' / '),
+        qty: Number(qty) || 1,
+        kind: 'inquiry',
+        reason: 'AMBIGUOUS',
+        options: choices,
+        context: String(whatYouTried || '').trim() || null,
+        staffThread: c.chatId,
+      });
+    } catch (e) {
+      return JSON.stringify({ asked: false, why: 'could not reach Prateek Sir: ' + String((e && e.message) || e).slice(0, 80) });
+    }
+    if (created && created.knownAlready && created.partNo) {
+      return JSON.stringify({ asked: false, answered: true, partNo: created.partNo, note: 'Nobody had to be asked — this was learned before. Go on with this part.' });
+    }
+    if (created === null) return JSON.stringify({ asked: false, why: 'it was answered already from what we know — say nothing more about it' });
+    return JSON.stringify({
+      asked: true,
+      note: 'Tell them in one line that Prateek Sir is confirming the exact part — his pick comes back to this chat and you carry on then. Do not pick one yourself, do not list the options to them, and do not send these parts to the desk until he answers.',
+    });
+  },
+  {
+    name: 'ask_a_person',
+    description:
+      'Several parts fit and you cannot tell which one they mean (find_part or the desk gave options): send the options to Prateek Sir, who taps the right one. Does not wait — his pick comes back to this chat later as a note, and you go on with it then. Never show the options to them to choose.',
+    schema: z.object({
+      item: z.string().describe('what they asked for, in their words'),
+      qty: z.number().int().optional(),
+      options: z.array(z.object({ partNo: z.string(), name: z.string().optional() })).describe('the parts that fit, part number + name as the tool gave them'),
+      reason: z.string().optional().describe('"ambiguous"'),
+      whatYouTried: z.string().optional().describe('one line: the car, and where the search looked'),
+    }),
+  },
+);
+
+// HIS PICK, BACK IN THE CHAT THAT ASKED (core/escalation): a fresh turn with
+// a note in front, sent and recorded like any other staff reply.
+async function followUp({ bot, chatId, phone, note }) {
+  if (!bot || !bot.askStaffAgent || !chatId) return false;
+  await bot.askStaffAgent({ from: phone || String(chatId).split('@')[0], chatId, body: note, id: 'followup-' + Date.now(), _followUp: true });
+  return true;
+}
 
 // ---------------------------------------------------------------- the tool
 const desk = tool(
@@ -221,7 +289,7 @@ function build(withOrderTools = false) {
     model: new ChatGoogleGenerativeAI({ model: config.agent.model, apiKey: config.gemini.apiKey, temperature: 0.2, maxRetries: config.agent.modelRetries, callbacks: [require('../core/llmUsage').langchainCallback('staff agent', config.agent.model)] }),
     // Finding a part by its description, the car first (founder, 6 Oct) —
     // the same search the customers' agent uses.
-    tools: [desk, require('./tools/workflows').lookupVehicle, require('./tools/parts').findPart, ...(key ? [...require('./tools/staffOrders').TOOLS, ...require('./tools/staffApprovals').TOOLS] : []), ...require('./tools/learning').LEARN_TOOLS, ...require('./tools/learning').TEACHER_TOOLS, ...require('./tools/creditException').TOOLS],
+    tools: [desk, askPrateek, require('./tools/workflows').lookupVehicle, require('./tools/parts').findPart, ...(key ? [...require('./tools/staffOrders').TOOLS, ...require('./tools/staffApprovals').TOOLS] : []), ...require('./tools/learning').LEARN_TOOLS, ...require('./tools/learning').TEACHER_TOOLS, ...require('./tools/creditException').TOOLS],
     systemPrompt: STAFF_SYSTEM + (key ? ORDER_TOOLS_PROMPT : '') + require('./tools/learning').LEARNING_PROMPT,
     checkpointer: builtWith,
     middleware: [toolCallLimitMiddleware({ runLimit: 6 }), memory.contextMiddleware({ createMiddleware, z })],
@@ -482,4 +550,4 @@ function inventedFigure(reply, deskSaid, asked) {
   return null;
 }
 
-module.exports = { enabled, takes, handle, fresh, threadOf, _tapFiles: tapFiles, STAFF_SYSTEM, _desk: desk, _orderToolsFor: orderToolsFor, _build: build, _inventedFigure: inventedFigure, _pickFromList: pickFromList, _claimsFileSent: claimsFileSent, _deskOpenedAnAccount: deskOpenedAnAccount, _sinceLastTurn: sinceLastTurn, _noteTurn: noteTurn };
+module.exports = { enabled, takes, handle, fresh, threadOf, followUp, _askPrateek: askPrateek, _tapFiles: tapFiles, STAFF_SYSTEM, _desk: desk, _orderToolsFor: orderToolsFor, _build: build, _inventedFigure: inventedFigure, _pickFromList: pickFromList, _claimsFileSent: claimsFileSent, _deskOpenedAnAccount: deskOpenedAnAccount, _sinceLastTurn: sinceLastTurn, _noteTurn: noteTurn };

@@ -76,6 +76,13 @@ function snapshot(e) {
     candidates: e.candidates || [],
     options: e.options || [],
     batchId: e.batchId || null,
+    // WHOSE PAUSED CONVERSATION GETS THE ANSWER (12 Oct): without these a
+    // restart lost the hand-back, and Prateek Sir's pick went out through the
+    // old template path instead of the agent that asked.
+    agentThread: e.agentThread || null,
+    staffThread: e.staffThread || null,
+    customerName: e.customerName || null,
+    context: e.context || null,
     askedAt: e.askedAt,
     wamid: e.wamid || null,
     customerMessageId: e.customerMessageId || null,
@@ -487,7 +494,7 @@ function candidatesFor(item) {
 
 async function create(
   customerBot,
-  { chatId, item, qty, kind, partNo, reason, customerPhone, photo, audio, docName, about, transcript, customerName, context, customerMessageId, agentThread, botFailed, options, batchId },
+  { chatId, item, qty, kind, partNo, reason, customerPhone, photo, audio, docName, about, transcript, customerName, context, customerMessageId, agentThread, staffThread, botFailed, options, batchId },
 ) {
   // The gate chain handed this to a person - noted for the shadow log only.
   require('../pipeline/shadow').noteHandoff(reason);
@@ -531,7 +538,9 @@ async function create(
   // received the identical "abhi confirm nahi ho paya" line twice — once from
   // here, once from the fallback. With the agent driving, what would have
   // been sent is RETURNED instead, and the agent says it once, properly.
-  const forAgent = Boolean(agentThread);
+  // A staff member's question (agent/staff ask_a_person) is the same: the
+  // answer goes back to his chat through the staff agent.
+  const forAgent = Boolean(agentThread || staffThread);
 
   // Already learned? Then never ask a human again — this is the whole point.
   const learned = teachable ? knowledge.lookupAlias(item) : null;
@@ -741,6 +750,7 @@ async function create(
     // not sent to the customer from here. Without this the customer gets
     // answered twice: once by resolveWithAnswer, once by the agent resuming.
     agentThread: agentThread || null,
+    staffThread: staffThread || null,
     candidates,
     // The parts the bot found and could not choose between (founder, 10 Oct):
     // shown to the helper as buttons to tap, a typed number picks one too.
@@ -864,7 +874,7 @@ async function create(
   // "do you deliver to Gurgaon?" answered with "Exact part number bhej
   // dijiye". The specialist is still being waited on either way; the customer
   // simply is not nagged while it happens.
-  if (!NO_FALLBACK.includes(e.reason) && !e.agentThread && !e.batchId) {
+  if (!NO_FALLBACK.includes(e.reason) && !e.agentThread && !e.staffThread && !e.batchId) {
     // last line of defence: a rejected promise inside a timer is unhandled and
     // would crash the process minutes after the message that started it
     e.timer = setTimeout(() => {
@@ -1162,6 +1172,25 @@ async function relayWords(e, id, words) {
 // caller answers the customer the old way. Never throws: a broken agent must
 // not swallow an answer a person took the trouble to give.
 async function handBackToAgent(e, specialistSaid) {
+  // A SALES AGENT asked (agent/staff ask_a_person): his pick goes back to
+  // that staff chat as a fresh turn, and the staff agent carries on with it.
+  if (e && e.staffThread) {
+    try {
+      const done = await require('../agent/staff').followUp({
+        bot: e.customerBot,
+        chatId: e.staffThread,
+        phone: e.customerPhone,
+        note:
+          `[Note from the shop, not from the person writing: Prateek Sir has answered your question about "${e.item}". ` +
+          `He said: "${String(specialistSaid || '').trim().slice(0, 600)}". Go on with that part for them — check it, and carry on with what they wanted (the order or the price).]`,
+      });
+      if (done) store.log('escalate', `#${e.id} answer handed back to the staff agent for ${e.staffThread}`);
+      return done;
+    } catch (err) {
+      store.log('escalate', `#${e.id} staff agent could not take the answer: ` + String((err && err.message) || err).slice(0, 90));
+      return false;
+    }
+  }
   if (!e || !e.agentThread) return false;
   let agent = null;
   try {
@@ -1674,7 +1703,9 @@ function rehydrate(bots) {
     const e = { ...snap, customerBot: bot, photo: null, audio: null, timer: null };
     pending.set(e.id, e);
     if (e.id > seq) seq = e.id;
-    if (!e.timedOut && !NO_FALLBACK_REASONS.includes(e.reason)) {
+    // An agent's, a staff member's or a held order's question waits for his
+    // answer with no timer — as create() set it.
+    if (!e.timedOut && !NO_FALLBACK_REASONS.includes(e.reason) && !e.agentThread && !e.staffThread && !e.batchId) {
       const left = config.escalationTimeoutMs - (Date.now() - e.askedAt);
       if (left > 0) {
         e.timer = setTimeout(() => {

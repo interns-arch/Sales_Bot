@@ -497,6 +497,8 @@ class CustomerBot {
     // Accounts agents opened, waiting for their agent group on the portal
     // (core/agentGroups): tried again every six hours.
     require('../core/agentGroups').start();
+    // Loss-billing orders waiting on the Dealer Portal's approval (core/lossPortal).
+    require('../core/lossPortal').start(this);
     // Orders punched and then cancelled on the portal: marked, and the
     // customer (and the salesman) told (core/cancelWatch).
     require('../core/cancelWatch').start(this);
@@ -2375,7 +2377,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
             if (forCustomerL) {
               return reply(
                 sentL
-                  ? t(
+                  ? this.lossSaid(order, t) || t(
                       `${forCustomerL.name}'s order (${order.id}) sells below our cost on ${result.loss.lines.length} line(s) (loss ${lossBilling.money(result.loss.total)}), so it has gone to ${lossBilling.approverNames()} for loss billing approval. It is punched on the portal only once approved — you get the order number here.`,
                       `${forCustomerL.name} ka order (${order.id}) ${result.loss.lines.length} line pe cost se kam pe hai (loss ${lossBilling.money(result.loss.total)}), isliye loss billing approval ke liye ${lossBilling.approverNames()} ko bhej diya. Approve hone pe hi portal pe punch hoga — order number yahin milega.`,
                     )
@@ -7511,6 +7513,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     if (res && (res.blocked || res.loss)) {
       const sent = await this.requestOrderApproval(order, { ...byAgent, ...(res.loss ? { loss: res.loss } : {}) });
       // Cost and loss are ours: the customer hears of a final check only.
+      if (sent && res.loss && order.lossPortalPlaced && order.soNumber) return { en: `Your order is placed — order no. ${order.soNumber}.`, hi: `Aapka order place ho gaya — order no. ${order.soNumber}.` };
       if (sent && res.loss) return { en: `Your order ${order.id} goes through one final check now — you get the order number as soon as it is placed.`, hi: `Aapka order ${order.id} ab ek final check se guzar raha hai — place hote hi order number mil jayega.` };
       return sent ? (config.dealerPortal.selfConfirm ? { en: `Your order ${order.id} is sent to you above — reply OK to punch it.`, hi: `Aapka order ${order.id} upar bheja hai — OK likhiye, punch ho jayega.` } : { en: `Your order ${order.id} has gone for approval.`, hi: `Aapka order ${order.id} approval ke liye bhej diya hai.` }) : null;
     }
@@ -7559,6 +7562,20 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     });
     if (left) rows.push('', `(${left} other item(s) not in stock — not included)`);
     const total = punchable.reduce((s, l) => s + (Number(l.rate) || Number(l.mrp) || 0) * Math.min(Number(l.qty) || 0, Number(l.available) || 0), 0);
+    // LOSS BILLING ON THE DEALER PORTAL (founder, 12 Oct; core/lossPortal):
+    // the portal judges it, its approval request is raised, Prateek Sir is
+    // only told. Placed outright when the portal sees no loss. Anything that
+    // does not work there comes on to the WhatsApp approval below.
+    if (opts.loss && !opts.viaWhatsApp) {
+      const lp = await require('../core/lossPortal').submit(this, order, opts).catch((e) => ({ sent: false, why: String((e && e.message) || e).slice(0, 160) }));
+      if (lp.placed) {
+        order.lossPortalPlaced = true;
+        store.save();
+        return 1;
+      }
+      if (lp.sent) return 1;
+      store.log(this.key, `${order.id}: loss billing not taken by the portal (${lp.why}) — asking on WhatsApp instead`);
+    }
     // LOSS BILLING (founder, 30 Sep): the lines below our cost, to Prateek Sir
     // only; his OK is what punches it (decideOrder -> lossApprovedBy).
     const loss = opts.loss || null;
@@ -7609,6 +7626,18 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     store.log(this.key, `${order.id} sent to ${sent} approver(s) for ${loss ? 'LOSS BILLING ' : ''}approval`);
     if (sent) approvalLog.record({ kind: 'order', id: order.id, event: 'requested', by: opts.by ? opts.by + ' (sales team)' : 'customer (' + phone + ')', customer: custName, phone, detail: loss ? `loss billing ${lossBilling.money(loss.total)} on ${loss.lines.length} line(s)` : `${order.lines.length} line(s)`, amount: Math.round(total) });
     return sent;
+  }
+
+  // Where a loss-billing order went (core/lossPortal), for whoever placed it,
+  // or null when it went the WhatsApp way.
+  lossSaid(order, t) {
+    if (order.lossPortalPlaced) return t(`${order.id} is placed — the Dealer Portal saw no loss. Order no. ${order.soNumber || '-'}.`, `${order.id} place ho gaya — Dealer Portal ko loss nahi dikha. Order no. ${order.soNumber || '-'}.`);
+    if (order.status !== 'lossPortal' || !order.lossPortal) return null;
+    const req = order.lossPortal.requestNumber ? ` (${order.lossPortal.requestNumber})` : '';
+    return t(
+      `${order.id} sells below cost on ${order.lossPortal.lines.length} line(s), so it has gone to the Dealer Portal for loss billing approval${req}. Prateek Sir has been informed. You get the order number here as soon as it is approved — nothing is punched yet.`,
+      `${order.id} ${order.lossPortal.lines.length} line pe cost se kam pe hai, isliye Dealer Portal pe loss billing approval ke liye bhej diya${req}. Prateek Sir ko bata diya hai. Approve hote hi order number yahin milega — abhi punch nahi hua.`,
+    );
   }
 
   // "OK ORD-12" / "NO ORD-12" from a Sales Head.
@@ -7707,7 +7736,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       const sentL = await this.requestOrderApproval(order, { by: order.requestedBy || undefined, loss: res.loss });
       return reply(
         sentL
-          ? t(`${order.id} sells below our cost (loss ${lossBilling.money(res.loss.total)}), so it has gone to ${lossBilling.approverNames()} for loss billing approval. Nothing is punched yet.`, `${order.id} cost se kam pe bik raha hai (loss ${lossBilling.money(res.loss.total)}), isliye loss billing approval ke liye ${lossBilling.approverNames()} ko bhej diya. Abhi punch nahi hua.`)
+          ? this.lossSaid(order, t) || t(`${order.id} sells below our cost (loss ${lossBilling.money(res.loss.total)}), so it has gone to ${lossBilling.approverNames()} for loss billing approval. Nothing is punched yet.`, `${order.id} cost se kam pe bik raha hai (loss ${lossBilling.money(res.loss.total)}), isliye loss billing approval ke liye ${lossBilling.approverNames()} ko bhej diya. Abhi punch nahi hua.`)
           : t(`${order.id} sells below our cost, and ${lossBilling.approverNames()} could not be reached. Nothing was punched.`, `${order.id} cost se kam pe hai, aur ${lossBilling.approverNames()} tak nahi pahuncha. Kuch punch nahi hua.`),
       );
     }

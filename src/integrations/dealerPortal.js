@@ -1714,6 +1714,27 @@ module.exports = {
   // keyed by AccountId. (/dealers/{id} is a different table: /dealers/8328
   // is another company, not account 8328. Never used for this.)
   // -> { id, name } as the portal has it now, or null.
+  // LOSS BILLING FOR APPROVAL ON THE PORTAL (founder, 12 Oct; core/lossPortal).
+  // POST /finance/approval-requests — dealer_id: the customer's account,
+  // user_id: the user the order is punched as, lines: part_no, part_name,
+  // quantity, unit_price. Sales login (the admin one is refused, 10 Oct).
+  async requestLossApproval({ dealerId, userId, reason, remarks, lines }) {
+    if (isMock()) return { mock: true, request_number: 'MOCK-LOSS-1', status: 'PENDING' };
+    const body = { dealer_id: Number(dealerId), ...(userId ? { user_id: Number(userId) } : {}), reason: reason || 'Loss Billing detected', remarks: remarks || '', lines };
+    return api('POST', '/finance/approval-requests', body, false, 'sales');
+  },
+  // -> { status: 'PENDING' | 'APPROVED' | 'REJECTED', why } for one request, or null.
+  async lossApprovalStatus(requestNumber) {
+    if (!requestNumber) return null;
+    if (isMock()) return { status: 'PENDING' };
+    const data = await api('GET', '/finance/approval-requests/?limit=100', null, true, 'sales');
+    const rows = Array.isArray(data) ? data : (data && (data.items || data.data || data.results || data.requests)) || [];
+    const row = rows.find((r) => String(r.request_number || r.requestNumber || r.id) === String(requestNumber));
+    if (!row) return null;
+    const s = String(row.status || row.approval_status || '').toUpperCase();
+    return { status: /APPROV/.test(s) ? 'APPROVED' : /REJECT|DECLIN/.test(s) ? 'REJECTED' : 'PENDING', why: row.rejection_reason || row.remarks_by_approver || row.reject_reason || null, raw: row };
+  },
+
   // WHOSE CUSTOMER, ON THE PORTAL (10 Oct, live: Bhaskar Automobiles, opened
   // by Ronak, showed "Agent: —"). An account the bot creates gets the agent as
   // its sales representative (AcHead2Name) but NO agent group, and the group

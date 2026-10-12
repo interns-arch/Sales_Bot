@@ -333,6 +333,8 @@ const confirmOrder = tool(
     if (res && res.loss) {
       const sent = bot && bot.requestOrderApproval ? await bot.requestOrderApproval(order, { loss: res.loss }).catch(() => 0) : 0;
       if (!sent) return JSON.stringify({ placed: false, why: 'the order could not be sent for its final check', askAPerson: true });
+      // The Dealer Portal saw no loss and placed it (core/lossPortal).
+      if (order.lossPortalPlaced && order.soNumber) return JSON.stringify({ placed: true, orderNumber: order.soNumber });
       return JSON.stringify({
         placed: false,
         pendingFinalCheck: true,

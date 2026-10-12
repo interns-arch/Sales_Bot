@@ -6923,6 +6923,38 @@ async function main() {
           const lo = mkOrder('ORD-7602', 'LOSS-76', LM, '919000007601@cloud');
           const rl = await orders.confirm(lo);
           check('a line sold below our cost is NOT punched: confirm answers loss', !!rl.loss && !rl.soNumber && lo.status === 'draft' && rl.loss.lines[0].partNo === 'LOSS-76', JSON.stringify(rl));
+          // Founder, 12 Oct: loss billing goes to the Dealer Portal for approval
+          // (core/lossPortal) — the portal's own loss lines and prices, Prateek
+          // Sir only told — and is punched once the portal approves it.
+          {
+            const lp76 = require('../src/core/lossPortal');
+            const confirmWas76 = orders.confirm, reqWas76 = portal.requestLossApproval, stWas76 = portal.lossApprovalStatus;
+            const lpo = mkOrder('ORD-7610', 'LOSS-76', LM, '919000007601@cloud');
+            let n76 = 0;
+            orders.confirm = async (o) => {
+              if (++n76 === 1) throw Object.assign(new Error('HTTP 400 LOSS_BILLING_DETECTED'), { code: 'LOSS_BILLING_DETECTED', body: { detail: { details: [{ part_no: 'LOSS-76', quantity: 2, sale_unit_price_gross: 880, sale_unit_price_net: 745.76 }] } } });
+              o.soNumber = 'SO-LP76';
+              return { soNumber: 'SO-LP76' };
+            };
+            const asked76 = [];
+            portal.requestLossApproval = async (b) => (asked76.push(b), { request_number: 'APR-76' });
+            let st76 = 'PENDING';
+            portal.lossApprovalStatus = async () => ({ status: st76 });
+            customer.transport.outbox.length = 0;
+            const sentP = await customer.requestOrderApproval(lpo, { loss: rl.loss, by: 'Ronak' });
+            const prP = toNum76(PRATEEK76);
+            check('loss billing: the portal\'s own loss lines go to POST /finance/approval-requests for that customer', sentP === 1 && asked76[0] && asked76[0].dealerId === 7601 && asked76[0].lines[0].part_no === 'LOSS-76' && asked76[0].lines[0].unit_price === 880 && lpo.status === 'lossPortal', JSON.stringify(asked76));
+            check('...Prateek Sir is only told (no OK asked)', /sent to the Dealer Portal for approval/.test(prP) && /APR-76/.test(prP) && !/OK ORD-7610/.test(prP), prP);
+            check('...whoever placed it hears where it went', /Dealer Portal/.test(customer.lossSaid(lpo, (en) => en)));
+            st76 = 'APPROVED';
+            await lp76.poll(customer);
+            check('approved on the portal: it is punched and the order number told', lpo.soNumber === 'SO-LP76' && lpo.status === 'confirmed' && /SO-LP76/.test(toNum76('919000007601')));
+            orders.confirm = confirmWas76;
+            portal.requestLossApproval = reqWas76;
+            portal.lossApprovalStatus = stWas76;
+          }
+          // The WhatsApp approval stays as the fallback when the portal will not take it.
+          process.env.LOSS_PORTAL = 'false';
           const sentL = await customer.requestOrderApproval(lo, { loss: rl.loss });
           const pr76 = toNum76(PRATEEK76);
           check('...it goes to Prateek Sir only, as a loss billing approval with the loss spelt out', sentL === 1 && /Loss billing approval\* — ORD-7602/.test(pr76) && /LOSS-76 × 2/.test(pr76) && /vs cost ₹900/.test(pr76) && /total loss/.test(pr76) && /OK ORD-7602/.test(pr76) && !toNum76(SHAD76), pr76);
@@ -6945,6 +6977,7 @@ async function main() {
           const toCust76 = toNum76('919000007601');
           check('his NO: nothing is punched, and the customer is told', lo2.status === 'rejected' && !lo2.soNumber && /not approved|approve nahi/.test(toCust76), toCust76);
           check('...and never hears about cost or loss', !/cost|loss|margin/i.test(toCust76), toCust76);
+          delete process.env.LOSS_PORTAL;
 
           // A DUE: held, a gentle reminder, released once the portal shows it paid.
           const DM = { buyerId: 7602, name: 'Due Motors', phone: '9000007602' };

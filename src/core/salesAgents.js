@@ -28,6 +28,7 @@ const clean = (v, n = 80) => String(v == null ? '' : v).replace(/\s+/g, ' ').tri
 
 let base = null; // the .env lists, as read at boot
 let kept = null; // { [ten]: { name, username, password, userId, removed, at, by } }
+let applied = false;
 
 function snapshot() {
   if (base) return base;
@@ -57,6 +58,7 @@ function write() {
 
 // The .env lists with the dashboard's changes laid over, into the live config.
 function apply() {
+  applied = true;
   const b = snapshot();
   const k = read();
   const gone = new Set(Object.entries(k).filter(([, a]) => a.removed).map(([p]) => p));
@@ -86,6 +88,8 @@ function apply() {
 
 // Every agent as the bot uses them now — never a password.
 function list() {
+  // Read before boot's load() ran (a tool, a test): laid over first.
+  if (!applied) apply();
   const b = snapshot();
   const k = read();
   const phones = new Set([...b.sales.map(ten), ...Object.keys(b.team).map(ten), ...Object.keys(b.logins), ...Object.keys(k)].filter((p) => p.length === 10));
@@ -169,4 +173,4 @@ function load() {
   if (n) store.log('agents', `sales agents: ${n} change(s) from the dashboard applied over .env`);
 }
 
-module.exports = { load, list, save, remove, _reset: () => { base = null; kept = null; } };
+module.exports = { load, list, save, remove, _reset: () => { base = null; kept = null; applied = false; } };

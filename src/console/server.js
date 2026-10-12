@@ -242,6 +242,16 @@ function mountDashboard(app) {
     return { agents: agents.map((a) => ({ ...a, customers: c.counts ? c.counts[a.phone] || 0 : null })), countsAt: c.at, mappedTotal: c.total, countsLoading: c.loading };
   };
   app.get('/api/agents', guard, (req, res) => res.json({ ...withCounts(salesAgents().list()), portalLogins: portalApi().salesAgentLogins() || null }));
+  // How each agent uses the bot: features used, not used, not finished
+  // (core/agentLeaderboard).
+  app.get('/api/agents/leaderboard', guard, (req, res) => {
+    const days = Math.min(90, Math.max(1, parseInt(req.query.days, 10) || 30));
+    try {
+      res.json(require('../core/agentLeaderboard').build({ days }));
+    } catch (e) {
+      res.status(500).json({ error: 'leaderboard not built: ' + String((e && e.message) || e).slice(0, 120) });
+    }
+  });
   app.post('/api/agents', guard, express.json({ limit: '8kb' }), (req, res) => {
     const out = salesAgents().save(req.body || {}, { by: 'dashboard' });
     if (out.error) return res.status(400).json(out);

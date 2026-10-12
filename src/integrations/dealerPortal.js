@@ -1314,7 +1314,14 @@ module.exports = {
       // the obvious spellings are wrong there: it is state_name not state,
       // pin_code not pincode, primary_contact_person not contact_person,
       // and destination_latitude not latitude.
-      ...(fields.createdByName ? { sales_representative_name: fields.createdByName } : {}),
+      // The portal now checks it against its LOGINS (12 Oct, live: WA-MV3SKQJH
+      // refused — "Sales representative login 'Rajeev' is not an active
+      // Portal user"; his login is rajeev_sales). So the agent's own portal
+      // username from DEALER_PORTAL_STAFF_LOGINS, by the number he wrote
+      // from; the display name only for an agent the bot holds no login for.
+      ...(fields.createdByName || fields.createdByPhone
+        ? { sales_representative_name: (staffLoginFor(fields.createdByPhone) || {}).username || fields.createdByName }
+        : {}),
       ...(fields.createdByEmail ? { sales_representative_email: fields.createdByEmail } : {}),
       ...(fields.contactPerson ? { primary_contact_person: fields.contactPerson } : {}),
       ...(fields.businessType ? { business_type: fields.businessType } : {}),

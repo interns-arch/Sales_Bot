@@ -5329,14 +5329,19 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       const p = customerCreate.parked(id);
       if (p && fresh(p.at)) ids.push(String(id).toUpperCase());
     }
+    // A DISCOUNT stays open until Arun Sir decides it, however old (founder,
+    // 10 Oct: "resend arun sir all the pending approval request of discount").
+    // 12 Oct, live: with the 3-day cut, DSC-55YW, -TALH, -MI78, -E4YW, -HA1H
+    // and Surender's five from 5 Oct were still pending but never came back
+    // to him, and could not be decided through pending_approvals either.
     for (const [id, r] of discountSetup.requests) {
-      if (!r || r.status === 'approved' || r.status === 'rejected' || !fresh(r.at)) continue;
+      if (!r || r.status === 'approved' || r.status === 'rejected') continue;
       if (r.accountRequestId && customerCreate.parked(r.accountRequestId)) continue; // not sent yet: waits on its account
       if (r.batchId) continue; // decided with its batch (below)
       ids.push(String(id).toUpperCase());
     }
     // A bulk batch is one decision (core/bulkDiscount).
-    for (const b of bulkDiscount.open()) if (fresh(b.at)) ids.push(String(b.id).toUpperCase());
+    for (const b of bulkDiscount.open()) ids.push(String(b.id).toUpperCase());
     for (const o of store.orders()) if (o.status === 'approval' && fresh(o.approvalAskedAt)) ids.push(String(o.id).toUpperCase());
     return [...new Set(ids)];
   }

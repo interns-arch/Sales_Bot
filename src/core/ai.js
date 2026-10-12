@@ -16,6 +16,10 @@ const UNITS = '(?:pcs?|nos?\\.?|box(?:es)?|sets?|pkts?|packets?|ltrs?|litres?|qt
 function parseLine(line) {
   const t = line.replace(/[–—]/g, '-').trim();
   if (!t || t.length < 2) return null;
+  // A TRADE CODE AND ITS SIZE in one token, "CTWB-18" (the 18-inch wiper),
+  // is one item — not CTWB x18 (search repair, 9 Oct). Only with the hyphen
+  // touching both sides: "Brake Pad - 5" is still five brake pads.
+  if (/^[A-Za-z]{3,6}-\d{1,3}$/.test(t)) return { item: t.toUpperCase(), qty: 1, price: null };
 
   // qty-first: "10 x Brake Pad", "2 pcs 55810m75J30"
   let m = t.match(new RegExp(`^(\\d+)\\s*(?:x|${UNITS})?\\s+(.+?)(?:\\s*[-@]\\s*(?:rs\\.?\\s*)?(\\d+(?:\\.\\d+)?))?$`, 'i'));
@@ -95,7 +99,9 @@ function stripNoPrefix(tok) {
 }
 
 function isPartToken(tok) {
-  return !QTY_UNIT_TOKEN.test(tok);
+  // A size or grade is not a part number either: "20w40", "900ml", "12v55w"
+  // (QA review, 7 Oct: "eco 20w40 900ml" went to the portal as a number).
+  return !QTY_UNIT_TOKEN.test(tok) && !require('./partWords').isSpecToken(tok);
 }
 
 // A photo caption that is ONLY a quantity — the single most common way
@@ -322,7 +328,7 @@ function parseLinesBlock(rawText) {
 // Every way a dealer says yes on WhatsApp. "hn", "ji", "kar do", "bhej do"
 // were all missing, and a customer agreeing was answered with silence.
 const CONFIRM_RE =
-  /^(yes+|yup|yeah|confirm(ed)?|ok(ay)?( ji)?|done|haan+|han+|hn+|ha|ji( haan| han)?|thik( hai)?|theek( hai)?|sahi( hai)?|pakka|final|bilkul|confirm (karo|kar ?do)|kar ?do|bhej ?do|bhej ?dijiye|order (laga ?do|lga ?do|kar ?do|bana ?do|daal ?do|punch kar ?do|place kar ?do)|laga ?do|lga ?do|punch kar ?do|book it|place (the )?order|de ?do( ji)?|dedo( ji)?|de ?dijiye|bhejo( ji)?|send it|send kar ?do)\b/i;
+  /^(yes+|yup|yeah|confirm(ed)?|ok(ay)?( ji)?|done|haan+|han+|hn+|ha|ji( haan| han)?|thik( hai)?|theek( hai)?|sahi( hai)?|pakka|final|bilkul|confirm (karo|ka?r ?do)|ka?r ?do|bhej ?do|bhej ?dijiye|order (laga ?do|lga ?do|ka?r ?do|bana ?do|daal ?do|punch ka?r ?do|place ka?r ?do)|laga ?do|lga ?do|punch ka?r ?do|book it|place (the )?order|de ?do( ji)?|dedo( ji)?|de ?dijiye|bhejo( ji)?|send it|send ka?r ?do)\b/i;
 // A HARD cancel: the customer used the word.
 // Also "poora kr do cancel", "sab cancel", "poora order cancel kar do" - the
 // word WHOLE is said, so there is nothing to ask. 13 Sep, live: "Poora kr do
@@ -528,7 +534,7 @@ function partsOf(user) {
     .filter(Boolean);
 }
 
-async function geminiJson(system, user, { modelName, tools, timeoutMs } = {}) {
+async function geminiJson(system, user, { modelName, tools, timeoutMs, feature: feature0 } = {}) {
   const g = config.gemini;
   if (!g.apiKey) throw new Error('no Gemini key');
   const url =
@@ -538,23 +544,36 @@ async function geminiJson(system, user, { modelName, tools, timeoutMs } = {}) {
   // 500-class is the model being busy — worth one more ask. 429 is not: it is
   // either "slow down" or a spent quota, and neither is fixed by hammering.
   const RETRY_ON = new Set([500, 502, 503, 504]);
+  const usage = require('./llmUsage');
+  const parts = partsOf(user);
+  const feature = feature0 || (parts.some((p) => p.inline_data) ? 'photo / file reading' : 'text reading');
+  const usedModel = modelName || g.visionModel;
   let res = null;
   for (let attempt = 0; attempt < 3; attempt++) {
     if (attempt) await new Promise((r) => setTimeout(r, 1000 * attempt));
-    res = await fetch(url + '?key=' + encodeURIComponent(g.apiKey), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: system ? { parts: [{ text: String(system) }] } : undefined,
-        contents: [{ parts: partsOf(user) }],
-        ...(tools ? { tools } : {}),
-      }),
-      signal: AbortSignal.timeout(timeoutMs || g.timeoutMs),
-    });
+    const t0 = Date.now();
+    try {
+      res = await fetch(url + '?key=' + encodeURIComponent(g.apiKey), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: system ? { parts: [{ text: String(system) }] } : undefined,
+          contents: [{ parts }],
+          ...(tools ? { tools } : {}),
+        }),
+        signal: AbortSignal.timeout(timeoutMs || g.timeoutMs),
+      });
+    } catch (e) {
+      usage.record({ feature, model: usedModel, ms: Date.now() - t0, ok: false });
+      throw e;
+    }
+    if (!res.ok) usage.record({ feature, model: usedModel, ms: Date.now() - t0, ok: false });
+    else res._ms = Date.now() - t0;
     if (res.ok || !RETRY_ON.has(res.status)) break;
   }
   if (!res.ok) throw new Error('Gemini API HTTP ' + res.status + ' ' + (await res.text()).slice(0, 160));
   const data = await res.json();
+  usage.record({ feature, model: usedModel, ...usage.fromGemini(data), ms: res._ms });
   const text = (((data.candidates || [])[0] || {}).content?.parts || []).map((p) => p.text || '').join('');
   const json = text.match(/\{[\s\S]*\}/);
   if (!json) throw new Error('no JSON in the Gemini reply');
@@ -969,6 +988,7 @@ const GST_PHOTO_PROMPT =
 
 async function readGstPhoto(base64, mediaType) {
   const g = config.gemini;
+  const photoKind = 'GST photo';
   if (!g.apiKey || !base64) return null;
   try {
     const url =
@@ -989,8 +1009,12 @@ async function readGstPhoto(base64, mediaType) {
       });
       if (res.ok || !RETRY_ON.has(res.status)) break;
     }
-    if (!res || !res.ok) throw new Error('HTTP ' + (res && res.status));
+    if (!res || !res.ok) {
+      require('./llmUsage').record({ feature: photoKind, model: g.visionModel, ok: false });
+      throw new Error('HTTP ' + (res && res.status));
+    }
     const data = await res.json();
+    require('./llmUsage').record({ feature: photoKind, model: g.visionModel, ...require('./llmUsage').fromGemini(data) });
     const text = (((data.candidates || [])[0] || {}).content?.parts || []).map((p) => p.text || '').join('');
     const json = text.match(/\{[\s\S]*\}/);
     if (!json) throw new Error('no JSON in the reply');
@@ -1005,6 +1029,7 @@ async function readGstPhoto(base64, mediaType) {
 
 async function readShopPhoto(base64, mediaType) {
   const g = config.gemini;
+  const photoKind = 'shop photo';
   if (!g.apiKey || !base64) return null;
   try {
     const url =
@@ -1027,8 +1052,12 @@ async function readShopPhoto(base64, mediaType) {
       });
       if (res.ok || !RETRY_ON.has(res.status)) break;
     }
-    if (!res || !res.ok) throw new Error('HTTP ' + (res && res.status));
+    if (!res || !res.ok) {
+      require('./llmUsage').record({ feature: photoKind, model: g.visionModel, ok: false });
+      throw new Error('HTTP ' + (res && res.status));
+    }
     const data = await res.json();
+    require('./llmUsage').record({ feature: photoKind, model: g.visionModel, ...require('./llmUsage').fromGemini(data) });
     const text = (((data.candidates || [])[0] || {}).content?.parts || []).map((p) => p.text || '').join('');
     const json = text.match(/\{[\s\S]*\}/);
     if (!json) throw new Error('no JSON in the reply');

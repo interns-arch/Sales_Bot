@@ -155,6 +155,57 @@ function staffLoginFor(phone) {
   return (dp.staffLogins || {})[p] || null;
 }
 
+// THE AGENT'S PORTAL LOGIN, for a new account's sales representative (founder,
+// 12 Oct: "add all agents login on server"). In order:
+//   1. the login the bot holds for the number he wrote from
+//      (DEALER_PORTAL_STAFF_LOGINS) — exact;
+//   2. his name against the portal's own list of valid sales agents
+//      (GET /users/customer/sales-agent-options, 63 logins on 12 Oct): the
+//      login that is his name exactly ("Shubham Kumar" -> shubham_kumar),
+//      else the ONE login holding every word of it ("NK Jain" -> nk_jain,
+//      "Nirmal" -> nirmal_sales, "Alam" -> ALAM123); two such, no guess;
+//   3. null — the field is left off rather than refused.
+// The list is read once per 6 hours (it answers slowly, ~60 s).
+let repOptions = { at: 0, list: null, loading: null };
+async function salesAgentOptions() {
+  if (repOptions.list && Date.now() - repOptions.at < 6 * 60 * 60 * 1000) return repOptions.list;
+  if (repOptions.loading) return repOptions.loading;
+  repOptions.loading = (async () => {
+    try {
+      const d = await api('GET', '/users/customer/sales-agent-options', null, true, 'admin', 120000);
+      const list = (Array.isArray(d) ? d : (d && (d.items || d.data || d.options)) || []).map((x) => String(typeof x === 'object' && x ? x.username || x.login || '' : x || '').trim()).filter(Boolean);
+      repOptions = { at: Date.now(), list, loading: null };
+      return list;
+    } catch (e) {
+      store.log('portal', 'sales-agent options not read: ' + String((e && e.message) || e).slice(0, 100));
+      repOptions.loading = null;
+      return repOptions.list || [];
+    }
+  })();
+  return repOptions.loading;
+}
+const repWords = (s) => String(s || '').toLowerCase().split(/[^a-z0-9]+|(?<=[a-z])(?=\d)|(?<=\d)(?=[a-z])/).filter(Boolean);
+function matchRepLogin(name, options) {
+  const want = repWords(name).filter((w) => !/^(sir|ji|mr)$/.test(w));
+  if (!want.length) return null;
+  const exact = options.filter((u) => repWords(u).join(' ') === want.join(' '));
+  if (exact.length === 1) return exact[0];
+  const all = options.filter((u) => {
+    const have = new Set(repWords(u));
+    return want.every((w) => have.has(w));
+  });
+  return all.length === 1 ? all[0] : null;
+}
+async function salesRepLogin(phone, name) {
+  if (!phone && !name) return null;
+  const own = staffLoginFor(phone);
+  if (own && own.username) return own.username;
+  if (!name || isMock()) return null;
+  const hit = matchRepLogin(name, await salesAgentOptions());
+  store.log('portal', `sales representative for "${name}": ${hit || 'no single portal login matches — left off'}`);
+  return hit;
+}
+
 // The identity an order from this number is punched on: that agent's own
 // login when he has one, else 'sales' — the shared account, as before.
 function punchAs(phone) {
@@ -173,6 +224,14 @@ function punchAs(phone) {
     });
   }
   return as;
+}
+
+// An agent's login changed or removed on the dashboard (core/salesAgents):
+// his cached session holds the old password, so it goes.
+function forgetStaffLogin(username) {
+  const s = staffSessions.get('staff:' + username);
+  if (s && s.refreshTimer) clearTimeout(s.refreshTimer);
+  staffSessions.delete('staff:' + username);
 }
 
 // Every function below reads its session through this, so an agent identity
@@ -339,9 +398,17 @@ async function api(method, urlPath, body, retry = true, as = 'sales', timeoutMs 
   // rather than the password.
   await ensureToken(as);
 
-  const ck = cacheKey(method, urlPath, body);
+  // ONLY READS ARE CACHED (QA review, 7 Oct): every answer was kept and
+  // replayed when the portal could not be reached — an order confirm, an
+  // account create, a discount rule included — so a write that never happened
+  // could come back as "done". Reads: GET, and the POSTs that only look
+  // (analyze, commercial-analyze, searches). Keyed by who asked, too.
+  const readOnly = method === 'GET' || /\/(?:PUSH_ORDER\/)?(?:commercial-)?analyze|\/search/i.test(urlPath);
+  const ck = readOnly ? as + '|' + cacheKey(method, urlPath, body) : null;
 
   let res;
+  const t0 = Date.now();
+  const measure = (ok, status) => require('../core/metrics').record('portal', { method, path: String(urlPath).split('?')[0].replace(/\/\d+(?=\/|$)/g, '/:id').slice(0, 80), ms: Date.now() - t0, ok, status });
   try {
     // A full URL is used as it is: a few portal routes sit outside /api/v1
     // (GET /api/orders/track/{id}).
@@ -355,8 +422,9 @@ async function api(method, urlPath, body, retry = true, as = 'sales', timeoutMs 
       signal: AbortSignal.timeout(timeoutMs || dp.timeoutMs),
     });
   } catch (fetchErr) {
+    measure(false, /abort|timeout/i.test(String(fetchErr && fetchErr.message)) ? 'timeout' : 'network');
     // Network error during a token refresh window — serve from cache if warm.
-    const cached = cacheGet(ck);
+    const cached = ck ? cacheGet(ck) : undefined;
     if (cached !== undefined) {
       store.log('portal', `api ${method} ${urlPath} fetch failed, serving from cache: ${String(fetchErr.message || fetchErr).slice(0, 100)}`);
       return cached;
@@ -374,6 +442,7 @@ async function api(method, urlPath, body, retry = true, as = 'sales', timeoutMs 
     s.expiresAt = 0;
     return api(method, urlPath, body, false, as, timeoutMs);
   }
+  measure(res.ok, res.status);
   if (!res.ok) {
     const text = await res.text().catch(() => '');
     let parsed = null;
@@ -386,8 +455,8 @@ async function api(method, urlPath, body, retry = true, as = 'sales', timeoutMs 
   }
 
   const data = await res.json();
-  // ---- Cache the successful response ----
-  cacheSet(ck, data);
+  // ---- Cache the successful response (reads only) ----
+  if (ck) cacheSet(ck, data);
   return data;
 }
 
@@ -675,6 +744,22 @@ async function dealersByPartner(fresh = false) {
   store.log('portal', `dealer index: ${rows.length} dealer(s), ${byPartner.size} with an Odoo partner`);
   return byPartner;
 }
+// Several dealer records that are ONE shop — the same phone or the same
+// address — -> the one named exactly as the account is. null when none or
+// several are, or when they are different shops: records on one phone can be
+// different firms ("Jainam Enterprises Ct" / "M/S Adinath Traders", 61 of 130
+// on the live portal, 8 Oct), and a discount must never be guessed onto one.
+function oneShop(list, accountName) {
+  const digits = (v) => String(v || '').replace(/\D/g, '').slice(-10);
+  const words = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const sameShop =
+    list.every((d) => digits(d.dealer_contact) && digits(d.dealer_contact) === digits(list[0].dealer_contact)) ||
+    list.every((d) => words(d.dealer_address) && words(d.dealer_address) === words(list[0].dealer_address));
+  if (!sameShop) return null;
+  const named = list.filter((d) => words(d.dealer_name) === words(accountName));
+  return named.length === 1 ? named[0] : null;
+}
+
 async function dealerIdForAccount(accountId, known = null) {
   const id = Number(accountId);
   if (!id) return { dealerId: null, why: 'no account id' };
@@ -693,7 +778,21 @@ async function dealerIdForAccount(accountId, known = null) {
     let list = (await dealersByPartner()).get(partner) || [];
     if (!list.length) list = (await dealersByPartner(true)).get(partner) || []; // a dealer made since the last read
     const active = list.filter((d) => d.is_active !== false);
-    const pick = active.length ? active : list;
+    let pick = active.length ? active : list;
+    // THE SAME SHOP TWICE (8 Oct, live, Surendra: Suraj Mal Hanuman Sahai,
+    // account 646 — dealers 7441 "Suraj Mal Hanuman Sahai" and 7442
+    // "Surajmal Hanumansahay", one address, one phone, one Odoo partner; every
+    // discount for them was refused). Records that are one shop — the same
+    // phone or the same address — are one customer: the record named as the
+    // account is named is used, else the oldest. Different shops on one
+    // partner are still refused.
+    if (pick.length > 1) {
+      const one = oneShop(pick, acct && acct.name);
+      if (one) {
+        store.log('portal', `account ${id}: dealers ${pick.map((d) => d.dealer_id).join(', ')} are one shop — using ${one.dealer_id}; the duplicate should be merged on the portal`);
+        pick = [one];
+      }
+    }
     result =
       pick.length === 1
         ? { dealerId: Number(pick[0].dealer_id), dealerName: pick[0].dealer_name || null, odooPartnerId: partner, accountId: id, accountName: acct.name || null }
@@ -842,13 +941,28 @@ async function discountForPunch(order) {
     if (!rule) {
       const theirs = rules.filter((r) => Number(r.dealer_id) === Number(dealerId));
       if (theirs.length) store.log('portal', `${order.id}: no discount at punch on ${partNo} (brand "${raw.brand || l.brand || '-'}") — dealer ${dealerId} has ${theirs.length} rule(s)`);
-      return l;
+      if (l.discountCap == null) return l;
     }
-    const pct = Number(rule.discount_value);
+    // THE AGENT'S LOWER % (founder, 10 Oct: "agent can reduce the discount on
+    // part while punching order"; agent/tools/staffOrders reduce_discount).
+    // Only ever lower than the rule — a higher % goes through request_discount
+    // and its approval — and the portal is told it is an override, not the
+    // rule's own figure.
+    const rulePct = rule ? Number(rule.discount_value) : Number(raw.discount_percent) || Number(l.discountPercent) || 0;
+    const cap = l.discountCap != null && Number.isFinite(Number(l.discountCap)) ? Number(l.discountCap) : null;
+    const pct = cap !== null && cap < rulePct ? cap : rulePct;
+    // No rule, and the agent's figure is not lower: the line goes as it was.
+    if (!rule && pct === rulePct) return l;
     const mrp = Number(raw.mrp) || Number(l.mrp) || 0;
     raw.part_no = partNo;
     raw.discount_percent = pct;
-    raw.discount_rule = { id: rule.rule_id || rule.id || null, name: rule.rule_name || null };
+    if (rule && pct === rulePct) raw.discount_rule = { id: rule.rule_id || rule.id || null, name: rule.rule_name || null };
+    else {
+      delete raw.discount_rule;
+      delete raw.discount_rule_id;
+      raw.admin_discount_override_percent = pct;
+      store.log('portal', `${order.id}: ${partNo} at ${pct}% — the agent reduced it from ${rulePct}%`);
+    }
     if (mrp) {
       raw.mrp = mrp;
       raw.price = round2(mrp * (1 - pct / 100));
@@ -1157,7 +1271,8 @@ function mockAnalyze(lines) {
       });
     if (!row) return normaliseLine(line, { known: false, available: 0, vendors: [], partNo: key });
     const qty = num(row.quantity);
-    return normaliseLine(line, {
+    // The catalogue's name, carried the way the live portal's part_name is.
+    return { partName: row.part_name || row.name || null, ...normaliseLine(line, {
       known: true,
       available: qty,
       vendors: qty > 0 ? [{ name: row.vendor || 'Portal', qty, price: num(row.price), mrp: num(row.mrp), tatDays: 0 }] : [],
@@ -1165,7 +1280,7 @@ function mockAnalyze(lines) {
       mrp: num(row.mrp),
       partNo: row.part_no || key,
       name: row.name || line.item,
-    });
+    }) };
   });
 }
 
@@ -1197,6 +1312,13 @@ module.exports = {
   _setMockDuplicates: (rows) => { mockDuplicates = rows || []; },
   // Pulled at boot so the first customer who types a GSTIN is not the
   // one who finds out it takes 84 seconds.
+  forgetStaffLogin,
+  // The portal's valid sales-agent logins as last read (null before the
+  // first read, which this starts) — to warn about a mistyped username.
+  salesAgentLogins: () => {
+    if (!repOptions.list && !isMock()) salesAgentOptions().catch(() => {});
+    return repOptions.list;
+  },
   warmGstIndex: () => (isMock() ? Promise.resolve(null) : gstIndex.refresh()),
   _setGstIndex: (pairs) => { gstIndex.map = new Map(pairs || []); gstIndex.at = Date.now(); },
   _setMockOrderLines: (id, lines) => mockOrderLines.set(String(id), lines),
@@ -1227,7 +1349,10 @@ module.exports = {
   // Never throws past the caller: a failed creation must be reported, not
   // retried blindly, because a half-succeeded retry makes duplicate accounts.
   async createCustomer(fields, { asApprovalRequest = false } = {}) {
-    if (isMock()) return { mock: true, accountId: 'MOCK-CUST-1', username: fields.username };
+    // Credit days are 1 for every customer account (core/creditTerms); a
+    // request's "credit period" becomes its collection days.
+    fields = require('../core/creditTerms').lock(fields);
+    if (isMock()) return { mock: true, accountId: 'MOCK-CUST-1', username: fields.username, creditDays: fields.creditDays, collectionDays: fields.collectionDays };
     const body = {
       name: fields.name,
       phone: fields.phone,
@@ -1255,7 +1380,12 @@ module.exports = {
       // the obvious spellings are wrong there: it is state_name not state,
       // pin_code not pincode, primary_contact_person not contact_person,
       // and destination_latitude not latitude.
-      ...(fields.createdByName ? { sales_representative_name: fields.createdByName } : {}),
+      // The portal checks it against its LOGINS (12 Oct, live: WA-MV3SKQJH
+      // refused — "Sales representative login 'Rajeev' is not an active
+      // Portal user"; his login is rajeev_sales). salesRepLogin finds the
+      // login; none found, the field is left off so the account is still made
+      // (its agent is set by the agent mapping after).
+      ...(await salesRepLogin(fields.createdByPhone, fields.createdByName).then((u) => (u ? { sales_representative_name: u } : {}))),
       ...(fields.createdByEmail ? { sales_representative_email: fields.createdByEmail } : {}),
       ...(fields.contactPerson ? { primary_contact_person: fields.contactPerson } : {}),
       ...(fields.businessType ? { business_type: fields.businessType } : {}),
@@ -1312,14 +1442,32 @@ module.exports = {
     const data = await api('GET', '/discount-rules/', null, true, 'admin');
     return Array.isArray(data) ? data : (data && (data.items || data.data || data.results)) || [];
   },
-  async createDiscountRule(body) {
+  // `opts.by`: the mobile of the agent who set it up. THE PORTAL NAMES WHO
+  // CREATED A RULE FROM THE LOGIN THAT SENT IT (requested_by — DiscountRuleCreate
+  // has no field for it), so a rule from an agent whose own login we hold is
+  // created on that login (founder, 8 Oct: "if discount created by ronak then
+  // why it say discount created by admin_bot ... i want agent name"). Refused
+  // there (no permission) -> the admin login, as before.
+  async createDiscountRule(body, opts = {}) {
     if (isMock()) {
-      const rule = { id: mockDiscountRules.length + 1, ...body };
+      const rule = { id: mockDiscountRules.length + 1, ...body, ...(staffLoginFor(opts.by) ? { requested_by_username: staffLoginFor(opts.by).username } : {}) };
       mockDiscountRules.push(rule);
       return rule;
     }
     await assertRuleDealer(body);
-    const data = await api('POST', '/discount-rules/', body, true, 'admin');
+    const login = staffLoginFor(opts.by);
+    let data = null;
+    if (login) {
+      try {
+        data = await api('POST', '/discount-rules/', body, true, punchAs(opts.by));
+        store.log('portal', `discount rule created on ${login.username}'s own login`);
+      } catch (e) {
+        if (!(e && [401, 403].includes(e.status))) throw e;
+        store.log('portal', `${login.username}'s login may not create discount rules (HTTP ${e.status}) — created on the admin login`);
+        data = null;
+      }
+    }
+    if (!data) data = await api('POST', '/discount-rules/', body, true, 'admin');
     forgetDiscountRules();
     store.log('portal', `discount rule created: "${body.rule_name || ''}" (${body.rule_type}, ${body.discount_value}${body.discount_mode === 'percent' ? '%' : ''})`);
     return data;
@@ -1329,7 +1477,9 @@ module.exports = {
     if (isMock()) {
       const r = mockDiscountRules.find((x) => x.id === ruleId || x.rule_id === ruleId);
       if (!r) throw Object.assign(new Error('rule ' + ruleId + ' not found'), { status: 404 });
-      Object.assign(r, body);
+      // As the portal does (8 Oct, live: rule 3855, REJECTED, came back
+      // PENDING after a PUT): any change goes back to the Super Admin.
+      Object.assign(r, body, { approval_status: 'PENDING' });
       return r;
     }
     // Moving a rule to another dealer is checked like a new one.
@@ -1423,6 +1573,7 @@ module.exports = {
   dealerIdForAccount,
   _setMockDealerFor: (accountId, result) => mockDealerOf.set(Number(accountId), result),
   _resetDealerCache: () => { acctDealer.clear(); mockDealerOf.clear(); },
+  _oneShop: oneShop,
   _setMockDiscountRules: (list) => {
     mockDiscountRules.length = 0;
     for (const r of list || []) mockDiscountRules.push(r);
@@ -1588,7 +1739,8 @@ module.exports = {
       return { total: rows.length, top: out.slice(0, limit) };
     } catch (e) {
       store.log('portal', `search "${q}" failed: ${String((e && e.message) || e).slice(0, 120)}`);
-      return { total: 0, top: [] };
+      // FAILED, not "no match": callers that care can tell the two apart.
+      return { total: 0, top: [], error: String((e && e.message) || e).slice(0, 120) };
     }
   },
 
@@ -1633,6 +1785,58 @@ module.exports = {
   // keyed by AccountId. (/dealers/{id} is a different table: /dealers/8328
   // is another company, not account 8328. Never used for this.)
   // -> { id, name } as the portal has it now, or null.
+  // LOSS BILLING FOR APPROVAL ON THE PORTAL (founder, 12 Oct; core/lossPortal).
+  // POST /finance/approval-requests — dealer_id: the customer's account,
+  // user_id: the user the order is punched as, lines: part_no, part_name,
+  // quantity, unit_price. Sales login (the admin one is refused, 10 Oct).
+  async requestLossApproval({ dealerId, userId, reason, remarks, lines }) {
+    if (isMock()) return { mock: true, request_number: 'MOCK-LOSS-1', status: 'PENDING' };
+    const body = { dealer_id: Number(dealerId), ...(userId ? { user_id: Number(userId) } : {}), reason: reason || 'Loss Billing detected', remarks: remarks || '', lines };
+    return api('POST', '/finance/approval-requests', body, false, 'sales');
+  },
+  // -> { status: 'PENDING' | 'APPROVED' | 'REJECTED', why } for one request, or null.
+  async lossApprovalStatus(requestNumber) {
+    if (!requestNumber) return null;
+    if (isMock()) return { status: 'PENDING' };
+    const data = await api('GET', '/finance/approval-requests/?limit=100', null, true, 'sales');
+    const rows = Array.isArray(data) ? data : (data && (data.items || data.data || data.results || data.requests)) || [];
+    const row = rows.find((r) => String(r.request_number || r.requestNumber || r.id) === String(requestNumber));
+    if (!row) return null;
+    const s = String(row.status || row.approval_status || '').toUpperCase();
+    return { status: /APPROV/.test(s) ? 'APPROVED' : /REJECT|DECLIN/.test(s) ? 'REJECTED' : 'PENDING', why: row.rejection_reason || row.remarks_by_approver || row.reject_reason || null, raw: row };
+  },
+
+  // WHOSE CUSTOMER, ON THE PORTAL (10 Oct, live: Bhaskar Automobiles, opened
+  // by Ronak, showed "Agent: —"). An account the bot creates gets the agent as
+  // its sales representative (AcHead2Name) but NO agent group, and the group
+  // ("Agent Amit kumar- 6204992523") is what the agent mapping, the agent-wise
+  // reports and the pendency read. Set with the portal's own mapping route.
+  // -> the mapping row { id, Name, GroupName, AcHead2Name, … } or null.
+  async agentMappingOf(accountId, customerName) {
+    if (isMock()) return { id: accountId, Name: customerName, GroupName: '', AcHead2Name: '' };
+    const data = await api('GET', '/account/update/customer-agent-mapping?limit=25&q=' + encodeURIComponent(customerName || ''), null, true, 'admin');
+    return ((data && data.items) || []).find((x) => Number(x.id) === Number(accountId)) || null;
+  },
+  // One page of the whole mapping (100 at most — the portal's cap), for the
+  // agent-wise customer counts (core/agentCustomers). -> { total, items }
+  async agentMappingPage(offset = 0, limit = 100) {
+    if (isMock()) return { total: 0, items: [] };
+    const data = await api('GET', `/account/update/customer-agent-mapping?limit=${Math.min(100, limit)}&offset=${Math.max(0, offset)}&q=`, null, true, 'admin', 60000);
+    return { total: Number(data && data.total) || 0, items: (data && data.items) || [] };
+  },
+  // "Agent Ronak- 9217030415" — the portal's own form of a group name.
+  agentGroupName(agentName, phone) {
+    const p = String(phone || '').replace(/\D/g, '').slice(-10);
+    return `Agent ${String(agentName || '').trim()}${p ? '- ' + p : ''}`;
+  },
+  async setAgentGroup(accountId, agentName, phone) {
+    const group = this.agentGroupName(agentName, phone);
+    if (isMock()) return { ok: true, mock: true, group };
+    await api('PATCH', '/account/update/customer-agent-mapping/' + encodeURIComponent(accountId), { agent_name: String(agentName).trim(), group_name: group }, true, 'admin');
+    store.log('portal', `account ${accountId}: agent group set to "${group}"`);
+    return { ok: true, group };
+  },
+
   async homeBranchOf(accountId, customerName) {
     if (isMock()) return { id: 23, name: 'BIJWASAN WAREHOUSE' };
     const data = await api('GET', '/account/update/customer-branch-mapping?limit=25&q=' + encodeURIComponent(customerName || ''), null, true, 'admin');
@@ -1662,7 +1866,9 @@ module.exports = {
   // A customer's details changed on the portal: only the fields sent (name,
   // phone, email, gst_no, address, credit_days, credit_limit, dealer_category).
   async updateCustomer(accountId, fields) {
-    if (isMock()) return { ok: true, mock: true };
+    // Credit days are never changed (core/creditTerms): 1, whatever was asked.
+    if (fields && fields.credit_days != null) fields = { ...fields, credit_days: require('../core/creditTerms').CREDIT_DAYS };
+    if (isMock()) return { ok: true, mock: true, fields };
     const data = await api('PUT', '/users/customer/' + encodeURIComponent(accountId) + '/update', fields, true, 'admin');
     store.log('portal', `customer ${accountId} updated: ${JSON.stringify(fields).slice(0, 120)}`);
     return data;
@@ -2322,6 +2528,10 @@ module.exports = {
     //    one hopeless part can never drag a fixable one down with it.
     for (const p of refused) {
       let done = false;
+      // A spelling the portal could not ANSWER (timeout, 5xx) is not one it
+      // refused: if any failed that way, the part is "checking", never "not
+      // recognised" (search repair, 9 Oct — an outage read as not found).
+      let broke = null;
       for (const [label, rewrite] of VARIANTS) {
         const candidate = rewrite(p.partNo);
         if (candidate === p.partNo || !candidate) continue;
@@ -2330,11 +2540,15 @@ module.exports = {
           store.log('portal', `analyze: "${p.partNo}" resolved as "${candidate}" (${label})`);
           done = true;
           break;
-        } catch {
-          // try the next spelling
+        } catch (e3) {
+          // a refusal: try the next spelling; anything else: the portal failed
+          if (!invalidPartsFrom(e3).length) broke = e3;
         }
       }
-      if (!done) {
+      if (!done && broke) {
+        store.log('portal', `analyze: "${p.partNo}" could not be checked: ${String(broke.message || broke).slice(0, 100)}`);
+        out[p.slot] = failed(p.line, 'unknown');
+      } else if (!done) {
         store.log('portal', `analyze: portal does not know "${p.partNo}" in any spelling`);
         out[p.slot] = failed(p.line, 'unidentified');
       }
@@ -2401,13 +2615,41 @@ module.exports = {
     store.log('portal', `advance order placed: ${result.soNumber} (unallocated ${result.unallocatedOrderId || '-'})`);
     return result;
   },
+  // BEFORE AN ADVANCE ORDER: has this customer had these parts punched in the
+  // last 45 days? (POST /purchase-orders/advance_order_analysis — the portal's
+  // own check, on the root SO lines.) -> [{ partNo, orders: [{ orderId, qty,
+  // daysAgo, status, delivered }] }] for the parts that need a look; [] when
+  // none, or when the check could not be made (it never blocks a booking).
+  async advanceOrderAnalysis(buyerId, lines) {
+    if (isMock() || !buyerId || !(lines || []).length) return [];
+    try {
+      const data = await api('POST', '/purchase-orders/advance_order_analysis', {
+        selected_buyer_id: Number(buyerId),
+        parts: lines.map((l) => ({ part_no: portalPartNo(l.partNo || l.item), part_name: String(l.item || '').slice(0, 120), quantity: Number(l.qty) || 1 })),
+      });
+      return ((data && data.matches) || [])
+        .filter((x) => x && x.requires_action)
+        .map((x) => ({
+          partNo: x.part_no,
+          orders: (x.orders || [])
+            .filter((o) => o.requires_action)
+            .map((o) => ({ orderId: o.order_id, qty: o.ordered_quantity, daysAgo: o.days_since_order, status: o.order_status || o.delivery_status || null, delivered: Boolean(o.is_delivered) })),
+        }));
+    } catch (e) {
+      store.log('portal', `advance order analysis for ${buyerId} failed: ${String((e && e.message) || e).slice(0, 100)}`);
+      return [];
+    }
+  },
   _advanceBody: (adv) => advanceBody(adv),
   _mockAdvance: () => mockAdvance,
 };
 
 function advanceBody(adv) {
   const ctx = adv.ctx || {};
-  const days = adv.etaDate ? Math.max(1, Math.round((new Date(adv.etaDate + 'T00:00:00Z') - Date.now()) / 86400000)) : null;
+  // Each line's TAT: the days the purchase bot gave for it, else from its own
+  // date, else the order's.
+  const daysTo = (d) => (d ? Math.max(1, Math.round((new Date(d + 'T00:00:00Z') - Date.now()) / 86400000)) : null);
+  const days = daysTo(adv.etaDate);
   const body = {
     user_id: dp.userId,
     ...(ctx.buyerId ? { selected_buyer_id: Number(ctx.buyerId) } : {}),
@@ -2415,7 +2657,7 @@ function advanceBody(adv) {
     include_unallocated: true,
     allow_empty_dealers: true,
     client_source: 'whatsapp-bot',
-    remarks: `Advance order - customer accepted ETA${adv.etaDate ? ' ' + adv.etaDate : ''} on WhatsApp (${adv.id})`,
+    remarks: adv.remarks || `Advance order - customer accepted ETA${adv.etaDate ? ' ' + adv.etaDate : ''} on WhatsApp (${adv.id})`,
     lines: adv.lines.map((l) => ({
       part_no: portalPartNo(l.partNo || l.item),
       ...(l.partName || l.item ? { part_name: l.partName || l.item } : {}),
@@ -2424,7 +2666,7 @@ function advanceBody(adv) {
       shortfall: Number(l.qty) || 1,
       dealers: [],
       ...(l.price != null ? { price: Number(l.price) } : {}),
-      ...(days ? { tat_days: days } : {}),
+      ...(l.tatDays > 0 || daysTo(l.etaDate) || days ? { tat_days: l.tatDays > 0 ? Number(l.tatDays) : daysTo(l.etaDate) || days } : {}),
     })),
   };
   const branch = ctx.branchId || dp.sourceBranchDealerId;

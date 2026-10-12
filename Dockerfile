@@ -15,6 +15,10 @@
 #     those, and the bot runs on the Cloud API now.
 #
 # INSTALLED, and worth the disk:
+#   * litellm — prices every LLM call and counts prompt tokens
+#     (scripts/llm/llm_cost.py, run by core/llmUsage; founder, 8 Oct). Its
+#     bundled price table is used (LITELLM_LOCAL_MODEL_COST_MAP), nothing is
+#     fetched at start.
 #   * python3 + pdfplumber / PyMuPDF — reading a PDF is parsing, not character
 #     recognition. It costs milliseconds of CPU and is exact, where a picture
 #     of the same page is a guess.
@@ -34,6 +38,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends python3 python3-pip \
  && pip3 install --no-cache-dir --break-system-packages \
       pdfplumber==0.11.4 PyMuPDF==1.24.10 \
+      litellm==1.102.4 \
  && apt-get purge -y python3-pip \
  && apt-get autoremove -y \
  && rm -rf /var/lib/apt/lists/* /root/.cache

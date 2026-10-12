@@ -85,6 +85,21 @@ const PIN_RE = /^[1-9][0-9]{5}$/;
 
 const SKIP = /^(skip|nahi|nhi|no|na|-|n\/a|none|baad mein|later)$/i;
 
+// "NO GST", HOWEVER IT IS SAID, at the GST question (6 Oct, live: Surender's
+// "gst number not available" was searched as a part, "not available" found a
+// customer called Not Available, "gst number nahi hai customer ke pas" opened
+// that customer's menu; Ronak's "gst nhi hai" / "bina gst kar do" the same).
+// A no / nahi / not / without / bina / unregistered with GST, or a bare "not
+// available" / "nahi hai", is an answer: the firm has no GST number.
+const NO_WORD = String.raw`(no|not|nahi|nhi|nai|nahin|nehi|na|without|bina|nil|none|unregistered|non)`;
+const NO_GST_RE = new RegExp(
+  String.raw`\b${NO_WORD}\b[\s\S]{0,25}\b(gst|gstin)\b` +
+    String.raw`|\b(gst|gstin)\b[\s\S]{0,40}\b${NO_WORD}\b` +
+    String.raw`|^\s*(not\s+available|na\s+hai|nahi\s+hai|nhi\s+hai|nai\s+hai|nahin\s+hai|available\s+nahi(\s+hai)?|nahi\s+h|nhi\s+h|unregistered)\s*[.!]*\s*$`,
+  'i',
+);
+const saysNoGst = (said) => NO_GST_RE.test(String(said || '')) && !/[0-9]{2}[A-Z]{5}[0-9]{4}/i.test(String(said || '').replace(/\s+/g, ''));
+
 // "15/08/1985", "15-8-85", "15.08.1985" -> "15/08/1985"; null when it is not
 // a real date for a living adult.
 function readDob(v) {
@@ -160,6 +175,8 @@ function notAnAnswer(field, m, said) {
     return true;
   }
   if (!said) return false;
+  // "GST nahi hai" at the GST question is its answer, not an aside.
+  if (field.type === 'gst' && saysNoGst(said)) return false;
   if (ASIDE_RE.test(said)) return true;
   // A GST number is one token. A sentence with no GSTIN-looking run in it is
   // something else being said.
@@ -214,7 +231,8 @@ const FIELDS = [
   {
     key: 'businessType',
     req: true,
-    ask: ['Business type? (retailer / wholesaler / garage / fleet)', 'Business type? (retailer / wholesaler / garage / fleet)'],
+    // The category the founder reads on every new account (6 Oct).
+    ask: ['Business type? (retailer / wholesaler / workshop / mechanic / fleet)', 'Business type? (retailer / wholesaler / workshop / mechanic / fleet)'],
   },
   {
     key: 'contactPerson',
@@ -498,6 +516,7 @@ async function takeEarlyShopPhoto(chatId, m) {
   takeStampedGps(form, look);
   form.answers.shopPhoto = { mime: m.mediaMime, bytes: m.mediaBase64.length };
   form._photo = m.mediaBase64;
+  require('./chatLog').keepMedia(m, 'shop photo'); // one of the kinds kept (6 Oct)
   form.at = Date.now();
   open.set(chatId, form);
   store.log('create', `${chatId}: shop photo taken early, at ${(fieldAt(form.idx) || {}).key}${form.answers.lat !== undefined ? ' (with its location)' : ''}`);
@@ -512,6 +531,7 @@ function keepExtraPhoto(chatId, m) {
   const form = pending(chatId);
   if (!form || !m || !m.mediaBase64) return 0;
   form._extra = [...(form._extra || []), { b64: m.mediaBase64, mime: m.mediaMime || 'image/jpeg' }].slice(-3);
+  require('./chatLog').keepMedia(m, 'customer creation');
   form.at = Date.now();
   open.set(chatId, form);
   store.log('create', `${chatId}: extra photo kept with the form (${form._extra.length})`);
@@ -526,6 +546,7 @@ function holdLoosePhoto(chatId, m) {
   if (!chatId || !m || !m.mediaBase64) return 0;
   const was = loose.get(chatId);
   const list = [...((was && was.photos) || []), { b64: m.mediaBase64, mime: m.mediaMime || 'image/jpeg' }].slice(-3);
+  require('./chatLog').keepMedia(m, 'customer creation');
   loose.set(chatId, { at: Date.now(), photos: list });
   return list.length;
 }
@@ -630,11 +651,37 @@ function fieldWants(field, form) {
 async function answer(chatId, m, text, t) {
   const form = pending(chatId);
   if (!form) return null;
+  // EVERYTHING SENT FOR A NEW CUSTOMER IS KEPT (founder, 7 Oct: "also store all
+  // customer creation information") — shop photo, visiting card, GST
+  // certificate, any photo or file sent while the account form is open.
+  if (m && m.mediaBase64 && !/^(ptt|audio)$/i.test(String(m.mediaType || ''))) require('./chatLog').keepMedia(m, 'customer creation');
   const field = fieldAt(form.idx);
   if (!field) return null;
 
   let said = String(text || '').trim();
   form.at = Date.now();
+
+  // NO GST: THE BASICS ASKED BEFORE THE APPROVAL (founder, 7 Oct) — firm
+  // name, then address. Read as typed; anything that is not text is passed on.
+  if (form.preGst) {
+    if (!said || (m && (m.mediaBase64 || m.location))) return null;
+    if (QUIT.test(said) || (said.length <= 90 && QUIT_IN.test(said))) {
+      open.delete(chatId);
+      store.log('create', `${chatId}: customer form cancelled (no-GST basics)`);
+      return { reply: t('Theek hai, rehne dete hain. Jab kahiye tab bana denge.', 'Theek hai, rehne dete hain. Jab kahiye tab bana denge.'), done: false, quit: true, form };
+    }
+    if (form.preGst === 'name') {
+      if (said.length < 2) return { reply: t('Firm / shop name?', 'Firm ya shop ka naam?'), done: false, form };
+      form.answers.name = said.slice(0, 120);
+      form.preGst = 'address';
+      open.set(chatId, form);
+      return { reply: t('Full shop address (with area and city)?', 'Shop ka pura address (area aur city ke saath)?'), done: false, form };
+    }
+    if (said.length < 8) return { reply: t('Please send the full address — shop / street, area and city.', 'Pura address bhejiye — shop/gali, area aur city.'), done: false, form };
+    form.answers.address = said.slice(0, 300);
+    delete form.preGst;
+    return escalate(form, 'no-gst', t);
+  }
 
   // GEMINI READS THE TYPED REPLY (founder, 29 Sep) against what this field
   // wants and the chat so far: an answer (its value pulled out of the
@@ -749,11 +796,31 @@ async function answer(chatId, m, text, t) {
   }
 
   // "skip" on an optional field moves on; on a required one it does not.
-  if (SKIP.test(said)) {
+  if (SKIP.test(said) || (field.type === 'gst' && saysNoGst(said))) {
     // The GSTIN is the one field with a reason worth giving. "Ye chhod
     // nahi sakte" invites an argument; saying a firm without GST is opened
     // by a person ends it, and that is what actually happens next.
     if (field.type === 'gst' && !form.gstWaived) {
+      // THE WHOLE FORM FIRST, ONE APPROVAL AT THE END (founder, 8 Oct: "if
+      // customer has no gst no. then bot firstly ask each and every question …
+      // and when form complete then send for approval — dont send for approval
+      // before"). The form carries on without a GSTIN; the approval it ends in
+      // says, at the top, that this firm has no GST.
+      if (noGstFullForm()) return withoutGst(form, 'no-gst', t);
+      if (!form.answers.name || !form.answers.address) {
+        form.preGst = form.answers.name ? 'address' : 'name';
+        open.set(form.chatId, form);
+        store.log('create', `${form.chatId}: no GST — asking firm name and address before the approval`);
+        const who = noGstApprover(form, t);
+        return {
+          reply: t(
+            `Noted — no GST number. An account without GST needs ${who}'s OK. Two basic details first, then I send it to ${who}:\n` + (form.preGst === 'name' ? 'Firm / shop name?' : 'Full shop address (with area and city)?'),
+            `Theek hai — GST number nahi hai. Bina GST ke account ke liye ${who} ka OK chahiye. Pehle 2 basic details, phir ${who} ko bhejta hoon:\n` + (form.preGst === 'name' ? 'Firm ya shop ka naam?' : 'Shop ka pura address (area aur city ke saath)?'),
+          ),
+          done: false,
+          form,
+        };
+      }
       return escalate(form, 'no-gst', t);
     }
     if (field.req && field.type !== 'location' && field.type !== 'photo') {
@@ -854,11 +921,12 @@ async function answer(chatId, m, text, t) {
     if (look && look.bannerText) form.answers.bannerText = look.bannerText;
 
     // The bytes are NOT kept in state.json: it is rewritten whole on every
-    // save and a photo in it would be copied on every write. chatLog already
-    // stored this image on disk when it arrived; the approver is sent the
+    // save and a photo in it would be copied on every write. It is kept on
+    // disk, as a shop photo (chatLog.keepMedia); the approver is sent the
     // picture itself, which is what they actually look at.
     form.answers.shopPhoto = { mime: m.mediaMime, bytes: m.mediaBase64.length };
     form._photo = m.mediaBase64;
+    require('./chatLog').keepMedia(m, 'shop photo');
 
     // THE CAMERA MAY HAVE ANSWERED THE NEXT QUESTION ALREADY. A photo taken
     // at the shop often carries a GPS fix, and when it does, asking for a
@@ -987,6 +1055,41 @@ const MAX_GST_TRIES = 3;
 // with the GSTINs that were tried, and THEY decide whether this account is
 // opened by hand. Nothing is created either way — this is a hand-off, not
 // a rejection the customer has to argue with.
+// Who says OK to an account without GST: an agent's form goes to the account
+// approvers (Arun Sir), a customer's own to the self-account approvers.
+function noGstApprover(form, t) {
+  const firstFilled = (...maps) => maps.find((x) => x && Object.keys(x).length) || {};
+  const approvers = form.byName
+    ? firstFilled(config.creation.accountApprovers, config.creation.approvers)
+    : firstFilled(config.creation.selfAccountApprovers, config.creation.approvers);
+  return Object.values(approvers)[0] || t('the Sales Head', 'Sales Head');
+}
+
+// THE FORM GOES ON WITHOUT A GSTIN (founder, 8 Oct). Nothing goes to anyone
+// now: every question is asked, and the one approval at the end carries "NO
+// GST" at the top (summary). NO_GST_EARLY_APPROVAL=true restores the old way —
+// an approval for the waiver first, then the form.
+const noGstFullForm = () => String(process.env.NO_GST_EARLY_APPROVAL || 'false').toLowerCase() !== 'true';
+function withoutGst(form, why, t) {
+  const tried = form.gstTried || [];
+  for (const g of [form.answers.gstNo, form.answers._lastGst]) if (g && !tried.includes(g)) tried.push(g);
+  if (tried.length) form.answers.gstTried = tried;
+  delete form.answers.gstNo;
+  delete form.answers._lastGst;
+  delete form.answers._firm;
+  form.answers.gstVerified = false;
+  form.answers.gstProblem = why;
+  form.gstWaived = true; // the GST question is not asked again
+  store.log('create', `${form.chatId}: no verified GST (${why}) — the rest of the form, one approval at the end`);
+  const who = noGstApprover(form, t);
+  const lead =
+    why === 'no-gst'
+      ? t(`Noted — no GST. Let us fill the rest of the form; when it is complete it goes to ${who} for approval, marked "no GST".`, `Theek hai — GST nahi hai. Baaki form bhar lete hain; poora hone par ${who} ko approval ke liye jayega, "bina GST" likh ke.`)
+      : t(`That GST number could not be verified, so we carry on without it; the form goes to ${who} for approval, marked "no GST".`, `Ye GST number verify nahi ho paya, isliye bina GST ke aage badhte hain; form ${who} ko approval ke liye jayega, "bina GST" likh ke.`);
+  const next = advance(form, t);
+  return { ...next, reply: next.reply ? lead + '\n\n' + next.reply : lead };
+}
+
 function escalate(form, why, t) {
   // An unverified GSTIN is never kept as THE GSTIN — an account must not
   // carry a number nobody confirmed. It is recorded as something that was
@@ -1004,6 +1107,28 @@ function escalate(form, why, t) {
   Object.assign(form.answers, commercialDefaults(form));
   open.delete(form.chatId);
   store.log('create', `${form.chatId}: GST not verified (${why}) — ${form.answers.requestId} to the Sales Heads`);
+  // SAID AS IT IS (6 Oct, live: Surender's "gst number nahi hai" was answered
+  // "Ye GST number verify nahi ho paya … aapko call aayega" — as if his GST
+  // number had been refused). No GST at all is not a GST that failed: the
+  // agent is told it has gone to the approver and the form carries on here
+  // on their OK.
+  if (why === 'no-gst') {
+    const who = noGstApprover(form, t);
+    return {
+      reply: form.byName
+        ? t(
+            `Noted — no GST number. An account without GST needs ${who}'s OK, so I have asked ${who} (${form.answers.requestId}). As soon as ${who} says OK, I will ask you the rest of the form here.`,
+            `Theek hai — GST number nahi hai. Bina GST ke account ke liye ${who} ka OK chahiye, maine ${who} ko bhej diya hai (${form.answers.requestId}). ${who} ka OK aate hi baaki form yahin poochunga.`,
+          )
+        : t(
+            'Noted — no GST number. An account without GST needs our team\'s OK; I have asked them, and will carry on here as soon as they say OK.',
+            'Theek hai — GST number nahi hai. Bina GST ke account ke liye hamari team ka OK chahiye; maine bhej diya hai, OK aate hi yahin aage badhenge.',
+          ),
+      done: false,
+      review: true,
+      form,
+    };
+  }
   return {
     reply: t(
       'I could not verify that GST number, so I cannot open the account from here. Our team is checking it and will call you.',
@@ -1025,7 +1150,9 @@ function gstFail(form, why, message, t) {
   if (last && !form.gstTried.includes(last)) form.gstTried.push(last);
   form.answers.gstTried = form.gstTried;
 
-  if (form.gstTries >= MAX_GST_TRIES) return escalate(form, why, t);
+  // Three numbers that would not verify: the same as no GST — the rest of the
+  // form, and one approval at the end that says so (founder, 8 Oct).
+  if (form.gstTries >= MAX_GST_TRIES) return noGstFullForm() ? withoutGst(form, why, t) : escalate(form, why, t);
 
   const left = MAX_GST_TRIES - form.gstTries;
   open.set(form.chatId, form);
@@ -1107,6 +1234,24 @@ async function refuseIfTaken(form, field, value, t) {
         'Ye GST number pehle se kisi aur account pe registered hai, is par naya account nahi khul sakta. Apna khud ka sahi 15 character ka GST number bhejiye. Agar ye firm aapki hi hai aur aap naye number se message kar rahe hain, to hamari sales team ye number aapke account mein jod degi.',
       ),
       done: false,
+      form,
+    };
+  }
+  // THE CUSTOMER'S OWN NUMBER, from a sales agent: that customer already
+  // exists, so there is no account to open — the form closes and the agent
+  // goes on to that customer's order (8 Oct, live, Alam: SAI CAR ACCESSORIES'
+  // number was refused "send a different one" four times while he only
+  // wanted to place their order, and every answer went back into the form).
+  if (field === 'phone' && form.byName) {
+    open.delete(form.chatId);
+    return {
+      reply: t(
+        `${r.name || 'This customer'} is already our customer (${value.slice(-10)}) — no new account needed. The new-account form is closed.`,
+        `${r.name || 'Ye customer'} pehle se hamara customer hai (${value.slice(-10)}) — naya account nahi banega. New account form band kar diya.`,
+      ),
+      done: false,
+      closed: true,
+      existing: { phone: value, name: r.name || null },
       form,
     };
   }
@@ -1267,17 +1412,21 @@ function reviewSummary(form, t) {
     'no-gst': 'the customer says they have no GST number',
     unavailable: 'the GST service could not be reached',
   }[a.gstProblem] || `registration is ${String(a.gstProblem || '').replace(/^status:/, '')}, not Active`;
+  const agentNo = a.createdByPhone ? ' (+' + a.createdByPhone + ')' : '';
   return [
-    `*GST not verified* — ${a.requestId}`,
-    form.byName ? `Bheja: ${form.byName}` : form.forSomeoneElse ? `Bheja: ${form.phone} (kisi aur ke liye)` : `Customer: ${a.phone}`,
+    a.gstProblem === 'no-gst' ? `*No GST — OK chahiye* — ${a.requestId}` : `*GST not verified* — ${a.requestId}`,
+    '',
+    a.name ? `Firm: ${a.name}` : null,
+    a.address ? `Address: ${a.address}` : null,
+    a.phone ? `Customer number: +${a.phone}` : null,
+    form.byName ? `Agent: ${form.byName}${agentNo}` : form.forSomeoneElse ? `Bheja: +${form.phone} (kisi aur ke liye)` : 'Bheja: customer khud',
     '',
     `Problem: ${why}`,
     a.gstTried && a.gstTried.length ? `Tried: ${a.gstTried.join(', ')}` : null,
-    a.name ? `Firm (unverified): ${a.name}` : null,
     '',
     t(
-      `Reply *OK ${a.requestId}* to let them fill the form without GST, or *NO ${a.requestId}* and we will call them instead.`,
-      `*OK ${a.requestId}* bhejiye to bina GST ke form bhar lenge, ya *NO ${a.requestId}* — phir hum call kar lenge.`,
+      `Swipe this message and reply *OK* to let them fill the form without GST, or *NO* and we will call them instead. (Or type *OK ${a.requestId}* / *NO ${a.requestId}*.)`,
+      `Is message pe swipe karke *OK* likhiye to bina GST ke form bhar lenge, ya *NO* — phir hum call kar lenge. (Ya *OK ${a.requestId}* / *NO ${a.requestId}* likhiye.)`,
     ),
   ]
     .filter((l) => l !== null)
@@ -1295,9 +1444,23 @@ function resumeWithoutGst(req, t) {
     byName: req.byName || null,
     idx: 0,
     gstWaived: true,
-    answers: { phone: req.answers.phone, gstVerified: false, gstWaiver: req.answers.requestId },
+    forSomeoneElse: req.forSomeoneElse || undefined,
+    answers: {
+      phone: req.answers.phone,
+      gstVerified: false,
+      gstWaiver: req.answers.requestId,
+      // WHO OPENED IT goes on with the form (6 Oct, live: every account Ronak
+      // opened without GST — Dev Auto, Pintu, Allahabad, Asif, Shiv Motors —
+      // reached the portal with no sales representative, so the portal shows
+      // it unmapped, while his GST accounts carry "Ronak").
+      ...(req.answers.createdByName ? { createdByName: req.answers.createdByName, createdByPhone: req.answers.createdByPhone } : {}),
+      ...(req.answers.openedFor ? { openedFor: req.answers.openedFor } : {}),
+      // THE BASICS GIVEN BEFORE THE OK are not asked again.
+      ...(req.answers.name ? { name: req.answers.name } : {}),
+      ...(req.answers.address ? { address: req.answers.address } : {}),
+    },
   };
-  form.idx = FIELDS.findIndex((f) => !f.when || f.when(form));
+  form.idx = FIELDS.findIndex((f) => (!f.when || f.when(form)) && form.answers[f.key] === undefined);
   open.set(req.chatId, form);
   store.log('create', req.chatId + ': GST waived on ' + req.answers.requestId + ' — form reopened');
   return t(FIELDS[form.idx].ask[1], FIELDS[form.idx].ask[1]);
@@ -1309,8 +1472,13 @@ function summary(form, t) {
   const a = form.answers;
   if (a.kind === 'gst-review') return reviewSummary(form, t);
   const line = (label, v) => (v === undefined || v === null || v === '' ? null : `${label}: ${v}`);
+  // NO GST, SAID FIRST (founder, 8 Oct): the approver sees before anything else
+  // that this firm has no (verified) GST and wants an account without it.
+  const noGst = a.gstVerified === false && !a.gstNo;
+  const whyNoGst = { 'no-gst': 'the customer has no GST number', shape: 'the GST number given was not a valid GSTIN', notfound: 'the GST number given is not on the GST register', unavailable: 'the GST service could not be reached' }[a.gstProblem] || (a.gstProblem ? 'GST registration is ' + String(a.gstProblem).replace(/^status:/, '') : 'no GST number');
   return [
-    `*New customer* — ${a.requestId}`,
+    noGst ? `*⚠️ NO GST — ${a.name || 'this firm'} wants to become a customer WITHOUT GST* — ${a.requestId}` : `*New customer* — ${a.requestId}`,
+    noGst ? `Why: ${whyNoGst}${a.gstTried && a.gstTried.length ? ' (tried: ' + a.gstTried.join(', ') + ')' : ''}. OK opens the account without GST.` : null,
     form.byName ? `Bheja: ${form.byName}` : form.forSomeoneElse ? `Bheja: ${form.phone} (kisi aur ke liye)` : `Bheja: customer khud (${a.phone})`,
     '',
     line('Firm', a.name),
@@ -1319,7 +1487,7 @@ function summary(form, t) {
     line('Mobile', a.phone),
     a.contactPhone && a.contactPhone !== a.phone ? 'Contact phone: ' + a.contactPhone : null,
     line('GSTIN', a.gstNo ? `${a.gstNo}${a.gstVerified ? ' (verified)' : ''}` : null),
-    a.gstVerified === false ? `GSTIN: NOT VERIFIED — waived on ${a.gstWaiver}` : null,
+    a.gstVerified === false ? (a.gstWaiver ? `GSTIN: NOT VERIFIED — waived on ${a.gstWaiver}` : 'GSTIN: NONE — account without GST') : null,
     line('Constitution', a.constitution),
     line('PAN', a.panNo),
     line('Email', a.email),
@@ -1336,7 +1504,7 @@ function summary(form, t) {
       const de = require('./dataEntryRequests');
       return 'Home branch: ' + de.branchName(de.branchFor(a)) + ' (from location)';
     })(),
-    a.lat ? `Location: ${a.lat}, ${a.lng}` : a.locationNote ? 'Location: ' + a.locationNote : null,
+    a.lat ? `Location: ${a.lat}, ${a.lng} — https://maps.google.com/?q=${a.lat},${a.lng}` : a.locationNote ? 'Location: ' + a.locationNote : null,
     '',
     a.bannerText ? 'Board reads: ' + a.bannerText : null,
     a.photoNote ? 'Photo: ' + a.photoNote : null,
@@ -1370,9 +1538,14 @@ function summary(form, t) {
 function readDecision(text) {
   // Stripped of WhatsApp markup FIRST — the bot asks for the format in bold,
   // and copying bold text brings the asterisks back with it. See core/waText.
-  const m = require('./waText').unformat(text).match(/^(ok|yes|haan|approve|no|nahi|reject)\s+((?:WA|DSC|ORD)-[A-Z0-9]+)$/i);
+  // A REASON MAY FOLLOW (7 Oct, QA: "NO WA-QA985 GST galat hai" was taken as
+  // a note, not a rejection, and the approver was asked to decide again).
+  const m = require('./waText')
+    .unformat(String(text || '').trim())
+    .match(/^(ok+|okay|yes|haan|approve|approved|no|nahi|nhi|reject|rejected)\s*[,:-]?\s*((?:WA|DSC|DSB|ORD)-[A-Z0-9]+)(?![A-Z0-9])[\s,.:;-]*([\s\S]*)$/i);
   if (!m) return null;
-  return { yes: /^(ok|yes|haan|approve)$/i.test(m[1]), requestId: m[2].toUpperCase() };
+  const why = String(m[3] || '').trim();
+  return { yes: /^(ok+|okay|yes|haan|approve|approved)$/i.test(m[1]), requestId: m[2].toUpperCase(), ...(why ? { why: why.slice(0, 200) } : {}) };
 }
 
 // "ok", "ok'", "haan", "approved", "no" - a decision with no request id. The
@@ -1535,5 +1708,5 @@ module.exports = {
   requestIdIn,
   saysAlreadyExists,
   FIELDS,
-  _internals: { GSTIN_RE, PAN_RE, PIN_RE, commercialDefaults, MAX_GST_TRIES, notAnAnswer },
+  _internals: { saysNoGst, GSTIN_RE, PAN_RE, PIN_RE, commercialDefaults, MAX_GST_TRIES, notAnAnswer },
 };

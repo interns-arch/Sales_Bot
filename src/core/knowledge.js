@@ -273,7 +273,7 @@ function lookupAlias(phrase) {
   const k = key(phrase);
   if (!k) return null;
   const aliases = bank().aliases;
-  if (aliases[k]) return aliases[k].partNo;
+  if (aliases[k] && !isDemoted(k, aliases[k].partNo)) return aliases[k].partNo;
 
   // THE SAME SHORTCUT, TYPED THE OTHER WAY. "CTWB 18", "CTWB18" and "CTWB-18"
   // are one shortcut to the person typing them, and were three different keys
@@ -287,7 +287,7 @@ function lookupAlias(phrase) {
   const squashed = normNo(k);
   if (squashed.length >= 4) {
     for (const [alias, entry] of Object.entries(aliases)) {
-      if (normNo(alias) === squashed) return entry.partNo;
+      if (normNo(alias) === squashed && !isDemoted(alias, entry.partNo)) return entry.partNo;
     }
   }
 
@@ -301,12 +301,52 @@ function lookupAlias(phrase) {
   // is never matched inside anything, and a phrase that is itself a part
   // number never borrows someone else's alias.
   if (isPartShaped(k)) return null;
+  // THE MOST SPECIFIC TAUGHT PHRASE WINS (QA review, 7 Oct): the first one
+  // stored used to — so a learned "brake pad" (Swift) answered "creta brake
+  // pad". Longest first, and a phrase must not leave a car unsaid: a car in
+  // the question that the taught phrase does not name means it was not about
+  // that car.
   const padded = ' ' + k + ' ';
-  for (const [alias, entry] of Object.entries(aliases)) {
-    if (isPartShaped(alias) || alias.length < 4 || alias.indexOf(' ') < 0) continue;
-    if (padded.includes(' ' + alias + ' ')) return entry.partNo;
-  }
-  return null;
+  const partish = require('./partish');
+  const carsAsked = k.split(' ').filter((w) => partish.isCarWord(w) && !partish.isMaker(w));
+  const hits = Object.entries(aliases)
+    .filter(([alias, entry]) => !isPartShaped(alias) && alias.length >= 4 && alias.indexOf(' ') >= 0 && padded.includes(' ' + alias + ' ') && !isDemoted(alias, entry.partNo))
+    .filter(([alias]) => carsAsked.every((c) => (' ' + alias + ' ').includes(' ' + c + ' ')))
+    .sort((a, b) => b[0].length - a[0].length);
+  return hits.length ? hits[0][1].partNo : null;
+}
+
+// "GALAT PART": an answer a customer said was not theirs (core/partHunt), kept
+// against the words that produced it. Twice wrong, and it is not given for
+// those words again until someone teaches it afresh (QA review, 7 Oct — a
+// wrong answer used to be given for ever).
+const MISS_LIMIT = 2;
+function missKey(phrase, partNo) {
+  return key(phrase) + '|' + String(partNo || '').toUpperCase();
+}
+function noteMiss(phrase, partNo) {
+  const b = bank();
+  if (!b.misses) b.misses = {};
+  const mk = missKey(phrase, partNo);
+  b.misses[mk] = (b.misses[mk] || 0) + 1;
+  store.save();
+  store.log('knowledge', `"${key(phrase)}" -> ${partNo} was not their part (${b.misses[mk]}x)${b.misses[mk] >= MISS_LIMIT ? ' — no longer given for these words' : ''}`);
+  return b.misses[mk];
+}
+function isDemoted(phrase, partNo) {
+  const m = bank().misses;
+  return Boolean(m && (m[missKey(phrase, partNo)] || 0) >= MISS_LIMIT);
+}
+// Forget the exact-wording alias too (the console's "forget" used to leave it,
+// and it came back into the database at the next boot).
+function forgetAlias(phrase) {
+  const k = key(phrase);
+  const aliases = bank().aliases;
+  if (!k || !aliases[k]) return false;
+  delete aliases[k];
+  store.save();
+  store.log('knowledge', `forgot: "${k}"`);
+  return true;
 }
 
 // Teach a phrase -> part number. `source` records who taught it.
@@ -321,9 +361,38 @@ function lookupAlias(phrase) {
 //
 // Fire-and-forget: the customer whose question taught us this has already been
 // answered, and a database that is down must cost nothing but the recall.
+// Who said it, as weight: a person on our team, then old chats, then the bot.
+function aliasTrust(source) {
+  const s = String(source || 'human');
+  if (/^(helper|admin|console|human|expert)$/.test(s)) return 3;
+  if (/^historical/.test(s)) return 2;
+  return 1;
+}
+
 function learnAlias(phrase, partNo, source, opts = {}) {
   const k = key(phrase);
   if (!k || !partNo) return null;
+  const aliases = bank().aliases;
+  const existing = aliases[k];
+  // A CONFLICT IS KEPT, NOT SILENTLY OVERWRITTEN (search repair, 9 Oct). A
+  // person's answer (helper, admin, console) outranks history, which outranks
+  // what the bot worked out itself (portal, memory): a lower source never
+  // replaces a different part a higher one gave. Every disagreement is recorded
+  // in aliasConflicts for the team to look at.
+  if (existing && String(existing.partNo).toUpperCase() !== String(partNo).toUpperCase()) {
+    const was = aliasTrust(existing.source);
+    const now = aliasTrust(source);
+    const kept = now < was;
+    const conflicts = (bank().aliasConflicts = bank().aliasConflicts || []);
+    conflicts.push({ phrase: k, had: existing.partNo, hadSource: existing.source, offered: String(partNo), offeredSource: source || 'human', kept: kept ? 'had' : 'offered', at: new Date().toISOString() });
+    if (conflicts.length > 200) conflicts.splice(0, conflicts.length - 200);
+    store.log('knowledge', `conflict on "${k}": ${existing.partNo} (${existing.source}) vs ${partNo} (${source || 'human'}) — kept ${kept ? existing.partNo : partNo}`);
+    if (kept) {
+      store.save();
+      return existing;
+    }
+  }
+  // Into the phrase memory too — only once it is not a conflict lost above.
   if (!isPartShaped(k)) {
     try {
       require('./parts')
@@ -334,8 +403,8 @@ function learnAlias(phrase, partNo, source, opts = {}) {
       // below still works, exactly as before this existed.
     }
   }
-  const aliases = bank().aliases;
-  const existing = aliases[k];
+  // Taught afresh: whatever "galat" was held against these words is cleared.
+  if (bank().misses) delete bank().misses[missKey(phrase, partNo)];
   aliases[k] = {
     partNo: String(partNo),
     source: source || 'human',
@@ -418,4 +487,4 @@ function all() {
   return { aliases: b.aliases, notes: b.notes };
 }
 
-module.exports = { lookupAlias, learnAlias, noteAliasHit, aliasNames, addNote, findNote, markOnOrder, isOnOrder, markNotCarried, notCarried, all, learnFamily, familyFor, familyWords, coversWords };
+module.exports = { lookupAlias, learnAlias, noteMiss, isDemoted, forgetAlias, noteAliasHit, aliasNames, addNote, findNote, markOnOrder, isOnOrder, markNotCarried, notCarried, all, learnFamily, familyFor, familyWords, coversWords };

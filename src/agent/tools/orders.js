@@ -60,8 +60,54 @@ const showCart = tool(
   },
 );
 
+// A QUANTITY THAT CAN BE READ TWO WAYS IS ASKED, NEVER GUESSED (founder,
+// 10 Oct: "bot should ask if there is a confusion ... price vs part quantity
+// ... to get on the solid conclusion"; live, Shubham: "Servo ecstar
+// 0w20_1824" went into the cart as SERVO ECSTAR 0W20 x1824 — 1824 was part of
+// the number SERVO ECSTAR 0W20_1824). Checked against the part's own data,
+// not the wording: the quantity is the end of another catalogue number, or it
+// is the part's MRP / price, or it is far more than a line usually is.
+const BIG_QTY = Math.max(10, Number(process.env.CONFIRM_QTY_ABOVE) || 100);
+async function doubtsAbout(wanted, resolved) {
+  const norm = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const out = [];
+  for (let i = 0; i < wanted.length; i++) {
+    const w = wanted[i];
+    const qty = Number(w.qty);
+    const line = resolved[i] || {};
+    const asked = String(w.partNumber).trim();
+    const shown = line.partNo || asked;
+    // 1. "<number><qty>" is itself a catalogue number.
+    let longer = null;
+    if (qty >= 2) {
+      const want = norm(asked) + String(qty);
+      const partsIndex = require('../../core/parts');
+      const own = partsIndex.enabled() ? (await partsIndex.exactNumbers([want]).catch(() => null)) : null;
+      if (own && own.get(want)) longer = own.get(want);
+      if (!longer) {
+        const rows = ((await availability.byName(asked).catch(() => null)) || {}).top || [];
+        const hit = rows.find((r) => norm(r.partNo) === want);
+        if (hit) longer = hit.partNo;
+      }
+    }
+    if (longer) {
+      out.push({ partNumber: asked, qty, why: 'part_of_number', ask: `Is ${qty} the quantity of ${shown}, or is the part ${longer}?`, readings: [`${shown} x${qty}`, `${longer} (quantity not said)`] });
+      continue;
+    }
+    // 2. The quantity is the part's MRP or price.
+    const money = [line.mrp, line.price].map((x) => Math.round(Number(x) || 0)).filter((x) => x > 0);
+    if (qty >= 10 && money.includes(qty)) {
+      out.push({ partNumber: asked, qty, why: 'price_or_qty', ask: `${qty} — is that the quantity of ${shown}, or its price (MRP ${Math.round(Number(line.mrp) || 0) || '?'})?`, readings: [`${shown} x${qty}`, `price ${qty}, quantity not said`] });
+      continue;
+    }
+    // 3. Far more than a line usually is.
+    if (qty > BIG_QTY) out.push({ partNumber: asked, qty, why: 'large_qty', ask: `${qty} pieces of ${shown} — is that right?`, readings: [`${shown} x${qty}`] });
+  }
+  return out;
+}
+
 const addToOrder = tool(
-  async ({ items }, config) => {
+  async ({ items, confirmed }, config) => {
     const ctx = contextFrom(config);
     const wanted = (items || []).filter((i) => i && String(i.partNumber || '').trim());
     if (!wanted.length) return JSON.stringify({ error: 'no part numbers were given' });
@@ -97,9 +143,31 @@ const addToOrder = tool(
       return JSON.stringify({ error: 'the dealer portal did not answer, nothing was added', askAPerson: true });
     }
 
+    // Nothing is added while a quantity can be read two ways — unless they
+    // have just answered that very question (confirmed).
+    if (!confirmed) {
+      const doubts = await doubtsAbout(wanted, resolved).catch(() => []);
+      if (doubts.length) {
+        store.log('agent', `${ctx.phone}: not added yet — ${doubts.map((d) => `${d.partNumber} x${d.qty} (${d.why})`).join(', ')}: asking`);
+        return JSON.stringify({
+          added: false,
+          needsAnswer: true,
+          doubts: doubts.map((d) => ({ partNumber: d.partNumber, qty: d.qty, question: d.ask, readings: d.readings })),
+          nextStep:
+            'NOTHING was added. Ask them these question(s) — short, in their language, giving the readings to choose from — and do not say anything was added. When they answer, call add_to_order again with what they meant (the other part number, or the quantity they confirm, with confirmed: true).',
+        });
+      }
+    }
+
     const order = draftFor(ctx, true);
     if (!order) return JSON.stringify({ error: 'no conversation to attach a cart to' });
     orders.addLines(order, resolved);
+    try {
+      const behavior = require('../../core/behavior');
+      for (const i of wanted) behavior.tookPart(ctx.chatId, ctx.phone, i.partNumber);
+    } catch (_) {
+      /* a record, never a gate */
+    }
     return cartState(order);
   },
   {
@@ -107,11 +175,13 @@ const addToOrder = tool(
     description:
       'Add parts to the cart. Takes exact part numbers with quantities — never a description. ' +
       'Only call this when the customer has actually asked for the part, not merely asked its price. If they did not say how many, ask them first rather than assuming one. ' +
-      'Prices and stock are re-checked as part of adding, so the cart it returns is current. Returns the updated cart.',
+      'Prices and stock are re-checked as part of adding, so the cart it returns is current. Returns the updated cart — or needsAnswer: a quantity that can be read two ways (part of a longer part number, the price, or unusually large); then NOTHING was added: ask their question and call again. ' +
+      'Never split a part number to make a quantity: "0w20_1824" is a part number, not 0w20 x1824.',
     schema: z.object({
       items: z
         .array(z.object({ partNumber: z.string(), qty: z.number().int() }))
         .describe('the parts to add, e.g. [{"partNumber":"CTWBSI26P-16 Inch","qty":10}]'),
+      confirmed: z.boolean().optional().describe('true ONLY when they have just answered the needsAnswer question and the quantities stand as given'),
     }),
   },
 );
@@ -182,6 +252,29 @@ const confirmOrder = tool(
             '. When they say they have paid, call payment_done. It is NOT placed and NOT sent for approval yet.',
         });
       }
+      // OVER THE CREDIT STILL FREE (founder, 10 Oct): ask humbly for the due or
+      // at least the amount over; if they cannot pay and still want it,
+      // ask_credit_exception takes it to Prateek Sir.
+      if (hold && hold.room && hold.room.why === 'limit') {
+        const r = hold.room;
+        return JSON.stringify({
+          placed: false,
+          paymentDue: true,
+          overCreditLimit: true,
+          amountDue: 'Rs.' + hold.due,
+          creditLimit: 'Rs.' + r.limit,
+          creditFree: 'Rs.' + Math.max(0, r.available),
+          orderValue: 'Rs.' + r.orderValue,
+          overBy: 'Rs.' + r.excess,
+          orderId: order.id,
+          paymentRequest: hold.req.id,
+          qrSent: hold.qrSent,
+          why:
+            'The order is more than the credit still free. Very humbly, in their language: thank them, say the order is ' + ('Rs.' + r.orderValue) + ' and ' + ('Rs.' + Math.max(0, r.available)) + ' of the ' + ('Rs.' + r.limit) + ' limit is free, so it is ' + ('Rs.' + r.excess) + ' over; we are sorry we cannot go ahead on credit as it is — kindly pay the due ' + ('Rs.' + hold.due) + ', or at least ' + ('Rs.' + r.excess) + ', and it goes ahead at once' +
+            (hold.qrSent ? ' (the payment QR has been sent)' : '') +
+            '. If they then say they cannot pay but still want the order, call ask_credit_exception with what they said. It is NOT placed.',
+        });
+      }
       if (hold) {
         return JSON.stringify({
           placed: false,
@@ -230,7 +323,9 @@ const confirmOrder = tool(
         sentForApproval: true,
         requestId: order.id,
         ...chequeFacts(order),
-        why: 'orders are placed once the Sales Head approves them. It has gone to him; the customer will get the portal order number when he does. Say exactly that — it is NOT placed yet.',
+        why: require('../../config').dealerPortal.selfConfirm
+          ? 'the full order (parts, names, quantities, prices, total) has just been sent to them to check; when they reply OK it is punched and they get the dealer portal order number. Say in one line that it is above for them to confirm with OK — it is NOT placed yet.'
+          : 'orders are placed once the Sales Head approves them. It has gone to him; the customer will get the portal order number when he does. Say exactly that — it is NOT placed yet.',
       });
     }
     // LOSS BILLING (founder, 30 Sep): below our cost, so it waits for Prateek
@@ -238,6 +333,8 @@ const confirmOrder = tool(
     if (res && res.loss) {
       const sent = bot && bot.requestOrderApproval ? await bot.requestOrderApproval(order, { loss: res.loss }).catch(() => 0) : 0;
       if (!sent) return JSON.stringify({ placed: false, why: 'the order could not be sent for its final check', askAPerson: true });
+      // The Dealer Portal saw no loss and placed it (core/lossPortal).
+      if (order.lossPortalPlaced && order.soNumber) return JSON.stringify({ placed: true, orderNumber: order.soNumber });
       return JSON.stringify({
         placed: false,
         pendingFinalCheck: true,
@@ -288,6 +385,12 @@ const cancelOrder = tool(
     const order = draftFor(contextFrom(config), false);
     if (!order) return NO_CART;
     orders.cancel(order);
+    try {
+      const ctx = contextFrom(config);
+      require('../../core/behavior').record('order_cancelled', { phone: ctx.phone, accountId: ctx.customer && ctx.customer.buyerId, chatId: ctx.chatId, orderId: order.id, lines: (order.lines || []).length });
+    } catch (_) {
+      /* a record, never a gate */
+    }
     return JSON.stringify({ cancelled: true, cart: 'empty' });
   },
   {
@@ -323,4 +426,5 @@ const paymentDone = tool(
   },
 );
 
-module.exports = { showCart, addToOrder, changeQuantity, removeFromOrder, confirmOrder, cancelOrder, paymentDone };
+module.exports = {
+  _doubtsAbout: doubtsAbout, showCart, addToOrder, changeQuantity, removeFromOrder, confirmOrder, cancelOrder, paymentDone };

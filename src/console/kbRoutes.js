@@ -224,10 +224,10 @@ function mount(app) {
       const phrase = (req.body && req.body.phrase) || req.query.phrase;
       if (!phrase) return res.status(400).json({ error: 'phrase required' });
       const removed = await partAliases.forget(phrase);
-      // The string-key alias in data/state.json is a separate store and is NOT
-      // touched here; say so rather than implying the bot has forgotten
-      // everything about these words.
-      res.json({ removed, note: removed ? 'the exact-wording alias in state.json is separate and still stands' : 'nothing matched' });
+      // The exact-wording alias in state.json goes too — it used to stay, and
+      // was put back into the database at the next boot (QA review, 7 Oct).
+      const exact = require('../core/knowledge').forgetAlias(phrase);
+      res.json({ removed, exact, note: removed || exact ? 'forgotten everywhere' : 'nothing matched' });
     }),
   );
 }

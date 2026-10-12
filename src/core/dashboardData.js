@@ -42,6 +42,8 @@ function customers(events) {
     const last = list[list.length - 1];
     const done = list.find((e) => e.event === 'approved');
     const rej = list.find((e) => e.event === 'rejected');
+    // Made on Tez ERP too, by the Tez Expert who said "done" (founder, 6 Oct).
+    const tez = list.find((e) => e.event === 'tez created');
     const facts = { ...req, ...(rej || {}), ...(done || {}) };
     out.push({
       id: last.id,
@@ -68,6 +70,9 @@ function customers(events) {
       portalLogin: facts.username || null,
       odooPartner: facts.odooPartner || null,
       note: rej && rej.note ? rej.note : null,
+      tezCreatedBy: tez ? tez.by : null,
+      tezCreatedAt: tez ? tez.at : null,
+      tezStatus: tez ? 'on Tez ERP' : done ? 'not on Tez ERP yet' : null,
     });
     // WAITING, AND THE APPROVER NEVER GOT IT (founder, 29 Sep): Arun Sir had
     // not written to the bot for 24 hours, so WhatsApp refused the request.
@@ -358,12 +363,15 @@ function reports(events) {
   return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
 }
 
-function orders(events) {
+function orders(events, archived = []) {
   const logByOrder = grouped(events.filter((e) => e.kind === 'order'));
   const status = (o) =>
     ({ confirmed: 'placed', approval: 'waiting for approval', awaitingPayment: 'waiting for payment', rejected: 'rejected' })[o.status] || null;
   const out = [];
-  for (const o of store.orders()) {
+  // Live orders and the closed ones moved to the archive (core/orderArchive).
+  const live = store.orders();
+  const ids = new Set(live.map((o) => o.id));
+  for (const o of [...live, ...(archived || []).filter((a) => !ids.has(a.id))]) {
     // A punch the portal refused is shown whatever state the order was left
     // in - a cart confirmed straight from the chat stays a draft when the
     // portal says no, and used to vanish from here.
@@ -546,6 +554,18 @@ async function portalDiscounts(list) {
     // The portal decides now: a Sales Head's "OK" on WhatsApp was never
     // approval there.
     d.status = status(r);
+    // ...and the result says so (8 Oct: DSC-N22W read "approved on WhatsApp;
+    // rule #3855 on the portal" while the Super Admin had rejected it). The
+    // WhatsApp step is kept beside it.
+    const said = {
+      approved: 'Approved by the Super Admin on the portal — the discount applies',
+      rejected: 'Rejected by the Super Admin on the portal — no discount',
+      'waiting for Super Admin': 'Waiting for the Super Admin on the portal — no discount yet',
+      'inactive on portal': 'Switched off on the portal — no discount',
+      expired: 'Expired on the portal — no discount',
+      'not on portal': 'Not on the portal — no discount',
+    }[d.status];
+    if (said) d.result = said + (d.result ? ` (WhatsApp: ${d.result})` : '');
     // Decided on the portal: its last update is when the Super Admin said
     // yes or no - the date a "discounts approved on 28 Sep" count reads.
     if (r && !d.decidedAt && /approved|rejected|expired/.test(d.status)) d.decidedAt = r.updated_at || null;
@@ -557,18 +577,28 @@ async function portalDiscounts(list) {
   for (const r of rules) {
     const id = Number(r.rule_id || r.id);
     if (seen.has(id) || !r.dealer_id) continue;
-    if (!(r.rule_metadata && r.rule_metadata.source === 'whatsapp-bot')) continue;
+    let meta = r.rule_metadata;
+    if (typeof meta === 'string') {
+      try {
+        meta = JSON.parse(meta);
+      } catch (_) {
+        meta = null;
+      }
+    }
+    if (!(meta && meta.source === 'whatsapp-bot')) continue;
     list.push({
       id: 'RULE-' + id,
       ruleId: id,
       requestedAt: r.created_at || null,
       decidedAt: /^(APPROVED|REJECTED)$/i.test(String(r.approval_status || '')) ? r.updated_at || null : null,
       status: status(r),
-      customer: String(r.rule_name || '').replace(/\s+\S+\s+-?[\d.]+%?$/, '').trim() || null,
+      customer: String(r.rule_name || '').replace(/\s*\(by [^)]*\)\s*$/i, '').replace(/\s+\S+\s+-?[\d.]+%?$/, '').trim() || null,
       asked: facts(r).on + ' ' + (facts(r).value || ''),
       result: null,
-      createdBy: r.requested_by_name || r.requested_by || (r.rule_metadata && r.rule_metadata.setBy) || 'portal',
-      source: r.rule_metadata && r.rule_metadata.source === 'whatsapp-bot' ? 'bot' : 'portal',
+      // The agent who asked: the bot's rules are sent on its own login when
+      // the agent's is not held, and the portal then says "admin bot".
+      createdBy: meta.setBy || r.requested_by_name || r.requested_by || 'portal',
+      source: 'bot',
       portal: facts(r),
     });
   }
@@ -591,8 +621,29 @@ async function portalCustomers(list) {
   });
 }
 
+// THE EMAIL AS ODOO HAS IT NOW (founder, 7 Oct: "in dashboard pintu's email
+// address still show same update this"). The form's email is what was typed
+// when the account was asked for; an email changed later in Odoo is the one
+// shown — one read for every customer, cached five minutes. The form's stays
+// in emailOnForm when they differ.
+async function odooEmails(list) {
+  const odoo = require('../integrations/odoo');
+  if (!odoo.enabled()) return;
+  const ids = [...new Set(list.map((c) => Number(c.odooPartner)).filter((n) => n > 0))].slice(0, 400);
+  if (!ids.length) return;
+  const rows = await cached('odooEmails:' + ids.join(','), () => odoo._call('res.partner', 'read', [ids], { fields: ['id', 'email'] }));
+  const byId = new Map((rows || []).map((r) => [Number(r.id), r.email || null]));
+  for (const c of list) {
+    const now = byId.get(Number(c.odooPartner));
+    if (now === undefined || !now) continue;
+    if (c.email && String(c.email).trim().toLowerCase() !== String(now).trim().toLowerCase()) c.emailOnForm = c.email;
+    c.email = now;
+  }
+}
+
 async function buildLive() {
-  const out = build();
+  const archived = await require('./orderArchive').list().catch(() => []);
+  const out = build(archived);
   out.sources = { bot: 'ok' };
   const step = async (name, fn) => {
     try {
@@ -606,6 +657,7 @@ async function buildLive() {
     step('customers', async () => {
       await enrich(out.customers);
       await portalCustomers(out.customers);
+      await odooEmails(out.customers).catch(() => null);
     }),
     step('orders', () => portalOrders(out.orders)),
     step('discounts', () => portalDiscounts(out.discounts)),
@@ -613,10 +665,10 @@ async function buildLive() {
   return out;
 }
 
-function build() {
+function build(archived = []) {
   const events = approvalLog.between('2000-01-01', '2100-01-01');
   const c = customers(events);
-  const o = orders(events);
+  const o = orders(events, archived);
   const d = discounts(events);
   const p = payments(events);
   const cn = creditNotes(events);

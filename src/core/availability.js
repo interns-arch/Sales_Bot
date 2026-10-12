@@ -93,7 +93,7 @@ async function repairUnknown(prepared, resolved, ctx) {
     const candidate =
       prepared[i].partNo && (partish.isPartNumber(prepared[i].partNo) || groupedPart(prepared[i].partNo))
         ? prepared[i].partNo
-        : groupedPart(prepared[i].item);
+        : groupedPart(prepared[i].item) || (require('./partHunt').codeSizeOf(prepared[i].item) ? String(prepared[i].item).trim() : null);
     if (candidate) {
       stuck.push(i);
       askedAs.set(i, candidate);
@@ -105,9 +105,31 @@ async function repairUnknown(prepared, resolved, ctx) {
   const fixes = new Map();
   // A handwritten list of 22 parts had 13 stuck; six repairs left seven of
   // them to a person (13 Sep, live).
+  const lookalike = require('./parts/lookalike');
   for (const i of stuck.slice(0, 30)) {
     const asked = askedAs.get(i);
+    // A TRADE CODE AND A SIZE ("CTWB 18" -> CTWBSI26P-18INCH): one row that
+    // starts with the code and carries the size (core/parts/codeSize).
+    if (require('./partHunt').codeSizeOf(asked)) {
+      const partsIndex = require('./parts');
+      const cs = await require('./parts/codeSize')
+        .resolve(asked, async (code) => {
+          const own = partsIndex.enabled() ? (await partsIndex.containing(code, 400).catch(() => null)) || [] : [];
+          return own.length ? own : ((await portal.searchByName(code, 50).catch(() => null)) || {}).top || [];
+        })
+        .catch(() => null);
+      if (cs && cs.status === 'found') {
+        fixes.set(i, cs.candidates[0].partNo);
+        store.log('avail', `"${asked}" read as code ${cs.reading.code} size ${cs.reading.size}: ${cs.candidates[0].partNo}`);
+        continue;
+      }
+    }
     const variants = [asked];
+    // A look-alike letter for a digit ("16510M66LIO"): the number up to it,
+    // so the literal search still reaches its neighbours (compared folded below).
+    const bare = norm(asked);
+    const odd = bare.search(/[ODQILSBZG]/);
+    if (odd >= 5 && odd < bare.length) variants.push(bare.slice(0, odd));
     // The same groups with nothing between them (Hyundai, Kia, Toyota) ...
     if (/[- ]/.test(asked)) variants.push(asked.replace(/[- ]+/g, ''));
     // ... or an M where the label printed a hyphen (Maruti).
@@ -120,10 +142,13 @@ async function repairUnknown(prepared, resolved, ctx) {
         store.log('avail', 'catalogue search for ' + v + ' failed: ' + String((e && e.message) || e).slice(0, 90));
       }
       const want = norm(v);
-      const hit = rows.filter((r) => {
+      let hit = rows.filter((r) => {
         const got = norm(r.partNo);
         return got === want || got.endsWith(want);
       });
+      // Not the literal number: the one that reads the same with look-alike
+      // characters ("LIO" / "L10") — only when exactly one does.
+      if (!hit.length) hit = rows.filter((r) => lookalike.same(r.partNo, asked));
       if (hit.length === 1) {
         fixes.set(i, hit[0].partNo);
         store.log('avail', 'part ' + asked + ' not in the pricing call; catalogue says ' + hit[0].partNo);
@@ -151,18 +176,27 @@ async function repairUnknown(prepared, resolved, ctx) {
 }
 
 async function resolve(lines, ctx) {
+  // A PART NUMBER WITH A SPACE IN IT ("CT001 GREEN", 8 Oct, live, Bhupendra):
+  // the number reader cut it to "CT001", which is 35 other parts. A line that
+  // IS a catalogue number, written with or without its space, is used whole.
+  const whole = await require('./parts')
+    .exactNumbers((lines || []).map((l) => l && l.item).filter((x) => /[\s-]/.test(String(x || '').trim())))
+    .catch(() => null);
   // Last guard before the portal. A blank part number is rejected with a 422
   // that takes the whole batch down with it, so a single bad line from any
   // parser path would lose every good line beside it.
   const prepared = (lines || [])
     .filter((l) => l && String(l.item || '').trim())
     .map((l) => {
+    const exact = whole && whole.get(String(l.item || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
+    if (exact) l = { ...l, item: exact };
     const alias = knowledge.lookupAlias(l.item);
     return {
       item: l.item,
       // alias wins; then a part number embedded in the customer's words; then
       // the phrase itself if it already IS a part number.
       partNo:
+        exact ||
         alias ||
         extractPartNo(l.item) ||
         (looksLikePartNumber(l.item) ? require('./partish').joined(l.item) : null),
@@ -263,9 +297,27 @@ async function byName(query) {
     store.log('avail', 'not searched as a part (' + require('./partish').classify(query) + '): ' + String(query).slice(0, 40));
     return { total: 0, top: [] };
   }
+  // ASKED ONCE A COUPLE OF MINUTES (QA review, 7 Oct): one hunt sends the same
+  // words to the portal from three places, and the portal's own cache only
+  // answers when it is down.
+  // (Not for the test portal, whose stock the tests change under it.)
+  const ck = portal.isMock ? null : String(query).toLowerCase().replace(/\s+/g, ' ').trim();
+  const hit = ck && nameCache.get(ck);
+  if (hit && Date.now() - hit.at < NAME_CACHE_MS) return hit.r;
   const r = await portal.searchByName(query, 60);
-  return r && r.top ? r : { total: 0, top: [] };
+  const out = r && r.top ? r : { total: 0, top: [] };
+  if (out.error) nameErrors++;
+  if (ck && !out.error) nameCache.set(ck, { at: Date.now(), r: out });
+  if (nameCache.size > 500) nameCache.delete(nameCache.keys().next().value);
+  return out;
 }
+const NAME_CACHE_MS = 2 * 60 * 1000;
+// When the portal's name search last FAILED (not "found nothing"): a search
+// that found nothing while the portal was failing is unverified, not a no.
+// Counted, not timed: two searches in the same millisecond are still told apart.
+let nameErrors = 0;
+const nameSearchErrors = () => nameErrors;
+const nameCache = new Map();
 
 // Is this something we should look up by name? Not a part number, not a
 // question, not a car, and not a phrase a human has already taught us.
@@ -327,16 +379,23 @@ function displayName(line) {
 // either. "Cartend ka Horan 5 SET" against a remembered "cartend horn" was
 // refused on the word "set", which is a unit of counting, not a part.
 const MATCH_FILLER =
-  /^(number|no|nos|pcs|pc|piece|pieces|qty|quantity|set|sets|pair|pairs|pack|packet|box|dozen|ka|ki|ke|ko|hai|liye|lie|mujhe|hume|humein|bhai|chahiye|chaiye|chahiyega|wala|wali|lena|leni|jaldi|urgent|batao|bata|new|old|latest|model|type|size|sizes|inch|inches|for|the|and|with|please|plz|sir|kitne|kitna|kitni|kya|kaun|kaunsi|milega|milegi|price|rate|mrp|cost|stock|available|avl|dena|bhejo|bhej|bhejna|bhejiye)$/i;
+  /^(number|no|nos|pcs|pc|piece|pieces|qty|quantity|set|sets|pair|pairs|pack|packet|box|dozen|ka|ki|ke|ko|hai|liye|lie|mujhe|hume|humein|bhai|chahiye|chaiye|chahiyega|wala|wali|lena|leni|jaldi|urgent|batao|bata|new|old|latest|original|genuine|orignal|model|type|size|sizes|inch|inches|for|the|and|with|please|plz|sir|kitne|kitna|kitni|kya|kaun|kaunsi|milega|milegi|price|rate|mrp|cost|stock|available|avl|dena|bhejo|bhej|bhejna|bhejiye)$/i;
 
 // Words that name the SAME thing. A customer writes "Maruti Suzuki"; the
 // catalogue writes "MARUTI". Treating the missing half as a contradiction
 // would send every Maruti question to a list.
 const SYNONYMS = [['maruti', 'suzuki', 'msil']];
 
+// The trade's names for the same thing — dikki / back door, shocker /
+// absorber, silencer / muffler … — live in core/partWords (QA review, 7 Oct).
 function synonymsOf(word) {
   for (const group of SYNONYMS) if (group.includes(word)) return group;
-  return [word];
+  return require('./partWords').synonymsOf(word);
+}
+// "68p" names the model code inside a Maruti number (17700M68P00).
+function codeMatches(word, partNo) {
+  const code = require('./partWords').modelCodeIn(word);
+  return Boolean(code) && String(partNo || '').toUpperCase().replace(/[^A-Z0-9]/g, '').includes(code);
 }
 
 // The words in a message that actually name something. Exported because the
@@ -365,7 +424,7 @@ function matchTrustworthy(asked, row) {
 
   const have = new Set(words(String(row.name || '') + ' ' + String(row.partNo || '')));
   for (const w of theirs) {
-    let found = false;
+    let found = codeMatches(w, row.partNo);
     for (const alias of synonymsOf(w)) {
       for (const h of have) {
         // "cartend" against "cartrends", "bottel" against "bottle": dealers
@@ -386,6 +445,11 @@ function priceOf(line) {
   const money = (n) => 'Rs.' + Math.round(Number(n));
   const rate = Number(line.rate);
   const mrp = Number(line.mrp);
+  // MORE THAN ONE PIECE: the rate is per piece, and the line's total is said
+  // (8 Oct, live, Alam: "544569100110C7 x10 — Rs.1202" read as ten for 1202).
+  const qty = Math.max(1, Math.floor(Number(line.qty) || 1));
+  const each = (n) => (qty > 1 ? `${money(n)}/pc` : money(n));
+  const total = (n) => (qty > 1 ? ` · ${qty} pcs = Rs.${Math.round(Number(n) * qty).toLocaleString('en-IN')}` : '');
   if (line.pricedForCustomer && Number.isFinite(rate) && rate > 0) {
     // Their approved discount, shown as what it is: MRP, the % off, and the
     // price after it. (That GST is inside MRP is said by the agent from the
@@ -393,12 +457,22 @@ function priceOf(line) {
     // analysis's own wording, and an availability answer must not read as one.)
     const pct = Number(line.discountPercent);
     if (Number.isFinite(mrp) && mrp > rate) {
-      return pct > 0 ? ` — ${money(rate)} (MRP ${money(mrp)} - ${pct}% discount)` : ` — ${money(rate)} (MRP ${money(mrp)})`;
+      return (pct > 0 ? ` — ${each(rate)} (MRP ${money(mrp)} - ${pct}% discount)` : ` — ${each(rate)} (MRP ${money(mrp)})`) + total(rate);
     }
-    return ` — ${money(rate)}`;
+    return ` — ${each(rate)}` + total(rate);
   }
-  if (Number.isFinite(mrp) && mrp > 0) return ` — MRP ${money(mrp)}`;
+  if (Number.isFinite(mrp) && mrp > 0) return ` — MRP ${each(mrp)}` + total(mrp);
   return '';
+}
+
+// " · Veedol Take Off 4T 20W40 900ml" — the catalogue's name, when it says
+// more than the number already shown; '' otherwise.
+function partName(line, shown) {
+  const n = String(line.name || line.description || '').replace(/\s+/g, ' ').trim();
+  if (!n) return '';
+  const norm = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (norm(n) === norm(shown) || norm(n) === norm(line.partNo)) return '';
+  return ' · ' + n.slice(0, 70);
 }
 
 function describe(line, chatId) {
@@ -408,7 +482,7 @@ function describe(line, chatId) {
   if (line.source === 'unidentified')
     return `${name} - ` + t('confirming the exact part, will get back to you', 'exact part confirm karke batata hoon');
   // Founder's rule for a not-in-stock item: never say no, say when.
-  if (line.source === 'unavailable') return `${name} - on order, ETA = ${config.onOrderEtaDays} days`;
+  if (line.source === 'unavailable') return `${name} - on order, ETA = ${config.onOrderEtaDays} days` + partName(line, name);
   // THE PRICE, WITHOUT BEING ASKED — but only a price that is theirs.
   //
   // The portal prices against an ACCOUNT. When it knows this customer it
@@ -419,18 +493,151 @@ function describe(line, chatId) {
   // nobody who was asking. MRP is public and is theirs to see; that account's
   // discount is not.
   const price = priceOf(line);
-  if (line.partial)
+  // THE NUMBERS, for our own staff — this text is the desk's, and customers
+  // are answered by the agent with its own rule (founder, 6 Oct: "It should
+  // tell me how many pieces Cartrends has in stock immediately ... I have
+  // this much Qty and This much I will procure in coming days").
+  const have = Math.max(0, Math.floor(Number(line.available) || 0));
+  const want = Math.max(1, Math.floor(Number(line.qty) || 1));
+  // The part's NAME with its number (founder, 6 Oct: "also add part number
+  // with part name") — at the end, so the number and quantity that lead the
+  // line are what a swipe-reply onto it reads.
+  const what = partName(line, name);
+  if (line.partial) {
+    const now = Math.min(have, want);
     return (
-      `${name} - ` +
+      `${name} x${want} - ` +
       t(
-        `part now${price}, rest ETA = ${config.onOrderEtaDays} days`,
-        `kuch abhi${price}, baaki ETA = ${config.onOrderEtaDays} days`,
-      )
+        `${now} in stock now${price}, ${want - now} to procure — ETA ${config.onOrderEtaDays} days`,
+        `${now} stock mein abhi${price}, baaki ${want - now} mangwane padenge — ETA ${config.onOrderEtaDays} din`,
+      ) +
+      what
     );
-  return `${name} - ` + t(`available${price}`, `hai${price}`);
+  }
+  // The asked quantity leads, as on the short line: a swipe-reply onto this
+  // list reads each part's quantity from it.
+  const asked = line.qty ? ` x${want}` : '';
+  return `${name}${asked} - ` + t(`available${price}${have ? ` (stock: ${have})` : ''}`, `hai${price}${have ? ` (stock: ${have})` : ''}`) + what;
+}
+
+// THE ONE FORMAT FOR A LIST OF PARTS (founder, 8 Oct: "reply msg of bot
+// always in format" — the grouped list he picked). Grouped by what can be
+// done with each part, numbered straight through, one part per block:
+//
+//   📋 *9 parts checked*
+//
+//   ✅ *Available*
+//   1. *22400M73M90* — Clutch Plate
+//      Qty 1 · MRP ₹2,400 · 12% off → *₹2,112* · stock 4
+//
+//   ⏳ *On order — ETA 7 days*
+//   2. *548304V000* — Qty 6
+//
+//   ❌ *Not on the portal*
+//   3. 79MA1-Gear
+//
+// `notFound`: [{ asked, near: [part numbers] }]. -> { text, next } (`next`
+// = the number the following group should start from).
+const rupees = (n) => '₹' + Math.round(Number(n)).toLocaleString('en-IN');
+function moneyLine(line, t) {
+  const rate = Number(line.rate);
+  const mrp = Number(line.mrp);
+  const pct = Number(line.discountPercent);
+  const bits = [];
+  // More than one piece: per piece, and the line's total (8 Oct, live, Alam).
+  const qty = Math.max(1, Math.floor(Number(line.qty) || 1));
+  const pc = qty > 1 ? '/pc' : '';
+  const total = (n) => (qty > 1 ? [`total *${rupees(Number(n) * qty)}*`] : []);
+  if (line.pricedForCustomer && Number.isFinite(rate) && rate > 0) {
+    if (Number.isFinite(mrp) && mrp > rate) bits.push(`MRP ${rupees(mrp)}${pc}`, ...(pct > 0 ? [`${pct}% off → *${rupees(rate)}*${pc}`] : [`*${rupees(rate)}*${pc}`]));
+    else bits.push(`*${rupees(rate)}*${pc}`);
+    bits.push(...total(rate));
+  } else if (Number.isFinite(mrp) && mrp > 0) bits.push(`MRP ${rupees(mrp)}${pc}`, ...total(mrp));
+  return bits;
+}
+// `choose`: [{ asked, qty, top: [{ partNo, name }] }] — lines with several
+// possible parts, every one shown with its options (8 Oct, live: only the
+// first was asked, and four lines of a 23-line photo vanished).
+// -> also `blocks`: [{ kind, text }], one per group, for one message each
+// (founder, 8 Oct: "in stock product with part name, other msg show eta part
+// with name, other msg show not in stock with part no and name").
+function groupedList(lines, chatId, { notFound = [], choose = [], start = 1, header = true } = {}) {
+  const t = lang.for(chatId);
+  let n = start;
+  const nameOf = (l) => {
+    const name = String(l.partName || l.name || l.description || '').replace(/\s+/g, ' ').trim();
+    const no = l.partNo || displayName(l);
+    const norm = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    return name && norm(name) !== norm(no) ? ` — ${name.slice(0, 60)}` : '';
+  };
+  const head = (l) => `${n++}. *${l.partNo || displayName(l)}*${nameOf(l)}`;
+  const ok = lines.filter((l) => l && !['unavailable', 'unknown', 'unidentified'].includes(l.source));
+  const later = lines.filter((l) => l && l.source === 'unavailable');
+  const checking = lines.filter((l) => l && (l.source === 'unknown' || l.source === 'unidentified'));
+  const blocks = [];
+  const kinds = [];
+  const push = blocks.push.bind(blocks);
+  blocks.push = (text) => (kinds.push(kindNow), push(text));
+  let kindNow = 'available';
+  if (ok.length) {
+    blocks.push(
+      [t('✅ *Available*', '✅ *Available*')]
+        .concat(
+          ok.map((l) => {
+            const have = Math.max(0, Math.floor(Number(l.available) || 0));
+            const want = Math.max(1, Math.floor(Number(l.qty) || 1));
+            const bits = [`Qty ${want}`, ...moneyLine(l, t)];
+            if (l.partial) bits.push(t(`only ${Math.min(have, want)} in stock, rest ETA ${config.onOrderEtaDays} days`, `abhi ${Math.min(have, want)} stock mein, baaki ETA ${config.onOrderEtaDays} din`));
+            else if (have) bits.push(`stock ${have}`);
+            return `${head(l)}\n   ${bits.join(' · ')}`;
+          }),
+        )
+        .join('\n'),
+    );
+  }
+  kindNow = 'onOrder';
+  if (later.length) {
+    blocks.push(
+      [t(`⏳ *On order — ETA ${config.onOrderEtaDays} days*`, `⏳ *On order — ETA ${config.onOrderEtaDays} din*`)]
+        .concat(later.map((l) => `${head(l)}\n   ${[`Qty ${Math.max(1, Math.floor(Number(l.qty) || 1))}`, ...moneyLine(l, t)].join(' · ')}`))
+        .join('\n'),
+    );
+  }
+  kindNow = 'checking';
+  if (checking.length) {
+    blocks.push([t('🔎 *Checking — will confirm shortly*', '🔎 *Check kar raha hoon — thodi der mein batata hoon*')].concat(checking.map((l) => `${n++}. ${displayName(l)}`)).join('\n'));
+  }
+  kindNow = 'choose';
+  if (choose.length) {
+    blocks.push(
+      [t('❓ *Several parts match — send the right part number and qty*', '❓ *Inme kai part milte hain — sahi part number aur qty bhejiye*')]
+        .concat(
+          choose.map(
+            (c) =>
+              `${n++}. ${c.asked}${c.qty ? ` x${c.qty}` : ''}\n` +
+              (c.top || []).slice(0, 5).map((o) => `   • *${o.partNo}*${o.name ? ' — ' + String(o.name).replace(/\s*\|\s*\|?\s*/g, ' | ').replace(/\s*#\S+\s*$/, '').slice(0, 60) : ''}`).join('\n'),
+          ),
+        )
+        .join('\n'),
+    );
+  }
+  kindNow = 'notFound';
+  if (notFound.length) {
+    blocks.push(
+      [t('❌ *Not on the portal*', '❌ *Portal pe nahi mila*')]
+        .concat(notFound.map((x) => `${n++}. ${x.asked}${x.name ? ' — ' + x.name : ''}${x.near && x.near.length ? t(` — closest: ${x.near.join(', ')}`, ` — milta-julta: ${x.near.join(', ')}`) : ''}`))
+        .join('\n'),
+    );
+  }
+  const total = n - start;
+  const top = header && total > 1 ? t(`📋 *${total} parts checked*`, `📋 *${total} parts check kiye*`) : '';
+  // `numbered`: the lines in the order they were numbered, so "9 no. hata do"
+  // finds the ninth one shown.
+  return { text: (top ? top + '\n\n' : '') + blocks.join('\n\n'), next: n, header: top, blocks: blocks.map((text, i) => ({ kind: kinds[i], text })), numbered: [...ok, ...later, ...checking] };
 }
 
 module.exports = {
+  groupedList,
   groupedPart,
   priceOf,
   matchTrustworthy,
@@ -441,6 +648,7 @@ module.exports = {
   describe,
   displayName,
   byName,
+  nameSearchErrors,
   isNameQuery,
   sameItem,
   normPart,

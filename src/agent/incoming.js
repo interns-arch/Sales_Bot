@@ -33,7 +33,7 @@ function clip(t, n = 160) {
 function isEvent(m) {
   return Boolean(
     m &&
-      (m.reaction || m.edit || m.revoke || (m.contacts && m.contacts.length) || m.sticker || m.location || m.unsupported),
+      (m.reaction || m.edit || m.revoke || (m.contacts && m.contacts.length) || m.sticker || m.location || m.unsupported || m.order || m.system),
   );
 }
 
@@ -48,6 +48,10 @@ const whose = (q) => (q.dir === 'us' ? 'OUR' : 'THEIR OWN');
 // The notes for one message, and the words themselves, as one block.
 function envelope(m, { text, quoted, attachment } = {}) {
   const notes = [];
+  // An update another app had us send them (POST /api/notify/customer):
+  // the order it was about, so a reply to it is understood.
+  const update = m && m.from && !m.isGroup ? require('../core/notifyContext').noteFor(m.from) : null;
+  if (update) notes.push(update);
 
   if (m.forwarded) {
     notes.push(
@@ -98,6 +102,14 @@ function envelope(m, { text, quoted, attachment } = {}) {
   }
   if (m.sticker) notes.push('[Sent a sticker]');
   if (m.unsupported) notes.push('[Sent something WhatsApp could not show us]');
+  // A tap on our buttons or list: the words they saw, not just our id.
+  if (m.choice && m.choice.title) {
+    notes.push(`[Tapped "${clip(m.choice.title, 60)}"${m.choice.description ? ' — ' + clip(m.choice.description, 80) : ''} on our ${m.choice.from === 'list' ? 'list' : 'buttons'}]`);
+  }
+  if (m.order && m.order.items && m.order.items.length) {
+    notes.push(`[Sent an order from our WhatsApp catalogue: ${m.order.items.map((i) => `${i.productId || '?'} × ${i.qty}`).join(', ')}${m.order.text ? ' — note: "' + clip(m.order.text, 100) + '"' : ''}]`);
+  }
+  if (m.system) notes.push(`[WhatsApp notice, not from the person: ${clip(m.system.body || m.system.type || 'system message', 140)}${m.system.newWaId ? ' (new number ' + m.system.newWaId + ')' : ''}]`);
 
   // WHAT AN ATTACHMENT SAID. Photos, documents and voice notes are read before
   // the agent sees the message (pipeline/media.readForAgent) and arrive here

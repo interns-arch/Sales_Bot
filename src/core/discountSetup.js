@@ -48,6 +48,17 @@ function readNumber(text) {
   return m ? Number(m[1]) : null;
 }
 
+// HOW the agent wants to set it: 'percent', 'rate', or null.
+//   "1", "percentage", "%", "12%", "pratishat"  -> percent
+//   "2", "sale rate", "rate", "₹1500", "1500 mein bechna" -> rate
+function readMode(text) {
+  const t = String(text || '').toLowerCase().trim();
+  if (!t) return null;
+  if (/^1\b|%|percent|percentage|pct|pratishat|parsent|prasent|discount\s*(%|percent)/.test(t)) return 'percent';
+  if (/^2\b|₹|\brs\.?\b|rupe|rupay|\brate\b|sale\s*rate|sel+ing|price|\bmein\s*(bech|de)|bechna|bechenge|net\s*rate|amount/.test(t)) return 'rate';
+  return null;
+}
+
 // "30 din", "3 mahine", "1 saal", "6 months", "2 week" -> days; "hamesha" -> null (no end)
 function readDuration(text) {
   const t = String(text || '').toLowerCase().trim();
@@ -60,8 +71,14 @@ function readDuration(text) {
   return { days: Math.round(n), label: `${n} days` };
 }
 
-function ruleName(customer, target, value) {
-  return `${String(customer || '').trim()} ${String(target || '').trim()} ${value}%`.replace(/\s+/g, ' ').trim();
+// `by`: the agent who asked, written into the name the PORTAL shows (founder,
+// 8 Oct: "show agent name who request for discount in dealer portal"). The
+// portal names a rule's requester from the login that sent it, and for an
+// agent whose own login the bot does not hold that is "admin bot".
+function ruleName(customer, target, value, by = null) {
+  const base = `${String(customer || '').trim()} ${String(target || '').trim()} ${value}%`.replace(/\s+/g, ' ').trim();
+  const who = String(by || '').replace(/[()]/g, '').trim();
+  return who ? `${base} (by ${who})` : base;
 }
 
 // One rule, written out for the agent to check.
@@ -135,7 +152,7 @@ function toPortal(r, target, customerName, from = new Date()) {
     priority: 100,
     // The name carries the customer as the PORTAL has them, which may differ
     // from what was typed into the form.
-    rule_name: ruleName(customerName || r.customer, r.target, r.value),
+    rule_name: ruleName(customerName || r.customer, r.target, r.value, r.setBy),
     rule_metadata: {
       source: 'whatsapp-bot',
       requestId: r.requestId,
@@ -256,6 +273,40 @@ function forAccount(accountRequestId) {
   return [...requests.values()].filter((r) => r.accountRequestId === accountRequestId);
 }
 
+// THE PART'S NAME BESIDE ITS NUMBER (founder, 12 Oct: "send part no with its
+// part name for approval on discount") — Arun Sir cannot tell 990J0M55TPX010
+// from its number alone. The name is the portal's (commercial-analyze
+// part_name), its trailing "| #PARTNO" dropped; '' when it only repeats the
+// number.
+function partNameOf(line, partNo) {
+  const n = String((line && (line.partName || line.name || line.description)) || '')
+    .replace(/\s*\|\s*#\S+\s*$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const norm = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return n && norm(n) !== norm(partNo) ? n.slice(0, 80) : '';
+}
+const partLabel = (r) => (r.partName ? `${r.target} (${r.partName})` : r.target);
+
+// Requests filed before names were kept, and changes to a portal rule (which
+// names only the number): the names looked up in one call, and kept on the
+// request so the next send has them. Never stops a send.
+async function fillPartNames(reqs) {
+  const need = (reqs || []).filter((q) => q && q.rule && q.rule.kind === 'part' && q.rule.target && q.rule.partName === undefined);
+  if (!need.length) return;
+  try {
+    const lines = await require('./availability').resolve([...new Set(need.map((q) => q.rule.target))].map((p) => ({ item: p, qty: 1 })));
+    const norm = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    for (const q of need) {
+      const line = (lines || []).find((l) => l && (norm(l.partNo) === norm(q.rule.target) || norm(l.item) === norm(q.rule.target)));
+      q.rule.partName = partNameOf(line, q.rule.target) || null;
+      if (q.id && requests.get(q.id)) requests.set(q.id, q);
+    }
+  } catch (_) {
+    /* the number alone, as before */
+  }
+}
+
 const money = (v) => '₹' + Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 const round2 = (v) => Math.round(v * 100) / 100;
 
@@ -270,7 +321,7 @@ const priceAt = (mrp, pct) => round2(mrp * (1 - pct / 100));
 // is a price to put it against.
 function approvalText(req) {
   const r = req.rule;
-  const target = r.kind === 'brand' ? `Brand: ${r.target}` : r.kind === 'dealer' ? 'All parts' : `Part: ${r.target}`;
+  const target = r.kind === 'brand' ? `Brand: ${r.target}` : r.kind === 'dealer' ? 'All parts' : `Part: ${partLabel(r)}`;
   const money2 = r.mrp
     ? `\nMRP ${money(r.mrp)} → sells at ${money(priceAt(r.mrp, r.value))} (${r.value}% off, ${money(round2(r.mrp - priceAt(r.mrp, r.value)))} per piece)`
     : '';
@@ -301,7 +352,7 @@ function changeText(req) {
   const r = req.rule;
   const o = req.oldRule || {};
   const phone = req.customerPhone ? ` (+${String(req.customerPhone).replace(/^\+/, '')})` : '';
-  const what = r.kind === 'brand' ? `Brand ${r.target}` : r.kind === 'part' ? `Part ${r.target}` : 'All parts';
+  const what = r.kind === 'brand' ? `Brand ${r.target}` : r.kind === 'part' ? `Part ${partLabel(r)}` : 'All parts';
   const delta = round2(r.value - req.oldValue);
   const date = (v) => (v ? new Date(v).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : null);
   const limits = [
@@ -371,6 +422,7 @@ function wantsSetup(text) {
 const CHANGE_RE = WANTS_RE;
 
 module.exports = {
+  readMode,
   open, get, pending, save, cancel, STEPS, SKIP, LATER, YES, NO, readNumber, readDuration, ruleName, describe, toPortal,
-  requests, file, find, drop, forAccount, approvalText, pctFromPrice, priceAt, money, CHANGE_RE, wantsSetup, ruleFor, activeRules, opensFrom,
+  requests, file, find, drop, forAccount, approvalText, partNameOf, partLabel, fillPartNames, pctFromPrice, priceAt, money, CHANGE_RE, wantsSetup, ruleFor, activeRules, opensFrom,
 };

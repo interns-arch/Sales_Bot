@@ -30,6 +30,8 @@ function buildBots() {
 async function main() {
   store.load();
   store.log('boot', '=== Cartrends AutoFlow starting (sales bot) ===');
+  // The sales agents: .env plus what the dashboard added or removed.
+  require('./core/salesAgents').load();
   for (const key of config.BOTS) {
     store.log(
       'boot',
@@ -75,6 +77,9 @@ async function main() {
   require('./integrations/dealerPortal')
     .warmGstIndex()
     .catch(() => {});
+  // Agent-wise customer counts for the dashboard's Sales agents tab, from the
+  // portal's agent mapping — read in the background, then every 6 hours.
+  require('./core/agentCustomers').start();
 
   // Our website's product photos (integrations/siteCatalog): read from
   // cartrends.in's sitemaps when the copy is missing or a week old, then
@@ -152,6 +157,11 @@ async function main() {
       if (on) store.log('boot', 'agent: ready');
     })
     .catch((e) => store.log('boot', 'agent could not start: ' + String((e && e.message) || e).slice(0, 90)));
+  // The LLM cost helper (LiteLLM, ~5 s to load) started now, not on the first call.
+  require('./core/llmUsage')
+    .ping()
+    .then((p) => store.log('boot', 'LLM cost helper: ' + (p && p.ok ? 'LiteLLM ' + (p.litellm || 'not installed — fallback prices') : 'not answering')))
+    .catch(() => {});
 
   store.log('boot', 'ready. Console: http://localhost:' + config.consolePort);
 }
@@ -181,6 +191,10 @@ process.on('uncaughtException', (err) => {
   try { store.log('crash', 'uncaught exception — exiting: ' + msg.slice(0, 200)); } catch {}
   process.exit(1);
 });
+
+// A deploy stops the container with SIGTERM: what is waiting to be saved is
+// written first (store.hookFlushOnExit; QA review, 7 Oct).
+store.hookFlushOnExit();
 
 main().catch((e) => {
   console.error('fatal:', e);

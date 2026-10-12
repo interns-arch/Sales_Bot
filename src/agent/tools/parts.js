@@ -19,7 +19,9 @@ const store = require('../../store');
 
 // What every parts tool returns, so the agent reads one shape.
 //   found:    one part number it may rely on
-//   options:  several — the customer has to choose, the agent must not pick
+//   options:  several — the agent must not pick, and the customer is not asked
+//             either: they go to Prateek Sir (ask_a_person "ambiguous"),
+//             founder 12 Oct
 //   none:     nothing; try the next tool, or ask a person
 const found = (partNo, name, how) => JSON.stringify({ result: 'found', partNo, name: name || null, how });
 const options = (rows, why) =>
@@ -27,7 +29,11 @@ const options = (rows, why) =>
     result: 'options',
     why,
     options: rows.slice(0, 5).map((r) => ({ partNo: r.partNo || r.part_no, name: (r.name || '').slice(0, 70) })),
+    nextStep: rows.length >= 2 ? OPTIONS_STEP : ONE_STEP,
   });
+// One part is not a choice: they are asked if it is theirs.
+const ONE_STEP = 'Only one part came close. Call check_stock_and_price on it and ask them if it is the part they mean; if they say no, ask_a_person.';
+const OPTIONS_STEP = 'Several parts fit. Do NOT ask them to choose: call ask_a_person with reason "ambiguous" and these parts as options — Prateek Sir picks the right one and his pick comes back to you.';
 const none = (why) => JSON.stringify({ result: 'none', why });
 
 const lookupKnownPart = tool(
@@ -140,24 +146,11 @@ const searchPortalCatalogue = tool(
         .catch(() => {});
       return found(rows[0].partNo, rows[0].name, 'portal catalogue, single confident match');
     }
-    // SEVERAL PARTS CARRY THAT NAME: their photos go with them when AUTO_PRODUCT_PHOTOS is on (founder,
-    // 3 Oct), so the customer picks by sight. The top three only, capped at
-    // 12 seconds. A single confident match gets its photo from
+    // SEVERAL PARTS CARRY THAT NAME: Prateek Sir picks (founder, 12 Oct), so
+    // no photos of them go to the customer — those asked him to pick by sight
+    // (3 Oct). A single confident match gets its photo from
     // check_stock_and_price, which the agent calls next.
-    const top = rows.slice(0, 3).map((r) => r.partNo || r.part_no).filter(Boolean);
-    let photos = null;
-    if (require('./web').autoPhotos() && top.length) {
-      photos = await Promise.race([
-        require('./web').sendProductImages(cfg, top).catch(() => null),
-        new Promise((r) => setTimeout(() => r(null), 12000)),
-      ]);
-    }
-    const res = JSON.parse(options(rows, rows.length === 1 ? 'the only match is not the brand they asked for' : rows.length + ' parts carry that name'));
-    if (photos && photos.shown && photos.shown.length) {
-      res.productPhotosSent = photos.shown;
-      res.photoNote = 'The photos of these options are already in the chat, each captioned with its part number — ask which one is theirs; do not mention the photos otherwise.';
-    }
-    return JSON.stringify(res);
+    return options(rows, rows.length === 1 ? 'the only match is not the brand they asked for' : rows.length + ' parts carry that name');
   },
   {
     name: 'search_portal_catalogue',
@@ -167,6 +160,37 @@ const searchPortalCatalogue = tool(
     schema: z.object({ phrase: z.string().describe('the part name or description to search the catalogue for') }),
   },
 );
+
+// "alloys for Fronx, Grand Vitara and Scorpio Classic and maruti steering and
+// parcel trays" -> ["alloys for Fronx, Grand Vitara, Scorpio Classic",
+// "maruti steering", "parcel trays"]: the pieces that name a part, each with
+// the cars listed after it. null when it names one part (a part for several
+// cars is still one part here).
+const CAR_WORDS_EXTRA = new Set(['grand', 'classic', 'new', 'old', 'plus', 'neo', 'sport', 'cross', 'nexa', 'model', 'lxi', 'vxi', 'zxi', 'ldi', 'vdi', 'zdi', 'diesel', 'petrol', 'cng']);
+function partsInList(description) {
+  const partish = require('../../core/partish');
+  const pieces = String(description || '')
+    .split(/,|;|\n|&|\band\b|\baur\b|\btatha\b/i)
+    .map((x) => x.trim())
+    .filter(Boolean);
+  if (pieces.length < 2) return null;
+  const namesPart = (s) =>
+    s
+      .split(/\s+/)
+      .filter((w) => w.length > 2 && !partish.isCarWord(w) && !partish.isMaker(w) && !partish.isFiller(w) && !partish.isPositionWord(w) && !partish.isYear(w))
+      .some((w) => !CAR_WORDS_EXTRA.has(w.toLowerCase()));
+  // A piece with no part of its own belongs to its neighbour: cars after a
+  // part ("alloys for Fronx, Baleno"), a side before one ("front and rear
+  // bumper").
+  const out = [];
+  let lead = '';
+  for (const p of pieces) {
+    if (namesPart(p)) out.push(lead ? lead + ' and ' + p : p), (lead = '');
+    else if (out.length) out[out.length - 1] += ', ' + p;
+    else lead = lead ? lead + ' and ' + p : p;
+  }
+  return out.length > 1 ? out : null;
+}
 
 // THE BOT SEARCHES ITSELF BEFORE ANYONE IS ASKED (founder, 3 Oct). One call
 // runs the whole hunt (core/partHunt): our own knowledge, then — when that
@@ -189,7 +213,18 @@ const findPart = tool(
     // that fits any car, a car already in their words, or a customer who has
     // said they do not know it.
     const known = vehicle || (ctx.chatId && cars.get(ctx.chatId));
-    if (!known && !carUnknown && !hunt.isNumberQuery(description) && !cars.partFitsAnyCar(description) && !cars.namesACar(description)) {
+    // A part number ANYWHERE in it is enough too ("CTWBSI26P-16 Inch", 7 Oct, live:
+    // Ronak was asked which car for our own wiper codes).
+    const hasNumber = String(description || '').split(/[\s,;/()]+/).some((w) => require('../../core/partish').isPartNumber(w));
+    // OUR CATALOGUE SAYS IT FITS EVERY CAR (10 Oct, live, Shubham: "Ec star
+    // 0w20", an engine oil, was asked "kis gaadi ke liye?" twice): when the
+    // rows carrying every word asked are "All Cars" products, no car is asked.
+    const forAllCars = async () => {
+      const rows = ((await require('../../core/availability').byName(description).catch(() => null)) || {}).top || [];
+      const same = rows.filter((r) => hunt._carriesEveryWord(description, r));
+      return same.length > 0 && same.every((r) => /\ball\s*(cars|vehicles|models)\b|\buniversal\b/i.test(String(r.name || '')));
+    };
+    if (!known && !carUnknown && !hasNumber && !hunt.isNumberQuery(description) && !cars.partFitsAnyCar(description) && !cars.namesACar(description) && !(await forAllCars())) {
       // Without the registry (no VAHAN key) a registration number tells us
       // nothing, so it is not asked for.
       const byPlate = require('../../integrations/vahan').enabled();
@@ -202,14 +237,38 @@ const findPart = tool(
           'One short question. Then call find_part again with vehicle. If they say they do not know the car, call find_part with carUnknown: true.',
       });
     }
+    // SEVERAL PARTS IN ONE DESCRIPTION (8 Oct, live test: "Maruti steering
+    // wheel and parcel trays" went as one search and neither was found) —
+    // sent back to be searched one part at a time.
+    const several = partsInList(description);
+    if (several) {
+      return JSON.stringify({
+        result: 'several_parts',
+        parts: several,
+        nextStep: 'This names several different parts. Call find_part once for EACH of these, together in this same turn (a part for several cars: one call per car). Then quote every one that was found, with its price.',
+      });
+    }
     const res = await hunt.hunt({ chatId: ctx.chatId, phrase: description, vehicle, customer: ctx.customer });
-    const tried = res.rounds.map((r) => `round ${r.round}: ${r.source} — ${r.confidence}`).join('; ');
+    const tried =res.rounds.map((r) => `round ${r.round}: ${r.source} — ${r.confidence}`).join('; ');
     const list = res.candidates.map((c) => ({ partNo: c.partNo, name: c.name, how: c.how }));
     if (res.status === 'found') {
       return JSON.stringify({ result: 'found', parts: list, searched: tried, nextStep: 'Call check_stock_and_price on it and make sure it is the part they mean. If they say it is not, then ask_a_person.' });
     }
     if (res.status === 'options') {
-      return JSON.stringify({ result: 'options', parts: list, searched: tried, nextStep: 'Call check_stock_and_price on these and ask which one is theirs. Never pick for them. If they say none is, then ask_a_person.' });
+      try {
+        require('../../core/behavior').optionsOffered(ctx.chatId, ctx.phone, list.map((c) => c.partNo));
+      } catch (_) {
+        /* a record, never a gate */
+      }
+      return JSON.stringify({ result: 'options', parts: list, searched: tried, nextStep: list.length >= 2 ? OPTIONS_STEP : ONE_STEP });
+    }
+    if (res.status === 'unverified') {
+      return JSON.stringify({
+        result: 'unverified',
+        searched: tried,
+        webCandidates: res.webCandidates,
+        nextStep: 'The dealer portal could not be reached while searching, so this is NOT a "we do not have it". Never say it is unavailable. Tell them in one line you are checking it and will confirm; ask_a_person with "searched" as whatYouTried.',
+      });
     }
     if (res.status === 'not_carried') {
       return JSON.stringify({ result: 'not_carried', searched: tried, nextStep: 'We were told before that we do not carry this. Tell them so, politely; no person needs asking.' });
@@ -224,8 +283,8 @@ const findPart = tool(
   {
     name: 'find_part',
     description:
-      'Find a part the customer DESCRIBED or named, when you do not already have its exact part number. ONE call runs the whole search, cheapest first: what we were taught before, our catalogue index, the live portal — and, only if none of those can place it, the web (its part numbers checked on the portal), at most three rounds in all. ' +
-      'Returns "need_vehicle" (ask which car first — registration number, else make, model, year), "found", "options" (several — they choose), "not_carried", or "nothing". ALWAYS call this before ask_a_person for any part question: the specialist is only reachable after it, and only when it found nothing or the customer has said what it found is not theirs.',
+      'Find a part the customer DESCRIBED or named, when you do not already have its exact part number. ONE PART PER CALL: a message asking for several parts ("alloys for Fronx, Baleno and Scorpio, steering and parcel tray") is several calls, one per part and car, made together in the same turn — never the whole list in one description. One call runs the whole search: what our team taught, the web (its part numbers checked on the portal, by number and by name), then our catalogue. ' +
+      'Returns "need_vehicle" (ask which car first — registration number, else make, model, year), "found", "options" (several — they choose), "not_carried", "unverified" (the portal could not be checked — never say unavailable), or "nothing". ALWAYS call this before ask_a_person for any part question: the specialist is only reachable after it, and only when it found nothing or the customer has said what it found is not theirs.',
     schema: z.object({
       description: z.string().describe('what the customer is after, in their own words, e.g. "Brezza 2019 ka cabin filter"'),
       vehicle: z.string().optional().describe('the car and year if they said, e.g. "Swift 2018 petrol"'),
@@ -234,4 +293,4 @@ const findPart = tool(
   },
 );
 
-module.exports = { lookupKnownPart, searchCatalogueIndex, searchPortalCatalogue, findPart };
+module.exports = { lookupKnownPart, searchCatalogueIndex, searchPortalCatalogue, findPart, _partsInList: partsInList };

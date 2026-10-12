@@ -28,6 +28,11 @@ function sweep() {
 
 function remember(chatId, car) {
   if (!chatId || !car || (!car.maker && !car.model)) return null;
+  try {
+    require('./behavior').record('vehicle', { phone: chatId, chatId, maker: car.maker || null, model: car.model || null, year: car.year || null, fuel: car.fuel || null });
+  } catch (_) {
+    /* a record, never a gate */
+  }
   sweep();
   const keep = {
     plate: car.plate || null,
@@ -84,6 +89,9 @@ function partFitsAnyCar(phrase) {
 // The car is in their own words already ("swift ka brake pad").
 function namesACar(phrase) {
   const partish = require('./partish');
+  // "68p ka radiator": a maker's model code names the car the way the trade
+  // does (core/partWords; QA review, 7 Oct).
+  if (require('./partWords').modelCodeIn(phrase)) return true;
   return String(phrase || '')
     .split(/[^A-Za-z0-9]+/)
     .some((w) => w && partish.isCarWord(w));

@@ -39,11 +39,14 @@ function whoIsSync(phone) {
   if (inMap(config.payments && config.payments.accountants, p)) roles.push('accountant (confirms payments)');
   if ([config.escalationNumber, config.voiceEscalationNumber].map(norm).includes(p)) roles.push('parts specialist (answers questions the bot cannot)');
   if (inList(config.inquiryOnlyNumbers, p)) roles.push('enquiries only');
+  // Tez Expert: makes every new customer on Tez ERP and says "done" (6 Oct).
+  if (inMap(c.accountCreatedTeam, p)) roles.push('Tez Expert (makes new customers on Tez ERP, replies "done WA-…")');
   const name =
     nameIn(c.team, p) ||
     nameIn(c.approvers, p) ||
     nameIn(c.accountApprovers, p) ||
     nameIn(config.payments && config.payments.accountants, p) ||
+    nameIn(c.accountCreatedTeam, p) ||
     (portalNames.get(p) && portalNames.get(p).name) ||
     null;
   return { phone: p, name, roles, staff: roles.length > 0 };

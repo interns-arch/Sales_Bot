@@ -93,7 +93,13 @@ function note(chatId, text, { staff = false } = {}) {
 // back in what they write in — this only changes the guess made before they
 // have told us anything, and the first Hindi or English marker still moves
 // it either way. DEFAULT_LANG=en restores the old behaviour.
+// ALWAYS HINGLISH (founder, 8 Oct: "bot always talk in hinglish"): every
+// reply, to everyone, in Hinglish — whatever they wrote in. What they wrote in
+// is still noted (core/behavior counts it); it no longer decides the reply.
+// ALWAYS_HINGLISH=false brings back "write in what they write in".
+const alwaysHinglish = () => String(process.env.ALWAYS_HINGLISH || 'true').trim().toLowerCase() !== 'false';
 function of(chatId) {
+  if (alwaysHinglish()) return 'hi';
   const dflt = (process.env.DEFAULT_LANG || 'hi').trim().toLowerCase() === 'en' ? 'en' : 'hi';
   return (chatId && bank()[chatId]) || dflt;
 }
@@ -112,4 +118,4 @@ function set(chatId, l) {
   store.save();
 }
 
-module.exports = { detect, detectStaff, note, of, for: forChat, set };
+module.exports = { detect, detectStaff, note, of, for: forChat, set, alwaysHinglish };

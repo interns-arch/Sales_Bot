@@ -28,6 +28,10 @@ async function run(fn, name) {
 }
 
 function start({ bots, admin }) {
+  // CLOSED ORDERS LEAVE state.json (core/orderArchive; QA review Phase 4):
+  // nightly, and once a few minutes after a start.
+  schedule('03:15', () => require('./orderArchive').run(), 'order archive');
+  setTimeout(() => run(() => require('./orderArchive').run(), 'order archive (after start)'), 5 * 60 * 1000).unref();
   if (admin && bots && config.adminNumbers.length && /^\d{1,2}:\d{2}$/.test(config.dailyReportTime)) {
     schedule(config.dailyReportTime, () => admin.sendDailyReport(bots), 'daily admin report');
   }
@@ -56,6 +60,14 @@ function start({ bots, admin }) {
   // 10 am: warm payment reminders, two days before each collection date.
   if (bots && bots.customer && /^\d{1,2}:\d{2}$/.test(config.reminderTime)) {
     schedule(config.reminderTime, () => require('./collectionReminders').run(bots.customer), 'payment reminders');
+  }
+
+  // 11 am and 5 pm: a part that was short or not in stock when someone asked,
+  // and has come in since — they are told (core/restockWatch).
+  if (bots && bots.customer) {
+    for (const hhmm of config.restockTimes || []) {
+      if (/^\d{1,2}:\d{2}$/.test(hhmm)) schedule(hhmm, () => require('./restockWatch').run(bots.customer), 'back-in-stock alerts');
+    }
   }
 
   if (!config.enableExtraBots) return;

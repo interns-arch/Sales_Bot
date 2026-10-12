@@ -67,7 +67,13 @@ function missed(req) {
   misses.set(ip, { n: fresh ? m.n + 1 : 1, at: fresh ? m.at : Date.now() });
   store.log('console', `wrong dashboard key from ${ip}`);
 }
-const OPEN_PATHS = new Set(['/webhook/wa', '/login', '/logout', '/dashboard', '/dashboard/xlsx.js', '/api/dashboard', '/favicon.ico']);
+// THE REACT APP (web/, built into public/app): its scripts and styles hold no
+// data, so they load before sign-in — the dashboard asks for its key in-page.
+const APP_DIR = path.join(__dirname, 'public', 'app');
+const APP_INDEX = path.join(APP_DIR, 'index.html');
+const isAppAsset = (p) => p.startsWith('/app/assets/');
+const hasApp = () => require('fs').existsSync(APP_INDEX);
+const OPEN_PATHS = new Set(['/webhook/wa', '/login', '/logout', '/dashboard', '/dashboard/classic', '/dashboard/xlsx.js', '/api/dashboard', '/favicon.ico']);
 
 function loginPage(msg, next) {
   const esc = (s) => String(s || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -103,7 +109,7 @@ function mountGate(app) {
     res.redirect(303, '/login');
   });
   app.use((req, res, next) => {
-    if (OPEN_PATHS.has(req.path)) return next();
+    if (OPEN_PATHS.has(req.path) || isAppAsset(req.path)) return next();
     if (signedIn(req)) return next();
     const k = req.get('x-dashboard-key');
     if (k && !tooMany(req) && keyOk(k)) {
@@ -125,7 +131,10 @@ function mountGate(app) {
 // needs DASHBOARD_KEY (?key= or the x-dashboard-key header).
 function mountDashboard(app) {
   app.get('/', (req, res) => res.redirect('/dashboard'));
-  app.get('/dashboard', (req, res) => res.sendFile(path.join(__dirname, 'public', 'dashboard.html')));
+  // The React dashboard; the old page stays at /dashboard/classic.
+  app.get('/dashboard', (req, res) => res.sendFile(hasApp() ? APP_INDEX : path.join(__dirname, 'public', 'dashboard.html')));
+  app.get('/dashboard/classic', (req, res) => res.sendFile(path.join(__dirname, 'public', 'dashboard.html')));
+  app.use('/app/assets', express.static(path.join(APP_DIR, 'assets'), { immutable: true, maxAge: '365d', fallthrough: false }));
   // The Excel writer the page builds its downloads with (founder, 29 Sep:
   // "dashboard data download in xlsx") - the xlsx package the server already
   // has, served from here rather than a CDN. A library, no data: open like
@@ -169,6 +178,24 @@ function mountDashboard(app) {
     }
   });
   // Every customer that has secondary numbers.
+  // HOW THE BOT IS DOING (core/metrics; QA review): reply times, model turns
+  // and how they ended, portal latency and errors, crashes — last N hours.
+  // On the dashboard's own port too, behind the same key.
+  app.get('/api/metrics', guard, (req, res) => res.json(require('../core/metrics').summary(Math.min(720, Math.max(1, Number(req.query.hours) || 24)))));
+  // LLM CALLS: how many, the tokens, and what they cost — priced by LiteLLM
+  // (core/llmUsage, scripts/llm/llm_cost.py). Founder, 8 Oct.
+  const llm = () => require('../core/llmUsage');
+  const safe = (fn) => async (req, res) => {
+    try {
+      res.json(await fn(req));
+    } catch (e) {
+      res.status(500).json({ error: String((e && e.message) || e).slice(0, 160) });
+    }
+  };
+  app.get('/api/llm-usage', guard, safe((req) => llm().summary(req.query.days)));
+  app.get('/api/llm-usage/calls', guard, safe(async (req) => ({ calls: await llm().recent(req.query.limit) })));
+  app.get('/api/llm-usage/prompts', guard, safe(() => llm().promptSizes()));
+  app.get('/dashboard/llm', (req, res) => res.sendFile(hasApp() ? APP_INDEX : path.join(__dirname, 'public', 'dashboard.html')));
   app.get('/api/poc/list', guard, (req, res) => res.json({ accounts: pocBook().all() }));
   // One customer's profile, with their secondary numbers.
   app.get('/api/poc/account/:id', guard, async (req, res) => {
@@ -206,6 +233,26 @@ function mountDashboard(app) {
     res.json({ ok: true, numbers: pocBook().numbersOf(req.params.id) });
   });
 
+  // ---- SALES AGENTS the bot works with (core/salesAgents): add, change,
+  // remove from the dashboard. Passwords go in, never come out.
+  const salesAgents = () => require('../core/salesAgents');
+  // Each agent with how many customers the portal's mapping gives him.
+  const withCounts = (agents) => {
+    const c = require('../core/agentCustomers').countsFor(agents);
+    return { agents: agents.map((a) => ({ ...a, customers: c.counts ? c.counts[a.phone] || 0 : null })), countsAt: c.at, mappedTotal: c.total, countsLoading: c.loading };
+  };
+  app.get('/api/agents', guard, (req, res) => res.json({ ...withCounts(salesAgents().list()), portalLogins: portalApi().salesAgentLogins() || null }));
+  app.post('/api/agents', guard, express.json({ limit: '8kb' }), (req, res) => {
+    const out = salesAgents().save(req.body || {}, { by: 'dashboard' });
+    if (out.error) return res.status(400).json(out);
+    res.json({ ...out, ...withCounts(salesAgents().list()) });
+  });
+  app.delete('/api/agents/:phone', guard, (req, res) => {
+    const out = salesAgents().remove(req.params.phone, { by: 'dashboard' });
+    if (out.error) return res.status(400).json(out);
+    res.json({ ok: true, ...withCounts(salesAgents().list()) });
+  });
+
   app.get('/api/dashboard', async (req, res) => {
     const key = String(req.query.key || req.get('x-dashboard-key') || '');
     if (!config.dashboardKey) return res.status(503).json({ error: 'DASHBOARD_KEY is not set on the server' });
@@ -227,16 +274,95 @@ function mountDashboard(app) {
   });
 }
 
+// ANOTHER APP MESSAGES A CUSTOMER THROUGH US — mounted on the console and on
+// the public dashboard port (3011), so the other app has one fixed address.
+function mountNotify(app, bots) {
+  // (founder, 10 Oct): it sends
+  // the customer's number, the bot sends them the approved template. Before
+  // the gate, with its own key (NOTIFY_API_KEY, header x-api-key).
+  //   POST /api/notify/customer  { "phone": "9810012345", "params": ["ORD-12", "dispatched"], "context": "<the order, words or an object>" }
+  //   -> 200 { sent: true, to, template, messageId, introduced: "sent"|"on first reply"|"skipped" } | 4xx/5xx { sent: false, error }
+  app.post('/api/notify/customer', express.json({ limit: '8kb' }), async (req, res) => {
+    const n = config.notify || {};
+    if (!n.apiKey) return res.status(503).json({ sent: false, error: 'NOTIFY_API_KEY is not set on the server' });
+    if (tooMany(req)) return res.status(429).json({ sent: false, error: 'too many wrong keys — wait 15 minutes' });
+    if (!sameSecret(req.get('x-api-key') || '', n.apiKey)) {
+      missed(req);
+      return res.status(401).json({ sent: false, error: 'wrong or missing x-api-key' });
+    }
+    if (!n.template) return res.status(503).json({ sent: false, error: 'CUSTOMER_NOTIFY_TEMPLATE is not set on the server' });
+    const body = req.body || {};
+    const digits = String(body.phone || '').replace(/\D/g, '');
+    const ten = digits.slice(-10);
+    if (!/^[6-9]\d{9}$/.test(ten) || (digits.length > 10 && !/^(91|091|0)?[6-9]\d{9}$/.test(digits))) {
+      return res.status(400).json({ sent: false, error: 'phone must be an Indian mobile number (10 digits, optionally with 91)' });
+    }
+    const to = '91' + ten;
+    // The template's {{1}}, {{2}} …: what the app sends, else the name alone.
+    const params = Array.isArray(body.params) ? body.params : body.name ? [body.name] : [];
+    const components = params.length
+      ? [{ type: 'body', parameters: params.slice(0, 10).map((v) => ({ type: 'text', text: String(v == null ? '' : v).slice(0, 500) || '-' })) }]
+      : undefined;
+    const transport = bots.customer && bots.customer.transport;
+    if (!transport || typeof transport.sendTemplate !== 'function') return res.status(503).json({ sent: false, error: 'the WhatsApp line is not on the Cloud API here' });
+    try {
+      const messageId = await transport.sendTemplate(to, n.template, n.lang, components);
+      store.log('notify', `template ${n.template} sent to ${to} for the other app${body.name ? ' (' + String(body.name).slice(0, 40) + ')' : ''}`);
+      // THE BOT TAKES IT FROM HERE AS A CUSTOMER CHAT: what was sent, and the
+      // order context the app gave, are kept against the number — their reply
+      // reaches the agent with it (core/notifyContext) — and the message is in
+      // the chat log like any other the bot sent.
+      const said = params.length ? `[${n.template}] ` + params.map((v) => String(v == null ? '' : v)).join(' · ') : `[${n.template}]`;
+      const notifyContext = require('../core/notifyContext');
+      const log = (text, id) => {
+        try {
+          require('../core/chatLog').outgoing('customer', to, text, 'text', id || null);
+        } catch (_) {
+          /* the log is a record, never a gate */
+        }
+      };
+      log(said, messageId);
+      // THEN THE BOT SAYS WHO IT IS, in one line (founder, 12 Oct). Only
+      // inside their 24-hour window does a plain text reach them — outside it
+      // WhatsApp drops it without a word — so then their first reply from the
+      // bot opens with it instead. "introduce": false skips it.
+      let introduced = 'skipped';
+      if (body.introduce !== false) {
+        introduced = 'on first reply';
+        if (require('../core/escalation').windowOpen(to)) {
+          try {
+            const intro = notifyContext.introText(body.name);
+            await new Promise((r) => setTimeout(r, 1200)); // after the template, not beside it
+            log(intro, await transport.sendText(to, intro));
+            introduced = 'sent';
+          } catch (e) {
+            store.log('notify', `intro to ${to} not sent: ` + String((e && e.message) || e).slice(0, 120));
+          }
+        }
+      }
+      notifyContext.record(to, { template: n.template, text: said, context: body.context != null ? body.context : body.order, introPending: introduced === 'on first reply' });
+      return res.json({ sent: true, to, template: n.template, messageId: messageId || null, introduced });
+    } catch (e) {
+      const why = String((e && e.message) || e).slice(0, 300);
+      store.log('notify', `template ${n.template} to ${to} FAILED: ${why}`);
+      return res.status(502).json({ sent: false, to, error: why });
+    }
+  });
+
+}
+
 // THE DASHBOARD ALONE, ON ITS OWN PORT (founder, 28 Sep: "deploy the
 // dashboard" - reachable by the team, not only through an SSH tunnel). The
 // console on consolePort serves chats, media, customer lists, a simulator that
 // posts as any customer and a broadcast to every customer - none of it behind a
 // key - so that port stays on 127.0.0.1. This one serves the dashboard page and
 // its key-checked data, and nothing else: no static folder, no other route.
-function startDashboard() {
+function startDashboard(bots) {
   if (!config.dashboardPort) return null;
   const app = express();
   app.disable('x-powered-by');
+  // The other app's customer message (mountNotify): its own key, its own body.
+  if (bots) mountNotify(app, bots);
   mountDashboard(app);
   app.use((req, res) => res.sendStatus(404));
   return app.listen(config.dashboardPort, () => {
@@ -245,14 +371,19 @@ function startDashboard() {
 }
 
 function start(bots) {
-  startDashboard();
+  startDashboard(bots);
   const app = express();
   // The RAW body is kept: a re-serialised object hashes differently, so the
   // Meta signature can only be checked against the bytes that arrived.
   app.use(express.json({ limit: '15mb', verify: (req, res, buf) => { req.rawBody = buf; } }));
+  mountNotify(app, bots);
+
   // Everything below needs the dashboard key (mountGate) - the static pages
   // included, so the gate goes in before them.
   mountGate(app);
+  // The React console at / (signed in); the old one stays at /classic.
+  app.get(['/', '/console'], (req, res, next) => (hasApp() ? res.sendFile(APP_INDEX) : next()));
+  app.get('/classic', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
   app.use(express.static(path.join(__dirname, 'public')));
 
   // ---- Meta Cloud API webhook (GET = verify handshake, POST = messages) ----
@@ -398,6 +529,16 @@ function start(bots) {
     store.save();
     res.json({ ok: true });
   });
+  // Every open approval (accounts, discounts) sent again to an approver now —
+  // Arun Sir by default (founder, 12 Oct).
+  app.post('/api/approvals/resend', async (req, res) => {
+    try {
+      const to = (req.body && req.body.to) || Object.keys((config.creation && config.creation.discountApprovers) || {})[0];
+      res.json(await bots.customer.resendOpenNow(to));
+    } catch (e) {
+      res.status(500).json({ ok: false, error: e.message });
+    }
+  });
   app.post('/api/actions/broadcast-offer', async (req, res) => {
     if (!req.body.text) return res.status(400).json({ error: 'text required' });
     try {
@@ -426,14 +567,18 @@ function start(bots) {
     if (store.normPhone(config.voiceEscalationNumber) === p) roles.push('voice helper');
     return roles.length ? roles.join(' · ') : 'customer';
   };
+  // STAFF BY THEIR OWN NAME first (7 Oct, founder: Shubham Maurya's chat read
+  // "Miya Ji Motors" — an account opened with his number); then the customer.
   const knownName = (phone) => {
     const p = store.normPhone(phone);
+    const team = (config.creation && config.creation.team) || {};
+    if (team[p]) return team[p];
     const hit = store.customers().find((c) => store.normPhone(c.phone) === p);
     return (hit && hit.name) || '';
   };
   app.get('/api/chats', (req, res) => {
     const rows = chatLog.chats({ limit: Number(req.query.limit) || 200 });
-    res.json({ chats: rows.map((c) => ({ ...c, role: roleOf(c.phone), name: c.name || knownName(c.phone) })) });
+    res.json({ chats: rows.map((c) => ({ ...c, role: roleOf(c.phone), name: ((config.creation && config.creation.team) || {})[store.normPhone(c.phone)] || c.name || knownName(c.phone) })) });
   });
   app.get('/api/chats/:id', (req, res) => {
     const id = req.params.id;
@@ -443,6 +588,21 @@ function start(bots) {
       name: knownName(id),
       messages: chatLog.messages(id, { limit: Number(req.query.limit) || 400 }),
     });
+  });
+
+  // A CUSTOMER'S OBSERVED HABITS (core/behavior): the profile counted from
+  // their events, and the latest events it rests on. Signed in, like the chats.
+  app.get('/api/behavior/:phone', async (req, res) => {
+    try {
+      const behavior = require('../core/behavior');
+      const phone = behavior.norm(req.params.phone);
+      const acct = Number(req.query.account) || (await require('../core/customers').resolve(phone).then((c) => (c && c.found ? c.buyerId : null)).catch(() => null));
+      const profile = await behavior.profile.forCustomer({ phone, accountId: acct }, { fresh: true });
+      const recent = (await behavior.list({ phone, accountId: acct }, { limit: 40 })).map((e) => ({ type: e.type, at: e.at, data: e.data }));
+      res.json({ phone, accountId: acct || null, staff: behavior.isStaff(phone), profile, recent });
+    } catch (e) {
+      res.status(500).json({ error: String((e && e.message) || e).slice(0, 160) });
+    }
   });
 
   // The photos and voice notes themselves. chatLog generates the name, so

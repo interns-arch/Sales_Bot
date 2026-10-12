@@ -38,6 +38,8 @@ const { contextFrom } = require('../context');
 // After a restart this map is empty and create() runs again — where it
 // answers from what was learned, so the customer is still answered. Losing
 // the polish is a fair price; losing the customer is not.
+// A question for the accounts team, not the parts specialist.
+const ACCOUNTS_RE = /\b(payment|pay|paid|ledger|balance|due|dues|outstanding|invoice|bill|billing|credit\s*note|cn|debit\s*note|cheque|check|pdc|refund|udhaar|udhar|baaki|baki|statement|tds|hold|ruka|ruki|ruke|account\s*statement|settle|settlement)\b/i;
 const inFlight = new Set();
 const flightKey = (chatId, item) => String(chatId) + '|' + String(item).toLowerCase().trim();
 
@@ -108,7 +110,7 @@ function customerOnlyRefusal(text) {
 }
 
 const askAPerson = tool(
-  async ({ item, qty, reason, whatYouTried, webCandidates, tellCustomer }, config) => {
+  async ({ item, qty, reason, options, whatYouTried, webCandidates, tellCustomer }, config) => {
     const ctx = contextFrom(config);
     const bot = (config && config.configurable && config.configurable.bot) || null;
     if (!bot) return JSON.stringify({ asked: false, why: 'no way to reach a person from here' });
@@ -124,6 +126,32 @@ const askAPerson = tool(
     const salesOnly = customerOnlyRefusal(what);
     if (salesOnly) return JSON.stringify({ asked: false, refused: salesOnly.kind, tellCustomer: salesOnly.say });
 
+    // THE SPECIALIST TAKES PARTS QUESTIONS ONLY (founder, 6 Oct: "prateek sir
+    // only get technical question through bot ... bot response customer with
+    // itself"). Business, account, a complaint, chit-chat: answered here.
+    if (reason === 'business_question') {
+      // AN ACCOUNTS QUESTION GOES TO THE ACCOUNTS TEAM (founder, 6 Oct: "if
+      // any thing related to accounts team send anurag") — payment, a held
+      // order, ledger, balance, bill, credit note, cheque.
+      if (ACCOUNTS_RE.test(what) && bot.toAccounts) {
+        const sent = await bot.toAccounts({ chatId: ctx.chatId, phone: ctx.phone, name: (ctx.customer && ctx.customer.name) || null }, what, String(whatYouTried || '').trim() || null).catch(() => null);
+        if (sent && sent.sent) {
+          return JSON.stringify({
+            asked: true,
+            sentTo: 'our accounts team (' + sent.names.join(', ') + ')',
+            note: 'Tell them, warmly and in a line, that our accounts team has their question and will get back to them. Never promise a time, and never answer the money question yourself.',
+          });
+        }
+      }
+      return JSON.stringify({
+        asked: false,
+        refused: 'not_technical',
+        note:
+          'Our specialist takes parts questions only — nothing was sent. Answer it yourself from answer_business_question / answer_general_chat and what you know, warmly and briefly. ' +
+          'If it truly needs our team (closing or deleting an account, a complaint, a payment dispute, a rate negotiation), say their sales representative will contact them about it — never promise a time, and never say it is done.',
+      });
+    }
+
     const key = flightKey(ctx.chatId, what);
     // A re-run of this node. The specialist has already been asked; all that
     // is wanted now is his answer.
@@ -137,7 +165,23 @@ const askAPerson = tool(
     // or found something the customer has since said is not theirs. Business
     // questions and voice notes are not part searches and go as before.
     let hunted = null;
-    if (reason === 'not_in_catalogue' || reason === 'no_part_number') {
+    // SEVERAL PARTS FIT AND THE BOT CANNOT TELL WHICH (founder, 12 Oct: "if
+    // bot not sure about which part is correct and want to give option then
+    // this option goes to prateek sir to choose ... then give reply to
+    // agent/customer"). The options go to him as buttons, not to the
+    // customer; his pick comes back here. The options are the model's, or
+    // what the last search offered when it left them out.
+    let choices = [];
+    if (reason === 'ambiguous') {
+      const h = require('../../core/partHunt').last(ctx.chatId);
+      const given = (options || []).filter((o) => o && o.partNo);
+      choices = (given.length ? given : (h && h.status === 'options' && h.candidates) || []).map((o) => ({ partNo: String(o.partNo).trim(), name: o.name || null }));
+      choices = choices.filter((o, i) => o.partNo && choices.findIndex((x) => x.partNo === o.partNo) === i).slice(0, 10);
+      if (choices.length < 2) {
+        return JSON.stringify({ asked: false, refused: 'no_options', why: 'Give the parts you could not choose between in "options" (two or more) — or, with one part, check it with check_stock_and_price.' });
+      }
+      hunted = h;
+    } else if (reason === 'not_in_catalogue' || reason === 'no_part_number') {
       const gate = require('../../core/partHunt').mayEscalate(ctx.chatId);
       if (!gate.ok) {
         store.log('agent', `${ctx.chatId}: ask_a_person held back — ${gate.why.slice(0, 90)}`);
@@ -156,7 +200,7 @@ const askAPerson = tool(
     // What the bot's own search did goes with the question, in its own words,
     // even when the model leaves it out — rounds, and what the customer
     // turned down.
-    const huntLine = hunted
+    const huntLine = hunted && reason !== 'ambiguous'
       ? [
           (hunted.rounds || []).map((r) => `R${r.round} ${r.source}: ${r.confidence}`).join(', '),
           hunted.candidates && hunted.candidates.length ? 'customer said these are not theirs: ' + hunted.candidates.map((c) => c.partNo).join(', ') : '',
@@ -195,7 +239,9 @@ const askAPerson = tool(
         reason:
           reason === 'business_question'
             ? 'NOT_A_PART'
-            : reason === 'voice_note'
+            : reason === 'ambiguous'
+              ? 'AMBIGUOUS'
+              : reason === 'voice_note'
               ? 'VOICE'
               : reason === 'no_part_number'
                 ? 'NO_PART_NUMBER'
@@ -205,6 +251,7 @@ const askAPerson = tool(
         // up itself (core/voiceNote).
         photo: require('../incoming').heldPhoto(ctx.chatId) || undefined,
         context,
+        ...(choices.length ? { options: choices } : {}),
         // Marks this as the agent's question, so that when the answer lands
         // core/escalation hands it back to THIS paused conversation instead
         // of replying to the customer itself. Without it the customer would
@@ -264,7 +311,8 @@ const askAPerson = tool(
   {
     name: 'ask_a_person',
     description:
-      'Hand this question to the specialist at the shop and WAIT for his answer. The customer is told a specialist is reviewing it, and this conversation pauses — possibly for hours — until he replies. ' +
+      'Hand this question to the specialist at the shop (Prateek Sir) and WAIT for his answer. The customer is told a specialist is reviewing it, and this conversation pauses — possibly for hours — until he replies. ' +
+      'WHEN SEVERAL PARTS FIT and you cannot tell which one they mean (find_part / a search returned "options"), use reason "ambiguous" with those parts in "options": he picks the right one — the customer is NOT asked to choose. ' +
       'This is the LAST step. For a PART it is refused until find_part (or identify_part_from_photo for a photo) has searched — and then only if that found nothing, or the customer has said what it found is not theirs. For a business question, use it when answer_business_question found nothing approved. ' +
       'Tell it what you already tried, so he is confirming rather than starting from scratch. ' +
       'Write the customer\'s message yourself in tellCustomer — it is sent the moment this pauses, because you are not running while it waits, so it is ALL they get until he answers. ' +
@@ -273,11 +321,15 @@ const askAPerson = tool(
       item: z.string().describe('what the customer asked for, in their own words — this is what the specialist will read'),
       qty: z.number().int().optional().describe('how many they want, if they said'),
       reason: z
-        .enum(['not_in_catalogue', 'no_part_number', 'business_question', 'voice_note'])
+        .enum(['ambiguous', 'not_in_catalogue', 'no_part_number', 'business_question', 'voice_note'])
         .describe(
-          '"not_in_catalogue" when nothing matched anywhere; "no_part_number" when you know the part but not its number; ' +
+          '"ambiguous" when two or more parts fit and you cannot tell which (give them in options); "not_in_catalogue" when nothing matched anywhere; "no_part_number" when you know the part but not its number; ' +
             '"business_question" when it is not about a part at all — delivery, payment, timings, returns, GST',
         ),
+      options: z
+        .array(z.object({ partNo: z.string(), name: z.string().optional() }))
+        .optional()
+        .describe('with reason "ambiguous": the parts that fit, as the search gave them (part number + name) — he taps the right one'),
       whatYouTried: z
         .string()
         .optional()

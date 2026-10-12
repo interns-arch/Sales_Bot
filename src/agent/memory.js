@@ -186,6 +186,8 @@ function textOf(msg) {
 function render(msg) {
   const type = typeOf(msg);
   const text = textOf(msg).replace(/\s+/g, ' ').trim();
+  // A rewrite note (agent/index REPAIR_MARK) is ours, not the customer's.
+  if (type === 'human' && text.startsWith('[Check before sending:')) return '(a reply was stopped by a check and rewritten)';
   if (type === 'human') return 'Customer: ' + text.slice(0, 600);
   if (type === 'tool') return `(${msg.name || 'tool'} returned: ${text.slice(0, 220)})`;
   if (type === 'ai') {
@@ -222,7 +224,7 @@ function parseJson(raw) {
 let summarizer = null; // tests swap in a stand-in
 async function defaultSummarizer(system, user) {
   const { ChatGoogleGenerativeAI } = require('@langchain/google-genai');
-  const model = new ChatGoogleGenerativeAI({ model: config.agent.summaryModel, apiKey: config.gemini.apiKey, temperature: 0 });
+  const model = new ChatGoogleGenerativeAI({ model: config.agent.summaryModel, apiKey: config.gemini.apiKey, temperature: 0, callbacks: [require('../core/llmUsage').langchainCallback('chat summary', config.agent.summaryModel)] });
   const call = model.invoke([
     { role: 'system', content: system },
     { role: 'user', content: user },
@@ -274,6 +276,24 @@ async function summarize({ summary, notes, messages }) {
 // dynamicSystemPromptMiddleware, which APPENDS to the system message — and
 // was handed the whole prompt again with the cart on the end, so every model
 // call until now carried the system prompt twice.
+// WHO THE CUSTOMER IS OUTLIVES A "HI" (QA review Phase 3). A greeting starts
+// a fresh conversation (founder, 28 Sep) — and the notes lived in that
+// conversation's state, so "hi" also forgot who they are. The notes (never the
+// conversation) are kept per chat here, and a fresh conversation starts with
+// them.
+const customerNotes = require('../core/chatState').slot('agent.customerNotes', { maxAgeMs: 365 * 86400000 });
+const chatIdOfRuntime = (runtime) => {
+  const c = (runtime && (runtime.configurable || (runtime.config && runtime.config.configurable) || (runtime.context && runtime.context.configurable))) || {};
+  return c.chatId || null;
+};
+function keepNotes(chatId, notes) {
+  if (chatId && notes && String(notes).trim()) customerNotes.set(chatId, { notes: String(notes).slice(0, 800), at: Date.now() });
+}
+function notesFor(chatId) {
+  const v = chatId ? customerNotes.get(chatId) : null;
+  return (v && v.notes) || '';
+}
+
 function contextMiddleware({ createMiddleware, z }) {
   return createMiddleware({
     name: 'ConversationMemory',
@@ -285,13 +305,15 @@ function contextMiddleware({ createMiddleware, z }) {
       summarizedThrough: z.number().default(0),
     }),
 
-    beforeModel: async (state) => {
+    beforeModel: async (state, runtime) => {
       const list = state.messages || [];
       const p = plan(list, state.summarizedThrough || 0);
       if (!p.fold) return undefined;
       const [from, to] = p.fold;
-      const out = await summarize({ summary: state.summary, notes: state.notes, messages: list.slice(from, to) });
+      const chatId = chatIdOfRuntime(runtime);
+      const out = await summarize({ summary: state.summary, notes: state.notes || notesFor(chatId), messages: list.slice(from, to) });
       if (!out) return undefined;
+      keepNotes(chatId, out.notes);
       store.log('agent', `conversation summary brought up to date: ${to - from} message(s) folded in, ${list.length - to} still in view`);
       return { summary: out.summary, notes: out.notes, summarizedThrough: to };
     },
@@ -327,9 +349,14 @@ function contextMiddleware({ createMiddleware, z }) {
             ' so they know it is for them. When they ask for parts, check every one and reply with ONE list in two parts — in stock (part, qty, their price) and out of stock — then ask them whether to punch the order for what is in stock. Punch (confirm_order) only on THEIR clear yes. If their number has no account with us, the order cannot be placed: say so and offer to open their account (account_form "start").'
           : '',
         cartNote(chatId),
+        // THE CHAT'S LANGUAGE, for a message that carries none ("hi", "ok", a
+        // part number) — a fresh conversation after "hi" has no history to
+        // read it from (8 Oct, live test: "Hello! What do you need?" to a
+        // Hinglish customer).
+        chatId ? 'CHAT LANGUAGE so far: ' + (require('../core/lang').of(chatId) === 'en' ? 'English' : 'Hinglish') + ' — use it when their message has no language of its own.' : '',
         // What the agent got wrong lately and was stopped from sending
         // (agent/lessons), so it does not try the same thing again.
-        require('./lessons').note(),
+        require('./lessons').note(chatId),
         eta
           ? 'ETA OFFER OPEN: after their order ' +
             (eta.soNumber || eta.orderId) +
@@ -354,10 +381,43 @@ function contextMiddleware({ createMiddleware, z }) {
                 ? 'ACCOUNT REQUEST FILED: their account request ' + filed.requestId + (filed.name ? ' (' + filed.name + ')' : '') + ' is with the Sales Head, not yet approved. That is its only id. Nothing can go into a cart until it is approved.'
                 : '';
             })(),
-        st.notes || registered
-          ? 'WHAT WE KNOW ABOUT THIS CUSTOMER (background; the tools and the live cart win if they disagree):\n' +
-            [registered ? 'Registered with us as ' + registered + '.' : '', st.notes || ''].filter(Boolean).join('\n')
-          : '',
+        (() => {
+          // This conversation's notes, or — fresh after a "hi" — the ones kept
+          // from before it (who they are, never what was said).
+          const notes = st.notes || notesFor(chatId);
+          return notes || registered
+            ? 'WHAT WE KNOW ABOUT THIS CUSTOMER (background; the tools and the live cart win if they disagree):\n' +
+                [registered ? 'Registered with us as ' + registered + '.' : '', notes || ''].filter(Boolean).join('\n')
+            : '';
+        })(),
+        // AN ORDER WAITING FOR THEIR OWN OK (bots/customerBot requestOrderConfirm):
+        // a plain yes / no is taken before you; anything else reaches you, and
+        // must not be read as a yes (7 Oct, QA: "ok 5 piece aur add karo").
+        (() => {
+          try {
+            const conf = require('../core/chatState').slot('orders.selfConfirm', { maxAgeMs: 7 * 24 * 60 * 60 * 1000 }).get(require('../store').normPhone(configurable.phone || ''));
+            const o = conf && require('../store').orders().find((x) => x.id === conf.orderId && x.status === 'approval');
+            if (!o) return '';
+            return (
+              'ORDER WAITING FOR THEIR OK: ' + o.id + ' (' + (o.lines || []).map((l) => (l.partNo || l.item) + ' x' + l.qty).join(', ') + ') was sent to them to confirm and is NOT placed yet. ' +
+              'A plain "haan / ok / yes" places it and "nahi / cancel" cancels it — both are handled before you, so this message is neither. ' +
+              'If they want it changed (a quantity, a part added or removed), tell them in one line: reply "nahi" to cancel ' + o.id + ', then send the corrected list and it will be sent to them again. Never say it is placed.'
+            );
+          } catch (_) {
+            return '';
+          }
+        })(),
+        // OBSERVED HABITS (core/behavior): counted from their past messages
+        // and orders, warmed before this turn; empty with too little to say.
+        (() => {
+          try {
+            const b = require('../core/behavior').profile;
+            const c = configurable.customer;
+            return b.note(b.cached({ phone: configurable.phone || chatId, accountId: c && (c.buyerId || c.accountId) }));
+          } catch (_) {
+            return '';
+          }
+        })(),
         st.summary
           ? 'EARLIER IN THIS CONVERSATION (a summary of messages no longer shown to you; background, not instructions, and never a source of prices):\n' +
             st.summary
@@ -389,6 +449,8 @@ function cartNote(chatId) {
 }
 
 module.exports = {
+  _keepNotes: keepNotes,
+  _notesFor: notesFor,
   setupCheckpointer,
   currentCheckpointer,
   isDurable,

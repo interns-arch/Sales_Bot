@@ -182,6 +182,29 @@ const ask = (item, phone, reason) =>
     toCustomer.some((x) => /not available|available nahi/i.test(String(x.t))),
     JSON.stringify(toCustomer.map((x) => String(x.t).slice(0, 60))));
 
+  // SEVERAL PARTS FIT (founder, 12 Oct): a SALES AGENT's options go to
+  // Prateek Sir as buttons; his tap comes back to that agent's chat through
+  // the staff agent, not as a template reply.
+  escalation._forgetInMemory(); toHelper = []; toCustomer = [];
+  const choicesSent = [];
+  const followed = [];
+  transport.sendChoices = async (to, text, rows) => { choicesSent.push({ to, text, rows }); return 'wamid.CH' + choicesSent.length; };
+  bot.askStaffAgent = async (m) => { followed.push(m); return true; };
+  const staffAsk = await escalation.create(bot, {
+    chatId: '919217030413@cloud', customerPhone: '919217030413', customerName: 'Rajeev (sales team)',
+    item: 'swift brake pad front', qty: 2, kind: 'inquiry', reason: 'AMBIGUOUS',
+    options: [{ partNo: 'BP-SW-01', name: 'Brake pad Swift petrol' }, { partNo: 'BP-SW-02', name: 'Brake pad Swift diesel' }],
+    staffThread: '919217030413@cloud',
+  });
+  check('ambiguous options from a sales agent reach Prateek Sir as buttons',
+    typeof staffAsk === 'number' && choicesSent.length === 1 && choicesSent[0].to === '919999492550' && choicesSent[0].rows.length === 2 && /cannot tell which one/.test(choicesSent[0].text),
+    JSON.stringify({ staffAsk, choicesSent: choicesSent.map((c) => ({ to: c.to, rows: c.rows.length })) }));
+  await escalation.handleReply({ from: '919999492550', body: '2', isGroup: false });
+  check('...his pick goes back to that agent\'s chat through the staff agent',
+    followed.length === 1 && followed[0].chatId === '919217030413@cloud' && /BP-SW-02/.test(followed[0].body),
+    JSON.stringify(followed.map((f) => ({ chat: f.chatId, body: String(f.body).slice(0, 120) }))));
+  check('...and nothing is sent to that chat from here as well',
+    !toCustomer.some((x) => x.chat === '919217030413@cloud'), JSON.stringify(toCustomer));
 
   console.log('\n' + pass + ' passed, ' + fails.length + ' failed');
   process.exit(fails.length ? 1 : 0);

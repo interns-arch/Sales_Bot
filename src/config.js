@@ -2,6 +2,13 @@
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 
+// THE ONE GEMINI MODEL (founder, 8 Oct: "make gemini 3.5 flash lite as
+// permanent model for every input and output"). Chat, staff, summaries,
+// photos, reply reading, voice notes and web search all use it; no .env
+// setting overrides it. Embeddings (EMBEDDING_MODEL) are a different kind of
+// model and stay separate.
+const GEMINI_MODEL = 'gemini-3.5-flash-lite';
+
 function digits(v) {
   return String(v || '').replace(/\D/g, '');
 }
@@ -165,6 +172,11 @@ const config = {
     // exactly as it will in production, and stops at the last step.
     // Set ORDER_CONFIRM_ENABLED=true in .env to go live.
     confirmEnabled: String(process.env.ORDER_CONFIRM_ENABLED || '').trim().toLowerCase() === 'true',
+    // AN ORDER THAT WOULD GO FOR APPROVAL is confirmed by the customer / the
+    // agent instead (founder, 7 Oct): the full order to them, and their OK
+    // punches it. Loss billing still goes to Prateek Sir. ORDER_SELF_CONFIRM=
+    // false sends orders to the Sales Heads again.
+    selfConfirm: String(process.env.ORDER_SELF_CONFIRM || 'true').trim().toLowerCase() !== 'false',
 
     // SEPARATE admin identity for the data-entry script. The sales bot must not
     // hold the right to create users or move product prices — it runs all day
@@ -219,6 +231,12 @@ const config = {
     // message — the slowest part of the whole round trip. 1.2s halves the
     // felt delay and also keeps the free Render instance awake.
     pollMs: parseInt(process.env.WEBHOOK_RELAY_POLL_MS || '1200', 10),
+    // A CUSTOMER'S BURST IS ONE MESSAGE (QA review Phase 3): plain typed
+    // messages from one customer arriving within this long of each other are
+    // answered together, once — "brake pad", "swift ka", "2 set" is one
+    // question. 0 = off. Never for staff, photos, swipe-replies or groups.
+    burstMs: parseInt(process.env.WEBHOOK_BURST_MS || '2200', 10),
+    burstMaxMs: parseInt(process.env.WEBHOOK_BURST_MAX_MS || '6000', 10),
   },
 
   adminNumbers: list(process.env.ADMIN_NUMBERS).map(digits).filter(Boolean),
@@ -285,13 +303,30 @@ const config = {
   // credit note"): the accounts team makes it and replies "done" with no OK
   // first. Numbers here bring back the approval step for them.
   creditNoteApprovers: nameMap(process.env.CREDIT_NOTE_APPROVERS || ''),
+  // A customer whose home branch is Mansarovar: the request goes to Surender ji
+  // too (founder, 10 Oct: "in credit note if customer has home branch
+  // mansarover then bot send the credit note request to surender ji").
+  creditNoteMansarovar: nameMap(process.env.CREDIT_NOTE_MANSAROVAR || '918741835695:Surender'),
   outstandingReportTime: (process.env.OUTSTANDING_REPORT_TIME || '09:00').trim(),
   outstandingReportTo: nameMap(process.env.OUTSTANDING_REPORT_TO || '919999492550:Prateek Sir,919773900582:Arun Sir'),
   // Payment reminders, two days before the collection date (core/collectionReminders).
   // REMINDER_TIME=off turns them off.
   reminderTime: (process.env.REMINDER_TIME || '10:00').trim(),
+  // Back-in-stock alerts (core/restockWatch): when, each day. RESTOCK_TIMES=off turns them off.
+  restockTimes: String(process.env.RESTOCK_TIMES || '11:00,17:00')
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => /^\d{1,2}:\d{2}$/.test(s)),
   // The dashboard (/dashboard): its data is shown only with this key. Unset = off.
   dashboardKey: (process.env.DASHBOARD_KEY || '').trim(),
+  // ANOTHER APP ASKS US TO MESSAGE A CUSTOMER (founder, 10 Oct): it calls
+  // POST /api/notify/customer with the customer's number, and the bot sends
+  // them this approved WhatsApp template. Its own key — never the dashboard's.
+  notify: {
+    apiKey: (process.env.NOTIFY_API_KEY || '').trim(),
+    template: (process.env.CUSTOMER_NOTIFY_TEMPLATE || '').trim(),
+    lang: (process.env.CUSTOMER_NOTIFY_TEMPLATE_LANG || 'en').trim(),
+  },
   // A second port that serves ONLY the dashboard (console/server.startDashboard),
   // for opening to the team. 0 / unset = off.
   dashboardPort: parseInt(process.env.DASHBOARD_PORT || '0', 10) || 0,
@@ -390,6 +425,11 @@ const config = {
     qrImage: (process.env.PAYMENT_QR_IMAGE || '').trim(),
     // Below this, a balance counts as settled.
     settledBelow: Number(process.env.PAYMENT_SETTLED_BELOW || 1),
+    // ORDER ON CREDIT WHILE THERE IS ROOM (founder, 7 Oct): an amount due does
+    // not hold a new order while the order fits in the credit limit still
+    // free and no bill is past its collection days. CREDIT_ROOM=false holds
+    // on any amount due, as before.
+    creditRoom: String(process.env.CREDIT_ROOM || 'true').toLowerCase() !== 'false',
     // How often held orders are re-checked against the portal's balance, so
     // a payment made straight to the bank releases the order by itself.
     heldCheckMinutes: Number(process.env.HELD_ORDER_CHECK_MINUTES || 15),
@@ -512,7 +552,7 @@ const config = {
     apiKey: (process.env.GEMINI_API_KEY || '').trim(),
     // gemini-2.5-flash is RETIRED (404 "no longer available to new users").
     // 3.5-flash read the test label correctly in 3s on 21 Sep.
-    visionModel: (process.env.GEMINI_VISION_MODEL || 'gemini-3.5-flash').trim(),
+    visionModel: GEMINI_MODEL,
     timeoutMs: parseInt(process.env.GEMINI_VISION_TIMEOUT_MS || '30000', 10),
   },
 
@@ -536,7 +576,7 @@ const config = {
     // The name it answers to and signs off as. Appears in the system prompt
     // and nowhere else, so changing it here changes it everywhere.
     name: process.env.AGENT_NAME || 'Prateek',
-    model: process.env.AGENT_MODEL || 'gemini-3.5-flash-lite',
+    model: GEMINI_MODEL,
     // ON unless switched off. The agent is the ONLY way a customer is
     // answered now — there is no template path behind it — so "off" means
     // every customer message goes straight to a person with one fixed line
@@ -553,6 +593,21 @@ const config = {
     // A runaway loop costs money and makes a customer wait. Measured: a
     // normal part-and-price turn is 2 to 4 tool calls.
     maxToolCalls: parseInt(process.env.AGENT_MAX_TOOL_CALLS || '10', 10),
+    // RELIABILITY (QA review, 7 Oct). One turn may not run longer than this —
+    // there was no deadline, and LangChain retries a model call six times.
+    // 90 s: a list of parts searched on the web, one by one in parallel,
+    // needs it (8 Oct, live test: six parts ran past 60 s). The customer has
+    // had "ek minute" at 15 s.
+    turnTimeoutMs: parseInt(process.env.AGENT_TURN_TIMEOUT_MS || '90000', 10),
+    modelRetries: parseInt(process.env.AGENT_MODEL_RETRIES || '2', 10),
+    // How many agent turns (customer + staff) run at once on this box; the
+    // rest wait their turn (each chat already runs one at a time).
+    maxConcurrent: parseInt(process.env.AGENT_MAX_CONCURRENT || '6', 10),
+    // A turn still running after this gets one "ek minute" line (customers).
+    holdingAfterMs: parseInt(process.env.AGENT_HOLDING_AFTER_MS || '15000', 10),
+    // A reply a guard stopped gets ONE rewrite with the reason, before the
+    // fixed fallback answers.
+    repair: String(process.env.AGENT_REPAIR || 'true').toLowerCase() !== 'false',
 
     // THE CONTEXT — a running summary, and the last K messages word for word.
     // The thread itself keeps everything; this only decides what is SENT. See
@@ -565,7 +620,7 @@ const config = {
     // One at a time would be a summarising call on every turn.
     summaryBatch: parseInt(process.env.AGENT_SUMMARY_BATCH || '6', 10),
     // Writing a summary is reading, not judgement: the cheap model does it.
-    summaryModel: (process.env.AGENT_SUMMARY_MODEL || process.env.AGENT_MODEL || 'gemini-3.5-flash-lite').trim(),
+    summaryModel: GEMINI_MODEL,
     // The backstop: a summary that keeps failing, or one turn that went round
     // and round, never makes the request longer than this.
     contextMaxMessages: parseInt(process.env.AGENT_CONTEXT_MAX_MESSAGES || '60', 10),
@@ -574,8 +629,8 @@ const config = {
     // so there is no second vendor and no second bill. Flash rather than
     // Flash Lite: this call reads search results, which is the one job in
     // the loop where the bigger model earns its latency.
-    webSearchModel: process.env.AGENT_WEB_SEARCH_MODEL || 'gemini-3.5-flash',
-    webSearchTimeoutMs: parseInt(process.env.AGENT_WEB_SEARCH_TIMEOUT_MS || '20000', 10),
+    webSearchModel: GEMINI_MODEL,
+    webSearchTimeoutMs: parseInt(process.env.AGENT_WEB_SEARCH_TIMEOUT_MS || '25000', 10),
     // How long a question may sit with the specialist before the paused
     // conversation is given up on. Longer than escalation's own five-minute
     // nudge on purpose: a hard part can take him an afternoon, and the
@@ -595,6 +650,10 @@ const config = {
     // whisker apart is the wiper case - right size, wrong brand, sitting
     // next to each other - and a near-tie is shown rather than chosen.
     margin: parseFloat(process.env.PARTS_MATCH_MARGIN || '0.03'),
+    // Within one model code ("66r"), how close in MEANING a part's name must
+    // be when the words do not match ("disc plate" / "Clutch Plate"). The code
+    // has already narrowed it to one car family.
+    codeMeaningThreshold: parseFloat(process.env.PARTS_CODE_MEANING_THRESHOLD || '0.68'),
     // A part number from the WEB is taken to the portal only when the search
     // is at least this sure of it, 0-100 (founder, 6 Oct: "above 90").
     webMinConfidence: parseFloat(process.env.PART_WEB_MIN_CONFIDENCE || '90'),
@@ -614,6 +673,13 @@ const config = {
   //
   // With DATABASE_URL unset the whole feature is OFF and the bot behaves
   // exactly as it did before: it asks a person. Nothing degrades silently.
+  // LLM CALLS, COUNTED AND PRICED (core/llmUsage, priced by LiteLLM in
+  // scripts/llm/llm_cost.py). LLM_PRICES (JSON, USD per 1M tokens) prices a
+  // model LiteLLM does not know yet; LLM_USD_TO_INR shows the cost in rupees.
+  llmUsage: {
+    usdToInr: Number(process.env.LLM_USD_TO_INR || 84),
+  },
+
   kb: {
     databaseUrl: (process.env.DATABASE_URL || '').trim(),
     ssl: /^(1|true|yes)$/i.test(process.env.DATABASE_SSL || ''),
@@ -681,7 +747,7 @@ const config = {
     // note in the Kalra replay went to a person instead of being read.
     // gemini-3.5-flash transcribes the same file fine. (gemini-3.5-transcribe
     // exists and is cheaper, but returned an empty transcript for our opus.)
-    model: (process.env.GEMINI_MODEL || 'gemini-3.5-flash').trim(),
+    model: GEMINI_MODEL,
     timeoutMs: parseInt(process.env.GEMINI_TIMEOUT_MS || '15000', 10),
     // Inline audio has to fit in the request. A WhatsApp voice note is opus at
     // roughly 1KB/second, so 8MB is minutes of speech — far past anything a

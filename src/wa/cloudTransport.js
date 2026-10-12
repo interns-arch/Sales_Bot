@@ -61,6 +61,32 @@ function whatsappExtras(msg) {
     referral: msg.referral ? { headline: msg.referral.headline || null, body: msg.referral.body || null, url: msg.referral.source_url || null } : null,
     // Something WhatsApp itself could not show us (Meta type "unsupported").
     unsupported: msg.type === 'unsupported',
+    // WHAT THEY TAPPED (Meta: interactive button_reply / list_reply, and a
+    // template's quick-reply "button"). `body` holds our id for the handlers;
+    // this keeps the words they saw on it ("2. 55311M76G21", "✅ Approve").
+    choice:
+      msg.interactive && (msg.interactive.button_reply || msg.interactive.list_reply)
+        ? {
+            id: (msg.interactive.button_reply || msg.interactive.list_reply).id || null,
+            title: (msg.interactive.button_reply || msg.interactive.list_reply).title || null,
+            description: (msg.interactive.list_reply && msg.interactive.list_reply.description) || null,
+            from: msg.interactive.list_reply ? 'list' : 'button',
+          }
+        : msg.button
+          ? { id: msg.button.payload || null, title: msg.button.text || null, description: null, from: 'template' }
+          : null,
+    // A CART FROM OUR CATALOGUE (Meta type "order"): what they picked, each
+    // with its quantity and the price the catalogue showed.
+    order: msg.order
+      ? {
+          catalogId: msg.order.catalog_id || null,
+          text: msg.order.text || null,
+          items: (msg.order.product_items || []).map((p) => ({ productId: p.product_retailer_id || null, qty: Number(p.quantity) || 1, price: p.item_price != null ? Number(p.item_price) : null, currency: p.currency || null })),
+        }
+      : null,
+    // WHATSAPP ITSELF, not the person (Meta type "system"): "changed their
+    // phone number from … to …", with the new number.
+    system: msg.system ? { body: msg.system.body || null, type: msg.system.type || null, newWaId: msg.system.wa_id || msg.system.new_wa_id || null } : null,
   };
 }
 
@@ -94,6 +120,8 @@ class CloudTransport {
 
   async _post(path, body) {
     const res = await fetch(`${GRAPH}/${path}`, {
+      // A send that hangs holds the chat's queue (QA review, 7 Oct).
+      signal: AbortSignal.timeout(30000),
       method: 'POST',
       headers: {
         Authorization: 'Bearer ' + config.cloud.token,
@@ -139,6 +167,68 @@ class CloudTransport {
   // The INBOUND side still understands a tap (see the webhook parser below),
   // because buttons already sent sit in customers' chats and can be tapped
   // days later.
+  //
+  // THE ONE EXCEPTION: an APPROVAL REQUEST to an approver (founder, 9 Oct:
+  // "when msg send for approval add button of done and rejected"). Approvers
+  // are staff, not customers. The tap's id is "OK <id>" / "NO <id>" — the very
+  // words they could type — so customerCreate.readDecision reads a tap and a
+  // typed answer the same way. WhatsApp caps a button body at 1024 characters:
+  // a longer request goes as text first, the buttons under it.
+  // A CHOICE, TAPPED (founder, 10 Oct: "ask prateek sir with number button
+  // like in list (if list give 3 suggestion this part msg has three button 123
+  // and if it has four then four button)"). WhatsApp allows three reply
+  // buttons; four to ten go as a list (one "Choose" button opening the rows).
+  // choices: [{ id, title, description? }] — the id comes back as the body.
+  async sendChoices(number, text, choices, { button = 'Choose' } = {}) {
+    const to = store.normPhone(number);
+    const list = (choices || []).slice(0, 10);
+    if (!list.length) return this.sendText(to, text);
+    const body = { text: String(text || '').slice(0, 1024) || 'Choose one:' };
+    const interactive =
+      list.length <= 3
+        ? { type: 'button', body, action: { buttons: list.map((c) => ({ type: 'reply', reply: { id: String(c.id).slice(0, 256), title: String(c.title).slice(0, 20) } })) } }
+        : {
+            type: 'list',
+            body,
+            action: {
+              button: String(button).slice(0, 20),
+              sections: [{ title: 'Options', rows: list.map((c) => ({ id: String(c.id).slice(0, 200), title: String(c.title).slice(0, 24), ...(c.description ? { description: String(c.description).slice(0, 72) } : {}) })) }],
+            },
+          };
+    const data = await this._post(`${config.cloud.phoneNumberId}/messages`, { messaging_product: 'whatsapp', to, type: 'interactive', interactive });
+    store.log(this.botKey, `send -> ${to} [cloud]: [choices ${list.map((c) => c.title).join('/')}] ${body.text.slice(0, 80).replace(/\n/g, ' | ')}`);
+    return (data && data.messages && data.messages[0] && data.messages[0].id) || null;
+  }
+
+  // titles: [yes, no] for the two buttons, when 'Approve' / 'Reject' is not
+  // what the answer means (a credit request to Prateek Sir: done / reject).
+  async sendApproval(number, text, requestId, titles = null) {
+    const to = store.normPhone(number);
+    const id = String(requestId || '').toUpperCase();
+    let body = String(text || '');
+    let firstId = null;
+    if (body.length > 1000) {
+      firstId = await this.sendText(to, body);
+      body = `${id} — approve?`;
+    }
+    const data = await this._post(`${config.cloud.phoneNumberId}/messages`, {
+      messaging_product: 'whatsapp',
+      to,
+      type: 'interactive',
+      interactive: {
+        type: 'button',
+        body: { text: body },
+        action: {
+          buttons: [
+            { type: 'reply', reply: { id: `OK ${id}`, title: ((titles && titles[0]) || '✅ Approve').slice(0, 20) } },
+            { type: 'reply', reply: { id: `NO ${id}`, title: ((titles && titles[1]) || '❌ Reject').slice(0, 20) } },
+          ],
+        },
+      },
+    });
+    store.log(this.botKey, `send -> ${to} [cloud]: [Approve/Reject ${id}] ${body.slice(0, 100).replace(/\n/g, ' | ')}`);
+    return (data && data.messages && data.messages[0] && data.messages[0].id) || firstId;
+  }
 
   // Send a FILE. Two steps: upload the bytes to get a media id, then send a
   // message referencing it. A 71-line order does not belong in a chat bubble —
@@ -294,22 +384,44 @@ class CloudTransport {
   // template send — business-initiated messages (24h window ke bahar) ke liye
   async sendTemplate(number, templateName, langCode, components) {
     const to = store.normPhone(number);
-    await this._post(`${config.cloud.phoneNumberId}/messages`, {
+    const data = await this._post(`${config.cloud.phoneNumberId}/messages`, {
       messaging_product: 'whatsapp',
       to,
       type: 'template',
       template: { name: templateName, language: { code: langCode || 'en' }, ...(components ? { components } : {}) },
     });
     store.log(this.botKey, `send -> ${to} [cloud template:${templateName}]`);
+    // The message id, for a caller that reports what was sent.
+    return (data && data.messages && data.messages[0] && data.messages[0].id) || null;
+  }
+
+  // A message the bot could not handle: one honest line to the sender, and
+  // the admins told (at most once every 30 minutes, with the error).
+  async _crashed(m, e) {
+    if (!m || !m.from) return;
+    const why = String((e && e.message) || e).slice(0, 160);
+    require('../core/metrics').record('crash', { chat: m.chatId || m.from, why });
+    require('../core/chatLog').note(this.botKey, m.chatId || m.from, m.from, 'the bot failed on this message: ' + why);
+    if (!m.isGroup) {
+      await this.sendText(m.from, 'Maaf kijiye, aapka message process karte hue ek technical dikkat aa gayi. Team ko bata diya hai — thodi der mein jawab milega.').catch(() => {});
+    }
+    const now = Date.now();
+    if (now - (this._crashAlertAt || 0) < 30 * 60 * 1000) return;
+    this._crashAlertAt = now;
+    for (const admin of config.adminNumbers || []) {
+      await this.sendText(admin, `⚠️ The bot failed on a message from +${m.from}: ${why}
+They were told the team will reply — please check their chat.`).catch(() => {});
+    }
   }
 
   // media id -> base64 (photo orders ke liye)
   async _downloadMedia(mediaId) {
     const meta = await fetch(`${GRAPH}/${mediaId}`, {
       headers: { Authorization: 'Bearer ' + config.cloud.token },
+      signal: AbortSignal.timeout(20000),
     }).then((r) => r.json());
     if (!meta.url) return null;
-    const bin = await fetch(meta.url, { headers: { Authorization: 'Bearer ' + config.cloud.token } });
+    const bin = await fetch(meta.url, { headers: { Authorization: 'Bearer ' + config.cloud.token }, signal: AbortSignal.timeout(60000) });
     if (!bin.ok) return null;
     const buf = Buffer.from(await bin.arrayBuffer());
     return { base64: buf.toString('base64'), mime: meta.mime_type || 'image/jpeg' };
@@ -409,6 +521,9 @@ class CloudTransport {
             // message; the helper asked about a part needs to know WHO is asking.
             const contact = (value.contacts || []).find((c) => c && c.wa_id === msg.from) || (value.contacts || [])[0];
             const m = {
+              // When WhatsApp says they sent it (seconds), for how long they
+              // really waited — relay and queue included (core/metrics).
+              sentAt: Number(msg.timestamp) > 0 ? Number(msg.timestamp) * 1000 : null,
               profileName: (contact && contact.profile && contact.profile.name) || '',
               from: store.normPhone(msg.from),
               chatId: isGroup ? String(groupId) : store.normPhone(msg.from) + '@cloud',
@@ -512,6 +627,10 @@ class CloudTransport {
             }
           } catch (e) {
             store.log(this.botKey, 'cloud webhook handler error: ' + String((e && e.message) || e).slice(0, 200));
+            // NEVER SILENCE (QA review, 7 Oct): the message used to be marked
+            // done and the customer heard nothing. They get one line, and the
+            // admins are told what broke.
+            await this._crashed(m, e).catch(() => {});
           } finally {
             seen.done(this.botKey, msg.id);
           }

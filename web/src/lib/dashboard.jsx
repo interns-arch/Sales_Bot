@@ -1,0 +1,392 @@
+// The dashboard's rules, ported as they were from public/dashboard.html: the
+// same date ranges per tab, the same counts on the cards, the same columns.
+import { Badge } from '@/components/ui/badge';
+import { when, rs, ymd } from '@/lib/utils';
+
+// EACH TAB ITS OWN RANGE, and its own date to count by (founder, 28 Sep).
+export const DATE_BY = {
+  customers: [['decidedAt', 'Created / decided'], ['requestedAt', 'Requested']],
+  discounts: [['decidedAt', 'Approved / decided'], ['requestedAt', 'Requested']],
+  orders: [['at', 'Placed']],
+  payments: [['at', 'Date']],
+  creditNotes: [['requestedAt', 'Requested'], ['decidedAt', 'Approved / decided'], ['issuedAt', 'Issued']],
+  mrp: [['requestedAt', 'Reported'], ['decidedAt', 'Closed']],
+  advance: [['at', 'Offered'], ['decidedAt', 'Booked / declined']],
+  experts: [['requestedAt', 'Asked'], ['decidedAt', 'Answered']],
+  reports: [['at', 'Sent']],
+  cheques: [['at', 'Sent by agent'], ['enteredAt', 'PDC entered'], ['punchedAt', 'Order punched']],
+};
+export const blankRange = (which) => ({ range: 'all', from: '', to: '', by: DATE_BY[which][0][0] });
+export const PRESETS = [
+  ['all', 'All time'],
+  ['today', 'Today'],
+  ['yesterday', 'Yesterday'],
+  ['7d', 'Last 7 days'],
+  ['30d', 'Last 30 days'],
+  ['month', 'This month'],
+  ['lastmonth', 'Last month'],
+  ['custom', 'Custom'],
+];
+
+export function bounds(r) {
+  const now = new Date();
+  const start = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const day = 86400000;
+  const today = start(now);
+  switch (r.range) {
+    case 'today': return [today, new Date(+today + day)];
+    case 'yesterday': return [new Date(+today - day), today];
+    case '7d': return [new Date(+today - 6 * day), new Date(+today + day)];
+    case '30d': return [new Date(+today - 29 * day), new Date(+today + day)];
+    case 'month': return [new Date(now.getFullYear(), now.getMonth(), 1), new Date(+today + day)];
+    case 'lastmonth': return [new Date(now.getFullYear(), now.getMonth() - 1, 1), new Date(now.getFullYear(), now.getMonth(), 1)];
+    case 'custom': {
+      const f = r.from ? new Date(r.from + 'T00:00:00') : null;
+      const t = r.to ? new Date(+new Date(r.to + 'T00:00:00') + day) : null;
+      return [f, t];
+    }
+    default: return [null, null];
+  }
+}
+// A request not decided yet has no decided date: by that choice it is in no day's count.
+export function inRange(r, x) {
+  if (r.range === 'all') return true;
+  const [f, t] = bounds(r);
+  const v = x[r.by];
+  if (!v) return false;
+  const ms = new Date(v).getTime();
+  return (!f || ms >= +f) && (!t || ms < +t);
+}
+export const rowsOf = (data, ranges, which) => ((data && data[which]) || []).filter((x) => inRange(ranges[which], x));
+
+export function byDay(r, list) {
+  const days = new Map();
+  for (const x of list) {
+    const v = x[r.by];
+    if (!v) continue;
+    const k = ymd(new Date(v));
+    if (!days.has(k)) days.set(k, {});
+    const d = days.get(k);
+    d[x.status] = (d[x.status] || 0) + 1;
+  }
+  return [...days.entries()].sort((a, b) => b[0].localeCompare(a[0]));
+}
+export function rangeLabel(r) {
+  if (r.range === 'all') return 'All time';
+  const [f, t] = bounds(r);
+  const show = (d) => d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+  const last = t ? new Date(+t - 1) : null;
+  if (f && last && ymd(f) === ymd(last)) return show(f);
+  return (f ? show(f) : 'Start') + ' – ' + (last ? show(last) : 'today');
+}
+
+// The cards, counted from the rows in range — the same rules as the server.
+export function summaryOf(data, ranges) {
+  const R = (w) => rowsOf(data, ranges, w);
+  const n = (list, st) => list.filter((x) => x.status === st).length;
+  const c = R('customers'), o = R('orders'), d = R('discounts'), p = R('payments');
+  const cn = R('creditNotes'), m = R('mrp'), a = R('advance'), x = R('experts'), r = R('reports'), q = R('cheques');
+  return {
+    customers: { created: n(c, 'created'), waiting: n(c, 'waiting for approval'), rejected: n(c, 'rejected'), notDelivered: c.filter((y) => y.approvalNotDelivered).length },
+    orders: {
+      placed: n(o, 'placed'), waiting: n(o, 'waiting for approval') + n(o, 'waiting for payment'), rejected: n(o, 'rejected'),
+      refused: n(o, 'refused by portal'), cancelled: n(o, 'cancelled on portal'),
+      value: Math.round(o.filter((y) => y.status === 'placed').reduce((s, y) => s + (Number(y.amount) || 0), 0)),
+    },
+    discounts: { approved: n(d, 'approved'), waiting: n(d, 'waiting for approval') + n(d, 'waiting for Super Admin'), rejected: n(d, 'rejected') },
+    payments: { settled: n(p, 'settled'), open: p.length - n(p, 'settled') },
+    creditNotes: { issued: n(cn, 'issued'), waiting: n(cn, 'waiting for approval') + n(cn, 'approved, waiting for accounts') + n(cn, 'waiting for accounts'), rejected: n(cn, 'rejected') },
+    mrp: { fixed: n(m, 'fixed'), correct: n(m, 'already correct'), open: n(m, 'open') },
+    advance: { booked: n(a, 'booked'), waiting: n(a, 'waiting for customer'), declined: n(a, 'declined') },
+    experts: { answered: n(x, 'answered'), waiting: n(x, 'waiting') + n(x, 'waiting (customer told)'), unanswered: n(x, 'never answered') },
+    cheques: { punched: n(q, 'order punched'), entered: q.filter((y) => /^entered/.test(y.status) || y.status === 'order kept').length, withAccounts: n(q, 'with accounts') },
+    reports: { sent: n(r, 'sent') + n(r, 'delivered late'), missed: n(r, 'not delivered') + n(r, 'failed'), waiting: n(r, 'waiting for them to write') },
+  };
+}
+
+// ---- cells ----
+export const statusVariant = (s) =>
+  /cancel|not delivered|failed|never answered|declined/.test(s) ? 'bad'
+    : /waiting/.test(s) ? 'wait'
+    : /created|placed|approved|settled|issued|fixed|already correct|booked|answered|^sent$|^done$|punched|PDC entered|delivered late/.test(s) ? 'ok'
+    : /reject|refused|not received|expired|inactive|not on portal/.test(s) ? 'bad'
+    : /checking|open/.test(s) ? 'wait'
+    : 'info';
+export const Status = ({ s }) => <Badge variant={statusVariant(String(s || ''))}>{s}</Badge>;
+const Sub = ({ children }) => <div className="mt-1 text-xs text-muted-foreground">{children}</div>;
+export const Dash = () => <span className="text-muted-foreground">—</span>;
+const Done = ({ iso }) => (iso ? <span className="whitespace-nowrap">{when(iso)}</span> : <Dash />);
+const Money = ({ v }) => <span className="whitespace-nowrap tabular-nums">{rs(v)}</span>;
+const B = ({ children }) => <span className="font-medium">{children || '—'}</span>;
+export function Portal({ s, sub }) {
+  if (!s) return <Dash />;
+  const v = /^(on portal|invoiced|dispatched|approved|allocated|closed)$/i.test(s) ? 'ok' : /not found|refused|rejected|inactive|cancel/i.test(s) ? 'bad' : /pending|waiting|not on portal yet/i.test(s) ? 'wait' : 'info';
+  return (
+    <>
+      <Badge variant={v}>{s}</Badge>
+      {sub ? <Sub>{sub}</Sub> : null}
+    </>
+  );
+}
+const Tez = ({ c }) => {
+  if (!c.tezStatus) return <Dash />;
+  if (c.tezCreatedBy)
+    return (
+      <>
+        <Badge variant="ok">on Tez ERP</Badge>
+        <Sub>by {c.tezCreatedBy} · {when(c.tezCreatedAt)}</Sub>
+      </>
+    );
+  return (
+    <>
+      <Badge variant="wait">not yet</Badge>
+      <Sub>waiting for Tez Expert</Sub>
+    </>
+  );
+};
+const T = ({ v }) => (v ? <span>{v}</span> : <Dash />);
+const Steps = ({ steps }) => (
+  <div className="mt-4">
+    <div className="mb-2 text-sm font-medium">Every step</div>
+    <div className="overflow-hidden rounded-lg border bg-background">
+      <table className="w-full text-sm">
+        <thead className="bg-muted/50 text-xs text-muted-foreground">
+          <tr>
+            <th className="px-3 py-2 text-left font-medium">When</th>
+            <th className="px-3 py-2 text-left font-medium">Step</th>
+            <th className="px-3 py-2 text-left font-medium">Who</th>
+            <th className="px-3 py-2 text-left font-medium">Note</th>
+          </tr>
+        </thead>
+        <tbody>
+          {(steps || []).length ? (
+            steps.map((x, i) => (
+              <tr key={i} className="border-t">
+                <td className="px-3 py-2 whitespace-nowrap">{when(x.at)}</td>
+                <td className="px-3 py-2"><Status s={x.step} /></td>
+                <td className="px-3 py-2">{x.who || '—'}</td>
+                <td className="px-3 py-2">{x.note || ''}</td>
+              </tr>
+            ))
+          ) : (
+            <tr><td colSpan={4} className="px-3 py-3 text-muted-foreground">No steps recorded.</td></tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+  </div>
+);
+
+// [label, value] pairs shown when a row is opened; blanks are left out.
+export function Details({ pairs, children }) {
+  const shown = pairs.filter(([, v]) => v !== null && v !== undefined && v !== '');
+  return (
+    <div>
+      {shown.length ? (
+        <dl className="grid grid-cols-1 gap-x-6 gap-y-2 text-sm sm:grid-cols-2 xl:grid-cols-3">
+          {shown.map(([k, v]) => (
+            <div key={k} className="min-w-0">
+              <dt className="text-xs text-muted-foreground">{k}</dt>
+              <dd className="break-words">{String(v)}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <div className="text-sm text-muted-foreground">No more details.</div>
+      )}
+      {children}
+    </div>
+  );
+}
+
+export const TABS = {
+  customers: {
+    label: 'Customers', statuses: ['created', 'waiting for approval', 'rejected'],
+    cols: ['Requested', 'Customer', 'WhatsApp', 'Status (bot)', 'On the portal', 'Tez ERP', 'Opened by', 'Approved / rejected by', 'Home branch'],
+    row: (c) => [
+      <Done iso={c.requestedAt} />,
+      <><B>{c.customer}</B><Sub>{c.id}</Sub></>,
+      <span className="whitespace-nowrap">{c.phone}</span>,
+      <>
+        <Status s={c.status} />
+        {c.approvalNotDelivered ? (
+          <div className="mt-1">
+            <Badge variant="bad">not delivered to {c.approvalNotDelivered}</Badge>
+            <Sub>waiting for them to message the bot</Sub>
+          </div>
+        ) : null}
+      </>,
+      <Portal s={c.portalStatus} sub={c.portal && c.portal.account ? 'account ' + c.portal.account : ''} />,
+      <Tez c={c} />,
+      <T v={c.openedBy} />,
+      <T v={c.approvedBy || c.rejectedBy} />,
+      <T v={c.homeBranch} />,
+    ],
+    detail: (c) => (
+      <Details
+        pairs={[
+          ['Portal', c.portalStatus], ['Portal account id', c.portal && c.portal.account], ['Portal name', c.portal && c.portal.name], ['Portal dealer', c.portal && c.portal.dealer], ['Accounts on this number', c.portal && c.portal.accounts],
+          ['GSTIN', c.gst], ['Business type', c.businessType], ['Contact', c.contactPerson], ['Contact phone', c.contactPhone],
+          ['Email', c.email], ['Email on the form (changed since in Odoo)', c.emailOnForm], ['Address', c.address], ['Home branch', c.homeBranch], ['Location', c.location],
+          ['Owner DOB', c.dob], ['Bank', c.bank], ['Portal login', c.portalLogin], ['Odoo partner', c.odooPartner],
+          ['Opened by', c.openedBy], ['Approved by', c.approvedBy], ['Rejected by', c.rejectedBy], ['Decided', when(c.decidedAt)],
+          ['Tez ERP', c.tezStatus], ['Made on Tez ERP by', c.tezCreatedBy], ['Made on Tez ERP', c.tezCreatedAt ? when(c.tezCreatedAt) : null], ['Note', c.note],
+        ]}
+      />
+    ),
+  },
+  orders: {
+    label: 'Orders', statuses: ['placed', 'waiting for approval', 'waiting for payment', 'rejected', 'refused by portal', 'cancelled on portal'],
+    cols: ['When', 'Order', 'Customer', 'Placed by', 'Status (bot)', 'On the portal', 'Approved / rejected by', 'Portal order', 'Amount'],
+    row: (o) => [
+      <Done iso={o.at} />,
+      <span className="whitespace-nowrap font-mono text-xs">{o.id}</span>,
+      <B>{o.customer}</B>,
+      <T v={o.placedBy} />,
+      <>
+        <Status s={o.status} />
+        {(o.status === 'refused by portal' || o.status === 'cancelled on portal') && o.note ? <Sub>{o.note}</Sub> : null}
+      </>,
+      <Portal s={o.portalStage} sub={o.portal ? [o.portal.invoiceNo ? 'inv ' + o.portal.invoiceNo : '', o.portal.discount ? 'disc ' + o.portal.discount : ''].filter(Boolean).join(' · ') : ''} />,
+      <T v={o.approvedBy || o.rejectedBy} />,
+      <T v={o.portalOrder} />,
+      <Money v={o.amount} />,
+    ],
+    detail: (o) => (
+      <Details
+        pairs={[
+          ['Parts', o.lines], ['Customer portal id', o.customerId], ['Payment hold', o.paymentHold], ['Note', o.note],
+          ['Portal status', o.portal && o.portal.status], ['DO status', o.portal && o.portal.doStatus], ['Invoice', o.portal && [o.portal.invoice, o.portal.invoiceNo].filter(Boolean).join(' · ')],
+          ['Dispatch', o.portal && [o.portal.dispatch, o.portal.dispatchedAt ? when(o.portal.dispatchedAt) : ''].filter(Boolean).join(' · ')], ['Odoo SO', o.portal && o.portal.odooSo],
+          ['Portal total', o.portal && o.portal.total != null ? rs(o.portal.total) : null], ['Discount on the portal', o.portal && o.portal.discount],
+        ]}
+      />
+    ),
+  },
+  discounts: {
+    label: 'Discounts', statuses: ['approved', 'waiting for Super Admin', 'waiting for approval', 'expired', 'rejected', 'inactive on portal', 'not on portal'],
+    cols: ['Requested', 'Request', 'Customer', 'Asked', 'Created by', 'Status (portal)', 'Portal rule'],
+    row: (d) => [
+      <Done iso={d.requestedAt} />,
+      <span className="whitespace-nowrap font-mono text-xs">{d.id} {d.source === 'portal' ? <Badge variant="info" className="ml-1 font-sans">portal</Badge> : null}</span>,
+      <B>{d.customer}</B>,
+      <T v={d.asked} />,
+      <T v={d.createdBy} />,
+      <Status s={d.status} />,
+      d.portal && d.portal.rule ? <span>#{d.portal.rule} · {d.portal.on || ''} {d.portal.value || ''}</span> : <Dash />,
+    ],
+    detail: (d) => (
+      <Details
+        pairs={[
+          ['Result', d.result], ['Decided', when(d.decidedAt)],
+          ['Portal rule', d.portal && d.portal.rule], ['Portal name', d.portal && d.portal.name], ['Portal approval', d.portal && d.portal.approval],
+          ['Valid from', d.portal && d.portal.validFrom ? when(d.portal.validFrom) : null], ['Valid to', d.portal && d.portal.validTo ? when(d.portal.validTo) : null], ['Dealer id', d.portal && d.portal.dealer],
+        ]}
+      />
+    ),
+  },
+  payments: {
+    label: 'Payments', statuses: ['settled', 'checking', 'waiting for payment', 'not received'],
+    cols: ['When', 'Request', 'Customer', 'Due', 'Status', 'Checked by'],
+    row: (p) => [<Done iso={p.at} />, <span className="whitespace-nowrap font-mono text-xs">{p.id}</span>, <B>{p.customer}</B>, <Money v={p.due} />, <Status s={p.status} />, <T v={p.checkedBy} />],
+    detail: (p) => <Details pairs={[['Detail', p.detail], ['Received', p.received]]} />,
+  },
+  creditNotes: {
+    label: 'Credit notes', statuses: ['waiting for accounts', 'waiting for approval', 'approved, waiting for accounts', 'issued', 'rejected'],
+    cols: ['Requested', 'Request', 'Customer', 'Requested by', 'Via', 'Sent to', 'Status', 'Done by', 'Done', 'CN number'],
+    row: (c) => [
+      <Done iso={c.requestedAt} />,
+      <span className="whitespace-nowrap font-mono text-xs">{c.id}</span>,
+      <B>{c.customer}</B>,
+      <T v={c.requestedBy} />,
+      <T v={c.via} />,
+      (c.sentTo || []).length ? (
+        <div className="space-y-1">{c.sentTo.map((x, i) => <div key={i} className="whitespace-nowrap">{x.name} <Status s={x.status} /></div>)}</div>
+      ) : <Dash />,
+      <Status s={c.status} />,
+      <T v={c.issuedBy} />,
+      <Done iso={c.issuedAt} />,
+      <T v={c.cnNumber} />,
+    ],
+    detail: (c) => (
+      <Details pairs={[[c.voice ? 'Voice note says' : "Request (agent's words)", c.request], ['Reason', c.reason], ['Amount / parts', c.amount], ['Bill / order', c.bill], ['Why rejected', c.why]]}>
+        <Steps steps={c.steps} />
+      </Details>
+    ),
+  },
+  mrp: {
+    label: 'MRP reports', statuses: ['open', 'fixed', 'already correct'],
+    cols: ['Reported', 'Report', 'Part', 'Reported by', 'Status', 'MRP when reported', 'New MRP', 'Remark', 'Closed by', 'Closed'],
+    row: (m) => [
+      <Done iso={m.requestedAt} />,
+      <span className="whitespace-nowrap font-mono text-xs">{m.id}</span>,
+      <B>{m.part}</B>,
+      <T v={m.reportedBy} />,
+      <Status s={m.status} />,
+      m.oldMrp ? <Money v={m.oldMrp} /> : <span className="text-muted-foreground">not read</span>,
+      m.newMrp ? <Money v={m.newMrp} /> : m.status === 'fixed' ? <span className="text-muted-foreground">not given</span> : <Dash />,
+      m.remark ? <Badge variant={m.change === 'increased' ? 'wait' : m.change === 'decreased' ? 'info' : m.change === 'same' ? (m.status === 'fixed' ? 'bad' : 'ok') : 'info'}>{m.remark}</Badge> : <Dash />,
+      <T v={m.closedBy} />,
+      <Done iso={m.decidedAt} />,
+    ],
+    detail: (m) => <Details pairs={[['They said', m.said], ['Closed', when(m.decidedAt)], ['New MRP read from the portal', when(m.mrpReadAt)], ['Remark', m.remark]]} />,
+  },
+  advance: {
+    label: 'Advance orders', statuses: ['waiting for customer', 'booked', 'declined'],
+    cols: ['Offered', 'Order', 'Customer', 'Offered by', 'Parts / ETA', 'Status', 'Result', 'Booked / declined'],
+    row: (a) => [<Done iso={a.at} />, <span className="whitespace-nowrap font-mono text-xs">{a.id}</span>, <B>{a.customer}</B>, <T v={a.offeredBy} />, <T v={a.offer} />, <Status s={a.status} />, <T v={a.result} />, <Done iso={a.decidedAt} />],
+    detail: (a) => <Details pairs={[['Decided', when(a.decidedAt)]]} />,
+  },
+  experts: {
+    label: 'Expert questions', statuses: ['waiting', 'waiting (customer told)', 'answered', 'never answered'],
+    cols: ['Asked', 'Question', 'Customer', 'About', 'Asked to', 'Status', 'Answered by', 'Answer', 'Answered', 'Took'],
+    row: (x) => [
+      <Done iso={x.requestedAt} />,
+      <span className="whitespace-nowrap font-mono text-xs">{x.id}</span>,
+      <B>{x.customer}</B>,
+      <span className="line-clamp-3 max-w-[280px]">{x.question}</span>,
+      <T v={x.askedTo} />,
+      <Status s={x.status} />,
+      <T v={x.answeredBy} />,
+      <span className="line-clamp-3 max-w-[280px]">{x.answer || '—'}</span>,
+      <Done iso={x.decidedAt} />,
+      x.minutes != null ? <span className="whitespace-nowrap">{x.minutes} min</span> : <Dash />,
+    ],
+    detail: (x) => <Details pairs={[['Question', x.question], ['Answer', x.answer], ['Why a person', x.reason], ['Detail', x.detail], ['Answered', when(x.decidedAt)]]} />,
+  },
+  cheques: {
+    label: 'Cheques', statuses: ['with accounts', 'entered', 'entered, still due', 'entered, waiting for confirm', 'order punched', 'order kept'],
+    cols: ['Sent', 'Cheque', 'Customer', 'Agent', 'Status', 'Amount', 'Entered by', 'PDC entered', 'Due after', 'Order', 'Punched by'],
+    row: (c) => [
+      <Done iso={c.at} />,
+      <span className="whitespace-nowrap font-mono text-xs">{c.id}</span>,
+      <B>{c.customer}</B>,
+      <T v={c.agent} />,
+      <Status s={c.status} />,
+      c.amount ? <Money v={c.amount} /> : <Dash />,
+      <T v={c.enteredBy} />,
+      <Done iso={c.enteredAt} />,
+      c.dueAfter != null ? <Money v={c.dueAfter} /> : <Dash />,
+      <T v={c.orders} />,
+      c.punchedBy ? <>{c.punchedBy}<Sub>{when(c.punchedAt)}</Sub></> : <Dash />,
+    ],
+    detail: (c) => (
+      <Details pairs={[['Customer phone', c.phone], ['Due when sent', c.dueAtSend != null ? rs(c.dueAtSend) : null], ['Cheque', c.cheque], ['Result', c.result]]}>
+        <Steps steps={c.steps} />
+      </Details>
+    ),
+  },
+  reports: {
+    label: 'Reports', statuses: ['sent', 'not delivered', 'failed', 'waiting for them to write', 'delivered late'],
+    cols: ['Sent', 'Report', 'For day', 'To', 'Status', 'Summary'],
+    row: (r) => [
+      <Done iso={r.at} />,
+      <B>{r.report}</B>,
+      <T v={r.day} />,
+      <>{r.to}<Sub>+{r.phone}</Sub></>,
+      <><Status s={r.status} />{r.note ? <Sub>{r.note}</Sub> : null}</>,
+      <span className="line-clamp-3 max-w-[360px]">{r.detail || ''}</span>,
+    ],
+    detail: (r) => <Details pairs={[['Summary', r.detail], ['Delivered late', when(r.deliveredLateAt)], ['Note', r.note]]} />,
+  },
+};

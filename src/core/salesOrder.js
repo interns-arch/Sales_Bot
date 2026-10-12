@@ -66,6 +66,11 @@ const RE_FOR = new RegExp(
   'i',
 );
 const RE_KE_LIYE = /^([^\n]{2,60}?)\s+ke\s+liye\b([\s\S]*)$/i;
+// "order karna hai National trading company", "mujhe order karna hai Kalra
+// Motors" — the verb first, the customer after (8 Oct, live, Mukesh Bhagat:
+// this read as nothing, no customer was picked, and his photo of parts was
+// answered as his own enquiry). Weak: only a real customer counts.
+const RE_ORDER_KARNA = /^(?:(?:mujhe|mujhko|muje|mujha|hame|hume|humein|hamein)\s+)?(?:order|so)\s+(?:karna|krna|lagana|lgana|punch\s+karna|banana|bnana|dena)\s+(?:hai|h|ha|he|hain)\s+(?:for\s+|ka\s+)?([^\n:,]{2,60}?)\s*(?:[:,\n]([\s\S]*))?$/i;
 // "punch this order", "ye order punch kr do", "punch this order and give me
 // order id" - an order with no customer named in it.
 const PUNCH_THIS =
@@ -73,7 +78,7 @@ const PUNCH_THIS =
 // "Kalra ka order kab aayega" asks about an order; it does not place one.
 const STATUS = /\b(kab|status|kahan|kaha|aaya|aayega|aya|dispatch|deliver|delivery|track|pahuncha|bheja|gaya)\b/i;
 const LEAD =
-  /^\s*[:,-]?\s*(?:punch\s*kar\s*do|punch\s*karo|punch|bana\s*do|banao|bana|laga\s*do|lagao|daal\s*do|dalo|kar\s*do|karo|please|pls|plz|bhai|sir|ji)?\s*[:,-]?\s*/i;
+  /^\s*[:,-]?\s*(?:karna\s*(?:hai|h|ha|he)|krna\s*(?:hai|h|ha)|punch\s*kar\s*do|punch\s*karo|punch|bana\s*do|banao|bana|laga\s*do|lagao|daal\s*do|dalo|kar\s*do|karo|please|pls|plz|bhai|sir|ji)?\s*[:,-]?\s*/i;
 
 function cleanItems(rest) {
   let s = String(rest || '');
@@ -110,6 +115,10 @@ function parseOrderFor(text) {
   else if ((m = t.match(RE_KE_LIYE))) {
     [, name, rest] = m;
     weak = true;
+  } else if ((m = t.match(RE_ORDER_KARNA))) {
+    [, name, rest] = m;
+    // "order karna hai brake pad" names a part, not a customer.
+    weak = /\b(pad|pads|filter|plate|shocker|absorber|bumper|lamp|light|clutch|brake|oil|belt|bearing|mirror|glass|wiper|horn|bulb|kit|assy|arm|coil|part|parts|tyre|battery|mat|cover|seat)\b/i.test(name);
   } else return null;
   name = cleanName(name);
   if (name.length < 2 || PART_LIKE.test(name)) return null;
@@ -143,10 +152,25 @@ function match(query, rows) {
   for (const r of rows) {
     const n = words(r.name);
     if (!n.length) continue;
-    if (!q.every((w) => wordHit(w, n))) continue;
+    // A WORD THAT IS THE PLACE OR THE AGENT, not the name (search repair,
+    // 9 Oct): "Chaudhary Motors Loni", "Kalra Motors Gurgaon", "Anuj Ronak
+    // wala" — the account's address, city, state or agent carries it. At least
+    // one word must still be the name's.
+    const nameHits = q.filter((w) => wordHit(w, n));
+    if (!nameHits.length) continue;
+    if (nameHits.length < q.length) {
+      let agent = null;
+      try {
+        agent = require('./agentMap').forAccount(r.id);
+      } catch (_) {
+        agent = null;
+      }
+      const place = words([r.address, r.city, r.city_name, r.state_name, r.group_name, agent && agent.agent].filter(Boolean).join(' '));
+      if (!place.length || !q.every((w) => wordHit(w, n) || wordHit(w, place))) continue;
+    }
     const exact = q.every((w) => n.includes(w));
     const whole = n.join(' ') === q.join(' ');
-    out.push({ r, score: (whole ? 1000 : 0) + (exact ? 100 : 0) - (n.length - q.length) });
+    out.push({ r, score: (whole ? 1000 : 0) + (exact ? 100 : 0) - (n.length - q.length) - (q.length - nameHits.length) * 5 });
   }
   return out.sort((a, b) => b.score - a.score).map((x) => x.r);
 }
@@ -155,6 +179,19 @@ function match(query, rows) {
 // "Tanuj R" in it — and match() keeps only the right ones. The whole phrase
 // is asked first because it is the most specific; if the portal knows no name
 // containing it (words in another order, a missing "M/S"), the first word.
+// ARCHIVED AND INACTIVE ACCOUNTS ARE NOT OFFERED (founder, 8 Oct: "hide
+// archived accounts"). The portal's search returns them, unmarked, beside the
+// live account of the same shop, and an order punched on one is refused
+// (core/agentMap.listed). -> { keep, hidden }
+function activeOnly(rows) {
+  const agentMap = require('./agentMap');
+  const keep = [];
+  const hidden = [];
+  for (const r of rows || []) (agentMap.listed(r && r.id) === false ? hidden : keep).push(r);
+  if (hidden.length) store.log('sales', `not offered (archived / inactive on the portal): ${hidden.map((r) => r.id + ' ' + r.name).join(', ').slice(0, 200)}`);
+  return { keep, hidden };
+}
+
 async function findCustomers(query) {
   const phrase = String(query || '').trim();
   const q = words(phrase);
@@ -167,8 +204,15 @@ async function findCustomers(query) {
     q.length > 1 ? portal.searchAccounts(q[0]) : Promise.resolve([]),
   ]);
   const rows = full.length ? full : firstWord;
-  const all = match(phrase, rows);
-  return { total: all.length, top: all.slice(0, MAX_CANDIDATES) };
+  const { keep: all, hidden } = activeOnly(match(phrase, rows));
+  // Found, but only archived: that is the answer, not a reason to guess.
+  if (all.length || hidden.length) return { total: all.length, top: all.slice(0, MAX_CANDIDATES), hidden };
+  // NOTHING BY THAT SPELLING: the names that are CLOSE, every caller alike
+  // (9 Oct, live, Rajeev: "Gurukripa automobiles" and "Guru kripa automobiles"
+  // found nobody — the portal has "Guru Kirpa Automobiles"). Several close
+  // ones come back as the list to pick from.
+  const near = await findCustomersFuzzy(phrase, firstWord.concat(full));
+  return { ...near, hidden: hidden.concat(near.hidden || []) };
 }
 
 // THE CUSTOMER BY PHONE OR GST NUMBER (founder, 25 Sep): "first he needs
@@ -203,9 +247,7 @@ const isGstinOnly = (text) => GSTIN_IN.test(String(text || '').trim().replace(/\
 // for the mobile number in it; { needMobile: true } when there is none.
 async function customersFor(name) {
   if (!mobileOnly()) {
-    let f = await findCustomers(name);
-    if (!f.total) f = await findCustomersFuzzy(name);
-    return f;
+    return findCustomers(name);
   }
   const k = findKeyIn(name);
   if (k && k.phone) {
@@ -215,8 +257,14 @@ async function customersFor(name) {
   return { total: 0, top: [], needMobile: true };
 }
 
+// THE ACCOUNT'S OWN ID, said as one ("account id 7980", "customer id: 7980",
+// "a/c no 7980", "cust #7980") — search repair, 9 Oct. A bare number is not
+// an id: it is a quantity, a pick from a list, or part of a phone number.
+const ACCOUNT_ID_IN = /\b(?:account|acct|acc|a\/c|customer|cust|party)\s*(?:id|no\.?|number|#)\s*[:#-]?\s*(\d{2,7})\b/i;
 function readCustomerKey(text) {
   const t = String(text || '').trim();
+  const a = t.match(ACCOUNT_ID_IN);
+  if (a && t.replace(ACCOUNT_ID_IN, '').replace(/[\s.,:!?-]+/g, '').length === 0) return { accountId: Number(a[1]) };
   const g = t.replace(/\s+/g, ' ').match(GSTIN_IN);
   if (g && !mobileOnly()) return { gst: g[1].toUpperCase() };
   const p = t.match(PHONE_IN);
@@ -229,6 +277,10 @@ function readCustomerKey(text) {
 // the candidates, and only the one carrying this GSTIN is kept.
 async function findByKey(key) {
   const portal = require('../integrations/dealerPortal');
+  if (key.accountId) {
+    const a = await portal.account(key.accountId).catch(() => null);
+    return a && a.id ? activeOnly([a]).keep : [];
+  }
   if (key.phone) {
     // The portal's customer_mobile filter reads the `mobile` column, which
     // accounts the bot opened leave empty (the number is in `phone`) — live,
@@ -251,7 +303,7 @@ async function findByKey(key) {
     for (const r of await portal.searchAccountsByMobile(key.phone).catch(() => [])) {
       if (!rows.some((x) => Number(x.id) === Number(r.id))) rows.push(r);
     }
-    return rows;
+    return activeOnly(rows).keep;
   }
   if (key.gst) {
     const firm = await require('../integrations/gst').lookup(key.gst).catch(() => null);
@@ -262,7 +314,7 @@ async function findByKey(key) {
       if (rows.length) return rows;
       // A first word alone brings back more; the GSTIN still decides.
       const wide = await portal.searchAccounts(String(n).split(/\s+/)[0]).catch(() => []);
-      const hit = wide.filter((r) => String(r.gst_no || '').toUpperCase() === key.gst);
+      const hit = activeOnly(wide.filter((r) => String(r.gst_no || '').toUpperCase() === key.gst)).keep;
       if (hit.length) return hit;
     }
     return [];
@@ -295,6 +347,8 @@ const INFO_RE = /\b(customer|party|client|account|khata|gst|gstin)\b[\s\S]{0,40}
 // A phone number or GSTIN anywhere in a sentence.
 function findKeyIn(text) {
   const s = String(text || '');
+  const a = s.match(ACCOUNT_ID_IN);
+  if (a) return { accountId: Number(a[1]) };
   const g = s.toUpperCase().match(/\b[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]\b/);
   if (g && !mobileOnly()) return { gst: g[0] };
   const p = s.replace(/[\s-]/g, ' ').match(/(?:\+?91\s?)?\b([6-9]\d{9})\b/) || s.replace(/[\s-]/g, '').match(/(?:\+?91)?([6-9]\d{9})/);
@@ -328,9 +382,10 @@ function nameAsked(text) {
 async function showByName(m, name, reply, t, { quiet = false } = {}) {
   if (mobileOnly()) return quiet ? false : reply(askMobile(t));
   let found;
+  let hidden = [];
   try {
     found = await findCustomers(name);
-    if (!found.total) found = await findCustomersFuzzy(name);
+    hidden = found.hidden || [];
   } catch (e) {
     store.log('sales', 'customer search failed: ' + String((e && e.message) || e).slice(0, 140));
     if (quiet) return false;
@@ -338,6 +393,16 @@ async function showByName(m, name, reply, t, { quiet = false } = {}) {
   }
   if (!found.total) {
     if (quiet) return false;
+    // Only archived / inactive accounts by that name: said so, not "not found".
+    if (hidden.length) {
+      const ids = [...new Set(hidden.map((r) => r.id))].slice(0, 4).join(', ');
+      return reply(
+        t(
+          `"${name}" is on the portal only as an archived / inactive account (ID ${ids}) — an order cannot be punched on it. Get it made active on the portal, or send the customer's mobile number.`,
+          `"${name}" portal pe sirf archived / inactive account hai (ID ${ids}) — is pe order punch nahi hoga. Portal pe active karwaiye, ya customer ka mobile number bhejiye.`,
+        ),
+      );
+    }
     return reply(
       t(
         'No customer or shop called "' + name + '". Try their phone number or GST number, or another part of the name.',
@@ -774,9 +839,11 @@ function parseAboutMany(text) {
   return { customer: name, intent: 'analysis', items, many: true, place };
 }
 
-// A typed name one or two letters off: "Kalara mortor" for Kalra Motors. The
+// A typed name one or two letters off: "Kalara mortor" for Kalra Motors,
+// "Guru kripa" / "Gurukripa" for Guru Kirpa (9 Oct, live, Rajeev). The
 // portal's search is a plain substring match, so it finds nothing; ask it for
-// the first letters and keep the names whose words are close to what was typed.
+// the first letters and keep the names that are close to what was typed.
+// Distance counts a swapped pair of letters as one ("kripa" / "kirpa").
 function editDistance(a, b) {
   a = String(a || '').toLowerCase();
   b = String(b || '').toLowerCase();
@@ -785,57 +852,88 @@ function editDistance(a, b) {
   for (let i = 1; i <= a.length; i++) {
     for (let j = 1; j <= b.length; j++) {
       d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
     }
   }
   return d[a.length][b.length];
 }
-async function findCustomersFuzzy(phrase) {
-  const typed = words(phrase).filter((w) => w.length >= 4);
-  if (!typed.length) return { total: 0, top: [] };
+// Words every second shop has: they say nothing about WHICH shop, and a typed
+// "automobile" must not have to match "Auto".
+const GENERIC_NAME_WORDS = new Set('auto autos automobile automobiles automotive motor motors parts part spare spares store stores traders trader trading enterprise enterprises agency agencies and co company pvt ltd private limited the services service garage car cars accessories workshop sales centre center india new'.split(' '));
+// How far apart two words may be: none on a short word, one up to 5 letters,
+// two up to 10, three beyond.
+const allowed = (len) => (len <= 3 ? 0 : len <= 5 ? 1 : len <= 10 ? 2 : 3);
+// ...a misspelt one too: "mortor" is "motors".
+const isGenericWord = (x) =>
+  GENERIC_NAME_WORDS.has(x) || (x.length >= 5 && [...GENERIC_NAME_WORDS].some((g) => g.length >= 5 && g[0] === x[0] && editDistance(x, g) <= 2));
+const coreWords = (s) => {
+  const w = words(s);
+  const core = w.filter((x) => !isGenericWord(x));
+  return core.length ? core : w;
+};
+async function findCustomersFuzzy(phrase, seen0 = []) {
+  const typed = coreWords(phrase).filter((w) => w.length >= 3);
+  if (!typed.length || typed.join('').length < 4) return { total: 0, top: [] };
   const portal = require('../integrations/dealerPortal');
-  // The first word with one letter taken out, each variant an exact lookup:
-  // "kalara" -> ... "kalra" -> Kalra Motors. Never a two-letter prefix.
   const first = typed[0];
-  const variants = [];
-  for (let i = 0; i < first.length; i++) {
-    const v = first.slice(0, i) + first.slice(i + 1);
-    if (v.length >= 4 && !variants.includes(v)) variants.push(v);
-  }
-  // All variants at once, and every answer kept: the first one with rows
-  // is not the right one ("alara" -> Balaram Jeppesen), the closest one is.
-  const answers = await Promise.all(
-    variants.slice(0, 10).map((v) => portal.searchAccounts(v).catch(() => [])),
-  );
+  const queries = [];
+  const ask = (q) => { if (q && q.length >= 4 && !queries.includes(q)) queries.push(q); };
+  // The first letters of the first word ("guru" for "gurukripa" and for
+  // "guru kripa"), and the first word with one letter taken out: "kalara" ->
+  // ... "kalra" -> Kalra Motors. Never a two-letter prefix.
+  ask(first.slice(0, 4));
+  for (let i = 0; i < first.length; i++) ask(first.slice(0, i) + first.slice(i + 1));
+  // All at once, and every answer kept: the first one with rows is not the
+  // right one ("alara" -> Balaram Jeppesen), the closest one is.
+  const answers = await Promise.all(queries.slice(0, 10).map((v) => portal.searchAccounts(v).catch(() => [])));
   const seen = new Set();
   const rows = [];
-  for (const list of answers) {
+  for (const list of [seen0 || []].concat(answers)) {
     for (const r of list) {
-      if (seen.has(r.id)) continue;
+      if (!r || seen.has(r.id)) continue;
       seen.add(r.id);
       rows.push(r);
     }
   }
-  // Close means: same first letter, and one letter off on a short word, two
-  // on a longer one. "anuj" is not "tanuj"; "mortor" is "motors".
+  // Close means: same first letter, and within allowed() — word by word, or
+  // the words run together ("gurukripa" is "Guru Kirpa"). "anuj" is not "tanuj".
   const close = (w, n) => {
     if (!n || w[0] !== n[0]) return 99;
     const d = editDistance(w, n);
-    return d <= (w.length <= 5 ? 1 : 2) ? d : 99;
+    return d <= allowed(Math.max(w.length, n.length)) ? d : 99;
   };
+  const typedRun = typed.join('');
   const scored = [];
   for (const r of rows) {
-    const nameWords = words(r.name);
+    const nameWords = coreWords(r.name);
     let total = 0;
     let ok = true;
     for (const w of typed) {
-      const best = Math.min(99, ...nameWords.map((n) => close(w, n)));
+      const best = Math.min(99, ...nameWords.map((n) => (n.startsWith(w) && w.length >= 3 ? 0 : close(w, n))));
       if (best >= 99) { ok = false; break; }
       total += best;
     }
-    if (ok) scored.push({ r, total });
+    if (!ok) {
+      // Run together, compared with the same number of the name's words run
+      // together: "gurukripa" against "gurukirpa".
+      const run = nameWords.join('');
+      const head = run.slice(0, typedRun.length + 1);
+      const d = Math.min(close(typedRun, run), close(typedRun, head), close(typedRun, run.slice(0, typedRun.length)));
+      if (d < 99) { ok = true; total = d; }
+    }
+    if (!ok) continue;
+    // "Kalara mortor": Kalra Motors before Kalra Car Decor — the shop words
+    // typed decide between names the core word already found.
+    const all = words(r.name);
+    const full = words(phrase).every((w) => w.length < 3 || all.some((n) => n.startsWith(w) || close(w, n) < 99));
+    scored.push({ r, total, full });
   }
-  scored.sort((x, y) => x.total - y.total);
-  return { total: scored.length, top: scored.slice(0, MAX_CANDIDATES).map((x) => x.r) };
+  const fullOnes = scored.filter((x) => x.full);
+  const pool = fullOnes.length ? fullOnes : scored;
+  pool.sort((x, y) => x.total - y.total);
+  const { keep, hidden } = activeOnly(pool.map((x) => x.r));
+  if (keep.length) store.log('sales', `"${phrase}" matched nobody exactly; close: ${keep.slice(0, MAX_CANDIDATES).map((r) => r.name).join(', ').slice(0, 160)}`);
+  return { total: keep.length, top: keep.slice(0, MAX_CANDIDATES), hidden };
 }
 
 // Who a salesman is talking ABOUT right now - kept apart from "active", which
@@ -1800,7 +1898,7 @@ async function handle(bot, m, text, reply, t) {
       if (nm && !mobileOnly() && !isGenericName(nm) && looksLikeName(nm.replace(/\b(is|us|mere|mera)\b/gi, '').trim() || 'x')) {
         named = nm;
         const found = await findCustomers(nm).catch(() => ({ top: [] }));
-        rows = found.top && found.top.length ? found.top : (await findCustomersFuzzy(nm).catch(() => ({ top: [] }))).top || [];
+        rows = found.top || [];
       }
     }
     // A NAME THAT FINDS NOBODY IS NOT THE LAST CUSTOMER. Another customer's
@@ -1935,7 +2033,7 @@ async function handle(bot, m, text, reply, t) {
       store.log('sales', 'order customer by number failed: ' + String((e && e.message) || e).slice(0, 120));
       return reply(t("I can't reach the customer list right now - try again in a minute?", 'Customer list abhi khul nahi rahi - ek minute mein phir bhejiye?'));
     }
-    const what = oKey.phone ? oKey.phone.slice(-10) : oKey.gst;
+    const what = oKey.phone ? oKey.phone.slice(-10) : oKey.gst || "account " + oKey.accountId;
     const items = [takeItems(m.chatId), partsAfterKey(text, oKey)].filter(Boolean).join('\n') || null;
     if (!rows.length) {
       if (items) holdItems(m.chatId, require('./ai').parseLinesBlock(items) || []);
@@ -1963,7 +2061,7 @@ async function handle(bot, m, text, reply, t) {
       store.log('sales', 'customer by ' + (key.phone ? 'phone' : 'GST') + ' failed: ' + String((e && e.message) || e).slice(0, 120));
       return reply(t("I can't reach the customer list right now - try again in a minute?", 'Customer list abhi khul nahi rahi - ek minute mein phir bhejiye?'));
     }
-    const what = key.phone ? key.phone.slice(-10) : key.gst;
+    const what = key.phone ? key.phone.slice(-10) : key.gst || "account " + key.accountId;
     if (!rows.length) {
       return reply(askToOpen(m, what, key, t));
     }
@@ -2179,6 +2277,65 @@ async function handle(bot, m, text, reply, t) {
   // Desk lookups (founder, 14 Sep): where an order is, its challan, bill made
   // or not, the shortage list, one part's history, goods coming in. Before
   // "486 ka bill", which sends the bill PDF: "639 ka bill bana?" asks a question.
+  // THE BOT'S ORDER NUMBER (ORD-1101) means its PORTAL order (core/orderMap,
+  // founder 7 Oct): asked on its own, the desk answers with both numbers and
+  // the order; with "bill", "challan", "signed", "track" the request goes on
+  // with the portal number in its place. Approvals and "recall ORD-…" are
+  // handled before the desk and never reach here.
+  const botRef = require('./orderMap').botIdIn(text);
+  // Only a QUESTION about the order: "ORD-1101", "ORD-1101 status / kahan /
+  // portal number / bill / challan / signed bill". A command naming it
+  // ("cancel ORD-1101", "recall ORD-…", "OK ORD-…") is never taken here.
+  const restOfIt = botRef ? text.replace(new RegExp(botRef, 'i'), ' ').replace(/[^\p{L}\p{N}\s]/gu, ' ').trim() : '';
+  const asksAboutIt =
+    botRef &&
+    !/\b(cancel|cancle|hatao|hata\s*do|delete|remove|band|recall|ok|no|approve|reject|done|punch|confirm)\b/i.test(text) &&
+    (!restOfIt || /\b(status|kahan|kaha|kidhar|number|portal|detail|details|id|kya|batao|bill|invoice|challan|signed|sign|pod|track|dispatch|deliver)\w*/i.test(restOfIt));
+  if (asksAboutIt) {
+    const mp = await require('./orderMap').portalIdFor(botRef);
+    if (!mp.portalOrderId) {
+      // Not on the portal yet: the bot's own copy of it — customer, every
+      // line, what it waits on (founder, 7 Oct: "how agent see order detail
+      // with this code ORD-1083").
+      // Live, or — closed and older than a month — in the archive (core/orderArchive).
+      const own = store.orders().find((o) => String(o.id).toUpperCase() === botRef) || (await require('./orderArchive').find(botRef).catch(() => null));
+      const STAGE = {
+        draft: ['a cart, not confirmed yet', 'cart hai, abhi confirm nahi hua'],
+        awaitingPayment: ['held for payment', 'payment ke liye ruka hai'],
+        approval: [own && own.approvalKind === 'self' ? 'waiting for the customer/agent to reply OK' : own && own.approvalKind === 'loss' ? 'waiting for the loss billing OK' : 'waiting for the Sales Head\'s OK', own && own.approvalKind === 'self' ? 'customer/agent ke OK ka intezaar' : own && own.approvalKind === 'loss' ? 'loss billing OK ka intezaar' : 'Sales Head ke OK ka intezaar'],
+        cancelled: ['cancelled', 'cancel ho chuka'],
+        rejected: ['rejected', 'reject ho chuka'],
+        'eta-offered': ['parts on order, ETA offered', 'parts on order, ETA bheja hai'],
+      };
+      const stage = own ? STAGE[own.status] || [own.status, own.status] : null;
+      const rs = (v) => '₹' + Math.round(Number(v) || 0).toLocaleString('en-IN');
+      const lines = own
+        ? (own.lines || []).map((l, i) => {
+            const rate = Number(l.rate) || Number(l.price) || Number(l.mrp) || 0;
+            const have = Number(l.available) || 0;
+            const stock = l.source === 'unidentified' || l.source === 'unknown' ? t('not on the portal', 'portal pe nahi') : have >= l.qty ? t('in stock', 'stock mein') : have > 0 ? t(`only ${have} in stock`, `sirf ${have} stock mein`) : t('on order', 'on order');
+            const nm = String(l.name || (l._raw && l._raw.part_name) || '').split('|').map((x) => x.trim()).filter(Boolean).slice(0, 2).join(', ');
+            return `${i + 1}. ${l.partNo || l.item}${nm ? ' — ' + nm : ''} × ${l.qty}${rate ? ' @ ' + rs(rate) : ''} (${stock})`;
+          })
+        : [];
+      const pc = (own && own.portalCustomer) || {};
+      return reply(
+        t(
+          `*${botRef}* — not on the dealer portal yet${stage ? ' (' + stage[0] + ')' : ''}, so no portal order number.`,
+          `*${botRef}* — abhi dealer portal pe punch nahi hua${stage ? ' (' + stage[1] + ')' : ''}, isliye portal order number abhi nahi hai.`,
+        ) +
+          (own
+            ? `\n${pc.name ? 'Customer: ' + pc.name + '\n' : ''}${own.requestedBy ? t('Placed by: ', 'Lagaya: ') + own.requestedBy + '\n' : ''}${own.createdAt ? t('Made: ', 'Bana: ') + new Date(own.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) + '\n' : ''}\n${lines.join('\n') || t('(no lines)', '(koi line nahi)')}`
+            : ''),
+      );
+    }
+    const swapped = text.replace(new RegExp(botRef, 'i'), mp.portalOrderId);
+    if (!/\b(bill|invoice|challan|signed|sign|pod|track|kahan|kaha|status|dispatch|deliver)\w*/i.test(text)) {
+      store.log('sales', m.from + ' asked about ' + botRef + ' = portal order ' + mp.portalOrderId);
+      return reply(t(`${botRef} = portal order *${mp.portalOrderId}*\n`, `${botRef} = portal order *${mp.portalOrderId}*\n`) + (await lookup.orderDetail(mp.portalOrderId, t)));
+    }
+    text = swapped;
+  }
   let desk = lookup.parseDesk(text);
   // Not one of the known phrasings, but it sounds like one: the model sorts it
   // (only when a desk word is in it, and only with a number that is really there).
@@ -2568,6 +2725,8 @@ module.exports = {
   match,
   label,
   activeCustomer,
+  start,
+  choose,
   discussing,
   parseAbout,
   prettyPartName,
@@ -2580,5 +2739,9 @@ module.exports = {
   whenBlocked,
   afterPunch,
   handle,
+  // The staff assistant's own tools (agent/tools/staffOrders) send these.
+  sendLedgerPdf,
+  sendInvoicePdf,
+  withOdooPartner,
   _resetDirectory,
 };

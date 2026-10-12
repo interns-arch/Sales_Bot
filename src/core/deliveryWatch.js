@@ -23,8 +23,24 @@ const RECENT_MS = 10 * 60 * 1000;
 const norm = (p) => store.normPhone(String(p || ''));
 
 function track(id, { ref, to, requesterChat = null }) {
-  if (!id || !ref) return;
+  if (!ref) return;
+  // THE REQUEST LAST PUT IN FRONT OF EACH APPROVER (6 Oct, live: Arun Sir's
+  // bare "ok" under a request just sent to him got "6 requests are waiting —
+  // which one?", and nothing was approved). Kept even when the send gave no
+  // id, so a bare "ok" can be read as an answer to it.
+  if (/^(WA|DSC|ORD)-/i.test(String(ref)) && to) lastSent.set(norm(to), { ref: String(ref).toUpperCase(), at: Date.now() });
+  if (!id) return;
   tracked.set(id, { at: Date.now(), ref, to: norm(to), requesterChat });
+}
+const lastSent = require('./chatState').slot('delivery.lastRequestSent', { maxAgeMs: 2 * 24 * 60 * 60 * 1000 }); // approver phone -> { ref, at }
+// What a sent message was about ("notice:WA-…", "DSC-…"), for a swipe-reply onto it.
+function refFor(wamid) {
+  const t = wamid ? tracked.get(wamid) : null;
+  return (t && t.ref) || null;
+}
+// -> { ref, at } the request most recently sent to this number, or null.
+function lastRequestSentTo(phone) {
+  return lastSent.get(norm(phone)) || null;
 }
 
 // What the error means, for the people who have to act on it.
@@ -185,4 +201,4 @@ async function _flushAll(bot) {
   }
 }
 
-module.exports = { track, onFailed, explain, warningText, undeliveredFor, allUndelivered, delivered, markUndelivered, _flushAll, _reset: () => { recent.clear(); batches.clear(); warned.clear(); undelivered.clear(); } };
+module.exports = { track, refFor, lastRequestSentTo, onFailed, explain, warningText, undeliveredFor, allUndelivered, delivered, markUndelivered, _flushAll, _reset: () => { recent.clear(); batches.clear(); warned.clear(); undelivered.clear(); } };

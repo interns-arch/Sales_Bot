@@ -1,0 +1,208 @@
+'use strict';
+// LOSS BILLING GOES TO THE DEALER PORTAL FOR APPROVAL (founder, 10 Oct: "in
+// loss billing order prateek sir get only notification and loss billing goes
+// to dealer portal for approval"; 12 Oct: "implement this api for loss
+// billing request in dealer portal" — POST /finance/approval-requests, with
+// dealer_id = the customer's account and user_id = the user the order is
+// punched as).
+//
+//   1. The order is put to the portal (orders.confirm). The portal is the
+//      judge: if it does not see a loss, the order is simply placed.
+//   2. It refuses with LOSS_BILLING_DETECTED and lists the lines below its
+//      margin, each with its own sale price: those go to the portal as an
+//      approval request — the portal's numbers, so its own margin check agrees
+//      ("No line is below the required 2% FIFO margin" is what our quoted
+//      prices got, 10 Oct).
+//   3. Prateek Sir is TOLD (no button, no OK); the agent hears it went for
+//      approval on the portal.
+//   4. Watched every few minutes: approved -> punched, the agent gets the
+//      order number; rejected -> the agent is told, politely.
+// Anything that does not work here returns { sent: false } and the caller
+// falls back to the WhatsApp loss approval, so no order is ever left nowhere.
+const config = require('../config');
+const store = require('../store');
+
+const EVERY_MS = 10 * 60 * 1000;
+let timer = null;
+
+const money = (v) => 'Rs.' + Math.round(Number(v) || 0).toLocaleString('en-IN');
+
+// The loss lines the portal named, and a price field from them. Which one the
+// approval route compares against is not documented: the first that is there,
+// in this order, and the next one if the portal says nothing is below margin.
+const PRICE_FIELDS = ['sale_unit_price_gross', 'sale_unit_price', 'sale_unit_price_net', 'unit_price', 'price'];
+function lossLinesOf(err) {
+  const d = err && err.body && (err.body.detail || err.body);
+  const rows = (d && Array.isArray(d.details) && d.details) || [];
+  return rows.filter((r) => r && r.part_no);
+}
+function linesFor(order, rows, field) {
+  const byPart = new Map((order.lines || []).map((l) => [String(l.partNo || l.item).toUpperCase(), l]));
+  return rows.map((r) => {
+    const l = byPart.get(String(r.part_no).toUpperCase()) || {};
+    const keys = Object.keys(r).filter((k) => /^sale_unit_price/.test(k));
+    const price = r[field] != null ? r[field] : r[keys[0]] != null ? r[keys[0]] : null;
+    return {
+      part_no: r.part_no,
+      part_name: String(r.part_name || l.name || l.partName || r.part_no).split('|')[0].trim().slice(0, 200),
+      quantity: Number(r.quantity) || Math.min(Number(l.qty) || 0, Number(l.available) || Number(l.qty) || 0) || 1,
+      unit_price: Math.round((Number(price) || 0) * 100) / 100,
+    };
+  });
+}
+
+// -> { sent: true, requestNumber } | { placed: true, res } | { sent: false, why }
+async function submit(bot, order, opts = {}) {
+  if (String(process.env.LOSS_PORTAL || 'true').toLowerCase() === 'false') return { sent: false, why: 'switched off' };
+  const portal = require('../integrations/dealerPortal');
+  const orders = require('./orders');
+  const pc = order.portalCustomer || {};
+  if (!pc.buyerId) return { sent: false, why: 'no customer account on the order' };
+  // 1. The portal judges the loss itself.
+  let refusal = null;
+  try {
+    const res = await orders.confirm(order, { approvedBy: 'portal loss check', lossApprovedBy: 'portal loss check' });
+    if (res && (res.soNumber || (res.placed && res.placed.length))) {
+      store.log('loss', `${order.id}: the portal took it with no loss approval — placed ${res.soNumber || ''}`);
+      return { placed: true, res };
+    }
+    return { sent: false, why: 'the portal neither placed nor refused it: ' + JSON.stringify(res || {}).slice(0, 120) };
+  } catch (e) {
+    if (e && e.code === 'LOSS_BILLING_DETECTED') refusal = e;
+    else return { sent: false, why: String((e && e.message) || e).slice(0, 200) };
+  }
+  const rows = lossLinesOf(refusal);
+  store.log('loss', `${order.id}: portal LOSS_BILLING_DETECTED — ${JSON.stringify(rows).slice(0, 1500)}`);
+  if (!rows.length) return { sent: false, why: 'the portal named no loss lines' };
+  // 2. The approval request, with the portal's own prices.
+  const userId = Number(order.punchUserId || (config.dealerPortal && config.dealerPortal.userId) || 0) || undefined;
+  const loss = opts.loss || order.loss || null;
+  const remarks = `Loss billing on ${order.id} (WhatsApp bot${order.requestedBy ? ', by ' + order.requestedBy : ''}): Loss Billing detected http=400 endpoint=/api/v1/purchase-orders/confirm${loss && loss.total ? ` · bot's figure ${money(loss.total)} below cost` : ''}`;
+  let resp = null;
+  let lastErr = null;
+  const tried = new Set();
+  for (const field of PRICE_FIELDS) {
+    const lines = linesFor(order, rows, field);
+    const sig = JSON.stringify(lines.map((l) => l.unit_price));
+    if (tried.has(sig)) continue;
+    tried.add(sig);
+    try {
+      resp = await portal.requestLossApproval({ dealerId: Number(pc.buyerId), userId, reason: 'Loss Billing detected', remarks, lines });
+      store.log('loss', `${order.id}: approval request accepted with ${field} prices — ${JSON.stringify(resp).slice(0, 400)}`);
+      break;
+    } catch (e) {
+      lastErr = e;
+      const msg = String((e && e.message) || e);
+      store.log('loss', `${order.id}: approval request refused with ${field} prices — ${msg.slice(0, 200)}`);
+      if (!/margin/i.test(msg)) break; // only a price question is worth another try
+    }
+  }
+  if (!resp) return { sent: false, why: 'the portal did not take the approval request: ' + String((lastErr && lastErr.message) || lastErr).slice(0, 200) };
+  const data = (resp && (resp.data || resp.request || resp)) || {};
+  const requestNumber = data.request_number || data.requestNumber || data.id || resp.request_number || null;
+  order.status = 'lossPortal';
+  order.approvalKind = 'loss';
+  order.lossPortal = { requestNumber, at: Date.now(), lines: rows.map((r) => r.part_no) };
+  store.save();
+  require('./approvalLog').record({ kind: 'order', id: order.id, event: 'requested', by: order.requestedBy || 'bot', customer: pc.name || null, detail: `loss billing — dealer portal approval ${requestNumber || ''}`, amount: loss && loss.total ? Math.round(loss.total) : undefined });
+  // 3. Prateek Sir is told; the agent hears where it went.
+  const lossBilling = require('./lossBilling');
+  const lossRows = loss ? lossBilling.lossRows(loss) : rows.map((r) => `• ${r.part_no} × ${r.quantity}`);
+  const note = [
+    `🔻 *Loss billing — sent to the Dealer Portal for approval* (${requestNumber || 'request'})`,
+    `${order.id} · ${pc.name || 'customer'}${order.requestedBy ? ` · by ${order.requestedBy}` : ''}`,
+    '',
+    ...lossRows,
+    loss && loss.total ? `Total below cost: ${lossBilling.money(loss.total)}` : null,
+    '',
+    'For your information — approve or reject it on the Dealer Portal; the bot punches it once it is approved.',
+  ]
+    .filter((x) => x !== null)
+    .join('\n');
+  for (const p of Object.keys(lossBilling.approvers())) {
+    try {
+      await require('./escalation').ensureWindow(bot.transport, p, 'Loss billing — details follow', order.id).catch(() => {});
+      await bot.transport.sendText(p, note);
+    } catch (e) {
+      store.log('loss', `${order.id}: could not tell ${p}: ${String((e && e.message) || e).slice(0, 80)}`);
+    }
+  }
+  start(bot);
+  return { sent: true, requestNumber };
+}
+
+// The request as the portal has it now -> 'APPROVED' | 'REJECTED' | 'PENDING' | null.
+async function statusOf(requestNumber) {
+  const portal = require('../integrations/dealerPortal');
+  const r = await portal.lossApprovalStatus(requestNumber).catch(() => null);
+  return r;
+}
+
+async function tell(bot, chatId, en, hi) {
+  if (!chatId) return;
+  try {
+    const text = require('./lang').for(chatId)(en, hi);
+    const id = await bot.transport.sendToChat(chatId, text);
+    if (bot.recordOutgoing) bot.recordOutgoing(chatId, id, text);
+  } catch (_) {
+    /* told next time they write */
+  }
+}
+
+// 4. Every order waiting on the portal: approved -> punched; rejected -> told.
+async function poll(bot) {
+  const waiting = store.orders().filter((o) => o.status === 'lossPortal' && o.lossPortal && o.lossPortal.requestNumber);
+  let moved = 0;
+  for (const order of waiting) {
+    const st = await statusOf(order.lossPortal.requestNumber);
+    if (!st || st.status === 'PENDING') continue;
+    const pc = order.portalCustomer || {};
+    if (st.status === 'REJECTED') {
+      order.status = 'rejected';
+      store.save();
+      require('./approvalLog').record({ kind: 'order', id: order.id, event: 'rejected', by: 'Dealer Portal (loss billing)', customer: pc.name || null });
+      await tell(bot, order.chatId, `We are sorry — ${pc.name || 'the'} order ${order.id} was not approved on the Dealer Portal (loss billing)${st.why ? ': ' + st.why : ''}. Nothing was placed.`, `Maaf kijiye — ${pc.name || ''} ka order ${order.id} Dealer Portal pe approve nahi hua (loss billing)${st.why ? ': ' + st.why : ''}. Kuch place nahi hua.`);
+      moved++;
+      continue;
+    }
+    if (st.status === 'APPROVED') {
+      let res = null;
+      let why = null;
+      try {
+        res = await require('./orders').confirm(order, { approvedBy: 'Dealer Portal', lossApprovedBy: 'Dealer Portal' });
+      } catch (e) {
+        why = String((e && e.message) || e).slice(0, 200);
+      }
+      const so = res && (res.soNumber || ((res.placed || [])[0] || {}).soNumber);
+      if (so) {
+        if (order.status === 'lossPortal') order.status = 'confirmed';
+        order.soNumber = order.soNumber || so;
+        store.save();
+        require('./approvalLog').record({ kind: 'order', id: order.id, event: 'approved', by: 'Dealer Portal (loss billing)', customer: pc.name || null });
+        await tell(bot, order.chatId, `✅ Loss billing approved on the Dealer Portal — ${pc.name || ''} order ${order.id} is placed: SO *${so}*.`, `✅ Dealer Portal pe loss billing approve ho gaya — ${pc.name || ''} ka order ${order.id} place ho gaya: SO *${so}*.`);
+      } else {
+        order.status = 'lossPortal';
+        order.lossPortal.approvedAt = order.lossPortal.approvedAt || Date.now();
+        store.save();
+        store.log('loss', `${order.id}: approved on the portal but not placed: ${why || JSON.stringify(res || {}).slice(0, 120)}`);
+        if (!order.lossPortal.toldStuck) {
+          order.lossPortal.toldStuck = true;
+          store.save();
+          const lb = require('./lossBilling');
+          for (const p of Object.keys(lb.approvers())) await bot.transport.sendText(p, `⚠️ ${order.id} (${pc.name || ''}) — loss billing approved on the portal (${order.lossPortal.requestNumber}), but the bot could not punch it: ${why || 'no order number came back'}. Please punch it on the portal.`).catch(() => {});
+        }
+        continue;
+      }
+      moved++;
+    }
+  }
+  return moved;
+}
+
+function start(bot) {
+  if (timer || process.env.NODE_ENV === 'test') return;
+  timer = setInterval(() => poll(bot).catch((e) => store.log('loss', 'poll failed: ' + String((e && e.message) || e).slice(0, 100))), EVERY_MS);
+  if (timer.unref) timer.unref();
+}
+
+module.exports = { submit, poll, start, statusOf, _lossLinesOf: lossLinesOf, _linesFor: linesFor };

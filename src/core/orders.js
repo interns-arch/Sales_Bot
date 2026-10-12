@@ -148,8 +148,14 @@ async function setQty(order, item, qty) {
     store.save();
     return true;
   }
-  const fresh = await availability.resolveOne(line.partNo || line.item, qty);
-  Object.assign(line, fresh, { requested: line.requested || line.item });
+  // RE-PRICED AS THIS ORDER'S CUSTOMER (7 Oct, QA: "2 hi chahiye" turned a
+  // line priced Rs.246 for their account into MRP Rs.280 — the re-check went
+  // out with no customer, so the portal priced it for nobody).
+  const who = (order.customer && typeof order.customer === 'object' ? order.customer : null) || order.portalCustomer || undefined;
+  const fresh = await availability.resolveOne(line.partNo || line.item, qty, who);
+  // The line keeps the name it was shown by ("Brake Pad"): the re-check is
+  // asked by part number and would rename it to that.
+  Object.assign(line, fresh, { item: line.item || fresh.item, requested: line.requested || line.item });
   store.save();
   return true;
 }
@@ -163,6 +169,18 @@ function removeItem(order, item) {
   order.lines = order.lines.filter((l) => !lineNamed(l, item));
   store.save();
   return order.lines.length < before;
+}
+
+// A PLACED ORDER, as a customer-behaviour fact (core/behavior): against the
+// customer's number when they ordered themselves, against their portal account
+// when an agent ordered for them.
+function recordPlaced(order) {
+  try {
+    const behavior = require('./behavior');
+    behavior.record('order_placed', behavior.orderFacts(order));
+  } catch (_) {
+    /* a record, never a gate */
+  }
 }
 
 function cancel(order) {
@@ -443,6 +461,9 @@ async function punch(order, opts = {}) {
   order.status = 'confirmed';
   order.confirmedAt = new Date().toISOString();
   store.save();
+  // The bot's number and the portal's, kept together (core/orderMap).
+  require('./orderMap').record(order).catch(() => false);
+  recordPlaced(order);
 
   const backordered = order.lines.filter((l) => l.source === 'unavailable' || l.partial);
   return {

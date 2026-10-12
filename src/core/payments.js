@@ -210,4 +210,60 @@ function readDecision(text) {
   };
 }
 
-module.exports = { dueOf, settled, breakdown, open, forChat, find, save, qr, accountantText, screenshotText, isPaymentShot, readDecision, isAccountant, accountantName, money, requests };
+// ROOM ON CREDIT FOR THIS ORDER (founder, 10 Oct, replacing 7 Oct): "on order
+// punch of any customer bot also check if customer has credit billing day and
+// he has remaining credit limit if both condition true ... then punch order
+// under that limit"; "Only credit days and the credit limit decide. Collection
+// days only decide when we remind them".
+//
+// From the portal's own credit control for the account:
+//   CREDIT (BILLING) DAYS — credit_days, 1 by default, changed only by the
+//     Super Admin on the portal. Used up when a bill is unpaid past them: the
+//     portal's credit_days_blocked / uncovered_overdue_amount (overdue that the
+//     customer's cheques do not cover — Kalra Motors, 7 Oct: ten overdue bills,
+//     all covered, Rs 0).
+//   CREDIT LIMIT — what of it is free after cheques and the orders punched but
+//     not billed (available_credit_after_pdc).
+// Collection days (collection_overdue_amount) do not decide an order.
+// -> { ok: true, limit, available, creditDays, orderValue, left }
+//    | { ok: false, why: 'credit days' | 'limit' | 'no limit' | 'no credit days', … }
+//    | null when it cannot be read (then the order is held, as before).
+async function creditRoom(customer, orderValue) {
+  if (!config.payments.creditRoom || !customer || !customer.buyerId) return null;
+  const cc = await require('../integrations/dealerPortal').creditControl(customer.buyerId).catch(() => null);
+  if (!cc) return null;
+  const n = (v) => (v == null || v === '' ? null : Number(v));
+  const limit = n(cc.credit_limit);
+  const available = n(cc.available_credit_after_pdc);
+  const creditDays = n(cc.credit_days);
+  const overdue = n(cc.uncovered_overdue_amount) || 0;
+  const overdueBills = (cc.overdue_invoices || []).length;
+  const value = round2(orderValue || 0);
+  if (!(limit > 0) || available == null) return { ok: false, why: 'no limit', limit, available, creditDays };
+  if (!(creditDays > 0)) return { ok: false, why: 'no credit days', limit, available, creditDays };
+  if (overdue > 0 || cc.credit_days_blocked === true) return { ok: false, why: 'credit days', limit, available, creditDays, overdue, overdueBills };
+  if (cc.credit_limit_blocked === true || value > available)
+    return { ok: false, why: 'limit', limit, available, creditDays, orderValue: value, excess: round2(value - Math.max(0, available)) };
+  return { ok: true, limit, available, creditDays, orderValue: value, left: round2(available - value) };
+}
+
+// Why it was held, in a line, when it was the credit and not only the due.
+// Said humbly (founder, 10 Oct: "tell the agent/customer very humbley").
+function roomText(room, t, due = null) {
+  if (!room || room.ok) return '';
+  if (room.why === 'limit')
+    return t(
+      `This order is ${money(room.orderValue)}, and ${money(Math.max(0, room.available))} of the ${money(room.limit)} credit limit is free — it is ${money(room.excess)} more than the credit left. We are sorry we cannot go ahead with it on credit as it is: kindly pay ${due ? 'the due of ' + money(due) + ', or ' : ''}at least ${money(room.excess)}, and it goes ahead at once.`,
+      `Ye order ${money(room.orderValue)} ka hai, aur ${money(room.limit)} ki credit limit mein ${money(Math.max(0, room.available))} khaali hai — credit se ${money(room.excess)} zyada. Maaf kijiye, aise credit pe aage nahi badha sakte: kripya ${due ? money(due) + ' ka due, ya ' : ''}kam se kam ${money(room.excess)} pay kar dijiye, turant aage badha denge.`,
+    );
+  if (room.why === 'no credit days')
+    return t('The account has no credit days, so orders go ahead once the balance is paid.', 'Account pe credit days nahi hain, isliye balance clear hone par order aage jayega.');
+  if (room.why === 'credit days')
+    return t(
+      `A bill is unpaid past its ${room.creditDays} credit day(s)${room.overdue ? ' (' + money(room.overdue) + ')' : ''}, so new orders go ahead once it is paid.`,
+      `Ek bill ${room.creditDays} credit din se zyada se pending hai${room.overdue ? ' (' + money(room.overdue) + ')' : ''}, isliye wo clear hone par naya order aage jayega.`,
+    );
+  return '';
+}
+
+module.exports = { creditRoom, roomText, dueOf, settled, breakdown, open, forChat, find, save, qr, accountantText, screenshotText, isPaymentShot, readDecision, isAccountant, accountantName, money, requests };

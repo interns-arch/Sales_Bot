@@ -20,8 +20,8 @@ const store = require('../store');
 const config = require('../config');
 
 // Flash, not Flash Lite: a "no" throws away what was filled in, and on 29 Sep
-// Lite read "ek min ruko" and "hmm sochta hu" as a no. REPLY_MODEL overrides.
-const MODEL = () => (process.env.REPLY_MODEL || config.gemini.visionModel).trim();
+// Lite read "ek min ruko" and "hmm sochta hu" as a no. (Now gemini-3.5-flash-lite, the one model — config.js GEMINI_MODEL.)
+const MODEL = () => config.gemini.visionModel;
 const TIMEOUT_MS = 10000;
 
 // "Haaaaan" -> "han", "Hnnn" -> "hn", "okkk" -> "ok": a run of one letter is

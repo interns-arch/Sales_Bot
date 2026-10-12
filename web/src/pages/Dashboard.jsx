@@ -639,6 +639,8 @@ const EMPTY_AGENT = { phone: '', name: '', username: '', password: '', userId: '
 function Agents({ dashKey }) {
   const [rows, setRows] = useState(null);
   const [logins, setLogins] = useState(null);
+  const [counts, setCounts] = useState({ at: null, loading: false });
+  const [byCount, setByCount] = useState(false);
   const [form, setForm] = useState(EMPTY_AGENT);
   const [editing, setEditing] = useState(null);
   const [q, setQ] = useState('');
@@ -654,7 +656,7 @@ function Agents({ dashKey }) {
   };
   const load = async () => {
     setErr('');
-    try { const j = await req('/api/agents'); setRows(j.agents); setLogins(j.portalLogins); } catch (e) { setErr(e.message); setRows([]); }
+    try { const j = await req('/api/agents'); setRows(j.agents); setLogins(j.portalLogins); setCounts({ at: j.countsAt, loading: j.countsLoading }); } catch (e) { setErr(e.message); setRows([]); }
   };
   useEffect(() => { load(); }, []);
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
@@ -676,7 +678,9 @@ function Agents({ dashKey }) {
     setErr(''); setMsg(''); setWarn('');
     try { const j = await req('/api/agents/' + encodeURIComponent(a.phone), { method: 'DELETE' }); setRows(j.agents); setMsg((a.name || a.phone) + ' removed.'); if (editing === a.phone) reset(); } catch (e) { setErr(e.message); }
   };
-  const shown = (rows || []).filter((a) => !q || [a.name, a.phone, a.username].join(' ').toLowerCase().includes(q.toLowerCase()));
+  const shown = (rows || [])
+    .filter((a) => !q || [a.name, a.phone, a.username].join(' ').toLowerCase().includes(q.toLowerCase()))
+    .sort((x, y) => (byCount ? (y.customers || 0) - (x.customers || 0) : 0));
 
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
@@ -687,6 +691,14 @@ function Agents({ dashKey }) {
           <div className="relative mt-3">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input className="pl-9" placeholder="Search name, mobile or login…" value={q} onChange={(e) => setQ(e.target.value)} />
+          </div>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span>
+              {counts.at
+                ? <>Customers from the portal's agent mapping · updated {when(counts.at)}{counts.loading ? ' · refreshing…' : ''}</>
+                : counts.loading ? 'Counting customers from the portal… (about a minute — reopen the tab)' : 'Customer counts not read yet.'}
+            </span>
+            <Button variant="ghost" size="sm" onClick={() => setByCount((v) => !v)}>{byCount ? 'Sort by name' : 'Sort by customers'}</Button>
           </div>
         </div>
         {err ? <div className="border-b bg-bad-bg px-4 py-2.5 text-sm text-bad">{err}</div> : null}
@@ -704,6 +716,7 @@ function Agents({ dashKey }) {
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
+                    {a.customers != null ? <Badge variant="info" title="Customers mapped to this agent on the portal">{a.customers.toLocaleString('en-IN')} customers</Badge> : null}
                     {a.username ? <Badge variant={a.hasPassword ? 'ok' : 'wait'}>{a.hasPassword ? 'Portal login' : 'No password'}</Badge> : <Badge variant="secondary">No login</Badge>}
                     {!a.salesTeam ? <Badge variant="secondary">Name only</Badge> : null}
                     <Button variant="ghost" size="icon" onClick={() => edit(a)} title="Edit"><Pencil /></Button>

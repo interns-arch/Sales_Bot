@@ -236,16 +236,21 @@ function mountDashboard(app) {
   // ---- SALES AGENTS the bot works with (core/salesAgents): add, change,
   // remove from the dashboard. Passwords go in, never come out.
   const salesAgents = () => require('../core/salesAgents');
-  app.get('/api/agents', guard, (req, res) => res.json({ agents: salesAgents().list(), portalLogins: portalApi().salesAgentLogins() || null }));
+  // Each agent with how many customers the portal's mapping gives him.
+  const withCounts = (agents) => {
+    const c = require('../core/agentCustomers').countsFor(agents);
+    return { agents: agents.map((a) => ({ ...a, customers: c.counts ? c.counts[a.phone] || 0 : null })), countsAt: c.at, mappedTotal: c.total, countsLoading: c.loading };
+  };
+  app.get('/api/agents', guard, (req, res) => res.json({ ...withCounts(salesAgents().list()), portalLogins: portalApi().salesAgentLogins() || null }));
   app.post('/api/agents', guard, express.json({ limit: '8kb' }), (req, res) => {
     const out = salesAgents().save(req.body || {}, { by: 'dashboard' });
     if (out.error) return res.status(400).json(out);
-    res.json({ ...out, agents: salesAgents().list() });
+    res.json({ ...out, ...withCounts(salesAgents().list()) });
   });
   app.delete('/api/agents/:phone', guard, (req, res) => {
     const out = salesAgents().remove(req.params.phone, { by: 'dashboard' });
     if (out.error) return res.status(400).json(out);
-    res.json({ ok: true, agents: salesAgents().list() });
+    res.json({ ok: true, ...withCounts(salesAgents().list()) });
   });
 
   app.get('/api/dashboard', async (req, res) => {

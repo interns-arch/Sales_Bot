@@ -1817,6 +1817,13 @@ module.exports = {
     const data = await api('GET', '/account/update/customer-agent-mapping?limit=25&q=' + encodeURIComponent(customerName || ''), null, true, 'admin');
     return ((data && data.items) || []).find((x) => Number(x.id) === Number(accountId)) || null;
   },
+  // One page of the whole mapping (100 at most — the portal's cap), for the
+  // agent-wise customer counts (core/agentCustomers). -> { total, items }
+  async agentMappingPage(offset = 0, limit = 100) {
+    if (isMock()) return { total: 0, items: [] };
+    const data = await api('GET', `/account/update/customer-agent-mapping?limit=${Math.min(100, limit)}&offset=${Math.max(0, offset)}&q=`, null, true, 'admin', 60000);
+    return { total: Number(data && data.total) || 0, items: (data && data.items) || [] };
+  },
   // "Agent Ronak- 9217030415" — the portal's own form of a group name.
   agentGroupName(agentName, phone) {
     const p = String(phone || '').replace(/\D/g, '').slice(-10);

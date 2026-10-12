@@ -509,6 +509,16 @@ function start(bots) {
     store.save();
     res.json({ ok: true });
   });
+  // Every open approval (accounts, discounts) sent again to an approver now —
+  // Arun Sir by default (founder, 12 Oct).
+  app.post('/api/approvals/resend', async (req, res) => {
+    try {
+      const to = (req.body && req.body.to) || Object.keys((config.creation && config.creation.discountApprovers) || {})[0];
+      res.json(await bots.customer.resendOpenNow(to));
+    } catch (e) {
+      res.status(500).json({ ok: false, error: e.message });
+    }
+  });
   app.post('/api/actions/broadcast-offer', async (req, res) => {
     if (!req.body.text) return res.status(400).json({ error: 'text required' });
     try {

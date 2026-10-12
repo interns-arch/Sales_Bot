@@ -6850,13 +6850,19 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   // discount request from an earlier day that is still open for him —
   // approved or rejected ones are no longer open (openApprovals), so they
   // never come back. Once a day; orders are not part of it.
-  async resendPendingNextDay(m) {
+  //
+  // { now: true } — EVERYTHING still open for him, sent at once, whatever
+  // day it was asked (founder, 12 Oct: "resend the approval to arun sir which
+  // is not done or failed on approval"; resendOpenNow). -> { sent, ids }
+  async resendPendingNextDay(m, { now = false } = {}) {
     const p = store.normPhone(m.from);
-    if (!p || !(customerCreate.isApprover(p) || this.discountApproverNumbers().includes(p))) return 0;
+    if (!p || !(customerCreate.isApprover(p) || this.discountApproverNumbers().includes(p))) return now ? { sent: 0, ids: [] } : 0;
     const day = (ms) => new Date(ms).toLocaleDateString('en-CA', { timeZone: config.tz || 'Asia/Kolkata' });
     const today = day(Date.now());
-    if (dailyResend.get(p) === today) return 0;
-    dailyResend.set(p, today);
+    if (!now) {
+      if (dailyResend.get(p) === today) return 0;
+      dailyResend.set(p, today);
+    }
     const sentAt = (id) => {
       const at = /^WA-/.test(id) ? (customerCreate.parked(id) || {}).at : /^DSB-/.test(id) ? (bulkDiscount.get(id) || {}).at : (discountSetup.find(id) || {}).at;
       const ms = typeof at === 'number' ? at : Date.parse(at || '');
@@ -6866,9 +6872,9 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       .filter((id) => /^(WA|DSC|DSB)-/.test(id) && this.mayDecide(id, p))
       .filter((id) => {
         const ms = sentAt(id);
-        return ms && day(ms) !== today;
+        return now || (ms && day(ms) !== today);
       });
-    if (!ids.length) return 0;
+    if (!ids.length) return now ? { sent: 0, ids: [] } : 0;
     const t = lang.for(m.chatId);
     const lead = t('Still waiting for your approval:\n\n', 'Abhi bhi aapke approval ka intezaar hai:\n\n');
     let sent = 0;
@@ -6895,8 +6901,20 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         store.log(this.key, `${id}: could not send again to ${p}: ` + String((e && e.message) || e).slice(0, 80));
       }
     }
-    store.log(this.key, `${p} wrote on a new day: ${sent} request(s) still waiting sent again (${ids.join(', ')})`);
-    return sent;
+    store.log(this.key, `${p} ${now ? 'resend asked from the console' : 'wrote on a new day'}: ${sent} request(s) still waiting sent again (${ids.join(', ')})`);
+    return now ? { sent, ids } : sent;
+  }
+
+  // Every open approval to this approver NOW — only inside his 24-hour window,
+  // since outside it WhatsApp drops a plain message without a word (and the
+  // window-opening template is refused while Meta billing is on hold).
+  // -> { ok, to, windowOpen, sent, ids } | { ok: false, why }
+  async resendOpenNow(phone) {
+    const p = store.normPhone(phone);
+    if (!p || !(customerCreate.isApprover(p) || this.discountApproverNumbers().includes(p))) return { ok: false, why: `${phone} is not an approver` };
+    if (!escalation.windowOpen(p)) return { ok: false, to: p, windowOpen: false, why: 'his 24-hour window is closed — it goes when he next writes to the bot' };
+    const r = await this.resendPendingNextDay({ from: p, chatId: p + '@cloud' }, { now: true });
+    return { ok: true, to: p, windowOpen: true, ...r };
   }
 
   // REQUESTS SENT BEFORE FAILURES WERE KEPT (runs once, after boot): an

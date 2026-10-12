@@ -233,6 +233,21 @@ function mountDashboard(app) {
     res.json({ ok: true, numbers: pocBook().numbersOf(req.params.id) });
   });
 
+  // ---- SALES AGENTS the bot works with (core/salesAgents): add, change,
+  // remove from the dashboard. Passwords go in, never come out.
+  const salesAgents = () => require('../core/salesAgents');
+  app.get('/api/agents', guard, (req, res) => res.json({ agents: salesAgents().list(), portalLogins: portalApi().salesAgentLogins() || null }));
+  app.post('/api/agents', guard, express.json({ limit: '8kb' }), (req, res) => {
+    const out = salesAgents().save(req.body || {}, { by: 'dashboard' });
+    if (out.error) return res.status(400).json(out);
+    res.json({ ...out, agents: salesAgents().list() });
+  });
+  app.delete('/api/agents/:phone', guard, (req, res) => {
+    const out = salesAgents().remove(req.params.phone, { by: 'dashboard' });
+    if (out.error) return res.status(400).json(out);
+    res.json({ ok: true, agents: salesAgents().list() });
+  });
+
   app.get('/api/dashboard', async (req, res) => {
     const key = String(req.query.key || req.get('x-dashboard-key') || '');
     if (!config.dashboardKey) return res.status(503).json({ error: 'DASHBOARD_KEY is not set on the server' });

@@ -30,6 +30,8 @@ function buildBots() {
 async function main() {
   store.load();
   store.log('boot', '=== Cartrends AutoFlow starting (sales bot) ===');
+  // The sales agents: .env plus what the dashboard added or removed.
+  require('./core/salesAgents').load();
   for (const key of config.BOTS) {
     store.log(
       'boot',

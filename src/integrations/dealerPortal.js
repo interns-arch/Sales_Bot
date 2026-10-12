@@ -226,6 +226,14 @@ function punchAs(phone) {
   return as;
 }
 
+// An agent's login changed or removed on the dashboard (core/salesAgents):
+// his cached session holds the old password, so it goes.
+function forgetStaffLogin(username) {
+  const s = staffSessions.get('staff:' + username);
+  if (s && s.refreshTimer) clearTimeout(s.refreshTimer);
+  staffSessions.delete('staff:' + username);
+}
+
 // Every function below reads its session through this, so an agent identity
 // works everywhere the three fixed ones do.
 const sessionFor = (as) => sessions[as] || staffSessions.get(as) || sessions.sales;
@@ -1304,6 +1312,13 @@ module.exports = {
   _setMockDuplicates: (rows) => { mockDuplicates = rows || []; },
   // Pulled at boot so the first customer who types a GSTIN is not the
   // one who finds out it takes 84 seconds.
+  forgetStaffLogin,
+  // The portal's valid sales-agent logins as last read (null before the
+  // first read, which this starts) — to warn about a mistyped username.
+  salesAgentLogins: () => {
+    if (!repOptions.list && !isMock()) salesAgentOptions().catch(() => {});
+    return repOptions.list;
+  },
   warmGstIndex: () => (isMock() ? Promise.resolve(null) : gstIndex.refresh()),
   _setGstIndex: (pairs) => { gstIndex.map = new Map(pairs || []); gstIndex.at = Date.now(); },
   _setMockOrderLines: (id, lines) => mockOrderLines.set(String(id), lines),

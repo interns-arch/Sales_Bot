@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { AnimatePresence, motion, animate, useMotionValue, useTransform } from 'framer-motion';
 import {
   UserPlus, ShoppingCart, Percent, Wallet, ReceiptText, Tag, CalendarClock, MessageCircleQuestion, Landmark, FileBarChart,
-  Search, Download, ChevronRight, RefreshCw, AlertTriangle, KeyRound, Phone, Trash2, Plus, Loader2, X,
+  Search, Download, ChevronRight, RefreshCw, AlertTriangle, KeyRound, Phone, Trash2, Plus, Loader2, X, Users, Pencil,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -320,6 +320,7 @@ export default function Dashboard() {
               </TabsTrigger>
             ))}
             <TabsTrigger value="poc"><Phone className="h-3.5 w-3.5" />POC numbers</TabsTrigger>
+            <TabsTrigger value="agents"><Users className="h-3.5 w-3.5" />Sales agents</TabsTrigger>
           </TabsList>
         </div>
       </Tabs>
@@ -328,6 +329,8 @@ export default function Dashboard() {
       <motion.div key={tab} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.18 }}>
           {tab === 'poc' ? (
             <Poc dashKey={key} />
+          ) : tab === 'agents' ? (
+            <Agents dashKey={key} />
           ) : (
             <Card className="overflow-hidden">
               {/* toolbar */}
@@ -622,6 +625,117 @@ function Poc({ dashKey }) {
             {msg ? <div className="mt-3 rounded-md bg-ok-bg px-3 py-2 text-sm text-ok">{msg}</div> : null}
           </motion.div>
         )}
+      </Card>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- AGENTS
+// THE SALES AGENTS THE BOT WORKS WITH (founder, 12 Oct): the mobile they
+// write from, their name, and their own Dealer Portal login — used to open
+// customers (as the sales representative), ask discounts and punch orders.
+// Saved on the server at once; no restart. Passwords go in, never come out.
+const EMPTY_AGENT = { phone: '', name: '', username: '', password: '', userId: '' };
+function Agents({ dashKey }) {
+  const [rows, setRows] = useState(null);
+  const [logins, setLogins] = useState(null);
+  const [form, setForm] = useState(EMPTY_AGENT);
+  const [editing, setEditing] = useState(null);
+  const [q, setQ] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [warn, setWarn] = useState('');
+  const [err, setErr] = useState('');
+  const req = async (url, opts = {}) => {
+    const r = await fetch(url, { ...opts, credentials: 'same-origin', headers: { ...(dashKey ? { 'x-dashboard-key': dashKey } : {}), ...(opts.body ? { 'Content-Type': 'application/json' } : {}) } });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+    return j;
+  };
+  const load = async () => {
+    setErr('');
+    try { const j = await req('/api/agents'); setRows(j.agents); setLogins(j.portalLogins); } catch (e) { setErr(e.message); setRows([]); }
+  };
+  useEffect(() => { load(); }, []);
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const edit = (a) => {
+    setEditing(a.phone); setMsg(''); setWarn(''); setErr('');
+    setForm({ phone: String(a.phone).slice(-10), name: a.name || '', username: a.username || '', password: '', userId: a.userId || '' });
+  };
+  const reset = () => { setEditing(null); setForm(EMPTY_AGENT); };
+  const save = async () => {
+    setBusy(true); setErr(''); setMsg(''); setWarn('');
+    try {
+      const j = await req('/api/agents', { method: 'POST', body: JSON.stringify(form) });
+      setRows(j.agents); setMsg((editing ? 'Saved — ' : 'Added — ') + form.name + ' is used by the bot from now.'); setWarn(j.warning || ''); reset();
+    } catch (e) { setErr(e.message); }
+    setBusy(false);
+  };
+  const del = async (a) => {
+    if (!confirm('Remove ' + (a.name || fmtPhone(a.phone)) + '? The bot will stop treating this number as a sales agent and stop using their portal login.')) return;
+    setErr(''); setMsg(''); setWarn('');
+    try { const j = await req('/api/agents/' + encodeURIComponent(a.phone), { method: 'DELETE' }); setRows(j.agents); setMsg((a.name || a.phone) + ' removed.'); if (editing === a.phone) reset(); } catch (e) { setErr(e.message); }
+  };
+  const shown = (rows || []).filter((a) => !q || [a.name, a.phone, a.username].join(' ').toLowerCase().includes(q.toLowerCase()));
+
+  return (
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+      <Card className="overflow-hidden">
+        <div className="border-b p-4">
+          <div className="font-semibold">Sales agents the bot works with</div>
+          <div className="mt-1 text-sm text-muted-foreground">Their own portal login is used to punch their orders and to name them on new customers. No login: orders go on the shared sales account.</div>
+          <div className="relative mt-3">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input className="pl-9" placeholder="Search name, mobile or login…" value={q} onChange={(e) => setQ(e.target.value)} />
+          </div>
+        </div>
+        {err ? <div className="border-b bg-bad-bg px-4 py-2.5 text-sm text-bad">{err}</div> : null}
+        {rows === null ? (
+          <div className="space-y-2 p-4"><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /></div>
+        ) : shown.length ? (
+          <div className="max-h-[620px] overflow-auto scroll-thin">
+            <AnimatePresence initial={false}>
+              {shown.map((a) => (
+                <motion.div key={a.phone} layout initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, x: 12 }} className={cn('flex items-center justify-between gap-3 border-b px-4 py-3', editing === a.phone && 'bg-muted')}>
+                  <div className="min-w-0">
+                    <div className="truncate font-medium">{a.name || <span className="text-muted-foreground">No name</span>}</div>
+                    <div className="text-xs text-muted-foreground">
+                      {fmtPhone(a.phone)}{a.username ? ' · login ' + a.username : ''}{a.userId ? ' · user ' + a.userId : ''}{a.changedAt ? ' · changed ' + when(a.changedAt) : ''}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {a.username ? <Badge variant={a.hasPassword ? 'ok' : 'wait'}>{a.hasPassword ? 'Portal login' : 'No password'}</Badge> : <Badge variant="secondary">No login</Badge>}
+                    {!a.salesTeam ? <Badge variant="secondary">Name only</Badge> : null}
+                    <Button variant="ghost" size="icon" onClick={() => edit(a)} title="Edit"><Pencil /></Button>
+                    <Button variant="ghost" size="icon" className="text-bad hover:text-bad" onClick={() => del(a)} title="Remove"><Trash2 /></Button>
+                  </div>
+                </motion.div>
+              ))}
+            </AnimatePresence>
+          </div>
+        ) : (
+          <div className="p-10 text-center text-sm text-muted-foreground">{rows.length ? 'No agent matches.' : 'No agents yet.'}</div>
+        )}
+        <div className="border-t px-4 py-2 text-xs text-muted-foreground">{rows ? rows.length + ' agents' : ''}</div>
+      </Card>
+
+      <Card className="p-5">
+        <div className="font-semibold">{editing ? 'Edit agent' : 'Add an agent'}</div>
+        <div className="mt-1 text-sm text-muted-foreground">{editing ? 'Leave the password blank to keep the one saved.' : 'Mobile and name are enough for a name on accounts; add the portal login so their orders go on their own account.'}</div>
+        <form className="mt-4 space-y-3" onSubmit={(e) => { e.preventDefault(); save(); }} autoComplete="off">
+          <label className="block text-sm">Mobile (WhatsApp)<Input className="mt-1" inputMode="numeric" placeholder="10-digit mobile" value={form.phone} onChange={set('phone')} disabled={Boolean(editing)} /></label>
+          <label className="block text-sm">Name<Input className="mt-1" placeholder="e.g. Rajeev Kumar" value={form.name} onChange={set('name')} /></label>
+          <label className="block text-sm">Portal username<Input className="mt-1" placeholder="e.g. rajeev_sales" value={form.username} onChange={set('username')} list="portal-logins" autoComplete="off" /></label>
+          {logins && logins.length ? <datalist id="portal-logins">{logins.map((u) => <option key={u} value={u} />)}</datalist> : null}
+          <label className="block text-sm">Portal password<Input className="mt-1" type="password" placeholder={editing ? 'unchanged' : 'needed with a username'} value={form.password} onChange={set('password')} autoComplete="new-password" /></label>
+          <label className="block text-sm">Portal user ID <span className="text-muted-foreground">(optional)</span><Input className="mt-1" inputMode="numeric" placeholder="e.g. 1227" value={form.userId} onChange={set('userId')} /></label>
+          <div className="flex gap-2 pt-1">
+            <Button type="submit" disabled={busy}>{busy ? <Loader2 className="animate-spin" /> : editing ? <Pencil /> : <Plus />}{editing ? 'Save' : 'Add agent'}</Button>
+            {editing ? <Button type="button" variant="ghost" onClick={reset}><X />Cancel</Button> : null}
+          </div>
+        </form>
+        {msg ? <div className="mt-3 rounded-md bg-ok-bg px-3 py-2 text-sm text-ok">{msg}</div> : null}
+        {warn ? <div className="mt-2 rounded-md bg-wait-bg px-3 py-2 text-sm text-wait">{warn}</div> : null}
       </Card>
     </div>
   );

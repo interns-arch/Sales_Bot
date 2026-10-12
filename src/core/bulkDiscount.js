@@ -147,7 +147,7 @@ const ruleLine = (x) => {
   const d = x.d;
   const limits = [d.minQty > 1 ? `min qty ${d.minQty}` : null, d.maxQty ? `max qty ${d.maxQty}` : null, d.minAmount ? `min ₹${d.minAmount}` : null, d.maxAmount ? `max ₹${d.maxAmount}` : null, d.days ? `${d.days} days` : null].filter(Boolean);
   const how = d.minPrice ? `₹${d.minPrice} (${d.value}% off MRP ₹${d.mrp})` : `${d.value}%`;
-  return `${d.target} — ${x.change ? `${x.change.oldValue}% → ` : ''}${how}${limits.length ? ' · ' + limits.join(', ') : ''}`;
+  return `${d.partName ? `${d.target} (${String(d.partName).slice(0, 50)})` : d.target} — ${x.change ? `${x.change.oldValue}% → ` : ''}${how}${limits.length ? ' · ' + limits.join(', ') : ''}`;
 };
 
 // What the agent reads before saying yes.

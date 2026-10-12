@@ -5414,9 +5414,11 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       if (p) body = customerCreate.summary(p, t);
     } else if (id.startsWith('DSB-')) {
       const b = bulkDiscount.get(id);
+      if (b) await discountSetup.fillPartNames(bulkDiscount.requestsOf(b));
       if (b) body = bulkDiscount.approvalText(b);
     } else if (/^DSC-/.test(id)) {
       const r = discountSetup.find(id);
+      if (r) await discountSetup.fillPartNames([r]);
       if (r) body = discountSetup.approvalText(r);
     }
     if (!body) body = this.approvalLabel(id) + `\n\n*OK ${id}* / *NO ${id}*`;
@@ -6024,6 +6026,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
           return next('target', t(`${pn} is not on the portal. Send the part number again.`, `${pn} portal pe nahi mila. Part number dobara bhejiye.`));
         }
         d.target = line.partNo || pn;
+        d.partName = discountSetup.partNameOf(line, d.target) || null;
         // The price it may be sold at, against the portal's own MRP.
         const mrp = await this.mrpOf(d.target, st.accountId);
         if (mrp) {
@@ -6261,6 +6264,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     discountSetup.cancel(m.chatId);
     const to = this.discountApproverNumbers();
     const names = { ...(config.creation.approvers || {}), ...(config.creation.discountApprovers || {}) };
+    await discountSetup.fillPartNames(bulkDiscount.requestsOf(batch));
     const text = bulkDiscount.approvalText(batch);
     let reached = 0;
     for (const phone of to) {
@@ -6362,6 +6366,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     const to = this.discountApproverNumbers();
     if (!to.length) return { ok: false, why: 'no discount approver is set (DISCOUNT_APPROVER_NUMBERS)' };
     const names = { ...(config.creation.approvers || {}), ...(config.creation.discountApprovers || {}) };
+    await discountSetup.fillPartNames([req]);
     const text = discountSetup.approvalText(req);
     let reached = 0;
     for (const phone of to) {
@@ -6799,6 +6804,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
           continue;
         }
         try {
+          await discountSetup.fillPartNames([dreq]);
           const text = t('Waiting for you (it could not be delivered earlier):\n\n', 'Aapke liye ruka hua tha (pehle pahunch nahi paya tha):\n\n') + discountSetup.approvalText(dreq);
           const id = await this.sendForApproval(p, text, u.ref);
           deliveryWatch.track(id, { ref: u.ref, to: p, requesterChat: dreq.chatId || null });
@@ -6867,6 +6873,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     for (const id of ids) {
       try {
         let msgId = null;
+        if (/^DSC-/.test(id)) await discountSetup.fillPartNames([discountSetup.find(id)]);
+        else if (/^DSB-/.test(id)) await discountSetup.fillPartNames(bulkDiscount.requestsOf(bulkDiscount.get(id)));
         if (/^DSC-/.test(id)) msgId = await this.sendForApproval(p, lead + discountSetup.approvalText(discountSetup.find(id)), id);
         else if (/^DSB-/.test(id)) msgId = await this.sendForApproval(p, lead + bulkDiscount.approvalText(bulkDiscount.get(id)), id);
         else {

@@ -33,6 +33,7 @@ async function checkRule(input, { row, dealer, bot }) {
     const [line] = await require('./availability').resolve([{ item: target, qty: 1 }]).catch(() => []);
     if (!line || line.source === 'unidentified' || line.source === 'unknown') return { ok: false, why: `${target} is not on the portal` };
     d.target = line.partNo || target;
+    d.partName = discountSetup.partNameOf(line, d.target) || null;
     const mrp = bot && bot.mrpOf ? await bot.mrpOf(d.target, Number(row.id)).catch(() => null) : null;
     if (mrp) d.mrp = mrp;
   }

@@ -261,7 +261,7 @@ function mountNotify(app, bots) {
   // the customer's number, the bot sends them the approved template. Before
   // the gate, with its own key (NOTIFY_API_KEY, header x-api-key).
   //   POST /api/notify/customer  { "phone": "9810012345", "params": ["ORD-12", "dispatched"], "context": "<the order, words or an object>" }
-  //   -> 200 { sent: true, to, template, messageId } | 4xx/5xx { sent: false, error }
+  //   -> 200 { sent: true, to, template, messageId, introduced: "sent"|"on first reply"|"skipped" } | 4xx/5xx { sent: false, error }
   app.post('/api/notify/customer', express.json({ limit: '8kb' }), async (req, res) => {
     const n = config.notify || {};
     if (!n.apiKey) return res.status(503).json({ sent: false, error: 'NOTIFY_API_KEY is not set on the server' });
@@ -293,13 +293,35 @@ function mountNotify(app, bots) {
       // reaches the agent with it (core/notifyContext) — and the message is in
       // the chat log like any other the bot sent.
       const said = params.length ? `[${n.template}] ` + params.map((v) => String(v == null ? '' : v)).join(' · ') : `[${n.template}]`;
-      require('../core/notifyContext').record(to, { template: n.template, text: said, context: body.context != null ? body.context : body.order });
-      try {
-        require('../core/chatLog').outgoing('customer', to, said, 'text', messageId || null);
-      } catch (_) {
-        /* the log is a record, never a gate */
+      const notifyContext = require('../core/notifyContext');
+      const log = (text, id) => {
+        try {
+          require('../core/chatLog').outgoing('customer', to, text, 'text', id || null);
+        } catch (_) {
+          /* the log is a record, never a gate */
+        }
+      };
+      log(said, messageId);
+      // THEN THE BOT SAYS WHO IT IS, in one line (founder, 12 Oct). Only
+      // inside their 24-hour window does a plain text reach them — outside it
+      // WhatsApp drops it without a word — so then their first reply from the
+      // bot opens with it instead. "introduce": false skips it.
+      let introduced = 'skipped';
+      if (body.introduce !== false) {
+        introduced = 'on first reply';
+        if (require('../core/escalation').windowOpen(to)) {
+          try {
+            const intro = notifyContext.introText(body.name);
+            await new Promise((r) => setTimeout(r, 1200)); // after the template, not beside it
+            log(intro, await transport.sendText(to, intro));
+            introduced = 'sent';
+          } catch (e) {
+            store.log('notify', `intro to ${to} not sent: ` + String((e && e.message) || e).slice(0, 120));
+          }
+        }
       }
-      return res.json({ sent: true, to, template: n.template, messageId: messageId || null });
+      notifyContext.record(to, { template: n.template, text: said, context: body.context != null ? body.context : body.order, introPending: introduced === 'on first reply' });
+      return res.json({ sent: true, to, template: n.template, messageId: messageId || null, introduced });
     } catch (e) {
       const why = String((e && e.message) || e).slice(0, 300);
       store.log('notify', `template ${n.template} to ${to} FAILED: ${why}`);

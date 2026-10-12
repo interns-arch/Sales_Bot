@@ -36,6 +36,7 @@ const check = (name, cond, detail) => {
 };
 
 const sent = [];
+const texts = [];
 let refuse = null;
 const transport = {
   mode: 'CLOUD',
@@ -44,6 +45,10 @@ const transport = {
     if (refuse) throw new Error(refuse);
     sent.push({ to, name, lang, components });
     return 'wamid.test' + sent.length;
+  },
+  sendText: async (to, text) => {
+    texts.push({ to, text });
+    return 'wamid.text' + texts.length;
   },
 };
 require('../src/console/server').start({ customer: { transport } });
@@ -83,6 +88,26 @@ const post = async (body, key) => {
   check('...only once — the next message has no note', !/ORD-77/.test(env2), env2);
   const other = require('../src/agent/incoming').envelope({ from: '919810000000', chatId: '919810000000@cloud' }, { text: 'hi' });
   check('another customer gets no note', other === 'hi', other);
+
+  // THE BOT INTRODUCES ITSELF (founder, 12 Oct), in one short line.
+  // Their 24-hour window open: as a text right after the template.
+  require('../src/core/escalation').noteInbound('919810012355');
+  const open = await post({ phone: '9810012355', name: 'Mohan' }, 'notify-key-for-test');
+  const introLine = texts.find((x) => x.to === '919810012355');
+  check('window open: the intro goes as a text after the template', open.body.introduced === 'sent' && introLine && /Main Prateek, Cartrends se/.test(introLine.text) && /Mohan ji/.test(introLine.text), { open: open.body, introLine });
+  check('...and it is short (one line)', introLine && !/\n/.test(introLine.text) && introLine.text.length < 140, introLine);
+  const envOpen = require('../src/agent/incoming').envelope({ from: '919810012355', chatId: '919810012355@cloud' }, { text: 'ok' });
+  check('...so their reply is not told to introduce again', !/have not heard from you/.test(envOpen), envOpen);
+  // Window closed: a text would be dropped, so none is sent; the bot's first
+  // reply to them opens with the intro.
+  const before = texts.length;
+  const closed = await post({ phone: '9810012366', name: 'Sohan' }, 'notify-key-for-test');
+  check('window closed: no text sent, the intro waits for their reply', closed.body.introduced === 'on first reply' && texts.length === before, closed.body);
+  const envClosed = require('../src/agent/incoming').envelope({ from: '919810012366', chatId: '919810012366@cloud' }, { text: 'haan ji' });
+  check('...their first message reaches the agent asking for the one-line intro', /have not heard from you/.test(envClosed) && /Main Prateek, Cartrends se/.test(envClosed), envClosed);
+  const skip = await post({ phone: '9810012377', introduce: false }, 'notify-key-for-test');
+  const envSkip = require('../src/agent/incoming').envelope({ from: '919810012377', chatId: '919810012377@cloud' }, { text: 'hi' });
+  check('"introduce": false skips it', skip.body.introduced === 'skipped' && !/have not heard from you/.test(envSkip), { skip: skip.body, envSkip });
 
   // The same API on the public dashboard port (the other app's address).
   refuse = null;

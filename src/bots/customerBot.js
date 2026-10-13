@@ -737,6 +737,8 @@ class CustomerBot {
     if (await this.answerEtaOffer(m, reply, t)) return true;
     // Their yes/no to "ETA order?" (core/etaConsent).
     if (!viaAgent && (await this.answerEtaConsent(m, reply, t))) return true;
+    // Their yes/no to "purchase se pata karun?" after an inquiry (core/etaInquiry).
+    if (!viaAgent && (await this.answerEtaInquiry(m, reply, t))) return true;
     // The agent's HAAN/NAHI to the purchase bot's ETA (core/etaAsk).
     if (!viaAgent && (await this.answerPurchaseEta(m, reply, t))) return true;
 
@@ -8454,6 +8456,36 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     );
   }
 
+  // THE ANSWER TO "PURCHASE SE PATA KARUN?" after an inquiry (core/etaInquiry):
+  // a yes sends the parts to the purchase bot; anything that is not a yes or a
+  // no goes on as usual and the question stands.
+  async answerEtaInquiry(m, reply, t) {
+    if (m.isGroup) return false;
+    const ei = require('../core/etaInquiry');
+    const rec = ei.get(m.chatId);
+    if (!rec) return false;
+    const said = String(m.body || '').trim();
+    if (!said || said.split(/s+/).length > 12) return false;
+    const read = await replyReader
+      .readFormReply({ flow: 'checking out-of-stock parts with purchase', step: YESNO('ask purchase when these out-of-stock parts can come (a no, or not wanting them, is a no)'), question: ei.text(rec, t), reply: said, phone: store.normPhone(m.from) })
+      .catch(() => null);
+    const v = !read ? (ai.modelAvailable() ? null : advanceOrders.readReply(said, m.buttonId)) : read.intent === 'answer' ? String(read.value).toLowerCase() : read.intent === 'quit' ? 'no' : null;
+    if (v !== 'yes' && v !== 'no') return false;
+    if (v === 'no') {
+      ei.close(m.chatId);
+      store.log(this.key, `${rec.id}: purchase check declined by ${m.from}`);
+      return reply(t('OK — not asking purchase.', 'Theek hai — purchase se nahi poochenge.'));
+    }
+    let a = null;
+    try {
+      a = await ei.accept(this, m.chatId);
+    } catch (e) {
+      store.log(this.key, `${rec.id}: purchase bot ask failed: ` + String((e && e.message) || e).slice(0, 120));
+    }
+    if (!a) return reply(t('Sorry — it could not be sent to purchase just now. Please try again in a while.', 'Maaf kijiye — abhi purchase ko nahi bhej paya. Thodi der baad dobara try kijiye.'));
+    return reply(t(`Sent to purchase (${etaAsk.ref(a)}). The vendor's days and price come back here; the advance order is booked only on your OK.`, `Purchase ko bhej diya (${etaAsk.ref(a)}). Vendor ke din aur rate yahin aayenge; aapke OK pe hi advance order book hoga.`));
+  }
+
   async answerPurchaseEta(m, reply, t) {
     if (m.isGroup) return false;
     const open = etaAsk.awaiting(m.from);
@@ -9578,6 +9610,23 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
           : t(`${asked} - not on the portal. Please check the part number.`, `${asked} - portal pe nahi mila. Part number check kar lijiye.`);
       })
       .join('\n');
+    // NOT IN STOCK, ONLY ASKED ABOUT (founder, 13 Oct: "for inquiry also send
+    // to purchase bot"): a salesman is asked, after this answer, whether to
+    // check the missing parts with purchase (core/etaInquiry).
+    if (m && !m.isGroup && salesOrder.isSalesPerson(m.from)) {
+      try {
+        const cx = route.onBehalfOf(m);
+        let who = null;
+        try {
+          who = require('../core/staffDirectory').whoIsSync(m.from).name || null;
+        } catch (_) {
+          who = null;
+        }
+        if (cx) require('../core/etaInquiry').offer(this, { chatId: m.chatId, customer: cx, lines: resolved, requestedBy: who || '+' + store.normPhone(m.from), customerChat: this.customerChatOf({ requestedBy: who || 'x', chatId: m.chatId, portalCustomer: cx }) });
+      } catch (e) {
+        store.log(this.key, 'purchase question for an inquiry not offered: ' + String((e && e.message) || e).slice(0, 80));
+      }
+    }
     return t(
       `Stock check:\n${shown}\n\nSend items with quantities to place an order.`,
       `Stock check:\n${shown}\n\nQuantity ke saath item bhej dijiye, order bana deta hoon.`,

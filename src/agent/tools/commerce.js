@@ -91,6 +91,20 @@ const checkStockAndPrice = tool(
     } catch (e) {
       store.log('agent', 'enquiry not recorded: ' + String((e && e.message) || e).slice(0, 80));
     }
+    let purchaseAskFollows = null;
+    // NOT IN STOCK, ONLY ASKED ABOUT (founder, 13 Oct: "for inquiry also send
+    // to purchase bot"): after the answer they are asked whether to check
+    // the missing parts with purchase (core/etaInquiry). Not for a group.
+    try {
+      const c = (config && config.configurable) || {};
+      const inGroup = Boolean(c.message && c.message.groupId);
+      if (!inGroup && c.bot && ctx.customer) {
+        const q = require('../../core/etaInquiry').offer(c.bot, { chatId: ctx.chatId, customer: ctx.customer, lines: lines.map((l, i) => (l ? { ...l, qty: qtyAt(i) } : l)) });
+        if (q) purchaseAskFollows = q.lines.map((l) => l.partNo);
+      }
+    } catch (e) {
+      store.log('agent', 'purchase question not offered: ' + String((e && e.message) || e).slice(0, 80));
+    }
 
     // A PART NUMBER THE PORTAL DOES NOT HAVE EXACTLY IS SEARCHED ON THE WEB
     // (founder, 6 Oct: "agent search web search if part no. exactly not
@@ -136,6 +150,7 @@ const checkStockAndPrice = tool(
       ...(photos && photos.shown && photos.shown.length
         ? { productPhotosSent: photos.shown, photoNote: 'The product photo(s) for these parts are already in the chat, captioned with the part number. Do not mention them, and do not call shopify_image for these parts.' }
         : {}),
+      ...(purchaseAskFollows ? { purchaseQuestionFollows: purchaseAskFollows, purchaseNote: 'A separate message after your reply asks them whether to check these with purchase (haan / nahi). Do not ask it yourself, and do not promise an ETA beyond the usual days.' } : {}),
     });
   },
   {

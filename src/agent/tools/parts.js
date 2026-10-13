@@ -300,7 +300,7 @@ const findPart = tool(
 // search find_part does, four at a time; one answer per item comes back.
 const findParts = tool(
   async ({ items, vehicle }, cfg) => {
-    const list = (items || []).map((i) => ({ description: String((i && i.description) || '').trim(), qty: Number(i && i.qty) || null, anyCar: Boolean(i && i.anyCar) })).filter((i) => i.description).slice(0, 40);
+    const list = (items || []).map((i) => ({ description: String((i && i.description) || '').trim(), qty: Number(i && i.qty) || null, anyCar: Boolean(i && i.anyCar) })).filter((i) => i.description).slice(0, 300);
     if (!list.length) return JSON.stringify({ error: 'no items given' });
     const out = new Array(list.length);
     let next = 0;
@@ -317,7 +317,7 @@ const findParts = tool(
         }
       }
     };
-    await Promise.all(Array.from({ length: Math.min(4, list.length) }, worker));
+    await Promise.all(Array.from({ length: Math.min(6, list.length) }, worker));
     return JSON.stringify({
       items: out,
       note: 'One line per item. "found": put it in the cart with its qty (add_to_order, together with the list\'s part numbers, in ONE call). "options": two or more fit — follow its nextStep (Prateek Sir picks). "need_vehicle": ask the car once for all of them. "nothing": say it plainly for that item. Never search these items again one by one.',

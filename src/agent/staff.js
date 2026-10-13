@@ -57,7 +57,7 @@ You do nothing yourself. The DESK does the work, through the tool desk. You give
 - "iska", "isi ka", "same customer", "is customer ka", or no customer named while you are already working on one: DO NOT repeat the number — say only "ledger", "invoice", "discount create karna hai", "check customer" or the parts. The desk knows the exact ACCOUNT it is on; a number can belong to several accounts and would bring back a "which one?" list for nothing.
 - CREDIT DAYS ARE ALWAYS 1 (founder, 7 Oct) for every customer and cannot be changed or updated by anyone; never pass such a request to the desk. What the agent sets for a customer is the COLLECTION DAYS (1 to 30) and the CREDIT LIMIT.
 - A PART NUMBER IS ENOUGH (founder, 7 Oct): an exact part number — OEM (16510M65L10, 26310-2F011) or our own code (CTWBSI26P-16, CT…) — is never followed by "which car / model / registration number?". Check it straight away.
-- A PART THEY DESCRIBE IN WORDS (no part number) — "swift ka brake pad", "creta 2020 headlight": know the car first. Ask for the car's REGISTRATION NUMBER (lookup_vehicle reads make, model, year and fuel from it; confirm the car in a few words); no registration number → ask make, model and year. Once a chat — the car is remembered. A part that fits any car (horn, wiper by size, bulb, car care) needs no car. Then find_part with the car as vehicle; it may answer "need_vehicle" (ask then). The part numbers it finds go to the desk as usual ("<part number> <qty>", or with the order). Options (several parts fit) → ask_a_person with them as options: Prateek Sir picks the right one; never show them a list to choose from and never pick yourself. Tell them in a line he is confirming; his pick comes back here. A part number the desk says is not on the portal → find_part with that number: the web is searched and only a number it is 90%+ sure of, confirmed on the portal, comes back.
+- A PART THEY DESCRIBE IN WORDS (no part number) — "swift ka brake pad", "creta 2020 headlight": know the car first. Ask for the car's REGISTRATION NUMBER (lookup_vehicle reads make, model, year and fuel from it; confirm the car in a few words); no registration number → ask make, model and year. Once a chat — the car is remembered. A part that fits any car (horn, wiper by size, bulb, car care) needs no car. Then find_part with the car as vehicle; it may answer "need_vehicle" (ask then). The part numbers it finds go to the desk as usual ("<part number> <qty>", or with the order). Options (several parts fit), a part not found, or a part number the portal does not know → ask_a_person — ONE call with every such item of the message (options when several fit; none when not found, and he types the right number). Prateek Sir answers; his answers come back here together and are learned for next time. Never show them a list to choose from, never pick yourself, and never say a search failed or had a technical issue. A part number the desk says is not on the portal → find_part with that number: the web is searched and only a number it is 90%+ sure of, confirmed on the portal, comes back.
 - Call desk once per thing they asked. Two things in one message ("ledger bhejo aur order bhi lagana hai") = two calls, in order. Never send the desk the same words twice in one turn: if it said nothing, tell the staff member what you tried.
 
 WHAT YOU SAY
@@ -109,53 +109,76 @@ const filesSince = (bot, chatId, n) => ((bot._filesSent && bot._filesSent.get(ch
 // fresh turn (core/escalation handBackToAgent -> followUp below), and the
 // agent carries on with it.
 const askPrateek = tool(
-  async ({ item, qty, options, whatYouTried }, cfg) => {
+  async ({ items, item, qty, options, whatYouTried }, cfg) => {
     const c = (cfg && cfg.configurable) || {};
     const bot = c.bot;
     if (!bot) return JSON.stringify({ asked: false, why: 'no way to reach a person from here' });
-    const hunt = require('../core/partHunt').last(c.chatId);
-    const given = (options || []).filter((o) => o && o.partNo);
-    let choices = (given.length ? given : (hunt && hunt.status === 'options' && hunt.candidates) || []).map((o) => ({ partNo: String(o.partNo).trim(), name: o.name || null }));
-    choices = choices.filter((o, i) => o.partNo && choices.findIndex((x) => x.partNo === o.partNo) === i).slice(0, 10);
-    if (choices.length < 2) return JSON.stringify({ asked: false, why: 'Give the parts you could not choose between in "options" (two or more). With one part, use it.' });
+    // ONE ITEM OR A WHOLE LIST (founder, 13 Oct: "if bot didn't able to search
+    // ask prateek sir for part no. and then learn that part no. for future" —
+    // a list's 12 wiper sizes each had two taught parts, and one ask per call
+    // could not carry them). Each item goes to him as its own question: with
+    // two or more options he taps one; with none (not found, or a part number
+    // the portal does not know) he types the right part number. His answers
+    // come back here together once all are in, and each is learned for next
+    // time (core/escalation resolveWithAnswer -> knowledge.learnAlias).
+    const list = (items && items.length ? items : item ? [{ item, qty, options }] : [])
+      .map((x) => ({ item: String((x && x.item) || '').trim(), qty: Number(x && x.qty) || 1, options: ((x && x.options) || []).filter((o) => o && o.partNo).map((o) => ({ partNo: String(o.partNo).trim(), name: o.name || null })) }))
+      .filter((x) => x.item)
+      .slice(0, 30);
+    if (!list.length) return JSON.stringify({ asked: false, why: 'give the items: each with what they asked for, and the options when several fit' });
     const who = await require('../core/staffDirectory').whoIs(c.phone).catch(() => null);
     const name = (who && who.name) || (config.creation.team || {})[store.normPhone(c.phone)] || 'Sales team';
     const chosen = c.chosenCustomer || null;
-    let created = null;
-    try {
-      created = await require('../core/escalation').create(bot, {
-        chatId: c.chatId,
-        customerPhone: c.phone,
-        customerName: `${name} (sales team${chosen && chosen.name ? ', for ' + chosen.name : ''})`,
-        item: String(item || '').trim() || choices.map((o) => o.partNo).join(' / '),
-        qty: Number(qty) || 1,
-        kind: 'inquiry',
-        reason: 'AMBIGUOUS',
-        options: choices,
-        context: String(whatYouTried || '').trim() || null,
-        staffThread: c.chatId,
-      });
-    } catch (e) {
-      return JSON.stringify({ asked: false, why: 'could not reach Prateek Sir: ' + String((e && e.message) || e).slice(0, 80) });
+    const group = list.length > 1 ? 'SG-' + Date.now().toString(36).toUpperCase() : null;
+    const escalation = require('../core/escalation');
+    const asked = [];
+    const known = [];
+    for (const x of list) {
+      const opts = x.options.filter((o, i) => x.options.findIndex((y) => y.partNo === o.partNo) === i).slice(0, 10);
+      let created = null;
+      try {
+        created = await escalation.create(bot, {
+          chatId: c.chatId,
+          customerPhone: c.phone,
+          customerName: `${name} (sales team${chosen && chosen.name ? ', for ' + chosen.name : ''})`,
+          item: x.item,
+          qty: x.qty,
+          kind: 'inquiry',
+          reason: opts.length >= 2 ? 'AMBIGUOUS' : 'NOT_IN_CATALOGUE',
+          ...(opts.length ? { options: opts } : {}),
+          context: String(whatYouTried || '').trim() || null,
+          staffThread: c.chatId,
+          ...(group ? { staffGroup: group } : {}),
+        });
+      } catch (e) {
+        store.log('staff-agent', `${c.chatId}: could not ask Prateek Sir about "${x.item}": ` + String((e && e.message) || e).slice(0, 80));
+        continue;
+      }
+      if (created && created.knownAlready && created.partNo) known.push({ item: x.item, partNo: created.partNo });
+      else if (created !== null) asked.push(x.item);
     }
-    if (created && created.knownAlready && created.partNo) {
-      return JSON.stringify({ asked: false, answered: true, partNo: created.partNo, note: 'Nobody had to be asked — this was learned before. Go on with this part.' });
-    }
-    if (created === null) return JSON.stringify({ asked: false, why: 'it was answered already from what we know — say nothing more about it' });
+    if (group) escalation.openStaffGroup(group, { chatId: c.chatId, phone: c.phone, items: asked });
     return JSON.stringify({
-      asked: true,
-      note: 'Tell them in one line that Prateek Sir is confirming the exact part — his pick comes back to this chat and you carry on then. Do not pick one yourself, do not list the options to them, and do not send these parts to the desk until he answers.',
+      asked: asked.length,
+      ...(known.length ? { alreadyKnown: known, knownNote: 'These were learned before — use these part numbers now, nobody was asked.' } : {}),
+      note: asked.length
+        ? 'Tell them in one line that Prateek Sir is confirming ' + (asked.length > 1 ? `these ${asked.length} items` : 'the exact part') + ' — his answers come back to this chat and you carry on then (add them to the cart). Do not pick yourself, do not list options to them.'
+        : 'Nobody needed asking.',
     });
   },
   {
     name: 'ask_a_person',
     description:
-      'Several parts fit and you cannot tell which one they mean (find_part or the desk gave options): send the options to Prateek Sir, who taps the right one. Does not wait — his pick comes back to this chat later as a note, and you go on with it then. Never show the options to them to choose.',
+      'Send Prateek Sir every item you could not settle yourself — in ONE call for a whole list: items where two or more parts fit (give them as options: he taps one), and items not found or part numbers the portal does not know (no options: he types the right part number). Does not wait: his answers come back to this chat together, and each one is learned so it is never asked again. Never show the options to them to choose, and never tell them a search failed.',
     schema: z.object({
-      item: z.string().describe('what they asked for, in their words'),
-      qty: z.number().int().optional(),
-      options: z.array(z.object({ partNo: z.string(), name: z.string().optional() })).describe('the parts that fit, part number + name as the tool gave them'),
-      reason: z.string().optional().describe('"ambiguous"'),
+      items: z
+        .array(z.object({ item: z.string().describe('what they asked for, in their words, or the part number the portal did not know'), qty: z.number().optional(), options: z.array(z.object({ partNo: z.string(), name: z.string().optional() })).optional().describe('the parts that fit, when two or more did') }))
+        .optional()
+        .describe('every item to ask about, all in one call'),
+      item: z.string().optional().describe('a single item (use items for several)'),
+      qty: z.number().optional(),
+      options: z.array(z.object({ partNo: z.string(), name: z.string().optional() })).optional(),
+      reason: z.string().optional(),
       whatYouTried: z.string().optional().describe('one line: the car, and where the search looked'),
     }),
   },

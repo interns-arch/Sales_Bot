@@ -81,6 +81,7 @@ function snapshot(e) {
     // old template path instead of the agent that asked.
     agentThread: e.agentThread || null,
     staffThread: e.staffThread || null,
+    staffGroup: e.staffGroup || null,
     customerName: e.customerName || null,
     context: e.context || null,
     askedAt: e.askedAt,
@@ -494,7 +495,7 @@ function candidatesFor(item) {
 
 async function create(
   customerBot,
-  { chatId, item, qty, kind, partNo, reason, customerPhone, photo, audio, docName, about, transcript, customerName, context, customerMessageId, agentThread, staffThread, botFailed, options, batchId },
+  { chatId, item, qty, kind, partNo, reason, customerPhone, photo, audio, docName, about, transcript, customerName, context, customerMessageId, agentThread, staffThread, staffGroup, botFailed, options, batchId },
 ) {
   // The gate chain handed this to a person - noted for the shadow log only.
   require('../pipeline/shadow').noteHandoff(reason);
@@ -751,6 +752,7 @@ async function create(
     // answered twice: once by resolveWithAnswer, once by the agent resuming.
     agentThread: agentThread || null,
     staffThread: staffThread || null,
+    staffGroup: staffGroup || null,
     candidates,
     // The parts the bot found and could not choose between (founder, 10 Oct):
     // shown to the helper as buttons to tap, a typed number picks one too.
@@ -1160,6 +1162,16 @@ async function relayWords(e, id, words) {
 }
 
 // Apply a resolved part number for an escalation and answer the customer.
+// A STAFF MEMBER'S LIST OF QUESTIONS (agent/staff ask_a_person, several
+// items at once): each answer is held here until every question of the list
+// is in, then they go back to that chat as ONE note — not a dozen turns.
+// groupId -> { chatId, phone, items: [item], answers: { item: answer }, at }
+const staffGroups = require('./chatState').slot('escalation.staffGroups', { maxAgeMs: 3 * 24 * 60 * 60 * 1000 });
+function openStaffGroup(id, { chatId, phone, items }) {
+  if (!id || !items || !items.length) return;
+  staffGroups.set(id, { chatId, phone, items: items.slice(), answers: {}, at: Date.now() });
+}
+
 // THE SPECIALIST HAS ANSWERED A QUESTION THE AGENT ASKED.
 //
 // The agent stopped mid-conversation waiting for this. His words go back to
@@ -1174,6 +1186,30 @@ async function relayWords(e, id, words) {
 async function handBackToAgent(e, specialistSaid) {
   // A SALES AGENT asked (agent/staff ask_a_person): his pick goes back to
   // that staff chat as a fresh turn, and the staff agent carries on with it.
+  if (e && e.staffThread && e.staffGroup && staffGroups.get(e.staffGroup)) {
+    const g = staffGroups.get(e.staffGroup);
+    g.answers[e.item] = String(specialistSaid || '').trim().slice(0, 300);
+    staffGroups.set(e.staffGroup, g);
+    const left = g.items.filter((it) => g.answers[it] === undefined);
+    store.log('escalate', `#${e.id} answer held for ${e.staffGroup} — ${left.length} of ${g.items.length} still open`);
+    if (left.length) return true;
+    staffGroups.delete(e.staffGroup);
+    try {
+      await require('../agent/staff').followUp({
+        bot: e.customerBot,
+        chatId: g.chatId,
+        phone: g.phone,
+        note:
+          '[Note from the shop, not from the person writing: Prateek Sir has answered every item you asked him about:\n' +
+          g.items.map((it) => `- "${it}": ${g.answers[it]}`).join('\n') +
+          '\nGo on with them for this customer: put the parts he named in the cart (add_to_order, all in one call), say which he said are not available, then show the cart.]',
+      });
+      store.log('escalate', `${e.staffGroup}: all ${g.items.length} answers handed back to the staff agent for ${g.chatId}`);
+    } catch (err) {
+      store.log('escalate', `${e.staffGroup}: staff agent could not take the answers: ` + String((err && err.message) || err).slice(0, 90));
+    }
+    return true;
+  }
   if (e && e.staffThread) {
     try {
       const done = await require('../agent/staff').followUp({
@@ -1296,6 +1332,14 @@ async function resolveWithAnswer(e, chosen, source) {
   // The waiters above are deliberately handled first and never come through
   // here with an agentThread — they are different chats, and the clone that
   // serves them has it cleared.
+  // LEARNED BY MEANING TOO (founder, 13 Oct: "learn that part no. for
+  // future"): an agent's or a staff member's answered question used to teach
+  // only the exact words; "Cartend ka wiper 14 number" next week would not
+  // have found "Cartrend wiper blade 14 inch". The phrase memory gets it as
+  // the held-order path does.
+  if ((e.agentThread || e.staffThread) && teachable && source !== 'memory') {
+    require('./parts').rememberPhrase({ phrase: e.item, partNo: chosen, partName: null, source: source || 'helper' }).catch(() => {});
+  }
   if (await handBackToAgent(e, chosen)) return true;
 
   const asksOnly = asksOnlyFor(e);
@@ -1597,6 +1641,15 @@ async function handleReply(m) {
     await ack(e, `✅ *#${id}* — "${e.partNo || e.item}" not available.${r.left ? ` ${r.left} more question(s) on this order still open.` : ' All answered — the result has gone to ' + prettyPhone(e.customerPhone) + '.'}` + waitingLine());
     return true;
   }
+  // A STAFF MEMBER'S QUESTION: "no" is his answer — it goes back to that
+  // chat (with the rest of its list) and is remembered (13 Oct).
+  if (/^(no|nahi|nhi|not available|na)\b/i.test(answer) && e.staffThread) {
+    if (!RELAY_REASONS.includes(e.reason)) knowledge.markNotCarried(e.partNo || e.item, 'helper');
+    await handBackToAgent(e, 'NOT AVAILABLE — we do not carry it');
+    store.log('escalate', `#${id} helper said NOT available (staff question)`);
+    await ack(e, `✅ *#${id}* — "${e.partNo || e.item}" not available. ${prettyPhone(e.customerPhone)} will be told.` + waitingLine());
+    return true;
+  }
   if (/^(no|nahi|nhi|not available|na)\b/i.test(answer)) {
     await e.customerBot.transport.sendToChat(
       e.chatId,
@@ -1755,6 +1808,7 @@ function windowOpen(phone) {
 }
 
 module.exports = {
+  openStaffGroup,
   helperFor,
   noteInbound,
   ensureWindow,

@@ -64,6 +64,8 @@ WHAT YOU SAY
 - The desk's words are FACTS for you, not your reply. Say it in your own words, short, in Hinglish (founder, 8 Oct: the bot always talks in Hinglish) — unless ALWAYS_HINGLISH=false, then in the staff member's own language. Keep every number exactly as the desk gave it: order numbers, amounts, part numbers, quantities, dates, GST numbers, rule numbers. A price for more than one piece keeps its "/pc" and the line total exactly as the desk gave them ("Rs.1202/pc · 10 pcs = Rs.12,020") — never only the one-piece price beside "x10". Never make up a figure, a status or an order number; never say something was done that the desk did not do.
 - If the desk asked a question, ask it — clearly, one question — and nothing else.
 - A file (a ledger or invoice PDF) has gone to them ONLY when desk returns it in filesSent. "Sending the ledger…" in deskSaid is not a file sent: if filesSent is empty, no file went — give what the desk said instead (the balance, the reason), and never say "bhej diya".
+- A LONG LIST (founder, 13 Oct: a 56-line list lost all but 3 lines). EVERY part number in it goes into ONE add_to_order call — it takes the whole list; EVERY line that names a part in words (a brand item, wiper sizes under one heading: "14 number", "16 number"…) goes into ONE find_parts call. Never one call per line. Then show the whole cart: what went in, partially available, not available, not found, options for Prateek Sir — every line of their list accounted for.
+- NEVER mention tools, limits, steps or the system in a reply ("tool call limit", "system", "process") — say what was done and what is still needed, in plain words.
 - A CUSTOMER'S COLLECTION DAYS changed after the account is open ("Priyanka Motors ke collection days 30 kar do") — change_collection_days: first send:false, show them the customer and now → new, ask "Arun Sir ko approval ke liye bhej dun?"; on their yes the same call with send:true. It is REQUESTED until Arun Sir says OK — never say it is changed. Credit days are always 1 and are not this; the credit limit is not changed here.
 - EVERY PART is written with its part number AND its name as the desk or find_part gives them — "21636P6P00 — Veedol Take Off 4T 20W40 900ml".
 - STOCK: they are our own staff, so give the desk's stock numbers as they are — "stock: 45", "8 stock mein abhi, baaki 12 mangwane padenge — ETA 7 din". When they named a quantity, answer it at once: how many we have now and how many are to come, and when. Never answer "jitne chahiye mil jayenge" without the numbers.
@@ -290,10 +292,10 @@ function build(withOrderTools = false) {
     model: new ChatGoogleGenerativeAI({ model: config.agent.model, apiKey: config.gemini.apiKey, temperature: 0.2, maxRetries: config.agent.modelRetries, callbacks: [require('../core/llmUsage').langchainCallback('staff agent', config.agent.model)] }),
     // Finding a part by its description, the car first (founder, 6 Oct) —
     // the same search the customers' agent uses.
-    tools: [desk, askPrateek, require('./tools/workflows').lookupVehicle, require('./tools/parts').findPart, ...(key ? [...require('./tools/staffOrders').TOOLS, ...require('./tools/staffApprovals').TOOLS] : []), ...require('./tools/learning').LEARN_TOOLS, ...require('./tools/learning').TEACHER_TOOLS, ...require('./tools/creditException').TOOLS, ...require('./tools/collectionDays').TOOLS],
+    tools: [desk, askPrateek, require('./tools/workflows').lookupVehicle, require('./tools/parts').findPart, require('./tools/parts').findParts, ...(key ? [...require('./tools/staffOrders').TOOLS, ...require('./tools/staffApprovals').TOOLS] : []), ...require('./tools/learning').LEARN_TOOLS, ...require('./tools/learning').TEACHER_TOOLS, ...require('./tools/creditException').TOOLS, ...require('./tools/collectionDays').TOOLS],
     systemPrompt: STAFF_SYSTEM + (key ? ORDER_TOOLS_PROMPT : '') + require('./tools/learning').LEARNING_PROMPT,
     checkpointer: builtWith,
-    middleware: [toolCallLimitMiddleware({ runLimit: 6 }), memory.contextMiddleware({ createMiddleware, z })],
+    middleware: [toolCallLimitMiddleware({ runLimit: 15 }), memory.contextMiddleware({ createMiddleware, z })],
   });
   agents.set(key, agent);
   return agent;

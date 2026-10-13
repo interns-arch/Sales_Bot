@@ -45,6 +45,7 @@ const advance = require('./tools/advance');
 
 const TOOLS = [
   parts.findPart,
+  parts.findParts,
   parts.lookupKnownPart,
   parts.searchCatalogueIndex,
   parts.searchPortalCatalogue,

@@ -69,6 +69,7 @@ const REWRITE = [
   'You rewrite one WhatsApp reply of the Cartrends sales assistant that was stopped before sending.',
   'You get JSON: "theyWrote", "toolResults" (the only facts), "stopped" (the reply) and "why" (what was wrong).',
   'Write the reply again in the same language and tone, saying ONLY what the tool results support — what was done, what was found, what is still needed — and nothing that was not done. Keep every number exactly as the tool results give it.',
+  'Never mention tools, limits, checks, steps or "the system": write to a person about their parts and order, in plain words.',
   'Return ONLY JSON: {"reply":"<the new reply>"}.',
 ].join('\n');
 

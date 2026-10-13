@@ -320,7 +320,7 @@ function build(withOrderTools = false) {
     tools: [desk, askPrateek, require('./tools/workflows').lookupVehicle, require('./tools/parts').findPart, require('./tools/parts').findParts, ...(key ? [...require('./tools/staffOrders').TOOLS, ...require('./tools/staffApprovals').TOOLS] : []), ...require('./tools/learning').LEARN_TOOLS, ...require('./tools/learning').TEACHER_TOOLS, ...require('./tools/creditException').TOOLS, ...require('./tools/collectionDays').TOOLS],
     systemPrompt: STAFF_SYSTEM + (key ? ORDER_TOOLS_PROMPT : '') + require('./tools/learning').LEARNING_PROMPT,
     checkpointer: builtWith,
-    middleware: [toolCallLimitMiddleware({ runLimit: 15 }), memory.contextMiddleware({ createMiddleware, z })],
+    middleware: [toolCallLimitMiddleware({ runLimit: STAFF_TOOL_CALLS }), memory.contextMiddleware({ createMiddleware, z })],
   });
   agents.set(key, agent);
   return agent;
@@ -329,7 +329,11 @@ function build(withOrderTools = false) {
 // Graph steps for one staff turn. Each tool call costs the model step, the
 // tool step and the middleware's own (7 Oct, live: 16 ran out after three desk
 // calls — Roshan's three-line list — under a budget of six tool calls).
-const STAFF_STEPS = 6 * 4 + 6;
+// Kept in step with the tool budget (13 Oct, live: the budget went to 15
+// calls and this stayed at 30 — "Recursion limit of 30 reached" for
+// 919953943927, and the desk answered instead).
+const STAFF_TOOL_CALLS = 15;
+const STAFF_STEPS = STAFF_TOOL_CALLS * 4 + 6;
 
 // WHICH STAFF MESSAGES the agent takes. -> true when this one is for it.
 const APPROVAL_WORDS = /^\s*(ok+|okay|okk+|haan|ha+n?|yes|yess|y|no|nahi|nhi|approve[d]?|reject(ed)?|done|theek|thik)\b[\s\S]{0,40}$/i;
@@ -505,7 +509,15 @@ async function handleTurn(bot, m) {
       ...msgs.filter((x) => (x.getType ? x.getType() : '') === 'tool').map((x) => (typeof x.content === 'string' ? x.content : JSON.stringify(x.content || ''))),
       filesSince(bot, m.chatId, filesAtStart).length ? 'files sent this turn: ' + filesSince(bot, m.chatId, filesAtStart).join(', ') : 'no file was sent this turn',
       verifier.earlier(m.chatId) || '',
-    ];
+      // WHAT THE AGENT WAS TOLD BEFORE THE MESSAGE — who is writing (their
+      // name), the work just closed on "Hi", what happened outside the tools.
+      // Facts too (13 Oct, live: "Dinesh ji", "Amit ji", Shubham Kumar's own
+      // name and "Car Place wala kaam band ho gaya" were all stopped as
+      // invented, though the system had said each of them).
+      note ? 'about the person writing: ' + note : '',
+      freshNote ? 'system note: ' + freshNote : '',
+      sinceLastTurn(m) || '',
+    ].filter(Boolean);
     const v = await verifier.check(reply, { theyWrote: m.body, toolResults: facts });
     if (v && !v.ok) {
       store.log('staff-agent', `${m.from}: reply NOT sent — the reply check says: ${v.problem}: "${reply.slice(0, 100)}"`);

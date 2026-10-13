@@ -1333,12 +1333,16 @@ async function resolveWithAnswer(e, chosen, source) {
   // the bot anything.
   const teachable = !['VOICE', 'DOCUMENT', 'NOT_A_PART', 'RATE'].includes(e.reason);
   if (source !== 'memory' && teachable) knowledge.learnAlias(e.item, chosen, source || 'helper');
+  // EVERY ANSWER OF HIS IS LEARNED BY MEANING TOO, whichever way it then goes
+  // (founder, 13 Oct: "all prateek sir reply learn by bot" — #193, answered to
+  // a staff list, was kept by its exact words only, so other wording of the
+  // same part would have reached him again).
+  if (source !== 'memory' && teachable) require('./parts').rememberPhrase({ phrase: e.item, partNo: chosen, partName: null, source: source || 'helper' }).catch(() => {});
 
-  // PART OF A HELD ORDER (core/partBatch): the phrase is learned by meaning
-  // too, and the customer hears nothing until every line is answered — then
-  // the whole order is searched on the portal and said at once.
+  // PART OF A HELD ORDER (core/partBatch): the customer hears nothing until
+  // every line is answered — then the whole order is searched on the portal
+  // and said at once.
   if (e.batchId) {
-    if (teachable && source !== 'memory') require('./parts').rememberPhrase({ phrase: e.item, partNo: chosen, partName: null, source: source || 'helper' }).catch(() => {});
     await require('./partBatch').answered(e.customerBot, e, chosen);
     return true;
   }

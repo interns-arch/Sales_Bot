@@ -317,10 +317,34 @@ const confirmOrder = tool(
       if (hold && hold.overCreditLimit) {
         const r = hold.overCreditLimit;
         const rs = (v) => (v == null ? null : 'Rs.' + Math.round(Number(v)).toLocaleString('en-IN'));
+        // THE CUSTOMER IS TOLD TOO when their agent placed it (founder, 13 Oct:
+        // "if customer order over credit limit then it show to agent/customer").
+        // A customer ordering for themselves hears it in this chat already.
+        // Once per order.
+        const c = (config && config.configurable) || {};
+        const cust = ctxNow.customer || {};
+        const custPhone = String(cust.phone || (cust.raw && (cust.raw.phone || cust.raw.mobile)) || '').replace(/\D/g, '').slice(-10);
+        if (c.staffPlace && bot && bot.transport && custPhone.length === 10 && !order.overLimitToldAt) {
+          order.overLimitToldAt = Date.now();
+          store.save();
+          const custChat = '91' + custPhone + '@cloud';
+          const t = require('../../core/lang').for(custChat);
+          const over = rs(Math.max(0, Number(r.orderValue) - Number(r.available)));
+          const text = t(
+            `Dear ${cust.name || 'customer'}, your new order of ${rs(r.orderValue)} is above the credit free on your account (${rs(r.available)} of ${rs(r.limit)}) by ${over}, so it is on hold. Please clear some of the due, or speak to your sales agent to reduce the order — it goes ahead as soon as it fits. Thank you!`,
+            `${cust.name || 'Namaste'} ji, aapka naya order ${rs(r.orderValue)} ka hai, jo aapke account ke free credit (${rs(r.limit)} mein se ${rs(r.available)}) se ${over} zyada hai, isliye abhi ruka hua hai. Thoda due clear kar dijiye, ya apne sales agent se order chhota karwa lijiye — credit mein aate hi order aage badh jayega. Dhanyawaad!`,
+          );
+          Promise.resolve()
+            .then(() => require('../../core/escalation').ensureWindow(bot.transport, '91' + custPhone, 'Order update — details follow', cust.name || 'Order').catch(() => {}))
+            .then(() => bot.transport.sendToChat(custChat, text))
+            .then((id) => bot.recordOutgoing && bot.recordOutgoing(custChat, id, text))
+            .then(() => store.log('agent', `${order.id}: ${cust.name || custPhone} told the order is over the credit limit`))
+            .catch((e) => store.log('agent', `${order.id}: could not tell the customer it is over the credit limit: ` + String((e && e.message) || e).slice(0, 80)));
+        }
         return JSON.stringify({
           placed: false,
           overCreditLimit: { orderValue: rs(r.orderValue), creditLimit: rs(r.limit), creditFree: rs(r.available), overBy: rs(Math.max(0, Number(r.orderValue) - Number(r.available))) },
-          why: 'NOT placed: the order is bigger than the credit this customer has free. Say it humbly with these figures — order value, credit free, how much it is over. They can pay something in advance or make the order smaller; if they cannot but still want it, ask_credit_exception (Prateek Sir decides). Nothing was sent for approval.',
+          why: 'NOT placed: the order is bigger than the credit this customer has free. Say it humbly with these figures — order value, credit free, how much it is over. They can pay something in advance or make the order smaller; if they cannot but still want it, ask_credit_exception (Prateek Sir decides). Nothing was sent for approval.' + (c.staffPlace && custPhone.length === 10 ? ' The customer has been told the same on their own number.' : ''),
         });
       }
       // A cheque is in but does not cover it all (founder, 29 Sep): the

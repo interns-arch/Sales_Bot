@@ -567,7 +567,17 @@ async function handleTurn(bot, m) {
     .filter((x) => (x.getType ? x.getType() : '') === 'tool')
     .map((x) => (typeof x.content === 'string' ? x.content : JSON.stringify(x.content || '')));
   if (reply && inventedFigure(reply, [...c.run.said, ...toolSaid], m.body)) {
-    store.log('staff-agent', `${m.from}: reply NOT sent — it has a number the desk never gave: "${reply.slice(0, 100)}"`);
+    store.log('staff-agent', `${m.from}: reply NOT sent — it has a number the desk never gave (${inventedFigure(reply, [...c.run.said, ...toolSaid], m.body)}): "${reply.slice(0, 100)}"`);
+    // THE CART WAS ALREADY CHANGED THIS TURN: the desk must not run it again
+    // (13 Oct, live: 2 became 6, 10 became 20) — the cart itself is sent, by
+    // code, from what it holds now.
+    const cartTools = /^(add_to_order|change_quantity|remove_from_order|take_list)$/;
+    const changed = msgs.some((x) => (x.getType ? x.getType() : '') === 'tool' && cartTools.test(String(x.name || '')));
+    const customer = changed ? require('../core/salesOrder').activeCustomer(m.chatId) : null;
+    if (changed && customer) {
+      const text = require('../core/listJob').fullList(m.chatId, customer, { title: 'Cart' });
+      return { handled: true, reply: text, deskCalls: c.run.calls, deskSaid: c.run.said };
+    }
     return { handled: false, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
   }
   // "(no reply)": nothing to say to a reaction taken back or a sticker — handled, nothing sent.
@@ -602,8 +612,13 @@ function inventedFigure(reply, deskSaid, asked) {
   const seen = (String(asked || '') + '\n' + (deskSaid || []).join('\n')).toUpperCase().replace(/[,\s]/g, '');
   const tokens = String(reply).toUpperCase().match(/[A-Z0-9-]*\d[A-Z0-9.,-]*/g) || [];
   for (const raw of tokens) {
-    const tok = raw.replace(/[,]/g, '').replace(/[.-]+$/, '');
+    let tok = raw.replace(/[,]/g, '').replace(/[.-]+$/, '');
     if (!tok) continue;
+    // "x4", "4pcs", "4qty" — a quantity, judged as its number (13 Oct, live:
+    // Shubham's carts were refused over "x2" / "x6" and the old desk answered,
+    // adding the parts a second time).
+    const q = tok.match(/^X(\d+)$/) || tok.match(/^(\d+)(?:PCS?|PIECES?|NOS?|QTY)$/);
+    if (q) tok = q[1];
     if (/^\d+$/.test(tok) && Number(tok) <= 12) continue;
     // "10-digit mobile number", "7 din" — a count of something, not a figure
     // (8 Oct, live: "Customer ka 10-digit mobile number" was refused, and

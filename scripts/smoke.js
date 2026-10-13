@@ -10276,6 +10276,8 @@ async function main() {
     check('"order karna hai National trading company" names the customer', so119.parseOrderFor('order karna hai National trading company').customer === 'National trading company' && !so119.parseOrderFor('order karna hai National trading company').weak);
     check('"order karna hai brake pad" is not taken as a customer', so119.parseOrderFor('order karna hai brake pad').weak === true);
     check('"X ka order karna hai" carries no "karna hai" as parts', so119.parseOrderFor('National trading company ka order karna hai').items === null);
+    check('a cart quantity "x4" from the tool is not an invented figure (13 Oct, Shubham)', require('../src/agent/staff')._inventedFigure('57711M53M02 x4 — 🟡 Partially available — 2 of 4 in stock now', ['{"partNo":"57711M53M02","qty":4}'], '10 piece') === null);
+    check('...but a quantity no tool gave still is', require('../src/agent/staff')._inventedFigure('57711M53M02 x40', ['{"partNo":"57711M53M02","qty":4}'], 'x') === '40');
     check('"Customer ka 10-digit mobile number" is not an invented figure', require('../src/agent/staff')._inventedFigure('Customer ka 10-digit mobile number bhejiye', [], 'x') === null);
     const S119 = '919000000219';
     config.salesTeamNumbers.push(S119);

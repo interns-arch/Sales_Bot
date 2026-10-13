@@ -29,6 +29,7 @@ const FEATURES = [
   { key: 'cheques', label: 'Cheque submission', weight: 1 },
   { key: 'payments', label: 'Payment update', weight: 1 },
   { key: 'mrp', label: 'Wrong MRP report', weight: 1 },
+  { key: 'collectionDays', label: 'Collection days change', weight: 1 },
 ];
 
 const ten = (v) => String(v == null ? '' : v).replace(/\D/g, '').slice(-10);
@@ -165,6 +166,10 @@ function build({ days = 30 } = {}) {
     } else if (kind === 'payment') {
       if (has('rejected')) mark(a, 'payments', 'fail', asked.at, 'not confirmed by accounts');
       else mark(a, 'payments', has('settled') || has('on credit') ? 'done' : 'open', asked.at);
+    } else if (kind === 'collectionDays') {
+      if (has('rejected')) mark(a, 'collectionDays', 'fail', asked.at, 'rejected by Arun Sir');
+      else if (has('failed') && !has('approved')) mark(a, 'collectionDays', 'fail', asked.at, 'portal did not take it');
+      else mark(a, 'collectionDays', has('approved') ? 'done' : 'open', asked.at);
     } else if (kind === 'mrp') {
       mark(a, 'mrp', has('fixed') ? 'done' : 'open', asked.at);
     }

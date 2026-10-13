@@ -1863,6 +1863,26 @@ module.exports = {
     return { ok: Boolean(now && now.id === Number(branchId)), now, response: text.slice(0, 300) };
   },
 
+  // A CUSTOMER'S COLLECTION DAYS, changed after the account is open (core/
+  // collectionDays — only after Arun Sir's OK). The portal's credit-terms
+  // route needs the credit limit and credit days with it: the limit is sent
+  // back as it is now, credit days as 1 (core/creditTerms). Read back after,
+  // so "changed" is only said when the portal holds it.
+  // -> { ok, before, now }
+  async setCollectionDays(accountId, days) {
+    const n = Math.round(Number(days));
+    if (!(n >= 0 && n <= 365)) throw new Error('collection days must be 0 to 365');
+    if (isMock()) return { ok: true, mock: true, before: 15, now: n };
+    const cc = await this.creditControl(accountId);
+    const limit = cc && cc.credit_limit != null ? cc.credit_limit : null;
+    if (limit == null) throw new Error('the portal gave no credit limit for account ' + accountId + ', so its terms were not touched');
+    await api('PUT', '/accounts/credit-limit/customers/' + encodeURIComponent(accountId), { credit_limit: limit, credit_days: require('../core/creditTerms').CREDIT_DAYS, collection_days: n }, true, 'admin');
+    const after = await this.creditControl(accountId).catch(() => null);
+    const now = after && after.collection_days != null ? Number(after.collection_days) : null;
+    store.log('portal', `account ${accountId}: collection days ${cc.collection_days} -> ${n} (portal now ${now})`);
+    return { ok: now === n, before: cc.collection_days != null ? Number(cc.collection_days) : null, now };
+  },
+
   // A customer's details changed on the portal: only the fields sent (name,
   // phone, email, gst_no, address, credit_days, credit_limit, dealer_category).
   async updateCustomer(accountId, fields) {

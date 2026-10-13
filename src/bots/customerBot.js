@@ -173,6 +173,7 @@ const quotable = require('../core/chatState').slot('quotable');
 // it. chatId -> { base, parts: [{ partNo, name }], at }
 const rateOptions = require('../core/chatState').slot('rateOptions');
 const discountSetup = require('../core/discountSetup');
+const collectionDays = require('../core/collectionDays');
 const bulkDiscount = require('../core/bulkDiscount');
 const replyReader = require('../core/replyReader');
 
@@ -977,6 +978,8 @@ class CustomerBot {
       // need not be Sales Heads otherwise; decideDiscount checks who.
       const discountApprover = this.discountApproverNumbers().includes(store.normPhone(m.from));
       if (decision && /^DS[CB]-/.test(decision.requestId) && (discountApprover || customerCreate.isApprover(m.from))) return this.decideDiscount(m, decision, reply, t);
+      // COLLECTION DAYS (13 Oct): Arun Sir decides, as he does discounts.
+      if (decision && /^CLD-/.test(decision.requestId) && discountApprover) return this.decideCollectionDays(m, decision, reply, t);
       // A LOSS BILLING order is decided by its own approver (Prateek Sir);
       // decideOrder checks which kind of order it is and who may decide it.
       const lossApprover = lossBilling.isApprover(m.from);
@@ -986,7 +989,7 @@ class CustomerBot {
         const openD = bareD ? this.openApprovals().filter((id) => this.mayDecide(id, m.from)) : [];
         if (bareD && openD.length === 1) {
           const d = { yes: bareD.yes, requestId: openD[0] };
-          return /^DS[CB]-/.test(d.requestId) ? this.decideDiscount(m, d, reply, t) : this.decideOrder(m, d, reply, t);
+          return /^DS[CB]-/.test(d.requestId) ? this.decideDiscount(m, d, reply, t) : /^CLD-/.test(d.requestId) ? this.decideCollectionDays(m, d, reply, t) : this.decideOrder(m, d, reply, t);
         }
       }
       if (decision && customerCreate.isApprover(m.from)) {
@@ -5313,7 +5316,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   mayDecide(id, phone) {
     const rid = String(id || '').toUpperCase();
     if (/^WA-/.test(rid)) return customerCreate.isAccountApprover(phone, customerCreate.parked(rid) || undefined);
-    if (/^DS[CB]-/.test(rid)) return this.discountApproverNumbers().includes(store.normPhone(phone));
+    if (/^(DS[CB]|CLD)-/.test(rid)) return this.discountApproverNumbers().includes(store.normPhone(phone));
     if (/^ORD-/.test(rid)) {
       const o = store.orders().find((x) => String(x.id).toUpperCase() === rid);
       return o && o.approvalKind === 'loss' ? lossBilling.isApprover(phone) : customerCreate.isApprover(phone);
@@ -5344,6 +5347,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     }
     // A bulk batch is one decision (core/bulkDiscount).
     for (const b of bulkDiscount.open()) ids.push(String(b.id).toUpperCase());
+    // A collection-days change waits for Arun Sir however old (core/collectionDays).
+    for (const r of collectionDays.open()) ids.push(String(r.id).toUpperCase());
     for (const o of store.orders()) if (o.status === 'approval' && fresh(o.approvalAskedAt)) ids.push(String(o.id).toUpperCase());
     return [...new Set(ids)];
   }
@@ -5422,6 +5427,9 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       const r = discountSetup.find(id);
       if (r) await discountSetup.fillPartNames([r]);
       if (r) body = discountSetup.approvalText(r);
+    } else if (/^CLD-/.test(id)) {
+      const r = collectionDays.find(id);
+      if (r) body = collectionDays.approvalText(r);
     }
     if (!body) body = this.approvalLabel(id) + `\n\n*OK ${id}* / *NO ${id}*`;
     const head = t(`Next (${open.length} waiting):`, `Agla (${open.length} pending):`);
@@ -6360,6 +6368,87 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     return own.length ? own : Object.keys(config.creation.approvers || {}).map((p) => store.normPhone(p));
   }
 
+  // A COLLECTION-DAYS CHANGE TO ARUN SIR (founder, 13 Oct), the way a
+  // discount request goes: kept and resent if his window is shut.
+  //   -> { approvers, reached }
+  async collectionDaysToApprover(req) {
+    const to = this.discountApproverNumbers();
+    const names = { ...(config.creation.approvers || {}), ...(config.creation.discountApprovers || {}) };
+    const text = collectionDays.approvalText(req);
+    let reached = 0;
+    for (const phone of to) {
+      try {
+        await escalation.ensureWindow(this.transport, phone, 'Collection days approval coming — details follow').catch(() => {});
+        const id = await this.sendForApproval(phone, text, req.id);
+        deliveryWatch.track(id, { ref: req.id, to: phone, requesterChat: req.chatId || null });
+        customerCreate.noteSummary(id, req.id);
+        reached++;
+      } catch (e) {
+        deliveryWatch.markUndelivered(req.id, phone, String((e && e.message) || e).slice(0, 120));
+        store.log(this.key, `${req.id}: could not send to ${phone}: ` + String((e && e.message) || e).slice(0, 80));
+      }
+    }
+    return { approvers: to.map((p) => names[p] || '+' + p).join(', '), reached };
+  }
+
+  // "OK CLD-7F3K" / "NO CLD-7F3K" from Arun Sir: only his OK writes the new
+  // collection days to the portal; the agent who asked is told either way.
+  async decideCollectionDays(m, decision, reply, t) {
+    const req = collectionDays.find(decision.requestId);
+    if (!req || req.status !== 'pending') return reply(t(`${decision.requestId} not found — it may already be decided.`, `${decision.requestId} nahi mila — shayad pehle hi decide ho chuka hai.`));
+    const me = store.normPhone(m.from);
+    const approvers = this.discountApproverNumbers();
+    const names = { ...(config.creation.approvers || {}), ...(config.creation.discountApprovers || {}) };
+    if (!approvers.includes(me)) return reply(t(`Only ${approvers.map((p) => names[p] || '+' + p).join(', ')} can decide ${req.id}.`, `${req.id} sirf ${approvers.map((p) => names[p] || '+' + p).join(', ')} decide kar sakte hain.`));
+    const who = names[me] || customerCreate.approverName(m.from);
+    deliveryWatch.delivered(req.id, me);
+    const tell = async (en, hi) => {
+      if (!req.chatId) return;
+      const text = lang.for(req.chatId)(en, hi);
+      try {
+        const id = await this.transport.sendToChat(req.chatId, text);
+        this.recordOutgoing(req.chatId, id, text);
+      } catch (_) {
+        /* the decision stands either way */
+      }
+    };
+    if (!decision.yes) {
+      collectionDays.close(req.id, 'rejected', who);
+      approvalLog.record({ kind: 'collectionDays', id: req.id, event: 'rejected', by: who, customer: req.customer, detail: (decision.why || '').slice(0, 120) || null });
+      await tell(
+        `❌ ${who} did not approve ${req.id}: ${req.customer} stays at ${req.oldDays != null ? req.oldDays : 'its current'} collection days${decision.why ? ' — ' + decision.why : ''}.`,
+        `❌ ${who} ne ${req.id} approve nahi kiya: ${req.customer} ke collection days ${req.oldDays != null ? req.oldDays : 'pehle jaise'} hi rahenge${decision.why ? ' — ' + decision.why : ''}.`,
+      );
+      await reply(t(`Rejected ${req.id}. ${req.by || 'The agent'} has been told.`, `${req.id} reject kar diya. ${req.by || 'Agent'} ko bata diya.`));
+      return this.showNextPending(m, t).catch(() => false);
+    }
+    let out = null;
+    let why = null;
+    try {
+      out = await portal.setCollectionDays(req.accountId, req.newDays);
+    } catch (e) {
+      why = String((e && e.message) || e).slice(0, 160);
+    }
+    if (!out || !out.ok) {
+      why = why || `the portal still shows ${out && out.now != null ? out.now : 'something else'}`;
+      approvalLog.record({ kind: 'collectionDays', id: req.id, event: 'failed', by: who, customer: req.customer, detail: why });
+      store.log(this.key, `${req.id}: approved but not changed on the portal: ${why}`);
+      await tell(
+        `${who} approved ${req.id}, but the portal did not take it (${why}). It is still waiting — try again later or ask the portal team.`,
+        `${who} ne ${req.id} approve kar diya, par portal ne change nahi liya (${why}). Request abhi bhi khula hai — baad mein dobara try karenge ya portal team se baat kijiye.`,
+      );
+      return reply(t(`Approved, but the portal did not take it: ${why}. ${req.id} stays open — send OK ${req.id} again to retry.`, `Approve kiya, par portal ne nahi liya: ${why}. ${req.id} khula hai — dobara try ke liye OK ${req.id} bhejiye.`));
+    }
+    collectionDays.close(req.id, 'approved', who);
+    approvalLog.record({ kind: 'collectionDays', id: req.id, event: 'approved', by: who, customer: req.customer, detail: `${out.before != null ? out.before : '—'} → ${out.now} days, set on the portal` });
+    await tell(
+      `✅ ${who} approved ${req.id}: ${req.customer} now has ${out.now} collection days on the portal (was ${out.before != null ? out.before : '—'}).`,
+      `✅ ${who} ne ${req.id} approve kar diya: ${req.customer} ke collection days ab portal pe ${out.now} hain (pehle ${out.before != null ? out.before : '—'} the).`,
+    );
+    await reply(t(`Approved ${req.id}: ${req.customer} is now ${out.now} collection days on the portal.`, `${req.id} approve: ${req.customer} ke collection days ab portal pe ${out.now} hain.`));
+    return this.showNextPending(m, t).catch(() => false);
+  }
+
   // THE REQUEST TO ARUN SIR (founder, 30 Sep). Nothing goes to the portal
   // until he says OK. A request that does not reach him (no 24-hour window)
   // is kept and sent when he writes (resendUndelivered).
@@ -6799,6 +6888,22 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     for (const u of deliveryWatch.allUndelivered()) {
       if (!Object.keys(u.to || {}).includes(p) || String(u.ref).startsWith('notice:')) continue;
       // A DISCOUNT REQUEST that never reached him (30 Sep: Arun Sir approves them).
+      if (/^CLD-/i.test(u.ref)) {
+        const creq = collectionDays.find(u.ref);
+        if (!creq || creq.status !== 'pending') {
+          deliveryWatch.delivered(u.ref, p);
+          continue;
+        }
+        try {
+          const id = await this.sendForApproval(p, t('Waiting for you (it could not be delivered earlier):\n\n', 'Aapke liye ruka hua tha (pehle pahunch nahi paya tha):\n\n') + collectionDays.approvalText(creq), u.ref);
+          deliveryWatch.track(id, { ref: u.ref, to: p, requesterChat: creq.chatId || null });
+          deliveryWatch.delivered(u.ref, p);
+          sent++;
+        } catch (e) {
+          store.log(this.key, `${u.ref}: could not send again to ${p}: ` + String((e && e.message) || e).slice(0, 80));
+        }
+        continue;
+      }
       if (/^DSC-/i.test(u.ref)) {
         const dreq = discountSetup.find(u.ref);
         if (!dreq || dreq.status === 'approved') {
@@ -6864,12 +6969,12 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       dailyResend.set(p, today);
     }
     const sentAt = (id) => {
-      const at = /^WA-/.test(id) ? (customerCreate.parked(id) || {}).at : /^DSB-/.test(id) ? (bulkDiscount.get(id) || {}).at : (discountSetup.find(id) || {}).at;
+      const at = /^WA-/.test(id) ? (customerCreate.parked(id) || {}).at : /^DSB-/.test(id) ? (bulkDiscount.get(id) || {}).at : /^CLD-/.test(id) ? (collectionDays.find(id) || {}).at : (discountSetup.find(id) || {}).at;
       const ms = typeof at === 'number' ? at : Date.parse(at || '');
       return Number.isFinite(ms) ? ms : null;
     };
     const ids = this.openApprovals()
-      .filter((id) => /^(WA|DSC|DSB)-/.test(id) && this.mayDecide(id, p))
+      .filter((id) => /^(WA|DSC|DSB|CLD)-/.test(id) && this.mayDecide(id, p))
       .filter((id) => {
         const ms = sentAt(id);
         return now || (ms && day(ms) !== today);
@@ -6883,7 +6988,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         let msgId = null;
         if (/^DSC-/.test(id)) await discountSetup.fillPartNames([discountSetup.find(id)]);
         else if (/^DSB-/.test(id)) await discountSetup.fillPartNames(bulkDiscount.requestsOf(bulkDiscount.get(id)));
-        if (/^DSC-/.test(id)) msgId = await this.sendForApproval(p, lead + discountSetup.approvalText(discountSetup.find(id)), id);
+        if (/^CLD-/.test(id)) msgId = await this.sendForApproval(p, lead + collectionDays.approvalText(collectionDays.find(id)), id);
+        else if (/^DSC-/.test(id)) msgId = await this.sendForApproval(p, lead + discountSetup.approvalText(discountSetup.find(id)), id);
         else if (/^DSB-/.test(id)) msgId = await this.sendForApproval(p, lead + bulkDiscount.approvalText(bulkDiscount.get(id)), id);
         else {
           const form = customerCreate.parked(id);

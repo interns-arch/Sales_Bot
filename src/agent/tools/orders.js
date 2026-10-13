@@ -306,10 +306,21 @@ const confirmOrder = tool(
     const bot = config && config.configurable && config.configurable.bot;
     const ctxNow = contextFrom(config);
     if (bot && bot.holdForPayment && ctxNow.customer && ctxNow.customer.buyerId) {
-      const hold = await bot.holdForPayment(order, ctxNow.customer).catch((e) => {
+      const hold = await bot.holdForPayment(order, ctxNow.customer, { checkLimit: true }).catch((e) => {
         store.log('agent', 'due check failed: ' + String((e && e.message) || e).slice(0, 90));
         return null;
       });
+      // Nothing owed, but bigger than the credit limit (13 Oct, ORD-1195):
+      // not punched — the figures, and what they can do.
+      if (hold && hold.overCreditLimit) {
+        const r = hold.overCreditLimit;
+        const rs = (v) => (v == null ? null : 'Rs.' + Math.round(Number(v)).toLocaleString('en-IN'));
+        return JSON.stringify({
+          placed: false,
+          overCreditLimit: { orderValue: rs(r.orderValue), creditLimit: rs(r.limit), creditFree: rs(r.available), overBy: rs(Math.max(0, Number(r.orderValue) - Number(r.available))) },
+          why: 'NOT placed: the order is bigger than the credit this customer has free. Say it humbly with these figures — order value, credit free, how much it is over. They can pay something in advance or make the order smaller; if they cannot but still want it, ask_credit_exception (Prateek Sir decides). Nothing was sent for approval.',
+        });
+      }
       // A cheque is in but does not cover it all (founder, 29 Sep): the
       // total, the cheque and what is still to pay, all three said.
       if (hold && hold.chequeAmount > 0) {
@@ -424,6 +435,17 @@ const confirmOrder = tool(
     // Sir's OK before it is punched. Cost, margin and loss are ours alone.
     if (res && res.loss) {
       const sent = bot && bot.requestOrderApproval ? await bot.requestOrderApproval(order, { loss: res.loss }).catch(() => 0) : 0;
+      // The portal's CREDIT CONTROL blocks it (13 Oct, ORD-1195): the credit
+      // position, and what they can do — not a final check.
+      const cb = order.creditBlocked;
+      if (!sent && cb && Date.now() - cb.at < 5 * 60 * 1000) {
+        const rs = (v) => (v == null ? null : 'Rs.' + Math.round(Number(v)).toLocaleString('en-IN'));
+        return JSON.stringify({
+          placed: false,
+          overCreditLimit: { orderValue: rs(cb.orderValue), creditLimit: rs(cb.limit), creditFree: rs(cb.free), overBy: cb.free != null ? rs(Math.max(0, cb.orderValue - Number(cb.free))) : null, overdue: Number(cb.overdue) > 0 ? rs(cb.overdue) : null, portalReasons: cb.reasons },
+          why: 'NOT placed: the Dealer Portal\'s credit control blocks this order for this customer. Say it humbly with these figures — order value, credit free, how much it is over (and any overdue). Ask them to pay the due, or make the order smaller. If they cannot pay but still want it, ask_credit_exception (Prateek Sir decides). Nothing was sent for approval.',
+        });
+      }
       if (!sent) return JSON.stringify({ placed: false, why: 'the order could not be sent for its final check', askAPerson: true });
       // The Dealer Portal saw no loss and placed it (core/lossPortal).
       if (order.lossPortalPlaced && order.soNumber) return JSON.stringify({ placed: true, orderNumber: order.soNumber });

@@ -7190,6 +7190,22 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         order.chequeCovered = { owed: due.owed, chequeAmount: due.chequeAmount, cheques: due.cheques };
         store.log(this.key, `${order.id}: ${customer.name} owes ${payments.money(due.owed)} in Odoo, covered by cheque(s) of ${payments.money(due.chequeAmount)} - not held`);
       }
+      // NOTHING OWED, BUT THE ORDER IS BIGGER THAN THE CREDIT LIMIT (13 Oct,
+      // ORD-1195: Rs.1,95,840 against a nil due went to the portal, which
+      // refused it on credit control). Asked for by the agent's order tool
+      // only (opts.checkLimit): the order desk reads any answer as a hold.
+      if (opts.checkLimit) {
+        const value = (order.lines || []).reduce((s, l) => {
+          if (l.source === 'unidentified' || l.source === 'unknown' || l.source === 'unavailable') return s;
+          const qty = Math.min(Number(l.qty) || 0, Number(l.available) > 0 ? Number(l.available) : Number(l.qty) || 0);
+          return s + qty * (Number(l.rate) || Number(l.price) || Number(l.mrp) || 0);
+        }, 0);
+        const room = await payments.creditRoom(customer, value).catch(() => null);
+        if (room && !room.ok && room.why === 'limit') {
+          store.log(this.key, `${order.id}: nothing owed, but the order (${payments.money(room.orderValue)}) is over the credit free (${payments.money(room.available)} of ${payments.money(room.limit)}) - not punched`);
+          return { overCreditLimit: room };
+        }
+      }
       return null;
     }
     // ROOM ON CREDIT (founder, 7 Oct): something is due, but this order fits in
@@ -7724,6 +7740,25 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         return 1;
       }
       if (lp.sent) return 1;
+      // THE PORTAL'S CREDIT CONTROL SAID NO, not its loss check (founder, 13
+      // Oct, ORD-1195 ARIHANT MARKETING: ₹1,95,840 over the credit limit —
+      // the refusal was taken for "loss billing not taken" and Prateek Sir
+      // got a WhatsApp loss approval his OK could never punch). No approval
+      // is asked: the agent hears the credit position and what can be done.
+      if (/credit control|CREDIT_LIMIT|CREDIT_DAYS|credit_days_blocked|credit limit/i.test(String(lp.why || ''))) {
+        const cc = await portal.creditControl(pc.buyerId).catch(() => null);
+        order.creditBlocked = {
+          at: Date.now(),
+          reasons: (cc && cc.block_reasons) || [],
+          limit: cc ? cc.credit_limit : null,
+          free: cc ? cc.available_credit_after_pdc : null,
+          overdue: cc ? cc.uncovered_overdue_amount : null,
+          orderValue: Math.round(total),
+        };
+        store.save();
+        store.log(this.key, `${order.id}: credit control blocks it on the portal (${(order.creditBlocked.reasons || []).join(', ') || 'credit'}) — no loss approval asked; the agent is told`);
+        return 0;
+      }
       store.log(this.key, `${order.id}: loss billing not taken by the portal (${lp.why}) — asking on WhatsApp instead`);
     }
     // LOSS BILLING (founder, 30 Sep): the lines below our cost, to Prateek Sir

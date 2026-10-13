@@ -8834,6 +8834,18 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
           if (got.status === 'found') {
             const again = await availability.resolve([{ ...lines[i], item: got.candidates[0].partNo, requested: askedAs(i) }], ctx).catch(() => null);
             if (again && again[0] && again[0].source !== 'unidentified') resolved[i] = again[0];
+            // What Prateek Sir taught has no stock, and an alternative of the
+            // same name does: that one goes in its place (13 Oct).
+            if (again && again[0] && !(Number(again[0].available) > 0) && got.candidates.length > 1) {
+              for (const alt of got.candidates.slice(1, 4)) {
+                const a = await availability.resolve([{ ...lines[i], item: alt.partNo, requested: askedAs(i) }], ctx).catch(() => null);
+                if (a && a[0] && Number(a[0].available) > 0) {
+                  store.log(this.key, `"${askedAs(i)}": ${got.candidates[0].partNo} has no stock — ${alt.partNo} (in stock) used instead`);
+                  resolved[i] = a[0];
+                  break;
+                }
+              }
+            }
           } else {
             choices.push({ asked: askedAs(i), total: got.candidates.length, top: got.candidates.slice(0, 6).map((c) => ({ partNo: c.partNo, name: c.name })), qty: l.qty, ref: l.ref, key: l.key });
             resolved[i] = null;

@@ -568,6 +568,17 @@ function start(bots) {
   });
   // Every open approval (accounts, discounts) sent again to an approver now —
   // Arun Sir by default (founder, 12 Oct).
+  // The open part questions of one customer or asker, to Prateek Sir again,
+  // grouped ({ match: "Anil Auto Spare" }) — core/escalation.resendOpen.
+  app.post('/api/escalations/resend', express.json({ limit: '4kb' }), async (req, res) => {
+    try {
+      const match = req.body && req.body.match;
+      if (!match) return res.status(400).json({ error: 'match required' });
+      res.json(await require('../core/escalation').resendOpen(bots.customer, match));
+    } catch (e) {
+      res.status(500).json({ ok: false, error: e.message });
+    }
+  });
   app.post('/api/approvals/resend', async (req, res) => {
     try {
       const to = (req.body && req.body.to) || Object.keys((config.creation && config.creation.discountApprovers) || {})[0];

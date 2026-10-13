@@ -1556,6 +1556,25 @@ async function askGroup(customerBot, ids, { who = null, showWho = false } = {}) 
   return wamid;
 }
 
+// THE OPEN QUESTIONS OF ONE CUSTOMER OR ASKER, SENT AGAIN (founder, 13 Oct:
+// "resend current part confirmation to prateek sir for anil auto spares").
+// Every open question whose asker, item or message mentions `match`, in
+// groups of ten. -> { sent, ids }
+async function resendOpen(customerBot, match) {
+  const want = String(match || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  if (!want) return { sent: 0, ids: [] };
+  const words = want.split(' ').filter((w) => w.length > 2);
+  const hay = (e) => [e.customerName, e.item, e.context, e.chatId].map((x) => String(x || '').toLowerCase()).join(' ');
+  const open = [...pending.values()].filter((e) => words.every((w) => hay(e).includes(w))).sort((a, b) => a.id - b.id);
+  let sent = 0;
+  for (let i = 0; i < open.length; i += 10) {
+    const ids = open.slice(i, i + 10).map((e) => e.id);
+    if (await askGroup(customerBot || anyBot, ids, { who: `${match} — sent again`, showWho: true })) sent += ids.length;
+  }
+  store.log('escalate', `resent ${sent} open question(s) matching "${match}": ${open.map((e) => '#' + e.id).join(', ')}`);
+  return { sent, ids: open.map((e) => e.id) };
+}
+
 // "1b 2a 3 no" / "1-2, 2-1" / "2 16510M65L10" against the group he was
 // sent (swiped onto, or the last one) -> [{ id, answer }], or null.
 function readGroupReply(m) {
@@ -1935,6 +1954,7 @@ module.exports = {
   hasPending,
   handleReply,
   askGroup,
+  resendOpen,
   _readGroupReply: readGroupReply,
   // exported so the timeout path can be exercised without waiting five minutes
   _testTimeout: onTimeout,

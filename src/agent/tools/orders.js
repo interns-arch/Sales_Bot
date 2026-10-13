@@ -254,6 +254,8 @@ async function askEta(config, order, left, so) {
 // ---- the slow punch's outcome, sent to the chat when it lands
 const SLOW = Symbol('slow');
 const SLOW_MS = Math.max(15000, Number(process.env.PUNCH_SLOW_MS) || 45000);
+// Portal refusals already sent to the admins: order|reason (once each).
+const refusalsTold = new Set();
 
 // The order on the portal made in the last few minutes for this customer, or
 // null: a punch that timed out may still have made it (12 Oct, live: 2160).
@@ -395,7 +397,35 @@ const confirmOrder = tool(
       res = await Promise.race([punching, new Promise((r) => setTimeout(() => r(SLOW), SLOW_MS))]);
     } catch (e) {
       store.log('agent', 'confirm failed: ' + String((e && e.message) || e).slice(0, 90));
-      return JSON.stringify({ placed: false, error: 'the order could not be placed', askAPerson: true });
+      // THE PORTAL'S OWN REASON, SAID AS IT IS (13 Oct, live: Friends Motors
+      // "Customer dealer mapping is ambiguous", Acko "no Odoo state" — the
+      // agents heard "technical dikkat" and "Prateek Sir ko bhej raha hoon",
+      // which nobody had). The admins are told once per order and reason.
+      const d = e && e.body && (e.body.detail !== undefined ? e.body.detail : e.body);
+      const said = String((d && (d.message || d.detail)) || (typeof d === 'string' ? d : '') || (e && e.message) || '').slice(0, 300);
+      if (!said) return JSON.stringify({ placed: false, error: 'the order could not be placed', askAPerson: true });
+      const cfgC = (config && config.configurable) || {};
+      const asker = cfgC.phone || ctxNow.phone || null;
+      const staff = asker ? require('../../core/salesOrder').isSalesPerson(asker) : false;
+      const key = order.id + '|' + said.slice(0, 80);
+      if (!refusalsTold.has(key)) {
+        refusalsTold.add(key);
+        const bot = cfgC.bot;
+        const pcN = order.portalCustomer || {};
+        const note = `⚠️ *Portal refused ${order.id}* — ${pcN.name || 'customer'}${pcN.buyerId ? ' (account ' + pcN.buyerId + ')' : ''}${asker ? ', by +' + asker : ''}\nPortal said: "${said}"\nNothing was placed. Fix it on the portal; the order is kept — the agent can confirm it again after.`;
+        for (const p of require('../../config').adminNumbers || []) {
+          if (bot && bot.transport) await bot.transport.sendText(p, note).catch(() => null);
+        }
+      }
+      return JSON.stringify({
+        placed: false,
+        portalRefused: true,
+        portalSaid: said,
+        orderKept: true,
+        why: staff
+          ? 'The dealer portal refused the order and placed nothing. Tell them in plain words what the portal said (portalSaid) and what it means — e.g. "the account has two dealer records", "the customer has no state in Odoo", "credit control is blocking it" — that the admins have been told and the cart is kept, so they can confirm again once it is fixed. Never call it a technical issue, never say someone is checking.'
+          : 'The order could not be placed this minute because something on the customer\'s account needs our team; our team has been told and the cart is kept. Say that warmly in one or two lines, without the portal\'s words. It is NOT placed.',
+      });
     }
     if (res === SLOW) {
       const bot = config && config.configurable && config.configurable.bot;

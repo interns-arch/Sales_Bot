@@ -132,6 +132,7 @@ const askPrateek = tool(
     const group = list.length > 1 || fromList ? 'SG-' + Date.now().toString(36).toUpperCase() : null;
     const escalation = require('../core/escalation');
     const asked = [];
+    const askedIds = [];
     const known = [];
     for (const x of list) {
       const opts = x.options.filter((o, i) => x.options.findIndex((y) => y.partNo === o.partNo) === i).slice(0, 10);
@@ -149,6 +150,8 @@ const askPrateek = tool(
           context: String(whatYouTried || '').trim() || null,
           staffThread: c.chatId,
           ...(group ? { staffGroup: group } : {}),
+          // Two or more: kept, and asked in ONE message (escalation.askGroup).
+          quiet: list.length > 1,
         });
       } catch (e) {
         store.log('staff-agent', `${c.chatId}: could not ask Prateek Sir about "${x.item}": ` + String((e && e.message) || e).slice(0, 80));
@@ -156,8 +159,11 @@ const askPrateek = tool(
       }
       if (created && created.knownAlready && created.partNo) known.push({ item: x.item, partNo: created.partNo });
       else if (created !== null) asked.push(x.item);
+      if (typeof created === 'number') askedIds.push(created);
     }
     if (group) escalation.openStaffGroup(group, { chatId: c.chatId, phone: c.phone, items: asked, source: fromList ? 'take_list' : null });
+    // Every question of this list in ONE message to Prateek Sir (13 Oct).
+    if (list.length > 1 && askedIds.length) await escalation.askGroup(bot, askedIds, { who: `${name}${chosen && chosen.name ? ' for ' + chosen.name : ''}` }).catch((e) => store.log('staff-agent', 'grouped question not sent: ' + String((e && e.message) || e).slice(0, 80)));
     return JSON.stringify({
       asked: asked.length,
       ...(known.length ? { alreadyKnown: known, knownNote: 'These were learned before — use these part numbers now, nobody was asked.' } : {}),

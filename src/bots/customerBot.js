@@ -9070,6 +9070,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
             customerName: m.profileName || null,
             context: (m.body || '').slice(0, 400),
             batchId,
+            // Two or more on one order: kept, and asked in ONE message (escalation.askGroup).
+            quiet: unsure.length > 1,
           })
           .catch((e) => {
             store.log(this.key, `"${u.asked}": could not ask Prateek Sir: ${String((e && e.message) || e).slice(0, 80)}`);
@@ -9081,6 +9083,12 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         }
       }
       require('../core/partBatch').drop(batchId);
+      // Every question of this order in ONE message to Prateek Sir (13 Oct,
+      // live: 26 questions in 35 seconds from one list, none answered).
+      if (unsure.length > 1) {
+        const ids = Object.keys((require('../core/partBatch').get(batchId) || {}).waiting || {}).map(Number).filter(Boolean);
+        if (ids.length) await escalation.askGroup(this, ids, { who: (ctx && ctx.name) || m.profileName || null }).catch((e) => store.log(this.key, 'grouped question not sent: ' + String((e && e.message) || e).slice(0, 80)));
+      }
       if (sent.length) {
         store.log(this.key, `${sent.length} line(s) sent to Prateek Sir to choose: ${sent.join(', ').slice(0, 160)}`);
         return reply(

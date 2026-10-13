@@ -10404,24 +10404,19 @@ async function main() {
     try {
       // Founder, 10 Oct: a line the bot cannot decide goes to Prateek Sir with
       // its options to tap — "Prateek only" — and his pick is carted and learned.
-      const choicesSent = [];
-      const sendChoicesWas = customer.transport.sendChoices.bind(customer.transport);
-      customer.transport.sendChoices = async (to, text, choices) => (choicesSent.push({ to: store.normPhone(to), text, choices }), sendChoicesWas(to, text, choices));
+      // Founder, 13 Oct: two or more unclear lines of one order go to him in
+      // ONE message (26 questions in 35 seconds had flooded him), answered in
+      // one reply — "1b 2 no"; the order waits for all of it.
       const a = await say('12911M74L00 8\n76G-Disc Rotor 2\n12620M86J20 1');
-      check('the list says the unclear lines went to Prateek Sir', /12911M74L00/.test(a) && /Prateek Sir/.test(a) && /76G-Disc Rotor x2/.test(a) && !/❓ \*1\/2/.test(a), a);
-      const asks = choicesSent.filter((o) => o.to === store.normPhone(config.escalationNumber) && o.text.includes('_"76G-Disc Rotor"_'));
-      const ask = asks[asks.length - 1];
-      check('...as a question with a numbered button for each option', ask && ask.choices.length === 2 && ask.choices[0].title === '1. 55311M76G31' && /^#\d+ 55311M76G21$/.test(ask.choices[1].id), ask && ask.choices);
+      check('the list says the unclear lines went to Prateek Sir', /Prateek Sir/.test(a) && /76G-Disc Rotor x2/.test(a) && /12620M86J20/.test(a), a);
+      const toHim = customer.transport.outbox.filter((o) => o.to === store.normPhone(config.escalationNumber) || o.to === config.escalationNumber);
+      const grouped = toHim.filter((o) => /parts to confirm/.test(o.text || ''));
+      check('...as ONE message to him with both lines and their options', grouped.length === 1 && /76G-Disc Rotor/.test(grouped[0].text) && /12620M86J20/.test(grouped[0].text) && /a\) 55311M76G31/.test(grouped[0].text) && /b\) 55311M76G21/.test(grouped[0].text) && !toHim.some((o) => o.choices), JSON.stringify(toHim.map((o) => (o.text || '').slice(0, 60))));
       customer.transport.outbox.length = 0;
-      await customer.transport.injectIncoming({ from: config.escalationNumber, chatId: 'sim-' + config.escalationNumber, isGroup: false, body: ask.choices[1].id, buttonId: ask.choices[1].id, mediaType: 'interactive' });
-      check('one answer is not enough — nothing is said to them yet', !orders.findDraft('sim-' + P) || !orders.findDraft('sim-' + P).lines.some((l) => l.partNo === '55311M76G21'));
-      const ask2 = choicesSent.filter((o) => o.text.includes('_"12620M86J20"_')).pop();
-      const id2 = (ask2.text.match(/\*#(\d+)\*/) || [])[1];
-      customer.transport.outbox.length = 0;
-      await customer.transport.injectIncoming({ from: config.escalationNumber, chatId: 'sim-' + config.escalationNumber, isGroup: false, body: '#' + id2 + ' no', mediaType: 'chat' });
+      await customer.transport.injectIncoming({ from: config.escalationNumber, chatId: 'sim-' + config.escalationNumber, isGroup: false, body: '1b 2 no', mediaType: 'chat' });
       const result = customer.transport.outbox.filter((o) => o.to === 'sim-' + P || o.to === P).map((o) => o.text || '').join('\n');
       const d = orders.findDraft('sim-' + P);
-      check('his last answer brings the whole order, searched again: his pick in the cart', d && d.lines.some((l) => l.partNo === '55311M76G21') && d.lines.some((l) => l.partNo === '12911M74L00'), JSON.stringify(d && d.lines.map((l) => l.partNo)));
+      check('his one reply "1b 2 no" brings the whole order, searched again: his pick in the cart', d && d.lines.some((l) => l.partNo === '55311M76G21') && d.lines.some((l) => l.partNo === '12911M74L00'), JSON.stringify(d && d.lines.map((l) => l.partNo)));
       check('...said in their chat with what he said is not available', /55311M76G21/.test(result) && /Not available|Available nahi/.test(result) && /12620M86J20/.test(result), result);
       check('...and is learned for next time', knowledge.lookupAlias('76G-Disc Rotor') === '55311M76G21');
       check('the one-by-one queue is not used any more', !cq.get('sim-' + P));

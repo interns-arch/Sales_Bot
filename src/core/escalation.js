@@ -495,7 +495,7 @@ function candidatesFor(item) {
 
 async function create(
   customerBot,
-  { chatId, item, qty, kind, partNo, reason, customerPhone, photo, audio, docName, about, transcript, customerName, context, customerMessageId, agentThread, staffThread, staffGroup, botFailed, options, batchId },
+  { chatId, item, qty, kind, partNo, reason, customerPhone, photo, audio, docName, about, transcript, customerName, context, customerMessageId, agentThread, staffThread, staffGroup, botFailed, options, batchId, quiet },
 ) {
   // The gate chain handed this to a person - noted for the shadow log only.
   require('../pipeline/shadow').noteHandoff(reason);
@@ -766,6 +766,16 @@ async function create(
   persist();
 
   const msg = composeAsk(e);
+
+  // ONE OF SEVERAL ON THE SAME ORDER (13 Oct): kept, and asked in one
+  // message with the others (askGroup) instead of a message each.
+  if (quiet) {
+    e.sentTo = store.normPhone(helperFor(e));
+    e.grouped = true;
+    persist();
+    store.log('escalate', `E${id} kept for a grouped question ("${item}")`);
+    return id;
+  }
 
   const sender = pickSender(customerBot);
   if (!sender) {
@@ -1509,6 +1519,72 @@ async function closeSiblings(family) {
 }
 
 // Reply from the helper number (registered on every transport, claims first).
+// SEVERAL LINES OF ONE ORDER, ONE MESSAGE (founder, 13 Oct: Prateek Sir got
+// 26 questions in 35 seconds from one list, and answered none). The lines
+// are numbered 1..n with their options a, b, c; he answers them all in one
+// reply — "1b 2a 3 no", "1-2, 2-1", a part number for any — and each answer
+// goes through the question's own path (checked, carted, learned).
+const groups = require('./chatState').slot('escalation.groups', { maxAgeMs: 3 * 24 * 60 * 60 * 1000 }); // key -> { ids, at }
+const LETTERS = "abcdefghij";
+async function askGroup(customerBot, ids, { who = null } = {}) {
+  const es = ids.map((id) => pending.get(id)).filter(Boolean);
+  if (!es.length) return null;
+  const sender = pickSender(customerBot);
+  if (!sender) return null;
+  const to = helperFor(es[0]);
+  const clean = (n) => String(n || "").replace(/\s*#\S+\s*$/, "").split("|").map((x) => x.trim()).filter(Boolean).join(" | ").slice(0, 45);
+  const body = es
+    .map((e, i) => {
+      const opts = (e.options || []).map((o, k) => `   ${LETTERS[k]}) ${o.partNo}${o.name ? " — " + clean(o.name) : ""}`).join("\n");
+      return `*${i + 1}.* "${e.item}"${e.qty > 1 ? " ×" + e.qty : ""}  _(#${e.id})_\n${opts || "   (nothing close — type the part no.)"}`;
+    })
+    .join("\n\n");
+  const text =
+    `📋 *${es.length} parts to confirm* — ${who || prettyPhone(es[0].customerPhone)}\n\n${body}\n\n` +
+    `*Reply in one message:* number + letter for each — e.g. *1b 2a 3 no* — or the part no. (*2 16510M65L10*). Lines you skip stay open.`;
+  await ensureWindow(sender, to);
+  const wamid = await sender.sendText(to, text);
+  const g = { ids: es.map((e) => e.id), at: Date.now(), to: store.normPhone(to) };
+  if (wamid) groups.set("msg:" + wamid, g);
+  groups.set("last:" + store.normPhone(to), g);
+  for (const e of es) {
+    e.wamid = wamid || e.wamid;
+    track(e, "asked", { to: store.normPhone(to), detail: "grouped with " + (es.length - 1) + " other(s)" });
+  }
+  persist();
+  store.log("escalate", `${es.length} question(s) sent to ${to} as one message: ${es.map((e) => "#" + e.id).join(", ")}`);
+  return wamid;
+}
+
+// "1b 2a 3 no" / "1-2, 2-1" / "2 16510M65L10" against the group he was
+// sent (swiped onto, or the last one) -> [{ id, answer }], or null.
+function readGroupReply(m) {
+  const g = (m.contextId && groups.get("msg:" + m.contextId)) || groups.get("last:" + store.normPhone(m.from));
+  if (!g || !g.ids || g.ids.length < 2) return null;
+  const open = g.ids.filter((id) => pending.has(id));
+  if (!open.length) return null;
+  const text = String(m.body || "").trim();
+  const out = [];
+  const re = /(?:^|[\s,;])(\d{1,2})\s*[-:.)]?\s*([a-j](?![a-z0-9])|\d{1,2}(?![0-9a-z])|no|nahi|nhi|(?=[A-Za-z0-9-]*[0-9])[A-Za-z0-9][A-Za-z0-9-]{4,})/gi;
+  let mt;
+  while ((mt = re.exec(text))) {
+    const pos = Number(mt[1]);
+    const id = g.ids[pos - 1];
+    if (!id || !pending.has(id)) continue;
+    const e = pending.get(id);
+    let ans = mt[2];
+    const letter = /^[a-j]$/i.test(ans) ? LETTERS.indexOf(ans.toLowerCase()) : -1;
+    const num = /^\d{1,2}$/.test(ans) ? Number(ans) - 1 : -1;
+    const pick = letter >= 0 ? letter : num;
+    if (pick >= 0) {
+      if (!(e.options || [])[pick]) continue;
+      ans = e.options[pick].partNo;
+    }
+    out.push({ id, answer: ans });
+  }
+  return out.length ? out : null;
+}
+
 async function handleReply(m) {
   if (m.isGroup || !helperNumbers().includes(store.normPhone(m.from))) return false;
 
@@ -1531,6 +1607,17 @@ async function handleReply(m) {
   if (require('./customerCreate').readDecision(String(m.body || '').trim())) return false;
   // His Done / Reject on an order over the credit limit (core/creditException).
   if (/\bCRX-\d+\b/i.test(String(m.body || ''))) return false;
+
+  // HIS ANSWER TO A GROUP OF QUESTIONS (askGroup): each one through the
+  // usual path, as if he had written "#<id> <answer>".
+  if (!m._groupPart) {
+    const parts = readGroupReply(m);
+    if (parts) {
+      store.log('escalate', `group reply from ${m.from}: ${parts.map((p) => '#' + p.id + ' ' + p.answer).join(', ')}`);
+      for (const p of parts) await handleReply({ ...m, body: `#${p.id} ${p.answer}`, contextId: null, buttonId: null, _groupPart: true }).catch((err) => store.log('escalate', `#${p.id} group answer failed: ${String((err && err.message) || err).slice(0, 80)}`));
+      return true;
+    }
+  }
 
   const text = (m.body || '').trim();
 
@@ -1826,6 +1913,8 @@ module.exports = {
   create,
   hasPending,
   handleReply,
+  askGroup,
+  _readGroupReply: readGroupReply,
   // exported so the timeout path can be exercised without waiting five minutes
   _testTimeout: onTimeout,
   _rehydrate: rehydrate,

@@ -526,6 +526,32 @@ async function customerCard(row, t) {
     .positionOf(full.id)
     .catch(() => null);
   const left = pos && pos.cheques.length ? pos.afterCheques : full.balance;
+  // WHETHER IT HOLDS AN ORDER IS THE PORTAL'S CALL (founder, 13 Oct: "if
+  // customer pdc is clear then why bot say due balance. bot check due balance
+  // from dealer portal" — Anil Auto Spare Part: ₹9,670.70 invoiced, not yet
+  // dispatched, credit control clear, and the card said "settle before a new
+  // order"). The portal's credit control says allowed or blocked, and why;
+  // an amount owed is only "to settle" when it blocks.
+  const cc = await portal.creditControl(full.id).catch(() => null);
+  const dueLine = (() => {
+    if (left == null && !cc) return null;
+    const owed = left != null ? Number(left) : Number(cc.net_receivable_amount) || 0;
+    if (!(owed >= 1)) return t('Due balance: nil (settled)', 'Due balance: nil (settle hai)');
+    if (!cc) return t(`Outstanding: ${money(owed)} (credit control could not be checked just now)`, `Outstanding: ${money(owed)} (credit control abhi check nahi ho paya)`);
+    const notDispatched = Number(cc.undispatched_invoiced_amount) || 0;
+    const overdue = Number(cc.uncovered_overdue_amount) || 0;
+    const free = cc.available_credit_after_pdc != null ? money(cc.available_credit_after_pdc) : null;
+    const parts = [`Outstanding: ${money(owed)}`];
+    if (notDispatched >= 1) parts.push(t(`${money(notDispatched)} invoiced, not dispatched yet — not due`, `${money(notDispatched)} bill bana, abhi dispatch nahi — due nahi`));
+    if (overdue >= 1) parts.push(t(`overdue ${money(overdue)}`, `overdue ${money(overdue)}`));
+    if (cc.allowed === false) {
+      const why = (cc.block_reasons || []).map((r) => (typeof r === 'string' ? r : r.message || r.reason || r.code || '')).filter(Boolean).join('; ');
+      parts.push(t(`credit control: BLOCKED${why ? ' (' + why + ')' : ''} — to be settled before a new order`, `credit control: BLOCKED${why ? ' (' + why + ')' : ''} — naye order se pehle settle karna hai`));
+    } else {
+      parts.push(t(`credit control: clear — new orders can go${free ? ' (credit free ' + free + ')' : ''}`, `credit control: clear — naya order ja sakta hai${free ? ' (credit free ' + free + ')' : ''}`));
+    }
+    return parts.join(' · ');
+  })();
   const lines = [
     `*${full.name}*`,
     full.phone || full.mobile ? 'Phone: ' + (full.phone || full.mobile) : null,
@@ -534,12 +560,9 @@ async function customerCard(row, t) {
     full.person ? 'Contact: ' + full.person : null,
     agentOf(full) ? 'Agent: ' + agentOf(full) : null,
     full.credit_limit != null ? 'Credit: ' + creditLine(money, full.credit_limit, await collectionDaysOf(full.id, full)) : null,
-    // What they owe — Odoo's receivable, as the portal reads it live.
-    left != null
-      ? Number(left) >= 1
-        ? t('Due balance: ', 'Due balance: ') + money(left) + t(' (to be settled before a new order)', ' (naye order se pehle settle karna hai)')
-        : t('Due balance: nil (settled)', 'Due balance: nil (settle hai)')
-      : null,
+    // What they owe — Odoo's receivable, as the portal reads it live — and
+    // whether the portal's credit control lets a new order through.
+    dueLine,
     pos && pos.cheques.length
       ? t(`Cheques received, not in Odoo yet: ${money(pos.chequeAmount)} (Odoo shows ${money(pos.owed)} due)`, `Cheque mile, Odoo mein abhi nahi: ${money(pos.chequeAmount)} (Odoo mein ${money(pos.owed)} due)`) +
         '\n' +

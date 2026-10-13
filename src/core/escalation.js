@@ -1526,7 +1526,7 @@ async function closeSiblings(family) {
 // goes through the question's own path (checked, carted, learned).
 const groups = require('./chatState').slot('escalation.groups', { maxAgeMs: 3 * 24 * 60 * 60 * 1000 }); // key -> { ids, at }
 const LETTERS = "abcdefghij";
-async function askGroup(customerBot, ids, { who = null } = {}) {
+async function askGroup(customerBot, ids, { who = null, showWho = false } = {}) {
   const es = ids.map((id) => pending.get(id)).filter(Boolean);
   if (!es.length) return null;
   const sender = pickSender(customerBot);
@@ -1536,7 +1536,7 @@ async function askGroup(customerBot, ids, { who = null } = {}) {
   const body = es
     .map((e, i) => {
       const opts = (e.options || []).map((o, k) => `   ${LETTERS[k]}) ${o.partNo}${o.name ? " — " + clean(o.name) : ""}`).join("\n");
-      return `*${i + 1}.* "${e.item}"${e.qty > 1 ? " ×" + e.qty : ""}  _(#${e.id})_\n${opts || "   (nothing close — type the part no.)"}`;
+      return `*${i + 1}.* "${e.item}"${e.qty > 1 ? " ×" + e.qty : ""}${showWho ? " — " + (e.customerName || prettyPhone(e.customerPhone)) : ""}  _(#${e.id})_\n${opts || "   (nothing close — type the part no.)"}`;
     })
     .join("\n\n");
   const text =
@@ -1582,6 +1582,11 @@ function readGroupReply(m) {
     }
     out.push({ id, answer: ans });
   }
+  // AN ANSWER LIST, NOT A SENTENCE WITH NUMBERS IN IT ("Cartrends wiper
+  // blade - 12 inch is CTWBSI26P-12INCH, 14 inch is …" read as "#2 0"):
+  // what is left once the answers are taken out must be next to nothing.
+  const rest = text.replace(re, ' ').replace(/[\s,;.:\-]+/g, ' ').trim();
+  if (rest.split(' ').filter((w) => w.length > 2).length > 2) return null;
   return out.length ? out : null;
 }
 
@@ -1620,6 +1625,22 @@ async function handleReply(m) {
   }
 
   const text = (m.body || '').trim();
+
+  // WHAT IS WAITING FOR HIM, WHEN HE WRITES (founder, 13 Oct: 58 questions
+  // open, one answered all day; his "Hello" got "kis customer ka kaam hai?").
+  // A greeting, "pending" or "next" while questions wait: the ten oldest in
+  // ONE message, each with who asked (askGroup), answered in one reply
+  // ("1b 2a 3 no"); the next ten the next time he writes.
+  const greeting = text.split(/\s+/).length <= 3 && /^(hi+|hello+|helo|hey|namaste|namaskar|good\s*(morning|afternoon|evening))\b/i.test(text);
+  if ((greeting || /^(pending|waiting|list|next|aur|baaki|baki|more|\?)$/i.test(text)) && !m.contextId) {
+    const mineOpen = [...pending.values()].filter((p) => !p.sentTo || p.sentTo === store.normPhone(m.from)).sort((a, b) => a.id - b.id);
+    if (mineOpen.length && anyBot) {
+      const ten = mineOpen.slice(0, 10).map((p) => p.id);
+      await askGroup(anyBot, ten, { who: `waiting for you (${mineOpen.length} open${mineOpen.length > 10 ? ', oldest 10 here' : ''})`, showWho: true });
+      store.log('escalate', `${m.from} wrote "${text.slice(0, 20)}": ${ten.length} of ${mineOpen.length} open question(s) put in front of him`);
+      return true;
+    }
+  }
 
   // "pending" / "?" — what is still open. Answered even when nothing is, so a
   // quiet day gives a clear answer instead of silence.

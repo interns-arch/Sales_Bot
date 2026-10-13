@@ -451,7 +451,11 @@ const isRepairNote = (m) => (m.getType ? m.getType() : '') === 'human' && textOf
 // run only when that check cannot be made. Everyone else: the patterns.
 // -> the same shape as firstViolation.
 async function checkReply(reply, messages, who) {
-  if (reply && require('../core/agentic').customerDecides(who.phone)) {
+  // EVERY CUSTOMER REPLY (founder, 13 Oct: "agent only reply 100% confirm
+  // reply, never say false thing") — no longer only the numbers on the
+  // agentic trial. Passing it, the reply still goes through the patterns
+  // below: two nets, not one.
+  if (reply) {
     let start = 0;
     for (let i = messages.length - 1; i >= 0; i--) {
       if ((messages[i].getType ? messages[i].getType() : '') === 'human' && !isRepairNote(messages[i])) {
@@ -460,9 +464,8 @@ async function checkReply(reply, messages, who) {
       }
     }
     const tools = messages.slice(start).filter((x) => (x.getType ? x.getType() : '') === 'tool').map(textOf);
-    const v = await require('./verifier').check(reply, { theyWrote: messages[start] ? textOf(messages[start]) : '', toolResults: [...tools, memory.cartNote(who.chatId) || ''] });
-    if (v && v.ok) return null;
-    if (v) return { kind: 'ai_check', log: 'the reply check says: ' + v.problem, lesson: v.problem, fix: `${v.problem} — say only what the tools did and gave` };
+    const v = await require('./verifier').check(reply, { theyWrote: messages[start] ? textOf(messages[start]) : '', toolResults: [...tools, memory.cartNote(who.chatId) || '', require('./verifier').earlier(who.chatId) || ''] });
+    if (v && !v.ok) return { kind: 'ai_check', log: 'the reply check says: ' + v.problem, lesson: v.problem, fix: `${v.problem} — say only what the tools did and gave` };
   }
   return firstViolation(reply, messages, who.chatId);
 }

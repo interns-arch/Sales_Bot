@@ -463,27 +463,32 @@ async function handleTurn(bot, m) {
     reply = reply.trim();
   }
   store.log('staff-agent', `${m.from} ${Date.now() - started}ms, ${c.run.calls} desk call(s)`);
-  // THE AI REPLY CHECK (founder, 9 Oct: "AI checks replies"), for the staff
-  // on the agentic path: a second model call checks the reply against what
-  // the tools and the desk said this turn (agent/verifier). Stopped → written
-  // again from the same facts with no tools, and checked once more. The
-  // patterns below run only when the check cannot be made.
-  if (reply && orderToolsFor(m.from)) {
+  // THE AI REPLY CHECK ON EVERY STAFF REPLY (founder, 9 Oct: "AI checks
+  // replies"; 13 Oct: "agent only reply 100% confirm reply, never say false
+  // thing" — after "collection days 30 set ho gaye" was written three times
+  // with nothing set). A second model call checks the reply against what the
+  // tools and the desk said this turn (agent/verifier). Stopped → written
+  // again from the same facts with no tools, and checked once more; failing
+  // that, nothing of it is sent. The patterns below run AFTER it as well — a
+  // second net, not a replacement.
+  if (reply) {
     const verifier = require('./verifier');
     const facts = [
       ...c.run.said,
       ...msgs.filter((x) => (x.getType ? x.getType() : '') === 'tool').map((x) => (typeof x.content === 'string' ? x.content : JSON.stringify(x.content || ''))),
       filesSince(bot, m.chatId, filesAtStart).length ? 'files sent this turn: ' + filesSince(bot, m.chatId, filesAtStart).join(', ') : 'no file was sent this turn',
+      verifier.earlier(m.chatId) || '',
     ];
     const v = await verifier.check(reply, { theyWrote: m.body, toolResults: facts });
-    if (v && v.ok) return { handled: true, reply, deskCalls: c.run.calls, deskSaid: c.run.said };
-    if (v) {
+    if (v && !v.ok) {
       store.log('staff-agent', `${m.from}: reply NOT sent — the reply check says: ${v.problem}: "${reply.slice(0, 100)}"`);
       const again = await verifier.rewrite(reply, v.problem, { theyWrote: m.body, toolResults: facts });
       const v2 = again ? await verifier.check(again, { theyWrote: m.body, toolResults: facts }) : null;
-      if (again && v2 && v2.ok) return { handled: true, reply: again, deskCalls: c.run.calls, deskSaid: c.run.said };
-      store.log('staff-agent', `${m.from}: the rewrite did not pass either — not sent`);
-      return { handled: false, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
+      if (!(again && v2 && v2.ok)) {
+        store.log('staff-agent', `${m.from}: the rewrite did not pass either — not sent`);
+        return { handled: false, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
+      }
+      reply = again;
     }
   }
   // "Ledger bhej diya" with no file sent this turn is a thing that did not

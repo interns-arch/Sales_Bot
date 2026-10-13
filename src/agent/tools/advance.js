@@ -54,7 +54,8 @@ const etaOffer = tool(
           note: 'The advance order is opened with our purchase team under this ref. The vendor confirms each part\'s MRP and days, which come to this chat for their OK; then it is booked for delivery. Tell them that, with the ref — do not say it is dispatched or delivered.',
         });
       }
-      if (a && a.booked) return JSON.stringify({ booked: true, advanceOrderNo: a.orderNo, note: 'Booked as an advance order. Tell them the number.' });
+      if (a && a.booked) return JSON.stringify({ booked: true, advanceOrderNo: a.orderNo, ...offerFacts(a.offer), note: 'Booked on the dealer portal as an advance order. Tell them the order number, the parts and the expected date (etaDateWords); they are sent as soon as they arrive.' });
+      if (a && a.bookingFailed) return JSON.stringify({ bookingPending: true, note: 'The portal did not take it just now; the Sales Head has the parts to book by hand. Say the team will confirm shortly — do NOT say it is booked.' });
       return JSON.stringify({ bookingPending: true, note: 'It could not be opened just now; the team has been told. Say the team will confirm shortly — do NOT say it is booked.' });
     }
     if (!o) return JSON.stringify({ open: false, note: 'no ETA offer or ETA question is waiting for this customer — nothing to accept or decline' });

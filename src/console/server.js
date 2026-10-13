@@ -263,6 +263,33 @@ function mountDashboard(app) {
     res.json({ ok: true, ...withCounts(salesAgents().list()) });
   });
 
+  // ---- DOWNLOADS from the dashboard (founder, 13 Oct): a new customer's
+  // shop photo, and the SO PDF of a punched order.
+  app.get('/api/dashboard/shop-photo/:id', guard, (req, res) => {
+    const id = String(req.params.id || '').toUpperCase();
+    const ev = require('../core/approvalLog').forId(id);
+    const asked = (ev || []).find((e) => e.event === 'requested') || {};
+    const got = require('../core/shopPhotos').find({ id, phone: asked.phone, agentPhone: asked.agentPhone, requestedAt: asked.at });
+    if (!got) return res.status(404).json({ error: 'No shop photo is kept for ' + id + '.' });
+    const name = String(asked.customer || id).replace(/[^A-Za-z0-9 _.-]+/g, '').trim().slice(0, 60) || id;
+    res.set('Content-Type', got.mime);
+    res.set('Content-Disposition', `attachment; filename="${name} - shop photo${require('path').extname(got.file)}"`);
+    res.sendFile(got.file);
+  });
+  app.get('/api/dashboard/order-pdf/:portalOrder', guard, async (req, res) => {
+    const id = String(req.params.portalOrder || '').replace(/\D/g, '');
+    if (!id) return res.status(400).json({ error: 'a portal order number is needed' });
+    try {
+      const pdf = await portalApi().soPdf(id);
+      if (!pdf) return res.status(404).json({ error: 'Odoo has no SO PDF for order ' + id + ' yet — the portal makes it a little after the punch.' });
+      res.set('Content-Type', 'application/pdf');
+      res.set('Content-Disposition', `attachment; filename="Order ${id} - SO ${pdf.name}.pdf"`);
+      res.send(pdf.buffer);
+    } catch (e) {
+      res.status(502).json({ error: 'the portal did not give the PDF: ' + String((e && e.message) || e).slice(0, 120) });
+    }
+  });
+
   app.get('/api/dashboard', async (req, res) => {
     const key = String(req.query.key || req.get('x-dashboard-key') || '');
     if (!config.dashboardKey) return res.status(503).json({ error: 'DASHBOARD_KEY is not set on the server' });

@@ -178,6 +178,44 @@ const Steps = ({ steps }) => (
 );
 
 // [label, value] pairs shown when a row is opened; blanks are left out.
+// A FILE FROM THE DASHBOARD (founder, 13 Oct: the shop photo, the order PDF):
+// fetched with the dashboard key, then saved — a plain link cannot carry it.
+async function downloadFile(url, fallbackName) {
+  let key = '';
+  try { key = localStorage.getItem('dashKey') || ''; } catch { /* no storage */ }
+  const r = await fetch(url, { credentials: 'same-origin', headers: key ? { 'x-dashboard-key': key } : {} });
+  if (!r.ok) {
+    const j = await r.json().catch(() => ({}));
+    alert(j.error || 'Could not download (HTTP ' + r.status + ').');
+    return;
+  }
+  const cd = r.headers.get('Content-Disposition') || '';
+  const name = (cd.match(/filename="([^"]+)"/) || [])[1] || fallbackName;
+  const blob = await r.blob();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+
+function Actions({ children }) {
+  return <div className="mt-3 flex flex-wrap gap-2">{children}</div>;
+}
+function ActionButton({ onClick, href, children }) {
+  const cls = 'inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium hover:bg-muted cursor-pointer';
+  return href
+    ? <a className={cls} href={href} target="_blank" rel="noreferrer">{children}</a>
+    : <button type="button" className={cls} onClick={(e) => { e.stopPropagation(); onClick(); }}>{children}</button>;
+}
+
+// "28.6129, 77.2295" -> a Google Maps link to that pin.
+const mapsUrl = (loc) => {
+  const m = String(loc || '').match(/(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/);
+  return m ? `https://www.google.com/maps?q=${m[1]},${m[2]}` : null;
+};
+
 export function Details({ pairs, children }) {
   const shown = pairs.filter(([, v]) => v !== null && v !== undefined && v !== '');
   return (
@@ -232,7 +270,14 @@ export const TABS = {
           ['Opened by', c.openedBy], ['Approved by', c.approvedBy], ['Rejected by', c.rejectedBy], ['Decided', when(c.decidedAt)],
           ['Tez ERP', c.tezStatus], ['Made on Tez ERP by', c.tezCreatedBy], ['Made on Tez ERP', c.tezCreatedAt ? when(c.tezCreatedAt) : null], ['Note', c.note],
         ]}
-      />
+      >
+        {c.hasPhoto || mapsUrl(c.location) ? (
+          <Actions>
+            {c.hasPhoto ? <ActionButton onClick={() => downloadFile('/api/dashboard/shop-photo/' + encodeURIComponent(c.id), (c.customer || c.id) + ' - shop photo.jpg')}>⬇ Download shop photo</ActionButton> : null}
+            {mapsUrl(c.location) ? <ActionButton href={mapsUrl(c.location)}>📍 Shop location on Google Maps</ActionButton> : null}
+          </Actions>
+        ) : null}
+      </Details>
     ),
   },
   orders: {
@@ -260,7 +305,15 @@ export const TABS = {
           ['Dispatch', o.portal && [o.portal.dispatch, o.portal.dispatchedAt ? when(o.portal.dispatchedAt) : ''].filter(Boolean).join(' · ')], ['Odoo SO', o.portal && o.portal.odooSo],
           ['Portal total', o.portal && o.portal.total != null ? rs(o.portal.total) : null], ['Discount on the portal', o.portal && o.portal.discount],
         ]}
-      />
+      >
+        {o.portalOrder ? (
+          <Actions>
+            {String(o.portalOrder).split('/').map((n) => n.trim()).filter(Boolean).map((n) => (
+              <ActionButton key={n} onClick={() => downloadFile('/api/dashboard/order-pdf/' + encodeURIComponent(n), 'Order ' + n + '.pdf')}>⬇ Order PDF — {n}</ActionButton>
+            ))}
+          </Actions>
+        ) : null}
+      </Details>
     ),
   },
   discounts: {

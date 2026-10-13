@@ -1102,6 +1102,7 @@ function escalate(form, why, t) {
   delete form.answers._firm;
   form.answers.gstVerified = false;
   form.answers.requestId = 'WA-' + Date.now().toString(36).toUpperCase();
+  if (form._photo) require('./shopPhotos').save(form.answers.requestId, form._photo, form.answers.shopPhoto && form.answers.shopPhoto.mime);
   form.answers.kind = 'gst-review';
   form.answers.gstProblem = why;
   Object.assign(form.answers, commercialDefaults(form));
@@ -1396,6 +1397,8 @@ function advance(form, t) {
   // Every field is in. The commercial terms join it here, from config.
   Object.assign(form.answers, commercialDefaults(form), { kind: 'customer' });
   form.answers.requestId = 'WA-' + Date.now().toString(36).toUpperCase();
+  // The shop photo, kept for good under the request's id (core/shopPhotos).
+  if (form._photo) require('./shopPhotos').save(form.answers.requestId, form._photo, form.answers.shopPhoto && form.answers.shopPhoto.mime);
   open.set(form.chatId, form);
   store.log('create', `${form.chatId}: form complete — ${form.answers.name} (${form.answers.requestId})`);
   return { reply: null, done: true, form };

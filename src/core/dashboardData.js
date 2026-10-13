@@ -61,6 +61,7 @@ function customers(events) {
       dob: facts.dob || null,
       bank: facts.bank || null,
       location: facts.location || null,
+      agentPhone: facts.agentPhone || null,
       homeBranch:
         facts.homeBranch ||
         (facts.address ? require('./dataEntryRequests').branchName(require('./dataEntryRequests').branchFor({ address: facts.address })) : null),
@@ -74,6 +75,8 @@ function customers(events) {
       tezCreatedAt: tez ? tez.at : null,
       tezStatus: tez ? 'on Tez ERP' : done ? 'not on Tez ERP yet' : null,
     });
+    // THE SHOP PHOTO, if kept (core/shopPhotos) — the dashboard offers it.
+    out[out.length - 1].hasPhoto = require('./shopPhotos').has(out[out.length - 1]);
     // WAITING, AND THE APPROVER NEVER GOT IT (founder, 29 Sep): Arun Sir had
     // not written to the bot for 24 hours, so WhatsApp refused the request.
     // It goes to him again the moment he writes (customerBot.resendUndelivered).

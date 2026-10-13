@@ -316,13 +316,13 @@ const takeList = tool(
     return JSON.stringify({
       started: true,
       lines: r.lines,
-      note: `Tell them in ONE short line that you are checking all ${r.lines} lines and the complete list (part number, name, stock, price) will come here in a few minutes. Say nothing about any part yet, and send nothing else — the list itself is sent separately.`,
+      note: `Tell them in ONE short line that you are checking all ${r.lines} lines and the complete list (part number, name, stock, price) comes here once every part is found and checked. Say nothing about any part yet, and send nothing else — the list itself is sent separately.`,
     });
   },
   {
     name: 'take_list',
     description:
-      'A LONG LIST of parts from the customer (10 or more lines — part numbers and/or parts named in words). Starts the whole check and returns at once: every part number goes in the cart, every named item is searched, what is found goes in the cart, and whatever is still unsettled goes to Prateek Sir. The complete list (part number, name, stock, price) is sent to the chat by itself, and again, final, once Prateek Sir has answered. Never take such a list line by line.',
+      'A LONG LIST of parts from the customer (10 or more lines — part numbers and/or parts named in words). Starts the whole check and returns at once: every part number goes in the cart, every named item is searched, what is found goes in the cart, and whatever is still unsettled goes to Prateek Sir. The complete list (part number, name, stock, price) is sent to the chat by itself only once every part is settled — after Prateek Sir has answered, when he was asked. Never take such a list line by line.',
     schema: z.object({
       items: z.array(z.object({ text: z.string().describe('the part number as written, or the item in words with its brand and size'), qty: z.number().optional() })).describe('every line of their list, one entry per part'),
     }),

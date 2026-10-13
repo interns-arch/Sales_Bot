@@ -232,7 +232,15 @@ async function run(bot, job) {
   // 5. the complete list
   if (job.step === 'list') {
     const items = (job.withPrateek || []).map((x) => `${x}${(job.qty || {})[x] > 1 ? ' ×' + job.qty[x] : ''}`);
-    await sendList(bot, job, { withPrateek: items, unreadable: job.unreadable || [], received: job.received || job.list.length, title: items.length ? 'List checked' : 'Complete list' });
+    // ONE LIST, ONLY WHEN EVERY PART IS SETTLED (founder, 13 Oct: "in
+    // background find all the part until or unless bot do all search and find
+    // all the part"). Parts with Prateek Sir: a one-line note now, and the
+    // complete list once he has answered them all (finish()).
+    if (items.length) {
+      const n = job.received || job.list.length;
+      await say(bot, job.chatId, `⏳ ${n} lines checked — ${items.length} part${items.length === 1 ? ' is' : 's are'} being confirmed by Prateek Sir. The complete list comes here once every part is settled.`);
+      job.waitingSince = Date.now();
+    } else await sendList(bot, job, { unreadable: job.unreadable || [], received: job.received || job.list.length, title: 'Complete list' });
     job.step = items.length ? 'waiting' : 'done';
     save();
     if (job.step === 'done') jobs.delete(job.chatId);
@@ -295,7 +303,7 @@ async function finish({ bot, chatId, phone, items, answers }) {
     else add.push({ partNumber: pn[0].toUpperCase(), qty: Number(((job && job.qty) || {})[it]) || 1 });
   }
   if (add.length) await cart().addToOrder.invoke({ items: add, confirmed: true }, cfg).catch(() => null);
-  await sendList(bot, job || { chatId, customer, list: [], received: (items || []).length }, { notAvailable, title: 'Final list' });
+  await sendList(bot, job || { chatId, customer, list: [], received: (items || []).length }, { notAvailable, unreadable: (job && job.unreadable) || [], received: (job && job.received) || null, title: 'Complete list' });
   if (job) jobs.delete(chatId);
   store.log('list', `${chatId}: final list sent — ${add.length} from Prateek Sir, ${notAvailable.length} not available`);
 }
@@ -314,7 +322,28 @@ function resume(bot) {
     run(bot, job).catch((e) => store.log('list', `${chatId}: resumed list stopped: ` + String((e && e.message) || e).slice(0, 120)));
   }
   if (n) store.log('list', `${n} list check(s) resumed after the restart`);
+  if (!resume.timer) {
+    resume.timer = setInterval(() => overdue(bot).catch(() => {}), 15 * 60 * 1000);
+    if (resume.timer.unref) resume.timer.unref();
+  }
   return n;
 }
 
-module.exports = { readList, start, finish, resume, fullList, excelOf, looksLikeNumber, _jobs: jobs, _run: run };
+// PRATEEK SIR HAS NOT ANSWERED IN 4 HOURS: the list so far goes out, the
+// open parts marked as still with him, so nobody waits blind; his answers
+// still bring the complete list after.
+const OVERDUE_MS = 4 * 60 * 60 * 1000;
+async function overdue(bot) {
+  let n = 0;
+  for (const [, job] of [...jobs.entries()]) {
+    if (!job || job.step !== 'waiting' || job.lateSent || Date.now() - (job.waitingSince || job.startedAt || 0) < OVERDUE_MS) continue;
+    job.lateSent = Date.now();
+    jobs.set(job.chatId, job);
+    const items = (job.withPrateek || []).map((x) => `${x}${(job.qty || {})[x] > 1 ? ' ×' + job.qty[x] : ''}`);
+    await sendList(bot, job, { withPrateek: items, unreadable: job.unreadable || [], received: job.received || job.list.length, title: 'List so far' }).catch(() => {});
+    n++;
+  }
+  return n;
+}
+
+module.exports = { readList, start, finish, resume, overdue, fullList, excelOf, looksLikeNumber, _jobs: jobs, _run: run };

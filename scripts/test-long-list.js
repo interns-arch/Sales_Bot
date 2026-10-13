@@ -104,21 +104,28 @@ const raw = shubham + '\n' + extra + '\n16510M65L10 5 pcs';
   check('...Prateek Sir gets the unsettled ones as ONE list (wipers with options, the flush, the unknown number)', created.length === 6 && created.every((a) => a.quiet && a.staffGroup) && created.some((a) => a.item === '22400M75T00') && askedGroup && askedGroup.length === 6 && group && group.source === 'take_list', created.map((a) => a.item));
   // phase 4: a progress line, then the list, then the Excel copy
   check('phase 4: a long list gets a progress line after the part numbers', /part numbers? checked/.test(sent[0] || ''), sent[0]);
-  const list = sent.find((x) => /List checked|Complete list/.test(x)) || '';
-  check('...the complete list says how many lines came in and where they went', /125 lines received/.test(list) && /in the cart/.test(list) && /with Prateek Sir/.test(list), list.slice(0, 300));
-  check('...and names each part with its stock', /\*17000M10K00\* — Part 17000M10K00/.test(list) && /(in stock|partially available|not available)/.test(list));
-
-  check('phase 4: a big list also comes as an Excel file, every cart line a row', docs.length === 1 && /\.xlsx$/.test(docs[0].name) && (() => { const XLSX = require('xlsx'); const rows = XLSX.utils.sheet_to_json(XLSX.read(docs[0].buf).Sheets.List); return rows.length >= draft.lines.length && rows.some((x) => x['Part No'] === '17000M10K00' && x.Status); })(), docs.map((d) => d.name));
+  // ONE LIST, ONLY WHEN EVERY PART IS SETTLED: while Prateek Sir has parts,
+  // a one-line note and no list
+  check('while parts are with Prateek Sir: one note, no list yet', sent.some((x) => /6 parts are being confirmed by Prateek Sir/.test(x)) && !sent.some((x) => /Complete list|List checked/.test(x)) && docs.length === 0, sent.map((x) => x.slice(0, 80)));
   const listJob = require('../src/core/listJob');
   check('phase 5: the job is saved, waiting for Prateek Sir', (listJob._jobs.get('917355374975@cloud') || {}).step === 'waiting');
 
-  // ---- the final list, once Prateek Sir has answered everything
+  // ---- the complete list, once Prateek Sir has answered everything
   sent.length = 0;
   docs.length = 0;
   const answers = Object.fromEntries(group.items.map((it, i) => [it, i === 0 ? 'not available' : 'CTWB-A']));
   await listJob.finish({ bot, chatId: group.chatId, phone: group.phone, items: group.items, answers });
-  check('the final list goes out once he answers, with the "not available" one named', /Final list/.test(sent[0] || '') && /Not available \(Prateek Sir\)/.test(sent[0] || '') && docs.length === 1, (sent[0] || '').slice(0, 200));
+  const list = sent[0] || '';
+  check('the complete list goes out once he answers — every line accounted for', /Complete list/.test(list) && /125 lines received/.test(list) && /in the cart/.test(list) && /Not available \(Prateek Sir\)/.test(list) && !/with Prateek Sir/.test(list), list.slice(0, 300));
+  check('...and names each part with its stock', /\*17000M10K00\* — Part 17000M10K00/.test(list) && /(in stock|partially available|not available)/.test(list));
+  check('phase 4: a big list also comes as an Excel file, every cart line a row', docs.length === 1 && /\.xlsx$/.test(docs[0].name) && (() => { const XLSX = require('xlsx'); const rows = XLSX.utils.sheet_to_json(XLSX.read(docs[0].buf).Sheets.List); return rows.length >= draft.lines.length && rows.some((x) => x['Part No'] === '17000M10K00' && x.Status); })(), docs.map((d) => d.name));
   check('...and the job is closed', !listJob._jobs.get('917355374975@cloud'));
+
+  // ---- Prateek Sir silent for 4 hours: the list so far goes out once
+  sent.length = 0;
+  listJob._jobs.set('919999900009@cloud', { chatId: '919999900009@cloud', customer: { buyerId: 1, name: 'Late Motors' }, list: [{ text: 'x', qty: 1 }], received: 1, withPrateek: ['Horn'], step: 'waiting', waitingSince: Date.now() - 5 * 3600000, startedAt: Date.now() - 5 * 3600000 });
+  check('Prateek Sir silent 4 hours: the list so far goes out, once', (await listJob.overdue(bot)) === 1 && /List so far/.test(sent[0] || '') && (await listJob.overdue(bot)) === 0);
+  listJob._jobs.delete('919999900009@cloud');
 
   // ---- phase 5: a restart in the middle picks up at the batch it stopped at
   const chat2 = '919999900001@cloud';
@@ -143,7 +150,7 @@ const raw = shubham + '\n' + extra + '\n16510M65L10 5 pcs';
   await new Promise((x) => setTimeout(x, 500));
   check("phase 6: a customer's list runs the same way — read from the message, all lines", cr.started === true && cr.lines === 125 && batches.reduce((a, n) => a + n, 0) >= 110, cr);
   check("...its unsettled items go to Prateek Sir under the customer's name", created.length === 6 && created.every((a) => a.customerName === 'Customer Self Motors' && a.chatId === chat3), created.map((a) => a.customerName));
-  check("...and the complete list comes to the customer's chat", sent.some((x) => /Customer Self Motors/.test(x) && /125 lines received/.test(x)));
+  check("...and the customer is told the list comes once every part is settled", sent.some((x) => /being confirmed by Prateek Sir/.test(x)));
   const nc = JSON.parse(await custTakeList.invoke({ items: [{ text: 'a' }, { text: 'b' }, { text: 'c' }] }, { configurable: { chatId: '91777@cloud', bot, customer: null } }));
   check('...a number with no portal account is not started', Boolean(nc.error));
 

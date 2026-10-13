@@ -144,13 +144,13 @@ const takeList = tool(
     return JSON.stringify({
       started: true,
       lines: n,
-      note: `Tell them in ONE short line that you are checking all ${n} lines for ${customer.name || 'the customer'} and the complete list (part number, name, stock, price) will come here in a few minutes. Say nothing about any part yet, and send nothing else — the list itself is sent separately.`,
+      note: `Tell them in ONE short line that you are checking all ${n} lines for ${customer.name || 'the customer'} and the complete list (part number, name, stock, price) comes here once every part is found and checked. Say nothing about any part yet, and send nothing else — the list itself is sent separately.`,
     });
   },
   {
     name: 'take_list',
     description:
-      'A LIST of parts for the chosen customer (3 or more lines — part numbers and/or parts named in words). Starts the whole check and returns at once: every part number goes in the cart, every named item is searched (our catalogue, the portal, then the web), what is found goes in the cart, and whatever is still unsettled goes to Prateek Sir. The complete list (part number, name, stock, price) is then sent to the chat by itself, and again, final, once Prateek Sir has answered. Never take a list line by line.',
+      'A LIST of parts for the chosen customer (3 or more lines — part numbers and/or parts named in words). Starts the whole check and returns at once: every part number goes in the cart, every named item is searched (our catalogue, the portal, then the web), what is found goes in the cart, and whatever is still unsettled goes to Prateek Sir. The complete list (part number, name, stock, price) is sent to the chat by itself only once every part is settled — after Prateek Sir has answered, when he was asked. Never take a list line by line.',
     schema: z.object({
       items: z
         .array(z.object({ text: z.string().describe('the part number exactly as written, or the item in words with its brand and size (a heading like "Cartrend wiper blade" + "14 number" becomes "Cartrend wiper blade 14 inch")'), qty: z.number().optional(), anyCar: z.boolean().optional().describe('true for a named item that fits any car: car care, additives, oils, wipers or bulbs by size, horns') }))

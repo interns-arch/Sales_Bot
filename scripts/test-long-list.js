@@ -81,10 +81,19 @@ const raw = shubham + '\n' + extra + '\n16510M65L10 5 pcs';
       return JSON.stringify({ items: items.map((i) => (/flush/i.test(i.description) ? { asked: i.description, qty: i.qty, result: 'nothing', parts: [] } : /wiper/i.test(i.description) ? { asked: i.description, qty: i.qty, result: 'options', parts: [{ partNo: 'CTWB-A' }, { partNo: 'CTWB-B' }] } : { asked: i.description, qty: i.qty, result: 'found', parts: [{ partNo: 'OT511300ML' }] })) });
     },
   };
-  let toPrateek = null;
-  require('../src/agent/staff')._askPrateek = { invoke: async (a) => ((toPrateek = a), '{}') };
+  // Prateek Sir: escalation stubbed — each question gets an id, the group is
+  // opened, and ONE numbered message is asked.
+  const escalation = require('../src/core/escalation');
+  let nextId = 900;
+  const created = [];
+  let group = null;
+  let askedGroup = null;
+  escalation.create = async (b, a) => (created.push(a), nextId++);
+  escalation.openStaffGroup = (id, g) => (group = { id, ...g });
+  escalation.askGroup = async (b, ids) => (askedGroup = ids);
   const sent = [];
-  const bot = { transport: { sendToChat: async (c, t) => (sent.push(t), 'w') }, recordOutgoing: () => {} };
+  const docs = [];
+  const bot = { transport: { sendToChat: async (c, t) => (sent.push(t), 'w'), sendDocument: async (c, buf, name) => (docs.push({ c, buf, name }), 'd') }, recordOutgoing: () => {} };
   const { takeList } = require('../src/agent/tools/staffOrders');
   const r = JSON.parse(await takeList.invoke({ items: [{ text: 'only what the model copied', qty: 1 }] }, { configurable: { chatId: '917355374975@cloud', phone: '917355374975', bot, message: { body: raw } } }));
   check('take_list answers at once', r.started === true, r);
@@ -92,10 +101,51 @@ const raw = shubham + '\n' + extra + '\n16510M65L10 5 pcs';
   check('...the list comes from the message, not the model\'s short copy', batches.reduce((s, n) => s + n, 0) >= 110, batches);
   check('...part numbers go to the cart in batches of at most 30', batches.length >= 4 && batches.every((n) => n <= 30), batches);
   check('...every named item is searched, in one go', searched >= 7, searched);
-  check('...Prateek Sir gets the unsettled ones as ONE list (wipers with options, the flush, the unknown number)', toPrateek && toPrateek.fromList && toPrateek.items.length === 6 && toPrateek.items.some((i) => i.item === '22400M75T00'), toPrateek && toPrateek.items.map((i) => i.item));
-  const list = sent[0] || '';
+  check('...Prateek Sir gets the unsettled ones as ONE list (wipers with options, the flush, the unknown number)', created.length === 6 && created.every((a) => a.quiet && a.staffGroup) && created.some((a) => a.item === '22400M75T00') && askedGroup && askedGroup.length === 6 && group && group.source === 'take_list', created.map((a) => a.item));
+  // phase 4: a progress line, then the list, then the Excel copy
+  check('phase 4: a long list gets a progress line after the part numbers', /part numbers? checked/.test(sent[0] || ''), sent[0]);
+  const list = sent.find((x) => /List checked|Complete list/.test(x)) || '';
   check('...the complete list says how many lines came in and where they went', /125 lines received/.test(list) && /in the cart/.test(list) && /with Prateek Sir/.test(list), list.slice(0, 300));
   check('...and names each part with its stock', /\*17000M10K00\* — Part 17000M10K00/.test(list) && /(in stock|partially available|not available)/.test(list));
+
+  check('phase 4: a big list also comes as an Excel file, every cart line a row', docs.length === 1 && /\.xlsx$/.test(docs[0].name) && (() => { const XLSX = require('xlsx'); const rows = XLSX.utils.sheet_to_json(XLSX.read(docs[0].buf).Sheets.List); return rows.length >= draft.lines.length && rows.some((x) => x['Part No'] === '17000M10K00' && x.Status); })(), docs.map((d) => d.name));
+  const listJob = require('../src/core/listJob');
+  check('phase 5: the job is saved, waiting for Prateek Sir', (listJob._jobs.get('917355374975@cloud') || {}).step === 'waiting');
+
+  // ---- the final list, once Prateek Sir has answered everything
+  sent.length = 0;
+  docs.length = 0;
+  const answers = Object.fromEntries(group.items.map((it, i) => [it, i === 0 ? 'not available' : 'CTWB-A']));
+  await listJob.finish({ bot, chatId: group.chatId, phone: group.phone, items: group.items, answers });
+  check('the final list goes out once he answers, with the "not available" one named', /Final list/.test(sent[0] || '') && /Not available \(Prateek Sir\)/.test(sent[0] || '') && docs.length === 1, (sent[0] || '').slice(0, 200));
+  check('...and the job is closed', !listJob._jobs.get('917355374975@cloud'));
+
+  // ---- phase 5: a restart in the middle picks up at the batch it stopped at
+  const chat2 = '919999900001@cloud';
+  batches.length = 0;
+  sent.length = 0;
+  const nums = Array.from({ length: 70 }, (_, i) => ({ text: `18${String(i).padStart(3, '0')}M10K00`, qty: 1 }));
+  listJob._jobs.set(chat2, { chatId: chat2, phone: '919999900001', customer: { buyerId: 1, name: 'Restart Motors' }, list: nums, received: 70, unreadable: [], asker: 'x', step: 'numbers', nextBatch: 2, startedAt: Date.now() });
+  check('phase 5: resume() picks up a job that had not finished', listJob.resume(bot) === 1);
+  await new Promise((x) => setTimeout(x, 300));
+  check('...from batch 3 — the first 60 part numbers are not searched again', batches.length === 1 && batches[0] === 10, batches);
+  check('...and its list is sent', sent.some((x) => /Complete list/.test(x)) && !listJob._jobs.get(chat2));
+  listJob._jobs.set('919999900002@cloud', { chatId: '919999900002@cloud', customer: { buyerId: 1 }, list: [], step: 'numbers', startedAt: Date.now() - 2 * 86400000 });
+  check('...a day-old job is let go, not run', listJob.resume(bot) === 0 && !listJob._jobs.get('919999900002@cloud'));
+
+  // ---- phase 6: a customer's own list, through the customer agent's take_list
+  batches.length = 0;
+  sent.length = 0;
+  created.length = 0;
+  const { takeList: custTakeList } = require('../src/agent/tools/workflows');
+  const chat3 = '918888800003@cloud';
+  const cr = JSON.parse(await custTakeList.invoke({ items: [] }, { configurable: { chatId: chat3, phone: '918888800003', bot, customer: { buyerId: 77, name: 'Customer Self Motors' }, message: { body: raw } } }));
+  await new Promise((x) => setTimeout(x, 500));
+  check("phase 6: a customer's list runs the same way — read from the message, all lines", cr.started === true && cr.lines === 125 && batches.reduce((a, n) => a + n, 0) >= 110, cr);
+  check("...its unsettled items go to Prateek Sir under the customer's name", created.length === 6 && created.every((a) => a.customerName === 'Customer Self Motors' && a.chatId === chat3), created.map((a) => a.customerName));
+  check("...and the complete list comes to the customer's chat", sent.some((x) => /Customer Self Motors/.test(x) && /125 lines received/.test(x)));
+  const nc = JSON.parse(await custTakeList.invoke({ items: [{ text: 'a' }, { text: 'b' }, { text: 'c' }] }, { configurable: { chatId: '91777@cloud', bot, customer: null } }));
+  check('...a number with no portal account is not started', Boolean(nc.error));
 
   console.log(`\n${pass} passed, ${fail} failed`);
   try {

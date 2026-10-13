@@ -72,6 +72,7 @@ const TOOLS = [
   fulfilment.partStatus,
   escalation.askAPerson,
   workflows.resolveOrderList,
+  workflows.takeList,
   workflows.accountForm,
   workflows.lookupVehicle,
   workflows.myAccount,

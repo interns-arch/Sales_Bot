@@ -510,6 +510,9 @@ class CustomerBot {
       if (this._heldTimer.unref) this._heldTimer.unref();
     }
     // Account requests that went out while the approver's window was shut.
+    // A long list being checked when the bot went down picks up where it
+    // stopped (core/listJob, phase 5) — once the transport is up.
+    setTimeout(() => { try { require('../core/listJob').resume(this); } catch (e) { store.log(this.key, 'list resume failed: ' + String((e && e.message) || e).slice(0, 80)); } }, 20 * 1000).unref();
     setTimeout(() => this.catchUpUndelivered().catch((e) => store.log(this.key, 'undelivered catch-up failed: ' + String((e && e.message) || e).slice(0, 80))), 30 * 1000).unref();
     // A cheque that bounces or is rejected: the staff are told (core/chequeWatch).
     require('../core/chequeWatch').start(this);

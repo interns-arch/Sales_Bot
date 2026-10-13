@@ -122,167 +122,29 @@ const changeQuantity = forChosen(cart.changeQuantity);
 const removeFromOrder = forChosen(cart.removeFromOrder);
 const cancelOrder = forChosen(cart.cancelOrder);
 
-// A WHOLE LIST, EVERY STEP, NO MATTER HOW LONG IT TAKES (founder, 13 Oct:
-// "search agent search all the part didn't matter the time but give all the
-// information with partno. part name, and stock available. if bot not find
-// any item web search and still didn't find ask prateek sir for part no. and
-// then make a complete final list to agent/customer").
-//
-// take_list answers at once ("checking N lines") and the list runs in the
-// background — no chat-turn deadline. The steps are code, not instructions
-// the model may skip:
-//   1. every part number -> the cart (one call)
-//   2. every named item -> searched together (find_parts: what we were taught,
-//      our catalogue, the portal, then the web)
-//   3. what the search found -> the cart
-//   4. everything still unsettled — several parts fit, nothing found even on
-//      the web, a part number the portal does not know — -> Prateek Sir as ONE
-//      list; his answers are learned
-//   5. the COMPLETE list goes to the chat: every line with part number, part
-//      name, quantity, stock and price — and again, final, once Prateek Sir
-//      has answered everything (finishList, from core/escalation).
-const looksLikeNumber = (s) => {
-  const t = String(s || '').trim();
-  return /^[A-Za-z0-9][A-Za-z0-9\-_./ ]{4,28}$/.test(t) && /\d/.test(t) && /[A-Za-z]/.test(t) && t.split(/\s+/).length <= 2 && !/\b(inch|number|no\.?|pcs?|piece|ltr|litre|ml)\b/i.test(t);
-};
-
-// One line of the list, as the person reads it: number, name, qty, stock, price.
-function listLine(l, i) {
-  const q = Math.max(1, Number(l.qty) || 1);
-  const have = Math.max(0, Number(l.available) || 0);
-  const name = String(l.partName || l.name || '').replace(/\s*\|\s*#\S+\s*$/, '').replace(/\s+/g, ' ').trim();
-  const pn = l.partNo || l.item;
-  const eta = require('../../config').onOrderEtaDays;
-  const stock =
-    l.source === 'unidentified' || l.source === 'unknown'
-      ? 'not recognised by the portal'
-      : have >= q
-        ? `✅ in stock (${q})`
-        : have > 0
-          ? `🟡 partially available — ${have} of ${q} now, ${q - have} in ~${eta} days`
-          : `❌ not available — ~${eta} days`;
-  const price = require('../../core/availability').priceOf(l).replace(/^\s*—\s*/, '');
-  return `${i}. *${pn}*${name && name.toUpperCase() !== String(pn).toUpperCase() ? ' — ' + name.slice(0, 60) : ''}\n   Qty ${q} · ${stock}${price ? ' · ' + price : ''}`;
-}
-
-// The whole cart as the final list, plus what is still with Prateek Sir.
-function fullList(chatId, customer, { withPrateek = [], notAvailable = [], unreadable = [], received = null, title = 'Complete list' } = {}) {
-  const order = orders.findDraft(chatId);
-  const lines = ((order && order.lines) || []).filter((l) => l.source !== 'unidentified' && l.source !== 'unknown');
-  const eta = require('../../config').onOrderEtaDays;
-  const have = (l) => Math.max(0, Number(l.available) || 0);
-  const inStock = lines.filter((l) => have(l) >= (Number(l.qty) || 1)).length;
-  const partial = lines.filter((l) => have(l) > 0 && have(l) < (Number(l.qty) || 1)).length;
-  const none = lines.length - inStock - partial;
-  // EVERY LINE ACCOUNTED FOR (phase 1): how many came in, and where each went.
-  const summary = [
-    received ? `${received} line${received === 1 ? '' : 's'} received` : null,
-    `${lines.length} in the cart (✅ ${inStock} in stock · 🟡 ${partial} partial · ❌ ${none} not available, ~${eta} days)`,
-    withPrateek.length ? `⏳ ${withPrateek.length} with Prateek Sir` : null,
-    notAvailable.length ? `❌ ${notAvailable.length} not available (Prateek Sir)` : null,
-    unreadable.length ? `⚠️ ${unreadable.length} line${unreadable.length === 1 ? '' : 's'} not readable` : null,
-  ].filter(Boolean).join('\n');
-  const out = [`📋 *${title}* — ${customer && customer.name ? customer.name : 'cart'}`, summary, ''];
-  lines.forEach((l, i) => out.push(listLine(l, i + 1)));
-  if (notAvailable.length) out.push('', '❌ *Not available (Prateek Sir):*', ...notAvailable.map((x) => `• ${x}`));
-  if (withPrateek.length) out.push('', '⏳ *Prateek Sir is confirming these* — the final list comes here once he answers:', ...withPrateek.map((x) => `• ${x}`));
-  if (unreadable.length) out.push('', '⚠️ *Could not read these lines* — please send them again:', ...unreadable.map((x) => `• ${x}`));
-  out.push('', 'Order place kar dun? (haan / kuch badalna hai)');
-  return out.join('\n');
-}
-
-// The quantity each item had on the list, for when Prateek Sir answers it.
-const listQty = require('../../core/chatState').slot('takeList.qty', { maxAgeMs: 3 * 24 * 60 * 60 * 1000 });
-
-async function sendTo(bot, chatId, text) {
-  const id = await bot.transport.sendToChat(chatId, text);
-  if (bot.recordOutgoing) bot.recordOutgoing(chatId, id, text);
-}
-
-async function runList(c, customer, list) {
-  const bot = c.bot;
-  const cfg = { configurable: { ...c, customer } };
-  const numbers = list.filter((x) => looksLikeNumber(x.text));
-  const words = list.filter((x) => !looksLikeNumber(x.text));
-  // 1. the part numbers, in batches of 30 (phase 2): one number the portal
-  // does not know only holds up its own batch, and a long list never rides on
-  // one huge request.
-  let cartNow = null;
-  for (let i = 0; i < numbers.length; i += 30) {
-    const batch = numbers.slice(i, i + 30);
-    const r = JSON.parse(await cart.addToOrder.invoke({ items: batch.map((x) => ({ partNumber: x.text.toUpperCase().replace(/\s+/g, ''), qty: x.qty })), confirmed: true }, cfg).catch((e) => JSON.stringify({ error: String((e && e.message) || e) })));
-    if (r && r.cart) cartNow = r;
-    else store.log('staff-tools', `${c.chatId}: take_list batch ${i / 30 + 1} not added: ` + String((r && r.error) || '').slice(0, 100));
-  }
-  // 2. the named items, together — our sources first, then the web
-  const found = [];
-  const unsettled = [];
-  if (words.length) {
-    const fp = JSON.parse(await require('./parts').findParts.invoke({ items: words.map((x) => ({ description: x.text, qty: x.qty, anyCar: x.anyCar })) }, cfg));
-    for (const it of fp.items || []) {
-      const parts = it.parts || [];
-      if (it.result === 'found' && parts[0]) found.push({ partNumber: parts[0].partNo, qty: Number(it.qty) || 1, asked: it.asked });
-      else unsettled.push({ item: it.asked, qty: Number(it.qty) || 1, options: it.result === 'options' ? parts.map((p) => ({ partNo: p.partNo, name: p.name || undefined })) : [] });
-    }
-  }
-  // 3. what the search found
-  if (found.length) {
-    const r = JSON.parse(await cart.addToOrder.invoke({ items: found.map((f) => ({ partNumber: f.partNumber, qty: f.qty })), confirmed: true }, cfg));
-    if (r.cart) cartNow = r;
-  }
-  // part numbers the portal did not know: out of the cart, to Prateek Sir
-  const order = orders.findDraft(c.chatId);
-  const unknown = ((order && order.lines) || []).filter((l) => l.source === 'unidentified');
-  for (const l of unknown) unsettled.push({ item: l.partNo || l.item, qty: Number(l.qty) || 1, options: [] });
-  if (unknown.length && order) {
-    order.lines = order.lines.filter((l) => l.source !== 'unidentified');
-    store.save();
-  }
-  // 4. Prateek Sir, once, for all of it
-  if (unsettled.length) {
-    listQty.set(c.chatId, { ...(listQty.get(c.chatId) || {}), ...Object.fromEntries(unsettled.map((u) => [u.item, u.qty])) });
-    await require('../staff')._askPrateek.invoke({ items: unsettled, fromList: true, whatYouTried: 'from a list for ' + (customer.name || 'the customer') + ': searched our catalogue, the portal and the web' }, cfg);
-  }
-  // 5. the complete list
-  await sendTo(bot, c.chatId, fullList(c.chatId, customer, { withPrateek: unsettled.map((u) => `${u.item}${u.qty > 1 ? ' ×' + u.qty : ''}`), unreadable: list.unreadable || [], received: list.received || list.length, title: unsettled.length ? 'List checked' : 'Complete list' }));
-  store.log('staff-tools', `${c.chatId}: take_list done — ${numbers.length} part no(s), ${found.length} found by name, ${unsettled.length} to Prateek Sir`);
-}
+// A WHOLE LIST, EVERY STEP, NO MATTER HOW LONG IT TAKES (founder, 13 Oct) —
+// the run itself is core/listJob, shared with the customer agent: part
+// numbers in batches, named items searched, Prateek Sir asked once, the
+// complete list (and an Excel copy for a big one), saved step by step so a
+// restart picks it up.
+const listJob = require('../../core/listJob');
 
 const takeList = tool(
   async ({ items }, config) => {
     const c = cfgOf(config);
     const customer = c.chatId ? salesOrder.activeCustomer(c.chatId) : null;
     if (!customer) return JSON.stringify({ error: 'no customer is chosen yet — find_customer, then use_customer' });
-    // READ FROM THE MESSAGE ITSELF (phase 1): at 100+ lines the model's own
-    // copy drops or garbles lines, so the list comes from the message the
-    // staff member sent, by code (core/listParse). The model's items are the
-    // fallback for a message that is not itself the list.
-    let list = [];
-    let received = null;
-    let unreadable = [];
-    const body = String((c.message && c.message.body) || '');
-    if (body.split(/\n/).filter((l) => l.trim()).length >= 3) {
-      const parsed = require('../../core/listParse').parseList(body);
-      if (parsed.items.length >= 2) {
-        list = parsed.items.map((x) => ({ text: x.text, qty: x.qty, anyCar: true }));
-        received = parsed.received;
-        unreadable = parsed.unreadable;
-      }
-    }
-    if (!list.length) list = (items || []).map((x) => ({ text: String((x && x.text) || '').trim(), qty: Math.max(1, Math.floor(Number(x && x.qty)) || 1), anyCar: Boolean(x && x.anyCar) })).filter((x) => x.text);
-    if (!list.length) return JSON.stringify({ error: 'no items given' });
-    list.received = received;
-    list.unreadable = unreadable;
-    if (!c.bot || !c.bot.transport) return JSON.stringify({ error: 'not available here' });
-    runList(c, customer, list).catch(async (e) => {
-      store.log('staff-tools', `${c.chatId}: take_list failed: ` + String((e && e.message) || e).slice(0, 120));
-      await sendTo(c.bot, c.chatId, 'List check beech mein ruk gaya — jitna hua wo cart mein hai. List dobara bhej dijiye, main baaki dekh leta hoon.').catch(() => {});
-    });
-    store.log('staff-tools', `${c.chatId}: take_list started — ${list.length} line(s) for ${customer.name || customer.buyerId}`);
+    // READ FROM THE MESSAGE ITSELF (phase 1): the model's copy of a long list
+    // drops lines; its items are only the fallback.
+    const list = listJob.readList(c.message && c.message.body, items);
+    if (!list.items.length) return JSON.stringify({ error: 'no items given' });
+    const r = listJob.start(c.bot, { chatId: c.chatId, phone: c.phone, customer, list: list.items, received: list.received, unreadable: list.unreadable, asker: `${(require('../../config').creation.team || {})[store.normPhone(c.phone)] || 'Sales team'} for ${customer.name || 'the customer'}` });
+    if (r.error) return JSON.stringify(r);
+    const n = r.lines;
     return JSON.stringify({
       started: true,
-      lines: list.length,
-      note: `Tell them in ONE short line that you are checking all ${list.length} lines for ${customer.name || 'the customer'} and the complete list (part number, name, stock, price) will come here in a few minutes. Say nothing about any part yet, and send nothing else — the list itself is sent separately.`,
+      lines: n,
+      note: `Tell them in ONE short line that you are checking all ${n} lines for ${customer.name || 'the customer'} and the complete list (part number, name, stock, price) will come here in a few minutes. Say nothing about any part yet, and send nothing else — the list itself is sent separately.`,
     });
   },
   {
@@ -297,26 +159,7 @@ const takeList = tool(
   },
 );
 
-// PRATEEK SIR HAS ANSWERED EVERYTHING the list sent him (core/escalation):
-// his part numbers go in the cart, and the complete FINAL list goes out.
-async function finishList({ bot, chatId, phone, items, answers }) {
-  const customer = salesOrder.activeCustomer(chatId);
-  if (!customer || !bot) return;
-  const c = { chatId, phone, bot };
-  const cfg = { configurable: { ...c, customer } };
-  const add = [];
-  const notAvailable = [];
-  for (const it of items || []) {
-    const a = String((answers || {})[it] || '').trim();
-    const pn = a.match(/\b[A-Z0-9][A-Z0-9-]{5,}\b/i);
-    if (/not available|^no\b|nahi/i.test(a) || !pn) notAvailable.push(it);
-    else add.push({ partNumber: pn[0].toUpperCase(), qty: Number((listQty.get(chatId) || {})[it]) || 1, asked: it });
-  }
-  // The quantity they asked for, kept from the list question.
-  if (add.length) await cart.addToOrder.invoke({ items: add.map((x) => ({ partNumber: x.partNumber, qty: x.qty })), confirmed: true }, cfg).catch(() => null);
-  await sendTo(bot, chatId, fullList(chatId, customer, { notAvailable, title: 'Final list' }));
-  store.log('staff-tools', `${chatId}: take_list final list sent — ${add.length} from Prateek Sir, ${notAvailable.length} not available`);
-}
+const finishList = listJob.finish;
 
 // LESS DISCOUNT ON A PART, FOR THIS ORDER (founder, 10 Oct: "add a feature
 // agent can reduce the discount on part while punching order"). Only DOWN from
@@ -844,4 +687,4 @@ const bulkDiscountTool = tool(
 
 const TOOLS = [findCustomer, useCustomer, takeList, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, requestDiscount, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
 
-module.exports = { TOOLS, findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: looksLikeNumber, _fullList: fullList, _found: found, _leftOut: leftOut };
+module.exports = { TOOLS, findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };

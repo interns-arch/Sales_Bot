@@ -1,0 +1,149 @@
+'use strict';
+// THE SALES AGENT PICKS THE PART (founder, 13 Oct: "agent always ask part
+// which he not able to confirm the part to agent and if it has multiple
+// option"). In a sales agent's own chat, a part the bot could not confirm —
+// several parts fit, or nothing was found, or a part number the portal does
+// not know — goes back to THAT agent as one numbered message:
+//
+//   ❓ Ye parts confirm kar dijiye:
+//   1. "55810M50B00" ×4
+//      a) 55810M50S00 — Brake Pad | Front | Baleno
+//      b) 55810M50S10 — …
+//   2. "Cartend ka horn" ×10   (kuch close nahi mila — part no. likhiye)
+//   Reply: 1a 2 CTHNKAM889WP — "no" = nahi chahiye, "pata nahi" = Prateek Sir se poochun
+//
+// Their picks go in the cart and are learned (the next time those words come
+// in, nobody is asked); only "pata nahi" goes on to Prateek Sir. A customer's
+// own chat is not this: there Prateek Sir is asked, as before.
+const store = require('../store');
+const chatState = require('./chatState');
+
+const picks = chatState.slot('agentPick', { maxAgeMs: 3 * 24 * 60 * 60 * 1000 }); // chatId -> { id, items, answers, source, customer, phone, asker, at }
+const LETTERS = 'abcdefghij';
+const clean = (n) => String(n || '').replace(/\s*#\S+\s*$/, '').split('|').map((x) => x.trim()).filter(Boolean).join(' | ').slice(0, 45);
+
+// A sales agent's chat (not a customer's): only there the agent is asked.
+function isAgentChat(phone) {
+  try {
+    return require('./salesOrder').isSalesPerson(String(phone || '').replace(/@.*$/, ''));
+  } catch (_) {
+    return false;
+  }
+}
+
+const get = (chatId) => picks.get(chatId) || null;
+
+function text(rec, t) {
+  const body = rec.items
+    .map((it, i) => {
+      const opts = (it.options || []).map((o, k) => `   ${LETTERS[k]}) ${o.partNo}${o.name ? ' — ' + clean(o.name) : ''}`).join('\n');
+      return `*${i + 1}.* "${it.item}"${it.qty > 1 ? ' ×' + it.qty : ''}\n${opts || t('   (nothing close found — type the part no.)', '   (kuch close nahi mila — part no. likhiye)')}`;
+    })
+    .join('\n\n');
+  return t(
+    `❓ *Please confirm ${rec.items.length === 1 ? 'this part' : 'these ' + rec.items.length + ' parts'}*${rec.customer && rec.customer.name ? ' — ' + rec.customer.name : ''}:\n\n${body}\n\n*Reply in one message:* number + letter, or the part no. — e.g. *1a 2 16510M65L10*. *no* = not needed, *pata nahi* = I ask Prateek Sir.`,
+    `❓ *${rec.items.length === 1 ? 'Ye part' : 'Ye ' + rec.items.length + ' parts'} confirm kar dijiye*${rec.customer && rec.customer.name ? ' — ' + rec.customer.name : ''}:\n\n${body}\n\n*Ek message mein reply:* number + letter, ya part no. — jaise *1a 2 16510M65L10*. *no* = nahi chahiye, *pata nahi* = Prateek Sir se poochun.`,
+  );
+}
+
+// -> the record (the question is sent after the reply when it can be).
+async function ask(bot, { chatId, phone, customer, items, source = 'agent', asker = null, afterReply = false }) {
+  if (!bot || !bot.transport || !chatId || !items || !items.length) return null;
+  const rec = {
+    id: 'AP-' + Date.now().toString(36).toUpperCase(),
+    items: items.slice(0, 20).map((it) => ({ item: String(it.item), qty: Math.max(1, Number(it.qty) || 1), options: (it.options || []).filter((o, i, all) => o && o.partNo && all.findIndex((y) => y.partNo === o.partNo) === i).slice(0, 10) })),
+    answers: {},
+    source,
+    customer: customer ? { buyerId: customer.buyerId, name: customer.name || null, branchId: customer.branchId || null, phone: customer.phone || null } : null,
+    phone: phone || String(chatId).split('@')[0],
+    asker,
+    at: Date.now(),
+  };
+  picks.set(chatId, rec);
+  const send = async () => {
+    const q = text(rec, require('./lang').for(chatId));
+    const id = await bot.transport.sendToChat(chatId, q);
+    if (bot.recordOutgoing) bot.recordOutgoing(chatId, id, q);
+    store.log('agent-pick', `${chatId}: asked the agent to confirm ${rec.items.length} part(s) (${rec.id})`);
+  };
+  if (afterReply && bot.afterReply) bot.afterReply(chatId, () => send().catch(() => {}));
+  else await send().catch((e) => store.log('agent-pick', `${chatId}: question not sent: ` + String((e && e.message) || e).slice(0, 80)));
+  return rec;
+}
+
+// "1a 2b 3 16510M65L10 4 no 5 pata nahi" -> { n: answer } ('PARTNO' | 'no' |
+// 'prateek'), or null when the message is not an answer list. With one part
+// asked, a bare "a" or a bare part number is its answer.
+function read(rec, body) {
+  const text = String(body || '').trim();
+  if (!text) return null;
+  const out = {};
+  const pick = (it, ans) => {
+    const a = String(ans).trim();
+    if (/^(pata\s*nahi|pta\s*nahi|nahi\s*pata|prateek|don'?t\s*know|not\s*sure)$/i.test(a)) return 'prateek';
+    if (/^(no|nahi|nhi|nahi\s*chahiye|not\s*needed|cancel)$/i.test(a)) return 'no';
+    if (/^[a-j]$/i.test(a)) {
+      const o = (it.options || [])[LETTERS.indexOf(a.toLowerCase())];
+      return o ? o.partNo : null;
+    }
+    if (/^(?=[A-Za-z0-9-]*\d)[A-Za-z0-9][A-Za-z0-9-]{4,}$/.test(a)) return a.toUpperCase();
+    return null;
+  };
+  if (rec.items.length === 1) {
+    const one = pick(rec.items[0], text.replace(/^1\s*[-:.)]?\s*/, ''));
+    if (one) return { 1: one };
+  }
+  const re = /(?:^|[\s,;\n])(\d{1,2})\s*[-:.)]?\s*(pata\s*nahi|pta\s*nahi|nahi\s*pata|prateek|nahi\s*chahiye|[a-j](?![a-z0-9])|no|nahi|nhi|(?=[A-Za-z0-9-]*[0-9])[A-Za-z0-9][A-Za-z0-9-]{4,})/gi;
+  let m;
+  while ((m = re.exec(text))) {
+    const n = Number(m[1]);
+    const it = rec.items[n - 1];
+    if (!it) continue;
+    const a = pick(it, m[2]);
+    if (a) out[n] = a;
+  }
+  // An answer list, not a sentence that happens to hold numbers.
+  const rest = text.replace(re, ' ').replace(/[\s,;.:\-]+/g, ' ').trim();
+  if (!Object.keys(out).length || rest.split(' ').filter((w) => w.length > 2).length > 2) return null;
+  return out;
+}
+
+// Their reply. -> null (not an answer) | { done: false, left } | { done: true, rec, picked, notNeeded, toPrateek }
+function answer(chatId, body) {
+  const rec = get(chatId);
+  if (!rec) return null;
+  const got = read(rec, body);
+  if (!got) return null;
+  for (const [n, a] of Object.entries(got)) rec.answers[rec.items[Number(n) - 1].item] = a;
+  const left = rec.items.map((it, i) => (rec.answers[it.item] === undefined ? i + 1 : null)).filter(Boolean);
+  if (left.length) {
+    picks.set(chatId, rec);
+    return { done: false, left, rec };
+  }
+  picks.delete(chatId);
+  const picked = [];
+  const notNeeded = [];
+  const toPrateek = [];
+  for (const it of rec.items) {
+    const a = rec.answers[it.item];
+    if (a === 'no') notNeeded.push(it);
+    else if (a === 'prateek') toPrateek.push(it);
+    else picked.push({ ...it, partNo: a });
+  }
+  return { done: true, rec, picked, notNeeded, toPrateek };
+}
+
+// What the agent picked is learned, so those words never need asking again.
+function learn(picked, who) {
+  for (const p of picked) {
+    try {
+      require('./knowledge').learnAlias(p.item, p.partNo, 'agent');
+      require('./parts').rememberPhrase({ phrase: p.item, partNo: p.partNo, partName: null, source: 'agent' }).catch(() => {});
+      store.log('agent-pick', `learned from ${who || 'the agent'}: "${p.item}" -> ${p.partNo}`);
+    } catch (e) {
+      store.log('agent-pick', `could not learn "${p.item}": ` + String((e && e.message) || e).slice(0, 80));
+    }
+  }
+}
+
+module.exports = { isAgentChat, ask, answer, read, learn, text, get, _picks: picks };

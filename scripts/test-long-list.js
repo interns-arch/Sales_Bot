@@ -59,6 +59,8 @@ const raw = shubham + '\n' + extra + '\n16510M65L10 5 pcs';
   // ---- phases 1-2 in take_list, with the portal, search and Prateek Sir stubbed
   const so = require('../src/core/salesOrder');
   so.activeCustomer = () => ({ buyerId: 8454, name: 'Anil Auto Spare Part' });
+  // The Prateek Sir path; an agent's own chat asks the agent (scripts/test-agent-pick.js).
+  so.isSalesPerson = () => false;
   const orders = require('../src/core/orders');
   const store = require('../src/store');
   const draft = { id: 'ORD-LL', chatId: '917355374975@cloud', status: 'draft', lines: [] };

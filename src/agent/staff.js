@@ -109,7 +109,7 @@ const filesSince = (bot, chatId, n) => ((bot._filesSent && bot._filesSent.get(ch
 // fresh turn (core/escalation handBackToAgent -> followUp below), and the
 // agent carries on with it.
 const askPrateek = tool(
-  async ({ items, item, qty, options, whatYouTried, fromList }, cfg) => {
+  async ({ items, item, qty, options, whatYouTried, fromList, toPrateek }, cfg) => {
     const c = (cfg && cfg.configurable) || {};
     const bot = c.bot;
     if (!bot) return JSON.stringify({ asked: false, why: 'no way to reach a person from here' });
@@ -126,6 +126,21 @@ const askPrateek = tool(
       .filter((x) => x.item)
       .slice(0, 30);
     if (!list.length) return JSON.stringify({ asked: false, why: 'give the items: each with what they asked for, and the options when several fit' });
+    // THE SALES AGENT PICKS FIRST (founder, 13 Oct: "agent always ask part
+    // which he not able to confirm the part to agent and if it has multiple
+    // option"): the options go to them as one numbered message after this
+    // reply; only their "pata nahi" comes back here for Prateek Sir.
+    const agentPick = require('../core/agentPick');
+    if (!toPrateek && !fromList && agentPick.isAgentChat(c.phone)) {
+      const customer = c.chosenCustomer || require('../core/salesOrder').activeCustomer(c.chatId) || null;
+      const rec = await agentPick.ask(bot, { chatId: c.chatId, phone: c.phone, customer, items: list, source: 'agent', afterReply: true });
+      if (rec) {
+        return JSON.stringify({
+          askedTheAgent: rec.items.length,
+          note: 'The parts you could not confirm go to THEM, as one numbered message right after your reply (options a/b/c, or "type the part no."). Say in ONE short line to pick from that message. Do not list the options yourself, do not pick, and do not say Prateek Sir was asked.',
+        });
+      }
+    }
     const who = await require('../core/staffDirectory').whoIs(c.phone).catch(() => null);
     const name = (who && who.name) || (config.creation.team || {})[store.normPhone(c.phone)] || 'Sales team';
     const chosen = c.chosenCustomer || null;
@@ -187,6 +202,7 @@ const askPrateek = tool(
       reason: z.string().optional(),
       whatYouTried: z.string().optional().describe('one line: the car, and where the search looked'),
       fromList: z.boolean().optional().describe('set by take_list only'),
+      toPrateek: z.boolean().optional().describe('set by the bot only'),
     }),
   },
 );

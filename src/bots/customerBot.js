@@ -737,6 +737,8 @@ class CustomerBot {
     if (await this.answerEtaOffer(m, reply, t)) return true;
     // Their yes/no to "ETA order?" (core/etaConsent).
     if (!viaAgent && (await this.answerEtaConsent(m, reply, t))) return true;
+    // A sales agent's picks for the parts the bot could not confirm (core/agentPick).
+    if (!viaAgent && (await this.answerAgentPick(m, reply, t))) return true;
     // Their yes/no to "purchase se pata karun?" after an inquiry (core/etaInquiry).
     if (!viaAgent && (await this.answerEtaInquiry(m, reply, t))) return true;
     // The agent's HAAN/NAHI to the purchase bot's ETA (core/etaAsk).
@@ -8454,6 +8456,57 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         ? t(`Sent to purchase (${etaAsk.ref(a.ask)}). Once the vendor confirms, you get each part's MRP and days here for your OK — the advance order is booked only after that.`, `Purchase ko bhej diya (${etaAsk.ref(a.ask)}). Vendor confirm karte hi har part ka MRP aur din yahin aayega, aapke OK ke baad hi advance order book hoga.`)
         : t('Sorry — it could not be sent to purchase just now. The Sales Head has been told.', 'Maaf kijiye — abhi purchase ko nahi bhej paya. Sales Head ko bata diya hai.'),
     );
+  }
+
+  // THE SALES AGENT'S PICKS (core/agentPick): "1a 2b 3 16510M65L10 4 no 5
+  // pata nahi". Their parts go in the cart and are learned; "pata nahi" goes
+  // on to Prateek Sir. A list (take_list) then sends its complete list; a
+  // single question shows the cart. Anything that is not an answer list goes
+  // on as usual and the question stands.
+  async answerAgentPick(m, reply, t) {
+    if (m.isGroup) return false;
+    const agentPick = require('../core/agentPick');
+    if (!agentPick.get(m.chatId)) return false;
+    const r = agentPick.answer(m.chatId, m.body);
+    if (!r) return false;
+    if (!r.done) return reply(t(`Noted. Still waiting for: ${r.left.join(', ')}.`, `Noted. Abhi baaki: ${r.left.join(', ')}.`));
+    const rec = r.rec;
+    const phone = rec.phone || store.normPhone(m.from);
+    let who = null;
+    try {
+      who = require('../core/staffDirectory').whoIsSync(m.from).name || null;
+    } catch (_) {
+      who = null;
+    }
+    agentPick.learn(r.picked, who || m.from);
+    const customer = rec.customer || salesOrder.activeCustomer(m.chatId);
+    const cfg = { configurable: { bot: this, chatId: m.chatId, phone, customer } };
+    const listJob = require('../core/listJob');
+    // Nothing left for Prateek Sir, and it was a list: the complete list, by
+    // the list's own finish (his parts, its quantities, "not available").
+    if (rec.source === 'list' && !r.toPrateek.length) {
+      const answers = {};
+      for (const p of r.picked) answers[p.item] = p.partNo;
+      for (const n of r.notNeeded) answers[n.item] = 'not available';
+      await listJob.finish({ bot: this, chatId: m.chatId, phone, items: rec.items.map((it) => it.item), answers });
+      return true;
+    }
+    if (r.picked.length && customer) {
+      await require('../agent/tools/orders').addToOrder.invoke({ items: r.picked.map((p) => ({ partNumber: p.partNo, qty: p.qty })), confirmed: true }, cfg).catch((e) => store.log(this.key, 'agent picks not added: ' + String((e && e.message) || e).slice(0, 80)));
+    }
+    if (r.toPrateek.length) {
+      await require('../agent/staff')._askPrateek
+        .invoke({ items: r.toPrateek.map((it) => ({ item: it.item, qty: it.qty, options: it.options })), fromList: rec.source === 'list', toPrateek: true, whatYouTried: 'the sales agent did not know either' }, cfg)
+        .catch((e) => store.log(this.key, 'pata nahi -> Prateek Sir failed: ' + String((e && e.message) || e).slice(0, 80)));
+      return reply(
+        t(
+          `Noted${r.picked.length ? ` — ${r.picked.length} added to the cart` : ''}. ${r.toPrateek.length} sent to Prateek Sir; ${rec.source === 'list' ? 'the complete list comes here once he answers.' : 'his answer comes here.'}`,
+          `Noted${r.picked.length ? ` — ${r.picked.length} cart mein add kar diye` : ''}. ${r.toPrateek.length} Prateek Sir ko bhej diye; ${rec.source === 'list' ? 'unke jawab ke baad poori list yahin aayegi.' : 'unka jawab yahin aayega.'}`,
+        ),
+      );
+    }
+    if (!customer) return reply(t('Noted — choose the customer first and I will add these.', 'Noted — pehle customer chun lijiye, phir ye add kar dunga.'));
+    return reply(listJob.fullList(m.chatId, customer, { notAvailable: r.notNeeded.map((n) => n.item), title: 'Cart' }));
   }
 
   // THE ANSWER TO "PURCHASE SE PATA KARUN?" after an inquiry (core/etaInquiry):

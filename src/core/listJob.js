@@ -146,6 +146,17 @@ async function sendList(bot, job, opts) {
 // Every unsettled item as ONE numbered message (escalation.askGroup); his
 // answers come back to finish() together once all are in.
 async function askPrateek(bot, job, unsettled) {
+  // A SALES AGENT'S OWN LIST: the agent picks (core/agentPick; founder, 13
+  // Oct: "agent always ask part which he not able to confirm ... to agent").
+  // Only what they answer "pata nahi" goes on to Prateek Sir.
+  const agentPick = require('./agentPick');
+  if (agentPick.isAgentChat(job.phone)) {
+    const rec = await agentPick.ask(bot, { chatId: job.chatId, phone: job.phone, customer: job.customer, items: unsettled, source: 'list', asker: job.asker });
+    if (rec) {
+      job.askedAgent = true;
+      return { asked: rec.items.map((it) => it.item), known: [] };
+    }
+  }
   const escalation = require('./escalation');
   const group = 'SG-' + Date.now().toString(36).toUpperCase();
   const ids = [];
@@ -295,7 +306,9 @@ async function run(bot, job) {
     // background find all the part until or unless bot do all search and find
     // all the part"). Parts with Prateek Sir: a one-line note now, and the
     // complete list once he has answered them all (finish()).
-    if (items.length) {
+    if (items.length && job.askedAgent) {
+      job.waitingSince = Date.now(); // the agent's own numbered question is already in the chat
+    } else if (items.length) {
       const n = job.received || job.list.length;
       await say(bot, job.chatId, `⏳ ${n} lines checked — ${items.length} part${items.length === 1 ? ' is' : 's are'} being confirmed by Prateek Sir. The complete list comes here once every part is settled.`);
       job.waitingSince = Date.now();

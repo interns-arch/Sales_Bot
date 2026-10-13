@@ -25,6 +25,38 @@ const speech = require('../integrations/speech');
 const lang = require('../core/lang');
 const voiceNote = require('../core/voiceNote');
 
+// A SALES AGENT'S LIST IN A FILE OR A PHOTO (founder, 13 Oct: "also bot able to
+// read pdf/excel for order punch"): 3+ lines for the customer they have chosen
+// go through the long-list run (core/listJob) — every part checked in the
+// background, the ones it cannot confirm put to the agent, and ONE complete
+// list (with an Excel copy) once all are settled. -> true when it took it.
+async function staffList(bot, m, lines, reply, t, from) {
+  const salesOrder = require('../core/salesOrder');
+  if (m.isGroup || !salesOrder.isSalesPerson(m.from) || !lines || lines.length < 3) return false;
+  const customer = salesOrder.activeCustomer(m.chatId);
+  if (!customer || !customer.buyerId) return false;
+  const list = lines
+    .map((l) => ({ text: String(l.partNo || l.item || '').trim(), qty: Math.max(1, parseInt(l.qty, 10) || 1) }))
+    .filter((x) => x.text);
+  if (list.length < 3) return false;
+  let who = null;
+  try {
+    who = require('../core/staffDirectory').whoIsSync(m.from).name || null;
+  } catch (_) {
+    who = null;
+  }
+  const r = require('../core/listJob').start(bot, { chatId: m.chatId, phone: store.normPhone(m.from), customer, list, received: lines.length, asker: `${who || 'Sales team'} for ${customer.name || 'the customer'}` });
+  if (r.error) return false;
+  store.log(bot.key, `${from}: ${list.length} line(s) for ${customer.name || customer.buyerId} -> the list run`);
+  await reply(
+    t(
+      `📄 ${lines.length} lines read from ${from} for ${customer.name || 'the customer'} — checking every part now. The complete list (part no., name, stock, price) comes here once all are settled.`,
+      `📄 ${from} se ${lines.length} lines padh li — ${customer.name || 'customer'} ke liye sab parts check kar raha hoon. Sab confirm hote hi poori list (part no., naam, stock, rate) yahin aayegi.`,
+    ),
+  );
+  return true;
+}
+
 const NOT_MEDIA = Symbol('not media');
 
 // READ, DO NOT ANSWER — for the agent.
@@ -201,6 +233,7 @@ async function handleMedia(bot, m, reply, t) {
     if (lines.length) {
       store.log(bot.key, `pdf "${m.fileName || 'file'}": ${lines.length} line(s) via ${doc.how}`);
       if (await require('../core/salesOrder').analyseLines(bot, m, lines, (m.body || '').trim(), reply, t)) return true;
+      if (await staffList(bot, m, lines, reply, t, m.fileName || 'the PDF')) return true;
       return bot.processOrderLines(
         m,
         lines,
@@ -241,6 +274,7 @@ async function handleMedia(bot, m, reply, t) {
     const lines = sheet.parseOrderSheet(Buffer.from(m.mediaBase64, 'base64'));
     if (lines && lines.length) {
       if (await require('../core/salesOrder').analyseLines(bot, m, lines, (m.body || '').trim(), reply, t)) return true;
+      if (await staffList(bot, m, lines, reply, t, m.fileName || 'the file')) return true;
       const noQty = lines.filter((l) => l.qtyMissing).length;
       store.log(
         bot.key,
@@ -331,6 +365,7 @@ async function handleMedia(bot, m, reply, t) {
       // this order for kalra motors. I need all details." (13 Sep, live - it
       // came back as a stock check on the founder's own account instead).
       if (await require('../core/salesOrder').analyseLines(bot, m, lines, caption, reply, t)) return true;
+      if (await staffList(bot, m, lines, reply, t, 'the photo')) return true;
       return bot.processOrderLines(
         m,
         lines,

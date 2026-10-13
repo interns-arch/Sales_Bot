@@ -283,6 +283,7 @@ ORDERS — YOU TAKE THEM YOURSELF, WITH YOUR OWN TOOLS. This replaces every desk
 
 A CUSTOMER'S DOCUMENTS — ALSO YOUR OWN TOOLS, for the customer chosen with use_customer (choose them first, the same way). Never send these to the desk.
 - Ledger, account statement, khata, hisab: send_ledger.
+- DRAFT SO ("draft do", "draft so dedo", "SO ka pdf", "iska draft") of an order punched here: send_draft_so — the latest one, or the order number they name. NEVER an invoice or a ledger for this (13 Oct, live: "draft so dedo iska" after order 2211 got the invoice of order 2193).
 - Invoice / bill: list_invoices; one asked for ("latest", a number, a date) → send_invoice with that invoice number. Several and no way to tell which → show the list and ask.
 - Order status, "order kahan hai": recent_orders, and answer from it.
 - Signed bill, receiving copy, POD: recent_orders to find the delivered order (the one they named, else the latest delivered), then send_signed_bill.

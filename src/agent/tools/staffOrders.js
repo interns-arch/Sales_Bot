@@ -161,6 +161,43 @@ const takeList = tool(
 
 const finishList = listJob.finish;
 
+// THE DRAFT SO OF AN ORDER PUNCHED HERE (founder, 13 Oct: "draft give by
+// agent/bot is wrong" — Shubham Singh Rajput's "draft so dedo iska" after
+// order 2211 got the INVOICE of order 2193, and "draft do" got the ledger:
+// there was no tool for it, so the nearest one was used).
+const sendDraftSo = tool(
+  async ({ orderNumber }, config) => {
+    const c = cfgOf(config);
+    const bot = c.bot;
+    if (!bot || !bot.transport) return JSON.stringify({ sent: false, why: 'it cannot be sent from here' });
+    const mine = store
+      .orders()
+      .filter((o) => o.soNumber && (o.chatId === c.chatId || String(o.soNumber) === String(orderNumber || '')))
+      .sort((a, b) => String(b.confirmedAt || b.updatedAt || '').localeCompare(String(a.confirmedAt || a.updatedAt || '')));
+    const order = orderNumber ? mine.find((o) => String(o.soNumber).split(/[,\s]+/).includes(String(orderNumber).replace(/\D/g, '')) || o.id === String(orderNumber).toUpperCase()) : mine[0];
+    if (!order) return JSON.stringify({ sent: false, why: orderNumber ? `no order ${orderNumber} punched from this chat` : 'no order has been punched from this chat yet' });
+    const soReview = require('../../core/soReview');
+    const t = require('../../core/lang').for(c.chatId);
+    const reply = async (text) => {
+      const id = await bot.transport.sendToChat(c.chatId, text);
+      if (bot.recordOutgoing) bot.recordOutgoing(c.chatId, id, text);
+      return true;
+    };
+    const ids = String(order.soNumber).split(/[,\s]+/).filter(Boolean);
+    const name = (order.portalCustomer && order.portalCustomer.name) || null;
+    await soReview.start(bot, { chatId: c.chatId, from: c.phone }, { soNumber: ids[0], placed: ids.map((soNumber) => ({ soNumber })) }, reply, t, { order, customerName: name });
+    const st = soReview.get(c.chatId);
+    if (st) soReview.open(c.chatId, { ...st, fromAgent: true });
+    store.log('staff-tools', `${c.chatId}: send_draft_so ${order.id} (${order.soNumber})`);
+    return JSON.stringify({ sent: true, orderNumber: order.soNumber, customer: name, note: 'the draft SO PDF has been sent to this chat for their check — "haan" confirms it, "2 hata do" or "cancel" corrects it. Say only that it is above.' });
+  },
+  {
+    name: 'send_draft_so',
+    description: 'The DRAFT SO (sales order PDF) of an order punched from this chat — "draft do", "draft so dedo", "SO ka pdf", "iska draft" right after an order: the latest one, or the order number they name. Never send an invoice or a ledger for this; an invoice is only for a bill that already exists.',
+    schema: z.object({ orderNumber: z.string().optional().describe('the portal order number (e.g. 2211) when they name one') }),
+  },
+);
+
 // LESS DISCOUNT ON A PART, FOR THIS ORDER (founder, 10 Oct: "add a feature
 // agent can reduce the discount on part while punching order"). Only DOWN from
 // what the cart line carries — a higher % is a discount request and goes to
@@ -712,6 +749,6 @@ const bulkDiscountTool = tool(
   },
 );
 
-const TOOLS = [findCustomer, useCustomer, takeList, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, requestDiscount, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
+const TOOLS = [findCustomer, useCustomer, takeList, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, sendDraftSo, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, requestDiscount, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
 
 module.exports = { TOOLS, findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };

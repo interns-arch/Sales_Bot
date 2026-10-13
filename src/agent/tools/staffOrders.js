@@ -208,9 +208,21 @@ const placeOrder = tool(
     if (bot && bot.offerEta && (out.placed || nothingInStock)) {
       const res = out.placed ? leftOut(order) : { skipped: order.lines, short: [] };
       if (res.skipped.length || res.short.length) {
-        const asked = await bot.offerEta(order, res, out.orderNumber || null).catch(() => null);
+        // ASKED SEPARATELY, AFTER THIS REPLY (founder, 13 Oct: "for ETA order
+        // ask agent/customer sepratly for approval. and this problem never
+        // come again" — ORD-1182: the ETA question went out before "order
+        // placed", and the reply said the part had been sent to the purchase
+        // bot when only the question had gone). The question is queued and
+        // sent right after the agent's reply; nothing goes to the purchase
+        // bot until they say haan.
+        const asked = await bot.offerEta(order, res, out.orderNumber || null, { afterReply: true }).catch(() => null);
         if (asked && asked.viaPurchase) out.etaAskedOfPurchase = { ref: require('../../core/etaAsk').ref(asked.ask), parts: asked.ask.lines.length, note: 'the purchase bot was asked when these come; its answer comes to this chat' };
-        else if (asked && asked.consentAsked) out.etaQuestionAsked = { parts: asked.lines.length, note: 'they were asked in a separate message whether to get these on ETA; their yes is taken by the bot itself and goes to the purchase bot — do not ask it again' };
+        else if (asked && asked.consentAsked) {
+          out.etaQuestionFollows = {
+            parts: asked.lines.map((l) => `${l.partNo || l.item} x${l.qty}`),
+            note: 'NOTHING has been sent to the purchase bot or any vendor. Right after your reply, a SEPARATE message asks them whether to get these on ETA (haan / nahi). In your reply say only that these parts (or pieces) were not in stock and that a separate ETA question follows for their yes or no — never that anything was sent, ordered or asked for them.',
+          };
+        }
       }
     }
     store.log('staff-tools', `${c.chatId}: place_order ${order.id} -> ${out.placed ? 'placed ' + (out.orderNumber || '') : JSON.stringify(out).slice(0, 120)}`);

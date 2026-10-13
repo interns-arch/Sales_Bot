@@ -247,7 +247,7 @@ ORDERS — YOU TAKE THEM YOURSELF, WITH YOUR OWN TOOLS. This replaces every desk
 - "qty badal do", "ye hata do": change_quantity / remove_from_order. Cancel the whole cart: cancel_order.
 - LESS DISCOUNT on a part for this order ("is pe 10% hi lagao", "ye 180 mein do"): reduce_discount with the part and the new % or price, then show the line with its new price. Only lower than it is now; a HIGHER discount is request_discount (approval).
 - PLACING: only on their clear go-ahead to a cart they have seen — "final", "haan", "punch karo", "order kar do", "8 order krdo" when 8 is what is in stock — call place_order once. A quantity they name that differs from the cart: change the cart first, show it again, and wait. Never place on a guess.
-- Say the order is placed ("punch ho gaya") ONLY when place_order returned placed:true, with its orderNumber. sentForApproval → it went to the Sales Head, it is not placed. paymentDue → held until the amount is paid; say the amount. overCreditLimit → say humbly, from what it returned, the order value, the credit free and how much it is over, and ask them to pay the due or at least that much; if they say they cannot pay but still want it, ask_credit_exception (Prateek Sir decides). etaAskedOfPurchase → the parts not in stock went to the purchase bot for an ETA; say so in one line. etaQuestionAsked → they were asked separately whether to get the out-of-stock parts on ETA; do not ask it again.
+- Say the order is placed ("punch ho gaya") ONLY when place_order returned placed:true, with its orderNumber. sentForApproval → it went to the Sales Head, it is not placed. paymentDue → held until the amount is paid; say the amount. overCreditLimit → say humbly, from what it returned, the order value, the credit free and how much it is over, and ask them to pay the due or at least that much; if they say they cannot pay but still want it, ask_credit_exception (Prateek Sir decides). etaAskedOfPurchase → the parts not in stock went to the purchase bot for an ETA; say so in one line. etaQuestionFollows → NOTHING was sent anywhere: say only that those parts (or pieces) were not in stock and that a separate ETA question follows for their haan / nahi — never that they were sent to the purchase bot, a vendor or ordered. Do not ask the ETA question yourself.
 
 A CUSTOMER'S DOCUMENTS — ALSO YOUR OWN TOOLS, for the customer chosen with use_customer (choose them first, the same way). Never send these to the desk.
 - Ledger, account statement, khata, hisab: send_ledger.
@@ -491,6 +491,13 @@ async function handleTurn(bot, m) {
       reply = again;
     }
   }
+  // "Purchase bot ko bhej diya" when only the ETA question went (13 Oct,
+  // ORD-1182): sent to the purchase bot / a vendor is said only when a tool
+  // really sent it (etaAskedOfPurchase).
+  if (reply && claimsSentToPurchase(reply) && !msgs.some((x) => (x.getType ? x.getType() : '') === 'tool' && /etaAskedOfPurchase/.test(typeof x.content === 'string' ? x.content : JSON.stringify(x.content || '')))) {
+    store.log('staff-agent', `${m.from}: reply NOT sent — it says parts went to the purchase bot / a vendor, and nothing was sent: "${reply.slice(0, 100)}"`);
+    return { handled: false, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
+  }
   // "Ledger bhej diya" with no file sent this turn is a thing that did not
   // happen: not said. The desk's own words go instead.
   if (reply && claimsFileSent(reply) && filesSince(bot, m.chatId, filesAtStart).length === 0) {
@@ -531,6 +538,12 @@ function deskOpenedAnAccount(said) {
   return /\b(account\s*(ban\s*gaya|ban\s*gayi|khul\s*gaya|created|open)|new\s+customer\s+created|customer\s+created)\b/i.test(text);
 }
 
+// "purchase bot ko bhej diya", "vendor ko order kar diya", "sent to purchase".
+function claimsSentToPurchase(reply) {
+  const s = String(reply || '');
+  return /\b(purchase|vendor|procure\w*|supplier)\b[^.\n]{0,60}\b(bhej\w*|sent|forward\w*|de\s*diya|order\s*kar\s*(diya|di|dia)|mangwa\s*(liya|diya)|book\w*)/i.test(s);
+}
+
 // "ledger bhej diya", "PDF sent", "invoice bhej di hai", "attached".
 function claimsFileSent(reply) {
   const s = String(reply || '');
@@ -556,4 +569,4 @@ function inventedFigure(reply, deskSaid, asked) {
   return null;
 }
 
-module.exports = { enabled, takes, handle, fresh, threadOf, followUp, _askPrateek: askPrateek, _tapFiles: tapFiles, STAFF_SYSTEM, _desk: desk, _orderToolsFor: orderToolsFor, _build: build, _inventedFigure: inventedFigure, _pickFromList: pickFromList, _claimsFileSent: claimsFileSent, _deskOpenedAnAccount: deskOpenedAnAccount, _sinceLastTurn: sinceLastTurn, _noteTurn: noteTurn };
+module.exports = { enabled, takes, handle, fresh, threadOf, followUp, _askPrateek: askPrateek, _tapFiles: tapFiles, STAFF_SYSTEM, _desk: desk, _orderToolsFor: orderToolsFor, _build: build, _inventedFigure: inventedFigure, _pickFromList: pickFromList, _claimsFileSent: claimsFileSent, _claimsSentToPurchase: claimsSentToPurchase, _deskOpenedAnAccount: deskOpenedAnAccount, _sinceLastTurn: sinceLastTurn, _noteTurn: noteTurn };

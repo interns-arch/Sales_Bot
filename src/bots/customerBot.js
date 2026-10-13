@@ -5071,11 +5071,34 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   // the desk should answer it the old way (the model could not run and had
   // done nothing yet). Once the desk has acted, it is never asked twice: if
   // the model then fails, the desk's own words are sent.
+  // SENT RIGHT AFTER THE AGENT'S REPLY (13 Oct): a message a tool wants to
+  // follow the reply — the ETA question after "order placed" — waits here.
+  // Flushed when the reply has gone; if no reply goes, it goes on its own
+  // after 20 s, so it is never lost.
+  afterReply(chatId, fn) {
+    if (!this._afterReply) this._afterReply = new Map();
+    const q = this._afterReply.get(chatId) || { fns: [], timer: null };
+    q.fns.push(fn);
+    if (!q.timer) {
+      q.timer = setTimeout(() => this.flushAfterReply(chatId).catch(() => {}), 20000);
+      if (q.timer.unref) q.timer.unref();
+    }
+    this._afterReply.set(chatId, q);
+  }
+  async flushAfterReply(chatId) {
+    const q = this._afterReply && this._afterReply.get(chatId);
+    if (!q) return;
+    this._afterReply.delete(chatId);
+    clearTimeout(q.timer);
+    for (const fn of q.fns) await Promise.resolve().then(fn).catch(() => {});
+  }
+
   async askStaffAgent(m) {
     const send = async (text) => {
       const id = await this.transport.sendToChat(m.chatId, text);
       conversation.record(m.chatId, 'us', text);
       rememberMsg(m.chatId, id, 'us', text);
+      await this.flushAfterReply(m.chatId);
       return true;
     };
     const formBefore = customerCreate.pending(m.chatId);
@@ -8184,13 +8207,18 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         if (!lines.length) return null;
         const rec = require('../core/etaConsent').open(order.chatId, { order, res, so, customerChat: this.customerChatOf(order), lines });
         const q = require('../core/etaConsent').text(rec, lang.for(order.chatId));
-        try {
-          const id = await this.transport.sendToChat(order.chatId, q);
-          this.recordOutgoing(order.chatId, id, q);
-        } catch (e) {
-          store.log(this.key, `${order.id}: ETA question not sent: ${String((e && e.message) || e).slice(0, 80)}`);
-        }
-        store.log(this.key, `${order.id}: asked ${order.chatId} whether to order ${lines.length} part(s) on ETA`);
+        const ask = async () => {
+          try {
+            const id = await this.transport.sendToChat(order.chatId, q);
+            this.recordOutgoing(order.chatId, id, q);
+            store.log(this.key, `${order.id}: asked ${order.chatId} whether to order ${lines.length} part(s) on ETA`);
+          } catch (e) {
+            store.log(this.key, `${order.id}: ETA question not sent: ${String((e && e.message) || e).slice(0, 80)}`);
+          }
+        };
+        // During an agent's turn: after its reply, as its own message (13 Oct).
+        if (opts.afterReply) this.afterReply(order.chatId, ask);
+        else await ask();
         return { consentAsked: true, lines };
       }
       try {

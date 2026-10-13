@@ -41,7 +41,10 @@ function cartState(order) {
       partNo: l.partNo || l.item,
       name: availability.displayName(l),
       qty: l.qty,
-      status: l.source || 'unknown',
+      // The stock in plain words, as check_stock_and_price gives it — a
+      // cart of "2 pcs" with only 1 in stock says "partially available"
+      // (founder, 13 Oct: ORD-1182 was shown as 2 + 2 with 1 short).
+      ...require('./partFacts').stockOf(l, Number(l.qty) || 1),
       price: availability.priceOf(l).replace(/^\s*—\s*/, '') || null,
     })),
     // No ready-made summary: the agent lists the cart itself, from these

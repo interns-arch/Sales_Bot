@@ -53,9 +53,11 @@ function check(lines) {
     const sell = sellOf(l);
     if (!cost || !sell) continue;
     const sellEx = cfg().costIncludesGst ? sell : round2(sell / (1 + taxOf(l) / 100));
-    if (sellEx >= cost - 0.005) continue;
+    // Under cost + the portal's minimum margin (config.lossBilling.minMarginPercent).
+    const floor = cost * (1 + (Number(cfg().minMarginPercent) || 0) / 100);
+    if (sellEx >= floor - 0.005) continue;
     const qty = Number(l.qty) || 1;
-    out.push({ partNo: l.partNo || l.item, qty, sell: round2(sell), sellEx, cost: round2(cost), tax: taxOf(l), discount: Number(l.discountPercent) || Number((l._raw || {}).discount_percent) || 0, lossUnit: round2(cost - sellEx), loss: round2((cost - sellEx) * qty) });
+    out.push({ partNo: l.partNo || l.item, qty, sell: round2(sell), sellEx, cost: round2(cost), tax: taxOf(l), discount: Number(l.discountPercent) || Number((l._raw || {}).discount_percent) || 0, lossUnit: round2(Math.max(0, cost - sellEx)), loss: round2(Math.max(0, cost - sellEx) * qty), floor: round2(floor), shortUnit: round2(floor - sellEx) });
   }
   return out.length ? { lines: out, total: round2(out.reduce((s, x) => s + x.loss, 0)) } : null;
 }
@@ -85,7 +87,7 @@ const approverNames = () => Object.values(approvers()).join(' / ') || 'the Sales
 function lossRows(loss) {
   return loss.lines.map(
     (x, i) =>
-      `${i + 1}. ${x.partNo} × ${x.qty} — sells ${money(x.sell)} incl. GST (${money(x.sellEx)} ex-GST${x.discount ? `, ${x.discount}% off` : ''}) vs cost ${money(x.cost)} → *loss ${money(x.loss)}*`,
+      `${i + 1}. ${x.partNo} × ${x.qty} — sells ${money(x.sell)} incl. GST (${money(x.sellEx)} ex-GST${x.discount ? `, ${x.discount}% off` : ''}) vs cost ${money(x.cost)} → ${x.loss > 0 ? `*loss ${money(x.loss)}*` : `*under the ${cfg().minMarginPercent}% margin* (needs ${money(x.floor)} ex-GST)`}`,
   );
 }
 

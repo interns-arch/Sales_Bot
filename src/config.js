@@ -448,6 +448,11 @@ const config = {
     // includes GST. Compared ex-GST unless the cost is said to include it.
     costIncludesGst: String(process.env.LOSS_COST_INCLUDES_GST || '').toLowerCase() === 'true',
     defaultTaxPercent: Number(process.env.LOSS_DEFAULT_TAX_PERCENT || 18),
+    // THE PORTAL'S RULE, NOT JUST "BELOW COST" (13 Oct, live: ORD-1201
+    // passed our check and the portal refused it — LOSS_BILLING_DETECTED;
+    // 10 Oct it said "No line is below the required 2% FIFO margin"). A line
+    // is a loss when it sells under cost plus this margin.
+    minMarginPercent: Number(process.env.LOSS_MIN_MARGIN_PERCENT || 2),
     enabled: String(process.env.LOSS_BILLING_CHECK || 'true').toLowerCase() !== 'false',
   },
 

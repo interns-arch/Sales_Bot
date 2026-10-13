@@ -7735,6 +7735,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     // the portal judges it, its approval request is raised, Prateek Sir is
     // only told. Placed outright when the portal sees no loss. Anything that
     // does not work there comes on to the WhatsApp approval below.
+    // Which parts, kept on the order for whoever placed it (lossSaid).
+    if (opts.loss) order.lossDetail = { lines: opts.loss.lines.map(({ raw, ...x }) => x), total: opts.loss.total };
     if (opts.loss && !opts.viaWhatsApp) {
       const lp = await require('../core/lossPortal').submit(this, order, opts).catch((e) => ({ sent: false, why: String((e && e.message) || e).slice(0, 160) }));
       if (lp.placed) {
@@ -7822,9 +7824,11 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     if (order.lossPortalPlaced) return t(`${order.id} is placed — the Dealer Portal saw no loss. Order no. ${order.soNumber || '-'}.`, `${order.id} place ho gaya — Dealer Portal ko loss nahi dikha. Order no. ${order.soNumber || '-'}.`);
     if (order.status !== 'lossPortal' || !order.lossPortal) return null;
     const req = order.lossPortal.requestNumber ? ` (${order.lossPortal.requestNumber})` : '';
+    // THE PARTS THAT CAUSE IT (founder, 13 Oct: "also tell agent which part cause the loss billing").
+    const parts = order.lossDetail && order.lossDetail.lines && order.lossDetail.lines.length ? '\n' + lossBilling.lossRows(order.lossDetail).join('\n') : '';
     return t(
-      `${order.id} sells below cost on ${order.lossPortal.lines.length} line(s), so it has gone to the Dealer Portal for loss billing approval${req}. Prateek Sir has been informed. You get the order number here as soon as it is approved — nothing is punched yet.`,
-      `${order.id} ${order.lossPortal.lines.length} line pe cost se kam pe hai, isliye Dealer Portal pe loss billing approval ke liye bhej diya${req}. Prateek Sir ko bata diya hai. Approve hote hi order number yahin milega — abhi punch nahi hua.`,
+      `${order.id} sells below cost on ${order.lossPortal.lines.length} line(s):${parts}\nIt has gone to the Dealer Portal for loss billing approval${req}; Prateek Sir has been informed. You get the order number here as soon as it is approved — nothing is punched yet. (Less discount on these parts would avoid it.)`,
+      `${order.id} ${order.lossPortal.lines.length} line pe cost se kam pe hai:${parts}\nDealer Portal pe loss billing approval ke liye bhej diya${req}; Prateek Sir ko bata diya hai. Approve hote hi order number yahin milega — abhi punch nahi hua. (In parts pe discount kam karne se loss nahi hoga.)`,
     );
   }
 
@@ -7894,6 +7898,18 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       const full = String((e && e.message) || e);
       // Recorded once, by core/orders.confirm, for every punch the portal refuses.
       store.log(this.key, `${order.id} approved by ${who} but the portal refused it: ${full.slice(0, 600)}`);
+      // LOSS BILLING THE PORTAL WILL NOT PASS ON A WHATSAPP OK (10 Oct, ORD-1160):
+      // its own approval request, and whoever placed it is told which parts.
+      if (e && e.code === 'LOSS_BILLING_DETECTED') {
+        const loss = require('../core/lossPortal').lossFromRefusal(order, e);
+        if (loss) order.lossDetail = { lines: loss.lines.map(({ raw, ...x }) => x), total: loss.total };
+        const lp = await require('../core/lossPortal').submit(this, order, { loss, refusal: e }).catch(() => ({ sent: false }));
+        if (lp.sent) {
+          const said = this.lossSaid(order, ct);
+          if (said && order.chatId) await tell(said);
+          return reply(t(`${order.id}: the portal needs its own loss billing approval — sent there${order.lossPortal && order.lossPortal.requestNumber ? ' (' + order.lossPortal.requestNumber + ')' : ''}. Approve it on the Dealer Portal; the bot punches it then.`, `${order.id}: portal ko apna loss billing approval chahiye — wahan bhej diya${order.lossPortal && order.lossPortal.requestNumber ? ' (' + order.lossPortal.requestNumber + ')' : ''}. Dealer Portal pe approve kijiye; bot tab punch kar dega.`));
+        }
+      }
       // A CUSTOMER confirmed it: told gently; the order waits for the team.
       if (selfOk && !this.isOperator(m)) {
         order.status = 'approval';

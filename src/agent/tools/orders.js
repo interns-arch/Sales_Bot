@@ -431,6 +431,35 @@ const confirmOrder = tool(
       const cfgC = (config && config.configurable) || {};
       const asker = cfgC.phone || ctxNow.phone || null;
       const staff = asker ? require('../../core/salesOrder').isSalesPerson(asker) : false;
+      // LOSS BILLING THE PORTAL FOUND (13 Oct, live: Alam's ORD-1201 passed
+      // our check, the portal refused it LOSS_BILLING_DETECTED, and he heard
+      // only "Loss Billing detected" — nothing went for approval, nothing
+      // showed as loss billing). It goes the loss way now: the portal's
+      // approval request (or Prateek Sir), and the parts named.
+      if (e && e.code === 'LOSS_BILLING_DETECTED') {
+        const lp = require('../../core/lossPortal');
+        const lb = require('../../core/lossBilling');
+        const loss = lp.lossFromRefusal(order, e);
+        const bot = cfgC.bot;
+        let by;
+        try {
+          by = staff ? require('../../core/staffDirectory').whoIsSync(asker).name || '+' + asker : undefined;
+        } catch (_) {
+          by = staff ? '+' + asker : undefined;
+        }
+        const sentL = loss && bot && bot.requestOrderApproval ? await bot.requestOrderApproval(order, { loss, ...(by ? { by } : {}), refusal: e }).catch(() => 0) : 0;
+        const where = order.lossPortalPlaced ? 'placed' : order.status === 'lossPortal' ? `the Dealer Portal for loss billing approval${order.lossPortal && order.lossPortal.requestNumber ? ' (' + order.lossPortal.requestNumber + ')' : ''}` : sentL ? 'Prateek Sir for loss billing approval' : null;
+        if (order.lossPortalPlaced && order.soNumber) return JSON.stringify({ placed: true, orderNumber: order.soNumber });
+        return JSON.stringify({
+          placed: false,
+          lossBilling: true,
+          lossParts: loss ? lb.lossRows(loss) : [],
+          sentFor: where,
+          why: staff
+            ? `The dealer portal found loss billing on this order. Tell them WHICH parts cause it, each as in lossParts (part × qty, sale price vs cost, how much under), that ${where ? 'it has gone to ' + where : 'it could not be sent for approval — the admins have it'}, and that nothing is punched until it is approved — the order number comes here then. They may also lower the discount on those parts (reduce_discount) and confirm again. Never call it a technical issue.`
+            : 'The order is received and goes through one final check by our team before it is placed; the order number comes as soon as it is placed. Thank them and say exactly that. NEVER mention cost, margin or loss. It is NOT placed yet.',
+        });
+      }
       const key = order.id + '|' + said.slice(0, 80);
       if (!refusalsTold.has(key)) {
         refusalsTold.add(key);

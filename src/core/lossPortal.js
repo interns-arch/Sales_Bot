@@ -36,6 +36,32 @@ function lossLinesOf(err) {
   const rows = (d && Array.isArray(d.details) && d.details) || [];
   return rows.filter((r) => r && r.part_no);
 }
+// The portal's refusal as the bot's own loss figures (lossBilling.lossRows),
+// so whoever placed it is told WHICH parts and by how much (13 Oct, live:
+// Alam heard only "Loss Billing detected"). -> { lines, total, fromPortal } | null
+function lossFromRefusal(order, err) {
+  const rows = lossLinesOf(err);
+  if (!rows.length) return null;
+  const num = (r, re) => {
+    const k = Object.keys(r).find((x) => re.test(x) && Number(r[x]) > 0);
+    return k ? Number(r[k]) : null;
+  };
+  const byPart = new Map((order.lines || []).map((l) => [String(l.partNo || l.item).toUpperCase(), l]));
+  const round2 = (v) => Math.round(v * 100) / 100;
+  const lines = rows.map((r) => {
+    const l = byPart.get(String(r.part_no).toUpperCase()) || {};
+    const qty = Number(r.quantity) || Number(l.qty) || 1;
+    const tax = Number(l.taxPercent) || 18;
+    const gross = num(r, /^sale_unit_price_gr/) || num(r, /^sale_unit_price$/) || Number(l.rate) || null;
+    const net = num(r, /^sale_unit_price_net|^sale_unit_price_ex/) || (gross ? round2(gross / (1 + tax / 100)) : null);
+    const cost = num(r, /purchase_unit_price|fifo|unit_cost|cost/);
+    const floor = num(r, /minimum_allowed|min_allowed|floor/) || (cost ? round2(cost * 1.02) : null);
+    const lossUnit = cost && net ? Math.max(0, round2(cost - net)) : 0;
+    return { partNo: r.part_no, qty, sell: gross, sellEx: net, cost, tax, discount: Number(l.discountPercent) || 0, lossUnit, loss: round2(lossUnit * qty), floor, raw: r };
+  });
+  return { lines, total: round2(lines.reduce((s, x) => s + (x.loss || 0), 0)), fromPortal: true, at: Date.now() };
+}
+
 function linesFor(order, rows, field) {
   const byPart = new Map((order.lines || []).map((l) => [String(l.partNo || l.item).toUpperCase(), l]));
   return rows.map((r) => {
@@ -58,9 +84,10 @@ async function submit(bot, order, opts = {}) {
   const orders = require('./orders');
   const pc = order.portalCustomer || {};
   if (!pc.buyerId) return { sent: false, why: 'no customer account on the order' };
-  // 1. The portal judges the loss itself.
-  let refusal = null;
-  try {
+  // 1. The portal judges the loss itself — unless it already has (a punch it
+  // refused with LOSS_BILLING_DETECTED is handed in as opts.refusal).
+  let refusal = opts.refusal && opts.refusal.code === 'LOSS_BILLING_DETECTED' ? opts.refusal : null;
+  if (!refusal) try {
     const res = await orders.confirm(order, { approvedBy: 'portal loss check', lossApprovedBy: 'portal loss check' });
     if (res && (res.soNumber || (res.placed && res.placed.length))) {
       store.log('loss', `${order.id}: the portal took it with no loss approval — placed ${res.soNumber || ''}`);
@@ -205,4 +232,4 @@ function start(bot) {
   if (timer.unref) timer.unref();
 }
 
-module.exports = { submit, poll, start, statusOf, _lossLinesOf: lossLinesOf, _linesFor: linesFor };
+module.exports = { submit, poll, start, statusOf, lossFromRefusal, _lossLinesOf: lossLinesOf, _linesFor: linesFor };

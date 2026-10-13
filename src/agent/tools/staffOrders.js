@@ -122,6 +122,86 @@ const changeQuantity = forChosen(cart.changeQuantity);
 const removeFromOrder = forChosen(cart.removeFromOrder);
 const cancelOrder = forChosen(cart.cancelOrder);
 
+// A WHOLE LIST, EVERY STEP, IN ONE CALL (founder, 13 Oct, Shubham's 56-line
+// list for Anil Auto Spare Part: the agent put the part numbers in the cart
+// and stopped — the named items were never searched and the numbers the
+// portal did not know never went to Prateek Sir). The steps are code here,
+// not instructions the model may skip:
+//   1. every part number -> the cart (one call)
+//   2. every named item -> searched together (find_parts)
+//   3. what the search found -> the cart
+//   4. everything still unsettled — several parts fit, nothing found, a part
+//      number the portal does not know — -> Prateek Sir as ONE list; his
+//      answers come back to this chat together and are learned.
+const looksLikeNumber = (s) => {
+  const t = String(s || '').trim();
+  return /^[A-Za-z0-9][A-Za-z0-9\-_./ ]{4,28}$/.test(t) && /\d/.test(t) && /[A-Za-z]/.test(t) && t.split(/\s+/).length <= 2 && !/\b(inch|number|no\.?|pcs?|piece|ltr|litre|ml)\b/i.test(t);
+};
+const takeList = tool(
+  async ({ items }, config) => {
+    const c = cfgOf(config);
+    const customer = c.chatId ? salesOrder.activeCustomer(c.chatId) : null;
+    if (!customer) return JSON.stringify({ error: 'no customer is chosen yet — find_customer, then use_customer' });
+    const list = (items || []).map((x) => ({ text: String((x && x.text) || '').trim(), qty: Math.max(1, Math.floor(Number(x && x.qty)) || 1), anyCar: Boolean(x && x.anyCar) })).filter((x) => x.text);
+    if (!list.length) return JSON.stringify({ error: 'no items given' });
+    const cfg = { configurable: { ...c, customer } };
+    const numbers = list.filter((x) => looksLikeNumber(x.text));
+    const words = list.filter((x) => !looksLikeNumber(x.text));
+    const out = { lines: list.length, partNumbers: numbers.length, namedItems: words.length };
+
+    // 1. the part numbers, all at once
+    let cartNow = null;
+    if (numbers.length) {
+      const r = JSON.parse(await cart.addToOrder.invoke({ items: numbers.map((x) => ({ partNumber: x.text.toUpperCase().replace(/\s+/g, ''), qty: x.qty })) }, cfg));
+      if (r.needsAnswer) return JSON.stringify({ ...out, needsAnswer: r.needsAnswer, note: 'Ask their question about these quantities first; nothing else of the list was done yet. Then call take_list again with the whole list.' });
+      cartNow = r;
+    }
+    // 2. the named items, together
+    let found = [];
+    const unsettled = [];
+    if (words.length) {
+      const fp = JSON.parse(await require('./parts').findParts.invoke({ items: words.map((x) => ({ description: x.text, qty: x.qty, anyCar: x.anyCar })) }, cfg));
+      for (const it of fp.items || []) {
+        const parts = it.parts || [];
+        if (it.result === 'found' && parts[0]) found.push({ partNumber: parts[0].partNo, qty: Number(it.qty) || 1, asked: it.asked });
+        else unsettled.push({ item: it.asked, qty: Number(it.qty) || 1, options: it.result === 'options' ? parts.map((p) => ({ partNo: p.partNo, name: p.name || undefined })) : [] });
+      }
+    }
+    // 3. what the search found
+    if (found.length) {
+      const r = JSON.parse(await cart.addToOrder.invoke({ items: found.map((f) => ({ partNumber: f.partNumber, qty: f.qty })), confirmed: true }, cfg));
+      cartNow = r.cart ? r : cartNow;
+    }
+    // part numbers the portal did not know
+    const cartLines = (cartNow && Array.isArray(cartNow.cart) && cartNow.cart) || [];
+    for (const l of cartLines) if (l.status === 'not_recognised_by_portal') unsettled.push({ item: l.partNo, qty: Number(l.qty) || 1, options: [] });
+    // 4. Prateek Sir, once, for all of it
+    let asked = null;
+    if (unsettled.length) {
+      asked = JSON.parse(await require('../staff')._askPrateek.invoke({ items: unsettled, whatYouTried: 'from a list for ' + (customer.name || 'the customer') + ': searched our catalogue, the portal and the web' }, cfg));
+    }
+    return JSON.stringify({
+      ...out,
+      cart: cartLines.filter((l) => l.status !== 'not_recognised_by_portal'),
+      foundBySearch: found.map((f) => `${f.asked} -> ${f.partNumber}`),
+      askedPrateekSir: unsettled.map((u) => u.item),
+      ...(asked && asked.alreadyKnown ? { alreadyKnown: asked.alreadyKnown } : {}),
+      note:
+        'Every line of their list is accounted for. Tell them, in one message: what is in the cart (in stock / partially available / not available, from each line\'s "say"), what was found by name, and that Prateek Sir is confirming the items in askedPrateekSir — his answers come back to this chat and you add them then. No totals you work out yourself; never mention tools or limits.',
+    });
+  },
+  {
+    name: 'take_list',
+    description:
+      'A LIST of parts for the chosen customer (several lines — part numbers and/or parts named in words). Does EVERYTHING in one call: puts every part number in the cart, searches every named item, adds what it finds, and sends Prateek Sir whatever is still unsettled (several fit, not found, part numbers the portal does not know). Use it for any list of 3 or more lines instead of add_to_order / find_parts / ask_a_person one by one.',
+    schema: z.object({
+      items: z
+        .array(z.object({ text: z.string().describe('the part number exactly as written, or the item in words with its brand and size (a heading like "Cartrend wiper blade" + "14 number" becomes "Cartrend wiper blade 14 inch")'), qty: z.number().optional(), anyCar: z.boolean().optional().describe('true for a named item that fits any car: car care, additives, oils, wipers or bulbs by size, horns') }))
+        .describe('every line of their list, one entry per part'),
+    }),
+  },
+);
+
 // LESS DISCOUNT ON A PART, FOR THIS ORDER (founder, 10 Oct: "add a feature
 // agent can reduce the discount on part while punching order"). Only DOWN from
 // what the cart line carries — a higher % is a discount request and goes to
@@ -646,6 +726,6 @@ const bulkDiscountTool = tool(
   },
 );
 
-const TOOLS = [findCustomer, useCustomer, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, requestDiscount, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
+const TOOLS = [findCustomer, useCustomer, takeList, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, requestDiscount, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
 
-module.exports = { TOOLS, findCustomer, useCustomer, placeOrder, _found: found, _leftOut: leftOut };
+module.exports = { TOOLS, findCustomer, useCustomer, placeOrder, takeList, _looksLikeNumber: looksLikeNumber, _found: found, _leftOut: leftOut };

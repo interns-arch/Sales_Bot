@@ -223,8 +223,23 @@ async function handle(bot, m, text, reply, t) {
   if (now && s.customerName && String(now.name || '').toLowerCase() !== String(s.customerName).toLowerCase()) return false;
   const portal = require('../integrations/dealerPortal');
   const ai = require('./ai');
-  const said = require('./voiceOrder').readAnswer(text);
+  let said = require('./voiceOrder').readAnswer(text);
   const soLabel = 'SO ' + s.orderIds.join(', ') + (s.customerName ? ' (' + s.customerName + ')' : '');
+  // READ BY THE MODEL when the plain words do not settle it (13 Oct, live:
+  // "ok kar do" under "Sahi hai?" for SO 2242 was not taken, and the draft
+  // went out again). Short replies only — a part list is not an answer here.
+  if (!said && text && text.split(/\s+/).length <= 8 && (ai.modelAvailable() || ai._stubbed())) {
+    const r = await require('./replyReader')
+      .readFormReply({
+        flow: 'checking a draft sales order before it is packed',
+        step: 'A yes or a no: is the draft SO correct and should it be confirmed for packing (yes), or not (no)? A request to change a line, remove a part or cancel is neither. value: "yes" or "no".',
+        question: `${soLabel} — Sahi hai?`,
+        reply: text,
+        phone: store.normPhone(m.from),
+      })
+      .catch(() => null);
+    if (r && r.intent === 'answer' && ['yes', 'no'].includes(String(r.value).toLowerCase())) said = String(r.value).toLowerCase();
+  }
 
   // ---- deleting it, asked and answered ----
   // A cancel deletes the order from the portal, so it is always asked once,

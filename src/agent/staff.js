@@ -363,7 +363,11 @@ function takes(bot, m) {
     Object.keys((config.creation && config.creation.accountCreatedTeam) || {})
       .map((x) => store.normPhone(x))
       .includes(p) &&
-    /\b(done|ho\s*ga?y[ae]|ban\s*ga?y[ae]|bana\s*diy[ae]|ka?r\s*diy[ae]|created?)\b/i.test(body)
+    /\b(done|ho\s*ga?y[ae]|ban\s*ga?y[ae]|bana\s*diy[ae]|ka?r\s*diy[ae]|created?)\b/i.test(body) &&
+    // Only the command itself — naming the request, or a bare "done" (13 Oct,
+    // live: Shubham Kumar, who also sells, asked "order kar diya tmne" about
+    // order 2242 and was shown 33 Tez ERP accounts).
+    (/\bWA-[A-Z0-9]{4,}\b/i.test(body) || body.split(/\s+/).length <= 2)
   )
     return false;
   // The helper answering escalated questions: exact codes, matched by core/escalation.
@@ -546,7 +550,8 @@ async function handleTurn(bot, m) {
   }
   // "Ledger bhej diya" with no file sent this turn is a thing that did not
   // happen: not said. The desk's own words go instead.
-  if (reply && claimsFileSent(reply) && filesSince(bot, m.chatId, filesAtStart).length === 0) {
+  // A file queued to follow this reply (bot.afterReply — the draft SO after a punch) is one that is being sent.
+  if (reply && claimsFileSent(reply) && filesSince(bot, m.chatId, filesAtStart).length === 0 && !(bot._afterReply && bot._afterReply.has(m.chatId))) {
     store.log('staff-agent', `${m.from}: reply NOT sent — it says a file was sent, and none was: "${reply.slice(0, 100)}"`);
     return { handled: false, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
   }

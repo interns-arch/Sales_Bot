@@ -20,11 +20,14 @@ function stockOf(line, qty) {
   if (src === 'unknown') return { status: 'not_confirmed_yet' };
   const have = Math.max(0, Number(line.available) || 0);
   const eta = appConfig.onOrderEtaDays;
-  if (src === 'unavailable' || have === 0) return { status: 'out_of_stock', canSupplyNow: 0, etaDays: eta };
+  // SAID PLAINLY (founder, 13 Oct: "if customer ask for 2pcs but portal has
+  // 1 stock then bot tell user that partial available"; and, of the home
+  // branch: "if ... stock not available then bot show not available").
+  if (src === 'unavailable' || have === 0) return { status: 'not_available', canSupplyNow: 0, etaDays: eta, say: `Not available now — comes in about ${eta} days.` };
   if (have < qty || src === 'partial') {
     const now = Math.min(have, qty);
     if (now >= qty) return { status: 'in_stock' };
-    return { status: 'short', canSupplyNow: now, restOnOrder: qty - now, etaDays: eta };
+    return { status: 'partially_available', canSupplyNow: now, restOnOrder: qty - now, etaDays: eta, say: `Partially available — ${now} of the ${qty} asked are in stock now; the other ${qty - now} come in about ${eta} days.` };
   }
   return { status: 'in_stock' };
 }

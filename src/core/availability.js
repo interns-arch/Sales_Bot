@@ -508,8 +508,8 @@ function describe(line, chatId) {
     return (
       `${name} x${want} - ` +
       t(
-        `${now} in stock now${price}, ${want - now} to procure — ETA ${config.onOrderEtaDays} days`,
-        `${now} stock mein abhi${price}, baaki ${want - now} mangwane padenge — ETA ${config.onOrderEtaDays} din`,
+        `partially available — ${now} of ${want} in stock now${price}, ${want - now} to procure — ETA ${config.onOrderEtaDays} days`,
+        `partially available — ${want} mein se ${now} stock mein abhi${price}, baaki ${want - now} mangwane padenge — ETA ${config.onOrderEtaDays} din`,
       ) +
       what
     );
@@ -587,7 +587,7 @@ function groupedList(lines, chatId, { notFound = [], choose = [], start = 1, hea
             const have = Math.max(0, Math.floor(Number(l.available) || 0));
             const want = Math.max(1, Math.floor(Number(l.qty) || 1));
             const bits = [`Qty ${want}`, ...moneyLine(l, t)];
-            if (l.partial) bits.push(t(`only ${Math.min(have, want)} in stock, rest ETA ${config.onOrderEtaDays} days`, `abhi ${Math.min(have, want)} stock mein, baaki ETA ${config.onOrderEtaDays} din`));
+            if (l.partial) bits.push(t(`partially available — ${Math.min(have, want)} of ${want} in stock, rest ETA ${config.onOrderEtaDays} days`, `partially available — ${want} mein se ${Math.min(have, want)} stock mein, baaki ETA ${config.onOrderEtaDays} din`));
             else if (have) bits.push(`stock ${have}`);
             return `${head(l)}\n   ${bits.join(' · ')}`;
           }),

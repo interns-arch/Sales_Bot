@@ -653,13 +653,43 @@ function buildAnalyzeRequest(lines, ctx) {
 //   * `allocations[].dealer_id` is WHICH branch/vendor supplies it
 //   * the response carries NO price or MRP — the bot cannot quote a rate from
 //     analyze alone, so price stays null and the reply omits it
-function readAnalyzeResponse(data, lines) {
+// THE CUSTOMER'S HOME BRANCH ONLY (founder, 13 Oct: "bot only show stock of
+// product according to customer home branch, dont show other branch stock,
+// if customer home branch has stock not available then bot show not
+// available"; asked what an order should do then: "treat as not available").
+// The portal allocates from the home branch AND transfers from other
+// branches; only the home branch's allocations are kept — for what is shown
+// and for what is punched, so the two always match. Home branch unknown: the
+// portal's own non-transfer allocations stand for it.
+function homeAllocations(allocations, branch) {
+  const list = Array.isArray(allocations) ? allocations : [];
+  return list.filter((a) => (branch ? Number(a.dealer_id) === Number(branch) : !a.is_interbranch_transfer));
+}
+
+// A commercial-analyze row cut down to the home branch: allocations, the
+// shortfall and the status follow, so the punch echoes only home stock.
+function toHomeBranch(row, branch, requested) {
+  const all = Array.isArray(row.allocations) ? row.allocations : [];
+  const home = homeAllocations(all, branch);
+  if (home.length === all.length) return row;
+  const have = home.reduce((s, a) => s + (Number(a.qty) || 0), 0);
+  const want = Number(requested) || Number(row.requested_qty) || have;
+  row.other_branch_qty = all.filter((a) => !home.includes(a)).reduce((s, a) => s + (Number(a.qty) || 0), 0);
+  row.allocations = home;
+  row.shortfall = Math.max(0, want - have);
+  if (row.status !== 'Invalid Part No') row.status = have <= 0 ? 'Not Available' : have < want ? 'Partially Available' : 'Available';
+  if (row.available_billing_amount != null && row.price != null) row.available_billing_amount = Math.round(Number(row.price) * have * 100) / 100;
+  return row;
+}
+
+function readAnalyzeResponse(data, lines, branch = null) {
   const rows = Array.isArray(data.lines) ? data.lines : [];
   return lines.map((line, i) => {
     const match =
       rows.find((r) => same(r.part_no, line.partNo || line.item)) || rows[i] || null;
     const row = match || {};
     const requested = num(row.requested_qty) || Number(line.qty) || 1;
+    if (match) toHomeBranch(row, branch, requested);
     const shortfall = num(row.shortfall);
     const allocations = Array.isArray(row.allocations) ? row.allocations : [];
     const vendors = allocations
@@ -1313,6 +1343,8 @@ module.exports = {
   // Pulled at boot so the first customer who types a GSTIN is not the
   // one who finds out it takes 84 seconds.
   forgetStaffLogin,
+  _homeAllocations: homeAllocations,
+  _toHomeBranch: toHomeBranch,
   // The portal's valid sales-agent logins as last read (null before the
   // first read, which this starts) — to warn about a mistyped username.
   salesAgentLogins: () => {
@@ -2416,6 +2448,7 @@ module.exports = {
           eta: 'checking',
         };
       }
+      toHomeBranch(row, branch, Number(line.qty) || 1);
       const allocations = row.allocations || [];
       const available = allocations.reduce((s, a) => s + (Number(a.qty) || 0), 0);
       const out = normaliseLine(line, {
@@ -2450,6 +2483,8 @@ module.exports = {
       out.partName = row.part_name || null;
       out.portalStatus = row.status || null;
       out.shortfall = numOrNull(row.shortfall);
+      // Stock at OTHER branches, kept aside: never shown, never punched.
+      out.otherBranchQty = numOrNull(row.other_branch_qty);
       out.tatDays = allocations.length ? numOrNull(allocations[0].tat_days) : null;
       out.commercial = true;
       return out;
@@ -2498,7 +2533,7 @@ module.exports = {
     const askFor = async (group) => {
       const batch = group.map((p) => ({ ...p.line, partNo: p.partNo }));
       const data = await api('POST', dp.analyzePath, buildAnalyzeRequest(batch, ctx));
-      const resolved = readAnalyzeResponse(data, batch);
+      const resolved = readAnalyzeResponse(data, batch, (ctx && ctx.branchId) || dp.sourceBranchDealerId || null);
       group.forEach((p, k) => {
         out[p.slot] = resolved[k];
       });

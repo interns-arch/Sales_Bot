@@ -536,6 +536,14 @@ async function customerCard(row, t) {
   const dueLine = (() => {
     if (left == null && !cc) return null;
     const owed = left != null ? Number(left) : Number(cc.net_receivable_amount) || 0;
+    // BLOCKED IS SAID FIRST, whatever the cheques cover (13 Oct, live: Priyanka
+    // Motors showed "nil (settled)" — its cheque covered the due but was dated
+    // past the collection window, and the portal refused ORD-1220).
+    if (cc && cc.allowed === false) {
+      const why = require('./creditBlock').explain(cc);
+      const rows = why.map((w) => '• ' + w).join('\n') || '• ' + (cc.block_reasons || []).join(', ');
+      return t(`⚠️ credit control: BLOCKED — a new order will be refused until it is cleared:\n${rows}`, `⚠️ credit control: BLOCKED — clear hone tak naya order portal nahi lega:\n${rows}`);
+    }
     if (!(owed >= 1)) return t('Due balance: nil (settled)', 'Due balance: nil (settle hai)');
     if (!cc) return t(`Outstanding: ${money(owed)} (credit control could not be checked just now)`, `Outstanding: ${money(owed)} (credit control abhi check nahi ho paya)`);
     const notDispatched = Number(cc.undispatched_invoiced_amount) || 0;

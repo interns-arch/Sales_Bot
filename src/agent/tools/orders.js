@@ -460,12 +460,15 @@ const confirmOrder = tool(
             : 'The order is received and goes through one final check by our team before it is placed; the order number comes as soon as it is placed. Thank them and say exactly that. NEVER mention cost, margin or loss. It is NOT placed yet.',
         });
       }
+      // CREDIT CONTROL: the portal's own reason, in plain words (core/creditBlock;
+      // 13 Oct, live: ORD-1220 — a cheque dated past the collection window).
+      const blockedBecause = /credit control/i.test(said) ? await require('../../core/creditBlock').why((order.portalCustomer || {}).buyerId) : [];
       const key = order.id + '|' + said.slice(0, 80);
       if (!refusalsTold.has(key)) {
         refusalsTold.add(key);
         const bot = cfgC.bot;
         const pcN = order.portalCustomer || {};
-        const note = `⚠️ *Portal refused ${order.id}* — ${pcN.name || 'customer'}${pcN.buyerId ? ' (account ' + pcN.buyerId + ')' : ''}${asker ? ', by +' + asker : ''}\nPortal said: "${said}"\nNothing was placed. Fix it on the portal; the order is kept — the agent can confirm it again after.`;
+        const note = `⚠️ *Portal refused ${order.id}* — ${pcN.name || 'customer'}${pcN.buyerId ? ' (account ' + pcN.buyerId + ')' : ''}${asker ? ', by +' + asker : ''}\nPortal said: "${said}"${blockedBecause.length ? '\nWhy: ' + blockedBecause.join('\nWhy: ') : ''}\nNothing was placed. Fix it on the portal; the order is kept — the agent can confirm it again after.`;
         for (const p of require('../../config').adminNumbers || []) {
           if (bot && bot.transport) await bot.transport.sendText(p, note).catch(() => null);
         }
@@ -474,8 +477,11 @@ const confirmOrder = tool(
         placed: false,
         portalRefused: true,
         portalSaid: said,
+        ...(blockedBecause.length ? { blockedBecause } : {}),
         orderKept: true,
-        why: staff
+        why: staff && blockedBecause.length
+          ? 'NOT placed: the Dealer Portal\'s credit control blocks this customer. Tell them WHY in plain words from blockedBecause (amounts and dates as given) and what clears it — e.g. payment of the due, or an earlier-dated cheque. The cart is kept, so they confirm again once it is cleared; if the customer cannot clear it but needs the order, ask_credit_exception (Prateek Sir decides). Never call it a technical issue.'
+          : staff
           ? 'The dealer portal refused the order and placed nothing. Tell them in plain words what the portal said (portalSaid) and what it means — e.g. "the account has two dealer records", "the customer has no state in Odoo", "credit control is blocking it" — that the admins have been told and the cart is kept, so they can confirm again once it is fixed. Never call it a technical issue, never say someone is checking.'
           : 'The order could not be placed this minute because something on the customer\'s account needs our team; our team has been told and the cart is kept. Say that warmly in one or two lines, without the portal\'s words. It is NOT placed.',
       });

@@ -1167,9 +1167,9 @@ async function relayWords(e, id, words) {
 // is in, then they go back to that chat as ONE note — not a dozen turns.
 // groupId -> { chatId, phone, items: [item], answers: { item: answer }, at }
 const staffGroups = require('./chatState').slot('escalation.staffGroups', { maxAgeMs: 3 * 24 * 60 * 60 * 1000 });
-function openStaffGroup(id, { chatId, phone, items }) {
+function openStaffGroup(id, { chatId, phone, items, source = null }) {
   if (!id || !items || !items.length) return;
-  staffGroups.set(id, { chatId, phone, items: items.slice(), answers: {}, at: Date.now() });
+  staffGroups.set(id, { chatId, phone, items: items.slice(), answers: {}, source, at: Date.now() });
 }
 
 // THE SPECIALIST HAS ANSWERED A QUESTION THE AGENT ASKED.
@@ -1194,6 +1194,14 @@ async function handBackToAgent(e, specialistSaid) {
     store.log('escalate', `#${e.id} answer held for ${e.staffGroup} — ${left.length} of ${g.items.length} still open`);
     if (left.length) return true;
     staffGroups.delete(e.staffGroup);
+    // A LIST (agent/tools/staffOrders take_list): his parts go in the cart and
+    // the complete final list goes to the chat — by code, nothing left out.
+    if (g.source === 'take_list') {
+      await require('../agent/tools/staffOrders')
+        .finishList({ bot: e.customerBot, chatId: g.chatId, phone: g.phone, items: g.items, answers: g.answers })
+        .catch((err) => store.log('escalate', `${e.staffGroup}: final list not sent: ` + String((err && err.message) || err).slice(0, 90)));
+      return true;
+    }
     try {
       await require('../agent/staff').followUp({
         bot: e.customerBot,

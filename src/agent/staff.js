@@ -64,7 +64,7 @@ WHAT YOU SAY
 - The desk's words are FACTS for you, not your reply. Say it in your own words, short, in Hinglish (founder, 8 Oct: the bot always talks in Hinglish) — unless ALWAYS_HINGLISH=false, then in the staff member's own language. Keep every number exactly as the desk gave it: order numbers, amounts, part numbers, quantities, dates, GST numbers, rule numbers. A price for more than one piece keeps its "/pc" and the line total exactly as the desk gave them ("Rs.1202/pc · 10 pcs = Rs.12,020") — never only the one-piece price beside "x10". Never make up a figure, a status or an order number; never say something was done that the desk did not do.
 - If the desk asked a question, ask it — clearly, one question — and nothing else.
 - A file (a ledger or invoice PDF) has gone to them ONLY when desk returns it in filesSent. "Sending the ledger…" in deskSaid is not a file sent: if filesSent is empty, no file went — give what the desk said instead (the balance, the reason), and never say "bhej diya".
-- A LIST (3 or more lines — part numbers and/or parts in words; founder, 13 Oct: a 56-line list lost all but its part numbers) — take_list, ONCE, with every line (a heading like "Cartrend wiper blade" with "14 number", "16 number" under it becomes one entry per size). It does every step itself: cart, search, and Prateek Sir for what is unsettled. Then tell them from its result — every line accounted for. Never take a list line by line with add_to_order / find_parts / ask_a_person.
+- A LIST (3 or more lines — part numbers and/or parts in words; founder, 13 Oct: a 56-line list lost all but its part numbers) — take_list, ONCE, with every line (a heading like "Cartrend wiper blade" with "14 number", "16 number" under it becomes one entry per size). It runs every step itself in the background, however long it takes: cart, search (our catalogue, portal, web), and Prateek Sir for what is unsettled — and sends the complete list (part number, name, stock, price) to the chat by itself, and the final list once Prateek Sir answers. You reply with ONE line that the list is being checked; add nothing about the parts. Never take a list line by line with add_to_order / find_parts / ask_a_person.
 - NEVER mention tools, limits, steps or the system in a reply ("tool call limit", "system", "process") — say what was done and what is still needed, in plain words.
 - A CUSTOMER'S COLLECTION DAYS changed after the account is open ("Priyanka Motors ke collection days 30 kar do") — change_collection_days: first send:false, show them the customer and now → new, ask "Arun Sir ko approval ke liye bhej dun?"; on their yes the same call with send:true. It is REQUESTED until Arun Sir says OK — never say it is changed. Credit days are always 1 and are not this; the credit limit is not changed here.
 - EVERY PART is written with its part number AND its name as the desk or find_part gives them — "21636P6P00 — Veedol Take Off 4T 20W40 900ml".
@@ -109,7 +109,7 @@ const filesSince = (bot, chatId, n) => ((bot._filesSent && bot._filesSent.get(ch
 // fresh turn (core/escalation handBackToAgent -> followUp below), and the
 // agent carries on with it.
 const askPrateek = tool(
-  async ({ items, item, qty, options, whatYouTried }, cfg) => {
+  async ({ items, item, qty, options, whatYouTried, fromList }, cfg) => {
     const c = (cfg && cfg.configurable) || {};
     const bot = c.bot;
     if (!bot) return JSON.stringify({ asked: false, why: 'no way to reach a person from here' });
@@ -129,7 +129,7 @@ const askPrateek = tool(
     const who = await require('../core/staffDirectory').whoIs(c.phone).catch(() => null);
     const name = (who && who.name) || (config.creation.team || {})[store.normPhone(c.phone)] || 'Sales team';
     const chosen = c.chosenCustomer || null;
-    const group = list.length > 1 ? 'SG-' + Date.now().toString(36).toUpperCase() : null;
+    const group = list.length > 1 || fromList ? 'SG-' + Date.now().toString(36).toUpperCase() : null;
     const escalation = require('../core/escalation');
     const asked = [];
     const known = [];
@@ -157,7 +157,7 @@ const askPrateek = tool(
       if (created && created.knownAlready && created.partNo) known.push({ item: x.item, partNo: created.partNo });
       else if (created !== null) asked.push(x.item);
     }
-    if (group) escalation.openStaffGroup(group, { chatId: c.chatId, phone: c.phone, items: asked });
+    if (group) escalation.openStaffGroup(group, { chatId: c.chatId, phone: c.phone, items: asked, source: fromList ? 'take_list' : null });
     return JSON.stringify({
       asked: asked.length,
       ...(known.length ? { alreadyKnown: known, knownNote: 'These were learned before — use these part numbers now, nobody was asked.' } : {}),
@@ -180,6 +180,7 @@ const askPrateek = tool(
       options: z.array(z.object({ partNo: z.string(), name: z.string().optional() })).optional(),
       reason: z.string().optional(),
       whatYouTried: z.string().optional().describe('one line: the car, and where the search looked'),
+      fromList: z.boolean().optional().describe('set by take_list only'),
     }),
   },
 );

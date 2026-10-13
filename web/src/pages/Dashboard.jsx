@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { AnimatePresence, motion, animate, useMotionValue, useTransform } from 'framer-motion';
 import {
   UserPlus, ShoppingCart, Percent, Wallet, ReceiptText, Tag, CalendarClock, MessageCircleQuestion, Landmark, FileBarChart,
-  Search, Download, ChevronRight, RefreshCw, AlertTriangle, KeyRound, Phone, Trash2, Plus, Loader2, X, Users, Pencil,
+  Search, Download, ChevronRight, RefreshCw, AlertTriangle, KeyRound, Phone, Trash2, Plus, Loader2, X, Users, Pencil, Trophy,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -321,6 +321,7 @@ export default function Dashboard() {
             ))}
             <TabsTrigger value="poc"><Phone className="h-3.5 w-3.5" />POC numbers</TabsTrigger>
             <TabsTrigger value="agents"><Users className="h-3.5 w-3.5" />Sales agents</TabsTrigger>
+            <TabsTrigger value="board"><Trophy className="h-3.5 w-3.5" />Agent leaderboard</TabsTrigger>
           </TabsList>
         </div>
       </Tabs>
@@ -331,6 +332,8 @@ export default function Dashboard() {
             <Poc dashKey={key} />
           ) : tab === 'agents' ? (
             <Agents dashKey={key} />
+          ) : tab === 'board' ? (
+            <AgentBoard dashKey={key} />
           ) : (
             <Card className="overflow-hidden">
               {/* toolbar */}
@@ -751,6 +754,128 @@ function Agents({ dashKey }) {
         {warn ? <div className="mt-2 rounded-md bg-wait-bg px-3 py-2 text-sm text-wait">{warn}</div> : null}
       </Card>
     </div>
+  );
+}
+
+// ---------------------------------------------------------------- LEADERBOARD
+// HOW EACH AGENT USES THE BOT (founder, 12 Oct): ranked by what they got done
+// on the bot; the features they use, the ones they have never tried, and the
+// ones they started and could not finish — with why.
+function AgentBoard({ dashKey }) {
+  const [days, setDays] = useState(30);
+  const [data, setData] = useState(null);
+  const [open, setOpen] = useState(null);
+  const [q, setQ] = useState('');
+  const [onlyActive, setOnlyActive] = useState(true);
+  const [err, setErr] = useState('');
+  const load = async (d) => {
+    setErr(''); setData(null);
+    try {
+      const r = await fetch('/api/agents/leaderboard?days=' + d, { credentials: 'same-origin', headers: dashKey ? { 'x-dashboard-key': dashKey } : {} });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+      setData(j);
+    } catch (e) { setErr(e.message); }
+  };
+  useEffect(() => { load(days); }, [days]);
+  const rows = (data ? data.agents : [])
+    .filter((a) => !onlyActive || a.used.length || a.messages)
+    .filter((a) => !q || [a.name, a.phone].join(' ').toLowerCase().includes(q.toLowerCase()));
+  const medal = (r) => (r === 1 ? '🥇' : r === 2 ? '🥈' : r === 3 ? '🥉' : '#' + r);
+  const total = data ? data.features.length : 0;
+
+  return (
+    <Card className="overflow-hidden">
+      <div className="border-b p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div className="font-semibold">Agent leaderboard</div>
+            <div className="mt-1 text-sm text-muted-foreground">Ranked by what each agent got done on the bot. Green: features they use · grey: never tried · red: started but could not finish.</div>
+          </div>
+          <div className="flex items-center gap-2">
+            <Select value={days} onChange={(e) => setDays(Number(e.target.value))}>
+              <option value={7}>Last 7 days</option>
+              <option value={30}>Last 30 days</option>
+              <option value={90}>Last 90 days</option>
+            </Select>
+            <Button variant="ghost" size="icon" onClick={() => load(days)} title="Refresh"><RefreshCw /></Button>
+          </div>
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <div className="relative min-w-[200px] flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input className="pl-9" placeholder="Search agent…" value={q} onChange={(e) => setQ(e.target.value)} />
+          </div>
+          <label className="flex items-center gap-2 text-sm text-muted-foreground"><input type="checkbox" checked={onlyActive} onChange={(e) => setOnlyActive(e.target.checked)} />Hide agents with no activity</label>
+        </div>
+      </div>
+      {err ? <div className="border-b bg-bad-bg px-4 py-2.5 text-sm text-bad">{err}</div> : null}
+      {!data && !err ? (
+        <div className="space-y-2 p-4"><Skeleton className="h-14 w-full" /><Skeleton className="h-14 w-full" /><Skeleton className="h-14 w-full" /></div>
+      ) : data && !rows.length ? (
+        <div className="p-10 text-center text-sm text-muted-foreground">No agent activity in this period.</div>
+      ) : (
+        <div>
+          {rows.map((a) => {
+            const isOpen = open === a.phone;
+            return (
+              <div key={a.phone} className="border-b">
+                <button onClick={() => setOpen(isOpen ? null : a.phone)} className={cn('flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/50 cursor-pointer', isOpen && 'bg-muted/50')}>
+                  <div className="w-10 shrink-0 text-center text-lg tabular-nums">{medal(a.rank)}</div>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-medium">{a.name || fmtPhone(a.phone)}</div>
+                    <div className="text-xs text-muted-foreground">
+                      {a.used.length}/{total} features used · {a.messages} messages{a.lastActive ? ' · last active ' + when(a.lastActive) : ''}
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {a.features.map((f) => (
+                        <span key={f.key} title={f.used ? `${f.label}: ${f.done} done, ${f.notDone} not finished, ${f.open} open` : f.label + ': never used'}
+                          className={cn('rounded px-1.5 py-0.5 text-[11px]', !f.used ? 'bg-muted text-muted-foreground' : f.notDone > f.done ? 'bg-bad-bg text-bad' : 'bg-ok-bg text-ok')}>
+                          {f.label}{f.used ? ' ' + f.done + '/' + f.used : ''}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <div className="text-xl font-semibold tabular-nums">{a.score}</div>
+                    <div className="text-[11px] text-muted-foreground">score</div>
+                  </div>
+                  <ChevronRight className={cn('h-4 w-4 shrink-0 text-muted-foreground transition-transform', isOpen && 'rotate-90')} />
+                </button>
+                <AnimatePresence initial={false}>
+                  {isOpen ? (
+                    <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
+                      <div className="grid gap-4 px-4 pb-4 pl-[4.25rem] md:grid-cols-3">
+                        <div>
+                          <div className="text-xs font-medium text-ok">Uses</div>
+                          {a.used.length ? a.features.filter((f) => f.used).map((f) => (
+                            <div key={f.key} className="mt-1 text-sm">{f.label} — <span className="tabular-nums">{f.done} done</span>{f.open ? ', ' + f.open + ' open' : ''}{f.last ? <span className="text-xs text-muted-foreground"> · {when(f.last)}</span> : null}</div>
+                          )) : <div className="mt-1 text-sm text-muted-foreground">Nothing yet.</div>}
+                        </div>
+                        <div>
+                          <div className="text-xs font-medium text-muted-foreground">Never tried</div>
+                          {a.notUsed.length ? <div className="mt-1 flex flex-wrap gap-1">{a.notUsed.map((l) => <Badge key={l} variant="secondary">{l}</Badge>)}</div> : <div className="mt-1 text-sm text-muted-foreground">Uses every feature.</div>}
+                        </div>
+                        <div>
+                          <div className="text-xs font-medium text-bad">Tried, could not finish</div>
+                          {a.stuck.length ? a.stuck.map((s) => (
+                            <div key={s.label} className="mt-1 text-sm">
+                              <span className="font-medium">{s.label}</span> ×{s.n}
+                              <div className="text-xs text-muted-foreground">{s.why.map((w) => w.why + (w.n > 1 ? ' (' + w.n + ')' : '')).join(' · ')}</div>
+                            </div>
+                          )) : <div className="mt-1 text-sm text-muted-foreground">Nothing stuck.</div>}
+                        </div>
+                      </div>
+                    </motion.div>
+                  ) : null}
+                </AnimatePresence>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {data ? <div className="px-4 py-2 text-xs text-muted-foreground">Score: each order punched or account opened 3, discount approved 2, anything else done 1, plus 1 per feature used. Built {when(data.at)}.</div> : null}
+    </Card>
   );
 }
 

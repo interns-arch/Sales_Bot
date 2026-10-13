@@ -218,6 +218,49 @@ const removeFromOrder = tool(
   },
 );
 
+// ---- the slow punch's outcome, sent to the chat when it lands
+const SLOW = Symbol('slow');
+const SLOW_MS = Math.max(15000, Number(process.env.PUNCH_SLOW_MS) || 45000);
+
+// The order on the portal made in the last few minutes for this customer, or
+// null: a punch that timed out may still have made it (12 Oct, live: 2160).
+async function madeAnyway(order, since) {
+  const name = (order.portalCustomer && order.portalCustomer.name) || (order.customer && order.customer.name);
+  if (!name) return null;
+  const portal = require('../../integrations/dealerPortal');
+  const r = await portal.recentOrders(name, { limit: 5 }).catch(() => null);
+  const rows = Array.isArray(r) ? r : (r && (r.items || r.orders)) || [];
+  // The portal writes the time in IST with no zone.
+  const at = (o) => Date.parse(String(o.created_at || o.order_date || '').replace(/(\.\d+)?$/, '') + '+05:30') || 0;
+  const hit = rows.find((o) => at(o) >= since - 60000 && !/cancel/i.test(String(o.status || o.order_status || '')));
+  return hit ? hit.id || hit.order_id : null;
+}
+
+async function finishLate(bot, chatId, order, res, err, startedAt) {
+  if (!bot || !bot.transport || !chatId) return;
+  const t = require('../../core/lang').for(chatId);
+  let text;
+  if (res && res.soNumber) {
+    text = t(`✅ Order placed on the portal — order no. ${res.soNumber}.`, `✅ Order portal pe place ho gaya — order no. ${res.soNumber}.`);
+  } else if (res && res.stale) {
+    text = t('The order was NOT placed: stock changed while the portal was answering. Please check the cart and confirm again.', 'Order place NAHI hua: portal ke jawab dene tak stock badal gaya. Cart check karke dobara confirm kijiye.');
+  } else if (res && (res.blocked || res.loss)) {
+    text = t('The order has gone for its final check; the order number comes here once it is placed.', 'Order final check ke liye gaya hai; place hote hi order number yahin aayega.');
+  } else {
+    const found = await madeAnyway(order, startedAt).catch(() => null);
+    text = found
+      ? t(`The portal took long, but the order is on the portal as no. ${found}. Please do not place it again.`, `Portal ne der lagayi, par order portal pe no. ${found} se ban gaya hai. Dobara place mat kijiye.`)
+      : t('⚠️ The dealer portal did not answer, so the order was NOT placed. Please try placing the order again after 5 minutes.', '⚠️ Dealer portal ne jawab nahi diya, isliye order place NAHI hua. 5 minute baad order dobara punch kijiye.');
+    store.log('agent', `${order.id}: slow punch ${found ? 'found on the portal as ' + found : 'failed'}: ` + String((err && err.message) || (res && JSON.stringify(res)) || '').slice(0, 90));
+  }
+  try {
+    const id = await bot.transport.sendToChat(chatId, text);
+    if (bot.recordOutgoing) bot.recordOutgoing(chatId, id, text);
+  } catch (e) {
+    store.log('agent', `${order.id}: could not tell ${chatId} how the slow punch ended: ` + String((e && e.message) || e).slice(0, 80));
+  }
+}
+
 const confirmOrder = tool(
   async (_input, config) => {
     const order = draftFor(contextFrom(config), false);
@@ -298,11 +341,27 @@ const confirmOrder = tool(
     }
 
     let res;
+    // A SLOW PORTAL (founder, 12 Oct): the punch may take up to 5 minutes, and
+    // a chat turn cannot wait that long. Past SLOW_MS the chat is answered
+    // ("being placed, the number comes here") and the punch finishes on its
+    // own; its outcome is then sent to this chat (finishLate).
+    const startedAt = Date.now();
+    const punching = orders.confirm(order);
     try {
-      res = await orders.confirm(order);
+      res = await Promise.race([punching, new Promise((r) => setTimeout(() => r(SLOW), SLOW_MS))]);
     } catch (e) {
       store.log('agent', 'confirm failed: ' + String((e && e.message) || e).slice(0, 90));
       return JSON.stringify({ placed: false, error: 'the order could not be placed', askAPerson: true });
+    }
+    if (res === SLOW) {
+      const bot = config && config.configurable && config.configurable.bot;
+      punching.then((r) => finishLate(bot, ctxNow.chatId, order, r, null, startedAt), (e) => finishLate(bot, ctxNow.chatId, order, null, e, startedAt));
+      store.log('agent', `${order.id}: the portal is slow — the punch goes on, its outcome will be sent to ${ctxNow.chatId}`);
+      return JSON.stringify({
+        placed: false,
+        stillPlacing: true,
+        why: 'The dealer portal is slow to answer; the order is still being placed. Tell them in one line that the portal is slow, the order is going through, and the order number will come in this chat in a few minutes — if it has not come in 5 minutes, they should try placing it again. It is NOT placed yet; do not place it again now.',
+      });
     }
 
     if (res && res.busy) return JSON.stringify({ placed: false, why: 'this order is already being placed — say nothing further about it' });
@@ -427,4 +486,4 @@ const paymentDone = tool(
 );
 
 module.exports = {
-  _doubtsAbout: doubtsAbout, showCart, addToOrder, changeQuantity, removeFromOrder, confirmOrder, cancelOrder, paymentDone };
+  _doubtsAbout: doubtsAbout, _finishLate: finishLate, showCart, addToOrder, changeQuantity, removeFromOrder, confirmOrder, cancelOrder, paymentDone };

@@ -160,6 +160,11 @@ const config = {
     listPriceAccountId: parseInt(process.env.DEALER_PORTAL_ACCOUNT_ID || '0', 10) || null,
     sourceBranchDealerId: parseInt(process.env.DEALER_PORTAL_BRANCH_ID || '0', 10) || null,
     timeoutMs: parseInt(process.env.DEALER_PORTAL_TIMEOUT_MS || '20000', 10),
+    // THE PUNCH WAITS LONGER (founder, 12 Oct: "Give the punch call up to 300
+    // seconds instead of 20"). 12 Oct, live: The MANIC MECHANIC's order was
+    // made on the portal (2160) while the bot gave up at 20 s and said it
+    // had failed.
+    punchTimeoutMs: parseInt(process.env.DEALER_PORTAL_PUNCH_TIMEOUT_MS || '300000', 10),
     // A quoted quantity goes stale: another order may take the same stock.
     // Past TTL a confirm re-checks and asks again; past MAX_AGE the draft is
     // abandoned and the customer is asked to resend.

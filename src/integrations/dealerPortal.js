@@ -1025,24 +1025,62 @@ async function discountForPunch(order) {
 // else from the mobile→user map the portal keeps. With no id to be had we fall
 // back to the sales account: an order that goes in under the wrong name is a
 // bookkeeping fix, an order that does not go in at all is a lost sale.
+// THE PORTAL'S USERS, by username and by mobile (GET /users/, read once per
+// 6 hours) — so an order is put on the agent's OWN user and tagged with him
+// (founder, 13 Oct: "when agent punch order through bot then why it no show on
+// order history on dealer portal" — orders 2166/2168/2187 went on the shared
+// sales user 1838, and 2199 on "Customer_Testing" 1891: the id was looked up
+// by the agent's MOBILE, which a customer account also carried).
+let portalUsers = { at: 0, rows: null, loading: null };
+async function allUsers() {
+  if (portalUsers.rows && Date.now() - portalUsers.at < 6 * 60 * 60 * 1000) return portalUsers.rows;
+  if (portalUsers.loading) return portalUsers.loading;
+  portalUsers.loading = (async () => {
+    try {
+      const d = await api('GET', '/users/?limit=5000', null, true, 'admin', 120000);
+      const rows = (Array.isArray(d) ? d : (d && (d.items || d.data || d.users)) || []).map((u) => ({ id: Number(u.user_id || u.id) || null, username: String(u.username || ''), type: String(u.user_type || u.role || ''), phone: String(u.phone || u.mobile || '').replace(/\D/g, '').slice(-10), active: !/inactive|disabled|blocked/i.test(String(u.status || '')) })).filter((u) => u.id);
+      portalUsers = { at: Date.now(), rows, loading: null };
+      return rows;
+    } catch (e) {
+      store.log('portal', 'portal users not read: ' + String((e && e.message) || e).slice(0, 100));
+      portalUsers.loading = null;
+      return portalUsers.rows || [];
+    }
+  })();
+  return portalUsers.loading;
+}
+// A login's own user id, by its username.
+async function userIdForLogin(username) {
+  const u = (await allUsers()).find((x) => x.username.toLowerCase() === String(username || '').toLowerCase());
+  return u ? u.id : null;
+}
+// The STAFF user on the portal for an agent's mobile — sales / admin roles
+// only, never a customer or dealer account. One clear match, else null.
+const STAFF_TYPES = /sales|admin|manager/i;
+async function staffUserForMobile(phone) {
+  const p = String(phone || '').replace(/\D/g, '').slice(-10);
+  if (p.length !== 10) return null;
+  const mine = (await allUsers()).filter((u) => u.phone === p && u.active && STAFF_TYPES.test(u.type));
+  const sales = mine.filter((u) => /sales/i.test(u.type));
+  const pick = sales.length === 1 ? sales[0] : mine.length === 1 ? mine[0] : null;
+  return pick ? pick.id : null;
+}
+
 async function punchIdentity(order) {
   const phone = order.punchedBy || null;
   const login = staffLoginFor(phone);
-  if (!login) return { as: 'sales', userId: null };
-  let userId = login.userId || null;
-  if (!userId) {
-    try {
-      const u = await module.exports.userForMobile(phone);
-      userId = (u && u.userId) || null;
-    } catch (_) {
-      /* handled below, as no id at all */
-    }
+  // Who punched it, for the portal's "by" (actor_user_id): his own login's
+  // user, or his staff user on the portal when the bot holds no login.
+  if (!login) {
+    const actor = phone ? await staffUserForMobile(phone).catch(() => null) : null;
+    return { as: 'sales', userId: null, actorUserId: actor };
   }
+  const userId = login.userId || (await userIdForLogin(login.username).catch(() => null));
   if (!userId) {
-    store.log('portal', `${order.id}: ${login.username} has a login here but no portal user id (add it to DEALER_PORTAL_STAFF_LOGINS) — punching on the sales account`);
-    return { as: 'sales', userId: null };
+    store.log('portal', `${order.id}: ${login.username} is not among the portal's users — punching on the sales account`);
+    return { as: 'sales', userId: null, actorUserId: null };
   }
-  return { as: punchAs(phone), userId };
+  return { as: punchAs(phone), userId, actorUserId: userId };
 }
 
 function buildConfirmRequest(order) {
@@ -1343,6 +1381,8 @@ module.exports = {
   // Pulled at boot so the first customer who types a GSTIN is not the
   // one who finds out it takes 84 seconds.
   forgetStaffLogin,
+  _punchIdentity: punchIdentity,
+  _setUsers: (rows) => { portalUsers = { at: Date.now(), rows, loading: null }; },
   _homeAllocations: homeAllocations,
   _toHomeBranch: toHomeBranch,
   // The portal's valid sales-agent logins as last read (null before the
@@ -2630,6 +2670,8 @@ module.exports = {
     // agent whose portal login we hold -> it is punched as him, by his user.
     const on = await punchIdentity(order);
     const body = buildConfirmRequest({ ...priced, punchUserId: on.userId });
+    // The agent who punched it, on the order (the portal's actor_user_id).
+    if (on.actorUserId && !body.actor_user_id) body.actor_user_id = Number(on.actorUserId);
     const data = await api('POST', dp.confirmPath, body, true, on.as, dp.punchTimeoutMs || 300000);
     const result = readConfirmResponse(data);
     store.log('portal', `sales order punched: ${result.soNumber}${on.as === 'sales' ? '' : ' on ' + on.as.replace('staff:', '') + "'s own login"}`);

@@ -1556,6 +1556,51 @@ async function askGroup(customerBot, ids, { who = null, showWho = false } = {}) 
   return wamid;
 }
 
+// PUTTING A WRONG ANSWER RIGHT (13 Oct, live: line 8's answer was taken for
+// #186). held: { item: answer } corrects what a staff list is holding; drop:
+// question ids to close without an answer (a duplicate); relearn:
+// [{ phrase, partNo }] replaces what the bot learned for those words.
+async function correct({ held = {}, drop = [], relearn = [], answer = [] } = {}) {
+  const out = { held: [], dropped: [], relearned: [], answered: [] };
+  // answer: [{ id, answer }] — what he already said for that question, put
+  // through the usual path as if he had written "#<id> <answer>".
+  for (const a of answer) {
+    const e = pending.get(Number(a && a.id));
+    if (!e || !a.answer) continue;
+    await handleReply({ from: e.sentTo || helperFor(e), chatId: (e.sentTo || helperFor(e)) + '@cloud', isGroup: false, body: `#${e.id} ${a.answer}`, _groupPart: true }).catch(() => null);
+    out.answered.push(`#${e.id} ${a.answer}`);
+  }
+  for (const [gid, g] of [...staffGroups.entries()]) {
+    let changed = false;
+    for (const [item, answer] of Object.entries(held)) {
+      if (g.items.includes(item)) {
+        g.answers[item] = String(answer);
+        changed = true;
+        out.held.push(`${gid}: "${item}" = ${answer}`);
+      }
+    }
+    if (changed) staffGroups.set(gid, g);
+  }
+  for (const id of drop) {
+    const e = pending.get(Number(id));
+    if (!e) continue;
+    clearTimeout(e.timer);
+    pending.delete(Number(id));
+    track(e, 'closed', { detail: 'duplicate, closed by hand' });
+    out.dropped.push(Number(id));
+  }
+  persist();
+  for (const r of relearn) {
+    if (!r || !r.phrase || !r.partNo) continue;
+    knowledge.forgetAlias && knowledge.forgetAlias(r.phrase);
+    knowledge.learnAlias(r.phrase, r.partNo, r.source || 'helper');
+    require('./parts').rememberPhrase({ phrase: r.phrase, partNo: r.partNo, partName: null, source: r.source || 'helper' }).catch(() => {});
+    out.relearned.push(`${r.phrase} -> ${r.partNo}`);
+  }
+  store.log('escalate', `corrected by hand: ${JSON.stringify(out).slice(0, 300)}`);
+  return out;
+}
+
 // THE OPEN QUESTIONS OF ONE CUSTOMER OR ASKER, SENT AGAIN (founder, 13 Oct:
 // "resend current part confirmation to prateek sir for anil auto spares").
 // Every open question whose asker, item or message mentions `match`, in
@@ -1605,8 +1650,27 @@ function readGroupReply(m) {
   // blade - 12 inch is CTWBSI26P-12INCH, 14 inch is …" read as "#2 0"):
   // what is left once the answers are taken out must be next to nothing.
   const rest = text.replace(re, ' ').replace(/[\s,;.:\-]+/g, ' ').trim();
-  if (rest.split(' ').filter((w) => w.length > 2).length > 2) return null;
-  return out.length ? out : null;
+  if (rest.split(' ').filter((w) => w.length > 2).length <= 2 && out.length) return out;
+  // ONE ANSWER A LINE, IN WORDS (13 Oct, live: "8. 23710M69R20 mei pada hai
+  // which is similar" — line 8 of the group — was taken for question #186,
+  // and "abro oil treatment" was learned as 23710M69R20). A line that starts
+  // with a line number of this group is that line's answer: its part number,
+  // its letter, or its no.
+  const byLine = [];
+  for (const seg of text.split(/\n|;/)) {
+    const mt2 = seg.trim().match(/^(\d{1,2})\s*[.):\-]\s*(.+)$/);
+    if (!mt2) continue;
+    const id = g.ids[Number(mt2[1]) - 1];
+    if (!id || !pending.has(id)) continue;
+    const e = pending.get(id);
+    const said = mt2[2].trim();
+    const part = (said.match(/(?=[A-Za-z0-9-]*[0-9])[A-Za-z0-9][A-Za-z0-9-]{4,}/) || [])[0];
+    const letter = (said.match(/^([a-j])\b/i) || [])[1];
+    if (part) byLine.push({ id, answer: part.toUpperCase() });
+    else if (letter && (e.options || [])[LETTERS.indexOf(letter.toLowerCase())]) byLine.push({ id, answer: e.options[LETTERS.indexOf(letter.toLowerCase())].partNo });
+    else if (/^(no|nahi|nhi|not available)\b/i.test(said)) byLine.push({ id, answer: 'no' });
+  }
+  return byLine.length ? byLine : null;
 }
 
 async function handleReply(m) {
@@ -1955,6 +2019,7 @@ module.exports = {
   handleReply,
   askGroup,
   resendOpen,
+  correct,
   _readGroupReply: readGroupReply,
   // exported so the timeout path can be exercised without waiting five minutes
   _testTimeout: onTimeout,

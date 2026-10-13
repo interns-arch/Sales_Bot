@@ -198,6 +198,31 @@ const sendDraftSo = tool(
   },
 );
 
+// A SIMILAR PART NO. THE AGENT CHOSE, ADDED AND LEARNED (founder, 13 Oct: "in
+// maruti partno. after R before last two digit give which part available bot
+// learn this"): 23710M69R00 asked, 23710M69R20 picked — into the cart, and
+// the next time anyone asks for 23710M69R00 it goes straight to 23710M69R20.
+const useSimilar = tool(
+  async ({ asked, partNo, qty }, config) => {
+    const c = cfgOf(config);
+    if (!c.chatId || !salesOrder.activeCustomer(c.chatId)) return NOT_CHOSEN;
+    const added = JSON.parse(await addToOrder.invoke({ items: [{ partNumber: partNo, qty: Number(qty) || 1 }], confirmed: true }, config));
+    require('../../core/knowledge').learnAlias(asked, partNo, 'agent');
+    require('../../core/parts').rememberPhrase({ phrase: asked, partNo, partName: null, source: 'agent' }).catch(() => {});
+    store.log('staff-tools', `${c.chatId}: use_similar ${asked} -> ${partNo} (learned)`);
+    return JSON.stringify({ ...added, learned: `${asked} -> ${partNo}`, note: 'added, and remembered: the next time this number is asked, this part is used. Show the cart line.' });
+  },
+  {
+    name: 'use_similar',
+    description: 'They chose one of the "🔁 Similar part no. found" variants (same number, other last two digits) — e.g. "1a", "haan R20 wala": adds it to the cart with the quantity they asked for and REMEMBERS it for that number. One call per line they chose; a line they said no to is left out.',
+    schema: z.object({
+      asked: z.string().describe('the part number they asked for (as listed)'),
+      partNo: z.string().describe('the variant they chose'),
+      qty: z.number().optional(),
+    }),
+  },
+);
+
 // LESS DISCOUNT ON A PART, FOR THIS ORDER (founder, 10 Oct: "add a feature
 // agent can reduce the discount on part while punching order"). Only DOWN from
 // what the cart line carries — a higher % is a discount request and goes to
@@ -749,6 +774,6 @@ const bulkDiscountTool = tool(
   },
 );
 
-const TOOLS = [findCustomer, useCustomer, takeList, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, sendDraftSo, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, requestDiscount, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
+const TOOLS = [findCustomer, useCustomer, takeList, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, sendDraftSo, useSimilar, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, requestDiscount, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
 
 module.exports = { TOOLS, findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };

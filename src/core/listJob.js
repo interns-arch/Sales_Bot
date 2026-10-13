@@ -100,6 +100,29 @@ function excelOf(chatId, customer, { withPrateek = [], notAvailable = [], unread
   return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
 }
 
+// THE SAME NUMBER, OTHER LAST TWO DIGITS (a Maruti-style number: 23710M69R00
+// asked, 23710M69R20 on the portal). -> { partNo, name, available } | null.
+// In stock first; only parts of the same length and shape count.
+async function similarByLastDigits(asked) {
+  const norm = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const want = norm(asked);
+  if (!/^\d{5}[A-Z][A-Z0-9]{3,}\d{2}$/.test(want) || want.length < 10) return null;
+  const base = want.slice(0, -2);
+  const rows = ((await require('../integrations/dealerPortal').searchByName(base)) || {}).top || [];
+  const hits = rows.filter((r) => {
+    const p = norm(r.partNo);
+    return p !== want && p.length === want.length && p.startsWith(base) && /^\d{2}$/.test(p.slice(-2));
+  });
+  if (!hits.length) return null;
+  // Every variant, in stock first (founder, 13 Oct: "after R before last two
+  // digit give which part available").
+  const variants = hits
+    .map((h) => ({ partNo: h.partNo, name: h.name || null, available: Number(h.available) || 0 }))
+    .sort((a, b) => (b.available > 0) - (a.available > 0) || b.available - a.available);
+  const best = variants[0];
+  return { partNo: best.partNo, name: best.name, available: best.available, variants };
+}
+
 async function say(bot, chatId, text) {
   const id = await bot.transport.sendToChat(chatId, text);
   if (bot.recordOutgoing) bot.recordOutgoing(chatId, id, text);
@@ -201,14 +224,33 @@ async function run(bot, job) {
       }
     }
     if (found.length) await cart().addToOrder.invoke({ items: found.map((f) => ({ partNumber: f.partNumber, qty: f.qty })), confirmed: true }, cfg).catch(() => null);
-    // part numbers the portal did not know: out of the cart, to Prateek Sir
+    // part numbers the portal did not know: out of the cart, to Prateek Sir —
+    // unless the portal has the SAME number with other last two digits
+    // (founder, 13 Oct: "in maruti part no. check different last two digit and
+    // ask agent for this is similar part no. i found"): that one is put to
+    // the agent, not to him.
     const order = orders.findDraft(job.chatId);
     const unknown = ((order && order.lines) || []).filter((l) => l.source === 'unidentified');
-    for (const l of unknown) unsettled.push({ item: l.partNo || l.item, qty: Number(l.qty) || 1, options: [] });
+    const similar = [];
+    const learnedNow = [];
+    for (const l of unknown) {
+      const asked = l.partNo || l.item;
+      // Chosen before (use_similar) or answered before: that part, no question.
+      const learned = require('./knowledge').lookupAlias(asked);
+      if (learned) {
+        learnedNow.push({ partNumber: learned, qty: Number(l.qty) || 1 });
+        continue;
+      }
+      const near = await similarByLastDigits(asked).catch(() => null);
+      if (near) similar.push({ asked, qty: Number(l.qty) || 1, ...near });
+      else unsettled.push({ item: asked, qty: Number(l.qty) || 1, options: [] });
+    }
+    job.similar = similar;
     if (unknown.length && order) {
       order.lines = order.lines.filter((l) => l.source !== 'unidentified');
       store.save();
     }
+    if (learnedNow.length) await cart().addToOrder.invoke({ items: learnedNow, confirmed: true }, cfg).catch(() => null);
     job.found = found.map((f) => f.asked);
     job.unsettled = unsettled;
     job.step = 'prateek';
@@ -231,6 +273,23 @@ async function run(bot, job) {
 
   // 5. the complete list
   if (job.step === 'list') {
+    // Similar part numbers (other last two digits) are put to the agent:
+    // their "haan" puts them in the cart — the staff agent reads this message.
+    if ((job.similar || []).length) {
+      await say(
+        bot,
+        job.chatId,
+        `🔁 *Similar part no. found* — not on the portal as written; the same number with other last two digits is:\n` +
+          job.similar
+            .map(
+              (x, i) =>
+                `${i + 1}. ${x.asked} ×${x.qty}${x.name ? ' — ' + String(x.name).split('|')[0].trim() : ''}\n` +
+                (x.variants || [x]).map((v, k) => `   ${'abcdefghij'[k]}) *${v.partNo}* — ${v.available > 0 ? v.available + ' in stock' : 'not in stock'}`).join('\n'),
+            )
+            .join('\n') +
+          `\n\nKaunsa chalega? e.g. *1a* (or "1 nahi") — your pick is added and remembered for next time.`,
+      );
+    }
     const items = (job.withPrateek || []).map((x) => `${x}${(job.qty || {})[x] > 1 ? ' ×' + job.qty[x] : ''}`);
     // ONE LIST, ONLY WHEN EVERY PART IS SETTLED (founder, 13 Oct: "in
     // background find all the part until or unless bot do all search and find
@@ -346,4 +405,4 @@ async function overdue(bot) {
   return n;
 }
 
-module.exports = { readList, start, finish, resume, overdue, fullList, excelOf, looksLikeNumber, _jobs: jobs, _run: run };
+module.exports = { readList, start, finish, resume, overdue, fullList, excelOf, looksLikeNumber, _jobs: jobs, _run: run , _similarByLastDigits: similarByLastDigits };

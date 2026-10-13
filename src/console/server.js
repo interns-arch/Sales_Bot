@@ -579,6 +579,14 @@ function start(bots) {
       res.status(500).json({ ok: false, error: e.message });
     }
   });
+  // A wrong answer put right: { held: { item: answer }, drop: [ids], relearn: [{ phrase, partNo }] }.
+  app.post('/api/escalations/correct', express.json({ limit: '8kb' }), async (req, res) => {
+    try {
+      res.json(await require('../core/escalation').correct(req.body || {}));
+    } catch (e) {
+      res.status(500).json({ ok: false, error: e.message });
+    }
+  });
   app.post('/api/approvals/resend', async (req, res) => {
     try {
       const to = (req.body && req.body.to) || Object.keys((config.creation && config.creation.discountApprovers) || {})[0];

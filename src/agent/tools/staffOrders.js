@@ -200,7 +200,7 @@ const placeOrder = tool(
     if (!customer) return JSON.stringify({ placed: false, error: 'no customer is chosen yet — find_customer, then use_customer' });
     const order = orders.findDraft(c.chatId);
     if (!order || !order.lines.length) return JSON.stringify({ placed: false, error: 'the cart is empty' });
-    const out = JSON.parse(await cart.confirmOrder.invoke({}, { configurable: { ...c, customer } }));
+    const out = JSON.parse(await cart.confirmOrder.invoke({}, { configurable: { ...c, customer, staffPlace: true } }));
     // The parts it could not punch go to the purchase bot for an ETA, as on
     // every other way an order is placed (core/etaAsk).
     const bot = c.bot;

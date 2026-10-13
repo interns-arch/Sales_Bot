@@ -33,7 +33,31 @@ const etaOffer = tool(
     const ctx = contextFrom(config);
     const bot = config && config.configurable && config.configurable.bot;
     const o = ctx.chatId ? advanceOrders.pending(ctx.chatId) : null;
-    if (!o) return JSON.stringify({ open: false, note: 'no ETA offer is waiting for this customer — nothing to accept or decline' });
+    // THE ETA QUESTION ("ETA pe mangwaun? haan / nahi", core/etaConsent): their
+    // yes in the agent's hands opens the advance order exactly as a typed
+    // "haan" does (founder, 13 Oct: "when customer say confirm eta order then
+    // agent bot make advance order").
+    const ec = require('../../core/etaConsent');
+    const q = !o && ctx.chatId ? ec.get(ctx.chatId) : null;
+    if (q) {
+      if (action === 'show') return JSON.stringify({ open: true, question: 'whether to order these on ETA', parts: (q.lines || []).map((l) => `${l.partNo || l.item} x${l.qty}`), note: 'To order them on ETA they have to say yes; then call eta_offer "accept".' });
+      ec.close(ctx.chatId);
+      if (action === 'decline') return JSON.stringify({ declined: true, note: 'Nothing was ordered on ETA. Tell them that is fine.' });
+      const order = require('../../store').orders().find((x) => x.id === q.orderId);
+      if (!order || !bot || !bot.offerEta) return JSON.stringify({ error: 'the order is no longer here — ask them to send the parts again' });
+      const a = await bot.offerEta(order, q.res, q.so, { consented: true, customerChat: q.customerChat }).catch(() => null);
+      if (a && a.viaPurchase) {
+        return JSON.stringify({
+          advanceOrderOpened: true,
+          ref: require('../../core/etaAsk').ref(a.ask),
+          parts: a.ask.lines.map((l) => `${l.partNo || l.item} x${l.qty}`),
+          note: 'The advance order is opened with our purchase team under this ref. The vendor confirms each part\'s MRP and days, which come to this chat for their OK; then it is booked for delivery. Tell them that, with the ref — do not say it is dispatched or delivered.',
+        });
+      }
+      if (a && a.booked) return JSON.stringify({ booked: true, advanceOrderNo: a.orderNo, note: 'Booked as an advance order. Tell them the number.' });
+      return JSON.stringify({ bookingPending: true, note: 'It could not be opened just now; the team has been told. Say the team will confirm shortly — do NOT say it is booked.' });
+    }
+    if (!o) return JSON.stringify({ open: false, note: 'no ETA offer or ETA question is waiting for this customer — nothing to accept or decline' });
     if (action === 'show') {
       return JSON.stringify({
         open: true,
@@ -63,7 +87,7 @@ const etaOffer = tool(
   {
     name: 'eta_offer',
     description:
-      'The parts from their placed order that were NOT in stock, offered to them with an ETA as an ADVANCE ORDER. "show": the parts, the ETA date and what ETA means — for questions like "kab tak aayega?", "ETA kya hai?". "accept": they said yes/haan/ok/book kar do to the offer — books the advance order and returns its number. "decline": they said no/nahi chahiye — books nothing. Only when an ETA OFFER is open (it says so in your instructions). Never accept on their behalf without a clear yes.',
+      'The parts from their order that were NOT in stock, offered as an ADVANCE ORDER — an ETA offer, or the ETA question ("ETA pe mangwaun? haan / nahi") sent after their order. "show": the parts, the ETA date and what ETA means — for questions like "kab tak aayega?", "ETA kya hai?". "accept": they said yes/haan/ok/ker do/book kar do — opens the advance order and returns its number or ref. "decline": they said no/nahi chahiye — books nothing. Only when an ETA OFFER is open (it says so in your instructions). Never accept on their behalf without a clear yes.',
     schema: z.object({ action: z.enum(['show', 'accept', 'decline']) }),
   },
 );

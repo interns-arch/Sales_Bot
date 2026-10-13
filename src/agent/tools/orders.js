@@ -221,6 +221,36 @@ const removeFromOrder = tool(
   },
 );
 
+// ---- THE ETA QUESTION FOR A CUSTOMER'S ORDER (founder, 13 Oct: "when
+// customer say confirm eta order then agent bot make advance order"; live,
+// 918130669783: two parts not in stock, "dono order ker do", "ker do" to the
+// advance order — and nothing was booked, because the ETA question was only
+// ever opened for staff orders). The same question staff get, sent right
+// after the reply; their yes opens the advance order (customerBot.
+// answerEtaConsent, or eta_offer "accept"). A staff place_order asks it itself.
+function notPunched(order) {
+  const real = (order.lines || []).filter((l) => l.source !== 'unidentified' && l.source !== 'unknown');
+  return {
+    skipped: real.filter((l) => !(Number(l.available) > 0)),
+    short: real.filter((l) => Number(l.available) > 0 && Number(l.available) < Number(l.qty)).map((l) => ({ partNo: l.partNo || l.item, item: l.item, asked: Number(l.qty), punched: Number(l.available) })),
+  };
+}
+async function askEta(config, order, left, so) {
+  const c = (config && config.configurable) || {};
+  if (c.staffPlace || !c.bot || !c.bot.offerEta) return {};
+  const asked = await c.bot.offerEta(order, left, so || null, { afterReply: true }).catch(() => null);
+  if (asked && asked.consentAsked) {
+    return {
+      etaQuestionFollows: {
+        parts: asked.lines.map((l) => `${l.partNo || l.item} x${l.qty}`),
+        note: 'A SEPARATE message right after your reply asks them whether to order these on ETA (haan / nahi). Say in a line that those parts are not in stock now and that question follows. Do not ask it yourself. When they say yes, call eta_offer "accept" — it opens the advance order. Nothing is ordered for them before that.',
+      },
+    };
+  }
+  if (asked && asked.viaPurchase) return { etaAskedOfPurchase: { parts: asked.ask.lines.length, note: 'the purchase team was asked when these come; the answer comes to this chat' } };
+  return {};
+}
+
 // ---- the slow punch's outcome, sent to the chat when it lands
 const SLOW = Symbol('slow');
 const SLOW_MS = Math.max(15000, Number(process.env.PUNCH_SLOW_MS) || 45000);
@@ -407,9 +437,11 @@ const confirmOrder = tool(
     // Nothing in the cart is in stock, and only stock is punched (founder,
     // 14 Sep). No order exists: never let this read as placed.
     if (res && res.nothingInStock) {
+      const eta = await askEta(config, order, { skipped: order.lines.filter((l) => l.source !== 'unidentified' && l.source !== 'unknown'), short: [] }, null);
       return JSON.stringify({
         placed: false,
-        why: 'nothing in the cart is in stock, so no order was placed on the portal. They are on order; say when they can come, and ask_a_person if they want them ordered anyway',
+        why: 'nothing in the cart is in stock, so no order was placed on the portal. They are on order; say when they can come.',
+        ...eta,
       });
     }
     // Quantities moved between the quote and the yes. NOTHING was ordered.
@@ -420,7 +452,10 @@ const confirmOrder = tool(
         cart: JSON.parse(cartState(order)),
       });
     }
-    return JSON.stringify({ placed: true, orderNumber: res && res.soNumber, backordered: (res && res.backordered) || null, ...chequeFacts(order) });
+    // What was not punched (not in stock, or short): the ETA question follows.
+    const left = notPunched(order);
+    const eta = left.skipped.length || left.short.length ? await askEta(config, order, left, res && res.soNumber) : {};
+    return JSON.stringify({ placed: true, orderNumber: res && res.soNumber, backordered: (res && res.backordered) || null, ...chequeFacts(order), ...eta });
   },
   {
     name: 'confirm_order',
@@ -489,4 +524,4 @@ const paymentDone = tool(
 );
 
 module.exports = {
-  _doubtsAbout: doubtsAbout, _finishLate: finishLate, showCart, addToOrder, changeQuantity, removeFromOrder, confirmOrder, cancelOrder, paymentDone };
+  _doubtsAbout: doubtsAbout, _finishLate: finishLate, _askEta: askEta, showCart, addToOrder, changeQuantity, removeFromOrder, confirmOrder, cancelOrder, paymentDone };

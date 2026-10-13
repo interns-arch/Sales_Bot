@@ -5210,6 +5210,9 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         out = await reply(parts[i]);
       }
     }
+    // A message a tool queued to follow the reply — the ETA question after
+    // their order (13 Oct) — goes now, after it.
+    await this.flushAfterReply(m.chatId).catch(() => {});
     // How long they waited, message to answer (core/metrics).
     const since = Number(m.sentAt) || Number(m.receivedAt) || null;
     if (since) require('../core/metrics').record('reply', { chat: m.chatId, ms: Date.now() - since, paused: Boolean(res.paused) });

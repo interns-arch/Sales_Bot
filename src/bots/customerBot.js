@@ -849,6 +849,10 @@ class CustomerBot {
     // STAFF, UNDERSTOOD AND ANSWERED BY THE STAFF AGENT (agent/staff), which
     // drives everything below through the desk tool. Approvals, the helper's
     // answers, buttons and media stay with the desk directly (staff.takes).
+    // A DRAFT SO WAITING FOR THEIR CHECK (core/soReview; the staff agent's
+    // place_order opens it, 13 Oct): "haan" / "2 hata do" / "cancel" goes to
+    // the review first — the agent never saw that question.
+    if (!viaAgent && !m.isGroup && (soReview.get(m.chatId) || {}).fromAgent && (await soReview.handle(this, m, String(m.body || '').trim(), reply, t))) return true;
     if (!viaAgent && staffAgent.takes(this, m)) {
       const done = await this.askStaffAgent(m);
       if (done !== null) return done;

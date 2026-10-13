@@ -243,6 +243,33 @@ const placeOrder = tool(
     // The parts it could not punch go to the purchase bot for an ETA, as on
     // every other way an order is placed (core/etaAsk).
     const bot = c.bot;
+    // THE DRAFT SO, RIGHT AFTER THE REPLY (founder, 13 Oct: "why bot not give
+    // draft so when order punch through bot" — seven orders punched by the
+    // agent today, not one draft PDF: only the desk opened the review). Its
+    // PDF goes to this chat for their check; "haan" confirms it and packing
+    // starts, "2 hata do" / "cancel" corrects it (core/soReview).
+    if (out.placed && out.orderNumber && bot && bot.afterReply) {
+      const soReview = require('../../core/soReview');
+      const t = require('../../core/lang').for(c.chatId);
+      const reply = async (text) => {
+        const id = await bot.transport.sendToChat(c.chatId, text);
+        if (bot.recordOutgoing) bot.recordOutgoing(c.chatId, id, text);
+        return true;
+      };
+      const ids = String(out.orderNumber).split(/[,\s]+/).filter(Boolean);
+      const customer = c.chatId ? salesOrder.activeCustomer(c.chatId) : null;
+      bot.afterReply(c.chatId, () =>
+        soReview
+          .start(bot, { chatId: c.chatId, from: c.phone }, { soNumber: ids[0], placed: ids.map((soNumber) => ({ soNumber })) }, reply, t, { order, customerName: (customer && customer.name) || null })
+          .then((r) => {
+            const st = soReview.get(c.chatId);
+            if (st) soReview.open(c.chatId, { ...st, fromAgent: true }); // its answers come back to the review first
+            return r;
+          })
+          .catch((e) => store.log('staff-tools', `${c.chatId}: draft SO for ${out.orderNumber} not sent: ` + String((e && e.message) || e).slice(0, 80))),
+      );
+      out.draftSoFollows = 'Right after your reply the draft SO PDF goes to this chat for their check: "haan" confirms it (packing starts), "2 hata do" or "cancel" corrects it. Say in one line that the draft SO follows for their check.';
+    }
     const nothingInStock = !out.placed && order.lines.every((l) => !(Number(l.available) > 0));
     if (bot && bot.offerEta && (out.placed || nothingInStock)) {
       const res = out.placed ? leftOut(order) : { skipped: order.lines, short: [] };

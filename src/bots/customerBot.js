@@ -119,6 +119,7 @@ const FRESH_SLOTS = [
   'sales.session', 'sales.discussing', 'sales.lookedUp', 'sales.lastList', 'sales.lists', 'sales.fileAnalysis', 'salesOrder.heldItems',
   'quotable', 'rateOptions', 'spokenCar', 'nearAsk', 'createAsk', 'cancelAsk', 'customerCreate',
   'askQty.pending', 'askQty.recent', 'clarify.pending', 'clarify.lastAsked', 'choiceQueue', 'focus', 'vehicle', 'voiceOrder',
+  'etaConsent', 'advance.offers',
 ];
 
 // A NOTICE KEPT UNTIL IT ARRIVES (the new-customer details to Tez Expert):
@@ -320,6 +321,20 @@ function rememberMsg(chatId, id, dir, text) {
   if (row.items.length > 40) row.items.splice(0, row.items.length - 40);
   row.at = Date.now();
   quotable.set(chatId, row);
+}
+// IS THIS REPLY ABOUT THAT QUESTION? Swiped onto it, or - not swiped - they
+// have said nothing else since we asked it. A "kar do" to the cart in hand
+// is not a yes to an ETA question asked hours ago for another customer
+// (14 Oct, live, Shubham: Cool Care's "hnn kar do" booked Car Place's
+// advance order).
+function aboutOurQuestion(m, isIt) {
+  const row = quotable.get(m.chatId);
+  const items = row ? row.items : [];
+  if (m.contextId) return items.some((x) => x.id === m.contextId && x.dir === 'us' && isIt(x.text || ''));
+  let i = items.length - 1;
+  for (; i >= 0; i--) if (items[i].dir === 'us' && isIt(items[i].text || '')) break;
+  if (i < 0) return false;
+  return !items.slice(i + 1).some((x) => x.dir !== 'us' && x.id !== m.id);
 }
 function quotedMsg(chatId, id) {
   const row = quotable.get(chatId);
@@ -8434,6 +8449,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     if (!rec) return false;
     const said = String(m.body || '').trim();
     if (!said || said.split(/\s+/).length > 12) return false;
+    if (!aboutOurQuestion(m, (x) => x.includes(rec.orderId) && /order\?/i.test(x))) return false;
     const read = await replyReader
       .readFormReply({ flow: 'ordering out-of-stock parts on ETA', step: YESNO('book these out-of-stock parts as an advance order (a no, or not wanting them, is a no)'), question: ec.text(rec, t), reply: said, phone: store.normPhone(m.from) })
       .catch(() => null);
@@ -8578,6 +8594,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     const o = advanceOrders.pending(m.chatId);
     if (!o) return false;
     if (!this.isOperator(m) && agent.enabled()) return false;
+    if (!m.buttonId && !aboutOurQuestion(m, (x) => o.lines.every((l) => x.includes(l.partNo)) && /ETA/.test(x))) return false;
     const said = String(m.body || '').trim();
     // Gemini reads a typed reply against the offer (founder, 29 Sep); the
     // patterns only when there is no model. Anything else goes on to be

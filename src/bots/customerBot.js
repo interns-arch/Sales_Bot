@@ -2718,6 +2718,11 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     confirmNudges.set(chatId, timer);
   }
 
+  // The staff agent undoing a cart change the desk made (agent/staff desk).
+  dropConfirmNudge(chatId) {
+    cancelConfirmNudge(chatId);
+  }
+
   // A part number the bot HEARD. It is read back and waits for a yes before
   // it becomes an order — see core/voiceOrder.js for why.
   //

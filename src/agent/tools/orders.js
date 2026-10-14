@@ -547,6 +547,22 @@ const confirmOrder = tool(
       if (!sent) return JSON.stringify({ placed: false, why: 'the order could not be sent for its final check', askAPerson: true });
       // The Dealer Portal saw no loss and placed it (core/lossPortal).
       if (order.lossPortalPlaced && order.soNumber) return JSON.stringify({ placed: true, orderNumber: order.soNumber });
+      // OUR STAFF ARE TOLD WHAT IT IS (14 Oct, founder, of Surender's ORD-1195:
+      // "why you send msg like i will confirm from team") — loss billing, the
+      // parts that cause it, and where it went. Only a customer hears of a
+      // final check.
+      const askerL = ((config && config.configurable) || {}).phone || null;
+      if (askerL && require('../../core/salesOrder').isSalesPerson(askerL)) {
+        const where = order.status === 'lossPortal' ? `the Dealer Portal for loss billing approval${order.lossPortal && order.lossPortal.requestNumber ? ' (' + order.lossPortal.requestNumber + ')' : ''}` : 'Prateek Sir for loss billing approval';
+        return JSON.stringify({
+          placed: false,
+          lossBilling: true,
+          requestId: order.id,
+          lossParts: require('../../core/lossBilling').lossRows(res.loss),
+          sentFor: where,
+          why: `Loss billing: this order sells below our cost. Tell them WHICH parts cause it, each as in lossParts (part × qty, sale price vs cost, how much under), that it has gone to ${where}, and that nothing is punched until it is approved — the order number comes here then. They may also lower the discount on those parts (reduce_discount) and confirm again. Never call it a "final check by the team".`,
+        });
+      }
       return JSON.stringify({
         placed: false,
         pendingFinalCheck: true,

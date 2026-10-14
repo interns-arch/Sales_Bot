@@ -233,6 +233,17 @@ const desk = tool(
       store.log('staff-agent', `${m.from}: desk NOT told "${text.slice(0, 60)}" — ${made.join(', ')} was never given`);
       return JSON.stringify({ done: false, error: `${made.join(', ')} is not a number they gave. Pass their own words to the desk exactly — a "3" picked from a list is "3".` });
     }
+    // THE CART IS THE AGENT'S OWN NOW (14 Oct, live, Surender, 13 Oct:
+    // "CTWBSI26P-16 Inch - 6pcs" went into the cart twice — once by
+    // add_to_order and once by the desk — and the draft showed 12). With the
+    // order tools on, whatever the desk did to the cart is put back, and the
+    // agent is told to use its own tools.
+    const ordersCore = require('../core/orders');
+    const snap = () => {
+      const d = ordersCore.findDraft(m.chatId);
+      return d ? { id: d.id, lines: JSON.parse(JSON.stringify(d.lines || [])) } : null;
+    };
+    const cartBefore = orderToolsFor(m.from) ? snap() : undefined;
     const said = [];
     const run = c.run || (c.run = { calls: 0, said: [] });
     run.calls += 1;
@@ -252,6 +263,19 @@ const desk = tool(
     } catch (e) {
       store.log('staff-agent', 'desk failed: ' + String((e && e.message) || e).slice(0, 120));
       return JSON.stringify({ done: false, error: 'the desk hit an error: ' + String((e && e.message) || e).slice(0, 120) });
+    }
+    if (cartBefore !== undefined) {
+      const now = ordersCore.findDraft(m.chatId);
+      const key = (lines) => JSON.stringify((lines || []).map((l) => [l.partNo || l.item, Number(l.qty)]));
+      const changed = cartBefore ? !now || now.id !== cartBefore.id || key(now.lines) !== key(cartBefore.lines) : Boolean(now && now.lines.length);
+      if (changed) {
+        if (cartBefore && now && now.id === cartBefore.id) now.lines = cartBefore.lines;
+        else if (now && (!cartBefore || now.id !== cartBefore.id)) ordersCore.cancel(now);
+        store.save();
+        if (bot.dropConfirmNudge) bot.dropConfirmNudge(m.chatId);
+        store.log('staff-agent', `${m.from}: desk changed the cart ("${text.slice(0, 60)}") — put back; the agent's own tools take orders`);
+        return JSON.stringify({ done: false, error: 'The desk does not take orders any more and its change to the cart was undone. Use your own tools: part_details to look, add_to_order / change_quantity / remove_from_order for the cart, place_order to place it. Never repeat what the desk said about these parts.' });
+      }
     }
     run.said.push(...said);
     store.log('staff-agent', `${m.from}: desk <- "${text.slice(0, 60)}" -> ${said.length} message(s)`);

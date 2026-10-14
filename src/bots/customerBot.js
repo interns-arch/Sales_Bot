@@ -7777,7 +7777,10 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         store.save();
         return 1;
       }
-      if (lp.sent) return 1;
+      if (lp.sent) {
+        this.tellAgentLoss(order);
+        return 1;
+      }
       // THE PORTAL'S CREDIT CONTROL SAID NO, not its loss check (founder, 13
       // Oct, ORD-1195 ARIHANT MARKETING: ₹1,95,840 over the credit limit —
       // the refusal was taken for "loss billing not taken" and Prateek Sir
@@ -7848,7 +7851,44 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     }
     store.log(this.key, `${order.id} sent to ${sent} approver(s) for ${loss ? 'LOSS BILLING ' : ''}approval`);
     if (sent) approvalLog.record({ kind: 'order', id: order.id, event: 'requested', by: opts.by ? opts.by + ' (sales team)' : 'customer (' + phone + ')', customer: custName, phone, detail: loss ? `loss billing ${lossBilling.money(loss.total)} on ${loss.lines.length} line(s)` : `${order.lines.length} line(s)`, amount: Math.round(total) });
+    if (sent && loss) this.tellAgentLoss(order);
     return sent;
+  }
+
+  // THE AGENT IS TOLD, IN HIS OWN CHAT, BY THE BOT ITSELF (founder, 14 Oct:
+  // "for agents only while punching order for any customer if the order is
+  // going in loss billing then also send the msg or notification to the same
+  // agent in the same chat ... so that the agents dont get confuse"). Not
+  // left to the agent's wording: one notice, after its reply, naming the
+  // parts and where it went. Never to a customer — cost is ours.
+  tellAgentLoss(order) {
+    const chatId = order && order.chatId;
+    if (!chatId || order.lossNoticeAt) return;
+    if (!salesOrder.isSalesPerson(String(chatId).split('@')[0])) return;
+    order.lossNoticeAt = new Date().toISOString();
+    store.save();
+    const t = lang.for(chatId);
+    const d = order.lossDetail || {};
+    const parts = d.lines && d.lines.length ? lossBilling.lossRows(d).join('\n') : '';
+    const cust = (order.portalCustomer && order.portalCustomer.name) || '';
+    const where =
+      order.status === 'lossPortal'
+        ? t(`the Dealer Portal for loss billing approval${order.lossPortal && order.lossPortal.requestNumber ? ' (' + order.lossPortal.requestNumber + ')' : ''}; Prateek Sir has been informed`, `Dealer Portal pe loss billing approval ke liye${order.lossPortal && order.lossPortal.requestNumber ? ' (' + order.lossPortal.requestNumber + ')' : ''}; Prateek Sir ko bata diya hai`)
+        : t(`${lossBilling.approverNames()} for loss billing approval`, `${lossBilling.approverNames()} ko loss billing approval ke liye`);
+    const text = t(
+      `🔻 *Loss billing* — ${order.id}${cust ? ' · ' + cust : ''}\nThis order sells below our cost${parts ? ':\n' + parts : '.'}\n\nIt has gone to ${where}. Nothing is punched yet — the order number comes here as soon as it is approved. (Less discount on these parts would avoid it.)`,
+      `🔻 *Loss billing* — ${order.id}${cust ? ' · ' + cust : ''}\nYe order cost se kam pe hai${parts ? ':\n' + parts : '.'}\n\nBhej diya: ${where}. Abhi punch nahi hua — approve hote hi order number yahin aayega. (In parts pe discount kam karne se loss nahi hoga.)`,
+    );
+    const send = async () => {
+      try {
+        const id = await this.transport.sendToChat(chatId, text);
+        this.recordOutgoing(chatId, id, text);
+        store.log(this.key, `${order.id}: agent ${chatId} told it went to loss billing`);
+      } catch (e) {
+        store.log(this.key, `${order.id}: loss notice to the agent not sent: ${String((e && e.message) || e).slice(0, 80)}`);
+      }
+    };
+    this.afterReply(chatId, send);
   }
 
   // Where a loss-billing order went (core/lossPortal), for whoever placed it,

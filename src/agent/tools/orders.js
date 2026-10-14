@@ -464,8 +464,10 @@ const confirmOrder = tool(
           lossBilling: true,
           lossParts: loss ? lb.lossRows(loss) : [],
           sentFor: where,
-          why: staff
-            ? `The dealer portal found loss billing on this order. Tell them WHICH parts cause it, each as in lossParts (part × qty, sale price vs cost, how much under), that ${where ? 'it has gone to ' + where : 'it could not be sent for approval — the admins have it'}, and that nothing is punched until it is approved — the order number comes here then. They may also lower the discount on those parts (reduce_discount) and confirm again. Never call it a technical issue.`
+          why: staff && !where
+            ? 'Loss billing: this order sells below our cost and is NOT punched, and it could not be sent for approval — the admins have it. Tell them WHICH parts cause it, each as in lossParts, and that they may lower the discount on those parts (reduce_discount) and confirm again. Never call it a technical issue.'
+            : staff
+            ? `Loss billing: this order sells below our cost and is NOT punched. A separate "🔻 Loss billing" message follows your reply by itself, naming the parts and where it went — say only, in one line, that the order went to loss billing approval and the details follow; do not list the parts yourself. Never call it a technical issue or a "final check by the team".`
             : 'The order is received and goes through one final check by our team before it is placed; the order number comes as soon as it is placed. Thank them and say exactly that. NEVER mention cost, margin or loss. It is NOT placed yet.',
         });
       }
@@ -560,7 +562,7 @@ const confirmOrder = tool(
           requestId: order.id,
           lossParts: require('../../core/lossBilling').lossRows(res.loss),
           sentFor: where,
-          why: `Loss billing: this order sells below our cost. Tell them WHICH parts cause it, each as in lossParts (part × qty, sale price vs cost, how much under), that it has gone to ${where}, and that nothing is punched until it is approved — the order number comes here then. They may also lower the discount on those parts (reduce_discount) and confirm again. Never call it a "final check by the team".`,
+          why: `Loss billing: this order sells below our cost and is NOT punched. A separate "🔻 Loss billing" message follows your reply by itself, naming the parts and where it went — say only, in one line, that the order went to loss billing approval and the details follow; do not list the parts yourself. Never call it a technical issue or a "final check by the team".`,
         });
       }
       return JSON.stringify({

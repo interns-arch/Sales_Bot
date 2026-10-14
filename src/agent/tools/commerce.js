@@ -32,7 +32,7 @@ async function discountsOf(customer) {
 // resolve_order_list (agent/tools/workflows), which answers a whole list.
 const STATUS_HELP =
   'Each part: "in_stock" — their quantity is there; "partially_available" — say the words "partially available" and BOTH numbers: canSupplyNow of the qtyAsked now, the rest (restOnOrder) in about etaDays days (its "say" line, in their language); "not_available" — say "not available" and when it comes (about etaDays days), as its "say" line; "not_recognised_by_portal" — never say it does not exist; when the part carries "searched" the bot has ALREADY searched further (our catalogue, then the web) — follow its searchedNote and do not call find_part again; without "searched", call find_part with it before any ask_a_person; "not_confirmed_yet" — say you are confirming it. ' +
-  'When they sent a part number or a list, answer with ONE short list, a line per part: the part, whether it is in stock / how many now and when the rest / out of stock and when, and its price. ' +
+  'When they sent a part number or a list, answer by pasting "show" EXACTLY as it is (founder, 14 Oct, mandatory: part number, name, MRP, discount, rate and stock for every part) — never your own list; parts not in "show" get a line each after it. Six parts or more: an Excel follows by itself, do not mention it. ' +
   'Where a part has "discount", its line says so: MRP, their discount % and the price after it (GST included) — e.g. "35121M55RB0 — MRP Rs.21310, 10% discount → Rs.19179 (GST incl.)". If yourDiscounts is not empty, end with one line naming them (e.g. "Aapka MARUTI parts par 10% discount laga hai, 26 Sep tak"). ' +
   'The price field is already right for THIS customer — quote it exactly; never calculate, discount, total or convert a price yourself. Never tell them how many we have in stock; the only count you may say is canSupplyNow when we are short. If qtyAsked is null they did not say how many: ask.';
 
@@ -144,7 +144,15 @@ const checkStockAndPrice = tool(
       return { searched: { result: h.status, parts, webCandidates: h.webCandidates || [], rounds: (h.rounds || []).map((r) => `${r.source}: ${r.confidence}`).join('; ') }, searchedNote };
     };
 
+    // THE PARTS AS THEY ARE SHOWN, EVERY TIME (founder, 14 Oct: part number,
+    // name, MRP, discount, stock — mandatory; core/partCard). Only the parts
+    // the portal knows; the rest are answered from their own facts.
+    const shown = lines.map((l, i) => (l && l.source !== 'unidentified' && l.source !== 'unknown' ? { ...l, qty: qtyAt(i) } : null)).filter(Boolean);
+    const partCard = require('../../core/partCard');
+    const c = (config && config.configurable) || {};
+    if (shown.length > partCard.BLOCKS_UP_TO) partCard.sheetAfterReply(c.bot, ctx.chatId, shown, `${shown.length} parts`);
     return JSON.stringify({
+      ...(shown.length ? { show: partCard.render(shown, require('../../core/lang').for(ctx.chatId), { unpriced: '—' }), showRule: 'Answer by pasting "show" exactly as it is — every line, nothing reworded, dropped or added. Parts not in "show" (not recognised, being confirmed) get a line of their own after it.' } : {}),
       parts: lines.map((l, i) => ({ ...partFacts(l, { asked: wanted[i], qty: qtyAt(i), qtyGiven: given(i) }), ...searchFacts(i) })),
       yourDiscounts: await discountsOf(ctx.customer),
       ...(photos && photos.shown && photos.shown.length

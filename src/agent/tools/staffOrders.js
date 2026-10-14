@@ -229,6 +229,49 @@ const sendDraftSo = tool(
 // maruti partno. after R before last two digit give which part available bot
 // learn this"): 23710M69R00 asked, 23710M69R20 picked — into the cart, and
 // the next time anyone asks for 23710M69R00 it goes straight to 23710M69R20.
+// PART DETAILS, WITH OR WITHOUT A CUSTOMER (founder, 14 Oct: "when no
+// customer is selected by an agent and if they search for part number it is
+// fine but at last ask for customer selection and if they again part number
+// for search then again you will reply with the details"). Every part in
+// full (core/partCard); priced for the chosen customer when there is one,
+// otherwise MRP only, and the customer is asked for at the end.
+const partDetails = tool(
+  async ({ items }, config) => {
+    const c = cfgOf(config);
+    const wanted = (items || []).map((i) => ({ item: String((i && i.partNumber) || '').trim(), qty: Math.max(1, Math.floor(Number(i && i.qty)) || 1) })).filter((i) => i.item);
+    if (!wanted.length) return JSON.stringify({ error: 'no part numbers were given' });
+    const customer = c.chatId ? salesOrder.activeCustomer(c.chatId) : null;
+    let lines;
+    try {
+      lines = await require('../../core/availability').resolve(wanted, customer || null);
+    } catch (e) {
+      store.log('staff-tools', `${c.chatId}: part_details failed: ` + String((e && e.message) || e).slice(0, 80));
+      return JSON.stringify({ error: 'the dealer portal did not answer — say you are checking and try again shortly' });
+    }
+    const partCard = require('../../core/partCard');
+    const known = lines.filter((l) => l && l.source !== 'unidentified' && l.source !== 'unknown');
+    const notFound = lines.map((l, i) => (!l || l.source === 'unidentified' ? wanted[i].item : null)).filter(Boolean);
+    if (known.length > partCard.BLOCKS_UP_TO) partCard.sheetAfterReply(c.bot, c.chatId, known, `${known.length} parts`);
+    store.log('staff-tools', `${c.chatId}: part_details ${wanted.length} part(s) for ${customer ? customer.name : 'no customer yet'}`);
+    return JSON.stringify({
+      show: partCard.render(known, require('../../core/lang').for(c.chatId)),
+      showRule: 'Reply by pasting "show" exactly as it is — every line, nothing reworded, dropped or added.',
+      ...(notFound.length ? { notFound, notFoundNote: 'Not on the portal as typed: search them with find_parts (the usual way — taught answers, similar numbers, then Prateek Sir); say so in one line after "show".' } : {}),
+      ...(customer
+        ? { customer: customer.name, note: 'Priced for this customer. To order them: add_to_order.' }
+        : { customer: null, note: 'No customer is chosen: the discount is shown once one is. End the reply with ONE line asking which customer it is for ("Kis customer ke liye order karna hai? Naam ya number bhej dijiye."). If they send more part numbers instead, call part_details again and ask again — never hold the details back for the customer.' }),
+    });
+  },
+  {
+    name: 'part_details',
+    description:
+      'Full details of part numbers they sent — part number, name, MRP, the customer\'s discount and rate, and stock — with or without a customer chosen. Use whenever they send part numbers to look at ("available hai?", "rate batao", a part number alone) and when no customer is chosen yet. To put parts in the cart for a chosen customer, add_to_order instead (it shows the same details).',
+    schema: z.object({
+      items: z.array(z.object({ partNumber: z.string(), qty: z.number().optional() })).describe('the part numbers exactly as they wrote them, with the quantity if they said one'),
+    }),
+  },
+);
+
 const useSimilar = tool(
   async ({ asked, partNo, qty }, config) => {
     const c = cfgOf(config);
@@ -801,6 +844,6 @@ const bulkDiscountTool = tool(
   },
 );
 
-const TOOLS = [findCustomer, useCustomer, takeList, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, sendDraftSo, useSimilar, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, requestDiscount, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
+const TOOLS = [findCustomer, useCustomer, takeList, partDetails, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, sendDraftSo, useSimilar, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, requestDiscount, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
 
 module.exports = { TOOLS, findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };

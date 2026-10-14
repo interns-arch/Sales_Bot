@@ -47,6 +47,10 @@ function cartState(order) {
       ...require('./partFacts').stockOf(l, Number(l.qty) || 1),
       price: availability.priceOf(l).replace(/^\s*—\s*/, '') || null,
     })),
+    // THE CART AS IT IS SHOWN, EVERY TIME (founder, 14 Oct: part number,
+    // name, MRP, discount, stock — mandatory; core/partCard).
+    show: require('../../core/partCard').render(order.lines, require('../../core/lang').for(order.chatId)),
+    showRule: 'List the cart by pasting "show" exactly as it is — every line, nothing reworded, dropped or added — then your question.',
     // No ready-made summary: the agent lists the cart itself, from these
     // lines, numbered the way the customer expects. It adds no total — a sum
     // it worked out is a figure no tool gave it.
@@ -170,6 +174,11 @@ const addToOrder = tool(
       for (const i of wanted) behavior.tookPart(ctx.chatId, ctx.phone, i.partNumber);
     } catch (_) {
       /* a record, never a gate */
+    }
+    // A long list also goes as an Excel file, after the reply (core/partCard).
+    if (wanted.length > require('../../core/partCard').BLOCKS_UP_TO) {
+      const c = (config && config.configurable) || {};
+      require('../../core/partCard').sheetAfterReply(c.bot, ctx.chatId, order.lines, `${order.lines.length} parts`);
     }
     return cartState(order);
   },

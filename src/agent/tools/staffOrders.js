@@ -81,6 +81,31 @@ const useCustomer = tool(
     salesOrder.start(chatId, [row], null, 'order');
     const chosen = await salesOrder.choose(chatId, 0);
     if (!chosen || !chosen.customer) return JSON.stringify({ error: 'the account could not be opened — try again' });
+    // ONE CART PER CUSTOMER (14 Oct, live, Shubham: "kalra ka cart" showed
+    // Priyanka Motors' parts — the cart is the chat's, so it followed him to
+    // the next customer, priced and billed as Priyanka's). Another customer's
+    // cart is set aside, not closed, and comes back when they are chosen again.
+    const buyer = Number(chosen.customer.buyerId || row.id);
+    const ownerOf = (o) => Number((o.portalCustomer && o.portalCustomer.buyerId) || (o.customer && o.customer.buyerId) || 0);
+    const inHand = orders.findDraft(chatId);
+    let setAside = null;
+    let restored = null;
+    if (inHand && inHand.lines.length && ownerOf(inHand) && ownerOf(inHand) !== buyer) {
+      inHand.status = 'parked';
+      setAside = { orderId: inHand.id, customer: (inHand.portalCustomer && inHand.portalCustomer.name) || null, items: inHand.lines.length };
+    }
+    if (!orders.findDraft(chatId)) {
+      const back = store.orders().filter((o) => o.chatId === chatId && o.status === 'parked' && ownerOf(o) === buyer).pop();
+      if (back) {
+        back.status = 'draft';
+        back.quotedAt = new Date().toISOString();
+        restored = { orderId: back.id, items: back.lines.length };
+      }
+    }
+    if (setAside || restored) {
+      store.save();
+      store.log('staff-tools', `${chatId}: cart ${setAside ? setAside.orderId + ' (' + setAside.customer + ') set aside' : ''}${setAside && restored ? '; ' : ''}${restored ? restored.orderId + ' back for ' + row.name : ''}`);
+    }
     // The account row itself, for the ledger, invoices and orders below.
     found.set(chatId, { ...last, chosen: row, at: Date.now() });
     let card = null;
@@ -93,6 +118,8 @@ const useCustomer = tool(
     return JSON.stringify({
       customer: { accountId: chosen.customer.buyerId || Number(row.id), name: chosen.customer.name || row.name },
       card,
+      ...(setAside ? { otherCartSetAside: `${setAside.customer || 'the previous customer'}'s cart (${setAside.items} item(s)) is kept aside — it comes back when they are chosen again; it is NOT this customer's` } : {}),
+      ...(restored ? { cartRestored: `this customer's earlier cart (${restored.items} item(s)) is back — show_cart shows it` } : {}),
       next: 'the cart and the order are for this customer now; ask what to order',
     });
   },

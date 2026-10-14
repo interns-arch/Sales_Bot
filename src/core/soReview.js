@@ -158,8 +158,17 @@ async function start(bot, m, result, reply, t, opts) {
   }
   if (!ids.length && result && result.soNumber) ids.push(String(result.soNumber));
   if (!ids.length) return false;
+  // ONE DRAFT PER SO (14 Oct, live, Shubham: Vinod Automobile's SO 237119
+  // came twice — the agent's send_draft_so and place_order's own draft after
+  // the reply, in the same turn). The same SO just sent is not sent again.
+  const was = get(m.chatId);
+  if (was && was.sentAt && Date.now() - was.sentAt < 2 * 60 * 1000 && was.orderIds.join(',') === ids.join(',')) {
+    store.log('so', 'draft SO ' + ids.join(', ') + ' already sent to ' + m.chatId + ' just now - not again');
+    return true;
+  }
   const order = o.order || null;
   open(m.chatId, {
+    sentAt: Date.now(),
     orderIds: ids,
     phone: m.from,
     customerName: o.customerName || null,

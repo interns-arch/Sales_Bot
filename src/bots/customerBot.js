@@ -5349,6 +5349,11 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       dropped.push(`cart of ${draft.lines.length} item(s)`);
       orders.cancel(draft);
     }
+    // Carts set aside when another customer was chosen (staffOrders use_customer).
+    for (const p of store.orders().filter((o) => o.chatId === chatId && o.status === 'parked')) {
+      dropped.push(`cart of ${p.lines.length} item(s) for ${(p.portalCustomer && p.portalCustomer.name) || 'another customer'}`);
+      orders.cancel(p);
+    }
     const st = store.load().chatState || {};
     for (const name of FRESH_SLOTS) if (st[name] && Object.prototype.hasOwnProperty.call(st[name], chatId)) delete st[name][chatId];
     for (const timers of [nudges, confirmNudges]) {

@@ -675,6 +675,9 @@ function toHomeBranch(row, branch, requested) {
   const have = home.reduce((s, a) => s + (Number(a.qty) || 0), 0);
   const want = Number(requested) || Number(row.requested_qty) || have;
   row.other_branch_qty = all.filter((a) => !home.includes(a)).reduce((s, a) => s + (Number(a.qty) || 0), 0);
+  row.other_branches = all
+    .filter((a) => !home.includes(a) && Number(a.qty) > 0)
+    .map((a) => ({ name: a.dealer_name || 'Dealer ' + a.dealer_id, qty: Number(a.qty) || 0, tatDays: a.tat_days != null ? Number(a.tat_days) : null }));
   row.allocations = home;
   row.shortfall = Math.max(0, want - have);
   if (row.status !== 'Invalid Part No') row.status = have <= 0 ? 'Not Available' : have < want ? 'Partially Available' : 'Available';
@@ -2523,8 +2526,12 @@ module.exports = {
       out.partName = row.part_name || null;
       out.portalStatus = row.status || null;
       out.shortfall = numOrNull(row.shortfall);
-      // Stock at OTHER branches, kept aside: never shown, never punched.
+      // Stock at OTHER branches, kept aside: never punched, and shown to our
+      // own agents only, by name (founder, 14 Oct: "only for agents ... if the
+      // part is not available on home branch then it will show that the part
+      // is available at different branch") — core/partCard.
       out.otherBranchQty = numOrNull(row.other_branch_qty);
+      out.otherBranches = row.other_branches || [];
       out.tatDays = allocations.length ? numOrNull(allocations[0].tat_days) : null;
       out.commercial = true;
       return out;

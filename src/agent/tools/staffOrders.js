@@ -254,7 +254,7 @@ const partDetails = tool(
     if (known.length > partCard.BLOCKS_UP_TO) partCard.sheetAfterReply(c.bot, c.chatId, known, `${known.length} parts`);
     store.log('staff-tools', `${c.chatId}: part_details ${wanted.length} part(s) for ${customer ? customer.name : 'no customer yet'}`);
     return JSON.stringify({
-      show: partCard.render(known, require('../../core/lang').for(c.chatId)),
+      show: partCard.render(known, require('../../core/lang').for(c.chatId), { staff: true }),
       showRule: 'Reply by pasting "show" exactly as it is — every line, nothing reworded, dropped or added.',
       ...(notFound.length ? { notFound, notFoundNote: 'Not on the portal as typed: search them with find_parts (the usual way — taught answers, similar numbers, then Prateek Sir); say so in one line after "show".' } : {}),
       ...(customer

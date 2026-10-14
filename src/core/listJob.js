@@ -37,7 +37,7 @@ const nameOf = (l) => String(l.partName || l.name || '').replace(/\s*\|\s*#\S+\s
 function listLine(l, i) {
   // The one part format (founder, 14 Oct, mandatory: part number, name, MRP,
   // discount, rate, stock — core/partCard).
-  if (l.source !== 'unidentified' && l.source !== 'unknown') return require('./partCard').row(l, i, (en, hi) => hi);
+  if (l.source !== 'unidentified' && l.source !== 'unknown') return require('./partCard').row(l, i, (en, hi) => hi, { staff: true });
   const q = Math.max(1, Number(l.qty) || 1);
   const have = Math.max(0, Number(l.available) || 0);
   const name = nameOf(l);

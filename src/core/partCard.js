@@ -37,6 +37,18 @@ function stockSay(line) {
   return require('../agent/tools/partFacts').stockOf(line, qty).say;
 }
 
+// WHERE ELSE IT IS, FOR OUR AGENTS ONLY (founder, 14 Oct: "only for agents
+// ... if the part is not available on home branch then it will show that the
+// part is available at different branch"). Only when the home branch is
+// short; the order still takes home stock only.
+function elsewhere(line, t) {
+  const qty = Math.max(1, Math.floor(Number(line.qty) || 1));
+  if ((Number(line.available) || 0) >= qty) return null;
+  const at = (line.otherBranches || []).filter((b) => b && b.qty > 0);
+  if (!at.length) return null;
+  return at.map((b) => `${b.name} ${b.qty}${b.tatDays != null ? ' (' + t(b.tatDays + ' day' + (b.tatDays === 1 ? '' : 's'), b.tatDays + ' din') + ')' : ''}`).join(', ');
+}
+
 // What one part costs THIS customer, in parts: { mrp, pct, rate, priced }.
 function money(line) {
   const mrp = Number(line.mrp) > 0 ? Number(line.mrp) : null;
@@ -59,6 +71,8 @@ function block(line, t, o = {}) {
   const m = money(line);
   const pc = qty > 1 ? '/pc' : '';
   const rows = [`• *${line.partNo || line.item}*`, `  Name: ${nameOf(line) || '—'}`, `  MRP: ${m.mrp ? rupees(m.mrp) + pc : '—'}`, `  Discount: ${discountText(m, t, o)}${m.priced ? pc : ''}`, `  Stock: ${stockSay(line)}`];
+  const other = o.staff ? elsewhere(line, t) : null;
+  if (other) rows.push(`  📍 ${t('Other branch', 'Dusri branch mein')}: ${other}`);
   const each = m.priced ? m.rate : m.mrp;
   if (qty > 1 && each) rows.push(`  Qty ${qty} = ${rupees(each * qty)}`);
   return rows.join('\n');
@@ -68,6 +82,8 @@ function row(line, i, t, o = {}) {
   const qty = Math.max(1, Math.floor(Number(line.qty) || 1));
   const m = money(line);
   const bits = [`${i}. *${line.partNo || line.item}*`, nameOf(line) || '—', `MRP ${m.mrp ? rupees(m.mrp) : '—'}`, discountText(m, t, { ...o, short: true }), `Qty ${qty}`, stockSay(line)];
+  const other = o.staff ? elsewhere(line, t) : null;
+  if (other) bits.push(`📍 ${t('other branch', 'dusri branch')}: ${other}`);
   return bits.join(' · ');
 }
 

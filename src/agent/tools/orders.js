@@ -49,7 +49,7 @@ function cartState(order) {
     })),
     // THE CART AS IT IS SHOWN, EVERY TIME (founder, 14 Oct: part number,
     // name, MRP, discount, stock — mandatory; core/partCard).
-    show: require('../../core/partCard').render(order.lines, require('../../core/lang').for(order.chatId)),
+    show: require('../../core/partCard').render(order.lines, require('../../core/lang').for(order.chatId), { staff: require('../../core/salesOrder').isSalesPerson(String(order.chatId || '').split('@')[0]) }),
     showRule: 'List the cart by pasting "show" exactly as it is — every line, nothing reworded, dropped or added — then your question.',
     // No ready-made summary: the agent lists the cart itself, from these
     // lines, numbered the way the customer expects. It adds no total — a sum

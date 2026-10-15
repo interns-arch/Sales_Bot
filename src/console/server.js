@@ -595,6 +595,29 @@ function start(bots) {
       res.status(500).json({ ok: false, error: e.message });
     }
   });
+  // AN ACCOUNT ALREADY APPROVED, CREATED NOW (15 Oct: WA-MV8D51SN was
+  // approved by Prateek Sir while the portal was down). Runs his approval
+  // again as his; the result is told in his chat, as on his own OK.
+  app.post('/api/approvals/create-approved', async (req, res) => {
+    try {
+      const requestId = String((req.body && req.body.requestId) || '').toUpperCase();
+      const by = store.normPhone((req.body && req.body.by) || '');
+      if (!/^WA-/.test(requestId) || !by) return res.status(400).json({ error: 'requestId (WA-…) and by (the approver who said OK) are required' });
+      const bot = bots.customer;
+      const chatId = by + '@cloud';
+      const said = [];
+      const reply = async (text) => {
+        said.push(text);
+        const id = await bot.transport.sendToChat(chatId, text);
+        bot.recordOutgoing(chatId, id, text);
+        return true;
+      };
+      await bot.decideNewCustomer({ chatId, from: by, body: 'OK ' + requestId }, { requestId, yes: true }, reply, require('../core/lang').for(chatId));
+      res.json({ ok: true, said });
+    } catch (e) {
+      res.status(500).json({ ok: false, error: String((e && e.message) || e).slice(0, 200) });
+    }
+  });
   app.post('/api/actions/broadcast-offer', async (req, res) => {
     if (!req.body.text) return res.status(400).json({ error: 'text required' });
     try {

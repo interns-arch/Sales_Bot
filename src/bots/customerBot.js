@@ -4441,12 +4441,12 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       // "customer only get notification about the account creation with their
       // name nothing else"; never the credit limit or collection days).
       {
-        const ct = lang.for(store.normPhone(req.answers.phone) + '@cloud');
+        // Always in Hinglish (founder, 15 Oct: "dont send english").
         const who = req.answers.contactPerson ? req.answers.contactPerson + ' ji' : req.answers.name ? req.answers.name + ' ji' : 'ji';
         const firm = req.answers.name && req.answers.name !== req.answers.contactPerson ? req.answers.name + ' ka account' : 'aapka account';
         await this.transport.sendText(
           req.answers.phone,
-          ct(`Namaste ${who}, ${firm.replace(' ka account', "'s account").replace('aapka account', 'your account')} with Cartrends is now open.`, `Namaste ${who}, Cartrends pe ${firm} khul gaya hai.`),
+          `Namaste ${who}, Cartrends pe ${firm} khul gaya hai. Ab aap jab chahein order kar sakte hain — bas part number aur quantity yahin bhej dijiye, hum turant check karke bata denge. Dhanyawaad!`,
         );
       }
       // THE NEW CUSTOMER'S DETAILS to Tez Expert (founder, 29 Sep: Alam ji

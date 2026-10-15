@@ -178,8 +178,14 @@ const addToOrder = tool(
   },
   {
     name: 'add_to_order',
-    description: baseAdd.description + ' If it returns customerCheck, nothing was added: ask its question, and call again with forThisCustomer: true only on their yes.',
-    schema: cart.addToOrder.schema.extend({ forThisCustomer: z.boolean().optional().describe('true ONLY after they said yes to "<customer> ke cart mein add karun?"') }),
+    description: 'For the customer chosen with use_customer. Add parts to the cart: exact part numbers with the quantity they said (never a description, never a quantity they did not say). Prices and stock are re-checked as it adds; returns the cart, or needsAnswer (a quantity read two ways — ask, add nothing). If it returns customerCheck, nothing was added: ask its question, and call again with forThisCustomer: true only on their yes.',
+    // Its own schema (the same fields as the cart's add_to_order): read at load
+    // time, the cart module may not have finished loading yet.
+    schema: z.object({
+      items: z.array(z.object({ partNumber: z.string(), qty: z.number().int() })).describe('the parts to add, e.g. [{"partNumber":"CTWBSI26P-16 Inch","qty":10}]'),
+      confirmed: z.boolean().optional().describe('true ONLY when they have just answered the needsAnswer question and the quantities stand as given'),
+      forThisCustomer: z.boolean().optional().describe('true ONLY after they said yes to "<customer> ke cart mein add karun?"'),
+    }),
   },
 );
 const changeQuantity = forChosen(cart.changeQuantity);

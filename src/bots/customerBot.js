@@ -7382,26 +7382,27 @@ Baaki ${payments.money(due.due)} pay hone tak naya order${opts.agent ? ' (' + op
     if (!order || order.agentDueToldAt) return;
     const placer = String(order.chatId || '').split('@')[0];
     if (salesOrder.isSalesPerson(placer)) return;
-    const agent = await require('../core/customerAgent').agentFor(customer.buyerId, customer.name);
+    let agent = await require('../core/customerAgent').agentFor(customer.buyerId, customer.name);
+    let unmapped = false;
+    // No agent mapped: Ronak follows it up (founder, 15 Oct), and the Sales
+    // Heads are told as before.
     if (!agent || !agent.phone) {
-      // NO AGENT ON THE ACCOUNT: the Sales Heads follow it up instead, told
-      // that nobody is mapped (founder, 15 Oct).
-      order.agentDueToldAt = new Date().toISOString();
-      store.save();
-      store.log(this.key, `${order.id}: ${customer.name} held for ${payments.money(due)} — no agent found, Sales Heads told`);
+      unmapped = true;
       await this.toApprovers(
-        `📌 *Payment follow-up* — ${customer.name}\nOrder ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''} is waiting for ${payments.money(due)} pending from earlier. The payment QR has been sent to them.\n⚠️ No sales agent is mapped to this customer on the portal — please follow up, or assign an agent.`,
+        `📌 *Payment follow-up* — ${customer.name}
+Order ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''} is waiting for ${payments.money(due)} pending from earlier. The payment QR has been sent to them.
+⚠️ No sales agent is mapped to this customer on the portal — please follow up, or assign an agent.`,
         { ref: order.id },
       ).catch(() => {});
-      return;
+      agent = require('../core/customerAgent').fallback();
     }
     order.agentDueToldAt = new Date().toISOString();
     store.save();
     const chat = agent.phone + '@cloud';
     const t = lang.for(chat);
     const text = t(
-      `📌 *Payment follow-up* — ${customer.name}\nThey placed order ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''}, but ${payments.money(due)} from earlier is still pending, so the order is waiting for the payment. The payment QR has been sent to them — please follow up. The order goes ahead by itself once it is paid.`,
-      `📌 *Payment follow-up* — ${customer.name}\nInhone order ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''} lagaya hai, par pichla ${payments.money(due)} abhi pending hai, isliye order payment tak ruka hai. Customer ko payment QR bhej diya hai — kripya follow up kar lijiye. Payment aate hi order apne aap aage badh jayega.`,
+      `📌 *Payment follow-up* — ${customer.name}${unmapped ? '\n⚠️ No agent is mapped to this customer — so it comes to you.' : ''}\nThey placed order ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''}, but ${payments.money(due)} from earlier is still pending, so the order is waiting for the payment. The payment QR has been sent to them — please follow up. The order goes ahead by itself once it is paid.`,
+      `📌 *Payment follow-up* — ${customer.name}${unmapped ? '\n⚠️ Is customer pe koi agent mapped nahi hai — isliye aapko bheja gaya hai.' : ''}\nInhone order ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''} lagaya hai, par pichla ${payments.money(due)} abhi pending hai, isliye order payment tak ruka hai. Customer ko payment QR bhej diya hai — kripya follow up kar lijiye. Payment aate hi order apne aap aage badh jayega.`,
     );
     try {
       await escalation.ensureWindow(this.transport, agent.phone, 'Payment follow-up — details follow', customer.name).catch(() => {});

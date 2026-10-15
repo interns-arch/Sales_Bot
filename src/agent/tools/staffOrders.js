@@ -240,9 +240,13 @@ const sendDraftSo = tool(
     const c = cfgOf(config);
     const bot = c.bot;
     if (!bot || !bot.transport) return JSON.stringify({ sent: false, why: 'it cannot be sent from here' });
+    // ONLY THE CHOSEN CUSTOMER'S (15 Oct, live: Kwality Motors' draft was
+    // asked for and THE GARAGE's order 1972 went — the chat's latest order).
+    const chosen = c.chatId ? salesOrder.activeCustomer(c.chatId) : null;
+    const theirs = (o) => !chosen || !chosen.buyerId || Number((o.portalCustomer && o.portalCustomer.buyerId) || 0) === Number(chosen.buyerId);
     const mine = store
       .orders()
-      .filter((o) => o.soNumber && (o.chatId === c.chatId || String(o.soNumber) === String(orderNumber || '')))
+      .filter((o) => o.soNumber && theirs(o) && (o.chatId === c.chatId || String(o.soNumber) === String(orderNumber || '')))
       .sort((a, b) => String(b.confirmedAt || b.updatedAt || '').localeCompare(String(a.confirmedAt || a.updatedAt || '')));
     const order = orderNumber ? mine.find((o) => String(o.soNumber).split(/[,\s]+/).includes(String(orderNumber).replace(/\D/g, '')) || o.id === String(orderNumber).toUpperCase()) : mine[0];
     if (!order) return JSON.stringify({ sent: false, why: orderNumber ? `no order ${orderNumber} punched from this chat` : 'no order has been punched from this chat yet' });

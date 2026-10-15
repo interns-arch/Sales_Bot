@@ -49,4 +49,17 @@ async function agentFor(accountId, customerName) {
   return value;
 }
 
-module.exports = { agentFor };
+// WHEN NO AGENT IS MAPPED: Ronak (founder, 15 Oct: "if no agent is selected
+// send the details of the customer also to the agents ronak").
+function fallback() {
+  const phone = store.normPhone(process.env.FALLBACK_AGENT_PHONE || '919217030415');
+  let name = 'Ronak';
+  try {
+    name = require('./staffDirectory').whoIsSync(phone).name || name;
+  } catch (_) {
+    /* the name is only a label */
+  }
+  return { name, phone: phone.length === 10 ? '91' + phone : phone };
+}
+
+module.exports = { agentFor, fallback };

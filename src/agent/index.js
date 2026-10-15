@@ -79,6 +79,7 @@ const TOOLS = [
   advance.etaOffer,
   // Answers a pattern used to read before the agent saw them (core/agentic).
   ...require('./tools/customerChecks').TOOLS,
+  ...require('./tools/askAgent').TOOLS,
   // Learning (core/learning): a word it does not understand, a mistake it was told about.
   ...require('./tools/learning').LEARN_TOOLS,
   // Over the credit limit and cannot pay: to Prateek Sir (core/creditException).

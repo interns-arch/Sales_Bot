@@ -275,7 +275,7 @@ const sendDraftSo = tool(
 const partDetails = tool(
   async ({ items }, config) => {
     const c = cfgOf(config);
-    const wanted = (items || []).map((i) => ({ item: String((i && i.partNumber) || '').trim(), qty: Math.max(1, Math.floor(Number(i && i.qty)) || 1) })).filter((i) => i.item);
+    const wanted = (items || []).map((i) => ({ item: String((i && i.partNumber) || '').trim(), qty: Math.max(1, Math.floor(Number(i && i.qty)) || 1), qtyGiven: Number(i && i.qty) > 0 })).filter((i) => i.item);
     if (!wanted.length) return JSON.stringify({ error: 'no part numbers were given' });
     const customer = c.chatId ? salesOrder.activeCustomer(c.chatId) : null;
     let lines;
@@ -285,6 +285,27 @@ const partDetails = tool(
       store.log('staff-tools', `${c.chatId}: part_details failed: ` + String((e && e.message) || e).slice(0, 80));
       return JSON.stringify({ error: 'the dealer portal did not answer — say you are checking and try again shortly' });
     }
+    // NO QUANTITY SAID: THE WHOLE STOCK (founder, 15 Oct: "if the customer or
+    // agent search for any part number and has not mentioned any quantity
+    // then in stock details show total available stock in next step you will
+    // confirm the quantity" — agents for now). The order check answers only
+    // for the quantity asked, so the total is read from the portal's stock
+    // list, per branch: the home branch's count, and where else it is.
+    const home = Number((customer && customer.branchId) || require('../../config').dealerPortal.sourceBranchDealerId) || null;
+    const portal = require('../../integrations/dealerPortal');
+    await Promise.all(
+      lines.map(async (l, i) => {
+        if (!l || wanted[i].qtyGiven || l.source === 'unidentified' || l.source === 'unknown') return;
+        const res = await portal.searchByName(l.partNo || wanted[i].item, 3).catch(() => null);
+        const row = ((res && res.top) || []).find((r) => String(r.partNo).toUpperCase() === String(l.partNo || wanted[i].item).toUpperCase());
+        if (!row) return;
+        const dealers = row.dealers || [];
+        l.stockTotal = dealers.filter((d) => Number(d.dealerId) === home).reduce((s, d) => s + (Number(d.qty) || 0), 0);
+        l.otherBranches = dealers.filter((d) => Number(d.dealerId) !== home && Number(d.qty) > 0).map((d) => ({ name: d.name, qty: Number(d.qty), tatDays: null }));
+        l.qtyMissing = true;
+      }),
+    );
+    const askQty = lines.some((l) => l && l.qtyMissing);
     const partCard = require('../../core/partCard');
     const known = lines.filter((l) => l && l.source !== 'unidentified' && l.source !== 'unknown');
     const notFound = lines.map((l, i) => (!l || l.source === 'unidentified' ? wanted[i].item : null)).filter(Boolean);
@@ -294,6 +315,7 @@ const partDetails = tool(
       show: partCard.render(known, require('../../core/lang').for(c.chatId), { staff: true }),
       showRule: 'Reply by pasting "show" exactly as it is — every line, nothing reworded, dropped or added.',
       ...(notFound.length ? { notFound, notFoundNote: 'Not on the portal as typed: search them with find_parts (the usual way — taught answers, similar numbers, then Prateek Sir); say so in one line after "show".' } : {}),
+      ...(askQty ? { askQuantity: 'They did not say how many: the stock shown is the whole count. End with ONE line asking how many pieces ("Kitne piece chahiye?"); add nothing until they say. Then add_to_order with that quantity (or part_details again with it, with no customer chosen).' } : {}),
       ...(customer
         ? { customer: customer.name, note: 'Priced for this customer. To order them: add_to_order.' }
         : { customer: null, note: 'No customer is chosen: the discount is shown once one is. End the reply with ONE line asking which customer it is for ("Kis customer ke liye order karna hai? Naam ya number bhej dijiye."). If they send more part numbers instead, call part_details again and ask again — never hold the details back for the customer.' }),

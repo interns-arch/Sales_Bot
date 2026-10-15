@@ -33,6 +33,11 @@ function nameOf(line) {
 }
 
 function stockSay(line) {
+  // No quantity said (agents): the whole count at the home branch.
+  if (line.qtyMissing && line.stockTotal != null) {
+    const eta = require('../config').onOrderEtaDays;
+    return line.stockTotal > 0 ? `✅ ${line.stockTotal} available` : `❌ Not available — comes in about ${eta} days.`;
+  }
   const qty = Math.max(1, Math.floor(Number(line.qty) || 1));
   return require('../agent/tools/partFacts').stockOf(line, qty).say;
 }
@@ -43,7 +48,7 @@ function stockSay(line) {
 // short; the order still takes home stock only.
 function elsewhere(line, t) {
   const qty = Math.max(1, Math.floor(Number(line.qty) || 1));
-  if ((Number(line.available) || 0) >= qty) return null;
+  if (!line.qtyMissing && (Number(line.available) || 0) >= qty) return null;
   const at = (line.otherBranches || []).filter((b) => b && b.qty > 0);
   if (!at.length) return null;
   return at.map((b) => `${b.name} ${b.qty}${b.tatDays != null ? ' (' + t(b.tatDays + ' day' + (b.tatDays === 1 ? '' : 's'), b.tatDays + ' din') + ')' : ''}`).join(', ');
@@ -74,14 +79,14 @@ function block(line, t, o = {}) {
   const other = o.staff ? elsewhere(line, t) : null;
   if (other) rows.push(`  📍 ${t('Other branch', 'Dusri branch mein')}: ${other}`);
   const each = m.priced ? m.rate : m.mrp;
-  if (qty > 1 && each) rows.push(`  Qty ${qty} = ${rupees(each * qty)}`);
+  if (qty > 1 && each && !line.qtyMissing) rows.push(`  Qty ${qty} = ${rupees(each * qty)}`);
   return rows.join('\n');
 }
 
 function row(line, i, t, o = {}) {
   const qty = Math.max(1, Math.floor(Number(line.qty) || 1));
   const m = money(line);
-  const bits = [`${i}. *${line.partNo || line.item}*`, nameOf(line) || '—', `MRP ${m.mrp ? rupees(m.mrp) : '—'}`, discountText(m, t, { ...o, short: true }), `Qty ${qty}`, stockSay(line)];
+  const bits = [`${i}. *${line.partNo || line.item}*`, nameOf(line) || '—', `MRP ${m.mrp ? rupees(m.mrp) : '—'}`, discountText(m, t, { ...o, short: true }), `Qty ${line.qtyMissing ? '?' : qty}`, stockSay(line)];
   const other = o.staff ? elsewhere(line, t) : null;
   if (other) bits.push(`📍 ${t('other branch', 'dusri branch')}: ${other}`);
   return bits.join(' · ');

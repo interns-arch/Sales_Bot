@@ -1208,7 +1208,7 @@ async function handBackToAgent(e, specialistSaid) {
     // the complete final list goes to the chat — by code, nothing left out.
     if (g.source === 'take_list') {
       await require('./listJob')
-        .finish({ bot: e.customerBot, chatId: g.chatId, phone: g.phone, items: g.items, answers: g.answers })
+        .finish({ bot: e.customerBot, chatId: g.chatId, phone: g.phone, items: g.items, answers: g.answers, part: 'prateek' })
         .catch((err) => store.log('escalate', `${e.staffGroup}: final list not sent: ` + String((err && err.message) || err).slice(0, 90)));
       return true;
     }

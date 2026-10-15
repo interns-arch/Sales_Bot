@@ -34,6 +34,13 @@ function isAgentChat(phone) {
 const get = (chatId) => picks.get(chatId) || null;
 
 function text(rec, t) {
+  // A customer's own list: they choose; plain words, no names of our people.
+  if (rec.forCustomer) {
+    const rows = rec.items
+      .map((it, i) => `*${i + 1}.* "${it.item}"${it.qty > 1 ? ' ×' + it.qty : ''}\n` + (it.options || []).map((o, k) => `   ${LETTERS[k]}) ${o.partNo}${o.name ? ' — ' + clean(o.name) : ''}`).join('\n'))
+      .join('\n\n');
+    return `❓ *Inme se kaunsa chahiye, bata dijiye:*\n\n${rows}\n\nJawab aise bhejiye: *1a 2b* — *no* = nahi chahiye`;
+  }
   const body = rec.items
     .map((it, i) => {
       const opts = (it.options || []).map((o, k) => `   ${LETTERS[k]}) ${o.partNo}${o.name ? ' — ' + clean(o.name) : ''}`).join('\n');
@@ -47,13 +54,14 @@ function text(rec, t) {
 }
 
 // -> the record (the question is sent after the reply when it can be).
-async function ask(bot, { chatId, phone, customer, items, source = 'agent', asker = null, afterReply = false }) {
+async function ask(bot, { chatId, phone, customer, items, source = 'agent', asker = null, afterReply = false, forCustomer = false }) {
   if (!bot || !bot.transport || !chatId || !items || !items.length) return null;
   const rec = {
     id: 'AP-' + Date.now().toString(36).toUpperCase(),
     items: items.slice(0, 20).map((it) => ({ item: String(it.item), qty: Math.max(1, Number(it.qty) || 1), options: (it.options || []).filter((o, i, all) => o && o.partNo && all.findIndex((y) => y.partNo === o.partNo) === i).slice(0, 10) })),
     answers: {},
     source,
+    forCustomer: Boolean(forCustomer),
     customer: customer ? { buyerId: customer.buyerId, name: customer.name || null, branchId: customer.branchId || null, phone: customer.phone || null } : null,
     phone: phone || String(chatId).split('@')[0],
     asker,

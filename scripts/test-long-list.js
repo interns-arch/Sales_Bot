@@ -103,12 +103,13 @@ const raw = shubham + '\n' + extra + '\n16510M65L10 5 pcs';
   check('...the list comes from the message, not the model\'s short copy', batches.reduce((s, n) => s + n, 0) >= 110, batches);
   check('...part numbers go to the cart in batches of at most 30', batches.length >= 4 && batches.every((n) => n <= 30), batches);
   check('...every named item is searched, in one go', searched >= 7, searched);
-  check('...Prateek Sir gets the unsettled ones as ONE list (wipers with options, the flush, the unknown number)', created.length === 6 && created.every((a) => a.quiet && a.staffGroup) && created.some((a) => a.item === '22400M75T00') && askedGroup && askedGroup.length === 6 && group && group.source === 'take_list', created.map((a) => a.item));
+  // Founder, 15 Oct (the rule before 12 Oct): where several parts fit, the chat chooses; only parts not found go to Prateek Sir.
+  check('...the wipers with options are put to the chat to choose; only the parts not found go to Prateek Sir, as ONE list', created.length === 2 && created.every((a) => a.quiet && a.staffGroup) && created.some((a) => a.item === '22400M75T00') && askedGroup && askedGroup.length === 2 && group && group.source === 'take_list' && sent.some((x) => /Inme se kaunsa chahiye/.test(x)), created.map((a) => a.item));
   // phase 4: a progress line, then the list, then the Excel copy
   check('phase 4: a long list gets a progress line after the part numbers', /part numbers? checked/.test(sent[0] || ''), sent[0]);
   // ONE LIST, ONLY WHEN EVERY PART IS SETTLED: while Prateek Sir has parts,
   // a one-line note and no list
-  check('while parts are with Prateek Sir: one note, no list yet', sent.some((x) => /6 parts are being confirmed by Prateek Sir/.test(x)) && !sent.some((x) => /Complete list|List checked/.test(x)) && docs.length === 0, sent.map((x) => x.slice(0, 80)));
+  check('while parts are being settled: the parts not found named once, no list yet', sent.some((x) => /nahi mil rahe — team se confirm/.test(x)) && !sent.some((x) => /Complete list|List checked/.test(x)) && docs.length === 0, sent.map((x) => x.slice(0, 80)));
   const listJob = require('../src/core/listJob');
   check('phase 5: the job is saved, waiting for Prateek Sir', (listJob._jobs.get('917355374975@cloud') || {}).step === 'waiting');
 
@@ -151,8 +152,8 @@ const raw = shubham + '\n' + extra + '\n16510M65L10 5 pcs';
   const cr = JSON.parse(await custTakeList.invoke({ items: [] }, { configurable: { chatId: chat3, phone: '918888800003', bot, customer: { buyerId: 77, name: 'Customer Self Motors' }, message: { body: raw } } }));
   await new Promise((x) => setTimeout(x, 500));
   check("phase 6: a customer's list runs the same way — read from the message, all lines", cr.started === true && cr.lines === 125 && batches.reduce((a, n) => a + n, 0) >= 110, cr);
-  check("...its unsettled items go to Prateek Sir under the customer's name", created.length === 6 && created.every((a) => a.customerName === 'Customer Self Motors' && a.chatId === chat3), created.map((a) => a.customerName));
-  check("...and the customer is told the list comes once every part is settled", sent.some((x) => /being confirmed by Prateek Sir/.test(x)));
+  check("...its parts not found go to Prateek Sir under the customer's name", created.length >= 1 && created.every((a) => a.customerName === 'Customer Self Motors' && a.chatId === chat3), created.map((a) => a.customerName));
+  check("...and the customer chooses the rest, and is told the list comes once every part is settled", sent.some((x) => /Inme se kaunsa chahiye/.test(x)) && sent.some((x) => /poori list yahin bhej dunga/.test(x)));
   const nc = JSON.parse(await custTakeList.invoke({ items: [{ text: 'a' }, { text: 'b' }, { text: 'c' }] }, { configurable: { chatId: '91777@cloud', bot, customer: null } }));
   check('...a number with no portal account is not started', Boolean(nc.error));
 

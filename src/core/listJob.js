@@ -160,6 +160,68 @@ async function askPrateek(bot, job, unsettled) {
       return { asked: rec.items.map((it) => it.item), known: [] };
     }
   }
+  // A CUSTOMER'S OWN LIST (founder, 15 Oct: back to the rule before 12 Oct,
+  // for lists too): where several parts fit, THE CUSTOMER chooses, in one
+  // numbered message; only parts not found at all go to Prateek Sir — and to
+  // the customer's agent, or Ronak when none is mapped.
+  const several = unsettled.filter((u) => (u.options || []).length >= 2);
+  const notFound = unsettled.filter((u) => (u.options || []).length < 2);
+  const pending = new Set(job.pendingParts || []);
+  let picked = [];
+  if (several.length) {
+    const rec = await agentPick.ask(bot, { chatId: job.chatId, phone: job.phone, customer: job.customer, items: several, source: 'list', asker: job.asker, forCustomer: true });
+    if (rec) {
+      job.askedAgent = true;
+      pending.add('pick');
+      picked = rec.items.map((it) => it.item);
+    }
+  }
+  const r = notFound.length ? await escalateItems(bot, job, notFound) : { asked: [], known: [] };
+  if (r.asked.length) {
+    pending.add('prateek');
+    job.notFoundAsked = r.asked;
+    await tellAgentNotFound(bot, job, notFound.filter((u) => r.asked.includes(u.item))).catch(() => {});
+  }
+  job.pendingParts = [...pending];
+  return { asked: picked.concat(r.asked), known: r.known };
+}
+
+// The customer's own agent — or Ronak, when none is mapped — hears which
+// parts of their list could not be found (founder, 15 Oct).
+async function tellAgentNotFound(bot, job, items) {
+  if (!items.length || !bot || !bot.transport) return;
+  const customer = job.customer || {};
+  const ca = require('./customerAgent');
+  const own = customer.buyerId ? await ca.agentFor(customer.buyerId, customer.name).catch(() => null) : null;
+  const to = own && own.phone ? own : ca.fallback();
+  let card = null;
+  if (customer.buyerId) {
+    const row = await require('../integrations/dealerPortal').account(customer.buyerId).catch(() => null);
+    if (row) card = await require('./salesOrder').customerCard({ ...row, id: customer.buyerId }, (en, hi) => hi).catch(() => null);
+  }
+  const text = [
+    `📩 *Part nahi mila* — ${customer.name || 'Customer'} (+${store.normPhone(job.phone)})`,
+    'Customer ki list mein ye part nahi mile:',
+    ...items.map((u) => `• "${u.item}"${u.qty > 1 ? ' ×' + u.qty : ''}`),
+    'Prateek Sir se bhi pooch liya hai.',
+    own && own.phone ? null : '⚠️ Is customer pe koi agent mapped nahi hai — isliye aapko bheja gaya hai.',
+    '',
+    card || `*${customer.name || ''}*`,
+    '',
+    'Kripya customer se baat kar lijiye.',
+  ]
+    .filter((x) => x !== null)
+    .join('\n');
+  const chat = store.normPhone(to.phone) + '@cloud';
+  await require('./escalation').ensureWindow(bot.transport, to.phone, 'Customer enquiry — details follow', customer.name || 'Customer').catch(() => {});
+  const id = await bot.transport.sendToChat(chat, text);
+  if (bot.recordOutgoing) bot.recordOutgoing(chat, id, text);
+  store.log('list', `${job.chatId}: ${items.length} part(s) not found told to ${to.name}${own ? '' : ' (no agent mapped)'}`);
+}
+
+// Parts to Prateek Sir, as ONE grouped question; his answers come back to
+// finish() together once all are in.
+async function escalateItems(bot, job, unsettled) {
   const escalation = require('./escalation');
   const group = 'SG-' + Date.now().toString(36).toUpperCase();
   const ids = [];
@@ -309,7 +371,14 @@ async function run(bot, job) {
     // background find all the part until or unless bot do all search and find
     // all the part"). Parts with Prateek Sir: a one-line note now, and the
     // complete list once he has answered them all (finish()).
-    if (items.length && job.askedAgent) {
+    const customerList = !require('./agentPick').isAgentChat(job.phone);
+    if (items.length && customerList) {
+      // A customer: their choice question is already in the chat; the parts
+      // not found are named in plain words (no names of our people).
+      const nf = (job.notFoundAsked || []).map((x) => `• "${x}"${(job.qty || {})[x] > 1 ? ' ×' + job.qty[x] : ''}`);
+      if (nf.length) await say(bot, job.chatId, `Ye part abhi nahi mil rahe — team se confirm karke bata dete hain:\n${nf.join('\n')}\n\nBaaki sab confirm hote hi poori list yahin bhej dunga.`);
+      job.waitingSince = Date.now();
+    } else if (items.length && job.askedAgent) {
       job.waitingSince = Date.now(); // the agent's own numbered question is already in the chat
     } else if (items.length) {
       const n = job.received || job.list.length;
@@ -364,7 +433,9 @@ function start(bot, { chatId, phone, customer, list, received = null, unreadable
 
 // PRATEEK SIR HAS ANSWERED EVERYTHING (core/escalation): his parts go in the
 // cart at the list's quantities, and the FINAL list goes out.
-async function finish({ bot, chatId, phone, items, answers }) {
+// `part`: 'pick' (their own choices) or 'prateek' (his answers) — when a
+// customer's list waits on both, the complete list goes once both are in.
+async function finish({ bot, chatId, phone, items, answers, part = null }) {
   const job = jobs.get(chatId) || null;
   const customer = (job && job.customer) || require('./salesOrder').activeCustomer(chatId);
   if (!customer || !bot) return;
@@ -378,9 +449,31 @@ async function finish({ bot, chatId, phone, items, answers }) {
     else add.push({ partNumber: pn[0].toUpperCase(), qty: Number(((job && job.qty) || {})[it]) || 1 });
   }
   if (add.length) await cart().addToOrder.invoke({ items: add, confirmed: true }, cfg).catch(() => null);
+  if (job && part && Array.isArray(job.pendingParts)) {
+    job.pendingParts = job.pendingParts.filter((p) => p !== part);
+    job.notAvailable = (job.notAvailable || []).concat(notAvailable);
+    if (job.pendingParts.length) {
+      jobs.set(chatId, job);
+      store.log('list', `${chatId}: ${part} settled — still waiting on ${job.pendingParts.join(', ')}`);
+      return { waiting: job.pendingParts };
+    }
+    notAvailable.splice(0, notAvailable.length, ...job.notAvailable);
+  }
   await sendList(bot, job || { chatId, customer, list: [], received: (items || []).length }, { notAvailable, unreadable: (job && job.unreadable) || [], received: (job && job.received) || null, title: 'Complete list' });
   if (job) jobs.delete(chatId);
   store.log('list', `${chatId}: final list sent — ${add.length} from Prateek Sir, ${notAvailable.length} not available`);
+}
+
+// Lines a customer could not choose ("pata nahi") go on to Prateek Sir; the
+// list then waits for him too.
+async function toPrateek(bot, chatId, items) {
+  const job = jobs.get(chatId);
+  if (!job || !items.length) return { asked: [] };
+  const r = await escalateItems(bot, job, items);
+  if (r.asked.length) job.pendingParts = [...new Set([...(job.pendingParts || []), 'prateek'])];
+  job.qty = { ...(job.qty || {}), ...Object.fromEntries(items.map((u) => [u.item, u.qty])) };
+  jobs.set(chatId, job);
+  return r;
 }
 
 // AFTER A RESTART (phase 5): every job that had not reached its list picks up
@@ -421,4 +514,4 @@ async function overdue(bot) {
   return n;
 }
 
-module.exports = { readList, start, finish, resume, overdue, fullList, excelOf, looksLikeNumber, _jobs: jobs, _run: run , _similarByLastDigits: similarByLastDigits };
+module.exports = { readList, start, finish, resume, overdue, fullList, excelOf, looksLikeNumber, _jobs: jobs, _run: run , _similarByLastDigits: similarByLastDigits, toPrateek };

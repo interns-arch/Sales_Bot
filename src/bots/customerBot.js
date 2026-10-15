@@ -8660,6 +8660,19 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     const customer = rec.customer || salesOrder.activeCustomer(m.chatId);
     const cfg = { configurable: { bot: this, chatId: m.chatId, phone, customer } };
     const listJob = require('../core/listJob');
+    // A CUSTOMER'S OWN CHOICES (founder, 15 Oct: the rule before 12 Oct, for
+    // lists too): what they could not choose goes on to Prateek Sir; the list
+    // waits for him too, and comes complete once everything is settled.
+    if (rec.forCustomer) {
+      if (r.toPrateek.length) await listJob.toPrateek(this, m.chatId, r.toPrateek.map((it) => ({ item: it.item, qty: it.qty, options: it.options })));
+      const done = rec.items.filter((it) => !r.toPrateek.some((x) => x.item === it.item));
+      const answers = {};
+      for (const p of r.picked) answers[p.item] = p.partNo;
+      for (const n of r.notNeeded) answers[n.item] = 'not available';
+      const out = await listJob.finish({ bot: this, chatId: m.chatId, phone, items: done.map((it) => it.item), answers, part: 'pick' });
+      if (out && out.waiting) return reply(`Noted ji${r.picked.length ? ` — ${r.picked.length} part cart mein add kar diye` : ''}. Baaki parts confirm hote hi poori list yahin bhej dunga.`);
+      return true;
+    }
     // Nothing left for Prateek Sir, and it was a list: the complete list, by
     // the list's own finish (his parts, its quantities, "not available").
     if (rec.source === 'list' && !r.toPrateek.length) {
@@ -8696,7 +8709,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     const rec = ei.get(m.chatId);
     if (!rec) return false;
     const said = String(m.body || '').trim();
-    if (!said || said.split(/s+/).length > 12) return false;
+    if (!said || said.split(/\s+/).length > 12) return false;
     const read = await replyReader
       .readFormReply({ flow: 'checking out-of-stock parts with purchase', step: YESNO('ask purchase when these out-of-stock parts can come (a no, or not wanting them, is a no)'), question: ei.text(rec, t), reply: said, phone: store.normPhone(m.from) })
       .catch(() => null);

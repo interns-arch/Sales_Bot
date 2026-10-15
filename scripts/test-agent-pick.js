@@ -108,7 +108,11 @@ const t = (en, hi) => hi;
   const custChat = '918888800001@cloud';
   listJob.start(bot, { chatId: custChat, phone: '918888800001', customer: { buyerId: 78, name: 'Self Motors' }, list: [{ text: 'ABRO motor flush', qty: 1 }, { text: 'x wiper', qty: 1 }, { text: 'y oil', qty: 1 }], received: 3 });
   await new Promise((x) => setTimeout(x, 300));
-  check("a customer's own list still goes to Prateek Sir", prateek.length === 2, prateek);
+  // Founder, 15 Oct (the rule before 12 Oct): the customer chooses the wiper; only the flush, not found, goes to Prateek Sir.
+  check("a customer's own list: they choose between options; only what was not found goes to Prateek Sir", prateek.length === 1 && /flush/i.test(prateek[0]) && Boolean(agentPick.get(custChat)), prateek);
+  replies.length = 0;
+  await self.answerAgentPick({ chatId: custChat, from: '918888800001', body: '1b', isGroup: false }, async (x) => (replies.push(x), true), t);
+  check("...their pick goes in, and the complete list waits for Prateek Sir's answer", added.includes('CTWB-Bx1') && /poori list yahin bhej dunga/.test(replies[0] || ''), { added, replies });
 
   console.log(`\n${pass} passed, ${fail} failed`);
   try {

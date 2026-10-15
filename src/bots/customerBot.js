@@ -4437,13 +4437,18 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       store.log(this.key, `${decision.requestId} approved by ${who} — created ${account.username}`);
 
       await escalation.ensureWindow(this.transport, req.answers.phone, 'Your account — details follow', req.answers.name || 'Account').catch(() => {});
-      await this.transport.sendText(
-        req.answers.phone,
-        t(
-          `Your account is open. Send the part number and quantity and I will place the order.`,
-          `Aapka account khul gaya hai. Part number aur quantity bhejiye, order laga deta hoon.`,
-        ),
-      );
+      // THE ACCOUNT IS OPEN, WITH THEIR NAME — NOTHING ELSE (founder, 15 Oct:
+      // "customer only get notification about the account creation with their
+      // name nothing else"; never the credit limit or collection days).
+      {
+        const ct = lang.for(store.normPhone(req.answers.phone) + '@cloud');
+        const who = req.answers.contactPerson ? req.answers.contactPerson + ' ji' : req.answers.name ? req.answers.name + ' ji' : 'ji';
+        const firm = req.answers.name && req.answers.name !== req.answers.contactPerson ? req.answers.name + ' ka account' : 'aapka account';
+        await this.transport.sendText(
+          req.answers.phone,
+          ct(`Namaste ${who}, ${firm.replace(' ka account', "'s account").replace('aapka account', 'your account')} with Cartrends is now open.`, `Namaste ${who}, Cartrends pe ${firm} khul gaya hai.`),
+        );
+      }
       // THE NEW CUSTOMER'S DETAILS to Tez Expert (founder, 29 Sep: Alam ji
       // and Shubham Kumar - config.creation.accountCreatedTeam).
       await this.tellAccountCreatedTeam(req, account, who).catch((e) => store.log(this.key, 'account-created notice failed: ' + String((e && e.message) || e).slice(0, 80)));

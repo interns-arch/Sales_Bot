@@ -1644,6 +1644,21 @@ function parkedIds() {
 function unpark(requestId) {
   awaiting.delete(String(requestId || '').toUpperCase());
 }
+// Every other request still open for the same number, once it has an account
+// (15 Oct: WA-MUWOHWXP stayed open after the number was opened another way).
+function unparkOthersFor(phone, keepId) {
+  const p = store.normPhone(phone || '');
+  if (!p) return [];
+  const gone = [];
+  for (const [id, req] of [...awaiting.entries()]) {
+    if (id === String(keepId || '').toUpperCase()) continue;
+    if (req && req.answers && store.normPhone(req.answers.phone || '') === p) {
+      awaiting.delete(id);
+      gone.push(id);
+    }
+  }
+  return gone;
+}
 // A discount rule the agent set up, kept on the request until it is approved.
 function addDiscount(requestId, rule) {
   const id = String(requestId || '').toUpperCase();
@@ -1683,6 +1698,7 @@ function saysAlreadyExists(text) {
 
 module.exports = {
   amend,
+  unparkOthersFor,
   wantsToStart,
   wantsSomeoneElse,
   declinedCreate,

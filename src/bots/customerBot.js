@@ -4371,6 +4371,21 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     }
     const who = customerCreate.approverName(m.from);
 
+    // THE NUMBER HAS AN ACCOUNT ALREADY (15 Oct, live: WA-MUWOHWXP, a GST
+    // review from 6 Oct for 9899882991 — opened as Dinesh Motors on 9 Oct —
+    // was resent daily, Arun Sir said OK, and the old form reopened in
+    // Ronak's chat). Nothing is reopened or created: the request is closed
+    // and the approver is told which account it is.
+    // (Against the real portal only — a mock one says every number has one.)
+    if (decision.yes && req.answers && req.answers.phone && !portal.isMock) {
+      const have = await require('../core/customers').resolve(store.normPhone(req.answers.phone)).catch(() => null);
+      if (have && have.found && have.buyerId) {
+        customerCreate.unpark(decision.requestId);
+        store.log(this.key, `${decision.requestId}: +${req.answers.phone} already has an account (${have.name}, ${have.buyerId}) — request closed, nothing reopened`);
+        return reply(t(`${decision.requestId} is closed — +${req.answers.phone} already has an account: ${have.name}. Nothing more to do.`, `${decision.requestId} band kar diya — +${req.answers.phone} ka account pehle se hai: ${have.name}. Aur kuch nahi karna.`));
+      }
+    }
+
     // A GST REVIEW, not a finished form. There is nothing to create yet:
     // yes means "let them fill the rest in without a verified GSTIN", and
     // the form reopens in the customer's chat where it stopped.
@@ -4443,6 +4458,10 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     try {
       await portal.createCustomer(account);
       customerCreate.unpark(decision.requestId);
+      {
+        const others = customerCreate.unparkOthersFor(req.answers.phone, decision.requestId);
+        if (others.length) store.log(this.key, `${decision.requestId}: other open request(s) for +${req.answers.phone} closed: ${others.join(', ')}`);
+      }
       customers.forget(req.answers.phone); // so the next order resolves the NEW account
       store.log(this.key, `${decision.requestId} approved by ${who} — created ${account.username}`);
 
@@ -7091,6 +7110,19 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       const ms = typeof at === 'number' ? at : Date.parse(at || '');
       return Number.isFinite(ms) ? ms : null;
     };
+    // An account request whose number has an account by now is closed, not
+    // sent again (15 Oct, live: WA-MUWOHWXP, opened as Dinesh Motors on 9 Oct,
+    // was resent daily until Arun Sir said OK).
+    for (const id of portal.isMock ? [] : this.openApprovals().filter((x) => /^WA-/.test(x))) {
+      const form = customerCreate.parked(id);
+      const ph = form && form.answers && form.answers.phone;
+      if (!ph) continue;
+      const have = await require('../core/customers').resolve(store.normPhone(ph)).catch(() => null);
+      if (have && have.found && have.buyerId) {
+        customerCreate.unpark(id);
+        store.log(this.key, `${id}: +${ph} already has an account (${have.name}) — closed, not sent again`);
+      }
+    }
     const ids = this.openApprovals()
       .filter((id) => /^(WA|DSC|DSB|CLD)-/.test(id) && this.mayDecide(id, p))
       .filter((id) => {

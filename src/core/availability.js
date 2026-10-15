@@ -146,6 +146,14 @@ async function repairUnknown(prepared, resolved, ctx) {
         const got = norm(r.partNo);
         return got === want || got.endsWith(want);
       });
+      // THE SAME PART IN A PACK (15 Oct, live, Ronak: "77220M82P00 =
+      // 77220M82P005PK … PART KO AISE SERCH KIYA KRO") — the portal keeps
+      // some parts only as their pack, "<number>5PK", "<number>10PK". For
+      // our agents (ctx.packVariants); a customer is offered it instead.
+      if (!hit.length && ctx && ctx.packVariants) hit = rows.filter((r) => {
+        const got = norm(r.partNo);
+        return got.startsWith(want) && /^\d{1,3}PK$/.test(got.slice(want.length));
+      });
       // Not the literal number: the one that reads the same with look-alike
       // characters ("LIO" / "L10") — only when exactly one does.
       if (!hit.length) hit = rows.filter((r) => lookalike.same(r.partNo, asked));

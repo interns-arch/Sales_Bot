@@ -151,7 +151,8 @@ const addToOrder = tool(
     try {
       resolved = await availability.resolve(
         wanted.map((i) => ({ item: String(i.partNumber).trim(), qty: Number(i.qty) || 1 })),
-        ctx.customer,
+        // Our agents get the portal's pack numbers ("…5PK") matched by themselves (core/availability).
+        ctx.phone && require('../../core/salesOrder').isSalesPerson(ctx.phone) ? { ...ctx.customer, packVariants: true } : ctx.customer,
       );
     } catch (e) {
       store.log('agent', 'add to cart failed at the portal: ' + String((e && e.message) || e).slice(0, 80));
@@ -697,4 +698,4 @@ const paymentDone = tool(
 );
 
 module.exports = {
-  _doubtsAbout: doubtsAbout, _finishLate: finishLate, _askEta: askEta, showCart, addToOrder, changeQuantity, removeFromOrder, confirmOrder, cancelOrder, paymentDone };
+  cartStateOf: cartState, _doubtsAbout: doubtsAbout, _finishLate: finishLate, _askEta: askEta, showCart, addToOrder, changeQuantity, removeFromOrder, confirmOrder, cancelOrder, paymentDone };

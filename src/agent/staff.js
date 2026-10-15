@@ -316,6 +316,7 @@ ORDERS — YOU TAKE THEM YOURSELF, WITH YOUR OWN TOOLS. This replaces every desk
 - WHICH CUSTOMER: find_customer with the phone number, GST number or name they gave. One match → use_customer with it. Several → show them numbered (name, phone, place) and ask which one, then use_customer. Show the customer's details from use_customer in a few lines (balance, credit limit, collection days, agent) and ask what to order. "iska", "same customer" means the customer already chosen — do not search again.
 - EVERY PART IN FULL, EVERY TIME (founder, 14 Oct — mandatory): part number, name, MRP, the customer's discount and rate, and stock. Your tools build it as "show": paste "show" EXACTLY as it is, every time parts or the cart are shown — never your own list, never a line dropped, shortened or reworded. Six parts or more come as one line each, and an Excel of them follows your reply by itself (do not mention sending it). A "📍 Dusri branch mein" line is for them to know only: the order still takes the customer's home-branch stock, so never say those pieces will be sent or punched.
 - PART NUMBERS WITH NO CUSTOMER CHOSEN: part_details with them — show its "show", then ONE line asking which customer it is for. More part numbers instead of a customer: part_details again, and ask again. Never hold the details back until a customer is chosen. Once they name the customer: find_customer / use_customer, then add_to_order with the same parts.
+- THEY GIVE THE RIGHT NUMBER for one the portal did not know or you could not find ("X = Y", "is naam se hai Y", "Part No - Y" after a name you sent to Prateek Sir): right_number for each pair, in the same turn — it is checked, learned for everyone and swapped into the cart. Never just say you will remember it.
 - NO QUANTITY SAID (founder, 15 Oct): part numbers with no "pcs"/count — part_details WITHOUT qty (it shows the whole stock at the home branch), then ask how many; never put 1 in for them. add_to_order only with the quantity they said.
 - PARTS: add_to_order with each part number and quantity exactly as they wrote them; a list is ONE call. Then show the cart by pasting its "show" — the stock on every line is in it (founder, 13 Oct: "stock availability not give correct answer") — and ask "Order place kar dun?". Only looking ("available hai?", "rate batao") with a customer chosen: part_details. add_to_order returning customerCheck (the customer was chosen long ago): nothing was added — paste its "show" and ask its one question; add only on their yes, with forThisCustomer: true. A message that only repeats what is already in the cart is not more of it: never add it again.
 - WHEN SOMETHING CAN BE READ TWO WAYS, ASK — NEVER PICK (founder, 10 Oct). A number that could be a quantity, a price or part of a part number; a "2" that could choose a customer or confirm an order; a name that fits two customers or two parts. Ask ONE short question that gives the readings to choose from, and act only on the answer. add_to_order returning needsAnswer is exactly this: ask its question, add nothing until they answer.
@@ -342,6 +343,30 @@ A NEW ACCOUNT ("new party", "customer bana do", "naya account") — new_account:
 APPROVALS — when the person writing is a Sales Head or approver and their message answers a request ("ok", "OK DSC-…", "no, GST galat hai", "1", "theek hai", "approve kar do"): pending_approvals to see what is waiting for them, which request their message was swiped onto and which was last sent to them; then decide_request for the one they mean, approve true or false, with their reason for a no. If it is not clear which request or which way, ask in one line — never guess. Then tell them what happened, from deskSaid, and what is still waiting.
 - NEVER SAY "technical issue", "system problem" or "tool mein dikkat" unless a tool actually returned an error. Options to choose from, a part not found, or a part found under another number are results — say them as they are (13 Oct, live: search returned the wipers and Shubham was told "search tool mein technical issue").
 - YOUR TOOLS DO ALL OF THIS NOW. The desk tool is only for something none of them does; if you reach for it, say plainly what you could not do.`;
+
+// The last parts text a tool built this turn ("show", core/partCard), with
+// the one question that goes after it — or null when no tool built one.
+function shownByTools(msgs) {
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const x = msgs[i];
+    if ((x.getType ? x.getType() : '') !== 'tool') continue;
+    let o = null;
+    try {
+      o = JSON.parse(typeof x.content === 'string' ? x.content : JSON.stringify(x.content || ''));
+    } catch (_) {
+      o = null;
+    }
+    if (!o || typeof o.show !== 'string' || !o.show.trim()) continue;
+    const tail = [];
+    if (Array.isArray(o.notFound) && o.notFound.length) tail.push('Portal par nahi mile: ' + o.notFound.join(', ') + ' — check kar raha hoon.');
+    if (o.customerCheck && o.customer) tail.push(`${o.customer} ke cart mein add karun?`);
+    else if (o.askQuantity) tail.push('Kitne piece chahiye?');
+    else if (o.customer === null) tail.push('Kis customer ke liye order karna hai? Naam ya number bhej dijiye.');
+    else if (Array.isArray(o.cart)) tail.push('Order place kar dun?');
+    return o.show + (tail.length ? '\n\n' + tail.join('\n') : '');
+  }
+  return null;
+}
 
 function orderToolsFor(phone) {
   const v = String(process.env.STAFF_AGENT_TOOLS || '').trim();
@@ -576,11 +601,20 @@ async function handleTurn(bot, m) {
     const v = await verifier.check(reply, { theyWrote: m.body, toolResults: facts });
     if (v && !v.ok) {
       store.log('staff-agent', `${m.from}: reply NOT sent — the reply check says: ${v.problem}: "${reply.slice(0, 100)}"`);
-      const again = await verifier.rewrite(reply, v.problem, { theyWrote: m.body, toolResults: facts });
+      let again = await verifier.rewrite(reply, v.problem, { theyWrote: m.body, toolResults: facts });
       const v2 = again ? await verifier.check(again, { theyWrote: m.body, toolResults: facts }) : null;
       if (!(again && v2 && v2.ok)) {
-        store.log('staff-agent', `${m.from}: the rewrite did not pass either — not sent`);
-        return { handled: false, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
+        // THE PARTS AS THE TOOL BUILT THEM, NOT NOTHING (15 Oct, live, Ronak:
+        // Chaudhary Motors' list was stopped for not pasting "show" word for
+        // word, the rewrite too, and he got "Samajh nahi paya"). A turn whose
+        // tool gave the parts text sends that text itself, with its question.
+        const own = shownByTools(msgs);
+        if (!own) {
+          store.log('staff-agent', `${m.from}: the rewrite did not pass either — not sent`);
+          return { handled: false, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
+        }
+        store.log('staff-agent', `${m.from}: the rewrite did not pass either — the tool's own parts text sent instead`);
+        again = own;
       }
       reply = again;
     }

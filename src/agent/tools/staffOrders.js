@@ -280,7 +280,7 @@ const partDetails = tool(
     const customer = c.chatId ? salesOrder.activeCustomer(c.chatId) : null;
     let lines;
     try {
-      lines = await require('../../core/availability').resolve(wanted, customer || null);
+      lines = await require('../../core/availability').resolve(wanted, { ...(customer || {}), packVariants: true });
     } catch (e) {
       store.log('staff-tools', `${c.chatId}: part_details failed: ` + String((e && e.message) || e).slice(0, 80));
       return JSON.stringify({ error: 'the dealer portal did not answer — say you are checking and try again shortly' });
@@ -327,6 +327,56 @@ const partDetails = tool(
       'Full details of part numbers they sent — part number, name, MRP, the customer\'s discount and rate, and stock — with or without a customer chosen. Use whenever they send part numbers to look at ("available hai?", "rate batao", a part number alone) and when no customer is chosen yet. To put parts in the cart for a chosen customer, add_to_order instead (it shows the same details).',
     schema: z.object({
       items: z.array(z.object({ partNumber: z.string(), qty: z.number().optional() })).describe('the part numbers exactly as they wrote them, with the quantity if they said one'),
+    }),
+  },
+);
+
+// AN AGENT GIVES THE RIGHT NUMBER — IT IS LEARNED (founder, 15 Oct; live,
+// Ronak: "77220M82P00 = 77220M82P005PK", "Part No - CT001 GREEN" for "Green
+// Coolant CarTrends" — the bot used them once and forgot them, because only
+// Shubham Maurya may teach_bot). The portal must know the number he gives;
+// then it is learned for everyone, by words and by meaning, and put in the
+// cart in place of the one the portal did not know.
+const rightNumber = tool(
+  async ({ asked, partNumber, qty }, config) => {
+    const c = cfgOf(config);
+    const was = String(asked || '').trim();
+    const pn = String(partNumber || '').trim().toUpperCase();
+    if (!was || !pn) return JSON.stringify({ error: 'give what was asked and the right part number' });
+    const customer = c.chatId ? salesOrder.activeCustomer(c.chatId) : null;
+    const draft = c.chatId ? orders.findDraft(c.chatId) : null;
+    const old = draft ? draft.lines.find((l) => String(l.item || l.partNo).toUpperCase() === was.toUpperCase() || String(l.requested || '').toUpperCase() === was.toUpperCase()) : null;
+    const want = Math.max(1, Math.floor(Number(qty)) || (old && Number(old.qty)) || 1);
+    let line = null;
+    try {
+      [line] = await require('../../core/availability').resolve([{ item: pn, qty: want }], customer || null);
+    } catch (e) {
+      return JSON.stringify({ error: 'the dealer portal did not answer — nothing learned yet; try again shortly' });
+    }
+    if (!line || line.source === 'unidentified' || line.source === 'unknown') return JSON.stringify({ learned: false, why: `the Dealer Portal does not know ${pn} either — ask them to check it` });
+    let by = null;
+    try {
+      by = require('../../core/staffDirectory').whoIsSync(c.phone).name || null;
+    } catch (_) {
+      by = null;
+    }
+    require('../../core/knowledge').learnAlias(was, line.partNo || pn, 'agent' + (by ? ':' + by : ''));
+    require('../../core/parts').rememberPhrase({ phrase: was, partNo: line.partNo || pn, partName: null, source: 'agent' }).catch(() => {});
+    store.log('staff-tools', `${c.chatId}: learned "${was}" -> ${line.partNo || pn} from ${by || c.phone}`);
+    if (customer && draft) {
+      if (old) orders.removeItem(draft, old.partNo || old.item);
+      orders.addLines(draft, [{ ...line, qty: want }]);
+      return JSON.stringify({ learned: true, asked: was, partNo: line.partNo || pn, ...JSON.parse(cart.cartStateOf(draft)), note: `Learned for everyone: "${was}" is ${line.partNo || pn}. It is in the cart${old ? ' in place of ' + was : ''}. Say so in one line, then paste "show".` });
+    }
+    return JSON.stringify({ learned: true, asked: was, partNo: line.partNo || pn, note: `Learned for everyone: "${was}" is ${line.partNo || pn}. Say so in one line; to order it, add_to_order with ${line.partNo || pn}.` });
+  },
+  {
+    name: 'right_number',
+    description: 'They give the RIGHT part number for one the portal did not know or the bot could not find ("77220M82P00 = 77220M82P005PK", "is naam se hai 71711M78L015PK", "Part No - CT001 GREEN" after a name sent to Prateek Sir). One call per pair, all in the same turn. It is checked on the portal, learned for everyone, and swapped into the cart.',
+    schema: z.object({
+      asked: z.string().describe('what was asked first — the number or the words the bot could not find'),
+      partNumber: z.string().describe('the right part number they gave'),
+      qty: z.number().optional().describe('the quantity, if they said one'),
     }),
   },
 );
@@ -903,6 +953,6 @@ const bulkDiscountTool = tool(
   },
 );
 
-const TOOLS = [findCustomer, useCustomer, takeList, partDetails, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, sendDraftSo, useSimilar, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, requestDiscount, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
+const TOOLS = [findCustomer, useCustomer, takeList, partDetails, rightNumber, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, sendDraftSo, useSimilar, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, requestDiscount, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
 
 module.exports = { TOOLS, findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };

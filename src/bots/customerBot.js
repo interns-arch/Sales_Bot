@@ -7326,7 +7326,48 @@ Baaki ${payments.money(due.due)} pay hone tak naya order${opts.agent ? ' (' + op
     store.log(this.key, `${order.id} held: ${customer.name} owes ${payments.money(due.due)} (${req.id})`);
     approvalLog.record({ kind: 'payment', id: req.id, event: 'requested', by: 'bot (order ' + order.id + ')', customer: customer.name, phone: req.phone, detail: 'due ' + payments.money(due.due) + ' before ' + order.id, amount: due.due });
     const qrSent = await this.sendPaymentQr(req, due.due);
+    this.tellAgentDue(order, customer, due.due, orderValue).catch(() => {});
     return { req, due: due.due, owed: due.owed, chequeAmount: due.chequeAmount || 0, cheques: due.cheques || [], detail: due, qrSent, room };
+  }
+
+  // THE CUSTOMER'S AGENT FOLLOWS IT UP (founder, 15 Oct: "agent should get a
+  // msg about the customer pending payment so they can follow up regarding
+  // the payment"). A customer's own order held for a payment: the agent who
+  // looks after them (core/customerAgent) is told in his own chat, once per
+  // order. Not when an agent placed it — he is in the chat already.
+  async tellAgentDue(order, customer, due, orderValue) {
+    if (!order || order.agentDueToldAt) return;
+    const placer = String(order.chatId || '').split('@')[0];
+    if (salesOrder.isSalesPerson(placer)) return;
+    const agent = await require('../core/customerAgent').agentFor(customer.buyerId, customer.name);
+    if (!agent || !agent.phone) {
+      // NO AGENT ON THE ACCOUNT: the Sales Heads follow it up instead, told
+      // that nobody is mapped (founder, 15 Oct).
+      order.agentDueToldAt = new Date().toISOString();
+      store.save();
+      store.log(this.key, `${order.id}: ${customer.name} held for ${payments.money(due)} — no agent found, Sales Heads told`);
+      await this.toApprovers(
+        `📌 *Payment follow-up* — ${customer.name}\nOrder ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''} is waiting for ${payments.money(due)} pending from earlier. The payment QR has been sent to them.\n⚠️ No sales agent is mapped to this customer on the portal — please follow up, or assign an agent.`,
+        { ref: order.id },
+      ).catch(() => {});
+      return;
+    }
+    order.agentDueToldAt = new Date().toISOString();
+    store.save();
+    const chat = agent.phone + '@cloud';
+    const t = lang.for(chat);
+    const text = t(
+      `📌 *Payment follow-up* — ${customer.name}\nThey placed order ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''}, but ${payments.money(due)} from earlier is still pending, so the order is waiting for the payment. The payment QR has been sent to them — please follow up. The order goes ahead by itself once it is paid.`,
+      `📌 *Payment follow-up* — ${customer.name}\nInhone order ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''} lagaya hai, par pichla ${payments.money(due)} abhi pending hai, isliye order payment tak ruka hai. Customer ko payment QR bhej diya hai — kripya follow up kar lijiye. Payment aate hi order apne aap aage badh jayega.`,
+    );
+    try {
+      await escalation.ensureWindow(this.transport, agent.phone, 'Payment follow-up — details follow', customer.name).catch(() => {});
+      const id = await this.transport.sendToChat(chat, text);
+      this.recordOutgoing(chat, id, text);
+      store.log(this.key, `${order.id}: agent ${agent.name} (${agent.phone}) told ${customer.name} owes ${payments.money(due)}`);
+    } catch (e) {
+      store.log(this.key, `${order.id}: agent ${agent.name} not told of the due: ` + String((e && e.message) || e).slice(0, 80));
+    }
   }
 
   // A customer's own order held for an earlier balance: said gently.

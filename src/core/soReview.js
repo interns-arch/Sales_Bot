@@ -202,7 +202,7 @@ async function cancelAll(orderIds) {
   let gone = 0;
   for (const id of orderIds) {
     try {
-      await portal.cancelOrder(id);
+      await portal.cancelOrder(id, store.orders().find((o) => String(o.soNumber || '').split(/[,\s]+/).includes(String(id))) || null);
       gone++;
     } catch (e) {
       store.log('so', 'cancel of order ' + id + ' FAILED: ' + String((e && e.message) || e).slice(0, 130));
@@ -292,7 +292,7 @@ async function handle(bot, m, text, reply, t) {
     const done = [];
     for (const id of s.orderIds) {
       try {
-        await portal.confirmSO(id);
+        await portal.confirmSO(id, store.orders().find((o) => String(o.soNumber || '').split(/[,\s]+/).includes(String(id))) || null);
         done.push(id);
       } catch (e) {
         store.log('so', 'Confirm SO ' + id + ' FAILED: ' + String((e && e.message) || e).slice(0, 130));

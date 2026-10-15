@@ -908,7 +908,11 @@ class CustomerBot {
     // A DRAFT SO WAITING FOR THEIR CHECK (core/soReview; the staff agent's
     // place_order opens it, 13 Oct): "haan" / "2 hata do" / "cancel" goes to
     // the review first — the agent never saw that question.
-    if (!viaAgent && !m.isGroup && (soReview.get(m.chatId) || {}).fromAgent && (await soReview.handle(this, m, String(m.body || '').trim(), reply, t))) return true;
+    // A BARE NUMBER PICKED FROM A LIST WE SENT AFTER IT is the list's (15 Oct,
+    // live, Ronak: "1" for BHARAT MOTOR read as "cancel SO 2428", THE
+    // GARAGE's draft still open from 20 minutes earlier).
+    const pickFromList = /^\d{1,2}$/.test(String(m.body || '').trim()) && aboutOurQuestion(m, (x) => /(^|\n)\s*1[.)]\s/.test(x) && !/Sahi hai\?|All good\?/.test(x));
+    if (!viaAgent && !m.isGroup && !pickFromList && (soReview.get(m.chatId) || {}).fromAgent && (await soReview.handle(this, m, String(m.body || '').trim(), reply, t))) return true;
     if (!viaAgent && staffAgent.takes(this, m)) {
       const done = await this.askStaffAgent(m);
       if (done !== null) return done;
@@ -4594,7 +4598,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         require('../core/portalQueue').add({ kind: 'accountCreate', key: 'create:' + decision.requestId, chatId: m.chatId, label: decision.requestId, data: { from: m.from, decision } });
         return reply(t(`The Dealer Portal is not answering right now, so ${req.answers.name || decision.requestId} is not created yet. Your approval is saved — it will be created by itself as soon as the portal is back, and you will be told here.`, `Dealer Portal abhi jawab nahi de raha, isliye ${req.answers.name || decision.requestId} abhi nahi bana. Aapka approval save hai — portal chalte hi apne aap ban jayega aur yahin bata dunga.`));
       }
-      return reply(t(`Could not create it: ${why}\nThe request is still here — try *OK ${decision.requestId}* again.`, `Nahi ban paya: ${why}\nRequest abhi bhi hai — dobara *OK ${decision.requestId}* bhejiye.`));
+      const pw = require('../core/portalWhy').portalWhy(e);
+      return reply(t(`Could not create it: ${pw.en}.\nThe request is still here — try *OK ${decision.requestId}* again.`, `Nahi ban paya: ${pw.hi}.\nRequest abhi bhi hai — dobara *OK ${decision.requestId}* bhejiye.`));
     }
   }
 
@@ -6538,17 +6543,19 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     try {
       out = await portal.setCollectionDays(req.accountId, req.newDays);
     } catch (e) {
-      why = String((e && e.message) || e).slice(0, 160);
+      store.log(this.key, `${req.id}: portal error: ${String((e && e.message) || e).slice(0, 300)}`);
+      why = require('../core/portalWhy').portalWhy(e);
     }
     if (!out || !out.ok) {
-      why = why || `the portal still shows ${out && out.now != null ? out.now : 'something else'}`;
-      approvalLog.record({ kind: 'collectionDays', id: req.id, event: 'failed', by: who, customer: req.customer, detail: why });
-      store.log(this.key, `${req.id}: approved but not changed on the portal: ${why}`);
+      const shows = out && out.now != null ? out.now : null;
+      why = why || { en: `the portal still shows ${shows != null ? shows : 'something else'}`, hi: `portal pe abhi bhi ${shows != null ? shows : 'kuch aur'} dikh raha hai` };
+      approvalLog.record({ kind: 'collectionDays', id: req.id, event: 'failed', by: who, customer: req.customer, detail: why.en });
+      store.log(this.key, `${req.id}: approved but not changed on the portal: ${why.en}`);
       await tell(
-        `${who} approved ${req.id}, but the portal did not take it (${why}). It is still waiting — try again later or ask the portal team.`,
-        `${who} ne ${req.id} approve kar diya, par portal ne change nahi liya (${why}). Request abhi bhi khula hai — baad mein dobara try karenge ya portal team se baat kijiye.`,
+        `${who} approved ${req.id}, but the portal did not take it (${why.en}). It is still waiting — try again later or ask the portal team.`,
+        `${who} ne ${req.id} approve kar diya, par portal ne change nahi liya (${why.hi}). Request abhi bhi khula hai — baad mein dobara try karenge ya portal team se baat kijiye.`,
       );
-      return reply(t(`Approved, but the portal did not take it: ${why}. ${req.id} stays open — send OK ${req.id} again to retry.`, `Approve kiya, par portal ne nahi liya: ${why}. ${req.id} khula hai — dobara try ke liye OK ${req.id} bhejiye.`));
+      return reply(t(`Approved, but the portal did not take it: ${why.en}. ${req.id} stays open — send OK ${req.id} again to retry.`, `Approve kiya, par portal ne nahi liya: ${why.hi}. ${req.id} khula hai — dobara try ke liye OK ${req.id} bhejiye.`));
     }
     collectionDays.close(req.id, 'approved', who);
     approvalLog.record({ kind: 'collectionDays', id: req.id, event: 'approved', by: who, customer: req.customer, detail: `${out.before != null ? out.before : '—'} → ${out.now} days, set on the portal` });
@@ -8108,8 +8115,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
           ),
         );
       }
-      const why = full.slice(0, 300);
-      return reply(t(`The portal did not take it: ${why}\nNothing was placed — send *OK ${order.id}* again to retry.`, `Portal ne nahi liya: ${why}\nKuch place nahi hua — dobara *OK ${order.id}* bhejiye.`));
+      const why = require('../core/portalWhy').portalWhy(e);
+      return reply(t(`The portal did not take it: ${why.en}.\nNothing was placed — send *OK ${order.id}* again to retry.`, `Portal ne nahi liya: ${why.hi}.\nKuch place nahi hua — dobara *OK ${order.id}* bhejiye.`));
     }
     if (res && res.busy) return reply(t(`${order.id} is being placed right now.`, `${order.id} abhi place ho raha hai.`));
     // A Sales Head's OK on an order that turns out to sell below cost: it goes
@@ -8578,7 +8585,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     } catch (e) {
       const why = String((e && e.message) || e).slice(0, 200);
       store.log(this.key, `${o.orderId}: advance order refused by the portal: ${why}`);
-      await this.toApprovers(`⚠️ Advance order for ${o.customerName || chatId} (${o.orderId}) — the customer accepted ETA ${advanceOrders.pretty(o.etaDate)}, but the portal refused it: ${why}\nParts:\n${o.lines.map((l) => `• ${l.partNo} × ${l.qty}`).join('\n')}\nPlease book it on the portal by hand.`).catch(() => {});
+      await this.toApprovers(`⚠️ Advance order for ${o.customerName || chatId} (${o.orderId}) — the customer accepted ETA ${advanceOrders.pretty(o.etaDate)}, but the portal refused it: ${require('../core/portalWhy').portalWhy(e).en}.\nParts:\n${o.lines.map((l) => `• ${l.partNo} × ${l.qty}`).join('\n')}\nPlease book it on the portal by hand.`).catch(() => {});
       return { bookingFailed: true, offer: o };
     }
     if (!done) return { none: true };
@@ -8729,8 +8736,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     // A due balance: nothing booked, nobody asked to book it by hand.
     if (r.dueHeld) return reply(t(`Not booked: ${r.why}.`, `Book nahi kiya: ${r.why}.`));
     if (r.bookingFailed) {
-      await this.toApprovers(`⚠️ Advance order for ${rec.customerName || 'customer'} (${rec.orderId}, ${etaAsk.ref(rec)}) — ${rec.agentName || 'the agent'} agreed to the purchase bot's ETA, but the portal refused it: ${r.why}\nParts:\n${r.book.map((l) => `• ${l.partNo} × ${l.qty}${l.etaDate ? ' — ' + advanceOrders.pretty(l.etaDate) : ''}`).join('\n')}\nPlease book it on the portal by hand.`).catch(() => {});
-      return reply(t(`The portal did not take the advance order (${r.why.slice(0, 120)}). The Sales Head has the details to book it by hand; you can also send *HAAN ${etaAsk.ref(rec)}* again.`, `Portal ne advance order nahi liya (${r.why.slice(0, 120)}). Sales Head ko details bhej di hain, wo haath se book karenge; aap dobara *HAAN ${etaAsk.ref(rec)}* bhi bhej sakte hain.`));
+      await this.toApprovers(`⚠️ Advance order for ${rec.customerName || 'customer'} (${rec.orderId}, ${etaAsk.ref(rec)}) — ${rec.agentName || 'the agent'} agreed to the purchase bot's ETA, but the portal refused it: ${require('../core/portalWhy').portalWhy(r.why).en}.\nParts:\n${r.book.map((l) => `• ${l.partNo} × ${l.qty}${l.etaDate ? ' — ' + advanceOrders.pretty(l.etaDate) : ''}`).join('\n')}\nPlease book it on the portal by hand.`).catch(() => {});
+      return reply(t(`The portal did not take the advance order (${require('../core/portalWhy').portalWhy(r.why).en}). The Sales Head has the details to book it by hand; you can also send *HAAN ${etaAsk.ref(rec)}* again.`, `Portal ne advance order nahi liya (${require('../core/portalWhy').portalWhy(r.why).hi}). Sales Head ko details bhej di hain, wo haath se book karenge; aap dobara *HAAN ${etaAsk.ref(rec)}* bhi bhej sakte hain.`));
     }
     const rows = r.book.map((l) => `• ${l.partNo} × ${l.qty}${l.etaDate ? ' — ' + advanceOrders.pretty(l.etaDate) : ''}`).join('\n');
     await this.toApprovers(`📦 *Advance order* ${r.orderNo} — ${rec.customerName || 'customer'} (${rec.orderId}), purchase bot ETA agreed by ${rec.agentName || 'the agent'}:\n${rows}${r.purchaseFailed ? `\n⚠️ ProcureHub was not told (${r.purchaseFailed}) — please tell purchase to order ${etaAsk.ref(rec)}.` : ''}`).catch(() => {});

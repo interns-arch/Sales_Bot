@@ -2001,12 +2001,16 @@ module.exports = {
   // do_status "pending"; this makes it "confirmed", which starts allocation
   // (live orders 11 Sep carry do_confirmed_by / do_confirmed_at). NOT yet
   // exercised against a real order: order punching is still switched off.
-  async confirmSO(orderId) {
+  // ON THE LOGIN THAT PUNCHED IT (15 Oct, live, Ronak: SO 2441 and 2445 were
+  // punched on ronak_sales's own login, and Confirm SO on the shared one got
+  // 403 "You cannot update this order"). `order`: ours, when we have it.
+  async confirmSO(orderId, order = null) {
     if (isMock()) {
       store.log('portal', 'MOCK Confirm SO ' + orderId);
       return { ok: true, mock: true };
     }
-    const data = await api('POST', '/orders/' + encodeURIComponent(orderId) + '/confirm-do');
+    const as = order ? (await punchIdentity(order).catch(() => ({ as: 'sales' }))).as : 'sales';
+    const data = await api('POST', '/orders/' + encodeURIComponent(orderId) + '/confirm-do', null, true, as);
     store.log('portal', 'Confirm SO ' + orderId + ' done');
     return { ok: true, raw: data };
   },
@@ -2276,7 +2280,7 @@ module.exports = {
   // again, send the new draft SO.
   // A draft SO the customer turned down. The order exists on the portal
   // and in Odoo, so it has to be taken back, not just forgotten.
-  async cancelOrder(orderId) {
+  async cancelOrder(orderId, order = null) {
     const id = String(orderId == null ? '' : orderId).replace(/[^0-9]/g, '');
     if (!id) throw new Error('no order id');
     if (isMock()) {
@@ -2284,7 +2288,9 @@ module.exports = {
       store.log('portal', 'MOCK order ' + id + ' cancelled');
       return { ok: true, mock: true };
     }
-    const data = await api('DELETE', '/orders/' + id);
+    // On the login that punched it, as Confirm SO is.
+    const as = order ? (await punchIdentity(order).catch(() => ({ as: 'sales' }))).as : 'sales';
+    const data = await api('DELETE', '/orders/' + id, null, true, as);
     store.log('portal', 'order ' + id + ' cancelled');
     return { ok: true, raw: data };
   },

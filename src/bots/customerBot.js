@@ -4416,9 +4416,36 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       const formChat = req.chatId || req.answers.phone;
       const ft = lang.for(formChat);
       const firm = req.answers.name || (req.answers.phone ? '+' + req.answers.phone : decision.requestId);
-      const lead = req.byName
-        ? ft(`✅ ${who} said OK to opening ${firm} without GST (${decision.requestId}). Let us carry on with the form —`, `✅ ${who} ne ${firm} ka account bina GST ke kholne ka OK de diya (${decision.requestId}). Form aage badhate hain —`)
-        : ft('Thank you for waiting. Let us carry on —', 'Intezaar ke liye shukriya. Aage badhte hain —');
+      // THE AGENT GETS THE WHOLE STORY (founder, 15 Oct: "give the proper
+      // details to the raunak or for any agent that this has been pending like
+      // that with full detail") — which request, for which number, since when,
+      // what is already filled — before the next question.
+      const agentLead = () => {
+        const at = typeof req.at === 'number' ? req.at : Date.parse(req.at || '');
+        const days = Number.isFinite(at) ? Math.floor((Date.now() - at) / 86400000) : null;
+        const when = Number.isFinite(at) ? new Date(at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: config.tz || 'Asia/Kolkata' }) : null;
+        const a = req.answers || {};
+        const filled = [
+          ['Firm', a.name],
+          ['Business type', a.businessType],
+          ['Contact', a.contactPerson],
+          ['Email', a.email],
+          ['Address', [a.address, a.city, a.state, a.pin].filter(Boolean).join(', ')],
+        ].filter(([, v]) => v);
+        return [
+          `✅ *${who} ne ${firm} ka account bina GST ke kholne ka OK de diya* — ${decision.requestId}`,
+          '',
+          `Customer number: +${String(a.phone || '').replace(/^\+/, '')}`,
+          when ? `Request: ${when} ko aapne shuru ki thi${days >= 1 ? ` (${days} din pehle)` : ''}` : null,
+          filled.length ? 'Abhi tak bhara hua:\n' + filled.map(([k, v]) => `• ${k}: ${v}`).join('\n') : 'Abhi tak kuch nahi bhara gaya.',
+          days >= 1 ? '\nYe customer ab nahi chahiye ya account pehle se khul chuka hai, to *cancel* likhiye.' : null,
+          '',
+          'Form aage badhate hain —',
+        ]
+          .filter((x) => x !== null)
+          .join('\n');
+      };
+      const lead = req.byName ? agentLead() : ft('Thank you for waiting. Let us carry on —', 'Intezaar ke liye shukriya. Aage badhte hain —');
       try {
         await escalation.ensureWindow(this.transport, store.normPhone(String(formChat).split('@')[0]), `${decision.requestId} — form continues`, decision.requestId).catch(() => {});
         const id = await this.transport.sendToChat(formChat, lead + '\n\n' + first);

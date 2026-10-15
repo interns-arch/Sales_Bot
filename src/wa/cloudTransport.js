@@ -12,6 +12,8 @@ const HEARD_GROUPS = new Set();
 const config = require('../config');
 const store = require('../store');
 const seen = require('../core/seen');
+// Every outgoing word passes through this: no backend code reaches a person (core/safeText).
+const { clean } = require('../core/safeText');
 
 const GRAPH = 'https://graph.facebook.com/v23.0';
 
@@ -141,6 +143,7 @@ class CloudTransport {
   // answers by REPLYING to our question rather than typing "E7 <part>", and the
   // only thing tying that reply to the question is this id.
   async sendText(number, text) {
+    text = clean(text);
     const to = store.normPhone(number);
     // WhatsApp refuses a text over 4096 characters; a 30-part analysis is
     // more. It goes as several messages, cut between lines. The id returned is
@@ -180,6 +183,7 @@ class CloudTransport {
   // buttons; four to ten go as a list (one "Choose" button opening the rows).
   // choices: [{ id, title, description? }] — the id comes back as the body.
   async sendChoices(number, text, choices, { button = 'Choose' } = {}) {
+    text = clean(text);
     const to = store.normPhone(number);
     const list = (choices || []).slice(0, 10);
     if (!list.length) return this.sendText(to, text);
@@ -203,6 +207,7 @@ class CloudTransport {
   // titles: [yes, no] for the two buttons, when 'Approve' / 'Reject' is not
   // what the answer means (a credit request to Prateek Sir: done / reject).
   async sendApproval(number, text, requestId, titles = null) {
+    text = clean(text);
     const to = store.normPhone(number);
     const id = String(requestId || '').toUpperCase();
     let body = String(text || '');
@@ -235,6 +240,7 @@ class CloudTransport {
   // the customer sent a spreadsheet and can only check our answer against
   // theirs in the same form.
   async sendDocument(chatId, buffer, filename, mime, caption) {
+    caption = clean(caption);
     const to = String(chatId || '').split('@')[0];
     const form = new FormData();
     form.append('messaging_product', 'whatsapp');
@@ -275,6 +281,7 @@ class CloudTransport {
   }
 
   async sendMedia(chatId, buffer, mime, caption, kind) {
+    caption = clean(caption);
     const to = String(chatId || '').split('@')[0];
     const type = kind || 'image';
     const name = type === 'audio' ? 'voice.ogg' : 'photo.jpg';
@@ -329,6 +336,7 @@ class CloudTransport {
 
   // chatId may be a 1:1 number or a group id — route accordingly.
   async sendToChat(chatId, text) {
+    text = clean(text);
     const id = String(chatId || '');
     const groups = require('../core/groups');
     // ...or one a group message came from (GROUPS_ANSWER_ALL answers groups
@@ -369,6 +377,7 @@ class CloudTransport {
 
   // send into a group; chatId here is the group id
   async sendToGroup(groupId, text) {
+    text = clean(text);
     for (const piece of pieces(text)) {
       await this._post(`${config.cloud.phoneNumberId}/messages`, {
         messaging_product: 'whatsapp',

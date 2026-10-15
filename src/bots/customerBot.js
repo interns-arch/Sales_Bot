@@ -531,6 +531,33 @@ class CustomerBot {
     setTimeout(() => this.catchUpUndelivered().catch((e) => store.log(this.key, 'undelivered catch-up failed: ' + String((e && e.message) || e).slice(0, 80))), 30 * 1000).unref();
     // A cheque that bounces or is rejected: the staff are told (core/chequeWatch).
     require('../core/chequeWatch').start(this);
+    // Requests the Dealer Portal could not take because it was down, run again
+    // once it answers (core/portalQueue).
+    {
+      const pq = require('../core/portalQueue');
+      pq.register('accountCreate', async (bot, item) => {
+        const d = item.data;
+        const t = lang.for(item.chatId);
+        const reply = async (text) => {
+          const id = await bot.transport.sendToChat(item.chatId, text);
+          bot.recordOutgoing(item.chatId, id, text);
+          return true;
+        };
+        await bot.decideNewCustomer({ chatId: item.chatId, from: d.from, body: 'OK ' + d.decision.requestId, _fromQueue: true }, d.decision, reply, t);
+      });
+      pq.register('orderPunch', async (bot, item) => {
+        const order = store.orders().find((o) => o.id === item.data.orderId);
+        if (!order || order.soNumber) return;
+        const res = await orders.confirm(order); // the portal down again: stays queued
+        const t = lang.for(item.chatId);
+        const text = res && res.soNumber
+          ? t(`✅ The Dealer Portal is back — ${order.id} is placed, order no. ${res.soNumber}.`, `✅ Dealer Portal wapas aa gaya — ${order.id} place ho gaya, order no. ${res.soNumber}.`)
+          : t(`${order.id}: the Dealer Portal is back, but the order is not placed yet — the cart is kept; say "place karo" to try again.`, `${order.id}: Dealer Portal wapas aa gaya, par order abhi place nahi hua — cart rakha hai; dobara "place karo" bhejiye.`);
+        const id = await bot.transport.sendToChat(item.chatId, text);
+        bot.recordOutgoing(item.chatId, id, text);
+      });
+      pq.start(this);
+    }
     // Parts not in stock, asked of the purchase bot: its answer read back and
     // sent to the agent (core/etaAsk).
     if (etaAsk.enabled()) etaAsk.start(this);
@@ -637,7 +664,10 @@ class CustomerBot {
     // An approver writing opens their window: whatever never reached them goes
     // now, before their message is read (their "OK WA-…" can then follow).
     if (!m.isGroup && !viaAgent) await this.resendUndelivered(m).catch(() => 0);
-    if (!m.isGroup && !viaAgent) await this.resendPendingNextDay(m).catch(() => 0);
+    // AFTER his message is answered, not in the middle of it (15 Oct, live:
+    // Prateek Sir's answer to #241 had WA-MV8D51SN's reminder land between it
+    // and its "✅ done"). What is still open is read when it goes.
+    if (!m.isGroup && !viaAgent) this.afterReply(m.chatId, () => this.resendPendingNextDay(m).catch(() => 0));
     // Prateek Sir's Done / Reject on an order over the credit limit (core/creditException).
     const crx = !viaAgent && !m.isGroup ? await require('../core/creditException').decide(this, m).catch(() => null) : null;
     if (crx) {
@@ -4545,6 +4575,13 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       // losing the form would mean asking the customer everything again.
       const why = String((e && e.message) || e).slice(0, 160);
       store.log(this.key, `${decision.requestId} create FAILED: ${why}`);
+      // THE PORTAL IS DOWN: the approval waits in the queue and is run again
+      // when it answers (core/portalQueue) — said in plain words.
+      if (e && e.portalDown) {
+        if (m._fromQueue) throw e;
+        require('../core/portalQueue').add({ kind: 'accountCreate', key: 'create:' + decision.requestId, chatId: m.chatId, label: decision.requestId, data: { from: m.from, decision } });
+        return reply(t(`The Dealer Portal is not answering right now, so ${req.answers.name || decision.requestId} is not created yet. Your approval is saved — it will be created by itself as soon as the portal is back, and you will be told here.`, `Dealer Portal abhi jawab nahi de raha, isliye ${req.answers.name || decision.requestId} abhi nahi bana. Aapka approval save hai — portal chalte hi apne aap ban jayega aur yahin bata dunga.`));
+      }
       return reply(t(`Could not create it: ${why}\nThe request is still here — try *OK ${decision.requestId}* again.`, `Nahi ban paya: ${why}\nRequest abhi bhi hai — dobara *OK ${decision.requestId}* bhejiye.`));
     }
   }

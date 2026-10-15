@@ -452,6 +452,12 @@ const confirmOrder = tool(
       res = await Promise.race([punching, new Promise((r) => setTimeout(() => r(SLOW), SLOW_MS))]);
     } catch (e) {
       store.log('agent', 'confirm failed: ' + String((e && e.message) || e).slice(0, 90));
+      // THE PORTAL IS DOWN (founder, 15 Oct): the order waits in the queue and
+      // is placed by itself when the portal answers; the number comes here.
+      if (e && e.portalDown) {
+        require('../../core/portalQueue').add({ kind: 'orderPunch', key: 'order:' + order.id, chatId: ctxNow.chatId, label: order.id, data: { orderId: order.id } });
+        return JSON.stringify({ placed: false, queued: true, orderId: order.id, why: 'The Dealer Portal is not answering right now. The order is saved and will be placed by itself as soon as the portal is back — the order number comes in this chat then. Say exactly that in one or two lines; never mention an error, a code or a server. Do not place it again.' });
+      }
       // THE PORTAL'S OWN REASON, SAID AS IT IS (13 Oct, live: Friends Motors
       // "Customer dealer mapping is ambiguous", Acko "no Odoo state" — the
       // agents heard "technical dikkat" and "Prateek Sir ko bhej raha hoon",

@@ -429,6 +429,9 @@ async function api(method, urlPath, body, retry = true, as = 'sales', timeoutMs 
       store.log('portal', `api ${method} ${urlPath} fetch failed, serving from cache: ${String(fetchErr.message || fetchErr).slice(0, 100)}`);
       return cached;
     }
+    // Could not reach it at all (not a timeout — that one may have gone
+    // through): the portal is down, and a queued request may wait for it.
+    if (!/abort|timeout/i.test(String(fetchErr && fetchErr.message))) fetchErr.portalDown = true;
     throw fetchErr;
   }
 
@@ -447,8 +450,12 @@ async function api(method, urlPath, body, retry = true, as = 'sales', timeoutMs 
     const text = await res.text().catch(() => '');
     let parsed = null;
     try { parsed = JSON.parse(text); } catch {}
-    const err = new Error(`Dealer Portal ${method} ${urlPath} -> HTTP ${res.status} ${text.slice(0, 200)}`);
+    // A gateway's error page (502/503/504) is the portal being down, not an
+    // answer: it is never carried in the message (core/safeText).
+    const page = /^s*</.test(text);
+    const err = new Error(`Dealer Portal ${method} ${urlPath} -> HTTP ${res.status} ${page ? '(portal down)' : text.slice(0, 200)}`);
     err.status = res.status;
+    err.portalDown = page || [502, 503, 504].includes(res.status);
     err.body = parsed;
     err.code = parsed && parsed.error_code;
     throw err;

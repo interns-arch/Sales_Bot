@@ -305,6 +305,26 @@ async function finishLate(bot, chatId, order, res, err, startedAt) {
   }
 }
 
+// A CUSTOMER'S OWN ORDER STUCK ON THEIR ACCOUNT (founder, 15 Oct: "customer
+// should only get to know about their pending payment and qr not the credit
+// limit or any loss billing or any type of msg if their is stucked"). Money
+// due: the order is held for it and the QR sent — the gentle reminder.
+// Nothing due: a final check, and nothing more.
+async function customerStuck(bot, order, ctxNow) {
+  const hold = bot && bot.holdForPayment && ctxNow.customer && ctxNow.customer.buyerId ? await bot.holdForPayment(order, ctxNow.customer, { force: true }).catch(() => null) : null;
+  if (hold && hold.due) {
+    return JSON.stringify({
+      placed: false,
+      paymentDue: true,
+      amountDue: 'Rs.' + hold.due,
+      paymentRequest: hold.req.id,
+      qrSent: hold.qrSent,
+      why: 'Their previous balance is not settled. Give them a GENTLE, warm reminder in their language - thank them for the order first, then say politely that ' + ('Rs.' + hold.due) + ' from earlier is still pending on their account, and that the new order is kept ready and goes ahead the moment the payment is received' + (hold.qrSent ? '; the payment QR has been sent to them just now' : '; our team will share how to pay') + '. NOTHING else — never the credit limit, credit days, the portal, loss or any other reason. When they say they have paid, call payment_done. It is NOT placed yet.',
+    });
+  }
+  return JSON.stringify({ placed: false, pendingFinalCheck: true, requestId: order.id, why: 'The order is received and goes through one final check by our team before it is placed; the order number comes as soon as it is placed. Thank them warmly and say exactly that. NEVER mention credit, limit, the portal, loss or any reason. It is NOT placed yet.' });
+}
+
 const confirmOrder = tool(
   async (_input, config) => {
     const order = draftFor(contextFrom(config), false);
@@ -316,6 +336,8 @@ const confirmOrder = tool(
     // (core/payments). The held order goes on by itself once it is settled.
     const bot = config && config.configurable && config.configurable.bot;
     const ctxNow = contextFrom(config);
+    const cfgS = (config && config.configurable) || {};
+    const staffAsk = Boolean(cfgS.staffPlace) || (cfgS.phone ? require('../../core/salesOrder').isSalesPerson(cfgS.phone) : false);
     if (bot && bot.holdForPayment && ctxNow.customer && ctxNow.customer.buyerId) {
       const hold = await bot.holdForPayment(order, ctxNow.customer, { checkLimit: true }).catch((e) => {
         store.log('agent', 'due check failed: ' + String((e && e.message) || e).slice(0, 90));
@@ -323,37 +345,28 @@ const confirmOrder = tool(
       });
       // Nothing owed, but bigger than the credit limit (13 Oct, ORD-1195):
       // not punched — the figures, and what they can do.
+      // A CUSTOMER ORDERING FOR THEMSELVES, NOTHING DUE, OVER THE LIMIT
+      // (founder, 15 Oct: "customer should only get to know about their
+      // pending payment and qr not the credit limit ... or any type of msg if
+      // their is stucked"): nothing to pay, so nothing is said about it — the
+      // order goes to Prateek Sir as a credit exception, quietly.
+      if (hold && hold.overCreditLimit && !staffAsk) {
+        order.creditHold = { due: 0, room: hold.overCreditLimit };
+        order.status = 'awaitingCredit';
+        store.save();
+        await require('../../core/creditException').ask(bot, { order, reason: 'Customer ordered on WhatsApp; nothing due, but the order is over the credit free (asked automatically).', phone: cfgS.phone || ctxNow.phone, chatId: ctxNow.chatId, name: ctxNow.customer.name }).catch((e) => store.log('agent', `${order.id}: credit exception not asked: ` + String((e && e.message) || e).slice(0, 80)));
+        return JSON.stringify({ placed: false, pendingFinalCheck: true, requestId: order.id, why: 'The order is received and goes through one final check by our team before it is placed; the order number comes as soon as it is placed. Thank them warmly and say exactly that. NEVER mention credit, limit, approval or any reason. It is NOT placed yet.' });
+      }
       if (hold && hold.overCreditLimit) {
         const r = hold.overCreditLimit;
         const rs = (v) => (v == null ? null : 'Rs.' + Math.round(Number(v)).toLocaleString('en-IN'));
-        // THE CUSTOMER IS TOLD TOO when their agent placed it (founder, 13 Oct:
-        // "if customer order over credit limit then it show to agent/customer").
-        // A customer ordering for themselves hears it in this chat already.
-        // Once per order.
-        const c = (config && config.configurable) || {};
-        const cust = ctxNow.customer || {};
-        const custPhone = String(cust.phone || (cust.raw && (cust.raw.phone || cust.raw.mobile)) || '').replace(/\D/g, '').slice(-10);
-        if (c.staffPlace && bot && bot.transport && custPhone.length === 10 && !order.overLimitToldAt) {
-          order.overLimitToldAt = Date.now();
-          store.save();
-          const custChat = '91' + custPhone + '@cloud';
-          const t = require('../../core/lang').for(custChat);
-          const over = rs(Math.max(0, Number(r.orderValue) - Number(r.available)));
-          const text = t(
-            `Dear ${cust.name || 'customer'}, your new order of ${rs(r.orderValue)} is above the credit free on your account (${rs(r.available)} of ${rs(r.limit)}) by ${over}, so it is on hold. Please clear some of the due, or speak to your sales agent to reduce the order — it goes ahead as soon as it fits. Thank you!`,
-            `${cust.name || 'Namaste'} ji, aapka naya order ${rs(r.orderValue)} ka hai, jo aapke account ke free credit (${rs(r.limit)} mein se ${rs(r.available)}) se ${over} zyada hai, isliye abhi ruka hua hai. Thoda due clear kar dijiye, ya apne sales agent se order chhota karwa lijiye — credit mein aate hi order aage badh jayega. Dhanyawaad!`,
-          );
-          Promise.resolve()
-            .then(() => require('../../core/escalation').ensureWindow(bot.transport, '91' + custPhone, 'Order update — details follow', cust.name || 'Order').catch(() => {}))
-            .then(() => bot.transport.sendToChat(custChat, text))
-            .then((id) => bot.recordOutgoing && bot.recordOutgoing(custChat, id, text))
-            .then(() => store.log('agent', `${order.id}: ${cust.name || custPhone} told the order is over the credit limit`))
-            .catch((e) => store.log('agent', `${order.id}: could not tell the customer it is over the credit limit: ` + String((e && e.message) || e).slice(0, 80)));
-        }
+        // AN AGENT'S ORDER OVER THE LIMIT: the agent hears the figures; the
+        // customer is not told (founder, 15 Oct: only a pending payment and its
+        // QR ever reach a customer).
         return JSON.stringify({
           placed: false,
           overCreditLimit: { orderValue: rs(r.orderValue), creditLimit: rs(r.limit), creditFree: rs(r.available), overBy: rs(Math.max(0, Number(r.orderValue) - Number(r.available))) },
-          why: 'NOT placed: the order is bigger than the credit this customer has free. Say it humbly with these figures — order value, credit free, how much it is over. They can pay something in advance or make the order smaller; if they cannot but still want it, ask_credit_exception (Prateek Sir decides). Nothing was sent for approval.' + (c.staffPlace && custPhone.length === 10 ? ' The customer has been told the same on their own number.' : ''),
+          why: 'NOT placed: the order is bigger than the credit this customer has free. Say it humbly with these figures — order value, credit free, how much it is over. They can pay something in advance or make the order smaller; if they cannot but still want it, ask_credit_exception (Prateek Sir decides). Nothing was sent for approval.',
         });
       }
       // A cheque is in but does not cover it all (founder, 29 Sep): the
@@ -377,7 +390,8 @@ const confirmOrder = tool(
       // OVER THE CREDIT STILL FREE (founder, 10 Oct): ask humbly for the due or
       // at least the amount over; if they cannot pay and still want it,
       // ask_credit_exception takes it to Prateek Sir.
-      if (hold && hold.room && hold.room.why === 'limit') {
+      // A customer hears the due and the QR only (the plain reminder below).
+      if (hold && hold.room && hold.room.why === 'limit' && staffAsk) {
         const r = hold.room;
         return JSON.stringify({
           placed: false,
@@ -484,6 +498,12 @@ const confirmOrder = tool(
           if (bot && bot.transport) await bot.transport.sendText(p, note).catch(() => null);
         }
       }
+      // A customer's own order: the due and its QR if credit control stopped it,
+      // otherwise a final check — never the portal's words (founder, 15 Oct).
+      if (!staff) {
+        if (/credit control/i.test(said)) return customerStuck(cfgC.bot, order, ctxNow);
+        return JSON.stringify({ placed: false, pendingFinalCheck: true, requestId: order.id, orderKept: true, why: 'The order is received and goes through one final check by our team before it is placed; the order number comes as soon as it is placed. Thank them warmly and say exactly that. NEVER mention the portal, credit, limit or any reason. It is NOT placed yet.' });
+      }
       return JSON.stringify({
         placed: false,
         portalRefused: true,
@@ -538,6 +558,7 @@ const confirmOrder = tool(
       // The portal's CREDIT CONTROL blocks it (13 Oct, ORD-1195): the credit
       // position, and what they can do — not a final check.
       const cb = order.creditBlocked;
+      if (!sent && cb && Date.now() - cb.at < 5 * 60 * 1000 && !staffAsk) return customerStuck(bot, order, ctxNow);
       if (!sent && cb && Date.now() - cb.at < 5 * 60 * 1000) {
         const rs = (v) => (v == null ? null : 'Rs.' + Math.round(Number(v)).toLocaleString('en-IN'));
         return JSON.stringify({

@@ -7252,7 +7252,19 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       const qty = Math.min(Number(l.qty) || 0, Number(l.available) > 0 ? Number(l.available) : Number(l.qty) || 0);
       return s + qty * (Number(l.rate) || Number(l.price) || Number(l.mrp) || 0);
     }, 0);
-    const room = await payments.creditRoom(customer, orderValue).catch(() => null);
+    let room = await payments.creditRoom(customer, orderValue).catch(() => null);
+    // THE PORTAL'S OWN CREDIT CONTROL, ASKED BEFORE PUNCHING (15 Oct, live,
+    // Shree Sai Nath Motors: Rs.11,386 due, the order fit the credit free, so
+    // it went to the portal — which refused it, ONE_DAY_OPEN_EXPOSURE, and the
+    // customer heard "credit limit ka issue"). Money is due and the portal
+    // would block: it is held as a payment. opts.force: it already refused.
+    if (room && room.ok) {
+      const cc = opts.force ? { allowed: false, block_reasons: ['portal refused'] } : await require('../integrations/dealerPortal').creditControl(customer.buyerId).catch(() => null);
+      if (cc && cc.allowed === false && !cc.bypassed) {
+        store.log(this.key, `${order.id}: ${customer.name} owes ${payments.money(due.due)} and the portal's credit control blocks (${(cc.block_reasons || []).join(', ') || 'blocked'}) - held for the payment`);
+        room = { ...room, ok: false, why: 'portal', reasons: cc.block_reasons || [] };
+      }
+    }
     if (room && room.ok) {
       order.creditRoom = room;
       store.log(this.key, `${order.id}: ${customer.name} owes ${payments.money(due.due)} but the order (${payments.money(room.orderValue)}) fits the credit free (${payments.money(room.available)} of ${payments.money(room.limit)}), nothing overdue - not held`);
@@ -7285,8 +7297,10 @@ Baaki ${payments.money(due.due)} pay hone tak naya order${opts.agent ? ' (' + op
           );
       try {
         await escalation.ensureWindow(this.transport, store.normPhone(opts.customerPhone), 'Payment due — details follow', customer.name);
-        const why = payments.roomText(room, ct, due.due);
-        const id = await this.transport.sendToChat(custChat, why ? text + '\n\n' + why : text);
+        // THE CUSTOMER HEARS OF THE PAYMENT ONLY (founder, 15 Oct: "customer
+        // should only get to know about their pending payment and qr not the
+        // credit limit or any loss billing"): the amount and the QR.
+        const id = await this.transport.sendToChat(custChat, text);
         this.recordOutgoing(custChat, id, text);
       } catch (e) {
         store.log(this.key, `${order.id}: could not tell ${customer.name} about the due: ${String((e && e.message) || e).slice(0, 80)}`);
@@ -7316,10 +7330,10 @@ Baaki ${payments.money(due.due)} pay hone tak naya order${opts.agent ? ' (' + op
   }
 
   // A customer's own order held for an earlier balance: said gently.
+  // The pending amount and the QR only — never the credit limit or why it
+  // is stuck (founder, 15 Oct).
   gentleDueText(customer, hold, t) {
-    const why = payments.roomText(hold && hold.room, t, hold && hold.due);
-    const base = this.gentleDueBase(customer, hold, t);
-    return why ? base + '\n\n' + why : base;
+    return this.gentleDueBase(customer, hold, t);
   }
 
   gentleDueBase(customer, hold, t) {

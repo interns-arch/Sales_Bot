@@ -2908,7 +2908,7 @@ async function main() {
       check('a customer asking is not given a discount setup', !/Kis customer ka discount|discount rules/i.test(text20(await say20(CUST22, 'mera discount change karna hai'))));
       check('an agent is asked for the customer by phone or GST', /phone number ya GST number/i.test(text20(await say20(AGENT20, 'discount change karna hai'))));
       const card22 = text20(await say20(AGENT20, '9000000304'));
-      check('...shown the customer in full before anything starts', /\*Mock Customer\*/.test(card22) && /GSTIN: 07AAAAA0000A1Z5/.test(card22) && /Isi customer ka discount setup karein/.test(card22));
+      check('...shown the customer in full before anything starts', /\*Mock Customer\*/.test(card22) && /GST: 07AAAAA0000A1Z5/.test(card22) && /Isi customer ka discount setup karein/.test(card22));
       const list22 = text20(await say20(AGENT20, 'haan'));
       check('...then shown their rules only', /1\. Mock Customer CARTRENDS 12% — 12%/.test(list22) && !/BOSCH/.test(list22));
       check('...and asked the new %', /Abhi 12% hai\. Naya discount %/.test(text20(await say20(AGENT20, '1'))));
@@ -6874,7 +6874,7 @@ async function main() {
         check('an account with no single dealer gets no rule at all, and says why', !made75b.ok && /no dealer record/.test(made75b.why || ''), JSON.stringify(made75b));
 
         const card75 = await require('../src/core/salesOrder').customerCard({ id: 227, name: 'Houseneed Doorstep Services Private Limited', credit_limit: 100000 }, (en) => en);
-        check('the card names both ids for what they are', /Account id: 227 · Dealer id: 3340/.test(card75), card75);
+        check('the card shows no account or dealer id (founder, 15 Oct)', !/Account id|Dealer id/.test(card75), card75);
         const ds75 = require('../src/core/discountSetup');
         const rej75 = ds75.activeRules([{ rule_id: 9, rule_type: 'BRAND', brand: 'MARUTI', dealer_id: 227, discount_mode: 'PERCENT', discount_value: 15, approval_status: 'REJECTED', is_active: true, rule_metadata: { source: 'whatsapp-bot' } }], 227);
         check("a bot rule REJECTED on the portal gives no discount", rej75.length === 0, JSON.stringify(rej75));
@@ -7150,7 +7150,7 @@ async function main() {
                 const card77 = await so77.customerCard({ id: 265, name: 'Kalra Motors', credit_limit: 100000, credit_days: 1 }, (en) => en);
                 const brief77 = await so77.customerBrief({ id: 265, name: 'Kalra Motors', credit_limit: 100000, credit_days: 1 });
                 const led77b = await require('../src/core/customerLookup')._ledgerFor({ id: 265, name: 'Kalra Motors', balance: 0, credit_limit: 100000, credit_days: 1 }, (en) => en).catch((e) => 'ERR ' + e.message);
-                check('the card, the brief and the ledger summary show COLLECTION days, not "1 day(s)"', /Credit: ₹1,00,000 · collection 15 days/.test(card77) && /Credit ₹1,00,000 \/ collection 15 days/.test(brief77) && /collection 15 days/.test(led77b) && !/1 day\(s\)|\/ 1 day\b/.test(card77 + brief77 + led77b), card77 + ' || ' + brief77 + ' || ' + led77b);
+                check('the card, the brief and the ledger summary show COLLECTION days, not "1 day(s)"', /Credit limit: ₹1,00,000/.test(card77) && /Collection days: 15/.test(card77) && /Credit ₹1,00,000 \/ collection 15 days/.test(brief77) && /collection 15 days/.test(led77b) && !/1 day\(s\)|\/ 1 day\b/.test(card77 + brief77 + led77b), card77 + ' || ' + brief77 + ' || ' + led77b);
                 portal._setMockCredit(null);
                 void mockWas77;
               }

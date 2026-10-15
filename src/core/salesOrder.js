@@ -518,9 +518,6 @@ async function customerCard(row, t) {
   }
   const money = (v) => (v === null || v === undefined || v === '' ? null : '₹' + Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 }));
   const discounts = await portal.activeDiscounts(full.id).catch(() => []);
-  // Two ids, named as what they are (integrations/portalContracts): this row's
-  // id is the ACCOUNT; discount rules are made against the DEALER.
-  const dl = await portal.dealerIdForAccount(full.id, full).catch(() => null);
   // Cheques given and not yet in Odoo count as paid (core/cheques).
   const pos = await require('./cheques')
     .positionOf(full.id)
@@ -533,56 +530,61 @@ async function customerCard(row, t) {
   // order"). The portal's credit control says allowed or blocked, and why;
   // an amount owed is only "to settle" when it blocks.
   const cc = await portal.creditControl(full.id).catch(() => null);
-  const dueLine = (() => {
-    if (left == null && !cc) return null;
-    const owed = left != null ? Number(left) : Number(cc.net_receivable_amount) || 0;
-    // BLOCKED IS SAID FIRST, whatever the cheques cover (13 Oct, live: Priyanka
-    // Motors showed "nil (settled)" — its cheque covered the due but was dated
-    // past the collection window, and the portal refused ORD-1220).
-    if (cc && cc.allowed === false) {
+  // THE CUSTOMER CARD AN AGENT GETS, EVERY LINE EVERY TIME (founder, 15 Oct:
+  // "send the full details of customer always its mandatory and dont send
+  // account id or dealer id … name gst phone number location agent name
+  // credit limits and day due balance discount"; contact under the phone,
+  // the credit control under the collection days, "Discount: none", and
+  // "Credit control: ✅ clear" when nothing holds it). A value the portal does
+  // not have is "—"; no ids.
+  const dash = (v) => (v === null || v === undefined || String(v).trim() === '' ? '—' : String(v).trim());
+  const location = (() => {
+    const bits = [full.address, full.state_name]
+      .filter(Boolean)
+      .join(', ')
+      .replace(/\s*\(IN\)/g, '')
+      .split(',')
+      .map((x) => x.trim())
+      .filter(Boolean);
+    const seen = new Set();
+    return bits.filter((b) => (seen.has(b.toLowerCase()) ? false : seen.add(b.toLowerCase()))).join(', ');
+  })();
+  let agentName = agentOf(full);
+  if (!agentName) agentName = ((await require('./customerAgent').agentFor(full.id, full.name).catch(() => null)) || {}).name || '';
+  const collection = await collectionDaysOf(full.id, full);
+  const creditDays = full.credit_days != null ? full.credit_days : cc && cc.credit_days != null ? cc.credit_days : null;
+  const ccLines = (() => {
+    if (!cc) return [t('Credit control: could not be checked just now', 'Credit control: abhi check nahi ho paya')];
+    if (cc.allowed === false && !cc.bypassed) {
       const why = require('./creditBlock').explain(cc);
-      const rows = why.map((w) => '• ' + w).join('\n') || '• ' + (cc.block_reasons || []).join(', ');
-      return t(`⚠️ credit control: BLOCKED — a new order will be refused until it is cleared:\n${rows}`, `⚠️ credit control: BLOCKED — clear hone tak naya order portal nahi lega:\n${rows}`);
+      const rows = why.length ? why.map((w) => '• ' + w) : ['• ' + (cc.block_reasons || []).join(', ')];
+      const cheques = pos && pos.cheques.length ? require('./cheques').chequeLines(pos, t) : [];
+      return [t('⚠️ Credit control: BLOCKED — a new order will be refused until it is cleared', '⚠️ Credit control: BLOCKED — naya order portal nahi lega jab tak clear na ho'), ...rows, ...cheques];
     }
-    if (!(owed >= 1)) return t('Due balance: nil (settled)', 'Due balance: nil (settle hai)');
-    if (!cc) return t(`Outstanding: ${money(owed)} (credit control could not be checked just now)`, `Outstanding: ${money(owed)} (credit control abhi check nahi ho paya)`);
-    const notDispatched = Number(cc.undispatched_invoiced_amount) || 0;
-    const overdue = Number(cc.uncovered_overdue_amount) || 0;
-    const free = cc.available_credit_after_pdc != null ? money(cc.available_credit_after_pdc) : null;
-    const parts = [`Outstanding: ${money(owed)}`];
-    if (notDispatched >= 1) parts.push(t(`${money(notDispatched)} invoiced, not dispatched yet — not due`, `${money(notDispatched)} bill bana, abhi dispatch nahi — due nahi`));
-    if (overdue >= 1) parts.push(t(`overdue ${money(overdue)}`, `overdue ${money(overdue)}`));
-    if (cc.allowed === false) {
-      const why = (cc.block_reasons || []).map((r) => (typeof r === 'string' ? r : r.message || r.reason || r.code || '')).filter(Boolean).join('; ');
-      parts.push(t(`credit control: BLOCKED${why ? ' (' + why + ')' : ''} — to be settled before a new order`, `credit control: BLOCKED${why ? ' (' + why + ')' : ''} — naye order se pehle settle karna hai`));
-    } else {
-      parts.push(t(`credit control: clear — new orders can go${free ? ' (credit free ' + free + ')' : ''}`, `credit control: clear — naya order ja sakta hai${free ? ' (credit free ' + free + ')' : ''}`));
-    }
-    return parts.join(' · ');
+    return ['Credit control: ✅ clear'];
+  })();
+  const dueLine = (() => {
+    const owed = left != null ? Number(left) : cc ? Number(cc.net_receivable_amount) || 0 : null;
+    if (owed == null || !Number.isFinite(owed)) return 'Due balance: —';
+    if (!(owed >= 1)) return 'Due balance: nil';
+    const notes = [];
+    if (pos && pos.cheques.length) notes.push(t(`cheque ${money(pos.chequeAmount)} counted`, `cheque ${money(pos.chequeAmount)} gina gaya`));
+    const notDispatched = cc ? Number(cc.undispatched_invoiced_amount) || 0 : 0;
+    if (notDispatched >= 1) notes.push(t(`${money(notDispatched)} invoiced, not dispatched yet`, `${money(notDispatched)} bill bana, abhi dispatch nahi`));
+    return `Due balance: ${money(owed)}` + (notes.length ? ' (' + notes.join('; ') + ')' : '');
   })();
   const lines = [
     `*${full.name}*`,
-    full.phone || full.mobile ? 'Phone: ' + (full.phone || full.mobile) : null,
-    full.gst_no ? 'GSTIN: ' + full.gst_no : null,
-    full.address || full.state_name ? 'Address: ' + [full.address, full.state_name].filter(Boolean).join(', ') : null,
-    full.person ? 'Contact: ' + full.person : null,
-    agentOf(full) ? 'Agent: ' + agentOf(full) : null,
-    full.credit_limit != null ? 'Credit: ' + creditLine(money, full.credit_limit, await collectionDaysOf(full.id, full)) : null,
-    // What they owe — Odoo's receivable, as the portal reads it live — and
-    // whether the portal's credit control lets a new order through.
+    'GST: ' + dash(full.gst_no),
+    'Phone: ' + dash(full.phone || full.mobile),
+    'Contact: ' + dash(full.person),
+    'Location: ' + dash(location),
+    'Agent: ' + dash(agentName),
+    'Credit limit: ' + dash(full.credit_limit != null ? money(full.credit_limit) : null),
+    `Credit days: ${dash(creditDays)} · Collection days: ${dash(collection)}`,
+    ...ccLines,
     dueLine,
-    pos && pos.cheques.length
-      ? t(`Cheques received, not in Odoo yet: ${money(pos.chequeAmount)} (Odoo shows ${money(pos.owed)} due)`, `Cheque mile, Odoo mein abhi nahi: ${money(pos.chequeAmount)} (Odoo mein ${money(pos.owed)} due)`) +
-        '\n' +
-        require('./cheques').chequeLines(pos, t).join('\n')
-      : null,
-    full.home_branch_dealer_id || full.home_branch_dealer
-      ? 'Home branch: ' + require('./dataEntryRequests').branchName(full.home_branch_dealer_id || full.home_branch_dealer)
-      : null,
-    'Account id: ' + full.id + (dl && dl.dealerId ? ' · Dealer id: ' + dl.dealerId : ''),
-    discounts.length
-      ? t('Discounts now: ', 'Abhi discount: ') + discounts.map((d) => `${d.on} ${d.percent}%${d.validTill ? ' (till ' + d.validTill + ')' : ''}`).join('; ')
-      : t('Discounts now: none', 'Abhi discount: koi nahi'),
+    'Discount: ' + (discounts.length ? discounts.map((d) => `${d.on} ${d.percent}%${d.validTill ? ' (till ' + d.validTill + ')' : ''}`).join('; ') : 'none'),
   ];
   return lines.filter(Boolean).join('\n');
 }

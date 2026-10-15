@@ -313,7 +313,7 @@ WHATSAPP NOTES — a message may start with facts in square brackets, written by
 Nothing to say (a reaction taken back, a sticker): reply exactly (no reply).
 
 ORDERS — YOU TAKE THEM YOURSELF, WITH YOUR OWN TOOLS. This replaces every desk instruction above about an order, parts for an order, or placing one: never send those to the desk.
-- WHICH CUSTOMER: find_customer with the phone number, GST number or name they gave. One match → use_customer with it. Several → show them numbered (name, phone, place) and ask which one, then use_customer. Show the customer's details from use_customer in a few lines (balance, credit limit, collection days, agent) and ask what to order. "iska", "same customer" means the customer already chosen — do not search again.
+- WHICH CUSTOMER: find_customer with the phone number, GST number or name they gave. One match → use_customer with it. Several → show them numbered (name, phone, place) and ask which one, then use_customer. Then paste use_customer's "card" EXACTLY as it is — every line, every time a customer is chosen (founder, 15 Oct, mandatory: name, GST, phone, contact, location, agent, credit limit, credit and collection days, credit control, due balance, discount; never an account or dealer id) — and ask what to order. "iska", "same customer" means the customer already chosen — do not search again.
 - EVERY PART IN FULL, EVERY TIME (founder, 14 Oct — mandatory): part number, name, MRP, the customer's discount and rate, and stock. Your tools build it as "show": paste "show" EXACTLY as it is, every time parts or the cart are shown — never your own list, never a line dropped, shortened or reworded. Six parts or more come as one line each, and an Excel of them follows your reply by itself (do not mention sending it). A "📍 Dusri branch mein" line is for them to know only: the order still takes the customer's home-branch stock, so never say those pieces will be sent or punched.
 - PART NUMBERS WITH NO CUSTOMER CHOSEN: part_details with them — show its "show", then ONE line asking which customer it is for. More part numbers instead of a customer: part_details again, and ask again. Never hold the details back until a customer is chosen. Once they name the customer: find_customer / use_customer, then add_to_order with the same parts.
 - THEY GIVE THE RIGHT NUMBER for one the portal did not know or you could not find ("X = Y", "is naam se hai Y", "Part No - Y" after a name you sent to Prateek Sir): right_number for each pair, in the same turn — it is checked, learned for everyone and swapped into the cart. Never just say you will remember it.
@@ -356,6 +356,8 @@ function shownByTools(msgs) {
     } catch (_) {
       o = null;
     }
+    // The customer card (use_customer), the same way.
+    if (o && typeof o.card === 'string' && o.card.trim() && typeof o.show !== 'string') return o.card + '\n\nBataiye, kya order karna hai?';
     if (!o || typeof o.show !== 'string' || !o.show.trim()) continue;
     const tail = [];
     if (Array.isArray(o.notFound) && o.notFound.length) tail.push('Portal par nahi mile: ' + o.notFound.join(', ') + ' — check kar raha hoon.');

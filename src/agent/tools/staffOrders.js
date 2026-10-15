@@ -144,7 +144,44 @@ function forChosen(base) {
 }
 
 const showCart = forChosen(cart.showCart);
-const addToOrder = forChosen(cart.addToOrder);
+// LOOKING IS NOT ORDERING (founder, 15 Oct, Pratik Sales: Vinod Automobile
+// Reg was chosen on 13 Oct and never closed, so two days later his bare part
+// numbers — "just searching for the part availability" — went into Vinod's
+// cart). A customer chosen hours ago, with the cart untouched as long: the
+// parts are shown in full and he is asked whether they are for that
+// customer's cart. Only his yes (forThisCustomer) adds them.
+const STALE_MS = 2 * 60 * 60 * 1000;
+const baseAdd = forChosen(cart.addToOrder);
+const addToOrder = tool(
+  async (input, config) => {
+    const c = cfgOf(config);
+    const customer = c.chatId ? salesOrder.activeCustomer(c.chatId) : null;
+    if (customer && !input.forThisCustomer) {
+      const picked = found.get(c.chatId);
+      const chosenAt = picked && picked.chosen ? Number(picked.at) || 0 : 0;
+      const draft = orders.findDraft(c.chatId);
+      const touchedAt = draft && draft.lines.length ? Date.parse(draft.quotedAt || draft.createdAt) || 0 : 0;
+      if (Date.now() - Math.max(chosenAt, touchedAt) > STALE_MS) {
+        const shown = JSON.parse(await partDetails.invoke({ items: (input.items || []).map((i) => ({ partNumber: i.partNumber, qty: i.qty })) }, config));
+        store.log('staff-tools', `${c.chatId}: ${customer.name} was chosen long ago — parts shown, asked before adding`);
+        return JSON.stringify({
+          added: false,
+          customerCheck: true,
+          customer: customer.name,
+          ...shown,
+          nextStep: `NOTHING was added. ${customer.name} was chosen a while ago, so these may be only an availability check. Paste "show" exactly, then ask ONE line: "${customer.name} ke cart mein add karun?" — yes: add_to_order again with forThisCustomer: true; another customer named: find_customer / use_customer, then add; no / just checking: nothing more.`,
+        });
+      }
+    }
+    const { forThisCustomer, ...rest } = input || {};
+    return baseAdd.invoke(rest, config);
+  },
+  {
+    name: 'add_to_order',
+    description: baseAdd.description + ' If it returns customerCheck, nothing was added: ask its question, and call again with forThisCustomer: true only on their yes.',
+    schema: cart.addToOrder.schema.extend({ forThisCustomer: z.boolean().optional().describe('true ONLY after they said yes to "<customer> ke cart mein add karun?"') }),
+  },
+);
 const changeQuantity = forChosen(cart.changeQuantity);
 const removeFromOrder = forChosen(cart.removeFromOrder);
 const cancelOrder = forChosen(cart.cancelOrder);

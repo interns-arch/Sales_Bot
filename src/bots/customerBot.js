@@ -551,7 +551,13 @@ class CustomerBot {
         if (!order || order.soNumber) return;
         const res = await orders.confirm(order); // the portal down again: stays queued
         const t = lang.for(item.chatId);
-        const text = res && res.soNumber
+        // A customer never hears of the portal (founder, 15 Oct).
+        const staffChat = salesOrder.isSalesPerson(String(item.chatId).split('@')[0]);
+        const text = !staffChat
+          ? res && res.soNumber
+            ? `✅ Aapka order place ho gaya — order no. ${res.soNumber}. Dhanyawaad!`
+            : `Aapka order abhi place nahi ho paya — cart rakha hai. Dobara "order kar do" bhejiye.`
+          : res && res.soNumber
           ? t(`✅ The Dealer Portal is back — ${order.id} is placed, order no. ${res.soNumber}.`, `✅ Dealer Portal wapas aa gaya — ${order.id} place ho gaya, order no. ${res.soNumber}.`)
           : t(`${order.id}: the Dealer Portal is back, but the order is not placed yet — the cart is kept; say "place karo" to try again.`, `${order.id}: Dealer Portal wapas aa gaya, par order abhi place nahi hua — cart rakha hai; dobara "place karo" bhejiye.`);
         const id = await bot.transport.sendToChat(item.chatId, text);
@@ -2564,7 +2570,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
               const listed = notTaken
                 .map((x) => `${x.p.partNo} - ${x.got ? t(`only ${x.got} of ${x.p.qty} ordered`, `${x.p.qty} mein se sirf ${x.got} order hue`) : t('NOT ordered', 'order NAHI hua')}`)
                 .join('\n');
-              msg += t(`\n\n⚠️ The portal did not take these:\n${listed}`, `\n\n⚠️ Ye portal pe order nahi hue:\n${listed}`);
+              msg += t(`\n\n⚠️ These could not be ordered:\n${listed}`, `\n\n⚠️ Ye order nahi ho paye:\n${listed}`);
               store.log(this.key, `SO ${soNumber}: portal did not take ${notTaken.map((x) => x.p.partNo + ' ' + x.got + '/' + x.p.qty).join(', ')}`);
             }
           }

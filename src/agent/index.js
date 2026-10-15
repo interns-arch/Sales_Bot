@@ -497,12 +497,19 @@ function firstViolation(reply, messages, chatId) {
   // 25 Sep: "Order place ho gaya hai ji" — it sat in the cart.
   if (claimsOrderPlaced(reply) && !orderPlacedInContext(messages))
     return { kind: 'false_order', log: 'it says an order was placed, and no tool placed one', lesson: 'no order was placed', fix: 'it says an order was placed, and no tool placed one. An order is placed only by confirm_order, after their clear yes' };
+  // 15 Oct, live, ENDLESS CAR-CREATION: "abhi ke liye portal par MRP hi show
+  // ho raha hai" — our systems are never named to a customer (founder: "why
+  // you are using word portal").
+  if (BACKEND_WORDS.test(String(reply || '')))
+    return { kind: 'backend_word', log: 'it names our internal systems to a customer', lesson: 'portal / Odoo / server are never named to a customer', fix: 'it names our internal systems (portal, dealer portal, Odoo, server, backend, API, database). A customer never hears these — say what it means for them instead: "aapke account pe", "hamare stock mein", "MRP rate", "hamari team"' };
   // 1 Oct: "(Request ID: ACQ-84920)" — no such request, no such shape.
   const fakeIds = inventedIds(reply, messages, chatId);
   if (fakeIds.length)
     return { kind: 'invented_id', log: `it gives ${fakeIds.join(', ')}, which no tool gave it`, lesson: fakeIds.join(', ') + ' does not exist', fix: `it gives ${fakeIds.join(', ')} — an id no tool gave you. Never make up a request or order number` };
   return null;
 }
+
+const BACKEND_WORDS = /\b(?:dealer\s*)?portal\b|\bodoo\b|\bbackend\b|\bserver\b|\bdatabase\b|\bAPI\b/i;
 
 // "approval ke liye bhej diya", "request Sales Head ke paas chali gayi",
 // "sent for approval", "forwarded to the Sales Head for approval".

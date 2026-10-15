@@ -1605,6 +1605,17 @@ function park(form) {
   awaiting.set(form.answers.requestId, { at: Date.now(), chatId: form.chatId, answers: form.answers, byName: form.byName });
   open.delete(form.chatId);
 }
+// A field of a waiting request corrected by hand (15 Oct: WA-MV8D51SN's
+// "Jammu & Kashmir" refused by the portal) — saved, then created as usual.
+function amend(requestId, patch) {
+  const id = String(requestId || '').toUpperCase();
+  const req = awaiting.get(id);
+  if (!req) return null;
+  req.answers = { ...req.answers, ...(patch || {}) };
+  awaiting.set(id, req);
+  return req;
+}
+
 function parked(requestId) {
   return awaiting.get(String(requestId || '').toUpperCase()) || null;
 }
@@ -1671,6 +1682,7 @@ function saysAlreadyExists(text) {
 }
 
 module.exports = {
+  amend,
   wantsToStart,
   wantsSomeoneElse,
   declinedCreate,

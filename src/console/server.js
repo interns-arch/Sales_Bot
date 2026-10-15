@@ -603,6 +603,7 @@ function start(bots) {
       const requestId = String((req.body && req.body.requestId) || '').toUpperCase();
       const by = store.normPhone((req.body && req.body.by) || '');
       if (!/^WA-/.test(requestId) || !by) return res.status(400).json({ error: 'requestId (WA-…) and by (the approver who said OK) are required' });
+      if (req.body && req.body.answers && typeof req.body.answers === 'object') require('../core/customerCreate').amend(requestId, req.body.answers);
       const bot = bots.customer;
       const chatId = by + '@cloud';
       const said = [];

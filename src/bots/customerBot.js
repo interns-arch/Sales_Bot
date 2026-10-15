@@ -537,6 +537,7 @@ class CustomerBot {
       const pq = require('../core/portalQueue');
       pq.register('accountCreate', async (bot, item) => {
         const d = item.data;
+        if (!customerCreate.parked(d.decision.requestId)) return; // done meanwhile
         const t = lang.for(item.chatId);
         const reply = async (text) => {
           const id = await bot.transport.sendToChat(item.chatId, text);

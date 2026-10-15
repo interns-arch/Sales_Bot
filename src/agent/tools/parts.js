@@ -33,7 +33,8 @@ const options = (rows, why) =>
   });
 // One part is not a choice: they are asked if it is theirs.
 const ONE_STEP = 'Only one part came close. Call check_stock_and_price on it and ask them if it is the part they mean; if they say no, ask_a_person.';
-const OPTIONS_STEP = 'Several parts fit. Do NOT ask them to choose: call ask_a_person with reason "ambiguous" and these parts as options — Prateek Sir picks the right one and his pick comes back to you.';
+// Several parts fit: the one asking chooses (founder, 15 Oct: back to the rule before 12 Oct).
+const OPTIONS_STEP = 'Several parts fit. check_stock_and_price on them, show them as a short numbered list (part number — name) and ask which one they mean. Never pick one for them. Only if they say none is theirs: ask_a_person.';
 const none = (why) => JSON.stringify({ result: 'none', why });
 
 const lookupKnownPart = tool(

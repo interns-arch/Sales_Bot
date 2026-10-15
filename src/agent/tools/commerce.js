@@ -136,7 +136,7 @@ const checkStockAndPrice = tool(
           ? 'Not in our catalogue as they typed it; the search says it is ' + parts[0].partNo + '. Tell them so, call check_stock_and_price on it and ask if it is their part.'
           : h.status === 'options'
             ? parts.length >= 2
-              ? 'Not in our catalogue as they typed it; these are the closest. Do not ask them to choose and never pick: call ask_a_person with reason "ambiguous" and these parts as options — Prateek Sir picks (founder, 12 Oct).'
+              ? 'Not in our catalogue as they typed it; these are the closest. check_stock_and_price on them, show them as a numbered list and ask which one is theirs — never pick (founder, 15 Oct: back to the rule before 12 Oct). Only if none is: ask_a_person.'
               : 'Not in our catalogue as they typed it; the closest is ' + ((parts[0] && parts[0].partNo) || 'the part below') + '. Call check_stock_and_price on it and ask them if it is their part — never assume it.'
             : h.status === 'not_carried'
               ? 'We were told before that we do not carry this — tell them so, politely.'

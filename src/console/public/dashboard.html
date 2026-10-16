@@ -184,7 +184,7 @@
         return {
           creditNotes: { issued: n(cn, 'issued'), waiting: n(cn, 'waiting for approval') + n(cn, 'approved, waiting for accounts') + n(cn, 'waiting for accounts'), rejected: n(cn, 'rejected') },
           mrp: { fixed: n(m, 'fixed'), correct: n(m, 'already correct'), open: n(m, 'open') },
-          advance: { booked: n(a, 'booked'), waiting: n(a, 'waiting for customer'), declined: n(a, 'declined') },
+          advance: { booked: n(a, 'booked'), waiting: n(a, 'waiting for customer') + n(a, 'waiting for purchase') + n(a, 'waiting for agent'), declined: n(a, 'declined'), noVendor: n(a, 'no vendor'), refused: n(a, 'refused by portal') },
           experts: { answered: n(x, 'answered'), waiting: n(x, 'waiting') + n(x, 'waiting (customer told)'), unanswered: n(x, 'never answered') },
           cheques: (() => { const q = rowsOf('cheques'); return { punched: n(q, 'order punched'), entered: q.filter((x) => /^entered/.test(x.status) || x.status === 'order kept').length, withAccounts: n(q, 'with accounts') }; })(),
           reports: { sent: n(r, 'sent') + n(r, 'delivered late'), missed: n(r, 'not delivered') + n(r, 'failed'), waiting: n(r, 'waiting for them to write') },
@@ -247,7 +247,7 @@
 
   const TABS = {
     customers: {
-      label: 'Customers', statuses: ['created', 'waiting for approval', 'rejected'],
+      label: 'Customers', statuses: ['created', 'waiting for approval', 'rejected', 'no GST OK — form not finished'],
       cols: ['Requested', 'Customer', 'WhatsApp', 'Status (bot)', 'On the portal', 'Tez ERP', 'Opened by', 'Approved / rejected by', 'Home branch'],
       row: (c) => [when(c.requestedAt), `<b>${esc(c.customer || '—')}</b><div class="muted">${esc(c.id)}</div>`, esc(c.phone), pill(c.status) + (c.approvalNotDelivered ? `<div style="margin-top:4px"><span class="pill bad" style="padding:0 6px">not delivered to ${esc(c.approvalNotDelivered)}</span></div><div class="muted" style="font-size:12px;margin-top:3px">waiting for them to message the bot</div>` : ''), portalPill(c.portalStatus, c.portal && c.portal.account ? 'account ' + c.portal.account : ''), tezPill(c), esc(c.openedBy), esc(c.approvedBy || c.rejectedBy || '—'), esc(c.homeBranch || '')],
       detail: (c) => grid([
@@ -307,13 +307,13 @@
       detail: (m) => grid([['They said', m.said], ['Closed', when(m.decidedAt)], ['New MRP read from the portal', when(m.mrpReadAt)], ['Remark', m.remark]]),
     },
     advance: {
-      label: 'Advance orders', statuses: ['waiting for customer', 'booked', 'declined'],
+      label: 'Advance orders', statuses: ['waiting for customer', 'waiting for purchase', 'waiting for agent', 'booked', 'declined', 'no vendor', 'refused by portal', 'cancelled at purchase'],
       cols: ['Offered', 'Order', 'Customer', 'Offered by', 'Parts / ETA', 'Status', 'Result', 'Booked / declined'],
       row: (a) => [when(a.at), esc(a.id), `<b>${esc(a.customer || '—')}</b>`, esc(a.offeredBy || '—'), esc(a.offer || '—'), pill(a.status), esc(a.result || '—'), done(a.decidedAt)],
       detail: (a) => grid([['Decided', when(a.decidedAt)]]),
     },
     experts: {
-      label: 'Expert questions', statuses: ['waiting', 'waiting (customer told)', 'answered', 'never answered'],
+      label: 'Expert questions', statuses: ['waiting', 'waiting (customer told)', 'answered', 'never answered', 'closed'],
       cols: ['Asked', 'Question', 'Customer', 'About', 'Asked to', 'Status', 'Answered by', 'Answer', 'Answered', 'Took'],
       row: (x) => [when(x.requestedAt), esc(x.id), `<b>${esc(x.customer || '—')}</b>`, esc(x.question), esc(x.askedTo || '—'), pill(x.status), esc(x.answeredBy || '—'), esc(x.answer || '—'), done(x.decidedAt), x.minutes != null ? esc(x.minutes + ' min') : '<span class="muted">—</span>'],
       detail: (x) => grid([['Why a person', x.reason], ['Detail', x.detail], ['Answered', when(x.decidedAt)]]),
@@ -377,7 +377,7 @@
       <div class="card"><div class="k">Payments</div><div class="v">${s.payments.settled}</div><div class="d">settled · ${s.payments.open} open</div>${lbl('payments')}</div>
       <div class="card"><div class="k">Credit notes</div><div class="v">${s.creditNotes.issued}</div><div class="d">issued · ${s.creditNotes.waiting} waiting · ${s.creditNotes.rejected} rejected</div>${lbl('creditNotes')}</div>
       <div class="card"><div class="k">MRP reports</div><div class="v">${s.mrp.fixed}</div><div class="d">fixed · ${s.mrp.correct} already correct · ${s.mrp.open ? `<span class="pill wait" style="padding:0 6px">${s.mrp.open} open</span>` : '0 open'}</div>${lbl('mrp')}</div>
-      <div class="card"><div class="k">Advance orders</div><div class="v">${s.advance.booked}</div><div class="d">booked · ${s.advance.waiting} waiting · ${s.advance.declined} declined</div>${lbl('advance')}</div>
+      <div class="card"><div class="k">Advance orders</div><div class="v">${s.advance.booked}</div><div class="d">booked · ${s.advance.waiting} waiting · ${s.advance.declined} declined${s.advance.noVendor ? ` · <span class="pill bad" style="padding:0 6px">${s.advance.noVendor} no vendor</span>` : ''}${s.advance.refused ? ` · <span class="pill bad" style="padding:0 6px">${s.advance.refused} refused by portal</span>` : ''}</div>${lbl('advance')}</div>
       <div class="card"><div class="k">Expert questions</div><div class="v">${s.experts.answered}</div><div class="d">answered · ${s.experts.waiting} waiting${s.experts.unanswered ? ` · <span class="pill bad" style="padding:0 6px">${s.experts.unanswered} never answered</span>` : ''}</div>${lbl('experts')}</div>
       <div class="card"><div class="k">Cheques</div><div class="v">${s.cheques.punched}</div><div class="d">order punched · ${s.cheques.entered} entered · ${s.cheques.withAccounts} with accounts</div>${lbl('cheques')}</div>
       <div class="card"><div class="k">Reports</div><div class="v">${s.reports.sent}</div><div class="d">sent${s.reports.missed ? ` · <span class="pill bad" style="padding:0 6px">${s.reports.missed} not delivered</span>` : ' · 0 not delivered'} · ${s.reports.waiting} waiting</div>${lbl('reports')}</div>

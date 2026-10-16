@@ -44,13 +44,19 @@ function customers(events) {
     const rej = list.find((e) => e.event === 'rejected');
     // Made on Tez ERP too, by the Tez Expert who said "done" (founder, 6 Oct).
     const tez = list.find((e) => e.event === 'tez created');
-    const facts = { ...req, ...(rej || {}), ...(done || {}) };
+    // Every event's facts, the later ones winning — a request that never got
+    // past "no GST, OK given" has its number only on that event (dashboard
+    // showed three such rows with no name, 16 Oct).
+    const facts = {};
+    for (const e of [...list.filter((x) => x !== req && x !== rej && x !== done), req, rej || {}, done || {}]) for (const [k, v] of Object.entries(e)) if (v !== null && v !== undefined && v !== '') facts[k] = v;
+    // OK given to go on without GST, but the form was never finished.
+    const waivedOnly = !done && !rej && !list.some((e) => e.event === 'requested') && list.some((e) => e.event === 'gst waived');
     out.push({
       id: last.id,
-      requestedAt: req.at || (done && done.at) || last.at,
+      requestedAt: req.at || (done && done.at) || list[0].at,
       decidedAt: (done || rej || {}).at || null,
-      status: done ? 'created' : rej ? 'rejected' : 'waiting for approval',
-      customer: facts.customer || (facts.phone ? facts.phone + (rej && rej.note === 'GST review' ? ' (GST not verified)' : '') : null),
+      status: done ? 'created' : rej ? 'rejected' : waivedOnly ? 'no GST OK — form not finished' : 'waiting for approval',
+      customer: facts.customer || (facts.phone ? facts.phone + (rej && rej.note === 'GST review' ? ' (GST not verified)' : waivedOnly ? ' (no GST)' : '') : null),
       phone: facts.phone || null,
       gst: facts.gst || null,
       businessType: facts.businessType || null,
@@ -339,15 +345,40 @@ function advanceOrders(events) {
     const last = list[list.length - 1];
     const booked = list.find((e) => e.event === 'booked');
     const declined = list.find((e) => e.event === 'declined');
+    // THE PURCHASE BOT'S STEPS (core/etaAsk) and the portal's refusal (16 Oct:
+    // 19 of 20 showed "waiting for customer" though purchase had answered
+    // "no vendor", and refused bookings were missing).
+    const askedPurchase = list.find((e) => e.event === 'asked purchase');
+    const noVendor = list.find((e) => e.event === 'no vendor');
+    const answered = list.find((e) => e.event === 'purchase answered');
+    const cancelled = list.find((e) => e.event === 'purchase cancelled');
+    const failed = [...list].reverse().find((e) => e.event === 'booking failed');
+    const end = booked || declined || noVendor || cancelled || failed || null;
+    const status = booked
+      ? 'booked'
+      : declined
+        ? 'declined'
+        : failed
+          ? 'refused by portal'
+          : noVendor
+            ? 'no vendor'
+            : cancelled
+              ? 'cancelled at purchase'
+              : answered
+                ? 'waiting for agent'
+                : askedPurchase
+                  ? 'waiting for purchase'
+                  : 'waiting for customer';
+    const first = list.find((e) => e.event === 'offered' || e.event === 'asked purchase') || list[0];
     out.push({
       id: list[0].id,
-      at: offered.at || list[0].at,
-      decidedAt: (booked || declined || {}).at || null,
-      status: booked ? 'booked' : declined ? 'declined' : 'waiting for customer',
+      at: first.at || list[0].at,
+      decidedAt: end ? end.at : null,
+      status,
       customer: last.customer || offered.customer || null,
-      offeredBy: offered.by || null,
-      offer: offered.detail || null,
-      result: (booked || declined || {}).detail || null,
+      offeredBy: first.by || null,
+      offer: first.detail || null,
+      result: end ? end.detail || null : answered ? answered.detail || null : null,
     });
   }
   return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
@@ -360,13 +391,19 @@ function expertQuestions(events) {
     const ans = list.find((e) => e.event === 'answered');
     const expired = list.find((e) => e.event === 'expired');
     const timedOut = list.find((e) => e.event === 'timed out');
+    const closed = list.find((e) => e.event === 'closed');
     const first = list[0];
     const ms = ans && asked.at ? new Date(ans.at) - new Date(asked.at) : null;
+    // A DAY WITH NO ANSWER IS NEVER ANSWERED — the bot's own rule
+    // (escalation: "a day is far longer than any helper takes"), which it only
+    // records when the next question comes in (16 Oct: 101 showed "waiting",
+    // the oldest from 6 Oct). A late answer still wins.
+    const stale = !ans && !expired && !closed && asked.at && Date.now() - new Date(asked.at).getTime() > 24 * 60 * 60 * 1000;
     out.push({
       id: first.id,
       requestedAt: asked.at || first.at,
       decidedAt: ans ? ans.at : null,
-      status: ans ? 'answered' : expired ? 'never answered' : timedOut ? 'waiting (customer told)' : 'waiting',
+      status: ans ? 'answered' : closed ? 'closed' : expired || stale ? 'never answered' : timedOut ? 'waiting (customer told)' : 'waiting',
       customer: first.customer || (first.phone ? '+' + first.phone : null),
       question: asked.part || first.part || null,
       reason: asked.reason || first.reason || null,
@@ -754,7 +791,7 @@ function build(archived = []) {
       payments: { total: p.length, settled: count(p, 'settled'), open: p.length - count(p, 'settled') },
       creditNotes: { total: cn.length, issued: count(cn, 'issued'), waiting: count(cn, 'waiting for approval') + count(cn, 'approved, waiting for accounts') + count(cn, 'waiting for accounts'), rejected: count(cn, 'rejected') },
       mrp: { total: mrp.length, fixed: count(mrp, 'fixed'), correct: count(mrp, 'already correct'), open: count(mrp, 'open') },
-      advance: { total: adv.length, booked: count(adv, 'booked'), waiting: count(adv, 'waiting for customer'), declined: count(adv, 'declined') },
+      advance: { total: adv.length, booked: count(adv, 'booked'), waiting: count(adv, 'waiting for customer') + count(adv, 'waiting for purchase') + count(adv, 'waiting for agent'), declined: count(adv, 'declined'), noVendor: count(adv, 'no vendor'), refused: count(adv, 'refused by portal') },
       experts: { total: ex.length, answered: count(ex, 'answered'), waiting: ex.length - count(ex, 'answered') - count(ex, 'never answered'), unanswered: count(ex, 'never answered') },
       cheques: { total: cq.length, punched: count(cq, 'order punched'), entered: cq.filter((x) => /^entered/.test(x.status) || x.status === 'order kept').length, withAccounts: count(cq, 'with accounts') },
       enquiries: { total: enq.length, noAgent: enq.filter((x) => !x.agentMapped).length, responded: enq.filter((x) => x.response).length, noResponse: enq.filter((x) => !x.response && x.status !== 'closed — converted').length, converted: count(enq, 'closed — converted') },

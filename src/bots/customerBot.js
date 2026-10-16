@@ -515,6 +515,7 @@ class CustomerBot {
     // delivered / read ticks, the two-hour check, the next-day reminder.
     if (this.transport.onStatus) this.transport.onStatus((s) => require('../core/enquiries').onStatus(s));
     require('../core/enquiries').backfill();
+    advanceOrders.backfillRefusals();
     require('../core/enquiries').start(this);
     // Discount rules waiting for the Super Admin on the portal: the agent is
     // told when one is approved (core/discountWatch).
@@ -8833,6 +8834,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     } catch (e) {
       const why = String((e && e.message) || e).slice(0, 200);
       store.log(this.key, `${o.orderId}: advance order refused by the portal: ${why}`);
+      // On the dashboard's Advance orders tab as refused (16 Oct: they were missing).
+      approvalLog.record({ kind: 'advance', id: o.orderId, event: 'booking failed', by: o.agentName || o.customerName || null, customer: o.customerName || null, detail: require('../core/portalWhy').portalWhy(e).en });
       await this.toApprovers(`⚠️ Advance order for ${o.customerName || chatId} (${o.orderId}) — the customer accepted ETA ${advanceOrders.pretty(o.etaDate)}, but the portal refused it: ${require('../core/portalWhy').portalWhy(e).en}.\nParts:\n${o.lines.map((l) => `• ${l.partNo} × ${l.qty}`).join('\n')}\nPlease book it on the portal by hand.`).catch(() => {});
       return { bookingFailed: true, offer: o };
     }

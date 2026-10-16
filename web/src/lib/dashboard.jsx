@@ -98,7 +98,7 @@ export function summaryOf(data, ranges) {
     payments: { settled: n(p, 'settled'), open: p.length - n(p, 'settled') },
     creditNotes: { issued: n(cn, 'issued'), waiting: n(cn, 'waiting for approval') + n(cn, 'approved, waiting for accounts') + n(cn, 'waiting for accounts'), rejected: n(cn, 'rejected') },
     mrp: { fixed: n(m, 'fixed'), correct: n(m, 'already correct'), open: n(m, 'open') },
-    advance: { booked: n(a, 'booked'), waiting: n(a, 'waiting for customer'), declined: n(a, 'declined') },
+    advance: { booked: n(a, 'booked'), waiting: n(a, 'waiting for customer') + n(a, 'waiting for purchase') + n(a, 'waiting for agent'), declined: n(a, 'declined'), noVendor: n(a, 'no vendor'), refused: n(a, 'refused by portal') },
     experts: { answered: n(x, 'answered'), waiting: n(x, 'waiting') + n(x, 'waiting (customer told)'), unanswered: n(x, 'never answered') },
     cheques: { punched: n(q, 'order punched'), entered: q.filter((y) => /^entered/.test(y.status) || y.status === 'order kept').length, withAccounts: n(q, 'with accounts') },
     reports: { sent: n(r, 'sent') + n(r, 'delivered late'), missed: n(r, 'not delivered') + n(r, 'failed'), waiting: n(r, 'waiting for them to write') },
@@ -244,7 +244,7 @@ export function Details({ pairs, children }) {
 
 export const TABS = {
   customers: {
-    label: 'Customers', statuses: ['created', 'waiting for approval', 'rejected'],
+    label: 'Customers', statuses: ['created', 'waiting for approval', 'rejected', 'no GST OK — form not finished'],
     cols: ['Requested', 'Customer', 'WhatsApp', 'Status (bot)', 'On the portal', 'Tez ERP', 'Opened by', 'Approved / rejected by', 'Home branch'],
     row: (c) => [
       <Done iso={c.requestedAt} />,
@@ -390,13 +390,13 @@ export const TABS = {
     detail: (m) => <Details pairs={[['They said', m.said], ['Closed', when(m.decidedAt)], ['New MRP read from the portal', when(m.mrpReadAt)], ['Remark', m.remark]]} />,
   },
   advance: {
-    label: 'Advance orders', statuses: ['waiting for customer', 'booked', 'declined'],
+    label: 'Advance orders', statuses: ['waiting for customer', 'waiting for purchase', 'waiting for agent', 'booked', 'declined', 'no vendor', 'refused by portal', 'cancelled at purchase'],
     cols: ['Offered', 'Order', 'Customer', 'Offered by', 'Parts / ETA', 'Status', 'Result', 'Booked / declined'],
     row: (a) => [<Done iso={a.at} />, <span className="whitespace-nowrap font-mono text-xs">{a.id}</span>, <B>{a.customer}</B>, <T v={a.offeredBy} />, <T v={a.offer} />, <Status s={a.status} />, <T v={a.result} />, <Done iso={a.decidedAt} />],
     detail: (a) => <Details pairs={[['Decided', when(a.decidedAt)]]} />,
   },
   experts: {
-    label: 'Expert questions', statuses: ['waiting', 'waiting (customer told)', 'answered', 'never answered'],
+    label: 'Expert questions', statuses: ['waiting', 'waiting (customer told)', 'answered', 'never answered', 'closed'],
     cols: ['Asked', 'Question', 'Customer', 'About', 'Asked to', 'Status', 'Answered by', 'Answer', 'Answered', 'Took'],
     row: (x) => [
       <Done iso={x.requestedAt} />,

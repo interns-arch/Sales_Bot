@@ -214,4 +214,39 @@ const bookedText = (o, so, t) =>
     `✅ Advance mein book ho gaya — order no. ${so}.\n${o.lines.map((l) => `• ${l.partNo} × ${l.qty}`).join('\n')}\n\n*${pretty(o.etaDate)}* tak aane ki ummeed hai. Aate hi aapko bhej denge. Shukriya!`,
   );
 
-module.exports = { offer, pending, readReply, accept, decline, notPunched, withEta, offerText, bookedText, pretty, YES, NO, _offers: offers };
+// THE PORTAL'S REFUSALS BEFORE THEY WERE RECORDED (16 Oct): read once from the
+// "⚠️ Advance order for … the portal refused it" messages the Sales Heads got,
+// so the dashboard's Advance orders tab shows them. -> how many.
+function backfillRefusals() {
+  const st = store.load();
+  if (st.advanceRefusalsBackfilled) return 0;
+  const done = new Set();
+  let n = 0;
+  try {
+    const fs = require('fs');
+    const file = require('path').join(config.sharedDir, 'chats.jsonl');
+    const lines = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n') : [];
+    for (const line of lines) {
+      if (!line.includes('the portal refused it')) continue;
+      let r;
+      try {
+        r = JSON.parse(line);
+      } catch (_) {
+        continue;
+      }
+      const m = String(r.text || '').match(/Advance order for (.+?) \((ORD-[A-Z0-9]+)[,)][\s\S]*?portal refused it: ([\s\S]*?)\nParts:/);
+      if (!m || r.dir !== 'out' || done.has(m[2])) continue;
+      done.add(m[2]);
+      require('./approvalLog').record({ at: r.at, kind: 'advance', id: m[2], event: 'booking failed', by: null, customer: m[1], detail: require('./portalWhy').portalWhy(m[3]).en, backfilled: true });
+      n++;
+    }
+  } catch (e) {
+    store.log('advance', 'refusal backfill failed: ' + String((e && e.message) || e).slice(0, 100));
+  }
+  st.advanceRefusalsBackfilled = true;
+  store.save();
+  if (n) store.log('advance', `backfilled ${n} portal refusal(s) from the chat log`);
+  return n;
+}
+
+module.exports = { offer, pending, readReply, accept, decline, notPunched, withEta, offerText, bookedText, pretty, backfillRefusals, YES, NO, _offers: offers };

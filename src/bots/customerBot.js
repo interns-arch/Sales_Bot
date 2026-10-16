@@ -8896,6 +8896,11 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     if (m.isGroup) return false;
     const agentPick = require('../core/agentPick');
     if (!agentPick.get(m.chatId)) return false;
+    // AN OPEN ACCOUNT FORM OR DISCOUNT SETUP COMES FIRST (16 Oct, live: Ronak's
+    // PIN "110026" for Bhupendra Motors was read as a pick for Gautam Moters'
+    // parts list from three hours before, and the form stalled). The list
+    // stays open and is answered once the form is done.
+    if (customerCreate.pending(m.chatId) || discountSetup.pending(m.chatId)) return false;
     const r = agentPick.answer(m.chatId, m.body);
     if (!r) return false;
     if (!r.done) return reply(t(`Noted. Still waiting for: ${r.left.join(', ')}.`, `Noted. Abhi baaki: ${r.left.join(', ')}.`));

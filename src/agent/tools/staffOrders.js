@@ -850,7 +850,9 @@ const newAccount = tool(
     const chatId = chatOf(config);
     if (!chatId || !bot) return JSON.stringify({ error: 'no chat to open an account in' });
     const customerCreate = require('../../core/customerCreate');
-    const facts = (en) => en;
+    // The form's words go to the agent as they are (16 Oct), so in his language —
+    // English-only here sent "Noted — no GST. Let us fill…" into a Hinglish chat.
+    const facts = t(chatId);
     if (action === 'cancel') {
       customerCreate.cancel(chatId);
       return JSON.stringify({ cancelled: true });

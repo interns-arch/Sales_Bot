@@ -217,19 +217,21 @@ function whichFor(m, lastOurs) {
   const from = norm(m.from);
   const mine = [...open.entries()].map(([id, e]) => ({ ...e, id })).filter((e) => e.holderPhone === from && e.stage !== 'done');
   const btn = String(m.buttonId || '').match(/^ENQ_(TAKE|PASS)\s+(ENQ-\d+)$/i);
-  if (btn) return { e: mine.find((e) => e.id === btn[2].toUpperCase()) || null, button: btn[1].toUpperCase() };
+  if (btn) return { e: mine.find((e) => e.id === btn[2].toUpperCase()) || null, button: btn[1].toUpperCase(), tied: true };
   const swiped = m.contextId ? byMsg.get(m.contextId) : null;
-  if (swiped) return { e: mine.find((e) => e.id === swiped.ref) || null };
+  if (swiped) return { e: mine.find((e) => e.id === swiped.ref) || null, tied: true };
   const named = String(m.body || '').match(/\bENQ[\s-]?(\d{1,6})\b/i);
-  if (named) return { e: mine.find((e) => e.id === 'ENQ-' + named[1].padStart(4, '0')) || null };
+  if (named) return { e: mine.find((e) => e.id === 'ENQ-' + named[1].padStart(4, '0')) || null, tied: true };
   if (lastOurs) {
     const hit = byMsg.get(lastOurs);
-    if (hit) return { e: mine.find((e) => e.id === hit.ref && ['asked', 'passing'].includes(e.stage)) || null };
+    if (hit) return { e: mine.find((e) => e.id === hit.ref && ['asked', 'passing'].includes(e.stage)) || null, tied: true };
   }
-  // A bare reply soon after the bot last wrote to him about one enquiry (its
-  // question, or "Kisko dena hai?", which goes as an ordinary reply): that one.
-  const recent = mine.filter((e) => e.touchAt && Date.now() - e.touchAt < TOUCH_MS && ['sent', 'accepted', 'asked', 'passing'].includes(e.stage));
-  if (recent.length === 1) return { e: recent[0] };
+  // A bare reply soon after the bot asked him something about one enquiry —
+  // "Kya hua?" or "Kisko dena hai?" — ONLY then, never after he has just taken
+  // it (16 Oct, live: Ronak took ENQ-0003, and his "hello", "hiii" and
+  // "Gautam Motor" were each answered with the enquiry again).
+  const recent = mine.filter((e) => e.touchAt && Date.now() - e.touchAt < TOUCH_MS && ['asked', 'passing'].includes(e.stage));
+  if (recent.length === 1) return { e: recent[0], tied: false };
   return { e: null };
 }
 const TOUCH_MS = 30 * 60 * 1000;
@@ -241,10 +243,12 @@ const READ_STEP =
 // THE AGENT'S REPLY. -> true when it was about an enquiry and has been answered.
 async function agentReply(bot, m, reply, { lastOurs } = {}) {
   if (!open.size) return false;
-  const { e: found, button } = whichFor(m, lastOurs);
+  const { e: found, button, tied } = whichFor(m, lastOurs);
   if (!found) return false;
   const e = found;
   const said = String(m.body || '').trim();
+  // A greeting is never an answer here: "hi" starts fresh, as everywhere.
+  if (!button && /^\s*(hi+|hello+|hey+|hii+|namaste|good\s*(morning|evening|afternoon))\s*[!.]*\s*$/i.test(said)) return false;
   const who = require('./staffDirectory').whoIsSync(m.from).name || e.holderName;
   // Every answer here is a fresh "last spoke about this enquiry".
   const told = reply;
@@ -261,6 +265,8 @@ async function agentReply(bot, m, reply, { lastOurs } = {}) {
     const low = said.toLowerCase();
     const hits = pickN && e.passList ? [people.find((x) => x.phone === e.passList[Number(pickN[1]) - 1])].filter(Boolean) : people.filter((x) => low && (x.name.toLowerCase().includes(low) || low.includes(x.name.toLowerCase().split(' ')[0])));
     if (hits.length !== 1) {
+      // Not swiped onto it and not a name: something else, answered elsewhere.
+      if (!tied) return false;
       e.passList = people.slice(0, 15).map((x) => x.phone);
       open.set(e.id, e);
       await reply(`Kisko dena hai? Number bhejiye:\n${people.slice(0, 15).map((x, i) => `${i + 1}. ${x.name}`).join('\n')}`);
@@ -291,6 +297,9 @@ async function agentReply(bot, m, reply, { lastOurs } = {}) {
       .catch(() => null);
     if (read && read.intent === 'new') return false;
     if (read && read.intent === 'answer') choice = String(read.value).trim().toLowerCase();
+    // Not tied to the enquiry: only an outcome to "Kya hua?" is taken; anything
+    // else is his own message and goes on to be answered.
+    if (!tied && !OUTCOMES[Number(choice)]) return false;
     if (!choice) {
       await reply(e.stage === 'asked' ? outcomeQuestion(e) : `${e.id} — aap lenge, ya kisi aur ko dena hai? ("le liya" / "kisi aur ko do")`);
       return true;

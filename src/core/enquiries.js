@@ -5,10 +5,9 @@
 // he confirmed from the previews that day).
 //
 //   1. ask_my_agent sends it as ENQ-0001 to the customer's agent — or Ronak
-//      when none is mapped — with two buttons: "Main le raha hoon" /
-//      "Kisi aur ko do".
-//   2. Taking it is confirmed; passing it asks to whom, and that agent gets it
-//      with the same buttons.
+//      when none is mapped — with one button, "Main le raha hoon" ("Kisi aur
+//      ko do" was taken away the same day, founder).
+//   2. Taking it is confirmed.
 //   3. Two hours on (in working hours) the holder is asked "Customer se baat
 //      hui? Kya hua?" with five answers; he can also write it on his own,
 //      swiped onto the enquiry or naming ENQ-0001.
@@ -92,7 +91,6 @@ const takeButtons = (id) => ({
   short: `${id} — aap lenge?`,
   list: [
     { id: `ENQ_TAKE ${id}`, title: 'Main le raha hoon' },
-    { id: `ENQ_PASS ${id}`, title: 'Kisi aur ko do' },
   ],
 });
 
@@ -153,13 +151,6 @@ function onStatus({ id, status, at }) {
   const seen = approvalLog.forId(hit.ref).some((x) => x.event === status && x.msgId === id);
   if (seen) return;
   approvalLog.record({ kind: 'enquiry', id: hit.ref, event: status, msgId: id, customer: e.customer || null, ...(at ? { whatsappAt: at } : {}) });
-}
-
-// The sales team by name, for "Kisi aur ko do".
-function team() {
-  const dir = require('./staffDirectory');
-  const phones = [...new Set([...(config.salesTeamNumbers || []), ...Object.keys((config.creation && config.creation.team) || {})].map(norm))];
-  return phones.map((p) => ({ phone: p, name: dir.whoIsSync(p).name })).filter((x) => x.name);
 }
 
 function outcomeQuestion(e) {
@@ -224,20 +215,20 @@ function whichFor(m, lastOurs) {
   if (named) return { e: mine.find((e) => e.id === 'ENQ-' + named[1].padStart(4, '0')) || null, tied: true };
   if (lastOurs) {
     const hit = byMsg.get(lastOurs);
-    if (hit) return { e: mine.find((e) => e.id === hit.ref && ['asked', 'passing'].includes(e.stage)) || null, tied: true };
+    if (hit) return { e: mine.find((e) => e.id === hit.ref && e.stage === 'asked') || null, tied: true };
   }
   // A bare reply soon after the bot asked him something about one enquiry —
   // "Kya hua?" or "Kisko dena hai?" — ONLY then, never after he has just taken
   // it (16 Oct, live: Ronak took ENQ-0003, and his "hello", "hiii" and
   // "Gautam Motor" were each answered with the enquiry again).
-  const recent = mine.filter((e) => e.touchAt && Date.now() - e.touchAt < TOUCH_MS && ['asked', 'passing'].includes(e.stage));
+  const recent = mine.filter((e) => e.touchAt && Date.now() - e.touchAt < TOUCH_MS && e.stage === 'asked');
   if (recent.length === 1) return { e: recent[0], tied: false };
   return { e: null };
 }
 const TOUCH_MS = 30 * 60 * 1000;
 
 const READ_STEP =
-  'Their answer about a customer enquiry they were sent. value: "take" if they are taking it ("le liya", "ok", "main dekh leta hoon"); "pass" if someone else should; ' +
+  'Their answer about a customer enquiry they were sent. value: "take" if they are taking it ("le liya", "ok", "main dekh leta hoon"); ' +
   'or the outcome after talking to the customer as its number — 1 talked, will order; 2 talked, only asked the rate; 3 talked, wants an account opened; 4 could not reach / no answer; 5 not interested.';
 
 // THE AGENT'S REPLY. -> true when it was about an enquiry and has been answered.
@@ -258,35 +249,14 @@ async function agentReply(bot, m, reply, { lastOurs } = {}) {
     return told(x);
   };
 
-  // "Kisko dena hai?" — a name from the sales team.
-  if (e.stage === 'passing' && !button) {
-    const people = team().filter((x) => x.phone !== e.holderPhone);
-    const pickN = /^\s*(\d{1,2})\s*$/.exec(said);
-    const low = said.toLowerCase();
-    const hits = pickN && e.passList ? [people.find((x) => x.phone === e.passList[Number(pickN[1]) - 1])].filter(Boolean) : people.filter((x) => low && (x.name.toLowerCase().includes(low) || low.includes(x.name.toLowerCase().split(' ')[0])));
-    if (hits.length !== 1) {
-      // Not swiped onto it and not a name: something else, answered elsewhere.
-      if (!tied) return false;
-      e.passList = people.slice(0, 15).map((x) => x.phone);
-      open.set(e.id, e);
-      await reply(`Kisko dena hai? Number bhejiye:\n${people.slice(0, 15).map((x, i) => `${i + 1}. ${x.name}`).join('\n')}`);
-      return true;
-    }
-    const to = hits[0];
-    record(e, 'passed', { by: who, to: to.name, toPhone: to.phone });
-    Object.assign(e, { holderName: to.name, holderPhone: to.phone, stage: 'sent', sentAt: Date.now(), askAt: askTimeFor(Date.now()) });
-    delete e.passList;
-    open.set(e.id, e);
-    const text = `📩 *Customer enquiry* — ${e.id} (${who} ne aapko diya)\n${e.customer || 'New number'} (${pretty(e.phone)})\nEnquiry: *${e.about}*${e.words ? ' — "' + e.words + '"' : ''}\n\nKripya customer se baat kar lijiye.`;
-    const id = await send(bot, to.phone, text, takeButtons(e.id)).catch(() => null);
-    if (id) byMsg.set(id, { ref: e.id, at: Date.now() });
-    record(e, 'sent', { about: e.about, words: e.words, agent: e.agentName, sentTo: to.name, sentToPhone: to.phone, passedBy: who, msgId: id, text });
-    await reply(`✅ ${e.id} ${to.name} ko bhej diya. Unke accept karne pe bata dunga.`);
+  // What the reply means: a button says it; words are read by the model.
+  // A "Kisi aur ko do" tapped on an enquiry sent before that option was taken
+  // away (founder, 16 Oct): it stays with him.
+  if (button === 'PASS') {
+    await reply(`${e.id} aapke naam hi rahegi — customer se baat karke yahin bata dijiye kya hua.`);
     return true;
   }
-
-  // What the reply means: a button says it; words are read by the model.
-  let choice = button === 'TAKE' ? 'take' : button === 'PASS' ? 'pass' : null;
+  let choice = button === 'TAKE' ? 'take' : null;
   if (!choice) {
     const n = /^\s*([1-5])\b/.exec(said);
     if (n && e.stage === 'asked') choice = n[1];
@@ -301,7 +271,7 @@ async function agentReply(bot, m, reply, { lastOurs } = {}) {
     // else is his own message and goes on to be answered.
     if (!tied && !OUTCOMES[Number(choice)]) return false;
     if (!choice) {
-      await reply(e.stage === 'asked' ? outcomeQuestion(e) : `${e.id} — aap lenge, ya kisi aur ko dena hai? ("le liya" / "kisi aur ko do")`);
+      await reply(e.stage === 'asked' ? outcomeQuestion(e) : `${e.id} — aap lenge? ("le liya")`);
       return true;
     }
   }
@@ -313,14 +283,6 @@ async function agentReply(bot, m, reply, { lastOurs } = {}) {
       record(e, 'accepted', { by: who });
     }
     await reply(`✅ ${e.id} aapke naam — ${pretty(e.phone)}${e.words ? ' (' + e.words + ')' : ''}.\nCustomer se baat karke yahin bata dijiye kya hua. 2 ghante mein main ek baar pooch lunga.`);
-    return true;
-  }
-  if (choice === 'pass') {
-    e.stage = 'passing';
-    const people = team().filter((x) => x.phone !== e.holderPhone);
-    e.passList = people.slice(0, 15).map((x) => x.phone);
-    open.set(e.id, e);
-    await reply('Kisko dena hai? Agent ka naam bhejiye (jaise Jagdish, Alam).');
     return true;
   }
   const o = OUTCOMES[Number(choice)];

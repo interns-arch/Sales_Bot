@@ -277,6 +277,61 @@ function mrpReports(events) {
   return out.sort((a, b) => String(b.requestedAt).localeCompare(String(a.requestedAt)));
 }
 
+// CUSTOMER ENQUIRIES (core/enquiries; founder, 16 Oct): who it went to, the
+// WhatsApp ticks, the agent's answer, and what the customer did after — wrote
+// again, or an account / order on that number.
+function enquiries(events, customers = [], orderRows = []) {
+  const out = [];
+  const ten = (p) => String(p || '').replace(/\D/g, '').slice(-10);
+  for (const [, list] of grouped(events.filter((e) => e.kind === 'enquiry'))) {
+    const sends = list.filter((e) => e.event === 'sent');
+    const first = sends[0] || list[0];
+    const last = sends[sends.length - 1] || first;
+    const delivered = list.find((e) => e.event === 'delivered');
+    const read = list.find((e) => e.event === 'read');
+    const accepted = list.find((e) => e.event === 'accepted');
+    const outcome = [...list].reverse().find((e) => e.event === 'outcome');
+    const asked = list.filter((e) => e.event === 'asked' || e.event === 'reminded');
+    const wrote = list.filter((e) => e.event === 'customer wrote');
+    const closed = list.find((e) => e.event === 'closed');
+    const sentAt = first.at;
+    // AFTER: an account opened on that number, or an order on that account.
+    const acct = customers.find((c) => c.status === 'created' && ten(c.phone) && ten(c.phone) === ten(first.phone) && String(c.decidedAt || '') > String(sentAt));
+    const order = orderRows.find((o) => o.status === 'placed' && String(o.at || '') > String(sentAt) && ((first.accountId && Number(o.customerId) === Number(first.accountId)) || (acct && o.customer === acct.customer)));
+    const status = order || acct ? 'closed — converted' : outcome ? outcome.status || outcome.outcome : closed ? closed.result : accepted ? 'accepted' : 'sent';
+    out.push({
+      id: first.id,
+      requestedAt: sentAt,
+      decidedAt: (outcome || closed || {}).at || null,
+      status,
+      customer: first.customer || 'New number',
+      phone: first.phone || null,
+      account: first.accountId || null,
+      about: first.about || null,
+      words: first.words || null,
+      agent: first.agent || null,
+      agentMapped: Boolean(first.agent),
+      sentTo: last.sentTo || null,
+      sentToPhone: last.sentToPhone || null,
+      passedBy: last.passedBy || null,
+      deliveredAt: delivered ? delivered.whatsappAt || delivered.at : null,
+      readAt: read ? read.whatsappAt || read.at : null,
+      acceptedBy: accepted ? accepted.by : null,
+      acceptedAt: accepted ? accepted.at : null,
+      askedAt: asked.length ? asked[asked.length - 1].at : null,
+      response: outcome ? outcome.status || outcome.outcome : null,
+      responseBy: outcome ? outcome.by : null,
+      note: outcome ? outcome.note || null : null,
+      customerWroteAt: wrote.length ? wrote[wrote.length - 1].at : null,
+      customerWrote: wrote.length ? wrote[wrote.length - 1].text : null,
+      after: order ? `ordered (SO ${order.portalOrder || order.id})` : acct ? `account opened (${acct.customer})` : wrote.length ? 'wrote again' : null,
+      message: first.text || null,
+      steps: list.map((e) => ({ at: e.at, step: e.event, who: e.by || e.sentTo || e.to || (e.event === 'delivered' || e.event === 'read' ? 'WhatsApp' : null), note: e.event === 'customer wrote' ? e.text || null : e.note || e.outcome || e.result || (e.passedBy ? 'passed on by ' + e.passedBy : e.event === 'passed' ? 'to ' + e.to : null) })),
+    });
+  }
+  return out.sort((a, b) => String(b.requestedAt).localeCompare(String(a.requestedAt)));
+}
+
 function advanceOrders(events) {
   const out = [];
   for (const [, list] of grouped(events.filter((e) => e.kind === 'advance'))) {
@@ -680,6 +735,7 @@ function build(archived = []) {
   const ex = expertQuestions(events);
   const rp = reports(events);
   const cq = cheques(events);
+  const enq = enquiries(events, c, o);
   const count = (list, s) => list.filter((x) => x.status === s).length;
   return {
     at: new Date().toISOString(),
@@ -701,6 +757,7 @@ function build(archived = []) {
       advance: { total: adv.length, booked: count(adv, 'booked'), waiting: count(adv, 'waiting for customer'), declined: count(adv, 'declined') },
       experts: { total: ex.length, answered: count(ex, 'answered'), waiting: ex.length - count(ex, 'answered') - count(ex, 'never answered'), unanswered: count(ex, 'never answered') },
       cheques: { total: cq.length, punched: count(cq, 'order punched'), entered: cq.filter((x) => /^entered/.test(x.status) || x.status === 'order kept').length, withAccounts: count(cq, 'with accounts') },
+      enquiries: { total: enq.length, noAgent: enq.filter((x) => !x.agentMapped).length, responded: enq.filter((x) => x.response).length, noResponse: enq.filter((x) => !x.response && x.status !== 'closed — converted').length, converted: count(enq, 'closed — converted') },
       reports: { total: rp.length, sent: count(rp, 'sent') + count(rp, 'delivered late'), missed: count(rp, 'not delivered') + count(rp, 'failed'), waiting: count(rp, 'waiting for them to write') },
     },
     customers: c,
@@ -713,6 +770,7 @@ function build(archived = []) {
     experts: ex,
     reports: rp,
     cheques: cq,
+    enquiries: enq,
   };
 }
 

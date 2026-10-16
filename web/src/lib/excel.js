@@ -23,6 +23,7 @@ const EMPTY = {
   mrp: ['id', 'requestedAt', 'decidedAt', 'status', 'part', 'reportedBy', 'said', 'oldMrp', 'newMrp', 'change', 'remark', 'closedBy', 'mrpReadAt'],
   advance: ['id', 'at', 'decidedAt', 'status', 'customer', 'offeredBy', 'offer', 'result'],
   experts: ['id', 'requestedAt', 'decidedAt', 'status', 'customer', 'question', 'reason', 'askedTo', 'answeredBy', 'answer', 'minutes'],
+  enquiries: ['id', 'requestedAt', 'status', 'customer', 'phone', 'account', 'about', 'words', 'agent', 'sentTo', 'sentToPhone', 'passedBy', 'deliveredAt', 'readAt', 'acceptedBy', 'acceptedAt', 'askedAt', 'response', 'responseBy', 'decidedAt', 'note', 'customerWrote', 'customerWroteAt', 'after'],
   reports: ['at', 'report', 'day', 'to', 'phone', 'status', 'detail', 'note'],
   cheques: ['id', 'at', 'status', 'customer', 'phone', 'agent', 'dueAtSend', 'amount', 'cheque', 'enteredBy', 'enteredAt', 'dueAfter', 'orders', 'punchedBy', 'punchedAt', 'result', 'steps'],
 };

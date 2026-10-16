@@ -120,6 +120,11 @@ class CloudTransport {
     (this.failHandlers = this.failHandlers || []).push(fn);
   }
 
+  // Every status WhatsApp reports for our messages: fn({ id, to, status, at }).
+  onStatus(fn) {
+    (this.statusHandlers = this.statusHandlers || []).push(fn);
+  }
+
   async _post(path, body) {
     const res = await fetch(`${GRAPH}/${path}`, {
       // A send that hangs holds the chat's queue (QA review, 7 Oct).
@@ -480,6 +485,10 @@ They were told the team will reply — please check their chat.`).catch(() => {}
             })
             .join(', ');
           const errs = (value.errors || []).map((e) => e.title || e.message).join('; ');
+          // Every tick, for whoever follows a message (core/enquiries: delivered / read).
+          for (const s of value.statuses || []) {
+            for (const fn of this.statusHandlers || []) Promise.resolve().then(() => fn({ id: s.id, to: s.recipient_id, status: s.status, at: s.timestamp ? new Date(Number(s.timestamp) * 1000).toISOString() : null })).catch(() => {});
+          }
           for (const s of value.statuses || []) {
             if (s.status !== 'failed' || !(this.failHandlers || []).length) continue;
             const e0 = (s.errors || [])[0] || {};

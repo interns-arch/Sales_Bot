@@ -15,6 +15,7 @@ export const DATE_BY = {
   experts: [['requestedAt', 'Asked'], ['decidedAt', 'Answered']],
   reports: [['at', 'Sent']],
   cheques: [['at', 'Sent by agent'], ['enteredAt', 'PDC entered'], ['punchedAt', 'Order punched']],
+  enquiries: [['requestedAt', 'Sent'], ['decidedAt', 'Answered']],
 };
 export const blankRange = (which) => ({ range: 'all', from: '', to: '', by: DATE_BY[which][0][0] });
 export const PRESETS = [
@@ -101,6 +102,10 @@ export function summaryOf(data, ranges) {
     experts: { answered: n(x, 'answered'), waiting: n(x, 'waiting') + n(x, 'waiting (customer told)'), unanswered: n(x, 'never answered') },
     cheques: { punched: n(q, 'order punched'), entered: q.filter((y) => /^entered/.test(y.status) || y.status === 'order kept').length, withAccounts: n(q, 'with accounts') },
     reports: { sent: n(r, 'sent') + n(r, 'delivered late'), missed: n(r, 'not delivered') + n(r, 'failed'), waiting: n(r, 'waiting for them to write') },
+    enquiries: (() => {
+      const e = R('enquiries');
+      return { total: e.length, noAgent: e.filter((y) => !y.agentMapped).length, responded: e.filter((y) => y.response).length, noResponse: e.filter((y) => !y.response && y.status !== 'closed — converted').length, converted: n(e, 'closed — converted') };
+    })(),
   };
 }
 
@@ -441,5 +446,37 @@ export const TABS = {
       <span className="line-clamp-3 max-w-[360px]">{r.detail || ''}</span>,
     ],
     detail: (r) => <Details pairs={[['Summary', r.detail], ['Delivered late', when(r.deliveredLateAt)], ['Note', r.note]]} />,
+  },
+  // CUSTOMER ENQUIRIES (founder, 16 Oct): the customer's agent, who the
+  // message went to, WhatsApp's ticks, the agent's answer, the customer after.
+  enquiries: {
+    label: 'Enquiries', statuses: ['sent', 'accepted', 'talked — will order', 'talked — rate only', 'talked — wants account', 'not reached', 'not interested', 'closed — converted'],
+    cols: ['When', 'Customer', 'Enquiry', 'Agent', 'Sent to', 'WhatsApp', 'Response', 'Customer after'],
+    row: (x) => [
+      <><Done iso={x.requestedAt} /><Sub><span className="font-mono">{x.id}</span></Sub></>,
+      <><B>{x.customer}</B><Sub>+{x.phone}</Sub><Sub>{x.account ? 'account ' + x.account : 'no account'}</Sub></>,
+      <><B>{x.about}</B>{x.words ? <Sub>"{x.words}"</Sub> : null}</>,
+      x.agentMapped ? <T v={x.agent} /> : <Badge variant="wait">none mapped</Badge>,
+      <><T v={x.sentTo} /><Sub>{x.passedBy ? 'passed on by ' + x.passedBy : x.agentMapped ? 'own agent' : 'fallback'}</Sub></>,
+      x.readAt ? <Badge variant="ok">read {when(x.readAt)}</Badge> : x.deliveredAt ? <Badge variant="info">delivered {when(x.deliveredAt)}</Badge> : <Dash />,
+      x.response ? (
+        <><Status s={x.response} /><Sub>{x.responseBy} {when(x.decidedAt)}</Sub>{x.note ? <Sub>"{x.note}"</Sub> : null}</>
+      ) : x.acceptedBy ? (
+        <><Badge variant="info">accepted by {x.acceptedBy}</Badge>{x.askedAt ? <Sub>asked {when(x.askedAt)}</Sub> : null}</>
+      ) : (
+        <><Badge variant="bad">none yet</Badge>{x.askedAt ? <Sub>asked {when(x.askedAt)}</Sub> : null}</>
+      ),
+      x.after ? <>{x.after}{x.customerWroteAt ? <Sub>{when(x.customerWroteAt)}</Sub> : null}</> : <span className="text-muted-foreground">no message</span>,
+    ],
+    detail: (x) => (
+      <Details
+        pairs={[
+          ['Customer phone', x.phone], ['Account', x.account], ['Agent (portal)', x.agent || 'none mapped'], ['Sent to', x.sentTo], ['Sent to phone', x.sentToPhone],
+          ['Delivered', when(x.deliveredAt)], ['Read', when(x.readAt)], ['Accepted', x.acceptedBy ? x.acceptedBy + ' · ' + when(x.acceptedAt) : null], ['Agent note', x.note], ['Customer last wrote', x.customerWrote], ['Message sent', x.message],
+        ]}
+      >
+        <Steps steps={x.steps} />
+      </Details>
+    ),
   },
 };

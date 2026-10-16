@@ -29,23 +29,20 @@ const askMyAgent = tool(
       const row = await require('../../integrations/dealerPortal').account(customer.buyerId).catch(() => null);
       if (row) card = await require('../../core/salesOrder').customerCard({ ...row, id: customer.buyerId }, (en, hi) => hi).catch(() => null);
     }
-    const text = [
-      `📩 *Customer enquiry* — ${(customer && customer.name) || 'New number'} (+${phone})`,
-      `Enquiry: *${ABOUT[about] || ABOUT.other}*${theirWords ? ' — "' + String(theirWords).slice(0, 300) + '"' : ''}`,
-      own && own.phone ? null : '⚠️ Is customer pe koi agent mapped nahi hai — isliye aapko bheja gaya hai.',
-      '',
-      card || (customer ? `*${customer.name}*` : 'Account abhi nahi hai.'),
-      '',
-      'Kripya customer se baat kar lijiye.',
-    ]
-      .filter((x) => x !== null)
-      .join('\n');
     try {
-      const chat = store.normPhone(to.phone) + '@cloud';
-      await require('../../core/escalation').ensureWindow(bot.transport, to.phone, 'Customer enquiry — details follow', (customer && customer.name) || phone).catch(() => {});
-      const id = await bot.transport.sendToChat(chat, text);
-      if (bot.recordOutgoing) bot.recordOutgoing(chat, id, text);
-      store.log('agent', `${phone}: ${about} enquiry sent to ${to.name} (${to.phone})${own ? '' : ' — no agent mapped'}`);
+      // ENQ-…, followed to the end (core/enquiries; founder, 16 Oct).
+      const { id: ref } = await require('../../core/enquiries').create(bot, {
+        phone,
+        customer: customer && customer.name,
+        accountId: customer && customer.buyerId,
+        about,
+        aboutLabel: ABOUT[about] || ABOUT.other,
+        words: theirWords ? String(theirWords).slice(0, 300) : null,
+        agent: own && own.phone ? own : null,
+        to,
+        card,
+      });
+      store.log('agent', `${phone}: ${about} enquiry ${ref} sent to ${to.name} (${to.phone})${own ? '' : ' — no agent mapped'}`);
       return JSON.stringify({ sent: true, to: to.name, note: `Sent to our sales person ${to.name}, who will speak to them. Tell them so warmly in one line, by name: "${to.name} ji aapse jaldi baat karenge". Never quote a discount or rate yourself.` });
     } catch (e) {
       store.log('agent', `${phone}: enquiry not sent: ` + String((e && e.message) || e).slice(0, 80));

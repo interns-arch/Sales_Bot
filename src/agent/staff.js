@@ -452,7 +452,7 @@ function takes(bot, m) {
   // file — and he was told no such customer exists).
   if (pickFromList(m.chatId, body)) return false;
   // An approval, or a command naming a request: the desk decides it at once.
-  if (/\b(ORD|DSC|WA|SO)-[A-Z0-9]{3,}\b/i.test(body)) return false;
+  if (/\b(ORD|DSC|WA|SO|ENQ)-[A-Z0-9]{3,}\b/i.test(body)) return false;
   const cc = require('../core/customerCreate');
   if (cc.isApprover(p) && APPROVAL_WORDS.test(body)) return false;
   return true;

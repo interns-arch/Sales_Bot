@@ -511,6 +511,11 @@ class CustomerBot {
     this.transport.onMessage((m) => require('../pipeline/shadow').around(this, m, () => this.handleMessage(m)));
     // An approval WhatsApp would not deliver is reported (core/deliveryWatch).
     if (this.transport.onDeliveryFailed) this.transport.onDeliveryFailed((info) => deliveryWatch.onFailed(this, info));
+    // CUSTOMER ENQUIRIES, followed to the end (core/enquiries): WhatsApp's
+    // delivered / read ticks, the two-hour check, the next-day reminder.
+    if (this.transport.onStatus) this.transport.onStatus((s) => require('../core/enquiries').onStatus(s));
+    require('../core/enquiries').backfill();
+    require('../core/enquiries').start(this);
     // Discount rules waiting for the Super Admin on the portal: the agent is
     // told when one is approved (core/discountWatch).
     require('../core/discountWatch').start(this);
@@ -691,6 +696,8 @@ class CustomerBot {
     // They wrote, so their 24h window is open: an approval sent to them in
     // the next day goes as plain text, with no template in front of it.
     if (!m.isGroup && !viaAgent) escalation.noteInbound(m.from);
+    // A customer with an enquiry out writing again: noted, and their agent told.
+    if (!m.isGroup && !viaAgent && !require('../core/staffDirectory').whoIsSync(m.from).staff) require('../core/enquiries').customerWrote(this, m).catch(() => {});
     // An approver writing opens their window: whatever never reached them goes
     // now, before their message is read (their "OK WA-…" can then follow).
     if (!m.isGroup && !viaAgent) await this.resendUndelivered(m).catch(() => 0);
@@ -809,6 +816,11 @@ class CustomerBot {
 
     // A yes/no to an ETA offer (core/advanceOrders) - customer or salesman -
     // is taken before anything else reads it.
+    // AN AGENT'S ANSWER ON A CUSTOMER ENQUIRY (core/enquiries): "Main le raha
+    // hoon", "Kisi aur ko do", a name to pass it to, or what happened after he
+    // spoke to the customer — tapped, swiped onto it, ENQ-… named, or under
+    // the question we asked last.
+    if (!viaAgent && !m.isGroup && (await require('../core/enquiries').agentReply(this, m, reply, { lastOurs: lastOursId(m.chatId) }))) return true;
     if (await this.answerEtaOffer(m, reply, t)) return true;
     // Their yes/no to "ETA order?" (core/etaConsent).
     if (!viaAgent && (await this.answerEtaConsent(m, reply, t))) return true;

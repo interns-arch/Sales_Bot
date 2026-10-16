@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { AnimatePresence, motion, animate, useMotionValue, useTransform } from 'framer-motion';
 import {
   UserPlus, ShoppingCart, Percent, Wallet, ReceiptText, Tag, CalendarClock, MessageCircleQuestion, Landmark, FileBarChart,
-  Search, Download, ChevronRight, RefreshCw, AlertTriangle, KeyRound, Phone, Trash2, Plus, Loader2, X, Users, Pencil, Trophy,
+  Search, Download, ChevronRight, RefreshCw, AlertTriangle, KeyRound, Phone, Trash2, Plus, Loader2, X, Users, Pencil, Trophy, Inbox,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -212,6 +212,9 @@ export default function Dashboard() {
   const health = useHealth(key, state === 'ready');
   const [tab, setTab] = useState(() => store.get('dashTab', 'customers'));
   const [filter, setFilter] = useState('all');
+  // Enquiries: by the customer's agent, and by who the message went to.
+  const [enqAgent, setEnqAgent] = useState('all');
+  const [enqTo, setEnqTo] = useState('all');
   const [typed, setTyped] = useState('');
   const search = typed.trim().toLowerCase();
   const [open, setOpen] = useState(() => new Set());
@@ -231,8 +234,14 @@ export default function Dashboard() {
   const s = useMemo(() => (data ? summaryOf(data, ranges) : null), [data, ranges]);
   const inTab = useMemo(() => (data && TABS[tab] ? rowsOf(data, ranges, tab) : []), [data, ranges, tab]);
   const list = useMemo(
-    () => inTab.filter((x) => (filter === 'all' || x.status === filter) && (!search || JSON.stringify(x).toLowerCase().includes(search))),
-    [inTab, filter, search],
+    () =>
+      inTab.filter(
+        (x) =>
+          (filter === 'all' || x.status === filter) &&
+          (!search || JSON.stringify(x).toLowerCase().includes(search)) &&
+          (tab !== 'enquiries' || ((enqAgent === 'all' || (x.agent || 'none mapped') === enqAgent) && (enqTo === 'all' || (x.sentTo || '—') === enqTo))),
+      ),
+    [inTab, filter, search, tab, enqAgent, enqTo],
   );
 
   if (state === 'login') return <KeyLogin onSubmit={signIn} error={error} />;
@@ -266,6 +275,7 @@ export default function Dashboard() {
     ['advance', CalendarClock, 'Advance orders booked', s.advance.booked, <>{s.advance.waiting} waiting · {s.advance.declined} declined</>],
     ['experts', MessageCircleQuestion, 'Expert questions answered', s.experts.answered, <>{s.experts.waiting} waiting{s.experts.unanswered ? <> · <span className="text-bad">{s.experts.unanswered} never answered</span></> : null}</>],
     ['cheques', Landmark, 'Cheques — order punched', s.cheques.punched, <>{s.cheques.entered} entered · {s.cheques.withAccounts} with accounts</>],
+    ['enquiries', Inbox, 'Enquiries', s.enquiries.total, <>{s.enquiries.responded} agent responded · {s.enquiries.noResponse ? <span className="text-bad">{s.enquiries.noResponse} no response</span> : '0 no response'} · {s.enquiries.noAgent} no agent mapped · {s.enquiries.converted} became order / account</>],
     ['reports', FileBarChart, 'Reports sent', s.reports.sent, <>{s.reports.missed ? <span className="text-bad">{s.reports.missed} not delivered</span> : '0 not delivered'} · {s.reports.waiting} waiting</>],
   ];
   const down = Object.entries(data.sources || {}).filter(([, v]) => v !== 'ok');
@@ -365,6 +375,18 @@ export default function Dashboard() {
                       <Input type="date" className="w-auto" value={r.from} onChange={(e) => setR({ from: e.target.value, range: 'custom' })} />
                       <span className="text-xs text-muted-foreground">to</span>
                       <Input type="date" className="w-auto" value={r.to} onChange={(e) => setR({ to: e.target.value, range: 'custom' })} />
+                    </>
+                  ) : null}
+                  {tab === 'enquiries' ? (
+                    <>
+                      <Select value={enqAgent} onChange={(e) => setEnqAgent(e.target.value)} title="Agent = who the portal maps the customer to">
+                        <option value="all">Agent: all</option>
+                        {[...new Set(inTab.map((x) => x.agent || 'none mapped'))].sort().map((a) => <option key={a} value={a}>Agent: {a}</option>)}
+                      </Select>
+                      <Select value={enqTo} onChange={(e) => setEnqTo(e.target.value)} title="Sent to = who got the message">
+                        <option value="all">Sent to: all</option>
+                        {[...new Set(inTab.map((x) => x.sentTo || '—'))].sort().map((a) => <option key={a} value={a}>Sent to: {a}</option>)}
+                      </Select>
                     </>
                   ) : null}
                   {DATE_BY[tab].length > 1 ? (

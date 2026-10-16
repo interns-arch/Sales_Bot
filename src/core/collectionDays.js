@@ -56,4 +56,12 @@ function approvalText(r) {
   ].join('\n');
 }
 
-module.exports = { requests, file, find, close, open, approvalText, MIN_DAYS, MAX_DAYS };
+// NO MORE COLLECTION-DAYS REQUESTS (founder, 16 Oct: "for now the collection
+// day change needed super admin approval so for now remove this option";
+// "close the waiting collection day"). Every one still waiting is closed.
+function closeAllOpen(by = 'closed: needs the Super Admin') {
+  const gone = open().map((r) => close(r.id, 'closed', by)).filter(Boolean);
+  return gone.map((r) => r.id);
+}
+
+module.exports = { requests, file, find, close, open, closeAllOpen, approvalText, MIN_DAYS, MAX_DAYS };

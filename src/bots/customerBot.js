@@ -531,6 +531,12 @@ class CustomerBot {
     setTimeout(() => this.catchUpUndelivered().catch((e) => store.log(this.key, 'undelivered catch-up failed: ' + String((e && e.message) || e).slice(0, 80))), 30 * 1000).unref();
     // A cheque that bounces or is rejected: the staff are told (core/chequeWatch).
     require('../core/chequeWatch').start(this);
+    // Collection-days requests are not taken any more (founder, 16 Oct); any
+    // still waiting are closed.
+    {
+      const gone = require('../core/collectionDays').closeAllOpen();
+      if (gone.length) store.log(this.key, `collection-days requests closed (need the Super Admin): ${gone.join(', ')}`);
+    }
     // Requests the Dealer Portal could not take because it was down, run again
     // once it answers (core/portalQueue).
     {
@@ -6557,6 +6563,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   // collection days to the portal; the agent who asked is told either way.
   async decideCollectionDays(m, decision, reply, t) {
     const req = collectionDays.find(decision.requestId);
+    if (req && req.status === 'closed') return reply(t(`${decision.requestId} was closed — collection days can only be changed by the Super Admin on the portal for now.`, `${decision.requestId} band kar diya gaya hai — collection days abhi sirf Super Admin portal pe change kar sakte hain.`));
     if (!req || req.status !== 'pending') return reply(t(`${decision.requestId} not found — it may already be decided.`, `${decision.requestId} nahi mila — shayad pehle hi decide ho chuka hai.`));
     const me = store.normPhone(m.from);
     const approvers = this.discountApproverNumbers();

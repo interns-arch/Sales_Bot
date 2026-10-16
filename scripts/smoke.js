@@ -10953,7 +10953,7 @@ async function main() {
     };
     const cfg136 = { configurable: { chatId: chat136, phone: S136, bot: customer } };
     const call = async (tl, input) => JSON.parse(await tl.invoke(input, cfg136));
-    const byName = (n) => tools136.TOOLS.find((x) => x.name === n);
+    const byName = (n) => tools136.TOOLS.find((x) => x.name === n) || (tools136._retired || []).find((x) => x.name === n);
     try {
       const noOne = await call(byName('add_to_order'), { items: [{ partNumber: 'P001061', qty: 1 }] });
       check('nothing goes in a cart before a customer is chosen', /no customer is chosen/.test(noOne.error || ''), JSON.stringify(noOne));

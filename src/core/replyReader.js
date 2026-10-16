@@ -129,6 +129,10 @@ async function readYesNo(args) {
 //   quit    — stop the whole form ("rehne do", "cancel kar do")
 //   unclear — meant for this step but cannot be read; `say` is its line back
 //   new     — not about this step at all; answered elsewhere, the form waits
+//   help    — a question about the step itself ("zaroori hai?"); `say` explains
+//             politely whether it is needed, and the caller asks it again
+//             (founder, 16 Oct: an agent unsure at any point is told, kindly,
+//             whether the detail is necessary)
 //
 // The model only READS. Whether the value is good — a GSTIN on the register,
 // a six-digit PIN, a part on the portal — is still checked by the code, the
@@ -142,10 +146,11 @@ Decide which ONE of these it is:
 - "quit": they want to stop the whole form, not just this step ("cancel kar do", "rehne do", "baad mein karenge", "abhi nahi banana").
 - "unclear": it is meant for this step but you cannot tell what they mean even with the context. Put one short, natural line back in "say", in their language and tone, asking for what is missing — not a copy of the bot's question.
 - "new": it is not about this step — a new request, a price or stock question, a part they want, something else entirely. It will be answered separately and the form waits.
+- "help": they are asking about THIS question itself — what it means, why it is needed, or whether they must answer it ("ye kya hai?", "zaroori hai?", "kyun chahiye?", "min amount kya hota hai?", "skip kar sakte hai?"). Put in "say" one or two short, polite lines in their language: what it means, and plainly whether it is NECESSARY or NOT NECESSARY — it is NOT necessary only when "What this step wants" says "Optional"; anything else is necessary. If not necessary, say they can write "skip". Start warmly ("Koi baat nahi ji 🙏" / "Ji haan" / "Nahi ji"). Do not repeat the question — the bot asks it again after your lines.
 
 Wanting time ("ek min", "ruko", "sochta hu") is "unclear" with a "say" that you will wait — never "quit".
 
-JSON only: {"intent":"answer"|"skip"|"quit"|"unclear"|"new","value":<only for answer>,"say":"<only for unclear>","why":"<few words>"}`;
+JSON only: {"intent":"answer"|"skip"|"quit"|"unclear"|"new"|"help","value":<only for answer>,"say":"<only for unclear or help>","why":"<few words>"}`;
 
 function recentLines(phone, given) {
   if (Array.isArray(given)) return given.join('\n');
@@ -183,11 +188,11 @@ async function readFormReply({ step, question, reply, phone, recent: given, flow
       new Promise((_, rej) => setTimeout(() => rej(new Error('timed out')), TIMEOUT_MS)),
     ]);
     const intent = String((out && out.intent) || '').toLowerCase();
-    if (!['answer', 'skip', 'quit', 'unclear', 'new'].includes(intent)) throw new Error('no intent in ' + JSON.stringify(out).slice(0, 80));
+    if (!['answer', 'skip', 'quit', 'unclear', 'new', 'help'].includes(intent)) throw new Error('no intent in ' + JSON.stringify(out).slice(0, 80));
     const value = intent === 'answer' && out.value != null && String(out.value).trim() ? String(out.value).trim() : undefined;
     // An answer with nothing in it is not an answer.
     if (intent === 'answer' && value === undefined) return { intent: 'unclear', say: undefined };
-    const say = intent === 'unclear' && out.say ? String(out.say).trim().slice(0, 300) : undefined;
+    const say = (intent === 'unclear' || intent === 'help') && out.say ? String(out.say).trim().slice(0, 300) : undefined;
     store.log('reply', `${flow || 'form'}: "${said.slice(0, 40)}" -> ${intent}${value !== undefined ? ' "' + value.slice(0, 60) + '"' : ''}${say ? ' says: ' + say.slice(0, 80) : ''}`);
     return { intent, value, say };
   } catch (e) {

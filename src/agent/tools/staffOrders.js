@@ -440,7 +440,7 @@ const reduceDiscount = tool(
       return JSON.stringify({
         changed: false,
         currentPercent: now,
-        why: pct === now ? 'that is already the discount on this part' : `this can only LOWER the discount (it is ${now}% now); a higher discount is a request for approval — request_discount`,
+        why: pct === now ? 'that is already the discount on this part' : `this can only LOWER the discount (it is ${now}% now); a higher discount is a request for approval — discount_setup`,
       });
     }
     const round2 = (v) => Math.round(v * 100) / 100;
@@ -462,7 +462,7 @@ const reduceDiscount = tool(
   {
     name: 'reduce_discount',
     description:
-      'Give LESS discount on one part in the chosen customer\'s cart, for this order only — "is part pe 10% hi lagao", "ye 180 mein do". The new % (or the sale price per piece) must be lower than the discount the line has now; it is used when the order is punched instead of the customer\'s discount rule. A HIGHER discount is never this — that is request_discount, for approval.',
+      'Give LESS discount on one part in the chosen customer\'s cart, for this order only — "is part pe 10% hi lagao", "ye 180 mein do". The new % (or the sale price per piece) must be lower than the discount the line has now; it is used when the order is punched instead of the customer\'s discount rule. A HIGHER discount is never this — that is discount_setup, for approval.',
     schema: z.object({
       partNo: z.string().describe('the part in the cart'),
       percent: z.number().optional().describe('the new, lower discount %'),
@@ -898,10 +898,65 @@ const newAccount = tool(
   {
     name: 'new_account',
     description:
-      'Open a NEW customer account on the portal for a customer of this salesman ("new party", "customer bana do", "naya account"). action "start"; then "answer" with each thing they say, exactly as they wrote it, while the form is open (a photo or location pin they send reaches the form by itself); "cancel" if they drop it; "status" to check. It returns the form\'s next question (nextQuestion / formSays): ask it in your own words, one at a time. It has gone for approval ONLY when it returns done:true with a requestId.',
+      'Open a NEW customer account on the portal for a customer of this salesman ("new party", "customer bana do", "naya account"). action "start"; then "answer" with each thing they say, exactly as they wrote it, while the form is open (a photo or location pin they send reaches the form by itself); "cancel" if they drop it; "status" to check. It returns the form\'s next question (nextQuestion / formSays): send it to them EXACTLY as it is, one at a time — nothing reworded, nothing skipped. Their question about a step ("zaroori hai?") goes in as an answer too: the form explains it politely and asks again. It has gone for approval ONLY when it returns done:true with a requestId.',
     schema: z.object({
       action: z.enum(['start', 'answer', 'cancel', 'status']),
       answer: z.string().optional().describe('their answer, exactly as they wrote it'),
+    }),
+  },
+);
+
+// ---------------------------------------------------------------- discount setup
+// AN AGENT'S DISCOUNT, EVERY QUESTION ASKED (founder, 16 Oct: "for customer
+// creation or discount setup done by any agent it should give every question
+// dont skip any thing"; Jagdish's DSC-IWO6 went with no min/max, amounts or
+// time asked). The desk's step form (customerBot.startDiscountChange /
+// answerDiscount) asks them one by one; this tool drives it and hands back
+// its words, which go to the agent as they are.
+const discountSetupTool = tool(
+  async ({ action, answer }, config) => {
+    const c = cfgOf(config);
+    const bot = c.bot;
+    const chatId = chatOf(config);
+    if (!chatId || !bot) return JSON.stringify({ error: 'no chat to set a discount in' });
+    const ds = require('../../core/discountSetup');
+    if (action === 'cancel') {
+      ds.cancel(chatId);
+      return JSON.stringify({ cancelled: true });
+    }
+    const said = [];
+    const capture = async (x) => {
+      if (x) said.push(String(x));
+      return true;
+    };
+    const m = { ...(c.message || {}), chatId, from: c.phone, _capture: (x) => said.push(String(x)) };
+    const tt = t(chatId);
+    const open = ds.get(chatId);
+    if (action === 'start') {
+      if (open) return JSON.stringify({ inProgress: true, formSays: open.lastAsked || null, note: 'a discount setup is already open — use answer with what they say' });
+      await bot.startDiscountChange({ ...m, body: 'discount set karna hai' }, 'discount set karna hai', capture, tt);
+      store.log('staff-tools', `${chatId}: discount_setup start`);
+      return JSON.stringify({ inProgress: Boolean(ds.get(chatId)), formSays: said.join('\n\n') || null });
+    }
+    if (action === 'answer') {
+      if (!open) return JSON.stringify({ inProgress: false, note: 'no discount setup is open — start one if they want a discount' });
+      const text = String(answer != null ? answer : m.body || '').trim();
+      const done = await bot.answerDiscount({ ...m, body: text }, text, capture, tt);
+      if (!done && !said.length) {
+        const still = ds.get(chatId);
+        return JSON.stringify({ inProgress: Boolean(still), accepted: false, formStillAsks: (still && still.lastAsked) || null, note: 'not an answer to the discount question — deal with it, then ask formStillAsks again' });
+      }
+      return JSON.stringify({ inProgress: Boolean(ds.get(chatId)), formSays: said.join('\n\n') || null });
+    }
+    return JSON.stringify({ inProgress: Boolean(open), formSays: (open && open.lastAsked) || null });
+  },
+  {
+    name: 'discount_setup',
+    description:
+      'Set up or change a discount rule for a customer — every time a staff member wants a discount ("discount set karna hai", "isko 10% de do", "discount badhao"). action "start"; then "answer" with each thing they say, exactly as they wrote it, while it is open (also after new_account, which opens it by itself for the new customer); "cancel" if they drop it; "status" for the question it waits on. It returns formSays: send it to them EXACTLY as it is — every question, one at a time, nothing skipped, nothing answered for them. If they ask about a question ("zaroori hai?", "ye kya hai?"), pass that too: the form answers it politely and asks again.',
+    schema: z.object({
+      action: z.enum(['start', 'answer', 'cancel', 'status']),
+      answer: z.string().optional().describe('their reply, exactly as they wrote it'),
     }),
   },
 );
@@ -963,6 +1018,7 @@ const bulkDiscountTool = tool(
   },
 );
 
-const TOOLS = [findCustomer, useCustomer, takeList, partDetails, rightNumber, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, sendDraftSo, useSimilar, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, requestDiscount, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
+const TOOLS = [findCustomer, useCustomer, takeList, partDetails, rightNumber, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, sendDraftSo, useSimilar, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, discountSetupTool, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
 
-module.exports = { TOOLS, findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };
+// request_discount stays for its checks (scripts/smoke); agents get discount_setup.
+module.exports = { TOOLS, _retired: [requestDiscount], findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };

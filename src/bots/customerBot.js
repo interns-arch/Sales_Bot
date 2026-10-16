@@ -211,10 +211,10 @@ const DISCOUNT_STEP = {
   changeMode: () => 'How the agent wants to set the new discount: as a percentage, or as the sale rate in rupees. value: "percent" or "rate" (keep a number if they gave one, with its % or ₹).',
   saleRate: () => 'The rate in rupees the part is to be sold at, below its MRP. value: the number only.',
   value: () => 'How much discount, in percent. value: the number only, e.g. 10.',
-  minQty: () => 'The minimum quantity for the discount to apply; nothing given means 1 (that is a skip). value: a whole number.',
-  maxQty: () => 'The maximum quantity the discount applies to, if any (none is a skip). value: a whole number.',
-  minAmount: () => 'The minimum order amount in rupees, if any (none is a skip). value: the number only.',
-  maxAmount: () => 'The maximum order amount in rupees, if any (none is a skip). value: the number only.',
+  minQty: () => 'Optional. The minimum quantity for the discount to apply; nothing given means 1 (that is a skip). value: a whole number.',
+  maxQty: () => 'Optional. The maximum quantity the discount applies to, if any (none is a skip). value: a whole number.',
+  minAmount: () => 'Optional. The minimum order amount in rupees for the discount to apply, if any (none is a skip). value: the number only.',
+  maxAmount: () => 'Optional. The maximum order amount in rupees the discount applies to, if any (none is a skip). value: the number only.',
   duration: () =>
     'How long the rule lasts from approval. value: like "30 days", "3 months", "1 year" (a bare number is days), or "always" for no end date.',
   confirm: () => YESNO('send this discount rule to the Dealer Portal for approval (a no starts the rule again)'),
@@ -6011,6 +6011,9 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         return null;
       }
       if (read.intent === 'unclear') return next(st.step, read.say || st.lastAsked || t('Sorry, once more?', 'Samajh nahi aaya — ek baar phir bhejiye?'));
+      // "ZAROORI HAI?" — told kindly whether this detail is needed, then the
+      // same question again (founder, 16 Oct).
+      if (read.intent === 'help') return next(st.step, (read.say ? read.say + '\n\n' : '') + (st.lastAsked || ''));
       if (read.intent === 'skip') said = 'skip';
       if (read.intent === 'answer') said = read.value;
       m._read = read;
@@ -6272,20 +6275,47 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
           } catch (e) {
             store.log(this.key, 'brand list failed: ' + String((e && e.message) || e).slice(0, 80));
           }
-          const exact = brands.find((b) => b.toLowerCase() === said.toLowerCase());
+          // A NUMBER FROM THE LIST JUST SHOWN picks that brand.
+          const listed = /^\s*\d{1,2}\s*$/.test(said) && st.brandOptions ? st.brandOptions[Number(said) - 1] : null;
+          if (listed) brands = [listed];
+          const exact = listed || brands.find((b) => b.toLowerCase() === said.toLowerCase());
           const pick = exact || (brands.length === 1 ? brands[0] : null);
           if (!pick && brands.length > 1) {
-            return next('target', t(`Which of these? ${brands.slice(0, 8).join(' / ')}`, `Inme se kaunsa? ${brands.slice(0, 8).join(' / ')}`));
+            st.brandOptions = brands.slice(0, 8);
+            return next('target', t(`These brands match "${said}":\n`, `${said} naam se ye brands hain:\n`) + st.brandOptions.map((b, i) => `${i + 1}. ${b}`).join('\n') + '\n' + t('Which one? (send the number)', 'Kaunsa? (number bhejiye)'));
           }
+          delete st.brandOptions;
           if (!pick) return next('target', t(`"${said}" is not a brand on the portal. Send the brand name again.`, `"${said}" portal pe brand nahi mila. Brand ka naam dobara bhejiye.`));
           d.target = pick;
           return next('value', t(`${d.target} — how much discount, in %?`, `${d.target} — kitna discount (%)?`));
         }
-        const pn = ai.partNumberIn(said) || said.trim();
-        const [line] = await availability.resolve([{ item: pn, qty: 1 }]).catch(() => []);
+        // A NUMBER FROM THE PARTS JUST LISTED picks that part; a part's NAME
+        // ("cartrend ke horn") lists the parts it matches, numbered (founder,
+        // 16 Oct — Jagdish's "Cartrend ke horn" was taken as a brand).
+        const listedPart = /^\s*\d{1,2}\s*$/.test(said) && st.partOptions ? st.partOptions[Number(said) - 1] : null;
+        const pn = listedPart ? listedPart.partNo : ai.partNumberIn(said) || said.trim();
+        // A bare number with no list shown is not a part — asked again.
+        if (!listedPart && /^\s*\d{1,2}\s*$/.test(said)) {
+          return next('target', st.lastAsked || t('Which part number?', 'Kaunsa part number?'));
+        }
+        if (!listedPart && !ai.partNumberIn(said)) {
+          const found = await portal.searchByName(said, 8).catch(() => null);
+          const top = ((found && found.top) || []).filter((p) => p && p.partNo);
+          if (top.length) {
+            st.partOptions = top.map((p) => ({
+              partNo: p.partNo,
+              name: String(p.name || '').split('|').slice(0, 2).map((x) => x.trim()).filter(Boolean).join(' '),
+              mrp: p.mrp || null,
+            }));
+            return next('target', t(`These parts match "${said}":\n`, `${said} ke ye parts hain:\n`) + st.partOptions.map((p, i) => `${i + 1}. ${p.partNo}${p.name ? ' — ' + p.name : ''}${p.mrp ? ' · MRP ' + money(p.mrp) : ''}`).join('\n') + '\n' + t('Which one? (send the number)', 'Kaunsa? (number bhejiye)'));
+          }
+        }
+        // Picked from the portal's own search: it is on the portal.
+        const [line] = listedPart ? [{ partNo: listedPart.partNo, name: listedPart.name }] : await availability.resolve([{ item: pn, qty: 1 }]).catch(() => []);
         if (!line || line.source === 'unidentified' || line.source === 'unknown') {
           return next('target', t(`${pn} is not on the portal. Send the part number again.`, `${pn} portal pe nahi mila. Part number dobara bhejiye.`));
         }
+        delete st.partOptions;
         d.target = line.partNo || pn;
         d.partName = discountSetup.partNameOf(line, d.target) || null;
         // The price it may be sold at, against the portal's own MRP.
@@ -6318,7 +6348,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         const sells = d.mrp
           ? t(`${v}% off MRP ${money(d.mrp)}: sells at ${money(discountSetup.priceAt(d.mrp, v))}.\n`, `MRP ${money(d.mrp)} pe ${v}% discount: ${money(discountSetup.priceAt(d.mrp, v))} mein bikega.\n`)
           : '';
-        return next('minQty', sells + t('Minimum quantity? (default 1 — "skip")', 'Minimum quantity? (default 1 — "skip" likh dijiye)'));
+        return next('minQty', sells + t('Minimum quantity? (default 1 — "skip" if none)', 'Minimum quantity? (default 1 — nahi hai to "skip")'));
       }
       case 'minQty': {
         const v = discountSetup.SKIP.test(said) ? 1 : discountSetup.readNumber(said);
@@ -6330,13 +6360,13 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         const v = discountSetup.SKIP.test(said) ? null : discountSetup.readNumber(said);
         if (!discountSetup.SKIP.test(said) && (!v || v < d.minQty)) return next('maxQty', t(`A number of at least ${d.minQty}, or "skip".`, `Kam se kam ${d.minQty}, ya "skip".`));
         d.maxQty = v ? Math.round(v) : null;
-        return next('minAmount', t('Minimum amount (₹)?', 'Minimum amount (₹)?') + skipHint);
+        return next('minAmount', t('Minimum order amount (₹)?', 'Minimum order amount (₹)?') + skipHint);
       }
       case 'minAmount': {
         const v = discountSetup.SKIP.test(said) ? null : discountSetup.readNumber(said);
         if (!discountSetup.SKIP.test(said) && !v) return next('minAmount', t('An amount in ₹, or "skip".', 'Amount ₹ mein, ya "skip".'));
         d.minAmount = v || null;
-        return next('maxAmount', t('Maximum amount (₹)?', 'Maximum amount (₹)?') + skipHint);
+        return next('maxAmount', t('Maximum order amount (₹)?', 'Maximum order amount (₹)?') + skipHint);
       }
       case 'maxAmount': {
         const v = discountSetup.SKIP.test(said) ? null : discountSetup.readNumber(said);

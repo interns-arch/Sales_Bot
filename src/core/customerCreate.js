@@ -353,7 +353,7 @@ const FIELDS = [
     check: (v) => (readBank(v) ? null : 'Account number ya IFSC nahi mila. Account number, IFSC aur bank ka naam bhejiye — ya "skip".'),
     clean: (v) => readBank(v),
   },
-  { key: 'remarks', req: false, ask: ['Aur kuch batana hai? (optional)', 'Aur kuch batana hai? (optional)'] },
+  { key: 'remarks', req: false, ask: ['Anything else to add? (optional, "skip" is fine)', 'Aur kuch batana hai? (optional, "skip" chalega)'] },
 ];
 
 // What a CUSTOMER is never asked. These are the Sales Head's to set, and
@@ -641,7 +641,7 @@ const WANTS = {
 };
 function fieldWants(field, form) {
   const w = WANTS[field.key] || `The ${field.key}. value: as written.`;
-  return `${w}${field.req ? '' : ' (Optional.)'}${form.forSomeoneElse ? ' The sender is opening this account for someone else.' : ''}`;
+  return `${w}${field.req ? ' (Necessary — the account cannot go without it.)' : ' (Optional.)'}${form.forSomeoneElse ? ' The sender is opening this account for someone else.' : ''}`;
 }
 
 // One answer. `m` is the whole message, so a photo or a dropped pin can be
@@ -655,6 +655,11 @@ async function answer(chatId, m, text, t) {
   // customer creation information") — shop photo, visiting card, GST
   // certificate, any photo or file sent while the account form is open.
   if (m && m.mediaBase64 && !/^(ptt|audio)$/i.test(String(m.mediaType || ''))) require('./chatLog').keepMedia(m, 'customer creation');
+  // The agent's check of the GST details and of the summary (founder, 16 Oct).
+  if ((form.gstCheck || form.summaryAsk || form.summaryEdit) && String(text || '').trim() && !(m && (m.mediaBase64 || m.location))) {
+    form.at = Date.now();
+    return answerCheck(form, m, String(text).trim(), t);
+  }
   const field = fieldAt(form.idx);
   if (!field) return null;
 
@@ -706,9 +711,14 @@ async function answer(chatId, m, text, t) {
       return null;
     }
     if (read.intent === 'unclear') return { reply: read.say || field.ask[1], done: false, form };
+    // "ZAROORI HAI?" — told kindly whether this detail is needed, then the
+    // same question again (founder, 16 Oct).
+    if (read.intent === 'help') return { reply: (read.say ? read.say + '\n\n' : '') + askFor(field, form), done: false, form };
     if (read.intent === 'skip') said = 'skip';
     if (read.intent === 'answer') said = read.value;
   }
+  // "same" keeps what the GST register said for this detail.
+  if (form.gstFound && form.gstFound[field.key] !== undefined && /^(same|sahi|sahi hai|wahi|wohi|haan|ha|ok|theek)$/i.test(said)) said = String(form.gstFound[field.key]);
 
   if (read ? read.intent === 'quit' : QUIT.test(said) || (said.length <= 90 && QUIT_IN.test(said))) {
     open.delete(chatId);
@@ -1363,7 +1373,122 @@ async function fillFromGst(form, gstin, t) {
   // Say what was found BEFORE the next question, so a wrong GSTIN is caught
   // by the person who knows, rather than by the approver an hour later.
   const found = t(`Got it — ${gst.describe(firm)}\n\n`, `Mil gaya — ${gst.describe(firm)}\n\n`);
+  // AN AGENT CONFIRMS WHAT THE REGISTER GAVE before the next question
+  // (founder, 16 Oct: every question asked, nothing taken silently).
+  if (form.byName && !step.done) {
+    form.gstCheck = { next: step.reply };
+    open.set(form.chatId, form);
+    const got = [`Firm: ${a.name}`, a.panNo ? `PAN: ${a.panNo}` : null, a.address ? `Address: ${a.address}` : null, [a.city ? `City: ${a.city}` : null, a.state ? `State: ${a.state}` : null, a.pin ? `PIN: ${a.pin}` : null].filter(Boolean).join(' · ')].filter(Boolean).join('\n');
+    return { reply: t('Found — the GST register has:\n', 'Mil gaya — GST se ye details aayi hain:\n') + got + '\n\n' + t('Is all of this right? (yes / write what is wrong, correctly)', 'Ye sab sahi hai? (haan / jo galat hai woh sahi likhiye)'), done: false, form };
+  }
   return step.done ? step : { ...step, reply: found + step.reply };
+}
+
+// What the agent sees before the account goes for approval (founder, 16 Oct).
+function summaryText(form, t) {
+  const a = form.answers;
+  const money = (v) => 'Rs.' + Number(v || 0).toLocaleString('en-IN');
+  const lines = [
+    `${a.name || '?'} · ${a.phone || '?'}`,
+    `GST ${a.gstNo || '—'}${a.businessType ? ' · ' + a.businessType : ''}`,
+    `${a.contactPerson || '—'}${a.contactPhone ? ' (' + a.contactPhone + ')' : ''} · ${a.email || '—'}`,
+    `${a.address || ''}${a.city ? ', ' + a.city : ''}${a.state ? ', ' + a.state : ''}${a.pin ? ' ' + a.pin : ''}`,
+    `photo ${a.shopPhoto || form._photo ? '✅' : '—'} location ${a.lat !== undefined ? '✅' : '—'}`,
+    a.creditLimit ? `Credit ${money(a.creditLimit)} · ${a.collectionDays} din` : null,
+    a.dob ? `DOB ${a.dob}` : null,
+    a.bankDetails ? `Bank: ${typeof a.bankDetails === 'object' ? [a.bankDetails.account, a.bankDetails.ifsc, a.bankDetails.bank].filter(Boolean).join(' · ') : a.bankDetails}` : null,
+    a.remarks && a.remarks !== 'skip' ? `Remarks: ${a.remarks}` : null,
+  ].filter(Boolean);
+  return t('📋 All the details:\n', '📋 Sab details:\n') + lines.join('\n') + '\n\n' + t('Send it for approval? (yes / no)', 'Approval ke liye bhej dun? (haan / nahi)');
+}
+
+// Which detail the agent wants to change at the summary, as the form names it.
+const FIELD_WORDS = {
+  gstNo: 'GST number', name: 'firm / shop name', businessType: 'business type', contactPerson: 'contact person name', contactPhone: 'contact phone', panNo: 'PAN',
+  email: 'email', address: 'address', city: 'city', state: 'state', pin: 'PIN code', shopPhoto: 'shop photo', location: 'location',
+  creditLimit: 'credit limit', collectionDays: 'collection / bill days', dob: 'date of birth', bankDetails: 'bank details', remarks: 'remarks',
+};
+
+// The details after the GSTIN, re-asked one by one when the agent says the
+// register got something wrong — each showing what the register said.
+const GST_KEYS = ['name', 'address', 'city', 'state', 'pin', 'panNo'];
+
+// The agent's reply to "Ye sab sahi hai?" and to the summary. -> a reply, or null.
+async function answerCheck(form, m, said, t) {
+  const reader = require('./replyReader');
+  const phone = store.normPhone((m && m.from) || form.phone);
+  const flow = `opening a new customer account, filled in by sales agent ${form.byName}`;
+  if (form.gstCheck) {
+    const q = t('Is all of this right? (yes / write what is wrong, correctly)', 'Ye sab sahi hai? (haan / jo galat hai woh sahi likhiye)');
+    const read = await reader.readFormReply({ flow, step: 'Whether the firm details just read from the GST register (name, address, city, state, PIN, PAN) are right. value: "yes" if they are right; otherwise "no" (something is wrong). Necessary.', question: q, reply: said, phone });
+    if (read && read.intent === 'new') return null;
+    if (read && read.intent === 'help') return { reply: (read.say ? read.say + '\n\n' : '') + q, done: false, form };
+    if (read && read.intent === 'unclear') return { reply: read.say || q, done: false, form };
+    const yes = read ? read.intent === 'answer' && /^(yes|haan|ha|sahi)/i.test(String(read.value)) : /^(haan|ha|han|yes|sahi|ok|theek)/i.test(said);
+    const next = form.gstCheck.next;
+    delete form.gstCheck;
+    if (yes) {
+      open.set(form.chatId, form);
+      return { reply: next, done: false, form };
+    }
+    // Something is wrong: each detail the register gave, asked one by one.
+    form.gstFound = {};
+    for (const k of GST_KEYS) {
+      if (form.answers[k] !== undefined) form.gstFound[k] = form.answers[k];
+      delete form.answers[k];
+    }
+    form.fromGst = [];
+    form.idx = FIELDS.findIndex((f) => f.key === 'gstNo');
+    store.log('create', `${form.chatId}: agent says the GST details are not right — asking them one by one`);
+    const step = advance(form, t);
+    return { ...step, reply: t('OK — let us go through them one by one.\n\n', 'Theek hai — ek ek karke dekh lete hain.\n\n') + step.reply };
+  }
+  if (form.summaryAsk) {
+    const q = summaryText(form, t);
+    const read = await reader.readFormReply({ flow, step: 'Whether to send this new account for approval now. value: "yes" or "no" (a no means they want to change something). Necessary.', question: q, reply: said, phone });
+    if (read && read.intent === 'new') return null;
+    if (read && read.intent === 'help') return { reply: (read.say ? read.say + '\n\n' : '') + q, done: false, form };
+    if (read && read.intent === 'quit') return null;
+    const v = read && read.intent === 'answer' ? String(read.value).toLowerCase() : /^(haan|ha|han|yes|ok|bhej|sahi)/i.test(said) ? 'yes' : /^(nahi|nhi|no|na)/i.test(said) ? 'no' : '';
+    if (v.startsWith('yes')) {
+      delete form.summaryAsk;
+      form.summaryOk = true;
+      return advance(form, t);
+    }
+    if (!v.startsWith('no')) return { reply: (read && read.say) || q, done: false, form };
+    delete form.summaryAsk;
+    form.summaryEdit = true;
+    open.set(form.chatId, form);
+    return { reply: t('OK — which detail should change? (e.g. email, city, credit limit)', 'Theek hai — kaunsi detail badalni hai? (jaise: email, city, credit limit)'), done: false, form };
+  }
+  if (form.summaryEdit) {
+    const q = t('Which detail should change? (e.g. email, city, credit limit)', 'Kaunsi detail badalni hai? (jaise: email, city, credit limit)');
+    const read = await reader.readFormReply({
+      flow,
+      step: `Which one detail of the account form they want to change. value: exactly one of these keys: ${Object.entries(FIELD_WORDS).map(([k, w]) => `${k} (${w})`).join(', ')}.`,
+      question: q,
+      reply: said,
+      phone,
+    });
+    if (read && read.intent === 'help') return { reply: (read.say ? read.say + '\n\n' : '') + q, done: false, form };
+    let key = read && read.intent === 'answer' ? String(read.value).trim() : null;
+    if (!FIELD_WORDS[key]) key = Object.keys(FIELD_WORDS).find((k) => said.toLowerCase().includes(FIELD_WORDS[k].split(' ')[0].toLowerCase())) || null;
+    if (!key) return { reply: (read && read.say) || q, done: false, form };
+    delete form.summaryEdit;
+    if (key === 'gstNo') for (const k of GST_KEYS) delete form.answers[k];
+    if (key === 'location' || key === 'shopPhoto') {
+      delete form.answers.lat;
+      delete form.answers.lng;
+      delete form.answers.location;
+    }
+    if (key === 'shopPhoto') delete form._photo;
+    delete form.answers[key];
+    form.idx = FIELDS.findIndex((f) => f.key === key);
+    open.set(form.chatId, form);
+    store.log('create', `${form.chatId}: agent changes ${key} at the summary`);
+    return { reply: FIELDS[form.idx].ask[1], done: false, form };
+  }
+  return null;
 }
 
 // A GPS stamp read off the photo goes on the form, once.
@@ -1376,6 +1501,13 @@ function takeStampedGps(form, look) {
   if (g.address) form.answers.stampAddress = g.address;
   store.log('create', `${form.chatId}: location read off the photo's GPS stamp (${g.lat}, ${g.lng})`);
   return g;
+}
+
+// A field's question — with what the GST register said, when the agent is
+// going through those details again ("same" keeps it).
+function askFor(field, form) {
+  const was = form && form.gstFound && form.gstFound[field.key];
+  return field.ask[1] + (was !== undefined ? `\n(GST pe: ${was} — sahi hai to "same" likhiye)` : '');
 }
 
 function advance(form, t) {
@@ -1392,7 +1524,13 @@ function advance(form, t) {
   const next = fieldAt(form.idx);
   if (next) {
     open.set(form.chatId, form);
-    return { reply: t(next.ask[1], next.ask[1]), done: false, form };
+    return { reply: askFor(next, form), done: false, form };
+  }
+  // AN AGENT SEES EVERYTHING ONCE MORE and says to send it (founder, 16 Oct).
+  if (form.byName && !form.summaryOk) {
+    form.summaryAsk = true;
+    open.set(form.chatId, form);
+    return { reply: summaryText(form, t), done: false, form };
   }
   // Every field is in. The commercial terms join it here, from config.
   Object.assign(form.answers, commercialDefaults(form), { kind: 'customer' });

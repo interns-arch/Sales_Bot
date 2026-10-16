@@ -101,6 +101,8 @@ const pendingCancel = require('../core/chatState').slot('cancelAsk');
 // question are read as the answer to it. Any other message means they have
 // moved on, and the question is dropped.
 const createAsk = require('../core/chatState').slot('createAsk');
+// "Pichla form side mein rakh dun?" waiting for its yes / no (chatId -> { said, firm, at }).
+const formSwitch = require('../core/chatState').slot('formSwitch', { maxAgeMs: 24 * 60 * 60 * 1000 });
 // An order waiting on its customer's or agent's OK (requestOrderConfirm):
 // phone -> { orderId, phones, at }. Kept until they answer (a week).
 const orderConfirms = require('../core/chatState').slot('orders.selfConfirm', { maxAgeMs: 7 * 24 * 60 * 60 * 1000 });
@@ -119,7 +121,7 @@ const FRESH_SLOTS = [
   'sales.session', 'sales.discussing', 'sales.lookedUp', 'sales.lastList', 'sales.lists', 'sales.fileAnalysis', 'salesOrder.heldItems',
   'quotable', 'rateOptions', 'spokenCar', 'nearAsk', 'createAsk', 'cancelAsk', 'customerCreate',
   'askQty.pending', 'askQty.recent', 'clarify.pending', 'clarify.lastAsked', 'choiceQueue', 'focus', 'vehicle', 'voiceOrder',
-  'etaConsent', 'advance.offers',
+  'etaConsent', 'advance.offers', 'formSwitch',
 ];
 
 // A NOTICE KEPT UNTIL IT ARRIVES (the new-customer details to Tez Expert):
@@ -876,7 +878,10 @@ class CustomerBot {
     // then when agent say hi then context refresh start with no previous
     // context"). Live, Ujjwal: after "Hii", "Ledger" and "I want to Ledger of
     // customer" still sent ujjwal test 1's ledger.
-    if (!m._desk && !m.hasMedia && !m._fresh && this.isOperator(m) && agent.isGreetingOnly(m.body)) {
+    // A message that OPENS with a greeting does too (16 Oct, live, Jagdish:
+    // "Hi Naya customer" kept the old discount question, which then took his
+    // "Skip"); the rest of it is handled as usual, from a clean start.
+    if (!m._desk && !m.hasMedia && !m._fresh && this.isOperator(m) && (agent.isGreetingOnly(m.body) || agent.isGreetingOnly(String(m.body || '').trim().split(/\s+/)[0]))) {
       m._fresh = this.freshStaffStart(m.chatId);
     }
 
@@ -998,6 +1003,40 @@ class CustomerBot {
     const yesForOrder = Boolean(voiceOrder.get(m.chatId)) && !m.hasMedia && (NEAR_YES.test(String(m.body || '').trim()) || NEAR_NO.test(String(m.body || '').trim()));
     if (customerCreate.pending(m.chatId) && !yesForOrder) {
       const said = String((m.body || '')).trim();
+      // "PICHLA FORM SIDE MEIN RAKH DUN?" (founder, 16 Oct; live, Jagdish:
+      // "Decorum", "Decorum car a", "New customer" at the shop-photo step were
+      // each met with "photo bhejiye", for five hours). An agent's typed words
+      // at the photo or location step that the form cannot take are asked
+      // about once: set this form aside and go on with what he wrote?
+      const swAsk = formSwitch.get(m.chatId);
+      if (swAsk && !m.hasMedia) {
+        const yn = voiceOrder.readAnswer(said.toLowerCase());
+        if (yn === 'yes') {
+          formSwitch.delete(m.chatId);
+          customerCreate.pause(m.chatId);
+          await reply(t(`OK — the ${swAsk.firm} form is set aside; it comes back where it stopped once this is done.`, `Theek hai — ${swAsk.firm} ka form side mein rakh diya; ye kaam hote hi wahin se wapas aayega.`));
+          return this.handleMessage({ ...m, id: (m.id || 'sw') + ':aside', body: swAsk.said, _fromSwitch: true });
+        }
+        formSwitch.delete(m.chatId);
+        if (yn === 'no') {
+          const f = customerCreate.FIELDS[(customerCreate.pending(m.chatId) || {}).idx];
+          return reply(t(`OK, carrying on with ${swAsk.firm}.\n`, `Theek hai, ${swAsk.firm} ka form chalu hai.\n`) + (f && Array.isArray(f.ask) ? t(f.ask[0], f.ask[1] || f.ask[0]) : ''));
+        }
+      }
+      const before = customerCreate.pending(m.chatId);
+      const beforeField = before ? customerCreate.FIELDS[before.idx] : null;
+      const atMediaStep = beforeField && (beforeField.type === 'photo' || beforeField.type === 'location' || beforeField.key === 'shopPhoto' || beforeField.key === 'location');
+      if (atMediaStep && !m.hasMedia && said && !m._fromSwitch && salesOrder.isSalesPerson(m.from)) {
+        const step0 = await customerCreate.answer(m.chatId, m, said, t);
+        const now = customerCreate.pending(m.chatId);
+        if (step0 && !step0.done && now && now.idx === before.idx) {
+          const firm = (now.answers && (now.answers.name || (now.answers.phone ? '+' + now.answers.phone : null))) || 'is customer';
+          formSwitch.set(m.chatId, { said, firm, at: Date.now() });
+          return reply(t(`The ${firm} form is waiting for the shop ${beforeField.type === 'location' ? 'location' : 'photo'}. Set the ${firm} form aside and start on this?  (yes / no)`, `${firm} ka form shop ki ${beforeField.type === 'location' ? 'location' : 'photo'} ke liye ruka hai. Pichla form (${firm}) side mein rakh dun aur naya shuru karun? (haan / nahi)`));
+        }
+        if (step0 && step0.done) return this.finishNewCustomer(m, step0.form, reply, t);
+        if (step0) return reply(step0.reply);
+      }
       const step = await customerCreate.answer(m.chatId, m, said, t);
       if (step && step.done) return this.finishNewCustomer(m, step.form, reply, t);
       // The customer's number is already a customer: the form is closed and
@@ -5897,6 +5936,12 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     // MARUTI ACCESSORIES" — each met with the same question again, four times).
     // A brand the portal knows is brand-wise with that brand; a part number is
     // part-wise with that part; a % with it is the discount.
+    // A BARE YES to "Brand wise ya Part wise? … skip" (16 Oct, live, Jagdish:
+    // his "Ha" went past the question to the agent): yes, a discount — which
+    // kind. A no is a skip, taken below.
+    if (st.step === 'type' && said && !m.buttonId && require('../core/voiceOrder').readAnswer(String(said).trim().toLowerCase()) === 'yes') {
+      return next('type', t('OK — brand-wise or part-wise? (No discount now? Reply *skip*.)', 'Theek hai — Brand wise ya Part wise? (Abhi discount nahi? *skip* likhiye.)'), this.discountTypeButtons(t));
+    }
     if (st.step === 'type' && said && !m.buttonId) {
       const rest = String(said).replace(/^\s*(brand|part|item)\s*(wise|vise)?\s*[-:–]?\s*/i, '').trim();
       const pct = rest.match(/(\d{1,2}(?:\.\d+)?)\s*%/);

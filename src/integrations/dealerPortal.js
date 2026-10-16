@@ -1553,7 +1553,10 @@ module.exports = {
         data = await api('POST', '/discount-rules/', body, true, punchAs(opts.by));
         store.log('portal', `discount rule created on ${login.username}'s own login`);
       } catch (e) {
-        if (!(e && [401, 403].includes(e.status))) throw e;
+        // A refusal, or HIS LOGIN ITSELF failing (16 Oct, live: DSC-IWO6 —
+        // "login failed (staff:jagdish_sales): HTTP 401" went to Arun Sir and
+        // nothing was created): the admin login does it.
+        if (!(e && ([401, 403].includes(e.status) || /login failed|HTTP 401/i.test(String(e.message || ''))))) throw e;
         store.log('portal', `${login.username}'s login may not create discount rules (HTTP ${e.status}) — created on the admin login`);
         data = null;
       }

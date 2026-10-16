@@ -26,6 +26,10 @@ function clean(text) {
   let s = text;
   // "Dealer Portal POST /x/y -> HTTP 502 …": the method, path and code go.
   s = s.replace(/Dealer Portal (?:GET|POST|PUT|PATCH|DELETE) \S+ -> HTTP (\d{3})\s*/g, (_, code) => (Number(code) >= 500 ? DOWN + '. ' : 'Dealer Portal ne mana kiya — '));
+  // A login that failed: who and the code go (16 Oct, live: "Dealer Portal login
+  // failed (staff:jagdish_sales): HTTP 401" reached Arun Sir).
+  s = s.replace(/Dealer Portal login failed\s*\([^)]*\)\s*:?\s*(?:HTTP\s*\d{3})?/gi, 'Dealer Portal login nahi ho paya');
+  s = s.replace(/\s*\((?:staff|sales|admin|approver):[\w.-]+\)/g, '');
   // An HTML page: its markup goes, up to the first line of plain words after it.
   if (/<!DOCTYPE|<html[\s>]|<head[\s>]|<body[\s>]|<!--\[if/i.test(s)) {
     const out = [];

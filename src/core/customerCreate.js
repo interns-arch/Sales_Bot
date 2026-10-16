@@ -1637,6 +1637,17 @@ function noteNudge(requestId) {
   return req.nudges;
 }
 
+// WHEN IT WAS LAST PUT IN FRONT OF THE APPROVER AGAIN (16 Oct: the undelivered
+// check measured from the first send only, so each resend was marked
+// undelivered again — WA-MUWBCUGE went to Arun Sir ~20 times on 15 Oct).
+function noteResent(requestId) {
+  const id = String(requestId || '').toUpperCase();
+  const req = awaiting.get(id);
+  if (!req) return;
+  req.resentAt = Date.now();
+  awaiting.set(id, req);
+}
+
 // Every account request still waiting on a Sales Head.
 function parkedIds() {
   return [...awaiting.keys()];
@@ -1698,6 +1709,7 @@ function saysAlreadyExists(text) {
 
 module.exports = {
   amend,
+  noteResent,
   unparkOthersFor,
   wantsToStart,
   wantsSomeoneElse,

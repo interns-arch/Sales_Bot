@@ -7176,6 +7176,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         if (form._photo) await this.sendFormExtras(p, form, `${u.ref} — extra photo`);
         customerCreate.noteSummary(id, u.ref);
         if (form._photo && form.answers.shopPhoto) customerCreate.noteSummary(await this.sendApprovalButtons(p, u.ref, form.answers.name), u.ref);
+        customerCreate.noteResent(u.ref);
         deliveryWatch.track(id, { ref: u.ref, to: p, requesterChat: form.chatId || null });
         deliveryWatch.delivered(u.ref, p);
         sent++;
@@ -7289,7 +7290,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     for (const id of customerCreate.parkedIds()) {
       const form = customerCreate.parked(id);
       if (!form) continue;
-      const sentAt = Number(form.parkedAt || form.at) || 0;
+      // From the LATEST time it was put in front of them, not the first.
+      const sentAt = Math.max(Number(form.parkedAt || form.at) || 0, Number(form.resentAt) || 0);
       for (const ap of customerCreate.accountApprovers(form).map((p) => store.normPhone(p))) {
         if (deliveryWatch.undeliveredFor(id).includes(ap)) continue;
         const before = lastIn(ap).filter((x) => x <= sentAt).pop();

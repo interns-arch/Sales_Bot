@@ -4489,7 +4489,29 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     const dataEntry = require('../core/dataEntryRequests');
     const account = dataEntry.buildAccount({ ...req.answers, kind: 'customer' });
     try {
-      await portal.createCustomer(account);
+      // A FREE USERNAME (founder, 16 Oct): the GST name stays; when its login
+      // is taken, the city, the area, the contact's name or the state is added
+      // — letters only. Taken ones are skipped before the create, and a
+      // "username already exists" from the portal moves on to the next one.
+      const baseUsername = account.username;
+      {
+        const tries = dataEntry.usernameCandidates(req.answers);
+        let i = 0;
+        while (i < tries.length - 1 && (await portal.usernameTaken(tries[i]))) i++;
+        for (;;) {
+          account.username = tries[i] || account.username;
+          try {
+            await portal.createCustomer(account);
+            break;
+          } catch (err) {
+            const taken = /username[^"]*already exists/i.test(String((err && err.message) || err)) && i < tries.length - 1;
+            if (!taken) throw err;
+            store.log(this.key, `${decision.requestId}: username ${account.username} taken on the portal — trying ${tries[i + 1]}`);
+            i++;
+          }
+        }
+        if (account.username !== baseUsername) store.log(this.key, `${decision.requestId}: ${baseUsername} was taken — created as ${account.username}`);
+      }
       customerCreate.unpark(decision.requestId);
       {
         const others = customerCreate.unparkOthersFor(req.answers.phone, decision.requestId);
@@ -4637,7 +4659,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
             .join('\n'),
         );
       }
-      return reply(t(`Done — ${req.answers.name} is open (${account.username}).`, `Ho gaya — ${req.answers.name} ka account khul gaya (${account.username}).`) + branchNote + odooNote);
+      const userNote = account.username !== baseUsername ? t(` The username ${baseUsername} was already someone else's, so ${account.username} was used.`, ` Username ${baseUsername} pehle se kisi aur ke paas tha, isliye ${account.username} rakha.`) : '';
+      return reply(t(`Done — ${req.answers.name} is open (${account.username}).`, `Ho gaya — ${req.answers.name} ka account khul gaya (${account.username}).`) + userNote + branchNote + odooNote);
     } catch (e) {
       // The request STAYS parked: a failed create is worth another try, and
       // losing the form would mean asking the customer everything again.

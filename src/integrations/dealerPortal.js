@@ -1430,6 +1430,12 @@ module.exports = {
   //
   // Never throws past the caller: a failed creation must be reported, not
   // retried blindly, because a half-succeeded retry makes duplicate accounts.
+  // Is this login already someone's on the portal? (core/dataEntryRequests
+  // usernameCandidates — a taken one is skipped before the create.)
+  async usernameTaken(username) {
+    if (isMock()) return false;
+    return Boolean(await userIdForLogin(username).catch(() => null));
+  },
   async createCustomer(fields, { asApprovalRequest = false } = {}) {
     // Credit days are 1 for every customer account (core/creditTerms); a
     // request's "credit period" becomes its collection days.

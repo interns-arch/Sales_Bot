@@ -304,6 +304,33 @@ function userTypeFor() {
 // missing one and somebody has to delete it by hand.
 const BOTH_RE = /\b(both\s*(customer\s*(and|&|\/)\s*vendor|vendor\s*(and|&|\/)\s*customer)|customer\s*(and|&|\+|\/)\s*vendor|vendor\s*(and|&|\+|\/)\s*customer|also\s*(a\s*)?vendor|also\s*(a\s*)?customer)\b/i;
 
+// USERNAMES TO TRY, IN ORDER (founder, 16 Oct: the customer name stays as on
+// GST, but when its username is taken "you can add like city or place";
+// "dont add digit in the username use character only" — a number already in
+// the firm name stays). WA-MV7SNY7Y: shree_shyam_traders was account 587's.
+//   name -> name_city -> name_area -> name_contact -> name_state -> name_city_contact
+function usernameCandidates(fields) {
+  const base = usernameFor(fields);
+  if (!base) return [];
+  const word = (v) => String(v || '').toLowerCase().replace(/[^a-z]+/g, '_').replace(/^_+|_+$/g, '');
+  const city = word(fields.city);
+  const state = word(fields.state);
+  const contact = word(String(fields.contactPerson || '').trim().split(/\s+/)[0]);
+  // The locality: the last part of the address with no digits that is not the city.
+  const area = String(fields.address || '')
+    .split(',')
+    .map((x) => x.trim())
+    .filter((x) => x && !/\d/.test(x))
+    .map(word)
+    .filter((x) => x && x !== city && x !== state)
+    .pop();
+  const out = [base];
+  for (const extra of [city, area, contact, state, city && contact ? city + '_' + contact : '']) {
+    if (extra && !out.includes(base + '_' + extra)) out.push((base + '_' + extra).slice(0, 60).replace(/_+$/g, ''));
+  }
+  return [...new Set(out)];
+}
+
 function isBoth(fields) {
   return BOTH_RE.test([fields.businessType, fields.category, fields.remarks].filter(Boolean).join(' | '));
 }
@@ -333,6 +360,7 @@ function buildAccount(fields, year) {
 module.exports = {
   parseRequest,
   usernameFor,
+  usernameCandidates,
   passwordFor,
   validate,
   droppedFields,

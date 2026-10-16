@@ -428,6 +428,8 @@ const RECALL_NO = /^\s*(nahi|nhi|nai|no|n|cancel|ruko|abhi\s+nahi)\b/i;
 // and the recall waiting for its "haan".
 const recallLists = require('../core/chatState').slot('recall.lists');
 const recallPending = require('../core/chatState').slot('recall.pending');
+// A held order older than this is asked about once paid, not punched (isStaleHeld).
+const HELD_ASK_AFTER_MS = 24 * 60 * 60 * 1000;
 
 // A real part number somewhere in it - letters and digits, or a digits-only
 // Hyundai/Toyota number.
@@ -7797,6 +7799,11 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     store.log(this.key, `${req.id}: ${req.customer} settled (portal due ${payments.money(left)}), confirmed by ${who}`);
     const order = req.orderId ? store.orders().find((o) => o.id === req.orderId) : null;
     let next = '';
+    if (order && order.status === 'awaitingPayment' && this.isStaleHeld(order)) {
+      await this.askStaleHeld(order, req.customer);
+      await tell(ct('✅ Your balance is settled. Thank you!', '✅ Aapka balance settle ho gaya. Shukriya!'));
+      return reply(t(`Settled — ${req.customer}. ${order.id} is old, so its agent is asked before it is punched.`, `Settle ho gaya — ${req.customer}. ${order.id} purana hai, isliye punch se pehle agent se poocha hai.`));
+    }
     if (order && order.status === 'awaitingPayment') {
       const went = await this.releaseHeldOrder(order);
       next = went;
@@ -7821,6 +7828,39 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     return reply(t(`Settled — ${req.customer}.${order ? ' Their order ' + order.id + ' has gone on.' : ''}`, `Settle ho gaya — ${req.customer}.${order ? ' Unka order ' + order.id + ' aage bhej diya.' : ''}`));
   }
 
+  // AN OLD HELD ORDER IS ASKED ABOUT, NOT PUNCHED (founder, 16 Oct: Vinod
+  // Automobile's ORD-1100 of 3 Oct went on by itself as SO 2488, 13 days
+  // later, one of its two parts gone, after the customer had ordered again).
+  // Held longer than a day, the payment only clears the way: the agent is
+  // asked, and "recall ORD-…" shows today's stock and rate and punches on
+  // their haan.
+  isStaleHeld(order, now = Date.now()) {
+    const since = order.heldAt || Date.parse(order.createdAt || order.quotedAt || 0) || now;
+    return now - since > HELD_ASK_AFTER_MS;
+  }
+
+  async askStaleHeld(order, customer) {
+    if (order.staleAskedAt) return;
+    order.staleAskedAt = Date.now();
+    store.save();
+    const placer = order.chatId && salesOrder.isSalesPerson(String(order.chatId).split('@')[0]) ? order.chatId : null;
+    const agent = require('../core/pendency').agentOf(order);
+    const to = placer || (agent && agent.phone ? store.normPhone(agent.phone) + '@cloud' : null);
+    const since = new Intl.DateTimeFormat('en-IN', { timeZone: config.tz, day: 'numeric', month: 'short' }).format(new Date(order.heldAt || Date.parse(order.createdAt) || Date.now()));
+    const parts = (order.lines || []).map((l) => `• ${l.partNo || l.item} × ${l.qty}`).join('\n');
+    const en = `✅ ${customer} has paid — balance settled.\n${order.id} has waited since ${since}, so it is NOT punched by itself:\n${parts}\n\nIf they still want it, send *recall ${order.id}* — I show today's stock and rate, and punch it on your yes.`;
+    const hi = `✅ ${customer} ne pay kar diya — balance settle ho gaya.\n${order.id} ${since} se ruka hai, isliye apne aap punch nahi kiya:\n${parts}\n\nAbhi bhi chahiye to *recall ${order.id}* likhiye — aaj ka stock aur rate dikhakar aapke haan pe punch kar dunga.`;
+    store.log(this.key, `${order.id}: ${customer} settled, but held since ${since} — not punched; asking ${to || 'the Sales Heads'}`);
+    if (!to) return this.toApprovers(en).catch(() => {});
+    try {
+      const text = lang.for(to)(en, hi);
+      const id = await this.transport.sendToChat(to, text);
+      this.recordOutgoing(to, id, text);
+    } catch (e) {
+      store.log(this.key, `${order.id}: could not ask ${to} about the old held order: ${String((e && e.message) || e).slice(0, 80)}`);
+    }
+  }
+
   // HELD ORDERS, RE-CHECKED (founder, 30 Sep: "hold the order until payment
   // received"). The balance is read again for every order waiting on a
   // payment; once the portal shows it settled the order goes on, exactly as
@@ -7839,6 +7879,10 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         req.due = due.due;
         payments.save(req);
         approvalLog.record({ kind: 'payment', id: req.id, event: 'settled', by: 'portal balance', customer: req.customer, detail: 'balance settled — seen on the portal' });
+      }
+      if (this.isStaleHeld(order, now)) {
+        await this.askStaleHeld(order, order.portalCustomer.name);
+        continue;
       }
       const went = await this.releaseHeldOrder(order);
       released++;

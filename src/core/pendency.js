@@ -72,6 +72,7 @@ function view(order) {
     paymentStatus: req ? req.status : null,
     heldAt: order.heldAt || (req && req.at) || Date.parse(order.createdAt) || null,
     agent: agentOf(order),
+    placedBy: order.chatId ? store.normPhone(String(order.chatId).split('@')[0]) : null,
   };
 }
 
@@ -88,7 +89,8 @@ function held() {
 function heldFor(phone) {
   const p = store.normPhone(phone);
   const sees = (config.adminNumbers || []).map(store.normPhone).includes(p) || Object.keys(config.pendencyReportTo || {}).map(store.normPhone).includes(p);
-  return held().filter((h) => sees || h.agent.phone === p);
+  // …and the salesman who placed it, asked to recall it once paid (askStaleHeld).
+  return held().filter((h) => sees || store.normPhone(h.agent.phone) === p || h.placedBy === p);
 }
 
 function find(idOrNo, list) {

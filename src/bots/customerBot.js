@@ -556,6 +556,19 @@ class CustomerBot {
         };
         await bot.decideNewCustomer({ chatId: item.chatId, from: d.from, body: 'OK ' + d.decision.requestId, _fromQueue: true }, d.decision, reply, t);
       });
+      // An approved discount the portal did not take: written again, as the
+      // approver's own OK; he hears it once it is on (decideDiscount).
+      pq.register('discountWrite', async (bot, item) => {
+        const d = item.data;
+        if (!discountSetup.find(d.requestId)) return; // decided or gone meanwhile
+        const t = lang.for(item.chatId);
+        const reply = async (text) => {
+          const id = await bot.transport.sendToChat(item.chatId, text);
+          bot.recordOutgoing(item.chatId, id, text);
+          return true;
+        };
+        await bot.decideDiscount({ chatId: item.chatId, from: d.from, body: 'OK ' + d.requestId, _fromQueue: true }, { requestId: d.requestId, yes: true }, reply, t);
+      });
       pq.register('orderPunch', async (bot, item) => {
         const order = store.orders().find((o) => o.id === item.data.orderId);
         if (!order || order.soNumber) return;
@@ -6761,7 +6774,20 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
 
     // APPROVED BY ARUN SIR: on the portal now, for the Super Admin.
     const sent = await this.discountToPortal(req, who);
-    if (!sent.ok) return reply(t(`Could not put it on the portal: ${sent.why}\nTry *OK ${req.id}* again.`, `Portal pe nahi daal paya: ${sent.why}\nDobara *OK ${req.id}* bhejiye.`));
+    // HIS OK IS FINAL (founder, 16 Oct: "arun sir has already approved then
+    // why we need approval again"; DSC-IWO6). A portal write that fails is
+    // retried by itself (core/portalQueue) and he is told once it is on —
+    // never asked to send OK again.
+    if (!sent.ok) {
+      if (m._fromQueue) {
+        const err = new Error(sent.why || 'not on the portal yet');
+        err.portalDown = true; // keep it queued
+        throw err;
+      }
+      require('../core/portalQueue').add({ kind: 'discountWrite', key: 'discount:' + req.id, chatId: m.chatId, label: req.id, data: { requestId: req.id, from: m.from } });
+      store.log(this.key, `${req.id} approved by ${who}; the portal write failed (${String(sent.why || '').slice(0, 80)}) — queued, retried by itself`);
+      return reply(t(`✅ Approved ${req.id}. Putting it on the Dealer Portal did not work just now — I will keep trying by myself and tell you here once it is on. No need to send OK again.`, `✅ ${req.id} approve ho gaya. Portal pe daalne mein abhi dikkat aayi — main khud dobara try karta rahunga aur ho jaate hi yahin bata dunga. Dobara OK bhejne ki zaroorat nahi.`));
+    }
     approvalLog.record({ kind: 'discount', id: req.id, event: 'approved', by: who, customer: req.customer, detail: `${what} — approved on WhatsApp; ${sent.waitsForAccount ? 'goes to the portal with the account' : 'rule #' + sent.ruleId + ' on the portal for the Super Admin'}` });
     await tell(t(`✅ ${who} approved ${req.id} (${what}).`, `✅ ${who} ne ${req.id} (${what}) approve kar diya.`) + '\n' + this.discountSentText(sent, t));
     await this.tellDiscountSetup(req, { ...sent, approvedBy: who }, req.by).catch(() => {});

@@ -30,8 +30,12 @@ const money = (v) => 'Rs.' + Math.round(Number(v) || 0).toLocaleString('en-IN');
 // The loss lines the portal named, and a price field from them. Which one the
 // approval route compares against is not documented: the first that is there,
 // in this order, and the next one if the portal says nothing is below margin.
-// Ex-GST first: the portal checks the request against minimum_allowed_unit_price_ex_tax (17 Oct, ORD-1270: the gross ₹3,740 was "not below the 2% margin", the ex-GST ₹3,169.49 is).
-const PRICE_FIELDS = ['sale_unit_price_ex_tax', 'sale_unit_price_net', 'sale_unit_price_gross', 'sale_unit_price', 'unit_price', 'price'];
+// The price WITH GST: the portal takes unit_price as GST-inclusive and takes
+// the 18% off itself (17 Oct, REQ-20261017-400B7F: the bot sent the ex-GST
+// ₹3,169.49, the portal took GST off again and showed ₹2,686.01; Ronak's own
+// request at ₹3,740 showed the right ₹3,169.49). The earlier "not below the
+// 2% margin" refusal was the missing vendor_id, not the price.
+const PRICE_FIELDS = ['sale_unit_price_gross', 'sale_unit_price'];
 function lossLinesOf(err) {
   const d = err && err.body && (err.body.detail || err.body);
   const rows = (d && Array.isArray(d.details) && d.details) || [];
@@ -67,8 +71,10 @@ function linesFor(order, rows, field) {
   const byPart = new Map((order.lines || []).map((l) => [String(l.partNo || l.item).toUpperCase(), l]));
   return rows.map((r) => {
     const l = byPart.get(String(r.part_no).toUpperCase()) || {};
-    const keys = Object.keys(r).filter((k) => /^sale_unit_price/.test(k));
-    const price = r[field] != null ? r[field] : r[keys[0]] != null ? r[keys[0]] : null;
+    // With GST always: an ex-GST figure is grossed up, never sent as it is.
+    const tax = Number(r.tax_percent) || Number(l.taxPercent) || 18;
+    const ex = Number(r.sale_unit_price_ex_tax) || Number(r.sale_unit_price_net) || 0;
+    const price = r[field] != null ? r[field] : ex ? ex * (1 + tax / 100) : Number(l.rate) || null;
     return {
       part_no: r.part_no,
       part_name: String(r.part_name || l.name || l.partName || r.part_no).split('|')[0].trim().slice(0, 200),

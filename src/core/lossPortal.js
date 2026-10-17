@@ -74,6 +74,11 @@ function linesFor(order, rows, field) {
       part_name: String(r.part_name || l.name || l.partName || r.part_no).split('|')[0].trim().slice(0, 200),
       quantity: Number(r.quantity) || Math.min(Number(l.qty) || 0, Number(l.available) || Number(l.qty) || 0) || 1,
       unit_price: Math.round((Number(price) || 0) * 100) / 100,
+      // The stock the portal priced the loss on: without it the request was
+      // checked against another lot and read "no line below the 2% margin"
+      // (17 Oct, ORD-1270, vendor 23 Bijwasan).
+      ...(Number(r.vendor_id) > 0 ? { vendor_id: Number(r.vendor_id) } : {}),
+      ...(Number(l.mrp) > 0 ? { mrp: Number(l.mrp) } : {}),
     };
   });
 }

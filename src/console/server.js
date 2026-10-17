@@ -595,6 +595,30 @@ function start(bots) {
       res.status(500).json({ ok: false, error: e.message });
     }
   });
+  // A LOSS-BILLING ORDER SENT TO THE DEALER PORTAL AGAIN (17 Oct, ORD-1270:
+  // it went to Prateek Sir on WhatsApp before loss requests reached the
+  // portal). The live bot sends it, so it keeps watching the request and
+  // punches the order once the portal approves it; Prateek Sir is told only
+  // after the portal accepts it. If the portal no longer sees a loss, the
+  // order is simply placed.
+  app.post('/api/loss/resend', guard, express.json({ limit: '4kb' }), async (req, res) => {
+    try {
+      const id = String((req.body && req.body.orderId) || '').toUpperCase();
+      const order = store.orders().find((o) => o.id === id);
+      if (!order) return res.status(404).json({ error: id + ' not found' });
+      if (order.status === 'confirmed' || order.soNumber) return res.status(409).json({ error: id + ' is already placed (' + (order.soNumber || '') + ')' });
+      const bot = bots.customer;
+      const lp = await require('../core/lossPortal').submit(bot, order, { loss: order.lossDetail || order.loss || null });
+      if (lp.placed) {
+        order.lossPortalPlaced = true;
+        store.save();
+      }
+      if (lp.sent && bot.tellAgentLoss) bot.tellAgentLoss(order);
+      res.json({ ok: Boolean(lp.sent || lp.placed), result: lp, status: order.status, soNumber: order.soNumber || null });
+    } catch (e) {
+      res.status(500).json({ ok: false, error: String((e && e.message) || e).slice(0, 200) });
+    }
+  });
   // AN ACCOUNT ALREADY APPROVED, CREATED NOW (15 Oct: WA-MV8D51SN was
   // approved by Prateek Sir while the portal was down). Runs his approval
   // again as his; the result is told in his chat, as on his own OK.

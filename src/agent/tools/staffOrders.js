@@ -484,42 +484,72 @@ function leftOut(order) {
 }
 
 const placeOrder = tool(
-  async (_input, config) => {
+  async (input, config) => {
     const c = cfgOf(config);
+    const answer = (input && input.answer) || null;
+    const cartDraft = require('../../core/cartDraft');
     const customer = c.chatId ? salesOrder.activeCustomer(c.chatId) : null;
     if (!customer) return JSON.stringify({ placed: false, error: 'no customer is chosen yet — find_customer, then use_customer' });
     const order = orders.findDraft(c.chatId);
     if (!order || !order.lines.length) return JSON.stringify({ placed: false, error: 'the cart is empty' });
+    // DRAFT SO FIRST, PUNCHED ONLY ON "HAAN" (founder, 17 Oct; core/cartDraft).
+    if (answer === 'cancel') {
+      orders.cancel(order);
+      cartDraft.clear(c.chatId);
+      store.log('staff-tools', `${c.chatId}: place_order ${order.id} — cart cancelled at the draft, nothing punched`);
+      return JSON.stringify({ placed: false, cancelled: true, formSays: cartDraft.TEXT.cancelled });
+    }
+    if (answer === 'no') {
+      const round = cartDraft.no(c.chatId) || 1;
+      return JSON.stringify({ placed: false, draftNo: round, formSays: round <= 1 ? cartDraft.TEXT.whatToChange : cartDraft.TEXT.changeOrCancel, next: 'make the change they ask with your cart tools, then call place_order (no answer) for the new draft; "cancel" → place_order answer "cancel"; "badlo" → ask what to change' });
+    }
+    if (answer !== 'yes' || !cartDraft.seen(c.chatId, order)) {
+      const by = (require('../../core/staffDirectory').whoIsSync(c.phone) || {}).name || null;
+      const d = await cartDraft.send(c.bot, c.chatId, order, { customer, by });
+      return JSON.stringify({
+        placed: false,
+        draftSent: d.sent,
+        draftLines: d.lines.length,
+        formSays: d.sent ? cartDraft.TEXT.draft(d.again) : d.lines.map((l, i) => `${i + 1}. ${l.partNo} × ${l.qty}`).join('\n') + '\n\n' + cartDraft.TEXT.draft(d.again),
+        note: 'NOTHING is punched yet — this is only the draft. Send formSays exactly. Their "haan" → place_order answer "yes" (punches and confirms); "nahi" → place_order answer "no"; "cancel" → answer "cancel".',
+      });
+    }
     const out = JSON.parse(await cart.confirmOrder.invoke({}, { configurable: { ...c, customer, staffPlace: true } }));
+    if (out.placed) cartDraft.clear(c.chatId);
     // The parts it could not punch go to the purchase bot for an ETA, as on
     // every other way an order is placed (core/etaAsk).
     const bot = c.bot;
-    // THE DRAFT SO, RIGHT AFTER THE REPLY (founder, 13 Oct: "why bot not give
-    // draft so when order punch through bot" — seven orders punched by the
-    // agent today, not one draft PDF: only the desk opened the review). Its
-    // PDF goes to this chat for their check; "haan" confirms it and packing
-    // starts, "2 hata do" / "cancel" corrects it (core/soReview).
-    if (out.placed && out.orderNumber && bot && bot.afterReply) {
+    // PUNCHED AND CONFIRMED IN ONE STEP (founder, 17 Oct): the draft was
+    // already seen and agreed before this punch (core/cartDraft), so the SO is
+    // confirmed at once — allocation starts — and the confirmed SO PDF follows
+    // the reply. One that will not confirm stays open for "haan" (core/soReview).
+    if (out.placed && out.orderNumber) {
       const soReview = require('../../core/soReview');
-      const t = require('../../core/lang').for(c.chatId);
-      const reply = async (text) => {
-        const id = await bot.transport.sendToChat(c.chatId, text);
-        if (bot.recordOutgoing) bot.recordOutgoing(c.chatId, id, text);
-        return true;
-      };
+      const portal = require('../../integrations/dealerPortal');
       const ids = String(out.orderNumber).split(/[,\s]+/).filter(Boolean);
-      const customer = c.chatId ? salesOrder.activeCustomer(c.chatId) : null;
-      bot.afterReply(c.chatId, () =>
-        soReview
-          .start(bot, { chatId: c.chatId, from: c.phone }, { soNumber: ids[0], placed: ids.map((soNumber) => ({ soNumber })) }, reply, t, { order, customerName: (customer && customer.name) || null })
-          .then((r) => {
-            const st = soReview.get(c.chatId);
-            if (st) soReview.open(c.chatId, { ...st, fromAgent: true }); // its answers come back to the review first
-            return r;
-          })
-          .catch((e) => store.log('staff-tools', `${c.chatId}: draft SO for ${out.orderNumber} not sent: ` + String((e && e.message) || e).slice(0, 80))),
-      );
-      out.draftSoFollows = 'Right after your reply the draft SO PDF goes to this chat for their check: "haan" confirms it (packing starts), "2 hata do" or "cancel" corrects it. Say in one line that the draft SO follows for their check.';
+      const done = [];
+      for (const id of ids) {
+        try {
+          await portal.confirmSO(id, order);
+          done.push(id);
+        } catch (e) {
+          store.log('staff-tools', `${c.chatId}: Confirm SO ${id} FAILED after the punch: ` + String((e && e.message) || e).slice(0, 120));
+        }
+      }
+      const who = (customer && customer.name) || (order.portalCustomer && order.portalCustomer.name) || '';
+      if (done.length === ids.length) {
+        out.confirmed = true;
+        out.formSays = `✅ Order punch aur confirm ho gaya — SO ${ids.join(', ')}, ${who}. Allocation shuru.`;
+        if (bot && bot.afterReply) {
+          const t = require('../../core/lang').for(c.chatId);
+          bot.afterReply(c.chatId, () => soReview._sendPdfs(bot, c.chatId, { orderIds: done, customerName: who }, t, 'confirmed').catch(() => 0));
+        }
+      } else {
+        // Punched, not confirmed: the old review takes "haan" to confirm it.
+        soReview.open(c.chatId, { sentAt: Date.now(), orderIds: ids, phone: c.phone, customerName: who, lines: order.lines || [], portalCustomer: order.portalCustomer || null, fromAgent: true });
+        out.formSays = `Order punch ho gaya — SO ${ids.join(', ')}, ${who}, par confirm nahi ho paaya. "haan" likhiye to dobara confirm kar dunga.`;
+      }
+      out.note = 'Send formSays exactly.';
     }
     const nothingInStock = !out.placed && order.lines.every((l) => !(Number(l.available) > 0));
     if (bot && bot.offerEta && (out.placed || nothingInStock)) {
@@ -548,8 +578,8 @@ const placeOrder = tool(
   {
     name: 'place_order',
     description:
-      'Place the order in the cart for the chosen customer — on the dealer portal, or to the Sales Head when it needs approval. THIS CANNOT BE UNDONE. Call it only when the staff member has clearly told you to place it after seeing the cart ("final", "punch karo", "order kar do", "8 order krdo" for the 8 in stock). Only what is in stock is punched; anything else goes to the purchase bot for an ETA by itself. Say "placed" only when it returns placed:true with an orderNumber.',
-    schema: z.object({}),
+      'Place the order in the cart for the chosen customer. FIRST call (no answer): sends the DRAFT SO PDF of the cart to this chat — nothing punched — and asks "Sahi hai? (haan / nahi)". Their reply: haan → answer "yes" (punches on the dealer portal and confirms it; CANNOT BE UNDONE); nahi → answer "no" (asks what to change; change the cart, then call again with no answer for a new draft); cancel → answer "cancel" (cart cancelled). Only what is in stock is punched. Say "placed" only when it returns placed:true with an orderNumber. Send formSays exactly.',
+    schema: z.object({ answer: z.enum(['yes', 'no', 'cancel']).optional().describe('Their reply to the draft SO: yes = haan, no = nahi, cancel = cancel. Leave out to send the draft.') }),
   },
 );
 

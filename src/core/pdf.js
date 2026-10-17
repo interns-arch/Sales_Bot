@@ -111,6 +111,51 @@ async function ledgerPdf(s, c = {}) {
   return toBuffer(doc);
 }
 
+// THE BOT'S OWN DRAFT SO, made from the cart BEFORE anything is punched
+// (founder, 17 Oct: draft first, the order is punched only on "haan").
+// d = { customer: { name, phone, gst, address }, by, round, lines: [{ partNo,
+// name, qty, mrp, discountPercent, rate, taxPercent }], notInStock: [{ partNo, qty }] }
+// `rate` is per piece incl. GST, as the cart shows it.
+async function draftSoPdf(d = {}) {
+  const c = d.customer || {};
+  const doc = new PDFDocument({ size: 'A4', margin: 36, info: { Title: `Draft SO — ${c.name || ''}` } });
+  heading(doc, 'DRAFT SALES ORDER', `Not placed yet — for checking only · ${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}`);
+  doc.font('Helvetica-Bold').fontSize(10).text(c.name || 'Customer');
+  doc.font('Helvetica').fontSize(9);
+  const who = [c.phone ? 'Phone: ' + c.phone : null, c.gst ? 'GSTIN: ' + c.gst : null, d.by ? 'Order by: ' + d.by : null].filter(Boolean);
+  if (who.length) doc.text(who.join('   ·   '));
+  if (c.address) doc.text(c.address);
+  doc.moveDown(0.5);
+  const cols = [
+    { label: '#', width: 22 },
+    { label: 'Part no.', width: 95 },
+    { label: 'Description', width: 150 },
+    { label: 'Qty', width: 35, align: 'right' },
+    { label: 'MRP', width: 60, align: 'right' },
+    { label: 'Disc %', width: 40, align: 'right' },
+    { label: 'Rate (incl. GST)', width: 60, align: 'right' },
+    { label: 'Amount', width: 61, align: 'right' },
+  ];
+  let total = 0;
+  let qty = 0;
+  const rows = (d.lines || []).map((l, i) => {
+    const amt = (Number(l.rate) || 0) * (Number(l.qty) || 0);
+    total += amt;
+    qty += Number(l.qty) || 0;
+    return [i + 1, l.partNo || '', String(l.name || '').split('|').slice(0, 3).join(' ').trim(), l.qty, l.mrp ? rs(l.mrp) : '', l.discountPercent ? Number(l.discountPercent) + '%' : '', l.rate ? rs(l.rate) : '', rs(amt)];
+  });
+  rows.push(Object.assign(['', '', 'Total', qty, '', '', '', rs(total)], { bold: true }));
+  table(doc, cols, rows);
+  if ((d.notInStock || []).length) {
+    doc.moveDown(0.6);
+    doc.font('Helvetica-Bold').fontSize(9).text('Not in stock — not in this order:');
+    doc.font('Helvetica').fontSize(9).text(d.notInStock.map((l) => `${l.partNo} × ${l.qty}`).join(',  '));
+  }
+  doc.moveDown(1);
+  doc.font('Helvetica').fontSize(7).fillColor('#666').text('This is a draft made from the cart. Nothing is booked yet: the order is placed on the Dealer Portal only after it is confirmed on WhatsApp. Rates include GST; the final bill may round them.');
+  return toBuffer(doc);
+}
+
 // The morning outstanding, every customer under their agent.
 // r = outstandingReport.build().
 async function outstandingPdf(r) {
@@ -253,4 +298,4 @@ async function reportPdf(r) {
   return toBuffer(doc);
 }
 
-module.exports = { ledgerPdf, reportPdf, outstandingPdf, rs };
+module.exports = { ledgerPdf, reportPdf, outstandingPdf, draftSoPdf, rs };

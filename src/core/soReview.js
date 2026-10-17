@@ -384,4 +384,4 @@ async function handle(bot, m, text, reply, t) {
   return false;
 }
 
-module.exports = { start, handle, sendDraft, get, open, clear, _internals: { targets, lines, samePart } };
+module.exports = { start, handle, sendDraft, get, open, clear, _sendPdfs: sendPdfs, _internals: { targets, lines, samePart } };

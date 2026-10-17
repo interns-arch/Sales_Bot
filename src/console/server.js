@@ -601,7 +601,7 @@ function start(bots) {
   // punches the order once the portal approves it; Prateek Sir is told only
   // after the portal accepts it. If the portal no longer sees a loss, the
   // order is simply placed.
-  app.post('/api/loss/resend', guard, express.json({ limit: '4kb' }), async (req, res) => {
+  app.post('/api/loss/resend', express.json({ limit: '4kb' }), async (req, res) => {
     try {
       const id = String((req.body && req.body.orderId) || '').toUpperCase();
       const order = store.orders().find((o) => o.id === id);

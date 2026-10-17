@@ -461,7 +461,7 @@ function reports(events) {
 function orders(events, archived = []) {
   const logByOrder = grouped(events.filter((e) => e.kind === 'order'));
   const status = (o) =>
-    ({ confirmed: 'placed', approval: 'waiting for approval', awaitingPayment: 'waiting for payment', rejected: 'rejected' })[o.status] || null;
+    ({ confirmed: 'placed', approval: 'waiting for approval', lossPortal: 'waiting for approval', lossQueued: 'waiting for approval', awaitingPayment: 'waiting for payment', rejected: 'rejected' })[o.status] || null;
   const out = [];
   // Live orders and the closed ones moved to the archive (core/orderArchive).
   const live = store.orders();

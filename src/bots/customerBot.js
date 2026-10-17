@@ -562,6 +562,22 @@ class CustomerBot {
         };
         await bot.decideNewCustomer({ chatId: item.chatId, from: d.from, body: 'OK ' + d.decision.requestId, _fromQueue: true }, d.decision, reply, t);
       });
+      // A LOSS-BILLING REQUEST the portal did not take yet (17 Oct): sent again
+      // until it does; no WhatsApp approval is ever asked instead.
+      pq.register('lossSubmit', async (bot, item) => {
+        const order = store.orders().find((o) => o.id === item.data.orderId);
+        if (!order || order.status !== 'lossQueued') return; // decided or gone meanwhile
+        const lp = await require('../core/lossPortal').submit(bot, order, { loss: order.lossDetail || order.loss || null });
+        if (lp.placed) {
+          order.lossPortalPlaced = true;
+          store.save();
+          return;
+        }
+        if (lp.sent) return bot.tellAgentLoss(order);
+        const again = new Error(lp.why || 'loss request not taken yet');
+        again.portalDown = true; // stay queued: tried again on the next round
+        throw again;
+      });
       // An approved discount the portal did not take: written again, as the
       // approver's own OK; he hears it once it is on (decideDiscount).
       pq.register('discountWrite', async (bot, item) => {
@@ -8164,7 +8180,40 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         store.log(this.key, `${order.id}: credit control blocks it on the portal (${(order.creditBlocked.reasons || []).join(', ') || 'credit'}) — no loss approval asked; the agent is told`);
         return 0;
       }
-      store.log(this.key, `${order.id}: loss billing not taken by the portal (${lp.why}) — asking on WhatsApp instead`);
+      // NEVER AN APPROVAL ON WHATSAPP (founder, 17 Oct: "only notify prateek sir
+      // about loss billing dont ask for approval"). The portal request is kept
+      // and sent again until the portal takes it (core/portalQueue); Prateek
+      // Sir is told for information, the agent hears it is on its way. Only
+      // when portal loss requests are switched off on purpose (LOSS_PORTAL=
+      // false) does the old WhatsApp approval below remain.
+      if (lp.why !== 'switched off') {
+      store.log(this.key, `${order.id}: loss billing request not taken by the portal yet (${lp.why}) — queued, Prateek Sir told for information`);
+      order.status = 'lossQueued';
+      order.approvalKind = 'loss';
+      store.save();
+      require('../core/portalQueue').add({ kind: 'lossSubmit', key: 'loss:' + order.id, chatId: order.chatId || null, label: order.id, data: { orderId: order.id } });
+      const lossInfo = [
+        `🔻 *Loss billing — ${order.id}* · ${custName}${opts.by ? ` · by ${opts.by}` : ''}`,
+        '',
+        ...lossBilling.lossRows(opts.loss),
+        `Total below cost: ${lossBilling.money(opts.loss.total)}`,
+        '',
+        `Dealer Portal pe approval request abhi nahi gaya (${require('../core/portalWhy').plainWhy(lp.why).hi}) — bot khud dobara bhejega. Sirf jaankari ke liye; approve/reject Dealer Portal pe hoga.`,
+      ].join('\n');
+      for (const p of Object.keys(lossBilling.approvers())) {
+        await escalation.ensureWindow(this.transport, p, 'Loss billing — details follow', order.id).catch(() => {});
+        await this.transport.sendText(p, lossInfo).catch(() => null);
+      }
+      if (order.chatId) {
+        const at = lang.for(order.chatId);
+        const msg = at(
+          `${order.id} sells below our cost (loss billing), so it needs the Dealer Portal's approval. The request is on its way to the portal — you will get the order number once it is approved there.`,
+          `${order.id} cost se kam pe hai (loss billing), isliye Dealer Portal ka approval chahiye. Request portal pe ja rahi hai — wahan approve hote hi order number yahin milega.`,
+        );
+        await this.transport.sendToChat(order.chatId, msg).then((id) => this.recordOutgoing(order.chatId, id, msg)).catch(() => null);
+      }
+      return 1;
+      }
     }
     // LOSS BILLING (founder, 30 Sep): the lines below our cost, to Prateek Sir
     // only; his OK is what punches it (decideOrder -> lossApprovedBy).

@@ -452,12 +452,15 @@ async function api(method, urlPath, body, retry = true, as = 'sales', timeoutMs 
     try { parsed = JSON.parse(text); } catch {}
     // A gateway's error page (502/503/504) is the portal being down, not an
     // answer: it is never carried in the message (core/safeText).
-    const page = /^s*</.test(text);
+    const page = /^\s*</.test(text);
     const err = new Error(`Dealer Portal ${method} ${urlPath} -> HTTP ${res.status} ${page ? '(portal down)' : text.slice(0, 200)}`);
     err.status = res.status;
     err.portalDown = page || [502, 503, 504].includes(res.status);
     err.body = parsed;
-    err.code = parsed && parsed.error_code;
+    // The portal nests it: {"detail":{"error_code":"LOSS_BILLING_DETECTED",…}}.
+    // Read only at the top, LOSS_BILLING_DETECTED was never seen, and every loss
+    // went to Prateek Sir on WhatsApp instead of the portal (17 Oct, ORD-1270).
+    err.code = parsed && (parsed.error_code || (parsed.detail && typeof parsed.detail === 'object' ? parsed.detail.error_code : undefined));
     throw err;
   }
 

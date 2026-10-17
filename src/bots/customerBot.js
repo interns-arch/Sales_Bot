@@ -5277,11 +5277,13 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     if (Date.now() - last < 6 * 60 * 60 * 1000) return;
     slot.set('last', Date.now());
     const credits = /credits? (are )?depleted|402|billing|prepay/i.test(f.message);
+    // Plain words only (founder, 17 Oct: no backend in any message) — the
+    // raw error is in the log line below.
     const text = [
-      '⚠️ *The bot\'s AI is down* — customers are not getting proper answers.',
-      credits ? 'Reason: the Gemini account is out of credit (HTTP 402 "prepayment credits are depleted").' : 'Reason: ' + f.message.slice(0, 200),
-      credits ? 'Fix: add credits at https://ai.studio/projects (Billing).' : 'Check the Gemini key / quota.',
-      'Until then: customers and staff who write are told "system down, try again shortly"; approvals still work.',
+      '⚠️ Bot ka AI band hai — customers ko sahi jawab nahi mil raha.',
+      'Wajah: ' + require('../core/portalWhy').plainWhy(f.message).hi + '.',
+      credits ? 'Kya karein: Google AI Studio ki billing mein credit daal dijiye.' : 'Kya karein: Gemini ki setting check karwa lijiye.',
+      "Tab tak: jo likhega use 'system abhi band hai, thodi der baad try kijiye' bataya ja raha hai; approvals chal rahe hain.",
     ].join('\n');
     for (const n of config.adminNumbers || []) {
       try {
@@ -6148,7 +6150,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         // where a dealer id goes (26 Sep, live: Houseneed's rule landed on
         // dealer 227, Dhakad Car Decor).
         st.accountId = Number(st.row.id);
-        const dl = await portal.dealerIdForAccount(st.accountId, st.row).catch((e) => ({ dealerId: null, why: 'the portal did not answer (' + String((e && e.message) || e).slice(0, 60) + ')' }));
+        const dl = await portal.dealerIdForAccount(st.accountId, st.row).catch((e) => ({ dealerId: null, why: require('../core/portalWhy').plainWhy(e).en }));
         if (!dl.dealerId) {
           const name = st.row.name;
           discountSetup.cancel(m.chatId);
@@ -6489,7 +6491,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     try {
       target = await portal.dealerIdForAccount(accountId);
     } catch (e) {
-      return { ok: false, name: req.rule.ruleName, why: 'the portal did not answer: ' + String((e && e.message) || e).slice(0, 80) };
+      return { ok: false, name: req.rule.ruleName, why: require('../core/portalWhy').plainWhy(e).en };
     }
     if (!target.dealerId) return { ok: false, name: req.rule.ruleName, why: target.why };
     const body = discountSetup.toPortal({ ...req.rule, requestId: req.id, setBy: req.by }, target, name);
@@ -6505,7 +6507,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       if (id && !live && req.chatId) require('../core/discountWatch').watch(id, { chatId: req.chatId, name: body.rule_name, customerPhone: await this.discountCustomerPhone(req, accountId), customerName: name, requestId: req.id, batchId: req.batchId || null });
       return { ok: true, name: body.rule_name, ruleId: id, live };
     } catch (e) {
-      return { ok: false, name: body.rule_name, why: String((e && e.message) || e).slice(0, 100) };
+      store.log(this.key, `${req.id}: discount rule not created on the portal: ${String((e && e.message) || e).slice(0, 300)}`);
+      return { ok: false, name: body.rule_name, why: require('../core/portalWhy').plainWhy(e).en };
     }
   }
 
@@ -6636,7 +6639,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     const done = [];
     const failed = [];
     for (const r of reqs) {
-      const sent = await this.discountToPortal(r, who).catch((e) => ({ ok: false, why: String((e && e.message) || e).slice(0, 100) }));
+      const sent = await this.discountToPortal(r, who).catch((e) => ({ ok: false, why: require('../core/portalWhy').plainWhy(e).en }));
       if (sent.ok) {
         done.push({ r, sent });
         approvalLog.record({ kind: 'discount', id: r.id, event: 'approved', by: who, customer: r.customer, detail: `${r.rule.target} ${r.rule.value}% — bulk ${batch.id}; rule #${sent.ruleId} on the portal for the Super Admin` });
@@ -6752,7 +6755,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   //   -> { ok, approvers, waitingApprover: true } | { ok: false, why }
   async discountToApprover(req, requesterChat) {
     const to = this.discountApproverNumbers();
-    if (!to.length) return { ok: false, why: 'no discount approver is set (DISCOUNT_APPROVER_NUMBERS)' };
+    if (!to.length) return { ok: false, why: 'no discount approver is set in the bot' };
     const names = { ...(config.creation.approvers || {}), ...(config.creation.discountApprovers || {}) };
     await discountSetup.fillPartNames([req]);
     const text = discountSetup.approvalText(req);
@@ -6856,7 +6859,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       try {
         now = (await portal.listDiscountRules()).find((x) => String(x.rule_id || x.id) === String(req.ruleId));
       } catch (e) {
-        return { ok: false, why: 'the portal did not answer: ' + String((e && e.message) || e).slice(0, 100) };
+        return { ok: false, why: require('../core/portalWhy').plainWhy(e).en };
       }
       if (!now) {
         discountSetup.drop(req.id);
@@ -8726,7 +8729,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         store.log(this.key, `${order.id}: purchase bot ETA ask failed: ${why}`);
         const lines = advanceOrders.notPunched(order, res);
         if (lines.length) {
-          await this.toApprovers(`⚠️ ${order.id} — ${lines.length} part(s) not in stock could not be sent to the purchase bot for an ETA (${why}). Please ask purchase by hand:\n${lines.map((l) => `• ${l.partNo} × ${l.qty}`).join('\n')}`).catch(() => {});
+          await this.toApprovers(`⚠️ ${order.id} — ${lines.length} part(s) not in stock could not be sent to the purchase bot for an ETA (${require('../core/portalWhy').plainWhy(e).en}). Please ask purchase by hand:\n${lines.map((l) => `• ${l.partNo} × ${l.qty}`).join('\n')}`).catch(() => {});
         }
         return null;
       }

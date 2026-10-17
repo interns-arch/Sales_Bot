@@ -9803,7 +9803,7 @@ async function main() {
     await ct._crashed({ from: '919000001083', chatId: '919000001083@cloud' }, new Error('boom again'));
     config.adminNumbers = adminsWas;
     check('a message the bot failed on gets an honest line back', sent108.some((s) => s.to === '919000001082' && /technical dikkat/.test(s.text)), JSON.stringify(sent108));
-    check('...and the admins are told — once, not for every failure', sent108.filter((s) => s.to === '919000001089').length === 1 && /boom/.test(sent108.find((s) => s.to === '919000001089').text));
+    check('...and the admins are told — once, in plain words, with no raw error', sent108.filter((s) => s.to === '919000001089').length === 1 && !/boom/.test(sent108.find((s) => s.to === '919000001089').text) && /process nahi kar paya/.test(sent108.find((s) => s.to === '919000001089').text));
 
     // ---- saved even while changes keep coming
     const stateFile = require('path').join(config.dataDir, 'state.json');

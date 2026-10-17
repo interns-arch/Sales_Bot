@@ -53,6 +53,22 @@ function clean(text) {
     const w = jsonWords(blob);
     return w === null ? blob : w;
   });
+  // ANYTHING ELSE OF THE BACKEND (founder, 17 Oct: "make sure our customer or
+  // agents dont able to see the backend code" — the AI-down alert carried
+  // 'HTTP 402 "prepayment credits are depleted"' and a link). Status codes,
+  // error class names, network error codes, setting names and our own
+  // servers' addresses go; the sentence around them stays.
+  s = s
+    .replace(/\s*\(?\bHTTP\s*\d{3}\b(?:\s*"[^"\n]{0,120}")?\)?/g, '')
+    .replace(/["“]?prepayment credits are depleted["”]?/gi, '')
+    .replace(/\b(?:TypeError|ReferenceError|SyntaxError|RangeError|UnhandledPromiseRejection\w*)\b:?[^\n]*/g, 'technical dikkat')
+    .replace(/\b(?:ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE)\b|socket hang up|fetch failed/gi, 'connection nahi ho paya')
+    .replace(/\b(?:CloudAPI|OAuthException)\b:?\s*/g, '')
+    .replace(/\s*\(?\b(?:DEALER_PORTAL|DISCOUNT|ACCOUNT|ESCALATION|GEMINI|ODOO|CLOUD|PROCUREHUB|ADVANCE|ETA|SALES|ADMIN|DATA|SHARED|DASHBOARD|STAFF|FALLBACK|ON_ORDER|PURCHASE|PAYMENT|CREDIT)_[A-Z0-9_]+\b\)?/g, '')
+    .replace(/https?:\/\/(?:localhost|127\.0\.0\.1|\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?[^\s)]*/g, '')
+    .replace(/\s*\b\d{1,3}(?:\.\d{1,3}){3}:\d{2,5}\b/g, '')
+    .replace(/(connection nahi ho paya)(?:\s+connection nahi ho paya)+/g, '$1')
+    .replace(/(technical dikkat)(?:\s+technical dikkat)+/g, '$1');
   // Stack traces and file paths.
   s = s
     .split('\n')

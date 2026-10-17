@@ -12,6 +12,8 @@ const KNOWN = [
   [/LOSS_BILLING|Loss Billing/i, 'the price is below our cost (loss billing) — it needs the loss approval on the portal', 'rate hamari cost se kam hai (loss billing) — portal pe loss approval chahiye'],
   [/dealer mapping is ambiguous/i, "this customer's account is linked twice on the portal — the portal team has to fix the mapping", 'is customer ka account portal pe do baar juda hai — portal team ko mapping theek karni hogi'],
   [/credit control/i, 'this customer is on credit control (credit limit or overdue bills)', 'customer credit control pe hai (credit limit ya overdue)'],
+  [/missing, inactive,? or archived|inactive.*customer|customer.*inactive/i, "this customer's account on the portal is closed / inactive — the active account has to be chosen", 'portal pe ye customer account band / inactive hai — portal pe active account chunna hoga'],
+  [/Conflicting discount rule/i, 'a discount rule for this already exists', 'is cheez pe pehle se ek discount rule hai'],
   [/already exists|duplicate/i, 'it already exists on the portal', 'ye portal pe pehle se hai'],
 ];
 
@@ -29,4 +31,25 @@ function portalWhy(e) {
   return { en: 'the portal gave an error', hi: 'portal ne error diya' };
 }
 
-module.exports = { portalWhy };
+// ANY ERROR, IN PLAIN WORDS (founder, 17 Oct: "make sure our customer or agents
+// dont able to see the backend code"). The portal's own refusals as above;
+// then the AI, WhatsApp, the purchase bot, the network; anything else is
+// "technical dikkat" — the raw error stays in the log.
+//   plainWhy(errOrText) -> { en, hi }
+const OTHERS = [
+  [/credits? (are )?depleted|prepay|\b402\b|billing|quota|RESOURCE_EXHAUSTED/i, 'the AI (Gemini) has run out of credit', 'Gemini ka credit khatam ho gaya hai'],
+  [/API key|PERMISSION_DENIED|invalid.*key/i, 'the AI (Gemini) key is not working', 'Gemini ki key kaam nahi kar rahi'],
+  [/CloudAPI|Authorization Error|OAuthException|\(#\d+\)/i, 'WhatsApp did not allow it', 'WhatsApp ne permission nahi di'],
+  [/procure|purchase bot|:4008/i, 'the purchase bot is not answering right now', 'purchase bot abhi jawab nahi de raha'],
+];
+function plainWhy(e) {
+  const full = String((e && e.message) || e || '');
+  if (/Dealer Portal|portal/i.test(full) || (e && e.portalDown)) return portalWhy(e);
+  for (const [re, en, hi] of OTHERS) if (re.test(full)) return { en, hi };
+  if (/ECONN|ETIMEDOUT|ENOTFOUND|timed? ?out|fetch failed|aborted|socket hang up/i.test(full)) return { en: 'the other side is not answering right now', hi: 'doosri taraf se abhi jawab nahi aa raha' };
+  const p = portalWhy(e);
+  if (!/gave an error/.test(p.en)) return p;
+  return { en: 'a technical problem', hi: 'technical dikkat' };
+}
+
+module.exports = { portalWhy, plainWhy };

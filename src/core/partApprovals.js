@@ -108,7 +108,7 @@ async function create(p, name, how, reply) {
     const why = String((e && e.message) || e).slice(0, 160);
     remove(p.requestId);
     store.log('dataentry', `part ${f.partNo} from ${p.requestId} NOT created: ${why}`);
-    await reply(`⚠️ Portal ne *${f.partNo}* nahi banaya: ${why}\n\nHaath se bana dijiye — ya chhod dijiye agar ye pehle se hai.`);
+    await reply(`⚠️ Portal ne *${f.partNo}* nahi banaya: ${require('./portalWhy').plainWhy(e).hi}.\n\nHaath se bana dijiye — ya chhod dijiye agar ye pehle se hai.`);
   }
   return true;
 }

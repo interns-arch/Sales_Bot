@@ -423,8 +423,8 @@ class CloudTransport {
     if (now - (this._crashAlertAt || 0) < 30 * 60 * 1000) return;
     this._crashAlertAt = now;
     for (const admin of config.adminNumbers || []) {
-      await this.sendText(admin, `⚠️ The bot failed on a message from +${m.from}: ${why}
-They were told the team will reply — please check their chat.`).catch(() => {});
+      // Plain words (founder, 17 Oct); the error itself is in metrics and the chat log.
+      await this.sendText(admin, `⚠️ +${m.from} ka message bot process nahi kar paya (technical dikkat). Unhe bata diya hai ki team jawab degi — unka chat dekh lijiye.`).catch(() => {});
     }
   }
 

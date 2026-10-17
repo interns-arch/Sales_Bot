@@ -47,6 +47,7 @@ const vahan = require('../integrations/vahan');
 const salesOrder = require('../core/salesOrder');
 const partApprovals = require('../core/partApprovals');
 const soReview = require('../core/soReview');
+const cartDraft = require('../core/cartDraft');
 const lookup = require('../core/customerLookup');
 const rates = require('../core/rates');
 const punchRefused = require('../core/punchRefused');
@@ -1617,6 +1618,21 @@ class CustomerBot {
     // normal parsing, because those words mean something exact here.
     if (await soReview.handle(this, m, text, reply, t)) return true;
 
+    // "nahi" / "cancel" to the draft SO of the cart (core/cartDraft).
+    if (cartDraft.get(m.chatId)) {
+      const shownFor = cartDraft.get(m.chatId).orderId;
+      const draftOrder = [orders.findDraft(m.chatId)].find((o) => o && o.id === shownFor);
+      if (draftOrder && /^\s*cancel/i.test(text)) {
+        orders.cancel(draftOrder);
+        cartDraft.clear(m.chatId);
+        return reply(salesOrder.activeCustomer(m.chatId) ? cartDraft.TEXT.cancelled : cartDraft.TEXT.cancelledCustomer);
+      }
+      if (draftOrder && /^\s*(nahi+|nhi|nahin|no|galat)\b/i.test(text)) {
+        const round = cartDraft.no(m.chatId) || 1;
+        return reply(round <= 1 ? cartDraft.TEXT.whatToChange : cartDraft.TEXT.changeOrCancel);
+      }
+    }
+
     // "Send draft so" with no draft SO under review yet (soReview owns that
     // one, above). 13 Sep, live: this reached the chat model, which made an
     // answer up. The cart is the truth: show it with the question, or say
@@ -2362,7 +2378,7 @@ class CustomerBot {
         // chat line - and the "ok" at 14:23, answering THOSE, punched all ten
         // lines as SO 687. Once the bot has said anything else since asking, a
         // yes is answered by showing the list and asking again.
-        if (order.confirmAskedAt) {
+        if (order.confirmAskedAt && !cartDraft.shown(m.chatId, order)) {
           const askedAt = Date.parse(order.confirmAskedAt);
           const since = conversation
             .turns(m.chatId)
@@ -2514,6 +2530,16 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
           }
         }
 
+        // DRAFT SO FIRST (founder, 17 Oct; core/cartDraft): the yes to the cart
+        // brings the draft SO PDF, nothing punched; the "haan" to that same
+        // draft is what punches and confirms it.
+        if (!cartDraft.seen(m.chatId, order)) {
+          const forDraft = salesOrder.activeCustomer(m.chatId);
+          const d = await cartDraft.send(this, m.chatId, order, { customer: forDraft || order.portalCustomer, by: forDraft ? customerCreate.agentName(m.from) || null : null });
+          const asked = await reply((d.sent ? '' : d.lines.map((l, i) => `${i + 1}. ${l.partNo} × ${l.qty}`).join(String.fromCharCode(10)) + String.fromCharCode(10, 10)) + cartDraft.TEXT.draft(d.again)); order.confirmAskedAt = new Date().toISOString(); // the haan answers the draft
+          store.save();
+          return asked;
+        }
         try {
           const result = await orders.confirm(order);
 
@@ -2636,16 +2662,13 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
           // A pending list becomes one sales order per customer order number,
           // so the customer needs all of them back against their own numbers
           // — that is how they will match the bills.
+          // The draft was checked before the punch: confirmed now, allocation
+          // starts, and the confirmed SO PDF follows (core/cartDraft).
+          const forCustomer = salesOrder.activeCustomer(m.chatId);
+          const ap = await cartDraft.afterPunch(this, m.chatId, order, soNumber, { who: forCustomer ? forCustomer.name : (order.portalCustomer && order.portalCustomer.name) || '', customer: !forCustomer, phone: m.from });
           let msg =
-            placed && placed.length > 1
-              ? t(
-                  `Draft SO ready — your ${placed.length} orders went in separately:\n`,
-                  `Draft SO ban gaya — aapke ${placed.length} order alag-alag gaye hain:\n`,
-                ) + placed.map((p) => `ORDER ${p.ref} → *${p.soNumber}* (${p.lines} item)`).join('\n')
-              : t(
-                  `Draft SO *${soNumber}* is ready.`,
-                  `Draft SO *${soNumber}* taiyar hai.`,
-                );
+            ap.formSays +
+            (placed && placed.length > 1 ? '\n' + placed.map((p) => `ORDER ${p.ref} → *${p.soNumber}* (${p.lines} item)`).join('\n') : '');
           // The SO holds only what is in stock (founder, 14 Sep), and the
           // message is just "Draft SO X taiyar hai" - the draft that follows
           // shows what is in it. No "reserved, coming on order", no "jitna
@@ -2676,22 +2699,12 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
           }
           // A salesman is told the SO is punched and for whom; a customer
           // gets their own message. Then both see the same thing.
-          const forCustomer = salesOrder.activeCustomer(m.chatId);
-          const soAsk = salesOrder.afterPunch(m.chatId, result, t);
-          if (soAsk) {
-            await reply(soAsk);
-          } else {
-            store.upsertCustomer(m.from);
-            await reply(msg);
-          }
+          if (!salesOrder.afterPunch(m.chatId, result, t)) store.upsertCustomer(m.from);
+          await reply(msg);
           // Nothing is allocated yet: the order sits on the portal with
           // do_status "pending" while the draft SO is checked
           // (core/soReview). The next yes is what starts the packing, and
           // the confirmed SO comes back after it.
-          await soReview.start(this, m, result, reply, t, {
-            order,
-            customerName: forCustomer ? forCustomer.name : null,
-          });
           // What could not go in — not in stock, or the rest of a short line —
           // to the purchase bot for an ETA, as on the approval path (it tells
           // this chat what it asked).

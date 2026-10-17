@@ -335,9 +335,28 @@ async function customerStuck(bot, order, ctxNow) {
 }
 
 const confirmOrder = tool(
-  async (_input, config) => {
+  async (input, config) => {
     const order = draftFor(contextFrom(config), false);
     if (!order || !order.lines.length) return NO_CART;
+    // A CUSTOMER'S OWN ORDER: DRAFT SO FIRST, PUNCHED ONLY ON "HAAN" (founder,
+    // 17 Oct: "do it for customer also as agent same new flow"; core/cartDraft).
+    // An agent's order comes through place_order, which has already done this.
+    const cartDraft = require('../../core/cartDraft');
+    const selfOrder = !((config && config.configurable) || {}).staffPlace;
+    const answer = (input && input.answer) || null;
+    if (selfOrder) {
+      const chatId = contextFrom(config).chatId;
+      if (answer === 'cancel') {
+        orders.cancel(order);
+        cartDraft.clear(chatId);
+        store.log('agent', `${chatId}: confirm_order ${order.id} — cart cancelled at the draft, nothing punched`);
+        return JSON.stringify({ placed: false, cancelled: true, formSays: cartDraft.TEXT.cancelledCustomer, note: 'Say formSays (in their language if they do not write Hinglish).' });
+      }
+      if (answer === 'no') {
+        const round = cartDraft.no(chatId) || 1;
+        return JSON.stringify({ placed: false, draftNo: round, formSays: round <= 1 ? cartDraft.TEXT.whatToChange : cartDraft.TEXT.changeOrCancel, next: 'make the change they ask in the cart, then call confirm_order (no answer) for the new draft; "cancel" → confirm_order answer "cancel"; "badlo" → ask what to change', note: 'Say formSays (in their language if they do not write Hinglish).' });
+      }
+    }
 
     // PAYMENT FIRST (founder, 25 Sep). A customer who still owes Rs 1 or
     // more gets no new order until it is settled: the order is held, the
@@ -433,6 +452,18 @@ const confirmOrder = tool(
             '. Never sound like a demand or a refusal. When they say they have paid, call payment_done. It is NOT placed yet.',
         });
       }
+    }
+
+    // Nothing owed and nothing held: the draft SO of this cart first, and the
+    // punch only on their "haan" to that same cart.
+    if (selfOrder && (answer !== 'yes' || !cartDraft.seen(ctxNow.chatId, order))) {
+      const d = await cartDraft.send(bot, ctxNow.chatId, order, { customer: ctxNow.customer });
+      return JSON.stringify({
+        placed: false,
+        draftSent: d.sent,
+        formSays: d.sent ? cartDraft.TEXT.draft(d.again) : d.lines.map((l, i) => `${i + 1}. ${l.partNo} × ${l.qty}`).join('\n') + '\n\n' + cartDraft.TEXT.draft(d.again),
+        note: 'NOTHING is punched yet — this is only the draft SO. Say formSays (in their language if they do not write Hinglish). Their "haan" → confirm_order answer "yes" (punches and confirms); "nahi" → answer "no"; "cancel" → answer "cancel".',
+      });
     }
 
     // The number this order came from, kept on it: an agent with his own
@@ -629,14 +660,16 @@ const confirmOrder = tool(
     // What was not punched (not in stock, or short): the ETA question follows.
     const left = notPunched(order);
     const eta = left.skipped.length || left.short.length ? await askEta(config, order, left, res && res.soNumber) : {};
-    return JSON.stringify({ placed: true, orderNumber: res && res.soNumber, backordered: (res && res.backordered) || null, ...chequeFacts(order), ...eta });
+    // "Haan" to the draft: confirmed in the same step, the confirmed SO follows.
+    const ap = selfOrder && res && res.soNumber ? await cartDraft.afterPunch(bot, ctxNow.chatId, order, res.soNumber, { who: (ctxNow.customer && ctxNow.customer.name) || '', customer: true, phone: ctxNow.phone }) : null;
+    return JSON.stringify({ placed: true, orderNumber: res && res.soNumber, backordered: (res && res.backordered) || null, ...(ap ? { confirmed: ap.confirmed, formSays: ap.formSays } : {}), ...chequeFacts(order), ...eta });
   },
   {
     name: 'confirm_order',
     description:
-      'Place the order that is in the cart. THIS CANNOT BE UNDONE. Call it only after the customer has clearly said yes to the cart you showed them — not on "ok", not on a part number, and never on your own initiative. ' +
+      'Place the order that is in the cart. Call it (no answer) only after the customer has clearly said yes to the cart you showed them — not on "ok", not on a part number, and never on your own initiative: it first sends the DRAFT SO PDF of the cart, nothing punched, and asks "Sahi hai? (haan / nahi)". Their reply to the draft: haan → answer "yes" (punches and confirms; CANNOT BE UNDONE); nahi → answer "no" (asks what to change; change the cart, then call again with no answer for a new draft); cancel → answer "cancel". ' +
       'If it comes back placed:false with "stale", the stock moved and nothing was ordered: show the new figures and wait for a fresh yes.',
-    schema: z.object({}),
+    schema: z.object({ answer: z.enum(['yes', 'no', 'cancel']).optional().describe('Their reply to the draft SO: yes = haan, no = nahi, cancel = cancel. Leave out to send the draft.') }),
   },
 );
 

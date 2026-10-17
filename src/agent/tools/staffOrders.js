@@ -524,31 +524,10 @@ const placeOrder = tool(
     // confirmed at once — allocation starts — and the confirmed SO PDF follows
     // the reply. One that will not confirm stays open for "haan" (core/soReview).
     if (out.placed && out.orderNumber) {
-      const soReview = require('../../core/soReview');
-      const portal = require('../../integrations/dealerPortal');
-      const ids = String(out.orderNumber).split(/[,\s]+/).filter(Boolean);
-      const done = [];
-      for (const id of ids) {
-        try {
-          await portal.confirmSO(id, order);
-          done.push(id);
-        } catch (e) {
-          store.log('staff-tools', `${c.chatId}: Confirm SO ${id} FAILED after the punch: ` + String((e && e.message) || e).slice(0, 120));
-        }
-      }
       const who = (customer && customer.name) || (order.portalCustomer && order.portalCustomer.name) || '';
-      if (done.length === ids.length) {
-        out.confirmed = true;
-        out.formSays = `✅ Order punch aur confirm ho gaya — SO ${ids.join(', ')}, ${who}. Allocation shuru.`;
-        if (bot && bot.afterReply) {
-          const t = require('../../core/lang').for(c.chatId);
-          bot.afterReply(c.chatId, () => soReview._sendPdfs(bot, c.chatId, { orderIds: done, customerName: who }, t, 'confirmed').catch(() => 0));
-        }
-      } else {
-        // Punched, not confirmed: the old review takes "haan" to confirm it.
-        soReview.open(c.chatId, { sentAt: Date.now(), orderIds: ids, phone: c.phone, customerName: who, lines: order.lines || [], portalCustomer: order.portalCustomer || null, fromAgent: true });
-        out.formSays = `Order punch ho gaya — SO ${ids.join(', ')}, ${who}, par confirm nahi ho paaya. "haan" likhiye to dobara confirm kar dunga.`;
-      }
+      const ap = await cartDraft.afterPunch(bot, c.chatId, order, out.orderNumber, { who, phone: c.phone });
+      out.confirmed = ap.confirmed;
+      out.formSays = ap.formSays;
       out.note = 'Send formSays exactly.';
     }
     const nothingInStock = !out.placed && order.lines.every((l) => !(Number(l.available) > 0));

@@ -45,7 +45,7 @@ function linesOf(order) {
 
 function hashOf(order) {
   return (order.lines || [])
-    .map((l) => [l.partNo || l.item, Number(l.qty) || 0, Number(l.rate) || 0].join(':'))
+    .map((l) => [l.partNo || l.item, Number(l.qty) || 0, inStock(l), Number(l.rate) || 0].join(':'))
     .sort()
     .join('|');
 }
@@ -55,6 +55,11 @@ const clear = (chatId) => slot.delete(chatId);
 
 // Was this exact cart shown as a draft in this chat?
 function seen(chatId, order) {
+  return Boolean(module.exports._testSkip) || shown(chatId, order); // scripts/smoke: the older checks punch on the first yes
+}
+
+// The draft really went out for this exact cart.
+function shown(chatId, order) {
   const s = get(chatId);
   return Boolean(s && s.orderId === order.id && s.hash === hashOf(order));
 }
@@ -100,6 +105,41 @@ function no(chatId) {
   return s.round;
 }
 
+// AFTER "HAAN": the punched SO is confirmed at once (allocation starts) and
+// the confirmed SO PDF follows the reply. -> { confirmed, formSays }. One that
+// will not confirm stays open for "haan" (core/soReview); a customer is told
+// it is placed and the admins hear of the confirm.
+async function afterPunch(bot, chatId, order, orderNumber, { who = '', customer = false, phone = null } = {}) {
+  const soReview = require('./soReview');
+  const portal = require('../integrations/dealerPortal');
+  const ids = String(orderNumber || '').split(/[,\s]+/).filter(Boolean);
+  const done = [];
+  for (const id of ids) {
+    try {
+      await portal.confirmSO(id, order);
+      done.push(id);
+    } catch (e) {
+      store.log('so', `${chatId}: Confirm SO ${id} FAILED after the punch: ` + String((e && e.message) || e).slice(0, 120));
+    }
+  }
+  clear(chatId);
+  const so = ids.join(', ');
+  if (ids.length && done.length === ids.length) {
+    if (bot && bot.afterReply) {
+      const t = require('./lang').for(chatId);
+      bot.afterReply(chatId, () => soReview._sendPdfs(bot, chatId, { orderIds: done, customerName: who }, t, 'confirmed').catch(() => 0));
+    }
+    return { confirmed: true, formSays: customer ? `✅ Aapka order punch aur confirm ho gaya — SO ${so}. Allocation shuru, dispatch jaldi.` : `✅ Order punch aur confirm ho gaya — SO ${so}, ${who}. Allocation shuru.` };
+  }
+  soReview.open(chatId, { sentAt: Date.now(), orderIds: ids, phone, customerName: who, lines: order.lines || [], portalCustomer: order.portalCustomer || null, fromAgent: !customer });
+  if (customer) {
+    const note = `⚠️ SO ${so} (${who || 'customer'}) is punched but not confirmed — please confirm it on the portal.`;
+    for (const a of require('../config').adminNumbers || []) if (bot && bot.transport) await bot.transport.sendText(a, note).catch(() => null);
+    return { confirmed: false, formSays: `✅ Aapka order punch ho gaya — SO ${so}.` };
+  }
+  return { confirmed: false, formSays: `Order punch ho gaya — SO ${so}, ${who}, par confirm nahi ho paaya. "haan" likhiye to dobara confirm kar dunga.` };
+}
+
 const TEXT = {
   draft: (again) =>
     again
@@ -108,6 +148,7 @@ const TEXT = {
   whatToChange: 'Theek hai — kya badalna hai?\n(jaise: "2 hata do", "16 inch 20 pcs", ya naya part number)',
   changeOrCancel: 'Aur kuch badalna hai, ya poora cart cancel kar dun?\n(badlo / cancel)',
   cancelled: '❌ Cart cancel kar diya — koi order punch nahi hua. Naya order ho to customer ka naam bhejiye.',
+  cancelledCustomer: '❌ Cart cancel kar diya — koi order punch nahi hua. Kuch aur chahiye to part number bhejiye.',
 };
 
-module.exports = { send, seen, get, clear, no, hashOf, linesOf, TEXT };
+module.exports = { send, seen, shown, get, clear, no, afterPunch, hashOf, linesOf, TEXT };

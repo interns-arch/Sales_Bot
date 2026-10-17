@@ -108,6 +108,15 @@ const sent = (bot) => bot.transport.outbox.map((o) => o.text).join('\n---\n');
 // these tests switch off (CONFIRM_NUDGE_SEC=3600). This marks the ask the
 // way that nudge would, so a yes can place the order. Without an ask the
 // bot asks instead of ordering, which is the rule SO 626 cost us.
+// The draft SO step (core/cartDraft) is checked on its own below; the older
+// checks punch on the first yes, as before it.
+require('../src/core/cartDraft')._testSkip = true;
+// Asked AND already shown as a draft SO: the next yes punches (core/cartDraft).
+const markDrafted = async (chatId) => {
+  markAsked(chatId);
+  const o = require('../src/core/orders').findDraft(chatId);
+  if (o) await require('../src/core/cartDraft').send(null, chatId, o);
+};
 const markAsked = (chatId) => {
   const o = require('../src/core/orders').findDraft(chatId);
   if (o) {
@@ -307,21 +316,22 @@ async function main() {
 
   // ---- 5. confirm -> SO punched ----
   console.log('\n[5] confirmation punches the sales order');
+  require('../src/core/cartDraft')._testSkip = false;
   customer.transport.outbox.length = 0;
   markAsked('sim-' + CUST);
   await dm(customer, CUST, 'yes');
-  // The yes punches the order and it comes back as a DRAFT to check: on
-  // the portal it is pending, nothing allocated (12 Sep, founder).
+  // The yes to the cart brings the bot's draft SO first: nothing on the
+  // portal until the "haan" to that draft (founder, 17 Oct).
+  check('the yes to the cart brings the draft SO first — nothing punched', /Draft SO bhej diya/.test(sent(customer)) && !store.orders().some((o) => o.status === 'confirmed'), sent(customer));
+  customer.transport.outbox.length = 0;
+  await dm(customer, CUST, 'yes');
   const confirmMsg = sent(customer);
   check('SO number returned to the customer', /SO-\d+/.test(confirmMsg));
-  check('...as a draft SO for the customer to check', /draft so/i.test(confirmMsg));
+  check('...punched and confirmed in one step', /punch aur confirm ho gaya/i.test(confirmMsg), confirmMsg);
   const order = store.orders().find((o) => o.status === 'confirmed');
   check('order marked confirmed with an SO number', Boolean(order && order.soNumber));
   // Founder, 14 Sep: only what is in stock is punched; the rest is said, never "reserved".
-  check('the punch message is only "Draft SO X ready" - nothing about what stayed out', !/reserved|reserve hai|not in stock|stock mein nahi|jitna stock|in the SO for what/i.test(confirmMsg));
-  customer.transport.outbox.length = 0;
-  await dm(customer, CUST, 'yes');
-  check('the yes on the draft SO confirms it, and packing starts', /confirm ho gaya|confirmed/i.test(sent(customer)));
+  check('the punch message says nothing about what stayed out', !/reserved|reserve hai|not in stock|stock mein nahi|jitna stock|in the SO for what/i.test(confirmMsg));
 
   // ---- 5b. stale quote: stock moved between the check and the YES ----
   console.log('\n[5b] stale quote — stock moved before confirm');
@@ -337,6 +347,8 @@ async function main() {
   customer.transport.outbox.length = 0;
   markAsked('sim-' + CUST);
   await dm(customer, CUST, 'yes');
+  customer.transport.outbox.length = 0;
+  await dm(customer, CUST, 'yes');
   const staleMsg = lastOut(customer);
   check('customer is told the stock changed', /stock changed/i.test(staleMsg));
   check('new quantity shown', /only 1 available/i.test(staleMsg) && !/rest on order/i.test(staleMsg));
@@ -344,8 +356,10 @@ async function main() {
   check('draft still open for a fresh yes', orders.findDraft('sim-' + CUST) !== null);
   customer.transport.outbox.length = 0;
   await dm(customer, CUST, 'yes'); // now they agree to the figure they were shown
-  check('second YES places the order as a draft SO', /draft so/i.test(sent(customer)));
+  check('second YES brings a new draft SO of the new figure', /draft so/i.test(sent(customer)));
+  customer.transport.outbox.length = 0;
   await dm(customer, CUST, 'yes');
+  check('...and its haan places it', /punch aur confirm ho gaya/i.test(sent(customer)), sent(customer));
 
   // ---- 5b-ii. No ask, no order ----
   // 12 Sep: the "Confirm karun?" lived in a setTimeout, a deploy restarted
@@ -427,14 +441,25 @@ async function main() {
   markAsked('sim-' + REV);
   customer.transport.outbox.length = 0;
   await dm(customer, REV, 'yes');
-  check('the yes punches it and the draft SO comes back', /draft so/i.test(sent(customer)));
-  check('...as the portal own document', docs6.length === 1 && /^Draft SO /.test(docs6[0]));
+  check('the yes brings the draft SO of the cart, nothing punched', /Draft SO bhej diya/.test(sent(customer)) && !!orders.findDraft('sim-' + REV), sent(customer));
+  check('...as the bot draft PDF', docs6.length === 1 && /^Draft SO /.test(docs6[0]), docs6.join());
+  customer.transport.outbox.length = 0;
+  await dm(customer, REV, 'nahi');
+  check('...the first nahi asks what to change', /kya badalna hai/.test(sent(customer)), sent(customer));
+  customer.transport.outbox.length = 0;
+  await dm(customer, REV, 'haan');
+  check('...haan punches and confirms it in one step', /punch aur confirm ho gaya/.test(sent(customer)), sent(customer));
+  await customer.flushAfterReply('sim-' + REV);
+  check('...and the confirmed SO document follows', docs6.length === 2 && /^SO /.test(docs6[1]), docs6.join());
+  // An SO that would not confirm stays with the old review (core/soReview).
+  const punched6 = store.orders().filter((o) => o.soNumber).pop();
+  soReview6.open('sim-' + REV, { sentAt: Date.now(), orderIds: String(punched6.soNumber).split(/[,\s]+/), phone: REV, lines: punched6.lines, portalCustomer: punched6.portalCustomer });
   const rev6 = soReview6.get('sim-' + REV);
   check('...and the lines it was punched from are kept, to punch again if needed', !!rev6 && rev6.lines.length === 2);
   // Asked for by name: sent again, and never handed to a person.
   customer.transport.outbox.length = 0;
   await dm(customer, REV, 'pdf mai bhejo');
-  check('a PDF asked for is the PDF sent again', docs6.length === 2 && /sahi hai|all good/i.test(sent(customer)));
+  check('a PDF asked for is the PDF sent again', docs6.length === 3 && /sahi hai|all good/i.test(sent(customer)));
   check('...and it never becomes a question for a person', !/team ko bata|note kar liya/i.test(sent(customer)));
   const realPdf6 = portal.soPdf;
   portal.soPdf = async () => null;
@@ -443,12 +468,12 @@ async function main() {
   // The Odoo SO print only exists once the order reaches billing (order 641,
   // 12 Sep: confirmed, no SO for ten minutes). Until then the bill is the
   // document, if there is one.
-  check('with no SO print, the bill goes instead', docs6.length === 3 && /^Bill /.test(docs6[2]) && /bill hai|that is the bill/i.test(sent(customer)));
+  check('with no SO print, the bill goes instead', docs6.length === 4 && /^Bill /.test(docs6[3]) && /bill hai|that is the bill/i.test(sent(customer)));
   const realBill6 = portal.invoicePdf;
   portal.invoicePdf = async () => null;
   customer.transport.outbox.length = 0;
   await dm(customer, REV, 'pdf bhej do');
-  check('with neither, it says what is true and sends nothing', /billing tak pahunchne par|reaches billing/i.test(sent(customer)) && docs6.length === 3);
+  check('with neither, it says what is true and sends nothing', /billing tak pahunchne par|reaches billing/i.test(sent(customer)) && docs6.length === 4);
   portal.invoicePdf = realBill6;
   portal.soPdf = realPdf6;
   const first6 = rev6.orderIds[0];
@@ -462,11 +487,11 @@ async function main() {
   const rev6b = soReview6.get('sim-' + REV);
   check('...the punched order is replaced, not edited', !!rev6b && rev6b.orderIds[0] !== first6);
   check('...and only what is left is punched again', !!rev6b && rev6b.lines.length === 1 && /BP-1001/i.test(rev6b.lines[0].partNo || rev6b.lines[0].item));
-  check('...with a fresh draft SO to check', /draft so/i.test(sent(customer)) && docs6.length === 4);
+  check('...with a fresh draft SO to check', /draft so/i.test(sent(customer)) && docs6.length === 5);
   customer.transport.outbox.length = 0;
   await dm(customer, REV, 'haan');
   check('the yes on the draft SO confirms it', /confirm ho gaya|confirmed/i.test(sent(customer)));
-  check('...and the CONFIRMED SO document follows it', docs6.length === 5 && /^SO /.test(docs6[4]));
+  check('...and the CONFIRMED SO document follows it', docs6.length === 6 && /^SO /.test(docs6[5]));
   check('...and the draft is closed', !soReview6.get('sim-' + REV));
 
   // A draft the customer turns down is taken back, not left on the portal.
@@ -495,6 +520,7 @@ async function main() {
   // A credit hold is not a breakdown: the customer hears what it is, and
   // the people who can clear it are actually told (core/punchRefused).
   console.log('\n[5b-vii] an order the portal refuses on credit');
+  require('../src/core/cartDraft')._testSkip = true;
   const BLOCKED = '919000000267';
   const realConfirm7 = portal.confirm;
   portal.confirm = async () => {
@@ -526,7 +552,7 @@ async function main() {
   const hadText7 = customer.transport.sendText;
   customer.transport.sendText = async (to, text) => { alerts7.push({ to, text }); };
   await dm(customer, BLOCKED, 'Brake Pad - 1');
-  markAsked('sim-' + BLOCKED);
+  await markDrafted('sim-' + BLOCKED);
   customer.transport.outbox.length = 0;
   await dm(customer, BLOCKED, 'yes');
   check('the customer hears one short line, and no reason at all', /system order accept nahi|system is not taking/i.test(sent(customer)) && !/credit/i.test(sent(customer)));
@@ -551,7 +577,7 @@ async function main() {
     configuration_blocked: false, credit_days_blocked: false, single_order_blocked: false, credit_limit_blocked: true,
   });
   customer.transport.outbox.length = 0;
-  markAsked('sim-' + BLOCKED);
+  await markDrafted('sim-' + BLOCKED);
   await dm(customer, BLOCKED, 'yes');
   check('a customer who really owes money is told so, plainly', /pichhla payment.*pending|payment is still pending/i.test(sent(customer)));
   check('...with what happens next, and no lecture', /clear hote hi laga dunga|place it right away/i.test(sent(customer)));
@@ -560,7 +586,7 @@ async function main() {
   portal._setMockCredit(null);
   portal.confirm = async () => { throw new Error('Dealer Portal POST /purchase-orders/confirm -> HTTP 500 upstream'); };
   customer.transport.outbox.length = 0;
-  markAsked('sim-' + BLOCKED);
+  await markDrafted('sim-' + BLOCKED);
   await dm(customer, BLOCKED, 'yes');
   check('any other refusal reads the same to the customer, and still reaches a person', /system order accept nahi|system is not taking/i.test(sent(customer)) && alerts7.length > 0);
   // 28 Sep, founder: "if order punch reject it also show that" - on the
@@ -731,7 +757,7 @@ async function main() {
   check('a group yes brings the question first', /place this order|punch kar dun/i.test(lastOut(customer)));
   customer.transport.outbox.length = 0;
   await group(customer, GCUST, 'yes');
-  check('customer explicit "yes" DOES place it in a group', /draft so/i.test(sent(customer)));
+  check('customer explicit "yes" DOES place it in a group', /punch aur confirm ho gaya|SO-\d+/i.test(sent(customer)));
 
   // ---- 5c. REAL customer message formats ----
   // Har line seedhe Kalra Motor / Car Place Noida / Lagan Motors ki
@@ -856,7 +882,7 @@ async function main() {
   check('the draft is kept, not cancelled', orders.findDraft('sim-' + CUST) !== null);
   check('no SO number was issued', !switchDraft.soNumber);
   customer.transport.outbox.length = 0;
-  markAsked('sim-' + CUST);
+  await markDrafted('sim-' + CUST);
   await dm(customer, CUST, 'yes');
   check(
     'customer gets an acknowledgement, not an SO',
@@ -3186,23 +3212,28 @@ async function main() {
   const docs21 = [];
   const hadDoc21 = customer.transport.sendDocument;
   customer.transport.sendDocument = async (chatId, buf, name, mime) => { docs21.push({ name, mime, head: buf.slice(0, 5).toString('latin1') }); };
+  // Since 17 Oct the draft is the bot's own, BEFORE the punch (core/cartDraft):
+  // the yes brings it, the haan punches and confirms, the confirmed SO follows.
+  require('../src/core/cartDraft')._testSkip = false;
+  const draft21 = await say21(SALES21, 'haan');
+  check('the yes brings the DRAFT SO document first, nothing punched', docs21.length === 1 && /^Draft SO /.test(docs21[0].name) && /Kalra Motors/.test(docs21[0].name) && /Sahi hai/.test(draft21), draft21);
   const punch21a = await say21(SALES21, 'haan');
   check('punching on: the SO is punched for the customer picked', /punch/i.test(punch21a) && /Kalra Motors/.test(punch21a));
   check('...in the salesman message, not the customer one with its cross-sell', !/Ye bhi lag sakta|You may also need/i.test(punch21a));
-  check('...and the DRAFT SO document goes out to be checked', docs21.length === 1 && /^Draft SO /.test(docs21[0].name) && /Kalra Motors/.test(docs21[0].name));
-  check('...followed by one plain question, nothing more', /sahi hai|all good/i.test(punch21a));
-  const punch21b = await say21(SALES21, 'haan');
-  check('the haan on the draft confirms the SO', /confirm ho gaya|confirmed/i.test(punch21b));
-  check('...and the CONFIRMED SO document follows it', docs21.length === 2 && docs21[1].mime === 'application/pdf' && docs21[1].head === '%PDF-' && /^SO /.test(docs21[1].name) && /Kalra Motors/.test(docs21[1].name));
+  check('...punched and confirmed in one step', /punch aur confirm ho gaya/i.test(punch21a), punch21a);
+  await customer.flushAfterReply('sim-' + SALES21);
+  check('...and the CONFIRMED SO document follows it', docs21.length === 2 && docs21[1].mime === 'application/pdf' && docs21[1].head === '%PDF-' && /^SO /.test(docs21[1].name) && /Kalra Motors/.test(docs21[1].name), docs21.map((d) => d.name).join());
   const realPdf21 = portal.soPdf;
   portal.soPdf = async () => null;
   await say21(SALES21, 'Kalra Motors ka SO bana do' + String.fromCharCode(10) + '13780M68P01 1');
   await say21(SALES21, 'haan');
   markAsked('sim-' + SALES21);
   const nodraft21 = await say21(SALES21, 'haan');
-  check('no Odoo SO yet: the draft comes as a list, and no file', docs21.length === 2 && /draft so/i.test(nodraft21));
+  check('no Odoo SO needed for the draft: the bot makes its own', docs21.length === 3 && /draft so/i.test(nodraft21), nodraft21);
   const nopdf21 = await say21(SALES21, 'haan');
-  check('...and it still confirms', docs21.length === 2 && /confirm ho gaya|confirmed/i.test(nopdf21));
+  await customer.flushAfterReply('sim-' + SALES21);
+  check('...and it still confirms, with no SO file when Odoo has none', docs21.length === 3 && /confirm ho gaya/i.test(nopdf21), nopdf21);
+  require('../src/core/cartDraft')._testSkip = true;
   portal.soPdf = realPdf21;
   customer.transport.sendDocument = hadDoc21;
   // The name search gives no home branch. The portal record by phone is used
@@ -10971,6 +11002,7 @@ async function main() {
       const confSoWas136 = portal.confirmSO;
       let confSo136 = [];
       portal.confirmSO = async (id) => { confSo136.push(id); return { ok: true }; };
+      require('../src/core/cartDraft')._testSkip = false;
       const dr = await call(byName('place_order'), {});
       check('place_order first sends the draft SO PDF — nothing punched', dr.placed === false && dr.draftSent === true && docs136 === 1 && d136.status !== 'confirmed' && String(dr.formSays).includes('Sahi hai? (haan / nahi)'), JSON.stringify(dr));
       const n1 = await call(byName('place_order'), { answer: 'no' });
@@ -10985,6 +11017,7 @@ async function main() {
       const p = await call(byName('place_order'), { answer: 'yes' });
       check('...haan punches AND confirms it in one step', p.confirmed === true && confSo136.join() === 'SO-136' && /punch aur confirm ho gaya/.test(p.formSays), JSON.stringify(p));
       customer.transport.sendDocument = sdWas136;
+      require('../src/core/cartDraft')._testSkip = true;
       portal.confirmSO = confSoWas136;
             check('place_order places it and says so only with the order number', p.placed === true && p.orderNumber === 'SO-136', JSON.stringify(p));
       check('...the 8 not in stock go to the purchase bot for an ETA', etaArgs136 && etaArgs136.so === 'SO-136' && etaArgs136.res.short.length === 1 && etaArgs136.res.short[0].asked === 16 && etaArgs136.res.short[0].punched === 8, JSON.stringify(etaArgs136));

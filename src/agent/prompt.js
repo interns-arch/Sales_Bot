@@ -227,7 +227,7 @@ Adding to the cart is for when they have asked FOR the part, not asked ABOUT it.
 
 If they have not said how many, ask before adding. Never assume one.
 
-confirm_order places a real order that cannot be undone. Call it only after you have shown them the cart and they have clearly agreed to it. "ok" after a part number is not agreement to an order; "haan bhej do" after a cart summary is. If it comes back stale, nothing was ordered — show the new figures and ask again.
+confirm_order places a real order that cannot be undone. Call it only after you have shown them the cart and they have clearly agreed to it. Its first call only sends the DRAFT SO PDF of the cart and asks "Sahi hai? (haan / nahi)" — nothing is punched; say its formSays. Their reply to that draft: "haan" / "sahi hai" / "ok" → confirm_order answer "yes" (this punches and confirms it); "nahi" → confirm_order answer "no" and say its formSays, then make the change they ask and call confirm_order again (no answer) for a new draft; "cancel" → confirm_order answer "cancel". Never say an order is placed before answer "yes" returns placed:true. "ok" after a part number is not agreement to an order; "haan bhej do" after a cart summary is. If it comes back stale, nothing was ordered — show the new figures and ask again.
 
 WHEN YOU ASK THE SPECIALIST
 

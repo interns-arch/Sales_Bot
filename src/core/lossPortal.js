@@ -30,7 +30,8 @@ const money = (v) => 'Rs.' + Math.round(Number(v) || 0).toLocaleString('en-IN');
 // The loss lines the portal named, and a price field from them. Which one the
 // approval route compares against is not documented: the first that is there,
 // in this order, and the next one if the portal says nothing is below margin.
-const PRICE_FIELDS = ['sale_unit_price_gross', 'sale_unit_price', 'sale_unit_price_net', 'unit_price', 'price'];
+// Ex-GST first: the portal checks the request against minimum_allowed_unit_price_ex_tax (17 Oct, ORD-1270: the gross ₹3,740 was "not below the 2% margin", the ex-GST ₹3,169.49 is).
+const PRICE_FIELDS = ['sale_unit_price_ex_tax', 'sale_unit_price_net', 'sale_unit_price_gross', 'sale_unit_price', 'unit_price', 'price'];
 function lossLinesOf(err) {
   const d = err && err.body && (err.body.detail || err.body);
   const rows = (d && Array.isArray(d.details) && d.details) || [];

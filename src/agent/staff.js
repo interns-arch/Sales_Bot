@@ -655,6 +655,8 @@ async function handleTurn(bot, m) {
   const toolSaid = msgs
     .filter((x) => (x.getType ? x.getType() : '') === 'tool')
     .map((x) => (typeof x.content === 'string' ? x.content : JSON.stringify(x.content || '')));
+  // Our office address (Khasra No. 648 … 110061) is a known fact too (17 Oct).
+  toolSaid.push(OFFICE);
   if (reply && inventedFigure(reply, [...c.run.said, ...toolSaid], m.body)) {
     store.log('staff-agent', `${m.from}: reply NOT sent — it has a number the desk never gave (${inventedFigure(reply, [...c.run.said, ...toolSaid], m.body)}): "${reply.slice(0, 100)}"`);
     // THE CART WAS ALREADY CHANGED THIS TURN: the desk must not run it again

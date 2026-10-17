@@ -29,6 +29,9 @@ function earlier(chatId, n = 12) {
   }
 }
 
+// Our office, website and social links — true whatever the tools returned.
+const businessFacts = () => 'Approved business facts: ' + require('./prompt').OFFICE;
+
 const SYSTEM = [
   'You check one WhatsApp reply written by the Cartrends sales assistant, BEFORE it is sent.',
   'You get JSON: "theyWrote" (the message being answered), "toolResults" (what our tools returned this turn — the only source of facts) and "reply".',
@@ -42,6 +45,7 @@ const SYSTEM = [
   '- anything SET, CHANGED, UPDATED, SAVED, ADDED, REMOVED, CANCELLED or DONE on an account or order — collection days, credit limit, address, name, phone, branch, agent, a cart line, a cancellation — unless a tool result this turn says that exact thing was done (a request filed for approval is NOT done: it is only requested);',
   '- a fact about the customer, their account, stock, a price, an order\'s status, a delivery or a bill that is not in the tool results or in theyWrote.',
   'What the tools returned THIS turn is the current truth and wins over anything said earlier in the chat (a cart emptied earlier and filled now is full).',
+  'The last entry of toolResults may be "Approved business facts": our office address, website and social links. They are always true — a reply giving that address, website or those links exactly is supported (17 Oct, live: the office address Shubham asked for was held back).',
   'A claim the tool results only half support FAILS. When you are not sure the tool results support a claim, it FAILS — a reply held back costs a moment, a false one costs the customer\'s trust.',
   'Asking a question, offering to do something, and repeating what the tools said in other words are fine.',
   'Return ONLY JSON: {"ok":true} or {"ok":false,"problem":"<the unsupported claim, in a few words>"}.',
@@ -53,7 +57,7 @@ async function check(reply, { theyWrote = '', toolResults = [] } = {}) {
   if (!text) return { ok: true };
   const ai = require('../core/ai');
   if (!ai.modelAvailable() && !ai._stubbed()) return null;
-  const facts = (toolResults || []).map((x) => String(x || '').slice(0, 3000)).slice(-15);
+  const facts = [...(toolResults || []).map((x) => String(x || '').slice(0, 3000)).slice(-15), businessFacts()];
   try {
     const r = await ai._model(SYSTEM, JSON.stringify({ theyWrote: String(theyWrote || '').slice(0, 1500), toolResults: facts, reply: text }), { timeoutMs: 10000 });
     if (r && typeof r.ok === 'boolean') return r.ok ? { ok: true } : { ok: false, problem: String(r.problem || 'it says something the tools did not').slice(0, 240) };
@@ -78,7 +82,7 @@ async function rewrite(stopped, why, { theyWrote = '', toolResults = [] } = {}) 
   const ai = require('../core/ai');
   if (!ai.modelAvailable() && !ai._stubbed()) return null;
   try {
-    const r = await ai._model(REWRITE, JSON.stringify({ theyWrote: String(theyWrote || '').slice(0, 1500), toolResults: (toolResults || []).map((x) => String(x || '').slice(0, 3000)).slice(-15), stopped: String(stopped || ''), why: String(why || '') }), { timeoutMs: 15000 });
+    const r = await ai._model(REWRITE, JSON.stringify({ theyWrote: String(theyWrote || '').slice(0, 1500), toolResults: [...(toolResults || []).map((x) => String(x || '').slice(0, 3000)).slice(-15), businessFacts()], stopped: String(stopped || ''), why: String(why || '') }), { timeoutMs: 15000 });
     const text = r && typeof r.reply === 'string' ? r.reply.trim() : '';
     return text || null;
   } catch (e) {

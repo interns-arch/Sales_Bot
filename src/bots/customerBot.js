@@ -8182,17 +8182,28 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       }
       // NEVER AN APPROVAL ON WHATSAPP (founder, 17 Oct: "only notify prateek sir
       // about loss billing dont ask for approval"). The portal request is kept
-      // and sent again until the portal takes it (core/portalQueue). Prateek
-      // Sir hears of it ONLY once the request is on the portal — lossPortal.submit
-      // tells him after the portal accepts it (founder, 17 Oct). The agent hears
-      // it is on its way. Only when portal loss requests are switched off on
-      // purpose (LOSS_PORTAL=false) does the old WhatsApp approval below remain.
+      // and sent again until the portal takes it (core/portalQueue); Prateek
+      // Sir is told for information, the agent hears it is on its way. Only
+      // when portal loss requests are switched off on purpose (LOSS_PORTAL=
+      // false) does the old WhatsApp approval below remain.
       if (lp.why !== 'switched off') {
-      store.log(this.key, `${order.id}: loss billing request not taken by the portal yet (${lp.why}) — queued; Prateek Sir is told once it is on the portal`);
+      store.log(this.key, `${order.id}: loss billing request not taken by the portal yet (${lp.why}) — queued, Prateek Sir told for information`);
       order.status = 'lossQueued';
       order.approvalKind = 'loss';
       store.save();
       require('../core/portalQueue').add({ kind: 'lossSubmit', key: 'loss:' + order.id, chatId: order.chatId || null, label: order.id, data: { orderId: order.id } });
+      const lossInfo = [
+        `🔻 *Loss billing — ${order.id}* · ${custName}${opts.by ? ` · by ${opts.by}` : ''}`,
+        '',
+        ...lossBilling.lossRows(opts.loss),
+        `Total below cost: ${lossBilling.money(opts.loss.total)}`,
+        '',
+        `Dealer Portal pe approval request abhi nahi gaya (${require('../core/portalWhy').plainWhy(lp.why).hi}) — bot khud dobara bhejega. Sirf jaankari ke liye; approve/reject Dealer Portal pe hoga.`,
+      ].join('\n');
+      for (const p of Object.keys(lossBilling.approvers())) {
+        await escalation.ensureWindow(this.transport, p, 'Loss billing — details follow', order.id).catch(() => {});
+        await this.transport.sendText(p, lossInfo).catch(() => null);
+      }
       if (order.chatId) {
         const at = lang.for(order.chatId);
         const msg = at(

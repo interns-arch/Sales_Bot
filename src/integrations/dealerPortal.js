@@ -1897,10 +1897,20 @@ module.exports = {
     if (isMock()) return { status: 'PENDING' };
     const data = await api('GET', '/finance/approval-requests/?limit=100', null, true, 'sales');
     const rows = Array.isArray(data) ? data : (data && (data.items || data.data || data.results || data.requests)) || [];
-    const row = rows.find((r) => String(r.request_number || r.requestNumber || r.id) === String(requestNumber));
+    const row = rows.find((r) => [r.request_number, r.requestNumber, r.request_id, r.id].some((x) => x != null && String(x) === String(requestNumber)));
     if (!row) return null;
     const s = String(row.status || row.approval_status || '').toUpperCase();
     return { status: /APPROV/.test(s) ? 'APPROVED' : /REJECT|DECLIN/.test(s) ? 'REJECTED' : 'PENDING', why: row.rejection_reason || row.remarks_by_approver || row.reject_reason || null, raw: row };
+  },
+
+  // The loss request the bot raised for an order, found by the order id in its
+  // remarks ("Loss billing on ORD-1270 …") -> its number, or null.
+  async lossRequestFor(orderId) {
+    if (isMock() || !orderId) return null;
+    const data = await api('GET', '/finance/approval-requests/?limit=100', null, true, 'sales');
+    const rows = Array.isArray(data) ? data : (data && (data.items || data.data || data.results || data.requests)) || [];
+    const row = rows.find((r) => String(r.remarks || '').includes(String(orderId)));
+    return row ? String(row.request_number || row.request_id || row.requestNumber || row.id) : null;
   },
 
   // WHOSE CUSTOMER, ON THE PORTAL (10 Oct, live: Bhaskar Automobiles, opened

@@ -132,7 +132,8 @@ async function submit(bot, order, opts = {}) {
   }
   if (!resp) return { sent: false, why: 'the portal did not take the approval request: ' + String((lastErr && lastErr.message) || lastErr).slice(0, 200) };
   const data = (resp && (resp.data || resp.request || resp)) || {};
-  const requestNumber = data.request_number || data.requestNumber || data.id || resp.request_number || null;
+  // The portal answers {message, request_id: 'REQ-…'} (17 Oct, ORD-1270).
+  const requestNumber = data.request_number || data.requestNumber || data.request_id || resp.request_id || data.id || resp.request_number || null;
   order.status = 'lossPortal';
   order.approvalKind = 'loss';
   order.lossPortal = { requestNumber, at: Date.now(), lines: rows.map((r) => r.part_no) };
@@ -184,6 +185,16 @@ async function tell(bot, chatId, en, hi) {
 
 // 4. Every order waiting on the portal: approved -> punched; rejected -> told.
 async function poll(bot) {
+  // A request sent before its number was read (17 Oct, ORD-1270): found on
+  // the portal by the order id in its remarks, and kept.
+  for (const o of store.orders().filter((x) => x.status === 'lossPortal' && x.lossPortal && !x.lossPortal.requestNumber)) {
+    const found = await require('../integrations/dealerPortal').lossRequestFor(o.id).catch(() => null);
+    if (found) {
+      o.lossPortal.requestNumber = found;
+      store.save();
+      store.log('loss', `${o.id}: portal request ${found} found by its remarks`);
+    }
+  }
   const waiting = store.orders().filter((o) => o.status === 'lossPortal' && o.lossPortal && o.lossPortal.requestNumber);
   let moved = 0;
   for (const order of waiting) {

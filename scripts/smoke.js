@@ -11553,6 +11553,7 @@ async function main() {
     check('...the bot finds that agent for the customer while the portal has none', ((await require('../src/core/customerAgent').agentFor(14406, 'Unmapped Shop')) || {}).phone === B.phone);
     check('...and it stands after the next read of the portal list', map144.fromRows([{ id: 14406, name: 'Unmapped Shop', group_name: null, address: 'Najafgarh 110043' }]).byAccount[14406].agent === B.name);
     check('...only one of the bot\'s own agents can be chosen', (await aa144.assign({ accountId: 14406, agentPhone: '919999999999' })).ok === false);
+    require('fs').rmSync(require('path').join(config.dataDir, 'agent-map.json'), { force: true });
     map144._reset();
   }
   // 19 Oct (founder): several options -> which one by serial number, then how many.
@@ -11578,6 +11579,59 @@ async function main() {
     check('...and the list is closed after the pick', po145.get(chat145) === null);
     const st145 = require('../src/agent/staff');
     check('the staff assistant is told to ask the serial number first', /SEVERAL OPTIONS FOR ONE PART/.test(st145.STAFF_SYSTEM + require('fs').readFileSync(require.resolve('../src/agent/staff'), 'utf8')));
+  }
+  // 19 Oct, live (Alam): "on MRP" set by reduce_discount was dropped by the
+  // fresh quote before the punch — SO 2605/2606/2607 went at the full 40%.
+  console.log('\n[146] an agent\'s "on MRP" stays through the punch; the punched rate is read back');
+  {
+    const so146 = require('../src/agent/tools/staffOrders');
+    const sales146 = require('../src/core/salesOrder');
+    const draft146 = require('../src/core/cartDraft');
+    const S146 = '919000001461';
+    const chat146 = 'sim-' + S146;
+    const by146 = (n) => so146.TOOLS.find((x) => x.name === n) || (so146._retired || []).find((x) => x.name === n);
+    const cfg146 = { configurable: { chatId: chat146, phone: S146, bot: customer } };
+    const call146 = async (n, input) => JSON.parse(await by146(n).invoke(input, cfg146));
+    portal.setMockCustomers([{ id: 1462, name: 'Mrp Motors', phone: '9000001462', credit_limit: '50000.00', credit_days: 1, balance: '0' }]);
+    portal.setMockStock([{ part_no: 'ARVM001536', name: 'Mirror Swift', quantity: 5, price: 798.6, mrp: 1331, vendor: 'K' }]);
+    sales146.clear && sales146.clear(chat146);
+    const etaWas146 = customer.offerEta;
+    const holdWas146 = customer.holdForPayment;
+    const docWas146 = customer.transport.sendDocument;
+    customer.offerEta = async () => null;
+    customer.holdForPayment = async () => null;
+    customer.transport.sendDocument = async () => 'doc';
+    const confSoWas146 = portal.confirmSO;
+    portal.confirmSO = async () => ({ ok: true });
+    draft146._testSkip = false;
+    try {
+      await call146('find_customer', { name: 'Mrp Motors' });
+      await call146('use_customer', { accountId: 1462 });
+      await call146('add_to_order', { items: [{ partNumber: 'ARVM001536', qty: 1 }] });
+      const d146 = orders.findDraft(chat146);
+      d146.lines[0].discountPercent = 40;
+      d146.lines[0].rate = d146.lines[0].price = 798.6;
+      const r146 = await call146('reduce_discount', { partNo: 'ARVM001536', percent: 0 });
+      check('reduce_discount: on MRP in the cart', r146.changed === true && d146.lines[0].rate === 1331, JSON.stringify(r146));
+      await call146('place_order', {});
+      const p146 = await call146('place_order', { answer: 'yes' });
+      const line146 = (store.orders().find((o) => o.id === d146.id) || d146).lines[0];
+      check('the punch keeps the agent\'s 0% — MRP, not the rule\'s 40%', p146.placed === true && line146.discountCap === 0 && line146.discountPercent === 0 && line146.rate === 1331, JSON.stringify({ p146: p146.placed, cap: line146.discountCap, pct: line146.discountPercent, rate: line146.rate }));
+      check('...and the rates the portal really punched come back to the agent', Array.isArray(p146.punchedRates), JSON.stringify(p146).slice(0, 300));
+      // The portal punching another rate than the draft: the agent is told, and the admins.
+      const so146n = String(p146.orderNumber).replace(/[^0-9]/g, '');
+      portal._setMockOrderLines(so146n, [{ part_no: 'ARVM001536', quantity: 1, price: 1331, discounted_unit_price: '798.60', discount_applied_value: '40.00' }]);
+      const ap146 = await draft146.afterPunch(customer, chat146, line146 ? { id: d146.id, lines: [line146] } : d146, p146.orderNumber, { who: 'Mrp Motors' });
+      check('a rate the portal did not keep is said to the agent, with both figures', /draft ₹1331 → SO ₹798.6/.test(ap146.formSays) && ap146.mismatch.length === 1, ap146.formSays);
+      const apC146 = await draft146.afterPunch(customer, chat146, { id: d146.id, lines: [line146] }, p146.orderNumber, { who: 'Mrp Motors', customer: true });
+      check('...never to a customer', !/draft|₹798/.test(apC146.formSays), apC146.formSays);
+    } finally {
+      customer.offerEta = etaWas146;
+      customer.holdForPayment = holdWas146;
+      customer.transport.sendDocument = docWas146;
+      portal.confirmSO = confSoWas146;
+      draft146._testSkip = true;
+    }
   }
   console.log(
     failures === 0

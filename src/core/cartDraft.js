@@ -71,7 +71,7 @@ async function send(bot, chatId, order, { customer, by } = {}) {
   const was = get(chatId);
   const round = was && was.orderId === order.id ? was.round || 0 : 0;
   const again = Boolean(was && was.orderId === order.id && was.hash !== hashOf(order));
-  slot.set(chatId, { orderId: order.id, hash: hashOf(order), round, at: Date.now(), again });
+  slot.set(chatId, { orderId: order.id, hash: hashOf(order), round, at: Date.now(), again, lines: linesOf(order).lines.map((l) => ({ partNo: l.partNo, qty: l.qty, rate: l.rate })) });
   let sent = false;
   try {
     const pc = order.portalCustomer || {};
@@ -113,6 +113,8 @@ async function afterPunch(bot, chatId, order, orderNumber, { who = '', customer 
   const soReview = require('./soReview');
   const portal = require('../integrations/dealerPortal');
   const ids = String(orderNumber || '').split(/[,\s]+/).filter(Boolean);
+  const agreed = ((get(chatId) || {}).orderId === order.id && (get(chatId) || {}).lines) || linesOf(order).lines.map((l) => ({ partNo: l.partNo, qty: l.qty, rate: l.rate }));
+  const checked = await ratesCheck(bot, ids, agreed, { who, order });
   const done = [];
   for (const id of ids) {
     try {
@@ -124,19 +126,47 @@ async function afterPunch(bot, chatId, order, orderNumber, { who = '', customer 
   }
   clear(chatId);
   const so = ids.join(', ');
+  // A rate the portal did not keep as the draft showed: the agent is told, never the customer.
+  const warn = !customer && checked.mismatch.length ? '\n\n⚠️ Portal ne rate draft se alag rakha:\n' + checked.mismatch.map((m) => `${m.partNo}: draft ₹${m.agreed} → SO ₹${m.punched}`).join('\n') + '\nAdmin ko bata diya hai.' : '';
   if (ids.length && done.length === ids.length) {
     if (bot && bot.afterReply) {
       const t = require('./lang').for(chatId);
       bot.afterReply(chatId, () => soReview._sendPdfs(bot, chatId, { orderIds: done, customerName: who }, t, 'confirmed').catch(() => 0));
     }
-    return { confirmed: true, formSays: customer ? `✅ Aapka order punch aur confirm ho gaya — SO ${so}. Allocation shuru, dispatch jaldi.` : `✅ Order punch aur confirm ho gaya — SO ${so}, ${who}. Allocation shuru.` };
+    return { confirmed: true, rates: checked.rates, mismatch: checked.mismatch, formSays: (customer ? `✅ Aapka order punch aur confirm ho gaya — SO ${so}. Allocation shuru, dispatch jaldi.` : `✅ Order punch aur confirm ho gaya — SO ${so}, ${who}. Allocation shuru.`) + warn };
   }
   // Not confirmed: queued, tried again by itself, and the result comes here
   // (core/portalQueue — it tells the admins if the portal will not take it).
   const left = ids.filter((id) => !done.includes(id));
   require('./portalQueue').add({ kind: 'confirmSO', key: 'confirm:' + left.join(','), chatId, label: 'SO ' + left.join(', '), data: { ids: left, all: ids, who, customer, name: who || null } });
-  if (customer) return { confirmed: false, formSays: `✅ Aapka order punch ho gaya — SO ${so}. Confirm hote hi yahin bata dunga.` };
-  return { confirmed: false, formSays: `Order punch ho gaya — SO ${so}, ${who}. Confirm abhi nahi hua — main khud dobara try kar raha hun, ho jaate hi yahin bataunga.` };
+  if (customer) return { confirmed: false, rates: checked.rates, mismatch: checked.mismatch, formSays: `✅ Aapka order punch ho gaya — SO ${so}. Confirm hote hi yahin bata dunga.` };
+  return { confirmed: false, rates: checked.rates, mismatch: checked.mismatch, formSays: `Order punch ho gaya — SO ${so}, ${who}. Confirm abhi nahi hua — main khud dobara try kar raha hun, ho jaate hi yahin bataunga.` + warn };
+}
+
+// THE RATES THE PORTAL REALLY PUNCHED, read back from the SO, against the
+// draft that was agreed (19 Oct: the bot told Alam "rate bhi ₹1,331" for SO
+// 2607, which the portal had punched at ₹798.60). -> { rates, mismatch }
+async function ratesCheck(bot, ids, agreed, { who, order }) {
+  const portal = require('../integrations/dealerPortal');
+  const rates = [];
+  const mismatch = [];
+  for (const id of ids) {
+    const o = await portal.order(id).catch(() => null);
+    for (const l of (o && o.lines) || []) {
+      const punched = Number(l.discounted_unit_price != null ? l.discounted_unit_price : l.price);
+      if (!Number.isFinite(punched)) continue;
+      const pn = String(l.part_no || '');
+      rates.push({ so: id, partNo: pn, qty: Number(l.quantity) || null, rate: punched, discountPercent: l.discount_applied_value != null ? Number(l.discount_applied_value) : null });
+      const a = (agreed || []).find((x) => String(x.partNo || '').toUpperCase() === pn.toUpperCase());
+      if (a && Number(a.rate) > 0 && Math.abs(Number(a.rate) - punched) >= 1) mismatch.push({ so: id, partNo: pn, agreed: Number(a.rate), punched });
+    }
+  }
+  if (mismatch.length) {
+    store.log('so', `${order.id}: the portal punched a rate other than the draft — ${JSON.stringify(mismatch)}`);
+    const note = `⚠️ *${order.id}* (${who || 'customer'}) — the Dealer Portal punched a rate other than the one agreed in the draft:\n` + mismatch.map((m) => `SO ${m.so} · ${m.partNo}: draft ₹${m.agreed}, punched ₹${m.punched}`).join('\n') + '\nPlease correct it on the portal.';
+    for (const a of require('../config').adminNumbers || []) if (bot && bot.transport) await bot.transport.sendText(a, note).catch(() => null);
+  }
+  return { rates, mismatch };
 }
 
 const TEXT = {

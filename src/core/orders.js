@@ -354,11 +354,24 @@ async function punch(order, opts = {}) {
     order.portalCustomer || null
   );
   const before = order.lines.map((l) => l.available || 0);
-  order.lines = fresh.map((f, i) => ({
-    ...f,
-    requested: order.lines[i].requested || order.lines[i].item,
-    ref: order.lines[i].ref || null, // the customer's own order number
-  }));
+  order.lines = fresh.map((f, i) => {
+    const was = order.lines[i];
+    const line = { ...f, requested: was.requested || was.item, ref: was.ref || null }; // ref: the customer's own order number
+    // THE AGENT'S LOWER DISCOUNT STAYS (19 Oct, live: Alam's "on MRP" orders
+    // SO 2605, 2606, 2607 — reduce_discount set 0%, this fresh quote dropped
+    // it, and they were punched at the full 40%). Kept on the line, and the
+    // line priced by it, as the draft showed.
+    if (was.discountCap != null && Number.isFinite(Number(was.discountCap))) {
+      const cap = Number(was.discountCap);
+      line.discountCap = cap;
+      if (cap < (Number(line.discountPercent) || 0)) {
+        line.discountPercent = cap;
+        const mrp = Number(line.mrp) || 0;
+        if (mrp) line.rate = line.price = Math.round(mrp * (1 - cap / 100) * 100) / 100;
+      }
+    }
+    return line;
+  });
   order.quotedAt = new Date().toISOString();
   store.save();
 

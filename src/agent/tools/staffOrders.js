@@ -553,7 +553,8 @@ const placeOrder = tool(
       const ap = await cartDraft.afterPunch(bot, c.chatId, order, out.orderNumber, { who, phone: c.phone });
       out.confirmed = ap.confirmed;
       out.formSays = ap.formSays;
-      out.note = 'Send formSays exactly.';
+      out.punchedRates = ap.rates;
+      out.note = 'Send formSays exactly. punchedRates are the rates the portal really punched (read back from the SO): if they ask the rate or price of this order, say ONLY these — never a figure from the cart, the draft or memory.';
     }
     const nothingInStock = !out.placed && order.lines.every((l) => !(Number(l.available) > 0));
     if (bot && bot.offerEta && (out.placed || nothingInStock)) {

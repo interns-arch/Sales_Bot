@@ -519,7 +519,8 @@ async function completeNumber({ text, vehicle, customer, webSearch = undefined, 
 
 // -> { status: 'found'|'options'|'not_carried'|'nothing'|'unverified', candidates, rounds, webCandidates }
 async function hunt({ chatId, phrase, vehicle, customer, ours = ourSources, webSearch = undefined, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
-  const asked = String(phrase || '').trim();
+  // "71751M67P00 - SPK" is a part number with its 5-pack, not words (partish.packNumber).
+  const asked = require('./partish').packNumber(phrase) || String(phrase || '').trim();
   // THE CAR THIS CHAT IS ABOUT, when the search was not told one: from the
   // registration number or the make / model / year they gave (core/vehicle).
   if (!vehicle && chatId) {

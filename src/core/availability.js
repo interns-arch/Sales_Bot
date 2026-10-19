@@ -196,6 +196,9 @@ async function resolve(lines, ctx) {
   const prepared = (lines || [])
     .filter((l) => l && String(l.item || '').trim())
     .map((l) => {
+    // "71751M67P00 - SPK": the 5-pack, by its portal number (partish.packNumber).
+    const pack = require('./partish').packNumber(l.item);
+    if (pack) l = { ...l, item: pack, desc: l.desc || String(l.item) };
     const exact = whole && whole.get(String(l.item || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
     if (exact) l = { ...l, item: exact };
     const alias = knowledge.lookupAlias(l.item);

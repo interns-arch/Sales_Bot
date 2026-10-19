@@ -11633,6 +11633,16 @@ async function main() {
       draft146._testSkip = true;
     }
   }
+  // 19 Oct, live: '71751M67P00 - SPK' (handwritten 5PK) was searched as words.
+  console.log('\n[147] a part number with "- SPK" / "- 5PK" is the 5-pack, searched on the portal');
+  {
+    const pk147 = require('../src/core/partish').packNumber;
+    check('"- SPK" and "- 5PK" after a part number read as its 5-pack', pk147('71751M67P00 - SPK') === '71751M67P005PK' && pk147('71761M67LA0 - SPK') === '71761M67LA05PK' && pk147('71791M85S00 - 5 PK') === '71791M85S005PK');
+    check('...other suffixes, words, or a bare number are left alone', pk147('71750M82R10-C48') === null && pk147('brake pad spk') === null && pk147('16510M65L10') === null);
+    portal.setMockStock([{ part_no: '71751M67P005PK', name: 'Clip 5 pack', quantity: 40, price: 70, mrp: 73, vendor: 'K' }]);
+    const r147 = await require('../src/core/availability').resolve([{ item: '71751M67P00 - SPK', qty: 5 }], null);
+    check('...and found on the portal as that number', r147[0] && r147[0].partNo === '71751M67P005PK' && r147[0].source === 'portal', JSON.stringify(r147[0]).slice(0, 200));
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

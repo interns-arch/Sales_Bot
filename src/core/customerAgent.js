@@ -45,6 +45,8 @@ async function agentFor(accountId, customerName) {
   } catch (e) {
     store.log('agent', `agent of account ${id} not found: ` + String((e && e.message) || e).slice(0, 80));
   }
+  // None on the portal: the agent set on the dashboard (core/agentAssign).
+  if (!value) value = require('./agentAssign').chosen(id);
   cache.set(id, { at: Date.now(), value });
   return value;
 }
@@ -62,4 +64,4 @@ function fallback() {
   return { name, phone: phone.length === 10 ? '91' + phone : phone };
 }
 
-module.exports = { agentFor, fallback };
+module.exports = { agentFor, fallback, _forget: (id) => cache.delete(Number(id)) };

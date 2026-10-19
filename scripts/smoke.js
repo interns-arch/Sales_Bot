@@ -11525,6 +11525,36 @@ async function main() {
     check('inside 24 hours the list itself goes, no template', out143.join() === AG143, JSON.stringify(out143));
     beat143._set(null);
   }
+  // 19 Oct (founder): a customer who opened their own account gets an agent
+  // from the dashboard, with the best agent suggested by location.
+  console.log('\n[144] customers with no agent: the suggestion by location, and Save');
+  {
+    const aa144 = require('../src/core/agentAssign');
+    const map144 = require('../src/core/agentMap');
+    const team144 = aa144.team();
+    check('the agents to choose from are the bot\'s sales team', team144.length >= 2 && team144.every((x) => x.name && /^\d{12}$/.test(x.phone)), JSON.stringify(team144.slice(0, 3)));
+    const [A, B] = team144;
+    const g = (x) => `Agent ${x.name}- ${x.phone.slice(-10)}`;
+    map144.fromRows([
+      { id: 14401, name: 'Near One', group_name: g(A), address: 'Najafgarh, New Delhi 110043' },
+      { id: 14402, name: 'Near Two', group_name: g(A), address: 'Najafgarh 110043' },
+      { id: 14403, name: 'Near Three', group_name: g(B), address: 'Najafgarh 110043' },
+      { id: 14404, name: 'Same Area', group_name: g(B), address: 'Dwarka 110045' },
+      { id: 14405, name: 'Same Area 2', group_name: g(B), address: 'Palam 110045' },
+      { id: 14406, name: 'Unmapped Shop', group_name: null, address: 'Najafgarh 110043' },
+    ]);
+    const s1 = aa144.suggest({ pin: '110043' });
+    check('the best agent: most customers in the same PIN, with the count', s1[0] && s1[0].phone === A.phone && s1[0].count === 2 && s1[1].phone === B.phone && s1[0].by === 'PIN 110043', JSON.stringify(s1));
+    const s2 = aa144.suggest({ pin: '110047' });
+    check('...no one in that PIN: the same area (first four digits)', s2[0] && s2[0].phone === B.phone && s2[0].count === 3 && /area 1100/.test(s2[0].by), JSON.stringify(s2));
+    check('...nobody nearby: no suggestion, never a guess', aa144.suggest({ pin: '560001' }).length === 0);
+    const r144 = await aa144.assign({ accountId: 14406, customer: 'Unmapped Shop', agentPhone: B.phone, by: 'dashboard' });
+    check('Save: the agent is set in the bot at once', r144.ok && aa144.chosen(14406).phone === B.phone && map144.forAccount(14406).agent === B.name, JSON.stringify(r144));
+    check('...the bot finds that agent for the customer while the portal has none', ((await require('../src/core/customerAgent').agentFor(14406, 'Unmapped Shop')) || {}).phone === B.phone);
+    check('...and it stands after the next read of the portal list', map144.fromRows([{ id: 14406, name: 'Unmapped Shop', group_name: null, address: 'Najafgarh 110043' }]).byAccount[14406].agent === B.name);
+    check('...only one of the bot\'s own agents can be chosen', (await aa144.assign({ accountId: 14406, agentPhone: '919999999999' })).ok === false);
+    map144._reset();
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

@@ -242,6 +242,22 @@ function mountDashboard(app) {
     return { agents: agents.map((a) => ({ ...a, customers: c.counts ? c.counts[a.phone] || 0 : null })), countsAt: c.at, mappedTotal: c.total, countsLoading: c.loading };
   };
   app.get('/api/agents', guard, (req, res) => res.json({ ...withCounts(salesAgents().list()), portalLogins: portalApi().salesAgentLogins() || null }));
+  // CUSTOMERS WITH NO AGENT (core/agentAssign): the accounts customers opened
+  // themselves, the best agents for each by location, and Save.
+  app.get('/api/agents/unassigned', guard, async (req, res) => {
+    try {
+      res.json(await require('../core/agentAssign').list());
+    } catch (e) {
+      res.status(500).json({ error: 'not read: ' + String((e && e.message) || e).slice(0, 120) });
+    }
+  });
+  app.post('/api/agents/assign', guard, express.json({ limit: '4kb' }), async (req, res) => {
+    const b = req.body || {};
+    const out = await require('../core/agentAssign')
+      .assign({ accountId: b.accountId, customer: b.customer, agentPhone: b.agentPhone, by: 'dashboard' })
+      .catch((e) => ({ ok: false, why: String((e && e.message) || e).slice(0, 120) }));
+    res.status(out.ok ? 200 : 400).json(out);
+  });
   // How each agent uses the bot: features used, not used, not finished
   // (core/agentLeaderboard).
   app.get('/api/agents/leaderboard', guard, (req, res) => {

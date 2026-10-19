@@ -11643,6 +11643,42 @@ async function main() {
     const r147 = await require('../src/core/availability').resolve([{ item: '71751M67P00 - SPK', qty: 5 }], null);
     check('...and found on the portal as that number', r147[0] && r147[0].partNo === '71751M67P005PK' && r147[0].source === 'portal', JSON.stringify(r147[0]).slice(0, 200));
   }
+  // 19 Oct, live (Shubham Maurya): "ek ek karke pucho" was ignored; "full cart do" got the draft SO.
+  console.log('\n[148] parts to confirm asked one by one; the full cart, every line');
+  {
+    const ap148 = require('../src/core/agentPick');
+    const chat148 = 'sim-919000001481';
+    const out148 = [];
+    const bot148 = { transport: { sendToChat: async (c, text) => { out148.push(text); return 'x'; } }, recordOutgoing: () => {} };
+    await ap148.ask(bot148, { chatId: chat148, phone: '919000001481', customer: { name: 'Noida Bumper Repair', buyerId: 3914 }, items: [
+      { item: '717270M82P00 - SPK', qty: 10, options: [{ partNo: '77270M82P005PK', name: 'Under Cover' }, { partNo: '77270M82P00', name: 'Under Cover' }] },
+      { item: '71711M76MA0', qty: 5, options: [] },
+      { item: '72371M55R00', qty: 5, options: [{ partNo: '72371M55R005PK', name: 'Clip' }] },
+    ] });
+    const q1 = ap148.oneByOne(chat148);
+    check('"ek ek karke pucho": the first part alone, with its options', /Part 1 \/ 3/.test(q1) && /717270M82P00/.test(q1) && /a\) 77270M82P005PK/.test(q1) && !/71711M76MA0/.test(q1), q1);
+    const r1 = ap148.answer(chat148, 'a');
+    check('...its letter answers that part, and the next is asked', r1 && !r1.done && /Part 2 \/ 3/.test(r1.next || '') && /71711M76MA0/.test(r1.next || ''), JSON.stringify(r1 && r1.next));
+    const r2 = ap148.answer(chat148, '71711M76MA05PK');
+    check('...a part no. answers the part with no options', r2 && !r2.done && /Part 3 \/ 3/.test(r2.next || ''), JSON.stringify(r2 && r2.next));
+    const r3 = ap148.answer(chat148, 'no');
+    check('...and after the last, the picks come out as one list', r3 && r3.done && r3.picked.map((x) => x.partNo).join() === '77270M82P005PK,71711M76MA05PK' && r3.notNeeded.length === 1, JSON.stringify(r3 && { picked: r3.picked, no: r3.notNeeded }));
+    // The full cart: show_cart, every line, an Excel for a long one.
+    const orders148 = require('../src/core/orders');
+    const cart148 = orders148.getOrCreateDraft ? orders148.getOrCreateDraft('sim-919000001482', '919000001482') : null;
+    if (cart148) {
+      cart148.lines = Array.from({ length: 12 }, (_, i) => ({ item: 'P' + (100 + i), partNo: 'P' + (100 + i), qty: 1, mrp: 100, rate: 85, discountPercent: 15, available: 1, source: 'portal' }));
+      let sheet148 = 0;
+      const pc148 = require('../src/core/partCard');
+      const realSheet148 = pc148.sheetAfterReply;
+      pc148.sheetAfterReply = () => { sheet148++; };
+      const sc148 = JSON.parse(await require('../src/agent/tools/orders').showCart.invoke({}, { configurable: { chatId: 'sim-919000001482', phone: '919000001482', bot: customer } }));
+      pc148.sheetAfterReply = realSheet148;
+      check('"full cart do": every line of the cart, and its Excel for a long one', sc148.cart && sc148.cart.length === 12 && /P111/.test(sc148.show || '') && /P100/.test(sc148.show || '') && sheet148 === 1, JSON.stringify(sc148).slice(0, 200));
+    } else check('"full cart do": a cart could be made for the check', false);
+    const st148 = require('fs').readFileSync(require.resolve('../src/agent/staff'), 'utf8');
+    check('...the staff assistant is told: cart → show_cart, never the draft SO', /THE CART, IN FULL/.test(st148) && /confirm_one_by_one/.test(st148));
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

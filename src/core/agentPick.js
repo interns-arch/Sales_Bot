@@ -116,17 +116,50 @@ function read(rec, body) {
   return out;
 }
 
-// Their reply. -> null (not an answer) | { done: false, left } | { done: true, rec, picked, notNeeded, toPrateek }
+// ONE BY ONE (founder, 19 Oct, live, Shubham Maurya: "ek ek karke pucho" to
+// six parts at once, and the bot went on to the cart). The open question is
+// asked one part at a time: that part and its options alone; each answer
+// ("a", a part no., "no", "pata nahi") is for that part, then the next.
+function oneText(rec, t) {
+  const n = rec.cursor || 1;
+  const it = rec.items[n - 1];
+  if (!it) return null;
+  const opts = (it.options || []).map((o, k) => `   ${LETTERS[k]}) ${o.partNo}${o.name ? ' — ' + clean(o.name) : ''}`).join('\n');
+  const left = rec.items.filter((x) => rec.answers[x.item] === undefined).length;
+  return t(
+    `❓ *Part ${n} of ${rec.items.length}*${rec.customer && rec.customer.name ? ' — ' + rec.customer.name : ''}:\n\n"${it.item}"${it.qty > 1 ? ' ×' + it.qty : ''}\n${opts || '   (nothing close found — type the part no.)'}\n\nReply ${opts ? 'with the letter (a, b…) or ' : 'with '}the part no. — *no* = not needed, *pata nahi* = I ask Prateek Sir. (${left} left)`,
+    `❓ *Part ${n} / ${rec.items.length}*${rec.customer && rec.customer.name ? ' — ' + rec.customer.name : ''}:\n\n"${it.item}"${it.qty > 1 ? ' ×' + it.qty : ''}\n${opts || '   (kuch close nahi mila — part no. likhiye)'}\n\n${opts ? 'Letter (a, b…) ya part no. bhejiye' : 'Part no. bhejiye'} — *no* = nahi chahiye, *pata nahi* = Prateek Sir se poochun. (${left} baaki)`,
+  );
+}
+// Switch the open question to one at a time. -> the first question, or null.
+function oneByOne(chatId) {
+  const rec = get(chatId);
+  if (!rec) return null;
+  rec.oneByOne = true;
+  rec.cursor = rec.items.findIndex((it) => rec.answers[it.item] === undefined) + 1 || 1;
+  picks.set(chatId, rec);
+  store.log('agent-pick', `${chatId}: ${rec.id} asked one part at a time (from ${rec.cursor})`);
+  return oneText(rec, require('./lang').for(chatId));
+}
+
+// Their reply. -> null (not an answer) | { done: false, left, next? } | { done: true, rec, picked, notNeeded, toPrateek }
 function answer(chatId, body) {
   const rec = get(chatId);
   if (!rec) return null;
-  const got = read(rec, body);
+  let got = null;
+  if (rec.oneByOne) {
+    // The part asked now: its letter or number alone; "3b" style still works.
+    const cur = rec.items[(rec.cursor || 1) - 1];
+    const one = cur ? read({ ...rec, items: [cur] }, body) : null;
+    got = one && one[1] ? { [rec.cursor || 1]: one[1] } : read(rec, body);
+  } else got = read(rec, body);
   if (!got) return null;
   for (const [n, a] of Object.entries(got)) rec.answers[rec.items[Number(n) - 1].item] = a;
   const left = rec.items.map((it, i) => (rec.answers[it.item] === undefined ? i + 1 : null)).filter(Boolean);
   if (left.length) {
+    if (rec.oneByOne) rec.cursor = left[0];
     picks.set(chatId, rec);
-    return { done: false, left, rec };
+    return { done: false, left, rec, next: rec.oneByOne ? oneText(rec, require('./lang').for(chatId)) : null };
   }
   picks.delete(chatId);
   const picked = [];
@@ -154,4 +187,4 @@ function learn(picked, who) {
   }
 }
 
-module.exports = { isAgentChat, ask, answer, read, learn, text, get, _picks: picks };
+module.exports = { isAgentChat, ask, answer, read, learn, text, oneByOne, oneText, get, _picks: picks };

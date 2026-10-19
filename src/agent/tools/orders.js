@@ -66,11 +66,19 @@ function cartState(order) {
 }
 
 const showCart = tool(
-  async (_input, config) => cartState(draftFor(contextFrom(config), false)),
+  async (_input, config) => {
+    const order = draftFor(contextFrom(config), false);
+    // A LONG CART goes with its Excel too, every line (founder, 19 Oct: "when
+    // agent/customer ask for cart/full cart bot give all part cart").
+    const pc = require('../../core/partCard');
+    const cfgC = (config && config.configurable) || {};
+    if (order && order.lines.length > pc.BLOCKS_UP_TO && cfgC.bot && cfgC.chatId) pc.sheetAfterReply(cfgC.bot, cfgC.chatId, order.lines, `cart ${order.lines.length} parts`);
+    return cartState(order);
+  },
   {
     name: 'show_cart',
     description:
-      'Show what is currently in this customer\'s cart, with quantities and prices. Use when they ask what they have ordered, before confirming, or whenever you need to know what is already there before adding to it. Reads only — changes nothing.',
+      'Show EVERY part in this cart, with quantities, prices and stock — "cart dikhao", "full cart do", "poora cart", "saare parts ki detail", "dono image ke parts" — paste its "show" as it is. Reads only — changes nothing, sends no draft SO. Also when they ask what they have ordered, or before adding to it.',
     schema: z.object({}),
   },
 );

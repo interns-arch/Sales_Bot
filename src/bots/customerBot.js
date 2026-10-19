@@ -9030,7 +9030,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     if (customerCreate.pending(m.chatId) || discountSetup.pending(m.chatId)) return false;
     const r = agentPick.answer(m.chatId, m.body);
     if (!r) return false;
-    if (!r.done) return reply(t(`Noted. Still waiting for: ${r.left.join(', ')}.`, `Noted. Abhi baaki: ${r.left.join(', ')}.`));
+    if (!r.done) return reply(r.next || t(`Noted. Still waiting for: ${r.left.join(', ')}.`, `Noted. Abhi baaki: ${r.left.join(', ')}.`));
     const rec = r.rec;
     const phone = rec.phone || store.normPhone(m.from);
     let who = null;

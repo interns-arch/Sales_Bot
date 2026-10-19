@@ -583,7 +583,7 @@ const placeOrder = tool(
   {
     name: 'place_order',
     description:
-      'Place the order in the cart for the chosen customer. FIRST call (no answer): sends the DRAFT SO PDF of the cart to this chat — nothing punched — and asks "Sahi hai? (haan / nahi)". Their reply: haan → answer "yes" (punches on the dealer portal and confirms it; CANNOT BE UNDONE); nahi → answer "no" (asks what to change; change the cart, then call again with no answer for a new draft); cancel → answer "cancel" (cart cancelled). Only what is in stock is punched. Say "placed" only when it returns placed:true with an orderNumber. Send formSays exactly.',
+      'Place the order in the cart for the chosen customer — only when they say to punch / place it ("punch karo", "order kar do", "final"); never for "cart dikhao" or "full cart" (that is show_cart). FIRST call (no answer): sends the DRAFT SO PDF of the cart to this chat — nothing punched — and asks "Sahi hai? (haan / nahi)". Their reply: haan → answer "yes" (punches on the dealer portal and confirms it; CANNOT BE UNDONE); nahi → answer "no" (asks what to change; change the cart, then call again with no answer for a new draft); cancel → answer "cancel" (cart cancelled). Only what is in stock is punched. Say "placed" only when it returns placed:true with an orderNumber. Send formSays exactly.',
     schema: z.object({ answer: z.enum(['yes', 'no', 'cancel']).optional().describe('Their reply to the draft SO: yes = haan, no = nahi, cancel = cancel. Leave out to send the draft.') }),
   },
 );
@@ -1055,7 +1055,23 @@ const bulkDiscountTool = tool(
   },
 );
 
-const TOOLS = [findCustomer, useCustomer, takeList, partDetails, rightNumber, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, sendDraftSo, useSimilar, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, discountSetupTool, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
+// "EK EK KARKE PUCHO" (founder, 19 Oct): the parts still to confirm, asked
+// one at a time (core/agentPick).
+const oneByOne = tool(
+  async (_input, config) => {
+    const c = cfgOf(config);
+    const q = require('../../core/agentPick').oneByOne(c.chatId);
+    if (!q) return JSON.stringify({ asked: false, why: 'no parts are waiting to be confirmed in this chat' });
+    return JSON.stringify({ asked: true, show: q, showRule: 'Reply by pasting "show" exactly as it is — nothing added.', note: 'Their next replies (a letter, a part no., no, pata nahi) are read by the bot itself, one part after another.' });
+  },
+  {
+    name: 'confirm_one_by_one',
+    description: 'They want the parts waiting to be confirmed (the "❓ Ye parts confirm kar dijiye" list) asked ONE AT A TIME — "ek ek karke pucho", "one by one", "ek ek part batao". Asks the first one alone; the bot reads each answer and asks the next.',
+    schema: z.object({}),
+  },
+);
+
+const TOOLS = [oneByOne, findCustomer, useCustomer, takeList, partDetails, rightNumber, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, sendDraftSo, useSimilar, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, discountSetupTool, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
 
 // request_discount stays for its checks (scripts/smoke); agents get discount_setup.
 module.exports = { TOOLS, _retired: [requestDiscount], findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };

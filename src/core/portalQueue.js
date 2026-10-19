@@ -14,6 +14,11 @@ const store = require('../store');
 
 const EVERY_MS = 3 * 60 * 1000;
 const GIVE_UP_MS = 3 * 24 * 60 * 60 * 1000;
+// Failing while the portal answers everything else: not the portal being down
+// but this request it will not take (19 Oct, WA-MVCDKX6G: 797 tries over two
+// days, the approver told "portal down" while orders were being punched).
+// After this many such tries the admins are told plainly and it is dropped.
+const UP_FAILS = 3;
 const handlers = new Map(); // kind -> async (bot, item) => void (throws err.portalDown to stay queued)
 let timer = null;
 let running = false;
@@ -67,10 +72,24 @@ async function runOnce(bot) {
         drop();
         store.log('portal-queue', `${item.key} went through after ${item.tries} try(ies)`);
       } catch (e) {
-        if (isDown(e) && Date.now() - item.at < GIVE_UP_MS) {
+        // The portal answered a moment ago: is it down now, or is it only this request?
+        const upNow = isDown(e) ? await portalUp() : false;
+        if (isDown(e) && !upNow && Date.now() - item.at < GIVE_UP_MS) {
           store.save();
           store.log('portal-queue', `${item.key}: portal down again — kept`);
           break; // down again: the rest wait too
+        }
+        if (isDown(e) && upNow) {
+          item.upFails = (item.upFails || 0) + 1;
+          if (item.upFails < UP_FAILS) {
+            store.save();
+            store.log('portal-queue', `${item.key}: the portal is up but would not take it (${item.upFails}/${UP_FAILS}) — kept`);
+            continue; // the rest still go
+          }
+          drop();
+          store.log('portal-queue', `${item.key}: the portal is up but will not take it — admins told, dropped`);
+          await tellRefused(bot, item);
+          continue;
         }
         drop();
         store.log('portal-queue', `${item.key} failed: ` + String((e && e.message) || e).slice(0, 120));
@@ -82,6 +101,20 @@ async function runOnce(bot) {
     }
   } finally {
     running = false;
+  }
+}
+
+// The admins, and whoever asked, in plain words: the portal works, this one
+// request it will not take — never "portal down", never a code.
+async function tellRefused(bot, item) {
+  if (!bot || !bot.transport) return;
+  const what = item.data && item.data.name ? `${item.label} (${item.data.name})` : item.label;
+  const admin = `⚠️ *${what}* — the Dealer Portal is working, but it will not take this request (tried ${item.tries} times). Please check its details on the portal (state, PIN, phone, email) and do it there by hand.`;
+  for (const p of require('../config').adminNumbers || []) await bot.transport.sendText(p, admin).catch(() => null);
+  if (item.chatId) {
+    const text = `${what}: Dealer Portal chal raha hai, par ye request nahi le raha. Admin ko bata diya hai — wo details check karke portal pe kar denge.`;
+    const id = await bot.transport.sendToChat(item.chatId, text).catch(() => null);
+    if (bot.recordOutgoing) bot.recordOutgoing(item.chatId, id, text);
   }
 }
 

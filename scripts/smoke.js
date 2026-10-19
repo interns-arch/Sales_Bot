@@ -11379,6 +11379,31 @@ async function main() {
     const out = JSON.parse(await st140._desk.invoke({ say: '9811122233' }, { configurable: { bot: customer, message: { chatId: chat140, from: '919000001401', body: '3' } } }));
     check('a mobile number they never gave is not passed to the desk', out.done === false && /not a number they gave/.test(out.error || ''), JSON.stringify(out));
   }
+  // 19 Oct, live: WA-MVCDKX6G (Amit Auto Service Centre, state "New Delhi")
+  // failed 797 times over two days while the portal punched orders, and the
+  // approver was told "Dealer Portal abhi jawab nahi de raha".
+  console.log('\n[141] a request the portal will not take, while it works, is not "portal down"');
+  {
+    const pq141 = require('../src/core/portalQueue');
+    const alerts141 = [];
+    const chats141 = [];
+    const bot141 = { transport: { sendText: async (to, text) => alerts141.push({ to, text }), sendToChat: async (chat, text) => chats141.push(text) }, recordOutgoing: () => {} };
+    let tries141 = 0;
+    pq141.register('test141', async () => {
+      tries141++;
+      const e = new Error('Dealer Portal POST /users/customer/create -> HTTP 502');
+      e.portalDown = true;
+      throw e;
+    });
+    pq141.add({ kind: 'test141', key: 'create:WA-TEST141', chatId: 'sim-919000001411', label: 'WA-TEST141', data: { name: 'Amit Auto Service Centre' } });
+    await pq141.runOnce(bot141);
+    await pq141.runOnce(bot141);
+    check('two failures while the portal works: kept, nobody told yet', tries141 === 2 && pq141.list().some((x) => x.key === 'create:WA-TEST141') && !alerts141.length);
+    await pq141.runOnce(bot141);
+    check('the third: dropped, and the admins are told in plain words', !pq141.list().some((x) => x.key === 'create:WA-TEST141') && alerts141.length === config.adminNumbers.length && /Dealer Portal is working, but it will not take/.test((alerts141[0] || {}).text || ''), JSON.stringify(alerts141[0]));
+    check('...with no code in it, and never "portal down"', !/502|HTTP|POST|\/users/.test((alerts141[0] || {}).text || '') && !/jawab nahi de raha/.test(chats141.join(' ')));
+    check('...and whoever approved hears it plainly', /Amit Auto Service Centre.{0,2}: Dealer Portal chal raha hai, par ye request nahi le raha/.test(chats141.join(' ')), chats141.join(' | '));
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

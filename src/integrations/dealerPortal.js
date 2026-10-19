@@ -1446,6 +1446,9 @@ module.exports = {
     // "Jammu & Kashmir" makes the portal fail (15 Oct, WA-MV8D51SN: 502 until
     // it was written "Jammu and Kashmir"); a state is sent with "and".
     if (fields.state) fields = { ...fields, state: String(fields.state).replace(/\s*&\s*/g, ' and ') };
+    // "New Delhi" is not a state on the portal either (17–19 Oct, WA-MVCDKX6G
+    // Amit Auto Service Centre: 502 on every try for two days); it is "Delhi".
+    if (/^\s*(new delhi|nct( of)? delhi|delhi ncr|ncr)\s*$/i.test(String(fields.state || ''))) fields = { ...fields, state: 'Delhi' };
     if (isMock()) return { mock: true, accountId: 'MOCK-CUST-1', username: fields.username, creditDays: fields.creditDays, collectionDays: fields.collectionDays };
     const body = {
       name: fields.name,

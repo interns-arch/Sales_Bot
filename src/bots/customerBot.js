@@ -4766,7 +4766,11 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       // when it answers (core/portalQueue) — said in plain words.
       if (e && e.portalDown) {
         if (m._fromQueue) throw e;
-        require('../core/portalQueue').add({ kind: 'accountCreate', key: 'create:' + decision.requestId, chatId: m.chatId, label: decision.requestId, data: { from: m.from, decision } });
+        require('../core/portalQueue').add({ kind: 'accountCreate', key: 'create:' + decision.requestId, chatId: m.chatId, label: decision.requestId, data: { from: m.from, decision, name: req.answers.name || null } });
+        // The portal answers everything else: it is this request, not the portal.
+        if (await require('../core/portalQueue')._portalUp()) {
+          return reply(t(`The Dealer Portal did not create ${req.answers.name || decision.requestId} just now. Your approval is saved — I will try again in a few minutes, and if it still does not go through the admins will be told to check its details.`, `Dealer Portal ne abhi ${req.answers.name || decision.requestId} ka account nahi banaya. Aapka approval save hai — thodi der mein dobara try karunga; phir bhi na bana to admin ko details check karne ke liye bata dunga.`));
+        }
         return reply(t(`The Dealer Portal is not answering right now, so ${req.answers.name || decision.requestId} is not created yet. Your approval is saved — it will be created by itself as soon as the portal is back, and you will be told here.`, `Dealer Portal abhi jawab nahi de raha, isliye ${req.answers.name || decision.requestId} abhi nahi bana. Aapka approval save hai — portal chalte hi apne aap ban jayega aur yahin bata dunga.`));
       }
       const pw = require('../core/portalWhy').portalWhy(e);

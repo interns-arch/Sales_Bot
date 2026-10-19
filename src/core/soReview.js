@@ -197,17 +197,23 @@ function targets(text, rows) {
   return nums.map((n) => rows[n - 1]).filter(Boolean);
 }
 
-async function cancelAll(orderIds) {
+// -> how many are cancelled now; the ones the portal was down for are queued
+// (core/portalQueue) and counted in cancelAll.queued.
+async function cancelAll(orderIds, chatId = null) {
   const portal = require('../integrations/dealerPortal');
   let gone = 0;
+  const later = [];
   for (const id of orderIds) {
     try {
       await portal.cancelOrder(id, store.orders().find((o) => String(o.soNumber || '').split(/[,\s]+/).includes(String(id))) || null);
       gone++;
     } catch (e) {
       store.log('so', 'cancel of order ' + id + ' FAILED: ' + String((e && e.message) || e).slice(0, 130));
+      if (e && e.portalDown) later.push(id);
     }
   }
+  if (later.length) require('./portalQueue').add({ kind: 'cancelSO', key: 'cancel:' + later.join(','), chatId, label: 'SO ' + later.join(', '), data: { ids: later, all: later } });
+  cancelAll.queued = later.length;
   return gone;
 }
 
@@ -256,8 +262,9 @@ async function handle(bot, m, text, reply, t) {
   if (s.confirmCancel) {
     if (said === 'yes' || CANCEL.test(text)) {
       clear(m.chatId);
-      const gone = await cancelAll(s.orderIds);
+      const gone = await cancelAll(s.orderIds, m.chatId);
       store.log('so', 'draft SO ' + s.orderIds.join(', ') + ' cancelled by ' + m.from + ' (confirmed)');
+      if (!gone && cancelAll.queued) return reply(t(`The Dealer Portal is not answering right now — the cancel of ${soLabel} is saved and goes through by itself; you will be told here.`, `Dealer Portal abhi nahi chal raha — ${soLabel} ka cancel save hai, apne aap ho jayega aur yahin bataunga.`));
       if (!gone) return reply(t('I could not cancel it on the portal — our team will do it.', 'Portal pe cancel nahi ho paya — hamari team kar degi.'));
       return reply(t(`${soLabel} cancelled on the portal.`, `${soLabel} portal se cancel kar diya.`));
     }
@@ -299,10 +306,13 @@ async function handle(bot, m, text, reply, t) {
       }
     }
     if (!done.length) {
+      // Queued: tried again by itself, the result comes here (core/portalQueue).
+      clear(m.chatId);
+      require('./portalQueue').add({ kind: 'confirmSO', key: 'confirm:' + s.orderIds.join(','), chatId: m.chatId, label: 'SO ' + s.orderIds.join(', '), data: { ids: s.orderIds, all: s.orderIds, who: s.customerName || '', name: s.customerName || null } });
       return reply(
         t(
-          'SO ' + s.orderIds.join(', ') + ' is punched, but I could not confirm it — our team will finish it.',
-          'SO ' + s.orderIds.join(', ') + ' punch hai, par confirm nahi ho paaya — hamari team poora kar degi.',
+          'SO ' + s.orderIds.join(', ') + ' is punched; the confirm did not go through just now — I will keep trying by myself and tell you here.',
+          'SO ' + s.orderIds.join(', ') + ' punch hai; confirm abhi nahi hua — main khud dobara try karta rahunga aur yahin bataunga.',
         ),
       );
     }
@@ -345,7 +355,7 @@ async function handle(bot, m, text, reply, t) {
     // The portal will not edit an order (tried on 632 and 633, 12 Sep), so the
     // order goes and what is left is punched again.
     const keep = (s.lines || []).filter((l) => !gone.some((g) => samePart(g, l.partNo) || samePart(g, l.item)));
-    await cancelAll(s.orderIds);
+    await cancelAll(s.orderIds, m.chatId);
     clear(m.chatId);
     if (!keep.length) {
       return reply(

@@ -11396,13 +11396,80 @@ async function main() {
       throw e;
     });
     pq141.add({ kind: 'test141', key: 'create:WA-TEST141', chatId: 'sim-919000001411', label: 'WA-TEST141', data: { name: 'Amit Auto Service Centre' } });
-    await pq141.runOnce(bot141);
-    await pq141.runOnce(bot141);
+    await pq141.runOnce(bot141, { force: true });
+    await pq141.runOnce(bot141, { force: true });
     check('two failures while the portal works: kept, nobody told yet', tries141 === 2 && pq141.list().some((x) => x.key === 'create:WA-TEST141') && !alerts141.length);
-    await pq141.runOnce(bot141);
+    await pq141.runOnce(bot141, { force: true });
     check('the third: dropped, and the admins are told in plain words', !pq141.list().some((x) => x.key === 'create:WA-TEST141') && alerts141.length === config.adminNumbers.length && /Dealer Portal is working, but it will not take/.test((alerts141[0] || {}).text || ''), JSON.stringify(alerts141[0]));
     check('...with no code in it, and never "portal down"', !/502|HTTP|POST|\/users/.test((alerts141[0] || {}).text || '') && !/jawab nahi de raha/.test(chats141.join(' ')));
     check('...and whoever approved hears it plainly', /Amit Auto Service Centre.{0,2}: Dealer Portal chal raha hai, par ye request nahi le raha/.test(chats141.join(' ')), chats141.join(' | '));
+  }
+  // 19 Oct (founder): "queue and backoff the requests ... polling the health of
+  // the dealer portal ... if the message is really important and out of the 24
+  // hour then send the whatsapp template ... clear the task once it is done".
+  console.log('\n[142] the task queue: health, backoff, no doubles, the result in or out of 24 hours');
+  {
+    const pq142 = require('../src/core/portalQueue');
+    const esc142 = require('../src/core/escalation');
+    const out142 = [];
+    const bot142 = {
+      transport: {
+        sendText: async (to, text) => out142.push({ to, text }),
+        sendToChat: async (chat, text) => out142.push({ chat, text }),
+        sendTemplate: async (to, name) => out142.push({ to, template: name }),
+      },
+      recordOutgoing: () => {},
+    };
+    let runs142 = 0;
+    let fail142 = null;
+    pq142.register('test142', async () => {
+      runs142++;
+      if (fail142) throw fail142;
+    });
+    // Backoff: a job just queued waits its first minute.
+    pq142.add({ kind: 'test142', key: 'test:142a', chatId: 'sim-919000001421', label: 'T-142A', data: {} });
+    await pq142.runOnce(bot142);
+    check('a job just queued is not sent again at once (backoff)', runs142 === 0 && pq142.list().some((x) => x.key === 'test:142a'));
+    check('...the gaps grow: 1, 2, 4, 8, 15, then 30 minutes', [1, 2, 3, 4, 5, 6, 9].map((t) => pq142._backoffMs(t) / 60000).join() === '1,2,4,8,15,30,30');
+    // Health: the portal down, nothing is sent; back up, the job runs and is cleared.
+    const realSearch142 = portal.searchByName;
+    portal.searchByName = async () => ({ error: 'down' });
+    await pq142.runOnce(bot142, { force: true });
+    check('the portal down (health check): nothing is sent', runs142 === 0 && pq142._health.up === false);
+    portal.searchByName = realSearch142;
+    await pq142.runOnce(bot142);
+    check('back up: every waiting job is due at once, runs, and is cleared from the queue', runs142 === 1 && !pq142.list().some((x) => x.key === 'test:142a'));
+    // The portal going down in the middle of a job: kept, with a later try.
+    fail142 = Object.assign(new Error('HTTP 503'), { portalDown: true });
+    pq142.add({ kind: 'test142', key: 'test:142b', chatId: 'sim-919000001421', label: 'T-142B', data: {} });
+    portal.searchByName = async () => ({ error: 'down' });
+    await pq142.runOnce(bot142, { force: true });
+    portal.searchByName = realSearch142;
+    const b142 = pq142.list().find((x) => x.key === 'test:142b');
+    check('down in the middle of a job: kept, tried again later', !!b142 && b142.nextAt > Date.now() && !b142.upFails, JSON.stringify(b142));
+    pq142.list().splice(pq142.list().indexOf(b142), 1);
+    fail142 = null;
+    // The result outside 24 hours: an important one after the template, a small one kept.
+    out142.length = 0;
+    const far142 = { key: 'test:142c', chatId: 'sim-919000001422', label: 'ORD-142', important: true };
+    await pq142.say(bot142, far142, '✅ Aapka order punch aur confirm ho gaya — SO 2612.');
+    check('outside 24 hours an important result goes after the order_update template', out142.length === 2 && out142[0].template === 'order_update' && /SO 2612/.test(out142[1].text || ''), JSON.stringify(out142));
+    out142.length = 0;
+    await pq142.say(bot142, { ...far142, key: 'test:142d', chatId: 'sim-919000001423' }, 'Agent mapping ho gaya.', { important: false });
+    check('...a small one is kept, not sent', out142.length === 0);
+    await pq142.deliverHeld(bot142, 'sim-919000001423', '919000001423');
+    check('...and goes when they write', out142.length === 1 && /Agent mapping/.test(out142[0].text));
+    esc142.noteInbound('919000001424');
+    out142.length = 0;
+    await pq142.say(bot142, { ...far142, chatId: 'sim-919000001424' }, 'Done.');
+    check('inside 24 hours: the text alone, no template', out142.length === 1 && !out142[0].template);
+    // No double punch: an order already on the portal is not punched again.
+    const realRecent142 = portal.recentOrders;
+    portal.recentOrders = async () => [{ order_id: 2611, order_date: new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().replace('Z', '123'), lines: [{ part_no: 'BP-1001' }] }];
+    const o142 = { portalCustomer: { name: 'Lucky Auto Spare Parts' }, lines: [{ partNo: 'BP-1001', qty: 2, available: 5 }] };
+    check('an order punched by a try whose answer was lost is found, not punched again', (await portal.punchedAlready(o142, Date.now() - 60000)) === '2611');
+    check('...an older order with the same parts is not mistaken for it', (await portal.punchedAlready(o142, Date.now() + 10 * 60000)) === null);
+    portal.recentOrders = realRecent142;
   }
   console.log(
     failures === 0

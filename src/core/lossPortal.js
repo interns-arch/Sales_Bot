@@ -120,7 +120,13 @@ async function submit(bot, order, opts = {}) {
   let resp = null;
   let lastErr = null;
   const tried = new Set();
-  for (const field of PRICE_FIELDS) {
+  // NO SECOND REQUEST (core/portalQueue): one an earlier try made is found by the order id in its remarks.
+  if (order.lossTriedAt) {
+    const had = await portal.lossRequestFor(order.id).catch(() => null);
+    if (had) resp = { request_id: had };
+  }
+  order.lossTriedAt = order.lossTriedAt || Date.now();
+  for (const field of resp ? [] : PRICE_FIELDS) {
     const lines = linesFor(order, rows, field);
     const sig = JSON.stringify(lines.map((l) => l.unit_price));
     if (tried.has(sig)) continue;

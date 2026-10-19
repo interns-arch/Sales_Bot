@@ -556,11 +556,7 @@ class CustomerBot {
         const d = item.data;
         if (!customerCreate.parked(d.decision.requestId)) return; // done meanwhile
         const t = lang.for(item.chatId);
-        const reply = async (text) => {
-          const id = await bot.transport.sendToChat(item.chatId, text);
-          bot.recordOutgoing(item.chatId, id, text);
-          return true;
-        };
+        const reply = (text) => pq.say(bot, item, text);
         await bot.decideNewCustomer({ chatId: item.chatId, from: d.from, body: 'OK ' + d.decision.requestId, _fromQueue: true }, d.decision, reply, t);
       });
       // A LOSS-BILLING REQUEST the portal did not take yet (17 Oct): sent again
@@ -585,29 +581,73 @@ class CustomerBot {
         const d = item.data;
         if (!discountSetup.find(d.requestId)) return; // decided or gone meanwhile
         const t = lang.for(item.chatId);
-        const reply = async (text) => {
-          const id = await bot.transport.sendToChat(item.chatId, text);
-          bot.recordOutgoing(item.chatId, id, text);
-          return true;
-        };
+        const reply = (text) => pq.say(bot, item, text);
         await bot.decideDiscount({ chatId: item.chatId, from: d.from, body: 'OK ' + d.requestId, _fromQueue: true }, { requestId: d.requestId, yes: true }, reply, t);
       });
       pq.register('orderPunch', async (bot, item) => {
         const order = store.orders().find((o) => o.id === item.data.orderId);
         if (!order || order.soNumber) return;
-        const res = await orders.confirm(order); // the portal down again: stays queued
+        // NO DOUBLE PUNCH: the first try may have gone through with its answer lost.
+        let soNumber = await portal.punchedAlready(order, item.at).catch(() => null);
+        if (soNumber) {
+          order.soNumber = soNumber;
+          order.status = 'confirmed';
+          store.save();
+          store.log('portal-queue', `${order.id}: already on the portal as order ${soNumber} — not punched again`);
+        } else {
+          const res = await orders.confirm(order); // the portal down again: stays queued
+          soNumber = res && res.soNumber;
+        }
         const t = lang.for(item.chatId);
         // A customer never hears of the portal (founder, 15 Oct).
         const staffChat = salesOrder.isSalesPerson(String(item.chatId).split('@')[0]);
-        const text = !staffChat
-          ? res && res.soNumber
-            ? `✅ Aapka order place ho gaya — order no. ${res.soNumber}. Dhanyawaad!`
-            : `Aapka order abhi place nahi ho paya — cart rakha hai. Dobara "order kar do" bhejiye.`
-          : res && res.soNumber
-          ? t(`✅ The Dealer Portal is back — ${order.id} is placed, order no. ${res.soNumber}.`, `✅ Dealer Portal wapas aa gaya — ${order.id} place ho gaya, order no. ${res.soNumber}.`)
-          : t(`${order.id}: the Dealer Portal is back, but the order is not placed yet — the cart is kept; say "place karo" to try again.`, `${order.id}: Dealer Portal wapas aa gaya, par order abhi place nahi hua — cart rakha hai; dobara "place karo" bhejiye.`);
-        const id = await bot.transport.sendToChat(item.chatId, text);
-        bot.recordOutgoing(item.chatId, id, text);
+        if (!soNumber) {
+          return pq.say(bot, item, staffChat ? t(`${order.id}: the Dealer Portal is back, but the order is not placed yet — the cart is kept; say "place karo" to try again.`, `${order.id}: Dealer Portal wapas aa gaya, par order abhi place nahi hua — cart rakha hai; dobara "place karo" bhejiye.`) : `Aapka order abhi place nahi ho paya — cart rakha hai. Dobara "order kar do" bhejiye.`);
+        }
+        // The draft was agreed before it was queued: confirmed now, the confirmed SO follows.
+        const who = (order.portalCustomer && order.portalCustomer.name) || '';
+        const ap = await require('../core/cartDraft').afterPunch(bot, item.chatId, order, soNumber, { who, customer: !staffChat, phone: String(item.chatId).split('@')[0] });
+        return pq.say(bot, item, ap.formSays);
+      });
+      // CONFIRM SO after the punch (core/cartDraft, core/soReview): only the ones
+      // not confirmed yet, and one already confirmed on the portal counts.
+      pq.register('confirmSO', async (bot, item) => {
+        const d = item.data;
+        const left = [];
+        for (const id of d.ids || []) {
+          const o = await portal.order(id).catch(() => null);
+          if (o && String(o.do_status || '').toLowerCase() === 'confirmed') continue;
+          const ours = store.orders().find((x) => String(x.soNumber || '').split(/[,\s]+/).includes(String(id))) || null;
+          try {
+            await portal.confirmSO(id, ours);
+          } catch (e) {
+            if (/already/i.test(String((e && e.message) || ''))) continue;
+            left.push(id);
+            d.ids = [...left, ...(d.ids || []).slice((d.ids || []).indexOf(id) + 1)];
+            store.save();
+            throw e; // stays queued with what is left
+          }
+        }
+        const t = lang.for(item.chatId);
+        await pq.say(bot, item, d.customer ? `✅ Aapka order confirm ho gaya — SO ${(item.data.all || d.ids || []).join(', ')}. Allocation shuru.` : `✅ SO ${(item.data.all || d.ids || []).join(', ')} confirm ho gaya${d.who ? ' — ' + d.who : ''}. Allocation shuru.`);
+        await require('../core/soReview')._sendPdfs(bot, item.chatId, { orderIds: item.data.all || d.ids || [], customerName: d.who || '' }, t, 'confirmed').catch(() => 0);
+      });
+      // CANCEL SO: one already cancelled on the portal counts.
+      pq.register('cancelSO', async (bot, item) => {
+        for (const id of [...(item.data.ids || [])]) {
+          const o = await portal.order(id).catch(() => null);
+          if (!(o && /cancel/i.test(String(o.status || '')))) {
+            const ours = store.orders().find((x) => String(x.soNumber || '').split(/[,\s]+/).includes(String(id))) || null;
+            await portal.cancelOrder(id, ours); // the portal down again: stays queued
+          }
+          item.data.ids = item.data.ids.filter((x) => x !== id);
+          store.save();
+        }
+        await pq.say(bot, item, `SO ${(item.data.all || []).join(', ')} portal se cancel ho gaya.`);
+      });
+      // A NEW PART from the data-entry desk (core/partApprovals).
+      pq.register('partCreate', async (bot, item) => {
+        await require('../core/partApprovals')._createQueued(bot, item);
       });
       pq.start(this);
     }
@@ -714,6 +754,8 @@ class CustomerBot {
     // They wrote, so their 24h window is open: an approval sent to them in
     // the next day goes as plain text, with no template in front of it.
     if (!m.isGroup && !viaAgent) escalation.noteInbound(m.from);
+    // A queued job's small result, kept while their window was shut (core/portalQueue).
+    if (!m.isGroup && !viaAgent) require('../core/portalQueue').deliverHeld(this, m.chatId, m.from).catch(() => 0);
     // A customer with an enquiry out writing again: noted, and their agent told.
     if (!m.isGroup && !viaAgent && !require('../core/staffDirectory').whoIsSync(m.from).staff) require('../core/enquiries').customerWrote(this, m).catch(() => {});
     // An approver writing opens their window: whatever never reached them goes
@@ -4592,10 +4634,21 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       const baseUsername = account.username;
       {
         const tries = dataEntry.usernameCandidates(req.answers);
+        // NO SECOND ACCOUNT (core/portalQueue): a login this request tried before
+        // and that is taken now was made by that try, its answer lost.
+        let made = null;
+        for (const u of req.createTried || []) if (await portal.usernameTaken(u).catch(() => false)) made = u;
         let i = 0;
-        while (i < tries.length - 1 && (await portal.usernameTaken(tries[i]))) i++;
+        while (!made && i < tries.length - 1 && (await portal.usernameTaken(tries[i]))) i++;
         for (;;) {
+          if (made) {
+            account.username = made;
+            store.log(this.key, `${decision.requestId}: ${made} is already on the portal from an earlier try — not created again`);
+            break;
+          }
           account.username = tries[i] || account.username;
+          req.createTried = [...new Set([...(req.createTried || []), account.username])];
+          store.save();
           try {
             await portal.createCustomer(account);
             break;
@@ -6534,7 +6587,10 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     try {
       // On the agent's own portal login, so the portal shows who created it.
       const agentPhone = req.byPhone || store.normPhone(String(req.chatId || '').split('@')[0].replace(/^sim-/, ''));
-      const made = await portal.createDiscountRule(body, { by: agentPhone });
+      // NO SECOND RULE (core/portalQueue): one made by an earlier try is found by its request id.
+      const before = req.portalTriedAt ? (await portal.listDiscountRules().catch(() => [])).find((r) => r && r.rule_metadata && r.rule_metadata.requestId === req.id) : null;
+      req.portalTriedAt = req.portalTriedAt || Date.now();
+      const made = before || (await portal.createDiscountRule(body, { by: agentPhone }));
       const id = made && (made.rule_id || made.id);
       const live = String((made && made.approval_status) || '').toUpperCase() === 'APPROVED';
       if (id && !live && req.chatId) require('../core/discountWatch').watch(id, { chatId: req.chatId, name: body.rule_name, customerPhone: await this.discountCustomerPhone(req, accountId), customerName: name, requestId: req.id, batchId: req.batchId || null });

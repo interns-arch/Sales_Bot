@@ -2142,6 +2142,30 @@ module.exports = {
     return Array.isArray(data) ? data : (data && (data.items || data.data || data.results || data.orders)) || [];
   },
 
+  // WAS THIS ORDER PUNCHED ALREADY? The portal's API is unreliable: a punch can
+  // go through while its answer is lost (core/portalQueue). Before a punch is
+  // sent again, the customer's recent orders are read for one made since the
+  // first try with the same parts (the portal does not show our order id back).
+  // -> its order id, or null.
+  async punchedAlready(order, sinceMs) {
+    const name = order && order.portalCustomer && order.portalCustomer.name;
+    if (!name) return null;
+    const want = (order.lines || [])
+      .filter((l) => Math.min(Number(l.qty) || 0, Number(l.available) || 0) > 0)
+      .map((l) => norm(l.partNo || l.item))
+      .sort()
+      .join('|');
+    if (!want) return null;
+    const rows = await this.recentOrders(name, { limit: 10 });
+    const hit = rows.find((r) => {
+      const at = Date.parse(String(r.order_date || '').replace(/(\.\d{3})\d*$/, '$1') + '+05:30'); // the portal's times are IST, with no zone
+      if (!(at >= sinceMs - 2 * 60 * 1000)) return false;
+      const got = (r.lines || []).map((l) => norm(l.part_no)).sort().join('|');
+      return got === want;
+    });
+    return hit ? String(hit.order_id) : null;
+  },
+
   // The bill for one order, as the portal own PDF. The warehouse endpoint
   // serves the confirmed invoice; before it is billed there is a draft one.
   // Verified 12 Sep on order 486: 97 KB of application/pdf. null = no bill.

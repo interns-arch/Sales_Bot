@@ -131,13 +131,12 @@ async function afterPunch(bot, chatId, order, orderNumber, { who = '', customer 
     }
     return { confirmed: true, formSays: customer ? `✅ Aapka order punch aur confirm ho gaya — SO ${so}. Allocation shuru, dispatch jaldi.` : `✅ Order punch aur confirm ho gaya — SO ${so}, ${who}. Allocation shuru.` };
   }
-  soReview.open(chatId, { sentAt: Date.now(), orderIds: ids, phone, customerName: who, lines: order.lines || [], portalCustomer: order.portalCustomer || null, fromAgent: !customer });
-  if (customer) {
-    const note = `⚠️ SO ${so} (${who || 'customer'}) is punched but not confirmed — please confirm it on the portal.`;
-    for (const a of require('../config').adminNumbers || []) if (bot && bot.transport) await bot.transport.sendText(a, note).catch(() => null);
-    return { confirmed: false, formSays: `✅ Aapka order punch ho gaya — SO ${so}.` };
-  }
-  return { confirmed: false, formSays: `Order punch ho gaya — SO ${so}, ${who}, par confirm nahi ho paaya. "haan" likhiye to dobara confirm kar dunga.` };
+  // Not confirmed: queued, tried again by itself, and the result comes here
+  // (core/portalQueue — it tells the admins if the portal will not take it).
+  const left = ids.filter((id) => !done.includes(id));
+  require('./portalQueue').add({ kind: 'confirmSO', key: 'confirm:' + left.join(','), chatId, label: 'SO ' + left.join(', '), data: { ids: left, all: ids, who, customer, name: who || null } });
+  if (customer) return { confirmed: false, formSays: `✅ Aapka order punch ho gaya — SO ${so}. Confirm hote hi yahin bata dunga.` };
+  return { confirmed: false, formSays: `Order punch ho gaya — SO ${so}, ${who}. Confirm abhi nahi hua — main khud dobara try kar raha hun, ho jaate hi yahin bataunga.` };
 }
 
 const TEXT = {

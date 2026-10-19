@@ -1,27 +1,48 @@
 'use strict';
-// WHEN THE DEALER PORTAL IS DOWN, THE REQUEST WAITS FOR IT (founder, 15 Oct:
-// "if the dealer portal is not working or it is down use the queues to store
-// request and hit when the server is back" — Prateek Sir's OK WA-MV8D51SN hit
-// a 502 and was simply lost). A request the portal could not take because it
-// was down is kept here, saved with the bot's state so a restart keeps it,
-// and run again once the portal answers. Whoever asked is told when it went
-// through.
+// THE TASK QUEUE FOR THE DEALER PORTAL (founder, 15 Oct: "if the dealer portal
+// is not working or it is down use the queues to store request and hit when
+// the server is back"; 19 Oct: "queue and backoff the requests which are
+// getting failed ... polling the health of the dealer portal ... continue from
+// there ... if the message is really important and out of the 24 hour then
+// send the whatsapp template ... clear the task from the queue once it is
+// done"). The portal's API is unreliable: a write can fail, and a write can
+// work while its answer is lost.
 //
-// Each kind has its handler (register): it runs the request again and says
-// what happened. A handler that meets the portal down again leaves it queued.
+//   - Every job the bot writes to the portal that failed is kept here (saved
+//     with the bot's state, so a restart keeps it) under its kind:
+//       orderPunch    an order punched (agent or customer)
+//       confirmSO     Confirm SO after the punch (allocation starts)
+//       cancelSO      an SO taken back
+//       accountCreate a new account approved on WhatsApp
+//       discountWrite a discount rule approved on WhatsApp
+//       lossSubmit    a loss-billing approval request
+//       partCreate    a new part from the data-entry desk
+//   - HEALTH: the portal is checked every minute with a small read. While it
+//     is down nothing is sent; the queue runs again the moment it answers.
+//   - BACKOFF: each job is tried again after 1, 2, 4, 8, 15 and then every 30
+//     minutes, for up to three days.
+//   - DOWN OR REFUSED: a job that fails while the portal answers everything
+//     else is not "the portal is down" — after three such tries the admins are
+//     told plainly to check it (19 Oct, WA-MVCDKX6G: 797 tries over two days,
+//     the approver told "portal down" while orders were being punched).
+//   - NO DOUBLES: each handler first checks whether its job already happened
+//     (an order, account, rule or request that exists) and carries on from
+//     the step that failed.
+//   - THE RESULT goes to whoever asked (say): inside their 24-hour window as
+//     a text; outside it, an important result goes after the order_update
+//     template and a small one waits until they write.
+//   - A job that is done is cleared from the queue.
 
 const store = require('../store');
 
-const EVERY_MS = 3 * 60 * 1000;
+const TICK_MS = 60 * 1000; // health check, and due jobs run
+const BACKOFF_MIN = [1, 2, 4, 8, 15, 30];
 const GIVE_UP_MS = 3 * 24 * 60 * 60 * 1000;
-// Failing while the portal answers everything else: not the portal being down
-// but this request it will not take (19 Oct, WA-MVCDKX6G: 797 tries over two
-// days, the approver told "portal down" while orders were being punched).
-// After this many such tries the admins are told plainly and it is dropped.
 const UP_FAILS = 3;
 const handlers = new Map(); // kind -> async (bot, item) => void (throws err.portalDown to stay queued)
 let timer = null;
 let running = false;
+const health = { up: true, since: Date.now(), checkedAt: 0 };
 
 function list() {
   const st = store.load();
@@ -29,14 +50,24 @@ function list() {
   return st.portalQueue;
 }
 
-// A request for later. `key` keeps one entry per request.
-function add({ kind, key, chatId, label, data }) {
+const backoffMs = (tries) => BACKOFF_MIN[Math.min(Math.max(tries, 1), BACKOFF_MIN.length) - 1] * 60 * 1000;
+
+// A job for later. `key` keeps one entry per job. `important`: its result goes
+// out even when the person's 24-hour window is shut (template first).
+function add({ kind, key, chatId, label, data, important = true }) {
   const q = list();
   if (q.some((x) => x.key === key)) return false;
-  q.push({ kind, key, chatId: chatId || null, label: label || key, data: data || {}, at: Date.now(), tries: 0 });
+  q.push({ kind, key, chatId: chatId || null, label: label || key, data: data || {}, important: important !== false, at: Date.now(), tries: 0, upFails: 0, nextAt: Date.now() + backoffMs(1) });
   store.save();
-  store.log('portal-queue', `queued ${key} (${kind}) — the portal is down`);
+  store.log('portal-queue', `queued ${key} (${kind}) — the portal did not take it; tried again by itself`);
   return true;
+}
+
+function drop(key) {
+  const q = list();
+  const i = q.findIndex((x) => x.key === key);
+  if (i >= 0) q.splice(i, 1);
+  store.save();
 }
 
 const register = (kind, fn) => handlers.set(kind, fn);
@@ -48,55 +79,66 @@ async function portalUp() {
   return Boolean(res && !res.error);
 }
 
-async function runOnce(bot) {
+async function checkHealth() {
+  const up = await portalUp();
+  health.checkedAt = Date.now();
+  if (up !== health.up) {
+    store.log('portal-queue', up ? `the Dealer Portal answers again (down ${Math.round((Date.now() - health.since) / 60000)} min) — ${list().length} job(s) waiting` : 'the Dealer Portal is not answering — jobs wait in the queue');
+    health.up = up;
+    health.since = Date.now();
+    // Back up: everything waiting is due now.
+    if (up) for (const item of list()) item.nextAt = Date.now();
+  }
+  return up;
+}
+
+async function runOnce(bot, { force = false } = {}) {
   if (running) return;
   const q = list();
   if (!q.length) return;
   running = true;
   try {
-    if (!(await portalUp())) return;
+    if (!(await checkHealth())) return;
     for (const item of [...q]) {
+      if (!force && item.nextAt && item.nextAt > Date.now()) continue;
       const fn = handlers.get(item.kind);
-      const drop = () => {
-        const i = list().findIndex((x) => x.key === item.key);
-        if (i >= 0) list().splice(i, 1);
-        store.save();
-      };
       if (!fn) {
-        drop();
+        drop(item.key);
         continue;
       }
       item.tries += 1;
       try {
         await fn(bot, item);
-        drop();
-        store.log('portal-queue', `${item.key} went through after ${item.tries} try(ies)`);
+        drop(item.key);
+        store.log('portal-queue', `${item.key} done after ${item.tries} try(ies) — cleared from the queue`);
       } catch (e) {
-        // The portal answered a moment ago: is it down now, or is it only this request?
+        const old = Date.now() - item.at >= GIVE_UP_MS;
+        // The portal answered a moment ago: is it down now, or is it only this job?
         const upNow = isDown(e) ? await portalUp() : false;
-        if (isDown(e) && !upNow && Date.now() - item.at < GIVE_UP_MS) {
+        if (isDown(e) && !upNow && !old) {
+          health.up = false;
+          health.since = Date.now();
+          item.nextAt = Date.now() + backoffMs(item.tries);
           store.save();
-          store.log('portal-queue', `${item.key}: portal down again — kept`);
-          break; // down again: the rest wait too
+          store.log('portal-queue', `${item.key}: the portal is down again — kept, next try in ${backoffMs(item.tries) / 60000} min`);
+          break; // down: the rest wait for the health check too
         }
-        if (isDown(e) && upNow) {
-          item.upFails = (item.upFails || 0) + 1;
-          if (item.upFails < UP_FAILS) {
+        if (isDown(e) && (upNow || old)) {
+          item.upFails = (item.upFails || 0) + (upNow ? 1 : 0);
+          if (item.upFails < UP_FAILS && !old) {
+            item.nextAt = Date.now() + backoffMs(item.tries);
             store.save();
-            store.log('portal-queue', `${item.key}: the portal is up but would not take it (${item.upFails}/${UP_FAILS}) — kept`);
+            store.log('portal-queue', `${item.key}: the portal is up but would not take it (${item.upFails}/${UP_FAILS}) — next try in ${backoffMs(item.tries) / 60000} min`);
             continue; // the rest still go
           }
-          drop();
-          store.log('portal-queue', `${item.key}: the portal is up but will not take it — admins told, dropped`);
-          await tellRefused(bot, item);
+          drop(item.key);
+          store.log('portal-queue', `${item.key}: ${old ? 'not through in three days' : 'the portal is up but will not take it'} — admins told, cleared from the queue`);
+          await tellRefused(bot, item, old);
           continue;
         }
-        drop();
+        drop(item.key);
         store.log('portal-queue', `${item.key} failed: ` + String((e && e.message) || e).slice(0, 120));
-        if (item.chatId && bot && bot.transport) {
-          const text = `${item.label}: Dealer Portal wapas aa gaya, par ye abhi bhi nahi ho paya. Kripya dobara try kijiye.`;
-          await bot.transport.sendToChat(item.chatId, text).catch(() => null);
-        }
+        await say(bot, item, `${item.label}: Dealer Portal wapas aa gaya, par ye abhi bhi nahi ho paya. Kripya dobara try kijiye.`);
       }
     }
   } finally {
@@ -104,24 +146,70 @@ async function runOnce(bot) {
   }
 }
 
+// ---- the result, to whoever asked ----
+
+const phoneOf = (chatId) => {
+  const s = String(chatId || '');
+  if (!/@(cloud|c\.us|s\.whatsapp\.net)$/.test(s) && !/^sim-\d+$/.test(s)) return null; // a group: no 24-hour window
+  return s.replace(/^sim-/, '').split('@')[0].replace(/\D/g, '') || null;
+};
+
+const held = require('./chatState').slot('portalQueue.held', { maxAgeMs: 7 * 24 * 60 * 60 * 1000 }); // phone -> [{ text, at }]
+
+// Send a job's result to its chat. Inside the 24-hour window: as it is.
+// Outside it: an important one after the order_update template; a small one
+// waits until they write (deliverHeld). -> true when it went out.
+async function say(bot, item, text, { important } = {}) {
+  if (!item || !item.chatId || !bot || !bot.transport || !text) return false;
+  const imp = important != null ? important : item.important !== false;
+  const phone = phoneOf(item.chatId);
+  const esc = require('./escalation');
+  if (phone && esc.windowOpen && !esc.windowOpen(phone)) {
+    if (!imp) {
+      held.set(phone, [...(held.get(phone) || []), { text, at: Date.now() }]);
+      store.log('portal-queue', `${item.key}: result kept for +${phone} until they write (24-hour window shut)`);
+      return false;
+    }
+    const line = String(text).split('\n')[0].replace(/[*_~]/g, '').slice(0, 200);
+    await esc.ensureWindow(bot.transport, phone, line, String(item.label || 'Update').slice(0, 60));
+  }
+  const id = await bot.transport.sendToChat(item.chatId, text).catch(() => null);
+  if (bot.recordOutgoing) bot.recordOutgoing(item.chatId, id, text);
+  return true;
+}
+
+// They wrote: whatever was kept for them goes now.
+async function deliverHeld(bot, chatId, from) {
+  const phone = String(from || '').replace(/\D/g, '');
+  const kept = phone ? held.get(phone) : null;
+  if (!kept || !kept.length) return 0;
+  held.delete(phone);
+  for (const k of kept) {
+    const id = await bot.transport.sendToChat(chatId, k.text).catch(() => null);
+    if (bot.recordOutgoing) bot.recordOutgoing(chatId, id, k.text);
+  }
+  store.log('portal-queue', `+${phone} wrote: ${kept.length} kept result(s) sent`);
+  return kept.length;
+}
+
 // The admins, and whoever asked, in plain words: the portal works, this one
-// request it will not take — never "portal down", never a code.
-async function tellRefused(bot, item) {
+// job it will not take — never "portal down", never a code.
+async function tellRefused(bot, item, gaveUp = false) {
   if (!bot || !bot.transport) return;
   const what = item.data && item.data.name ? `${item.label} (${item.data.name})` : item.label;
-  const admin = `⚠️ *${what}* — the Dealer Portal is working, but it will not take this request (tried ${item.tries} times). Please check its details on the portal (state, PIN, phone, email) and do it there by hand.`;
+  const admin = gaveUp
+    ? `⚠️ *${what}* — the Dealer Portal did not take this in three days (tried ${item.tries} times). Please do it on the portal by hand.`
+    : `⚠️ *${what}* — the Dealer Portal is working, but it will not take this request (tried ${item.tries} times). Please check its details on the portal (state, PIN, phone, email) and do it there by hand.`;
   for (const p of require('../config').adminNumbers || []) await bot.transport.sendText(p, admin).catch(() => null);
-  if (item.chatId) {
-    const text = `${what}: Dealer Portal chal raha hai, par ye request nahi le raha. Admin ko bata diya hai — wo details check karke portal pe kar denge.`;
-    const id = await bot.transport.sendToChat(item.chatId, text).catch(() => null);
-    if (bot.recordOutgoing) bot.recordOutgoing(item.chatId, id, text);
-  }
+  await say(bot, item, `${what}: Dealer Portal chal raha hai, par ye request nahi le raha. Admin ko bata diya hai — wo details check karke portal pe kar denge.`, { important: true });
 }
 
 function start(bot) {
   if (timer) return;
-  timer = setInterval(() => runOnce(bot).catch(() => {}), EVERY_MS);
+  timer = setInterval(() => runOnce(bot).catch(() => {}), TICK_MS);
   if (timer.unref) timer.unref();
 }
 
-module.exports = { add, register, start, runOnce, isDown, list, _portalUp: portalUp };
+const isUp = () => health.up;
+
+module.exports = { add, register, start, runOnce, isDown, isUp, list, say, deliverHeld, checkHealth, _portalUp: portalUp, _health: health, _backoffMs: backoffMs };

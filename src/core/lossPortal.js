@@ -224,10 +224,19 @@ async function poll(bot) {
     if (st.status === 'APPROVED') {
       let res = null;
       let why = null;
+      let plain = null;
       try {
         res = await require('./orders').confirm(order, { approvedBy: 'Dealer Portal', lossApprovedBy: 'Dealer Portal' });
       } catch (e) {
-        why = String((e && e.message) || e).slice(0, 200);
+        why = String((e && e.message) || e).slice(0, 200); // for the log only
+        // IN PLAIN WORDS (19 Oct, live: Prateek Sir got the portal's raw
+        // "POST /purchase-orders/confirm -> HTTP 409 {"detail":…" for ORD-1290
+        // and ORD-1294, JYOTI LUBRICANTS — credit control). Credit control:
+        // the customer's own block reasons; anything else: the plain reason.
+        if (/credit control/i.test(String((e && e.message) || ''))) {
+          const reasons = await require('./creditBlock').why(pc.buyerId).catch(() => []);
+          plain = 'the customer is blocked by credit control' + (reasons.length ? ' — ' + reasons.join('; ') : '');
+        } else plain = require('./portalWhy').plainWhy(e).en;
       }
       const so = res && (res.soNumber || ((res.placed || [])[0] || {}).soNumber);
       if (so) {
@@ -245,7 +254,7 @@ async function poll(bot) {
           order.lossPortal.toldStuck = true;
           store.save();
           const lb = require('./lossBilling');
-          for (const p of Object.keys(lb.approvers())) await bot.transport.sendText(p, `⚠️ ${order.id} (${pc.name || ''}) — loss billing approved on the portal (${order.lossPortal.requestNumber}), but the bot could not punch it: ${why || 'no order number came back'}. Please punch it on the portal.`).catch(() => {});
+          for (const p of Object.keys(lb.approvers())) await bot.transport.sendText(p, `⚠️ ${order.id} (${pc.name || ''}) — loss billing approved on the portal (${order.lossPortal.requestNumber}), but the bot could not punch it: ${plain || 'no order number came back'}. Please punch it on the portal once that is cleared.`).catch(() => {});
         }
         continue;
       }

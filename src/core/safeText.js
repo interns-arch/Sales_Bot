@@ -53,6 +53,14 @@ function clean(text) {
     const w = jsonWords(blob);
     return w === null ? blob : w;
   });
+  // A JSON ANSWER CUT SHORT (19 Oct, live: a reason sliced at 200 characters
+  // left '{"detail":{"message":"Customer credit control blocked…' half-open,
+  // which the rule above cannot parse): its "message" / "detail" words, or
+  // nothing — the rest of the line goes.
+  s = s.replace(/\{\s*"[^\n]*/g, (blob) => {
+    const m = blob.match(/"(?:message|detail|msg|error)"\s*:\s*"([^"]{3,200})"/);
+    return m ? m[1] : '';
+  });
   // ANYTHING ELSE OF THE BACKEND (founder, 17 Oct: "make sure our customer or
   // agents dont able to see the backend code" — the AI-down alert carried
   // 'HTTP 402 "prepayment credits are depleted"' and a link). Status codes,

@@ -11679,6 +11679,11 @@ async function main() {
     const st148 = require('fs').readFileSync(require.resolve('../src/agent/staff'), 'utf8');
     check('...the staff assistant is told: cart → show_cart, never the draft SO', /THE CART, IN FULL/.test(st148) && /confirm_one_by_one/.test(st148));
   }
+  // 19 Oct, live: Prateek Sir got a portal answer cut at 200 characters, JSON and all.
+  {
+    const sc149 = require('../src/core/safeText').clean('ORD-1290 — could not punch it: Dealer Portal POST /purchase-orders/confirm -> HTTP 409 {"detail":{"message":"Customer credit control blocked order confirmation.","credit_control":{"allowed":false,"block_reasons":["');
+    check('a portal answer cut short reaches nobody as code — only its plain words', /Customer credit control blocked order confirmation./.test(sc149) && !/[{}"]|HTTP|POST|\/purchase/.test(sc149), sc149);
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

@@ -113,6 +113,24 @@ async function submit(bot, order, opts = {}) {
   const rows = lossLinesOf(refusal);
   store.log('loss', `${order.id}: portal LOSS_BILLING_DETECTED — ${JSON.stringify(rows).slice(0, 1500)}`);
   if (!rows.length) return { sent: false, why: 'the portal named no loss lines' };
+  // 1b. CREDIT CONTROL FIRST, THE REQUEST HELD (founder, 19 Oct: "before loss
+  // billing request goes first check customer credit control and hold the
+  // request" — JYOTI LUBRICANTS ORD-1290 / ORD-1294: the portal checks the
+  // loss before the credit, so the request went, was approved, and the punch
+  // was then refused by credit control). A customer the punch would be
+  // refused for is not sent for loss approval: the caller holds the order
+  // and tells the agent the credit position (its "credit control" path).
+  if (!opts.skipCredit) {
+    const cc = await portal.creditControl(pc.buyerId).catch(() => null);
+    const value = (order.lines || []).reduce((s, l) => s + (Number(l.rate) || Number(l.price) || 0) * Math.min(Number(l.qty) || 0, Number(l.available) || Number(l.qty) || 0), 0);
+    const room = await require('./payments').creditRoom({ buyerId: pc.buyerId, name: pc.name }, value).catch(() => null);
+    const blocked = (cc && cc.allowed === false) || (room && room.ok === false && ['limit', 'credit days'].includes(room.why));
+    if (blocked) {
+      const reasons = cc && cc.allowed === false ? require('./creditBlock').explain(cc) : [];
+      store.log('loss', `${order.id}: credit control would refuse the punch (${room && room.why ? room.why : (cc && (cc.block_reasons || []).join(', ')) || 'credit'}) — loss request held, not sent`);
+      return { sent: false, held: true, why: 'credit control: ' + (reasons.join(' ') || (room && room.why === 'limit' ? `over the credit limit (order ${money(value)}, credit free ${money(room.available)})` : 'overdue past the credit days')) };
+    }
+  }
   // 2. The approval request, with the portal's own prices.
   const userId = Number(order.punchUserId || (config.dealerPortal && config.dealerPortal.userId) || 0) || undefined;
   const loss = opts.loss || order.loss || null;

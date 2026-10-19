@@ -6990,6 +6990,17 @@ async function main() {
             st76 = 'APPROVED';
             await lp76.poll(customer);
             check('approved on the portal: it is punched and the order number told', lpo.soNumber === 'SO-LP76' && lpo.status === 'confirmed' && /SO-LP76/.test(toNum76('919000007601')));
+            // 19 Oct (founder): credit control is checked BEFORE the loss request
+            // goes; a customer the punch would be refused for is held, not sent.
+            {
+              const lph = mkOrder('ORD-7611', 'LOSS-76', LM, '919000007601@cloud');
+              n76 = 0;
+              asked76.length = 0;
+              portal._setMockCredit({ allowed: false, block_reasons: ['CREDIT_LIMIT_EXCEEDED'], credit_limit: 100000, available_credit_after_pdc: 2000, credit_limit_blocked: true, credit_days: 1 });
+              const rh = await lp76.submit(customer, lph, { loss: rl.loss });
+              check('credit control would refuse the punch: the loss request is held, not sent', rh.held === true && rh.sent === false && asked76.length === 0 && /credit control/.test(rh.why) && /credit limit/i.test(rh.why), JSON.stringify(rh));
+              portal._setMockCredit(null);
+            }
             orders.confirm = confirmWas76;
             portal.requestLossApproval = reqWas76;
             portal.lossApprovalStatus = stWas76;

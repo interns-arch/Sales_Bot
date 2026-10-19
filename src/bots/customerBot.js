@@ -571,6 +571,14 @@ class CustomerBot {
           return;
         }
         if (lp.sent) return bot.tellAgentLoss(order);
+        // Credit control would refuse the punch: held, not sent (core/lossPortal) — the agent is told.
+        if (lp.held) {
+          order.status = 'lossCreditHold';
+          order.creditBlocked = { at: Date.now(), reasons: [], orderValue: null };
+          store.save();
+          if (order.chatId) await pq.say(bot, item, `${order.id}: loss billing request roka hai — ${String(lp.why || '').replace(/^credit control:\s*/, 'customer ka credit control: ')}. Ye clear hone ke baad order dobara confirm kijiye.`);
+          return;
+        }
         const again = new Error(lp.why || 'loss request not taken yet');
         again.portalDown = true; // stay queued: tried again on the next round
         throw again;
@@ -8465,6 +8473,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         const loss = require('../core/lossPortal').lossFromRefusal(order, e);
         if (loss) order.lossDetail = { lines: loss.lines.map(({ raw, ...x }) => x), total: loss.total };
         const lp = await require('../core/lossPortal').submit(this, order, { loss, refusal: e }).catch(() => ({ sent: false }));
+        // Credit control would refuse the punch: the loss request is held, not sent (core/lossPortal).
+        if (lp.held) return reply(t(`${order.id}: the loss billing request is held — ${lp.why}. Send it again once that is cleared.`, `${order.id}: loss billing request roka hai — ${String(lp.why || '').replace(/^credit control:\s*/, 'customer ka credit control: ')}. Clear hone ke baad dobara bhejiye.`));
         if (lp.sent) {
           const said = this.lossSaid(order, ct);
           if (said && order.chatId) await tell(said);

@@ -283,14 +283,23 @@ const sendDraftSo = tool(
 // full (core/partCard); priced for the chosen customer when there is one,
 // otherwise MRP only, and the customer is asked for at the end.
 const partDetails = tool(
-  async ({ items }, config) => {
+  async ({ items, options, pick }, config) => {
     const c = cfgOf(config);
+    const partOptions = require('../../core/partOptions');
+    // A SERIAL NUMBER FROM THE OPTIONS LIST JUST SHOWN (founder, 19 Oct): that part, then how many.
+    let picked = null;
+    if (pick != null) {
+      picked = partOptions.pick(c.chatId, pick);
+      if (!picked) return JSON.stringify({ error: 'no options list with that serial number is open in this chat — ask which part they mean' });
+      items = [{ partNumber: picked }];
+      partOptions.clear(c.chatId);
+    }
     const wanted = (items || []).map((i) => ({ item: String((i && i.partNumber) || '').trim(), qty: Math.max(1, Math.floor(Number(i && i.qty)) || 1), qtyGiven: Number(i && i.qty) > 0 })).filter((i) => i.item);
     if (!wanted.length) return JSON.stringify({ error: 'no part numbers were given' });
     const customer = c.chatId ? salesOrder.activeCustomer(c.chatId) : null;
     let lines;
     try {
-      lines = await require('../../core/availability').resolve(wanted, { ...(customer || {}), packVariants: true });
+      lines = await require('../../core/availability').resolve(wanted, { ...(customer || {}), packVariants: !picked });
     } catch (e) {
       store.log('staff-tools', `${c.chatId}: part_details failed: ` + String((e && e.message) || e).slice(0, 80));
       return JSON.stringify({ error: 'the dealer portal did not answer — say you are checking and try again shortly' });
@@ -315,14 +324,28 @@ const partDetails = tool(
         l.qtyMissing = true;
       }),
     );
-    const askQty = lines.some((l) => l && l.qtyMissing);
     const partCard = require('../../core/partCard');
     const known = lines.filter((l) => l && l.source !== 'unidentified' && l.source !== 'unknown');
+    // SEVERAL OPTIONS FOR ONE THING ASKED (a search's matches, or one number
+    // with its pack variants): numbered, and "which one?" before any quantity.
+    const isOptions = !picked && known.length >= 2 && known.length <= partCard.BLOCKS_UP_TO && (options === true || wanted.length === 1);
+    if (isOptions) {
+      partOptions.set(c.chatId, known.map((l) => l.partNo || l.item));
+      store.log('staff-tools', `${c.chatId}: part_details — ${known.length} options shown, asking which one`);
+      return JSON.stringify({
+        show: partCard.render(known, require('../../core/lang').for(c.chatId), { staff: true, numbered: true }),
+        showRule: 'Reply by pasting "show" exactly as it is — every line, nothing reworded, dropped or added.',
+        askWhich: partOptions.ASK(known.length),
+        note: 'These are OPTIONS for one thing: end with askWhich exactly and nothing else — no quantity question yet. Their serial number ("2") → part_details with pick 2.',
+      });
+    }
+    // Chosen by serial number: how many is always the next question.
+    const askQty = Boolean(picked) || lines.some((l) => l && l.qtyMissing);
     const notFound = lines.map((l, i) => (!l || l.source === 'unidentified' ? wanted[i].item : null)).filter(Boolean);
     if (known.length > partCard.BLOCKS_UP_TO) partCard.sheetAfterReply(c.bot, c.chatId, known, `${known.length} parts`);
     store.log('staff-tools', `${c.chatId}: part_details ${wanted.length} part(s) for ${customer ? customer.name : 'no customer yet'}`);
     return JSON.stringify({
-      show: partCard.render(known, require('../../core/lang').for(c.chatId), { staff: true }),
+      show: (picked ? '✅ ' : '') + partCard.render(known, require('../../core/lang').for(c.chatId), { staff: true }),
       showRule: 'Reply by pasting "show" exactly as it is — every line, nothing reworded, dropped or added.',
       ...(notFound.length ? { notFound, notFoundNote: 'Not on the portal as typed: search them with find_parts (the usual way — taught answers, similar numbers, then Prateek Sir); say so in one line after "show".' } : {}),
       ...(askQty ? { askQuantity: 'They did not say how many: the stock shown is the whole count. End with ONE line asking how many pieces ("Kitne piece chahiye?"); add nothing until they say. Then add_to_order with that quantity (or part_details again with it, with no customer chosen).' } : {}),
@@ -336,7 +359,9 @@ const partDetails = tool(
     description:
       'Full details of part numbers they sent — part number, name, MRP, the customer\'s discount and rate, and stock — with or without a customer chosen. Use whenever they send part numbers to look at ("available hai?", "rate batao", a part number alone) and when no customer is chosen yet. To put parts in the cart for a chosen customer, add_to_order instead (it shows the same details).',
     schema: z.object({
-      items: z.array(z.object({ partNumber: z.string(), qty: z.number().optional() })).describe('the part numbers exactly as they wrote them, with the quantity if they said one'),
+      items: z.array(z.object({ partNumber: z.string(), qty: z.number().optional() })).optional().describe('the part numbers exactly as they wrote them, with the quantity if they said one'),
+      options: z.boolean().optional().describe('true when these parts are OPTIONS for one thing they asked (several matches of a search) — they choose one by serial number first'),
+      pick: z.number().optional().describe('their serial number from the numbered options list just shown ("2", "2 wala") — leave items out'),
     }),
   },
 );

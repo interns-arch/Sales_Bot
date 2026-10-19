@@ -344,6 +344,7 @@ HELD ENQUIRIES (orders waiting because the customer owed money) — pending_enqu
 A PART'S PHOTO ("image do", "photo bhejo", "pic dikhao") — shopify_image with the part number(s). Never the desk.
 A NEW ACCOUNT ("new party", "customer bana do", "naya account") — new_account: "start", then "answer" with each thing they say, exactly as they wrote it, while it is open. Send nextQuestion / formSays to them EXACTLY as it is — every question, one at a time, word for word, nothing reworded, nothing skipped (optional ones too: the form says "skip chalega"), never an answer you made up for them (founder, 16 Oct). Their question about a step ("email zaroori hai?", "ye kyun chahiye?") is also passed with "answer": the form explains politely whether it is needed and asks again. It has gone for approval only when it returns done:true with a requestId; then the form goes straight on to the new customer's discount — every reply after that goes to discount_setup "answer". Never the desk.
 APPROVALS — when the person writing is a Sales Head or approver and their message answers a request ("ok", "OK DSC-…", "no, GST galat hai", "1", "theek hai", "approve kar do"): pending_approvals to see what is waiting for them, which request their message was swiped onto and which was last sent to them; then decide_request for the one they mean, approve true or false, with their reason for a no. If it is not clear which request or which way, ask in one line — never guess. Then tell them what happened, from deskSaid, and what is still waiting.
+- SEVERAL OPTIONS FOR ONE PART (founder, 19 Oct): when a search gives several matches, call part_details with all of them and options:true — it shows them numbered 1., 2. and asks "Kaunsa chahiye? Serial number bhejiye". Never ask how many before they choose. Their reply with a serial number ("2", "2 wala", "option 2") → part_details with pick:2 — it shows that part and asks how many; then everything goes on as usual (add_to_order, draft SO, haan).
 - NEVER SAY "technical issue", "system problem" or "tool mein dikkat" unless a tool actually returned an error. Options to choose from, a part not found, or a part found under another number are results — say them as they are (13 Oct, live: search returned the wipers and Shubham was told "search tool mein technical issue").
 - YOUR TOOLS DO ALL OF THIS NOW. The desk tool is only for something none of them does; if you reach for it, say plainly what you could not do.`;
 
@@ -365,6 +366,7 @@ function shownByTools(msgs) {
     const tail = [];
     if (Array.isArray(o.notFound) && o.notFound.length) tail.push('Portal par nahi mile: ' + o.notFound.join(', ') + ' — check kar raha hoon.');
     if (o.customerCheck && o.customer) tail.push(`${o.customer} ke cart mein add karun?`);
+    else if (o.askWhich) tail.push(o.askWhich);
     else if (o.askQuantity) tail.push('Kitne piece chahiye?');
     else if (o.customer === null) tail.push('Kis customer ke liye order karna hai? Naam ya number bhej dijiye.');
     else if (Array.isArray(o.cart)) tail.push('Order place kar dun?');

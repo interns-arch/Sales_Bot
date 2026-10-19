@@ -34,7 +34,7 @@ const options = (rows, why) =>
 // One part is not a choice: they are asked if it is theirs.
 const ONE_STEP = 'Only one part came close. Call check_stock_and_price on it and ask them if it is the part they mean; if they say no, ask_a_person.';
 // Several parts fit: the one asking chooses (founder, 15 Oct: back to the rule before 12 Oct).
-const OPTIONS_STEP = 'Several parts fit. check_stock_and_price on them, show them as a short numbered list (part number — name) and ask which one they mean. Never pick one for them. Only if they say none is theirs: ask_a_person.';
+const OPTIONS_STEP = 'Several parts fit. check_stock_and_price on them, show them as a numbered list — "1.", "2." … each with its part number, name, price and stock — and end with ONLY: "Kaunsa chahiye? Serial number bhejiye." Never ask how many yet, and never pick one for them. Their serial number ("2", "2 wala") is the part: say it back in one line and then ask how many pieces; the rest goes on as usual. Only if they say none is theirs: ask_a_person.';
 const none = (why) => JSON.stringify({ result: 'none', why });
 
 const lookupKnownPart = tool(
@@ -261,7 +261,9 @@ const findPart = tool(
       } catch (_) {
         /* a record, never a gate */
       }
-      return JSON.stringify({ result: 'options', parts: list, searched: tried, nextStep: list.length >= 2 ? OPTIONS_STEP : ONE_STEP });
+      // Kept, so their serial number is read as that part (core/partOptions).
+      if (list.length >= 2) require('../../core/partOptions').set(ctx.chatId, list.map((c) => c.partNo));
+      return JSON.stringify({ result: 'options', parts: list.map((c, i) => ({ sno: i + 1, ...c })), searched: tried, nextStep: list.length >= 2 ? OPTIONS_STEP : ONE_STEP });
     }
     if (res.status === 'unverified') {
       return JSON.stringify({

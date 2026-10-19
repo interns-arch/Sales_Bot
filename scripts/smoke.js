@@ -11555,6 +11555,30 @@ async function main() {
     check('...only one of the bot\'s own agents can be chosen', (await aa144.assign({ accountId: 14406, agentPhone: '919999999999' })).ok === false);
     map144._reset();
   }
+  // 19 Oct (founder): several options -> which one by serial number, then how many.
+  console.log('\n[145] several options: the serial number first, then how many');
+  {
+    const po145 = require('../src/core/partOptions');
+    const so145 = require('../src/agent/tools/staffOrders');
+    const chat145 = 'sim-919000001451';
+    po145.set(chat145, ['CNG20W501LTRPOUCH', 'CNG20W501LTRPOUCH_441']);
+    check('"2", "2 wala", "option 2" are the second option; "3" or "20" are not', po145.pick(chat145, '2') === 'CNG20W501LTRPOUCH_441' && po145.pick(chat145, '2 wala') === 'CNG20W501LTRPOUCH_441' && po145.pick(chat145, 'option 2') === 'CNG20W501LTRPOUCH_441' && po145.pick(chat145, '3') === null && po145.pick(chat145, '20') === null);
+    check('...asked as "Kaunsa chahiye? Serial number bhejiye (1 ya 2)."', po145.ASK(2) === 'Kaunsa chahiye? Serial number bhejiye (1 ya 2).');
+    po145.clear(chat145);
+    portal.setMockStock([
+      { part_no: 'CNG20W501LTRPOUCH', name: 'Cng Oil | 1 Ltr Pack | 3 Wheeler', quantity: 0, price: 400, mrp: 423, vendor: 'K' },
+      { part_no: 'CNG20W501LTRPOUCH_441', name: 'Cng Oil | 1 Ltr Pack | 3 Wheeler', quantity: 3650, price: 420, mrp: 441, vendor: 'K' },
+    ]);
+    const tl145 = so145.TOOLS.find((x) => x.name === 'part_details');
+    const cfg145 = { configurable: { chatId: chat145, phone: '919000001451', bot: customer } };
+    const o145 = JSON.parse(await tl145.invoke({ items: [{ partNumber: 'CNG20W501LTRPOUCH' }, { partNumber: 'CNG20W501LTRPOUCH_441' }], options: true }, cfg145));
+    check('options are shown numbered 1., 2. and the question is which one — not how many', /^1\. \*CNG20W501LTRPOUCH\*/m.test(o145.show || '') && /^2\. \*CNG20W501LTRPOUCH_441\*/m.test(o145.show || '') && o145.askWhich === 'Kaunsa chahiye? Serial number bhejiye (1 ya 2).' && !o145.askQuantity, JSON.stringify(o145).slice(0, 400));
+    const p145 = JSON.parse(await tl145.invoke({ pick: 2 }, cfg145));
+    check('their "2": that part alone, then how many', /✅/.test(p145.show || '') && /CNG20W501LTRPOUCH_441/.test(p145.show || '') && !/\*CNG20W501LTRPOUCH\*/.test(p145.show || '') && Boolean(p145.askQuantity), JSON.stringify(p145).slice(0, 400));
+    check('...and the list is closed after the pick', po145.get(chat145) === null);
+    const st145 = require('../src/agent/staff');
+    check('the staff assistant is told to ask the serial number first', /SEVERAL OPTIONS FOR ONE PART/.test(st145.STAFF_SYSTEM + require('fs').readFileSync(require.resolve('../src/agent/staff'), 'utf8')));
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

@@ -75,7 +75,7 @@ function block(line, t, o = {}) {
   const qty = Math.max(1, Math.floor(Number(line.qty) || 1));
   const m = money(line);
   const pc = qty > 1 ? '/pc' : '';
-  const rows = [`• *${line.partNo || line.item}*`, `  Name: ${nameOf(line) || '—'}`, `  MRP: ${m.mrp ? rupees(m.mrp) + pc : '—'}`, `  Discount: ${discountText(m, t, o)}${m.priced ? pc : ''}`, `  Stock: ${stockSay(line)}`];
+  const rows = [`${o.n ? o.n + '.' : '•'} *${line.partNo || line.item}*`, `  Name: ${nameOf(line) || '—'}`, `  MRP: ${m.mrp ? rupees(m.mrp) + pc : '—'}`, `  Discount: ${discountText(m, t, o)}${m.priced ? pc : ''}`, `  Stock: ${stockSay(line)}`];
   const other = o.staff ? elsewhere(line, t) : null;
   if (other) rows.push(`  📍 ${t('Other branch', 'Dusri branch mein')}: ${other}`);
   const each = m.priced ? m.rate : m.mrp;
@@ -97,7 +97,7 @@ function row(line, i, t, o = {}) {
 function render(lines, t, o = {}) {
   const list = (lines || []).filter(Boolean);
   if (!list.length) return '';
-  if (list.length <= BLOCKS_UP_TO) return list.map((l) => block(l, t, o)).join('\n\n');
+  if (list.length <= BLOCKS_UP_TO) return list.map((l, i) => block(l, t, o.numbered ? { ...o, n: i + 1 } : o)).join('\n\n');
   return list.map((l, i) => row(l, i + 1, t, o)).join('\n');
 }
 

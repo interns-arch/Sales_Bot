@@ -268,7 +268,16 @@ async function handle({ bot, chatId, phone, customer, text, message }) {
   freshOnGreeting(chatId, message && typeof message.body === 'string' ? message.body : said);
   // What the bot has been taught (core/learning): the words in this message, the lessons.
   const learned = await require('../core/learning').promptBlock(said).catch(() => '');
-  return await run({ bot, chatId, phone, customer, message }, { messages: [{ role: 'user', content: learned + said }] }, 'turn');
+  // A SERIAL NUMBER FROM THE OPTIONS LIST JUST SHOWN (founder, 19 Oct;
+  // core/partOptions): read as that part — never as a quantity.
+  const own = message && typeof message.body === 'string' ? message.body : said;
+  const picked = /^\s*(no\.?|option|s\.?\s?no\.?)?\s*\d{1,2}\s*(wala|wali)?[.)\s]*$/i.test(own) ? require('../core/partOptions').pick(chatId, own) : null;
+  let pickNote = '';
+  if (picked) {
+    require('../core/partOptions').clear(chatId);
+    pickNote = `[Their "${own.trim()}" is the serial number from the options list just shown: part ${picked}. It is NOT a quantity. check_stock_and_price on ${picked}, say it back in one line, and ask how many pieces.]\n`;
+  }
+  return await run({ bot, chatId, phone, customer, message }, { messages: [{ role: 'user', content: learned + pickNote + said }] }, 'turn');
 }
 
 // THE SPECIALIST HAS ANSWERED.

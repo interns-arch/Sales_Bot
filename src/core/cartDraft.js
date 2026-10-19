@@ -68,6 +68,9 @@ function shown(chatId, order) {
 // transport cannot send files; the caller still asks "Sahi hai?").
 async function send(bot, chatId, order, { customer, by } = {}) {
   const { lines, notInStock } = linesOf(order);
+  // NOTHING CONFIRMED IN STOCK: no empty draft (19 Oct, live: a 2 KB draft SO
+  // with no lines went to Shubham Singh Rajput — the stock check had timed out).
+  if (!lines.length) return { sent: false, empty: true, again: false, lines, total: 0 };
   const was = get(chatId);
   const round = was && was.orderId === order.id ? was.round || 0 : 0;
   const again = Boolean(was && was.orderId === order.id && was.hash !== hashOf(order));
@@ -176,6 +179,7 @@ const TEXT = {
       : '📝 Draft SO bhej diya — abhi order punch nahi hua.\nCheck kar lijiye. Sahi hai? (haan / nahi)',
   whatToChange: 'Theek hai — kya badalna hai?\n(jaise: "2 hata do", "16 inch 20 pcs", ya naya part number)',
   changeOrCancel: 'Aur kuch badalna hai, ya poora cart cancel kar dun?\n(badlo / cancel)',
+  empty: 'Is cart mein abhi koi part stock mein confirm nahi hai, isliye draft SO nahi bana. Stock check ho jaane ke baad "cart dikhao" bolein, phir order karein.',
   cancelled: '❌ Cart cancel kar diya — koi order punch nahi hua. Naya order ho to customer ka naam bhejiye.',
   cancelledCustomer: '❌ Cart cancel kar diya — koi order punch nahi hua. Kuch aur chahiye to part number bhejiye.',
 };

@@ -531,6 +531,7 @@ const placeOrder = tool(
     if (answer !== 'yes' || !cartDraft.seen(c.chatId, order)) {
       const by = (require('../../core/staffDirectory').whoIsSync(c.phone) || {}).name || null;
       const d = await cartDraft.send(c.bot, c.chatId, order, { customer, by });
+      if (d.empty) return JSON.stringify({ placed: false, draftSent: false, formSays: cartDraft.TEXT.empty, note: 'Nothing in this cart is confirmed in stock: no draft SO was made. Send formSays exactly.' });
       return JSON.stringify({
         placed: false,
         draftSent: d.sent,

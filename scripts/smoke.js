@@ -11695,6 +11695,24 @@ async function main() {
     const sc149 = require('../src/core/safeText').clean('ORD-1290 — could not punch it: Dealer Portal POST /purchase-orders/confirm -> HTTP 409 {"detail":{"message":"Customer credit control blocked order confirmation.","credit_control":{"allowed":false,"block_reasons":["');
     check('a portal answer cut short reaches nobody as code — only its plain words', /Customer credit control blocked order confirmation./.test(sc149) && !/[{}"]|HTTP|POST|\/purchase/.test(sc149), sc149);
   }
+  // 19 Oct, live (Shubham Singh Rajput): 79 lines in one pricing call timed out — no price, no discount; then a blank draft SO.
+  console.log('\n[150] a long list is priced in batches; no blank draft SO');
+  {
+    const av150 = require('../src/core/availability');
+    const sizes150 = [];
+    const realCA150 = portal.commercialAnalyze;
+    const realAn150 = portal.analyze;
+    portal.analyze = async (lines, ctx) => (sizes150.push(lines.length), realAn150.call(portal, lines, ctx));
+    portal.setMockStock(Array.from({ length: 40 }, (_, i) => ({ part_no: 'BT' + (1000 + i), name: 'Batch part', quantity: 5, price: 90, mrp: 100, vendor: 'K' })));
+    const r150 = await av150.resolve(Array.from({ length: 40 }, (_, i) => ({ item: 'BT' + (1000 + i), qty: 1 })), null);
+    portal.analyze = realAn150;
+    portal.commercialAnalyze = realCA150;
+    check('40 lines go to the portal in batches of 15 at most — all 40 come back', r150.length === 40 && sizes150.length === 3 && Math.max(...sizes150) <= 15 && r150.every((l) => l && l.partNo), JSON.stringify(sizes150));
+    const cd150 = require('../src/core/cartDraft');
+    const docs150 = [];
+    const d150 = await cd150.send({ transport: { sendDocument: async (...x) => docs150.push(x) } }, 'sim-919000001501', { id: 'ORD-150', lines: [{ partNo: 'X1', qty: 2, available: 0, rate: 0 }] }, {});
+    check('nothing confirmed in stock: no draft SO is sent, and it is said plainly', d150.empty === true && d150.sent === false && docs150.length === 0 && /koi part stock mein confirm nahi/.test(cd150.TEXT.empty));
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

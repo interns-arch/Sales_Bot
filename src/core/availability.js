@@ -183,6 +183,8 @@ async function repairUnknown(prepared, resolved, ctx) {
   return out;
 }
 
+const BATCH = Math.max(5, Number(process.env.ANALYZE_BATCH) || 15);
+
 async function resolve(lines, ctx) {
   // A PART NUMBER WITH A SPACE IN IT ("CT001 GREEN", 8 Oct, live, Bhupendra):
   // the number reader cut it to "CT001", which is 35 other parts. A line that
@@ -248,14 +250,38 @@ async function resolve(lines, ctx) {
         ? { ...(ctx || {}), accountId: config.dealerPortal.listPriceAccountId }
         : null;
 
-  if (priceCtx) {
-    try {
-      answered = await portal.commercialAnalyze(prepared, priceCtx);
-    } catch (e) {
-      store.log('avail', 'commercial-analyze failed, falling back: ' + String((e && e.message) || e).slice(0, 120));
+  // A LONG LIST IN BATCHES (19 Oct, live, Shubham Singh Rajput: 79 lines in
+  // one call — the portal took over 20 s, every call timed out, and the cart
+  // got lines with no price, no MRP and no discount). 15 lines a call, two at
+  // a time; a batch that fails falls back on its own.
+  const one = async (batch) => {
+    let got = null;
+    if (priceCtx) {
+      try {
+        got = await portal.commercialAnalyze(batch, priceCtx);
+      } catch (e) {
+        store.log('avail', 'commercial-analyze failed, falling back: ' + String((e && e.message) || e).slice(0, 120));
+      }
     }
+    return got || (await portal.analyze(batch, ctx));
+  };
+  if (prepared.length <= BATCH) answered = await one(prepared);
+  else {
+    const parts = [];
+    for (let i = 0; i < prepared.length; i += BATCH) parts.push(prepared.slice(i, i + BATCH));
+    const outs = new Array(parts.length);
+    let next = 0;
+    await Promise.all(
+      [0, 1].map(async () => {
+        while (next < parts.length) {
+          const j = next++;
+          outs[j] = await one(parts[j]);
+        }
+      }),
+    );
+    answered = outs.flat();
+    store.log('avail', `${prepared.length} lines priced in ${parts.length} batches of up to ${BATCH}`);
   }
-  if (!answered) answered = await portal.analyze(prepared, ctx);
   const resolved = await repairUnknown(prepared, answered, ctx);
 
   // Keep the customer's own wording in replies — they recognise what they

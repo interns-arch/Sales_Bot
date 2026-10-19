@@ -619,6 +619,16 @@ function start(bots) {
       res.status(500).json({ ok: false, error: String((e && e.message) || e).slice(0, 200) });
     }
   });
+  // TODAY'S BEAT, NOW (19 Oct: the beat route went live after 9 am). The live
+  // bot sends it — once a day per agent, as at 9 am (core/beatRoute).
+  app.post('/api/beat/send', async (req, res) => {
+    try {
+      const n = await require('../core/beatRoute').run(bots.customer);
+      res.json({ ok: true, agents: n });
+    } catch (e) {
+      res.status(500).json({ ok: false, error: String((e && e.message) || e).slice(0, 200) });
+    }
+  });
   // AN ACCOUNT ALREADY APPROVED, CREATED NOW (15 Oct: WA-MV8D51SN was
   // approved by Prateek Sir while the portal was down). Runs his approval
   // again as his; the result is told in his chat, as on his own OK.

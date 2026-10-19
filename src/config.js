@@ -317,6 +317,8 @@ const config = {
   // Payment reminders, two days before the collection date (core/collectionReminders).
   // REMINDER_TIME=off turns them off.
   reminderTime: (process.env.REMINDER_TIME || '10:00').trim(),
+  // 9 am: each field agent's beat for the day (core/beatRoute).
+  beatTime: (process.env.BEAT_TIME || '09:00').trim(),
   // Back-in-stock alerts (core/restockWatch): when, each day. RESTOCK_TIMES=off turns them off.
   restockTimes: String(process.env.RESTOCK_TIMES || '11:00,17:00')
     .split(',')

@@ -398,7 +398,7 @@ function build(withOrderTools = false) {
     model: new ChatGoogleGenerativeAI({ model: config.agent.model, apiKey: config.gemini.apiKey, temperature: 0.2, maxRetries: config.agent.modelRetries, callbacks: [require('../core/llmUsage').langchainCallback('staff agent', config.agent.model)] }),
     // Finding a part by its description, the car first (founder, 6 Oct) —
     // the same search the customers' agent uses.
-    tools: [desk, askPrateek, require('./tools/workflows').lookupVehicle, require('./tools/parts').findPart, require('./tools/parts').findParts, ...(key ? [...require('./tools/staffOrders').TOOLS, ...require('./tools/staffApprovals').TOOLS] : []), ...require('./tools/learning').LEARN_TOOLS, ...require('./tools/learning').TEACHER_TOOLS, ...require('./tools/creditException').TOOLS],
+    tools: [desk, askPrateek, require('./tools/workflows').lookupVehicle, require('./tools/parts').findPart, require('./tools/parts').findParts, ...(key ? [...require('./tools/staffOrders').TOOLS, ...require('./tools/staffApprovals').TOOLS] : []), ...require('./tools/learning').LEARN_TOOLS, ...require('./tools/learning').TEACHER_TOOLS, ...require('./tools/creditException').TOOLS, ...require('./tools/beat').TOOLS],
     systemPrompt: STAFF_SYSTEM + (key ? ORDER_TOOLS_PROMPT : '') + require('./tools/learning').LEARNING_PROMPT,
     checkpointer: builtWith,
     middleware: [toolCallLimitMiddleware({ runLimit: STAFF_TOOL_CALLS }), memory.contextMiddleware({ createMiddleware, z })],

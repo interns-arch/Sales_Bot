@@ -11471,6 +11471,52 @@ async function main() {
     check('...an older order with the same parts is not mistaken for it', (await portal.punchedAlready(o142, Date.now() + 10 * 60000)) === null);
     portal.recentOrders = realRecent142;
   }
+  // 19 Oct (founder): each field agent's beat — the day's customers, with dues.
+  console.log('\n[143] the beat route: the day\'s customers to the agent, dues first');
+  {
+    const beat143 = require('../src/core/beatRoute');
+    const AG143 = '919000001431';
+    const real143 = require('../src/core/beats.json');
+    check('the four agents\' beats are loaded (Jaibir, Rajeev, Ashok, Bhupendra)', ['918100441316', '919217030413', '919217030422', '917303100510'].every((ph) => real143[ph] && real143[ph].customers.length > 30) && real143['917303100510'].customers.length === 145);
+    check('..."On Call" and no-day rows are left out of the visits', real143['918100441316'].customers.length === 89 && real143['919217030413'].customers.length === 41);
+    portal.setMockCustomers([
+      { id: 14301, name: 'Shivani Motors', phone: '9911994298', balance: '55991' },
+      { id: 14302, name: 'Hira Motors', phone: '9999535155', balance: '0' },
+      { id: 14303, name: 'Sunny Automobiles', phone: '9810346529', balance: '23070.77' },
+    ]);
+    beat143._set({
+      [AG143]: {
+        customers: [
+          { name: 'Hira Motors', phones: ['9999535155'], day: 1, area: null, address: 'Rz-1; Palam; Delhi - 110045' },
+          { name: 'Shivani Motors', phones: ['9911994298'], day: 1, area: 'Dwarka, Delhi', address: 'Sec 7 Dwarka' },
+          { name: 'Ravindra Auto Works', phones: ['9971249343'], day: 1, area: null, address: 'Najafgarh' },
+          { name: 'Sunny Automobiles', phones: ['9810346529'], day: 1, area: null, address: 'Uttam Nagar' },
+          { name: 'Tuesday Motors', phones: ['9000000000'], day: 2, area: null, address: 'X' },
+        ],
+      },
+    });
+    const msg143 = (await beat143.message(AG143, { day: 1, label: 'Monday, 19 Oct' })).join('\n');
+    const pos = (n) => msg143.indexOf(n);
+    check('the day\'s customers only, with the day', /Aaj ka beat — Monday, 19 Oct/.test(msg143) && /4 customer/.test(msg143) && !/Tuesday Motors/.test(msg143), msg143);
+    check('...dues first, biggest first; no due next; not on the portal last', pos('Shivani') < pos('Sunny') && pos('Sunny') < pos('Hira') && pos('Hira') < pos('Ravindra'), msg143);
+    check('...each due read from the portal, and the total', /Baaki: ₹55,991/.test(msg143) && /Baaki: ₹23,071/.test(msg143) && /koi baaki nahi/.test(msg143) && /₹79,062/.test(msg143), msg143);
+    check('...a customer the portal does not have is said so', /Ravindra Auto Works[\s\S]*portal pe account nahi mila/.test(msg143));
+    check('...with the area and a map link, and no code in it', /📍 Dwarka, Delhi/.test(msg143) && /maps\.google\.com\/\?q=/.test(msg143) && !/undefined|null|NaN/.test(msg143));
+    check('a day with nobody on the beat sends nothing', (await beat143.message(AG143, { day: 0, label: 'Sunday' })).length === 0);
+    // A long beat is split under WhatsApp's limit.
+    beat143._set({ [AG143]: { customers: Array.from({ length: 40 }, (_, i) => ({ name: 'Garage ' + i, phones: ['90000014' + String(i).padStart(2, '0')], day: 3, area: 'Sector 17-18, Gurugram', address: 'Sector-17/18 Dividing Road Near Pasco Body Shop; Gurugram; Haryana - 122001' })) } });
+    const long143 = await beat143.message(AG143, { day: 3, label: 'Wednesday' });
+    check('a long beat goes in parts, each under WhatsApp\'s limit', long143.length > 1 && long143.every((c) => c.length <= 4096) && /Garage 39/.test(long143.join('')));
+    // 9 am: once a day per agent.
+    const out143 = [];
+    const bot143 = { transport: { sendText: async (to, text) => out143.push(to), sendTemplate: async () => out143.push('template') } };
+    beat143._set({ [AG143]: { customers: [{ name: 'Hira Motors', phones: ['9999535155'], day: beat143.today().day, area: null, address: 'Palam' }] } });
+    await beat143.run(bot143);
+    const n143 = out143.filter((x) => x === AG143).length;
+    await beat143.run(bot143);
+    check('9 am: the agent gets it once a day, the template first outside 24 hours', n143 === 1 && out143.filter((x) => x === AG143).length === 1 && out143[0] === 'template', JSON.stringify(out143));
+    beat143._set(null);
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

@@ -1,0 +1,2999 @@
+{
+ "918100441316": {
+  "source": "JAIBIR DAY WISE.xlsx",
+  "importedAt": "2026-10-19",
+  "customers": [
+   {
+    "name": "Mahaveer Service Center & Auto Parts",
+    "phones": [
+     "9828878999"
+    ],
+    "day": 1,
+    "area": null,
+    "address": "Add. 38A; Savroop Vihar; Gali No. 5 Main 80 Feet Road; Hotel Eikana Ke Samne; Jagatpura; Jaipur"
+   },
+   {
+    "name": "Shri Bajarang Spare Parts",
+    "phones": [
+     "8947993188"
+    ],
+    "day": 4,
+    "area": null,
+    "address": "Shop No 14 & 15; Ground Floorjaisinghpura Khor Delhi Road; Jaipur; Jaipur; Rajasthan - 302027"
+   },
+   {
+    "name": "Abhay Motor",
+    "phones": [
+     "9928031107"
+    ],
+    "day": 4,
+    "area": null,
+    "address": "Jaisinghpura Khor; Rohit Public School Jaipur; Rajasthan 302036"
+   },
+   {
+    "name": "Agarwal Sanitary Hardware & Electrical",
+    "phones": [
+     "9314240726"
+    ],
+    "day": 2,
+    "area": null,
+    "address": "Shop No 1;Singaniya Market Muhana Mandi Road Pstarkar Colony Dholai Mansarover Jaipur"
+   },
+   {
+    "name": "Ashu Auto Gas",
+    "phones": [
+     "9829122006"
+    ],
+    "day": 1,
+    "area": null,
+    "address": "Vinayak Vihar; Opp; Saint Paul School Durgapura; Tonk Road; Jaipur"
+   },
+   {
+    "name": "Avtar Car Repairing Center",
+    "phones": [
+     "9314347246"
+    ],
+    "day": 3,
+    "area": null,
+    "address": "S.No. 13; Kiran Path; Shopping Center; Mansarover; Jaipur; 302020"
+   },
+   {
+    "name": "Bala Ji Electricals",
+    "phones": [
+     "9828872129"
+    ],
+    "day": 2,
+    "area": null,
+    "address": "Serawat Market Mohanpura Bala Ji Road Dholai Pstarkar Colony Mansarover Jaipur"
+   },
+   {
+    "name": "Balaji Motors Parts",
+    "phones": [
+     "9782228983"
+    ],
+    "day": 4,
+    "area": null,
+    "address": "Front Of Indu Motors; Govindpura; Kalwar Road; Jaipur Mob: 9782228983"
+   },
+   {
+    "name": "Balaji Service Center",
+    "phones": [
+     "7062224313"
+    ],
+    "day": 6,
+    "area": null,
+    "address": "Sumel Road Purani Chungi Aagra Road Jaipur; Rj - 302031"
+   },
+   {
+    "name": "Banti Auto Service",
+    "phones": [
+     "9610615762"
+    ],
+    "day": 3,
+    "area": null,
+    "address": "Patarkar Colony. Mansrowe 302020"
+   },
+   {
+    "name": "Bharat Motors",
+    "phones": [
+     "8112249226"
+    ],
+    "day": 6,
+    "area": null,
+    "address": "Mallpura Gate Near Police Thana; Sikarpura Road; Sanganer 302029"
+   },
+   {
+    "name": "Bhawna Motors Ct",
+    "phones": [
+     "9414074503"
+    ],
+    "day": 3,
+    "area": null,
+    "address": "H. O. A. -16 Manv Ashram Colony; Near Mahadev Mandir Gopalpura Byepass Jaipur"
+   },
+   {
+    "name": "Bunty Auto Care",
+    "phones": [
+     "9549000931"
+    ],
+    "day": 1,
+    "area": null,
+    "address": "Durgapura Bus Stand Opp; Bank Of Badoda Near Shanidev Mandir"
+   },
+   {
+    "name": "C.M. Honda Care",
+    "phones": [
+     "9929856842"
+    ],
+    "day": 2,
+    "area": null,
+    "address": "Patrakaar Colony; T-Point; 200 Feet Road; Maansarovar; Jaipur"
+   },
+   {
+    "name": "Car Motive",
+    "phones": [
+     "9887918000"
+    ],
+    "day": 1,
+    "area": null,
+    "address": "B 225 Road /Street 160 Feet Road Locality Sub Locality Jagatpura Jaipur"
+   },
+   {
+    "name": "Dev Car Decor Ct",
+    "phones": [
+     "9389070638"
+    ],
+    "day": 3,
+    "area": null,
+    "address": "Gandipath Puliya ;Near Mohit Stone; Gandipath;West;Jaipur;Raj."
+   },
+   {
+    "name": "Dev Enterprises",
+    "phones": [
+     "7611091412"
+    ],
+    "day": 3,
+    "area": null,
+    "address": "G-33; Kirti Sagar; G-Block; Shop No-1 Bharat Mata Circle; Vande Matram Road; Jaipur; Jaipur; Rajasthan - 302020"
+   },
+   {
+    "name": "Dev Trading Company",
+    "phones": [
+     "9079319967"
+    ],
+    "day": 6,
+    "area": null,
+    "address": "Plot Number 6; Ganesh Vihar Agra Road; Jaipur; Jaipur; Rajasthan - 302031"
+   },
+   {
+    "name": "Dinesh Automobiles",
+    "phones": [
+     "9680242020"
+    ],
+    "day": 1,
+    "area": null,
+    "address": "Front Of Nagar Nigam; Near Noori Masjid; Nandpuri; Jaipur Mob: 9929156397"
+   },
+   {
+    "name": "Ganesh Auto Mobiles",
+    "phones": [
+     "7014389590"
+    ],
+    "day": 6,
+    "area": null,
+    "address": "Tilak Nagar; Near Ashok Nagar Thana; C-Scheme; Jaipur; Mob: 7014389590"
+   },
+   {
+    "name": "Ganga Hardware & Plywood",
+    "phones": [
+     "9983206927"
+    ],
+    "day": 4,
+    "area": null,
+    "address": "Saket Vihar; Hathoj; Kalwar Road; Jaipur 9983206927"
+   },
+   {
+    "name": "Garg Hardware Sanitary & Electrical",
+    "phones": [
+     "9413476153"
+    ],
+    "day": 2,
+    "area": null,
+    "address": "Krishna Sarover Chouraha ;Dholai Mansarover Vistar; Jaipur 302020"
+   },
+   {
+    "name": "Goyal Motors",
+    "phones": [
+     "8529889691"
+    ],
+    "day": 5,
+    "area": null,
+    "address": "B-67; Vidhan Sabha Nagar Yozna; Near Patrkar Colony; Mansarover; Jaipur - 302020"
+   },
+   {
+    "name": "Gunjan Automobiles & Services",
+    "phones": [
+     "9588049781"
+    ],
+    "day": 4,
+    "area": null,
+    "address": "Plot 5A; Sikar Road; Jaipur; Jaipur; Rajasthan - 302039"
+   },
+   {
+    "name": "Gurukirpa Hardware",
+    "phones": [
+     "6375671615"
+    ],
+    "day": 5,
+    "area": null,
+    "address": "Shop No.3;Vidhansabha Nagar;200; Fit Road.Golyavas Ptrakar Colony Mansarover Jaipur"
+   },
+   {
+    "name": "Hariyana Motor Centre",
+    "phones": [
+     "9050578310"
+    ],
+    "day": 5,
+    "area": null,
+    "address": "Plot. No 160 Vinayak Vihar Mansrover 302020"
+   },
+   {
+    "name": "Hi - Tech Car Service",
+    "phones": [
+     "9829128862"
+    ],
+    "day": 4,
+    "area": null,
+    "address": "B-9; Maa Karni Nagar; Near Rangoli Garden; 200 Ft. Bypass; Vaishali Nagar; Jaipur Mob: 9829128862"
+   },
+   {
+    "name": "Hind Car Accessories",
+    "phones": [
+     "9214530000"
+    ],
+    "day": 6,
+    "area": null,
+    "address": "Shop No 83 Link Road Jalupura Neargolden Tulip M I Road Jaipur 302001"
+   },
+   {
+    "name": "India Motors",
+    "phones": [
+     "7014514901"
+    ],
+    "day": 4,
+    "area": null,
+    "address": "50; Sanjay Nagar - C 200 Feet Road Jhotwara; Jaipur 302012"
+   },
+   {
+    "name": "J.K. Vikram Auto Parts",
+    "phones": [
+     "9799942865"
+    ],
+    "day": 4,
+    "area": null,
+    "address": "1999; Bhawani Niketan Colony Kamani Road; Jaipur; Jhotwara; Rajasthan - 302012"
+   },
+   {
+    "name": "J.M. Cars",
+    "phones": [
+     "9414462053"
+    ],
+    "day": 1,
+    "area": null,
+    "address": "14-A; Aryavir Nagar; Near Do Pal Restaurant; Jagatpura Road; Malviya Nagar; Jaipur"
+   },
+   {
+    "name": "Jaldevi Honda Sarvice Center",
+    "phones": [
+     "9636335136"
+    ],
+    "day": 5,
+    "area": null,
+    "address": "Muhana Mandi Gate No; 1 Ke Samne Jaipur"
+   },
+   {
+    "name": "Kajotiya Motors Service Centre",
+    "phones": [
+     "8949953706"
+    ],
+    "day": 6,
+    "area": null,
+    "address": "Pn 2A; Rahul Nagar B Sanganer; Goner Road; Jaipur Rural; Jaipur; Rajasthan - 303012"
+   },
+   {
+    "name": "Kamal Auto Parts & Service Center",
+    "phones": [
+     "9950520844"
+    ],
+    "day": 4,
+    "area": null,
+    "address": "Spop .No.30;31; Kamla Nehru Nagar Puliya Ke Pass Subhash Colony Jaipur"
+   },
+   {
+    "name": "Kamal Motors",
+    "phones": [
+     "9352161438"
+    ],
+    "day": 5,
+    "area": null,
+    "address": "Opp. Vijay Path; Muhana Mandi Road; Bad Mohanpura; Iskon Road; Mansarover Jaipur Mob: 9352161438"
+   },
+   {
+    "name": "Kanu Trading Company",
+    "phones": [
+     "7742211736"
+    ],
+    "day": 5,
+    "area": null,
+    "address": "81; Aryan City - I; Muhana; Jaipur; Sanganer; Rajasthan - 302029"
+   },
+   {
+    "name": "Kataria Service Centre",
+    "phones": [
+     "9829083515"
+    ],
+    "day": 3,
+    "area": null,
+    "address": "Sahakar Marg; Jyothi Nagar; Lalkothi; Jaipur; Rajasthan 302001"
+   },
+   {
+    "name": "Khandelwal Car Care & Services",
+    "phones": [
+     "9414322978"
+    ],
+    "day": 1,
+    "area": null,
+    "address": "19-B; Purusharth Nagar-A Vistar Jagatpura; Jaipur; Jaipur; Rajasthan - 302017"
+   },
+   {
+    "name": "Khushi Motors Garrage",
+    "phones": [
+     "9887806796"
+    ],
+    "day": 1,
+    "area": null,
+    "address": "P.No. 170; Ganesh Nagar; Haldi Ghati Marg; Panna Dhai Circle; Pratap Nagar; Mob: 9887806796"
+   },
+   {
+    "name": "Krishna Auto Junction",
+    "phones": [
+     "9828024858"
+    ],
+    "day": 4,
+    "area": null,
+    "address": "105-A Raghunathpuri; Opp Hotel Regenta; Kalwar Road; Jhotwara; Jaipur Mob: 9828024858"
+   },
+   {
+    "name": "Krishna Car Care",
+    "phones": [
+     "9950830237"
+    ],
+    "day": 5,
+    "area": null,
+    "address": "Golyawas; Shree School Ke Paas;302020"
+   },
+   {
+    "name": "Lakshit Motors",
+    "phones": [
+     "9214826822"
+    ],
+    "day": 3,
+    "area": null,
+    "address": "Gopal Pura By Pass Near Bharat Patrol Pump; Jaipur; Rj - 303006"
+   },
+   {
+    "name": "Libra Motors",
+    "phones": [
+     "9079681926"
+    ],
+    "day": 4,
+    "area": null,
+    "address": "Ganga Marriage Garden Shop No -15 Salasar Vatika 6 Niwari Road Thotwada Jaipur; Rajasthan - 302012"
+   },
+   {
+    "name": "Lucky Wheel Care Repairing & Service",
+    "phones": [
+     "8890002125"
+    ],
+    "day": 6,
+    "area": null,
+    "address": "\"Balaji Enclave Sharf Factory Lucky Motor Garaj Diggi Road\" 302029"
+   },
+   {
+    "name": "M/S Mahadev Plywood & Hardware",
+    "phones": [
+     "9549628890"
+    ],
+    "day": 2,
+    "area": null,
+    "address": "Khasra No. 498/115; Ramsinghpura Urf Dholai; Patrakar Colony; Muhana Mandi Road; Jaipur; Jaipur; Rajasthan - 302020"
+   },
+   {
+    "name": "Mahalaxmi Automobile & Service Center",
+    "phones": [
+     "8619000010"
+    ],
+    "day": 6,
+    "area": null,
+    "address": "Muhana Mode Gujaro Ki Talayi Diggi Road Saganer Jaipur 302029"
+   },
+   {
+    "name": "Majisa Hardware & Tools Traders",
+    "phones": [
+     "9460064523"
+    ],
+    "day": 2,
+    "area": null,
+    "address": "Plot No. 238; Kesar Nagar Muhana Road; Jaipur; Jaipur; Rajasthan - 302029"
+   },
+   {
+    "name": "Mehta Automobiles",
+    "phones": [
+     "9772333773"
+    ],
+    "day": 6,
+    "area": null,
+    "address": "Near 6 No. Stand Prabhu Dayal Marg Sanganer Jaipur 301020"
+   },
+   {
+    "name": "Methi Plywood And Laminates",
+    "phones": [
+     "9829214351"
+    ],
+    "day": 4,
+    "area": null,
+    "address": "Plot No 34; Arya Nagar Near Kedia Palace Chauraha Murlipura; Jaipur; Jaipur; Rajasthan - 302039"
+   },
+   {
+    "name": "Naman Traders",
+    "phones": [
+     "9413586651"
+    ],
+    "day": 4,
+    "area": null,
+    "address": "A-175; Heera Nagar-A Near Dawas Under Pass; Jaipur; Chitrakoot Jaipur; Rajasthan - 302021"
+   },
+   {
+    "name": "Neha Autio Repairs",
+    "phones": [
+     "9957564445"
+    ],
+    "day": 6,
+    "area": null,
+    "address": "Cc-213; Gole Market Near Petrol Pump Jawahar Nagar"
+   },
+   {
+    "name": "New Shree Kheda Balaji Service Center Registered",
+    "phones": [
+     "8560897018"
+    ],
+    "day": 1,
+    "area": null,
+    "address": "A-156; Jda Scheme Ramnagariya; Jaipur; Jaipur; Rajasthan - 302017"
+   },
+   {
+    "name": "P R Motors",
+    "phones": [
+     "9462507573"
+    ],
+    "day": 5,
+    "area": null,
+    "address": "Shop No.4;Gopal Nagar; Manyawas;Near Gopalpura Bypass Road; Jaipur Rajasthan 302020"
+   },
+   {
+    "name": "Prinsh Honda Care",
+    "phones": [
+     "7732846132"
+    ],
+    "day": 4,
+    "area": null,
+    "address": "Hirapura;Nimvark Mandir Amrai Road; As Aarji Hospital Ke Aage Jaipur"
+   },
+   {
+    "name": "Priyanshi Motors & Service Center",
+    "phones": [
+     "9887568178"
+    ],
+    "day": 3,
+    "area": null,
+    "address": "P. No. 25 ; Patel Vihar; Patel Marg Mansarover Jaipur"
+   },
+   {
+    "name": "Puja Honda Care",
+    "phones": [
+     "9950657695"
+    ],
+    "day": 2,
+    "area": null,
+    "address": "Singhaniya Parsad Karyalay Ke Samne Mansarovar Jaipur"
+   },
+   {
+    "name": "Punjab Car Care",
+    "phones": [
+     "9828581041"
+    ],
+    "day": 1,
+    "area": null,
+    "address": "19E;Purusharth Nagar -A Vistar; Near Khatu Shyam Temple; Opp Triveni Garden ; Mahal Road; Jagatpura; Jaipur 302017"
+   },
+   {
+    "name": "R K Auto Repair And Parts",
+    "phones": [
+     "9929817484"
+    ],
+    "day": 2,
+    "area": null,
+    "address": "Shekawat Market; Mohanpura Balaji Road;Dholai; Mansarovar; Jaipur"
+   },
+   {
+    "name": "Rawat Motor Agency",
+    "phones": [
+     "9928797980"
+    ],
+    "day": 1,
+    "area": null,
+    "address": "Jagatpura Fatak Ke Pass; Puliya Ke Niche;Jagatpura Jaipur"
+   },
+   {
+    "name": "Rawat Motors",
+    "phones": [
+     "9414055588"
+    ],
+    "day": 6,
+    "area": null,
+    "address": "M.I. Road; M.I. Road;Near Ram Vihar. Opp.Jalupura Line Road; Jaipur; Jaipur; Rajasthan - 302001"
+   },
+   {
+    "name": "S R Automobile",
+    "phones": [
+     "8003279060"
+    ],
+    "day": 1,
+    "area": null,
+    "address": "Plot No.A6;Jda Scheme; Purana 7 No. Skit Road Ram Nagariya Jagatpura Jaipur"
+   },
+   {
+    "name": "Salasar Motor & Services",
+    "phones": [
+     "9001903298"
+    ],
+    "day": 4,
+    "area": null,
+    "address": "205-206; Shiv Nagar-A; Near 200 Fit Byepass; Jaipur; Jhotwara; Rajasthan - 302012"
+   },
+   {
+    "name": "Sanskar Automobile",
+    "phones": [
+     "9351254934"
+    ],
+    "day": 6,
+    "area": null,
+    "address": "Shop No. 41; Patel Plaza; Patel Nagar Kalwar Road; Jaipur; Jaipur; Rajasthan - 302012"
+   },
+   {
+    "name": "Sant Kripa Garage And Workshop",
+    "phones": [
+     "8949528503"
+    ],
+    "day": 1,
+    "area": null,
+    "address": "Add Sector No.4 Indira Gandhi Nagar Khatipura Jaipur Pincode 302017"
+   },
+   {
+    "name": "Sanwariya Motors",
+    "phones": [
+     "7610008009"
+    ],
+    "day": 3,
+    "area": null,
+    "address": "Pletina Chouraha; Muhana Mandi Gate No. 3 Kr Paas; Sanwariya Motors; Jaipur"
+   },
+   {
+    "name": "Shekhawati Motor Stores",
+    "phones": [
+     "9314527180"
+    ],
+    "day": 6,
+    "area": null,
+    "address": "0; Jalupura Link Road; Jaipur; Jaipur; Rajasthan - 302001"
+   },
+   {
+    "name": "Shivam Car Accessories",
+    "phones": [
+     "9314855151"
+    ],
+    "day": 6,
+    "area": null,
+    "address": "Shop No. 1;2; Iind Floorchacha Complex Purohi Ji Ka Bag; Jaipur; Jalupura Link Road; Rajasthan - 302001"
+   },
+   {
+    "name": "Shree Dev Motors",
+    "phones": [
+     "7611091412"
+    ],
+    "day": 5,
+    "area": null,
+    "address": "Shop No 1 Kirti Sagar G Block; Vande Matram Marg; 200 Feet Road Bharat Mata Circle Mansarover Jaipur"
+   },
+   {
+    "name": "Shree Dev Service Centre",
+    "phones": [
+     "9079616626"
+    ],
+    "day": 5,
+    "area": null,
+    "address": "C-96 Vidhan Sabha Nagar Mansarovar Jaipur 302020"
+   },
+   {
+    "name": "Shree Mahesh Honda Care",
+    "phones": [
+     "9694925555"
+    ],
+    "day": 3,
+    "area": null,
+    "address": "Krishna Sarowar Chowk Mohana Road Dhulai Mansarowar 302020"
+   },
+   {
+    "name": "Shree Nath Workshop",
+    "phones": [
+     "8058460997"
+    ],
+    "day": 1,
+    "area": null,
+    "address": "Vinayak Enclave Colony Gyaan Vihaar Road Vinayak Towar K Pass Jagatpura Jaipur; Rj - 302017"
+   },
+   {
+    "name": "Shree Radha Automobile And Service Center",
+    "phones": [
+     "9351333377"
+    ],
+    "day": 5,
+    "area": null,
+    "address": "P.No. - 33 Krishna Sagar Kharbas Circle Dholai Mansarover Jaipur"
+   },
+   {
+    "name": "Shree Radhey Plywood",
+    "phones": [
+     "6367163301"
+    ],
+    "day": 3,
+    "area": null,
+    "address": "Shop No. 16; Shree Radhey Tower; Balaji Paradise Ke Samne; Kesar Nagar Choraha Ke Pass; Muhana Mandi Road; Jaipur 302020"
+   },
+   {
+    "name": "Shree Ram Motors",
+    "phones": [
+     "6376153775"
+    ],
+    "day": 4,
+    "area": null,
+    "address": "Kalwad Road ;Hathoj Jaipur"
+   },
+   {
+    "name": "Shree Shyam Traders",
+    "phones": [
+     "8849998585"
+    ],
+    "day": 3,
+    "area": null,
+    "address": "P.No. 3; Gopal Nagar Near Patrakar Colony; Jaipur; Jaipur; Rajasthan - 302020"
+   },
+   {
+    "name": "Shree Syam Motors",
+    "phones": [
+     "7073343850"
+    ],
+    "day": 4,
+    "area": null,
+    "address": "Prem Nagar Puliya ; Agra Road ; Jaipur; Rj 282010"
+   },
+   {
+    "name": "Shri Shanti Automobile",
+    "phones": [
+     "9351398605"
+    ],
+    "day": 4,
+    "area": null,
+    "address": "9; Bhomiya Nagar Kalwad Road Jhotwara; Jaipur; Jaipur; Rajasthan - 302012"
+   },
+   {
+    "name": "Shri Shrinath Motors",
+    "phones": [
+     "9414408680"
+    ],
+    "day": 4,
+    "area": null,
+    "address": "Shop No.6.;Plot No.05; Vivek Vihar Gandhi Path; Jaipur; Jaipur; Rajasthan - 302021"
+   },
+   {
+    "name": "Shri Shyam Automobiles Ct",
+    "phones": [
+     "9829321428"
+    ],
+    "day": 4,
+    "area": null,
+    "address": "Opp. Kandira Taint House Kanta Chouraha Se Aage; Kalwar Road; Jhotwara Mob: 302012"
+   },
+   {
+    "name": "Shri Shyam Motors New",
+    "phones": [
+     "9261720177"
+    ],
+    "day": 4,
+    "area": null,
+    "address": "Near By Petrol Pump Luniyawas Goner Road Jaipur Rajasthan 302031"
+   },
+   {
+    "name": "Shri Yogi Motors And Service",
+    "phones": [
+     "9784595724"
+    ],
+    "day": 4,
+    "area": null,
+    "address": "Jaisinghpura Khor; Jaipur.; Rajasthan 302036"
+   },
+   {
+    "name": "Sonal Motors",
+    "phones": [
+     "9414389971"
+    ],
+    "day": 4,
+    "area": null,
+    "address": "Shop No. 37-38; Lohiya Colony; 200 Ft Bypass; Opp. Karni Place; Before Sirsi Rd; Vaishali Nagar; Jaipur. Mob: 9414389971"
+   },
+   {
+    "name": "Speed India Motors",
+    "phones": [
+     "9828720303"
+    ],
+    "day": 3,
+    "area": null,
+    "address": "Khasra No. 302; Mangyawas; Jaipur; Jaipur; Rajasthan - 302029"
+   },
+   {
+    "name": "Supreme Motors",
+    "phones": [
+     "7737279332"
+    ],
+    "day": 6,
+    "area": null,
+    "address": "Tranport Nagar; Gurudwara Mode Janta Colony; Jaipur; Jaipur; Rajasthan - 302004"
+   },
+   {
+    "name": "Surya Auto Jhon",
+    "phones": [
+     "9799887898"
+    ],
+    "day": 3,
+    "area": null,
+    "address": "Singaniya Circle; Patrakar Calony; Gram - Gholai; Mansarover; Jaipur - 302020"
+   },
+   {
+    "name": "Tha Osha Car Garage",
+    "phones": [
+     "9828844643"
+    ],
+    "day": 1,
+    "area": null,
+    "address": "Cbi Fatak Jagatpura Road Jaipur Pin Code 302017"
+   },
+   {
+    "name": "The Wrinch Auto",
+    "phones": [
+     "8386817540"
+    ],
+    "day": 5,
+    "area": null,
+    "address": ""
+   },
+   {
+    "name": "Vardan Car Care",
+    "phones": [
+     "9785726640"
+    ],
+    "day": 3,
+    "area": null,
+    "address": "2 A Ganesh Vihar Janpath Shyam Nagar Jaipur"
+   },
+   {
+    "name": "Yash Auto Garage",
+    "phones": [
+     "8955217231"
+    ],
+    "day": 1,
+    "area": null,
+    "address": "Kundapura Fatak Khatipura Jaipur 302017"
+   }
+  ]
+ },
+ "919217030413": {
+  "source": "Rajeev beat.xlsx",
+  "importedAt": "2026-10-19",
+  "customers": [
+   {
+    "name": "Sayyara Motors",
+    "phones": [
+     "9971565312"
+    ],
+    "day": 5,
+    "area": null,
+    "address": "Near Dabri Thana; Hdfc Atm) Delhi-110045"
+   },
+   {
+    "name": "Universal Motors Ct",
+    "phones": [
+     "8800704441"
+    ],
+    "day": 5,
+    "area": null,
+    "address": "Rz-13-A; Kh No-99/1/1-Old No-9-A Vishwas Park; Dwarka; West Delhi; New Delhi; Delhi - 110059"
+   },
+   {
+    "name": "Deep Motors (Janakpuri)",
+    "phones": [
+     "9213191904"
+    ],
+    "day": 5,
+    "area": null,
+    "address": "B-119 Ganesh Nagar; Near B-1; Janakpuri Check Point; Najafgarh; Mr; Kohli"
+   },
+   {
+    "name": "Jay Sai Car Spare & Repair",
+    "phones": [
+     "9990542606"
+    ],
+    "day": 5,
+    "area": null,
+    "address": "B-2 B/315; Janak Puri; West Delhi; Janak Puri; Delhi - 110058"
+   },
+   {
+    "name": "Joginder Auto Centre",
+    "phones": [
+     "9911379997"
+    ],
+    "day": 5,
+    "area": null,
+    "address": "F-95/1; Virender Nagar; Janak Puri Road; New Delhi-110058"
+   },
+   {
+    "name": "Pahuja Automobile",
+    "phones": [
+     "9811242080"
+    ],
+    "day": 5,
+    "area": null,
+    "address": "C/13 Jeevan Park; Pankha Road; Opp Janakpuri; Uttam Nagar New Delhi 110059"
+   },
+   {
+    "name": "Pari Motors",
+    "phones": [
+     "8800659349"
+    ],
+    "day": 5,
+    "area": null,
+    "address": "Plot No. 4; Main Gurgaon Road; Deenpur Extn; Najafgarh; Delhi - 110043"
+   },
+   {
+    "name": "Arora Motors",
+    "phones": [
+     "9958652776"
+    ],
+    "day": 5,
+    "area": null,
+    "address": "Rz-2B; Raghu Nagar; Pankha Road; New Delhi -110045"
+   },
+   {
+    "name": "I.P. Motors",
+    "phones": [
+     "9212043826"
+    ],
+    "day": 5,
+    "area": null,
+    "address": "Rz-1A; Near Janak Cinema; South West Delhi; Raghu Nagar; Pankha Road; Delhi - 110045"
+   },
+   {
+    "name": "Jai Durga Auto Repairing",
+    "phones": [
+     "9312003777"
+    ],
+    "day": 5,
+    "area": null,
+    "address": "A-31; Gulab Bagh; Metro Pillor No-736; Uttam Nagar; New Delhi-110059"
+   },
+   {
+    "name": "M K Car Spare Part",
+    "phones": [
+     "8285370370",
+     "9213334676"
+    ],
+    "day": 1,
+    "area": null,
+    "address": "Old Palam Road; Near Sulahkul Mandir; Bharat Vihar Kakrola; New Delhi- 110078"
+   },
+   {
+    "name": "Nandan Auto Center",
+    "phones": [
+     "9911966596"
+    ],
+    "day": 1,
+    "area": null,
+    "address": "Rz-261M; Groundshop No -2 Dda Park Road; South West Delhi; New Delhi; Delhi - 110077"
+   },
+   {
+    "name": "Krishna Motors Car A/C Servicing",
+    "phones": [
+     "9758151807",
+     "9971371635"
+    ],
+    "day": 1,
+    "area": null,
+    "address": "Near Mahadev Mandir; Dhul Siras; Dwarka Sec 24; New Delhi - 110075"
+   },
+   {
+    "name": "Shivani Motors",
+    "phones": [
+     "9911994298"
+    ],
+    "day": 1,
+    "area": null,
+    "address": "A-110/8; Dwarka Sec8 New Delhi 110078"
+   },
+   {
+    "name": "S R Motors",
+    "phones": [
+     "9873183059",
+     "9810350869"
+    ],
+    "day": 1,
+    "area": null,
+    "address": "64; Shop No 1Shiv Park Kh 27/3; South Delhi; Kakrola; Delhi - 110078"
+   },
+   {
+    "name": "Hira Motors",
+    "phones": [
+     "9999535155"
+    ],
+    "day": 1,
+    "area": null,
+    "address": "Property Bearing Kh No.-23/4; Major Bhola Ram Enclave Pochanpur Village Road; South West Delhi; New Delhi; Delhi - 110077"
+   },
+   {
+    "name": "Ravindra Auto Works",
+    "phones": [
+     "9971249343"
+    ],
+    "day": 1,
+    "area": null,
+    "address": "Wz - 184A; Palam Gol Chakar; Opp Singh Physiotherpay; Palam Village; 110045"
+   },
+   {
+    "name": "Sunny Automobiles",
+    "phones": [
+     "9810346529"
+    ],
+    "day": 1,
+    "area": null,
+    "address": "Rz-1; Raghu Nagar (Opp. Janak Cinema); Pankha Road; New Delhi-4"
+   },
+   {
+    "name": "Rohilla Motors",
+    "phones": [
+     "8802490050"
+    ],
+    "day": 6,
+    "area": null,
+    "address": "Plot No 8; Kh No 401 Pp No 2158; South West Delhi; Durga Vihar; Delhi - 110043"
+   },
+   {
+    "name": "Pradeep Auto Parts",
+    "phones": [
+     "8745000990"
+    ],
+    "day": 6,
+    "area": null,
+    "address": "Wz 184; Gf Palam Colony; West Delhi; Palam Gole Chhakar; Delhi - 110045"
+   },
+   {
+    "name": "Gobind Oil Company",
+    "phones": [
+     "9654126774"
+    ],
+    "day": 6,
+    "area": null,
+    "address": "Plot No. 20; Ground Floorkh. No. 55/4/1; Gopal Nagar Main Dhansa Road; South West Delhi; New Delhi; Delhi - 110043"
+   },
+   {
+    "name": "Yogendra Vishwakarma Auto Workshop",
+    "phones": [
+     "9267967675"
+    ],
+    "day": 6,
+    "area": null,
+    "address": "Main Dhansa Road; Opp Indira Service Center; Gopal Nagar; New Delhi- 43"
+   },
+   {
+    "name": "Aaradhya Auto",
+    "phones": [
+     "7303504596"
+    ],
+    "day": 6,
+    "area": null,
+    "address": "Sultan Garden Bajrang Enclave Najafgarh (07); West Delhi; Delhi - 110043"
+   },
+   {
+    "name": "Car Doctor",
+    "phones": [
+     "7031303030"
+    ],
+    "day": 6,
+    "area": null,
+    "address": "Main Bahadurgarh–Najafgarh Road; Najafgarh; Delhi 110043"
+   },
+   {
+    "name": "Shaan Automobile",
+    "phones": [
+     "8010802006",
+     "9718074241"
+    ],
+    "day": 6,
+    "area": null,
+    "address": "Najafgarh- Mitraon Road; Near Bharat Petrol Pump; Najafgarh; New Delhi- 110043"
+   },
+   {
+    "name": "Shri Balaji Car Spare Parts",
+    "phones": [
+     "9582301094",
+     "9873338027"
+    ],
+    "day": 6,
+    "area": null,
+    "address": "Rz 16A; Main Dhansa Road; South West Delhi; Gopal Nagar; Najafgarh; Delhi - 110043"
+   },
+   {
+    "name": "Shri Krishna Automobiles",
+    "phones": [
+     "9871940199"
+    ],
+    "day": 6,
+    "area": null,
+    "address": "Plot No-3; Kh No.264 Z Block New Roshanpura; South West Delhi; Najafgarh Near Paprawat; Delhi - 110043"
+   },
+   {
+    "name": "R. K. Auto Works",
+    "phones": [
+     "9810361660"
+    ],
+    "day": 6,
+    "area": null,
+    "address": "Shop No.1; Nangloi Road; Near Airforce Camp; Najafgarh; New Delhi-110043"
+   },
+   {
+    "name": "Ravi Motor Parts",
+    "phones": [
+     "9312246965"
+    ],
+    "day": 6,
+    "area": null,
+    "address": "A 251; Ground Floor Rama Market; Opposit V V Market; South West Delhi; Munerka; Delhi - 110067"
+   },
+   {
+    "name": "Bhanu Automobile",
+    "phones": [
+     "7683001586"
+    ],
+    "day": 6,
+    "area": null,
+    "address": "Plot No. 216A; Saraswati Enclavegopal Nagar; Md Road Najaf Garh; South West Delhi; New Delhi; Delhi - 110043"
+   },
+   {
+    "name": "Anil Automobile",
+    "phones": [
+     "9953533230"
+    ],
+    "day": 0,
+    "area": null,
+    "address": "E-108 Bal Udhyan Road; Uttam Nagar; City:New Delhi; State:Delhi; Pin Code:110059"
+   },
+   {
+    "name": "Joon Automobiles",
+    "phones": [
+     "9213741131"
+    ],
+    "day": 0,
+    "area": null,
+    "address": "Wz-260 B; Main Najafgarh Road; Near Metro Pilar No.671; Uttam Nagar"
+   },
+   {
+    "name": "Kapoor Motor Hardware",
+    "phones": [
+     "9268088047"
+    ],
+    "day": 0,
+    "area": null,
+    "address": "Wz-153; Near Sbi; New Delhi; Uttam Nagar; Delhi - 110059"
+   },
+   {
+    "name": "R K Motor",
+    "phones": [
+     "9650553073"
+    ],
+    "day": 4,
+    "area": null,
+    "address": "Pratap Singh; No. 308 G/F Village Bhartal; Najafgarh; New Delhi; Delhi; 110077"
+   },
+   {
+    "name": "R. K. Motors",
+    "phones": [
+     "9162572220"
+    ],
+    "day": 4,
+    "area": null,
+    "address": "East Mahram Nagar; Near Police Colony; Domestic Airport Terminal No. 1; New Delhi - 110010"
+   },
+   {
+    "name": "Shiv Sikender Bike Repaie Center",
+    "phones": [
+     "8860803339"
+    ],
+    "day": 4,
+    "area": null,
+    "address": "S4/110; Old Mahavir Nagar; Near Janakpuri East Metro Station; New Delhi-110018"
+   },
+   {
+    "name": "Gopal Auto Works",
+    "phones": [
+     "7678250790",
+     "9210277955"
+    ],
+    "day": 4,
+    "area": null,
+    "address": "Shop No.1 Flat No-1 Site Iii; Vikash Puri; South West Delhi; New Delhi; Delhi - 110018"
+   },
+   {
+    "name": "5S Distributions Llp",
+    "phones": [
+     "9911317481"
+    ],
+    "day": 4,
+    "area": null,
+    "address": "Dg-Ii; 256 C; Vikas Puri; West Delhi; Vikas Puri; Delhi - 110018"
+   },
+   {
+    "name": "Guru Kirpa Automobiles",
+    "phones": [
+     "9310691135"
+    ],
+    "day": 4,
+    "area": null,
+    "address": "Wz-Iii-A/99; Opp. Bhata Sahib Guruduwara; West Delhi; Vishnu Garden; Delhi - 110018"
+   },
+   {
+    "name": "Raghav Automobiles",
+    "phones": [
+     "9711076599"
+    ],
+    "day": 2,
+    "area": null,
+    "address": "House No-499; Kh No-278; Village Bhartal; Pole No-J 328; New Delhi; New Delhi; Delhi - 110077"
+   },
+   {
+    "name": "Sucha Singh Auto Mobiles",
+    "phones": [
+     "9899197179"
+    ],
+    "day": 2,
+    "area": null,
+    "address": "202/0036; No. 202/0036; Sadar Bazar; South West Delhi; Delhi Cantt; Delhi - 110010"
+   }
+  ]
+ },
+ "919217030422": {
+  "source": "Ashok OCT Daywise.xlsx",
+  "importedAt": "2026-10-19",
+  "customers": [
+   {
+    "name": "Baljeet Motors",
+    "phones": [
+     "9650247480"
+    ],
+    "day": 2,
+    "area": "Janakpuri, Delhi",
+    "address": "Wz-32; Shop No 2 Virender Nagar; Janak Puri; New Delhi - 110058"
+   },
+   {
+    "name": "Bhimra Motors",
+    "phones": [
+     "9891288306"
+    ],
+    "day": 2,
+    "area": "Sant Garh, Delhi",
+    "address": "Wz-331; .; New Delhi; Sant Garh; Delhi - 110018"
+   },
+   {
+    "name": "Chauhan Spares",
+    "phones": [
+     "7042325202"
+    ],
+    "day": 3,
+    "area": "Rohini, Delhi",
+    "address": "A-12; Sector 23 Rohini Near Rameshwardham Mandir Delhi 110086"
+   },
+   {
+    "name": "Global Spares",
+    "phones": [
+     "9810463067",
+     "9910063067"
+    ],
+    "day": 3,
+    "area": "Rohini, Delhi",
+    "address": "G-56; Aggarwal Plaza Prashant Vihar; North West Delhi; Rohini; Delhi - 110085"
+   },
+   {
+    "name": "Jagbir Motors",
+    "phones": [
+     "9311178156"
+    ],
+    "day": 3,
+    "area": "Mangolpuri, Delhi",
+    "address": "Bc-201; Mangolpuri; Industrial Area; Phase 2; Delhi- 110083"
+   },
+   {
+    "name": "Kapoor Oils",
+    "phones": [
+     "9811865887"
+    ],
+    "day": 1,
+    "area": "Punjabi Bagh, Delhi",
+    "address": "Shop No. 1; A-1-A; Dsidc; Paschim Puri; Iskon Temple Road; Punjabi Bagh Extn.; New Delhi – 110063"
+   },
+   {
+    "name": "Monu Spare Parts",
+    "phones": [
+     "9268749085"
+    ],
+    "day": 3,
+    "area": "Rohini, Delhi",
+    "address": "Mcd Flat Sector 20 Rohini Delhi 110086"
+   },
+   {
+    "name": "Nagpal Traders",
+    "phones": [
+     "9810254403",
+     "9810905108"
+    ],
+    "day": 2,
+    "area": "Tilak Nagar, Delhi",
+    "address": "40/1; Ashok Nagar; West Delhi; Tilak Nagar; Delhi - 110018"
+   },
+   {
+    "name": "Puneet Motors Ct",
+    "phones": [
+     "9811485410"
+    ],
+    "day": 1,
+    "area": "Hari Singh Park, Delhi",
+    "address": "Wz-6/9; Hari Singh Park; North West Delhi; New Multan Nagar; New Delhi; Delhi - 110056"
+   },
+   {
+    "name": "Rana Spares",
+    "phones": [
+     "9999503266"
+    ],
+    "day": 2,
+    "area": "Wz 57 58, Delhi",
+    "address": "Wz 57 58; New Delhi; Sant Pura; Delhi - 110018"
+   },
+   {
+    "name": "S.K. Motor",
+    "phones": [
+     "9999688551"
+    ],
+    "day": 3,
+    "area": "Mangolpuri, Delhi",
+    "address": "C-29; 30; Phase-Ii; North West Delhi; Mangol Puri Industrial Area; Delhi - 110034"
+   },
+   {
+    "name": "S.K. Outer Ring Road",
+    "phones": [
+     "9818412418"
+    ],
+    "day": 3,
+    "area": "Mangolpuri, Delhi",
+    "address": "X 27 Dsidc Shed Ind Complex Mangolpuri Outer Ring Road; North Delhi; New Delhi - 110083"
+   },
+   {
+    "name": "Sahni Motor Store",
+    "phones": [
+     "9911749444"
+    ],
+    "day": 3,
+    "area": "Mangolpuri, Delhi",
+    "address": "C-31; Gfmangol Puri Industrial Area; Phase-Ii Mangol Puri; North West Delhi; New Delhi; Delhi - 110083"
+   },
+   {
+    "name": "Shiv Shakti Auto Spare",
+    "phones": [
+     "7828890492"
+    ],
+    "day": 3,
+    "area": "Rohini, Delhi",
+    "address": "Shop No.15; Poket 1; Sector 20 Rohini North West Delhi110086"
+   },
+   {
+    "name": "Swami Motor",
+    "phones": [
+     "9650880464"
+    ],
+    "day": 2,
+    "area": "Tilak Nagar, Delhi",
+    "address": "Wz032/4; Krishna Nagar; Opp.Crpf Camp Gate No-2; Behind Family Hospital Tilak Nagar New Delhi-110018"
+   },
+   {
+    "name": "Malhotra Motor Lajpat Nagar",
+    "phones": [
+     "9213414950"
+    ],
+    "day": 3,
+    "area": "Lajpat Nagar, Delhi",
+    "address": "A-21; Lajpat Nagar; Part 1; Delhi; 110024"
+   },
+   {
+    "name": "Aggarwal Oil Co",
+    "phones": [
+     "9811753041"
+    ],
+    "day": 1,
+    "area": "Chatterpur Enclave, Delhi",
+    "address": "Kh. No. 309; Opp Dena Bank Main Road; South West Delhi; Chatterpur Enclave; Delhi - 110062"
+   },
+   {
+    "name": "A.R Motors",
+    "phones": [
+     "8750181358"
+    ],
+    "day": 4,
+    "area": "Karawal Nagar, Delhi",
+    "address": "Gali No.6; Near David Public School; Opp. Delhi Police; Training Center; Karawal Nagar; Delhi- 110094"
+   },
+   {
+    "name": "Abdul Motors",
+    "phones": [
+     "9811301529"
+    ],
+    "day": 5,
+    "area": "Mayur Vihar, Delhi",
+    "address": "Building No 323 Chilla Village Opp Upkar Apartment Club Road Mayur Vihar Phase 1 Delhi 110091"
+   },
+   {
+    "name": "Chaudhary Motors",
+    "phones": [
+     "9560492690"
+    ],
+    "day": 4,
+    "area": "Loni, Ghaziabad",
+    "address": "S-49; Commercial Complex; Ghaziabad; Dlf Ankur Vihar Loni; Uttar Pradesh - 201102"
+   },
+   {
+    "name": "Chintu Automobile",
+    "phones": [
+     "9350944079"
+    ],
+    "day": 4,
+    "area": "Bhajanpura, Delhi",
+    "address": "Bajanpura Main Road Near Opposite Bharat Petrol Pump North East Delhi 110094"
+   },
+   {
+    "name": "Dilip Mechanic",
+    "phones": [
+     "9711533812"
+    ],
+    "day": 4,
+    "area": "Delhi",
+    "address": "New Counter Open Pcmo East Delhi"
+   },
+   {
+    "name": "Durga Motors Spares Parts",
+    "phones": [
+     "9717825652"
+    ],
+    "day": 4,
+    "area": "Loni, Ghaziabad",
+    "address": "Balram Nagar; Loni; Delhi- 201102"
+   },
+   {
+    "name": "Hashim Car Shop",
+    "phones": [
+     "9818722856",
+     "9717968273"
+    ],
+    "day": 5,
+    "area": "Mayur Vihar, Delhi",
+    "address": "B 8 Charoli Darey Farm Mayur Vihar Phase 3 Delhi 110096"
+   },
+   {
+    "name": "K.K Auto Parts",
+    "phones": [
+     "7011178022"
+    ],
+    "day": 4,
+    "area": "Loni, Ghaziabad",
+    "address": "Delhi Saharanpur Road Opp Red Tape Showroom Balram Nagar Loni Ghaziabad Uttar Pradesh 201102"
+   },
+   {
+    "name": "New National Motors",
+    "phones": [
+     "7303221786"
+    ],
+    "day": 5,
+    "area": "Mayur Vihar, Delhi",
+    "address": "Shjop No.-102; Gurudwara Market; East Delhi; Mayur Vihar Near Petrol Pump; Delhi - 110091"
+   },
+   {
+    "name": "New Technical Automobiles",
+    "phones": [
+     "7042957780",
+     "9999284543"
+    ],
+    "day": 4,
+    "area": "Delhi",
+    "address": "Main Wazirabad Road; Near Bus Stand; Opp; Sur Ghat; 110084"
+   },
+   {
+    "name": "R S Enterprises Ct",
+    "phones": [
+     "8076831200"
+    ],
+    "day": 5,
+    "area": "Shahdara, Delhi",
+    "address": "488/3-A/5; Plot No-7; Shahdara; New Delhi; Delhi - 110095"
+   },
+   {
+    "name": "Rishabh Motors",
+    "phones": [
+     "9871008283"
+    ],
+    "day": 5,
+    "area": "Geeat Colonygeeat Colony, Delhi",
+    "address": "15/28; Geeat Colonygeeat Colony Geeta Colony; East Delhi; Geeta Colony; Delhi - 110031"
+   },
+   {
+    "name": "Shahiba Workshop&Reparing",
+    "phones": [
+     "8923468151"
+    ],
+    "day": 4,
+    "area": "Hanuman Chowk, Delhi",
+    "address": "Main Hanuman Chowk; Near Wazira Bad Delhi; 110084"
+   },
+   {
+    "name": "Sunny Motors",
+    "phones": [
+     "9818352271"
+    ],
+    "day": 5,
+    "area": "Mayur Vihar, Delhi",
+    "address": "B-812; Mayur Vihar Phase-3; East Delhi; Gharoli Dairy Colony; Delhi - 110096"
+   },
+   {
+    "name": "Thakur Spare Parts",
+    "phones": [
+     "9599347093"
+    ],
+    "day": 5,
+    "area": "Vikram Enclave, Ghaziabad",
+    "address": "161 Vikram Enclave Extn. 80 Futa Road; Near Gg Farm House; Shalimar Garden; Ghaziabad"
+   },
+   {
+    "name": "Tirupati Motors",
+    "phones": [
+     "9350422618",
+     "7291800472"
+    ],
+    "day": 4,
+    "area": "Loni, Ghaziabad",
+    "address": "1419/C; 100 Ft Road; Ghaziabad; 100 Fu Road Balram Nagar Loni; Uttar Pradesh - 201102"
+   },
+   {
+    "name": "Vishwkarma Motors",
+    "phones": [
+     "9910892877"
+    ],
+    "day": 4,
+    "area": "Loni, Ghaziabad",
+    "address": "100 Fota Road Kacha Balram Nagar; Near Dr Deepak Gupta Loni; Gaziabad"
+   },
+   {
+    "name": "Atul Automobile -Registerd",
+    "phones": [
+     "9840249645"
+    ],
+    "day": 5,
+    "area": "Vasant Kunj, Delhi",
+    "address": "386/76; Vasant Kunj Main Road; South Delhi; Masudpur; Delhi - 110070"
+   },
+   {
+    "name": "Narender Motors",
+    "phones": [
+     "9313792652"
+    ],
+    "day": 1,
+    "area": "Ramesh Nagar, Delhi",
+    "address": "61 H; Bali Nagar; West Delhi; Ramesh Nagar; Delhi - 110015"
+   },
+   {
+    "name": "Ajay Motor Works",
+    "phones": [
+     "9871059653",
+     "7982209017"
+    ],
+    "day": 2,
+    "area": "Vikaspuri, Delhi",
+    "address": "Shop No.111; First Floorlocal Shopping Centre H-Block; West Delhi; Vikas Puri; Delhi - 110018"
+   },
+   {
+    "name": "Ambika Motors",
+    "phones": [
+     "9811400966"
+    ],
+    "day": 3,
+    "area": "Kanhiya Nagar, Delhi",
+    "address": "3828/18; Kanhiya Nagar; North West Delhi; Tri Nagar; Delhi - 110035"
+   },
+   {
+    "name": "Amrn Ventures Private Limited (Rexona Traders)",
+    "phones": [
+     "8800718844"
+    ],
+    "day": 1,
+    "area": "Shivaji Park, Delhi",
+    "address": "583-A; Ground Floor Shivaji Park; West Delhi; New Delhi; Delhi - 110026"
+   },
+   {
+    "name": "Barkat Ram Roshan Lal",
+    "phones": [
+     "9313656996"
+    ],
+    "day": 1,
+    "area": "Punjabi Bagh, Delhi",
+    "address": "C-18; Shivaji Park; West Delhi; Punjabi Bagh; Delhi - 110026"
+   },
+   {
+    "name": "Bhasin Lubricants & Auto Works",
+    "phones": [],
+    "day": 1,
+    "area": "Ramesh Nagar, Delhi",
+    "address": "H-8; Ground Floor Bali Nagar; West Delhi; Ramesh Nagar; Delhi - 110015"
+   },
+   {
+    "name": "Chawla Motors & Spare Parts",
+    "phones": [
+     "9899108666"
+    ],
+    "day": 2,
+    "area": "Tilak Nagar, Delhi",
+    "address": "Wz-108 A; Near Pillar Number 44; Sant Garh; Vegetable Market; Block Wz; Block Tilak Nagar New Delhi 110018"
+   },
+   {
+    "name": "Ekta Motors",
+    "phones": [
+     "9315407372",
+     "9891129059"
+    ],
+    "day": 2,
+    "area": "Vikaspuri, Delhi",
+    "address": "Shop No. 38/13; G-Block; Near Pvr Complex; Vikas Puri; N.D.18"
+   },
+   {
+    "name": "Jyoti Lubricants",
+    "phones": [
+     "9811232950"
+    ],
+    "day": 1,
+    "area": "Moti Nagar, Delhi",
+    "address": "Stall No. 13-14; Ground Floor Dda Mini Market; Phase Ii; New Delhi; New Moti Nagar; Delhi - 110015"
+   },
+   {
+    "name": "Miya Ji Motors",
+    "phones": [
+     "7355374975"
+    ],
+    "day": 2,
+    "area": "Ganesh Nagar, Delhi",
+    "address": "B-120 G/F Shop No-1; Ganesh Nagar; West Delhi; New Delhi; Delhi - 110018"
+   },
+   {
+    "name": "R.S.M. Battery & Invertor",
+    "phones": [
+     "9212324436"
+    ],
+    "day": 1,
+    "area": "Punjabi Bagh, Delhi",
+    "address": "Shop No 3; Adarsh Market; Local Shopping Centre; West Delhi; Punjabi Bagh Enclave; Delhi - 110063"
+   },
+   {
+    "name": "Shiv Motors",
+    "phones": [
+     "9868039134"
+    ],
+    "day": 1,
+    "area": "Ramesh Nagar, Delhi",
+    "address": "10A; Netaji Mkt. Ramesh Nagar Bus Stand; Pillar No. 347; New Delhi – 110015"
+   },
+   {
+    "name": "Shiva Motors",
+    "phones": [
+     "8802059934"
+    ],
+    "day": 3,
+    "area": "Mangolpuri, Delhi",
+    "address": "Mangol Puri Phase 2 F 24 Mangol Puri Delhi 110083"
+   },
+   {
+    "name": "Shree Shyam Enterprises.",
+    "phones": [
+     "8368908024"
+    ],
+    "day": 3,
+    "area": "Ashok Vihar, Delhi",
+    "address": "House No. B 1738; Plot No. 64; 3 Rd Floor Kh No. 454/169; North West Delhi; New Delhi; Delhi - 110052"
+   },
+   {
+    "name": "Sidhi Auto Parts",
+    "phones": [
+     "8178234254",
+     "9643400218"
+    ],
+    "day": 1,
+    "area": "Rattan Park, Delhi",
+    "address": "Shop No. 5; Ground Floor Wz-5; Opposite Metro Pillar No. 348; Rattan Park; West Delhi; New Delhi; Delhi - 110015"
+   },
+   {
+    "name": "Sunny Auto Parts",
+    "phones": [
+     "7982121711"
+    ],
+    "day": 5,
+    "area": "Palam, Delhi",
+    "address": "H No Pole 72; Palam Near Goal Chakkar; West Delhi; New Delhi; Delhi - 110045"
+   },
+   {
+    "name": "B.K.Automobiles",
+    "phones": [
+     "9811255220"
+    ],
+    "day": 3,
+    "area": "Vardhman Market, Delhi",
+    "address": "Shop No. 60; Plot No. 11; Ground Floor Road No. 44; Vardhman Market Plaza; North West Delhi; Rani Bagh Blk-Lg; Community Centre Pitam Pura; Delhi - 110034"
+   },
+   {
+    "name": "Haryana Automobiles - Sales",
+    "phones": [
+     "9999815754"
+    ],
+    "day": 3,
+    "area": "Kashmere Gate, Delhi",
+    "address": "S.No.1107; Bara Bazaar; North Delhi; Kashmere Gate; Delhi - 110006"
+   }
+  ]
+ },
+ "917303100510": {
+  "source": "Bhupendra Beat.xlsx",
+  "importedAt": "2026-10-19",
+  "customers": [
+   {
+    "name": "Pawan Motor",
+    "phones": [
+     "8800246441"
+    ],
+    "day": 1,
+    "area": "Sector 17-18, Gurugram",
+    "address": "Sector-17/18 Dividing Road Near Rb Automobile; Gurugram; Hr - 122001"
+   },
+   {
+    "name": "Sakil Car Garage",
+    "phones": [
+     "7461980861"
+    ],
+    "day": 1,
+    "area": "Sector 17-18, Gurugram",
+    "address": "Sector-17/18 Near Pasco Dividing Road Gurgoan Hayrana 122012"
+   },
+   {
+    "name": "Rakesh Motors 9650750233",
+    "phones": [
+     "9650750233",
+     "9711355906"
+    ],
+    "day": 1,
+    "area": "Sector 17-18, Gurugram",
+    "address": "Sector-17-18 Dividing Road; Off. Pasco Bodyshop; Sec-18; Gurgoan"
+   },
+   {
+    "name": "Hare Krishna Motors",
+    "phones": [
+     "7011095840"
+    ],
+    "day": 1,
+    "area": "Sector 17-18, Gurugram",
+    "address": "Sector-17-18; Divider Road Near Air Force; Gurugram; Gurugram; Haryana - 122101"
+   },
+   {
+    "name": "Bharat Motor Parts",
+    "phones": [
+     "8802264629"
+    ],
+    "day": 1,
+    "area": "Sector 17-18, Gurugram",
+    "address": "Setor 17-18; Opp. Bajaj Sai Auto; Gurgaon; Gurugram; Haryana; 122001"
+   },
+   {
+    "name": "Motorparts Junction",
+    "phones": [
+     "9811625599"
+    ],
+    "day": 1,
+    "area": "Sector 17-18, Gurugram",
+    "address": "00; Sector 17-18 Dividing Road; Near Pasco Body Shop; Gurugram; Gurugram; Haryana; 122001"
+   },
+   {
+    "name": "Unique Automobiles",
+    "phones": [
+     "8368399181",
+     "8709827282"
+    ],
+    "day": 1,
+    "area": "Sector 17-18, Gurugram",
+    "address": "C/O Vivek Yadav/ Ganga Devi; Ground Floor/ First Floorvpo; Sarhaul; Gurugram Dividing Road; Sarhaul; Gurugram; Gurugram; Gurugram; Haryana - 122001"
+   },
+   {
+    "name": "Khan Automobile",
+    "phones": [
+     "8851845695"
+    ],
+    "day": 1,
+    "area": "Sector 17-18, Gurugram",
+    "address": "Dividing Road Gurgaon Sector-17 Near Bikaner Haryana 122001"
+   },
+   {
+    "name": "Haryana Motors Workshop",
+    "phones": [
+     "9999962425"
+    ],
+    "day": 1,
+    "area": "Sector 17-18, Gurugram",
+    "address": "Dividing Road; Near Pasco And Opposite Side Alva Shop"
+   },
+   {
+    "name": "Premier Motor Works",
+    "phones": [
+     "9871107201"
+    ],
+    "day": 1,
+    "area": "Sector 17-18, Gurugram",
+    "address": "Khewat No.19 Rect No.26 Killa No.4/2; Sector 17-18 Dividing Road; Gurugram; Sector 17; Haryana - 122001"
+   },
+   {
+    "name": "Shreem Automobiles",
+    "phones": [
+     "7835952904"
+    ],
+    "day": 1,
+    "area": "Sector 17-18, Gurugram",
+    "address": "Killa No. 13/1; 18/4; Mustatil No. 25; Near Pasco Body Shop; Gurugram; Sector-17; 18 Divinding Road; Haryana - 122001"
+   },
+   {
+    "name": "Mahi Car Shinagar",
+    "phones": [
+     "9991737370",
+     "9891737370"
+    ],
+    "day": 1,
+    "area": "Sector 17-18, Gurugram",
+    "address": "Near Pasco Body Shop Sec 17-18 Dividing Road Sector 18 - 122022"
+   },
+   {
+    "name": "Shree Shyam Spare Parts",
+    "phones": [
+     "9310190931"
+    ],
+    "day": 1,
+    "area": "Sector 17-18, Gurugram",
+    "address": "Office Size 360 Sq Ft. Situated At Dahiya Green; Sector-17 & 18 Dividing Road; Gurugram; Gurugram; Haryana - 122001"
+   },
+   {
+    "name": "Monu Electrical And Car Ac Repair",
+    "phones": [
+     "9891891635"
+    ],
+    "day": 1,
+    "area": "Sector 17-18, Gurugram",
+    "address": "Opposite True Value Sector -17/18 Dividing Road Gurgaon Haryana 122015"
+   },
+   {
+    "name": "3M Automotive India Registered",
+    "phones": [
+     "8766384564"
+    ],
+    "day": 1,
+    "area": "Sector 17-18, Gurugram",
+    "address": "Plot No. 4; Sec 17-18 T- Point Old Delhi Gurugram Road; Opp Pasco Service; Gurugram; Sector-18; Gurugram; Haryana - 122001"
+   },
+   {
+    "name": "Ss Car Sringar",
+    "phones": [
+     "9718073929"
+    ],
+    "day": 1,
+    "area": "Sector 17-18, Gurugram",
+    "address": "Plot No. 6; Sector 17-18 Dividing Road F9 Gokarting; Gurugram; Gurugram; Haryana - 122001"
+   },
+   {
+    "name": "Delhi Automobiles",
+    "phones": [
+     "9711471513"
+    ],
+    "day": 1,
+    "area": "Sector 17-18, Gurugram",
+    "address": "Plot No.104; Near Rana Motors Iffco Chowk Sector-17-18; Dividing Road; Gurugram; Gurgaon; Haryana - 122001"
+   },
+   {
+    "name": "Auto Done Car Service",
+    "phones": [
+     "9540009872"
+    ],
+    "day": 1,
+    "area": "Sector 17-18, Gurugram",
+    "address": "Police Station Sector 17/18; Gurugram No 60 Sector 17/18 Dividing Road Sector 18 122016 Gurugram Hr India"
+   },
+   {
+    "name": "Manoj Automobile",
+    "phones": [
+     "8920035409"
+    ],
+    "day": 1,
+    "area": "Sector 17-18, Gurugram",
+    "address": "Sec 17 18 Dividing Road Near Nexa Showroom; Gurugram; Hr - 122001"
+   },
+   {
+    "name": "Chander Pal Sec18",
+    "phones": [
+     "7838155743"
+    ],
+    "day": 1,
+    "area": "Sector 17, Gurugram",
+    "address": "Sec 17/17 Near Maruti Gate No. 2; Gurugram; Hr - 122001"
+   },
+   {
+    "name": "M K Motors",
+    "phones": [
+     "8512888152"
+    ],
+    "day": 1,
+    "area": "Sector 17-18, Gurugram",
+    "address": "Sec 17-18 Dividing Road Near Pasco Body Shop"
+   },
+   {
+    "name": "Nadeem Auto Mobile",
+    "phones": [
+     "9718315576"
+    ],
+    "day": 1,
+    "area": "Sector 17-18, Gurugram",
+    "address": "Sec 17-18 Dividing Road; Gurugram; Hr - 122001"
+   },
+   {
+    "name": "Suresh Kumar",
+    "phones": [
+     "9873345919"
+    ],
+    "day": 1,
+    "area": "Sector 17-18, Gurugram",
+    "address": "Sector 17/18 Dividing Road; Gurugram; Haryana"
+   },
+   {
+    "name": "Khanna Motors",
+    "phones": [
+     "9999094354"
+    ],
+    "day": 1,
+    "area": "Sector 17-18, Gurugram",
+    "address": "Sector 17_18 Dividing Road Old Delhi Gurgram"
+   },
+   {
+    "name": "R.S Automobile",
+    "phones": [
+     "9911104642"
+    ],
+    "day": 1,
+    "area": "Sector 17-18, Gurugram",
+    "address": "Sector 17-18 Dividing Road Near Pasco Body Shop 122001"
+   },
+   {
+    "name": "Rupesh Automobile",
+    "phones": [
+     "9911660275"
+    ],
+    "day": 1,
+    "area": "Sector 17-18, Gurugram",
+    "address": "Sector 17-18 Road Near F9 Go Karting Gurgaon"
+   },
+   {
+    "name": "Cng Nation",
+    "phones": [
+     "9818361047"
+    ],
+    "day": 6,
+    "area": "Adjoining Rangoli Garden Opposite Airforce Station, Gurugram",
+    "address": "Shop No. 4; Adjoining Rangoli Garden Opposite Airforce Station; Gurugram; Gurgaon; Haryana - 122001"
+   },
+   {
+    "name": "Bansal Automobile",
+    "phones": [
+     "9899111278"
+    ],
+    "day": 6,
+    "area": "Kataria Chowk, Gurugram",
+    "address": "Atul Kataria Chawk; Sheetla Mata Road; Gurugram Haryana; 122001; Atul Kataria Chawk; Sheetla Mata Road; Gurugram Haryana; 122001; Gurgaon; Haryana; State Code: 06; Postal Code: 122001; India; Gstin: 06Ainpb1758m1z0"
+   },
+   {
+    "name": "Mangla Motors",
+    "phones": [
+     "9210393384"
+    ],
+    "day": 6,
+    "area": "Civil Lines, Gurugram",
+    "address": "500/16; Civil Lines; Gurugram; Gurgaon; Haryana - 122001"
+   },
+   {
+    "name": "Lucky Motors",
+    "phones": [
+     "7840028736"
+    ],
+    "day": 2,
+    "area": "Dharam Colony, Gurugram",
+    "address": "Dharam Colony Power House Ke Samne 122022"
+   },
+   {
+    "name": "Expert Car Service",
+    "phones": [
+     "9958845992"
+    ],
+    "day": 6,
+    "area": "Kataria Chowk, Gurugram",
+    "address": "Kataria Chowk Gurgaon Near Kalra Accessories"
+   },
+   {
+    "name": "R B Auto Mobile",
+    "phones": [
+     "8930899381"
+    ],
+    "day": 1,
+    "area": "Diving Road Sec 17-18",
+    "address": "Gurgram; Gurgaon; Gurgaon; Haryana; State Code: 06; Postal Code: 122001; India"
+   },
+   {
+    "name": "Alok Auto",
+    "phones": [
+     "9810236539"
+    ],
+    "day": 6,
+    "area": "Kataria Market, Gurugram",
+    "address": "Shop No 8; Atul Kataria Chowk; Gurugram; Gurugram; Haryana - 122001"
+   },
+   {
+    "name": "Rakesh Motors",
+    "phones": [
+     "9811580697",
+     "9911580697"
+    ],
+    "day": 6,
+    "area": "Kataria Market, Gurugram",
+    "address": "Vill Gurgaon; Near Atul Kataria Chowk Sheetla Mata Road; Gurugram; Village Gurgaon; Haryana - 122001"
+   },
+   {
+    "name": "Miya Ji Auto And Machinery Parts",
+    "phones": [
+     "9350313295"
+    ],
+    "day": 6,
+    "area": "Kataria Market, Gurugram",
+    "address": "Kataria Market; Ashok Vihar Phase-2 Near Sai Baba Dharam Kanta; Gurugram; Gurgaon; Haryana - 122001"
+   },
+   {
+    "name": "Sapna Motors",
+    "phones": [
+     "9210761664"
+    ],
+    "day": 3,
+    "area": "Sector 12, Gurugram",
+    "address": "Add-Sec 12 Gurgaon Near Balaji Auto Parts 122001"
+   },
+   {
+    "name": "Shivam Car Interior",
+    "phones": [
+     "9213377770"
+    ],
+    "day": 3,
+    "area": "Sector 14, Gurugram",
+    "address": "Shop No. 2; Opp. Payal Cinema; Old Delhi; Sector - 14; Gurugram; Hr - 122001"
+   },
+   {
+    "name": "Shivam Spare Part",
+    "phones": [
+     "8287457074"
+    ],
+    "day": 3,
+    "area": "Sector 12, Gurugram",
+    "address": "Sector 12 Old Exchange Road Gurgaon Shop Number 12"
+   },
+   {
+    "name": "Shree Shyam Auto Service Centre",
+    "phones": [
+     "9911819822"
+    ],
+    "day": 6,
+    "area": "Kataria Market, Gurugram",
+    "address": "Kataria Market; Ashok Vihar; Phase-3; Near Santoor Apartment; Palam Road; Gurgaon; 122001"
+   },
+   {
+    "name": "Vd Motor Garage",
+    "phones": [
+     "9050450100"
+    ],
+    "day": 4,
+    "area": "Sheetla Mata Road, Gurugram",
+    "address": "Khasra No. 2729; Sheetla Mata Mandir Marg; Gurugram; Gurugram; Haryana - 122001"
+   },
+   {
+    "name": "Shree Balaji Automobiles",
+    "phones": [
+     "8802945708"
+    ],
+    "day": 4,
+    "area": "Sheetla Mata Road, Gurugram",
+    "address": "Shop No-1899/83/3; Mata Roadnear Crpf Camp Rajiv Nagar; Gurugram; Gurgaon; Haryana - 122001"
+   },
+   {
+    "name": "Prince Car Accessories",
+    "phones": [
+     "9311169763"
+    ],
+    "day": 4,
+    "area": "Sheetla Mata Road, Gurugram",
+    "address": "Shop Number-18; Sheetla Mata Road; Gurugram; Gurugram; Haryana - 122015"
+   },
+   {
+    "name": "Radha Car Accessories",
+    "phones": [
+     "9560444686"
+    ],
+    "day": 4,
+    "area": "Sheetla Mata Road, Gurugram",
+    "address": "Marble Market; Opp; Marble Mata Road Gurgaon Near Hill Automobile"
+   },
+   {
+    "name": "Ahalwat Maruti Repair Centre",
+    "phones": [
+     "9811130850"
+    ],
+    "day": 4,
+    "area": "Sheetla Mata Road, Gurugram",
+    "address": "Shop No 6 Sitla Mata Mandir; Gurugram; Hr - 122001"
+   },
+   {
+    "name": "Mansa Motors",
+    "phones": [
+     "9582062184"
+    ],
+    "day": 4,
+    "area": "Sheetla Mata Road, Gurugram",
+    "address": "Mata Mandir Road"
+   },
+   {
+    "name": "Ankit Automobile",
+    "phones": [
+     "9213338501"
+    ],
+    "day": 4,
+    "area": "Sheetla Mata Road, Gurugram",
+    "address": "Opp.Atulkataria School; Neargdothotel; Sheetlamata Mandirroad; Gurgaon; Haryana; 122001"
+   },
+   {
+    "name": "Bablu Automobiles",
+    "phones": [
+     "9718882380"
+    ],
+    "day": 4,
+    "area": "Sheetla Mata Road, Gurugram",
+    "address": "Sheetla Mata Raod; Opp.Parkash Vatika; Gurugram; Gurgaon; Haryana - 122001"
+   },
+   {
+    "name": "Sharma Automobiles",
+    "phones": [
+     "7678569181",
+     "9811113596"
+    ],
+    "day": 4,
+    "area": "Sheetla Mata Road, Gurugram",
+    "address": "Opp.Open Air Restaurent; Mata Road; Gurugram; Gurgaon; Haryana - 122001"
+   },
+   {
+    "name": "Batra Auto Parts",
+    "phones": [
+     "9868321498"
+    ],
+    "day": 4,
+    "area": "Sheetla Mata Road, Gurugram",
+    "address": "Sitla Mata Mandir Road Gurgaon; Hr - 122001"
+   },
+   {
+    "name": "Hills Automobiles",
+    "phones": [
+     "9711252757"
+    ],
+    "day": 4,
+    "area": "Sheetla Mata Road, Gurugram",
+    "address": "Shop No. 15-16; Sheetla Mata Road; Near Umesh Aggarwal Office; Gurugram; Rajeev Nagar; Haryana - 122001"
+   },
+   {
+    "name": "Pappu Motors",
+    "phones": [
+     "9650919802"
+    ],
+    "day": 4,
+    "area": "Sheetla Mata Road, Gurugram",
+    "address": "Seetla Mata Mandir Road Gurgaon; Hr - 122001"
+   },
+   {
+    "name": "Raju Motors",
+    "phones": [
+     "9971680376"
+    ],
+    "day": 4,
+    "area": "Sheetla Mata Road, Gurugram",
+    "address": "Shop No 3 Sheetla Mata Road Near Vishal Service Station Gurugram"
+   },
+   {
+    "name": "Priyanka Motors",
+    "phones": [
+     "9811339775"
+    ],
+    "day": 4,
+    "area": "Sheetla Mata Road, Gurugram",
+    "address": "Near Tel. Exchange; Prem; Nagar; Sec 12 Mata Road; Gurugram; Gurgaon; Haryana - 122001"
+   },
+   {
+    "name": "Samrat Motors",
+    "phones": [
+     "9716417517",
+     "9910337049"
+    ],
+    "day": 4,
+    "area": "Sheetla Mata Road, Gurugram",
+    "address": "Sheetla Mata Road; Near Atul Kataria Khowk; Gurgaon; Gurugram; Haryana; 122001"
+   },
+   {
+    "name": "Yash Automobiles",
+    "phones": [
+     "7947123919"
+    ],
+    "day": 2,
+    "area": "Mullahera, Sec 22",
+    "address": "18/2/1; Near E/City Village Mullahera; Gurugram; Gurgaon; Haryana - 122017"
+   },
+   {
+    "name": "Jangra Automobiles",
+    "phones": [
+     "9811357225"
+    ],
+    "day": 2,
+    "area": "Palam Vihar, Gurugram",
+    "address": "Shop No. 4; Near Kohinoor Vatikaopp. C-1 Gate Palam Vihar Road; Gurugram; Ashok Vihar -Iii; Haryana - 122001"
+   },
+   {
+    "name": "Thanvi Automobile",
+    "phones": [
+     "9718003070"
+    ],
+    "day": 2,
+    "area": "Palam Vihar, Gurugram",
+    "address": "A-Block Dharma Clonyy Gurgaon Palam Vihar; Gurugram; Hr - 122017"
+   },
+   {
+    "name": "Sheetla Motors Spare Parts",
+    "phones": [
+     "9990371012"
+    ],
+    "day": 2,
+    "area": "Palam Vihar, Gurugram",
+    "address": "Krishna Chowk Palam Vihar; Gurugram; Hr - 122001"
+   },
+   {
+    "name": "A.R. Travels My Garaage Palam Vihar",
+    "phones": [
+     "9711004248"
+    ],
+    "day": 2,
+    "area": "Palam Vihar, Gurugram",
+    "address": "Plot No.09; Near Sai Dharam Kanta Block C2; Gurugram; Gurugram; Haryana - 122017"
+   },
+   {
+    "name": "B.S Auto Mobile Works",
+    "phones": [
+     "8860240164"
+    ],
+    "day": 2,
+    "area": "Palam Vihar, Gurugram",
+    "address": "C1-Block; Palam Vihar; Gurugram; Gurugram; Haryana - 122001"
+   },
+   {
+    "name": "Deswal Automobile",
+    "phones": [
+     "9891306050"
+    ],
+    "day": 2,
+    "area": "Palam Vihar, Gurugram",
+    "address": "Dharm Collony Apposite Power 122022"
+   },
+   {
+    "name": "Durga Motors Palam",
+    "phones": [
+     "9810832674"
+    ],
+    "day": 2,
+    "area": "Palam Vihar, Gurugram",
+    "address": "Palam Vihar Dharm Colony; Gurugram; Hr - 122001"
+   },
+   {
+    "name": "Khan Automobile (Palam)",
+    "phones": [
+     "9968540599"
+    ],
+    "day": 2,
+    "area": "Palam Vihar, Gurugram",
+    "address": "Hans Park; Opp; Acp Office; Block A; Near Gurgaon Gramin Bank; Main Palam Vihar Road; Hr - 122017"
+   },
+   {
+    "name": "M/S Balaji Motors (Raghvendra)",
+    "phones": [
+     "9891865432"
+    ],
+    "day": 2,
+    "area": "Palam Vihar, Gurugram",
+    "address": "H-191; Palam Vihar Extension Dharam Colony; Gurugram; Gurugram; Haryana - 122017"
+   },
+   {
+    "name": "Shree Balaji Automobile Pv",
+    "phones": [
+     "8307255136"
+    ],
+    "day": 2,
+    "area": "Palam Vihar, Gurugram",
+    "address": "Palam Vihar Car Market Near Sheetla Auto Parts"
+   },
+   {
+    "name": "Ss Automobile Work",
+    "phones": [
+     "8860240164"
+    ],
+    "day": 2,
+    "area": "Palam Vihar, Gurugram",
+    "address": "Shop No-4; Opposite C1 Gate; Palam Vihar Road; Gurugram; Gurugram; Haryana - 122001"
+   },
+   {
+    "name": "Us Automobile",
+    "phones": [
+     "9891318134"
+    ],
+    "day": 2,
+    "area": "Palam Vihar, Gurugram",
+    "address": "Palam Vihar; Gurugram; Haryana; State Code: 06; Postal Code: 122002; India"
+   },
+   {
+    "name": "Usman Automobile",
+    "phones": [
+     "9136428080"
+    ],
+    "day": 2,
+    "area": "Palam Vihar, Gurugram",
+    "address": "Hans Park; Opp; Acp Office; Block A; Near Gurgaon Gramin Bank; Main Palam Vihar Road; Hr - 122017"
+   },
+   {
+    "name": "Mahabir Auto Motor",
+    "phones": [
+     "9540870630"
+    ],
+    "day": 2,
+    "area": "Palam Vihar, Gurugram",
+    "address": "Shop No. 518; Saini Plaza Market; Palam Vihar; Gurgram"
+   },
+   {
+    "name": "Dheeraj Kumar (Hdfc Bank)",
+    "phones": [
+     "9910011322"
+    ],
+    "day": 2,
+    "area": "Palam Vihar, Gurugram",
+    "address": "Palam Vihar Sector-21 Hdfv Bank; Gurugram; Haryana 122001"
+   },
+   {
+    "name": "Raja Motors",
+    "phones": [
+     "9990131918"
+    ],
+    "day": 3,
+    "area": "Sector 12, Gurugram",
+    "address": "Raja Motors Sec-12"
+   },
+   {
+    "name": "Ravinder Motors",
+    "phones": [
+     "9728621959"
+    ],
+    "day": 3,
+    "area": "Sector 12, Gurugram",
+    "address": "Sector 12; Haryana 122001"
+   },
+   {
+    "name": "Rizwan Motors",
+    "phones": [
+     "7865000020"
+    ],
+    "day": 3,
+    "area": "Sector 12, Gurugram",
+    "address": "Sector 12 Near Goverment Collage Girls Sector 14 Anamika Enclave 122001"
+   },
+   {
+    "name": "Rk Motor",
+    "phones": [
+     "8700787839"
+    ],
+    "day": 3,
+    "area": "Sector 12, Gurugram",
+    "address": "Sector 12 Shop No 12"
+   },
+   {
+    "name": "Vijay Motors",
+    "phones": [
+     "9311561480"
+    ],
+    "day": 3,
+    "area": "Sector 12A, Gurugram",
+    "address": "Sector 12A Near Miyawali Colony; Sec-12A; Gurugram; Haryana; State Code: 06; Postal Code: 122001; India; Gstin: 06Bjrpp4401r2zi"
+   },
+   {
+    "name": "Om Automobile",
+    "phones": [
+     "8826841992"
+    ],
+    "day": 3,
+    "area": "Sector 12, Gurugram",
+    "address": "Om Automobile; Near Chand Ac Sector 12; Gurgoan; Haryana; State Code: 06; Postal Code: 122001; India"
+   },
+   {
+    "name": "Indian Automobiles",
+    "phones": [
+     "9810490118"
+    ],
+    "day": 3,
+    "area": "Sector 12A, Gurugram",
+    "address": "Plot / Khasra No. 1652-53; Opp. Sector 12 A; Gurugram; Gurugram; Haryana - 122001"
+   },
+   {
+    "name": "M.K.Automobile",
+    "phones": [
+     "8750436862"
+    ],
+    "day": 3,
+    "area": "Sector 12, Gurugram",
+    "address": "Sec-12 Gurgaon"
+   },
+   {
+    "name": "Genuine Moto Spares",
+    "phones": [
+     "8383009941"
+    ],
+    "day": 3,
+    "area": "Sector 12, Gurugram",
+    "address": "436/3; Sector 12 Road; Near Budhiraj Workshop; Prem Nagar 2; Gurugram; Haryana; 122001"
+   },
+   {
+    "name": "Shiva Automobiles",
+    "phones": [
+     "9818747482"
+    ],
+    "day": 3,
+    "area": "Sector 12A, Gurugram",
+    "address": "Sector 12A Road; Near Telephone Exchange; Gurgaon; Gurugram; Haryana; 122001"
+   },
+   {
+    "name": "Sree Balaji Automobile",
+    "phones": [
+     "9971858675"
+    ],
+    "day": 3,
+    "area": "Sector 12, Gurugram",
+    "address": "Sec 12; Gurugram; Hr - 122001"
+   },
+   {
+    "name": "Bablu Motor",
+    "phones": [
+     "9810188631"
+    ],
+    "day": 3,
+    "area": "Sector 12, Gurugram",
+    "address": "Bablu Motors; Sector 12; 122001 Gurugram Haryana; India; +919810188631"
+   },
+   {
+    "name": "Kewal Motors",
+    "phones": [
+     "9582877721"
+    ],
+    "day": 3,
+    "area": "Sector 12A, Gurugram",
+    "address": "Sec 12A Opp Telephone Exchange; Gurugram; Hr - 122001"
+   },
+   {
+    "name": "Madhur Motor",
+    "phones": [
+     "9818096374"
+    ],
+    "day": 3,
+    "area": "Sector 12A, Gurugram",
+    "address": "Shop No.3; Sector 12 A Road; Gurugram; Gurgaon; Haryana - 122001"
+   },
+   {
+    "name": "Pal Motor",
+    "phones": [
+     "9811345250"
+    ],
+    "day": 3,
+    "area": "Sector 12A, Gurugram",
+    "address": "Shop; No; 85; Sec; 12A Delhi Road Near Telephone Exchange; Gurugram; Gurgaon; Haryana - 122001"
+   },
+   {
+    "name": "Panwar Motor",
+    "phones": [
+     "9873735752",
+     "9811473700"
+    ],
+    "day": 3,
+    "area": "Sector 12, Gurugram",
+    "address": "Sec-12 Near Telephone Exchnge Gurgaon; 122001"
+   },
+   {
+    "name": "Royal Cars Accessories",
+    "phones": [
+     "9871620128"
+    ],
+    "day": 3,
+    "area": "Sector 12, Gurugram",
+    "address": "Goshala Market Sector 12"
+   },
+   {
+    "name": "Shree Balaji Auto Mobile",
+    "phones": [
+     "8700158825"
+    ],
+    "day": 3,
+    "area": "Sector 12, Gurugram",
+    "address": "Sector 12 122001 Gurugram Hr India"
+   },
+   {
+    "name": "Shree Krishna Car Ac",
+    "phones": [
+     "9334956628"
+    ],
+    "day": 3,
+    "area": "Sector 12, Gurugram",
+    "address": "Sector 12 Near Wine Shop 122001"
+   },
+   {
+    "name": "Shri Bala Ji Automobiles",
+    "phones": [
+     "7982298293"
+    ],
+    "day": 3,
+    "area": "Sector 12A, Gurugram",
+    "address": "Sector-12A Car Auto Market Gurgaon Haryana-"
+   },
+   {
+    "name": "Soni Automobiles",
+    "phones": [
+     "9899972283"
+    ],
+    "day": 3,
+    "area": "Sector 12, Gurugram",
+    "address": "Sec-12"
+   },
+   {
+    "name": "Vikas Car Shingar",
+    "phones": [
+     "9718000817"
+    ],
+    "day": 3,
+    "area": "Sector 12, Gurugram",
+    "address": "Sec - 12; Chowl; Gurugram; Hr - 122001"
+   },
+   {
+    "name": "Tek Chand Motors",
+    "phones": [
+     "9560337344"
+    ],
+    "day": 3,
+    "area": "Sector 12, Gurugram",
+    "address": "Sec 12 Road; Near Singha Chowk; Gurugram; Gurgaon; Haryana - 122017"
+   },
+   {
+    "name": "Amar Auto Service Center",
+    "phones": [
+     "9958410186"
+    ],
+    "day": 1,
+    "area": "Sector 18, Gurugram",
+    "address": "Sector 18 122022 Gurugram Hr India"
+   },
+   {
+    "name": "Shiv Shankar Motors",
+    "phones": [
+     "9868175275"
+    ],
+    "day": 6,
+    "area": "Old Delhi Road, Gurugram",
+    "address": "11 Shivalik Mkt.; Delhi Road; Gurugram; Gurgaon; Haryana - 122001"
+   },
+   {
+    "name": "Prem Car Accessories",
+    "phones": [
+     "8287222112"
+    ],
+    "day": 6,
+    "area": "Old Delhi Road, Gurugram",
+    "address": "1St Floor; Rounki Motornear Mahindra Two Wheeler Showroom Opp.Golden Jublee Air Force School; Gurugram; Old Delhi Road; Gurugram; Haryana - 122001"
+   },
+   {
+    "name": "Jain Auto Traders",
+    "phones": [
+     "9891642460"
+    ],
+    "day": 6,
+    "area": "Old Delhi Road, Gurugram",
+    "address": "296/2; Delhi Road; Gurugram; Gurgaon; Haryana - 122001"
+   },
+   {
+    "name": "Mandeep Car Accessories",
+    "phones": [
+     "8178106608"
+    ],
+    "day": 6,
+    "area": "Old Delhi Road, Gurugram",
+    "address": "778/3; Old Delhi Gurugram Road; Gurugram; Gurugram; Haryana - 122001"
+   },
+   {
+    "name": "Shree Sai Car Accessories",
+    "phones": [
+     "9811811245"
+    ],
+    "day": 6,
+    "area": "Old Delhi Road, Gurugram",
+    "address": "Ground Floor; Old Delhi Gurugram Road; Gurugram; Gurugram; Haryana - 122001"
+   },
+   {
+    "name": "Mayra Spare Parts",
+    "phones": [
+     "9992906699"
+    ],
+    "day": 6,
+    "area": "Old Delhi Road, Gurugram",
+    "address": "Old Delhi Road Near Raj Cinema Sector 12 Gurgaon"
+   },
+   {
+    "name": "Sandiautobikeservice Centre",
+    "phones": [
+     "9891610638"
+    ],
+    "day": 6,
+    "area": "Old Delhi Road, Gurugram",
+    "address": "Opp.G.N.G.Autotata Motors; Olddelhiroad; 122001"
+   },
+   {
+    "name": "Farman Motors",
+    "phones": [
+     "9213933321"
+    ],
+    "day": 6,
+    "area": "Old Delhi Road, Gurugram",
+    "address": "Plot No-2421; Old Delhi Gurgaon Road; Gfshop No-50 Old Delhi Gurugram Road; Gurugram; Gurugram; Haryana - 122007"
+   },
+   {
+    "name": "S.K Automobiles (Ac)",
+    "phones": [
+     "9891208530"
+    ],
+    "day": 6,
+    "area": "Old Delhi Road, Gurugram",
+    "address": "Sector-12 A Auto Market Telephone Exchange; Old Delhi Road; Sector-12 A; Gurgaon; Haryana; State Code: 06; Postal Code: 122001; India; Gstin: 06Aoupk8547c1zk"
+   },
+   {
+    "name": "The Wolf Automobiles",
+    "phones": [
+     "9050339923"
+    ],
+    "day": 6,
+    "area": "Old Delhi Road, Gurugram",
+    "address": "Shed No. 02; Near Rangoli Banquet Old Delhi Road; Gurugram; Gurugram; Haryana - 122001"
+   },
+   {
+    "name": "Adarsh Car Accessories",
+    "phones": [
+     "9354395989"
+    ],
+    "day": 6,
+    "area": "Old Delhi Road, Gurugram",
+    "address": "Shop No 2; Old Delhi Gurugram Road; Gurugram; Gurugram; Haryana - 122001"
+   },
+   {
+    "name": "Jai Auto Parts",
+    "phones": [
+     "9711111032"
+    ],
+    "day": 6,
+    "area": "Old Delhi Road, Gurugram",
+    "address": "Shop No 4 Gaushala Auto Market Old Delhi Road Gurgaon 122001"
+   },
+   {
+    "name": "Ishan Car Custom Car Accessories",
+    "phones": [
+     "7217622669"
+    ],
+    "day": 6,
+    "area": "Old Delhi Road, Gurugram",
+    "address": "Shop No 4 Near Bikaner Sweets Old Delhi Road Near Sector 17/18 Crossing Gurugram"
+   },
+   {
+    "name": "Gopala Motors",
+    "phones": [
+     "9810527284"
+    ],
+    "day": 6,
+    "area": "Old Delhi Road, Gurugram",
+    "address": "Shop No.46; Shivalik Complex; Near Saraswati Hospital; Gurugram; Old Delhi Road; Haryana - 122001"
+   },
+   {
+    "name": "Sharma Motors",
+    "phones": [
+     "8447834450"
+    ],
+    "day": 6,
+    "area": "Old Delhi Road, Gurugram",
+    "address": "Shop No-05; Old Delhi Gurgaon Roadopp-Air Force Station Near Amar Motor Garaj; Gurugram; Gurgaon; Haryana - 122002"
+   },
+   {
+    "name": "Om Sai Automobile",
+    "phones": [
+     "9810905068",
+     "8700667727"
+    ],
+    "day": 3,
+    "area": "Sector 13, Gurugram",
+    "address": "Gaushala Market Prem Nagar Sector 13 122001 Gurugram Hr India"
+   },
+   {
+    "name": "Baba Mani Auto Repairing & Engineering Work",
+    "phones": [
+     "9389652312"
+    ],
+    "day": 6,
+    "area": "Old Delhi Road, Gurugram",
+    "address": "Near Shani Mandir; Old Delhi Road; Gurgaon Haryana"
+   },
+   {
+    "name": "Ayan Motors",
+    "phones": [
+     "9891853587"
+    ],
+    "day": 6,
+    "area": "Old Delhi Road, Gurugram",
+    "address": "Ravinder Singh House; G.Fin Front Of Air Force Station Old Deli Road Old Delhi Road; Gurugram; Gurugram; Haryana - 122007"
+   },
+   {
+    "name": "Gaurav Automobiles",
+    "phones": [
+     "9873392366"
+    ],
+    "day": 5,
+    "area": "Badshahpur, Gurugram",
+    "address": "Badshahpur; Gurgaon; Gurugram; Gurgaon; Haryana - 122001"
+   },
+   {
+    "name": "Guddu Automobiles",
+    "phones": [
+     "7532928153"
+    ],
+    "day": 5,
+    "area": "Badshahpur, Gurugram",
+    "address": "Near Parasnath Society; Sohna Road; Badshahpur; Gurgaon Haryana 122101"
+   },
+   {
+    "name": "Atul Trading Co.",
+    "phones": [
+     "9899165879"
+    ],
+    "day": 5,
+    "area": "Badshahpur, Gurugram",
+    "address": "Na; Near Shiv Mandir Sohna Road; Sector 68; Gurugram; Badshahpur; Haryana - 122101"
+   },
+   {
+    "name": "Yadav Automobile",
+    "phones": [
+     "9999218700"
+    ],
+    "day": 5,
+    "area": "Badshapur, Gurugram",
+    "address": "Shop No.1; Main Sohna Road; Gurugram; Badshapur; Haryana - 122101"
+   },
+   {
+    "name": "Sheetla Trading Company",
+    "phones": [
+     "9999784695"
+    ],
+    "day": 5,
+    "area": "Sukhrali, Gurugram",
+    "address": "Opposite Haryana Roadways Workshopm Prem Nagar; 321/3; Gurugram; Gurugram; Haryana - 122001"
+   },
+   {
+    "name": "Mini Enterprises",
+    "phones": [
+     "7439947328"
+    ],
+    "day": 5,
+    "area": "Sukhrali, Gurugram",
+    "address": "H No.30 Shop No.9; Sector-17; Gurugram; Sukhrali Enclave Sukhrali; Haryana - 122001"
+   },
+   {
+    "name": "Kwality Motors",
+    "phones": [
+     "9310303071"
+    ],
+    "day": 5,
+    "area": "Sukhrali, Gurugram",
+    "address": "Shop No 3; Near Community Centrekwality Motors Mg Road; Gurugram; Sukhrali Gurgaon; Haryana - 122001"
+   },
+   {
+    "name": "Malik Motors",
+    "phones": [
+     "9634967442"
+    ],
+    "day": 1,
+    "area": "Sector 17-18, Gurugram",
+    "address": "Sector 17-18 Division Road Gurgaon Haryana"
+   },
+   {
+    "name": "Ashish Motor",
+    "phones": [
+     "9555305455"
+    ],
+    "day": 3,
+    "area": "Sector 12, Gurugram",
+    "address": "Sector 12A Near Mamta Hospital Gurgram 122001"
+   },
+   {
+    "name": "Durga Motors",
+    "phones": [
+     "8561959695"
+    ],
+    "day": 3,
+    "area": "Vatika Road, Gurugram",
+    "address": "Cokhi Dhani; 12 Meal; Vatika Road; Ashawala Stand; Near Gori Sweets 8561959696"
+   },
+   {
+    "name": "Koppisetty Motors Private Limited",
+    "phones": [
+     "9599931442"
+    ],
+    "day": 1,
+    "area": "Sector 17-18, Gurugram",
+    "address": "Plot No.103; Mustil No.28Khasra No.1441; Khewat No.43 Sector 17/18; Dividing Road; Gurugram; Gurugram; Haryana - 122005"
+   },
+   {
+    "name": "Dewan Motors",
+    "phones": [
+     "9818649000"
+    ],
+    "day": 3,
+    "area": "Rajiv Nagar, Gurugram",
+    "address": "Shop No 7; Sector 12A Main Road; Rajiv Nagar; Gurugram; Haryana; 122001"
+   },
+   {
+    "name": "Ashu Motors",
+    "phones": [
+     "9871039376"
+    ],
+    "day": 3,
+    "area": "Sector 12, Gurugram",
+    "address": "Sector 12A Miya Wali Colony Gurgaon; Hr - 122001"
+   },
+   {
+    "name": "New Haryana Car Care",
+    "phones": [
+     "9700093006"
+    ],
+    "day": 5,
+    "area": "Sukhrali, Gurugram",
+    "address": "Sukhrali Enclave; Near Atul Kataria Chowk; Gurugram; Gurgaon; Haryana - 122017"
+   },
+   {
+    "name": "Bharat Mistri",
+    "phones": [
+     "8010760758"
+    ],
+    "day": 1,
+    "area": "Sector 17-18, Gurugram",
+    "address": "Gurgoan Sector-17/18 122003"
+   },
+   {
+    "name": "Chhotu Ac Gas",
+    "phones": [
+     "9811394133"
+    ],
+    "day": 1,
+    "area": "Sector 17-18, Gurugram",
+    "address": "Sec-17/18 Dividing Road Near Basant Dhaba Gurgaon; Hr - 122001"
+   },
+   {
+    "name": "Daksh Battery",
+    "phones": [
+     "9716134551"
+    ],
+    "day": 3,
+    "area": "Sector 12, Gurugram",
+    "address": "Sec-12"
+   },
+   {
+    "name": "Deep Automobile Sec-12",
+    "phones": [
+     "9891467282"
+    ],
+    "day": 4,
+    "area": "Sheetla Mata Road, Gurugram",
+    "address": "Mata Road Sec-12 Gurugram"
+   },
+   {
+    "name": "Gulfam Motors",
+    "phones": [
+     "9911603130"
+    ],
+    "day": 1,
+    "area": "Sector 17-18, Gurugram",
+    "address": "Sec 17-18 Dividing Road Opp Bajaj Showroom; Gurugram; Hr - 122001"
+   },
+   {
+    "name": "Janta Radiator Work",
+    "phones": [
+     "9198282287"
+    ],
+    "day": 3,
+    "area": "Sector 12, Gurugram",
+    "address": "Sec 12 Near By Wine Shop; Gurugram; Hr - 122001"
+   },
+   {
+    "name": "Jmd Motors",
+    "phones": [
+     "9289099831"
+    ],
+    "day": 3,
+    "area": "Sector 12, Gurugram",
+    "address": "Near Sector 12 Chowk; Gurugram; Hr - 122001"
+   },
+   {
+    "name": "Lala Motors",
+    "phones": [
+     "9311414133"
+    ],
+    "day": 1,
+    "area": "Sector 17, Gurugram",
+    "address": "Sector-17; Link Road Near Rana Motors Body Shop; Gurugram; Gurgaon; Haryana - 122001"
+   },
+   {
+    "name": "Naresh Kumar (Palam Vihar) Retailer",
+    "phones": [
+     "9990371012"
+    ],
+    "day": 2,
+    "area": "Palam Vihar, Gurugram",
+    "address": "Palam Vihar; Gurgaon; Haryana 122002"
+   },
+   {
+    "name": "Maksud Motors",
+    "phones": [
+     "9818613677"
+    ],
+    "day": 4,
+    "area": "Sheetla Mata Road, Gurugram",
+    "address": "Sitla Mata Road Gurgaon"
+   },
+   {
+    "name": "Malik Motors Parts",
+    "phones": [
+     "7827251330"
+    ],
+    "day": 1,
+    "area": "Sector 17-18, Gurugram",
+    "address": "18 Sector 17/18 Dividing Road Sukhrali Enclave Sector 17 122001 Gurugram Hr India"
+   },
+   {
+    "name": "Sanjay Kumar",
+    "phones": [
+     "9210225524"
+    ],
+    "day": 4,
+    "area": "Sheetla Mata Road, Gurugram",
+    "address": "Mata Mandir Road Shop Number 04 Near Bk Marbles; Gurugram; Hr - 122001"
+   },
+   {
+    "name": "Sunil Ac Parts",
+    "phones": [
+     "9990444857"
+    ],
+    "day": 3,
+    "area": "Sector 12, Gurugram",
+    "address": "Sector 12 Main Road 122001"
+   },
+   {
+    "name": "Suraj Motors",
+    "phones": [
+     "8447708565"
+    ],
+    "day": 1,
+    "area": "Sector 17-18, Gurugram",
+    "address": "Near Pasco Body Shop Sec17-18Dividing Road"
+   },
+   {
+    "name": "Vicky Bus Ac System",
+    "phones": [
+     "9250003050",
+     "9211031576"
+    ],
+    "day": 4,
+    "area": "Sheetla Mata Road, Gurugram",
+    "address": "102; Opp. James Garden Sheetla Mata Road; Gurugram; Gurgaon; Haryana - 122001"
+   },
+   {
+    "name": "Vinod Automobile",
+    "phones": [
+     "9811587880"
+    ],
+    "day": 3,
+    "area": "Sector 12, Gurugram",
+    "address": "Sec-12 Near H.P. Petrol Pump"
+   },
+   {
+    "name": "Nafees Car Ac Cng Kit",
+    "phones": [
+     "9990442275"
+    ],
+    "day": 1,
+    "area": "Sector 17-18, Gurugram",
+    "address": "Sec 17 18 Dividing Road Near Pasco; Gurugram; Hr - 122001"
+   },
+   {
+    "name": "Bharat Motors Sec 22",
+    "phones": [
+     "8882867491"
+    ],
+    "day": 2,
+    "area": "Sector 22, Gurugram",
+    "address": "Sec 22; Near Cng Pump; Gurugram; Hr - 122001"
+   },
+   {
+    "name": "Rsp Motor",
+    "phones": [
+     "9717954330"
+    ],
+    "day": 2,
+    "area": "Sector 23, Gurugram",
+    "address": "Near Devi Lal Park Sec-23 Gurgaon 122022"
+   }
+  ]
+ }
+}

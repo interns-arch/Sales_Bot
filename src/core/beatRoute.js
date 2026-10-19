@@ -1,0 +1,166 @@
+'use strict';
+// THE AGENT'S BEAT ROUTE (founder, 19 Oct: "on which day sales agent are going
+// on field to meet the customer ... send a agent day wise customer information
+// ... like his due amount ... you have to meet with this customer on this day.
+// for now make beat route for only this four agent").
+//
+// The beats come from the agents' own Excel files (scripts/import-beats.js ->
+// beats.json): for each agent, each customer and the day it is visited. Every
+// morning at 9 (scheduler) each agent gets the day's customers, the ones with
+// a due first, biggest first: name, phone, area, the due read live from the
+// portal (a cheque given counts as paid, as everywhere) and a map link. The
+// agent can ask again at any time ("aaj ka beat", the staff agent's tool).
+//
+// The customer is found on the portal by name, and only taken when one of the
+// beat's phone numbers is on that account (or the name is the only match and
+// the same name) — a beat customer the portal does not have is said so.
+const config = require('../config');
+const store = require('../store');
+const chatState = require('./chatState');
+
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const CHUNK = 3500; // WhatsApp's limit is 4096
+const sent = chatState.slot('beat.sent', { maxAgeMs: 3 * 24 * 60 * 60 * 1000 }); // "phone|date" -> at
+const accounts = chatState.slot('beat.accounts', { maxAgeMs: 14 * 24 * 60 * 60 * 1000 }); // "phone|name" -> accountId | 0
+
+let beats = null;
+function all() {
+  if (!beats) {
+    try {
+      beats = require('./beats.json');
+    } catch (_) {
+      beats = {};
+    }
+  }
+  return beats;
+}
+const _set = (b) => (beats = b); // tests
+
+const norm = (p) => String(p || '').replace(/\D/g, '');
+const ten = (p) => norm(p).slice(-10);
+const plainName = (s) => String(s || '').toUpperCase().replace(/\(.*?\)/g, ' ').replace(/\d{6,}/g, ' ').replace(/[^A-Z0-9]+/g, ' ').trim();
+const money = (v) => '₹' + Math.round(Number(v) || 0).toLocaleString('en-IN');
+const fmtPhone = (p) => (p ? `${p.slice(0, 5)} ${p.slice(5)}` : '');
+
+// Today in the business's time zone -> { day: 0-6, date: 'YYYY-MM-DD', label: 'Monday, 19 Oct' }
+function today(now = new Date()) {
+  const ist = new Date(now.toLocaleString('en-US', { timeZone: config.tz || 'Asia/Kolkata' }));
+  const date = `${ist.getFullYear()}-${String(ist.getMonth() + 1).padStart(2, '0')}-${String(ist.getDate()).padStart(2, '0')}`;
+  return { day: ist.getDay(), date, label: `${DAY_NAMES[ist.getDay()]}, ${ist.getDate()} ${MONTHS[ist.getMonth()]}` };
+}
+
+const beatOf = (phone) => all()[norm(phone)] || null;
+const agentsWithBeat = () => Object.keys(all());
+
+// One beat customer on the portal -> { accountId, owed, due, chequeAmount } | { missing: true }
+async function lookUp(agentPhone, c) {
+  const portal = require('../integrations/dealerPortal');
+  const key = norm(agentPhone) + '|' + c.name;
+  const want = plainName(c.name);
+  let rows = [];
+  try {
+    rows = await portal.searchAccounts(c.name.replace(/\(.*?\)/g, ' ').replace(/\d{6,}/g, ' ').trim());
+  } catch (e) {
+    return { error: true };
+  }
+  const known = accounts.get(key);
+  let row = known ? rows.find((r) => Number(r.id) === Number(known)) : null;
+  if (!row) row = rows.find((r) => [r.phone, r.mobile].some((p) => c.phones.includes(ten(p))));
+  if (!row && rows.length === 1 && plainName(rows[0].name) === want) row = rows[0];
+  if (!row) return { missing: true };
+  accounts.set(key, Number(row.id));
+  const owed = Number(row.balance) || 0;
+  const pos = owed > 0 ? await require('./cheques').positionOf(row.id, { fresh: true }).catch(() => null) : null;
+  const cheque = (pos && pos.chequeAmount) || 0;
+  return { accountId: Number(row.id), owed, chequeAmount: cheque, due: Math.max(0, owed - cheque) };
+}
+
+async function mapLimit(items, n, fn) {
+  const out = new Array(items.length);
+  let i = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(n, items.length) }, async () => {
+      while (i < items.length) {
+        const k = i++;
+        out[k] = await fn(items[k]);
+      }
+    }),
+  );
+  return out;
+}
+
+// The day's message for one agent -> [chunks] (empty when nobody is on the beat that day).
+async function message(agentPhone, { day = today().day, label = today().label } = {}) {
+  const beat = beatOf(agentPhone);
+  const list = beat ? beat.customers.filter((c) => c.day === day) : [];
+  if (!list.length) return [];
+  const facts = await mapLimit(list, 4, (c) => lookUp(agentPhone, c));
+  const rows = list.map((c, i) => ({ c, f: facts[i] || {} }));
+  // The ones with a due first, biggest first; then the rest; the ones not found last.
+  const rank = (r) => (r.f.missing || r.f.error ? 2 : r.f.due >= 1 ? 0 : 1);
+  rows.sort((a, b) => rank(a) - rank(b) || (b.f.due || 0) - (a.f.due || 0));
+  const who = (require('./staffDirectory').whoIsSync(agentPhone) || {}).name || '';
+  const first = String(who).split(/\s+/)[0] || '';
+  const lines = rows.map((r, i) => {
+    const { c, f } = r;
+    const out = [`${i + 1}. *${c.name}*${c.phones[0] ? ' · 📞 ' + fmtPhone(c.phones[0]) : ''}`];
+    const where = c.area || c.address.split(/[;,]/).map((x) => x.trim()).filter(Boolean).slice(-3).join(', ');
+    if (where) out.push(`   📍 ${where}`);
+    if (f.missing) out.push('   ⚠️ portal pe account nahi mila');
+    else if (f.error) out.push('   💰 baaki abhi padh nahi paya');
+    else if (f.due >= 1) out.push(`   💰 Baaki: ${money(f.due)}${f.chequeAmount ? ` (cheque ${money(f.chequeAmount)} mila, wo ghata ke)` : ''}`);
+    else out.push(`   ✅ koi baaki nahi${f.chequeAmount ? ' (cheque se pura)' : ''}`);
+    if (c.address) out.push(`   🗺️ https://maps.google.com/?q=${encodeURIComponent(c.address)}`);
+    return out.join('\n');
+  });
+  const total = rows.reduce((s, r) => s + (r.f.due || 0), 0);
+  const head = `🗓️ *Aaj ka beat — ${label}*\n${first ? first + ' ji, a' : 'A'}aj ye ${rows.length} customer milne hain:`;
+  const foot = `Total baaki aaj ke beat mein: *${money(total)}*\nCustomer se payment mile to yahin screenshot bhejiye.`;
+  // Split under WhatsApp's limit, never inside a customer.
+  const chunks = [];
+  let cur = head;
+  for (const l of lines) {
+    if ((cur + '\n\n' + l).length > CHUNK) {
+      chunks.push(cur);
+      cur = l;
+    } else cur += '\n\n' + l;
+  }
+  if ((cur + '\n\n' + foot).length > CHUNK) {
+    chunks.push(cur);
+    cur = foot;
+  } else cur += '\n\n' + foot;
+  chunks.push(cur);
+  return chunks;
+}
+
+// To one agent; outside their 24-hour window the order_update template goes first.
+async function sendTo(bot, agentPhone, opts = {}) {
+  const chunks = await message(agentPhone, opts);
+  if (!chunks.length || !bot || !bot.transport) return 0;
+  const esc = require('./escalation');
+  if (esc.windowOpen && !esc.windowOpen(agentPhone)) await esc.ensureWindow(bot.transport, agentPhone, `Aaj ka beat — ${today().label}`, 'Beat route');
+  for (const c of chunks) await bot.transport.sendText(agentPhone, c);
+  return chunks.length;
+}
+
+// 9 am: every agent with a beat, once a day.
+async function run(bot) {
+  const { date } = today();
+  let n = 0;
+  for (const phone of agentsWithBeat()) {
+    const key = phone + '|' + date;
+    if (sent.get(key)) continue;
+    try {
+      const k = await sendTo(bot, phone);
+      sent.set(key, Date.now());
+      if (k) n++;
+      store.log('beat', `+${phone}: today's beat sent (${k} message(s))`);
+    } catch (e) {
+      store.log('beat', `+${phone}: today's beat NOT sent: ` + String((e && e.message) || e).slice(0, 120));
+    }
+  }
+  return n;
+}
+
+module.exports = { run, sendTo, message, beatOf, agentsWithBeat, today, _set, _lookUp: lookUp };

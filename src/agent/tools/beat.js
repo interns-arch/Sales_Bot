@@ -14,6 +14,8 @@ const todaysBeat = tool(
     const c = cfgOf(config);
     const beat = require('../../core/beatRoute');
     if (!beat.beatOf(c.phone)) return JSON.stringify({ sent: false, why: 'this number has no beat route set up — only Jaibir, Rajeev, Ashok and Bhupendra have one for now' });
+    // Their "beat" opened the window and the kept list has just gone (core/beatRoute).
+    if (!(input && (input.day || input.tomorrow)) && beat.sentJustNow(c.phone)) return JSON.stringify({ sent: true, note: 'Today\'s beat list was sent in this chat just now. Do not send it again; say nothing or one short line.' });
     const now = beat.today();
     const want = input && input.day ? DAYS.indexOf(String(input.day).toLowerCase().slice(0, 3)) : -1;
     const day = want >= 0 ? want : input && input.tomorrow ? (now.day + 1) % 7 : now.day;

@@ -11514,7 +11514,15 @@ async function main() {
     await beat143.run(bot143);
     const n143 = out143.filter((x) => x === AG143).length;
     await beat143.run(bot143);
-    check('9 am: the agent gets it once a day, the template first outside 24 hours', n143 === 1 && out143.filter((x) => x === AG143).length === 1 && out143[0] === 'template', JSON.stringify(out143));
+    check('9 am, outside 24 hours: only the template (asking them to write), once a day', n143 === 0 && out143.join() === 'template', JSON.stringify(out143));
+    const chat143 = [];
+    bot143.transport.sendToChat = async (c, text) => chat143.push(text);
+    await beat143.deliverHeld(bot143, AG143 + '@cloud', AG143);
+    check('...and the list goes the moment they write', chat143.length === 1 && /Aaj ka beat/.test(chat143[0]) && beat143.sentJustNow(AG143));
+    require('../src/core/escalation').noteInbound(AG143);
+    out143.length = 0;
+    await beat143.run(bot143, { only: [AG143] });
+    check('inside 24 hours the list itself goes, no template', out143.join() === AG143, JSON.stringify(out143));
     beat143._set(null);
   }
   console.log(

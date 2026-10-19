@@ -756,6 +756,8 @@ class CustomerBot {
     if (!m.isGroup && !viaAgent) escalation.noteInbound(m.from);
     // A queued job's small result, kept while their window was shut (core/portalQueue).
     if (!m.isGroup && !viaAgent) require('../core/portalQueue').deliverHeld(this, m.chatId, m.from).catch(() => 0);
+    // A field agent's beat kept while their window was shut (core/beatRoute): it goes first.
+    if (!m.isGroup && !viaAgent) await require('../core/beatRoute').deliverHeld(this, m.chatId, m.from).catch(() => false);
     // A customer with an enquiry out writing again: noted, and their agent told.
     if (!m.isGroup && !viaAgent && !require('../core/staffDirectory').whoIsSync(m.from).staff) require('../core/enquiries').customerWrote(this, m).catch(() => {});
     // An approver writing opens their window: whatever never reached them goes

@@ -134,28 +134,61 @@ async function message(agentPhone, { day = today().day, label = today().label } 
   return chunks;
 }
 
-// To one agent; outside their 24-hour window the order_update template goes first.
+// To one agent. OUTSIDE THEIR 24-HOUR WINDOW a text is refused (19 Oct, live:
+// Jaibir and Ashok, 131047 — a template alone does not open the window until
+// they answer it). So the order_update template tells them the beat is ready
+// and asks them to write "beat"; the list is kept and goes the moment they
+// write anything (deliverHeld).
+const held = chatState.slot('beat.held', { maxAgeMs: 20 * 60 * 60 * 1000 }); // phone -> { date, chunks }
+const justSent = chatState.slot('beat.justSent', { maxAgeMs: 10 * 60 * 1000 }); // phone -> at
+
 async function sendTo(bot, agentPhone, opts = {}) {
   const chunks = await message(agentPhone, opts);
   if (!chunks.length || !bot || !bot.transport) return 0;
+  const p = norm(agentPhone);
   const esc = require('./escalation');
-  if (esc.windowOpen && !esc.windowOpen(agentPhone)) await esc.ensureWindow(bot.transport, agentPhone, `Aaj ka beat — ${today().label}`, 'Beat route');
-  for (const c of chunks) await bot.transport.sendText(agentPhone, c);
+  if (esc.windowOpen && !esc.windowOpen(p)) {
+    const n = (chunks.join('\n').match(/^\d+\. /gm) || []).length;
+    await esc.ensureWindow(bot.transport, p, `Aaj ka beat taiyar hai (${n} customer). List ke liye yahan "beat" likhiye.`, 'Beat route');
+    held.set(p, { date: today().date, chunks });
+    store.log('beat', `+${p}: outside the 24-hour window — template sent, the list goes when they write`);
+    return -1;
+  }
+  for (const c of chunks) await bot.transport.sendText(p, c);
+  justSent.set(p, Date.now());
   return chunks.length;
 }
 
-// 9 am: every agent with a beat, once a day.
-async function run(bot) {
+// They wrote: today's list kept for them goes now. -> true when it went.
+async function deliverHeld(bot, chatId, from) {
+  const p = norm(from);
+  const h = p ? held.get(p) : null;
+  if (!h) return false;
+  held.delete(p);
+  if (h.date !== today().date) return false; // yesterday's beat is no use today
+  for (const c of h.chunks) {
+    const id = await bot.transport.sendToChat(chatId, c).catch(() => null);
+    if (bot.recordOutgoing) bot.recordOutgoing(chatId, id, c);
+  }
+  justSent.set(p, Date.now());
+  store.log('beat', `+${p} wrote: today's beat sent (${h.chunks.length} message(s))`);
+  return true;
+}
+const sentJustNow = (phone) => Boolean(justSent.get(norm(phone)));
+
+// 9 am: every agent with a beat, once a day. `only`: just these numbers, sent again.
+async function run(bot, { only = null } = {}) {
   const { date } = today();
   let n = 0;
   for (const phone of agentsWithBeat()) {
     const key = phone + '|' + date;
-    if (sent.get(key)) continue;
+    if (only && !only.map(norm).includes(phone)) continue;
+    if (sent.get(key) && !only) continue;
     try {
       const k = await sendTo(bot, phone);
       sent.set(key, Date.now());
       if (k) n++;
-      store.log('beat', `+${phone}: today's beat sent (${k} message(s))`);
+      if (k > 0) store.log('beat', `+${phone}: today's beat sent (${k} message(s))`);
     } catch (e) {
       store.log('beat', `+${phone}: today's beat NOT sent: ` + String((e && e.message) || e).slice(0, 120));
     }
@@ -163,4 +196,4 @@ async function run(bot) {
   return n;
 }
 
-module.exports = { run, sendTo, message, beatOf, agentsWithBeat, today, _set, _lookUp: lookUp };
+module.exports = { run, sendTo, deliverHeld, sentJustNow, message, beatOf, agentsWithBeat, today, _set, _lookUp: lookUp };

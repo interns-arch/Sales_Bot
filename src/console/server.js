@@ -623,7 +623,8 @@ function start(bots) {
   // bot sends it — once a day per agent, as at 9 am (core/beatRoute).
   app.post('/api/beat/send', async (req, res) => {
     try {
-      const n = await require('../core/beatRoute').run(bots.customer);
+      const only = req.query && req.query.phones ? String(req.query.phones).split(',') : null;
+      const n = await require('../core/beatRoute').run(bots.customer, { only });
       res.json({ ok: true, agents: n });
     } catch (e) {
       res.status(500).json({ ok: false, error: String((e && e.message) || e).slice(0, 200) });

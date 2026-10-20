@@ -173,12 +173,53 @@ function same(a, b) {
 // The portal's own words are for the warehouse screen ("Unallocated",
 // do_status "pending"). The desk asked "kab aayega", so the answer is how far
 // the order has actually come.
+// THE PORTAL'S OWN LIVE TRACKER FIRST (founder, 20 Oct: "bot only show
+// dispatched on almost all order"). A delivered order keeps its dispatch
+// date, so "has a dispatch date" read every delivered order as dispatched;
+// the tracker (pending → picking → packed → given to a rider → dispatched →
+// delivered) and the workflow stage say where it really is.
+// -> { stage, on, invoiceNo } with stage one of: delivered, dispatched,
+// assigned, packed, picking, waiting, cancelled, returned.
+function liveStage(o) {
+  const tr = String(o.tracker_status || '').toLowerCase();
+  const wf = String(o.workflow_stage || '').toLowerCase();
+  const inv = o.invoice_no || null;
+  if (/cancel/.test(tr) || /cancel/i.test(String(o.status || ''))) return { stage: 'cancelled' };
+  if (/return/.test(tr)) return { stage: 'returned' };
+  if (tr === 'delivered' || wf === 'delivered') return { stage: 'delivered', on: o.dispatched_at ? day(o.dispatched_at) : null, invoiceNo: inv };
+  if (tr === 'dispatched' || wf === 'dispatched' || wf === 'in_transit') return { stage: 'dispatched', on: o.dispatched_at ? day(o.dispatched_at) : null, invoiceNo: inv };
+  if (tr === 'assigned' || wf === 'assigned') return { stage: 'assigned', invoiceNo: inv };
+  if (tr === 'packed' || wf === 'dispatch_pending') return { stage: 'packed', invoiceNo: inv };
+  if (wf === 'pick_pending' || wf === 'pack_pending' || (tr === 'pending' && String(o.do_status || '').toLowerCase() === 'confirmed')) return { stage: 'picking', invoiceNo: inv };
+  if (wf === 'do_pending') return { stage: 'waiting' };
+  // No tracker word at all: the older reading.
+  if (o.dispatched_at) return { stage: 'dispatched', on: day(o.dispatched_at), invoiceNo: inv };
+  if (inv) return { stage: 'packed', invoiceNo: inv };
+  if (String(o.do_status || '').toLowerCase() === 'confirmed') return { stage: 'picking', invoiceNo: inv };
+  return { stage: 'waiting' };
+}
+
 function where(o, t) {
-  if (o.dispatched_at) return t('dispatched ' + day(o.dispatched_at), 'dispatch ho gaya ' + day(o.dispatched_at));
-  if (o.invoice_no) return t('billed, ' + o.invoice_no, 'bill ban gaya, ' + o.invoice_no);
-  if (/cancel/i.test(String(o.status || ''))) return t('cancelled', 'cancel ho gaya');
-  if (String(o.do_status || '').toLowerCase() === 'confirmed') return t('confirmed, dispatch pending', 'confirm hai, dispatch baaki');
-  return t('not allocated yet', 'abhi allocate nahi hua');
+  const s = liveStage(o);
+  const bill = s.invoiceNo ? ', bill ' + s.invoiceNo : '';
+  switch (s.stage) {
+    case 'delivered':
+      return t('delivered' + (s.on ? ' (dispatched ' + s.on + ')' : '') + bill, 'deliver ho gaya' + (s.on ? ' (dispatch ' + s.on + ')' : '') + bill);
+    case 'dispatched':
+      return t('dispatched' + (s.on ? ' ' + s.on : '') + bill, 'dispatch ho gaya' + (s.on ? ' ' + s.on : '') + bill);
+    case 'assigned':
+      return t('given to a rider' + bill, 'rider ko de diya' + bill);
+    case 'packed':
+      return t('packed' + bill + ' — dispatch pending', 'pack ho gaya' + bill + ' — dispatch baaki');
+    case 'picking':
+      return t('confirmed, being picked and packed', 'confirm hai, packing chal rahi hai');
+    case 'cancelled':
+      return t('cancelled', 'cancel ho gaya');
+    case 'returned':
+      return t('returned by the customer', 'customer ne wapas kiya');
+    default:
+      return t('waiting to be confirmed', 'confirm hona baaki');
+  }
 }
 
 async function ordersFor(row, t) {
@@ -523,7 +564,7 @@ async function classifyDesk(text) {
 }
 
 const STAGE = {
-  pending: ['pending', 'pending'],
+  pending: ['waiting to be picked', 'packing baaki'],
   'DO Confirmed': ['confirmed, packing next', 'confirm hai, packing baaki'],
   confirmed: ['confirmed', 'confirm hai'],
   assigned: ['given to a rider', 'rider ko de diya'],
@@ -653,11 +694,18 @@ async function partStatusText(partNo, t) {
 
 // Where an order has got to, as the words `where()` uses, without `t`.
 function stageOf(o) {
-  if (o.dispatched_at) return { stage: 'dispatched', on: day(o.dispatched_at) || null };
-  if (o.invoice_no) return { stage: 'billed', invoiceNo: o.invoice_no };
-  if (/cancel/i.test(String(o.status || ''))) return { stage: 'cancelled' };
-  if (String(o.do_status || '').toLowerCase() === 'confirmed') return { stage: 'confirmed, not dispatched yet' };
-  return { stage: 'not allocated yet' };
+  const s = liveStage(o);
+  const words = {
+    delivered: 'delivered',
+    dispatched: 'dispatched',
+    assigned: 'given to a rider (out for delivery)',
+    packed: 'packed and billed, dispatch pending',
+    picking: 'confirmed, being picked and packed',
+    cancelled: 'cancelled',
+    returned: 'returned by the customer',
+    waiting: 'waiting to be confirmed',
+  };
+  return { stage: words[s.stage] || s.stage, ...(s.on ? { on: s.on } : {}), ...(s.invoiceNo ? { invoiceNo: s.invoiceNo } : {}) };
 }
 
 async function orderListFacts(row) {
@@ -827,4 +875,4 @@ async function answer(row, intent, t) {
   return ordersFor(row, t);
 }
 
-module.exports = { parse, parseOwn, answer, answerOwn, ownRow, ordersFor, parseBill, sendBill, sendPod, sendPodByName, parseOrderDetail, orderDetail, parseDesk, classifyDesk, trackText, invoiceStatusText, shortageText, partStatusText, incomingText, orderListFacts, trackFacts, invoiceFacts, shortageFacts, _internals: { money, day, where, same, cleanName, stageOf }, _ledgerFor: ledgerFor };
+module.exports = { _liveStage: liveStage, _where: where, _stageOf: stageOf, parse, parseOwn, answer, answerOwn, ownRow, ordersFor, parseBill, sendBill, sendPod, sendPodByName, parseOrderDetail, orderDetail, parseDesk, classifyDesk, trackText, invoiceStatusText, shortageText, partStatusText, incomingText, orderListFacts, trackFacts, invoiceFacts, shortageFacts, _internals: { money, day, where, same, cleanName, stageOf }, _ledgerFor: ledgerFor };

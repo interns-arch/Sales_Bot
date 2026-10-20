@@ -4959,7 +4959,7 @@ async function main() {
   customer.transport.outbox.length = 0;
   await dm(customer, CUST, 'order kahan hai');
   const st47 = sent(customer);
-  check('"order kahan hai" is answered from the portal', /701/.test(st47) && /dispatch/i.test(st47) && /702/.test(st47) && /allocate/i.test(st47));
+  check('"order kahan hai" is answered from the portal', /701/.test(st47) && /dispatch/i.test(st47) && /702/.test(st47) && /allocate|confirm hona baaki|waiting to be confirmed|packing chal rahi/i.test(st47));
 
   const keyWas47 = config.gemini.apiKey;
   config.gemini.apiKey = 'test-key';
@@ -11730,6 +11730,16 @@ async function main() {
     const mC151 = { chatId: 'sim-919000001511', from: '919000001511', body: '', mediaBase64: 'JVBERi0x', mediaMime: 'application/pdf', mediaType: 'document' };
     check('...a customer\'s PDF outside the form is not read for a GSTIN this way', (await require('../src/pipeline/media')._gstFromDoc(customer, mC151, async (x) => x, (en) => en)) === null);
     gst151.readFromImage = realRead151;
+  }
+  // 20 Oct (founder): "bot only show dispatched on almost all order" — the portal's live tracker first.
+  console.log('\n[152] order status from the portal\'s live tracker');
+  {
+    const cl152 = require('../src/core/customerLookup');
+    const hi152 = (en, hi) => hi;
+    const st = (o) => cl152._liveStage(o).stage;
+    check('a delivered order (it still has its dispatch date) is "delivered", not "dispatched"', st({ tracker_status: 'delivered', dispatched_at: '2026-10-19T04:29', workflow_stage: 'delivered', status: 'confirmed' }) === 'delivered' && /deliver ho gaya/.test(cl152._where({ tracker_status: 'delivered', dispatched_at: '2026-10-19T04:29', status: 'confirmed' }, hi152)));
+    check('...packed and billed = dispatch pending, with the bill number', st({ tracker_status: 'packed', invoice_no: 'CT-1', workflow_stage: 'dispatch_pending' }) === 'packed' && /pack ho gaya, bill CT-1 — dispatch baaki/.test(cl152._where({ tracker_status: 'packed', invoice_no: 'CT-1', workflow_stage: 'dispatch_pending' }, hi152)));
+    check('...picking, given to a rider, dispatched and cancelled read as they are', st({ tracker_status: 'pending', workflow_stage: 'pick_pending', do_status: 'confirmed', status: 'Unallocated' }) === 'picking' && st({ tracker_status: 'assigned' }) === 'assigned' && st({ tracker_status: 'dispatched', dispatched_at: '2026-10-20T05:00' }) === 'dispatched' && st({ tracker_status: 'cancelled', status: 'cancelled' }) === 'cancelled');
   }
   console.log(
     failures === 0

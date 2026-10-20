@@ -1891,14 +1891,27 @@ module.exports = {
   // quantity, unit_price. Sales login (the admin one is refused, 10 Oct).
   // `as`: the login it is sent on — the ordering agent's own (founder, 20 Oct:
   // every request showed "By shubhamMaurya", the shared sales login).
-  async requestLossApproval({ dealerId, userId, reason, remarks, lines, as = 'sales' }) {
-    if (isMock()) return { mock: true, request_number: 'MOCK-LOSS-1', status: 'PENDING', as };
-    const body = { dealer_id: Number(dealerId), ...(userId ? { user_id: Number(userId) } : {}), reason: reason || 'Loss Billing detected', remarks: remarks || '', lines };
+  // `orderPayload`: the order itself, as a punch sends it — "Approve & Create
+  // Order" on the portal creates it from this (founder, 20 Oct: ORD-1316 was
+  // approved and nothing was created; the bot's own punch after it was taken
+  // for a new loss).
+  async requestLossApproval({ dealerId, userId, reason, remarks, lines, as = 'sales', orderPayload = null }) {
+    if (isMock()) return { mock: true, request_number: 'MOCK-LOSS-1', status: 'PENDING', as, withPayload: Boolean(orderPayload) };
+    const body = { dealer_id: Number(dealerId), ...(userId ? { user_id: Number(userId) } : {}), reason: reason || 'Loss Billing detected', remarks: remarks || '', lines, ...(orderPayload ? { order_payload: orderPayload } : {}) };
     return api('POST', '/finance/approval-requests', body, false, as || 'sales');
   },
   // Whose login an order goes on (punchIdentity): { as, userId, actorUserId }.
   async identityFor(order) {
     return punchIdentity(order);
+  },
+  // The order exactly as a punch sends it (confirm), for a loss request's order_payload.
+  async confirmPayload(order) {
+    if (isMock()) return { mock: true, lines: (order.lines || []).length };
+    const priced = await discountForPunch(order);
+    const on = await punchIdentity(order);
+    const body = buildConfirmRequest({ ...priced, punchUserId: on.userId });
+    if (on.actorUserId && !body.actor_user_id) body.actor_user_id = Number(on.actorUserId);
+    return body;
   },
   // -> { status: 'PENDING' | 'APPROVED' | 'REJECTED', why } for one request, or null.
   async lossApprovalStatus(requestNumber, as = 'sales') {

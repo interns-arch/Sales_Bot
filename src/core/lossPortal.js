@@ -149,6 +149,8 @@ async function submit(bot, order, opts = {}) {
     if (had) resp = { request_id: had };
   }
   order.lossTriedAt = order.lossTriedAt || Date.now();
+  // The order itself goes with the request, so "Approve & Create Order" creates it.
+  const orderPayload = resp ? null : await portal.confirmPayload(order).catch((e) => (store.log('loss', `${order.id}: order payload not built: ` + String((e && e.message) || e).slice(0, 100)), null));
   for (const field of resp ? [] : PRICE_FIELDS) {
     const lines = linesFor(order, rows, field);
     const sig = JSON.stringify(lines.map((l) => l.unit_price));
@@ -156,12 +158,19 @@ async function submit(bot, order, opts = {}) {
     tried.add(sig);
     try {
       try {
-        resp = await portal.requestLossApproval({ dealerId: Number(pc.buyerId), userId, reason: 'Loss Billing detected', remarks, lines, as });
+        resp = await portal.requestLossApproval({ dealerId: Number(pc.buyerId), userId, reason: 'Loss Billing detected', remarks, lines, as, orderPayload });
       } catch (e) {
+        // The order attached refused as malformed: the request without it, as before.
+        if (orderPayload && e && e.status === 422) {
+          store.log('loss', `${order.id}: the portal would not take the order with the request (422) — sent without it`);
+          resp = await portal.requestLossApproval({ dealerId: Number(pc.buyerId), userId, reason: 'Loss Billing detected', remarks, lines, as });
+          order.lossNoPayload = true;
+          break;
+        }
         // The agent's login not allowed to ask: the sales login, as before.
         if (as === 'sales' || !(e && (e.status === 401 || e.status === 403))) throw e;
         store.log('loss', `${order.id}: ${as} may not raise the request (${e.status}) — sent on the sales login`);
-        resp = await portal.requestLossApproval({ dealerId: Number(pc.buyerId), userId: Number(order.punchUserId || (config.dealerPortal && config.dealerPortal.userId) || 0) || undefined, reason: 'Loss Billing detected', remarks, lines, as: 'sales' });
+        resp = await portal.requestLossApproval({ dealerId: Number(pc.buyerId), userId: Number(order.punchUserId || (config.dealerPortal && config.dealerPortal.userId) || 0) || undefined, reason: 'Loss Billing detected', remarks, lines, as: 'sales', orderPayload });
         order.lossAs = 'sales';
       }
       store.log('loss', `${order.id}: approval request accepted with ${field} prices — ${JSON.stringify(resp).slice(0, 400)}`);
@@ -179,8 +188,9 @@ async function submit(bot, order, opts = {}) {
   const requestNumber = data.request_number || data.requestNumber || data.request_id || resp.request_id || data.id || resp.request_number || null;
   order.status = 'lossPortal';
   order.approvalKind = 'loss';
-  order.lossPortal = { requestNumber, at: Date.now(), lines: rows.map((r) => r.part_no), as: order.lossAs || as };
+  order.lossPortal = { requestNumber, at: Date.now(), lines: rows.map((r) => r.part_no), as: order.lossAs || as, withPayload: Boolean(orderPayload) && !order.lossNoPayload };
   delete order.lossAs;
+  delete order.lossNoPayload;
   store.save();
   require('./approvalLog').record({ kind: 'order', id: order.id, event: 'requested', by: order.requestedBy || 'bot', customer: pc.name || null, detail: `loss billing — dealer portal approval ${requestNumber || ''}`, amount: loss && loss.total ? Math.round(loss.total) : undefined });
   // 3. Prateek Sir is told; the agent hears where it went.
@@ -254,43 +264,37 @@ async function poll(bot) {
       continue;
     }
     if (st.status === 'APPROVED') {
-      let res = null;
-      let why = null;
-      let plain = null;
-      try {
-        res = await require('./orders').confirm(order, { approvedBy: 'Dealer Portal', lossApprovedBy: 'Dealer Portal' });
-      } catch (e) {
-        why = String((e && e.message) || e).slice(0, 200); // for the log only
-        // IN PLAIN WORDS (19 Oct, live: Prateek Sir got the portal's raw
-        // "POST /purchase-orders/confirm -> HTTP 409 {"detail":…" for ORD-1290
-        // and ORD-1294, JYOTI LUBRICANTS — credit control). Credit control:
-        // the customer's own block reasons; anything else: the plain reason.
-        if (/credit control/i.test(String((e && e.message) || ''))) {
-          const reasons = await require('./creditBlock').why(pc.buyerId).catch(() => []);
-          plain = 'the customer is blocked by credit control' + (reasons.length ? ' — ' + reasons.join('; ') : '');
-        } else plain = require('./portalWhy').plainWhy(e).en;
-      }
-      const so = res && (res.soNumber || ((res.placed || [])[0] || {}).soNumber);
-      if (so) {
-        if (order.status === 'lossPortal') order.status = 'confirmed';
-        order.soNumber = order.soNumber || so;
+      // APPROVED: THE PORTAL CREATES THE ORDER ("Approve & Create Order", from
+      // the request's order_payload). The bot finds it — a punch of its own is
+      // always taken for a new loss (20 Oct, ORD-1316) — confirms it and tells
+      // the agent with its order and SO numbers.
+      const portal = require('../integrations/dealerPortal');
+      order.lossPortal.approvedAt = order.lossPortal.approvedAt || Date.now();
+      const made = await portal.punchedAlready(order, (order.lossPortal.at || Date.now()) - 5 * 60 * 1000).catch(() => null);
+      if (made) {
+        order.status = 'confirmed';
+        order.soNumber = order.soNumber || made;
         store.save();
+        await portal.confirmSO(made, order).catch(() => null); // already confirmed by the portal is fine
+        const label = await require('./cartDraft').labelOf([made]).catch(() => 'Order ' + made);
         require('./approvalLog').record({ kind: 'order', id: order.id, event: 'approved', by: 'Dealer Portal (loss billing)', customer: pc.name || null });
-        await tell(bot, order.chatId, `✅ Loss billing approved on the Dealer Portal — ${pc.name || ''} order ${order.id} is placed: SO *${so}*.`, `✅ Dealer Portal pe loss billing approve ho gaya — ${pc.name || ''} ka order ${order.id} place ho gaya: SO *${so}*.`);
-      } else {
-        order.status = 'lossPortal';
-        order.lossPortal.approvedAt = order.lossPortal.approvedAt || Date.now();
-        store.save();
-        store.log('loss', `${order.id}: approved on the portal but not placed: ${why || JSON.stringify(res || {}).slice(0, 120)}`);
-        if (!order.lossPortal.toldStuck) {
-          order.lossPortal.toldStuck = true;
-          store.save();
-          const lb = require('./lossBilling');
-          for (const p of Object.keys(lb.approvers())) await bot.transport.sendText(p, `⚠️ ${order.id} (${pc.name || ''}) — loss billing approved on the portal (${order.lossPortal.requestNumber}), but the bot could not punch it: ${plain || 'no order number came back'}. Please punch it on the portal once that is cleared.`).catch(() => {});
-        }
+        store.log('loss', `${order.id}: approved on the portal — the portal created ${label}`);
+        await tell(bot, order.chatId, `✅ Loss billing approved on the Dealer Portal — ${pc.name || ''} order ${order.id} is placed: ${label}.`, `✅ Dealer Portal pe loss billing approve ho gaya — ${pc.name || ''} ka order ${order.id} place ho gaya: ${label}.`);
+        moved++;
         continue;
       }
-      moved++;
+      // Not there yet: given half an hour (when the order went with the
+      // request); then the approvers and the agent are told plainly.
+      store.save();
+      if (order.lossPortal.withPayload && Date.now() - order.lossPortal.approvedAt < 30 * 60 * 1000) continue;
+      if (!order.lossPortal.toldStuck) {
+        order.lossPortal.toldStuck = true;
+        store.save();
+        const lb = require('./lossBilling');
+        for (const p of Object.keys(lb.approvers())) await bot.transport.sendText(p, `⚠️ ${order.id} (${pc.name || ''}) — loss billing is approved on the portal (${order.lossPortal.requestNumber}), but no order was created from it. Please create the order on the Dealer Portal.`).catch(() => {});
+        await tell(bot, order.chatId, `${order.id} (${pc.name || ''}): loss billing is approved on the Dealer Portal, but the order is not created there yet — Prateek Sir has been told.`, `${order.id} (${pc.name || ''}): Dealer Portal pe loss billing approve ho gaya, par order abhi wahan bana nahi — Prateek Sir ko bata diya hai.`);
+      }
+      continue;
     }
   }
   return moved;

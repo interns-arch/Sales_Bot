@@ -6987,9 +6987,16 @@ async function main() {
             check('loss billing: the portal\'s own loss lines go to POST /finance/approval-requests for that customer', sentP === 1 && asked76[0] && asked76[0].dealerId === 7601 && asked76[0].lines[0].part_no === 'LOSS-76' && asked76[0].lines[0].unit_price === 880 && lpo.status === 'lossPortal', JSON.stringify(asked76));
             check('...Prateek Sir is only told (no OK asked)', /sent to the Dealer Portal for approval/.test(prP) && /APR-76/.test(prP) && !/OK ORD-7610/.test(prP), prP);
             check('...whoever placed it hears where it went', /Dealer Portal/.test(customer.lossSaid(lpo, (en) => en)));
+            check('the request carries the order itself (order_payload), so the portal can create it', asked76[0] && asked76[0].orderPayload && asked76[0].orderPayload.mock === true, JSON.stringify(asked76[0] && asked76[0].orderPayload));
             st76 = 'APPROVED';
+            const realMade76 = portal.punchedAlready;
+            let n76p = 0;
+            portal.punchedAlready = async () => (++n76p === 1 ? null : '7610');
             await lp76.poll(customer);
-            check('approved on the portal: it is punched and the order number told', lpo.soNumber === 'SO-LP76' && lpo.status === 'confirmed' && /SO-LP76/.test(toNum76('919000007601')));
+            check('approved, the order not on the portal yet: waited for, never punched by the bot', lpo.status === 'lossPortal' && !lpo.soNumber && n76 === 1);
+            await lp76.poll(customer);
+            portal.punchedAlready = realMade76;
+            check('...then the order the portal created is taken, and the agent told with its numbers', lpo.soNumber === '7610' && lpo.status === 'confirmed' && /loss billing approve ho gaya|Loss billing approved/i.test(toNum76('919000007601')) && /Order 7610/.test(toNum76('919000007601')), toNum76('919000007601'));
             // 19 Oct (founder): credit control is checked BEFORE the loss request
             // goes; a customer the punch would be refused for is held, not sent.
             {

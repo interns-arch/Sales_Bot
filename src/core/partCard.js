@@ -160,4 +160,4 @@ function sheetAfterReply(bot, chatId, lines, caption) {
   return true;
 }
 
-module.exports = { vendorCode, render, row, sheetRows, excel, sheetAfterReply, nameOf, BLOCKS_UP_TO };
+module.exports = { vendorCode, placeName, render, row, sheetRows, excel, sheetAfterReply, nameOf, BLOCKS_UP_TO };

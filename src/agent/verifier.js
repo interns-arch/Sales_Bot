@@ -30,7 +30,12 @@ function earlier(chatId, n = 12) {
 }
 
 // Our office, website and social links — true whatever the tools returned.
-const businessFacts = () => 'Approved business facts: ' + require('./prompt').OFFICE;
+const businessFacts = () =>
+  'Approved business facts: ' +
+  require('./prompt').OFFICE +
+  // A vendor is named only by its CT_ code (founder, 20 Oct): "CT_MSP" in a
+  // stock line is correct, and a vendor's real name must never replace it.
+  '\nVendor codes: stock at a vendor is shown as CT_ plus the initials of its name (e.g. CT_MSP). A CT_ code is correct and approved; never replace it with, or add, a vendor\'s real name.';
 
 const SYSTEM = [
   'You check one WhatsApp reply written by the Cartrends sales assistant, BEFORE it is sent.',

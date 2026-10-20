@@ -322,7 +322,7 @@ const partDetails = tool(
         l.stockTotal = dealers.filter((d) => Number(d.dealerId) === home).reduce((s, d) => s + (Number(d.qty) || 0), 0);
         // Every other place with stock; a vendor's name is shown only as its
         // CT_ code (core/partCard.vendorCode — founder, 20 Oct).
-        l.otherBranches = dealers.filter((d) => Number(d.dealerId) !== home && Number(d.qty) > 0).map((d) => ({ name: d.name, qty: Number(d.qty), tatDays: null }));
+        l.otherBranches = dealers.filter((d) => Number(d.dealerId) !== home && Number(d.qty) > 0).map((d) => ({ name: require('../../core/partCard').placeName(d.name), qty: Number(d.qty), tatDays: null })); // the CT_ code, never a vendor's name
         l.qtyMissing = true;
       }),
     );

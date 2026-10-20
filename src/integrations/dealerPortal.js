@@ -2625,7 +2625,8 @@ module.exports = {
       // part is not available on home branch then it will show that the part
       // is available at different branch") — core/partCard.
       out.otherBranchQty = numOrNull(row.other_branch_qty);
-      out.otherBranches = row.other_branches || [];
+      // A vendor only by its CT_ code, never its name (core/partCard.placeName — founder, 20 Oct).
+      out.otherBranches = (row.other_branches || []).map((x) => (x && typeof x === 'object' ? { ...x, name: require('../core/partCard').placeName(x.name || x.dealer_name), ...(x.dealer_name ? { dealer_name: require('../core/partCard').placeName(x.dealer_name) } : {}) } : x));
       out.tatDays = allocations.length ? numOrNull(allocations[0].tat_days) : null;
       out.commercial = true;
       return out;

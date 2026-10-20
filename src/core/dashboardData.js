@@ -597,16 +597,11 @@ async function portalOrders(list) {
       o.status = 'cancelled on portal';
       o.note = o.note || 'cancelled on the portal after the punch (portal order ' + id + ')';
     }
-    // Where it stands, in one word the team uses.
-    o.portalStage = p.dispatched_at || /dispatch|deliver/i.test(p.tracker_status || '')
-      ? 'dispatched'
-      : p.invoice_no || /invoiced|done|complete/i.test(p.invoice_status || '')
-        ? 'invoiced'
-        : p.is_closed
-          ? 'closed'
-          : p.status
-            ? String(p.status).toLowerCase()
-            : null;
+    // Where it stands, from the portal's live tracker (founder, 20 Oct: the
+    // dashboard showed "dispatched" for delivered orders — the dispatch date
+    // alone was read; core/customerLookup.liveStage, the same as the bot says).
+    const live = require('./customerLookup')._liveStage(p);
+    o.portalStage = { delivered: 'delivered', dispatched: 'dispatched', assigned: 'out for delivery', packed: 'packed', picking: 'picking', cancelled: 'cancelled', returned: 'returned', waiting: p.status ? String(p.status).toLowerCase() : 'waiting' }[live.stage] || live.stage;
   });
 }
 

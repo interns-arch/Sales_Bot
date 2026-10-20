@@ -125,7 +125,7 @@ const Money = ({ v }) => <span className="whitespace-nowrap tabular-nums">{rs(v)
 const B = ({ children }) => <span className="font-medium">{children || '—'}</span>;
 export function Portal({ s, sub }) {
   if (!s) return <Dash />;
-  const v = /^(on portal|invoiced|dispatched|approved|allocated|closed)$/i.test(s) ? 'ok' : /not found|refused|rejected|inactive|cancel/i.test(s) ? 'bad' : /pending|waiting|not on portal yet/i.test(s) ? 'wait' : 'info';
+  const v = /^(on portal|invoiced|dispatched|delivered|approved|allocated|closed)$/i.test(s) ? 'ok' : /not found|refused|rejected|inactive|cancel/i.test(s) ? 'bad' : /pending|waiting|not on portal yet/i.test(s) ? 'wait' : 'info';
   return (
     <>
       <Badge variant={v}>{s}</Badge>

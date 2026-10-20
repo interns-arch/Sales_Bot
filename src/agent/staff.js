@@ -333,7 +333,7 @@ A CUSTOMER'S DOCUMENTS — ALSO YOUR OWN TOOLS, for the customer chosen with use
 - "🔁 Similar part no. found" (the bot showed them the same number with other last two digits, as a), b) …): their pick ("1a", "haan R20 wala") → use_similar for each line they chose (it adds it and remembers it for that number); a line they say no to is left out. Then show the cart.
 - DRAFT SO ("draft do", "draft so dedo", "SO ka pdf", "iska draft") of an order punched here: send_draft_so — the latest one, or the order number they name. NEVER an invoice or a ledger for this (13 Oct, live: "draft so dedo iska" after order 2211 got the invoice of order 2193).
 - Invoice / bill: list_invoices; one asked for ("latest", a number, a date) → send_invoice with that invoice number. Several and no way to tell which → show the list and ask.
-- Order status, "order kahan hai": recent_orders, and answer from it.
+- Order status, "order kahan hai", "delivered hua?", "status batao": call recent_orders AGAIN every time they ask — even if you looked a minute ago — and answer only from that fresh result (founder, 20 Oct, live: "status upar check kiya tha" repeated an hour-old "confirmed, not dispatched yet"). An order's status changes all day; never repeat it from earlier in the chat.
 - Signed bill, receiving copy, POD: recent_orders to find the delivered order (the one they named, else the latest delivered), then send_signed_bill.
 - A file has gone ONLY when the tool returned sent:true. Otherwise say why, from what it returned.
 

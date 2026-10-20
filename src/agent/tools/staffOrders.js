@@ -660,7 +660,7 @@ const recentOrders = tool(
     const facts = await require('../../core/customerLookup').orderListFacts(row).catch(() => null);
     return JSON.stringify(facts || { orders: [], why: 'the orders could not be read just now' });
   },
-  { name: 'recent_orders', description: 'The chosen customer\'s recent orders on the dealer portal: order number, date, status, invoice, dispatch. For "order kahan hai", order status, and to pick the order for a signed bill.', schema: z.object({}) },
+  { name: 'recent_orders', description: 'The chosen customer\'s recent orders on the dealer portal, read LIVE: order number, date, stage (delivered, dispatched, packed, picking, cancelled), invoice, dispatch date. Call it every time they ask for a status — never answer a status from earlier in the chat. Also to pick the order for a signed bill.', schema: z.object({}) },
 );
 
 const sendSignedBill = tool(

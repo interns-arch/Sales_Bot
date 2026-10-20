@@ -60,15 +60,16 @@ function lineFor(stage, s, extra = {}) {
 // To the customer: text inside 24 hours, otherwise the template carrying it. -> true when sent.
 async function tellCustomer(bot, phone, so, stage, s, extra) {
   if (!bot || !bot.transport || !phone) return false;
+  const label = `Order ${so}${extra && extra.odoo ? ' · SO ' + extra.odoo : ''}`; // both numbers (founder, 20 Oct)
   const line = lineFor(stage, s, extra);
   const esc = require('./escalation');
   try {
     if (esc.windowOpen && esc.windowOpen(phone)) {
-      const text = (stage === 'dispatched' ? '🚚 ' : '✅ ') + `Aapka order SO ${so} ${line}.`;
+      const text = (stage === 'dispatched' ? '🚚 ' : '✅ ') + `Aapka ${label} ${line}.`;
       await bot.transport.sendText(phone, text);
     } else if (bot.transport.sendTemplate) {
       await bot.transport.sendTemplate(phone, (process.env.ESCALATION_TEMPLATE || 'order_update').trim(), 'en', [
-        { type: 'body', parameters: [{ type: 'text', text: 'SO ' + so }, { type: 'text', text: line.slice(0, 900) }] },
+        { type: 'body', parameters: [{ type: 'text', text: label.slice(0, 60) }, { type: 'text', text: line.slice(0, 900) }] },
       ]);
     } else return false;
     store.log('order-updates', `SO ${so}: ${stage} told to +${phone}`);
@@ -92,7 +93,7 @@ async function runOnce(bot) {
         if (!o) continue;
         const s = liveStage(o);
         const was = seen.get(so);
-        const rec = { ...(was || {}), stage: s.stage, at: Date.now(), orderId: order.id, agent: order.punchedBy && isAgent(order.punchedBy) ? order.punchedBy : (was && was.agent) || null, customer: (order.portalCustomer && order.portalCustomer.name) || '', invoiceNo: s.invoiceNo || null, on: s.on || null, sent: (was && was.sent) || {} };
+        const rec = { ...(was || {}), stage: s.stage, at: Date.now(), orderId: order.id, agent: order.punchedBy && isAgent(order.punchedBy) ? order.punchedBy : (was && was.agent) || null, customer: (order.portalCustomer && order.portalCustomer.name) || '', invoiceNo: s.invoiceNo || null, on: s.on || null, odoo: o.odoo_so_name || (was && was.odoo) || null, sent: (was && was.sent) || {} };
         if (!was) {
           // First sight: noted only — nothing already delivered is announced.
           rec.firstSeen = Date.now();
@@ -102,14 +103,14 @@ async function runOnce(bot) {
         if (was.stage !== s.stage) rec.changedAt = Date.now();
         const phone = phoneOfCustomer(order);
         if (s.stage === 'delivered' && !rec.sent.delivered) {
-          if (await tellCustomer(bot, phone, so, 'delivered', s)) {
+          if (await tellCustomer(bot, phone, so, 'delivered', s, { odoo: o.odoo_so_name || null })) {
             rec.sent.delivered = Date.now();
             rec.sent.dispatched = rec.sent.dispatched || Date.now(); // one message, not two
             told++;
           }
         } else if (s.stage === 'dispatched' && !rec.sent.dispatched) {
           const disp = await portal.dispatchFor(so, config.dealerPortal.sourceBranchDealerId || null).catch(() => null);
-          if (await tellCustomer(bot, phone, so, 'dispatched', s, { transporter: (disp && disp.transporter) || null })) {
+          if (await tellCustomer(bot, phone, so, 'dispatched', s, { transporter: (disp && disp.transporter) || null, odoo: o.odoo_so_name || null })) {
             rec.sent.dispatched = Date.now();
             told++;
           }
@@ -134,8 +135,8 @@ function summaryFor(agentPhone) {
   const who = (require('./staffDirectory').whoIsSync(agentPhone) || {}).name || '';
   const lines = [
     `📦 *Aaj ke order updates${who ? ' — ' + who.split(/\s+/)[0] + ' ji' : ''}*`,
-    ...today.map(([so, r]) => `• ${r.customer || 'Customer'} — SO ${so} ${r.stage === 'delivered' ? 'deliver ✅' : 'dispatch 🚚'}`),
-    ...(waiting.length ? ['', '*Pack hai, dispatch baaki:*', ...waiting.map(([so, r]) => `• ${r.customer || 'Customer'} — SO ${so}${r.invoiceNo ? ' (bill ' + r.invoiceNo + ')' : ''}`)] : []),
+    ...today.map(([so, r]) => `• ${r.customer || 'Customer'} — Order ${so}${r.odoo ? ' · SO ' + r.odoo : ''} ${r.stage === 'delivered' ? 'deliver ✅' : 'dispatch 🚚'}`),
+    ...(waiting.length ? ['', '*Pack hai, dispatch baaki:*', ...waiting.map(([so, r]) => `• ${r.customer || 'Customer'} — Order ${so}${r.odoo ? ' · SO ' + r.odoo : ''}${r.invoiceNo ? ' (bill ' + r.invoiceNo + ')' : ''}`)] : []),
   ];
   return lines.join('\n');
 }

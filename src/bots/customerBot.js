@@ -637,7 +637,8 @@ class CustomerBot {
           }
         }
         const t = lang.for(item.chatId);
-        await pq.say(bot, item, d.customer ? `✅ Aapka order confirm ho gaya — SO ${(item.data.all || d.ids || []).join(', ')}. Allocation shuru.` : `✅ SO ${(item.data.all || d.ids || []).join(', ')} confirm ho gaya${d.who ? ' — ' + d.who : ''}. Allocation shuru.`);
+        const lbl = await require('../core/cartDraft').labelOf(item.data.all || d.ids || []);
+        await pq.say(bot, item, d.customer ? `✅ Aapka order confirm ho gaya — ${lbl}. Allocation shuru.` : `✅ ${lbl} confirm ho gaya${d.who ? ' — ' + d.who : ''}. Allocation shuru.`);
         await require('../core/soReview')._sendPdfs(bot, item.chatId, { orderIds: item.data.all || d.ids || [], customerName: d.who || '' }, t, 'confirmed').catch(() => 0);
       });
       // CANCEL SO: one already cancelled on the portal counts.

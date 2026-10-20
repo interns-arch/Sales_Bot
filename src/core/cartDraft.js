@@ -108,6 +108,21 @@ function no(chatId) {
   return s.round;
 }
 
+// THE ORDER AND ITS SO NUMBER, BOTH (founder, 20 Oct: "bot send only order id
+// not so id to agent" — "SO 2607" was the portal's order id; the SO number is
+// Odoo's, 237334, the one on the bill and the SO print).
+// -> "Order 2607 · SO 237334" (or "Order 2607" while Odoo has none yet).
+async function labelOf(ids) {
+  const portal = require('../integrations/dealerPortal');
+  const out = [];
+  for (const id of [].concat(ids || []).filter(Boolean)) {
+    const o = await portal.order(id).catch(() => null);
+    const odoo = o && o.odoo_so_name ? String(o.odoo_so_name) : null;
+    out.push(`Order ${id}${odoo ? ' · SO ' + odoo : ''}`);
+  }
+  return out.join(', ');
+}
+
 // AFTER "HAAN": the punched SO is confirmed at once (allocation starts) and
 // the confirmed SO PDF follows the reply. -> { confirmed, formSays }. One that
 // will not confirm stays open for "haan" (core/soReview); a customer is told
@@ -128,7 +143,7 @@ async function afterPunch(bot, chatId, order, orderNumber, { who = '', customer 
     }
   }
   clear(chatId);
-  const so = ids.join(', ');
+  const so = await labelOf(ids);
   // A rate the portal did not keep as the draft showed: the agent is told, never the customer.
   const warn = !customer && checked.mismatch.length ? '\n\n⚠️ Portal ne rate draft se alag rakha:\n' + checked.mismatch.map((m) => `${m.partNo}: draft ₹${m.agreed} → SO ₹${m.punched}`).join('\n') + '\nAdmin ko bata diya hai.' : '';
   if (ids.length && done.length === ids.length) {
@@ -136,14 +151,14 @@ async function afterPunch(bot, chatId, order, orderNumber, { who = '', customer 
       const t = require('./lang').for(chatId);
       bot.afterReply(chatId, () => soReview._sendPdfs(bot, chatId, { orderIds: done, customerName: who }, t, 'confirmed').catch(() => 0));
     }
-    return { confirmed: true, rates: checked.rates, mismatch: checked.mismatch, formSays: (customer ? `✅ Aapka order punch aur confirm ho gaya — SO ${so}. Allocation shuru, dispatch jaldi.` : `✅ Order punch aur confirm ho gaya — SO ${so}, ${who}. Allocation shuru.`) + warn };
+    return { confirmed: true, rates: checked.rates, mismatch: checked.mismatch, formSays: (customer ? `✅ Aapka order punch aur confirm ho gaya — ${so}. Allocation shuru, dispatch jaldi.` : `✅ Order punch aur confirm ho gaya — ${so}, ${who}. Allocation shuru.`) + warn };
   }
   // Not confirmed: queued, tried again by itself, and the result comes here
   // (core/portalQueue — it tells the admins if the portal will not take it).
   const left = ids.filter((id) => !done.includes(id));
-  require('./portalQueue').add({ kind: 'confirmSO', key: 'confirm:' + left.join(','), chatId, label: 'SO ' + left.join(', '), data: { ids: left, all: ids, who, customer, name: who || null } });
-  if (customer) return { confirmed: false, rates: checked.rates, mismatch: checked.mismatch, formSays: `✅ Aapka order punch ho gaya — SO ${so}. Confirm hote hi yahin bata dunga.` };
-  return { confirmed: false, rates: checked.rates, mismatch: checked.mismatch, formSays: `Order punch ho gaya — SO ${so}, ${who}. Confirm abhi nahi hua — main khud dobara try kar raha hun, ho jaate hi yahin bataunga.` + warn };
+  require('./portalQueue').add({ kind: 'confirmSO', key: 'confirm:' + left.join(','), chatId, label: 'Order ' + left.join(', '), data: { ids: left, all: ids, who, customer, name: who || null } });
+  if (customer) return { confirmed: false, rates: checked.rates, mismatch: checked.mismatch, formSays: `✅ Aapka order punch ho gaya — ${so}. Confirm hote hi yahin bata dunga.` };
+  return { confirmed: false, rates: checked.rates, mismatch: checked.mismatch, formSays: `Order punch ho gaya — ${so}, ${who}. Confirm abhi nahi hua — main khud dobara try kar raha hun, ho jaate hi yahin bataunga.` + warn };
 }
 
 // THE RATES THE PORTAL REALLY PUNCHED, read back from the SO, against the
@@ -184,4 +199,4 @@ const TEXT = {
   cancelledCustomer: '❌ Cart cancel kar diya — koi order punch nahi hua. Kuch aur chahiye to part number bhejiye.',
 };
 
-module.exports = { send, seen, shown, get, clear, no, afterPunch, hashOf, linesOf, TEXT };
+module.exports = { labelOf, send, seen, shown, get, clear, no, afterPunch, hashOf, linesOf, TEXT };

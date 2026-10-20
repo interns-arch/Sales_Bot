@@ -11749,7 +11749,7 @@ async function main() {
     const order153 = { id: 'ORD-153', chatId: 'sim-' + AG153, soNumber: '15301', status: 'confirmed', createdAt: new Date().toISOString(), punchedBy: AG153, portalCustomer: { name: 'Lucky Auto', phone: '9000001531' }, lines: [] };
     store.orders().push(order153);
     store.save();
-    let live153 = { order_id: 15301, tracker_status: 'packed', workflow_stage: 'dispatch_pending', invoice_no: 'CT-153', status: 'confirmed' };
+    let live153 = { order_id: 15301, odoo_so_name: '237999', tracker_status: 'packed', workflow_stage: 'dispatch_pending', invoice_no: 'CT-153', status: 'confirmed' };
     const realOrder153 = portal.order;
     const realDisp153 = portal.dispatchFor;
     portal.order = async (id) => (String(id) === '15301' ? live153 : null);
@@ -11761,15 +11761,15 @@ async function main() {
       check('an order seen for the first time is only noted — nothing sent', out153.length === 0 && ou153._seen.get('15301').stage === 'packed');
       live153 = { ...live153, tracker_status: 'dispatched', workflow_stage: 'dispatched', dispatched_at: new Date().toISOString() };
       await ou153.runOnce(bot153);
-      check('dispatched: the customer is told once, as the order_update template outside 24 hours, with bill and transporter', out153.length === 1 && out153[0].to === '919000001531' && out153[0].template === 'order_update' && out153[0].params[0] === 'SO 15301' && /dispatch ho gaya/.test(out153[0].params[1]) && /CT-153/.test(out153[0].params[1]) && /Speed Logistics/.test(out153[0].params[1]) && !/\n/.test(out153[0].params[1]), JSON.stringify(out153));
+      check('dispatched: the customer is told once, as the order_update template outside 24 hours, with bill and transporter', out153.length === 1 && out153[0].to === '919000001531' && out153[0].template === 'order_update' && out153[0].params[0] === 'Order 15301 · SO 237999' && /dispatch ho gaya/.test(out153[0].params[1]) && /CT-153/.test(out153[0].params[1]) && /Speed Logistics/.test(out153[0].params[1]) && !/\n/.test(out153[0].params[1]), JSON.stringify(out153));
       await ou153.runOnce(bot153);
       check('...and never twice', out153.length === 1);
       require('../src/core/escalation').noteInbound('919000001531');
       live153 = { ...live153, tracker_status: 'delivered', workflow_stage: 'delivered' };
       await ou153.runOnce(bot153);
-      check('delivered: told once — inside their 24 hours as a plain text', out153.length === 2 && !out153[1].template && /SO 15301 deliver ho gaya/.test(out153[1].text || ''), JSON.stringify(out153[1]));
+      check('delivered: told once — inside their 24 hours as a plain text', out153.length === 2 && !out153[1].template && /Order 15301 · SO 237999 deliver ho gaya/.test(out153[1].text || ''), JSON.stringify(out153[1]));
       const sum153 = ou153.summaryFor(AG153);
-      check('the agent\'s 6 pm summary lists today\'s delivered order', /Aaj ke order updates/.test(sum153 || '') && /Lucky Auto — SO 15301 deliver/.test(sum153 || ''), sum153);
+      check('the agent\'s 6 pm summary lists today\'s delivered order', /Aaj ke order updates/.test(sum153 || '') && /Lucky Auto — Order 15301 · SO 237999 deliver/.test(sum153 || ''), sum153);
     } finally {
       portal.order = realOrder153;
       portal.dispatchFor = realDisp153;

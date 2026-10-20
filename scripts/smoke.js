@@ -11837,14 +11837,24 @@ async function main() {
     customer.transport.outbox.length = 0;
     try {
       await lp156.submit(customer, o156, { refusal: refusal156(), skipCredit: true });
-      check('only the loss part goes for approval, and the order it creates holds only that part', asked156[0] && asked156[0].lines.length === 1 && asked156[0].lines[0].part_no === '18213M68P01' && asked156[0].orderPayload.lines.join() === '18213M68P01', JSON.stringify(asked156[0] && { lines: asked156[0].lines.map((l) => l.part_no), payload: asked156[0].orderPayload }));
+      check('the request carries every part (loss and normal) and the whole order, as the portal itself sends it', asked156[0] && asked156[0].lines.map((l) => l.part_no).join() === '18213M68P01,18213M68PB1,57611M71P00' && asked156[0].orderPayload.lines.join() === '18213M68P01,18213M68PB1,57611M71P00', JSON.stringify(asked156[0] && { lines: asked156[0].lines.map((l) => l.part_no), payload: asked156[0].orderPayload }));
       portal.lossApprovalStatus = async (req) => ({ status: 'APPROVED' });
-      portal.punchedAlready = async (o) => (o.lines.length === 1 && o.lines[0].partNo === '18213M68P01' ? '2653' : null);
+      portal.punchedAlready = async (o) => (o.lines.length === 3 ? '2660' : null);
       portal.confirm = async (o) => (punched156.push(o.lines.map((l) => l.partNo).join(',')), { soNumber: '2701' });
       await lp156.poll(customer);
       const said156 = customer.transport.outbox.map((x) => x.text || '').join(' | ');
-      check('approved: the portal\'s loss order is taken and the other parts punched as one order', o156.status === 'confirmed' && o156.soNumber === '2653,2701' && punched156.join() === '18213M68PB1,57611M71P00', JSON.stringify({ st: o156.status, so: o156.soNumber, punched: punched156 }));
-      check('...the agent hears both orders', /Order 2653/.test(said156) && /Order 2701/.test(said156) && /loss billing/i.test(said156), said156.slice(0, 400));
+      check('approved: ONE order with every part (the portal made it) — nothing punched separately', o156.status === 'confirmed' && o156.soNumber === '2660' && punched156.length === 0, JSON.stringify({ st: o156.status, so: o156.soNumber, punched: punched156 }));
+      check('...the agent hears the one order with its number', /Order 2660/.test(said156) && /ek hi order|every part/i.test(said156), said156.slice(0, 400));
+      // An older request (loss part only): the portal's loss order, then the rest punched.
+      const old156 = mk156('ORD-156O');
+      store.orders().push(old156);
+      old156.status = 'lossPortal';
+      old156.lossPortal = { requestNumber: 'REQ-156O', at: Date.now() - 60000, lines: ['18213M68P01'], as: 'sales' };
+      portal.punchedAlready = async (o) => (o.lines.length === 1 ? '2653' : null);
+      await lp156.poll(customer);
+      check('an older request (loss part only): its loss order taken, the other parts punched', old156.soNumber === '2653,2701' && punched156.join() === '18213M68PB1,57611M71P00', JSON.stringify({ so: old156.soNumber, punched: punched156 }));
+      store.orders().splice(store.orders().indexOf(old156), 1);
+      punched156.length = 0;
       // Rejected: the whole order.
       await lp156.submit(customer, r156, { refusal: refusal156(), skipCredit: true });
       portal.lossApprovalStatus = async () => ({ status: 'REJECTED', why: 'price too low' });

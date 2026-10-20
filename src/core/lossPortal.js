@@ -106,6 +106,34 @@ function splitLoss(order, lossParts) {
   };
 }
 
+// THE WHOLE ORDER IN ONE REQUEST, AS THE PORTAL ITSELF DOES (founder, 20 Oct:
+// "in dealer portal order punched under one order id where it has loss
+// billing part + part with no loss billing"). The portal's own punch screen
+// sends every part of the order as the request's lines — one per warehouse
+// allocation: part_no, part_name, quantity, unit_price, mrp, vendor_id — and
+// the complete order as order_payload; "Approve & Create Order" then creates
+// ONE order with all of them. The loss lines keep the portal's own loss
+// prices; the other parts are added here from their allocations.
+function otherLines(order, lossParts) {
+  const round2 = (v) => Math.round(Number(v) * 100) / 100;
+  return splitLoss(order, lossParts).rest.flatMap((l) => {
+    const raw = l._raw || {};
+    const name = String(raw.part_name || l.partName || l.name || l.partNo).split('|')[0].trim().slice(0, 200);
+    const allocs = (raw.allocations || raw.dealers || []).filter((a) => Number(a.qty) > 0);
+    if (allocs.length) {
+      return allocs.map((a) => ({
+        part_no: l.partNo || l.item,
+        part_name: name,
+        quantity: Number(a.qty),
+        unit_price: round2(Number(a.price) || Number(l.rate) || 0),
+        ...(Number(a.mrp || l.mrp) > 0 ? { mrp: Number(a.mrp || l.mrp) } : {}),
+        ...(Number(a.dealer_id) > 0 ? { vendor_id: Number(a.dealer_id) } : {}),
+      }));
+    }
+    return [{ part_no: l.partNo || l.item, part_name: name, quantity: Math.min(Number(l.qty) || 0, Number(l.available) || Number(l.qty) || 0) || 1, unit_price: round2(Number(l.rate) || 0), ...(Number(l.mrp) > 0 ? { mrp: Number(l.mrp) } : {}) }];
+  });
+}
+
 // -> { sent: true, requestNumber } | { placed: true, res } | { sent: false, why }
 async function submit(bot, order, opts = {}) {
   if (String(process.env.LOSS_PORTAL || 'true').toLowerCase() === 'false') return { sent: false, why: 'switched off' };
@@ -167,9 +195,9 @@ async function submit(bot, order, opts = {}) {
   }
   order.lossTriedAt = order.lossTriedAt || Date.now();
   // The order itself goes with the request, so "Approve & Create Order" creates it.
-  const orderPayload = resp ? null : await portal.confirmPayload({ ...order, lines: splitLoss(order, rows.map((r) => r.part_no)).loss }).catch((e) => (store.log('loss', `${order.id}: order payload not built: ` + String((e && e.message) || e).slice(0, 100)), null));
+  const orderPayload = resp ? null : await portal.confirmPayload(order).catch((e) => (store.log('loss', `${order.id}: order payload not built: ` + String((e && e.message) || e).slice(0, 100)), null));
   for (const field of resp ? [] : PRICE_FIELDS) {
-    const lines = linesFor(order, rows, field);
+    const lines = [...linesFor(order, rows, field), ...otherLines(order, rows.map((r) => r.part_no))];
     const sig = JSON.stringify(lines.map((l) => l.unit_price));
     if (tried.has(sig)) continue;
     tried.add(sig);
@@ -291,7 +319,19 @@ async function poll(bot) {
       order.lossPortal.approvedAt = order.lossPortal.approvedAt || Date.now();
       const parts = splitLoss(order, order.lossPortal.lines);
       // The order the portal created holds the loss part(s): matched on those.
-      const made = order.lossPortal.lossOrder || (await portal.punchedAlready({ ...order, lines: parts.loss }, (order.lossPortal.at || Date.now()) - 5 * 60 * 1000).catch(() => null));
+      const since = (order.lossPortal.at || Date.now()) - 5 * 60 * 1000;
+      // One order with every part (the request carried them all), as the portal makes it.
+      if (!order.lossPortal.lossOrder && parts.rest.length) {
+        const whole = await portal.punchedAlready(order, since).catch(() => null);
+        if (whole) {
+          order.lossPortal.lossOrder = whole;
+          order.lossPortal.restOrder = 'in ' + whole; // nothing left to punch
+          store.save();
+          await portal.confirmSO(whole, order).catch(() => null);
+          store.log('loss', `${order.id}: approved — the portal created order ${whole} with every part`);
+        }
+      }
+      const made = order.lossPortal.lossOrder || (await portal.punchedAlready({ ...order, lines: parts.loss }, since).catch(() => null));
       if (made) {
         if (!order.lossPortal.lossOrder) {
           order.lossPortal.lossOrder = made;
@@ -324,17 +364,19 @@ async function poll(bot) {
             continue;
           }
         }
+        if (String(restSo || '').startsWith('in ')) restSo = null; // all in one order
         order.status = 'confirmed';
         order.soNumber = [made, restSo].filter(Boolean).join(',');
         store.save();
         const lossLabel = await require('./cartDraft').labelOf([made]).catch(() => 'Order ' + made);
         const restLabel = restSo ? await require('./cartDraft').labelOf([restSo]).catch(() => 'Order ' + restSo) : null;
+        const oneOrder = !restSo && parts.rest.length > 0;
         require('./approvalLog').record({ kind: 'order', id: order.id, event: 'approved', by: 'Dealer Portal (loss billing)', customer: pc.name || null });
         await tell(
           bot,
           order.chatId,
-          `✅ Loss billing approved on the Dealer Portal — ${pc.name || ''} order placed:\n• ${lossLabel} (loss billing part)${restLabel ? '\n• ' + restLabel + ' (the other ' + parts.rest.length + ' part' + (parts.rest.length === 1 ? '' : 's') + ')' : ''}`,
-          `✅ Dealer Portal pe loss billing approve ho gaya — ${pc.name || ''} ka order place ho gaya:\n• ${lossLabel} (loss billing wala part)${restLabel ? '\n• ' + restLabel + ' (baaki ' + parts.rest.length + ' part)' : ''}`,
+          oneOrder ? `✅ Loss billing approved on the Dealer Portal — ${pc.name || ''} order placed with every part: ${lossLabel}.` : `✅ Loss billing approved on the Dealer Portal — ${pc.name || ''} order placed:\n• ${lossLabel} (loss billing part)${restLabel ? '\n• ' + restLabel + ' (the other ' + parts.rest.length + ' part' + (parts.rest.length === 1 ? '' : 's') + ')' : ''}`,
+          oneOrder ? `✅ Dealer Portal pe loss billing approve ho gaya — ${pc.name || ''} ka poora order (saare parts) ek hi order mein place ho gaya: ${lossLabel}.` : `✅ Dealer Portal pe loss billing approve ho gaya — ${pc.name || ''} ka order place ho gaya:\n• ${lossLabel} (loss billing wala part)${restLabel ? '\n• ' + restLabel + ' (baaki ' + parts.rest.length + ' part)' : ''}`,
         );
         moved++;
         continue;

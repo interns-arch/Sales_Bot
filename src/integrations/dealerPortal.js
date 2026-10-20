@@ -2182,7 +2182,10 @@ module.exports = {
       .sort()
       .join('|');
     if (!want) return null;
-    const rows = await this.recentOrders(name, { limit: 10 });
+    // The list is not newest-first (20 Oct: order 2653 came only within 40).
+    const rows = await this.recentOrders(name, { limit: 50 });
+    // Matched on the same parts since the first try (an order holding only some
+    // of them is not this one).
     const hit = rows.find((r) => {
       const at = Date.parse(String(r.order_date || '').replace(/(\.\d{3})\d*$/, '$1') + '+05:30'); // the portal's times are IST, with no zone
       if (!(at >= sinceMs - 2 * 60 * 1000)) return false;

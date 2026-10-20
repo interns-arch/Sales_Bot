@@ -89,6 +89,23 @@ function linesFor(order, rows, field) {
   });
 }
 
+// ONLY THE LOSS PART(S) GO FOR APPROVAL; THE REST WAITS (founder, 20 Oct: "if
+// one part are in loss billing then send only that part and after the approval
+// bot punch all other remaining part with loss billing order — if loss billing
+// rejected by super admin all part order cancelled"). ORD-1316, M/S Car Place:
+// the approval created portal order 2653 with the one loss part; the other two
+// were never punched.
+const normPart = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const inStock = (l) => Math.min(Number(l.qty) || 0, Number(l.available) || 0) > 0;
+function splitLoss(order, lossParts) {
+  const set = new Set((lossParts || []).map(normPart));
+  const all = (order.lines || []).filter((l) => l.source !== 'unidentified' && l.source !== 'unknown');
+  return {
+    loss: all.filter((l) => set.has(normPart(l.partNo || l.item))),
+    rest: all.filter((l) => !set.has(normPart(l.partNo || l.item)) && inStock(l)),
+  };
+}
+
 // -> { sent: true, requestNumber } | { placed: true, res } | { sent: false, why }
 async function submit(bot, order, opts = {}) {
   if (String(process.env.LOSS_PORTAL || 'true').toLowerCase() === 'false') return { sent: false, why: 'switched off' };
@@ -150,7 +167,7 @@ async function submit(bot, order, opts = {}) {
   }
   order.lossTriedAt = order.lossTriedAt || Date.now();
   // The order itself goes with the request, so "Approve & Create Order" creates it.
-  const orderPayload = resp ? null : await portal.confirmPayload(order).catch((e) => (store.log('loss', `${order.id}: order payload not built: ` + String((e && e.message) || e).slice(0, 100)), null));
+  const orderPayload = resp ? null : await portal.confirmPayload({ ...order, lines: splitLoss(order, rows.map((r) => r.part_no)).loss }).catch((e) => (store.log('loss', `${order.id}: order payload not built: ` + String((e && e.message) || e).slice(0, 100)), null));
   for (const field of resp ? [] : PRICE_FIELDS) {
     const lines = linesFor(order, rows, field);
     const sig = JSON.stringify(lines.map((l) => l.unit_price));
@@ -256,10 +273,12 @@ async function poll(bot) {
     if (!st || st.status === 'PENDING') continue;
     const pc = order.portalCustomer || {};
     if (st.status === 'REJECTED') {
+      // The whole order goes — the loss part(s) and every part held with them.
       order.status = 'rejected';
       store.save();
       require('./approvalLog').record({ kind: 'order', id: order.id, event: 'rejected', by: 'Dealer Portal (loss billing)', customer: pc.name || null });
-      await tell(bot, order.chatId, `We are sorry — ${pc.name || 'the'} order ${order.id} was not approved on the Dealer Portal (loss billing)${st.why ? ': ' + st.why : ''}. Nothing was placed.`, `Maaf kijiye — ${pc.name || ''} ka order ${order.id} Dealer Portal pe approve nahi hua (loss billing)${st.why ? ': ' + st.why : ''}. Kuch place nahi hua.`);
+      const req = order.lossPortal.requestNumber || '';
+      await tell(bot, order.chatId, `❌ Loss billing ${req} was rejected on the Dealer Portal${st.why ? ': ' + st.why : ''} — the whole ${pc.name || ''} order (every part) is cancelled; nothing was placed.`, `❌ Loss billing ${req} Dealer Portal pe reject ho gaya${st.why ? ': ' + st.why : ''} — ${pc.name || ''} ka poora order (saare parts) cancel kar diya; kuch punch nahi hua.`);
       moved++;
       continue;
     }
@@ -270,16 +289,53 @@ async function poll(bot) {
       // the agent with its order and SO numbers.
       const portal = require('../integrations/dealerPortal');
       order.lossPortal.approvedAt = order.lossPortal.approvedAt || Date.now();
-      const made = await portal.punchedAlready(order, (order.lossPortal.at || Date.now()) - 5 * 60 * 1000).catch(() => null);
+      const parts = splitLoss(order, order.lossPortal.lines);
+      // The order the portal created holds the loss part(s): matched on those.
+      const made = order.lossPortal.lossOrder || (await portal.punchedAlready({ ...order, lines: parts.loss }, (order.lossPortal.at || Date.now()) - 5 * 60 * 1000).catch(() => null));
       if (made) {
+        if (!order.lossPortal.lossOrder) {
+          order.lossPortal.lossOrder = made;
+          store.save();
+          await portal.confirmSO(made, order).catch(() => null); // already confirmed by the portal is fine
+          store.log('loss', `${order.id}: approved on the portal — the portal created order ${made} for the loss part(s)`);
+        }
+        // THE REST OF THE ORDER, punched now on the agent's login (once).
+        let restSo = order.lossPortal.restOrder || null;
+        if (parts.rest.length && !restSo) {
+          try {
+            const res = await portal.confirm({ ...order, lines: parts.rest });
+            restSo = res && (res.soNumber || ((res.placed || [])[0] || {}).soNumber);
+            if (restSo) {
+              order.lossPortal.restOrder = String(restSo);
+              store.save();
+              await portal.confirmSO(restSo, order).catch(() => null);
+              store.log('loss', `${order.id}: the other ${parts.rest.length} part(s) punched as order ${restSo}`);
+            }
+          } catch (e) {
+            // Tried again next round; the approvers and the agent hear once.
+            store.log('loss', `${order.id}: the other parts not punched yet: ` + String((e && e.message) || e).slice(0, 160));
+            if (!order.lossPortal.toldRest) {
+              order.lossPortal.toldRest = true;
+              store.save();
+              const why = require('./portalWhy').plainWhy(e).en;
+              const lb = require('./lossBilling');
+              for (const p of Object.keys(lb.approvers())) await bot.transport.sendText(p, `⚠️ ${order.id} (${pc.name || ''}) — loss part approved and placed (order ${made}), but the other ${parts.rest.length} part(s) could not be punched yet: ${why}. The bot keeps trying.`).catch(() => {});
+            }
+            continue;
+          }
+        }
         order.status = 'confirmed';
-        order.soNumber = order.soNumber || made;
+        order.soNumber = [made, restSo].filter(Boolean).join(',');
         store.save();
-        await portal.confirmSO(made, order).catch(() => null); // already confirmed by the portal is fine
-        const label = await require('./cartDraft').labelOf([made]).catch(() => 'Order ' + made);
+        const lossLabel = await require('./cartDraft').labelOf([made]).catch(() => 'Order ' + made);
+        const restLabel = restSo ? await require('./cartDraft').labelOf([restSo]).catch(() => 'Order ' + restSo) : null;
         require('./approvalLog').record({ kind: 'order', id: order.id, event: 'approved', by: 'Dealer Portal (loss billing)', customer: pc.name || null });
-        store.log('loss', `${order.id}: approved on the portal — the portal created ${label}`);
-        await tell(bot, order.chatId, `✅ Loss billing approved on the Dealer Portal — ${pc.name || ''} order ${order.id} is placed: ${label}.`, `✅ Dealer Portal pe loss billing approve ho gaya — ${pc.name || ''} ka order ${order.id} place ho gaya: ${label}.`);
+        await tell(
+          bot,
+          order.chatId,
+          `✅ Loss billing approved on the Dealer Portal — ${pc.name || ''} order placed:\n• ${lossLabel} (loss billing part)${restLabel ? '\n• ' + restLabel + ' (the other ' + parts.rest.length + ' part' + (parts.rest.length === 1 ? '' : 's') + ')' : ''}`,
+          `✅ Dealer Portal pe loss billing approve ho gaya — ${pc.name || ''} ka order place ho gaya:\n• ${lossLabel} (loss billing wala part)${restLabel ? '\n• ' + restLabel + ' (baaki ' + parts.rest.length + ' part)' : ''}`,
+        );
         moved++;
         continue;
       }

@@ -11814,6 +11814,53 @@ async function main() {
     const ag155 = lb155.agentRows(loss155).join(' ');
     check('the agent sees the part and its selling price — never our cost, margin or floor', /18213M68P01/.test(ag155) && /1,695/.test(ag155) && !/1,436|1436|1,465|cost|margin/i.test(ag155) && /1,436/.test(lb155.lossRows(loss155).join(' ')), ag155);
   }
+  // 20 Oct (founder): only the loss part goes for approval; after it, the rest is punched; rejected, all is cancelled.
+  console.log('\n[156] loss part for approval, the rest punched after it, all cancelled on a reject');
+  {
+    const lp156 = require('../src/core/lossPortal');
+    const saved156 = { req: portal.requestLossApproval, st: portal.lossApprovalStatus, made: portal.punchedAlready, conf: portal.confirm, cso: portal.confirmSO, pay: portal.confirmPayload };
+    const asked156 = [];
+    const punched156 = [];
+    portal.requestLossApproval = async (b) => (asked156.push(b), { request_id: 'REQ-156' });
+    portal.confirmPayload = async (o) => ({ lines: o.lines.map((l) => l.partNo) });
+    portal.confirmSO = async () => ({ ok: true });
+    const chat156 = 'sim-' + config.salesTeamNumbers[0];
+    const mk156 = (id) => ({ id, chatId: chat156, punchedBy: config.salesTeamNumbers[0], status: 'draft', portalCustomer: { buyerId: 1560, name: 'Car Place' }, lines: [
+      { partNo: '18213M68P01', qty: 1, available: 1, rate: 1695.75, mrp: 1995, source: 'portal' },
+      { partNo: '18213M68PB1', qty: 1, available: 1, rate: 1742.5, mrp: 2050, source: 'portal' },
+      { partNo: '57611M71P00', qty: 5, available: 5, rate: 680, mrp: 800, source: 'portal' },
+    ] });
+    const refusal156 = () => Object.assign(new Error('LOSS_BILLING_DETECTED'), { code: 'LOSS_BILLING_DETECTED', body: { detail: { details: [{ part_no: '18213M68P01', quantity: 1, sale_unit_price_gross: 1695.75, vendor_id: 23 }] } } });
+    const o156 = mk156('ORD-156');
+    const r156 = mk156('ORD-156R');
+    store.orders().push(o156, r156);
+    customer.transport.outbox.length = 0;
+    try {
+      await lp156.submit(customer, o156, { refusal: refusal156(), skipCredit: true });
+      check('only the loss part goes for approval, and the order it creates holds only that part', asked156[0] && asked156[0].lines.length === 1 && asked156[0].lines[0].part_no === '18213M68P01' && asked156[0].orderPayload.lines.join() === '18213M68P01', JSON.stringify(asked156[0] && { lines: asked156[0].lines.map((l) => l.part_no), payload: asked156[0].orderPayload }));
+      portal.lossApprovalStatus = async (req) => ({ status: 'APPROVED' });
+      portal.punchedAlready = async (o) => (o.lines.length === 1 && o.lines[0].partNo === '18213M68P01' ? '2653' : null);
+      portal.confirm = async (o) => (punched156.push(o.lines.map((l) => l.partNo).join(',')), { soNumber: '2701' });
+      await lp156.poll(customer);
+      const said156 = customer.transport.outbox.map((x) => x.text || '').join(' | ');
+      check('approved: the portal\'s loss order is taken and the other parts punched as one order', o156.status === 'confirmed' && o156.soNumber === '2653,2701' && punched156.join() === '18213M68PB1,57611M71P00', JSON.stringify({ st: o156.status, so: o156.soNumber, punched: punched156 }));
+      check('...the agent hears both orders', /Order 2653/.test(said156) && /Order 2701/.test(said156) && /loss billing/i.test(said156), said156.slice(0, 400));
+      // Rejected: the whole order.
+      await lp156.submit(customer, r156, { refusal: refusal156(), skipCredit: true });
+      portal.lossApprovalStatus = async () => ({ status: 'REJECTED', why: 'price too low' });
+      customer.transport.outbox.length = 0;
+      punched156.length = 0;
+      await lp156.poll(customer);
+      const saidR156 = customer.transport.outbox.map((x) => x.text || '').join(' | ');
+      check('rejected: the whole order is cancelled — nothing punched, and the agent told so', r156.status === 'rejected' && punched156.length === 0 && /poora order|whole/i.test(saidR156) && /REQ-156/.test(saidR156), saidR156.slice(0, 300));
+    } finally {
+      Object.assign(portal, { requestLossApproval: saved156.req, lossApprovalStatus: saved156.st, punchedAlready: saved156.made, confirm: saved156.conf, confirmSO: saved156.cso, confirmPayload: saved156.pay });
+      for (const o of [o156, r156]) {
+        const i = store.orders().indexOf(o);
+        if (i >= 0) store.orders().splice(i, 1);
+      }
+    }
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

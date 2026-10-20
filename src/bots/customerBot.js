@@ -8372,14 +8372,17 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     const t = lang.for(chatId);
     const d = order.lossDetail || {};
     const parts = d.lines && d.lines.length ? lossBilling.agentRows(d).join('\n') : '';
+    // The other parts of the order, held until the approval.
+    const lossSet = new Set(((order.lossPortal && order.lossPortal.lines) || (d.lines || []).map((x) => x.partNo)).map((p) => String(p || '').toUpperCase().replace(/[^A-Z0-9]/g, '')));
+    const held = (order.lines || []).filter((l) => !lossSet.has(String(l.partNo || l.item || '').toUpperCase().replace(/[^A-Z0-9]/g, '')) && Math.min(Number(l.qty) || 0, Number(l.available) || 0) > 0).length;
     const cust = (order.portalCustomer && order.portalCustomer.name) || '';
     const where =
       order.status === 'lossPortal'
         ? t(`the Dealer Portal for loss billing approval${order.lossPortal && order.lossPortal.requestNumber ? ' (' + order.lossPortal.requestNumber + ')' : ''}; Prateek Sir has been informed`, `Dealer Portal pe loss billing approval ke liye${order.lossPortal && order.lossPortal.requestNumber ? ' (' + order.lossPortal.requestNumber + ')' : ''}; Prateek Sir ko bata diya hai`)
         : t(`${lossBilling.approverNames()} for loss billing approval`, `${lossBilling.approverNames()} ko loss billing approval ke liye`);
     const text = t(
-      `🔻 *Loss billing* — ${order.id}${cust ? ' · ' + cust : ''}\nThis order sells below our cost${parts ? ':\n' + parts : '.'}\n\nIt has gone to ${where}. Nothing is punched yet — the order number comes here as soon as it is approved. (Less discount on these parts would avoid it.)`,
-      `🔻 *Loss billing* — ${order.id}${cust ? ' · ' + cust : ''}\nYe order cost se kam pe hai${parts ? ':\n' + parts : '.'}\n\nBhej diya: ${where}. Abhi punch nahi hua — approve hote hi order number yahin aayega. (In parts pe discount kam karne se loss nahi hoga.)`,
+      `🔻 *Loss billing*${order.lossPortal && order.lossPortal.requestNumber ? ' — ' + order.lossPortal.requestNumber : ''}${cust ? ' · ' + cust : ''}\nThese part(s) sell below our cost${parts ? ':\n' + parts : '.'}\n\nThey have gone to ${where}.${held ? ` The other ${held} part(s) wait with them: once approved, everything is punched and the order numbers come here; if it is rejected, the whole order is cancelled.` : ' The order number comes here as soon as it is approved.'} (Less discount on these parts would avoid it.)`,
+      `🔻 *Loss billing*${order.lossPortal && order.lossPortal.requestNumber ? ' — ' + order.lossPortal.requestNumber : ''}${cust ? ' · ' + cust : ''}\nYe part cost se kam pe hai${parts ? ':\n' + parts : '.'}\n\nBhej diya: ${where}.${held ? ` Baaki ${held} part iske saath ruke hain: approve hote hi sab punch honge aur order number yahin aayenge; reject hua to poora order cancel.` : ' Approve hote hi order number yahin aayega.'} (In parts pe discount kam karne se loss nahi hoga.)`,
     );
     const send = async () => {
       try {

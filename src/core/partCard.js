@@ -46,12 +46,23 @@ function stockSay(line) {
 // ... if the part is not available on home branch then it will show that the
 // part is available at different branch"). Only when the home branch is
 // short; the order still takes home stock only.
+// A VENDOR'S NAME IS NEVER SHOWN, ITS STOCK IS (founder, 20 Oct: "bot show in
+// code word like CT_ + first letter of each word of the vendor"): "Mohan Spares
+// Parts Pvt. Ltd." -> CT_MSP. Our own warehouses keep their names.
+const OWN_WAREHOUSE = /bijwasan|ma+nsarovar|mansrovar/i;
+const SKIP_WORDS = new Set(['PVT', 'PRIVATE', 'LTD', 'LIMITED', 'LLP', 'M', 'S', 'MS', 'AND', 'THE', 'CO', 'COMPANY', 'INC']);
+function vendorCode(name) {
+  const words = String(name || '').toUpperCase().replace(/[^A-Z0-9 ]+/g, ' ').split(/\s+/).filter((w) => w && !SKIP_WORDS.has(w));
+  return 'CT_' + (words.map((w) => w[0]).join('') || 'V');
+}
+const placeName = (name) => (OWN_WAREHOUSE.test(String(name || '')) ? name : vendorCode(name));
+
 function elsewhere(line, t) {
   const qty = Math.max(1, Math.floor(Number(line.qty) || 1));
   if (!line.qtyMissing && (Number(line.available) || 0) >= qty) return null;
   const at = (line.otherBranches || []).filter((b) => b && b.qty > 0);
   if (!at.length) return null;
-  return at.map((b) => `${b.name} ${b.qty}${b.tatDays != null ? ' (' + t(b.tatDays + ' day' + (b.tatDays === 1 ? '' : 's'), b.tatDays + ' din') + ')' : ''}`).join(', ');
+  return at.map((b) => `${placeName(b.name)} ${b.qty}${b.tatDays != null ? ' (' + t(b.tatDays + ' day' + (b.tatDays === 1 ? '' : 's'), b.tatDays + ' din') + ')' : ''}`).join(', ');
 }
 
 // What one part costs THIS customer, in parts: { mrp, pct, rate, priced }.
@@ -149,4 +160,4 @@ function sheetAfterReply(bot, chatId, lines, caption) {
   return true;
 }
 
-module.exports = { render, row, sheetRows, excel, sheetAfterReply, nameOf, BLOCKS_UP_TO };
+module.exports = { vendorCode, render, row, sheetRows, excel, sheetAfterReply, nameOf, BLOCKS_UP_TO };

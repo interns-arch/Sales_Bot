@@ -11871,6 +11871,12 @@ async function main() {
       }
     }
   }
+  // 20 Oct (founder): a vendor's stock shows under a CT_ code, never its name.
+  {
+    const pc157 = require('../src/core/partCard');
+    const card157 = pc157.render([{ partNo: 'X157', partName: 'Air Filter', qty: 2, available: 0, mrp: 500, otherBranches: [{ name: 'MAANSAROVAR WAREHOUSE', qty: 3 }, { name: 'Mohan Spares Parts Pvt. Ltd.', qty: 7 }] }], (en, hi) => hi, { staff: true });
+    check('a vendor shows as its CT_ code (CT_MSP), our warehouse by name — never the vendor name', /CT_MSP 7/.test(card157) && /MAANSAROVAR WAREHOUSE 3/.test(card157) && !/Mohan/i.test(card157) && pc157.vendorCode('Shubham Maurya') === 'CT_SM', card157);
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

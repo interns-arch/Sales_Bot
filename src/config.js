@@ -319,6 +319,8 @@ const config = {
   reminderTime: (process.env.REMINDER_TIME || '10:00').trim(),
   // 9 am: each field agent's beat for the day (core/beatRoute).
   beatTime: (process.env.BEAT_TIME || '09:00').trim(),
+  // 6 pm: each agent's order updates of the day (core/orderUpdates).
+  orderSummaryTime: (process.env.ORDER_SUMMARY_TIME || '18:00').trim(),
   // Back-in-stock alerts (core/restockWatch): when, each day. RESTOCK_TIMES=off turns them off.
   restockTimes: String(process.env.RESTOCK_TIMES || '11:00,17:00')
     .split(',')

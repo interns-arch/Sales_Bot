@@ -11741,6 +11741,43 @@ async function main() {
     check('...packed and billed = dispatch pending, with the bill number', st({ tracker_status: 'packed', invoice_no: 'CT-1', workflow_stage: 'dispatch_pending' }) === 'packed' && /pack ho gaya, bill CT-1 — dispatch baaki/.test(cl152._where({ tracker_status: 'packed', invoice_no: 'CT-1', workflow_stage: 'dispatch_pending' }, hi152)));
     check('...picking, given to a rider, dispatched and cancelled read as they are', st({ tracker_status: 'pending', workflow_stage: 'pick_pending', do_status: 'confirmed', status: 'Unallocated' }) === 'picking' && st({ tracker_status: 'assigned' }) === 'assigned' && st({ tracker_status: 'dispatched', dispatched_at: '2026-10-20T05:00' }) === 'dispatched' && st({ tracker_status: 'cancelled', status: 'cancelled' }) === 'cancelled');
   }
+  // 20 Oct (founder): dispatched and delivered told by themselves; the agent's 6 pm summary.
+  console.log('\n[153] order updates: the customer on dispatch and delivery, the agent at 6 pm');
+  {
+    const ou153 = require('../src/core/orderUpdates');
+    const AG153 = config.salesTeamNumbers[0];
+    const order153 = { id: 'ORD-153', chatId: 'sim-' + AG153, soNumber: '15301', status: 'confirmed', createdAt: new Date().toISOString(), punchedBy: AG153, portalCustomer: { name: 'Lucky Auto', phone: '9000001531' }, lines: [] };
+    store.orders().push(order153);
+    store.save();
+    let live153 = { order_id: 15301, tracker_status: 'packed', workflow_stage: 'dispatch_pending', invoice_no: 'CT-153', status: 'confirmed' };
+    const realOrder153 = portal.order;
+    const realDisp153 = portal.dispatchFor;
+    portal.order = async (id) => (String(id) === '15301' ? live153 : null);
+    portal.dispatchFor = async () => ({ transporter: 'Speed Logistics' });
+    const out153 = [];
+    const bot153 = { transport: { sendText: async (to, text) => out153.push({ to, text }), sendTemplate: async (to, name, lang, comps) => out153.push({ to, template: name, params: comps[0].parameters.map((x) => x.text) }) } };
+    try {
+      await ou153.runOnce(bot153);
+      check('an order seen for the first time is only noted — nothing sent', out153.length === 0 && ou153._seen.get('15301').stage === 'packed');
+      live153 = { ...live153, tracker_status: 'dispatched', workflow_stage: 'dispatched', dispatched_at: new Date().toISOString() };
+      await ou153.runOnce(bot153);
+      check('dispatched: the customer is told once, as the order_update template outside 24 hours, with bill and transporter', out153.length === 1 && out153[0].to === '919000001531' && out153[0].template === 'order_update' && out153[0].params[0] === 'SO 15301' && /dispatch ho gaya/.test(out153[0].params[1]) && /CT-153/.test(out153[0].params[1]) && /Speed Logistics/.test(out153[0].params[1]) && !/\n/.test(out153[0].params[1]), JSON.stringify(out153));
+      await ou153.runOnce(bot153);
+      check('...and never twice', out153.length === 1);
+      require('../src/core/escalation').noteInbound('919000001531');
+      live153 = { ...live153, tracker_status: 'delivered', workflow_stage: 'delivered' };
+      await ou153.runOnce(bot153);
+      check('delivered: told once — inside their 24 hours as a plain text', out153.length === 2 && !out153[1].template && /SO 15301 deliver ho gaya/.test(out153[1].text || ''), JSON.stringify(out153[1]));
+      const sum153 = ou153.summaryFor(AG153);
+      check('the agent\'s 6 pm summary lists today\'s delivered order', /Aaj ke order updates/.test(sum153 || '') && /Lucky Auto — SO 15301 deliver/.test(sum153 || ''), sum153);
+    } finally {
+      portal.order = realOrder153;
+      portal.dispatchFor = realDisp153;
+      const i153 = store.orders().indexOf(order153);
+      if (i153 >= 0) store.orders().splice(i153, 1);
+      store.save();
+    }
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

@@ -1,0 +1,185 @@
+'use strict';
+// ORDER UPDATES, SENT BY THEMSELVES (founder, 20 Oct: automatic status
+// updates — the customer on dispatch and on delivery, the agent once a day).
+//
+//   - Every 30 minutes the bot's own punched orders of the last 14 days are
+//     read from the Dealer Portal's live tracker (customerLookup.liveStage).
+//   - The CUSTOMER hears two things per order, once each: dispatched (with
+//     the bill and the transporter) and delivered. Packing and picking are not
+//     sent — they change all day.
+//   - Inside the customer's 24-hour window it is a plain text (free); outside
+//     it, the approved order_update template carries the update itself
+//     ("Update on your order {{1}} :{{2}}") — a text after a template would
+//     be refused (131047), so the template IS the message.
+//   - An order seen for the first time is only noted: orders already
+//     delivered before this ran are never announced.
+//   - The AGENT who punched it gets one summary at 6 pm (scheduler): what was
+//     dispatched and delivered today, and what is packed and waiting.
+const config = require('../config');
+const store = require('../store');
+const chatState = require('./chatState');
+
+const EVERY_MS = 30 * 60 * 1000;
+const WINDOW_DAYS = 14;
+const seen = chatState.slot('orderUpdates.seen', { maxAgeMs: 30 * 24 * 60 * 60 * 1000 }); // soNumber -> { stage, at, sent: { dispatched, delivered }, orderId, agent, customer, invoiceNo, on }
+const heldForAgent = chatState.slot('orderUpdates.held', { maxAgeMs: 20 * 60 * 60 * 1000 }); // agent phone -> [text]
+let timer = null;
+let running = false;
+
+const ten = (p) => String(p || '').replace(/\D/g, '').slice(-10);
+const phoneOfCustomer = (order) => {
+  const pc = order.portalCustomer || {};
+  const raw = pc.raw || {};
+  const p = ten(pc.phone || raw.mobile || raw.phone);
+  if (p.length === 10) return '91' + p;
+  // A customer who ordered from their own number.
+  const own = ten(String(order.chatId || '').split('@')[0].replace(/^sim-/, ''));
+  return own.length === 10 && !require('./salesOrder').isSalesPerson('91' + own) ? '91' + own : null;
+};
+const isAgent = (phone) => {
+  try {
+    return require('./salesOrder').isSalesPerson(phone);
+  } catch (_) {
+    return false;
+  }
+};
+
+// The bot's punched orders worth watching: confirmed, an SO number, recent.
+function watched() {
+  const since = Date.now() - WINDOW_DAYS * 24 * 60 * 60 * 1000;
+  return (store.orders() || []).filter((o) => o && o.soNumber && /confirmed/i.test(String(o.status || '')) && (Date.parse(o.createdAt || o.quotedAt || 0) || 0) >= since);
+}
+
+// The update for one stage, in one line (a template parameter may not carry a new line).
+function lineFor(stage, s, extra = {}) {
+  const bill = s.invoiceNo ? `, bill ${s.invoiceNo}` : '';
+  if (stage === 'dispatched') return `dispatch ho gaya${s.on ? ' ' + s.on : ''}${bill}${extra.transporter ? ', transporter ' + extra.transporter : ''}`;
+  return `deliver ho gaya${bill}. Signed bill chahiye to yahan likhiye`;
+}
+
+// To the customer: text inside 24 hours, otherwise the template carrying it. -> true when sent.
+async function tellCustomer(bot, phone, so, stage, s, extra) {
+  if (!bot || !bot.transport || !phone) return false;
+  const line = lineFor(stage, s, extra);
+  const esc = require('./escalation');
+  try {
+    if (esc.windowOpen && esc.windowOpen(phone)) {
+      const text = (stage === 'dispatched' ? '🚚 ' : '✅ ') + `Aapka order SO ${so} ${line}.`;
+      await bot.transport.sendText(phone, text);
+    } else if (bot.transport.sendTemplate) {
+      await bot.transport.sendTemplate(phone, (process.env.ESCALATION_TEMPLATE || 'order_update').trim(), 'en', [
+        { type: 'body', parameters: [{ type: 'text', text: 'SO ' + so }, { type: 'text', text: line.slice(0, 900) }] },
+      ]);
+    } else return false;
+    store.log('order-updates', `SO ${so}: ${stage} told to +${phone}`);
+    return true;
+  } catch (e) {
+    store.log('order-updates', `SO ${so}: ${stage} NOT told to +${phone}: ` + String((e && e.message) || e).slice(0, 120));
+    return false;
+  }
+}
+
+async function runOnce(bot) {
+  if (running || String(process.env.ORDER_UPDATES || 'true').toLowerCase() === 'false') return 0;
+  running = true;
+  let told = 0;
+  try {
+    const portal = require('../integrations/dealerPortal');
+    const { _liveStage: liveStage } = require('./customerLookup');
+    for (const order of watched()) {
+      for (const so of String(order.soNumber).split(/[,\s]+/).filter(Boolean)) {
+        const o = await portal.order(so).catch(() => null);
+        if (!o) continue;
+        const s = liveStage(o);
+        const was = seen.get(so);
+        const rec = { ...(was || {}), stage: s.stage, at: Date.now(), orderId: order.id, agent: order.punchedBy && isAgent(order.punchedBy) ? order.punchedBy : (was && was.agent) || null, customer: (order.portalCustomer && order.portalCustomer.name) || '', invoiceNo: s.invoiceNo || null, on: s.on || null, sent: (was && was.sent) || {} };
+        if (!was) {
+          // First sight: noted only — nothing already delivered is announced.
+          rec.firstSeen = Date.now();
+          seen.set(so, rec);
+          continue;
+        }
+        if (was.stage !== s.stage) rec.changedAt = Date.now();
+        const phone = phoneOfCustomer(order);
+        if (s.stage === 'delivered' && !rec.sent.delivered) {
+          if (await tellCustomer(bot, phone, so, 'delivered', s)) {
+            rec.sent.delivered = Date.now();
+            rec.sent.dispatched = rec.sent.dispatched || Date.now(); // one message, not two
+            told++;
+          }
+        } else if (s.stage === 'dispatched' && !rec.sent.dispatched) {
+          const disp = await portal.dispatchFor(so, config.dealerPortal.sourceBranchDealerId || null).catch(() => null);
+          if (await tellCustomer(bot, phone, so, 'dispatched', s, { transporter: (disp && disp.transporter) || null })) {
+            rec.sent.dispatched = Date.now();
+            told++;
+          }
+        }
+        seen.set(so, rec);
+      }
+    }
+  } finally {
+    running = false;
+  }
+  return told;
+}
+
+// 6 pm: each agent's orders — dispatched and delivered today, packed and waiting.
+function summaryFor(agentPhone) {
+  const dayOf = (ms) => new Date(ms).toLocaleDateString('en-CA', { timeZone: config.tz || 'Asia/Kolkata' });
+  const todayIs = dayOf(Date.now());
+  const mine = [...seen.entries()].filter(([, r]) => r && ten(r.agent) === ten(agentPhone));
+  const today = mine.filter(([, r]) => ['dispatched', 'delivered'].includes(r.stage) && r.changedAt && dayOf(r.changedAt) === todayIs);
+  const waiting = mine.filter(([, r]) => r.stage === 'packed');
+  if (!today.length && !waiting.length) return null;
+  const who = (require('./staffDirectory').whoIsSync(agentPhone) || {}).name || '';
+  const lines = [
+    `📦 *Aaj ke order updates${who ? ' — ' + who.split(/\s+/)[0] + ' ji' : ''}*`,
+    ...today.map(([so, r]) => `• ${r.customer || 'Customer'} — SO ${so} ${r.stage === 'delivered' ? 'deliver ✅' : 'dispatch 🚚'}`),
+    ...(waiting.length ? ['', '*Pack hai, dispatch baaki:*', ...waiting.map(([so, r]) => `• ${r.customer || 'Customer'} — SO ${so}${r.invoiceNo ? ' (bill ' + r.invoiceNo + ')' : ''}`)] : []),
+  ];
+  return lines.join('\n');
+}
+
+async function agentSummaries(bot) {
+  if (!bot || !bot.transport) return 0;
+  const agents = new Set([...seen.values()].map((r) => r && r.agent).filter(Boolean).map((p) => '91' + ten(p)));
+  const esc = require('./escalation');
+  let n = 0;
+  for (const phone of agents) {
+    const text = summaryFor(phone);
+    if (!text) continue;
+    try {
+      if (esc.windowOpen && esc.windowOpen(phone)) await bot.transport.sendText(phone, text);
+      else {
+        // Outside the window: the template says it is ready; the list goes when they write.
+        await esc.ensureWindow(bot.transport, phone, 'Aaj ke order updates taiyar hain. Dekhne ke liye yahan "updates" likhiye.', 'Order updates');
+        heldForAgent.set(ten(phone), text);
+      }
+      n++;
+      store.log('order-updates', `+${phone}: day summary ${esc.windowOpen && esc.windowOpen(phone) ? 'sent' : 'kept until they write'}`);
+    } catch (e) {
+      store.log('order-updates', `+${phone}: day summary NOT sent: ` + String((e && e.message) || e).slice(0, 120));
+    }
+  }
+  return n;
+}
+
+// They wrote: the day's summary kept for them goes now.
+async function deliverHeld(bot, chatId, from) {
+  const k = ten(from);
+  const text = k ? heldForAgent.get(k) : null;
+  if (!text) return false;
+  heldForAgent.delete(k);
+  const id = await bot.transport.sendToChat(chatId, text).catch(() => null);
+  if (bot.recordOutgoing) bot.recordOutgoing(chatId, id, text);
+  return true;
+}
+
+function start(bot) {
+  if (timer || process.env.NODE_ENV === 'test') return;
+  timer = setInterval(() => runOnce(bot).catch((e) => store.log('order-updates', 'run failed: ' + String((e && e.message) || e).slice(0, 100))), EVERY_MS);
+  if (timer.unref) timer.unref();
+  setTimeout(() => runOnce(bot).catch(() => 0), 60 * 1000).unref?.();
+}
+
+module.exports = { start, runOnce, agentSummaries, summaryFor, deliverHeld, _seen: seen, _lineFor: lineFor };

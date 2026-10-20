@@ -62,6 +62,11 @@ function start({ bots, admin }) {
     schedule(config.beatTime, () => require('./beatRoute').run(bots.customer), 'beat route');
   }
 
+  // 6 pm: each agent's dispatched / delivered orders of the day (core/orderUpdates).
+  if (bots && bots.customer && /^\d{1,2}:\d{2}$/.test(config.orderSummaryTime)) {
+    schedule(config.orderSummaryTime, () => require('./orderUpdates').agentSummaries(bots.customer), 'order update summary');
+  }
+
   // 10 am: warm payment reminders, two days before each collection date.
   if (bots && bots.customer && /^\d{1,2}:\d{2}$/.test(config.reminderTime)) {
     schedule(config.reminderTime, () => require('./collectionReminders').run(bots.customer), 'payment reminders');

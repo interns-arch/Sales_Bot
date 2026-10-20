@@ -132,7 +132,12 @@ async function submit(bot, order, opts = {}) {
     }
   }
   // 2. The approval request, with the portal's own prices.
-  const userId = Number(order.punchUserId || (config.dealerPortal && config.dealerPortal.userId) || 0) || undefined;
+  // ON THE ORDERING AGENT'S OWN LOGIN (founder, 20 Oct: every request showed
+  // "By shubhamMaurya" — the shared sales login). An agent whose login the bot
+  // does not hold, or a customer's own order, goes on the sales login as before.
+  const on = await portal.identityFor(order).catch(() => ({ as: 'sales', userId: null }));
+  const as = on && on.as ? on.as : 'sales';
+  const userId = Number((on && on.userId) || order.punchUserId || (config.dealerPortal && config.dealerPortal.userId) || 0) || undefined;
   const loss = opts.loss || order.loss || null;
   const remarks = `Loss billing on ${order.id} (WhatsApp bot${order.requestedBy ? ', by ' + order.requestedBy : ''}): Loss Billing detected http=400 endpoint=/api/v1/purchase-orders/confirm${loss && loss.total ? ` · bot's figure ${money(loss.total)} below cost` : ''}`;
   let resp = null;
@@ -140,7 +145,7 @@ async function submit(bot, order, opts = {}) {
   const tried = new Set();
   // NO SECOND REQUEST (core/portalQueue): one an earlier try made is found by the order id in its remarks.
   if (order.lossTriedAt) {
-    const had = await portal.lossRequestFor(order.id).catch(() => null);
+    const had = await portal.lossRequestFor(order.id, as).catch(() => null);
     if (had) resp = { request_id: had };
   }
   order.lossTriedAt = order.lossTriedAt || Date.now();
@@ -150,7 +155,15 @@ async function submit(bot, order, opts = {}) {
     if (tried.has(sig)) continue;
     tried.add(sig);
     try {
-      resp = await portal.requestLossApproval({ dealerId: Number(pc.buyerId), userId, reason: 'Loss Billing detected', remarks, lines });
+      try {
+        resp = await portal.requestLossApproval({ dealerId: Number(pc.buyerId), userId, reason: 'Loss Billing detected', remarks, lines, as });
+      } catch (e) {
+        // The agent's login not allowed to ask: the sales login, as before.
+        if (as === 'sales' || !(e && (e.status === 401 || e.status === 403))) throw e;
+        store.log('loss', `${order.id}: ${as} may not raise the request (${e.status}) — sent on the sales login`);
+        resp = await portal.requestLossApproval({ dealerId: Number(pc.buyerId), userId: Number(order.punchUserId || (config.dealerPortal && config.dealerPortal.userId) || 0) || undefined, reason: 'Loss Billing detected', remarks, lines, as: 'sales' });
+        order.lossAs = 'sales';
+      }
       store.log('loss', `${order.id}: approval request accepted with ${field} prices — ${JSON.stringify(resp).slice(0, 400)}`);
       break;
     } catch (e) {
@@ -166,7 +179,8 @@ async function submit(bot, order, opts = {}) {
   const requestNumber = data.request_number || data.requestNumber || data.request_id || resp.request_id || data.id || resp.request_number || null;
   order.status = 'lossPortal';
   order.approvalKind = 'loss';
-  order.lossPortal = { requestNumber, at: Date.now(), lines: rows.map((r) => r.part_no) };
+  order.lossPortal = { requestNumber, at: Date.now(), lines: rows.map((r) => r.part_no), as: order.lossAs || as };
+  delete order.lossAs;
   store.save();
   require('./approvalLog').record({ kind: 'order', id: order.id, event: 'requested', by: order.requestedBy || 'bot', customer: pc.name || null, detail: `loss billing — dealer portal approval ${requestNumber || ''}`, amount: loss && loss.total ? Math.round(loss.total) : undefined });
   // 3. Prateek Sir is told; the agent hears where it went.
@@ -196,9 +210,9 @@ async function submit(bot, order, opts = {}) {
 }
 
 // The request as the portal has it now -> 'APPROVED' | 'REJECTED' | 'PENDING' | null.
-async function statusOf(requestNumber) {
+async function statusOf(requestNumber, as = 'sales') {
   const portal = require('../integrations/dealerPortal');
-  const r = await portal.lossApprovalStatus(requestNumber).catch(() => null);
+  const r = await portal.lossApprovalStatus(requestNumber, as).catch(() => null);
   return r;
 }
 
@@ -218,7 +232,7 @@ async function poll(bot) {
   // A request sent before its number was read (17 Oct, ORD-1270): found on
   // the portal by the order id in its remarks, and kept.
   for (const o of store.orders().filter((x) => x.status === 'lossPortal' && x.lossPortal && !x.lossPortal.requestNumber)) {
-    const found = await require('../integrations/dealerPortal').lossRequestFor(o.id).catch(() => null);
+    const found = await require('../integrations/dealerPortal').lossRequestFor(o.id, o.lossPortal.as || 'sales').catch(() => null);
     if (found) {
       o.lossPortal.requestNumber = found;
       store.save();
@@ -228,7 +242,7 @@ async function poll(bot) {
   const waiting = store.orders().filter((o) => o.status === 'lossPortal' && o.lossPortal && o.lossPortal.requestNumber);
   let moved = 0;
   for (const order of waiting) {
-    const st = await statusOf(order.lossPortal.requestNumber);
+    const st = await statusOf(order.lossPortal.requestNumber, order.lossPortal.as || 'sales');
     if (!st || st.status === 'PENDING') continue;
     const pc = order.portalCustomer || {};
     if (st.status === 'REJECTED') {

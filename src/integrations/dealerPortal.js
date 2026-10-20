@@ -1889,18 +1889,28 @@ module.exports = {
   // POST /finance/approval-requests — dealer_id: the customer's account,
   // user_id: the user the order is punched as, lines: part_no, part_name,
   // quantity, unit_price. Sales login (the admin one is refused, 10 Oct).
-  async requestLossApproval({ dealerId, userId, reason, remarks, lines }) {
-    if (isMock()) return { mock: true, request_number: 'MOCK-LOSS-1', status: 'PENDING' };
+  // `as`: the login it is sent on — the ordering agent's own (founder, 20 Oct:
+  // every request showed "By shubhamMaurya", the shared sales login).
+  async requestLossApproval({ dealerId, userId, reason, remarks, lines, as = 'sales' }) {
+    if (isMock()) return { mock: true, request_number: 'MOCK-LOSS-1', status: 'PENDING', as };
     const body = { dealer_id: Number(dealerId), ...(userId ? { user_id: Number(userId) } : {}), reason: reason || 'Loss Billing detected', remarks: remarks || '', lines };
-    return api('POST', '/finance/approval-requests', body, false, 'sales');
+    return api('POST', '/finance/approval-requests', body, false, as || 'sales');
+  },
+  // Whose login an order goes on (punchIdentity): { as, userId, actorUserId }.
+  async identityFor(order) {
+    return punchIdentity(order);
   },
   // -> { status: 'PENDING' | 'APPROVED' | 'REJECTED', why } for one request, or null.
-  async lossApprovalStatus(requestNumber) {
+  async lossApprovalStatus(requestNumber, as = 'sales') {
     if (!requestNumber) return null;
     if (isMock()) return { status: 'PENDING' };
-    const data = await api('GET', '/finance/approval-requests/?limit=100', null, true, 'sales');
-    const rows = Array.isArray(data) ? data : (data && (data.items || data.data || data.results || data.requests)) || [];
-    const row = rows.find((r) => [r.request_number, r.requestNumber, r.request_id, r.id].some((x) => x != null && String(x) === String(requestNumber)));
+    let row = null;
+    for (const login of [...new Set([as || 'sales', 'sales'])]) {
+      const data = await api('GET', '/finance/approval-requests/?limit=100', null, true, login).catch(() => null);
+      const rows = Array.isArray(data) ? data : (data && (data.items || data.data || data.results || data.requests)) || [];
+      row = rows.find((r) => [r.request_number, r.requestNumber, r.request_id, r.id].some((x) => x != null && String(x) === String(requestNumber)));
+      if (row) break;
+    }
     if (!row) return null;
     const s = String(row.status || row.approval_status || '').toUpperCase();
     return { status: /APPROV/.test(s) ? 'APPROVED' : /REJECT|DECLIN/.test(s) ? 'REJECTED' : 'PENDING', why: row.rejection_reason || row.remarks_by_approver || row.reject_reason || null, raw: row };
@@ -1908,12 +1918,15 @@ module.exports = {
 
   // The loss request the bot raised for an order, found by the order id in its
   // remarks ("Loss billing on ORD-1270 …") -> its number, or null.
-  async lossRequestFor(orderId) {
+  async lossRequestFor(orderId, as = 'sales') {
     if (isMock() || !orderId) return null;
-    const data = await api('GET', '/finance/approval-requests/?limit=100', null, true, 'sales');
-    const rows = Array.isArray(data) ? data : (data && (data.items || data.data || data.results || data.requests)) || [];
-    const row = rows.find((r) => String(r.remarks || '').includes(String(orderId)));
-    return row ? String(row.request_number || row.request_id || row.requestNumber || row.id) : null;
+    for (const login of [...new Set([as || 'sales', 'sales'])]) {
+      const data = await api('GET', '/finance/approval-requests/?limit=100', null, true, login).catch(() => null);
+      const rows = Array.isArray(data) ? data : (data && (data.items || data.data || data.results || data.requests)) || [];
+      const row = rows.find((r) => String(r.remarks || '').includes(String(orderId)));
+      if (row) return String(row.request_number || row.request_id || row.requestNumber || row.id);
+    }
+    return null;
   },
 
   // WHOSE CUSTOMER, ON THE PORTAL (10 Oct, live: Bhaskar Automobiles, opened

@@ -11778,6 +11778,28 @@ async function main() {
       store.save();
     }
   }
+  // 20 Oct (founder): the loss request shows the ordering agent, not "shubhamMaurya" (the sales login).
+  console.log('\n[154] a loss request goes on the ordering agent\'s own login');
+  {
+    const lp154 = require('../src/core/lossPortal');
+    const realId154 = portal.identityFor;
+    const realReq154 = portal.requestLossApproval;
+    const sent154 = [];
+    portal.identityFor = async () => ({ as: 'staff:ronak_sales', userId: 1227 });
+    portal.requestLossApproval = async (b) => (sent154.push(b), { request_id: 'REQ-154' });
+    const o154 = { id: 'ORD-154', punchedBy: '919217030415', portalCustomer: { buyerId: 1540, name: 'Loss Motors' }, lines: [{ partNo: 'L-154', qty: 1, available: 1, rate: 100, mrp: 120 }] };
+    store.orders().push(o154);
+    try {
+      const refusal154 = Object.assign(new Error('LOSS_BILLING_DETECTED'), { code: 'LOSS_BILLING_DETECTED', body: { detail: { details: [{ part_no: 'L-154', quantity: 1, sale_unit_price_gross: 100, vendor_id: 23 }] } } });
+      const r154 = await lp154.submit(customer, o154, { refusal: refusal154, skipCredit: true });
+      check('the request is sent on the agent\'s own login and user, not the sales login', r154.sent === true && sent154[0] && sent154[0].as === 'staff:ronak_sales' && sent154[0].userId === 1227 && o154.lossPortal.as === 'staff:ronak_sales', JSON.stringify({ r154, sent: sent154[0] && { as: sent154[0].as, userId: sent154[0].userId } }));
+    } finally {
+      portal.identityFor = realId154;
+      portal.requestLossApproval = realReq154;
+      const i154 = store.orders().indexOf(o154);
+      if (i154 >= 0) store.orders().splice(i154, 1);
+    }
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

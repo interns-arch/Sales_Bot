@@ -11807,6 +11807,13 @@ async function main() {
       if (i154 >= 0) store.orders().splice(i154, 1);
     }
   }
+  // 20 Oct (founder): our cost is never shown to a sales member.
+  {
+    const lb155 = require('../src/core/lossBilling');
+    const loss155 = { lines: [{ partNo: '18213M68P01', qty: 1, sell: 1695.75, sellEx: 1437.08, discount: 15, cost: 1436.5, loss: 0, floor: 1465.23 }], total: 0 };
+    const ag155 = lb155.agentRows(loss155).join(' ');
+    check('the agent sees the part and its selling price — never our cost, margin or floor', /18213M68P01/.test(ag155) && /1,695/.test(ag155) && !/1,436|1436|1,465|cost|margin/i.test(ag155) && /1,436/.test(lb155.lossRows(loss155).join(' ')), ag155);
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

@@ -531,7 +531,7 @@ const confirmOrder = tool(
         return JSON.stringify({
           placed: false,
           lossBilling: true,
-          lossParts: loss ? lb.lossRows(loss) : [],
+          lossParts: loss ? lb.agentRows(loss) : [],
           sentFor: where,
           why: staff && !where
             ? 'Loss billing: this order sells below our cost and is NOT punched, and it could not be sent for approval — the admins have it. Tell them WHICH parts cause it, each as in lossParts, and that they may lower the discount on those parts (reduce_discount) and confirm again. Never call it a technical issue.'
@@ -636,7 +636,7 @@ const confirmOrder = tool(
           placed: false,
           lossBilling: true,
           requestId: order.id,
-          lossParts: require('../../core/lossBilling').lossRows(res.loss),
+          lossParts: require('../../core/lossBilling').agentRows(res.loss),
           sentFor: where,
           why: `Loss billing: this order sells below our cost and is NOT punched. A separate "🔻 Loss billing" message follows your reply by itself, naming the parts and where it went — say only, in one line, that the order went to loss billing approval and the details follow; do not list the parts yourself. Never call it a technical issue or a "final check by the team".`,
         });

@@ -8371,7 +8371,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     store.save();
     const t = lang.for(chatId);
     const d = order.lossDetail || {};
-    const parts = d.lines && d.lines.length ? lossBilling.lossRows(d).join('\n') : '';
+    const parts = d.lines && d.lines.length ? lossBilling.agentRows(d).join('\n') : '';
     const cust = (order.portalCustomer && order.portalCustomer.name) || '';
     const where =
       order.status === 'lossPortal'
@@ -8400,7 +8400,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     if (order.status !== 'lossPortal' || !order.lossPortal) return null;
     const req = order.lossPortal.requestNumber ? ` (${order.lossPortal.requestNumber})` : '';
     // THE PARTS THAT CAUSE IT (founder, 13 Oct: "also tell agent which part cause the loss billing").
-    const parts = order.lossDetail && order.lossDetail.lines && order.lossDetail.lines.length ? '\n' + lossBilling.lossRows(order.lossDetail).join('\n') : '';
+    const parts = order.lossDetail && order.lossDetail.lines && order.lossDetail.lines.length ? '\n' + lossBilling.agentRows(order.lossDetail).join('\n') : '';
     return t(
       `${order.id} sells below cost on ${order.lossPortal.lines.length} line(s):${parts}\nIt has gone to the Dealer Portal for loss billing approval${req}; Prateek Sir has been informed. You get the order number here as soon as it is approved — nothing is punched yet. (Less discount on these parts would avoid it.)`,
       `${order.id} ${order.lossPortal.lines.length} line pe cost se kam pe hai:${parts}\nDealer Portal pe loss billing approval ke liye bhej diya${req}; Prateek Sir ko bata diya hai. Approve hote hi order number yahin milega — abhi punch nahi hua. (In parts pe discount kam karne se loss nahi hoga.)`,

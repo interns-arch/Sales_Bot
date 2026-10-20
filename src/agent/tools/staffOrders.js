@@ -320,7 +320,10 @@ const partDetails = tool(
         if (!row) return;
         const dealers = row.dealers || [];
         l.stockTotal = dealers.filter((d) => Number(d.dealerId) === home).reduce((s, d) => s + (Number(d.qty) || 0), 0);
-        l.otherBranches = dealers.filter((d) => Number(d.dealerId) !== home && Number(d.qty) > 0).map((d) => ({ name: d.name, qty: Number(d.qty), tatDays: null }));
+        // OUR OWN WAREHOUSES ONLY (founder, 20 Oct: "why bot show dusri branch
+        // and show mohan spares" — a vendor's stock was shown as our branch).
+        const own = String(process.env.OWN_BRANCH_IDS || '23,1078').split(',').map((x) => Number(x.trim())).filter(Boolean);
+        l.otherBranches = dealers.filter((d) => Number(d.dealerId) !== home && own.includes(Number(d.dealerId)) && Number(d.qty) > 0).map((d) => ({ name: d.name, qty: Number(d.qty), tatDays: null }));
         l.qtyMissing = true;
       }),
     );

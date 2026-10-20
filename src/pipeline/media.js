@@ -122,6 +122,29 @@ async function readForAgent(bot, m) {
   return { text: caption, attachment: null };
 }
 
+// A GST NUMBER ON AN AGENT'S PHOTO OR PDF (founder, 20 Oct: "can bot search
+// gst no. from pdf ... or from photo where gst no. mention"): a GST
+// certificate, a bill or a letterhead that holds no parts is read for its
+// GSTIN, and the message goes on as if they had typed it — the staff
+// assistant finds the customer (find_customer by GST) or offers a new account.
+// -> NOT_MEDIA to carry on as text, a reply, or null when there is no GSTIN.
+async function gstFromDoc(bot, m, reply, t) {
+  if (m.isGroup || !m.mediaBase64) return null;
+  const cc = require('../core/customerCreate');
+  if (!(require('../core/salesOrder').isSalesPerson(m.from) || cc.agentName(m.from)) || cc.pending(m.chatId)) return null;
+  const read = await require('../integrations/gst').readFromImage(m.mediaBase64, m.mediaMime || 'image/jpeg').catch(() => null);
+  if (!read || read.error === 'none') return null;
+  if (read.error === 'shape') {
+    return reply(t(`I read "${read.saw}" for the GST number, but it is not a valid GSTIN. Please type it.`, `GST number "${read.saw}" padha, par ye sahi GSTIN nahi lag raha. Type kar dijiye.`));
+  }
+  if (!read.gstin) return null;
+  const caption = String(m.body || '').trim();
+  store.log(bot.key, `GST number ${read.gstin} read off ${/pdf/i.test(m.mediaMime || '') ? 'a PDF' : 'a photo'} — looking up the customer`);
+  m.body = `${caption ? caption + ' — ' : ''}GST number ${read.gstin} (photo/PDF se padha) — is GST ka customer dhundo`;
+  m.hasMedia = false;
+  return NOT_MEDIA;
+}
+
 async function handleMedia(bot, m, reply, t) {
   // A voice note is transcribed and then treated as what it is: a message
   // the customer spoke instead of typing. Only a note we could NOT read goes
@@ -241,6 +264,11 @@ async function handleMedia(bot, m, reply, t) {
         t(`📄 Your order from ${m.fileName || 'the PDF'}:`, `📄 ${m.fileName || 'PDF'} se aapka order:`),
         { fromPhoto: true },
       );
+    }
+    // Nothing orderable in it: an agent's GST certificate or bill is read for its GSTIN.
+    {
+      const g = await gstFromDoc(bot, m, reply, t);
+      if (g) return g;
     }
     // Nothing orderable in it — almost always our own invoice or sales order
     // coming back at us. A person decides what that means.
@@ -456,6 +484,11 @@ async function handleMedia(bot, m, reply, t) {
     // told the photo could not be read, and what to send instead.
     const cc = require('../core/customerCreate');
     if (require('../core/salesOrder').isSalesPerson(m.from) || cc.agentName(m.from)) {
+      // A GST certificate, a bill or a card with a GSTIN on it: the customer is looked up.
+      if (!docType || ['invoice', 'card', 'challan'].includes(docType)) {
+        const g = await gstFromDoc(bot, m, reply, t);
+        if (g) return g;
+      }
       store.log(bot.key, 'desk photo not read - told them, nobody asked');
       if (docName) return reply(t(`That looks like ${docName}, not a parts list.`, `Ye ${docName} lag raha hai, parts ki list nahi.`));
       // A SHOP OR A VISITING CARD — what an agent photographs when he is
@@ -519,4 +552,4 @@ async function handleMedia(bot, m, reply, t) {
   return NOT_MEDIA;
 }
 
-module.exports = { handleMedia, readForAgent, NOT_MEDIA };
+module.exports = { handleMedia, readForAgent, NOT_MEDIA, _gstFromDoc: gstFromDoc };

@@ -186,7 +186,7 @@ function describe(firm) {
     .join(' — ');
 }
 
-// A GSTIN READ OFF A PHOTOGRAPH, then verified like any other.
+// A GSTIN READ OFF A PHOTOGRAPH OR A PDF (20 Oct), then verified like any other.
 //
 // The reading is done by vision (core/ai.readGstPhoto, which holds the prompt
 // and the reasons). What matters HERE is that nothing the model read is

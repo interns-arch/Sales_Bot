@@ -11713,6 +11713,24 @@ async function main() {
     const d150 = await cd150.send({ transport: { sendDocument: async (...x) => docs150.push(x) } }, 'sim-919000001501', { id: 'ORD-150', lines: [{ partNo: 'X1', qty: 2, available: 0, rate: 0 }] }, {});
     check('nothing confirmed in stock: no draft SO is sent, and it is said plainly', d150.empty === true && d150.sent === false && docs150.length === 0 && /koi part stock mein confirm nahi/.test(cd150.TEXT.empty));
   }
+  // 20 Oct (founder): a GST number read from a PDF too, and an agent's GST photo/PDF finds the customer.
+  console.log('\n[151] a GST number from a PDF or photo');
+  {
+    const cc151 = require('../src/core/customerCreate');
+    const na151 = cc151._internals.notAnAnswer;
+    const gstField151 = { type: 'gst', key: 'gst' };
+    check('at the GST step a PDF is taken like a photo', na151(gstField151, { mediaType: 'document', mediaMime: 'application/pdf' }, '') === false && na151(gstField151, { mediaType: 'image', mediaMime: 'image/jpeg' }, '') === false);
+    const gst151 = require('../src/integrations/gst');
+    const realRead151 = gst151.readFromImage;
+    gst151.readFromImage = async (b64, mime) => ({ gstin: '07AAAAA1361A1Z5', mime });
+    const SALES151 = config.salesTeamNumbers[0];
+    const m151 = { chatId: 'sim-' + SALES151, from: SALES151, body: '', mediaBase64: 'JVBERi0x', mediaMime: 'application/pdf', mediaType: 'document', hasMedia: true };
+    const out151 = await require('../src/pipeline/media')._gstFromDoc(customer, m151, async (x) => x, (en, hi) => hi || en);
+    check('an agent\'s GST PDF: the GSTIN is read and the message goes on as "find this customer"', out151 === require('../src/pipeline/media').NOT_MEDIA && /07AAAAA1361A1Z5/.test(m151.body) && /customer dhundo/.test(m151.body), m151.body);
+    const mC151 = { chatId: 'sim-919000001511', from: '919000001511', body: '', mediaBase64: 'JVBERi0x', mediaMime: 'application/pdf', mediaType: 'document' };
+    check('...a customer\'s PDF outside the form is not read for a GSTIN this way', (await require('../src/pipeline/media')._gstFromDoc(customer, mC151, async (x) => x, (en) => en)) === null);
+    gst151.readFromImage = realRead151;
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

@@ -172,6 +172,8 @@ function notAnAnswer(field, m, said) {
     // nothing, and went to a person as an unidentified item — while the form
     // sat waiting for a number that had just been sent.
     if (field.type === 'gst' && type === 'image') return false;
+    // A GST CERTIFICATE OR A BILL AS A PDF (founder, 20 Oct): read like a photo.
+    if (field.type === 'gst' && type === 'document' && /pdf/i.test(String((m && m.mediaMime) || ''))) return false;
     return true;
   }
   if (!said) return false;
@@ -773,7 +775,7 @@ async function answer(chatId, m, text, t) {
   // A photo that costs them one of their three tries would be unfair when it
   // is our reading that failed, so a photo we could not read asks again
   // without counting.
-  if (field.type === 'gst' && m && m.mediaBase64 && /^image\//.test(m.mediaMime || '')) {
+  if (field.type === 'gst' && m && m.mediaBase64 && (/^image\//.test(m.mediaMime || '') || /pdf/i.test(m.mediaMime || ''))) {
     const read = await require('../integrations/gst').readFromImage(m.mediaBase64, m.mediaMime);
 
     // NO GSTIN IN IT? THEN IT WAS NEVER FOR THE FORM.

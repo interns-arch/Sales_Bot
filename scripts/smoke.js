@@ -11884,6 +11884,15 @@ async function main() {
     const out158 = sf158([tool158], 'sim-919000001581');
     check('the status in plain words from the portal facts: both orders, the bill, when it reaches, days taken', /Order 2633 · SO 237361/.test(out158) && out158.includes('CT-DL-26-27/4025') && /Order 2579/.test(out158) && /(1 day|1 din)/.test(out158) && !/portal transit/.test(out158), out158);
   }
+  // 23 Oct (founder): a loss request's order carries only what is in stock — never an advance order.
+  {
+    const p160 = await portal.confirmPayload({ id: 'ORD-160', lines: [
+      { partNo: 'A160', qty: 2, available: 2, source: 'portal' },
+      { partNo: 'B160', qty: 5, available: 0, source: 'unavailable' },
+      { partNo: 'C160', qty: 4, available: 1, source: 'portal' },
+    ] });
+    check('the loss order payload: in-stock parts only (2 of 3), not the out-of-stock ones', p160 && p160.lines === 2, JSON.stringify(p160));
+  }
   // 23 Oct (founder): parts the portal did not answer for — no order offered, asked again, the cart sent once priced.
   {
     const av159 = require('../src/core/availability');

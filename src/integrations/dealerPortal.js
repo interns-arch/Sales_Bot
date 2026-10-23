@@ -1906,7 +1906,12 @@ module.exports = {
   },
   // The order exactly as a punch sends it (confirm), for a loss request's order_payload.
   async confirmPayload(order) {
-    if (isMock()) return { mock: true, lines: (order.lines || []).length };
+    // IN STOCK ONLY, as a punch itself (core/orders confirm). 22 Oct, live,
+    // ORD-1354 NOIDA BODY PARTS: the payload carried all 33 lines, 24 with no
+    // stock, and "Approve & Create Order" made Order 2784 an advance order.
+    const inStock = (l) => l.source !== 'unidentified' && l.source !== 'unknown' && l.source !== 'unavailable' && (Number(l.available) || 0) > 0;
+    order = { ...order, lines: (order.lines || []).filter(inStock).map((l) => ({ ...l, qty: Math.min(Number(l.qty) || 0, Number(l.available) || 0) })) };
+    if (isMock()) return { mock: true, lines: order.lines.length };
     const priced = await discountForPunch(order);
     const on = await punchIdentity(order);
     const body = buildConfirmRequest({ ...priced, punchUserId: on.userId });

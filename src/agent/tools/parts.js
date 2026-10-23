@@ -33,7 +33,8 @@ const options = (rows, why) =>
   });
 // One part is not a choice: they are asked if it is theirs.
 const ONE_STEP = 'Only one part came close. Call check_stock_and_price on it and ask them if it is the part they mean; if they say no, ask_a_person.';
-const OPTIONS_STEP = 'Several parts fit. Do NOT ask them to choose: call ask_a_person with reason "ambiguous" and these parts as options — Prateek Sir picks the right one and his pick comes back to you.';
+// Several parts fit: the one asking chooses (founder, 15 Oct: back to the rule before 12 Oct).
+const OPTIONS_STEP = 'Several parts fit. check_stock_and_price on them, show them as a numbered list — "1.", "2." … each with its part number, name, price and stock — and end with ONLY: "Kaunsa chahiye? Serial number bhejiye." Never ask how many yet, and never pick one for them. Their serial number ("2", "2 wala") is the part: say it back in one line and then ask how many pieces; the rest goes on as usual. Only if they say none is theirs: ask_a_person.';
 const none = (why) => JSON.stringify({ result: 'none', why });
 
 const lookupKnownPart = tool(
@@ -260,7 +261,9 @@ const findPart = tool(
       } catch (_) {
         /* a record, never a gate */
       }
-      return JSON.stringify({ result: 'options', parts: list, searched: tried, nextStep: list.length >= 2 ? OPTIONS_STEP : ONE_STEP });
+      // Kept, so their serial number is read as that part (core/partOptions).
+      if (list.length >= 2) require('../../core/partOptions').set(ctx.chatId, list.map((c) => c.partNo));
+      return JSON.stringify({ result: 'options', parts: list.map((c, i) => ({ sno: i + 1, ...c })), searched: tried, nextStep: list.length >= 2 ? OPTIONS_STEP : ONE_STEP });
     }
     if (res.status === 'unverified') {
       return JSON.stringify({
@@ -293,4 +296,45 @@ const findPart = tool(
   },
 );
 
-module.exports = { lookupKnownPart, searchCatalogueIndex, searchPortalCatalogue, findPart, _partsInList: partsInList };
+// A WHOLE LIST OF DESCRIBED ITEMS IN ONE CALL (founder, 13 Oct: "check
+// shubham maurya msg log why bot not able to search part where it has many
+// part" — a 56-line list: the agent spent its tool calls on one find_part per
+// wiper size and never reached the 42 part numbers). Each item runs the same
+// search find_part does, four at a time; one answer per item comes back.
+const findParts = tool(
+  async ({ items, vehicle }, cfg) => {
+    const list = (items || []).map((i) => ({ description: String((i && i.description) || '').trim(), qty: Number(i && i.qty) || null, anyCar: Boolean(i && i.anyCar) })).filter((i) => i.description).slice(0, 300);
+    if (!list.length) return JSON.stringify({ error: 'no items given' });
+    const out = new Array(list.length);
+    let next = 0;
+    const worker = async () => {
+      while (next < list.length) {
+        const k = next++;
+        const it = list[k];
+        try {
+          // An item that fits any car (car care, an additive, a wiper by size) is searched without asking the car.
+          const r = JSON.parse(await findPart.invoke({ description: it.description, ...(vehicle ? { vehicle } : {}), ...(it.anyCar && !vehicle ? { carUnknown: true } : {}) }, cfg));
+          out[k] = { asked: it.description, qty: it.qty, result: r.result, parts: r.parts || (r.partNo ? [{ partNo: r.partNo, name: r.name }] : []), ...(r.nextStep ? { nextStep: r.nextStep } : {}), ...(r.why ? { why: r.why } : {}) };
+        } catch (e) {
+          out[k] = { asked: it.description, qty: it.qty, result: 'error', why: String((e && e.message) || e).slice(0, 80) };
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(6, list.length) }, worker));
+    return JSON.stringify({
+      items: out,
+      note: 'One line per item. "found": put it in the cart with its qty (add_to_order, together with the list\'s part numbers, in ONE call). "options": two or more fit — follow its nextStep (Prateek Sir picks). "need_vehicle": ask the car once for all of them. "nothing": say it plainly for that item. Never search these items again one by one.',
+    });
+  },
+  {
+    name: 'find_parts',
+    description:
+      'Search SEVERAL described items at once — every line of a list that names a part in words instead of a part number ("ABRO oil treatment", "Cartrend wiper blade 14 number", "16 number", …). One call for all of them; never one find_part per line. A list\'s part numbers do not go here: they go straight into add_to_order (staff) or resolve_order_list (customers), all in one call.',
+    schema: z.object({
+      items: z.array(z.object({ description: z.string().describe('the item in their words, with its brand and size, e.g. "Cartrend wiper blade 14 inch"'), qty: z.number().optional(), anyCar: z.boolean().optional().describe('true when it fits any car — car care, additives, oils, cleaners, a wiper or bulb by size, a horn') })).describe('every described item of the list'),
+      vehicle: z.string().optional().describe('the car, if the whole list is for one car'),
+    }),
+  },
+);
+
+module.exports = { lookupKnownPart, searchCatalogueIndex, searchPortalCatalogue, findPart, findParts, _partsInList: partsInList };

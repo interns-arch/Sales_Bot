@@ -146,6 +146,14 @@ async function repairUnknown(prepared, resolved, ctx) {
         const got = norm(r.partNo);
         return got === want || got.endsWith(want);
       });
+      // THE SAME PART IN A PACK (15 Oct, live, Ronak: "77220M82P00 =
+      // 77220M82P005PK … PART KO AISE SERCH KIYA KRO") — the portal keeps
+      // some parts only as their pack, "<number>5PK", "<number>10PK". For
+      // our agents (ctx.packVariants); a customer is offered it instead.
+      if (!hit.length && ctx && ctx.packVariants) hit = rows.filter((r) => {
+        const got = norm(r.partNo);
+        return got.startsWith(want) && /^\d{1,3}PK$/.test(got.slice(want.length));
+      });
       // Not the literal number: the one that reads the same with look-alike
       // characters ("LIO" / "L10") — only when exactly one does.
       if (!hit.length) hit = rows.filter((r) => lookalike.same(r.partNo, asked));
@@ -175,6 +183,8 @@ async function repairUnknown(prepared, resolved, ctx) {
   return out;
 }
 
+const BATCH = Math.max(5, Number(process.env.ANALYZE_BATCH) || 15);
+
 async function resolve(lines, ctx) {
   // A PART NUMBER WITH A SPACE IN IT ("CT001 GREEN", 8 Oct, live, Bhupendra):
   // the number reader cut it to "CT001", which is 35 other parts. A line that
@@ -188,6 +198,9 @@ async function resolve(lines, ctx) {
   const prepared = (lines || [])
     .filter((l) => l && String(l.item || '').trim())
     .map((l) => {
+    // "71751M67P00 - SPK": the 5-pack, by its portal number (partish.packNumber).
+    const pack = require('./partish').packNumber(l.item);
+    if (pack) l = { ...l, item: pack, desc: l.desc || String(l.item) };
     const exact = whole && whole.get(String(l.item || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
     if (exact) l = { ...l, item: exact };
     const alias = knowledge.lookupAlias(l.item);
@@ -237,14 +250,38 @@ async function resolve(lines, ctx) {
         ? { ...(ctx || {}), accountId: config.dealerPortal.listPriceAccountId }
         : null;
 
-  if (priceCtx) {
-    try {
-      answered = await portal.commercialAnalyze(prepared, priceCtx);
-    } catch (e) {
-      store.log('avail', 'commercial-analyze failed, falling back: ' + String((e && e.message) || e).slice(0, 120));
+  // A LONG LIST IN BATCHES (19 Oct, live, Shubham Singh Rajput: 79 lines in
+  // one call — the portal took over 20 s, every call timed out, and the cart
+  // got lines with no price, no MRP and no discount). 15 lines a call, two at
+  // a time; a batch that fails falls back on its own.
+  const one = async (batch) => {
+    let got = null;
+    if (priceCtx) {
+      try {
+        got = await portal.commercialAnalyze(batch, priceCtx);
+      } catch (e) {
+        store.log('avail', 'commercial-analyze failed, falling back: ' + String((e && e.message) || e).slice(0, 120));
+      }
     }
+    return got || (await portal.analyze(batch, ctx));
+  };
+  if (prepared.length <= BATCH) answered = await one(prepared);
+  else {
+    const parts = [];
+    for (let i = 0; i < prepared.length; i += BATCH) parts.push(prepared.slice(i, i + BATCH));
+    const outs = new Array(parts.length);
+    let next = 0;
+    await Promise.all(
+      [0, 1].map(async () => {
+        while (next < parts.length) {
+          const j = next++;
+          outs[j] = await one(parts[j]);
+        }
+      }),
+    );
+    answered = outs.flat();
+    store.log('avail', `${prepared.length} lines priced in ${parts.length} batches of up to ${BATCH}`);
   }
-  if (!answered) answered = await portal.analyze(prepared, ctx);
   const resolved = await repairUnknown(prepared, answered, ctx);
 
   // Keep the customer's own wording in replies — they recognise what they
@@ -508,8 +545,8 @@ function describe(line, chatId) {
     return (
       `${name} x${want} - ` +
       t(
-        `${now} in stock now${price}, ${want - now} to procure — ETA ${config.onOrderEtaDays} days`,
-        `${now} stock mein abhi${price}, baaki ${want - now} mangwane padenge — ETA ${config.onOrderEtaDays} din`,
+        `partially available — ${now} of ${want} in stock now${price}, ${want - now} to procure — ETA ${config.onOrderEtaDays} days`,
+        `partially available — ${want} mein se ${now} stock mein abhi${price}, baaki ${want - now} mangwane padenge — ETA ${config.onOrderEtaDays} din`,
       ) +
       what
     );
@@ -587,7 +624,7 @@ function groupedList(lines, chatId, { notFound = [], choose = [], start = 1, hea
             const have = Math.max(0, Math.floor(Number(l.available) || 0));
             const want = Math.max(1, Math.floor(Number(l.qty) || 1));
             const bits = [`Qty ${want}`, ...moneyLine(l, t)];
-            if (l.partial) bits.push(t(`only ${Math.min(have, want)} in stock, rest ETA ${config.onOrderEtaDays} days`, `abhi ${Math.min(have, want)} stock mein, baaki ETA ${config.onOrderEtaDays} din`));
+            if (l.partial) bits.push(t(`partially available — ${Math.min(have, want)} of ${want} in stock, rest ETA ${config.onOrderEtaDays} days`, `partially available — ${want} mein se ${Math.min(have, want)} stock mein, baaki ETA ${config.onOrderEtaDays} din`));
             else if (have) bits.push(`stock ${have}`);
             return `${head(l)}\n   ${bits.join(' · ')}`;
           }),

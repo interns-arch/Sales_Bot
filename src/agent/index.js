@@ -45,6 +45,7 @@ const advance = require('./tools/advance');
 
 const TOOLS = [
   parts.findPart,
+  parts.findParts,
   parts.lookupKnownPart,
   parts.searchCatalogueIndex,
   parts.searchPortalCatalogue,
@@ -71,12 +72,14 @@ const TOOLS = [
   fulfilment.partStatus,
   escalation.askAPerson,
   workflows.resolveOrderList,
+  workflows.takeList,
   workflows.accountForm,
   workflows.lookupVehicle,
   workflows.myAccount,
   advance.etaOffer,
   // Answers a pattern used to read before the agent saw them (core/agentic).
   ...require('./tools/customerChecks').TOOLS,
+  ...require('./tools/askAgent').TOOLS,
   // Learning (core/learning): a word it does not understand, a mistake it was told about.
   ...require('./tools/learning').LEARN_TOOLS,
   // Over the credit limit and cannot pay: to Prateek Sir (core/creditException).
@@ -258,6 +261,42 @@ function pausedAt(out) {
 //
 // Collapsing those into a bare null is how a customer ends up answered twice,
 // so they are kept apart.
+// THE ORDER STATUS IN PLAIN WORDS, from the last order_status result of this
+// turn — for when the model's own wording was stopped twice. -> text | null
+const STAGE_HI = {
+  delivered: 'deliver ho gaya',
+  dispatched: 'dispatch ho gaya',
+  'given to a rider (out for delivery)': 'rider ke paas hai, delivery ke raaste mein',
+  'packed and billed, dispatch pending': 'pack aur bill ho gaya, dispatch baaki',
+  'confirmed, being picked and packed': 'confirm hai, packing chal rahi hai',
+  cancelled: 'cancel ho gaya',
+  'returned by the customer': 'wapas aaya',
+  'waiting to be confirmed': 'confirm hona baaki',
+};
+function statusFromFacts(messages, chatId) {
+  let facts = null;
+  for (let i = messages.length - 1; i >= 0 && !facts; i--) {
+    const x = messages[i];
+    if ((x.getType ? x.getType() : '') !== 'tool' || x.name !== 'order_status') continue;
+    try {
+      facts = JSON.parse(typeof x.content === 'string' ? x.content : JSON.stringify(x.content || ''));
+    } catch (_) {
+      facts = null;
+    }
+  }
+  const list = facts && Array.isArray(facts.orders) ? facts.orders : facts && facts.stage ? [facts] : [];
+  if (!list.length) return null;
+  const t = require('../core/lang').for(chatId);
+  const one = (o) => {
+    const id = [o.orderId ? 'Order ' + o.orderId : null, o.salesOrder ? 'SO ' + o.salesOrder : null].filter(Boolean).join(' · ');
+    const stage = t(o.stage, STAGE_HI[o.stage] || o.stage);
+    const bits = [stage + (o.on ? ' ' + o.on : ''), o.invoiceNo ? 'bill ' + o.invoiceNo : null, o.dispatchedInDays != null ? t(`dispatched ${o.dispatchedInDays} day(s) after the order`, `order ke ${o.dispatchedInDays} din baad dispatch hua`) : null].filter(Boolean);
+    const when = o.whenItReaches ? '\n   ' + t(o.whenItReaches, o.whenItReaches.replace(/not dispatched yet/, 'abhi dispatch nahi hua').replace(/once dispatched it takes about (\d+) day\(s\) to reach \(portal transit days\)/, 'dispatch ke baad lagbhag $1 din mein pahunchega').replace(/the customer gets a message the moment it is dispatched/, 'dispatch hote hi aapko message aayega').replace(/on its way — the portal gives (\d+) day\(s\) to reach/, 'raaste mein hai — lagbhag $1 din mein pahunchega').replace(/on its way/, 'raaste mein hai')) : '';
+    return `• ${id}${o.date ? ' (' + o.date + ')' : ''} — ${bits.join(', ')}${when}`;
+  };
+  return t('Your orders:\n', 'Aapke orders ka status:\n') + list.slice(0, 5).map(one).join('\n');
+}
+
 async function handle({ bot, chatId, phone, customer, text, message }) {
   const said = String(text || '').trim();
   if (!said) return { handled: false, reply: null };
@@ -265,7 +304,16 @@ async function handle({ bot, chatId, phone, customer, text, message }) {
   freshOnGreeting(chatId, message && typeof message.body === 'string' ? message.body : said);
   // What the bot has been taught (core/learning): the words in this message, the lessons.
   const learned = await require('../core/learning').promptBlock(said).catch(() => '');
-  return await run({ bot, chatId, phone, customer, message }, { messages: [{ role: 'user', content: learned + said }] }, 'turn');
+  // A SERIAL NUMBER FROM THE OPTIONS LIST JUST SHOWN (founder, 19 Oct;
+  // core/partOptions): read as that part — never as a quantity.
+  const own = message && typeof message.body === 'string' ? message.body : said;
+  const picked = /^\s*(no\.?|option|s\.?\s?no\.?)?\s*\d{1,2}\s*(wala|wali)?[.)\s]*$/i.test(own) ? require('../core/partOptions').pick(chatId, own) : null;
+  let pickNote = '';
+  if (picked) {
+    require('../core/partOptions').clear(chatId);
+    pickNote = `[Their "${own.trim()}" is the serial number from the options list just shown: part ${picked}. It is NOT a quantity. check_stock_and_price on ${picked}, say it back in one line, and ask how many pieces.]\n`;
+  }
+  return await run({ bot, chatId, phone, customer, message }, { messages: [{ role: 'user', content: learned + pickNote + said }] }, 'turn');
 }
 
 // THE SPECIALIST HAS ANSWERED.
@@ -425,6 +473,17 @@ async function run(who, input, what, opts = {}) {
       const note = `${REPAIR_MARK} your last reply was NOT sent to the customer, because ${bad.fix}. Write the reply to them again, correctly — they have not seen the one that was stopped. Do not mention this note.]`;
       const again = await run(who, { messages: [{ role: 'user', content: note }] }, what + ' (rewrite)', { repaired: true });
       store.log('agent', `${who.chatId} rewrite after ${bad.kind}: ${again.handled ? (again.paused ? 'paused for the specialist' : 'sent') : 'failed again — fallback answers'}`);
+      // AN ORDER STATUS IS ALWAYS ANSWERED (founder, 23 Oct: "bot must reply of
+      // order status" — M/S BHAVNA SPARE PARTS' "kab tak aayega maal?" went to
+      // a person after two stopped replies, though the status was in hand).
+      // The facts order_status just read, in plain words, with nothing added.
+      if (!again.handled && calls.includes('order_status')) {
+        const plain = statusFromFacts(messages, who.chatId);
+        if (plain) {
+          store.log('agent', `${who.chatId} order status answered from the portal facts after two stopped replies`);
+          return { handled: true, reply: plain, paused: false };
+        }
+      }
       return again;
     }
     return { handled: false, reply: null, paused: false };
@@ -451,7 +510,11 @@ const isRepairNote = (m) => (m.getType ? m.getType() : '') === 'human' && textOf
 // run only when that check cannot be made. Everyone else: the patterns.
 // -> the same shape as firstViolation.
 async function checkReply(reply, messages, who) {
-  if (reply && require('../core/agentic').customerDecides(who.phone)) {
+  // EVERY CUSTOMER REPLY (founder, 13 Oct: "agent only reply 100% confirm
+  // reply, never say false thing") — no longer only the numbers on the
+  // agentic trial. Passing it, the reply still goes through the patterns
+  // below: two nets, not one.
+  if (reply) {
     let start = 0;
     for (let i = messages.length - 1; i >= 0; i--) {
       if ((messages[i].getType ? messages[i].getType() : '') === 'human' && !isRepairNote(messages[i])) {
@@ -460,9 +523,8 @@ async function checkReply(reply, messages, who) {
       }
     }
     const tools = messages.slice(start).filter((x) => (x.getType ? x.getType() : '') === 'tool').map(textOf);
-    const v = await require('./verifier').check(reply, { theyWrote: messages[start] ? textOf(messages[start]) : '', toolResults: [...tools, memory.cartNote(who.chatId) || ''] });
-    if (v && v.ok) return null;
-    if (v) return { kind: 'ai_check', log: 'the reply check says: ' + v.problem, lesson: v.problem, fix: `${v.problem} — say only what the tools did and gave` };
+    const v = await require('./verifier').check(reply, { theyWrote: messages[start] ? textOf(messages[start]) : '', toolResults: [...tools, memory.cartNote(who.chatId) || '', require('./verifier').earlier(who.chatId) || ''] });
+    if (v && !v.ok) return { kind: 'ai_check', log: 'the reply check says: ' + v.problem, lesson: v.problem, fix: `${v.problem} — say only what the tools did and gave` };
   }
   return firstViolation(reply, messages, who.chatId);
 }
@@ -491,12 +553,19 @@ function firstViolation(reply, messages, chatId) {
   // 25 Sep: "Order place ho gaya hai ji" — it sat in the cart.
   if (claimsOrderPlaced(reply) && !orderPlacedInContext(messages))
     return { kind: 'false_order', log: 'it says an order was placed, and no tool placed one', lesson: 'no order was placed', fix: 'it says an order was placed, and no tool placed one. An order is placed only by confirm_order, after their clear yes' };
+  // 15 Oct, live, ENDLESS CAR-CREATION: "abhi ke liye portal par MRP hi show
+  // ho raha hai" — our systems are never named to a customer (founder: "why
+  // you are using word portal").
+  if (BACKEND_WORDS.test(String(reply || '')))
+    return { kind: 'backend_word', log: 'it names our internal systems to a customer', lesson: 'portal / Odoo / server are never named to a customer', fix: 'it names our internal systems (portal, dealer portal, Odoo, server, backend, API, database). A customer never hears these — say what it means for them instead: "aapke account pe", "hamare stock mein", "MRP rate", "hamari team"' };
   // 1 Oct: "(Request ID: ACQ-84920)" — no such request, no such shape.
   const fakeIds = inventedIds(reply, messages, chatId);
   if (fakeIds.length)
     return { kind: 'invented_id', log: `it gives ${fakeIds.join(', ')}, which no tool gave it`, lesson: fakeIds.join(', ') + ' does not exist', fix: `it gives ${fakeIds.join(', ')} — an id no tool gave you. Never make up a request or order number` };
   return null;
 }
+
+const BACKEND_WORDS = /\b(?:dealer\s*)?portal\b|\bodoo\b|\bbackend\b|\bserver\b|\bdatabase\b|\bAPI\b/i;
 
 // "approval ke liye bhej diya", "request Sales Head ke paas chali gayi",
 // "sent for approval", "forwarded to the Sales Head for approval".
@@ -668,4 +737,4 @@ function textOf(msg) {
 
 const isGreetingOnly = (text) => GREETING_ONLY.test(String(text || ''));
 
-module.exports = { handle, resume, followUp, warmUp, enabled, isGreetingOnly, lastFailure: () => lastFailure, noteFailure, noteSuccess: () => { lastFailure = null; }, modelDown, TOOLS, _toolIndex: toolIndex, _threadOf: threadOf, _freshOnGreeting: freshOnGreeting, _markPaused: markPaused, _sessions: sessions, _build: build, _inventedMoney: inventedMoney, _claimsSentForApproval: claimsSentForApproval, _approvalThisTurn: approvalThisTurn, _inventedIds: inventedIds, _claimsAccountPending: claimsAccountPending, _claimsAccountCreated: claimsAccountCreated, _claimsHandoff: claimsHandoff, _claimsOrderPlaced: claimsOrderPlaced, _orderPlacedInContext: orderPlacedInContext, _firstViolation: firstViolation, _checkReply: checkReply, _run: run, REPAIR_MARK, _setAgentForTests: (a) => { agent = a; builtWith = a ? memory.currentCheckpointer() : null; } };
+module.exports = { _statusFromFacts: statusFromFacts, handle, resume, followUp, warmUp, enabled, isGreetingOnly, lastFailure: () => lastFailure, noteFailure, noteSuccess: () => { lastFailure = null; }, modelDown, TOOLS, _toolIndex: toolIndex, _threadOf: threadOf, _freshOnGreeting: freshOnGreeting, _markPaused: markPaused, _sessions: sessions, _build: build, _inventedMoney: inventedMoney, _claimsSentForApproval: claimsSentForApproval, _approvalThisTurn: approvalThisTurn, _inventedIds: inventedIds, _claimsAccountPending: claimsAccountPending, _claimsAccountCreated: claimsAccountCreated, _claimsHandoff: claimsHandoff, _claimsOrderPlaced: claimsOrderPlaced, _orderPlacedInContext: orderPlacedInContext, _firstViolation: firstViolation, _checkReply: checkReply, _run: run, REPAIR_MARK, _setAgentForTests: (a) => { agent = a; builtWith = a ? memory.currentCheckpointer() : null; } };

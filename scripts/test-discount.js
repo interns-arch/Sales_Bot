@@ -203,9 +203,9 @@ console.log('\nWHAT A CUSTOMER IS TOLD ABOUT STOCK\n');
   const s1 = stockOf({ source: 'available', available: 50 }, 10);
   ok('enough for their quantity is "in_stock", with no count', s1.status === 'in_stock' && s1.canSupplyNow === undefined);
   const s2 = stockOf({ source: 'available', available: 6 }, 10);
-  ok('short: how many of THEIR pieces go now, and the rest', s2.status === 'short' && s2.canSupplyNow === 6 && s2.restOnOrder === 4 && s2.etaDays > 0);
+  ok('partially available: how many of THEIR pieces go now, and the rest, said plainly', s2.status === 'partially_available' && /Partially available — 6 of 10 in stock now, the other 4/.test(s2.say) && s2.canSupplyNow === 6 && s2.restOnOrder === 4 && s2.etaDays > 0);
   const s3 = stockOf({ source: 'unavailable', available: 0 }, 3);
-  ok('none: out of stock, with when', s3.status === 'out_of_stock' && s3.etaDays > 0);
+  ok('none: not available, with when', s3.status === 'not_available' && /Not available/.test(s3.say) && s3.etaDays > 0);
   ok('an unknown number is not called out of stock', stockOf({ source: 'unidentified' }, 1).status === 'not_recognised_by_portal');
 }
 

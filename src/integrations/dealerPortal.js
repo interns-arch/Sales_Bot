@@ -429,6 +429,9 @@ async function api(method, urlPath, body, retry = true, as = 'sales', timeoutMs 
       store.log('portal', `api ${method} ${urlPath} fetch failed, serving from cache: ${String(fetchErr.message || fetchErr).slice(0, 100)}`);
       return cached;
     }
+    // Could not reach it at all (not a timeout — that one may have gone
+    // through): the portal is down, and a queued request may wait for it.
+    if (!/abort|timeout/i.test(String(fetchErr && fetchErr.message))) fetchErr.portalDown = true;
     throw fetchErr;
   }
 
@@ -447,10 +450,17 @@ async function api(method, urlPath, body, retry = true, as = 'sales', timeoutMs 
     const text = await res.text().catch(() => '');
     let parsed = null;
     try { parsed = JSON.parse(text); } catch {}
-    const err = new Error(`Dealer Portal ${method} ${urlPath} -> HTTP ${res.status} ${text.slice(0, 200)}`);
+    // A gateway's error page (502/503/504) is the portal being down, not an
+    // answer: it is never carried in the message (core/safeText).
+    const page = /^\s*</.test(text);
+    const err = new Error(`Dealer Portal ${method} ${urlPath} -> HTTP ${res.status} ${page ? '(portal down)' : text.slice(0, 200)}`);
     err.status = res.status;
+    err.portalDown = page || [502, 503, 504].includes(res.status);
     err.body = parsed;
-    err.code = parsed && parsed.error_code;
+    // The portal nests it: {"detail":{"error_code":"LOSS_BILLING_DETECTED",…}}.
+    // Read only at the top, LOSS_BILLING_DETECTED was never seen, and every loss
+    // went to Prateek Sir on WhatsApp instead of the portal (17 Oct, ORD-1270).
+    err.code = parsed && (parsed.error_code || (parsed.detail && typeof parsed.detail === 'object' ? parsed.detail.error_code : undefined));
     throw err;
   }
 
@@ -653,13 +663,46 @@ function buildAnalyzeRequest(lines, ctx) {
 //   * `allocations[].dealer_id` is WHICH branch/vendor supplies it
 //   * the response carries NO price or MRP — the bot cannot quote a rate from
 //     analyze alone, so price stays null and the reply omits it
-function readAnalyzeResponse(data, lines) {
+// THE CUSTOMER'S HOME BRANCH ONLY (founder, 13 Oct: "bot only show stock of
+// product according to customer home branch, dont show other branch stock,
+// if customer home branch has stock not available then bot show not
+// available"; asked what an order should do then: "treat as not available").
+// The portal allocates from the home branch AND transfers from other
+// branches; only the home branch's allocations are kept — for what is shown
+// and for what is punched, so the two always match. Home branch unknown: the
+// portal's own non-transfer allocations stand for it.
+function homeAllocations(allocations, branch) {
+  const list = Array.isArray(allocations) ? allocations : [];
+  return list.filter((a) => (branch ? Number(a.dealer_id) === Number(branch) : !a.is_interbranch_transfer));
+}
+
+// A commercial-analyze row cut down to the home branch: allocations, the
+// shortfall and the status follow, so the punch echoes only home stock.
+function toHomeBranch(row, branch, requested) {
+  const all = Array.isArray(row.allocations) ? row.allocations : [];
+  const home = homeAllocations(all, branch);
+  if (home.length === all.length) return row;
+  const have = home.reduce((s, a) => s + (Number(a.qty) || 0), 0);
+  const want = Number(requested) || Number(row.requested_qty) || have;
+  row.other_branch_qty = all.filter((a) => !home.includes(a)).reduce((s, a) => s + (Number(a.qty) || 0), 0);
+  row.other_branches = all
+    .filter((a) => !home.includes(a) && Number(a.qty) > 0)
+    .map((a) => ({ name: a.dealer_name || 'Dealer ' + a.dealer_id, qty: Number(a.qty) || 0, tatDays: a.tat_days != null ? Number(a.tat_days) : null }));
+  row.allocations = home;
+  row.shortfall = Math.max(0, want - have);
+  if (row.status !== 'Invalid Part No') row.status = have <= 0 ? 'Not Available' : have < want ? 'Partially Available' : 'Available';
+  if (row.available_billing_amount != null && row.price != null) row.available_billing_amount = Math.round(Number(row.price) * have * 100) / 100;
+  return row;
+}
+
+function readAnalyzeResponse(data, lines, branch = null) {
   const rows = Array.isArray(data.lines) ? data.lines : [];
   return lines.map((line, i) => {
     const match =
       rows.find((r) => same(r.part_no, line.partNo || line.item)) || rows[i] || null;
     const row = match || {};
     const requested = num(row.requested_qty) || Number(line.qty) || 1;
+    if (match) toHomeBranch(row, branch, requested);
     const shortfall = num(row.shortfall);
     const allocations = Array.isArray(row.allocations) ? row.allocations : [];
     const vendors = allocations
@@ -995,24 +1038,62 @@ async function discountForPunch(order) {
 // else from the mobile→user map the portal keeps. With no id to be had we fall
 // back to the sales account: an order that goes in under the wrong name is a
 // bookkeeping fix, an order that does not go in at all is a lost sale.
+// THE PORTAL'S USERS, by username and by mobile (GET /users/, read once per
+// 6 hours) — so an order is put on the agent's OWN user and tagged with him
+// (founder, 13 Oct: "when agent punch order through bot then why it no show on
+// order history on dealer portal" — orders 2166/2168/2187 went on the shared
+// sales user 1838, and 2199 on "Customer_Testing" 1891: the id was looked up
+// by the agent's MOBILE, which a customer account also carried).
+let portalUsers = { at: 0, rows: null, loading: null };
+async function allUsers() {
+  if (portalUsers.rows && Date.now() - portalUsers.at < 6 * 60 * 60 * 1000) return portalUsers.rows;
+  if (portalUsers.loading) return portalUsers.loading;
+  portalUsers.loading = (async () => {
+    try {
+      const d = await api('GET', '/users/?limit=5000', null, true, 'admin', 120000);
+      const rows = (Array.isArray(d) ? d : (d && (d.items || d.data || d.users)) || []).map((u) => ({ id: Number(u.user_id || u.id) || null, username: String(u.username || ''), type: String(u.user_type || u.role || ''), phone: String(u.phone || u.mobile || '').replace(/\D/g, '').slice(-10), active: !/inactive|disabled|blocked/i.test(String(u.status || '')) })).filter((u) => u.id);
+      portalUsers = { at: Date.now(), rows, loading: null };
+      return rows;
+    } catch (e) {
+      store.log('portal', 'portal users not read: ' + String((e && e.message) || e).slice(0, 100));
+      portalUsers.loading = null;
+      return portalUsers.rows || [];
+    }
+  })();
+  return portalUsers.loading;
+}
+// A login's own user id, by its username.
+async function userIdForLogin(username) {
+  const u = (await allUsers()).find((x) => x.username.toLowerCase() === String(username || '').toLowerCase());
+  return u ? u.id : null;
+}
+// The STAFF user on the portal for an agent's mobile — sales / admin roles
+// only, never a customer or dealer account. One clear match, else null.
+const STAFF_TYPES = /sales|admin|manager/i;
+async function staffUserForMobile(phone) {
+  const p = String(phone || '').replace(/\D/g, '').slice(-10);
+  if (p.length !== 10) return null;
+  const mine = (await allUsers()).filter((u) => u.phone === p && u.active && STAFF_TYPES.test(u.type));
+  const sales = mine.filter((u) => /sales/i.test(u.type));
+  const pick = sales.length === 1 ? sales[0] : mine.length === 1 ? mine[0] : null;
+  return pick ? pick.id : null;
+}
+
 async function punchIdentity(order) {
   const phone = order.punchedBy || null;
   const login = staffLoginFor(phone);
-  if (!login) return { as: 'sales', userId: null };
-  let userId = login.userId || null;
-  if (!userId) {
-    try {
-      const u = await module.exports.userForMobile(phone);
-      userId = (u && u.userId) || null;
-    } catch (_) {
-      /* handled below, as no id at all */
-    }
+  // Who punched it, for the portal's "by" (actor_user_id): his own login's
+  // user, or his staff user on the portal when the bot holds no login.
+  if (!login) {
+    const actor = phone ? await staffUserForMobile(phone).catch(() => null) : null;
+    return { as: 'sales', userId: null, actorUserId: actor };
   }
+  const userId = login.userId || (await userIdForLogin(login.username).catch(() => null));
   if (!userId) {
-    store.log('portal', `${order.id}: ${login.username} has a login here but no portal user id (add it to DEALER_PORTAL_STAFF_LOGINS) — punching on the sales account`);
-    return { as: 'sales', userId: null };
+    store.log('portal', `${order.id}: ${login.username} is not among the portal's users — punching on the sales account`);
+    return { as: 'sales', userId: null, actorUserId: null };
   }
-  return { as: punchAs(phone), userId };
+  return { as: punchAs(phone), userId, actorUserId: userId };
 }
 
 function buildConfirmRequest(order) {
@@ -1313,6 +1394,10 @@ module.exports = {
   // Pulled at boot so the first customer who types a GSTIN is not the
   // one who finds out it takes 84 seconds.
   forgetStaffLogin,
+  _punchIdentity: punchIdentity,
+  _setUsers: (rows) => { portalUsers = { at: Date.now(), rows, loading: null }; },
+  _homeAllocations: homeAllocations,
+  _toHomeBranch: toHomeBranch,
   // The portal's valid sales-agent logins as last read (null before the
   // first read, which this starts) — to warn about a mistyped username.
   salesAgentLogins: () => {
@@ -1348,10 +1433,22 @@ module.exports = {
   //
   // Never throws past the caller: a failed creation must be reported, not
   // retried blindly, because a half-succeeded retry makes duplicate accounts.
+  // Is this login already someone's on the portal? (core/dataEntryRequests
+  // usernameCandidates — a taken one is skipped before the create.)
+  async usernameTaken(username) {
+    if (isMock()) return false;
+    return Boolean(await userIdForLogin(username).catch(() => null));
+  },
   async createCustomer(fields, { asApprovalRequest = false } = {}) {
     // Credit days are 1 for every customer account (core/creditTerms); a
     // request's "credit period" becomes its collection days.
     fields = require('../core/creditTerms').lock(fields);
+    // "Jammu & Kashmir" makes the portal fail (15 Oct, WA-MV8D51SN: 502 until
+    // it was written "Jammu and Kashmir"); a state is sent with "and".
+    if (fields.state) fields = { ...fields, state: String(fields.state).replace(/\s*&\s*/g, ' and ') };
+    // "New Delhi" is not a state on the portal either (17–19 Oct, WA-MVCDKX6G
+    // Amit Auto Service Centre: 502 on every try for two days); it is "Delhi".
+    if (/^\s*(new delhi|nct( of)? delhi|delhi ncr|ncr)\s*$/i.test(String(fields.state || ''))) fields = { ...fields, state: 'Delhi' };
     if (isMock()) return { mock: true, accountId: 'MOCK-CUST-1', username: fields.username, creditDays: fields.creditDays, collectionDays: fields.collectionDays };
     const body = {
       name: fields.name,
@@ -1462,7 +1559,10 @@ module.exports = {
         data = await api('POST', '/discount-rules/', body, true, punchAs(opts.by));
         store.log('portal', `discount rule created on ${login.username}'s own login`);
       } catch (e) {
-        if (!(e && [401, 403].includes(e.status))) throw e;
+        // A refusal, or HIS LOGIN ITSELF failing (16 Oct, live: DSC-IWO6 —
+        // "login failed (staff:jagdish_sales): HTTP 401" went to Arun Sir and
+        // nothing was created): the admin login does it.
+        if (!(e && ([401, 403].includes(e.status) || /login failed|HTTP 401/i.test(String(e.message || ''))))) throw e;
         store.log('portal', `${login.username}'s login may not create discount rules (HTTP ${e.status}) — created on the admin login`);
         data = null;
       }
@@ -1789,21 +1889,62 @@ module.exports = {
   // POST /finance/approval-requests — dealer_id: the customer's account,
   // user_id: the user the order is punched as, lines: part_no, part_name,
   // quantity, unit_price. Sales login (the admin one is refused, 10 Oct).
-  async requestLossApproval({ dealerId, userId, reason, remarks, lines }) {
-    if (isMock()) return { mock: true, request_number: 'MOCK-LOSS-1', status: 'PENDING' };
-    const body = { dealer_id: Number(dealerId), ...(userId ? { user_id: Number(userId) } : {}), reason: reason || 'Loss Billing detected', remarks: remarks || '', lines };
-    return api('POST', '/finance/approval-requests', body, false, 'sales');
+  // `as`: the login it is sent on — the ordering agent's own (founder, 20 Oct:
+  // every request showed "By shubhamMaurya", the shared sales login).
+  // `orderPayload`: the order itself, as a punch sends it — "Approve & Create
+  // Order" on the portal creates it from this (founder, 20 Oct: ORD-1316 was
+  // approved and nothing was created; the bot's own punch after it was taken
+  // for a new loss).
+  async requestLossApproval({ dealerId, userId, reason, remarks, lines, as = 'sales', orderPayload = null }) {
+    if (isMock()) return { mock: true, request_number: 'MOCK-LOSS-1', status: 'PENDING', as, withPayload: Boolean(orderPayload) };
+    const body = { dealer_id: Number(dealerId), ...(userId ? { user_id: Number(userId) } : {}), reason: reason || 'Loss Billing detected', remarks: remarks || '', lines, ...(orderPayload ? { order_payload: orderPayload } : {}) };
+    return api('POST', '/finance/approval-requests', body, false, as || 'sales');
+  },
+  // Whose login an order goes on (punchIdentity): { as, userId, actorUserId }.
+  async identityFor(order) {
+    return punchIdentity(order);
+  },
+  // The order exactly as a punch sends it (confirm), for a loss request's order_payload.
+  async confirmPayload(order) {
+    // IN STOCK ONLY, as a punch itself (core/orders confirm). 22 Oct, live,
+    // ORD-1354 NOIDA BODY PARTS: the payload carried all 33 lines, 24 with no
+    // stock, and "Approve & Create Order" made Order 2784 an advance order.
+    const inStock = (l) => l.source !== 'unidentified' && l.source !== 'unknown' && l.source !== 'unavailable' && (Number(l.available) || 0) > 0;
+    order = { ...order, lines: (order.lines || []).filter(inStock).map((l) => ({ ...l, qty: Math.min(Number(l.qty) || 0, Number(l.available) || 0) })) };
+    if (isMock()) return { mock: true, lines: order.lines.length };
+    const priced = await discountForPunch(order);
+    const on = await punchIdentity(order);
+    const body = buildConfirmRequest({ ...priced, punchUserId: on.userId });
+    if (on.actorUserId && !body.actor_user_id) body.actor_user_id = Number(on.actorUserId);
+    return body;
   },
   // -> { status: 'PENDING' | 'APPROVED' | 'REJECTED', why } for one request, or null.
-  async lossApprovalStatus(requestNumber) {
+  async lossApprovalStatus(requestNumber, as = 'sales') {
     if (!requestNumber) return null;
     if (isMock()) return { status: 'PENDING' };
-    const data = await api('GET', '/finance/approval-requests/?limit=100', null, true, 'sales');
-    const rows = Array.isArray(data) ? data : (data && (data.items || data.data || data.results || data.requests)) || [];
-    const row = rows.find((r) => String(r.request_number || r.requestNumber || r.id) === String(requestNumber));
+    let row = null;
+    for (const login of [...new Set([as || 'sales', 'sales'])]) {
+      const data = await api('GET', '/finance/approval-requests/?limit=100', null, true, login).catch(() => null);
+      const rows = Array.isArray(data) ? data : (data && (data.items || data.data || data.results || data.requests)) || [];
+      row = rows.find((r) => [r.request_number, r.requestNumber, r.request_id, r.id].some((x) => x != null && String(x) === String(requestNumber)));
+      if (row) break;
+    }
     if (!row) return null;
     const s = String(row.status || row.approval_status || '').toUpperCase();
     return { status: /APPROV/.test(s) ? 'APPROVED' : /REJECT|DECLIN/.test(s) ? 'REJECTED' : 'PENDING', why: row.rejection_reason || row.remarks_by_approver || row.reject_reason || null, raw: row };
+  },
+
+  // The loss request the bot raised for an order, found by the order id in its
+  // remarks ("Loss billing on ORD-1270 …") -> its number, or null.
+  async lossRequestFor(orderId, as = 'sales') {
+    if (isMock() || !orderId) return null;
+    for (const login of [...new Set([as || 'sales', 'sales'])]) {
+      const data = await api('GET', '/finance/approval-requests/?limit=100', null, true, login).catch(() => null);
+      const rows = Array.isArray(data) ? data : (data && (data.items || data.data || data.results || data.requests)) || [];
+      const row = rows.find((r) => String(r.remarks || '').includes(String(orderId)));
+      if (row) return String(row.request_number || row.request_id || row.requestNumber || row.id);
+    }
+    return null;
   },
 
   // WHOSE CUSTOMER, ON THE PORTAL (10 Oct, live: Bhaskar Automobiles, opened
@@ -1916,12 +2057,16 @@ module.exports = {
   // do_status "pending"; this makes it "confirmed", which starts allocation
   // (live orders 11 Sep carry do_confirmed_by / do_confirmed_at). NOT yet
   // exercised against a real order: order punching is still switched off.
-  async confirmSO(orderId) {
+  // ON THE LOGIN THAT PUNCHED IT (15 Oct, live, Ronak: SO 2441 and 2445 were
+  // punched on ronak_sales's own login, and Confirm SO on the shared one got
+  // 403 "You cannot update this order"). `order`: ours, when we have it.
+  async confirmSO(orderId, order = null) {
     if (isMock()) {
       store.log('portal', 'MOCK Confirm SO ' + orderId);
       return { ok: true, mock: true };
     }
-    const data = await api('POST', '/orders/' + encodeURIComponent(orderId) + '/confirm-do');
+    const as = order ? (await punchIdentity(order).catch(() => ({ as: 'sales' }))).as : 'sales';
+    const data = await api('POST', '/orders/' + encodeURIComponent(orderId) + '/confirm-do', null, true, as);
     store.log('portal', 'Confirm SO ' + orderId + ' done');
     return { ok: true, raw: data };
   },
@@ -2026,6 +2171,33 @@ module.exports = {
     }
     const data = await api('GET', '/orders/?order_status=all&limit=' + encodeURIComponent(limit) + '&buyer_search=' + encodeURIComponent(name));
     return Array.isArray(data) ? data : (data && (data.items || data.data || data.results || data.orders)) || [];
+  },
+
+  // WAS THIS ORDER PUNCHED ALREADY? The portal's API is unreliable: a punch can
+  // go through while its answer is lost (core/portalQueue). Before a punch is
+  // sent again, the customer's recent orders are read for one made since the
+  // first try with the same parts (the portal does not show our order id back).
+  // -> its order id, or null.
+  async punchedAlready(order, sinceMs) {
+    const name = order && order.portalCustomer && order.portalCustomer.name;
+    if (!name) return null;
+    const want = (order.lines || [])
+      .filter((l) => Math.min(Number(l.qty) || 0, Number(l.available) || 0) > 0)
+      .map((l) => norm(l.partNo || l.item))
+      .sort()
+      .join('|');
+    if (!want) return null;
+    // The list is not newest-first (20 Oct: order 2653 came only within 40).
+    const rows = await this.recentOrders(name, { limit: 50 });
+    // Matched on the same parts since the first try (an order holding only some
+    // of them is not this one).
+    const hit = rows.find((r) => {
+      const at = Date.parse(String(r.order_date || '').replace(/(\.\d{3})\d*$/, '$1') + '+05:30'); // the portal's times are IST, with no zone
+      if (!(at >= sinceMs - 2 * 60 * 1000)) return false;
+      const got = (r.lines || []).map((l) => norm(l.part_no)).sort().join('|');
+      return got === want;
+    });
+    return hit ? String(hit.order_id) : null;
   },
 
   // The bill for one order, as the portal own PDF. The warehouse endpoint
@@ -2191,7 +2363,7 @@ module.exports = {
   // again, send the new draft SO.
   // A draft SO the customer turned down. The order exists on the portal
   // and in Odoo, so it has to be taken back, not just forgotten.
-  async cancelOrder(orderId) {
+  async cancelOrder(orderId, order = null) {
     const id = String(orderId == null ? '' : orderId).replace(/[^0-9]/g, '');
     if (!id) throw new Error('no order id');
     if (isMock()) {
@@ -2199,7 +2371,9 @@ module.exports = {
       store.log('portal', 'MOCK order ' + id + ' cancelled');
       return { ok: true, mock: true };
     }
-    const data = await api('DELETE', '/orders/' + id);
+    // On the login that punched it, as Confirm SO is.
+    const as = order ? (await punchIdentity(order).catch(() => ({ as: 'sales' }))).as : 'sales';
+    const data = await api('DELETE', '/orders/' + id, null, true, as);
     store.log('portal', 'order ' + id + ' cancelled');
     return { ok: true, raw: data };
   },
@@ -2416,6 +2590,7 @@ module.exports = {
           eta: 'checking',
         };
       }
+      toHomeBranch(row, branch, Number(line.qty) || 1);
       const allocations = row.allocations || [];
       const available = allocations.reduce((s, a) => s + (Number(a.qty) || 0), 0);
       const out = normaliseLine(line, {
@@ -2450,6 +2625,13 @@ module.exports = {
       out.partName = row.part_name || null;
       out.portalStatus = row.status || null;
       out.shortfall = numOrNull(row.shortfall);
+      // Stock at OTHER branches, kept aside: never punched, and shown to our
+      // own agents only, by name (founder, 14 Oct: "only for agents ... if the
+      // part is not available on home branch then it will show that the part
+      // is available at different branch") — core/partCard.
+      out.otherBranchQty = numOrNull(row.other_branch_qty);
+      // A vendor only by its CT_ code, never its name (core/partCard.placeName — founder, 20 Oct).
+      out.otherBranches = (row.other_branches || []).map((x) => (x && typeof x === 'object' ? { ...x, name: require('../core/partCard').placeName(x.name || x.dealer_name), ...(x.dealer_name ? { dealer_name: require('../core/partCard').placeName(x.dealer_name) } : {}) } : x));
       out.tatDays = allocations.length ? numOrNull(allocations[0].tat_days) : null;
       out.commercial = true;
       return out;
@@ -2498,7 +2680,7 @@ module.exports = {
     const askFor = async (group) => {
       const batch = group.map((p) => ({ ...p.line, partNo: p.partNo }));
       const data = await api('POST', dp.analyzePath, buildAnalyzeRequest(batch, ctx));
-      const resolved = readAnalyzeResponse(data, batch);
+      const resolved = readAnalyzeResponse(data, batch, (ctx && ctx.branchId) || dp.sourceBranchDealerId || null);
       group.forEach((p, k) => {
         out[p.slot] = resolved[k];
       });
@@ -2595,6 +2777,8 @@ module.exports = {
     // agent whose portal login we hold -> it is punched as him, by his user.
     const on = await punchIdentity(order);
     const body = buildConfirmRequest({ ...priced, punchUserId: on.userId });
+    // The agent who punched it, on the order (the portal's actor_user_id).
+    if (on.actorUserId && !body.actor_user_id) body.actor_user_id = Number(on.actorUserId);
     const data = await api('POST', dp.confirmPath, body, true, on.as, dp.punchTimeoutMs || 300000);
     const result = readConfirmResponse(data);
     store.log('portal', `sales order punched: ${result.soNumber}${on.as === 'sales' ? '' : ' on ' + on.as.replace('staff:', '') + "'s own login"}`);

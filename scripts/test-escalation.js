@@ -206,6 +206,22 @@ const ask = (item, phone, reason) =>
   check('...and nothing is sent to that chat from here as well',
     !toCustomer.some((x) => x.chat === '919217030413@cloud'), JSON.stringify(toCustomer));
 
+  // A LIST OF QUESTIONS from a sales agent (13 Oct): one with options, one
+  // not found. Each goes to Prateek Sir; the answers come back to that chat
+  // as ONE note once both are in, and each is learned.
+  escalation._forgetInMemory(); toHelper = []; toCustomer = []; choicesSent.length = 0; followed.length = 0;
+  const kn = require('../src/core/knowledge');
+  const sg = 'SG-TEST1';
+  const qa = await escalation.create(bot, { chatId: '917355374975@cloud', customerPhone: '917355374975', customerName: 'Shubham (sales team)', item: 'Cartrend wiper blade 14 inch', qty: 2, kind: 'inquiry', reason: 'AMBIGUOUS', options: [{ partNo: 'CTWBSI26P-14INCH' }, { partNo: 'CTWIPER14INCH' }], staffThread: '917355374975@cloud', staffGroup: sg });
+  const qb = await escalation.create(bot, { chatId: '917355374975@cloud', customerPhone: '917355374975', customerName: 'Shubham (sales team)', item: 'ABRO motor flush', qty: 10, kind: 'inquiry', reason: 'NOT_IN_CATALOGUE', staffThread: '917355374975@cloud', staffGroup: sg });
+  escalation.openStaffGroup(sg, { chatId: '917355374975@cloud', phone: '917355374975', items: ['Cartrend wiper blade 14 inch', 'ABRO motor flush'] });
+  check('a list: both items reach Prateek Sir', typeof qa === 'number' && typeof qb === 'number' && choicesSent.length + toHelper.length >= 2, JSON.stringify({ qa, qb, choices: choicesSent.length, texts: toHelper.length }));
+  await escalation.handleReply({ from: '919999492550', body: `#${qa} 1`, isGroup: false });
+  check('...the first answer is held, nothing goes back yet', followed.length === 0, JSON.stringify(followed));
+  await escalation.handleReply({ from: '919999492550', body: `#${qb} MF390300ML`, isGroup: false });
+  check('...both in: ONE note back to the agent with both answers', followed.length === 1 && /CTWBSI26P-14INCH/.test(followed[0].body) && /MF390300ML/.test(followed[0].body), JSON.stringify(followed.map((f) => String(f.body).slice(0, 200))));
+  check('...and each is learned for next time', kn.lookupAlias('Cartrend wiper blade 14 inch') === 'CTWBSI26P-14INCH' && kn.lookupAlias('ABRO motor flush') === 'MF390300ML', JSON.stringify([kn.lookupAlias('Cartrend wiper blade 14 inch'), kn.lookupAlias('ABRO motor flush')]));
+
   console.log('\n' + pass + ' passed, ' + fails.length + ' failed');
   process.exit(fails.length ? 1 : 0);
 })();

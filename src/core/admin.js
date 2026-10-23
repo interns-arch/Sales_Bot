@@ -131,7 +131,7 @@ function attach(bots) {
               .join('\n')
           );
         } catch (e) {
-          return send('Could not create the group: ' + e.message);
+          return send('Group nahi ban paya — ' + require('./portalWhy').plainWhy(e).hi + '.');
         }
       }
       if (/^GROUPS$/i.test(text)) {

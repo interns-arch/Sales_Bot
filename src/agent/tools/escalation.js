@@ -312,7 +312,7 @@ const askAPerson = tool(
     name: 'ask_a_person',
     description:
       'Hand this question to the specialist at the shop (Prateek Sir) and WAIT for his answer. The customer is told a specialist is reviewing it, and this conversation pauses — possibly for hours — until he replies. ' +
-      'WHEN SEVERAL PARTS FIT and you cannot tell which one they mean (find_part / a search returned "options"), use reason "ambiguous" with those parts in "options": he picks the right one — the customer is NOT asked to choose. ' +
+      'WHEN SEVERAL PARTS FIT, the customer chooses from them first (founder, 15 Oct: back to the rule before 12 Oct); only when they say none is theirs, or cannot tell, use reason "ambiguous" with those parts in "options" and he picks. ' +
       'This is the LAST step. For a PART it is refused until find_part (or identify_part_from_photo for a photo) has searched — and then only if that found nothing, or the customer has said what it found is not theirs. For a business question, use it when answer_business_question found nothing approved. ' +
       'Tell it what you already tried, so he is confirming rather than starting from scratch. ' +
       'Write the customer\'s message yourself in tellCustomer — it is sent the moment this pauses, because you are not running while it waits, so it is ALL they get until he answers. ' +

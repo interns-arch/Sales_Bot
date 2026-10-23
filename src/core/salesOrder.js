@@ -518,40 +518,73 @@ async function customerCard(row, t) {
   }
   const money = (v) => (v === null || v === undefined || v === '' ? null : '₹' + Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 }));
   const discounts = await portal.activeDiscounts(full.id).catch(() => []);
-  // Two ids, named as what they are (integrations/portalContracts): this row's
-  // id is the ACCOUNT; discount rules are made against the DEALER.
-  const dl = await portal.dealerIdForAccount(full.id, full).catch(() => null);
   // Cheques given and not yet in Odoo count as paid (core/cheques).
   const pos = await require('./cheques')
     .positionOf(full.id)
     .catch(() => null);
   const left = pos && pos.cheques.length ? pos.afterCheques : full.balance;
+  // WHETHER IT HOLDS AN ORDER IS THE PORTAL'S CALL (founder, 13 Oct: "if
+  // customer pdc is clear then why bot say due balance. bot check due balance
+  // from dealer portal" — Anil Auto Spare Part: ₹9,670.70 invoiced, not yet
+  // dispatched, credit control clear, and the card said "settle before a new
+  // order"). The portal's credit control says allowed or blocked, and why;
+  // an amount owed is only "to settle" when it blocks.
+  const cc = await portal.creditControl(full.id).catch(() => null);
+  // THE CUSTOMER CARD AN AGENT GETS, EVERY LINE EVERY TIME (founder, 15 Oct:
+  // "send the full details of customer always its mandatory and dont send
+  // account id or dealer id … name gst phone number location agent name
+  // credit limits and day due balance discount"; contact under the phone,
+  // the credit control under the collection days, "Discount: none", and
+  // "Credit control: ✅ clear" when nothing holds it). A value the portal does
+  // not have is "—"; no ids.
+  const dash = (v) => (v === null || v === undefined || String(v).trim() === '' ? '—' : String(v).trim());
+  const location = (() => {
+    const bits = [full.address, full.state_name]
+      .filter(Boolean)
+      .join(', ')
+      .replace(/\s*\(IN\)/g, '')
+      .split(',')
+      .map((x) => x.trim())
+      .filter(Boolean);
+    const seen = new Set();
+    return bits.filter((b) => (seen.has(b.toLowerCase()) ? false : seen.add(b.toLowerCase()))).join(', ');
+  })();
+  let agentName = agentOf(full);
+  if (!agentName) agentName = ((await require('./customerAgent').agentFor(full.id, full.name).catch(() => null)) || {}).name || '';
+  const collection = await collectionDaysOf(full.id, full);
+  const creditDays = full.credit_days != null ? full.credit_days : cc && cc.credit_days != null ? cc.credit_days : null;
+  const ccLines = (() => {
+    if (!cc) return [t('Credit control: could not be checked just now', 'Credit control: abhi check nahi ho paya')];
+    if (cc.allowed === false && !cc.bypassed) {
+      const why = require('./creditBlock').explain(cc);
+      const rows = why.length ? why.map((w) => '• ' + w) : ['• ' + (cc.block_reasons || []).join(', ')];
+      const cheques = pos && pos.cheques.length ? require('./cheques').chequeLines(pos, t) : [];
+      return [t('⚠️ Credit control: BLOCKED — a new order will be refused until it is cleared', '⚠️ Credit control: BLOCKED — naya order portal nahi lega jab tak clear na ho'), ...rows, ...cheques];
+    }
+    return ['Credit control: ✅ clear'];
+  })();
+  const dueLine = (() => {
+    const owed = left != null ? Number(left) : cc ? Number(cc.net_receivable_amount) || 0 : null;
+    if (owed == null || !Number.isFinite(owed)) return 'Due balance: —';
+    if (!(owed >= 1)) return 'Due balance: nil';
+    const notes = [];
+    if (pos && pos.cheques.length) notes.push(t(`cheque ${money(pos.chequeAmount)} counted`, `cheque ${money(pos.chequeAmount)} gina gaya`));
+    const notDispatched = cc ? Number(cc.undispatched_invoiced_amount) || 0 : 0;
+    if (notDispatched >= 1) notes.push(t(`${money(notDispatched)} invoiced, not dispatched yet`, `${money(notDispatched)} bill bana, abhi dispatch nahi`));
+    return `Due balance: ${money(owed)}` + (notes.length ? ' (' + notes.join('; ') + ')' : '');
+  })();
   const lines = [
     `*${full.name}*`,
-    full.phone || full.mobile ? 'Phone: ' + (full.phone || full.mobile) : null,
-    full.gst_no ? 'GSTIN: ' + full.gst_no : null,
-    full.address || full.state_name ? 'Address: ' + [full.address, full.state_name].filter(Boolean).join(', ') : null,
-    full.person ? 'Contact: ' + full.person : null,
-    agentOf(full) ? 'Agent: ' + agentOf(full) : null,
-    full.credit_limit != null ? 'Credit: ' + creditLine(money, full.credit_limit, await collectionDaysOf(full.id, full)) : null,
-    // What they owe — Odoo's receivable, as the portal reads it live.
-    left != null
-      ? Number(left) >= 1
-        ? t('Due balance: ', 'Due balance: ') + money(left) + t(' (to be settled before a new order)', ' (naye order se pehle settle karna hai)')
-        : t('Due balance: nil (settled)', 'Due balance: nil (settle hai)')
-      : null,
-    pos && pos.cheques.length
-      ? t(`Cheques received, not in Odoo yet: ${money(pos.chequeAmount)} (Odoo shows ${money(pos.owed)} due)`, `Cheque mile, Odoo mein abhi nahi: ${money(pos.chequeAmount)} (Odoo mein ${money(pos.owed)} due)`) +
-        '\n' +
-        require('./cheques').chequeLines(pos, t).join('\n')
-      : null,
-    full.home_branch_dealer_id || full.home_branch_dealer
-      ? 'Home branch: ' + require('./dataEntryRequests').branchName(full.home_branch_dealer_id || full.home_branch_dealer)
-      : null,
-    'Account id: ' + full.id + (dl && dl.dealerId ? ' · Dealer id: ' + dl.dealerId : ''),
-    discounts.length
-      ? t('Discounts now: ', 'Abhi discount: ') + discounts.map((d) => `${d.on} ${d.percent}%${d.validTill ? ' (till ' + d.validTill + ')' : ''}`).join('; ')
-      : t('Discounts now: none', 'Abhi discount: koi nahi'),
+    'GST: ' + dash(full.gst_no),
+    'Phone: ' + dash(full.phone || full.mobile),
+    'Contact: ' + dash(full.person),
+    'Location: ' + dash(location),
+    'Agent: ' + dash(agentName),
+    'Credit limit: ' + dash(full.credit_limit != null ? money(full.credit_limit) : null),
+    `Credit days: ${dash(creditDays)} · Collection days: ${dash(collection)}`,
+    ...ccLines,
+    dueLine,
+    'Discount: ' + (discounts.length ? discounts.map((d) => `${d.on} ${d.percent}%${d.validTill ? ' (till ' + d.validTill + ')' : ''}`).join('; ') : 'none'),
   ];
   return lines.filter(Boolean).join('\n');
 }

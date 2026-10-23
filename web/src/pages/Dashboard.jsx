@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { AnimatePresence, motion, animate, useMotionValue, useTransform } from 'framer-motion';
 import {
   UserPlus, ShoppingCart, Percent, Wallet, ReceiptText, Tag, CalendarClock, MessageCircleQuestion, Landmark, FileBarChart,
-  Search, Download, ChevronRight, RefreshCw, AlertTriangle, KeyRound, Phone, Trash2, Plus, Loader2, X, Users, Pencil, Trophy,
+  Search, Download, ChevronRight, RefreshCw, AlertTriangle, KeyRound, Phone, Trash2, Plus, Loader2, X, Users, Pencil, Trophy, Inbox,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -212,6 +212,9 @@ export default function Dashboard() {
   const health = useHealth(key, state === 'ready');
   const [tab, setTab] = useState(() => store.get('dashTab', 'customers'));
   const [filter, setFilter] = useState('all');
+  // Enquiries: by the customer's agent, and by who the message went to.
+  const [enqAgent, setEnqAgent] = useState('all');
+  const [enqTo, setEnqTo] = useState('all');
   const [typed, setTyped] = useState('');
   const search = typed.trim().toLowerCase();
   const [open, setOpen] = useState(() => new Set());
@@ -231,8 +234,14 @@ export default function Dashboard() {
   const s = useMemo(() => (data ? summaryOf(data, ranges) : null), [data, ranges]);
   const inTab = useMemo(() => (data && TABS[tab] ? rowsOf(data, ranges, tab) : []), [data, ranges, tab]);
   const list = useMemo(
-    () => inTab.filter((x) => (filter === 'all' || x.status === filter) && (!search || JSON.stringify(x).toLowerCase().includes(search))),
-    [inTab, filter, search],
+    () =>
+      inTab.filter(
+        (x) =>
+          (filter === 'all' || x.status === filter) &&
+          (!search || JSON.stringify(x).toLowerCase().includes(search)) &&
+          (tab !== 'enquiries' || ((enqAgent === 'all' || (x.agent || 'none mapped') === enqAgent) && (enqTo === 'all' || (x.sentTo || '—') === enqTo))),
+      ),
+    [inTab, filter, search, tab, enqAgent, enqTo],
   );
 
   if (state === 'login') return <KeyLogin onSubmit={signIn} error={error} />;
@@ -263,9 +272,10 @@ export default function Dashboard() {
     ['payments', Wallet, 'Payments settled', s.payments.settled, <>{s.payments.open} open</>],
     ['creditNotes', ReceiptText, 'Credit notes issued', s.creditNotes.issued, <>{s.creditNotes.waiting} waiting · {s.creditNotes.rejected} rejected</>],
     ['mrp', Tag, 'MRP fixed', s.mrp.fixed, <>{s.mrp.correct} already correct · {s.mrp.open ? <span className="text-wait">{s.mrp.open} open</span> : '0 open'}</>],
-    ['advance', CalendarClock, 'Advance orders booked', s.advance.booked, <>{s.advance.waiting} waiting · {s.advance.declined} declined</>],
+    ['advance', CalendarClock, 'Advance orders booked', s.advance.booked, <>{s.advance.waiting} waiting · {s.advance.declined} declined{s.advance.noVendor ? <> · <span className="text-bad">{s.advance.noVendor} no vendor</span></> : null}{s.advance.refused ? <> · <span className="text-bad">{s.advance.refused} refused by portal</span></> : null}</>],
     ['experts', MessageCircleQuestion, 'Expert questions answered', s.experts.answered, <>{s.experts.waiting} waiting{s.experts.unanswered ? <> · <span className="text-bad">{s.experts.unanswered} never answered</span></> : null}</>],
     ['cheques', Landmark, 'Cheques — order punched', s.cheques.punched, <>{s.cheques.entered} entered · {s.cheques.withAccounts} with accounts</>],
+    ['enquiries', Inbox, 'Enquiries', s.enquiries.total, <>{s.enquiries.responded} agent responded · {s.enquiries.noResponse ? <span className="text-bad">{s.enquiries.noResponse} no response</span> : '0 no response'} · {s.enquiries.noAgent} no agent mapped · {s.enquiries.converted} became order / account</>],
     ['reports', FileBarChart, 'Reports sent', s.reports.sent, <>{s.reports.missed ? <span className="text-bad">{s.reports.missed} not delivered</span> : '0 not delivered'} · {s.reports.waiting} waiting</>],
   ];
   const down = Object.entries(data.sources || {}).filter(([, v]) => v !== 'ok');
@@ -365,6 +375,18 @@ export default function Dashboard() {
                       <Input type="date" className="w-auto" value={r.from} onChange={(e) => setR({ from: e.target.value, range: 'custom' })} />
                       <span className="text-xs text-muted-foreground">to</span>
                       <Input type="date" className="w-auto" value={r.to} onChange={(e) => setR({ to: e.target.value, range: 'custom' })} />
+                    </>
+                  ) : null}
+                  {tab === 'enquiries' ? (
+                    <>
+                      <Select value={enqAgent} onChange={(e) => setEnqAgent(e.target.value)} title="Agent = who the portal maps the customer to">
+                        <option value="all">Agent: all</option>
+                        {[...new Set(inTab.map((x) => x.agent || 'none mapped'))].sort().map((a) => <option key={a} value={a}>Agent: {a}</option>)}
+                      </Select>
+                      <Select value={enqTo} onChange={(e) => setEnqTo(e.target.value)} title="Sent to = who got the message">
+                        <option value="all">Sent to: all</option>
+                        {[...new Set(inTab.map((x) => x.sentTo || '—'))].sort().map((a) => <option key={a} value={a}>Sent to: {a}</option>)}
+                      </Select>
                     </>
                   ) : null}
                   {DATE_BY[tab].length > 1 ? (
@@ -686,6 +708,7 @@ function Agents({ dashKey }) {
     .sort((x, y) => (byCount ? (y.customers || 0) - (x.customers || 0) : 0));
 
   return (
+    <div className="space-y-4">
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
       <Card className="overflow-hidden">
         <div className="border-b p-4">
@@ -754,6 +777,105 @@ function Agents({ dashKey }) {
         {warn ? <div className="mt-2 rounded-md bg-wait-bg px-3 py-2 text-sm text-wait">{warn}</div> : null}
       </Card>
     </div>
+    <Unassigned dashKey={dashKey} />
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- NO AGENT
+// CUSTOMERS WITH NO AGENT (founder, 19 Oct): the accounts customers opened
+// themselves on WhatsApp. The best agents by location (same PIN, then area,
+// then city — the portal's agent mapping), and Save: the bot uses that agent
+// at once, and the portal's mapping is written (waiting while the portal does
+// not allow the bot to) — core/agentAssign.
+function Unassigned({ dashKey }) {
+  const [data, setData] = useState(null);
+  const [pick, setPick] = useState({});
+  const [busy, setBusy] = useState(null);
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+  const req = async (url, opts = {}) => {
+    const r = await fetch(url, { ...opts, credentials: 'same-origin', headers: { ...(dashKey ? { 'x-dashboard-key': dashKey } : {}), ...(opts.body ? { 'Content-Type': 'application/json' } : {}) } });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || j.why || 'HTTP ' + r.status);
+    return j;
+  };
+  const load = async () => {
+    setErr('');
+    try { setData(await req('/api/agents/unassigned')); } catch (e) { setErr(e.message); setData({ rows: [], team: [] }); }
+  };
+  useEffect(() => { load(); }, []);
+  const choiceOf = (r) => pick[r.requestId] || (r.agent && r.agent.phone) || (r.suggestions[0] && r.suggestions[0].phone) || '';
+  const save = async (r) => {
+    const agentPhone = choiceOf(r);
+    if (!agentPhone || !r.accountId) return;
+    setBusy(r.requestId); setErr(''); setMsg('');
+    try {
+      const j = await req('/api/agents/assign', { method: 'POST', body: JSON.stringify({ accountId: r.accountId, customer: r.customer, agentPhone }) });
+      setMsg(r.customer + ' → ' + j.agent.name + (j.portal === 'set' || j.portal === 'had' ? ' — set in the bot and on the Dealer Portal.' : ' — set in the bot. The Dealer Portal is updated by itself once it allows the bot to.'));
+      await load();
+    } catch (e) { setErr(e.message); }
+    setBusy(null);
+  };
+  const rows = data ? data.rows : null;
+  return (
+    <Card className="overflow-hidden">
+      <div className="border-b p-4">
+        <div className="font-semibold">Customers with no agent</div>
+        <div className="mt-1 text-sm text-muted-foreground">Accounts customers opened themselves on WhatsApp. The suggestion is the agent with the most customers in the same PIN (then area, then city) on the portal's agent mapping.</div>
+      </div>
+      {err ? <div className="border-b bg-bad-bg px-4 py-2.5 text-sm text-bad">{err}</div> : null}
+      {msg ? <div className="border-b bg-ok-bg px-4 py-2.5 text-sm text-ok">{msg}</div> : null}
+      {rows === null ? (
+        <div className="space-y-2 p-4"><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /></div>
+      ) : rows.length ? (
+        <div className="overflow-auto scroll-thin">
+          <table className="w-full text-sm">
+            <thead className="bg-muted text-left text-xs text-muted-foreground">
+              <tr><th className="px-4 py-2">Customer</th><th className="px-4 py-2">Opened</th><th className="px-4 py-2">Location</th><th className="px-4 py-2">Suggested agent</th><th className="px-4 py-2">Set agent</th></tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.requestId} className="border-b align-top">
+                  <td className="px-4 py-3">
+                    <div className="font-medium">{r.customer}</div>
+                    <div className="text-xs text-muted-foreground">{r.phone ? fmtPhone(r.phone) : ''}{r.accountId ? ' · account ' + r.accountId : ' · not found on the portal'}</div>
+                  </td>
+                  <td className="px-4 py-3 text-xs text-muted-foreground">{r.openedAt ? when(r.openedAt) : ''}</td>
+                  <td className="max-w-[260px] px-4 py-3 text-xs">
+                    <div className="line-clamp-2">{r.address || '—'}</div>
+                    {r.pin ? <Badge variant="secondary" className="mt-1">PIN {r.pin}</Badge> : null}
+                  </td>
+                  <td className="px-4 py-3 text-xs">
+                    {r.suggestions.length ? r.suggestions.map((s, i) => (
+                      <div key={s.phone} className={cn(i === 0 && 'font-semibold')}>{i === 0 ? '⭐ ' : ''}{s.name} — {s.count} customer{s.count === 1 ? '' : 's'} in {s.by}</div>
+                    )) : <span className="text-muted-foreground">No agent has customers nearby</span>}
+                  </td>
+                  <td className="px-4 py-3">
+                    <div className="flex items-center gap-2">
+                      <Select value={choiceOf(r)} onChange={(e) => setPick((p) => ({ ...p, [r.requestId]: e.target.value }))} disabled={!r.accountId}>
+                        <option value="">Choose agent…</option>
+                        {(data.team || []).map((a) => <option key={a.phone} value={a.phone}>{a.name}</option>)}
+                      </Select>
+                      <Button size="sm" onClick={() => save(r)} disabled={!r.accountId || !choiceOf(r) || busy === r.requestId}>{busy === r.requestId ? <Loader2 className="animate-spin" /> : null}Save</Button>
+                    </div>
+                    {r.agent ? (
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        <Badge variant="ok">Agent in bot: {r.agent.name}</Badge>
+                        <Badge variant={r.portal === 'updated' ? 'ok' : 'wait'}>{r.portal === 'updated' ? 'Portal updated' : 'Portal: waiting for permission'}</Badge>
+                      </div>
+                    ) : null}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div className="p-10 text-center text-sm text-muted-foreground">Every customer who opened an account themselves has an agent.</div>
+      )}
+      <div className="border-t px-4 py-2 text-xs text-muted-foreground">{rows ? rows.length + ' customers' : ''}</div>
+    </Card>
   );
 }
 

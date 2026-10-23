@@ -1,0 +1,517 @@
+'use strict';
+// A LONG LIST OF PARTS, CHECKED TO THE END (founder, 13 Oct: "search all the
+// part didn't matter the time but give all the information with partno. part
+// name, and stock available ... make a complete final list to agent/customer";
+// the 100+ line plan, phases 1-6).
+//
+// One job per chat, run in the background — no chat-turn deadline:
+//   1. every part number -> the cart, in batches of 30
+//   2. every named item -> searched together (what we were taught, our
+//      catalogue, the portal, then the web)
+//   3. what the search found -> the cart
+//   4. everything unsettled (several fit, nothing found, a part number the
+//      portal does not know) -> Prateek Sir as ONE numbered message; his
+//      answers are learned
+//   5. the complete list -> the chat: a summary, every line with part number,
+//      name, qty, stock and price; a big list also as an Excel file — and the
+//      FINAL list once Prateek Sir has answered everything (finish()).
+// Phase 4: a progress line on a long list, and the Excel copy.
+// Phase 5: each step is saved; a restart picks the job up where it stopped.
+// Phase 6: the same for a customer's own list (agent/tools/orders take_list).
+const store = require('../store');
+const config = require('../config');
+const orders = require('./orders');
+
+const jobs = require('./chatState').slot('listJobs', { maxAgeMs: 3 * 24 * 60 * 60 * 1000 }); // chatId -> job
+const EXCEL_FROM = 30; // lines
+const PROGRESS_FROM = 40; // lines
+
+const looksLikeNumber = (s) => {
+  const t = String(s || '').trim();
+  return /^[A-Za-z0-9][A-Za-z0-9\-_./ ]{4,28}$/.test(t) && /\d/.test(t) && /[A-Za-z]/.test(t) && t.split(/\s+/).length <= 2 && !/\b(inch|number|no\.?|pcs?|piece|ltr|litre|ml)\b/i.test(t);
+};
+const cart = () => require('../agent/tools/orders');
+const nameOf = (l) => String(l.partName || l.name || '').replace(/\s*\|\s*#\S+\s*$/, '').replace(/\s+/g, ' ').trim();
+
+// ---------------------------------------------------------------- the list text
+function listLine(l, i) {
+  // The one part format (founder, 14 Oct, mandatory: part number, name, MRP,
+  // discount, rate, stock — core/partCard).
+  if (l.source !== 'unidentified' && l.source !== 'unknown') return require('./partCard').row(l, i, (en, hi) => hi, { staff: true });
+  const q = Math.max(1, Number(l.qty) || 1);
+  const have = Math.max(0, Number(l.available) || 0);
+  const name = nameOf(l);
+  const pn = l.partNo || l.item;
+  const eta = config.onOrderEtaDays;
+  const stock =
+    l.source === 'unidentified' || l.source === 'unknown'
+      ? 'not recognised by the portal'
+      : have >= q
+        ? `✅ in stock (${q})`
+        : have > 0
+          ? `🟡 partially available — ${have} of ${q} now, ${q - have} in ~${eta} days`
+          : `❌ not available — ~${eta} days`;
+  const price = require('./availability').priceOf(l).replace(/^\s*—\s*/, '');
+  return `${i}. *${pn}*${name && name.toUpperCase() !== String(pn).toUpperCase() ? ' — ' + name.slice(0, 60) : ''}\n   Qty ${q} · ${stock}${price ? ' · ' + price : ''}`;
+}
+
+function cartLines(chatId) {
+  const order = orders.findDraft(chatId);
+  return ((order && order.lines) || []).filter((l) => l.source !== 'unidentified' && l.source !== 'unknown');
+}
+
+function fullList(chatId, customer, { withPrateek = [], notAvailable = [], unreadable = [], received = null, title = 'Complete list' } = {}) {
+  const lines = cartLines(chatId);
+  const eta = config.onOrderEtaDays;
+  const have = (l) => Math.max(0, Number(l.available) || 0);
+  const inStock = lines.filter((l) => have(l) >= (Number(l.qty) || 1)).length;
+  const partial = lines.filter((l) => have(l) > 0 && have(l) < (Number(l.qty) || 1)).length;
+  const none = lines.length - inStock - partial;
+  const summary = [
+    received ? `${received} line${received === 1 ? '' : 's'} received` : null,
+    `${lines.length} in the cart (✅ ${inStock} in stock · 🟡 ${partial} partial · ❌ ${none} not available, ~${eta} days)`,
+    withPrateek.length ? `⏳ ${withPrateek.length} with Prateek Sir` : null,
+    notAvailable.length ? `❌ ${notAvailable.length} not available (Prateek Sir)` : null,
+    unreadable.length ? `⚠️ ${unreadable.length} line${unreadable.length === 1 ? '' : 's'} not readable` : null,
+  ].filter(Boolean).join('\n');
+  const out = [`📋 *${title}* — ${customer && customer.name ? customer.name : 'cart'}`, summary, ''];
+  lines.forEach((l, i) => out.push(listLine(l, i + 1)));
+  if (notAvailable.length) out.push('', '❌ *Not available (Prateek Sir):*', ...notAvailable.map((x) => `• ${x}`));
+  if (withPrateek.length) out.push('', '⏳ *Prateek Sir is confirming these* — the final list comes here once he answers:', ...withPrateek.map((x) => `• ${x}`));
+  if (unreadable.length) out.push('', '⚠️ *Could not read these lines* — please send them again:', ...unreadable.map((x) => `• ${x}`));
+  out.push('', 'Order place kar dun? (haan / kuch badalna hai)');
+  return out.join('\n');
+}
+
+// The list as an Excel file (phase 4) — easy to forward, print or check.
+function excelOf(chatId, customer, { withPrateek = [], notAvailable = [], unreadable = [] } = {}) {
+  const XLSX = require('xlsx');
+  const eta = config.onOrderEtaDays;
+  const rows = [['#', 'Part No', 'Part Name', 'Qty', 'In stock now', 'Status', 'ETA (days)', 'Price', 'MRP', 'Discount %']];
+  cartLines(chatId).forEach((l, i) => {
+    const q = Math.max(1, Number(l.qty) || 1);
+    const have = Math.max(0, Number(l.available) || 0);
+    rows.push([i + 1, l.partNo || l.item, nameOf(l), q, Math.min(have, q), have >= q ? 'In stock' : have > 0 ? 'Partially available' : 'Not available', have >= q ? '' : eta, Number(l.rate) || '', Number(l.mrp) || '', Number(l.discountPercent) || '']);
+  });
+  for (const x of withPrateek) rows.push(['', x, '', '', '', 'With Prateek Sir', '', '', '', '']);
+  for (const x of notAvailable) rows.push(['', x, '', '', '', 'Not available (Prateek Sir)', '', '', '', '']);
+  for (const x of unreadable) rows.push(['', x, '', '', '', 'Could not read', '', '', '', '']);
+  const ws = XLSX.utils.aoa_to_sheet(rows);
+  ws['!cols'] = [{ wch: 4 }, { wch: 22 }, { wch: 42 }, { wch: 6 }, { wch: 12 }, { wch: 24 }, { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 10 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'List');
+  return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+}
+
+// THE SAME NUMBER, OTHER LAST TWO DIGITS (a Maruti-style number: 23710M69R00
+// asked, 23710M69R20 on the portal). -> { partNo, name, available } | null.
+// In stock first; only parts of the same length and shape count.
+async function similarByLastDigits(asked) {
+  const norm = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const want = norm(asked);
+  if (!/^\d{5}[A-Z][A-Z0-9]{3,}\d{2}$/.test(want) || want.length < 10) return null;
+  const base = want.slice(0, -2);
+  const rows = ((await require('../integrations/dealerPortal').searchByName(base)) || {}).top || [];
+  const hits = rows.filter((r) => {
+    const p = norm(r.partNo);
+    return p !== want && p.length === want.length && p.startsWith(base) && /^\d{2}$/.test(p.slice(-2));
+  });
+  if (!hits.length) return null;
+  // Every variant, in stock first (founder, 13 Oct: "after R before last two
+  // digit give which part available").
+  const variants = hits
+    .map((h) => ({ partNo: h.partNo, name: h.name || null, available: Number(h.available) || 0 }))
+    .sort((a, b) => (b.available > 0) - (a.available > 0) || b.available - a.available);
+  const best = variants[0];
+  return { partNo: best.partNo, name: best.name, available: best.available, variants };
+}
+
+async function say(bot, chatId, text) {
+  const id = await bot.transport.sendToChat(chatId, text);
+  if (bot.recordOutgoing) bot.recordOutgoing(chatId, id, text);
+}
+
+async function sendList(bot, job, opts) {
+  await say(bot, job.chatId, fullList(job.chatId, job.customer, opts));
+  // A big list also as a file (phase 4).
+  if ((job.received || job.list.length) >= EXCEL_FROM && bot.transport.sendDocument) {
+    try {
+      const name = String((job.customer && job.customer.name) || 'customer').replace(/[^A-Za-z0-9]+/g, '-').slice(0, 40);
+      const file = `List-${name}-${new Date().toISOString().slice(0, 10)}.xlsx`;
+      await bot.transport.sendDocument(job.chatId, excelOf(job.chatId, job.customer, opts), file, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', `${opts.title || 'List'} — ${(job.customer && job.customer.name) || ''}`);
+    } catch (e) {
+      store.log('list', `${job.chatId}: Excel copy not sent: ` + String((e && e.message) || e).slice(0, 80));
+    }
+  }
+}
+
+// ---------------------------------------------------------------- Prateek Sir
+// Every unsettled item as ONE numbered message (escalation.askGroup); his
+// answers come back to finish() together once all are in.
+async function askPrateek(bot, job, unsettled) {
+  // A SALES AGENT'S OWN LIST: the agent picks (core/agentPick; founder, 13
+  // Oct: "agent always ask part which he not able to confirm ... to agent").
+  // Only what they answer "pata nahi" goes on to Prateek Sir.
+  const agentPick = require('./agentPick');
+  if (agentPick.isAgentChat(job.phone)) {
+    const rec = await agentPick.ask(bot, { chatId: job.chatId, phone: job.phone, customer: job.customer, items: unsettled, source: 'list', asker: job.asker });
+    if (rec) {
+      job.askedAgent = true;
+      return { asked: rec.items.map((it) => it.item), known: [] };
+    }
+  }
+  // A CUSTOMER'S OWN LIST (founder, 15 Oct: back to the rule before 12 Oct,
+  // for lists too): where several parts fit, THE CUSTOMER chooses, in one
+  // numbered message; only parts not found at all go to Prateek Sir — and to
+  // the customer's agent, or Ronak when none is mapped.
+  const several = unsettled.filter((u) => (u.options || []).length >= 2);
+  const notFound = unsettled.filter((u) => (u.options || []).length < 2);
+  const pending = new Set(job.pendingParts || []);
+  let picked = [];
+  if (several.length) {
+    const rec = await agentPick.ask(bot, { chatId: job.chatId, phone: job.phone, customer: job.customer, items: several, source: 'list', asker: job.asker, forCustomer: true });
+    if (rec) {
+      job.askedAgent = true;
+      pending.add('pick');
+      picked = rec.items.map((it) => it.item);
+    }
+  }
+  const r = notFound.length ? await escalateItems(bot, job, notFound) : { asked: [], known: [] };
+  if (r.asked.length) {
+    pending.add('prateek');
+    job.notFoundAsked = r.asked;
+    await tellAgentNotFound(bot, job, notFound.filter((u) => r.asked.includes(u.item))).catch(() => {});
+  }
+  job.pendingParts = [...pending];
+  return { asked: picked.concat(r.asked), known: r.known };
+}
+
+// The customer's own agent — or Ronak, when none is mapped — hears which
+// parts of their list could not be found (founder, 15 Oct).
+async function tellAgentNotFound(bot, job, items) {
+  if (!items.length || !bot || !bot.transport) return;
+  const customer = job.customer || {};
+  const ca = require('./customerAgent');
+  const own = customer.buyerId ? await ca.agentFor(customer.buyerId, customer.name).catch(() => null) : null;
+  const to = own && own.phone ? own : ca.fallback();
+  let card = null;
+  if (customer.buyerId) {
+    const row = await require('../integrations/dealerPortal').account(customer.buyerId).catch(() => null);
+    if (row) card = await require('./salesOrder').customerCard({ ...row, id: customer.buyerId }, (en, hi) => hi).catch(() => null);
+  }
+  const text = [
+    `📩 *Part nahi mila* — ${customer.name || 'Customer'} (+${store.normPhone(job.phone)})`,
+    'Customer ki list mein ye part nahi mile:',
+    ...items.map((u) => `• "${u.item}"${u.qty > 1 ? ' ×' + u.qty : ''}`),
+    'Prateek Sir se bhi pooch liya hai.',
+    own && own.phone ? null : '⚠️ Is customer pe koi agent mapped nahi hai — isliye aapko bheja gaya hai.',
+    '',
+    card || `*${customer.name || ''}*`,
+    '',
+    'Kripya customer se baat kar lijiye.',
+  ]
+    .filter((x) => x !== null)
+    .join('\n');
+  const chat = store.normPhone(to.phone) + '@cloud';
+  await require('./escalation').ensureWindow(bot.transport, to.phone, 'Customer enquiry — details follow', customer.name || 'Customer').catch(() => {});
+  const id = await bot.transport.sendToChat(chat, text);
+  if (bot.recordOutgoing) bot.recordOutgoing(chat, id, text);
+  store.log('list', `${job.chatId}: ${items.length} part(s) not found told to ${to.name}${own ? '' : ' (no agent mapped)'}`);
+}
+
+// Parts to Prateek Sir, as ONE grouped question; his answers come back to
+// finish() together once all are in.
+async function escalateItems(bot, job, unsettled) {
+  const escalation = require('./escalation');
+  const group = 'SG-' + Date.now().toString(36).toUpperCase();
+  const ids = [];
+  const asked = [];
+  const known = [];
+  const waiting = [];
+  for (const u of unsettled) {
+    const opts = (u.options || []).filter((o, i, all) => o && o.partNo && all.findIndex((y) => y.partNo === o.partNo) === i).slice(0, 10);
+    let created = null;
+    try {
+      created = await escalation.create(bot, {
+        chatId: job.chatId,
+        customerPhone: job.phone,
+        customerName: job.asker,
+        item: u.item,
+        qty: u.qty,
+        kind: 'inquiry',
+        reason: opts.length >= 2 ? 'AMBIGUOUS' : 'NOT_IN_CATALOGUE',
+        ...(opts.length ? { options: opts } : {}),
+        context: 'from a list for ' + ((job.customer && job.customer.name) || 'the customer') + ': searched our catalogue, the portal and the web',
+        staffThread: job.chatId,
+        staffGroup: group,
+        quiet: true,
+      });
+    } catch (e) {
+      store.log('list', `${job.chatId}: could not ask Prateek Sir about "${u.item}": ` + String((e && e.message) || e).slice(0, 80));
+      continue;
+    }
+    if (created && created.knownAlready && created.partNo) known.push({ item: u.item, partNumber: created.partNo, qty: u.qty });
+    else if (typeof created === 'number') {
+      ids.push(created);
+      asked.push(u.item);
+    } else if (created && created.alreadyOpen) waiting.push(u.item); // asked before, still open — shown, not waited on
+  }
+  if (asked.length) {
+    escalation.openStaffGroup(group, { chatId: job.chatId, phone: job.phone, items: asked, source: 'take_list' });
+    await escalation.askGroup(bot, ids, { who: job.asker }).catch((e) => store.log('list', `${job.chatId}: grouped question not sent: ` + String((e && e.message) || e).slice(0, 80)));
+  }
+  return { asked: asked.concat(waiting), known };
+}
+
+// ---------------------------------------------------------------- the run
+async function run(bot, job) {
+  const save = () => jobs.set(job.chatId, job);
+  const cfg = { configurable: { bot, chatId: job.chatId, phone: job.phone, customer: job.customer } };
+  const numbers = job.list.filter((x) => looksLikeNumber(x.text));
+  const words = job.list.filter((x) => !looksLikeNumber(x.text));
+
+  // 1. part numbers, in batches of 30 — resumed at the batch it stopped at
+  if (job.step === 'numbers') {
+    for (let i = job.nextBatch || 0; i * 30 < numbers.length; i++) {
+      const batch = numbers.slice(i * 30, i * 30 + 30);
+      const r = JSON.parse(await cart().addToOrder.invoke({ items: batch.map((x) => ({ partNumber: x.text.toUpperCase().replace(/\s+/g, ''), qty: x.qty })), confirmed: true }, cfg).catch((e) => JSON.stringify({ error: String((e && e.message) || e) })));
+      if (!(r && r.cart)) store.log('list', `${job.chatId}: batch ${i + 1} not added: ` + String((r && r.error) || '').slice(0, 100));
+      job.nextBatch = i + 1;
+      save();
+    }
+    job.step = 'words';
+    save();
+    // A progress line on a long list (phase 4).
+    if ((job.received || job.list.length) >= PROGRESS_FROM && words.length) {
+      await say(bot, job.chatId, `✅ ${numbers.length} part number${numbers.length === 1 ? '' : 's'} checked — ab ${words.length} naam wale items search ho rahe hain…`).catch(() => {});
+    }
+  }
+
+  // 2-3. named items, then what they found
+  if (job.step === 'words') {
+    const found = [];
+    const unsettled = [];
+    if (words.length) {
+      const fp = JSON.parse(await require('../agent/tools/parts').findParts.invoke({ items: words.map((x) => ({ description: x.text, qty: x.qty, anyCar: true })) }, cfg));
+      for (const it of fp.items || []) {
+        const parts = it.parts || [];
+        if (it.result === 'found' && parts[0]) found.push({ partNumber: parts[0].partNo, qty: Number(it.qty) || 1, asked: it.asked });
+        else unsettled.push({ item: it.asked, qty: Number(it.qty) || 1, options: it.result === 'options' ? parts.map((p) => ({ partNo: p.partNo, name: p.name || undefined })) : [] });
+      }
+    }
+    if (found.length) await cart().addToOrder.invoke({ items: found.map((f) => ({ partNumber: f.partNumber, qty: f.qty })), confirmed: true }, cfg).catch(() => null);
+    // part numbers the portal did not know: out of the cart, to Prateek Sir —
+    // unless the portal has the SAME number with other last two digits
+    // (founder, 13 Oct: "in maruti part no. check different last two digit and
+    // ask agent for this is similar part no. i found"): that one is put to
+    // the agent, not to him.
+    const order = orders.findDraft(job.chatId);
+    const unknown = ((order && order.lines) || []).filter((l) => l.source === 'unidentified');
+    const similar = [];
+    const learnedNow = [];
+    for (const l of unknown) {
+      const asked = l.partNo || l.item;
+      // Chosen before (use_similar) or answered before: that part, no question.
+      const learned = require('./knowledge').lookupAlias(asked);
+      if (learned) {
+        learnedNow.push({ partNumber: learned, qty: Number(l.qty) || 1 });
+        continue;
+      }
+      const near = await similarByLastDigits(asked).catch(() => null);
+      if (near) similar.push({ asked, qty: Number(l.qty) || 1, ...near });
+      else unsettled.push({ item: asked, qty: Number(l.qty) || 1, options: [] });
+    }
+    job.similar = similar;
+    if (unknown.length && order) {
+      order.lines = order.lines.filter((l) => l.source !== 'unidentified');
+      store.save();
+    }
+    if (learnedNow.length) await cart().addToOrder.invoke({ items: learnedNow, confirmed: true }, cfg).catch(() => null);
+    job.found = found.map((f) => f.asked);
+    job.unsettled = unsettled;
+    job.step = 'prateek';
+    save();
+  }
+
+  // 4. Prateek Sir, once — what he taught before goes straight in the cart
+  if (job.step === 'prateek') {
+    let withPrateek = [];
+    if ((job.unsettled || []).length) {
+      const r = await askPrateek(bot, job, job.unsettled);
+      if (r.known.length) await cart().addToOrder.invoke({ items: r.known.map((k) => ({ partNumber: k.partNumber, qty: k.qty })), confirmed: true }, cfg).catch(() => null);
+      withPrateek = r.asked;
+      job.qty = Object.fromEntries((job.unsettled || []).map((u) => [u.item, u.qty]));
+    }
+    job.withPrateek = withPrateek;
+    job.step = 'list';
+    save();
+  }
+
+  // 5. the complete list
+  if (job.step === 'list') {
+    // Similar part numbers (other last two digits) are put to the agent:
+    // their "haan" puts them in the cart — the staff agent reads this message.
+    if ((job.similar || []).length) {
+      await say(
+        bot,
+        job.chatId,
+        `🔁 *Similar part no. found* — not on the portal as written; the same number with other last two digits is:\n` +
+          job.similar
+            .map(
+              (x, i) =>
+                `${i + 1}. ${x.asked} ×${x.qty}${x.name ? ' — ' + String(x.name).split('|')[0].trim() : ''}\n` +
+                (x.variants || [x]).map((v, k) => `   ${'abcdefghij'[k]}) *${v.partNo}* — ${v.available > 0 ? v.available + ' in stock' : 'not in stock'}`).join('\n'),
+            )
+            .join('\n') +
+          `\n\nKaunsa chalega? e.g. *1a* (or "1 nahi") — your pick is added and remembered for next time.`,
+      );
+    }
+    const items = (job.withPrateek || []).map((x) => `${x}${(job.qty || {})[x] > 1 ? ' ×' + job.qty[x] : ''}`);
+    // ONE LIST, ONLY WHEN EVERY PART IS SETTLED (founder, 13 Oct: "in
+    // background find all the part until or unless bot do all search and find
+    // all the part"). Parts with Prateek Sir: a one-line note now, and the
+    // complete list once he has answered them all (finish()).
+    const customerList = !require('./agentPick').isAgentChat(job.phone);
+    if (items.length && customerList) {
+      // A customer: their choice question is already in the chat; the parts
+      // not found are named in plain words (no names of our people).
+      const nf = (job.notFoundAsked || []).map((x) => `• "${x}"${(job.qty || {})[x] > 1 ? ' ×' + job.qty[x] : ''}`);
+      if (nf.length) await say(bot, job.chatId, `Ye part abhi nahi mil rahe — team se confirm karke bata dete hain:\n${nf.join('\n')}\n\nBaaki sab confirm hote hi poori list yahin bhej dunga.`);
+      job.waitingSince = Date.now();
+    } else if (items.length && job.askedAgent) {
+      job.waitingSince = Date.now(); // the agent's own numbered question is already in the chat
+    } else if (items.length) {
+      const n = job.received || job.list.length;
+      await say(bot, job.chatId, `⏳ ${n} lines checked — ${items.length} part${items.length === 1 ? ' is' : 's are'} being confirmed by Prateek Sir. The complete list comes here once every part is settled.`);
+      job.waitingSince = Date.now();
+    } else await sendList(bot, job, { unreadable: job.unreadable || [], received: job.received || job.list.length, title: 'Complete list' });
+    job.step = items.length ? 'waiting' : 'done';
+    save();
+    if (job.step === 'done') jobs.delete(job.chatId);
+    store.log('list', `${job.chatId}: list done — ${numbers.length} part no(s), ${(job.found || []).length} found by name, ${(job.withPrateek || []).length} with Prateek Sir`);
+  }
+}
+
+// THE LIST, FROM THE MESSAGE ITSELF (phase 1): at 100+ lines a model's copy
+// drops or garbles lines, so a message of 3+ lines is read by code
+// (core/listParse); the model's items are the fallback.
+// -> { items: [{ text, qty }], received, unreadable }
+function readList(body, modelItems) {
+  const text = String(body || '');
+  if (text.split(/\n/).filter((l) => l.trim()).length >= 3) {
+    const parsed = require('./listParse').parseList(text);
+    if (parsed.items.length >= 2) return { items: parsed.items.map((x) => ({ text: x.text, qty: x.qty })), received: parsed.received, unreadable: parsed.unreadable };
+  }
+  const items = (modelItems || []).map((x) => ({ text: String((x && x.text) || '').trim(), qty: Math.max(1, Math.floor(Number(x && x.qty)) || 1) })).filter((x) => x.text);
+  return { items, received: null, unreadable: [] };
+}
+
+// -> { started, lines } | { error }
+function start(bot, { chatId, phone, customer, list, received = null, unreadable = [], asker = null }) {
+  if (!bot || !bot.transport) return { error: 'not available here' };
+  if (!customer || !customer.buyerId) return { error: 'no customer' };
+  const job = {
+    chatId,
+    phone,
+    customer: { buyerId: customer.buyerId, name: customer.name || null, branchId: customer.branchId || null, phone: customer.phone || null },
+    list: list.map((x) => ({ text: String(x.text), qty: Math.max(1, Number(x.qty) || 1) })),
+    received,
+    unreadable,
+    asker: asker || customer.name || 'customer',
+    step: 'numbers',
+    nextBatch: 0,
+    startedAt: Date.now(),
+  };
+  jobs.set(chatId, job);
+  run(bot, job).catch(async (e) => {
+    store.log('list', `${chatId}: list stopped: ` + String((e && e.message) || e).slice(0, 120));
+    await say(bot, chatId, 'List check beech mein ruk gaya — jitna hua wo cart mein hai. List dobara bhej dijiye, main baaki dekh leta hoon.').catch(() => {});
+  });
+  store.log('list', `${chatId}: list started — ${job.list.length} item(s) for ${job.customer.name || job.customer.buyerId}`);
+  return { started: true, lines: received || job.list.length };
+}
+
+// PRATEEK SIR HAS ANSWERED EVERYTHING (core/escalation): his parts go in the
+// cart at the list's quantities, and the FINAL list goes out.
+// `part`: 'pick' (their own choices) or 'prateek' (his answers) — when a
+// customer's list waits on both, the complete list goes once both are in.
+async function finish({ bot, chatId, phone, items, answers, part = null }) {
+  const job = jobs.get(chatId) || null;
+  const customer = (job && job.customer) || require('./salesOrder').activeCustomer(chatId);
+  if (!customer || !bot) return;
+  const cfg = { configurable: { bot, chatId, phone, customer } };
+  const add = [];
+  const notAvailable = [];
+  for (const it of items || []) {
+    const a = String((answers || {})[it] || '').trim();
+    const pn = a.match(/\b[A-Z0-9][A-Z0-9-]{5,}\b/i);
+    if (/not available|^no\b|nahi/i.test(a) || !pn) notAvailable.push(it);
+    else add.push({ partNumber: pn[0].toUpperCase(), qty: Number(((job && job.qty) || {})[it]) || 1 });
+  }
+  if (add.length) await cart().addToOrder.invoke({ items: add, confirmed: true }, cfg).catch(() => null);
+  if (job && part && Array.isArray(job.pendingParts)) {
+    job.pendingParts = job.pendingParts.filter((p) => p !== part);
+    job.notAvailable = (job.notAvailable || []).concat(notAvailable);
+    if (job.pendingParts.length) {
+      jobs.set(chatId, job);
+      store.log('list', `${chatId}: ${part} settled — still waiting on ${job.pendingParts.join(', ')}`);
+      return { waiting: job.pendingParts };
+    }
+    notAvailable.splice(0, notAvailable.length, ...job.notAvailable);
+  }
+  await sendList(bot, job || { chatId, customer, list: [], received: (items || []).length }, { notAvailable, unreadable: (job && job.unreadable) || [], received: (job && job.received) || null, title: 'Complete list' });
+  if (job) jobs.delete(chatId);
+  store.log('list', `${chatId}: final list sent — ${add.length} from Prateek Sir, ${notAvailable.length} not available`);
+}
+
+// Lines a customer could not choose ("pata nahi") go on to Prateek Sir; the
+// list then waits for him too.
+async function toPrateek(bot, chatId, items) {
+  const job = jobs.get(chatId);
+  if (!job || !items.length) return { asked: [] };
+  const r = await escalateItems(bot, job, items);
+  if (r.asked.length) job.pendingParts = [...new Set([...(job.pendingParts || []), 'prateek'])];
+  job.qty = { ...(job.qty || {}), ...Object.fromEntries(items.map((u) => [u.item, u.qty])) };
+  jobs.set(chatId, job);
+  return r;
+}
+
+// AFTER A RESTART (phase 5): every job that had not reached its list picks up
+// at the step it stopped at. A day-old one is let go.
+function resume(bot) {
+  let n = 0;
+  for (const [chatId, job] of [...jobs.entries()]) {
+    if (!job || ['waiting', 'done'].includes(job.step)) continue;
+    if (Date.now() - (job.startedAt || 0) > 24 * 60 * 60 * 1000) {
+      jobs.delete(chatId);
+      continue;
+    }
+    n++;
+    run(bot, job).catch((e) => store.log('list', `${chatId}: resumed list stopped: ` + String((e && e.message) || e).slice(0, 120)));
+  }
+  if (n) store.log('list', `${n} list check(s) resumed after the restart`);
+  if (!resume.timer) {
+    resume.timer = setInterval(() => overdue(bot).catch(() => {}), 15 * 60 * 1000);
+    if (resume.timer.unref) resume.timer.unref();
+  }
+  return n;
+}
+
+// PRATEEK SIR HAS NOT ANSWERED IN 4 HOURS: the list so far goes out, the
+// open parts marked as still with him, so nobody waits blind; his answers
+// still bring the complete list after.
+const OVERDUE_MS = 4 * 60 * 60 * 1000;
+async function overdue(bot) {
+  let n = 0;
+  for (const [, job] of [...jobs.entries()]) {
+    if (!job || job.step !== 'waiting' || job.lateSent || Date.now() - (job.waitingSince || job.startedAt || 0) < OVERDUE_MS) continue;
+    job.lateSent = Date.now();
+    jobs.set(job.chatId, job);
+    const items = (job.withPrateek || []).map((x) => `${x}${(job.qty || {})[x] > 1 ? ' ×' + job.qty[x] : ''}`);
+    await sendList(bot, job, { withPrateek: items, unreadable: job.unreadable || [], received: job.received || job.list.length, title: 'List so far' }).catch(() => {});
+    n++;
+  }
+  return n;
+}
+
+module.exports = { readList, start, finish, resume, overdue, fullList, excelOf, looksLikeNumber, _jobs: jobs, _run: run , _similarByLastDigits: similarByLastDigits, toPrateek };

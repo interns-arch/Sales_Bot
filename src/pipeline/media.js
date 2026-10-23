@@ -25,6 +25,38 @@ const speech = require('../integrations/speech');
 const lang = require('../core/lang');
 const voiceNote = require('../core/voiceNote');
 
+// A SALES AGENT'S LIST IN A FILE OR A PHOTO (founder, 13 Oct: "also bot able to
+// read pdf/excel for order punch"): 3+ lines for the customer they have chosen
+// go through the long-list run (core/listJob) — every part checked in the
+// background, the ones it cannot confirm put to the agent, and ONE complete
+// list (with an Excel copy) once all are settled. -> true when it took it.
+async function staffList(bot, m, lines, reply, t, from) {
+  const salesOrder = require('../core/salesOrder');
+  if (m.isGroup || !salesOrder.isSalesPerson(m.from) || !lines || lines.length < 3) return false;
+  const customer = salesOrder.activeCustomer(m.chatId);
+  if (!customer || !customer.buyerId) return false;
+  const list = lines
+    .map((l) => ({ text: String(l.partNo || l.item || '').trim(), qty: Math.max(1, parseInt(l.qty, 10) || 1) }))
+    .filter((x) => x.text);
+  if (list.length < 3) return false;
+  let who = null;
+  try {
+    who = require('../core/staffDirectory').whoIsSync(m.from).name || null;
+  } catch (_) {
+    who = null;
+  }
+  const r = require('../core/listJob').start(bot, { chatId: m.chatId, phone: store.normPhone(m.from), customer, list, received: lines.length, asker: `${who || 'Sales team'} for ${customer.name || 'the customer'}` });
+  if (r.error) return false;
+  store.log(bot.key, `${from}: ${list.length} line(s) for ${customer.name || customer.buyerId} -> the list run`);
+  await reply(
+    t(
+      `📄 ${lines.length} lines read from ${from} for ${customer.name || 'the customer'} — checking every part now. The complete list (part no., name, stock, price) comes here once all are settled.`,
+      `📄 ${from} se ${lines.length} lines padh li — ${customer.name || 'customer'} ke liye sab parts check kar raha hoon. Sab confirm hote hi poori list (part no., naam, stock, rate) yahin aayegi.`,
+    ),
+  );
+  return true;
+}
+
 const NOT_MEDIA = Symbol('not media');
 
 // READ, DO NOT ANSWER — for the agent.
@@ -88,6 +120,29 @@ async function readForAgent(bot, m) {
     return { text: caption, attachment: { kind: 'document', fileName: m.fileName || null, lines: [], note: 'a kind of file we cannot read' } };
   }
   return { text: caption, attachment: null };
+}
+
+// A GST NUMBER ON AN AGENT'S PHOTO OR PDF (founder, 20 Oct: "can bot search
+// gst no. from pdf ... or from photo where gst no. mention"): a GST
+// certificate, a bill or a letterhead that holds no parts is read for its
+// GSTIN, and the message goes on as if they had typed it — the staff
+// assistant finds the customer (find_customer by GST) or offers a new account.
+// -> NOT_MEDIA to carry on as text, a reply, or null when there is no GSTIN.
+async function gstFromDoc(bot, m, reply, t) {
+  if (m.isGroup || !m.mediaBase64) return null;
+  const cc = require('../core/customerCreate');
+  if (!(require('../core/salesOrder').isSalesPerson(m.from) || cc.agentName(m.from)) || cc.pending(m.chatId)) return null;
+  const read = await require('../integrations/gst').readFromImage(m.mediaBase64, m.mediaMime || 'image/jpeg').catch(() => null);
+  if (!read || read.error === 'none') return null;
+  if (read.error === 'shape') {
+    return reply(t(`I read "${read.saw}" for the GST number, but it is not a valid GSTIN. Please type it.`, `GST number "${read.saw}" padha, par ye sahi GSTIN nahi lag raha. Type kar dijiye.`));
+  }
+  if (!read.gstin) return null;
+  const caption = String(m.body || '').trim();
+  store.log(bot.key, `GST number ${read.gstin} read off ${/pdf/i.test(m.mediaMime || '') ? 'a PDF' : 'a photo'} — looking up the customer`);
+  m.body = `${caption ? caption + ' — ' : ''}GST number ${read.gstin} (photo/PDF se padha) — is GST ka customer dhundo`;
+  m.hasMedia = false;
+  return NOT_MEDIA;
 }
 
 async function handleMedia(bot, m, reply, t) {
@@ -201,6 +256,7 @@ async function handleMedia(bot, m, reply, t) {
     if (lines.length) {
       store.log(bot.key, `pdf "${m.fileName || 'file'}": ${lines.length} line(s) via ${doc.how}`);
       if (await require('../core/salesOrder').analyseLines(bot, m, lines, (m.body || '').trim(), reply, t)) return true;
+      if (await staffList(bot, m, lines, reply, t, m.fileName || 'the PDF')) return true;
       return bot.processOrderLines(
         m,
         lines,
@@ -208,6 +264,11 @@ async function handleMedia(bot, m, reply, t) {
         t(`📄 Your order from ${m.fileName || 'the PDF'}:`, `📄 ${m.fileName || 'PDF'} se aapka order:`),
         { fromPhoto: true },
       );
+    }
+    // Nothing orderable in it: an agent's GST certificate or bill is read for its GSTIN.
+    {
+      const g = await gstFromDoc(bot, m, reply, t);
+      if (g) return g;
     }
     // Nothing orderable in it — almost always our own invoice or sales order
     // coming back at us. A person decides what that means.
@@ -241,6 +302,7 @@ async function handleMedia(bot, m, reply, t) {
     const lines = sheet.parseOrderSheet(Buffer.from(m.mediaBase64, 'base64'));
     if (lines && lines.length) {
       if (await require('../core/salesOrder').analyseLines(bot, m, lines, (m.body || '').trim(), reply, t)) return true;
+      if (await staffList(bot, m, lines, reply, t, m.fileName || 'the file')) return true;
       const noQty = lines.filter((l) => l.qtyMissing).length;
       store.log(
         bot.key,
@@ -331,6 +393,7 @@ async function handleMedia(bot, m, reply, t) {
       // this order for kalra motors. I need all details." (13 Sep, live - it
       // came back as a stock check on the founder's own account instead).
       if (await require('../core/salesOrder').analyseLines(bot, m, lines, caption, reply, t)) return true;
+      if (await staffList(bot, m, lines, reply, t, 'the photo')) return true;
       return bot.processOrderLines(
         m,
         lines,
@@ -421,6 +484,11 @@ async function handleMedia(bot, m, reply, t) {
     // told the photo could not be read, and what to send instead.
     const cc = require('../core/customerCreate');
     if (require('../core/salesOrder').isSalesPerson(m.from) || cc.agentName(m.from)) {
+      // A GST certificate, a bill or a card with a GSTIN on it: the customer is looked up.
+      if (!docType || ['invoice', 'card', 'challan'].includes(docType)) {
+        const g = await gstFromDoc(bot, m, reply, t);
+        if (g) return g;
+      }
       store.log(bot.key, 'desk photo not read - told them, nobody asked');
       if (docName) return reply(t(`That looks like ${docName}, not a parts list.`, `Ye ${docName} lag raha hai, parts ki list nahi.`));
       // A SHOP OR A VISITING CARD — what an agent photographs when he is
@@ -484,4 +552,4 @@ async function handleMedia(bot, m, reply, t) {
   return NOT_MEDIA;
 }
 
-module.exports = { handleMedia, readForAgent, NOT_MEDIA };
+module.exports = { handleMedia, readForAgent, NOT_MEDIA, _gstFromDoc: gstFromDoc };

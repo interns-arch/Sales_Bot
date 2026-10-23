@@ -31,8 +31,8 @@ async function discountsOf(customer) {
 // What each status means, and how the reply is built. Shared with
 // resolve_order_list (agent/tools/workflows), which answers a whole list.
 const STATUS_HELP =
-  'Each part: "in_stock" — their quantity is there; "short" — we can send canSupplyNow of the qtyAsked now and the rest (restOnOrder) comes in about etaDays days: SAY BOTH NUMBERS; "out_of_stock" — none today, it comes in about etaDays days (say that, never "not available"); "not_recognised_by_portal" — never say it does not exist; when the part carries "searched" the bot has ALREADY searched further (our catalogue, then the web) — follow its searchedNote and do not call find_part again; without "searched", call find_part with it before any ask_a_person; "not_confirmed_yet" — say you are confirming it. ' +
-  'When they sent a part number or a list, answer with ONE short list, a line per part: the part, whether it is in stock / how many now and when the rest / out of stock and when, and its price. ' +
+  'Each part: "in_stock" — their quantity is there; "partially_available" — say the words "partially available" and BOTH numbers: canSupplyNow of the qtyAsked now, the rest (restOnOrder) in about etaDays days (its "say" line, in their language); "not_available" — say "not available" and when it comes (about etaDays days), as its "say" line; "not_recognised_by_portal" — never say it does not exist; when the part carries "searched" the bot has ALREADY searched further (our catalogue, then the web) — follow its searchedNote and do not call find_part again; without "searched", call find_part with it before any ask_a_person; "not_confirmed_yet" — say you are confirming it. ' +
+  'When they sent a part number or a list, answer by pasting "show" EXACTLY as it is (founder, 14 Oct, mandatory: part number, name, MRP, discount, rate and stock for every part) — never your own list; parts not in "show" get a line each after it. Six parts or more: an Excel follows by itself, do not mention it. ' +
   'Where a part has "discount", its line says so: MRP, their discount % and the price after it (GST included) — e.g. "35121M55RB0 — MRP Rs.21310, 10% discount → Rs.19179 (GST incl.)". If yourDiscounts is not empty, end with one line naming them (e.g. "Aapka MARUTI parts par 10% discount laga hai, 26 Sep tak"). ' +
   'The price field is already right for THIS customer — quote it exactly; never calculate, discount, total or convert a price yourself. Never tell them how many we have in stock; the only count you may say is canSupplyNow when we are short. If qtyAsked is null they did not say how many: ask.';
 
@@ -91,6 +91,20 @@ const checkStockAndPrice = tool(
     } catch (e) {
       store.log('agent', 'enquiry not recorded: ' + String((e && e.message) || e).slice(0, 80));
     }
+    let purchaseAskFollows = null;
+    // NOT IN STOCK, ONLY ASKED ABOUT (founder, 13 Oct: "for inquiry also send
+    // to purchase bot"): after the answer they are asked whether to check
+    // the missing parts with purchase (core/etaInquiry). Not for a group.
+    try {
+      const c = (config && config.configurable) || {};
+      const inGroup = Boolean(c.message && c.message.groupId);
+      if (!inGroup && c.bot && ctx.customer) {
+        const q = require('../../core/etaInquiry').offer(c.bot, { chatId: ctx.chatId, customer: ctx.customer, lines: lines.map((l, i) => (l ? { ...l, qty: qtyAt(i) } : l)) });
+        if (q) purchaseAskFollows = q.lines.map((l) => l.partNo);
+      }
+    } catch (e) {
+      store.log('agent', 'purchase question not offered: ' + String((e && e.message) || e).slice(0, 80));
+    }
 
     // A PART NUMBER THE PORTAL DOES NOT HAVE EXACTLY IS SEARCHED ON THE WEB
     // (founder, 6 Oct: "agent search web search if part no. exactly not
@@ -122,7 +136,7 @@ const checkStockAndPrice = tool(
           ? 'Not in our catalogue as they typed it; the search says it is ' + parts[0].partNo + '. Tell them so, call check_stock_and_price on it and ask if it is their part.'
           : h.status === 'options'
             ? parts.length >= 2
-              ? 'Not in our catalogue as they typed it; these are the closest. Do not ask them to choose and never pick: call ask_a_person with reason "ambiguous" and these parts as options — Prateek Sir picks (founder, 12 Oct).'
+              ? 'Not in our catalogue as they typed it; these are the closest. check_stock_and_price on them, show them as a numbered list and ask which one is theirs — never pick (founder, 15 Oct: back to the rule before 12 Oct). Only if none is: ask_a_person.'
               : 'Not in our catalogue as they typed it; the closest is ' + ((parts[0] && parts[0].partNo) || 'the part below') + '. Call check_stock_and_price on it and ask them if it is their part — never assume it.'
             : h.status === 'not_carried'
               ? 'We were told before that we do not carry this — tell them so, politely.'
@@ -130,12 +144,21 @@ const checkStockAndPrice = tool(
       return { searched: { result: h.status, parts, webCandidates: h.webCandidates || [], rounds: (h.rounds || []).map((r) => `${r.source}: ${r.confidence}`).join('; ') }, searchedNote };
     };
 
+    // THE PARTS AS THEY ARE SHOWN, EVERY TIME (founder, 14 Oct: part number,
+    // name, MRP, discount, stock — mandatory; core/partCard). Only the parts
+    // the portal knows; the rest are answered from their own facts.
+    const shown = lines.map((l, i) => (l && l.source !== 'unidentified' && l.source !== 'unknown' ? { ...l, qty: qtyAt(i) } : null)).filter(Boolean);
+    const partCard = require('../../core/partCard');
+    const c = (config && config.configurable) || {};
+    if (shown.length > partCard.BLOCKS_UP_TO) partCard.sheetAfterReply(c.bot, ctx.chatId, shown, `${shown.length} parts`);
     return JSON.stringify({
+      ...(shown.length ? { show: partCard.render(shown, require('../../core/lang').for(ctx.chatId), { unpriced: '—' }), showRule: 'Answer by pasting "show" exactly as it is — every line, nothing reworded, dropped or added. Parts not in "show" (not recognised, being confirmed) get a line of their own after it.' } : {}),
       parts: lines.map((l, i) => ({ ...partFacts(l, { asked: wanted[i], qty: qtyAt(i), qtyGiven: given(i) }), ...searchFacts(i) })),
       yourDiscounts: await discountsOf(ctx.customer),
       ...(photos && photos.shown && photos.shown.length
         ? { productPhotosSent: photos.shown, photoNote: 'The product photo(s) for these parts are already in the chat, captioned with the part number. Do not mention them, and do not call shopify_image for these parts.' }
         : {}),
+      ...(purchaseAskFollows ? { purchaseQuestionFollows: purchaseAskFollows, purchaseNote: 'A separate message after your reply asks them whether to check these with purchase (haan / nahi). Do not ask it yourself, and do not promise an ETA beyond the usual days.' } : {}),
     });
   },
   {

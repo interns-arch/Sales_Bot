@@ -87,7 +87,7 @@ function askText(p) {
   ].join('\n');
 }
 
-async function create(p, name, how, reply) {
+async function create(p, name, how, reply, chatId = null) {
   const f = p.fields;
   try {
     const res = await require('../integrations/dealerPortal').createPart({ ...f, standardName: name });
@@ -107,8 +107,15 @@ async function create(p, name, how, reply) {
   } catch (e) {
     const why = String((e && e.message) || e).slice(0, 160);
     remove(p.requestId);
+    // The portal down: queued, made by itself when it answers (core/portalQueue).
+    if (e && e.portalDown && chatId) {
+      require('./portalQueue').add({ kind: 'partCreate', key: 'part:' + p.requestId, chatId, label: p.requestId, data: { p, name, how, name2: f.partNo } });
+      store.log('dataentry', `part ${f.partNo} from ${p.requestId} queued — the portal is not answering`);
+      await reply(`Dealer Portal abhi nahi chal raha — *${f.partNo}* save hai, portal chalte hi apne aap ban jayega aur yahin bataunga.`);
+      return true;
+    }
     store.log('dataentry', `part ${f.partNo} from ${p.requestId} NOT created: ${why}`);
-    await reply(`⚠️ Portal ne *${f.partNo}* nahi banaya: ${why}\n\nHaath se bana dijiye — ya chhod dijiye agar ye pehle se hai.`);
+    await reply(`⚠️ Portal ne *${f.partNo}* nahi banaya: ${require('./portalWhy').plainWhy(e).hi}.\n\nHaath se bana dijiye — ya chhod dijiye agar ye pehle se hai.`);
   }
   return true;
 }
@@ -149,7 +156,7 @@ async function handle(bot, m, text, reply) {
       await reply(`Ye naam samajh nahi aaya — is tarah bhejiye:\n${p.suggested}`);
       return true;
     }
-    return create(p, name, 'corrected', reply);
+    return create(p, name, 'corrected', reply, m.chatId);
   }
   if (p.stage === 'name') {
     if (said === 'no') {
@@ -161,7 +168,7 @@ async function handle(bot, m, text, reply) {
     await reply(`*${f.partNo}* ka poora naam bhejiye, is tarah:\n${p.suggested}`);
     return true;
   }
-  if (said === 'yes') return create(p, p.suggested, 'ok', reply);
+  if (said === 'yes') return create(p, p.suggested, 'ok', reply, m.chatId);
   if (said === 'no') {
     save({ ...p, stage: 'name', at: new Date().toISOString() });
     await reply(`Theek hai — *${f.partNo}* ka sahi naam bata dijiye.`);
@@ -170,4 +177,16 @@ async function handle(bot, m, text, reply) {
   return false;
 }
 
-module.exports = { add, all, remove, handle, askText, isApprover, _dir: dir };
+// The queued create (core/portalQueue): a part already in the catalogue counts.
+async function createQueued(bot, item) {
+  const { p, name, how } = item.data;
+  const portal = require('../integrations/dealerPortal');
+  const there = await portal.partStatus(p.fields.partNo).catch(() => null);
+  if (!there) await portal.createPart({ ...p.fields, standardName: name }); // the portal down again: stays queued
+  require('./partNaming').remember(name);
+  if (p.doneLink) await require('../integrations/mailbox').clickDone(p.doneLink).catch(() => null);
+  store.log('dataentry', `part ${p.fields.partNo} created from ${p.requestId} (${how}, from the queue): ${name}`);
+  await require('./portalQueue').say(bot, item, [`✅ Dealer Portal wapas aa gaya — bana diya: *${p.fields.partNo}*`, name].join('\n'));
+}
+
+module.exports = { _createQueued: createQueued, add, all, remove, handle, askText, isApprover, _dir: dir };

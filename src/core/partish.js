@@ -169,4 +169,18 @@ function classify(text) {
   return 'nothing';
 }
 
-module.exports = { classify, isPartNumber, partNumber, isNameQuery, isQuestion, isVehicle, isCarWord, isMaker, isPositionWord, isFiller, isYear, joined };
+// THE 5-PACK WRITTEN AFTER THE NUMBER (founder, 19 Oct, live: Pratik Sales'
+// handwritten list for Noida Bumper Repair — "71751M67P00 - 5PK" read as
+// "- SPK", 20 parts searched as words and none found). "<part number> - 5PK"
+// / "- SPK" (a handwritten 5 read as S) is the portal's pack number,
+// "<part number>5PK", searched on the portal directly. -> the joined number,
+// or null when the text is not that.
+function packNumber(text) {
+  const m = String(text || '').trim().match(/^([A-Za-z0-9][A-Za-z0-9 ]{5,20}?)\s*[-–—_.]?\s*([5S])\s*P\s*K\.?$/i);
+  if (!m) return null;
+  const base = m[1].replace(/\s+/g, '').toUpperCase();
+  if (!/\d/.test(base) || !/[A-Z]/.test(base) || base.length < 6) return null;
+  return base + '5PK';
+}
+
+module.exports = { packNumber, classify, isPartNumber, partNumber, isNameQuery, isQuestion, isVehicle, isCarWord, isMaker, isPositionWord, isFiller, isYear, joined };

@@ -25,6 +25,7 @@
     "test:notify": "node scripts/test-notify.js",
     "test:agents": "node scripts/test-sales-agents.js",
     "test:collection": "node scripts/test-collection-days.js",
+    "test:longlist": "node scripts/test-long-list.js",
     "test:gst": "node scripts/test-gst.js",
     "test:watext": "node scripts/test-watext.js",
     "test:discount": "node scripts/test-discount.js",

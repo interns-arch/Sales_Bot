@@ -47,6 +47,7 @@ const vahan = require('../integrations/vahan');
 const salesOrder = require('../core/salesOrder');
 const partApprovals = require('../core/partApprovals');
 const soReview = require('../core/soReview');
+const cartDraft = require('../core/cartDraft');
 const lookup = require('../core/customerLookup');
 const rates = require('../core/rates');
 const punchRefused = require('../core/punchRefused');
@@ -101,6 +102,8 @@ const pendingCancel = require('../core/chatState').slot('cancelAsk');
 // question are read as the answer to it. Any other message means they have
 // moved on, and the question is dropped.
 const createAsk = require('../core/chatState').slot('createAsk');
+// "Pichla form side mein rakh dun?" waiting for its yes / no (chatId -> { said, firm, at }).
+const formSwitch = require('../core/chatState').slot('formSwitch', { maxAgeMs: 24 * 60 * 60 * 1000 });
 // An order waiting on its customer's or agent's OK (requestOrderConfirm):
 // phone -> { orderId, phones, at }. Kept until they answer (a week).
 const orderConfirms = require('../core/chatState').slot('orders.selfConfirm', { maxAgeMs: 7 * 24 * 60 * 60 * 1000 });
@@ -119,6 +122,7 @@ const FRESH_SLOTS = [
   'sales.session', 'sales.discussing', 'sales.lookedUp', 'sales.lastList', 'sales.lists', 'sales.fileAnalysis', 'salesOrder.heldItems',
   'quotable', 'rateOptions', 'spokenCar', 'nearAsk', 'createAsk', 'cancelAsk', 'customerCreate',
   'askQty.pending', 'askQty.recent', 'clarify.pending', 'clarify.lastAsked', 'choiceQueue', 'focus', 'vehicle', 'voiceOrder',
+  'etaConsent', 'advance.offers', 'formSwitch',
 ];
 
 // A NOTICE KEPT UNTIL IT ARRIVES (the new-customer details to Tez Expert):
@@ -208,10 +212,10 @@ const DISCOUNT_STEP = {
   changeMode: () => 'How the agent wants to set the new discount: as a percentage, or as the sale rate in rupees. value: "percent" or "rate" (keep a number if they gave one, with its % or ₹).',
   saleRate: () => 'The rate in rupees the part is to be sold at, below its MRP. value: the number only.',
   value: () => 'How much discount, in percent. value: the number only, e.g. 10.',
-  minQty: () => 'The minimum quantity for the discount to apply; nothing given means 1 (that is a skip). value: a whole number.',
-  maxQty: () => 'The maximum quantity the discount applies to, if any (none is a skip). value: a whole number.',
-  minAmount: () => 'The minimum order amount in rupees, if any (none is a skip). value: the number only.',
-  maxAmount: () => 'The maximum order amount in rupees, if any (none is a skip). value: the number only.',
+  minQty: () => 'Optional. The minimum quantity for the discount to apply; nothing given means 1 (that is a skip). value: a whole number.',
+  maxQty: () => 'Optional. The maximum quantity the discount applies to, if any (none is a skip). value: a whole number.',
+  minAmount: () => 'Optional. The minimum order amount in rupees for the discount to apply, if any (none is a skip). value: the number only.',
+  maxAmount: () => 'Optional. The maximum order amount in rupees the discount applies to, if any (none is a skip). value: the number only.',
   duration: () =>
     'How long the rule lasts from approval. value: like "30 days", "3 months", "1 year" (a bare number is days), or "always" for no end date.',
   confirm: () => YESNO('send this discount rule to the Dealer Portal for approval (a no starts the rule again)'),
@@ -321,6 +325,20 @@ function rememberMsg(chatId, id, dir, text) {
   row.at = Date.now();
   quotable.set(chatId, row);
 }
+// IS THIS REPLY ABOUT THAT QUESTION? Swiped onto it, or - not swiped - they
+// have said nothing else since we asked it. A "kar do" to the cart in hand
+// is not a yes to an ETA question asked hours ago for another customer
+// (14 Oct, live, Shubham: Cool Care's "hnn kar do" booked Car Place's
+// advance order).
+function aboutOurQuestion(m, isIt) {
+  const row = quotable.get(m.chatId);
+  const items = row ? row.items : [];
+  if (m.contextId) return items.some((x) => x.id === m.contextId && x.dir === 'us' && isIt(x.text || ''));
+  let i = items.length - 1;
+  for (; i >= 0; i--) if (items[i].dir === 'us' && isIt(items[i].text || '')) break;
+  if (i < 0) return false;
+  return !items.slice(i + 1).some((x) => x.dir !== 'us' && x.id !== m.id);
+}
 function quotedMsg(chatId, id) {
   const row = quotable.get(chatId);
   return row && id ? row.items.find((x) => x.id === id) || null : null;
@@ -411,6 +429,8 @@ const RECALL_NO = /^\s*(nahi|nhi|nai|no|n|cancel|ruko|abhi\s+nahi)\b/i;
 // and the recall waiting for its "haan".
 const recallLists = require('../core/chatState').slot('recall.lists');
 const recallPending = require('../core/chatState').slot('recall.pending');
+// A held order older than this is asked about once paid, not punched (isStaleHeld).
+const HELD_ASK_AFTER_MS = 24 * 60 * 60 * 1000;
 
 // A real part number somewhere in it - letters and digits, or a digits-only
 // Hyundai/Toyota number.
@@ -492,6 +512,12 @@ class CustomerBot {
     this.transport.onMessage((m) => require('../pipeline/shadow').around(this, m, () => this.handleMessage(m)));
     // An approval WhatsApp would not deliver is reported (core/deliveryWatch).
     if (this.transport.onDeliveryFailed) this.transport.onDeliveryFailed((info) => deliveryWatch.onFailed(this, info));
+    // CUSTOMER ENQUIRIES, followed to the end (core/enquiries): WhatsApp's
+    // delivered / read ticks, the two-hour check, the next-day reminder.
+    if (this.transport.onStatus) this.transport.onStatus((s) => require('../core/enquiries').onStatus(s));
+    require('../core/enquiries').backfill();
+    advanceOrders.backfillRefusals();
+    require('../core/enquiries').start(this);
     // Discount rules waiting for the Super Admin on the portal: the agent is
     // told when one is approved (core/discountWatch).
     require('../core/discountWatch').start(this);
@@ -510,9 +536,154 @@ class CustomerBot {
       if (this._heldTimer.unref) this._heldTimer.unref();
     }
     // Account requests that went out while the approver's window was shut.
+    // A long list being checked when the bot went down picks up where it
+    // stopped (core/listJob, phase 5) — once the transport is up.
+    setTimeout(() => { try { require('../core/listJob').resume(this); } catch (e) { store.log(this.key, 'list resume failed: ' + String((e && e.message) || e).slice(0, 80)); } }, 20 * 1000).unref();
     setTimeout(() => this.catchUpUndelivered().catch((e) => store.log(this.key, 'undelivered catch-up failed: ' + String((e && e.message) || e).slice(0, 80))), 30 * 1000).unref();
     // A cheque that bounces or is rejected: the staff are told (core/chequeWatch).
     require('../core/chequeWatch').start(this);
+    // Collection-days requests are not taken any more (founder, 16 Oct); any
+    // still waiting are closed.
+    {
+      const gone = require('../core/collectionDays').closeAllOpen();
+      if (gone.length) store.log(this.key, `collection-days requests closed (need the Super Admin): ${gone.join(', ')}`);
+    }
+    // Requests the Dealer Portal could not take because it was down, run again
+    // once it answers (core/portalQueue).
+    {
+      const pq = require('../core/portalQueue');
+      pq.register('accountCreate', async (bot, item) => {
+        const d = item.data;
+        if (!customerCreate.parked(d.decision.requestId)) return; // done meanwhile
+        const t = lang.for(item.chatId);
+        const reply = (text) => pq.say(bot, item, text);
+        await bot.decideNewCustomer({ chatId: item.chatId, from: d.from, body: 'OK ' + d.decision.requestId, _fromQueue: true }, d.decision, reply, t);
+      });
+      // A LOSS-BILLING REQUEST the portal did not take yet (17 Oct): sent again
+      // until it does; no WhatsApp approval is ever asked instead.
+      pq.register('lossSubmit', async (bot, item) => {
+        const order = store.orders().find((o) => o.id === item.data.orderId);
+        if (!order || order.status !== 'lossQueued') return; // decided or gone meanwhile
+        const lp = await require('../core/lossPortal').submit(bot, order, { loss: order.lossDetail || order.loss || null });
+        if (lp.placed) {
+          order.lossPortalPlaced = true;
+          store.save();
+          return;
+        }
+        if (lp.sent) return bot.tellAgentLoss(order);
+        // Credit control would refuse the punch: held, not sent (core/lossPortal) — the agent is told.
+        if (lp.held) {
+          order.status = 'lossCreditHold';
+          order.creditBlocked = { at: Date.now(), reasons: [], orderValue: null };
+          store.save();
+          if (order.chatId) await pq.say(bot, item, `${order.id}: loss billing request roka hai — ${String(lp.why || '').replace(/^credit control:\s*/, 'customer ka credit control: ')}. Ye clear hone ke baad order dobara confirm kijiye.`);
+          return;
+        }
+        const again = new Error(lp.why || 'loss request not taken yet');
+        again.portalDown = true; // stay queued: tried again on the next round
+        throw again;
+      });
+      // An approved discount the portal did not take: written again, as the
+      // approver's own OK; he hears it once it is on (decideDiscount).
+      pq.register('discountWrite', async (bot, item) => {
+        const d = item.data;
+        if (!discountSetup.find(d.requestId)) return; // decided or gone meanwhile
+        const t = lang.for(item.chatId);
+        const reply = (text) => pq.say(bot, item, text);
+        await bot.decideDiscount({ chatId: item.chatId, from: d.from, body: 'OK ' + d.requestId, _fromQueue: true }, { requestId: d.requestId, yes: true }, reply, t);
+      });
+      // A CART THE PORTAL HAD NOT ANSWERED FOR (22 Oct, live, Ronak): its parts
+      // asked again; once all are priced, the full cart goes to the chat.
+      pq.register('cartRecheck', async (bot, item) => {
+        const order = store.orders().find((o) => o.id === item.data.orderId);
+        if (!order || order.status !== 'draft' || !orders.unchecked(order).length) return;
+        const r = await orders.recheckUnchecked(order);
+        if (r.still) {
+          if (item.tries < 3) throw Object.assign(new Error('the portal has not answered for the parts yet'), { portalDown: true });
+          store.log('portal-queue', `${order.id}: ${r.still} part(s) still not answered for — left for the next look at the cart`);
+          return;
+        }
+        const staffChat = salesOrder.isSalesPerson(String(item.chatId).split('@')[0]);
+        const pc = require('../core/partCard');
+        const body = pc.render(order.lines, lang.for(item.chatId), { staff: staffChat });
+        const who = (order.portalCustomer && order.portalCustomer.name) || '';
+        const head = staffChat && who ? `🛒 *${who}* ka cart — sab parts ki details aa gayi:` : 'Aapke cart ke sab parts ki details aa gayi:';
+        await pq.say(bot, item, `${head}
+
+${body}
+
+Order place karun?`);
+      });
+      pq.register('orderPunch', async (bot, item) => {
+        const order = store.orders().find((o) => o.id === item.data.orderId);
+        if (!order || order.soNumber) return;
+        // NO DOUBLE PUNCH: the first try may have gone through with its answer lost.
+        let soNumber = await portal.punchedAlready(order, item.at).catch(() => null);
+        if (soNumber) {
+          order.soNumber = soNumber;
+          order.status = 'confirmed';
+          store.save();
+          store.log('portal-queue', `${order.id}: already on the portal as order ${soNumber} — not punched again`);
+        } else {
+          const res = await orders.confirm(order); // the portal down again: stays queued
+          soNumber = res && res.soNumber;
+        }
+        const t = lang.for(item.chatId);
+        // A customer never hears of the portal (founder, 15 Oct).
+        const staffChat = salesOrder.isSalesPerson(String(item.chatId).split('@')[0]);
+        if (!soNumber) {
+          return pq.say(bot, item, staffChat ? t(`${order.id}: the Dealer Portal is back, but the order is not placed yet — the cart is kept; say "place karo" to try again.`, `${order.id}: Dealer Portal wapas aa gaya, par order abhi place nahi hua — cart rakha hai; dobara "place karo" bhejiye.`) : `Aapka order abhi place nahi ho paya — cart rakha hai. Dobara "order kar do" bhejiye.`);
+        }
+        // The draft was agreed before it was queued: confirmed now, the confirmed SO follows.
+        const who = (order.portalCustomer && order.portalCustomer.name) || '';
+        const ap = await require('../core/cartDraft').afterPunch(bot, item.chatId, order, soNumber, { who, customer: !staffChat, phone: String(item.chatId).split('@')[0] });
+        return pq.say(bot, item, ap.formSays);
+      });
+      // CONFIRM SO after the punch (core/cartDraft, core/soReview): only the ones
+      // not confirmed yet, and one already confirmed on the portal counts.
+      pq.register('confirmSO', async (bot, item) => {
+        const d = item.data;
+        const left = [];
+        for (const id of d.ids || []) {
+          const o = await portal.order(id).catch(() => null);
+          if (o && String(o.do_status || '').toLowerCase() === 'confirmed') continue;
+          const ours = store.orders().find((x) => String(x.soNumber || '').split(/[,\s]+/).includes(String(id))) || null;
+          try {
+            await portal.confirmSO(id, ours);
+          } catch (e) {
+            if (/already/i.test(String((e && e.message) || ''))) continue;
+            left.push(id);
+            d.ids = [...left, ...(d.ids || []).slice((d.ids || []).indexOf(id) + 1)];
+            store.save();
+            throw e; // stays queued with what is left
+          }
+        }
+        const t = lang.for(item.chatId);
+        const lbl = await require('../core/cartDraft').labelOf(item.data.all || d.ids || []);
+        await pq.say(bot, item, d.customer ? `✅ Aapka order confirm ho gaya — ${lbl}. Allocation shuru.` : `✅ ${lbl} confirm ho gaya${d.who ? ' — ' + d.who : ''}. Allocation shuru.`);
+        await require('../core/soReview')._sendPdfs(bot, item.chatId, { orderIds: item.data.all || d.ids || [], customerName: d.who || '' }, t, 'confirmed').catch(() => 0);
+      });
+      // CANCEL SO: one already cancelled on the portal counts.
+      pq.register('cancelSO', async (bot, item) => {
+        for (const id of [...(item.data.ids || [])]) {
+          const o = await portal.order(id).catch(() => null);
+          if (!(o && /cancel/i.test(String(o.status || '')))) {
+            const ours = store.orders().find((x) => String(x.soNumber || '').split(/[,\s]+/).includes(String(id))) || null;
+            await portal.cancelOrder(id, ours); // the portal down again: stays queued
+          }
+          item.data.ids = item.data.ids.filter((x) => x !== id);
+          store.save();
+        }
+        await pq.say(bot, item, `SO ${(item.data.all || []).join(', ')} portal se cancel ho gaya.`);
+      });
+      // A NEW PART from the data-entry desk (core/partApprovals).
+      pq.register('partCreate', async (bot, item) => {
+        await require('../core/partApprovals')._createQueued(bot, item);
+      });
+      pq.start(this);
+      // Dispatched and delivered, told to the customer by itself (core/orderUpdates).
+      require('../core/orderUpdates').start(this);
+    }
     // Parts not in stock, asked of the purchase bot: its answer read back and
     // sent to the agent (core/etaAsk).
     if (etaAsk.enabled()) etaAsk.start(this);
@@ -616,10 +787,21 @@ class CustomerBot {
     // They wrote, so their 24h window is open: an approval sent to them in
     // the next day goes as plain text, with no template in front of it.
     if (!m.isGroup && !viaAgent) escalation.noteInbound(m.from);
+    // A queued job's small result, kept while their window was shut (core/portalQueue).
+    if (!m.isGroup && !viaAgent) require('../core/portalQueue').deliverHeld(this, m.chatId, m.from).catch(() => 0);
+    // A field agent's beat kept while their window was shut (core/beatRoute): it goes first.
+    if (!m.isGroup && !viaAgent) await require('../core/beatRoute').deliverHeld(this, m.chatId, m.from).catch(() => false);
+    // An agent's day summary of order updates kept while their window was shut (core/orderUpdates).
+    if (!m.isGroup && !viaAgent) await require('../core/orderUpdates').deliverHeld(this, m.chatId, m.from).catch(() => false);
+    // A customer with an enquiry out writing again: noted, and their agent told.
+    if (!m.isGroup && !viaAgent && !require('../core/staffDirectory').whoIsSync(m.from).staff) require('../core/enquiries').customerWrote(this, m).catch(() => {});
     // An approver writing opens their window: whatever never reached them goes
     // now, before their message is read (their "OK WA-…" can then follow).
     if (!m.isGroup && !viaAgent) await this.resendUndelivered(m).catch(() => 0);
-    if (!m.isGroup && !viaAgent) await this.resendPendingNextDay(m).catch(() => 0);
+    // AFTER his message is answered, not in the middle of it (15 Oct, live:
+    // Prateek Sir's answer to #241 had WA-MV8D51SN's reminder land between it
+    // and its "✅ done"). What is still open is read when it goes.
+    if (!m.isGroup && !viaAgent) this.afterReply(m.chatId, () => this.resendPendingNextDay(m).catch(() => 0));
     // Prateek Sir's Done / Reject on an order over the credit limit (core/creditException).
     const crx = !viaAgent && !m.isGroup ? await require('../core/creditException').decide(this, m).catch(() => null) : null;
     if (crx) {
@@ -731,9 +913,18 @@ class CustomerBot {
 
     // A yes/no to an ETA offer (core/advanceOrders) - customer or salesman -
     // is taken before anything else reads it.
+    // AN AGENT'S ANSWER ON A CUSTOMER ENQUIRY (core/enquiries): "Main le raha
+    // hoon", "Kisi aur ko do", a name to pass it to, or what happened after he
+    // spoke to the customer — tapped, swiped onto it, ENQ-… named, or under
+    // the question we asked last.
+    if (!viaAgent && !m.isGroup && (await require('../core/enquiries').agentReply(this, m, reply, { lastOurs: lastOursId(m.chatId) }))) return true;
     if (await this.answerEtaOffer(m, reply, t)) return true;
     // Their yes/no to "ETA order?" (core/etaConsent).
     if (!viaAgent && (await this.answerEtaConsent(m, reply, t))) return true;
+    // A sales agent's picks for the parts the bot could not confirm (core/agentPick).
+    if (!viaAgent && (await this.answerAgentPick(m, reply, t))) return true;
+    // Their yes/no to "purchase se pata karun?" after an inquiry (core/etaInquiry).
+    if (!viaAgent && (await this.answerEtaInquiry(m, reply, t))) return true;
     // The agent's HAAN/NAHI to the purchase bot's ETA (core/etaAsk).
     if (!viaAgent && (await this.answerPurchaseEta(m, reply, t))) return true;
 
@@ -811,7 +1002,10 @@ class CustomerBot {
     // then when agent say hi then context refresh start with no previous
     // context"). Live, Ujjwal: after "Hii", "Ledger" and "I want to Ledger of
     // customer" still sent ujjwal test 1's ledger.
-    if (!m._desk && !m.hasMedia && !m._fresh && this.isOperator(m) && agent.isGreetingOnly(m.body)) {
+    // A message that OPENS with a greeting does too (16 Oct, live, Jagdish:
+    // "Hi Naya customer" kept the old discount question, which then took his
+    // "Skip"); the rest of it is handled as usual, from a clean start.
+    if (!m._desk && !m.hasMedia && !m._fresh && this.isOperator(m) && (agent.isGreetingOnly(m.body) || agent.isGreetingOnly(String(m.body || '').trim().split(/\s+/)[0]))) {
       m._fresh = this.freshStaffStart(m.chatId);
     }
 
@@ -846,6 +1040,14 @@ class CustomerBot {
     // STAFF, UNDERSTOOD AND ANSWERED BY THE STAFF AGENT (agent/staff), which
     // drives everything below through the desk tool. Approvals, the helper's
     // answers, buttons and media stay with the desk directly (staff.takes).
+    // A DRAFT SO WAITING FOR THEIR CHECK (core/soReview; the staff agent's
+    // place_order opens it, 13 Oct): "haan" / "2 hata do" / "cancel" goes to
+    // the review first — the agent never saw that question.
+    // A BARE NUMBER PICKED FROM A LIST WE SENT AFTER IT is the list's (15 Oct,
+    // live, Ronak: "1" for BHARAT MOTOR read as "cancel SO 2428", THE
+    // GARAGE's draft still open from 20 minutes earlier).
+    const pickFromList = /^\d{1,2}$/.test(String(m.body || '').trim()) && aboutOurQuestion(m, (x) => /(^|\n)\s*1[.)]\s/.test(x) && !/Sahi hai\?|All good\?/.test(x));
+    if (!viaAgent && !m.isGroup && !pickFromList && (soReview.get(m.chatId) || {}).fromAgent && (await soReview.handle(this, m, String(m.body || '').trim(), reply, t))) return true;
     if (!viaAgent && staffAgent.takes(this, m)) {
       const done = await this.askStaffAgent(m);
       if (done !== null) return done;
@@ -925,6 +1127,40 @@ class CustomerBot {
     const yesForOrder = Boolean(voiceOrder.get(m.chatId)) && !m.hasMedia && (NEAR_YES.test(String(m.body || '').trim()) || NEAR_NO.test(String(m.body || '').trim()));
     if (customerCreate.pending(m.chatId) && !yesForOrder) {
       const said = String((m.body || '')).trim();
+      // "PICHLA FORM SIDE MEIN RAKH DUN?" (founder, 16 Oct; live, Jagdish:
+      // "Decorum", "Decorum car a", "New customer" at the shop-photo step were
+      // each met with "photo bhejiye", for five hours). An agent's typed words
+      // at the photo or location step that the form cannot take are asked
+      // about once: set this form aside and go on with what he wrote?
+      const swAsk = formSwitch.get(m.chatId);
+      if (swAsk && !m.hasMedia) {
+        const yn = voiceOrder.readAnswer(said.toLowerCase());
+        if (yn === 'yes') {
+          formSwitch.delete(m.chatId);
+          customerCreate.pause(m.chatId);
+          await reply(t(`OK — the ${swAsk.firm} form is set aside; it comes back where it stopped once this is done.`, `Theek hai — ${swAsk.firm} ka form side mein rakh diya; ye kaam hote hi wahin se wapas aayega.`));
+          return this.handleMessage({ ...m, id: (m.id || 'sw') + ':aside', body: swAsk.said, _fromSwitch: true });
+        }
+        formSwitch.delete(m.chatId);
+        if (yn === 'no') {
+          const f = customerCreate.FIELDS[(customerCreate.pending(m.chatId) || {}).idx];
+          return reply(t(`OK, carrying on with ${swAsk.firm}.\n`, `Theek hai, ${swAsk.firm} ka form chalu hai.\n`) + (f && Array.isArray(f.ask) ? t(f.ask[0], f.ask[1] || f.ask[0]) : ''));
+        }
+      }
+      const before = customerCreate.pending(m.chatId);
+      const beforeField = before ? customerCreate.FIELDS[before.idx] : null;
+      const atMediaStep = beforeField && (beforeField.type === 'photo' || beforeField.type === 'location' || beforeField.key === 'shopPhoto' || beforeField.key === 'location');
+      if (atMediaStep && !m.hasMedia && said && !m._fromSwitch && salesOrder.isSalesPerson(m.from)) {
+        const step0 = await customerCreate.answer(m.chatId, m, said, t);
+        const now = customerCreate.pending(m.chatId);
+        if (step0 && !step0.done && now && now.idx === before.idx) {
+          const firm = (now.answers && (now.answers.name || (now.answers.phone ? '+' + now.answers.phone : null))) || 'is customer';
+          formSwitch.set(m.chatId, { said, firm, at: Date.now() });
+          return reply(t(`The ${firm} form is waiting for the shop ${beforeField.type === 'location' ? 'location' : 'photo'}. Set the ${firm} form aside and start on this?  (yes / no)`, `${firm} ka form shop ki ${beforeField.type === 'location' ? 'location' : 'photo'} ke liye ruka hai. Pichla form (${firm}) side mein rakh dun aur naya shuru karun? (haan / nahi)`));
+        }
+        if (step0 && step0.done) return this.finishNewCustomer(m, step0.form, reply, t);
+        if (step0) return reply(step0.reply);
+      }
       const step = await customerCreate.answer(m.chatId, m, said, t);
       if (step && step.done) return this.finishNewCustomer(m, step.form, reply, t);
       // The customer's number is already a customer: the form is closed and
@@ -1460,6 +1696,21 @@ class CustomerBot {
     // corrects it, "cancel" takes it back (core/soReview). Before the
     // normal parsing, because those words mean something exact here.
     if (await soReview.handle(this, m, text, reply, t)) return true;
+
+    // "nahi" / "cancel" to the draft SO of the cart (core/cartDraft).
+    if (cartDraft.get(m.chatId)) {
+      const shownFor = cartDraft.get(m.chatId).orderId;
+      const draftOrder = [orders.findDraft(m.chatId)].find((o) => o && o.id === shownFor);
+      if (draftOrder && /^\s*cancel/i.test(text)) {
+        orders.cancel(draftOrder);
+        cartDraft.clear(m.chatId);
+        return reply(salesOrder.activeCustomer(m.chatId) ? cartDraft.TEXT.cancelled : cartDraft.TEXT.cancelledCustomer);
+      }
+      if (draftOrder && /^\s*(nahi+|nhi|nahin|no|galat)\b/i.test(text)) {
+        const round = cartDraft.no(m.chatId) || 1;
+        return reply(round <= 1 ? cartDraft.TEXT.whatToChange : cartDraft.TEXT.changeOrCancel);
+      }
+    }
 
     // "Send draft so" with no draft SO under review yet (soReview owns that
     // one, above). 13 Sep, live: this reached the chat model, which made an
@@ -2206,7 +2457,7 @@ class CustomerBot {
         // chat line - and the "ok" at 14:23, answering THOSE, punched all ten
         // lines as SO 687. Once the bot has said anything else since asking, a
         // yes is answered by showing the list and asking again.
-        if (order.confirmAskedAt) {
+        if (order.confirmAskedAt && !cartDraft.shown(m.chatId, order)) {
           const askedAt = Date.parse(order.confirmAskedAt);
           const since = conversation
             .turns(m.chatId)
@@ -2358,6 +2609,17 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
           }
         }
 
+        // DRAFT SO FIRST (founder, 17 Oct; core/cartDraft): the yes to the cart
+        // brings the draft SO PDF, nothing punched; the "haan" to that same
+        // draft is what punches and confirms it.
+        if (!cartDraft.seen(m.chatId, order)) {
+          const forDraft = salesOrder.activeCustomer(m.chatId);
+          const d = await cartDraft.send(this, m.chatId, order, { customer: forDraft || order.portalCustomer, by: forDraft ? customerCreate.agentName(m.from) || null : null });
+          if (d.empty) return reply(cartDraft.TEXT.empty);
+          const asked = await reply((d.sent ? '' : d.lines.map((l, i) => `${i + 1}. ${l.partNo} × ${l.qty}`).join(String.fromCharCode(10)) + String.fromCharCode(10, 10)) + cartDraft.TEXT.draft(d.again)); order.confirmAskedAt = new Date().toISOString(); // the haan answers the draft
+          store.save();
+          return asked;
+        }
         try {
           const result = await orders.confirm(order);
 
@@ -2480,16 +2742,13 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
           // A pending list becomes one sales order per customer order number,
           // so the customer needs all of them back against their own numbers
           // — that is how they will match the bills.
+          // The draft was checked before the punch: confirmed now, allocation
+          // starts, and the confirmed SO PDF follows (core/cartDraft).
+          const forCustomer = salesOrder.activeCustomer(m.chatId);
+          const ap = await cartDraft.afterPunch(this, m.chatId, order, soNumber, { who: forCustomer ? forCustomer.name : (order.portalCustomer && order.portalCustomer.name) || '', customer: !forCustomer, phone: m.from });
           let msg =
-            placed && placed.length > 1
-              ? t(
-                  `Draft SO ready — your ${placed.length} orders went in separately:\n`,
-                  `Draft SO ban gaya — aapke ${placed.length} order alag-alag gaye hain:\n`,
-                ) + placed.map((p) => `ORDER ${p.ref} → *${p.soNumber}* (${p.lines} item)`).join('\n')
-              : t(
-                  `Draft SO *${soNumber}* is ready.`,
-                  `Draft SO *${soNumber}* taiyar hai.`,
-                );
+            ap.formSays +
+            (placed && placed.length > 1 ? '\n' + placed.map((p) => `ORDER ${p.ref} → *${p.soNumber}* (${p.lines} item)`).join('\n') : '');
           // The SO holds only what is in stock (founder, 14 Sep), and the
           // message is just "Draft SO X taiyar hai" - the draft that follows
           // shows what is in it. No "reserved, coming on order", no "jitna
@@ -2507,7 +2766,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
               const listed = notTaken
                 .map((x) => `${x.p.partNo} - ${x.got ? t(`only ${x.got} of ${x.p.qty} ordered`, `${x.p.qty} mein se sirf ${x.got} order hue`) : t('NOT ordered', 'order NAHI hua')}`)
                 .join('\n');
-              msg += t(`\n\n⚠️ The portal did not take these:\n${listed}`, `\n\n⚠️ Ye portal pe order nahi hue:\n${listed}`);
+              msg += t(`\n\n⚠️ These could not be ordered:\n${listed}`, `\n\n⚠️ Ye order nahi ho paye:\n${listed}`);
               store.log(this.key, `SO ${soNumber}: portal did not take ${notTaken.map((x) => x.p.partNo + ' ' + x.got + '/' + x.p.qty).join(', ')}`);
             }
           }
@@ -2520,22 +2779,12 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
           }
           // A salesman is told the SO is punched and for whom; a customer
           // gets their own message. Then both see the same thing.
-          const forCustomer = salesOrder.activeCustomer(m.chatId);
-          const soAsk = salesOrder.afterPunch(m.chatId, result, t);
-          if (soAsk) {
-            await reply(soAsk);
-          } else {
-            store.upsertCustomer(m.from);
-            await reply(msg);
-          }
+          if (!salesOrder.afterPunch(m.chatId, result, t)) store.upsertCustomer(m.from);
+          await reply(msg);
           // Nothing is allocated yet: the order sits on the portal with
           // do_status "pending" while the draft SO is checked
           // (core/soReview). The next yes is what starts the packing, and
           // the confirmed SO comes back after it.
-          await soReview.start(this, m, result, reply, t, {
-            order,
-            customerName: forCustomer ? forCustomer.name : null,
-          });
           // What could not go in — not in stock, or the rest of a short line —
           // to the purchase bot for an ETA, as on the approval path (it tells
           // this chat what it asked).
@@ -2690,6 +2939,11 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     }, CONFIRM_NUDGE_MS);
     if (timer.unref) timer.unref();
     confirmNudges.set(chatId, timer);
+  }
+
+  // The staff agent undoing a cart change the desk made (agent/staff desk).
+  dropConfirmNudge(chatId) {
+    cancelConfirmNudge(chatId);
   }
 
   // A part number the bot HEARD. It is read back and waits for a yes before
@@ -4299,6 +4553,21 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     }
     const who = customerCreate.approverName(m.from);
 
+    // THE NUMBER HAS AN ACCOUNT ALREADY (15 Oct, live: WA-MUWOHWXP, a GST
+    // review from 6 Oct for 9899882991 — opened as Dinesh Motors on 9 Oct —
+    // was resent daily, Arun Sir said OK, and the old form reopened in
+    // Ronak's chat). Nothing is reopened or created: the request is closed
+    // and the approver is told which account it is.
+    // (Against the real portal only — a mock one says every number has one.)
+    if (decision.yes && req.answers && req.answers.phone && !portal.isMock) {
+      const have = await require('../core/customers').resolve(store.normPhone(req.answers.phone)).catch(() => null);
+      if (have && have.found && have.buyerId) {
+        customerCreate.unpark(decision.requestId);
+        store.log(this.key, `${decision.requestId}: +${req.answers.phone} already has an account (${have.name}, ${have.buyerId}) — request closed, nothing reopened`);
+        return reply(t(`${decision.requestId} is closed — +${req.answers.phone} already has an account: ${have.name}. Nothing more to do.`, `${decision.requestId} band kar diya — +${req.answers.phone} ka account pehle se hai: ${have.name}. Aur kuch nahi karna.`));
+      }
+    }
+
     // A GST REVIEW, not a finished form. There is nothing to create yet:
     // yes means "let them fill the rest in without a verified GSTIN", and
     // the form reopens in the customer's chat where it stopped.
@@ -4329,9 +4598,36 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       const formChat = req.chatId || req.answers.phone;
       const ft = lang.for(formChat);
       const firm = req.answers.name || (req.answers.phone ? '+' + req.answers.phone : decision.requestId);
-      const lead = req.byName
-        ? ft(`✅ ${who} said OK to opening ${firm} without GST (${decision.requestId}). Let us carry on with the form —`, `✅ ${who} ne ${firm} ka account bina GST ke kholne ka OK de diya (${decision.requestId}). Form aage badhate hain —`)
-        : ft('Thank you for waiting. Let us carry on —', 'Intezaar ke liye shukriya. Aage badhte hain —');
+      // THE AGENT GETS THE WHOLE STORY (founder, 15 Oct: "give the proper
+      // details to the raunak or for any agent that this has been pending like
+      // that with full detail") — which request, for which number, since when,
+      // what is already filled — before the next question.
+      const agentLead = () => {
+        const at = typeof req.at === 'number' ? req.at : Date.parse(req.at || '');
+        const days = Number.isFinite(at) ? Math.floor((Date.now() - at) / 86400000) : null;
+        const when = Number.isFinite(at) ? new Date(at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: config.tz || 'Asia/Kolkata' }) : null;
+        const a = req.answers || {};
+        const filled = [
+          ['Firm', a.name],
+          ['Business type', a.businessType],
+          ['Contact', a.contactPerson],
+          ['Email', a.email],
+          ['Address', [a.address, a.city, a.state, a.pin].filter(Boolean).join(', ')],
+        ].filter(([, v]) => v);
+        return [
+          `✅ *${who} ne ${firm} ka account bina GST ke kholne ka OK de diya* — ${decision.requestId}`,
+          '',
+          `Customer number: +${String(a.phone || '').replace(/^\+/, '')}`,
+          when ? `Request: ${when} ko aapne shuru ki thi${days >= 1 ? ` (${days} din pehle)` : ''}` : null,
+          filled.length ? 'Abhi tak bhara hua:\n' + filled.map(([k, v]) => `• ${k}: ${v}`).join('\n') : 'Abhi tak kuch nahi bhara gaya.',
+          days >= 1 ? '\nYe customer ab nahi chahiye ya account pehle se khul chuka hai, to *cancel* likhiye.' : null,
+          '',
+          'Form aage badhate hain —',
+        ]
+          .filter((x) => x !== null)
+          .join('\n');
+      };
+      const lead = req.byName ? agentLead() : ft('Thank you for waiting. Let us carry on —', 'Intezaar ke liye shukriya. Aage badhte hain —');
       try {
         await escalation.ensureWindow(this.transport, store.normPhone(String(formChat).split('@')[0]), `${decision.requestId} — form continues`, decision.requestId).catch(() => {});
         const id = await this.transport.sendToChat(formChat, lead + '\n\n' + first);
@@ -4369,19 +4665,61 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     const dataEntry = require('../core/dataEntryRequests');
     const account = dataEntry.buildAccount({ ...req.answers, kind: 'customer' });
     try {
-      await portal.createCustomer(account);
+      // A FREE USERNAME (founder, 16 Oct): the GST name stays; when its login
+      // is taken, the city, the area, the contact's name or the state is added
+      // — letters only. Taken ones are skipped before the create, and a
+      // "username already exists" from the portal moves on to the next one.
+      const baseUsername = account.username;
+      {
+        const tries = dataEntry.usernameCandidates(req.answers);
+        // NO SECOND ACCOUNT (core/portalQueue): a login this request tried before
+        // and that is taken now was made by that try, its answer lost.
+        let made = null;
+        for (const u of req.createTried || []) if (await portal.usernameTaken(u).catch(() => false)) made = u;
+        let i = 0;
+        while (!made && i < tries.length - 1 && (await portal.usernameTaken(tries[i]))) i++;
+        for (;;) {
+          if (made) {
+            account.username = made;
+            store.log(this.key, `${decision.requestId}: ${made} is already on the portal from an earlier try — not created again`);
+            break;
+          }
+          account.username = tries[i] || account.username;
+          req.createTried = [...new Set([...(req.createTried || []), account.username])];
+          store.save();
+          try {
+            await portal.createCustomer(account);
+            break;
+          } catch (err) {
+            const taken = /username[^"]*already exists/i.test(String((err && err.message) || err)) && i < tries.length - 1;
+            if (!taken) throw err;
+            store.log(this.key, `${decision.requestId}: username ${account.username} taken on the portal — trying ${tries[i + 1]}`);
+            i++;
+          }
+        }
+        if (account.username !== baseUsername) store.log(this.key, `${decision.requestId}: ${baseUsername} was taken — created as ${account.username}`);
+      }
       customerCreate.unpark(decision.requestId);
+      {
+        const others = customerCreate.unparkOthersFor(req.answers.phone, decision.requestId);
+        if (others.length) store.log(this.key, `${decision.requestId}: other open request(s) for +${req.answers.phone} closed: ${others.join(', ')}`);
+      }
       customers.forget(req.answers.phone); // so the next order resolves the NEW account
       store.log(this.key, `${decision.requestId} approved by ${who} — created ${account.username}`);
 
       await escalation.ensureWindow(this.transport, req.answers.phone, 'Your account — details follow', req.answers.name || 'Account').catch(() => {});
-      await this.transport.sendText(
-        req.answers.phone,
-        t(
-          `Your account is open. Send the part number and quantity and I will place the order.`,
-          `Aapka account khul gaya hai. Part number aur quantity bhejiye, order laga deta hoon.`,
-        ),
-      );
+      // THE ACCOUNT IS OPEN, WITH THEIR NAME — NOTHING ELSE (founder, 15 Oct:
+      // "customer only get notification about the account creation with their
+      // name nothing else"; never the credit limit or collection days).
+      {
+        // Always in Hinglish (founder, 15 Oct: "dont send english").
+        const who = req.answers.contactPerson ? req.answers.contactPerson + ' ji' : req.answers.name ? req.answers.name + ' ji' : 'ji';
+        const firm = req.answers.name && req.answers.name !== req.answers.contactPerson ? req.answers.name + ' ka account' : 'aapka account';
+        await this.transport.sendText(
+          req.answers.phone,
+          `Namaste ${who}, Cartrends pe ${firm} khul gaya hai. Ab aap jab chahein order kar sakte hain — bas part number aur quantity yahin bhej dijiye, hum turant check karke bata denge. Dhanyawaad!`,
+        );
+      }
       // THE NEW CUSTOMER'S DETAILS to Tez Expert (founder, 29 Sep: Alam ji
       // and Shubham Kumar - config.creation.accountCreatedTeam).
       await this.tellAccountCreatedTeam(req, account, who).catch((e) => store.log(this.key, 'account-created notice failed: ' + String((e && e.message) || e).slice(0, 80)));
@@ -4508,13 +4846,26 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
             .join('\n'),
         );
       }
-      return reply(t(`Done — ${req.answers.name} is open (${account.username}).`, `Ho gaya — ${req.answers.name} ka account khul gaya (${account.username}).`) + branchNote + odooNote);
+      const userNote = account.username !== baseUsername ? t(` The username ${baseUsername} was already someone else's, so ${account.username} was used.`, ` Username ${baseUsername} pehle se kisi aur ke paas tha, isliye ${account.username} rakha.`) : '';
+      return reply(t(`Done — ${req.answers.name} is open (${account.username}).`, `Ho gaya — ${req.answers.name} ka account khul gaya (${account.username}).`) + userNote + branchNote + odooNote);
     } catch (e) {
       // The request STAYS parked: a failed create is worth another try, and
       // losing the form would mean asking the customer everything again.
       const why = String((e && e.message) || e).slice(0, 160);
       store.log(this.key, `${decision.requestId} create FAILED: ${why}`);
-      return reply(t(`Could not create it: ${why}\nThe request is still here — try *OK ${decision.requestId}* again.`, `Nahi ban paya: ${why}\nRequest abhi bhi hai — dobara *OK ${decision.requestId}* bhejiye.`));
+      // THE PORTAL IS DOWN: the approval waits in the queue and is run again
+      // when it answers (core/portalQueue) — said in plain words.
+      if (e && e.portalDown) {
+        if (m._fromQueue) throw e;
+        require('../core/portalQueue').add({ kind: 'accountCreate', key: 'create:' + decision.requestId, chatId: m.chatId, label: decision.requestId, data: { from: m.from, decision, name: req.answers.name || null } });
+        // The portal answers everything else: it is this request, not the portal.
+        if (await require('../core/portalQueue')._portalUp()) {
+          return reply(t(`The Dealer Portal did not create ${req.answers.name || decision.requestId} just now. Your approval is saved — I will try again in a few minutes, and if it still does not go through the admins will be told to check its details.`, `Dealer Portal ne abhi ${req.answers.name || decision.requestId} ka account nahi banaya. Aapka approval save hai — thodi der mein dobara try karunga; phir bhi na bana to admin ko details check karne ke liye bata dunga.`));
+        }
+        return reply(t(`The Dealer Portal is not answering right now, so ${req.answers.name || decision.requestId} is not created yet. Your approval is saved — it will be created by itself as soon as the portal is back, and you will be told here.`, `Dealer Portal abhi jawab nahi de raha, isliye ${req.answers.name || decision.requestId} abhi nahi bana. Aapka approval save hai — portal chalte hi apne aap ban jayega aur yahin bata dunga.`));
+      }
+      const pw = require('../core/portalWhy').portalWhy(e);
+      return reply(t(`Could not create it: ${pw.en}.\nThe request is still here — try *OK ${decision.requestId}* again.`, `Nahi ban paya: ${pw.hi}.\nRequest abhi bhi hai — dobara *OK ${decision.requestId}* bhejiye.`));
     }
   }
 
@@ -5050,11 +5401,13 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     if (Date.now() - last < 6 * 60 * 60 * 1000) return;
     slot.set('last', Date.now());
     const credits = /credits? (are )?depleted|402|billing|prepay/i.test(f.message);
+    // Plain words only (founder, 17 Oct: no backend in any message) — the
+    // raw error is in the log line below.
     const text = [
-      '⚠️ *The bot\'s AI is down* — customers are not getting proper answers.',
-      credits ? 'Reason: the Gemini account is out of credit (HTTP 402 "prepayment credits are depleted").' : 'Reason: ' + f.message.slice(0, 200),
-      credits ? 'Fix: add credits at https://ai.studio/projects (Billing).' : 'Check the Gemini key / quota.',
-      'Until then: customers and staff who write are told "system down, try again shortly"; approvals still work.',
+      '⚠️ Bot ka AI band hai — customers ko sahi jawab nahi mil raha.',
+      'Wajah: ' + require('../core/portalWhy').plainWhy(f.message).hi + '.',
+      credits ? 'Kya karein: Google AI Studio ki billing mein credit daal dijiye.' : 'Kya karein: Gemini ki setting check karwa lijiye.',
+      "Tab tak: jo likhega use 'system abhi band hai, thodi der baad try kijiye' bataya ja raha hai; approvals chal rahe hain.",
     ].join('\n');
     for (const n of config.adminNumbers || []) {
       try {
@@ -5071,11 +5424,34 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   // the desk should answer it the old way (the model could not run and had
   // done nothing yet). Once the desk has acted, it is never asked twice: if
   // the model then fails, the desk's own words are sent.
+  // SENT RIGHT AFTER THE AGENT'S REPLY (13 Oct): a message a tool wants to
+  // follow the reply — the ETA question after "order placed" — waits here.
+  // Flushed when the reply has gone; if no reply goes, it goes on its own
+  // after 20 s, so it is never lost.
+  afterReply(chatId, fn) {
+    if (!this._afterReply) this._afterReply = new Map();
+    const q = this._afterReply.get(chatId) || { fns: [], timer: null };
+    q.fns.push(fn);
+    if (!q.timer) {
+      q.timer = setTimeout(() => this.flushAfterReply(chatId).catch(() => {}), 20000);
+      if (q.timer.unref) q.timer.unref();
+    }
+    this._afterReply.set(chatId, q);
+  }
+  async flushAfterReply(chatId) {
+    const q = this._afterReply && this._afterReply.get(chatId);
+    if (!q) return;
+    this._afterReply.delete(chatId);
+    clearTimeout(q.timer);
+    for (const fn of q.fns) await Promise.resolve().then(fn).catch(() => {});
+  }
+
   async askStaffAgent(m) {
     const send = async (text) => {
       const id = await this.transport.sendToChat(m.chatId, text);
       conversation.record(m.chatId, 'us', text);
       rememberMsg(m.chatId, id, 'us', text);
+      await this.flushAfterReply(m.chatId);
       return true;
     };
     const formBefore = customerCreate.pending(m.chatId);
@@ -5187,6 +5563,9 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         out = await reply(parts[i]);
       }
     }
+    // A message a tool queued to follow the reply — the ETA question after
+    // their order (13 Oct) — goes now, after it.
+    await this.flushAfterReply(m.chatId).catch(() => {});
     // How long they waited, message to answer (core/metrics).
     const since = Number(m.sentAt) || Number(m.receivedAt) || null;
     if (since) require('../core/metrics').record('reply', { chat: m.chatId, ms: Date.now() - since, paused: Boolean(res.paused) });
@@ -5296,6 +5675,11 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     if (draft && draft.status === 'draft' && draft.lines.length) {
       dropped.push(`cart of ${draft.lines.length} item(s)`);
       orders.cancel(draft);
+    }
+    // Carts set aside when another customer was chosen (staffOrders use_customer).
+    for (const p of store.orders().filter((o) => o.chatId === chatId && o.status === 'parked')) {
+      dropped.push(`cart of ${p.lines.length} item(s) for ${(p.portalCustomer && p.portalCustomer.name) || 'another customer'}`);
+      orders.cancel(p);
     }
     const st = store.load().chatState || {};
     for (const name of FRESH_SLOTS) if (st[name] && Object.prototype.hasOwnProperty.call(st[name], chatId)) delete st[name][chatId];
@@ -5706,6 +6090,12 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     // MARUTI ACCESSORIES" — each met with the same question again, four times).
     // A brand the portal knows is brand-wise with that brand; a part number is
     // part-wise with that part; a % with it is the discount.
+    // A BARE YES to "Brand wise ya Part wise? … skip" (16 Oct, live, Jagdish:
+    // his "Ha" went past the question to the agent): yes, a discount — which
+    // kind. A no is a skip, taken below.
+    if (st.step === 'type' && said && !m.buttonId && require('../core/voiceOrder').readAnswer(String(said).trim().toLowerCase()) === 'yes') {
+      return next('type', t('OK — brand-wise or part-wise? (No discount now? Reply *skip*.)', 'Theek hai — Brand wise ya Part wise? (Abhi discount nahi? *skip* likhiye.)'), this.discountTypeButtons(t));
+    }
     if (st.step === 'type' && said && !m.buttonId) {
       const rest = String(said).replace(/^\s*(brand|part|item)\s*(wise|vise)?\s*[-:–]?\s*/i, '').trim();
       const pct = rest.match(/(\d{1,2}(?:\.\d+)?)\s*%/);
@@ -5760,6 +6150,9 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         return null;
       }
       if (read.intent === 'unclear') return next(st.step, read.say || st.lastAsked || t('Sorry, once more?', 'Samajh nahi aaya — ek baar phir bhejiye?'));
+      // "ZAROORI HAI?" — told kindly whether this detail is needed, then the
+      // same question again (founder, 16 Oct).
+      if (read.intent === 'help') return next(st.step, (read.say ? read.say + '\n\n' : '') + (st.lastAsked || ''));
       if (read.intent === 'skip') said = 'skip';
       if (read.intent === 'answer') said = read.value;
       m._read = read;
@@ -5881,7 +6274,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         // where a dealer id goes (26 Sep, live: Houseneed's rule landed on
         // dealer 227, Dhakad Car Decor).
         st.accountId = Number(st.row.id);
-        const dl = await portal.dealerIdForAccount(st.accountId, st.row).catch((e) => ({ dealerId: null, why: 'the portal did not answer (' + String((e && e.message) || e).slice(0, 60) + ')' }));
+        const dl = await portal.dealerIdForAccount(st.accountId, st.row).catch((e) => ({ dealerId: null, why: require('../core/portalWhy').plainWhy(e).en }));
         if (!dl.dealerId) {
           const name = st.row.name;
           discountSetup.cancel(m.chatId);
@@ -6021,20 +6414,47 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
           } catch (e) {
             store.log(this.key, 'brand list failed: ' + String((e && e.message) || e).slice(0, 80));
           }
-          const exact = brands.find((b) => b.toLowerCase() === said.toLowerCase());
+          // A NUMBER FROM THE LIST JUST SHOWN picks that brand.
+          const listed = /^\s*\d{1,2}\s*$/.test(said) && st.brandOptions ? st.brandOptions[Number(said) - 1] : null;
+          if (listed) brands = [listed];
+          const exact = listed || brands.find((b) => b.toLowerCase() === said.toLowerCase());
           const pick = exact || (brands.length === 1 ? brands[0] : null);
           if (!pick && brands.length > 1) {
-            return next('target', t(`Which of these? ${brands.slice(0, 8).join(' / ')}`, `Inme se kaunsa? ${brands.slice(0, 8).join(' / ')}`));
+            st.brandOptions = brands.slice(0, 8);
+            return next('target', t(`These brands match "${said}":\n`, `${said} naam se ye brands hain:\n`) + st.brandOptions.map((b, i) => `${i + 1}. ${b}`).join('\n') + '\n' + t('Which one? (send the number)', 'Kaunsa? (number bhejiye)'));
           }
+          delete st.brandOptions;
           if (!pick) return next('target', t(`"${said}" is not a brand on the portal. Send the brand name again.`, `"${said}" portal pe brand nahi mila. Brand ka naam dobara bhejiye.`));
           d.target = pick;
           return next('value', t(`${d.target} — how much discount, in %?`, `${d.target} — kitna discount (%)?`));
         }
-        const pn = ai.partNumberIn(said) || said.trim();
-        const [line] = await availability.resolve([{ item: pn, qty: 1 }]).catch(() => []);
+        // A NUMBER FROM THE PARTS JUST LISTED picks that part; a part's NAME
+        // ("cartrend ke horn") lists the parts it matches, numbered (founder,
+        // 16 Oct — Jagdish's "Cartrend ke horn" was taken as a brand).
+        const listedPart = /^\s*\d{1,2}\s*$/.test(said) && st.partOptions ? st.partOptions[Number(said) - 1] : null;
+        const pn = listedPart ? listedPart.partNo : ai.partNumberIn(said) || said.trim();
+        // A bare number with no list shown is not a part — asked again.
+        if (!listedPart && /^\s*\d{1,2}\s*$/.test(said)) {
+          return next('target', st.lastAsked || t('Which part number?', 'Kaunsa part number?'));
+        }
+        if (!listedPart && !ai.partNumberIn(said)) {
+          const found = await portal.searchByName(said, 8).catch(() => null);
+          const top = ((found && found.top) || []).filter((p) => p && p.partNo);
+          if (top.length) {
+            st.partOptions = top.map((p) => ({
+              partNo: p.partNo,
+              name: String(p.name || '').split('|').slice(0, 2).map((x) => x.trim()).filter(Boolean).join(' '),
+              mrp: p.mrp || null,
+            }));
+            return next('target', t(`These parts match "${said}":\n`, `${said} ke ye parts hain:\n`) + st.partOptions.map((p, i) => `${i + 1}. ${p.partNo}${p.name ? ' — ' + p.name : ''}${p.mrp ? ' · MRP ' + money(p.mrp) : ''}`).join('\n') + '\n' + t('Which one? (send the number)', 'Kaunsa? (number bhejiye)'));
+          }
+        }
+        // Picked from the portal's own search: it is on the portal.
+        const [line] = listedPart ? [{ partNo: listedPart.partNo, name: listedPart.name }] : await availability.resolve([{ item: pn, qty: 1 }]).catch(() => []);
         if (!line || line.source === 'unidentified' || line.source === 'unknown') {
           return next('target', t(`${pn} is not on the portal. Send the part number again.`, `${pn} portal pe nahi mila. Part number dobara bhejiye.`));
         }
+        delete st.partOptions;
         d.target = line.partNo || pn;
         d.partName = discountSetup.partNameOf(line, d.target) || null;
         // The price it may be sold at, against the portal's own MRP.
@@ -6067,7 +6487,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         const sells = d.mrp
           ? t(`${v}% off MRP ${money(d.mrp)}: sells at ${money(discountSetup.priceAt(d.mrp, v))}.\n`, `MRP ${money(d.mrp)} pe ${v}% discount: ${money(discountSetup.priceAt(d.mrp, v))} mein bikega.\n`)
           : '';
-        return next('minQty', sells + t('Minimum quantity? (default 1 — "skip")', 'Minimum quantity? (default 1 — "skip" likh dijiye)'));
+        return next('minQty', sells + t('Minimum quantity? (default 1 — "skip" if none)', 'Minimum quantity? (default 1 — nahi hai to "skip")'));
       }
       case 'minQty': {
         const v = discountSetup.SKIP.test(said) ? 1 : discountSetup.readNumber(said);
@@ -6079,13 +6499,13 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         const v = discountSetup.SKIP.test(said) ? null : discountSetup.readNumber(said);
         if (!discountSetup.SKIP.test(said) && (!v || v < d.minQty)) return next('maxQty', t(`A number of at least ${d.minQty}, or "skip".`, `Kam se kam ${d.minQty}, ya "skip".`));
         d.maxQty = v ? Math.round(v) : null;
-        return next('minAmount', t('Minimum amount (₹)?', 'Minimum amount (₹)?') + skipHint);
+        return next('minAmount', t('Minimum order amount (₹)?', 'Minimum order amount (₹)?') + skipHint);
       }
       case 'minAmount': {
         const v = discountSetup.SKIP.test(said) ? null : discountSetup.readNumber(said);
         if (!discountSetup.SKIP.test(said) && !v) return next('minAmount', t('An amount in ₹, or "skip".', 'Amount ₹ mein, ya "skip".'));
         d.minAmount = v || null;
-        return next('maxAmount', t('Maximum amount (₹)?', 'Maximum amount (₹)?') + skipHint);
+        return next('maxAmount', t('Maximum order amount (₹)?', 'Maximum order amount (₹)?') + skipHint);
       }
       case 'maxAmount': {
         const v = discountSetup.SKIP.test(said) ? null : discountSetup.readNumber(said);
@@ -6195,7 +6615,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     try {
       target = await portal.dealerIdForAccount(accountId);
     } catch (e) {
-      return { ok: false, name: req.rule.ruleName, why: 'the portal did not answer: ' + String((e && e.message) || e).slice(0, 80) };
+      return { ok: false, name: req.rule.ruleName, why: require('../core/portalWhy').plainWhy(e).en };
     }
     if (!target.dealerId) return { ok: false, name: req.rule.ruleName, why: target.why };
     const body = discountSetup.toPortal({ ...req.rule, requestId: req.id, setBy: req.by }, target, name);
@@ -6205,13 +6625,17 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     try {
       // On the agent's own portal login, so the portal shows who created it.
       const agentPhone = req.byPhone || store.normPhone(String(req.chatId || '').split('@')[0].replace(/^sim-/, ''));
-      const made = await portal.createDiscountRule(body, { by: agentPhone });
+      // NO SECOND RULE (core/portalQueue): one made by an earlier try is found by its request id.
+      const before = req.portalTriedAt ? (await portal.listDiscountRules().catch(() => [])).find((r) => r && r.rule_metadata && r.rule_metadata.requestId === req.id) : null;
+      req.portalTriedAt = req.portalTriedAt || Date.now();
+      const made = before || (await portal.createDiscountRule(body, { by: agentPhone }));
       const id = made && (made.rule_id || made.id);
       const live = String((made && made.approval_status) || '').toUpperCase() === 'APPROVED';
       if (id && !live && req.chatId) require('../core/discountWatch').watch(id, { chatId: req.chatId, name: body.rule_name, customerPhone: await this.discountCustomerPhone(req, accountId), customerName: name, requestId: req.id, batchId: req.batchId || null });
       return { ok: true, name: body.rule_name, ruleId: id, live };
     } catch (e) {
-      return { ok: false, name: body.rule_name, why: String((e && e.message) || e).slice(0, 100) };
+      store.log(this.key, `${req.id}: discount rule not created on the portal: ${String((e && e.message) || e).slice(0, 300)}`);
+      return { ok: false, name: body.rule_name, why: require('../core/portalWhy').plainWhy(e).en };
     }
   }
 
@@ -6342,7 +6766,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     const done = [];
     const failed = [];
     for (const r of reqs) {
-      const sent = await this.discountToPortal(r, who).catch((e) => ({ ok: false, why: String((e && e.message) || e).slice(0, 100) }));
+      const sent = await this.discountToPortal(r, who).catch((e) => ({ ok: false, why: require('../core/portalWhy').plainWhy(e).en }));
       if (sent.ok) {
         done.push({ r, sent });
         approvalLog.record({ kind: 'discount', id: r.id, event: 'approved', by: who, customer: r.customer, detail: `${r.rule.target} ${r.rule.value}% — bulk ${batch.id}; rule #${sent.ruleId} on the portal for the Super Admin` });
@@ -6395,6 +6819,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   // collection days to the portal; the agent who asked is told either way.
   async decideCollectionDays(m, decision, reply, t) {
     const req = collectionDays.find(decision.requestId);
+    if (req && req.status === 'closed') return reply(t(`${decision.requestId} was closed — collection days can only be changed by the Super Admin on the portal for now.`, `${decision.requestId} band kar diya gaya hai — collection days abhi sirf Super Admin portal pe change kar sakte hain.`));
     if (!req || req.status !== 'pending') return reply(t(`${decision.requestId} not found — it may already be decided.`, `${decision.requestId} nahi mila — shayad pehle hi decide ho chuka hai.`));
     const me = store.normPhone(m.from);
     const approvers = this.discountApproverNumbers();
@@ -6427,17 +6852,19 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     try {
       out = await portal.setCollectionDays(req.accountId, req.newDays);
     } catch (e) {
-      why = String((e && e.message) || e).slice(0, 160);
+      store.log(this.key, `${req.id}: portal error: ${String((e && e.message) || e).slice(0, 300)}`);
+      why = require('../core/portalWhy').portalWhy(e);
     }
     if (!out || !out.ok) {
-      why = why || `the portal still shows ${out && out.now != null ? out.now : 'something else'}`;
-      approvalLog.record({ kind: 'collectionDays', id: req.id, event: 'failed', by: who, customer: req.customer, detail: why });
-      store.log(this.key, `${req.id}: approved but not changed on the portal: ${why}`);
+      const shows = out && out.now != null ? out.now : null;
+      why = why || { en: `the portal still shows ${shows != null ? shows : 'something else'}`, hi: `portal pe abhi bhi ${shows != null ? shows : 'kuch aur'} dikh raha hai` };
+      approvalLog.record({ kind: 'collectionDays', id: req.id, event: 'failed', by: who, customer: req.customer, detail: why.en });
+      store.log(this.key, `${req.id}: approved but not changed on the portal: ${why.en}`);
       await tell(
-        `${who} approved ${req.id}, but the portal did not take it (${why}). It is still waiting — try again later or ask the portal team.`,
-        `${who} ne ${req.id} approve kar diya, par portal ne change nahi liya (${why}). Request abhi bhi khula hai — baad mein dobara try karenge ya portal team se baat kijiye.`,
+        `${who} approved ${req.id}, but the portal did not take it (${why.en}). It is still waiting — try again later or ask the portal team.`,
+        `${who} ne ${req.id} approve kar diya, par portal ne change nahi liya (${why.hi}). Request abhi bhi khula hai — baad mein dobara try karenge ya portal team se baat kijiye.`,
       );
-      return reply(t(`Approved, but the portal did not take it: ${why}. ${req.id} stays open — send OK ${req.id} again to retry.`, `Approve kiya, par portal ne nahi liya: ${why}. ${req.id} khula hai — dobara try ke liye OK ${req.id} bhejiye.`));
+      return reply(t(`Approved, but the portal did not take it: ${why.en}. ${req.id} stays open — send OK ${req.id} again to retry.`, `Approve kiya, par portal ne nahi liya: ${why.hi}. ${req.id} khula hai — dobara try ke liye OK ${req.id} bhejiye.`));
     }
     collectionDays.close(req.id, 'approved', who);
     approvalLog.record({ kind: 'collectionDays', id: req.id, event: 'approved', by: who, customer: req.customer, detail: `${out.before != null ? out.before : '—'} → ${out.now} days, set on the portal` });
@@ -6455,7 +6882,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   //   -> { ok, approvers, waitingApprover: true } | { ok: false, why }
   async discountToApprover(req, requesterChat) {
     const to = this.discountApproverNumbers();
-    if (!to.length) return { ok: false, why: 'no discount approver is set (DISCOUNT_APPROVER_NUMBERS)' };
+    if (!to.length) return { ok: false, why: 'no discount approver is set in the bot' };
     const names = { ...(config.creation.approvers || {}), ...(config.creation.discountApprovers || {}) };
     await discountSetup.fillPartNames([req]);
     const text = discountSetup.approvalText(req);
@@ -6520,7 +6947,20 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
 
     // APPROVED BY ARUN SIR: on the portal now, for the Super Admin.
     const sent = await this.discountToPortal(req, who);
-    if (!sent.ok) return reply(t(`Could not put it on the portal: ${sent.why}\nTry *OK ${req.id}* again.`, `Portal pe nahi daal paya: ${sent.why}\nDobara *OK ${req.id}* bhejiye.`));
+    // HIS OK IS FINAL (founder, 16 Oct: "arun sir has already approved then
+    // why we need approval again"; DSC-IWO6). A portal write that fails is
+    // retried by itself (core/portalQueue) and he is told once it is on —
+    // never asked to send OK again.
+    if (!sent.ok) {
+      if (m._fromQueue) {
+        const err = new Error(sent.why || 'not on the portal yet');
+        err.portalDown = true; // keep it queued
+        throw err;
+      }
+      require('../core/portalQueue').add({ kind: 'discountWrite', key: 'discount:' + req.id, chatId: m.chatId, label: req.id, data: { requestId: req.id, from: m.from } });
+      store.log(this.key, `${req.id} approved by ${who}; the portal write failed (${String(sent.why || '').slice(0, 80)}) — queued, retried by itself`);
+      return reply(t(`✅ Approved ${req.id}. Putting it on the Dealer Portal did not work just now — I will keep trying by myself and tell you here once it is on. No need to send OK again.`, `✅ ${req.id} approve ho gaya. Portal pe daalne mein abhi dikkat aayi — main khud dobara try karta rahunga aur ho jaate hi yahin bata dunga. Dobara OK bhejne ki zaroorat nahi.`));
+    }
     approvalLog.record({ kind: 'discount', id: req.id, event: 'approved', by: who, customer: req.customer, detail: `${what} — approved on WhatsApp; ${sent.waitsForAccount ? 'goes to the portal with the account' : 'rule #' + sent.ruleId + ' on the portal for the Super Admin'}` });
     await tell(t(`✅ ${who} approved ${req.id} (${what}).`, `✅ ${who} ne ${req.id} (${what}) approve kar diya.`) + '\n' + this.discountSentText(sent, t));
     await this.tellDiscountSetup(req, { ...sent, approvedBy: who }, req.by).catch(() => {});
@@ -6546,7 +6986,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       try {
         now = (await portal.listDiscountRules()).find((x) => String(x.rule_id || x.id) === String(req.ruleId));
       } catch (e) {
-        return { ok: false, why: 'the portal did not answer: ' + String((e && e.message) || e).slice(0, 100) };
+        return { ok: false, why: require('../core/portalWhy').plainWhy(e).en };
       }
       if (!now) {
         discountSetup.drop(req.id);
@@ -6937,6 +7377,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         if (form._photo) await this.sendFormExtras(p, form, `${u.ref} — extra photo`);
         customerCreate.noteSummary(id, u.ref);
         if (form._photo && form.answers.shopPhoto) customerCreate.noteSummary(await this.sendApprovalButtons(p, u.ref, form.answers.name), u.ref);
+        customerCreate.noteResent(u.ref);
         deliveryWatch.track(id, { ref: u.ref, to: p, requesterChat: form.chatId || null });
         deliveryWatch.delivered(u.ref, p);
         sent++;
@@ -6973,6 +7414,19 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       const ms = typeof at === 'number' ? at : Date.parse(at || '');
       return Number.isFinite(ms) ? ms : null;
     };
+    // An account request whose number has an account by now is closed, not
+    // sent again (15 Oct, live: WA-MUWOHWXP, opened as Dinesh Motors on 9 Oct,
+    // was resent daily until Arun Sir said OK).
+    for (const id of portal.isMock ? [] : this.openApprovals().filter((x) => /^WA-/.test(x))) {
+      const form = customerCreate.parked(id);
+      const ph = form && form.answers && form.answers.phone;
+      if (!ph) continue;
+      const have = await require('../core/customers').resolve(store.normPhone(ph)).catch(() => null);
+      if (have && have.found && have.buyerId) {
+        customerCreate.unpark(id);
+        store.log(this.key, `${id}: +${ph} already has an account (${have.name}) — closed, not sent again`);
+      }
+    }
     const ids = this.openApprovals()
       .filter((id) => /^(WA|DSC|DSB|CLD)-/.test(id) && this.mayDecide(id, p))
       .filter((id) => {
@@ -7037,7 +7491,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     for (const id of customerCreate.parkedIds()) {
       const form = customerCreate.parked(id);
       if (!form) continue;
-      const sentAt = Number(form.parkedAt || form.at) || 0;
+      // From the LATEST time it was put in front of them, not the first.
+      const sentAt = Math.max(Number(form.parkedAt || form.at) || 0, Number(form.resentAt) || 0);
       for (const ap of customerCreate.accountApprovers(form).map((p) => store.normPhone(p))) {
         if (deliveryWatch.undeliveredFor(id).includes(ap)) continue;
         const before = lastIn(ap).filter((x) => x <= sentAt).pop();
@@ -7164,6 +7619,22 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         order.chequeCovered = { owed: due.owed, chequeAmount: due.chequeAmount, cheques: due.cheques };
         store.log(this.key, `${order.id}: ${customer.name} owes ${payments.money(due.owed)} in Odoo, covered by cheque(s) of ${payments.money(due.chequeAmount)} - not held`);
       }
+      // NOTHING OWED, BUT THE ORDER IS BIGGER THAN THE CREDIT LIMIT (13 Oct,
+      // ORD-1195: Rs.1,95,840 against a nil due went to the portal, which
+      // refused it on credit control). Asked for by the agent's order tool
+      // only (opts.checkLimit): the order desk reads any answer as a hold.
+      if (opts.checkLimit) {
+        const value = (order.lines || []).reduce((s, l) => {
+          if (l.source === 'unidentified' || l.source === 'unknown' || l.source === 'unavailable') return s;
+          const qty = Math.min(Number(l.qty) || 0, Number(l.available) > 0 ? Number(l.available) : Number(l.qty) || 0);
+          return s + qty * (Number(l.rate) || Number(l.price) || Number(l.mrp) || 0);
+        }, 0);
+        const room = await payments.creditRoom(customer, value).catch(() => null);
+        if (room && !room.ok && room.why === 'limit') {
+          store.log(this.key, `${order.id}: nothing owed, but the order (${payments.money(room.orderValue)}) is over the credit free (${payments.money(room.available)} of ${payments.money(room.limit)}) - not punched`);
+          return { overCreditLimit: room };
+        }
+      }
       return null;
     }
     // ROOM ON CREDIT (founder, 7 Oct): something is due, but this order fits in
@@ -7174,7 +7645,19 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       const qty = Math.min(Number(l.qty) || 0, Number(l.available) > 0 ? Number(l.available) : Number(l.qty) || 0);
       return s + qty * (Number(l.rate) || Number(l.price) || Number(l.mrp) || 0);
     }, 0);
-    const room = await payments.creditRoom(customer, orderValue).catch(() => null);
+    let room = await payments.creditRoom(customer, orderValue).catch(() => null);
+    // THE PORTAL'S OWN CREDIT CONTROL, ASKED BEFORE PUNCHING (15 Oct, live,
+    // Shree Sai Nath Motors: Rs.11,386 due, the order fit the credit free, so
+    // it went to the portal — which refused it, ONE_DAY_OPEN_EXPOSURE, and the
+    // customer heard "credit limit ka issue"). Money is due and the portal
+    // would block: it is held as a payment. opts.force: it already refused.
+    if (room && room.ok) {
+      const cc = opts.force ? { allowed: false, block_reasons: ['portal refused'] } : await require('../integrations/dealerPortal').creditControl(customer.buyerId).catch(() => null);
+      if (cc && cc.allowed === false && !cc.bypassed) {
+        store.log(this.key, `${order.id}: ${customer.name} owes ${payments.money(due.due)} and the portal's credit control blocks (${(cc.block_reasons || []).join(', ') || 'blocked'}) - held for the payment`);
+        room = { ...room, ok: false, why: 'portal', reasons: cc.block_reasons || [] };
+      }
+    }
     if (room && room.ok) {
       order.creditRoom = room;
       store.log(this.key, `${order.id}: ${customer.name} owes ${payments.money(due.due)} but the order (${payments.money(room.orderValue)}) fits the credit free (${payments.money(room.available)} of ${payments.money(room.limit)}), nothing overdue - not held`);
@@ -7207,8 +7690,10 @@ Baaki ${payments.money(due.due)} pay hone tak naya order${opts.agent ? ' (' + op
           );
       try {
         await escalation.ensureWindow(this.transport, store.normPhone(opts.customerPhone), 'Payment due — details follow', customer.name);
-        const why = payments.roomText(room, ct, due.due);
-        const id = await this.transport.sendToChat(custChat, why ? text + '\n\n' + why : text);
+        // THE CUSTOMER HEARS OF THE PAYMENT ONLY (founder, 15 Oct: "customer
+        // should only get to know about their pending payment and qr not the
+        // credit limit or any loss billing"): the amount and the QR.
+        const id = await this.transport.sendToChat(custChat, text);
         this.recordOutgoing(custChat, id, text);
       } catch (e) {
         store.log(this.key, `${order.id}: could not tell ${customer.name} about the due: ${String((e && e.message) || e).slice(0, 80)}`);
@@ -7234,14 +7719,56 @@ Baaki ${payments.money(due.due)} pay hone tak naya order${opts.agent ? ' (' + op
     store.log(this.key, `${order.id} held: ${customer.name} owes ${payments.money(due.due)} (${req.id})`);
     approvalLog.record({ kind: 'payment', id: req.id, event: 'requested', by: 'bot (order ' + order.id + ')', customer: customer.name, phone: req.phone, detail: 'due ' + payments.money(due.due) + ' before ' + order.id, amount: due.due });
     const qrSent = await this.sendPaymentQr(req, due.due);
+    this.tellAgentDue(order, customer, due.due, orderValue).catch(() => {});
     return { req, due: due.due, owed: due.owed, chequeAmount: due.chequeAmount || 0, cheques: due.cheques || [], detail: due, qrSent, room };
   }
 
+  // THE CUSTOMER'S AGENT FOLLOWS IT UP (founder, 15 Oct: "agent should get a
+  // msg about the customer pending payment so they can follow up regarding
+  // the payment"). A customer's own order held for a payment: the agent who
+  // looks after them (core/customerAgent) is told in his own chat, once per
+  // order. Not when an agent placed it — he is in the chat already.
+  async tellAgentDue(order, customer, due, orderValue) {
+    if (!order || order.agentDueToldAt) return;
+    const placer = String(order.chatId || '').split('@')[0];
+    if (salesOrder.isSalesPerson(placer)) return;
+    let agent = await require('../core/customerAgent').agentFor(customer.buyerId, customer.name);
+    let unmapped = false;
+    // No agent mapped: Ronak follows it up (founder, 15 Oct), and the Sales
+    // Heads are told as before.
+    if (!agent || !agent.phone) {
+      unmapped = true;
+      await this.toApprovers(
+        `📌 *Payment follow-up* — ${customer.name}
+Order ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''} is waiting for ${payments.money(due)} pending from earlier. The payment QR has been sent to them.
+⚠️ No sales agent is mapped to this customer on the portal — please follow up, or assign an agent.`,
+        { ref: order.id },
+      ).catch(() => {});
+      agent = require('../core/customerAgent').fallback();
+    }
+    order.agentDueToldAt = new Date().toISOString();
+    store.save();
+    const chat = agent.phone + '@cloud';
+    const t = lang.for(chat);
+    const text = t(
+      `📌 *Payment follow-up* — ${customer.name}${unmapped ? '\n⚠️ No agent is mapped to this customer — so it comes to you.' : ''}\nThey placed order ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''}, but ${payments.money(due)} from earlier is still pending, so the order is waiting for the payment. The payment QR has been sent to them — please follow up. The order goes ahead by itself once it is paid.`,
+      `📌 *Payment follow-up* — ${customer.name}${unmapped ? '\n⚠️ Is customer pe koi agent mapped nahi hai — isliye aapko bheja gaya hai.' : ''}\nInhone order ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''} lagaya hai, par pichla ${payments.money(due)} abhi pending hai, isliye order payment tak ruka hai. Customer ko payment QR bhej diya hai — kripya follow up kar lijiye. Payment aate hi order apne aap aage badh jayega.`,
+    );
+    try {
+      await escalation.ensureWindow(this.transport, agent.phone, 'Payment follow-up — details follow', customer.name).catch(() => {});
+      const id = await this.transport.sendToChat(chat, text);
+      this.recordOutgoing(chat, id, text);
+      store.log(this.key, `${order.id}: agent ${agent.name} (${agent.phone}) told ${customer.name} owes ${payments.money(due)}`);
+    } catch (e) {
+      store.log(this.key, `${order.id}: agent ${agent.name} not told of the due: ` + String((e && e.message) || e).slice(0, 80));
+    }
+  }
+
   // A customer's own order held for an earlier balance: said gently.
+  // The pending amount and the QR only — never the credit limit or why it
+  // is stuck (founder, 15 Oct).
   gentleDueText(customer, hold, t) {
-    const why = payments.roomText(hold && hold.room, t, hold && hold.due);
-    const base = this.gentleDueBase(customer, hold, t);
-    return why ? base + '\n\n' + why : base;
+    return this.gentleDueBase(customer, hold, t);
   }
 
   gentleDueBase(customer, hold, t) {
@@ -7471,6 +7998,11 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     store.log(this.key, `${req.id}: ${req.customer} settled (portal due ${payments.money(left)}), confirmed by ${who}`);
     const order = req.orderId ? store.orders().find((o) => o.id === req.orderId) : null;
     let next = '';
+    if (order && order.status === 'awaitingPayment' && this.isStaleHeld(order)) {
+      await this.askStaleHeld(order, req.customer);
+      await tell(ct('✅ Your balance is settled. Thank you!', '✅ Aapka balance settle ho gaya. Shukriya!'));
+      return reply(t(`Settled — ${req.customer}. ${order.id} is old, so its agent is asked before it is punched.`, `Settle ho gaya — ${req.customer}. ${order.id} purana hai, isliye punch se pehle agent se poocha hai.`));
+    }
     if (order && order.status === 'awaitingPayment') {
       const went = await this.releaseHeldOrder(order);
       next = went;
@@ -7495,6 +8027,39 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     return reply(t(`Settled — ${req.customer}.${order ? ' Their order ' + order.id + ' has gone on.' : ''}`, `Settle ho gaya — ${req.customer}.${order ? ' Unka order ' + order.id + ' aage bhej diya.' : ''}`));
   }
 
+  // AN OLD HELD ORDER IS ASKED ABOUT, NOT PUNCHED (founder, 16 Oct: Vinod
+  // Automobile's ORD-1100 of 3 Oct went on by itself as SO 2488, 13 days
+  // later, one of its two parts gone, after the customer had ordered again).
+  // Held longer than a day, the payment only clears the way: the agent is
+  // asked, and "recall ORD-…" shows today's stock and rate and punches on
+  // their haan.
+  isStaleHeld(order, now = Date.now()) {
+    const since = order.heldAt || Date.parse(order.createdAt || order.quotedAt || 0) || now;
+    return now - since > HELD_ASK_AFTER_MS;
+  }
+
+  async askStaleHeld(order, customer) {
+    if (order.staleAskedAt) return;
+    order.staleAskedAt = Date.now();
+    store.save();
+    const placer = order.chatId && salesOrder.isSalesPerson(String(order.chatId).split('@')[0]) ? order.chatId : null;
+    const agent = require('../core/pendency').agentOf(order);
+    const to = placer || (agent && agent.phone ? store.normPhone(agent.phone) + '@cloud' : null);
+    const since = new Intl.DateTimeFormat('en-IN', { timeZone: config.tz, day: 'numeric', month: 'short' }).format(new Date(order.heldAt || Date.parse(order.createdAt) || Date.now()));
+    const parts = (order.lines || []).map((l) => `• ${l.partNo || l.item} × ${l.qty}`).join('\n');
+    const en = `✅ ${customer} has paid — balance settled.\n${order.id} has waited since ${since}, so it is NOT punched by itself:\n${parts}\n\nIf they still want it, send *recall ${order.id}* — I show today's stock and rate, and punch it on your yes.`;
+    const hi = `✅ ${customer} ne pay kar diya — balance settle ho gaya.\n${order.id} ${since} se ruka hai, isliye apne aap punch nahi kiya:\n${parts}\n\nAbhi bhi chahiye to *recall ${order.id}* likhiye — aaj ka stock aur rate dikhakar aapke haan pe punch kar dunga.`;
+    store.log(this.key, `${order.id}: ${customer} settled, but held since ${since} — not punched; asking ${to || 'the Sales Heads'}`);
+    if (!to) return this.toApprovers(en).catch(() => {});
+    try {
+      const text = lang.for(to)(en, hi);
+      const id = await this.transport.sendToChat(to, text);
+      this.recordOutgoing(to, id, text);
+    } catch (e) {
+      store.log(this.key, `${order.id}: could not ask ${to} about the old held order: ${String((e && e.message) || e).slice(0, 80)}`);
+    }
+  }
+
   // HELD ORDERS, RE-CHECKED (founder, 30 Sep: "hold the order until payment
   // received"). The balance is read again for every order waiting on a
   // payment; once the portal shows it settled the order goes on, exactly as
@@ -7513,6 +8078,10 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         req.due = due.due;
         payments.save(req);
         approvalLog.record({ kind: 'payment', id: req.id, event: 'settled', by: 'portal balance', customer: req.customer, detail: 'balance settled — seen on the portal' });
+      }
+      if (this.isStaleHeld(order, now)) {
+        await this.askStaleHeld(order, order.portalCustomer.name);
+        continue;
       }
       const went = await this.releaseHeldOrder(order);
       released++;
@@ -7690,6 +8259,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     // the portal judges it, its approval request is raised, Prateek Sir is
     // only told. Placed outright when the portal sees no loss. Anything that
     // does not work there comes on to the WhatsApp approval below.
+    // Which parts, kept on the order for whoever placed it (lossSaid).
+    if (opts.loss) order.lossDetail = { lines: opts.loss.lines.map(({ raw, ...x }) => x), total: opts.loss.total };
     if (opts.loss && !opts.viaWhatsApp) {
       const lp = await require('../core/lossPortal').submit(this, order, opts).catch((e) => ({ sent: false, why: String((e && e.message) || e).slice(0, 160) }));
       if (lp.placed) {
@@ -7697,8 +8268,63 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         store.save();
         return 1;
       }
-      if (lp.sent) return 1;
-      store.log(this.key, `${order.id}: loss billing not taken by the portal (${lp.why}) — asking on WhatsApp instead`);
+      if (lp.sent) {
+        this.tellAgentLoss(order);
+        return 1;
+      }
+      // THE PORTAL'S CREDIT CONTROL SAID NO, not its loss check (founder, 13
+      // Oct, ORD-1195 ARIHANT MARKETING: ₹1,95,840 over the credit limit —
+      // the refusal was taken for "loss billing not taken" and Prateek Sir
+      // got a WhatsApp loss approval his OK could never punch). No approval
+      // is asked: the agent hears the credit position and what can be done.
+      if (/credit control|CREDIT_LIMIT|CREDIT_DAYS|credit_days_blocked|credit limit/i.test(String(lp.why || ''))) {
+        const cc = await portal.creditControl(pc.buyerId).catch(() => null);
+        order.creditBlocked = {
+          at: Date.now(),
+          reasons: (cc && cc.block_reasons) || [],
+          limit: cc ? cc.credit_limit : null,
+          free: cc ? cc.available_credit_after_pdc : null,
+          overdue: cc ? cc.uncovered_overdue_amount : null,
+          orderValue: Math.round(total),
+        };
+        store.save();
+        store.log(this.key, `${order.id}: credit control blocks it on the portal (${(order.creditBlocked.reasons || []).join(', ') || 'credit'}) — no loss approval asked; the agent is told`);
+        return 0;
+      }
+      // NEVER AN APPROVAL ON WHATSAPP (founder, 17 Oct: "only notify prateek sir
+      // about loss billing dont ask for approval"). The portal request is kept
+      // and sent again until the portal takes it (core/portalQueue); Prateek
+      // Sir is told for information, the agent hears it is on its way. Only
+      // when portal loss requests are switched off on purpose (LOSS_PORTAL=
+      // false) does the old WhatsApp approval below remain.
+      if (lp.why !== 'switched off') {
+      store.log(this.key, `${order.id}: loss billing request not taken by the portal yet (${lp.why}) — queued, Prateek Sir told for information`);
+      order.status = 'lossQueued';
+      order.approvalKind = 'loss';
+      store.save();
+      require('../core/portalQueue').add({ kind: 'lossSubmit', key: 'loss:' + order.id, chatId: order.chatId || null, label: order.id, data: { orderId: order.id } });
+      const lossInfo = [
+        `🔻 *Loss billing — ${order.id}* · ${custName}${opts.by ? ` · by ${opts.by}` : ''}`,
+        '',
+        ...lossBilling.lossRows(opts.loss),
+        `Total below cost: ${lossBilling.money(opts.loss.total)}`,
+        '',
+        `Dealer Portal pe approval request abhi nahi gaya (${require('../core/portalWhy').plainWhy(lp.why).hi}) — bot khud dobara bhejega. Sirf jaankari ke liye; approve/reject Dealer Portal pe hoga.`,
+      ].join('\n');
+      for (const p of Object.keys(lossBilling.approvers())) {
+        await escalation.ensureWindow(this.transport, p, 'Loss billing — details follow', order.id).catch(() => {});
+        await this.transport.sendText(p, lossInfo).catch(() => null);
+      }
+      if (order.chatId) {
+        const at = lang.for(order.chatId);
+        const msg = at(
+          `${order.id} sells below our cost (loss billing), so it needs the Dealer Portal's approval. The request is on its way to the portal — you will get the order number once it is approved there.`,
+          `${order.id} cost se kam pe hai (loss billing), isliye Dealer Portal ka approval chahiye. Request portal pe ja rahi hai — wahan approve hote hi order number yahin milega.`,
+        );
+        await this.transport.sendToChat(order.chatId, msg).then((id) => this.recordOutgoing(order.chatId, id, msg)).catch(() => null);
+      }
+      return 1;
+      }
     }
     // LOSS BILLING (founder, 30 Sep): the lines below our cost, to Prateek Sir
     // only; his OK is what punches it (decideOrder -> lossApprovedBy).
@@ -7749,7 +8375,47 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     }
     store.log(this.key, `${order.id} sent to ${sent} approver(s) for ${loss ? 'LOSS BILLING ' : ''}approval`);
     if (sent) approvalLog.record({ kind: 'order', id: order.id, event: 'requested', by: opts.by ? opts.by + ' (sales team)' : 'customer (' + phone + ')', customer: custName, phone, detail: loss ? `loss billing ${lossBilling.money(loss.total)} on ${loss.lines.length} line(s)` : `${order.lines.length} line(s)`, amount: Math.round(total) });
+    if (sent && loss) this.tellAgentLoss(order);
     return sent;
+  }
+
+  // THE AGENT IS TOLD, IN HIS OWN CHAT, BY THE BOT ITSELF (founder, 14 Oct:
+  // "for agents only while punching order for any customer if the order is
+  // going in loss billing then also send the msg or notification to the same
+  // agent in the same chat ... so that the agents dont get confuse"). Not
+  // left to the agent's wording: one notice, after its reply, naming the
+  // parts and where it went. Never to a customer — cost is ours.
+  tellAgentLoss(order) {
+    const chatId = order && order.chatId;
+    if (!chatId || order.lossNoticeAt) return;
+    if (!salesOrder.isSalesPerson(String(chatId).split('@')[0])) return;
+    order.lossNoticeAt = new Date().toISOString();
+    store.save();
+    const t = lang.for(chatId);
+    const d = order.lossDetail || {};
+    const parts = d.lines && d.lines.length ? lossBilling.agentRows(d).join('\n') : '';
+    // The other parts of the order, held until the approval.
+    const lossSet = new Set(((order.lossPortal && order.lossPortal.lines) || (d.lines || []).map((x) => x.partNo)).map((p) => String(p || '').toUpperCase().replace(/[^A-Z0-9]/g, '')));
+    const held = (order.lines || []).filter((l) => !lossSet.has(String(l.partNo || l.item || '').toUpperCase().replace(/[^A-Z0-9]/g, '')) && Math.min(Number(l.qty) || 0, Number(l.available) || 0) > 0).length;
+    const cust = (order.portalCustomer && order.portalCustomer.name) || '';
+    const where =
+      order.status === 'lossPortal'
+        ? t(`the Dealer Portal for loss billing approval${order.lossPortal && order.lossPortal.requestNumber ? ' (' + order.lossPortal.requestNumber + ')' : ''}; Prateek Sir has been informed`, `Dealer Portal pe loss billing approval ke liye${order.lossPortal && order.lossPortal.requestNumber ? ' (' + order.lossPortal.requestNumber + ')' : ''}; Prateek Sir ko bata diya hai`)
+        : t(`${lossBilling.approverNames()} for loss billing approval`, `${lossBilling.approverNames()} ko loss billing approval ke liye`);
+    const text = t(
+      `🔻 *Loss billing*${order.lossPortal && order.lossPortal.requestNumber ? ' — ' + order.lossPortal.requestNumber : ''}${cust ? ' · ' + cust : ''}\nThese part(s) sell below our cost${parts ? ':\n' + parts : '.'}\n\nThey have gone to ${where}.${held ? ` The other ${held} part(s) go in the same request: once approved, the whole order is placed as ONE order and its number comes here; if it is rejected, the whole order is cancelled.` : ' The order number comes here as soon as it is approved.'} (Less discount on these parts would avoid it.)`,
+      `🔻 *Loss billing*${order.lossPortal && order.lossPortal.requestNumber ? ' — ' + order.lossPortal.requestNumber : ''}${cust ? ' · ' + cust : ''}\nYe part cost se kam pe hai${parts ? ':\n' + parts : '.'}\n\nBhej diya: ${where}.${held ? ` Baaki ${held} part bhi isi request mein hain: approve hote hi poora order ek hi order mein punch hoga aur order number yahin aayega; reject hua to poora order cancel.` : ' Approve hote hi order number yahin aayega.'} (In parts pe discount kam karne se loss nahi hoga.)`,
+    );
+    const send = async () => {
+      try {
+        const id = await this.transport.sendToChat(chatId, text);
+        this.recordOutgoing(chatId, id, text);
+        store.log(this.key, `${order.id}: agent ${chatId} told it went to loss billing`);
+      } catch (e) {
+        store.log(this.key, `${order.id}: loss notice to the agent not sent: ${String((e && e.message) || e).slice(0, 80)}`);
+      }
+    };
+    this.afterReply(chatId, send);
   }
 
   // Where a loss-billing order went (core/lossPortal), for whoever placed it,
@@ -7758,9 +8424,11 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     if (order.lossPortalPlaced) return t(`${order.id} is placed — the Dealer Portal saw no loss. Order no. ${order.soNumber || '-'}.`, `${order.id} place ho gaya — Dealer Portal ko loss nahi dikha. Order no. ${order.soNumber || '-'}.`);
     if (order.status !== 'lossPortal' || !order.lossPortal) return null;
     const req = order.lossPortal.requestNumber ? ` (${order.lossPortal.requestNumber})` : '';
+    // THE PARTS THAT CAUSE IT (founder, 13 Oct: "also tell agent which part cause the loss billing").
+    const parts = order.lossDetail && order.lossDetail.lines && order.lossDetail.lines.length ? '\n' + lossBilling.agentRows(order.lossDetail).join('\n') : '';
     return t(
-      `${order.id} sells below cost on ${order.lossPortal.lines.length} line(s), so it has gone to the Dealer Portal for loss billing approval${req}. Prateek Sir has been informed. You get the order number here as soon as it is approved — nothing is punched yet.`,
-      `${order.id} ${order.lossPortal.lines.length} line pe cost se kam pe hai, isliye Dealer Portal pe loss billing approval ke liye bhej diya${req}. Prateek Sir ko bata diya hai. Approve hote hi order number yahin milega — abhi punch nahi hua.`,
+      `${order.id} sells below cost on ${order.lossPortal.lines.length} line(s):${parts}\nIt has gone to the Dealer Portal for loss billing approval${req}; Prateek Sir has been informed. You get the order number here as soon as it is approved — nothing is punched yet. (Less discount on these parts would avoid it.)`,
+      `${order.id} ${order.lossPortal.lines.length} line pe cost se kam pe hai:${parts}\nDealer Portal pe loss billing approval ke liye bhej diya${req}; Prateek Sir ko bata diya hai. Approve hote hi order number yahin milega — abhi punch nahi hua. (In parts pe discount kam karne se loss nahi hoga.)`,
     );
   }
 
@@ -7830,6 +8498,20 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       const full = String((e && e.message) || e);
       // Recorded once, by core/orders.confirm, for every punch the portal refuses.
       store.log(this.key, `${order.id} approved by ${who} but the portal refused it: ${full.slice(0, 600)}`);
+      // LOSS BILLING THE PORTAL WILL NOT PASS ON A WHATSAPP OK (10 Oct, ORD-1160):
+      // its own approval request, and whoever placed it is told which parts.
+      if (e && e.code === 'LOSS_BILLING_DETECTED') {
+        const loss = require('../core/lossPortal').lossFromRefusal(order, e);
+        if (loss) order.lossDetail = { lines: loss.lines.map(({ raw, ...x }) => x), total: loss.total };
+        const lp = await require('../core/lossPortal').submit(this, order, { loss, refusal: e }).catch(() => ({ sent: false }));
+        // Credit control would refuse the punch: the loss request is held, not sent (core/lossPortal).
+        if (lp.held) return reply(t(`${order.id}: the loss billing request is held — ${lp.why}. Send it again once that is cleared.`, `${order.id}: loss billing request roka hai — ${String(lp.why || '').replace(/^credit control:\s*/, 'customer ka credit control: ')}. Clear hone ke baad dobara bhejiye.`));
+        if (lp.sent) {
+          const said = this.lossSaid(order, ct);
+          if (said && order.chatId) await tell(said);
+          return reply(t(`${order.id}: the portal needs its own loss billing approval — sent there${order.lossPortal && order.lossPortal.requestNumber ? ' (' + order.lossPortal.requestNumber + ')' : ''}. Approve it on the Dealer Portal; the bot punches it then.`, `${order.id}: portal ko apna loss billing approval chahiye — wahan bhej diya${order.lossPortal && order.lossPortal.requestNumber ? ' (' + order.lossPortal.requestNumber + ')' : ''}. Dealer Portal pe approve kijiye; bot tab punch kar dega.`));
+        }
+      }
       // A CUSTOMER confirmed it: told gently; the order waits for the team.
       if (selfOk && !this.isOperator(m)) {
         order.status = 'approval';
@@ -7850,8 +8532,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
           ),
         );
       }
-      const why = full.slice(0, 300);
-      return reply(t(`The portal did not take it: ${why}\nNothing was placed — send *OK ${order.id}* again to retry.`, `Portal ne nahi liya: ${why}\nKuch place nahi hua — dobara *OK ${order.id}* bhejiye.`));
+      const why = require('../core/portalWhy').portalWhy(e);
+      return reply(t(`The portal did not take it: ${why.en}.\nNothing was placed — send *OK ${order.id}* again to retry.`, `Portal ne nahi liya: ${why.hi}.\nKuch place nahi hua — dobara *OK ${order.id}* bhejiye.`));
     }
     if (res && res.busy) return reply(t(`${order.id} is being placed right now.`, `${order.id} abhi place ho raha hai.`));
     // A Sales Head's OK on an order that turns out to sell below cost: it goes
@@ -8184,15 +8866,26 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         if (!lines.length) return null;
         const rec = require('../core/etaConsent').open(order.chatId, { order, res, so, customerChat: this.customerChatOf(order), lines });
         const q = require('../core/etaConsent').text(rec, lang.for(order.chatId));
-        try {
-          const id = await this.transport.sendToChat(order.chatId, q);
-          this.recordOutgoing(order.chatId, id, q);
-        } catch (e) {
-          store.log(this.key, `${order.id}: ETA question not sent: ${String((e && e.message) || e).slice(0, 80)}`);
-        }
-        store.log(this.key, `${order.id}: asked ${order.chatId} whether to order ${lines.length} part(s) on ETA`);
+        const ask = async () => {
+          try {
+            const id = await this.transport.sendToChat(order.chatId, q);
+            this.recordOutgoing(order.chatId, id, q);
+            store.log(this.key, `${order.id}: asked ${order.chatId} whether to order ${lines.length} part(s) on ETA`);
+          } catch (e) {
+            store.log(this.key, `${order.id}: ETA question not sent: ${String((e && e.message) || e).slice(0, 80)}`);
+          }
+        };
+        // During an agent's turn: after its reply, as its own message (13 Oct).
+        if (opts.afterReply) this.afterReply(order.chatId, ask);
+        else await ask();
         return { consentAsked: true, lines };
       }
+      // THEIR YES BOOKS IT (founder, 13 Oct: "if he want to punch order then
+      // tell us again for confirmation and then punch advance order"): an
+      // ORDER's missing parts go on the portal as an advance order straight
+      // away, at the portal's ETA (or the standard days) — no vendor round.
+      // The purchase bot's vendor ETA is for an inquiry, not an order.
+      if (opts.consented) return this.bookAdvanceNow(order, res, so, opts.customerChat !== undefined ? opts.customerChat : this.customerChatOf(order));
       try {
         const a = await etaAsk.ask(this, { order, res, soNumber: so, customerChat: opts.customerChat !== undefined ? opts.customerChat : this.customerChatOf(order) });
         return a ? { viaPurchase: true, ask: a } : null;
@@ -8201,7 +8894,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         store.log(this.key, `${order.id}: purchase bot ETA ask failed: ${why}`);
         const lines = advanceOrders.notPunched(order, res);
         if (lines.length) {
-          await this.toApprovers(`⚠️ ${order.id} — ${lines.length} part(s) not in stock could not be sent to the purchase bot for an ETA (${why}). Please ask purchase by hand:\n${lines.map((l) => `• ${l.partNo} × ${l.qty}`).join('\n')}`).catch(() => {});
+          await this.toApprovers(`⚠️ ${order.id} — ${lines.length} part(s) not in stock could not be sent to the purchase bot for an ETA (${require('../core/portalWhy').plainWhy(e).en}). Please ask purchase by hand:\n${lines.map((l) => `• ${l.partNo} × ${l.qty}`).join('\n')}`).catch(() => {});
         }
         return null;
       }
@@ -8242,6 +8935,45 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     }
   }
 
+  // THE ADVANCE ORDER, PUNCHED NOW for an order's parts not in stock, after
+  // the "haan" to the ETA question. The same booking an accepted ETA offer
+  // makes (etaOfferAnswered): the portal, the approval log, the Sales Heads;
+  // the customer hears it on their own number when an agent placed it.
+  //   -> { booked, orderNo, offer } | { bookingFailed, offer } | null
+  async bookAdvanceNow(order, res, so, customerChat = null) {
+    const lines = advanceOrders.notPunched(order, res);
+    if (!lines.length || !order.chatId) return null;
+    const { lines: eta, etaDate } = await advanceOrders.withEta(lines);
+    const o = {
+      id: order.id,
+      orderId: order.id,
+      soNumber: so || null,
+      ctx: order.portalCustomer || null,
+      actorUserId: order.actorUserId || null,
+      punchedBy: order.punchedBy || null,
+      customerName: (order.portalCustomer && order.portalCustomer.name) || null,
+      lines: eta,
+      etaDate,
+      askedAt: Date.now(),
+      agentChat: null,
+      agentName: order.requestedBy || null,
+      to: order.chatId,
+    };
+    advanceOrders._offers.set(order.chatId, o);
+    const r = await this.etaOfferAnswered(order.chatId, true);
+    if (r && r.booked && customerChat && customerChat !== order.chatId) {
+      try {
+        const text = advanceOrders.bookedText(o, r.orderNo, lang.for(customerChat));
+        await require('../core/escalation').ensureWindow(this.transport, String(customerChat).split('@')[0], 'Advance order booked', o.customerName || 'Order').catch(() => {});
+        const id = await this.transport.sendToChat(customerChat, text);
+        this.recordOutgoing(customerChat, id, text);
+      } catch (e) {
+        store.log(this.key, `${order.id}: advance order booked, the customer not told: ` + String((e && e.message) || e).slice(0, 80));
+      }
+    }
+    return r && (r.booked || r.bookingFailed) ? r : null;
+  }
+
   // THE CUSTOMER'S ANSWER TO AN ETA OFFER, acted on - shared by the agent's
   // eta_offer tool (agent/tools/advance) and the fixed yes/no path below.
   // Returns FACTS; whoever talks to the customer words them.
@@ -8270,7 +9002,9 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     } catch (e) {
       const why = String((e && e.message) || e).slice(0, 200);
       store.log(this.key, `${o.orderId}: advance order refused by the portal: ${why}`);
-      await this.toApprovers(`⚠️ Advance order for ${o.customerName || chatId} (${o.orderId}) — the customer accepted ETA ${advanceOrders.pretty(o.etaDate)}, but the portal refused it: ${why}\nParts:\n${o.lines.map((l) => `• ${l.partNo} × ${l.qty}`).join('\n')}\nPlease book it on the portal by hand.`).catch(() => {});
+      // On the dashboard's Advance orders tab as refused (16 Oct: they were missing).
+      approvalLog.record({ kind: 'advance', id: o.orderId, event: 'booking failed', by: o.agentName || o.customerName || null, customer: o.customerName || null, detail: require('../core/portalWhy').portalWhy(e).en });
+      await this.toApprovers(`⚠️ Advance order for ${o.customerName || chatId} (${o.orderId}) — the customer accepted ETA ${advanceOrders.pretty(o.etaDate)}, but the portal refused it: ${require('../core/portalWhy').portalWhy(e).en}.\nParts:\n${o.lines.map((l) => `• ${l.partNo} × ${l.qty}`).join('\n')}\nPlease book it on the portal by hand.`).catch(() => {});
       return { bookingFailed: true, offer: o };
     }
     if (!done) return { none: true };
@@ -8296,8 +9030,9 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     if (!rec) return false;
     const said = String(m.body || '').trim();
     if (!said || said.split(/\s+/).length > 12) return false;
+    if (!aboutOurQuestion(m, (x) => x.includes(rec.orderId) && /order\?/i.test(x))) return false;
     const read = await replyReader
-      .readFormReply({ flow: 'ordering out-of-stock parts on ETA', step: YESNO('get these out-of-stock parts on ETA through purchase (a no, or not wanting them, is a no)'), question: ec.text(rec, t), reply: said, phone: store.normPhone(m.from) })
+      .readFormReply({ flow: 'ordering out-of-stock parts on ETA', step: YESNO('book these out-of-stock parts as an advance order (a no, or not wanting them, is a no)'), question: ec.text(rec, t), reply: said, phone: store.normPhone(m.from) })
       .catch(() => null);
     // No model behind the bot: the same plain yes/no reading an ETA offer uses.
     const v = !read ? (ai.modelAvailable() ? null : advanceOrders.readReply(said, m.buttonId)) : read.intent === 'answer' ? String(read.value).toLowerCase() : read.intent === 'quit' ? 'no' : null;
@@ -8310,12 +9045,113 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     const order = store.orders().find((o) => o.id === rec.orderId);
     if (!order) return reply(t(`${rec.orderId} is no longer here — please send the parts again.`, `${rec.orderId} ab nahi mila — parts dobara bhej dijiye.`));
     const a = await this.offerEta(order, rec.res, rec.so, { consented: true, customerChat: rec.customerChat });
-    store.log(this.key, `${rec.orderId}: ETA order agreed by ${m.from} — ${a && a.viaPurchase ? 'sent to the purchase bot' : 'not sent'}`);
+    store.log(this.key, `${rec.orderId}: ETA order agreed by ${m.from} — ${a && a.booked ? 'advance order ' + a.orderNo : a && a.bookingFailed ? 'portal refused' : 'not booked'}`);
+    if (a && a.booked) return reply(advanceOrders.bookedText(a.offer, a.orderNo, t));
+    if (a && a.bookingFailed) return reply(t('The portal did not take the advance order just now — the Sales Head has the parts and will book it by hand.', 'Portal ne abhi advance order nahi liya — Sales Head ko parts bhej diye hain, wo haath se book karenge.'));
     return reply(
       a && a.viaPurchase
         ? t(`Sent to purchase (${etaAsk.ref(a.ask)}). Once the vendor confirms, you get each part's MRP and days here for your OK — the advance order is booked only after that.`, `Purchase ko bhej diya (${etaAsk.ref(a.ask)}). Vendor confirm karte hi har part ka MRP aur din yahin aayega, aapke OK ke baad hi advance order book hoga.`)
         : t('Sorry — it could not be sent to purchase just now. The Sales Head has been told.', 'Maaf kijiye — abhi purchase ko nahi bhej paya. Sales Head ko bata diya hai.'),
     );
+  }
+
+  // THE SALES AGENT'S PICKS (core/agentPick): "1a 2b 3 16510M65L10 4 no 5
+  // pata nahi". Their parts go in the cart and are learned; "pata nahi" goes
+  // on to Prateek Sir. A list (take_list) then sends its complete list; a
+  // single question shows the cart. Anything that is not an answer list goes
+  // on as usual and the question stands.
+  async answerAgentPick(m, reply, t) {
+    if (m.isGroup) return false;
+    const agentPick = require('../core/agentPick');
+    if (!agentPick.get(m.chatId)) return false;
+    // AN OPEN ACCOUNT FORM OR DISCOUNT SETUP COMES FIRST (16 Oct, live: Ronak's
+    // PIN "110026" for Bhupendra Motors was read as a pick for Gautam Moters'
+    // parts list from three hours before, and the form stalled). The list
+    // stays open and is answered once the form is done.
+    if (customerCreate.pending(m.chatId) || discountSetup.pending(m.chatId)) return false;
+    const r = agentPick.answer(m.chatId, m.body);
+    if (!r) return false;
+    if (!r.done) return reply(r.next || t(`Noted. Still waiting for: ${r.left.join(', ')}.`, `Noted. Abhi baaki: ${r.left.join(', ')}.`));
+    const rec = r.rec;
+    const phone = rec.phone || store.normPhone(m.from);
+    let who = null;
+    try {
+      who = require('../core/staffDirectory').whoIsSync(m.from).name || null;
+    } catch (_) {
+      who = null;
+    }
+    agentPick.learn(r.picked, who || m.from);
+    const customer = rec.customer || salesOrder.activeCustomer(m.chatId);
+    const cfg = { configurable: { bot: this, chatId: m.chatId, phone, customer } };
+    const listJob = require('../core/listJob');
+    // A CUSTOMER'S OWN CHOICES (founder, 15 Oct: the rule before 12 Oct, for
+    // lists too): what they could not choose goes on to Prateek Sir; the list
+    // waits for him too, and comes complete once everything is settled.
+    if (rec.forCustomer) {
+      if (r.toPrateek.length) await listJob.toPrateek(this, m.chatId, r.toPrateek.map((it) => ({ item: it.item, qty: it.qty, options: it.options })));
+      const done = rec.items.filter((it) => !r.toPrateek.some((x) => x.item === it.item));
+      const answers = {};
+      for (const p of r.picked) answers[p.item] = p.partNo;
+      for (const n of r.notNeeded) answers[n.item] = 'not available';
+      const out = await listJob.finish({ bot: this, chatId: m.chatId, phone, items: done.map((it) => it.item), answers, part: 'pick' });
+      if (out && out.waiting) return reply(`Noted ji${r.picked.length ? ` — ${r.picked.length} part cart mein add kar diye` : ''}. Baaki parts confirm hote hi poori list yahin bhej dunga.`);
+      return true;
+    }
+    // Nothing left for Prateek Sir, and it was a list: the complete list, by
+    // the list's own finish (his parts, its quantities, "not available").
+    if (rec.source === 'list' && !r.toPrateek.length) {
+      const answers = {};
+      for (const p of r.picked) answers[p.item] = p.partNo;
+      for (const n of r.notNeeded) answers[n.item] = 'not available';
+      await listJob.finish({ bot: this, chatId: m.chatId, phone, items: rec.items.map((it) => it.item), answers });
+      return true;
+    }
+    if (r.picked.length && customer) {
+      await require('../agent/tools/orders').addToOrder.invoke({ items: r.picked.map((p) => ({ partNumber: p.partNo, qty: p.qty })), confirmed: true }, cfg).catch((e) => store.log(this.key, 'agent picks not added: ' + String((e && e.message) || e).slice(0, 80)));
+    }
+    if (r.toPrateek.length) {
+      await require('../agent/staff')._askPrateek
+        .invoke({ items: r.toPrateek.map((it) => ({ item: it.item, qty: it.qty, options: it.options })), fromList: rec.source === 'list', toPrateek: true, whatYouTried: 'the sales agent did not know either' }, cfg)
+        .catch((e) => store.log(this.key, 'pata nahi -> Prateek Sir failed: ' + String((e && e.message) || e).slice(0, 80)));
+      return reply(
+        t(
+          `Noted${r.picked.length ? ` — ${r.picked.length} added to the cart` : ''}. ${r.toPrateek.length} sent to Prateek Sir; ${rec.source === 'list' ? 'the complete list comes here once he answers.' : 'his answer comes here.'}`,
+          `Noted${r.picked.length ? ` — ${r.picked.length} cart mein add kar diye` : ''}. ${r.toPrateek.length} Prateek Sir ko bhej diye; ${rec.source === 'list' ? 'unke jawab ke baad poori list yahin aayegi.' : 'unka jawab yahin aayega.'}`,
+        ),
+      );
+    }
+    if (!customer) return reply(t('Noted — choose the customer first and I will add these.', 'Noted — pehle customer chun lijiye, phir ye add kar dunga.'));
+    return reply(listJob.fullList(m.chatId, customer, { notAvailable: r.notNeeded.map((n) => n.item), title: 'Cart' }));
+  }
+
+  // THE ANSWER TO "PURCHASE SE PATA KARUN?" after an inquiry (core/etaInquiry):
+  // a yes sends the parts to the purchase bot; anything that is not a yes or a
+  // no goes on as usual and the question stands.
+  async answerEtaInquiry(m, reply, t) {
+    if (m.isGroup) return false;
+    const ei = require('../core/etaInquiry');
+    const rec = ei.get(m.chatId);
+    if (!rec) return false;
+    const said = String(m.body || '').trim();
+    if (!said || said.split(/\s+/).length > 12) return false;
+    const read = await replyReader
+      .readFormReply({ flow: 'checking out-of-stock parts with purchase', step: YESNO('ask purchase when these out-of-stock parts can come (a no, or not wanting them, is a no)'), question: ei.text(rec, t), reply: said, phone: store.normPhone(m.from) })
+      .catch(() => null);
+    const v = !read ? (ai.modelAvailable() ? null : advanceOrders.readReply(said, m.buttonId)) : read.intent === 'answer' ? String(read.value).toLowerCase() : read.intent === 'quit' ? 'no' : null;
+    if (v !== 'yes' && v !== 'no') return false;
+    if (v === 'no') {
+      ei.close(m.chatId);
+      store.log(this.key, `${rec.id}: purchase check declined by ${m.from}`);
+      return reply(t('OK — not asking purchase.', 'Theek hai — purchase se nahi poochenge.'));
+    }
+    let a = null;
+    try {
+      a = await ei.accept(this, m.chatId);
+    } catch (e) {
+      store.log(this.key, `${rec.id}: purchase bot ask failed: ` + String((e && e.message) || e).slice(0, 120));
+    }
+    if (!a) return reply(t('Sorry — it could not be sent to purchase just now. Please try again in a while.', 'Maaf kijiye — abhi purchase ko nahi bhej paya. Thodi der baad dobara try kijiye.'));
+    return reply(t(`Sent to purchase (${etaAsk.ref(a)}). The vendor's days and price come back here; the advance order is booked only on your OK.`, `Purchase ko bhej diya (${etaAsk.ref(a)}). Vendor ke din aur rate yahin aayenge; aapke OK pe hi advance order book hoga.`));
   }
 
   async answerPurchaseEta(m, reply, t) {
@@ -8337,8 +9173,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     // A due balance: nothing booked, nobody asked to book it by hand.
     if (r.dueHeld) return reply(t(`Not booked: ${r.why}.`, `Book nahi kiya: ${r.why}.`));
     if (r.bookingFailed) {
-      await this.toApprovers(`⚠️ Advance order for ${rec.customerName || 'customer'} (${rec.orderId}, ${etaAsk.ref(rec)}) — ${rec.agentName || 'the agent'} agreed to the purchase bot's ETA, but the portal refused it: ${r.why}\nParts:\n${r.book.map((l) => `• ${l.partNo} × ${l.qty}${l.etaDate ? ' — ' + advanceOrders.pretty(l.etaDate) : ''}`).join('\n')}\nPlease book it on the portal by hand.`).catch(() => {});
-      return reply(t(`The portal did not take the advance order (${r.why.slice(0, 120)}). The Sales Head has the details to book it by hand; you can also send *HAAN ${etaAsk.ref(rec)}* again.`, `Portal ne advance order nahi liya (${r.why.slice(0, 120)}). Sales Head ko details bhej di hain, wo haath se book karenge; aap dobara *HAAN ${etaAsk.ref(rec)}* bhi bhej sakte hain.`));
+      await this.toApprovers(`⚠️ Advance order for ${rec.customerName || 'customer'} (${rec.orderId}, ${etaAsk.ref(rec)}) — ${rec.agentName || 'the agent'} agreed to the purchase bot's ETA, but the portal refused it: ${require('../core/portalWhy').portalWhy(r.why).en}.\nParts:\n${r.book.map((l) => `• ${l.partNo} × ${l.qty}${l.etaDate ? ' — ' + advanceOrders.pretty(l.etaDate) : ''}`).join('\n')}\nPlease book it on the portal by hand.`).catch(() => {});
+      return reply(t(`The portal did not take the advance order (${require('../core/portalWhy').portalWhy(r.why).en}). The Sales Head has the details to book it by hand; you can also send *HAAN ${etaAsk.ref(rec)}* again.`, `Portal ne advance order nahi liya (${require('../core/portalWhy').portalWhy(r.why).hi}). Sales Head ko details bhej di hain, wo haath se book karenge; aap dobara *HAAN ${etaAsk.ref(rec)}* bhi bhej sakte hain.`));
     }
     const rows = r.book.map((l) => `• ${l.partNo} × ${l.qty}${l.etaDate ? ' — ' + advanceOrders.pretty(l.etaDate) : ''}`).join('\n');
     await this.toApprovers(`📦 *Advance order* ${r.orderNo} — ${rec.customerName || 'customer'} (${rec.orderId}), purchase bot ETA agreed by ${rec.agentName || 'the agent'}:\n${rows}${r.purchaseFailed ? `\n⚠️ ProcureHub was not told (${r.purchaseFailed}) — please tell purchase to order ${etaAsk.ref(rec)}.` : ''}`).catch(() => {});
@@ -8357,6 +9193,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     const o = advanceOrders.pending(m.chatId);
     if (!o) return false;
     if (!this.isOperator(m) && agent.enabled()) return false;
+    if (!m.buttonId && !aboutOurQuestion(m, (x) => o.lines.every((l) => x.includes(l.partNo)) && /ETA/.test(x))) return false;
     const said = String(m.body || '').trim();
     // Gemini reads a typed reply against the offer (founder, 29 Sep); the
     // patterns only when there is no model. Anything else goes on to be
@@ -8803,6 +9640,18 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
           if (got.status === 'found') {
             const again = await availability.resolve([{ ...lines[i], item: got.candidates[0].partNo, requested: askedAs(i) }], ctx).catch(() => null);
             if (again && again[0] && again[0].source !== 'unidentified') resolved[i] = again[0];
+            // What Prateek Sir taught has no stock, and an alternative of the
+            // same name does: that one goes in its place (13 Oct).
+            if (again && again[0] && !(Number(again[0].available) > 0) && got.candidates.length > 1) {
+              for (const alt of got.candidates.slice(1, 4)) {
+                const a = await availability.resolve([{ ...lines[i], item: alt.partNo, requested: askedAs(i) }], ctx).catch(() => null);
+                if (a && a[0] && Number(a[0].available) > 0) {
+                  store.log(this.key, `"${askedAs(i)}": ${got.candidates[0].partNo} has no stock — ${alt.partNo} (in stock) used instead`);
+                  resolved[i] = a[0];
+                  break;
+                }
+              }
+            }
           } else {
             choices.push({ asked: askedAs(i), total: got.candidates.length, top: got.candidates.slice(0, 6).map((c) => ({ partNo: c.partNo, name: c.name })), qty: l.qty, ref: l.ref, key: l.key });
             resolved[i] = null;
@@ -8992,6 +9841,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
             customerName: m.profileName || null,
             context: (m.body || '').slice(0, 400),
             batchId,
+            // Two or more on one order: kept, and asked in ONE message (escalation.askGroup).
+            quiet: unsure.length > 1,
           })
           .catch((e) => {
             store.log(this.key, `"${u.asked}": could not ask Prateek Sir: ${String((e && e.message) || e).slice(0, 80)}`);
@@ -9003,6 +9854,12 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         }
       }
       require('../core/partBatch').drop(batchId);
+      // Every question of this order in ONE message to Prateek Sir (13 Oct,
+      // live: 26 questions in 35 seconds from one list, none answered).
+      if (unsure.length > 1) {
+        const ids = Object.keys((require('../core/partBatch').get(batchId) || {}).waiting || {}).map(Number).filter(Boolean);
+        if (ids.length) await escalation.askGroup(this, ids, { who: (ctx && ctx.name) || m.profileName || null }).catch((e) => store.log(this.key, 'grouped question not sent: ' + String((e && e.message) || e).slice(0, 80)));
+      }
       if (sent.length) {
         store.log(this.key, `${sent.length} line(s) sent to Prateek Sir to choose: ${sent.join(', ').slice(0, 160)}`);
         return reply(
@@ -9422,6 +10279,23 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
           : t(`${asked} - not on the portal. Please check the part number.`, `${asked} - portal pe nahi mila. Part number check kar lijiye.`);
       })
       .join('\n');
+    // NOT IN STOCK, ONLY ASKED ABOUT (founder, 13 Oct: "for inquiry also send
+    // to purchase bot"): a salesman is asked, after this answer, whether to
+    // check the missing parts with purchase (core/etaInquiry).
+    if (m && !m.isGroup && salesOrder.isSalesPerson(m.from)) {
+      try {
+        const cx = route.onBehalfOf(m);
+        let who = null;
+        try {
+          who = require('../core/staffDirectory').whoIsSync(m.from).name || null;
+        } catch (_) {
+          who = null;
+        }
+        if (cx) require('../core/etaInquiry').offer(this, { chatId: m.chatId, customer: cx, lines: resolved, requestedBy: who || '+' + store.normPhone(m.from), customerChat: this.customerChatOf({ requestedBy: who || 'x', chatId: m.chatId, portalCustomer: cx }) });
+      } catch (e) {
+        store.log(this.key, 'purchase question for an inquiry not offered: ' + String((e && e.message) || e).slice(0, 80));
+      }
+    }
     return t(
       `Stock check:\n${shown}\n\nSend items with quantities to place an order.`,
       `Stock check:\n${shown}\n\nQuantity ke saath item bhej dijiye, order bana deta hoon.`,

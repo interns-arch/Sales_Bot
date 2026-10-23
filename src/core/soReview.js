@@ -158,8 +158,17 @@ async function start(bot, m, result, reply, t, opts) {
   }
   if (!ids.length && result && result.soNumber) ids.push(String(result.soNumber));
   if (!ids.length) return false;
+  // ONE DRAFT PER SO (14 Oct, live, Shubham: Vinod Automobile's SO 237119
+  // came twice — the agent's send_draft_so and place_order's own draft after
+  // the reply, in the same turn). The same SO just sent is not sent again.
+  const was = get(m.chatId);
+  if (was && was.sentAt && Date.now() - was.sentAt < 2 * 60 * 1000 && was.orderIds.join(',') === ids.join(',')) {
+    store.log('so', 'draft SO ' + ids.join(', ') + ' already sent to ' + m.chatId + ' just now - not again');
+    return true;
+  }
   const order = o.order || null;
   open(m.chatId, {
+    sentAt: Date.now(),
     orderIds: ids,
     phone: m.from,
     customerName: o.customerName || null,
@@ -188,17 +197,23 @@ function targets(text, rows) {
   return nums.map((n) => rows[n - 1]).filter(Boolean);
 }
 
-async function cancelAll(orderIds) {
+// -> how many are cancelled now; the ones the portal was down for are queued
+// (core/portalQueue) and counted in cancelAll.queued.
+async function cancelAll(orderIds, chatId = null) {
   const portal = require('../integrations/dealerPortal');
   let gone = 0;
+  const later = [];
   for (const id of orderIds) {
     try {
-      await portal.cancelOrder(id);
+      await portal.cancelOrder(id, store.orders().find((o) => String(o.soNumber || '').split(/[,\s]+/).includes(String(id))) || null);
       gone++;
     } catch (e) {
       store.log('so', 'cancel of order ' + id + ' FAILED: ' + String((e && e.message) || e).slice(0, 130));
+      if (e && e.portalDown) later.push(id);
     }
   }
+  if (later.length) require('./portalQueue').add({ kind: 'cancelSO', key: 'cancel:' + later.join(','), chatId, label: 'SO ' + later.join(', '), data: { ids: later, all: later } });
+  cancelAll.queued = later.length;
   return gone;
 }
 
@@ -223,8 +238,23 @@ async function handle(bot, m, text, reply, t) {
   if (now && s.customerName && String(now.name || '').toLowerCase() !== String(s.customerName).toLowerCase()) return false;
   const portal = require('../integrations/dealerPortal');
   const ai = require('./ai');
-  const said = require('./voiceOrder').readAnswer(text);
+  let said = require('./voiceOrder').readAnswer(text);
   const soLabel = 'SO ' + s.orderIds.join(', ') + (s.customerName ? ' (' + s.customerName + ')' : '');
+  // READ BY THE MODEL when the plain words do not settle it (13 Oct, live:
+  // "ok kar do" under "Sahi hai?" for SO 2242 was not taken, and the draft
+  // went out again). Short replies only — a part list is not an answer here.
+  if (!said && text && text.split(/\s+/).length <= 8 && (ai.modelAvailable() || ai._stubbed())) {
+    const r = await require('./replyReader')
+      .readFormReply({
+        flow: 'checking a draft sales order before it is packed',
+        step: 'A yes or a no: is the draft SO correct and should it be confirmed for packing (yes), or not (no)? A request to change a line, remove a part or cancel is neither. value: "yes" or "no".',
+        question: `${soLabel} — Sahi hai?`,
+        reply: text,
+        phone: store.normPhone(m.from),
+      })
+      .catch(() => null);
+    if (r && r.intent === 'answer' && ['yes', 'no'].includes(String(r.value).toLowerCase())) said = String(r.value).toLowerCase();
+  }
 
   // ---- deleting it, asked and answered ----
   // A cancel deletes the order from the portal, so it is always asked once,
@@ -232,8 +262,9 @@ async function handle(bot, m, text, reply, t) {
   if (s.confirmCancel) {
     if (said === 'yes' || CANCEL.test(text)) {
       clear(m.chatId);
-      const gone = await cancelAll(s.orderIds);
+      const gone = await cancelAll(s.orderIds, m.chatId);
       store.log('so', 'draft SO ' + s.orderIds.join(', ') + ' cancelled by ' + m.from + ' (confirmed)');
+      if (!gone && cancelAll.queued) return reply(t(`The Dealer Portal is not answering right now — the cancel of ${soLabel} is saved and goes through by itself; you will be told here.`, `Dealer Portal abhi nahi chal raha — ${soLabel} ka cancel save hai, apne aap ho jayega aur yahin bataunga.`));
       if (!gone) return reply(t('I could not cancel it on the portal — our team will do it.', 'Portal pe cancel nahi ho paya — hamari team kar degi.'));
       return reply(t(`${soLabel} cancelled on the portal.`, `${soLabel} portal se cancel kar diya.`));
     }
@@ -268,17 +299,20 @@ async function handle(bot, m, text, reply, t) {
     const done = [];
     for (const id of s.orderIds) {
       try {
-        await portal.confirmSO(id);
+        await portal.confirmSO(id, store.orders().find((o) => String(o.soNumber || '').split(/[,\s]+/).includes(String(id))) || null);
         done.push(id);
       } catch (e) {
         store.log('so', 'Confirm SO ' + id + ' FAILED: ' + String((e && e.message) || e).slice(0, 130));
       }
     }
     if (!done.length) {
+      // Queued: tried again by itself, the result comes here (core/portalQueue).
+      clear(m.chatId);
+      require('./portalQueue').add({ kind: 'confirmSO', key: 'confirm:' + s.orderIds.join(','), chatId: m.chatId, label: 'SO ' + s.orderIds.join(', '), data: { ids: s.orderIds, all: s.orderIds, who: s.customerName || '', name: s.customerName || null } });
       return reply(
         t(
-          'SO ' + s.orderIds.join(', ') + ' is punched, but I could not confirm it — our team will finish it.',
-          'SO ' + s.orderIds.join(', ') + ' punch hai, par confirm nahi ho paaya — hamari team poora kar degi.',
+          'SO ' + s.orderIds.join(', ') + ' is punched; the confirm did not go through just now — I will keep trying by myself and tell you here.',
+          'SO ' + s.orderIds.join(', ') + ' punch hai; confirm abhi nahi hua — main khud dobara try karta rahunga aur yahin bataunga.',
         ),
       );
     }
@@ -321,7 +355,7 @@ async function handle(bot, m, text, reply, t) {
     // The portal will not edit an order (tried on 632 and 633, 12 Sep), so the
     // order goes and what is left is punched again.
     const keep = (s.lines || []).filter((l) => !gone.some((g) => samePart(g, l.partNo) || samePart(g, l.item)));
-    await cancelAll(s.orderIds);
+    await cancelAll(s.orderIds, m.chatId);
     clear(m.chatId);
     if (!keep.length) {
       return reply(
@@ -360,4 +394,4 @@ async function handle(bot, m, text, reply, t) {
   return false;
 }
 
-module.exports = { start, handle, sendDraft, get, open, clear, _internals: { targets, lines, samePart } };
+module.exports = { start, handle, sendDraft, get, open, clear, _sendPdfs: sendPdfs, _internals: { targets, lines, samePart } };

@@ -74,13 +74,30 @@ const noteMistake = tool(
 const onlyTeacher = (c) => (learning.isTeacher(c.phone) ? null : JSON.stringify({ error: 'only Shubham Maurya teaches the bot' }));
 
 const teachBot = tool(
-  async ({ term, meaning, lesson, forget }, config) => {
+  async ({ term, meaning, lesson, forget, partNumbers, notAPart }, config) => {
     const c = cfgOf(config);
     const no = onlyTeacher(c);
     if (no) return no;
     const out = {};
     if (forget) out.forgotten = learning.forget(forget);
-    if (term && meaning) {
+    // A PART TAUGHT BY ITS WORDS goes where the part search looks (founder,
+    // 13 Oct: "if shubham maurya teach bot then why it not learn" — "abro oil
+    // treatment = OT511300ML32, OT511B50ML72TIN" was kept only as a word,
+    // so the search never found it): the phrase memory, by words and by
+    // meaning, the first part leading.
+    const nums = (partNumbers || []).map((p) => String(p).trim().toUpperCase()).filter(Boolean);
+    if (term && nums.length) {
+      const knowledge = require('../../core/knowledge');
+      knowledge.learnAlias(term, nums[0], 'taught');
+      for (const p of nums) require('../../core/parts').rememberPhrase({ phrase: term, partNo: p, partName: null, source: 'taught' }).catch(() => {});
+      out.part = { term, partNumbers: nums, note: `the part search now finds ${nums.join(", ")} for "${term}"` };
+    }
+    // "NOT A PART / WE DO NOT HAVE IT" — the search stops, nobody is asked again.
+    if (term && notAPart) {
+      require('../../core/knowledge').markNotCarried(term, 'taught');
+      out.notCarried = { term, note: `"${term}" is marked as not a part we carry — no search, no question to Prateek Sir` };
+    }
+    if (term && meaning && !nums.length && !notAPart) {
       const open = learning.openAsks().find((a) => a.term.toLowerCase() === String(term).toLowerCase());
       out.word = open ? await learning.answerAsk(c.bot, open.id, meaning, learning.teacher().name) : { term, meaning: learning.teachSlang(term, meaning, learning.teacher().name).meaning };
     }
@@ -90,12 +107,14 @@ const teachBot = tool(
   {
     name: 'teach_bot',
     description:
-      'Shubham Maurya teaching the bot: a word and its meaning (term + meaning: "pakka bill matlab GST invoice"), a rule to always follow (lesson), or a word to forget. Kept for good and used for everyone.',
+      'Shubham Maurya teaching the bot: what words MEAN as PART NUMBERS (term + partNumbers: "abro oil treatment" = OT511300ML32, OT511B50ML72TIN — the part search finds them from then on), that something is NOT A PART we carry (term + notAPart: "CTWBSI26P-23inch ye part nahi hota"), a slang word and its meaning (term + meaning: "pakka bill matlab GST invoice"), a rule to always follow (lesson), or a word to forget. Never store his instruction itself ("bot ko learn karwa do") as a word. Kept for good and used for everyone.',
     schema: z.object({
       term: z.string().optional(),
       meaning: z.string().optional(),
       lesson: z.string().optional(),
       forget: z.string().optional().describe('a learned word to remove'),
+      partNumbers: z.array(z.string()).optional().describe('the part number(s) these words mean, the main one first'),
+      notAPart: z.boolean().optional().describe('true when he says it is not a part / we do not have it'),
     }),
   },
 );

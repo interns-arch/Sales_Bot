@@ -242,6 +242,22 @@ function mountDashboard(app) {
     return { agents: agents.map((a) => ({ ...a, customers: c.counts ? c.counts[a.phone] || 0 : null })), countsAt: c.at, mappedTotal: c.total, countsLoading: c.loading };
   };
   app.get('/api/agents', guard, (req, res) => res.json({ ...withCounts(salesAgents().list()), portalLogins: portalApi().salesAgentLogins() || null }));
+  // CUSTOMERS WITH NO AGENT (core/agentAssign): the accounts customers opened
+  // themselves, the best agents for each by location, and Save.
+  app.get('/api/agents/unassigned', guard, async (req, res) => {
+    try {
+      res.json(await require('../core/agentAssign').list());
+    } catch (e) {
+      res.status(500).json({ error: 'not read: ' + String((e && e.message) || e).slice(0, 120) });
+    }
+  });
+  app.post('/api/agents/assign', guard, express.json({ limit: '4kb' }), async (req, res) => {
+    const b = req.body || {};
+    const out = await require('../core/agentAssign')
+      .assign({ accountId: b.accountId, customer: b.customer, agentPhone: b.agentPhone, by: 'dashboard' })
+      .catch((e) => ({ ok: false, why: String((e && e.message) || e).slice(0, 120) }));
+    res.status(out.ok ? 200 : 400).json(out);
+  });
   // How each agent uses the bot: features used, not used, not finished
   // (core/agentLeaderboard).
   app.get('/api/agents/leaderboard', guard, (req, res) => {
@@ -263,6 +279,33 @@ function mountDashboard(app) {
     res.json({ ok: true, ...withCounts(salesAgents().list()) });
   });
 
+  // ---- DOWNLOADS from the dashboard (founder, 13 Oct): a new customer's
+  // shop photo, and the SO PDF of a punched order.
+  app.get('/api/dashboard/shop-photo/:id', guard, (req, res) => {
+    const id = String(req.params.id || '').toUpperCase();
+    const ev = require('../core/approvalLog').forId(id);
+    const asked = (ev || []).find((e) => e.event === 'requested') || {};
+    const got = require('../core/shopPhotos').find({ id, phone: asked.phone, agentPhone: asked.agentPhone, requestedAt: asked.at });
+    if (!got) return res.status(404).json({ error: 'No shop photo is kept for ' + id + '.' });
+    const name = String(asked.customer || id).replace(/[^A-Za-z0-9 _.-]+/g, '').trim().slice(0, 60) || id;
+    res.set('Content-Type', got.mime);
+    res.set('Content-Disposition', `attachment; filename="${name} - shop photo${require('path').extname(got.file)}"`);
+    res.sendFile(got.file);
+  });
+  app.get('/api/dashboard/order-pdf/:portalOrder', guard, async (req, res) => {
+    const id = String(req.params.portalOrder || '').replace(/\D/g, '');
+    if (!id) return res.status(400).json({ error: 'a portal order number is needed' });
+    try {
+      const pdf = await portalApi().soPdf(id);
+      if (!pdf) return res.status(404).json({ error: 'Odoo has no SO PDF for order ' + id + ' yet — the portal makes it a little after the punch.' });
+      res.set('Content-Type', 'application/pdf');
+      res.set('Content-Disposition', `attachment; filename="Order ${id} - SO ${pdf.name}.pdf"`);
+      res.send(pdf.buffer);
+    } catch (e) {
+      res.status(502).json({ error: 'the portal did not give the PDF: ' + String((e && e.message) || e).slice(0, 120) });
+    }
+  });
+
   app.get('/api/dashboard', async (req, res) => {
     const key = String(req.query.key || req.get('x-dashboard-key') || '');
     if (!config.dashboardKey) return res.status(503).json({ error: 'DASHBOARD_KEY is not set on the server' });
@@ -282,6 +325,17 @@ function mountDashboard(app) {
       res.status(500).json({ error: String((e && e.message) || e) });
     }
   });
+}
+
+// WHO CALLED (founder, 23 Oct: "which another app sent the bot?" — nothing
+// said). Its address, and its name: x-app-name / body.app when it gives one,
+// else its user agent.
+function caller(req) {
+  const ip = String(req.get('x-forwarded-for') || '').split(',')[0].trim() || (req.socket && req.socket.remoteAddress) || req.ip || '?';
+  const b = req.body || {};
+  const app = String(req.get('x-app-name') || b.app || b.source || '').trim().slice(0, 60);
+  const ua = String(req.get('user-agent') || '').slice(0, 80);
+  return `from ${ip}${app ? ', app ' + app : ''}${ua ? ', agent ' + ua : ''}`;
 }
 
 // ANOTHER APP MESSAGES A CUSTOMER THROUGH US — mounted on the console and on
@@ -317,7 +371,7 @@ function mountNotify(app, bots) {
     if (!transport || typeof transport.sendTemplate !== 'function') return res.status(503).json({ sent: false, error: 'the WhatsApp line is not on the Cloud API here' });
     try {
       const messageId = await transport.sendTemplate(to, n.template, n.lang, components);
-      store.log('notify', `template ${n.template} sent to ${to} for the other app${body.name ? ' (' + String(body.name).slice(0, 40) + ')' : ''}`);
+      store.log('notify', `template ${n.template} sent to ${to} for the other app${body.name ? ' (' + String(body.name).slice(0, 40) + ')' : ''} — ${caller(req)}`);
       // THE BOT TAKES IT FROM HERE AS A CUSTOMER CHAT: what was sent, and the
       // order context the app gave, are kept against the number — their reply
       // reaches the agent with it (core/notifyContext) — and the message is in
@@ -541,12 +595,93 @@ function start(bots) {
   });
   // Every open approval (accounts, discounts) sent again to an approver now —
   // Arun Sir by default (founder, 12 Oct).
+  // The open part questions of one customer or asker, to Prateek Sir again,
+  // grouped ({ match: "Anil Auto Spare" }) — core/escalation.resendOpen.
+  app.post('/api/escalations/resend', express.json({ limit: '4kb' }), async (req, res) => {
+    try {
+      const match = req.body && req.body.match;
+      if (!match) return res.status(400).json({ error: 'match required' });
+      res.json(await require('../core/escalation').resendOpen(bots.customer, match));
+    } catch (e) {
+      res.status(500).json({ ok: false, error: e.message });
+    }
+  });
+  // A wrong answer put right: { held: { item: answer }, drop: [ids], relearn: [{ phrase, partNo }] }.
+  app.post('/api/escalations/correct', express.json({ limit: '8kb' }), async (req, res) => {
+    try {
+      res.json(await require('../core/escalation').correct(req.body || {}));
+    } catch (e) {
+      res.status(500).json({ ok: false, error: e.message });
+    }
+  });
   app.post('/api/approvals/resend', async (req, res) => {
     try {
       const to = (req.body && req.body.to) || Object.keys((config.creation && config.creation.discountApprovers) || {})[0];
       res.json(await bots.customer.resendOpenNow(to));
     } catch (e) {
       res.status(500).json({ ok: false, error: e.message });
+    }
+  });
+  // A LOSS-BILLING ORDER SENT TO THE DEALER PORTAL AGAIN (17 Oct, ORD-1270:
+  // it went to Prateek Sir on WhatsApp before loss requests reached the
+  // portal). The live bot sends it, so it keeps watching the request and
+  // punches the order once the portal approves it; Prateek Sir is told only
+  // after the portal accepts it. If the portal no longer sees a loss, the
+  // order is simply placed.
+  app.post('/api/loss/resend', express.json({ limit: '4kb' }), async (req, res) => {
+    try {
+      const id = String((req.body && req.body.orderId) || '').toUpperCase();
+      const order = store.orders().find((o) => o.id === id);
+      if (!order) return res.status(404).json({ error: id + ' not found' });
+      if (order.status === 'confirmed' || order.soNumber) return res.status(409).json({ error: id + ' is already placed (' + (order.soNumber || '') + ')' });
+      const bot = bots.customer;
+      const lp = await require('../core/lossPortal').submit(bot, order, { loss: order.lossDetail || order.loss || null });
+      if (lp.placed) {
+        order.lossPortalPlaced = true;
+        store.save();
+      }
+      if (lp.sent && bot.tellAgentLoss) bot.tellAgentLoss(order);
+      res.json({ ok: Boolean(lp.sent || lp.placed), result: lp, status: order.status, soNumber: order.soNumber || null });
+    } catch (e) {
+      res.status(500).json({ ok: false, error: String((e && e.message) || e).slice(0, 200) });
+    }
+  });
+  // TODAY'S BEAT, NOW (19 Oct: the beat route went live after 9 am). The live
+  // bot sends it — once a day per agent, as at 9 am (core/beatRoute).
+  app.post('/api/beat/send', async (req, res) => {
+    try {
+      const only = req.query && req.query.phones ? String(req.query.phones).split(',') : null;
+      const n = await require('../core/beatRoute').run(bots.customer, { only });
+      res.json({ ok: true, agents: n });
+    } catch (e) {
+      res.status(500).json({ ok: false, error: String((e && e.message) || e).slice(0, 200) });
+    }
+  });
+  // AN ACCOUNT ALREADY APPROVED, CREATED NOW (15 Oct: WA-MV8D51SN was
+  // approved by Prateek Sir while the portal was down). Runs his approval
+  // again as his; the result is told in his chat, as on his own OK.
+  app.post('/api/approvals/create-approved', async (req, res) => {
+    try {
+      const requestId = String((req.body && req.body.requestId) || '').toUpperCase();
+      const by = store.normPhone((req.body && req.body.by) || '');
+      if (!/^(WA|DSC)-/.test(requestId) || !by) return res.status(400).json({ error: 'requestId (WA-… or DSC-…) and by (the approver who said OK) are required' });
+      if (req.body && req.body.answers && typeof req.body.answers === 'object') require('../core/customerCreate').amend(requestId, req.body.answers);
+      const bot = bots.customer;
+      const chatId = by + '@cloud';
+      const said = [];
+      const reply = async (text) => {
+        said.push(text);
+        const id = await bot.transport.sendToChat(chatId, text);
+        bot.recordOutgoing(chatId, id, text);
+        return true;
+      };
+      // A discount approved whose portal write failed (16 Oct, DSC-IWO6): the
+      // same OK, run again.
+      if (/^DSC-/.test(requestId)) await bot.decideDiscount({ chatId, from: by, body: 'OK ' + requestId }, { requestId, yes: true }, reply, require('../core/lang').for(chatId));
+      else await bot.decideNewCustomer({ chatId, from: by, body: 'OK ' + requestId }, { requestId, yes: true }, reply, require('../core/lang').for(chatId));
+      res.json({ ok: true, said });
+    } catch (e) {
+      res.status(500).json({ ok: false, error: String((e && e.message) || e).slice(0, 200) });
     }
   });
   app.post('/api/actions/broadcast-offer', async (req, res) => {

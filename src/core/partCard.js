@@ -1,0 +1,163 @@
+'use strict';
+// EVERY PART, IN FULL, EVERY TIME (founder, 14 Oct: "when you get part
+// number from any customer or agent you will send the full details like with
+// part number then part name then mrp if discount is set on that part number
+// if applicable according to the customer then discount and it is for
+// everytime this is mandatory"). One format, built here and pasted as it is,
+// so no reply can drop the name or the discount:
+//
+//   up to 5 parts — a block each:      6 or more — a line each:
+//   • 45201M55R00                       1. 45201M55R00 · Tie Rod End | Swift ·
+//     Name: Tie Rod End | Swift            MRP ₹1,460 · 15% → ₹1,241 · Qty 1 ·
+//     MRP: ₹1,460                          ✅ In stock (1).
+//     Discount: 15% → Rate: ₹1,241/pc
+//     Stock: ✅ In stock (1).
+//
+// No customer chosen yet: the portal priced it for nobody, so only the MRP
+// is shown and the discount waits for the customer.
+
+const BLOCKS_UP_TO = 5;
+
+const rupees = (n) => '₹' + Math.round(Number(n)).toLocaleString('en-IN');
+const norm = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+// The catalogue's name, without the trailing "| #PARTNO"; null when the
+// portal gave none or only repeated the number.
+function nameOf(line) {
+  const raw = String(line.partName || line.name || line.description || '')
+    .replace(/\s*\|\s*#\S+\s*$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!raw || norm(raw) === norm(line.partNo || line.item)) return null;
+  return raw.slice(0, 90);
+}
+
+function stockSay(line) {
+  // No quantity said (agents): the whole count at the home branch.
+  if (line.qtyMissing && line.stockTotal != null) {
+    const eta = require('../config').onOrderEtaDays;
+    return line.stockTotal > 0 ? `✅ ${line.stockTotal} available` : `❌ Not available — comes in about ${eta} days.`;
+  }
+  const qty = Math.max(1, Math.floor(Number(line.qty) || 1));
+  return require('../agent/tools/partFacts').stockOf(line, qty).say;
+}
+
+// WHERE ELSE IT IS, FOR OUR AGENTS ONLY (founder, 14 Oct: "only for agents
+// ... if the part is not available on home branch then it will show that the
+// part is available at different branch"). Only when the home branch is
+// short; the order still takes home stock only.
+// A VENDOR'S NAME IS NEVER SHOWN, ITS STOCK IS (founder, 20 Oct: "bot show in
+// code word like CT_ + first letter of each word of the vendor"): "Mohan Spares
+// Parts Pvt. Ltd." -> CT_MSP. Our own warehouses keep their names.
+const OWN_WAREHOUSE = /bijwasan|ma+nsarovar|mansrovar/i;
+const SKIP_WORDS = new Set(['PVT', 'PRIVATE', 'LTD', 'LIMITED', 'LLP', 'M', 'S', 'MS', 'AND', 'THE', 'CO', 'COMPANY', 'INC']);
+function vendorCode(name) {
+  const words = String(name || '').toUpperCase().replace(/[^A-Z0-9 ]+/g, ' ').split(/\s+/).filter((w) => w && !SKIP_WORDS.has(w));
+  return 'CT_' + (words.map((w) => w[0]).join('') || 'V');
+}
+const placeName = (name) => (OWN_WAREHOUSE.test(String(name || '')) ? name : vendorCode(name));
+
+function elsewhere(line, t) {
+  const qty = Math.max(1, Math.floor(Number(line.qty) || 1));
+  if (!line.qtyMissing && (Number(line.available) || 0) >= qty) return null;
+  const at = (line.otherBranches || []).filter((b) => b && b.qty > 0);
+  if (!at.length) return null;
+  return at.map((b) => `${placeName(b.name)} ${b.qty}${b.tatDays != null ? ' (' + t(b.tatDays + ' day' + (b.tatDays === 1 ? '' : 's'), b.tatDays + ' din') + ')' : ''}`).join(', ');
+}
+
+// What one part costs THIS customer, in parts: { mrp, pct, rate, priced }.
+function money(line) {
+  const mrp = Number(line.mrp) > 0 ? Number(line.mrp) : null;
+  const priced = Boolean(line.pricedForCustomer) && Number(line.rate) > 0;
+  const rate = priced ? Number(line.rate) : null;
+  let pct = priced ? Number(line.discountPercent) : null;
+  if (priced && !(pct > 0) && mrp && rate < mrp) pct = Math.round((1 - rate / mrp) * 10000) / 100;
+  return { mrp, pct: pct > 0 ? pct : 0, rate, priced };
+}
+
+function discountText(m, t, { short = false, unpriced = null } = {}) {
+  if (!m.priced) return unpriced || (short ? t('discount on choosing the customer', 'discount customer select karne par') : t('on choosing the customer', 'customer select karne par'));
+  const rate = m.rate || m.mrp;
+  if (m.pct > 0) return short ? `${m.pct}% → ${rupees(rate)}` : `${m.pct}% → Rate: ${rupees(rate)}`;
+  return short ? t(`no discount → ${rupees(rate)}`, `no discount → ${rupees(rate)}`) : t(`none → Rate: ${rupees(rate)}`, `none → Rate: ${rupees(rate)}`);
+}
+
+function block(line, t, o = {}) {
+  const qty = Math.max(1, Math.floor(Number(line.qty) || 1));
+  const m = money(line);
+  const pc = qty > 1 ? '/pc' : '';
+  const rows = [`${o.n ? o.n + '.' : '•'} *${line.partNo || line.item}*`, `  Name: ${nameOf(line) || '—'}`, `  MRP: ${m.mrp ? rupees(m.mrp) + pc : '—'}`, `  Discount: ${discountText(m, t, o)}${m.priced ? pc : ''}`, `  Stock: ${stockSay(line)}`];
+  const other = o.staff ? elsewhere(line, t) : null;
+  if (other) rows.push(`  📍 ${t('Other branch', 'Dusri branch mein')}: ${other}`);
+  const each = m.priced ? m.rate : m.mrp;
+  if (qty > 1 && each && !line.qtyMissing) rows.push(`  Qty ${qty} = ${rupees(each * qty)}`);
+  return rows.join('\n');
+}
+
+function row(line, i, t, o = {}) {
+  const qty = Math.max(1, Math.floor(Number(line.qty) || 1));
+  const m = money(line);
+  const bits = [`${i}. *${line.partNo || line.item}*`, nameOf(line) || '—', `MRP ${m.mrp ? rupees(m.mrp) : '—'}`, discountText(m, t, { ...o, short: true }), `Qty ${line.qtyMissing ? '?' : qty}`, stockSay(line)];
+  const other = o.staff ? elsewhere(line, t) : null;
+  if (other) bits.push(`📍 ${t('other branch', 'dusri branch')}: ${other}`);
+  return bits.join(' · ');
+}
+
+// -> the text to send, as it is. `unpriced`: the discount words when the
+// portal priced it for nobody (default: wait for the customer to be chosen).
+function render(lines, t, o = {}) {
+  const list = (lines || []).filter(Boolean);
+  if (!list.length) return '';
+  if (list.length <= BLOCKS_UP_TO) return list.map((l, i) => block(l, t, o.numbered ? { ...o, n: i + 1 } : o)).join('\n\n');
+  return list.map((l, i) => row(l, i + 1, t, o)).join('\n');
+}
+
+// The same parts as spreadsheet rows, for the Excel sent with a long list.
+function sheetRows(lines) {
+  return (lines || []).filter(Boolean).map((l, i) => {
+    const m = money(l);
+    const qty = Math.max(1, Math.floor(Number(l.qty) || 1));
+    const each = m.priced ? m.rate : m.mrp;
+    return {
+      '#': i + 1,
+      'Part No': l.partNo || l.item,
+      Name: nameOf(l) || '',
+      MRP: m.mrp || '',
+      'Discount %': m.priced ? m.pct : 'on choosing the customer',
+      Rate: m.priced ? m.rate : '',
+      Qty: qty,
+      Amount: each ? Math.round(each * qty) : '',
+      Stock: stockSay(l).replace(/^[^A-Za-z]+/, ''),
+    };
+  });
+}
+
+// The long list as an Excel file (6 parts or more), easy to forward.
+function excel(lines) {
+  const XLSX = require('xlsx');
+  const ws = XLSX.utils.json_to_sheet(sheetRows(lines));
+  ws['!cols'] = [{ wch: 4 }, { wch: 22 }, { wch: 46 }, { wch: 10 }, { wch: 14 }, { wch: 10 }, { wch: 6 }, { wch: 10 }, { wch: 36 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Parts');
+  return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+}
+
+// Queued after the agent's reply, so the file follows the text. Only for a
+// list longer than the blocks; never fails the reply.
+function sheetAfterReply(bot, chatId, lines, caption) {
+  if (!bot || !chatId || !bot.transport || typeof bot.transport.sendDocument !== 'function') return false;
+  if (!lines || lines.length <= BLOCKS_UP_TO) return false;
+  const send = async () => {
+    try {
+      const name = 'Parts - ' + new Date().toISOString().slice(0, 10) + '.xlsx';
+      await bot.transport.sendDocument(chatId, excel(lines), name, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', caption || lines.length + ' parts');
+    } catch (e) {
+      require('../store').log('parts', chatId + ': parts sheet not sent: ' + String((e && e.message) || e).slice(0, 80));
+    }
+  };
+  if (typeof bot.afterReply === 'function') bot.afterReply(chatId, send);
+  else send();
+  return true;
+}
+
+module.exports = { vendorCode, placeName, render, row, sheetRows, excel, sheetAfterReply, nameOf, BLOCKS_UP_TO };

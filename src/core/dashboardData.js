@@ -44,13 +44,19 @@ function customers(events) {
     const rej = list.find((e) => e.event === 'rejected');
     // Made on Tez ERP too, by the Tez Expert who said "done" (founder, 6 Oct).
     const tez = list.find((e) => e.event === 'tez created');
-    const facts = { ...req, ...(rej || {}), ...(done || {}) };
+    // Every event's facts, the later ones winning — a request that never got
+    // past "no GST, OK given" has its number only on that event (dashboard
+    // showed three such rows with no name, 16 Oct).
+    const facts = {};
+    for (const e of [...list.filter((x) => x !== req && x !== rej && x !== done), req, rej || {}, done || {}]) for (const [k, v] of Object.entries(e)) if (v !== null && v !== undefined && v !== '') facts[k] = v;
+    // OK given to go on without GST, but the form was never finished.
+    const waivedOnly = !done && !rej && !list.some((e) => e.event === 'requested') && list.some((e) => e.event === 'gst waived');
     out.push({
       id: last.id,
-      requestedAt: req.at || (done && done.at) || last.at,
+      requestedAt: req.at || (done && done.at) || list[0].at,
       decidedAt: (done || rej || {}).at || null,
-      status: done ? 'created' : rej ? 'rejected' : 'waiting for approval',
-      customer: facts.customer || (facts.phone ? facts.phone + (rej && rej.note === 'GST review' ? ' (GST not verified)' : '') : null),
+      status: done ? 'created' : rej ? 'rejected' : waivedOnly ? 'no GST OK — form not finished' : 'waiting for approval',
+      customer: facts.customer || (facts.phone ? facts.phone + (rej && rej.note === 'GST review' ? ' (GST not verified)' : waivedOnly ? ' (no GST)' : '') : null),
       phone: facts.phone || null,
       gst: facts.gst || null,
       businessType: facts.businessType || null,
@@ -61,6 +67,7 @@ function customers(events) {
       dob: facts.dob || null,
       bank: facts.bank || null,
       location: facts.location || null,
+      agentPhone: facts.agentPhone || null,
       homeBranch:
         facts.homeBranch ||
         (facts.address ? require('./dataEntryRequests').branchName(require('./dataEntryRequests').branchFor({ address: facts.address })) : null),
@@ -74,6 +81,8 @@ function customers(events) {
       tezCreatedAt: tez ? tez.at : null,
       tezStatus: tez ? 'on Tez ERP' : done ? 'not on Tez ERP yet' : null,
     });
+    // THE SHOP PHOTO, if kept (core/shopPhotos) — the dashboard offers it.
+    out[out.length - 1].hasPhoto = require('./shopPhotos').has(out[out.length - 1]);
     // WAITING, AND THE APPROVER NEVER GOT IT (founder, 29 Sep): Arun Sir had
     // not written to the bot for 24 hours, so WhatsApp refused the request.
     // It goes to him again the moment he writes (customerBot.resendUndelivered).
@@ -274,6 +283,61 @@ function mrpReports(events) {
   return out.sort((a, b) => String(b.requestedAt).localeCompare(String(a.requestedAt)));
 }
 
+// CUSTOMER ENQUIRIES (core/enquiries; founder, 16 Oct): who it went to, the
+// WhatsApp ticks, the agent's answer, and what the customer did after — wrote
+// again, or an account / order on that number.
+function enquiries(events, customers = [], orderRows = []) {
+  const out = [];
+  const ten = (p) => String(p || '').replace(/\D/g, '').slice(-10);
+  for (const [, list] of grouped(events.filter((e) => e.kind === 'enquiry'))) {
+    const sends = list.filter((e) => e.event === 'sent');
+    const first = sends[0] || list[0];
+    const last = sends[sends.length - 1] || first;
+    const delivered = list.find((e) => e.event === 'delivered');
+    const read = list.find((e) => e.event === 'read');
+    const accepted = list.find((e) => e.event === 'accepted');
+    const outcome = [...list].reverse().find((e) => e.event === 'outcome');
+    const asked = list.filter((e) => e.event === 'asked' || e.event === 'reminded');
+    const wrote = list.filter((e) => e.event === 'customer wrote');
+    const closed = list.find((e) => e.event === 'closed');
+    const sentAt = first.at;
+    // AFTER: an account opened on that number, or an order on that account.
+    const acct = customers.find((c) => c.status === 'created' && ten(c.phone) && ten(c.phone) === ten(first.phone) && String(c.decidedAt || '') > String(sentAt));
+    const order = orderRows.find((o) => o.status === 'placed' && String(o.at || '') > String(sentAt) && ((first.accountId && Number(o.customerId) === Number(first.accountId)) || (acct && o.customer === acct.customer)));
+    const status = order || acct ? 'closed — converted' : outcome ? outcome.status || outcome.outcome : closed ? closed.result : accepted ? 'accepted' : 'sent';
+    out.push({
+      id: first.id,
+      requestedAt: sentAt,
+      decidedAt: (outcome || closed || {}).at || null,
+      status,
+      customer: first.customer || 'New number',
+      phone: first.phone || null,
+      account: first.accountId || null,
+      about: first.about || null,
+      words: first.words || null,
+      agent: first.agent || null,
+      agentMapped: Boolean(first.agent),
+      sentTo: last.sentTo || null,
+      sentToPhone: last.sentToPhone || null,
+      passedBy: last.passedBy || null,
+      deliveredAt: delivered ? delivered.whatsappAt || delivered.at : null,
+      readAt: read ? read.whatsappAt || read.at : null,
+      acceptedBy: accepted ? accepted.by : null,
+      acceptedAt: accepted ? accepted.at : null,
+      askedAt: asked.length ? asked[asked.length - 1].at : null,
+      response: outcome ? outcome.status || outcome.outcome : null,
+      responseBy: outcome ? outcome.by : null,
+      note: outcome ? outcome.note || null : null,
+      customerWroteAt: wrote.length ? wrote[wrote.length - 1].at : null,
+      customerWrote: wrote.length ? wrote[wrote.length - 1].text : null,
+      after: order ? `ordered (SO ${order.portalOrder || order.id})` : acct ? `account opened (${acct.customer})` : wrote.length ? 'wrote again' : null,
+      message: first.text || null,
+      steps: list.map((e) => ({ at: e.at, step: e.event, who: e.by || e.sentTo || e.to || (e.event === 'delivered' || e.event === 'read' ? 'WhatsApp' : null), note: e.event === 'customer wrote' ? e.text || null : e.note || e.outcome || e.result || (e.passedBy ? 'passed on by ' + e.passedBy : e.event === 'passed' ? 'to ' + e.to : null) })),
+    });
+  }
+  return out.sort((a, b) => String(b.requestedAt).localeCompare(String(a.requestedAt)));
+}
+
 function advanceOrders(events) {
   const out = [];
   for (const [, list] of grouped(events.filter((e) => e.kind === 'advance'))) {
@@ -281,15 +345,40 @@ function advanceOrders(events) {
     const last = list[list.length - 1];
     const booked = list.find((e) => e.event === 'booked');
     const declined = list.find((e) => e.event === 'declined');
+    // THE PURCHASE BOT'S STEPS (core/etaAsk) and the portal's refusal (16 Oct:
+    // 19 of 20 showed "waiting for customer" though purchase had answered
+    // "no vendor", and refused bookings were missing).
+    const askedPurchase = list.find((e) => e.event === 'asked purchase');
+    const noVendor = list.find((e) => e.event === 'no vendor');
+    const answered = list.find((e) => e.event === 'purchase answered');
+    const cancelled = list.find((e) => e.event === 'purchase cancelled');
+    const failed = [...list].reverse().find((e) => e.event === 'booking failed');
+    const end = booked || declined || noVendor || cancelled || failed || null;
+    const status = booked
+      ? 'booked'
+      : declined
+        ? 'declined'
+        : failed
+          ? 'refused by portal'
+          : noVendor
+            ? 'no vendor'
+            : cancelled
+              ? 'cancelled at purchase'
+              : answered
+                ? 'waiting for agent'
+                : askedPurchase
+                  ? 'waiting for purchase'
+                  : 'waiting for customer';
+    const first = list.find((e) => e.event === 'offered' || e.event === 'asked purchase') || list[0];
     out.push({
       id: list[0].id,
-      at: offered.at || list[0].at,
-      decidedAt: (booked || declined || {}).at || null,
-      status: booked ? 'booked' : declined ? 'declined' : 'waiting for customer',
+      at: first.at || list[0].at,
+      decidedAt: end ? end.at : null,
+      status,
       customer: last.customer || offered.customer || null,
-      offeredBy: offered.by || null,
-      offer: offered.detail || null,
-      result: (booked || declined || {}).detail || null,
+      offeredBy: first.by || null,
+      offer: first.detail || null,
+      result: end ? end.detail || null : answered ? answered.detail || null : null,
     });
   }
   return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
@@ -302,13 +391,19 @@ function expertQuestions(events) {
     const ans = list.find((e) => e.event === 'answered');
     const expired = list.find((e) => e.event === 'expired');
     const timedOut = list.find((e) => e.event === 'timed out');
+    const closed = list.find((e) => e.event === 'closed');
     const first = list[0];
     const ms = ans && asked.at ? new Date(ans.at) - new Date(asked.at) : null;
+    // A DAY WITH NO ANSWER IS NEVER ANSWERED — the bot's own rule
+    // (escalation: "a day is far longer than any helper takes"), which it only
+    // records when the next question comes in (16 Oct: 101 showed "waiting",
+    // the oldest from 6 Oct). A late answer still wins.
+    const stale = !ans && !expired && !closed && asked.at && Date.now() - new Date(asked.at).getTime() > 24 * 60 * 60 * 1000;
     out.push({
       id: first.id,
       requestedAt: asked.at || first.at,
       decidedAt: ans ? ans.at : null,
-      status: ans ? 'answered' : expired ? 'never answered' : timedOut ? 'waiting (customer told)' : 'waiting',
+      status: ans ? 'answered' : closed ? 'closed' : expired || stale ? 'never answered' : timedOut ? 'waiting (customer told)' : 'waiting',
       customer: first.customer || (first.phone ? '+' + first.phone : null),
       question: asked.part || first.part || null,
       reason: asked.reason || first.reason || null,
@@ -366,7 +461,7 @@ function reports(events) {
 function orders(events, archived = []) {
   const logByOrder = grouped(events.filter((e) => e.kind === 'order'));
   const status = (o) =>
-    ({ confirmed: 'placed', approval: 'waiting for approval', awaitingPayment: 'waiting for payment', rejected: 'rejected' })[o.status] || null;
+    ({ confirmed: 'placed', approval: 'waiting for approval', lossPortal: 'waiting for approval', lossQueued: 'waiting for approval', awaitingPayment: 'waiting for payment', rejected: 'rejected' })[o.status] || null;
   const out = [];
   // Live orders and the closed ones moved to the archive (core/orderArchive).
   const live = store.orders();
@@ -502,16 +597,11 @@ async function portalOrders(list) {
       o.status = 'cancelled on portal';
       o.note = o.note || 'cancelled on the portal after the punch (portal order ' + id + ')';
     }
-    // Where it stands, in one word the team uses.
-    o.portalStage = p.dispatched_at || /dispatch|deliver/i.test(p.tracker_status || '')
-      ? 'dispatched'
-      : p.invoice_no || /invoiced|done|complete/i.test(p.invoice_status || '')
-        ? 'invoiced'
-        : p.is_closed
-          ? 'closed'
-          : p.status
-            ? String(p.status).toLowerCase()
-            : null;
+    // Where it stands, from the portal's live tracker (founder, 20 Oct: the
+    // dashboard showed "dispatched" for delivered orders — the dispatch date
+    // alone was read; core/customerLookup.liveStage, the same as the bot says).
+    const live = require('./customerLookup')._liveStage(p);
+    o.portalStage = { delivered: 'delivered', dispatched: 'dispatched', assigned: 'out for delivery', packed: 'packed', picking: 'picking', cancelled: 'cancelled', returned: 'returned', waiting: p.status ? String(p.status).toLowerCase() : 'waiting' }[live.stage] || live.stage;
   });
 }
 
@@ -677,6 +767,7 @@ function build(archived = []) {
   const ex = expertQuestions(events);
   const rp = reports(events);
   const cq = cheques(events);
+  const enq = enquiries(events, c, o);
   const count = (list, s) => list.filter((x) => x.status === s).length;
   return {
     at: new Date().toISOString(),
@@ -695,9 +786,10 @@ function build(archived = []) {
       payments: { total: p.length, settled: count(p, 'settled'), open: p.length - count(p, 'settled') },
       creditNotes: { total: cn.length, issued: count(cn, 'issued'), waiting: count(cn, 'waiting for approval') + count(cn, 'approved, waiting for accounts') + count(cn, 'waiting for accounts'), rejected: count(cn, 'rejected') },
       mrp: { total: mrp.length, fixed: count(mrp, 'fixed'), correct: count(mrp, 'already correct'), open: count(mrp, 'open') },
-      advance: { total: adv.length, booked: count(adv, 'booked'), waiting: count(adv, 'waiting for customer'), declined: count(adv, 'declined') },
+      advance: { total: adv.length, booked: count(adv, 'booked'), waiting: count(adv, 'waiting for customer') + count(adv, 'waiting for purchase') + count(adv, 'waiting for agent'), declined: count(adv, 'declined'), noVendor: count(adv, 'no vendor'), refused: count(adv, 'refused by portal') },
       experts: { total: ex.length, answered: count(ex, 'answered'), waiting: ex.length - count(ex, 'answered') - count(ex, 'never answered'), unanswered: count(ex, 'never answered') },
       cheques: { total: cq.length, punched: count(cq, 'order punched'), entered: cq.filter((x) => /^entered/.test(x.status) || x.status === 'order kept').length, withAccounts: count(cq, 'with accounts') },
+      enquiries: { total: enq.length, noAgent: enq.filter((x) => !x.agentMapped).length, responded: enq.filter((x) => x.response).length, noResponse: enq.filter((x) => !x.response && x.status !== 'closed — converted').length, converted: count(enq, 'closed — converted') },
       reports: { total: rp.length, sent: count(rp, 'sent') + count(rp, 'delivered late'), missed: count(rp, 'not delivered') + count(rp, 'failed'), waiting: count(rp, 'waiting for them to write') },
     },
     customers: c,
@@ -710,6 +802,7 @@ function build(archived = []) {
     experts: ex,
     reports: rp,
     cheques: cq,
+    enquiries: enq,
   };
 }
 

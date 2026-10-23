@@ -108,6 +108,15 @@ const sent = (bot) => bot.transport.outbox.map((o) => o.text).join('\n---\n');
 // these tests switch off (CONFIRM_NUDGE_SEC=3600). This marks the ask the
 // way that nudge would, so a yes can place the order. Without an ask the
 // bot asks instead of ordering, which is the rule SO 626 cost us.
+// The draft SO step (core/cartDraft) is checked on its own below; the older
+// checks punch on the first yes, as before it.
+require('../src/core/cartDraft')._testSkip = true;
+// Asked AND already shown as a draft SO: the next yes punches (core/cartDraft).
+const markDrafted = async (chatId) => {
+  markAsked(chatId);
+  const o = require('../src/core/orders').findDraft(chatId);
+  if (o) await require('../src/core/cartDraft').send(null, chatId, o);
+};
 const markAsked = (chatId) => {
   const o = require('../src/core/orders').findDraft(chatId);
   if (o) {
@@ -307,21 +316,22 @@ async function main() {
 
   // ---- 5. confirm -> SO punched ----
   console.log('\n[5] confirmation punches the sales order');
+  require('../src/core/cartDraft')._testSkip = false;
   customer.transport.outbox.length = 0;
   markAsked('sim-' + CUST);
   await dm(customer, CUST, 'yes');
-  // The yes punches the order and it comes back as a DRAFT to check: on
-  // the portal it is pending, nothing allocated (12 Sep, founder).
+  // The yes to the cart brings the bot's draft SO first: nothing on the
+  // portal until the "haan" to that draft (founder, 17 Oct).
+  check('the yes to the cart brings the draft SO first — nothing punched', /Draft SO bhej diya/.test(sent(customer)) && !store.orders().some((o) => o.status === 'confirmed'), sent(customer));
+  customer.transport.outbox.length = 0;
+  await dm(customer, CUST, 'yes');
   const confirmMsg = sent(customer);
   check('SO number returned to the customer', /SO-\d+/.test(confirmMsg));
-  check('...as a draft SO for the customer to check', /draft so/i.test(confirmMsg));
+  check('...punched and confirmed in one step', /punch aur confirm ho gaya/i.test(confirmMsg), confirmMsg);
   const order = store.orders().find((o) => o.status === 'confirmed');
   check('order marked confirmed with an SO number', Boolean(order && order.soNumber));
   // Founder, 14 Sep: only what is in stock is punched; the rest is said, never "reserved".
-  check('the punch message is only "Draft SO X ready" - nothing about what stayed out', !/reserved|reserve hai|not in stock|stock mein nahi|jitna stock|in the SO for what/i.test(confirmMsg));
-  customer.transport.outbox.length = 0;
-  await dm(customer, CUST, 'yes');
-  check('the yes on the draft SO confirms it, and packing starts', /confirm ho gaya|confirmed/i.test(sent(customer)));
+  check('the punch message says nothing about what stayed out', !/reserved|reserve hai|not in stock|stock mein nahi|jitna stock|in the SO for what/i.test(confirmMsg));
 
   // ---- 5b. stale quote: stock moved between the check and the YES ----
   console.log('\n[5b] stale quote — stock moved before confirm');
@@ -337,6 +347,8 @@ async function main() {
   customer.transport.outbox.length = 0;
   markAsked('sim-' + CUST);
   await dm(customer, CUST, 'yes');
+  customer.transport.outbox.length = 0;
+  await dm(customer, CUST, 'yes');
   const staleMsg = lastOut(customer);
   check('customer is told the stock changed', /stock changed/i.test(staleMsg));
   check('new quantity shown', /only 1 available/i.test(staleMsg) && !/rest on order/i.test(staleMsg));
@@ -344,8 +356,10 @@ async function main() {
   check('draft still open for a fresh yes', orders.findDraft('sim-' + CUST) !== null);
   customer.transport.outbox.length = 0;
   await dm(customer, CUST, 'yes'); // now they agree to the figure they were shown
-  check('second YES places the order as a draft SO', /draft so/i.test(sent(customer)));
+  check('second YES brings a new draft SO of the new figure', /draft so/i.test(sent(customer)));
+  customer.transport.outbox.length = 0;
   await dm(customer, CUST, 'yes');
+  check('...and its haan places it', /punch aur confirm ho gaya/i.test(sent(customer)), sent(customer));
 
   // ---- 5b-ii. No ask, no order ----
   // 12 Sep: the "Confirm karun?" lived in a setTimeout, a deploy restarted
@@ -427,14 +441,25 @@ async function main() {
   markAsked('sim-' + REV);
   customer.transport.outbox.length = 0;
   await dm(customer, REV, 'yes');
-  check('the yes punches it and the draft SO comes back', /draft so/i.test(sent(customer)));
-  check('...as the portal own document', docs6.length === 1 && /^Draft SO /.test(docs6[0]));
+  check('the yes brings the draft SO of the cart, nothing punched', /Draft SO bhej diya/.test(sent(customer)) && !!orders.findDraft('sim-' + REV), sent(customer));
+  check('...as the bot draft PDF', docs6.length === 1 && /^Draft SO /.test(docs6[0]), docs6.join());
+  customer.transport.outbox.length = 0;
+  await dm(customer, REV, 'nahi');
+  check('...the first nahi asks what to change', /kya badalna hai/.test(sent(customer)), sent(customer));
+  customer.transport.outbox.length = 0;
+  await dm(customer, REV, 'haan');
+  check('...haan punches and confirms it in one step', /punch aur confirm ho gaya/.test(sent(customer)), sent(customer));
+  await customer.flushAfterReply('sim-' + REV);
+  check('...and the confirmed SO document follows', docs6.length === 2 && /^SO /.test(docs6[1]), docs6.join());
+  // An SO that would not confirm stays with the old review (core/soReview).
+  const punched6 = store.orders().filter((o) => o.soNumber).pop();
+  soReview6.open('sim-' + REV, { sentAt: Date.now(), orderIds: String(punched6.soNumber).split(/[,\s]+/), phone: REV, lines: punched6.lines, portalCustomer: punched6.portalCustomer });
   const rev6 = soReview6.get('sim-' + REV);
   check('...and the lines it was punched from are kept, to punch again if needed', !!rev6 && rev6.lines.length === 2);
   // Asked for by name: sent again, and never handed to a person.
   customer.transport.outbox.length = 0;
   await dm(customer, REV, 'pdf mai bhejo');
-  check('a PDF asked for is the PDF sent again', docs6.length === 2 && /sahi hai|all good/i.test(sent(customer)));
+  check('a PDF asked for is the PDF sent again', docs6.length === 3 && /sahi hai|all good/i.test(sent(customer)));
   check('...and it never becomes a question for a person', !/team ko bata|note kar liya/i.test(sent(customer)));
   const realPdf6 = portal.soPdf;
   portal.soPdf = async () => null;
@@ -443,12 +468,12 @@ async function main() {
   // The Odoo SO print only exists once the order reaches billing (order 641,
   // 12 Sep: confirmed, no SO for ten minutes). Until then the bill is the
   // document, if there is one.
-  check('with no SO print, the bill goes instead', docs6.length === 3 && /^Bill /.test(docs6[2]) && /bill hai|that is the bill/i.test(sent(customer)));
+  check('with no SO print, the bill goes instead', docs6.length === 4 && /^Bill /.test(docs6[3]) && /bill hai|that is the bill/i.test(sent(customer)));
   const realBill6 = portal.invoicePdf;
   portal.invoicePdf = async () => null;
   customer.transport.outbox.length = 0;
   await dm(customer, REV, 'pdf bhej do');
-  check('with neither, it says what is true and sends nothing', /billing tak pahunchne par|reaches billing/i.test(sent(customer)) && docs6.length === 3);
+  check('with neither, it says what is true and sends nothing', /billing tak pahunchne par|reaches billing/i.test(sent(customer)) && docs6.length === 4);
   portal.invoicePdf = realBill6;
   portal.soPdf = realPdf6;
   const first6 = rev6.orderIds[0];
@@ -462,11 +487,11 @@ async function main() {
   const rev6b = soReview6.get('sim-' + REV);
   check('...the punched order is replaced, not edited', !!rev6b && rev6b.orderIds[0] !== first6);
   check('...and only what is left is punched again', !!rev6b && rev6b.lines.length === 1 && /BP-1001/i.test(rev6b.lines[0].partNo || rev6b.lines[0].item));
-  check('...with a fresh draft SO to check', /draft so/i.test(sent(customer)) && docs6.length === 4);
+  check('...with a fresh draft SO to check', /draft so/i.test(sent(customer)) && docs6.length === 5);
   customer.transport.outbox.length = 0;
   await dm(customer, REV, 'haan');
   check('the yes on the draft SO confirms it', /confirm ho gaya|confirmed/i.test(sent(customer)));
-  check('...and the CONFIRMED SO document follows it', docs6.length === 5 && /^SO /.test(docs6[4]));
+  check('...and the CONFIRMED SO document follows it', docs6.length === 6 && /^SO /.test(docs6[5]));
   check('...and the draft is closed', !soReview6.get('sim-' + REV));
 
   // A draft the customer turns down is taken back, not left on the portal.
@@ -495,6 +520,7 @@ async function main() {
   // A credit hold is not a breakdown: the customer hears what it is, and
   // the people who can clear it are actually told (core/punchRefused).
   console.log('\n[5b-vii] an order the portal refuses on credit');
+  require('../src/core/cartDraft')._testSkip = true;
   const BLOCKED = '919000000267';
   const realConfirm7 = portal.confirm;
   portal.confirm = async () => {
@@ -526,7 +552,7 @@ async function main() {
   const hadText7 = customer.transport.sendText;
   customer.transport.sendText = async (to, text) => { alerts7.push({ to, text }); };
   await dm(customer, BLOCKED, 'Brake Pad - 1');
-  markAsked('sim-' + BLOCKED);
+  await markDrafted('sim-' + BLOCKED);
   customer.transport.outbox.length = 0;
   await dm(customer, BLOCKED, 'yes');
   check('the customer hears one short line, and no reason at all', /system order accept nahi|system is not taking/i.test(sent(customer)) && !/credit/i.test(sent(customer)));
@@ -551,7 +577,7 @@ async function main() {
     configuration_blocked: false, credit_days_blocked: false, single_order_blocked: false, credit_limit_blocked: true,
   });
   customer.transport.outbox.length = 0;
-  markAsked('sim-' + BLOCKED);
+  await markDrafted('sim-' + BLOCKED);
   await dm(customer, BLOCKED, 'yes');
   check('a customer who really owes money is told so, plainly', /pichhla payment.*pending|payment is still pending/i.test(sent(customer)));
   check('...with what happens next, and no lecture', /clear hote hi laga dunga|place it right away/i.test(sent(customer)));
@@ -560,7 +586,7 @@ async function main() {
   portal._setMockCredit(null);
   portal.confirm = async () => { throw new Error('Dealer Portal POST /purchase-orders/confirm -> HTTP 500 upstream'); };
   customer.transport.outbox.length = 0;
-  markAsked('sim-' + BLOCKED);
+  await markDrafted('sim-' + BLOCKED);
   await dm(customer, BLOCKED, 'yes');
   check('any other refusal reads the same to the customer, and still reaches a person', /system order accept nahi|system is not taking/i.test(sent(customer)) && alerts7.length > 0);
   // 28 Sep, founder: "if order punch reject it also show that" - on the
@@ -731,7 +757,7 @@ async function main() {
   check('a group yes brings the question first', /place this order|punch kar dun/i.test(lastOut(customer)));
   customer.transport.outbox.length = 0;
   await group(customer, GCUST, 'yes');
-  check('customer explicit "yes" DOES place it in a group', /draft so/i.test(sent(customer)));
+  check('customer explicit "yes" DOES place it in a group', /punch aur confirm ho gaya|SO-\d+/i.test(sent(customer)));
 
   // ---- 5c. REAL customer message formats ----
   // Har line seedhe Kalra Motor / Car Place Noida / Lagan Motors ki
@@ -856,7 +882,7 @@ async function main() {
   check('the draft is kept, not cancelled', orders.findDraft('sim-' + CUST) !== null);
   check('no SO number was issued', !switchDraft.soNumber);
   customer.transport.outbox.length = 0;
-  markAsked('sim-' + CUST);
+  await markDrafted('sim-' + CUST);
   await dm(customer, CUST, 'yes');
   check(
     'customer gets an acknowledgement, not an SO',
@@ -2908,7 +2934,7 @@ async function main() {
       check('a customer asking is not given a discount setup', !/Kis customer ka discount|discount rules/i.test(text20(await say20(CUST22, 'mera discount change karna hai'))));
       check('an agent is asked for the customer by phone or GST', /phone number ya GST number/i.test(text20(await say20(AGENT20, 'discount change karna hai'))));
       const card22 = text20(await say20(AGENT20, '9000000304'));
-      check('...shown the customer in full before anything starts', /\*Mock Customer\*/.test(card22) && /GSTIN: 07AAAAA0000A1Z5/.test(card22) && /Isi customer ka discount setup karein/.test(card22));
+      check('...shown the customer in full before anything starts', /\*Mock Customer\*/.test(card22) && /GST: 07AAAAA0000A1Z5/.test(card22) && /Isi customer ka discount setup karein/.test(card22));
       const list22 = text20(await say20(AGENT20, 'haan'));
       check('...then shown their rules only', /1\. Mock Customer CARTRENDS 12% — 12%/.test(list22) && !/BOSCH/.test(list22));
       check('...and asked the new %', /Abhi 12% hai\. Naya discount %/.test(text20(await say20(AGENT20, '1'))));
@@ -3186,23 +3212,28 @@ async function main() {
   const docs21 = [];
   const hadDoc21 = customer.transport.sendDocument;
   customer.transport.sendDocument = async (chatId, buf, name, mime) => { docs21.push({ name, mime, head: buf.slice(0, 5).toString('latin1') }); };
+  // Since 17 Oct the draft is the bot's own, BEFORE the punch (core/cartDraft):
+  // the yes brings it, the haan punches and confirms, the confirmed SO follows.
+  require('../src/core/cartDraft')._testSkip = false;
+  const draft21 = await say21(SALES21, 'haan');
+  check('the yes brings the DRAFT SO document first, nothing punched', docs21.length === 1 && /^Draft SO /.test(docs21[0].name) && /Kalra Motors/.test(docs21[0].name) && /Sahi hai/.test(draft21), draft21);
   const punch21a = await say21(SALES21, 'haan');
   check('punching on: the SO is punched for the customer picked', /punch/i.test(punch21a) && /Kalra Motors/.test(punch21a));
   check('...in the salesman message, not the customer one with its cross-sell', !/Ye bhi lag sakta|You may also need/i.test(punch21a));
-  check('...and the DRAFT SO document goes out to be checked', docs21.length === 1 && /^Draft SO /.test(docs21[0].name) && /Kalra Motors/.test(docs21[0].name));
-  check('...followed by one plain question, nothing more', /sahi hai|all good/i.test(punch21a));
-  const punch21b = await say21(SALES21, 'haan');
-  check('the haan on the draft confirms the SO', /confirm ho gaya|confirmed/i.test(punch21b));
-  check('...and the CONFIRMED SO document follows it', docs21.length === 2 && docs21[1].mime === 'application/pdf' && docs21[1].head === '%PDF-' && /^SO /.test(docs21[1].name) && /Kalra Motors/.test(docs21[1].name));
+  check('...punched and confirmed in one step', /punch aur confirm ho gaya/i.test(punch21a), punch21a);
+  await customer.flushAfterReply('sim-' + SALES21);
+  check('...and the CONFIRMED SO document follows it', docs21.length === 2 && docs21[1].mime === 'application/pdf' && docs21[1].head === '%PDF-' && /^SO /.test(docs21[1].name) && /Kalra Motors/.test(docs21[1].name), docs21.map((d) => d.name).join());
   const realPdf21 = portal.soPdf;
   portal.soPdf = async () => null;
   await say21(SALES21, 'Kalra Motors ka SO bana do' + String.fromCharCode(10) + '13780M68P01 1');
   await say21(SALES21, 'haan');
   markAsked('sim-' + SALES21);
   const nodraft21 = await say21(SALES21, 'haan');
-  check('no Odoo SO yet: the draft comes as a list, and no file', docs21.length === 2 && /draft so/i.test(nodraft21));
+  check('no Odoo SO needed for the draft: the bot makes its own', docs21.length === 3 && /draft so/i.test(nodraft21), nodraft21);
   const nopdf21 = await say21(SALES21, 'haan');
-  check('...and it still confirms', docs21.length === 2 && /confirm ho gaya|confirmed/i.test(nopdf21));
+  await customer.flushAfterReply('sim-' + SALES21);
+  check('...and it still confirms, with no SO file when Odoo has none', docs21.length === 3 && /confirm ho gaya/i.test(nopdf21), nopdf21);
+  require('../src/core/cartDraft')._testSkip = true;
   portal.soPdf = realPdf21;
   customer.transport.sendDocument = hadDoc21;
   // The name search gives no home branch. The portal record by phone is used
@@ -4928,7 +4959,7 @@ async function main() {
   customer.transport.outbox.length = 0;
   await dm(customer, CUST, 'order kahan hai');
   const st47 = sent(customer);
-  check('"order kahan hai" is answered from the portal', /701/.test(st47) && /dispatch/i.test(st47) && /702/.test(st47) && /allocate/i.test(st47));
+  check('"order kahan hai" is answered from the portal', /701/.test(st47) && /dispatch/i.test(st47) && /702/.test(st47) && /allocate|confirm hona baaki|waiting to be confirmed|packing chal rahi/i.test(st47));
 
   const keyWas47 = config.gemini.apiKey;
   config.gemini.apiKey = 'test-key';
@@ -6165,9 +6196,8 @@ async function main() {
     const notShop = await cc66.answer(CHP, { mediaBase64: 'QUJD', mediaMime: 'image/jpeg' }, '', t66);
     check('a photo that is not a shop is sent back', /shop ki photo nahi/i.test(notShop.reply));
     const notShop2 = await cc66.answer(CHP, { mediaBase64: 'QUJD', mediaMime: 'image/jpeg' }, '', t66);
-    check('...but asking twice is enough', /location bhej/i.test(notShop2.reply));
-    check('...and the approver is told what the picture looked like',
-      cc66.pending(CHP).answers.photoNote === 'does not look like a shop');
+    // 23 Oct (founder): no shop photo, no account — asked again every time.
+    check('...and again the second time: the form never goes on without a shop photo', /shop ki photo nahi/i.test(notShop2.reply) && /account nahi khul sakta/.test(notShop2.reply) && !cc66.pending(CHP).answers.shopPhoto, notShop2.reply);
 
     ai66.readShopPhoto = async () => ({ isShop: true, hasBanner: false, bannerText: null, why: 'no board' });
     await toPhoto(CHP);
@@ -6521,16 +6551,23 @@ async function main() {
         customer.isOperator = opWas71b;
         // Founder, 10 Oct: asked first, separately — only their yes goes to the purchase bot.
         const q71b = toChat71b(AC71b);
-        check('the agent is asked separately whether to get the out-of-stock parts on ETA', q71b.includes('ETA order?') && q71b.includes('JJ-1') && q71b.includes('KK-2'), q71b);
-        check('...and the purchase bot is not asked before their yes', !calls71b.some((c) => c.method === 'POST' && c.p === '/api/advance-orders'));
+        check('the agent is asked separately whether to book the out-of-stock parts as an advance order', q71b.includes('Advance order?') && q71b.includes('JJ-1') && q71b.includes('KK-2'), q71b);
+        check('...and nothing is booked before their yes', portal._mockAdvance().length === nAdv71b && !calls71b.some((c) => c.method === 'POST' && c.p === '/api/advance-orders'));
         customer.transport.outbox.length = 0;
         await customer.transport.injectIncoming({ id: 'wamid.s71b-eta', from: A71b, chatId: AC71b, isGroup: false, body: 'haan', hasMedia: false, mediaType: 'chat' });
+        // Founder, 13 Oct: "tell us again for confirmation and then punch advance order".
+        const now71b = portal._mockAdvance()[portal._mockAdvance().length - 1];
+        check('their "haan" punches the advance order on the portal at once — no purchase-bot round', portal._mockAdvance().length === nAdv71b + 1 && now71b.selected_buyer_id === 347 && now71b.lines.map((l) => l.part_no).join(',') === 'JJ-1,KK-2' && !calls71b.some((c) => c.method === 'POST' && c.p === '/api/advance-orders'), JSON.stringify(now71b));
+        check('...not the part that was punched', now71b && !/AA-1/.test(JSON.stringify(now71b.lines)));
+        check('...the agent gets the advance order number', /Advance mein book|Booked in advance/.test(toChat71b(AC71b)) && /ADV-/.test(toChat71b(AC71b)), toChat71b(AC71b));
+        check('...and the customer is told on their own number', /ADV-/.test(toChat71b(CC71b)), toChat71b(CC71b));
+
+        // The purchase bot's vendor ETA (an inquiry's route) still works as before.
+        customer.transport.outbox.length = 0;
+        await eta71b.ask(customer, { order: d71e, res: { skipped: [{ partNo: 'JJ-1', qty: 3 }, { partNo: 'KK-2', qty: 5 }], short: [] }, customerChat: CC71b });
         const create71b = calls71b.find((c) => c.method === 'POST' && c.p === '/api/advance-orders');
-        check('the parts not in stock go to the purchase bot (ProcureHub), for that customer', Boolean(create71b) && create71b.body.lines.map((l) => l.part_number).join(',') === 'JJ-1,KK-2' && create71b.body.external_ref === d71e.id + '-ADV' && create71b.body.customer.portal_id === 347, JSON.stringify(create71b && create71b.body));
-        check('...not the part that was punched', create71b && !/AA-1/.test(JSON.stringify(create71b.body.lines)));
-        const asked71b = toChat71b(AC71b);
-        check('the agent is told purchase was asked', /purchase bot/i.test(asked71b) && /ETA-501/.test(asked71b) && /JJ-1/.test(asked71b) && /92170 30414/.test(asked71b), asked71b);
-        check('...the customer is offered nothing, and nothing is booked yet', !adv71.pending(AC71b) && !adv71.pending(CC71b) && !/purchase bot|ETA-501/i.test(toChat71b(CC71b)) && portal._mockAdvance().length === nAdv71b, toChat71b(CC71b));
+        check('the purchase bot route: the parts go to ProcureHub, for that customer', Boolean(create71b) && create71b.body.lines.map((l) => l.part_number).join(',') === 'JJ-1,KK-2' && create71b.body.external_ref === d71e.id + '-ADV' && create71b.body.customer.portal_id === 347, JSON.stringify(create71b && create71b.body));
+        const nAdv71b2 = portal._mockAdvance().length;
 
         customer.transport.outbox.length = 0;
         await eta71b.poll(customer);
@@ -6552,7 +6589,7 @@ async function main() {
         await customer.transport.injectIncoming({ id: 'wamid.s71b-yes', from: A71b, chatId: AC71b, isGroup: false, body: 'haan', hasMedia: false, mediaType: 'chat' });
         const booked71b = portal._mockAdvance()[portal._mockAdvance().length - 1];
         const after71b = toChat71b(AC71b);
-        check('the agent\'s bare "haan" under it books the advance order on the portal', portal._mockAdvance().length === nAdv71b + 1 && booked71b.selected_buyer_id === 347 && booked71b.include_unallocated === true && booked71b.lines.map((l) => l.part_no).join(',') === 'JJ-1,KK-2', JSON.stringify(booked71b));
+        check('the agent\'s bare "haan" under it books the advance order on the portal', portal._mockAdvance().length === nAdv71b2 + 1 && booked71b.selected_buyer_id === 347 && booked71b.include_unallocated === true && booked71b.lines.map((l) => l.part_no).join(',') === 'JJ-1,KK-2', JSON.stringify(booked71b));
         check('...each line with the quantity purchase has and its own days', booked71b.lines[0].requested_qty === 3 && booked71b.lines[0].tat_days === 3 && booked71b.lines[1].requested_qty === 2 && booked71b.lines[1].tat_days > 3 && booked71b.lines.every((l) => l.status === 'Not Available' && l.dealers.length === 0), JSON.stringify(booked71b.lines));
         const conf71b = calls71b.find((c) => c.p === '/api/advance-orders/501/confirm');
         check('...ProcureHub is told to order them from the vendors', Boolean(conf71b) && conf71b.body.line_ids.length === 2, JSON.stringify(calls71b.map((c) => c.method + ' ' + c.p)));
@@ -6575,8 +6612,11 @@ async function main() {
         orders.confirm = stockWas71b;
         customer.isOperator = opWas71b;
         check('with nothing in stock, the approver hears whoever placed it was asked about ETA', /asked whether to get these 1 part/.test(decided71b), decided71b);
+        const nAdv71d = portal._mockAdvance().length;
         await customer.transport.injectIncoming({ id: 'wamid.s71b-eta2', from: A71b, chatId: AC71b, isGroup: false, body: 'haan', hasMedia: false, mediaType: 'chat' });
-        check('...and their yes sends it to the purchase bot', calls71b.filter((c) => c.method === 'POST' && c.p === '/api/advance-orders').length === 2);
+        check('...and their yes books it as an advance order at once', portal._mockAdvance().length === nAdv71d + 1);
+        await eta71b.ask(customer, { order: d71f, res: { skipped: d71f.lines, short: [] } });
+        check('the purchase bot route, asked directly, opens the next ref', calls71b.filter((c) => c.method === 'POST' && c.p === '/api/advance-orders').length === 2);
         const ph502 = phOrders71b.get('502');
         ph502.status = 'quoted';
         ph502.lines[0] = { ...ph502.lines[0], status: 'available', tat_days: 7, available_qty: 2 };
@@ -6864,7 +6904,7 @@ async function main() {
         check('an account with no single dealer gets no rule at all, and says why', !made75b.ok && /no dealer record/.test(made75b.why || ''), JSON.stringify(made75b));
 
         const card75 = await require('../src/core/salesOrder').customerCard({ id: 227, name: 'Houseneed Doorstep Services Private Limited', credit_limit: 100000 }, (en) => en);
-        check('the card names both ids for what they are', /Account id: 227 · Dealer id: 3340/.test(card75), card75);
+        check('the card shows no account or dealer id (founder, 15 Oct)', !/Account id|Dealer id/.test(card75), card75);
         const ds75 = require('../src/core/discountSetup');
         const rej75 = ds75.activeRules([{ rule_id: 9, rule_type: 'BRAND', brand: 'MARUTI', dealer_id: 227, discount_mode: 'PERCENT', discount_value: 15, approval_status: 'REJECTED', is_active: true, rule_metadata: { source: 'whatsapp-bot' } }], 227);
         check("a bot rule REJECTED on the portal gives no discount", rej75.length === 0, JSON.stringify(rej75));
@@ -6946,9 +6986,27 @@ async function main() {
             check('loss billing: the portal\'s own loss lines go to POST /finance/approval-requests for that customer', sentP === 1 && asked76[0] && asked76[0].dealerId === 7601 && asked76[0].lines[0].part_no === 'LOSS-76' && asked76[0].lines[0].unit_price === 880 && lpo.status === 'lossPortal', JSON.stringify(asked76));
             check('...Prateek Sir is only told (no OK asked)', /sent to the Dealer Portal for approval/.test(prP) && /APR-76/.test(prP) && !/OK ORD-7610/.test(prP), prP);
             check('...whoever placed it hears where it went', /Dealer Portal/.test(customer.lossSaid(lpo, (en) => en)));
+            check('the request carries the order itself (order_payload), so the portal can create it', asked76[0] && asked76[0].orderPayload && asked76[0].orderPayload.mock === true, JSON.stringify(asked76[0] && asked76[0].orderPayload));
             st76 = 'APPROVED';
+            const realMade76 = portal.punchedAlready;
+            let n76p = 0;
+            portal.punchedAlready = async () => (++n76p === 1 ? null : '7610');
             await lp76.poll(customer);
-            check('approved on the portal: it is punched and the order number told', lpo.soNumber === 'SO-LP76' && lpo.status === 'confirmed' && /SO-LP76/.test(toNum76('919000007601')));
+            check('approved, the order not on the portal yet: waited for, never punched by the bot', lpo.status === 'lossPortal' && !lpo.soNumber && n76 === 1);
+            await lp76.poll(customer);
+            portal.punchedAlready = realMade76;
+            check('...then the order the portal created is taken, and the agent told with its numbers', lpo.soNumber === '7610' && lpo.status === 'confirmed' && /loss billing approve ho gaya|Loss billing approved/i.test(toNum76('919000007601')) && /Order 7610/.test(toNum76('919000007601')), toNum76('919000007601'));
+            // 19 Oct (founder): credit control is checked BEFORE the loss request
+            // goes; a customer the punch would be refused for is held, not sent.
+            {
+              const lph = mkOrder('ORD-7611', 'LOSS-76', LM, '919000007601@cloud');
+              n76 = 0;
+              asked76.length = 0;
+              portal._setMockCredit({ allowed: false, block_reasons: ['CREDIT_LIMIT_EXCEEDED'], credit_limit: 100000, available_credit_after_pdc: 2000, credit_limit_blocked: true, credit_days: 1 });
+              const rh = await lp76.submit(customer, lph, { loss: rl.loss });
+              check('credit control would refuse the punch: the loss request is held, not sent', rh.held === true && rh.sent === false && asked76.length === 0 && /credit control/.test(rh.why) && /credit limit/i.test(rh.why), JSON.stringify(rh));
+              portal._setMockCredit(null);
+            }
             orders.confirm = confirmWas76;
             portal.requestLossApproval = reqWas76;
             portal.lossApprovalStatus = stWas76;
@@ -7140,7 +7198,7 @@ async function main() {
                 const card77 = await so77.customerCard({ id: 265, name: 'Kalra Motors', credit_limit: 100000, credit_days: 1 }, (en) => en);
                 const brief77 = await so77.customerBrief({ id: 265, name: 'Kalra Motors', credit_limit: 100000, credit_days: 1 });
                 const led77b = await require('../src/core/customerLookup')._ledgerFor({ id: 265, name: 'Kalra Motors', balance: 0, credit_limit: 100000, credit_days: 1 }, (en) => en).catch((e) => 'ERR ' + e.message);
-                check('the card, the brief and the ledger summary show COLLECTION days, not "1 day(s)"', /Credit: ₹1,00,000 · collection 15 days/.test(card77) && /Credit ₹1,00,000 \/ collection 15 days/.test(brief77) && /collection 15 days/.test(led77b) && !/1 day\(s\)|\/ 1 day\b/.test(card77 + brief77 + led77b), card77 + ' || ' + brief77 + ' || ' + led77b);
+                check('the card, the brief and the ledger summary show COLLECTION days, not "1 day(s)"', /Credit limit: ₹1,00,000/.test(card77) && /Collection days: 15/.test(card77) && /Credit ₹1,00,000 \/ collection 15 days/.test(brief77) && /collection 15 days/.test(led77b) && !/1 day\(s\)|\/ 1 day\b/.test(card77 + brief77 + led77b), card77 + ' || ' + brief77 + ' || ' + led77b);
                 portal._setMockCredit(null);
                 void mockWas77;
               }
@@ -9793,7 +9851,7 @@ async function main() {
     await ct._crashed({ from: '919000001083', chatId: '919000001083@cloud' }, new Error('boom again'));
     config.adminNumbers = adminsWas;
     check('a message the bot failed on gets an honest line back', sent108.some((s) => s.to === '919000001082' && /technical dikkat/.test(s.text)), JSON.stringify(sent108));
-    check('...and the admins are told — once, not for every failure', sent108.filter((s) => s.to === '919000001089').length === 1 && /boom/.test(sent108.find((s) => s.to === '919000001089').text));
+    check('...and the admins are told — once, in plain words, with no raw error', sent108.filter((s) => s.to === '919000001089').length === 1 && !/boom/.test(sent108.find((s) => s.to === '919000001089').text) && /process nahi kar paya/.test(sent108.find((s) => s.to === '919000001089').text));
 
     // ---- saved even while changes keep coming
     const stateFile = require('path').join(config.dataDir, 'state.json');
@@ -10276,6 +10334,8 @@ async function main() {
     check('"order karna hai National trading company" names the customer', so119.parseOrderFor('order karna hai National trading company').customer === 'National trading company' && !so119.parseOrderFor('order karna hai National trading company').weak);
     check('"order karna hai brake pad" is not taken as a customer', so119.parseOrderFor('order karna hai brake pad').weak === true);
     check('"X ka order karna hai" carries no "karna hai" as parts', so119.parseOrderFor('National trading company ka order karna hai').items === null);
+    check('a cart quantity "x4" from the tool is not an invented figure (13 Oct, Shubham)', require('../src/agent/staff')._inventedFigure('57711M53M02 x4 — 🟡 Partially available — 2 of 4 in stock now', ['{"partNo":"57711M53M02","qty":4}'], '10 piece') === null);
+    check('...but a quantity no tool gave still is', require('../src/agent/staff')._inventedFigure('57711M53M02 x40', ['{"partNo":"57711M53M02","qty":4}'], 'x') === '40');
     check('"Customer ka 10-digit mobile number" is not an invented figure', require('../src/agent/staff')._inventedFigure('Customer ka 10-digit mobile number bhejiye', [], 'x') === null);
     const S119 = '919000000219';
     config.salesTeamNumbers.push(S119);
@@ -10404,24 +10464,19 @@ async function main() {
     try {
       // Founder, 10 Oct: a line the bot cannot decide goes to Prateek Sir with
       // its options to tap — "Prateek only" — and his pick is carted and learned.
-      const choicesSent = [];
-      const sendChoicesWas = customer.transport.sendChoices.bind(customer.transport);
-      customer.transport.sendChoices = async (to, text, choices) => (choicesSent.push({ to: store.normPhone(to), text, choices }), sendChoicesWas(to, text, choices));
+      // Founder, 13 Oct: two or more unclear lines of one order go to him in
+      // ONE message (26 questions in 35 seconds had flooded him), answered in
+      // one reply — "1b 2 no"; the order waits for all of it.
       const a = await say('12911M74L00 8\n76G-Disc Rotor 2\n12620M86J20 1');
-      check('the list says the unclear lines went to Prateek Sir', /12911M74L00/.test(a) && /Prateek Sir/.test(a) && /76G-Disc Rotor x2/.test(a) && !/❓ \*1\/2/.test(a), a);
-      const asks = choicesSent.filter((o) => o.to === store.normPhone(config.escalationNumber) && o.text.includes('_"76G-Disc Rotor"_'));
-      const ask = asks[asks.length - 1];
-      check('...as a question with a numbered button for each option', ask && ask.choices.length === 2 && ask.choices[0].title === '1. 55311M76G31' && /^#\d+ 55311M76G21$/.test(ask.choices[1].id), ask && ask.choices);
+      check('the list says the unclear lines went to Prateek Sir', /Prateek Sir/.test(a) && /76G-Disc Rotor x2/.test(a) && /12620M86J20/.test(a), a);
+      const toHim = customer.transport.outbox.filter((o) => o.to === store.normPhone(config.escalationNumber) || o.to === config.escalationNumber);
+      const grouped = toHim.filter((o) => /parts to confirm/.test(o.text || ''));
+      check('...as ONE message to him with both lines and their options', grouped.length === 1 && /76G-Disc Rotor/.test(grouped[0].text) && /12620M86J20/.test(grouped[0].text) && /a\) 55311M76G31/.test(grouped[0].text) && /b\) 55311M76G21/.test(grouped[0].text) && !toHim.some((o) => o.choices), JSON.stringify(toHim.map((o) => (o.text || '').slice(0, 60))));
       customer.transport.outbox.length = 0;
-      await customer.transport.injectIncoming({ from: config.escalationNumber, chatId: 'sim-' + config.escalationNumber, isGroup: false, body: ask.choices[1].id, buttonId: ask.choices[1].id, mediaType: 'interactive' });
-      check('one answer is not enough — nothing is said to them yet', !orders.findDraft('sim-' + P) || !orders.findDraft('sim-' + P).lines.some((l) => l.partNo === '55311M76G21'));
-      const ask2 = choicesSent.filter((o) => o.text.includes('_"12620M86J20"_')).pop();
-      const id2 = (ask2.text.match(/\*#(\d+)\*/) || [])[1];
-      customer.transport.outbox.length = 0;
-      await customer.transport.injectIncoming({ from: config.escalationNumber, chatId: 'sim-' + config.escalationNumber, isGroup: false, body: '#' + id2 + ' no', mediaType: 'chat' });
+      await customer.transport.injectIncoming({ from: config.escalationNumber, chatId: 'sim-' + config.escalationNumber, isGroup: false, body: '1b 2 no', mediaType: 'chat' });
       const result = customer.transport.outbox.filter((o) => o.to === 'sim-' + P || o.to === P).map((o) => o.text || '').join('\n');
       const d = orders.findDraft('sim-' + P);
-      check('his last answer brings the whole order, searched again: his pick in the cart', d && d.lines.some((l) => l.partNo === '55311M76G21') && d.lines.some((l) => l.partNo === '12911M74L00'), JSON.stringify(d && d.lines.map((l) => l.partNo)));
+      check('his one reply "1b 2 no" brings the whole order, searched again: his pick in the cart', d && d.lines.some((l) => l.partNo === '55311M76G21') && d.lines.some((l) => l.partNo === '12911M74L00'), JSON.stringify(d && d.lines.map((l) => l.partNo)));
       check('...said in their chat with what he said is not available', /55311M76G21/.test(result) && /Not available|Available nahi/.test(result) && /12620M86J20/.test(result), result);
       check('...and is learned for next time', knowledge.lookupAlias('76G-Disc Rotor') === '55311M76G21');
       check('the one-by-one queue is not used any more', !cq.get('sim-' + P));
@@ -10717,12 +10772,12 @@ async function main() {
       await say('haan');
       markAsked('sim-' + S);
       const asked = await say('haan');
-      check('the salesman is asked separately whether to get the out-of-stock part on ETA', /ETA order\?/.test(asked) && /45201M76T01/.test(asked) && !calls.some((c) => c.method === 'POST' && c.p === '/api/advance-orders'), asked);
+      check('the salesman is asked separately whether to book the out-of-stock part as an advance order', /Advance order\?/.test(asked) && /45201M76T01/.test(asked) && !calls.some((c) => c.method === 'POST' && c.p === '/api/advance-orders'), asked);
+      const nAdv = portal._mockAdvance().length;
       const out = await say('haan');
-      const create = calls.find((c) => c.method === 'POST' && c.p === '/api/advance-orders');
-      check('the out-of-stock part goes to the purchase bot (ProcureHub) for an ETA', Boolean(create) && create.body.lines.some((l) => /45201M76T01/i.test(l.part_number)), JSON.stringify(calls.map((c) => c.p)) + ' || ' + out);
-      const toS = customer.transport.outbox.filter((o) => String(o.to).includes(S)).map((o) => o.text || '').join(String.fromCharCode(10));
-      check('...the salesman is told it went to purchase — in HIS chat, not the escalation number', /Purchase ko bhej diya|Sent to purchase/.test(toS) && !customer.transport.outbox.some((o) => /917004130460/.test(String(o.to)) && /Purchase bot/i.test(o.text || '')), toS);
+      // Founder, 13 Oct: an ORDER's missing parts are punched as an advance order on their yes — no vendor round.
+      check('his "haan" punches the advance order on the portal at once', portal._mockAdvance().length === nAdv + 1 && /ADV-/.test(out) && !calls.some((c) => c.method === 'POST' && c.p === '/api/advance-orders'), out);
+      check('...in HIS chat, not the escalation number', /Advance mein book|Booked in advance/.test(out) && !customer.transport.outbox.some((o) => /917004130460/.test(String(o.to)) && /Purchase bot/i.test(o.text || '')), out);
     } finally {
       ph._setMock(null);
       config.dealerPortal.confirmEnabled = wasOn;
@@ -10946,7 +11001,7 @@ async function main() {
     };
     const cfg136 = { configurable: { chatId: chat136, phone: S136, bot: customer } };
     const call = async (tl, input) => JSON.parse(await tl.invoke(input, cfg136));
-    const byName = (n) => tools136.TOOLS.find((x) => x.name === n);
+    const byName = (n) => tools136.TOOLS.find((x) => x.name === n) || (tools136._retired || []).find((x) => x.name === n);
     try {
       const noOne = await call(byName('add_to_order'), { items: [{ partNumber: 'P001061', qty: 1 }] });
       check('nothing goes in a cart before a customer is chosen', /no customer is chosen/.test(noOne.error || ''), JSON.stringify(noOne));
@@ -10958,8 +11013,30 @@ async function main() {
       const a = await call(byName('add_to_order'), { items: [{ partNumber: 'P001061', qty: 16 }] });
       const d136 = orders.findDraft(chat136);
       check('add_to_order puts it in the cart, priced for that customer', d136 && d136.lines.length === 1 && d136.lines[0].qty === 16 && d136.portalCustomer && Number(d136.portalCustomer.buyerId) === 1361, JSON.stringify(a).slice(0, 200));
-      const p = await call(byName('place_order'), {});
-      check('place_order places it and says so only with the order number', p.placed === true && p.orderNumber === 'SO-136', JSON.stringify(p));
+      let docs136 = 0;
+      const sdWas136 = customer.transport.sendDocument;
+      customer.transport.sendDocument = async () => { docs136++; return 'doc'; };
+      const confSoWas136 = portal.confirmSO;
+      let confSo136 = [];
+      portal.confirmSO = async (id) => { confSo136.push(id); return { ok: true }; };
+      require('../src/core/cartDraft')._testSkip = false;
+      const dr = await call(byName('place_order'), {});
+      check('place_order first sends the draft SO PDF — nothing punched', dr.placed === false && dr.draftSent === true && docs136 === 1 && d136.status !== 'confirmed' && String(dr.formSays).includes('Sahi hai? (haan / nahi)'), JSON.stringify(dr));
+      const n1 = await call(byName('place_order'), { answer: 'no' });
+      check('...the first nahi asks what to change', n1.placed === false && /kya badalna hai/.test(n1.formSays), JSON.stringify(n1));
+      const n2 = await call(byName('place_order'), { answer: 'no' });
+      check('...a second nahi offers badlo / cancel', String(n2.formSays).includes('badlo / cancel'), JSON.stringify(n2));
+      d136.lines[0].qty = 15;
+      const blind = await call(byName('place_order'), { answer: 'yes' });
+      check('...haan to a cart changed since the draft sends a new draft, punches nothing', blind.placed === false && docs136 === 2 && /Naya draft/.test(blind.formSays), JSON.stringify(blind));
+      d136.lines[0].qty = 16;
+      await call(byName('place_order'), {});
+      const p = await call(byName('place_order'), { answer: 'yes' });
+      check('...haan punches AND confirms it in one step', p.confirmed === true && confSo136.join() === 'SO-136' && /punch aur confirm ho gaya/.test(p.formSays), JSON.stringify(p));
+      customer.transport.sendDocument = sdWas136;
+      require('../src/core/cartDraft')._testSkip = true;
+      portal.confirmSO = confSoWas136;
+            check('place_order places it and says so only with the order number', p.placed === true && p.orderNumber === 'SO-136', JSON.stringify(p));
       check('...the 8 not in stock go to the purchase bot for an ETA', etaArgs136 && etaArgs136.so === 'SO-136' && etaArgs136.res.short.length === 1 && etaArgs136.res.short[0].asked === 16 && etaArgs136.res.short[0].punched === 8, JSON.stringify(etaArgs136));
       check('...punched on the salesman\'s own number', d136.punchedBy === S136, d136.punchedBy);
 
@@ -11318,6 +11395,530 @@ async function main() {
     check('the staff assistant\'s instructions carry no example mobile number', !/9811122233/.test(st140._desk.description));
     const out = JSON.parse(await st140._desk.invoke({ say: '9811122233' }, { configurable: { bot: customer, message: { chatId: chat140, from: '919000001401', body: '3' } } }));
     check('a mobile number they never gave is not passed to the desk', out.done === false && /not a number they gave/.test(out.error || ''), JSON.stringify(out));
+  }
+  // 19 Oct, live: WA-MVCDKX6G (Amit Auto Service Centre, state "New Delhi")
+  // failed 797 times over two days while the portal punched orders, and the
+  // approver was told "Dealer Portal abhi jawab nahi de raha".
+  console.log('\n[141] a request the portal will not take, while it works, is not "portal down"');
+  {
+    const pq141 = require('../src/core/portalQueue');
+    const alerts141 = [];
+    const chats141 = [];
+    const bot141 = { transport: { sendText: async (to, text) => alerts141.push({ to, text }), sendToChat: async (chat, text) => chats141.push(text) }, recordOutgoing: () => {} };
+    let tries141 = 0;
+    pq141.register('test141', async () => {
+      tries141++;
+      const e = new Error('Dealer Portal POST /users/customer/create -> HTTP 502');
+      e.portalDown = true;
+      throw e;
+    });
+    pq141.add({ kind: 'test141', key: 'create:WA-TEST141', chatId: 'sim-919000001411', label: 'WA-TEST141', data: { name: 'Amit Auto Service Centre' } });
+    await pq141.runOnce(bot141, { force: true });
+    await pq141.runOnce(bot141, { force: true });
+    check('two failures while the portal works: kept, nobody told yet', tries141 === 2 && pq141.list().some((x) => x.key === 'create:WA-TEST141') && !alerts141.length);
+    await pq141.runOnce(bot141, { force: true });
+    check('the third: dropped, and the admins are told in plain words', !pq141.list().some((x) => x.key === 'create:WA-TEST141') && alerts141.length === config.adminNumbers.length && /Dealer Portal is working, but it will not take/.test((alerts141[0] || {}).text || ''), JSON.stringify(alerts141[0]));
+    check('...with no code in it, and never "portal down"', !/502|HTTP|POST|\/users/.test((alerts141[0] || {}).text || '') && !/jawab nahi de raha/.test(chats141.join(' ')));
+    check('...and whoever approved hears it plainly', /Amit Auto Service Centre.{0,2}: Dealer Portal chal raha hai, par ye request nahi le raha/.test(chats141.join(' ')), chats141.join(' | '));
+  }
+  // 19 Oct (founder): "queue and backoff the requests ... polling the health of
+  // the dealer portal ... if the message is really important and out of the 24
+  // hour then send the whatsapp template ... clear the task once it is done".
+  console.log('\n[142] the task queue: health, backoff, no doubles, the result in or out of 24 hours');
+  {
+    const pq142 = require('../src/core/portalQueue');
+    const esc142 = require('../src/core/escalation');
+    const out142 = [];
+    const bot142 = {
+      transport: {
+        sendText: async (to, text) => out142.push({ to, text }),
+        sendToChat: async (chat, text) => out142.push({ chat, text }),
+        sendTemplate: async (to, name) => out142.push({ to, template: name }),
+      },
+      recordOutgoing: () => {},
+    };
+    let runs142 = 0;
+    let fail142 = null;
+    pq142.register('test142', async () => {
+      runs142++;
+      if (fail142) throw fail142;
+    });
+    // Backoff: a job just queued waits its first minute.
+    pq142.add({ kind: 'test142', key: 'test:142a', chatId: 'sim-919000001421', label: 'T-142A', data: {} });
+    await pq142.runOnce(bot142);
+    check('a job just queued is not sent again at once (backoff)', runs142 === 0 && pq142.list().some((x) => x.key === 'test:142a'));
+    check('...the gaps grow: 1, 2, 4, 8, 15, then 30 minutes', [1, 2, 3, 4, 5, 6, 9].map((t) => pq142._backoffMs(t) / 60000).join() === '1,2,4,8,15,30,30');
+    // Health: the portal down, nothing is sent; back up, the job runs and is cleared.
+    const realSearch142 = portal.searchByName;
+    portal.searchByName = async () => ({ error: 'down' });
+    await pq142.runOnce(bot142, { force: true });
+    check('the portal down (health check): nothing is sent', runs142 === 0 && pq142._health.up === false);
+    portal.searchByName = realSearch142;
+    await pq142.runOnce(bot142);
+    check('back up: every waiting job is due at once, runs, and is cleared from the queue', runs142 === 1 && !pq142.list().some((x) => x.key === 'test:142a'));
+    // The portal going down in the middle of a job: kept, with a later try.
+    fail142 = Object.assign(new Error('HTTP 503'), { portalDown: true });
+    pq142.add({ kind: 'test142', key: 'test:142b', chatId: 'sim-919000001421', label: 'T-142B', data: {} });
+    portal.searchByName = async () => ({ error: 'down' });
+    await pq142.runOnce(bot142, { force: true });
+    portal.searchByName = realSearch142;
+    const b142 = pq142.list().find((x) => x.key === 'test:142b');
+    check('down in the middle of a job: kept, tried again later', !!b142 && b142.nextAt > Date.now() && !b142.upFails, JSON.stringify(b142));
+    pq142.list().splice(pq142.list().indexOf(b142), 1);
+    fail142 = null;
+    // The result outside 24 hours: an important one after the template, a small one kept.
+    out142.length = 0;
+    const far142 = { key: 'test:142c', chatId: 'sim-919000001422', label: 'ORD-142', important: true };
+    await pq142.say(bot142, far142, '✅ Aapka order punch aur confirm ho gaya — SO 2612.');
+    check('outside 24 hours an important result goes after the order_update template', out142.length === 2 && out142[0].template === 'order_update' && /SO 2612/.test(out142[1].text || ''), JSON.stringify(out142));
+    out142.length = 0;
+    await pq142.say(bot142, { ...far142, key: 'test:142d', chatId: 'sim-919000001423' }, 'Agent mapping ho gaya.', { important: false });
+    check('...a small one is kept, not sent', out142.length === 0);
+    await pq142.deliverHeld(bot142, 'sim-919000001423', '919000001423');
+    check('...and goes when they write', out142.length === 1 && /Agent mapping/.test(out142[0].text));
+    esc142.noteInbound('919000001424');
+    out142.length = 0;
+    await pq142.say(bot142, { ...far142, chatId: 'sim-919000001424' }, 'Done.');
+    check('inside 24 hours: the text alone, no template', out142.length === 1 && !out142[0].template);
+    // No double punch: an order already on the portal is not punched again.
+    const realRecent142 = portal.recentOrders;
+    portal.recentOrders = async () => [{ order_id: 2611, order_date: new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().replace('Z', '123'), lines: [{ part_no: 'BP-1001' }] }];
+    const o142 = { portalCustomer: { name: 'Lucky Auto Spare Parts' }, lines: [{ partNo: 'BP-1001', qty: 2, available: 5 }] };
+    check('an order punched by a try whose answer was lost is found, not punched again', (await portal.punchedAlready(o142, Date.now() - 60000)) === '2611');
+    check('...an older order with the same parts is not mistaken for it', (await portal.punchedAlready(o142, Date.now() + 10 * 60000)) === null);
+    portal.recentOrders = realRecent142;
+  }
+  // 19 Oct (founder): each field agent's beat — the day's customers, with dues.
+  console.log('\n[143] the beat route: the day\'s customers to the agent, dues first');
+  {
+    const beat143 = require('../src/core/beatRoute');
+    const AG143 = '919000001431';
+    const real143 = require('../src/core/beats.json');
+    check('the four agents\' beats are loaded (Jaibir, Rajeev, Ashok, Bhupendra)', ['918100441316', '919217030413', '919217030422', '917303100510'].every((ph) => real143[ph] && real143[ph].customers.length > 30) && real143['917303100510'].customers.length === 145);
+    check('..."On Call" and no-day rows are left out of the visits', real143['918100441316'].customers.length === 89 && real143['919217030413'].customers.length === 41);
+    portal.setMockCustomers([
+      { id: 14301, name: 'Shivani Motors', phone: '9911994298', balance: '55991' },
+      { id: 14302, name: 'Hira Motors', phone: '9999535155', balance: '0' },
+      { id: 14303, name: 'Sunny Automobiles', phone: '9810346529', balance: '23070.77' },
+    ]);
+    beat143._set({
+      [AG143]: {
+        customers: [
+          { name: 'Hira Motors', phones: ['9999535155'], day: 1, area: null, address: 'Rz-1; Palam; Delhi - 110045' },
+          { name: 'Shivani Motors', phones: ['9911994298'], day: 1, area: 'Dwarka, Delhi', address: 'Sec 7 Dwarka' },
+          { name: 'Ravindra Auto Works', phones: ['9971249343'], day: 1, area: null, address: 'Najafgarh' },
+          { name: 'Sunny Automobiles', phones: ['9810346529'], day: 1, area: null, address: 'Uttam Nagar' },
+          { name: 'Tuesday Motors', phones: ['9000000000'], day: 2, area: null, address: 'X' },
+        ],
+      },
+    });
+    const msg143 = (await beat143.message(AG143, { day: 1, label: 'Monday, 19 Oct' })).join('\n');
+    const pos = (n) => msg143.indexOf(n);
+    check('the day\'s customers only, with the day', /Aaj ka beat — Monday, 19 Oct/.test(msg143) && /4 customer/.test(msg143) && !/Tuesday Motors/.test(msg143), msg143);
+    check('...dues first, biggest first; no due next; not on the portal last', pos('Shivani') < pos('Sunny') && pos('Sunny') < pos('Hira') && pos('Hira') < pos('Ravindra'), msg143);
+    check('...each due read from the portal, and the total', /Baaki: ₹55,991/.test(msg143) && /Baaki: ₹23,071/.test(msg143) && /koi baaki nahi/.test(msg143) && /₹79,062/.test(msg143), msg143);
+    check('...a customer the portal does not have is said so', /Ravindra Auto Works[\s\S]*portal pe account nahi mila/.test(msg143));
+    check('...with the area and a map link, and no code in it', /📍 Dwarka, Delhi/.test(msg143) && /maps\.google\.com\/\?q=/.test(msg143) && !/undefined|null|NaN/.test(msg143));
+    check('a day with nobody on the beat sends nothing', (await beat143.message(AG143, { day: 0, label: 'Sunday' })).length === 0);
+    // A long beat is split under WhatsApp's limit.
+    beat143._set({ [AG143]: { customers: Array.from({ length: 40 }, (_, i) => ({ name: 'Garage ' + i, phones: ['90000014' + String(i).padStart(2, '0')], day: 3, area: 'Sector 17-18, Gurugram', address: 'Sector-17/18 Dividing Road Near Pasco Body Shop; Gurugram; Haryana - 122001' })) } });
+    const long143 = await beat143.message(AG143, { day: 3, label: 'Wednesday' });
+    check('a long beat goes in parts, each under WhatsApp\'s limit', long143.length > 1 && long143.every((c) => c.length <= 4096) && /Garage 39/.test(long143.join('')));
+    // 9 am: once a day per agent.
+    const out143 = [];
+    const bot143 = { transport: { sendText: async (to, text) => out143.push(to), sendTemplate: async () => out143.push('template') } };
+    beat143._set({ [AG143]: { customers: [{ name: 'Hira Motors', phones: ['9999535155'], day: beat143.today().day, area: null, address: 'Palam' }] } });
+    await beat143.run(bot143);
+    const n143 = out143.filter((x) => x === AG143).length;
+    await beat143.run(bot143);
+    check('9 am, outside 24 hours: only the template (asking them to write), once a day', n143 === 0 && out143.join() === 'template', JSON.stringify(out143));
+    const chat143 = [];
+    bot143.transport.sendToChat = async (c, text) => chat143.push(text);
+    await beat143.deliverHeld(bot143, AG143 + '@cloud', AG143);
+    check('...and the list goes the moment they write', chat143.length === 1 && /Aaj ka beat/.test(chat143[0]) && beat143.sentJustNow(AG143));
+    require('../src/core/escalation').noteInbound(AG143);
+    out143.length = 0;
+    await beat143.run(bot143, { only: [AG143] });
+    check('inside 24 hours the list itself goes, no template', out143.join() === AG143, JSON.stringify(out143));
+    beat143._set(null);
+  }
+  // 19 Oct (founder): a customer who opened their own account gets an agent
+  // from the dashboard, with the best agent suggested by location.
+  console.log('\n[144] customers with no agent: the suggestion by location, and Save');
+  {
+    const aa144 = require('../src/core/agentAssign');
+    const map144 = require('../src/core/agentMap');
+    const team144 = aa144.team();
+    check('the agents to choose from are the bot\'s sales team', team144.length >= 2 && team144.every((x) => x.name && /^\d{12}$/.test(x.phone)), JSON.stringify(team144.slice(0, 3)));
+    const [A, B] = team144;
+    const g = (x) => `Agent ${x.name}- ${x.phone.slice(-10)}`;
+    map144.fromRows([
+      { id: 14401, name: 'Near One', group_name: g(A), address: 'Najafgarh, New Delhi 110043' },
+      { id: 14402, name: 'Near Two', group_name: g(A), address: 'Najafgarh 110043' },
+      { id: 14403, name: 'Near Three', group_name: g(B), address: 'Najafgarh 110043' },
+      { id: 14404, name: 'Same Area', group_name: g(B), address: 'Dwarka 110045' },
+      { id: 14405, name: 'Same Area 2', group_name: g(B), address: 'Palam 110045' },
+      { id: 14406, name: 'Unmapped Shop', group_name: null, address: 'Najafgarh 110043' },
+    ]);
+    const s1 = aa144.suggest({ pin: '110043' });
+    check('the best agent: most customers in the same PIN, with the count', s1[0] && s1[0].phone === A.phone && s1[0].count === 2 && s1[1].phone === B.phone && s1[0].by === 'PIN 110043', JSON.stringify(s1));
+    const s2 = aa144.suggest({ pin: '110047' });
+    check('...no one in that PIN: the same area (first four digits)', s2[0] && s2[0].phone === B.phone && s2[0].count === 3 && /area 1100/.test(s2[0].by), JSON.stringify(s2));
+    check('...nobody nearby: no suggestion, never a guess', aa144.suggest({ pin: '560001' }).length === 0);
+    const r144 = await aa144.assign({ accountId: 14406, customer: 'Unmapped Shop', agentPhone: B.phone, by: 'dashboard' });
+    check('Save: the agent is set in the bot at once', r144.ok && aa144.chosen(14406).phone === B.phone && map144.forAccount(14406).agent === B.name, JSON.stringify(r144));
+    check('...the bot finds that agent for the customer while the portal has none', ((await require('../src/core/customerAgent').agentFor(14406, 'Unmapped Shop')) || {}).phone === B.phone);
+    check('...and it stands after the next read of the portal list', map144.fromRows([{ id: 14406, name: 'Unmapped Shop', group_name: null, address: 'Najafgarh 110043' }]).byAccount[14406].agent === B.name);
+    check('...only one of the bot\'s own agents can be chosen', (await aa144.assign({ accountId: 14406, agentPhone: '919999999999' })).ok === false);
+    require('fs').rmSync(require('path').join(config.dataDir, 'agent-map.json'), { force: true });
+    map144._reset();
+  }
+  // 19 Oct (founder): several options -> which one by serial number, then how many.
+  console.log('\n[145] several options: the serial number first, then how many');
+  {
+    const po145 = require('../src/core/partOptions');
+    const so145 = require('../src/agent/tools/staffOrders');
+    const chat145 = 'sim-919000001451';
+    po145.set(chat145, ['CNG20W501LTRPOUCH', 'CNG20W501LTRPOUCH_441']);
+    check('"2", "2 wala", "option 2" are the second option; "3" or "20" are not', po145.pick(chat145, '2') === 'CNG20W501LTRPOUCH_441' && po145.pick(chat145, '2 wala') === 'CNG20W501LTRPOUCH_441' && po145.pick(chat145, 'option 2') === 'CNG20W501LTRPOUCH_441' && po145.pick(chat145, '3') === null && po145.pick(chat145, '20') === null);
+    check('...asked as "Kaunsa chahiye? Serial number bhejiye (1 ya 2)."', po145.ASK(2) === 'Kaunsa chahiye? Serial number bhejiye (1 ya 2).');
+    po145.clear(chat145);
+    portal.setMockStock([
+      { part_no: 'CNG20W501LTRPOUCH', name: 'Cng Oil | 1 Ltr Pack | 3 Wheeler', quantity: 0, price: 400, mrp: 423, vendor: 'K' },
+      { part_no: 'CNG20W501LTRPOUCH_441', name: 'Cng Oil | 1 Ltr Pack | 3 Wheeler', quantity: 3650, price: 420, mrp: 441, vendor: 'K' },
+    ]);
+    const tl145 = so145.TOOLS.find((x) => x.name === 'part_details');
+    const cfg145 = { configurable: { chatId: chat145, phone: '919000001451', bot: customer } };
+    const o145 = JSON.parse(await tl145.invoke({ items: [{ partNumber: 'CNG20W501LTRPOUCH' }, { partNumber: 'CNG20W501LTRPOUCH_441' }], options: true }, cfg145));
+    check('options are shown numbered 1., 2. and the question is which one — not how many', /^1\. \*CNG20W501LTRPOUCH\*/m.test(o145.show || '') && /^2\. \*CNG20W501LTRPOUCH_441\*/m.test(o145.show || '') && o145.askWhich === 'Kaunsa chahiye? Serial number bhejiye (1 ya 2).' && !o145.askQuantity, JSON.stringify(o145).slice(0, 400));
+    const p145 = JSON.parse(await tl145.invoke({ pick: 2 }, cfg145));
+    check('their "2": that part alone, then how many', /✅/.test(p145.show || '') && /CNG20W501LTRPOUCH_441/.test(p145.show || '') && !/\*CNG20W501LTRPOUCH\*/.test(p145.show || '') && Boolean(p145.askQuantity), JSON.stringify(p145).slice(0, 400));
+    check('...and the list is closed after the pick', po145.get(chat145) === null);
+    const st145 = require('../src/agent/staff');
+    check('the staff assistant is told to ask the serial number first', /SEVERAL OPTIONS FOR ONE PART/.test(st145.STAFF_SYSTEM + require('fs').readFileSync(require.resolve('../src/agent/staff'), 'utf8')));
+  }
+  // 19 Oct, live (Alam): "on MRP" set by reduce_discount was dropped by the
+  // fresh quote before the punch — SO 2605/2606/2607 went at the full 40%.
+  console.log('\n[146] an agent\'s "on MRP" stays through the punch; the punched rate is read back');
+  {
+    const so146 = require('../src/agent/tools/staffOrders');
+    const sales146 = require('../src/core/salesOrder');
+    const draft146 = require('../src/core/cartDraft');
+    const S146 = '919000001461';
+    const chat146 = 'sim-' + S146;
+    const by146 = (n) => so146.TOOLS.find((x) => x.name === n) || (so146._retired || []).find((x) => x.name === n);
+    const cfg146 = { configurable: { chatId: chat146, phone: S146, bot: customer } };
+    const call146 = async (n, input) => JSON.parse(await by146(n).invoke(input, cfg146));
+    portal.setMockCustomers([{ id: 1462, name: 'Mrp Motors', phone: '9000001462', credit_limit: '50000.00', credit_days: 1, balance: '0' }]);
+    portal.setMockStock([{ part_no: 'ARVM001536', name: 'Mirror Swift', quantity: 5, price: 798.6, mrp: 1331, vendor: 'K' }]);
+    sales146.clear && sales146.clear(chat146);
+    const etaWas146 = customer.offerEta;
+    const holdWas146 = customer.holdForPayment;
+    const docWas146 = customer.transport.sendDocument;
+    customer.offerEta = async () => null;
+    customer.holdForPayment = async () => null;
+    customer.transport.sendDocument = async () => 'doc';
+    const confSoWas146 = portal.confirmSO;
+    portal.confirmSO = async () => ({ ok: true });
+    draft146._testSkip = false;
+    try {
+      await call146('find_customer', { name: 'Mrp Motors' });
+      await call146('use_customer', { accountId: 1462 });
+      await call146('add_to_order', { items: [{ partNumber: 'ARVM001536', qty: 1 }] });
+      const d146 = orders.findDraft(chat146);
+      d146.lines[0].discountPercent = 40;
+      d146.lines[0].rate = d146.lines[0].price = 798.6;
+      const r146 = await call146('reduce_discount', { partNo: 'ARVM001536', percent: 0 });
+      check('reduce_discount: on MRP in the cart', r146.changed === true && d146.lines[0].rate === 1331, JSON.stringify(r146));
+      await call146('place_order', {});
+      const p146 = await call146('place_order', { answer: 'yes' });
+      const line146 = (store.orders().find((o) => o.id === d146.id) || d146).lines[0];
+      check('the punch keeps the agent\'s 0% — MRP, not the rule\'s 40%', p146.placed === true && line146.discountCap === 0 && line146.discountPercent === 0 && line146.rate === 1331, JSON.stringify({ p146: p146.placed, cap: line146.discountCap, pct: line146.discountPercent, rate: line146.rate }));
+      check('...and the rates the portal really punched come back to the agent', Array.isArray(p146.punchedRates), JSON.stringify(p146).slice(0, 300));
+      // The portal punching another rate than the draft: the agent is told, and the admins.
+      const so146n = String(p146.orderNumber).replace(/[^0-9]/g, '');
+      portal._setMockOrderLines(so146n, [{ part_no: 'ARVM001536', quantity: 1, price: 1331, discounted_unit_price: '798.60', discount_applied_value: '40.00' }]);
+      const ap146 = await draft146.afterPunch(customer, chat146, line146 ? { id: d146.id, lines: [line146] } : d146, p146.orderNumber, { who: 'Mrp Motors' });
+      check('a rate the portal did not keep is said to the agent, with both figures', /draft ₹1331 → SO ₹798.6/.test(ap146.formSays) && ap146.mismatch.length === 1, ap146.formSays);
+      const apC146 = await draft146.afterPunch(customer, chat146, { id: d146.id, lines: [line146] }, p146.orderNumber, { who: 'Mrp Motors', customer: true });
+      check('...never to a customer', !/draft|₹798/.test(apC146.formSays), apC146.formSays);
+    } finally {
+      customer.offerEta = etaWas146;
+      customer.holdForPayment = holdWas146;
+      customer.transport.sendDocument = docWas146;
+      portal.confirmSO = confSoWas146;
+      draft146._testSkip = true;
+    }
+  }
+  // 19 Oct, live: '71751M67P00 - SPK' (handwritten 5PK) was searched as words.
+  console.log('\n[147] a part number with "- SPK" / "- 5PK" is the 5-pack, searched on the portal');
+  {
+    const pk147 = require('../src/core/partish').packNumber;
+    check('"- SPK" and "- 5PK" after a part number read as its 5-pack', pk147('71751M67P00 - SPK') === '71751M67P005PK' && pk147('71761M67LA0 - SPK') === '71761M67LA05PK' && pk147('71791M85S00 - 5 PK') === '71791M85S005PK');
+    check('...other suffixes, words, or a bare number are left alone', pk147('71750M82R10-C48') === null && pk147('brake pad spk') === null && pk147('16510M65L10') === null);
+    portal.setMockStock([{ part_no: '71751M67P005PK', name: 'Clip 5 pack', quantity: 40, price: 70, mrp: 73, vendor: 'K' }]);
+    const r147 = await require('../src/core/availability').resolve([{ item: '71751M67P00 - SPK', qty: 5 }], null);
+    check('...and found on the portal as that number', r147[0] && r147[0].partNo === '71751M67P005PK' && r147[0].source === 'portal', JSON.stringify(r147[0]).slice(0, 200));
+  }
+  // 19 Oct, live (Shubham Maurya): "ek ek karke pucho" was ignored; "full cart do" got the draft SO.
+  console.log('\n[148] parts to confirm asked one by one; the full cart, every line');
+  {
+    const ap148 = require('../src/core/agentPick');
+    const chat148 = 'sim-919000001481';
+    const out148 = [];
+    const bot148 = { transport: { sendToChat: async (c, text) => { out148.push(text); return 'x'; } }, recordOutgoing: () => {} };
+    await ap148.ask(bot148, { chatId: chat148, phone: '919000001481', customer: { name: 'Noida Bumper Repair', buyerId: 3914 }, items: [
+      { item: '717270M82P00 - SPK', qty: 10, options: [{ partNo: '77270M82P005PK', name: 'Under Cover' }, { partNo: '77270M82P00', name: 'Under Cover' }] },
+      { item: '71711M76MA0', qty: 5, options: [] },
+      { item: '72371M55R00', qty: 5, options: [{ partNo: '72371M55R005PK', name: 'Clip' }] },
+    ] });
+    const q1 = ap148.oneByOne(chat148);
+    check('"ek ek karke pucho": the first part alone, with its options', /Part 1 \/ 3/.test(q1) && /717270M82P00/.test(q1) && /a\) 77270M82P005PK/.test(q1) && !/71711M76MA0/.test(q1), q1);
+    const r1 = ap148.answer(chat148, 'a');
+    check('...its letter answers that part, and the next is asked', r1 && !r1.done && /Part 2 \/ 3/.test(r1.next || '') && /71711M76MA0/.test(r1.next || ''), JSON.stringify(r1 && r1.next));
+    const r2 = ap148.answer(chat148, '71711M76MA05PK');
+    check('...a part no. answers the part with no options', r2 && !r2.done && /Part 3 \/ 3/.test(r2.next || ''), JSON.stringify(r2 && r2.next));
+    const r3 = ap148.answer(chat148, 'no');
+    check('...and after the last, the picks come out as one list', r3 && r3.done && r3.picked.map((x) => x.partNo).join() === '77270M82P005PK,71711M76MA05PK' && r3.notNeeded.length === 1, JSON.stringify(r3 && { picked: r3.picked, no: r3.notNeeded }));
+    // The full cart: show_cart, every line, an Excel for a long one.
+    const orders148 = require('../src/core/orders');
+    const cart148 = orders148.getOrCreateDraft ? orders148.getOrCreateDraft('sim-919000001482', '919000001482') : null;
+    if (cart148) {
+      cart148.lines = Array.from({ length: 12 }, (_, i) => ({ item: 'P' + (100 + i), partNo: 'P' + (100 + i), qty: 1, mrp: 100, rate: 85, discountPercent: 15, available: 1, source: 'portal' }));
+      let sheet148 = 0;
+      const pc148 = require('../src/core/partCard');
+      const realSheet148 = pc148.sheetAfterReply;
+      pc148.sheetAfterReply = () => { sheet148++; };
+      const sc148 = JSON.parse(await require('../src/agent/tools/orders').showCart.invoke({}, { configurable: { chatId: 'sim-919000001482', phone: '919000001482', bot: customer } }));
+      pc148.sheetAfterReply = realSheet148;
+      check('"full cart do": every line of the cart, and its Excel for a long one', sc148.cart && sc148.cart.length === 12 && /P111/.test(sc148.show || '') && /P100/.test(sc148.show || '') && sheet148 === 1, JSON.stringify(sc148).slice(0, 200));
+    } else check('"full cart do": a cart could be made for the check', false);
+    const st148 = require('fs').readFileSync(require.resolve('../src/agent/staff'), 'utf8');
+    check('...the staff assistant is told: cart → show_cart, never the draft SO', /THE CART, IN FULL/.test(st148) && /confirm_one_by_one/.test(st148));
+  }
+  // 19 Oct, live: Prateek Sir got a portal answer cut at 200 characters, JSON and all.
+  {
+    const sc149 = require('../src/core/safeText').clean('ORD-1290 — could not punch it: Dealer Portal POST /purchase-orders/confirm -> HTTP 409 {"detail":{"message":"Customer credit control blocked order confirmation.","credit_control":{"allowed":false,"block_reasons":["');
+    check('a portal answer cut short reaches nobody as code — only its plain words', /Customer credit control blocked order confirmation./.test(sc149) && !/[{}"]|HTTP|POST|\/purchase/.test(sc149), sc149);
+  }
+  // 19 Oct, live (Shubham Singh Rajput): 79 lines in one pricing call timed out — no price, no discount; then a blank draft SO.
+  console.log('\n[150] a long list is priced in batches; no blank draft SO');
+  {
+    const av150 = require('../src/core/availability');
+    const sizes150 = [];
+    const realCA150 = portal.commercialAnalyze;
+    const realAn150 = portal.analyze;
+    portal.analyze = async (lines, ctx) => (sizes150.push(lines.length), realAn150.call(portal, lines, ctx));
+    portal.setMockStock(Array.from({ length: 40 }, (_, i) => ({ part_no: 'BT' + (1000 + i), name: 'Batch part', quantity: 5, price: 90, mrp: 100, vendor: 'K' })));
+    const r150 = await av150.resolve(Array.from({ length: 40 }, (_, i) => ({ item: 'BT' + (1000 + i), qty: 1 })), null);
+    portal.analyze = realAn150;
+    portal.commercialAnalyze = realCA150;
+    check('40 lines go to the portal in batches of 15 at most — all 40 come back', r150.length === 40 && sizes150.length === 3 && Math.max(...sizes150) <= 15 && r150.every((l) => l && l.partNo), JSON.stringify(sizes150));
+    const cd150 = require('../src/core/cartDraft');
+    const docs150 = [];
+    const d150 = await cd150.send({ transport: { sendDocument: async (...x) => docs150.push(x) } }, 'sim-919000001501', { id: 'ORD-150', lines: [{ partNo: 'X1', qty: 2, available: 0, rate: 0 }] }, {});
+    check('nothing confirmed in stock: no draft SO is sent, and it is said plainly', d150.empty === true && d150.sent === false && docs150.length === 0 && /koi part stock mein confirm nahi/.test(cd150.TEXT.empty));
+  }
+  // 20 Oct (founder): a GST number read from a PDF too, and an agent's GST photo/PDF finds the customer.
+  console.log('\n[151] a GST number from a PDF or photo');
+  {
+    const cc151 = require('../src/core/customerCreate');
+    const na151 = cc151._internals.notAnAnswer;
+    const gstField151 = { type: 'gst', key: 'gst' };
+    check('at the GST step a PDF is taken like a photo', na151(gstField151, { mediaType: 'document', mediaMime: 'application/pdf' }, '') === false && na151(gstField151, { mediaType: 'image', mediaMime: 'image/jpeg' }, '') === false);
+    const gst151 = require('../src/integrations/gst');
+    const realRead151 = gst151.readFromImage;
+    gst151.readFromImage = async (b64, mime) => ({ gstin: '07AAAAA1361A1Z5', mime });
+    const SALES151 = config.salesTeamNumbers[0];
+    const m151 = { chatId: 'sim-' + SALES151, from: SALES151, body: '', mediaBase64: 'JVBERi0x', mediaMime: 'application/pdf', mediaType: 'document', hasMedia: true };
+    const out151 = await require('../src/pipeline/media')._gstFromDoc(customer, m151, async (x) => x, (en, hi) => hi || en);
+    check('an agent\'s GST PDF: the GSTIN is read and the message goes on as "find this customer"', out151 === require('../src/pipeline/media').NOT_MEDIA && /07AAAAA1361A1Z5/.test(m151.body) && /customer dhundo/.test(m151.body), m151.body);
+    const mC151 = { chatId: 'sim-919000001511', from: '919000001511', body: '', mediaBase64: 'JVBERi0x', mediaMime: 'application/pdf', mediaType: 'document' };
+    check('...a customer\'s PDF outside the form is not read for a GSTIN this way', (await require('../src/pipeline/media')._gstFromDoc(customer, mC151, async (x) => x, (en) => en)) === null);
+    gst151.readFromImage = realRead151;
+  }
+  // 20 Oct (founder): "bot only show dispatched on almost all order" — the portal's live tracker first.
+  console.log('\n[152] order status from the portal\'s live tracker');
+  {
+    const cl152 = require('../src/core/customerLookup');
+    const hi152 = (en, hi) => hi;
+    const st = (o) => cl152._liveStage(o).stage;
+    check('a delivered order (it still has its dispatch date) is "delivered", not "dispatched"', st({ tracker_status: 'delivered', dispatched_at: '2026-10-19T04:29', workflow_stage: 'delivered', status: 'confirmed' }) === 'delivered' && /deliver ho gaya/.test(cl152._where({ tracker_status: 'delivered', dispatched_at: '2026-10-19T04:29', status: 'confirmed' }, hi152)));
+    check('...packed and billed = dispatch pending, with the bill number', st({ tracker_status: 'packed', invoice_no: 'CT-1', workflow_stage: 'dispatch_pending' }) === 'packed' && /pack ho gaya, bill CT-1 — dispatch baaki/.test(cl152._where({ tracker_status: 'packed', invoice_no: 'CT-1', workflow_stage: 'dispatch_pending' }, hi152)));
+    check('...picking, given to a rider, dispatched and cancelled read as they are', st({ tracker_status: 'pending', workflow_stage: 'pick_pending', do_status: 'confirmed', status: 'Unallocated' }) === 'picking' && st({ tracker_status: 'assigned' }) === 'assigned' && st({ tracker_status: 'dispatched', dispatched_at: '2026-10-20T05:00' }) === 'dispatched' && st({ tracker_status: 'cancelled', status: 'cancelled' }) === 'cancelled');
+  }
+  // 20 Oct (founder): dispatched and delivered told by themselves; the agent's 6 pm summary.
+  console.log('\n[153] order updates: the customer on dispatch and delivery, the agent at 6 pm');
+  {
+    const ou153 = require('../src/core/orderUpdates');
+    const AG153 = config.salesTeamNumbers[0];
+    const order153 = { id: 'ORD-153', chatId: 'sim-' + AG153, soNumber: '15301', status: 'confirmed', createdAt: new Date().toISOString(), punchedBy: AG153, portalCustomer: { name: 'Lucky Auto', phone: '9000001531' }, lines: [] };
+    store.orders().push(order153);
+    store.save();
+    let live153 = { order_id: 15301, odoo_so_name: '237999', tracker_status: 'packed', workflow_stage: 'dispatch_pending', invoice_no: 'CT-153', status: 'confirmed' };
+    const realOrder153 = portal.order;
+    const realDisp153 = portal.dispatchFor;
+    portal.order = async (id) => (String(id) === '15301' ? live153 : null);
+    portal.dispatchFor = async () => ({ transporter: 'Speed Logistics' });
+    const out153 = [];
+    const bot153 = { transport: { sendText: async (to, text) => out153.push({ to, text }), sendTemplate: async (to, name, lang, comps) => out153.push({ to, template: name, params: comps[0].parameters.map((x) => x.text) }) } };
+    try {
+      await ou153.runOnce(bot153);
+      check('an order seen for the first time is only noted — nothing sent', out153.length === 0 && ou153._seen.get('15301').stage === 'packed');
+      live153 = { ...live153, tracker_status: 'dispatched', workflow_stage: 'dispatched', dispatched_at: new Date().toISOString() };
+      await ou153.runOnce(bot153);
+      check('dispatched: the customer is told once, as the order_update template outside 24 hours, with bill and transporter', out153.length === 1 && out153[0].to === '919000001531' && out153[0].template === 'order_update' && out153[0].params[0] === 'Order 15301 · SO 237999' && /dispatch ho gaya/.test(out153[0].params[1]) && /CT-153/.test(out153[0].params[1]) && /Speed Logistics/.test(out153[0].params[1]) && !/\n/.test(out153[0].params[1]), JSON.stringify(out153));
+      await ou153.runOnce(bot153);
+      check('...and never twice', out153.length === 1);
+      require('../src/core/escalation').noteInbound('919000001531');
+      live153 = { ...live153, tracker_status: 'delivered', workflow_stage: 'delivered' };
+      await ou153.runOnce(bot153);
+      check('delivered: told once — inside their 24 hours as a plain text', out153.length === 2 && !out153[1].template && /Order 15301 · SO 237999 deliver ho gaya/.test(out153[1].text || ''), JSON.stringify(out153[1]));
+      const sum153 = ou153.summaryFor(AG153);
+      check('the agent\'s 6 pm summary lists today\'s delivered order', /Aaj ke order updates/.test(sum153 || '') && /Lucky Auto — Order 15301 · SO 237999 deliver/.test(sum153 || ''), sum153);
+    } finally {
+      portal.order = realOrder153;
+      portal.dispatchFor = realDisp153;
+      const i153 = store.orders().indexOf(order153);
+      if (i153 >= 0) store.orders().splice(i153, 1);
+      store.save();
+    }
+  }
+  // 20 Oct (founder): the loss request shows the ordering agent, not "shubhamMaurya" (the sales login).
+  console.log('\n[154] a loss request goes on the ordering agent\'s own login');
+  {
+    const lp154 = require('../src/core/lossPortal');
+    const realId154 = portal.identityFor;
+    const realReq154 = portal.requestLossApproval;
+    const sent154 = [];
+    portal.identityFor = async () => ({ as: 'staff:ronak_sales', userId: 1227 });
+    portal.requestLossApproval = async (b) => (sent154.push(b), { request_id: 'REQ-154' });
+    const o154 = { id: 'ORD-154', punchedBy: '919217030415', portalCustomer: { buyerId: 1540, name: 'Loss Motors' }, lines: [{ partNo: 'L-154', qty: 1, available: 1, rate: 100, mrp: 120 }] };
+    store.orders().push(o154);
+    try {
+      const refusal154 = Object.assign(new Error('LOSS_BILLING_DETECTED'), { code: 'LOSS_BILLING_DETECTED', body: { detail: { details: [{ part_no: 'L-154', quantity: 1, sale_unit_price_gross: 100, vendor_id: 23 }] } } });
+      const r154 = await lp154.submit(customer, o154, { refusal: refusal154, skipCredit: true });
+      check('the request is sent on the agent\'s own login and user, not the sales login', r154.sent === true && sent154[0] && sent154[0].as === 'staff:ronak_sales' && sent154[0].userId === 1227 && o154.lossPortal.as === 'staff:ronak_sales', JSON.stringify({ r154, sent: sent154[0] && { as: sent154[0].as, userId: sent154[0].userId } }));
+    } finally {
+      portal.identityFor = realId154;
+      portal.requestLossApproval = realReq154;
+      const i154 = store.orders().indexOf(o154);
+      if (i154 >= 0) store.orders().splice(i154, 1);
+    }
+  }
+  // 20 Oct (founder): our cost is never shown to a sales member.
+  {
+    const lb155 = require('../src/core/lossBilling');
+    const loss155 = { lines: [{ partNo: '18213M68P01', qty: 1, sell: 1695.75, sellEx: 1437.08, discount: 15, cost: 1436.5, loss: 0, floor: 1465.23 }], total: 0 };
+    const ag155 = lb155.agentRows(loss155).join(' ');
+    check('the agent sees the part and its selling price — never our cost, margin or floor', /18213M68P01/.test(ag155) && /1,695/.test(ag155) && !/1,436|1436|1,465|cost|margin/i.test(ag155) && /1,436/.test(lb155.lossRows(loss155).join(' ')), ag155);
+  }
+  // 20 Oct (founder): only the loss part goes for approval; after it, the rest is punched; rejected, all is cancelled.
+  console.log('\n[156] loss part for approval, the rest punched after it, all cancelled on a reject');
+  {
+    const lp156 = require('../src/core/lossPortal');
+    const saved156 = { req: portal.requestLossApproval, st: portal.lossApprovalStatus, made: portal.punchedAlready, conf: portal.confirm, cso: portal.confirmSO, pay: portal.confirmPayload };
+    const asked156 = [];
+    const punched156 = [];
+    portal.requestLossApproval = async (b) => (asked156.push(b), { request_id: 'REQ-156' });
+    portal.confirmPayload = async (o) => ({ lines: o.lines.map((l) => l.partNo) });
+    portal.confirmSO = async () => ({ ok: true });
+    const chat156 = 'sim-' + config.salesTeamNumbers[0];
+    const mk156 = (id) => ({ id, chatId: chat156, punchedBy: config.salesTeamNumbers[0], status: 'draft', portalCustomer: { buyerId: 1560, name: 'Car Place' }, lines: [
+      { partNo: '18213M68P01', qty: 1, available: 1, rate: 1695.75, mrp: 1995, source: 'portal' },
+      { partNo: '18213M68PB1', qty: 1, available: 1, rate: 1742.5, mrp: 2050, source: 'portal' },
+      { partNo: '57611M71P00', qty: 5, available: 5, rate: 680, mrp: 800, source: 'portal' },
+    ] });
+    const refusal156 = () => Object.assign(new Error('LOSS_BILLING_DETECTED'), { code: 'LOSS_BILLING_DETECTED', body: { detail: { details: [{ part_no: '18213M68P01', quantity: 1, sale_unit_price_gross: 1695.75, vendor_id: 23 }] } } });
+    const o156 = mk156('ORD-156');
+    const r156 = mk156('ORD-156R');
+    store.orders().push(o156, r156);
+    customer.transport.outbox.length = 0;
+    try {
+      await lp156.submit(customer, o156, { refusal: refusal156(), skipCredit: true });
+      check('the request carries every part (loss and normal) and the whole order, as the portal itself sends it', asked156[0] && asked156[0].lines.map((l) => l.part_no).join() === '18213M68P01,18213M68PB1,57611M71P00' && asked156[0].orderPayload.lines.join() === '18213M68P01,18213M68PB1,57611M71P00', JSON.stringify(asked156[0] && { lines: asked156[0].lines.map((l) => l.part_no), payload: asked156[0].orderPayload }));
+      portal.lossApprovalStatus = async (req) => ({ status: 'APPROVED' });
+      portal.punchedAlready = async (o) => (o.lines.length === 3 ? '2660' : null);
+      portal.confirm = async (o) => (punched156.push(o.lines.map((l) => l.partNo).join(',')), { soNumber: '2701' });
+      await lp156.poll(customer);
+      const said156 = customer.transport.outbox.map((x) => x.text || '').join(' | ');
+      check('approved: ONE order with every part (the portal made it) — nothing punched separately', o156.status === 'confirmed' && o156.soNumber === '2660' && punched156.length === 0, JSON.stringify({ st: o156.status, so: o156.soNumber, punched: punched156 }));
+      check('...the agent hears the one order with its number', /Order 2660/.test(said156) && /ek hi order|every part/i.test(said156), said156.slice(0, 400));
+      // An older request (loss part only): the portal's loss order, then the rest punched.
+      const old156 = mk156('ORD-156O');
+      store.orders().push(old156);
+      old156.status = 'lossPortal';
+      old156.lossPortal = { requestNumber: 'REQ-156O', at: Date.now() - 60000, lines: ['18213M68P01'], as: 'sales' };
+      portal.punchedAlready = async (o) => (o.lines.length === 1 ? '2653' : null);
+      await lp156.poll(customer);
+      check('an older request (loss part only): its loss order taken, the other parts punched', old156.soNumber === '2653,2701' && punched156.join() === '18213M68PB1,57611M71P00', JSON.stringify({ so: old156.soNumber, punched: punched156 }));
+      store.orders().splice(store.orders().indexOf(old156), 1);
+      punched156.length = 0;
+      // Rejected: the whole order.
+      await lp156.submit(customer, r156, { refusal: refusal156(), skipCredit: true });
+      portal.lossApprovalStatus = async () => ({ status: 'REJECTED', why: 'price too low' });
+      customer.transport.outbox.length = 0;
+      punched156.length = 0;
+      await lp156.poll(customer);
+      const saidR156 = customer.transport.outbox.map((x) => x.text || '').join(' | ');
+      check('rejected: the whole order is cancelled — nothing punched, and the agent told so', r156.status === 'rejected' && punched156.length === 0 && /poora order|whole/i.test(saidR156) && /REQ-156/.test(saidR156), saidR156.slice(0, 300));
+    } finally {
+      Object.assign(portal, { requestLossApproval: saved156.req, lossApprovalStatus: saved156.st, punchedAlready: saved156.made, confirm: saved156.conf, confirmSO: saved156.cso, confirmPayload: saved156.pay });
+      for (const o of [o156, r156]) {
+        const i = store.orders().indexOf(o);
+        if (i >= 0) store.orders().splice(i, 1);
+      }
+    }
+  }
+  // 20 Oct (founder): a vendor's stock shows under a CT_ code, never its name.
+  {
+    const pc157 = require('../src/core/partCard');
+    const card157 = pc157.render([{ partNo: 'X157', partName: 'Air Filter', qty: 2, available: 0, mrp: 500, otherBranches: [{ name: 'MAANSAROVAR WAREHOUSE', qty: 3 }, { name: 'Mohan Spares Parts Pvt. Ltd.', qty: 7 }] }], (en, hi) => hi, { staff: true });
+    check('a vendor shows as its CT_ code (CT_MSP), our warehouse by name — never the vendor name', /CT_MSP 7/.test(card157) && /MAANSAROVAR WAREHOUSE 3/.test(card157) && !/Mohan/i.test(card157) && pc157.vendorCode('Shubham Maurya') === 'CT_SM', card157);
+  }
+  // 23 Oct (founder): an order status is always answered — from the portal facts when the wording is stopped.
+  {
+    const sf158 = require('../src/agent/index')._statusFromFacts;
+    const tool158 = { getType: () => 'tool', name: 'order_status', content: JSON.stringify({ customer: 'BHAVNA', orders: [{ orderId: 2633, salesOrder: '237361', date: '15 Oct', stage: 'packed and billed, dispatch pending', invoiceNo: 'CT-DL-26-27/4025', whenItReaches: 'not dispatched yet; once dispatched it takes about 1 day(s) to reach (portal transit days); the customer gets a message the moment it is dispatched' }, { orderId: 2579, salesOrder: '237300', date: '17 Oct', stage: 'delivered', on: '18 Oct', dispatchedInDays: 1 }] }) };
+    const out158 = sf158([tool158], 'sim-919000001581');
+    check('the status in plain words from the portal facts: both orders, the bill, when it reaches, days taken', /Order 2633 · SO 237361/.test(out158) && out158.includes('CT-DL-26-27/4025') && /Order 2579/.test(out158) && /(1 day|1 din)/.test(out158) && !/portal transit/.test(out158), out158);
+  }
+  // 23 Oct (founder): a loss request's order carries only what is in stock — never an advance order.
+  {
+    const p160 = await portal.confirmPayload({ id: 'ORD-160', lines: [
+      { partNo: 'A160', qty: 2, available: 2, source: 'portal' },
+      { partNo: 'B160', qty: 5, available: 0, source: 'unavailable' },
+      { partNo: 'C160', qty: 4, available: 1, source: 'portal' },
+    ] });
+    check('the loss order payload: in-stock parts only (2 of 3), not the out-of-stock ones', p160 && p160.lines === 2, JSON.stringify(p160));
+  }
+  // 23 Oct (founder): parts the portal did not answer for — no order offered, asked again, the cart sent once priced.
+  {
+    const av159 = require('../src/core/availability');
+    const ord159 = require('../src/core/orders');
+    const was159 = av159.resolve;
+    const o159 = { id: 'ORD-159', chatId: 'sim-919000001591', status: 'draft', portalCustomer: { buyerId: 1590, name: 'Elegant' }, lines: [
+      { item: '990J0M66TPX010', qty: 1, source: 'unknown' },
+      { partNo: '16510M65L10', item: '16510M65L10', qty: 2, available: 2, mrp: 300, source: 'portal' },
+    ] };
+    store.orders().push(o159);
+    try {
+      av159.resolve = async (lines) => lines.map((l) => ({ ...l, source: 'unknown' }));
+      const st159 = JSON.parse(require('../src/agent/tools/orders').cartStateOf(o159));
+      check('portal silent: the cart says so plainly and offers no order', st159.portalNotAnswering === 1 && /check ho rahi/.test(st159.formSays) && !/portal/i.test(st159.formSays) && /Do NOT ask to place/.test(st159.nextStep), JSON.stringify(st159).slice(0, 300));
+      check('...a cart recheck is queued for it', require('../src/core/portalQueue').list().some((x) => x.key === 'cartRecheck:ORD-159'));
+      const r1 = await ord159.recheckUnchecked(o159);
+      check('...asked again, still silent: still waiting', r1.still === 1 && r1.checked === 0, JSON.stringify(r1));
+      av159.resolve = async (lines) => lines.map((l) => ({ ...l, partNo: l.item, name: 'Arm Rest', mrp: 1200, available: 3, source: 'portal' }));
+      const r2 = await ord159.recheckUnchecked(o159);
+      check('portal back: the part is priced in place, quantity kept', r2.checked === 1 && o159.lines[0].mrp === 1200 && o159.lines[0].qty === 1 && ord159.unchecked(o159).length === 0, JSON.stringify(o159.lines[0]));
+    } finally {
+      av159.resolve = was159;
+      store.orders().splice(store.orders().indexOf(o159), 1);
+      const q159 = require('../src/core/portalQueue').list();
+      const i159 = q159.findIndex((x) => x.key === 'cartRecheck:ORD-159');
+      if (i159 >= 0) q159.splice(i159, 1);
+    }
   }
   console.log(
     failures === 0

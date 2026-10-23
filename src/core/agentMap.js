@@ -47,9 +47,16 @@ function fromRows(rows) {
   let mapped = 0;
   for (const r of rows || []) {
     if (!r || !r.id) continue;
-    const g = parseGroup(r.group_name);
+    let g = parseGroup(r.group_name);
+    // An agent set on the dashboard while the portal has none (core/agentAssign).
+    if (!g.agent) {
+      const pick = require('./agentAssign').chosen(r.id);
+      if (pick) g = { agent: pick.name, agentPhone: pick.phone, group: g.group, fromDashboard: true };
+    }
     if (g.agent) mapped++;
-    const e = { id: r.id, name: r.name || null, phone: r.mobile || r.phone || null, odoo: r.odoo_partner_id || null, ...g };
+    // Where it is, for the best-agent suggestion (core/agentAssign).
+    const pin = (String(r.address || '').match(/\b([1-9]\d{5})\b/) || [])[1] || null;
+    const e = { id: r.id, name: r.name || null, phone: r.mobile || r.phone || null, odoo: r.odoo_partner_id || null, ...g, pin, city: r.city || null, state: r.state_name || null };
     byAccount[r.id] = e;
     if (r.odoo_partner_id) byPartner[r.odoo_partner_id] = e;
   }
@@ -116,12 +123,12 @@ function listed(accountId) {
 
 // An agent group just set on the portal (dealerPortal.setAgentGroup): in the
 // map now, not at its next six-hourly read.
-function note(accountId, agentName, phone) {
+function note(accountId, agentName, phone, opts = {}) {
   const m = load();
   if (!m || !m.byAccount || !accountId) return;
   const p = String(phone || '').replace(/\D/g, '').slice(-10);
   const prev = m.byAccount[accountId] || { id: Number(accountId) };
-  m.byAccount[accountId] = { ...prev, agent: String(agentName || '').trim() || null, agentPhone: p ? '91' + p : null, group: `Agent ${String(agentName || '').trim()}${p ? '- ' + p : ''}` };
+  m.byAccount[accountId] = { ...prev, agent: String(agentName || '').trim() || null, agentPhone: p ? '91' + p : null, group: `Agent ${String(agentName || '').trim()}${p ? '- ' + p : ''}`, fromDashboard: Boolean(opts.fromDashboard) };
   try {
     fs.writeFileSync(file() + '.tmp', JSON.stringify(m));
     fs.renameSync(file() + '.tmp', file());

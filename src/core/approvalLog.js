@@ -28,6 +28,29 @@ function record(entry) {
 }
 
 // Everything recorded between two instants (ISO strings or Dates).
+// Every event of one request (WA-…, DSC-…), oldest first.
+function forId(id) {
+  const want = String(id || '').toUpperCase();
+  if (!want) return [];
+  let text = '';
+  try {
+    text = fs.readFileSync(file(), 'utf8');
+  } catch (_) {
+    return [];
+  }
+  const out = [];
+  for (const line of text.split('\n')) {
+    if (!line.includes(want)) continue;
+    try {
+      const e = JSON.parse(line);
+      if (String(e.id || '').toUpperCase() === want) out.push(e);
+    } catch (_) {
+      /* a torn line */
+    }
+  }
+  return out;
+}
+
 function between(from, to) {
   let text = '';
   try {
@@ -79,4 +102,4 @@ function accountFacts(a) {
   };
 }
 
-module.exports = { record, between, file, accountFacts };
+module.exports = { record, between, forId, file, accountFacts };

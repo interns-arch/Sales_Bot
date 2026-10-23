@@ -298,4 +298,35 @@ const myAccount = tool(
   },
 );
 
-module.exports = { resolveOrderList, accountForm, lookupVehicle, myAccount };
+// A LONG LIST FROM THE CUSTOMER (founder, 13 Oct, the 100+ line plan, phase 6):
+// the same run the sales team has (core/listJob) — read from the message by
+// code, part numbers in batches, named items searched, Prateek Sir asked once,
+// the complete list sent by itself (an Excel copy for a big one), then the
+// final list once he answers. Saved step by step; a restart picks it up.
+const takeList = tool(
+  async ({ items }, config) => {
+    const ctx = contextFrom(config);
+    const bot = botOf(config);
+    if (!(ctx.customer && ctx.customer.buyerId)) return JSON.stringify({ error: 'this number has no portal account yet — use resolve_order_list for prices, or account_form to open one' });
+    const message = (config && config.configurable && config.configurable.message) || null;
+    const list = require('../../core/listJob').readList(message && message.body, items);
+    if (!list.items.length) return JSON.stringify({ error: 'no items given' });
+    const r = require('../../core/listJob').start(bot, { chatId: ctx.chatId, phone: ctx.phone, customer: ctx.customer, list: list.items, received: list.received, unreadable: list.unreadable, asker: ctx.customer.name || null });
+    if (r.error) return JSON.stringify(r);
+    return JSON.stringify({
+      started: true,
+      lines: r.lines,
+      note: `Tell them in ONE short line that you are checking all ${r.lines} lines and the complete list (part number, name, stock, price) comes here once every part is found and checked. Say nothing about any part yet, and send nothing else — the list itself is sent separately.`,
+    });
+  },
+  {
+    name: 'take_list',
+    description:
+      'A LONG LIST of parts from the customer (10 or more lines — part numbers and/or parts named in words). Starts the whole check and returns at once: every part number goes in the cart, every named item is searched, what is found goes in the cart, and whatever is still unsettled goes to Prateek Sir. The complete list (part number, name, stock, price) is sent to the chat by itself only once every part is settled — after Prateek Sir has answered, when he was asked. Never take such a list line by line.',
+    schema: z.object({
+      items: z.array(z.object({ text: z.string().describe('the part number as written, or the item in words with its brand and size'), qty: z.number().optional() })).describe('every line of their list, one entry per part'),
+    }),
+  },
+);
+
+module.exports = { takeList, resolveOrderList, accountForm, lookupVehicle, myAccount };

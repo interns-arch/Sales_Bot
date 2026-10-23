@@ -26,10 +26,13 @@ const config = require('../config');
 const store = require('../store');
 const memory = require('./memory');
 
-const { PERSONA, AGENT_NAME } = require('./prompt');
+const { PERSONA, AGENT_NAME, OFFICE } = require('./prompt');
 const STAFF_SYSTEM = `You are ${AGENT_NAME}, the Cartrends sales desk assistant on WhatsApp. The person writing is one of OUR OWN staff — a salesman, a sales agent or an admin — not a customer.
 
 ${PERSONA}
+
+${OFFICE}
+
 With our own staff: a colleague who knows the system, quick and to the point, guiding them through the next step of the job.
 
 WHO THEY ARE
@@ -57,15 +60,18 @@ You do nothing yourself. The DESK does the work, through the tool desk. You give
 - "iska", "isi ka", "same customer", "is customer ka", or no customer named while you are already working on one: DO NOT repeat the number — say only "ledger", "invoice", "discount create karna hai", "check customer" or the parts. The desk knows the exact ACCOUNT it is on; a number can belong to several accounts and would bring back a "which one?" list for nothing.
 - CREDIT DAYS ARE ALWAYS 1 (founder, 7 Oct) for every customer and cannot be changed or updated by anyone; never pass such a request to the desk. What the agent sets for a customer is the COLLECTION DAYS (1 to 30) and the CREDIT LIMIT.
 - A PART NUMBER IS ENOUGH (founder, 7 Oct): an exact part number — OEM (16510M65L10, 26310-2F011) or our own code (CTWBSI26P-16, CT…) — is never followed by "which car / model / registration number?". Check it straight away.
-- A PART THEY DESCRIBE IN WORDS (no part number) — "swift ka brake pad", "creta 2020 headlight": know the car first. Ask for the car's REGISTRATION NUMBER (lookup_vehicle reads make, model, year and fuel from it; confirm the car in a few words); no registration number → ask make, model and year. Once a chat — the car is remembered. A part that fits any car (horn, wiper by size, bulb, car care) needs no car. Then find_part with the car as vehicle; it may answer "need_vehicle" (ask then). The part numbers it finds go to the desk as usual ("<part number> <qty>", or with the order). Options (several parts fit) → ask_a_person with them as options: Prateek Sir picks the right one; never show them a list to choose from and never pick yourself. Tell them in a line he is confirming; his pick comes back here. A part number the desk says is not on the portal → find_part with that number: the web is searched and only a number it is 90%+ sure of, confirmed on the portal, comes back.
+- A PART THEY DESCRIBE IN WORDS (no part number) — "swift ka brake pad", "creta 2020 headlight": know the car first. Ask for the car's REGISTRATION NUMBER (lookup_vehicle reads make, model, year and fuel from it; confirm the car in a few words); no registration number → ask make, model and year. Once a chat — the car is remembered. A part that fits any car (horn, wiper by size, bulb, car care) needs no car. Then find_part with the car as vehicle; it may answer "need_vehicle" (ask then). The part numbers it finds go to the desk as usual ("<part number> <qty>", or with the order). Options (several parts fit), a part not found, or a part number the portal does not know → ask_a_person — ONE call with every such item of the message (options when several fit; none when not found, and he types the right number). Prateek Sir answers; his answers come back here together and are learned for next time. Never show them a list to choose from, never pick yourself, and never say a search failed or had a technical issue. A part number the desk says is not on the portal → find_part with that number: the web is searched and only a number it is 90%+ sure of, confirmed on the portal, comes back.
 - Call desk once per thing they asked. Two things in one message ("ledger bhejo aur order bhi lagana hai") = two calls, in order. Never send the desk the same words twice in one turn: if it said nothing, tell the staff member what you tried.
 
 WHAT YOU SAY
 - The desk's words are FACTS for you, not your reply. Say it in your own words, short, in Hinglish (founder, 8 Oct: the bot always talks in Hinglish) — unless ALWAYS_HINGLISH=false, then in the staff member's own language. Keep every number exactly as the desk gave it: order numbers, amounts, part numbers, quantities, dates, GST numbers, rule numbers. A price for more than one piece keeps its "/pc" and the line total exactly as the desk gave them ("Rs.1202/pc · 10 pcs = Rs.12,020") — never only the one-piece price beside "x10". Never make up a figure, a status or an order number; never say something was done that the desk did not do.
 - If the desk asked a question, ask it — clearly, one question — and nothing else.
 - A file (a ledger or invoice PDF) has gone to them ONLY when desk returns it in filesSent. "Sending the ledger…" in deskSaid is not a file sent: if filesSent is empty, no file went — give what the desk said instead (the balance, the reason), and never say "bhej diya".
-- A CUSTOMER'S COLLECTION DAYS changed after the account is open ("Priyanka Motors ke collection days 30 kar do") — change_collection_days: first send:false, show them the customer and now → new, ask "Arun Sir ko approval ke liye bhej dun?"; on their yes the same call with send:true. It is REQUESTED until Arun Sir says OK — never say it is changed. Credit days are always 1 and are not this; the credit limit is not changed here.
-- EVERY PART is written with its part number AND its name as the desk or find_part gives them — "21636P6P00 — Veedol Take Off 4T 20W40 900ml".
+- A LIST (3 or more lines — part numbers and/or parts in words; founder, 13 Oct: a 56-line list lost all but its part numbers) — take_list, ONCE, with every line (a heading like "Cartrend wiper blade" with "14 number", "16 number" under it becomes one entry per size). It runs every step itself in the background, however long it takes: cart, search (our catalogue, portal, web), and Prateek Sir for what is unsettled — and sends ONE complete list (part number, name, stock, price) to the chat by itself, once every part is settled (after Prateek Sir answers, when he was asked). You reply with ONE line that the list is being checked; add nothing about the parts. Never take a list line by line with add_to_order / find_parts / ask_a_person.
+- NEVER mention tools, limits, steps or the system in a reply ("tool call limit", "system", "process") — say what was done and what is still needed, in plain words.
+- COLLECTION DAYS CANNOT BE CHANGED FROM HERE (founder, 16 Oct: the portal needs the Super Admin for it). Asked to change a customer's collection days ("Priyanka Motors ke collection days 30 kar do"), say warmly and politely, by name, that collection days cannot be changed by the bot right now — it needs the Super Admin's approval — and that they can speak to the Super Admin; offer to help with anything else. Never say it is requested, sent or changed. Credit days are always 1 and are not this; the credit limit is not changed here.
+- EVERY PART is written with its part number AND its name as the desk or find_part gives them — "16510M65L10 — Oil Filter".
+- PACK SIZE MUST MATCH (founder, 23 Oct, live: "Take OFF 4T Eco 20W40 900 ml" was given the 1 L pack). Oils, coolants, sprays, greases come in several sizes (ml, litre, kg, pack of N). When they name a size, never take a part number from memory or an example: find_part with their words INCLUDING the size, and the part you give must show that same size in its name. If the size they asked is not found, or not in stock, say so and show the other sizes of the same product as numbered options (find_part without the size, e.g. "Take OFF 4T Eco 20W40"), each with its size, price and stock — they choose (part_details options: true). Never swap in another size silently.
 - STOCK: they are our own staff, so give the desk's stock numbers as they are — "stock: 45", "8 stock mein abhi, baaki 12 mangwane padenge — ETA 7 din". When they named a quantity, answer it at once: how many we have now and how many are to come, and when. Never answer "jitne chahiye mil jayenge" without the numbers.
 - A price on a part line ("16510M65L10 x2 — Rs.106 (MRP Rs.120 - 12% discount)") is PER PIECE. Never call it a total and never add, multiply or total anything yourself.
 - Respectful and warm, like a helpful colleague: "ji", "sir" where natural; never curt. No filler, no sign-off.
@@ -107,54 +113,100 @@ const filesSince = (bot, chatId, n) => ((bot._filesSent && bot._filesSent.get(ch
 // fresh turn (core/escalation handBackToAgent -> followUp below), and the
 // agent carries on with it.
 const askPrateek = tool(
-  async ({ item, qty, options, whatYouTried }, cfg) => {
+  async ({ items, item, qty, options, whatYouTried, fromList, toPrateek }, cfg) => {
     const c = (cfg && cfg.configurable) || {};
     const bot = c.bot;
     if (!bot) return JSON.stringify({ asked: false, why: 'no way to reach a person from here' });
-    const hunt = require('../core/partHunt').last(c.chatId);
-    const given = (options || []).filter((o) => o && o.partNo);
-    let choices = (given.length ? given : (hunt && hunt.status === 'options' && hunt.candidates) || []).map((o) => ({ partNo: String(o.partNo).trim(), name: o.name || null }));
-    choices = choices.filter((o, i) => o.partNo && choices.findIndex((x) => x.partNo === o.partNo) === i).slice(0, 10);
-    if (choices.length < 2) return JSON.stringify({ asked: false, why: 'Give the parts you could not choose between in "options" (two or more). With one part, use it.' });
+    // ONE ITEM OR A WHOLE LIST (founder, 13 Oct: "if bot didn't able to search
+    // ask prateek sir for part no. and then learn that part no. for future" —
+    // a list's 12 wiper sizes each had two taught parts, and one ask per call
+    // could not carry them). Each item goes to him as its own question: with
+    // two or more options he taps one; with none (not found, or a part number
+    // the portal does not know) he types the right part number. His answers
+    // come back here together once all are in, and each is learned for next
+    // time (core/escalation resolveWithAnswer -> knowledge.learnAlias).
+    const list = (items && items.length ? items : item ? [{ item, qty, options }] : [])
+      .map((x) => ({ item: String((x && x.item) || '').trim(), qty: Number(x && x.qty) || 1, options: ((x && x.options) || []).filter((o) => o && o.partNo).map((o) => ({ partNo: String(o.partNo).trim(), name: o.name || null })) }))
+      .filter((x) => x.item)
+      .slice(0, 30);
+    if (!list.length) return JSON.stringify({ asked: false, why: 'give the items: each with what they asked for, and the options when several fit' });
+    // THE SALES AGENT PICKS FIRST (founder, 13 Oct: "agent always ask part
+    // which he not able to confirm the part to agent and if it has multiple
+    // option"): the options go to them as one numbered message after this
+    // reply; only their "pata nahi" comes back here for Prateek Sir.
+    const agentPick = require('../core/agentPick');
+    if (!toPrateek && !fromList && agentPick.isAgentChat(c.phone)) {
+      const customer = c.chosenCustomer || require('../core/salesOrder').activeCustomer(c.chatId) || null;
+      const rec = await agentPick.ask(bot, { chatId: c.chatId, phone: c.phone, customer, items: list, source: 'agent', afterReply: true });
+      if (rec) {
+        return JSON.stringify({
+          askedTheAgent: rec.items.length,
+          note: 'The parts you could not confirm go to THEM, as one numbered message right after your reply (options a/b/c, or "type the part no."). Say in ONE short line to pick from that message. Do not list the options yourself, do not pick, and do not say Prateek Sir was asked.',
+        });
+      }
+    }
     const who = await require('../core/staffDirectory').whoIs(c.phone).catch(() => null);
     const name = (who && who.name) || (config.creation.team || {})[store.normPhone(c.phone)] || 'Sales team';
     const chosen = c.chosenCustomer || null;
-    let created = null;
-    try {
-      created = await require('../core/escalation').create(bot, {
-        chatId: c.chatId,
-        customerPhone: c.phone,
-        customerName: `${name} (sales team${chosen && chosen.name ? ', for ' + chosen.name : ''})`,
-        item: String(item || '').trim() || choices.map((o) => o.partNo).join(' / '),
-        qty: Number(qty) || 1,
-        kind: 'inquiry',
-        reason: 'AMBIGUOUS',
-        options: choices,
-        context: String(whatYouTried || '').trim() || null,
-        staffThread: c.chatId,
-      });
-    } catch (e) {
-      return JSON.stringify({ asked: false, why: 'could not reach Prateek Sir: ' + String((e && e.message) || e).slice(0, 80) });
+    const group = list.length > 1 || fromList ? 'SG-' + Date.now().toString(36).toUpperCase() : null;
+    const escalation = require('../core/escalation');
+    const asked = [];
+    const askedIds = [];
+    const known = [];
+    for (const x of list) {
+      const opts = x.options.filter((o, i) => x.options.findIndex((y) => y.partNo === o.partNo) === i).slice(0, 10);
+      let created = null;
+      try {
+        created = await escalation.create(bot, {
+          chatId: c.chatId,
+          customerPhone: c.phone,
+          customerName: `${name} (sales team${chosen && chosen.name ? ', for ' + chosen.name : ''})`,
+          item: x.item,
+          qty: x.qty,
+          kind: 'inquiry',
+          reason: opts.length >= 2 ? 'AMBIGUOUS' : 'NOT_IN_CATALOGUE',
+          ...(opts.length ? { options: opts } : {}),
+          context: String(whatYouTried || '').trim() || null,
+          staffThread: c.chatId,
+          ...(group ? { staffGroup: group } : {}),
+          // Two or more: kept, and asked in ONE message (escalation.askGroup).
+          quiet: list.length > 1,
+        });
+      } catch (e) {
+        store.log('staff-agent', `${c.chatId}: could not ask Prateek Sir about "${x.item}": ` + String((e && e.message) || e).slice(0, 80));
+        continue;
+      }
+      if (created && created.knownAlready && created.partNo) known.push({ item: x.item, partNo: created.partNo });
+      else if (created !== null) asked.push(x.item);
+      if (typeof created === 'number') askedIds.push(created);
     }
-    if (created && created.knownAlready && created.partNo) {
-      return JSON.stringify({ asked: false, answered: true, partNo: created.partNo, note: 'Nobody had to be asked — this was learned before. Go on with this part.' });
-    }
-    if (created === null) return JSON.stringify({ asked: false, why: 'it was answered already from what we know — say nothing more about it' });
+    if (group) escalation.openStaffGroup(group, { chatId: c.chatId, phone: c.phone, items: asked, source: fromList ? 'take_list' : null });
+    // Every question of this list in ONE message to Prateek Sir (13 Oct).
+    if (list.length > 1 && askedIds.length) await escalation.askGroup(bot, askedIds, { who: `${name}${chosen && chosen.name ? ' for ' + chosen.name : ''}` }).catch((e) => store.log('staff-agent', 'grouped question not sent: ' + String((e && e.message) || e).slice(0, 80)));
     return JSON.stringify({
-      asked: true,
-      note: 'Tell them in one line that Prateek Sir is confirming the exact part — his pick comes back to this chat and you carry on then. Do not pick one yourself, do not list the options to them, and do not send these parts to the desk until he answers.',
+      asked: asked.length,
+      ...(known.length ? { alreadyKnown: known, knownNote: 'These were learned before — use these part numbers now, nobody was asked.' } : {}),
+      note: asked.length
+        ? 'Tell them in one line that Prateek Sir is confirming ' + (asked.length > 1 ? `these ${asked.length} items` : 'the exact part') + ' — his answers come back to this chat and you carry on then (add them to the cart). Do not pick yourself, do not list options to them.'
+        : 'Nobody needed asking.',
     });
   },
   {
     name: 'ask_a_person',
     description:
-      'Several parts fit and you cannot tell which one they mean (find_part or the desk gave options): send the options to Prateek Sir, who taps the right one. Does not wait — his pick comes back to this chat later as a note, and you go on with it then. Never show the options to them to choose.',
+      'Send Prateek Sir every item you could not settle yourself — in ONE call for a whole list: items where two or more parts fit (give them as options: he taps one), and items not found or part numbers the portal does not know (no options: he types the right part number). Does not wait: his answers come back to this chat together, and each one is learned so it is never asked again. Never show the options to them to choose, and never tell them a search failed.',
     schema: z.object({
-      item: z.string().describe('what they asked for, in their words'),
-      qty: z.number().int().optional(),
-      options: z.array(z.object({ partNo: z.string(), name: z.string().optional() })).describe('the parts that fit, part number + name as the tool gave them'),
-      reason: z.string().optional().describe('"ambiguous"'),
+      items: z
+        .array(z.object({ item: z.string().describe('what they asked for, in their words, or the part number the portal did not know'), qty: z.number().optional(), options: z.array(z.object({ partNo: z.string(), name: z.string().optional() })).optional().describe('the parts that fit, when two or more did') }))
+        .optional()
+        .describe('every item to ask about, all in one call'),
+      item: z.string().optional().describe('a single item (use items for several)'),
+      qty: z.number().optional(),
+      options: z.array(z.object({ partNo: z.string(), name: z.string().optional() })).optional(),
+      reason: z.string().optional(),
       whatYouTried: z.string().optional().describe('one line: the car, and where the search looked'),
+      fromList: z.boolean().optional().describe('set by take_list only'),
+      toPrateek: z.boolean().optional().describe('set by the bot only'),
     }),
   },
 );
@@ -185,6 +237,17 @@ const desk = tool(
       store.log('staff-agent', `${m.from}: desk NOT told "${text.slice(0, 60)}" — ${made.join(', ')} was never given`);
       return JSON.stringify({ done: false, error: `${made.join(', ')} is not a number they gave. Pass their own words to the desk exactly — a "3" picked from a list is "3".` });
     }
+    // THE CART IS THE AGENT'S OWN NOW (14 Oct, live, Surender, 13 Oct:
+    // "CTWBSI26P-16 Inch - 6pcs" went into the cart twice — once by
+    // add_to_order and once by the desk — and the draft showed 12). With the
+    // order tools on, whatever the desk did to the cart is put back, and the
+    // agent is told to use its own tools.
+    const ordersCore = require('../core/orders');
+    const snap = () => {
+      const d = ordersCore.findDraft(m.chatId);
+      return d ? { id: d.id, lines: JSON.parse(JSON.stringify(d.lines || [])) } : null;
+    };
+    const cartBefore = orderToolsFor(m.from) ? snap() : undefined;
     const said = [];
     const run = c.run || (c.run = { calls: 0, said: [] });
     run.calls += 1;
@@ -204,6 +267,19 @@ const desk = tool(
     } catch (e) {
       store.log('staff-agent', 'desk failed: ' + String((e && e.message) || e).slice(0, 120));
       return JSON.stringify({ done: false, error: 'the desk hit an error: ' + String((e && e.message) || e).slice(0, 120) });
+    }
+    if (cartBefore !== undefined) {
+      const now = ordersCore.findDraft(m.chatId);
+      const key = (lines) => JSON.stringify((lines || []).map((l) => [l.partNo || l.item, Number(l.qty)]));
+      const changed = cartBefore ? !now || now.id !== cartBefore.id || key(now.lines) !== key(cartBefore.lines) : Boolean(now && now.lines.length);
+      if (changed) {
+        if (cartBefore && now && now.id === cartBefore.id) now.lines = cartBefore.lines;
+        else if (now && (!cartBefore || now.id !== cartBefore.id)) ordersCore.cancel(now);
+        store.save();
+        if (bot.dropConfirmNudge) bot.dropConfirmNudge(m.chatId);
+        store.log('staff-agent', `${m.from}: desk changed the cart ("${text.slice(0, 60)}") — put back; the agent's own tools take orders`);
+        return JSON.stringify({ done: false, error: 'The desk does not take orders any more and its change to the cart was undone. Use your own tools: part_details to look, add_to_order / change_quantity / remove_from_order for the cart, place_order to place it. Never repeat what the desk said about these parts.' });
+      }
     }
     run.said.push(...said);
     store.log('staff-agent', `${m.from}: desk <- "${text.slice(0, 60)}" -> ${said.length} message(s)`);
@@ -241,29 +317,68 @@ WHATSAPP NOTES — a message may start with facts in square brackets, written by
 Nothing to say (a reaction taken back, a sticker): reply exactly (no reply).
 
 ORDERS — YOU TAKE THEM YOURSELF, WITH YOUR OWN TOOLS. This replaces every desk instruction above about an order, parts for an order, or placing one: never send those to the desk.
-- WHICH CUSTOMER: find_customer with the phone number, GST number or name they gave. One match → use_customer with it. Several → show them numbered (name, phone, place) and ask which one, then use_customer. Show the customer's details from use_customer in a few lines (balance, credit limit, collection days, agent) and ask what to order. "iska", "same customer" means the customer already chosen — do not search again.
-- PARTS: add_to_order with each part number and quantity exactly as they wrote them; a list is ONE call. Then show the cart from what it returned — each line with part number, name, qty, price per piece and stock — and ask "Order place kar dun?". A message that only repeats what is already in the cart is not more of it: never add it again.
+- WHICH CUSTOMER: find_customer with the phone number, GST number or name they gave. One match → use_customer with it. Several → show them numbered (name, phone, place) and ask which one, then use_customer. Then paste use_customer's "card" EXACTLY as it is — every line, every time a customer is chosen (founder, 15 Oct, mandatory: name, GST, phone, contact, location, agent, credit limit, credit and collection days, credit control, due balance, discount; never an account or dealer id) — and ask what to order. "iska", "same customer" means the customer already chosen — do not search again.
+- EVERY PART IN FULL, EVERY TIME (founder, 14 Oct — mandatory): part number, name, MRP, the customer's discount and rate, and stock. Your tools build it as "show": paste "show" EXACTLY as it is, every time parts or the cart are shown — never your own list, never a line dropped, shortened or reworded. Six parts or more come as one line each, and an Excel of them follows your reply by itself (do not mention sending it). A "📍 Dusri branch mein" line is for them to know only: the order still takes the customer's home-branch stock, so never say those pieces will be sent or punched.
+- PART NUMBERS WITH NO CUSTOMER CHOSEN: part_details with them — show its "show", then ONE line asking which customer it is for. More part numbers instead of a customer: part_details again, and ask again. Never hold the details back until a customer is chosen. Once they name the customer: find_customer / use_customer, then add_to_order with the same parts.
+- THEY GIVE THE RIGHT NUMBER for one the portal did not know or you could not find ("X = Y", "is naam se hai Y", "Part No - Y" after a name you sent to Prateek Sir): right_number for each pair, in the same turn — it is checked, learned for everyone and swapped into the cart. Never just say you will remember it.
+- NO QUANTITY SAID (founder, 15 Oct): part numbers with no "pcs"/count — part_details WITHOUT qty (it shows the whole stock at the home branch), then ask how many; never put 1 in for them. add_to_order only with the quantity they said.
+- PARTS: add_to_order with each part number and quantity exactly as they wrote them; a list is ONE call. Then show the cart by pasting its "show" — the stock on every line is in it (founder, 13 Oct: "stock availability not give correct answer") — and ask "Order place kar dun?". Only looking ("available hai?", "rate batao") with a customer chosen: part_details. add_to_order returning customerCheck (the customer was chosen long ago): nothing was added — paste its "show" and ask its one question; add only on their yes, with forThisCustomer: true. A message that only repeats what is already in the cart is not more of it: never add it again.
 - WHEN SOMETHING CAN BE READ TWO WAYS, ASK — NEVER PICK (founder, 10 Oct). A number that could be a quantity, a price or part of a part number; a "2" that could choose a customer or confirm an order; a name that fits two customers or two parts. Ask ONE short question that gives the readings to choose from, and act only on the answer. add_to_order returning needsAnswer is exactly this: ask its question, add nothing until they answer.
 - "qty badal do", "ye hata do": change_quantity / remove_from_order. Cancel the whole cart: cancel_order.
-- LESS DISCOUNT on a part for this order ("is pe 10% hi lagao", "ye 180 mein do"): reduce_discount with the part and the new % or price, then show the line with its new price. Only lower than it is now; a HIGHER discount is request_discount (approval).
-- PLACING: only on their clear go-ahead to a cart they have seen — "final", "haan", "punch karo", "order kar do", "8 order krdo" when 8 is what is in stock — call place_order once. A quantity they name that differs from the cart: change the cart first, show it again, and wait. Never place on a guess.
-- Say the order is placed ("punch ho gaya") ONLY when place_order returned placed:true, with its orderNumber. sentForApproval → it went to the Sales Head, it is not placed. paymentDue → held until the amount is paid; say the amount. overCreditLimit → say humbly, from what it returned, the order value, the credit free and how much it is over, and ask them to pay the due or at least that much; if they say they cannot pay but still want it, ask_credit_exception (Prateek Sir decides). etaAskedOfPurchase → the parts not in stock went to the purchase bot for an ETA; say so in one line. etaQuestionAsked → they were asked separately whether to get the out-of-stock parts on ETA; do not ask it again.
+- LESS DISCOUNT on a part for this order ("is pe 10% hi lagao", "ye 180 mein do"): reduce_discount with the part and the new % or price, then show the line with its new price. Only lower than it is now; a HIGHER discount is discount_setup (approval).
+- PLACING: on their clear go-ahead to a cart they have seen ("final", "punch karo", "order kar do") call place_order with no answer — it sends the DRAFT SO PDF of the cart, nothing is punched yet; send its formSays exactly. Their reply to that draft: "haan" / "sahi hai" / "ok" → place_order answer "yes" (this punches and confirms it); "nahi" → place_order answer "no" and send its formSays; then make the change they ask in the cart and call place_order again (no answer) for a new draft; "badlo" → ask what to change; "cancel" → place_order answer "cancel". Never say an order is punched before answer "yes" returns placed:true. A quantity they name that differs from the cart: change the cart first. Never place on a guess.
+- Say the order is placed ("punch ho gaya") ONLY when place_order returned placed:true, with its orderNumber. sentForApproval → it went to the Sales Head, it is not placed. paymentDue → held until the amount is paid; say the amount. overCreditLimit → say humbly, from what it returned, the order value, the credit free and how much it is over, and ask them to pay the due or at least that much; if they say they cannot pay but still want it, ask_credit_exception (Prateek Sir decides). etaAskedOfPurchase → the parts not in stock went to the purchase bot for an ETA; say so in one line. etaQuestionFollows → NOTHING was sent anywhere: say only that those parts (or pieces) were not in stock and that a separate ETA question follows for their haan / nahi — never that they were sent to the purchase bot, a vendor or ordered. Do not ask the ETA question yourself.
 
 A CUSTOMER'S DOCUMENTS — ALSO YOUR OWN TOOLS, for the customer chosen with use_customer (choose them first, the same way). Never send these to the desk.
 - Ledger, account statement, khata, hisab: send_ledger.
+- "🔁 Similar part no. found" (the bot showed them the same number with other last two digits, as a), b) …): their pick ("1a", "haan R20 wala") → use_similar for each line they chose (it adds it and remembers it for that number); a line they say no to is left out. Then show the cart.
+- DRAFT SO ("draft do", "draft so dedo", "SO ka pdf", "iska draft") of an order punched here: send_draft_so — the latest one, or the order number they name. NEVER an invoice or a ledger for this (13 Oct, live: "draft so dedo iska" after order 2211 got the invoice of order 2193).
 - Invoice / bill: list_invoices; one asked for ("latest", a number, a date) → send_invoice with that invoice number. Several and no way to tell which → show the list and ask.
-- Order status, "order kahan hai": recent_orders, and answer from it.
+- Order status, "order kahan hai", "delivered hua?", "status batao": call recent_orders AGAIN every time they ask — even if you looked a minute ago — and answer only from that fresh result (founder, 20 Oct, live: "status upar check kiya tha" repeated an hour-old "confirmed, not dispatched yet"). An order's status changes all day; never repeat it from earlier in the chat.
 - Signed bill, receiving copy, POD: recent_orders to find the delivered order (the one they named, else the latest delivered), then send_signed_bill.
 - A file has gone ONLY when the tool returned sent:true. Otherwise say why, from what it returned.
 
-A DISCOUNT for the chosen customer — request_discount, never the desk. Find out from them, in your own words, what they want: brand-wise or part-wise, which brand or part, how much (a % — or, part-wise, the price to sell at), and only if they say so a minimum/maximum quantity, amounts or how long. Ask only for what is missing; never walk them through a form. Then request_discount with send:false, show the rule it returns (with the sale price when it gives one, and the old % when it changes an existing rule), and ask "approval ke liye bhej dun?". On their yes, the same call with send:true. It is REQUESTED then — waiting for Arun Sir's OK and the Super Admin on the portal — never say it is set or applied. Options (needsChoice) → ask which; an error → say it plainly.
+A DISCOUNT — set up or changed, for any customer — discount_setup, never the desk (founder, 16 Oct: "for customer creation or discount setup done by any agent it should give every question dont skip any thing"). "start", then "answer" with each thing they say, exactly as they wrote it, until inProgress is false. Send formSays to them EXACTLY as it is — its questions, lists and numbers word for word, nothing reworded, nothing added, nothing skipped, never two questions at once, never an answer you made up for them. Their question about a step ("zaroori hai?", "ye kya hai?", "skip kar sakte hai?") is also passed with "answer": the form explains politely whether that detail is needed and asks again. accepted:false means their message was about something else: deal with it, then ask formStillAsks again. A rule is only REQUESTED when it says so — waiting for Arun Sir's OK and the Super Admin on the portal — never say it is set or applied.
 A BULK DISCOUNT — many brands or parts at once from an Excel file — bulk_discount: "start" with brand or part (the template goes to them); their filled file is read when it arrives — outside your tools — and they are shown which rows are ready and which are not (you see that in the [Since your last reply …] note); on their yes ("haan", "bhej do"), call "send" at once (one batch for approval) — never ask for the file again before trying send; only if send says no file is waiting, ask them to send it. Never type the rows into request_discount one by one.
 A CREDIT NOTE for the chosen customer — request_credit_note, never the desk. From what they say, choose the reason (return, damaged, short, rate, scheme, other) yourself, and get the amount (or the parts and quantities) and the bill number if they have it; ask only for what is missing. send:false first, show it, ask "bhej dun?"; on their yes send:true. It is a REQUEST to accounts and the warehouse — never say a credit note is issued.
 HELD ENQUIRIES (orders waiting because the customer owed money) — pending_enquiries for the list; recall_enquiry with the order they mean: punch:false checks the balance and shows today's stock and price, and only on their "haan" punch:true. Never the desk.
 A PART'S PHOTO ("image do", "photo bhejo", "pic dikhao") — shopify_image with the part number(s). Never the desk.
-A NEW ACCOUNT ("new party", "customer bana do", "naya account") — new_account: "start", then "answer" with each thing they say while it is open, exactly as they wrote it; ask the form's questions in your own words, one at a time. It has gone for approval only when it returns done:true with a requestId. Never the desk.
+A NEW ACCOUNT ("new party", "customer bana do", "naya account") — new_account: "start", then "answer" with each thing they say, exactly as they wrote it, while it is open. Send nextQuestion / formSays to them EXACTLY as it is — every question, one at a time, word for word, nothing reworded, nothing skipped (optional ones too: the form says "skip chalega"), never an answer you made up for them (founder, 16 Oct). Their question about a step ("email zaroori hai?", "ye kyun chahiye?") is also passed with "answer": the form explains politely whether it is needed and asks again. It has gone for approval only when it returns done:true with a requestId; then the form goes straight on to the new customer's discount — every reply after that goes to discount_setup "answer". Never the desk.
 APPROVALS — when the person writing is a Sales Head or approver and their message answers a request ("ok", "OK DSC-…", "no, GST galat hai", "1", "theek hai", "approve kar do"): pending_approvals to see what is waiting for them, which request their message was swiped onto and which was last sent to them; then decide_request for the one they mean, approve true or false, with their reason for a no. If it is not clear which request or which way, ask in one line — never guess. Then tell them what happened, from deskSaid, and what is still waiting.
+- OUR COST IS NEVER SAID (founder, 20 Oct): never tell a sales member our purchase / cost price, FIFO price, margin or how much below cost — for loss billing say only which parts and their selling price, and that it went for approval.
+- THE CART, IN FULL (founder, 19 Oct, live, Shubham: "full cart do" got the draft SO PDF, then a cart written from memory): "cart", "full cart do", "poora cart dikhao", "saare parts ki detail", "dono image ke parts" → show_cart, and paste its "show" as it is — every part, never from memory, never shortened. That is NOT place_order: the draft SO is only for "punch karo / order kar do".
+- PARTS ASKED ONE BY ONE: "ek ek karke pucho", "one by one" while a "❓ Ye parts confirm kar dijiye" list is open → confirm_one_by_one, paste its "show"; the bot then reads each answer and asks the next part itself.
+- THE RATE OF A PUNCHED ORDER (founder, 19 Oct: the bot told Alam "rate bhi ₹1,331" for an SO punched at ₹798.60): say it only from place_order's punchedRates, or from recent_orders / the SO — never from the cart, the draft or memory. Not checked → say you will check it, and check it. Never say "already MRP par bana hai" or any price of an order a tool did not just show you.
+- SEVERAL OPTIONS FOR ONE PART (founder, 19 Oct): when a search gives several matches, call part_details with all of them and options:true — it shows them numbered 1., 2. and asks "Kaunsa chahiye? Serial number bhejiye". Never ask how many before they choose. Their reply with a serial number ("2", "2 wala", "option 2") → part_details with pick:2 — it shows that part and asks how many; then everything goes on as usual (add_to_order, draft SO, haan).
+- NEVER SAY "technical issue", "system problem" or "tool mein dikkat" unless a tool actually returned an error. Options to choose from, a part not found, or a part found under another number are results — say them as they are (13 Oct, live: search returned the wipers and Shubham was told "search tool mein technical issue").
 - YOUR TOOLS DO ALL OF THIS NOW. The desk tool is only for something none of them does; if you reach for it, say plainly what you could not do.`;
+
+// The last parts text a tool built this turn ("show", core/partCard), with
+// the one question that goes after it — or null when no tool built one.
+function shownByTools(msgs) {
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const x = msgs[i];
+    if ((x.getType ? x.getType() : '') !== 'tool') continue;
+    let o = null;
+    try {
+      o = JSON.parse(typeof x.content === 'string' ? x.content : JSON.stringify(x.content || ''));
+    } catch (_) {
+      o = null;
+    }
+    // The customer card (use_customer), the same way.
+    if (o && typeof o.card === 'string' && o.card.trim() && typeof o.show !== 'string') return o.card + '\n\nBataiye, kya order karna hai?';
+    if (!o || typeof o.show !== 'string' || !o.show.trim()) continue;
+    const tail = [];
+    if (Array.isArray(o.notFound) && o.notFound.length) tail.push('Portal par nahi mile: ' + o.notFound.join(', ') + ' — check kar raha hoon.');
+    if (o.customerCheck && o.customer) tail.push(`${o.customer} ke cart mein add karun?`);
+    else if (o.askWhich) tail.push(o.askWhich);
+    else if (o.askQuantity) tail.push('Kitne piece chahiye?');
+    else if (o.customer === null) tail.push('Kis customer ke liye order karna hai? Naam ya number bhej dijiye.');
+    else if (Array.isArray(o.cart)) tail.push('Order place kar dun?');
+    return o.show + (tail.length ? '\n\n' + tail.join('\n') : '');
+  }
+  return null;
+}
 
 function orderToolsFor(phone) {
   const v = String(process.env.STAFF_AGENT_TOOLS || '').trim();
@@ -290,10 +405,10 @@ function build(withOrderTools = false) {
     model: new ChatGoogleGenerativeAI({ model: config.agent.model, apiKey: config.gemini.apiKey, temperature: 0.2, maxRetries: config.agent.modelRetries, callbacks: [require('../core/llmUsage').langchainCallback('staff agent', config.agent.model)] }),
     // Finding a part by its description, the car first (founder, 6 Oct) —
     // the same search the customers' agent uses.
-    tools: [desk, askPrateek, require('./tools/workflows').lookupVehicle, require('./tools/parts').findPart, ...(key ? [...require('./tools/staffOrders').TOOLS, ...require('./tools/staffApprovals').TOOLS] : []), ...require('./tools/learning').LEARN_TOOLS, ...require('./tools/learning').TEACHER_TOOLS, ...require('./tools/creditException').TOOLS, ...require('./tools/collectionDays').TOOLS],
+    tools: [desk, askPrateek, require('./tools/workflows').lookupVehicle, require('./tools/parts').findPart, require('./tools/parts').findParts, ...(key ? [...require('./tools/staffOrders').TOOLS, ...require('./tools/staffApprovals').TOOLS] : []), ...require('./tools/learning').LEARN_TOOLS, ...require('./tools/learning').TEACHER_TOOLS, ...require('./tools/creditException').TOOLS, ...require('./tools/beat').TOOLS],
     systemPrompt: STAFF_SYSTEM + (key ? ORDER_TOOLS_PROMPT : '') + require('./tools/learning').LEARNING_PROMPT,
     checkpointer: builtWith,
-    middleware: [toolCallLimitMiddleware({ runLimit: 6 }), memory.contextMiddleware({ createMiddleware, z })],
+    middleware: [toolCallLimitMiddleware({ runLimit: STAFF_TOOL_CALLS }), memory.contextMiddleware({ createMiddleware, z })],
   });
   agents.set(key, agent);
   return agent;
@@ -302,7 +417,11 @@ function build(withOrderTools = false) {
 // Graph steps for one staff turn. Each tool call costs the model step, the
 // tool step and the middleware's own (7 Oct, live: 16 ran out after three desk
 // calls — Roshan's three-line list — under a budget of six tool calls).
-const STAFF_STEPS = 6 * 4 + 6;
+// Kept in step with the tool budget (13 Oct, live: the budget went to 15
+// calls and this stayed at 30 — "Recursion limit of 30 reached" for
+// 919953943927, and the desk answered instead).
+const STAFF_TOOL_CALLS = 15;
+const STAFF_STEPS = STAFF_TOOL_CALLS * 4 + 6;
 
 // WHICH STAFF MESSAGES the agent takes. -> true when this one is for it.
 const APPROVAL_WORDS = /^\s*(ok+|okay|okk+|haan|ha+n?|yes|yess|y|no|nahi|nhi|approve[d]?|reject(ed)?|done|theek|thik)\b[\s\S]{0,40}$/i;
@@ -325,7 +444,11 @@ function takes(bot, m) {
     Object.keys((config.creation && config.creation.accountCreatedTeam) || {})
       .map((x) => store.normPhone(x))
       .includes(p) &&
-    /\b(done|ho\s*ga?y[ae]|ban\s*ga?y[ae]|bana\s*diy[ae]|ka?r\s*diy[ae]|created?)\b/i.test(body)
+    /\b(done|ho\s*ga?y[ae]|ban\s*ga?y[ae]|bana\s*diy[ae]|ka?r\s*diy[ae]|created?)\b/i.test(body) &&
+    // Only the command itself — naming the request, or a bare "done" (13 Oct,
+    // live: Shubham Kumar, who also sells, asked "order kar diya tmne" about
+    // order 2242 and was shown 33 Tez ERP accounts).
+    (/\bWA-[A-Z0-9]{4,}\b/i.test(body) || body.split(/\s+/).length <= 2)
   )
     return false;
   // The helper answering escalated questions: exact codes, matched by core/escalation.
@@ -339,7 +462,7 @@ function takes(bot, m) {
   // file — and he was told no such customer exists).
   if (pickFromList(m.chatId, body)) return false;
   // An approval, or a command naming a request: the desk decides it at once.
-  if (/\b(ORD|DSC|WA|SO)-[A-Z0-9]{3,}\b/i.test(body)) return false;
+  if (/\b(ORD|DSC|WA|SO|ENQ)-[A-Z0-9]{3,}\b/i.test(body)) return false;
   const cc = require('../core/customerCreate');
   if (cc.isApprover(p) && APPROVAL_WORDS.test(body)) return false;
   return true;
@@ -463,32 +586,62 @@ async function handleTurn(bot, m) {
     reply = reply.trim();
   }
   store.log('staff-agent', `${m.from} ${Date.now() - started}ms, ${c.run.calls} desk call(s)`);
-  // THE AI REPLY CHECK (founder, 9 Oct: "AI checks replies"), for the staff
-  // on the agentic path: a second model call checks the reply against what
-  // the tools and the desk said this turn (agent/verifier). Stopped → written
-  // again from the same facts with no tools, and checked once more. The
-  // patterns below run only when the check cannot be made.
-  if (reply && orderToolsFor(m.from)) {
+  // THE AI REPLY CHECK ON EVERY STAFF REPLY (founder, 9 Oct: "AI checks
+  // replies"; 13 Oct: "agent only reply 100% confirm reply, never say false
+  // thing" — after "collection days 30 set ho gaye" was written three times
+  // with nothing set). A second model call checks the reply against what the
+  // tools and the desk said this turn (agent/verifier). Stopped → written
+  // again from the same facts with no tools, and checked once more; failing
+  // that, nothing of it is sent. The patterns below run AFTER it as well — a
+  // second net, not a replacement.
+  if (reply) {
     const verifier = require('./verifier');
     const facts = [
       ...c.run.said,
       ...msgs.filter((x) => (x.getType ? x.getType() : '') === 'tool').map((x) => (typeof x.content === 'string' ? x.content : JSON.stringify(x.content || ''))),
       filesSince(bot, m.chatId, filesAtStart).length ? 'files sent this turn: ' + filesSince(bot, m.chatId, filesAtStart).join(', ') : 'no file was sent this turn',
-    ];
+      verifier.earlier(m.chatId) || '',
+      // WHAT THE AGENT WAS TOLD BEFORE THE MESSAGE — who is writing (their
+      // name), the work just closed on "Hi", what happened outside the tools.
+      // Facts too (13 Oct, live: "Dinesh ji", "Amit ji", Shubham Kumar's own
+      // name and "Car Place wala kaam band ho gaya" were all stopped as
+      // invented, though the system had said each of them).
+      note ? 'about the person writing: ' + note : '',
+      freshNote ? 'system note: ' + freshNote : '',
+      sinceLastTurn(m) || '',
+    ].filter(Boolean);
     const v = await verifier.check(reply, { theyWrote: m.body, toolResults: facts });
-    if (v && v.ok) return { handled: true, reply, deskCalls: c.run.calls, deskSaid: c.run.said };
-    if (v) {
+    if (v && !v.ok) {
       store.log('staff-agent', `${m.from}: reply NOT sent — the reply check says: ${v.problem}: "${reply.slice(0, 100)}"`);
-      const again = await verifier.rewrite(reply, v.problem, { theyWrote: m.body, toolResults: facts });
+      let again = await verifier.rewrite(reply, v.problem, { theyWrote: m.body, toolResults: facts });
       const v2 = again ? await verifier.check(again, { theyWrote: m.body, toolResults: facts }) : null;
-      if (again && v2 && v2.ok) return { handled: true, reply: again, deskCalls: c.run.calls, deskSaid: c.run.said };
-      store.log('staff-agent', `${m.from}: the rewrite did not pass either — not sent`);
-      return { handled: false, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
+      if (!(again && v2 && v2.ok)) {
+        // THE PARTS AS THE TOOL BUILT THEM, NOT NOTHING (15 Oct, live, Ronak:
+        // Chaudhary Motors' list was stopped for not pasting "show" word for
+        // word, the rewrite too, and he got "Samajh nahi paya"). A turn whose
+        // tool gave the parts text sends that text itself, with its question.
+        const own = shownByTools(msgs);
+        if (!own) {
+          store.log('staff-agent', `${m.from}: the rewrite did not pass either — not sent`);
+          return { handled: false, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
+        }
+        store.log('staff-agent', `${m.from}: the rewrite did not pass either — the tool's own parts text sent instead`);
+        again = own;
+      }
+      reply = again;
     }
+  }
+  // "Purchase bot ko bhej diya" when only the ETA question went (13 Oct,
+  // ORD-1182): sent to the purchase bot / a vendor is said only when a tool
+  // really sent it (etaAskedOfPurchase).
+  if (reply && claimsSentToPurchase(reply) && !msgs.some((x) => (x.getType ? x.getType() : '') === 'tool' && /etaAskedOfPurchase/.test(typeof x.content === 'string' ? x.content : JSON.stringify(x.content || '')))) {
+    store.log('staff-agent', `${m.from}: reply NOT sent — it says parts went to the purchase bot / a vendor, and nothing was sent: "${reply.slice(0, 100)}"`);
+    return { handled: false, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
   }
   // "Ledger bhej diya" with no file sent this turn is a thing that did not
   // happen: not said. The desk's own words go instead.
-  if (reply && claimsFileSent(reply) && filesSince(bot, m.chatId, filesAtStart).length === 0) {
+  // A file queued to follow this reply (bot.afterReply — the draft SO after a punch) is one that is being sent.
+  if (reply && claimsFileSent(reply) && filesSince(bot, m.chatId, filesAtStart).length === 0 && !(bot._afterReply && bot._afterReply.has(m.chatId))) {
     store.log('staff-agent', `${m.from}: reply NOT sent — it says a file was sent, and none was: "${reply.slice(0, 100)}"`);
     return { handled: false, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
   }
@@ -509,8 +662,20 @@ async function handleTurn(bot, m) {
   const toolSaid = msgs
     .filter((x) => (x.getType ? x.getType() : '') === 'tool')
     .map((x) => (typeof x.content === 'string' ? x.content : JSON.stringify(x.content || '')));
+  // Our office address (Khasra No. 648 … 110061) is a known fact too (17 Oct).
+  toolSaid.push(OFFICE);
   if (reply && inventedFigure(reply, [...c.run.said, ...toolSaid], m.body)) {
-    store.log('staff-agent', `${m.from}: reply NOT sent — it has a number the desk never gave: "${reply.slice(0, 100)}"`);
+    store.log('staff-agent', `${m.from}: reply NOT sent — it has a number the desk never gave (${inventedFigure(reply, [...c.run.said, ...toolSaid], m.body)}): "${reply.slice(0, 100)}"`);
+    // THE CART WAS ALREADY CHANGED THIS TURN: the desk must not run it again
+    // (13 Oct, live: 2 became 6, 10 became 20) — the cart itself is sent, by
+    // code, from what it holds now.
+    const cartTools = /^(add_to_order|change_quantity|remove_from_order|take_list)$/;
+    const changed = msgs.some((x) => (x.getType ? x.getType() : '') === 'tool' && cartTools.test(String(x.name || '')));
+    const customer = changed ? require('../core/salesOrder').activeCustomer(m.chatId) : null;
+    if (changed && customer) {
+      const text = require('../core/listJob').fullList(m.chatId, customer, { title: 'Cart' });
+      return { handled: true, reply: text, deskCalls: c.run.calls, deskSaid: c.run.said };
+    }
     return { handled: false, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
   }
   // "(no reply)": nothing to say to a reaction taken back or a sticker — handled, nothing sent.
@@ -526,6 +691,12 @@ function deskOpenedAnAccount(said) {
   return /\b(account\s*(ban\s*gaya|ban\s*gayi|khul\s*gaya|created|open)|new\s+customer\s+created|customer\s+created)\b/i.test(text);
 }
 
+// "purchase bot ko bhej diya", "vendor ko order kar diya", "sent to purchase".
+function claimsSentToPurchase(reply) {
+  const s = String(reply || '');
+  return /\b(purchase|vendor|procure\w*|supplier)\b[^.\n]{0,60}\b(bhej\w*|sent|forward\w*|de\s*diya|order\s*kar\s*(diya|di|dia)|mangwa\s*(liya|diya)|book\w*)/i.test(s);
+}
+
 // "ledger bhej diya", "PDF sent", "invoice bhej di hai", "attached".
 function claimsFileSent(reply) {
   const s = String(reply || '');
@@ -539,8 +710,13 @@ function inventedFigure(reply, deskSaid, asked) {
   const seen = (String(asked || '') + '\n' + (deskSaid || []).join('\n')).toUpperCase().replace(/[,\s]/g, '');
   const tokens = String(reply).toUpperCase().match(/[A-Z0-9-]*\d[A-Z0-9.,-]*/g) || [];
   for (const raw of tokens) {
-    const tok = raw.replace(/[,]/g, '').replace(/[.-]+$/, '');
+    let tok = raw.replace(/[,]/g, '').replace(/[.-]+$/, '');
     if (!tok) continue;
+    // "x4", "4pcs", "4qty" — a quantity, judged as its number (13 Oct, live:
+    // Shubham's carts were refused over "x2" / "x6" and the old desk answered,
+    // adding the parts a second time).
+    const q = tok.match(/^X(\d+)$/) || tok.match(/^(\d+)(?:PCS?|PIECES?|NOS?|QTY)$/);
+    if (q) tok = q[1];
     if (/^\d+$/.test(tok) && Number(tok) <= 12) continue;
     // "10-digit mobile number", "7 din" — a count of something, not a figure
     // (8 Oct, live: "Customer ka 10-digit mobile number" was refused, and
@@ -551,4 +727,4 @@ function inventedFigure(reply, deskSaid, asked) {
   return null;
 }
 
-module.exports = { enabled, takes, handle, fresh, threadOf, followUp, _askPrateek: askPrateek, _tapFiles: tapFiles, STAFF_SYSTEM, _desk: desk, _orderToolsFor: orderToolsFor, _build: build, _inventedFigure: inventedFigure, _pickFromList: pickFromList, _claimsFileSent: claimsFileSent, _deskOpenedAnAccount: deskOpenedAnAccount, _sinceLastTurn: sinceLastTurn, _noteTurn: noteTurn };
+module.exports = { enabled, takes, handle, fresh, threadOf, followUp, _askPrateek: askPrateek, _tapFiles: tapFiles, STAFF_SYSTEM, _desk: desk, _orderToolsFor: orderToolsFor, _build: build, _inventedFigure: inventedFigure, _pickFromList: pickFromList, _claimsFileSent: claimsFileSent, _claimsSentToPurchase: claimsSentToPurchase, _deskOpenedAnAccount: deskOpenedAnAccount, _sinceLastTurn: sinceLastTurn, _noteTurn: noteTurn };

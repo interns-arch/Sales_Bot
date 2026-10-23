@@ -145,12 +145,13 @@ async function alert(bot, info, facts, { phone, order, customerName }) {
       if (facts.flags.length) out.push('Flag: ' + facts.flags.join(', '));
     }
   } else {
-    out.push('⚠️ *Order could not be punched* - ' + who);
+    out.push('⚠️ *Order punch nahi hua* — ' + who);
     out.push('');
-    out.push(info.message);
+    // The reason in plain words (founder, 17 Oct); the raw one is in the log.
+    out.push('Wajah: ' + require('./portalWhy').plainWhy(info.message).hi + '.');
   }
   if (items) out.push('', items);
-  out.push('', 'The customer is waiting.');
+  out.push('', 'Customer wait kar raha hai.');
   const body = out.join('\n');
   let sent = 0;
   for (const n of recipients()) {
@@ -161,7 +162,7 @@ async function alert(bot, info, facts, { phone, order, customerName }) {
       store.log('punch', 'could not alert ' + n + ': ' + String((e && e.message) || e).slice(0, 100));
     }
   }
-  store.log('punch', info.kind + ' refusal for ' + who + ' - told ' + sent + ' admin(s)');
+  store.log('punch', info.kind + ' refusal for ' + who + ' - told ' + sent + ' admin(s): ' + String(info.message || '').slice(0, 300));
   return sent;
 }
 

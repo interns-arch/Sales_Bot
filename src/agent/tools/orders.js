@@ -41,9 +41,40 @@ function cartState(order) {
       partNo: l.partNo || l.item,
       name: availability.displayName(l),
       qty: l.qty,
-      status: l.source || 'unknown',
+      // The stock in plain words, as check_stock_and_price gives it — a
+      // cart of "2 pcs" with only 1 in stock says "partially available"
+      // (founder, 13 Oct: ORD-1182 was shown as 2 + 2 with 1 short).
+      ...require('./partFacts').stockOf(l, Number(l.qty) || 1),
       price: availability.priceOf(l).replace(/^\s*—\s*/, '') || null,
     })),
+    // THE CART AS IT IS SHOWN, EVERY TIME (founder, 14 Oct: part number,
+    // name, MRP, discount, stock — mandatory; core/partCard).
+    // WHOSE CART, said every time to our agents (15 Oct, live, Pratik Sales:
+    // "cart mein add kar diya" with no customer named — it was Vinod
+    // Automobile Reg's, chosen two days before).
+    show: (() => {
+      const staff = require('../../core/salesOrder').isSalesPerson(String(order.chatId || '').split('@')[0]);
+      const who = (order.portalCustomer && order.portalCustomer.name) || (order.customer && order.customer.name) || '';
+      const body = require('../../core/partCard').render(order.lines, require('../../core/lang').for(order.chatId), { staff });
+      return staff && who ? `🛒 *${who}* ka cart:\n\n${body}` : body;
+    })(),
+    showRule: 'List the cart by pasting "show" exactly as it is — every line, nothing reworded, dropped or added — then your question.',
+    // THE PORTAL DID NOT ANSWER for some parts (22 Oct, live, Ronak): said
+    // plainly, no order offered; the full cart follows by itself (cartRecheck).
+    ...(() => {
+      const n = orders.unchecked(order).length;
+      if (!n) return {};
+      try {
+        require('../../core/portalQueue').add({ kind: 'cartRecheck', key: 'cartRecheck:' + order.id, chatId: order.chatId, label: 'Cart', data: { orderId: order.id }, important: false });
+      } catch (_) {
+        /* the next look at the cart asks again anyway */
+      }
+      return {
+        portalNotAnswering: n,
+        formSays: orders.WAIT_TEXT(n, require('../../core/salesOrder').isSalesPerson(String(order.chatId || '').split('@')[0])),
+        nextStep: 'The Dealer Portal did not answer for ' + n + ' part(s): they have no name, MRP or stock yet. After "show", send formSays (in their language if they do not write Hinglish). Do NOT ask to place the order and do not call place_order / confirm_order now — the full cart comes to this chat by itself once the portal answers.',
+      };
+    })(),
     // No ready-made summary: the agent lists the cart itself, from these
     // lines, numbered the way the customer expects. It adds no total — a sum
     // it worked out is a figure no tool gave it.
@@ -51,11 +82,22 @@ function cartState(order) {
 }
 
 const showCart = tool(
-  async (_input, config) => cartState(draftFor(contextFrom(config), false)),
+  async (_input, config) => {
+    const ctxS = contextFrom(config);
+    const order = draftFor(ctxS, false);
+    // Parts the portal did not answer for are asked again first.
+    if (order) await orders.recheckUnchecked(order, ctxS.customer).catch(() => null);
+    // A LONG CART goes with its Excel too, every line (founder, 19 Oct: "when
+    // agent/customer ask for cart/full cart bot give all part cart").
+    const pc = require('../../core/partCard');
+    const cfgC = (config && config.configurable) || {};
+    if (order && order.lines.length > pc.BLOCKS_UP_TO && cfgC.bot && cfgC.chatId) pc.sheetAfterReply(cfgC.bot, cfgC.chatId, order.lines, `cart ${order.lines.length} parts`);
+    return cartState(order);
+  },
   {
     name: 'show_cart',
     description:
-      'Show what is currently in this customer\'s cart, with quantities and prices. Use when they ask what they have ordered, before confirming, or whenever you need to know what is already there before adding to it. Reads only — changes nothing.',
+      'Show EVERY part in this cart, with quantities, prices and stock — "cart dikhao", "full cart do", "poora cart", "saare parts ki detail", "dono image ke parts" — paste its "show" as it is. Reads only — changes nothing, sends no draft SO. Also when they ask what they have ordered, or before adding to it.',
     schema: z.object({}),
   },
 );
@@ -136,7 +178,8 @@ const addToOrder = tool(
     try {
       resolved = await availability.resolve(
         wanted.map((i) => ({ item: String(i.partNumber).trim(), qty: Number(i.qty) || 1 })),
-        ctx.customer,
+        // Our agents get the portal's pack numbers ("…5PK") matched by themselves (core/availability).
+        ctx.phone && require('../../core/salesOrder').isSalesPerson(ctx.phone) ? { ...ctx.customer, packVariants: true } : ctx.customer,
       );
     } catch (e) {
       store.log('agent', 'add to cart failed at the portal: ' + String((e && e.message) || e).slice(0, 80));
@@ -162,11 +205,18 @@ const addToOrder = tool(
     const order = draftFor(ctx, true);
     if (!order) return JSON.stringify({ error: 'no conversation to attach a cart to' });
     orders.addLines(order, resolved);
+    // Parts already in the cart the portal had not answered for: asked again too.
+    await orders.recheckUnchecked(order, ctx.customer).catch(() => null);
     try {
       const behavior = require('../../core/behavior');
       for (const i of wanted) behavior.tookPart(ctx.chatId, ctx.phone, i.partNumber);
     } catch (_) {
       /* a record, never a gate */
+    }
+    // A long list also goes as an Excel file, after the reply (core/partCard).
+    if (wanted.length > require('../../core/partCard').BLOCKS_UP_TO) {
+      const c = (config && config.configurable) || {};
+      require('../../core/partCard').sheetAfterReply(c.bot, ctx.chatId, order.lines, `${order.lines.length} parts`);
     }
     return cartState(order);
   },
@@ -218,9 +268,41 @@ const removeFromOrder = tool(
   },
 );
 
+// ---- THE ETA QUESTION FOR A CUSTOMER'S ORDER (founder, 13 Oct: "when
+// customer say confirm eta order then agent bot make advance order"; live,
+// 918130669783: two parts not in stock, "dono order ker do", "ker do" to the
+// advance order — and nothing was booked, because the ETA question was only
+// ever opened for staff orders). The same question staff get, sent right
+// after the reply; their yes opens the advance order (customerBot.
+// answerEtaConsent, or eta_offer "accept"). A staff place_order asks it itself.
+function notPunched(order) {
+  const real = (order.lines || []).filter((l) => l.source !== 'unidentified' && l.source !== 'unknown');
+  return {
+    skipped: real.filter((l) => !(Number(l.available) > 0)),
+    short: real.filter((l) => Number(l.available) > 0 && Number(l.available) < Number(l.qty)).map((l) => ({ partNo: l.partNo || l.item, item: l.item, asked: Number(l.qty), punched: Number(l.available) })),
+  };
+}
+async function askEta(config, order, left, so) {
+  const c = (config && config.configurable) || {};
+  if (c.staffPlace || !c.bot || !c.bot.offerEta) return {};
+  const asked = await c.bot.offerEta(order, left, so || null, { afterReply: true }).catch(() => null);
+  if (asked && asked.consentAsked) {
+    return {
+      etaQuestionFollows: {
+        parts: asked.lines.map((l) => `${l.partNo || l.item} x${l.qty}`),
+        note: 'A SEPARATE message right after your reply asks them whether to order these on ETA (haan / nahi). Say in a line that those parts are not in stock now and that question follows. Do not ask it yourself. When they say yes, call eta_offer "accept" — it opens the advance order. Nothing is ordered for them before that.',
+      },
+    };
+  }
+  if (asked && asked.viaPurchase) return { etaAskedOfPurchase: { parts: asked.ask.lines.length, note: 'the purchase team was asked when these come; the answer comes to this chat' } };
+  return {};
+}
+
 // ---- the slow punch's outcome, sent to the chat when it lands
 const SLOW = Symbol('slow');
 const SLOW_MS = Math.max(15000, Number(process.env.PUNCH_SLOW_MS) || 45000);
+// Portal refusals already sent to the admins: order|reason (once each).
+const refusalsTold = new Set();
 
 // The order on the portal made in the last few minutes for this customer, or
 // null: a punch that timed out may still have made it (12 Oct, live: 2160).
@@ -261,10 +343,57 @@ async function finishLate(bot, chatId, order, res, err, startedAt) {
   }
 }
 
+// A CUSTOMER'S OWN ORDER STUCK ON THEIR ACCOUNT (founder, 15 Oct: "customer
+// should only get to know about their pending payment and qr not the credit
+// limit or any loss billing or any type of msg if their is stucked"). Money
+// due: the order is held for it and the QR sent — the gentle reminder.
+// Nothing due: a final check, and nothing more.
+async function customerStuck(bot, order, ctxNow) {
+  const hold = bot && bot.holdForPayment && ctxNow.customer && ctxNow.customer.buyerId ? await bot.holdForPayment(order, ctxNow.customer, { force: true }).catch(() => null) : null;
+  if (hold && hold.due) {
+    return JSON.stringify({
+      placed: false,
+      paymentDue: true,
+      amountDue: 'Rs.' + hold.due,
+      paymentRequest: hold.req.id,
+      qrSent: hold.qrSent,
+      why: 'Their previous balance is not settled. Give them a GENTLE, warm reminder in their language - thank them for the order first, then say politely that ' + ('Rs.' + hold.due) + ' from earlier is still pending on their account, and that the new order is kept ready and goes ahead the moment the payment is received' + (hold.qrSent ? '; the payment QR has been sent to them just now' : '; our team will share how to pay') + '. NOTHING else — never the credit limit, credit days, the portal, loss or any other reason. When they say they have paid, call payment_done. It is NOT placed yet.',
+    });
+  }
+  return JSON.stringify({ placed: false, pendingFinalCheck: true, requestId: order.id, why: 'The order is received and goes through one final check by our team before it is placed; the order number comes as soon as it is placed. Thank them warmly and say exactly that. NEVER mention credit, limit, the portal, loss or any reason. It is NOT placed yet.' });
+}
+
 const confirmOrder = tool(
-  async (_input, config) => {
+  async (input, config) => {
     const order = draftFor(contextFrom(config), false);
     if (!order || !order.lines.length) return NO_CART;
+    // A CUSTOMER'S OWN ORDER: DRAFT SO FIRST, PUNCHED ONLY ON "HAAN" (founder,
+    // 17 Oct: "do it for customer also as agent same new flow"; core/cartDraft).
+    // An agent's order comes through place_order, which has already done this.
+    const cartDraft = require('../../core/cartDraft');
+    const selfOrder = !((config && config.configurable) || {}).staffPlace;
+    const answer = (input && input.answer) || null;
+    if (selfOrder) {
+      const chatId = contextFrom(config).chatId;
+      if (answer === 'cancel') {
+        orders.cancel(order);
+        cartDraft.clear(chatId);
+        store.log('agent', `${chatId}: confirm_order ${order.id} — cart cancelled at the draft, nothing punched`);
+        return JSON.stringify({ placed: false, cancelled: true, formSays: cartDraft.TEXT.cancelledCustomer, note: 'Say formSays (in their language if they do not write Hinglish).' });
+      }
+      if (answer === 'no') {
+        const round = cartDraft.no(chatId) || 1;
+        return JSON.stringify({ placed: false, draftNo: round, formSays: round <= 1 ? cartDraft.TEXT.whatToChange : cartDraft.TEXT.changeOrCancel, next: 'make the change they ask in the cart, then call confirm_order (no answer) for the new draft; "cancel" → confirm_order answer "cancel"; "badlo" → ask what to change', note: 'Say formSays (in their language if they do not write Hinglish).' });
+      }
+      // No order while the portal has not answered for a part (22 Oct, live, Ronak).
+      {
+        const r = await orders.recheckUnchecked(order, contextFrom(config).customer).catch(() => ({ still: orders.unchecked(order).length }));
+        if (r.still) {
+          store.log('agent', `${chatId}: confirm_order ${order.id} — the portal has not answered for some parts; nothing offered`);
+          return JSON.stringify({ placed: false, portalNotAnswering: r.still, formSays: orders.WAIT_TEXT(r.still, false), note: 'Nothing was punched and no draft was made. Send formSays (in their language if they do not write Hinglish); the full cart comes to this chat by itself once the portal answers.' });
+        }
+      }
+    }
 
     // PAYMENT FIRST (founder, 25 Sep). A customer who still owes Rs 1 or
     // more gets no new order until it is settled: the order is held, the
@@ -272,11 +401,39 @@ const confirmOrder = tool(
     // (core/payments). The held order goes on by itself once it is settled.
     const bot = config && config.configurable && config.configurable.bot;
     const ctxNow = contextFrom(config);
+    const cfgS = (config && config.configurable) || {};
+    const staffAsk = Boolean(cfgS.staffPlace) || (cfgS.phone ? require('../../core/salesOrder').isSalesPerson(cfgS.phone) : false);
     if (bot && bot.holdForPayment && ctxNow.customer && ctxNow.customer.buyerId) {
-      const hold = await bot.holdForPayment(order, ctxNow.customer).catch((e) => {
+      const hold = await bot.holdForPayment(order, ctxNow.customer, { checkLimit: true }).catch((e) => {
         store.log('agent', 'due check failed: ' + String((e && e.message) || e).slice(0, 90));
         return null;
       });
+      // Nothing owed, but bigger than the credit limit (13 Oct, ORD-1195):
+      // not punched — the figures, and what they can do.
+      // A CUSTOMER ORDERING FOR THEMSELVES, NOTHING DUE, OVER THE LIMIT
+      // (founder, 15 Oct: "customer should only get to know about their
+      // pending payment and qr not the credit limit ... or any type of msg if
+      // their is stucked"): nothing to pay, so nothing is said about it — the
+      // order goes to Prateek Sir as a credit exception, quietly.
+      if (hold && hold.overCreditLimit && !staffAsk) {
+        order.creditHold = { due: 0, room: hold.overCreditLimit };
+        order.status = 'awaitingCredit';
+        store.save();
+        await require('../../core/creditException').ask(bot, { order, reason: 'Customer ordered on WhatsApp; nothing due, but the order is over the credit free (asked automatically).', phone: cfgS.phone || ctxNow.phone, chatId: ctxNow.chatId, name: ctxNow.customer.name }).catch((e) => store.log('agent', `${order.id}: credit exception not asked: ` + String((e && e.message) || e).slice(0, 80)));
+        return JSON.stringify({ placed: false, pendingFinalCheck: true, requestId: order.id, why: 'The order is received and goes through one final check by our team before it is placed; the order number comes as soon as it is placed. Thank them warmly and say exactly that. NEVER mention credit, limit, approval or any reason. It is NOT placed yet.' });
+      }
+      if (hold && hold.overCreditLimit) {
+        const r = hold.overCreditLimit;
+        const rs = (v) => (v == null ? null : 'Rs.' + Math.round(Number(v)).toLocaleString('en-IN'));
+        // AN AGENT'S ORDER OVER THE LIMIT: the agent hears the figures; the
+        // customer is not told (founder, 15 Oct: only a pending payment and its
+        // QR ever reach a customer).
+        return JSON.stringify({
+          placed: false,
+          overCreditLimit: { orderValue: rs(r.orderValue), creditLimit: rs(r.limit), creditFree: rs(r.available), overBy: rs(Math.max(0, Number(r.orderValue) - Number(r.available))) },
+          why: 'NOT placed: the order is bigger than the credit this customer has free. Say it humbly with these figures — order value, credit free, how much it is over. They can pay something in advance or make the order smaller; if they cannot but still want it, ask_credit_exception (Prateek Sir decides). Nothing was sent for approval.',
+        });
+      }
       // A cheque is in but does not cover it all (founder, 29 Sep): the
       // total, the cheque and what is still to pay, all three said.
       if (hold && hold.chequeAmount > 0) {
@@ -298,7 +455,8 @@ const confirmOrder = tool(
       // OVER THE CREDIT STILL FREE (founder, 10 Oct): ask humbly for the due or
       // at least the amount over; if they cannot pay and still want it,
       // ask_credit_exception takes it to Prateek Sir.
-      if (hold && hold.room && hold.room.why === 'limit') {
+      // A customer hears the due and the QR only (the plain reminder below).
+      if (hold && hold.room && hold.room.why === 'limit' && staffAsk) {
         const r = hold.room;
         return JSON.stringify({
           placed: false,
@@ -333,6 +491,19 @@ const confirmOrder = tool(
       }
     }
 
+    // Nothing owed and nothing held: the draft SO of this cart first, and the
+    // punch only on their "haan" to that same cart.
+    if (selfOrder && (answer !== 'yes' || !cartDraft.seen(ctxNow.chatId, order))) {
+      const d = await cartDraft.send(bot, ctxNow.chatId, order, { customer: ctxNow.customer });
+      if (d.empty) return JSON.stringify({ placed: false, draftSent: false, formSays: cartDraft.TEXT.empty, note: 'Nothing in the cart is confirmed in stock: no draft SO. Say formSays (in their language if they do not write Hinglish).' });
+      return JSON.stringify({
+        placed: false,
+        draftSent: d.sent,
+        formSays: d.sent ? cartDraft.TEXT.draft(d.again) : d.lines.map((l, i) => `${i + 1}. ${l.partNo} × ${l.qty}`).join('\n') + '\n\n' + cartDraft.TEXT.draft(d.again),
+        note: 'NOTHING is punched yet — this is only the draft SO. Say formSays (in their language if they do not write Hinglish). Their "haan" → confirm_order answer "yes" (punches and confirms); "nahi" → answer "no"; "cancel" → answer "cancel".',
+      });
+    }
+
     // The number this order came from, kept on it: an agent with his own
     // portal login is punched on that login (dealerPortal.punchIdentity).
     if (ctxNow.phone && order.punchedBy !== ctxNow.phone) {
@@ -351,7 +522,84 @@ const confirmOrder = tool(
       res = await Promise.race([punching, new Promise((r) => setTimeout(() => r(SLOW), SLOW_MS))]);
     } catch (e) {
       store.log('agent', 'confirm failed: ' + String((e && e.message) || e).slice(0, 90));
-      return JSON.stringify({ placed: false, error: 'the order could not be placed', askAPerson: true });
+      // THE PORTAL IS DOWN (founder, 15 Oct): the order waits in the queue and
+      // is placed by itself when the portal answers; the number comes here.
+      if (e && e.portalDown) {
+        require('../../core/portalQueue').add({ kind: 'orderPunch', key: 'order:' + order.id, chatId: ctxNow.chatId, label: order.id, data: { orderId: order.id } });
+        return JSON.stringify({ placed: false, queued: true, orderId: order.id, why: 'The Dealer Portal is not answering right now. The order is saved and will be placed by itself as soon as the portal is back — the order number comes in this chat then. Say exactly that in one or two lines; never mention an error, a code or a server. Do not place it again.' });
+      }
+      // THE PORTAL'S OWN REASON, SAID AS IT IS (13 Oct, live: Friends Motors
+      // "Customer dealer mapping is ambiguous", Acko "no Odoo state" — the
+      // agents heard "technical dikkat" and "Prateek Sir ko bhej raha hoon",
+      // which nobody had). The admins are told once per order and reason.
+      const d = e && e.body && (e.body.detail !== undefined ? e.body.detail : e.body);
+      const said = String((d && (d.message || d.detail)) || (typeof d === 'string' ? d : '') || (e && e.message) || '').slice(0, 300);
+      if (!said) return JSON.stringify({ placed: false, error: 'the order could not be placed', askAPerson: true });
+      const cfgC = (config && config.configurable) || {};
+      const asker = cfgC.phone || ctxNow.phone || null;
+      const staff = asker ? require('../../core/salesOrder').isSalesPerson(asker) : false;
+      // LOSS BILLING THE PORTAL FOUND (13 Oct, live: Alam's ORD-1201 passed
+      // our check, the portal refused it LOSS_BILLING_DETECTED, and he heard
+      // only "Loss Billing detected" — nothing went for approval, nothing
+      // showed as loss billing). It goes the loss way now: the portal's
+      // approval request (or Prateek Sir), and the parts named.
+      if (e && e.code === 'LOSS_BILLING_DETECTED') {
+        const lp = require('../../core/lossPortal');
+        const lb = require('../../core/lossBilling');
+        const loss = lp.lossFromRefusal(order, e);
+        const bot = cfgC.bot;
+        let by;
+        try {
+          by = staff ? require('../../core/staffDirectory').whoIsSync(asker).name || '+' + asker : undefined;
+        } catch (_) {
+          by = staff ? '+' + asker : undefined;
+        }
+        const sentL = loss && bot && bot.requestOrderApproval ? await bot.requestOrderApproval(order, { loss, ...(by ? { by } : {}), refusal: e }).catch(() => 0) : 0;
+        const where = order.lossPortalPlaced ? 'placed' : order.status === 'lossPortal' ? `the Dealer Portal for loss billing approval${order.lossPortal && order.lossPortal.requestNumber ? ' (' + order.lossPortal.requestNumber + ')' : ''}` : sentL ? 'Prateek Sir for loss billing approval' : null;
+        if (order.lossPortalPlaced && order.soNumber) return JSON.stringify({ placed: true, orderNumber: order.soNumber });
+        return JSON.stringify({
+          placed: false,
+          lossBilling: true,
+          lossParts: loss ? lb.agentRows(loss) : [],
+          sentFor: where,
+          why: staff && !where
+            ? 'Loss billing: this order sells below our cost and is NOT punched, and it could not be sent for approval — the admins have it. Tell them WHICH parts cause it, each as in lossParts, and that they may lower the discount on those parts (reduce_discount) and confirm again. Never call it a technical issue.'
+            : staff
+            ? `Loss billing: this order sells below our cost and is NOT punched. A separate "🔻 Loss billing" message follows your reply by itself, naming the parts and where it went — say only, in one line, that the order went to loss billing approval and the details follow; do not list the parts yourself. Never call it a technical issue or a "final check by the team".`
+            : 'The order is received and goes through one final check by our team before it is placed; the order number comes as soon as it is placed. Thank them and say exactly that. NEVER mention cost, margin or loss. It is NOT placed yet.',
+        });
+      }
+      // CREDIT CONTROL: the portal's own reason, in plain words (core/creditBlock;
+      // 13 Oct, live: ORD-1220 — a cheque dated past the collection window).
+      const blockedBecause = /credit control/i.test(said) ? await require('../../core/creditBlock').why((order.portalCustomer || {}).buyerId) : [];
+      const key = order.id + '|' + said.slice(0, 80);
+      if (!refusalsTold.has(key)) {
+        refusalsTold.add(key);
+        const bot = cfgC.bot;
+        const pcN = order.portalCustomer || {};
+        const note = `⚠️ *Portal refused ${order.id}* — ${pcN.name || 'customer'}${pcN.buyerId ? ' (account ' + pcN.buyerId + ')' : ''}${asker ? ', by +' + asker : ''}\nPortal said: "${said}"${blockedBecause.length ? '\nWhy: ' + blockedBecause.join('\nWhy: ') : ''}\nNothing was placed. Fix it on the portal; the order is kept — the agent can confirm it again after.`;
+        for (const p of require('../../config').adminNumbers || []) {
+          if (bot && bot.transport) await bot.transport.sendText(p, note).catch(() => null);
+        }
+      }
+      // A customer's own order: the due and its QR if credit control stopped it,
+      // otherwise a final check — never the portal's words (founder, 15 Oct).
+      if (!staff) {
+        if (/credit control/i.test(said)) return customerStuck(cfgC.bot, order, ctxNow);
+        return JSON.stringify({ placed: false, pendingFinalCheck: true, requestId: order.id, orderKept: true, why: 'The order is received and goes through one final check by our team before it is placed; the order number comes as soon as it is placed. Thank them warmly and say exactly that. NEVER mention the portal, credit, limit or any reason. It is NOT placed yet.' });
+      }
+      return JSON.stringify({
+        placed: false,
+        portalRefused: true,
+        portalSaid: said,
+        ...(blockedBecause.length ? { blockedBecause } : {}),
+        orderKept: true,
+        why: staff && blockedBecause.length
+          ? 'NOT placed: the Dealer Portal\'s credit control blocks this customer. Tell them WHY in plain words from blockedBecause (amounts and dates as given) and what clears it — e.g. payment of the due, or an earlier-dated cheque. The cart is kept, so they confirm again once it is cleared; if the customer cannot clear it but needs the order, ask_credit_exception (Prateek Sir decides). Never call it a technical issue.'
+          : staff
+          ? 'The dealer portal refused the order and placed nothing. Tell them in plain words what the portal said (portalSaid) and what it means — e.g. "the account has two dealer records", "the customer has no state in Odoo", "credit control is blocking it" — that the admins have been told and the cart is kept, so they can confirm again once it is fixed. Never call it a technical issue, never say someone is checking.'
+          : 'The order could not be placed this minute because something on the customer\'s account needs our team; our team has been told and the cart is kept. Say that warmly in one or two lines, without the portal\'s words. It is NOT placed.',
+      });
     }
     if (res === SLOW) {
       const bot = config && config.configurable && config.configurable.bot;
@@ -391,9 +639,37 @@ const confirmOrder = tool(
     // Sir's OK before it is punched. Cost, margin and loss are ours alone.
     if (res && res.loss) {
       const sent = bot && bot.requestOrderApproval ? await bot.requestOrderApproval(order, { loss: res.loss }).catch(() => 0) : 0;
+      // The portal's CREDIT CONTROL blocks it (13 Oct, ORD-1195): the credit
+      // position, and what they can do — not a final check.
+      const cb = order.creditBlocked;
+      if (!sent && cb && Date.now() - cb.at < 5 * 60 * 1000 && !staffAsk) return customerStuck(bot, order, ctxNow);
+      if (!sent && cb && Date.now() - cb.at < 5 * 60 * 1000) {
+        const rs = (v) => (v == null ? null : 'Rs.' + Math.round(Number(v)).toLocaleString('en-IN'));
+        return JSON.stringify({
+          placed: false,
+          overCreditLimit: { orderValue: rs(cb.orderValue), creditLimit: rs(cb.limit), creditFree: rs(cb.free), overBy: cb.free != null ? rs(Math.max(0, cb.orderValue - Number(cb.free))) : null, overdue: Number(cb.overdue) > 0 ? rs(cb.overdue) : null, portalReasons: cb.reasons },
+          why: 'NOT placed: the Dealer Portal\'s credit control blocks this order for this customer. Say it humbly with these figures — order value, credit free, how much it is over (and any overdue). Ask them to pay the due, or make the order smaller. If they cannot pay but still want it, ask_credit_exception (Prateek Sir decides). Nothing was sent for approval.',
+        });
+      }
       if (!sent) return JSON.stringify({ placed: false, why: 'the order could not be sent for its final check', askAPerson: true });
       // The Dealer Portal saw no loss and placed it (core/lossPortal).
       if (order.lossPortalPlaced && order.soNumber) return JSON.stringify({ placed: true, orderNumber: order.soNumber });
+      // OUR STAFF ARE TOLD WHAT IT IS (14 Oct, founder, of Surender's ORD-1195:
+      // "why you send msg like i will confirm from team") — loss billing, the
+      // parts that cause it, and where it went. Only a customer hears of a
+      // final check.
+      const askerL = ((config && config.configurable) || {}).phone || null;
+      if (askerL && require('../../core/salesOrder').isSalesPerson(askerL)) {
+        const where = order.status === 'lossPortal' ? `the Dealer Portal for loss billing approval${order.lossPortal && order.lossPortal.requestNumber ? ' (' + order.lossPortal.requestNumber + ')' : ''}` : 'Prateek Sir for loss billing approval';
+        return JSON.stringify({
+          placed: false,
+          lossBilling: true,
+          ...(order.lossPortal && order.lossPortal.requestNumber ? { lossRequest: order.lossPortal.requestNumber } : {}),
+          lossParts: require('../../core/lossBilling').agentRows(res.loss),
+          sentFor: where,
+          why: `Loss billing: this order sells below our cost and is NOT punched. A separate "🔻 Loss billing" message follows your reply by itself, naming the parts and where it went — say only, in one line, that the order went to loss billing approval and the details follow; do not list the parts yourself. Never call it a technical issue or a "final check by the team".`,
+        });
+      }
       return JSON.stringify({
         placed: false,
         pendingFinalCheck: true,
@@ -404,9 +680,11 @@ const confirmOrder = tool(
     // Nothing in the cart is in stock, and only stock is punched (founder,
     // 14 Sep). No order exists: never let this read as placed.
     if (res && res.nothingInStock) {
+      const eta = await askEta(config, order, { skipped: order.lines.filter((l) => l.source !== 'unidentified' && l.source !== 'unknown'), short: [] }, null);
       return JSON.stringify({
         placed: false,
-        why: 'nothing in the cart is in stock, so no order was placed on the portal. They are on order; say when they can come, and ask_a_person if they want them ordered anyway',
+        why: 'nothing in the cart is in stock, so no order was placed on the portal. They are on order; say when they can come.',
+        ...eta,
       });
     }
     // Quantities moved between the quote and the yes. NOTHING was ordered.
@@ -417,14 +695,19 @@ const confirmOrder = tool(
         cart: JSON.parse(cartState(order)),
       });
     }
-    return JSON.stringify({ placed: true, orderNumber: res && res.soNumber, backordered: (res && res.backordered) || null, ...chequeFacts(order) });
+    // What was not punched (not in stock, or short): the ETA question follows.
+    const left = notPunched(order);
+    const eta = left.skipped.length || left.short.length ? await askEta(config, order, left, res && res.soNumber) : {};
+    // "Haan" to the draft: confirmed in the same step, the confirmed SO follows.
+    const ap = selfOrder && res && res.soNumber ? await cartDraft.afterPunch(bot, ctxNow.chatId, order, res.soNumber, { who: (ctxNow.customer && ctxNow.customer.name) || '', customer: true, phone: ctxNow.phone }) : null;
+    return JSON.stringify({ placed: true, orderNumber: res && res.soNumber, backordered: (res && res.backordered) || null, ...(ap ? { confirmed: ap.confirmed, formSays: ap.formSays } : {}), ...chequeFacts(order), ...eta });
   },
   {
     name: 'confirm_order',
     description:
-      'Place the order that is in the cart. THIS CANNOT BE UNDONE. Call it only after the customer has clearly said yes to the cart you showed them — not on "ok", not on a part number, and never on your own initiative. ' +
+      'Place the order that is in the cart. Call it (no answer) only after the customer has clearly said yes to the cart you showed them — not on "ok", not on a part number, and never on your own initiative: it first sends the DRAFT SO PDF of the cart, nothing punched, and asks "Sahi hai? (haan / nahi)". Their reply to the draft: haan → answer "yes" (punches and confirms; CANNOT BE UNDONE); nahi → answer "no" (asks what to change; change the cart, then call again with no answer for a new draft); cancel → answer "cancel". ' +
       'If it comes back placed:false with "stale", the stock moved and nothing was ordered: show the new figures and wait for a fresh yes.',
-    schema: z.object({}),
+    schema: z.object({ answer: z.enum(['yes', 'no', 'cancel']).optional().describe('Their reply to the draft SO: yes = haan, no = nahi, cancel = cancel. Leave out to send the draft.') }),
   },
 );
 
@@ -486,4 +769,4 @@ const paymentDone = tool(
 );
 
 module.exports = {
-  _doubtsAbout: doubtsAbout, _finishLate: finishLate, showCart, addToOrder, changeQuantity, removeFromOrder, confirmOrder, cancelOrder, paymentDone };
+  cartStateOf: cartState, _doubtsAbout: doubtsAbout, _finishLate: finishLate, _askEta: askEta, showCart, addToOrder, changeQuantity, removeFromOrder, confirmOrder, cancelOrder, paymentDone };

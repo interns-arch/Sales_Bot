@@ -81,6 +81,31 @@ const useCustomer = tool(
     salesOrder.start(chatId, [row], null, 'order');
     const chosen = await salesOrder.choose(chatId, 0);
     if (!chosen || !chosen.customer) return JSON.stringify({ error: 'the account could not be opened — try again' });
+    // ONE CART PER CUSTOMER (14 Oct, live, Shubham: "kalra ka cart" showed
+    // Priyanka Motors' parts — the cart is the chat's, so it followed him to
+    // the next customer, priced and billed as Priyanka's). Another customer's
+    // cart is set aside, not closed, and comes back when they are chosen again.
+    const buyer = Number(chosen.customer.buyerId || row.id);
+    const ownerOf = (o) => Number((o.portalCustomer && o.portalCustomer.buyerId) || (o.customer && o.customer.buyerId) || 0);
+    const inHand = orders.findDraft(chatId);
+    let setAside = null;
+    let restored = null;
+    if (inHand && inHand.lines.length && ownerOf(inHand) && ownerOf(inHand) !== buyer) {
+      inHand.status = 'parked';
+      setAside = { orderId: inHand.id, customer: (inHand.portalCustomer && inHand.portalCustomer.name) || null, items: inHand.lines.length };
+    }
+    if (!orders.findDraft(chatId)) {
+      const back = store.orders().filter((o) => o.chatId === chatId && o.status === 'parked' && ownerOf(o) === buyer).pop();
+      if (back) {
+        back.status = 'draft';
+        back.quotedAt = new Date().toISOString();
+        restored = { orderId: back.id, items: back.lines.length };
+      }
+    }
+    if (setAside || restored) {
+      store.save();
+      store.log('staff-tools', `${chatId}: cart ${setAside ? setAside.orderId + ' (' + setAside.customer + ') set aside' : ''}${setAside && restored ? '; ' : ''}${restored ? restored.orderId + ' back for ' + row.name : ''}`);
+    }
     // The account row itself, for the ledger, invoices and orders below.
     found.set(chatId, { ...last, chosen: row, at: Date.now() });
     let card = null;
@@ -93,6 +118,8 @@ const useCustomer = tool(
     return JSON.stringify({
       customer: { accountId: chosen.customer.buyerId || Number(row.id), name: chosen.customer.name || row.name },
       card,
+      ...(setAside ? { otherCartSetAside: `${setAside.customer || 'the previous customer'}'s cart (${setAside.items} item(s)) is kept aside — it comes back when they are chosen again; it is NOT this customer's` } : {}),
+      ...(restored ? { cartRestored: `this customer's earlier cart (${restored.items} item(s)) is back — show_cart shows it` } : {}),
       next: 'the cart and the order are for this customer now; ask what to order',
     });
   },
@@ -117,10 +144,300 @@ function forChosen(base) {
 }
 
 const showCart = forChosen(cart.showCart);
-const addToOrder = forChosen(cart.addToOrder);
+// LOOKING IS NOT ORDERING (founder, 15 Oct, Pratik Sales: Vinod Automobile
+// Reg was chosen on 13 Oct and never closed, so two days later his bare part
+// numbers — "just searching for the part availability" — went into Vinod's
+// cart). A customer chosen hours ago, with the cart untouched as long: the
+// parts are shown in full and he is asked whether they are for that
+// customer's cart. Only his yes (forThisCustomer) adds them.
+const STALE_MS = 2 * 60 * 60 * 1000;
+const baseAdd = forChosen(cart.addToOrder);
+const addToOrder = tool(
+  async (input, config) => {
+    const c = cfgOf(config);
+    const customer = c.chatId ? salesOrder.activeCustomer(c.chatId) : null;
+    if (customer && !input.forThisCustomer) {
+      const picked = found.get(c.chatId);
+      const chosenAt = picked && picked.chosen ? Number(picked.at) || 0 : 0;
+      const draft = orders.findDraft(c.chatId);
+      const touchedAt = draft && draft.lines.length ? Date.parse(draft.quotedAt || draft.createdAt) || 0 : 0;
+      if (Date.now() - Math.max(chosenAt, touchedAt) > STALE_MS) {
+        const shown = JSON.parse(await partDetails.invoke({ items: (input.items || []).map((i) => ({ partNumber: i.partNumber, qty: i.qty })) }, config));
+        store.log('staff-tools', `${c.chatId}: ${customer.name} was chosen long ago — parts shown, asked before adding`);
+        return JSON.stringify({
+          added: false,
+          customerCheck: true,
+          customer: customer.name,
+          ...shown,
+          nextStep: `NOTHING was added. ${customer.name} was chosen a while ago, so these may be only an availability check. Paste "show" exactly, then ask ONE line: "${customer.name} ke cart mein add karun?" — yes: add_to_order again with forThisCustomer: true; another customer named: find_customer / use_customer, then add; no / just checking: nothing more.`,
+        });
+      }
+    }
+    const { forThisCustomer, ...rest } = input || {};
+    return baseAdd.invoke(rest, config);
+  },
+  {
+    name: 'add_to_order',
+    description: 'For the customer chosen with use_customer. Add parts to the cart: exact part numbers with the quantity they said (never a description, never a quantity they did not say). Prices and stock are re-checked as it adds; returns the cart, or needsAnswer (a quantity read two ways — ask, add nothing). If it returns customerCheck, nothing was added: ask its question, and call again with forThisCustomer: true only on their yes.',
+    // Its own schema (the same fields as the cart's add_to_order): read at load
+    // time, the cart module may not have finished loading yet.
+    schema: z.object({
+      items: z.array(z.object({ partNumber: z.string(), qty: z.number().int() })).describe('the parts to add, e.g. [{"partNumber":"CTWBSI26P-16 Inch","qty":10}]'),
+      confirmed: z.boolean().optional().describe('true ONLY when they have just answered the needsAnswer question and the quantities stand as given'),
+      forThisCustomer: z.boolean().optional().describe('true ONLY after they said yes to "<customer> ke cart mein add karun?"'),
+    }),
+  },
+);
 const changeQuantity = forChosen(cart.changeQuantity);
 const removeFromOrder = forChosen(cart.removeFromOrder);
 const cancelOrder = forChosen(cart.cancelOrder);
+
+// A WHOLE LIST, EVERY STEP, NO MATTER HOW LONG IT TAKES (founder, 13 Oct) —
+// the run itself is core/listJob, shared with the customer agent: part
+// numbers in batches, named items searched, Prateek Sir asked once, the
+// complete list (and an Excel copy for a big one), saved step by step so a
+// restart picks it up.
+const listJob = require('../../core/listJob');
+
+const takeList = tool(
+  async ({ items }, config) => {
+    const c = cfgOf(config);
+    const customer = c.chatId ? salesOrder.activeCustomer(c.chatId) : null;
+    if (!customer) return JSON.stringify({ error: 'no customer is chosen yet — find_customer, then use_customer' });
+    // READ FROM THE MESSAGE ITSELF (phase 1): the model's copy of a long list
+    // drops lines; its items are only the fallback.
+    const list = listJob.readList(c.message && c.message.body, items);
+    if (!list.items.length) return JSON.stringify({ error: 'no items given' });
+    const r = listJob.start(c.bot, { chatId: c.chatId, phone: c.phone, customer, list: list.items, received: list.received, unreadable: list.unreadable, asker: `${(require('../../config').creation.team || {})[store.normPhone(c.phone)] || 'Sales team'} for ${customer.name || 'the customer'}` });
+    if (r.error) return JSON.stringify(r);
+    const n = r.lines;
+    return JSON.stringify({
+      started: true,
+      lines: n,
+      note: `Tell them in ONE short line that you are checking all ${n} lines for ${customer.name || 'the customer'} and the complete list (part number, name, stock, price) comes here once every part is found and checked. Say nothing about any part yet, and send nothing else — the list itself is sent separately.`,
+    });
+  },
+  {
+    name: 'take_list',
+    description:
+      'A LIST of parts for the chosen customer (3 or more lines — part numbers and/or parts named in words). Starts the whole check and returns at once: every part number goes in the cart, every named item is searched (our catalogue, the portal, then the web), what is found goes in the cart, and whatever is still unsettled goes to Prateek Sir. The complete list (part number, name, stock, price) is sent to the chat by itself only once every part is settled — after Prateek Sir has answered, when he was asked. Never take a list line by line.',
+    schema: z.object({
+      items: z
+        .array(z.object({ text: z.string().describe('the part number exactly as written, or the item in words with its brand and size (a heading like "Cartrend wiper blade" + "14 number" becomes "Cartrend wiper blade 14 inch")'), qty: z.number().optional(), anyCar: z.boolean().optional().describe('true for a named item that fits any car: car care, additives, oils, wipers or bulbs by size, horns') }))
+        .describe('every line of their list, one entry per part'),
+    }),
+  },
+);
+
+const finishList = listJob.finish;
+
+// THE DRAFT SO OF AN ORDER PUNCHED HERE (founder, 13 Oct: "draft give by
+// agent/bot is wrong" — Shubham Singh Rajput's "draft so dedo iska" after
+// order 2211 got the INVOICE of order 2193, and "draft do" got the ledger:
+// there was no tool for it, so the nearest one was used).
+const sendDraftSo = tool(
+  async ({ orderNumber }, config) => {
+    const c = cfgOf(config);
+    const bot = c.bot;
+    if (!bot || !bot.transport) return JSON.stringify({ sent: false, why: 'it cannot be sent from here' });
+    // ONLY THE CHOSEN CUSTOMER'S (15 Oct, live: Kwality Motors' draft was
+    // asked for and THE GARAGE's order 1972 went — the chat's latest order).
+    const chosen = c.chatId ? salesOrder.activeCustomer(c.chatId) : null;
+    const theirs = (o) => !chosen || !chosen.buyerId || Number((o.portalCustomer && o.portalCustomer.buyerId) || 0) === Number(chosen.buyerId);
+    const mine = store
+      .orders()
+      .filter((o) => o.soNumber && theirs(o) && (o.chatId === c.chatId || String(o.soNumber) === String(orderNumber || '')))
+      .sort((a, b) => String(b.confirmedAt || b.updatedAt || '').localeCompare(String(a.confirmedAt || a.updatedAt || '')));
+    const order = orderNumber ? mine.find((o) => String(o.soNumber).split(/[,\s]+/).includes(String(orderNumber).replace(/\D/g, '')) || o.id === String(orderNumber).toUpperCase()) : mine[0];
+    if (!order) return JSON.stringify({ sent: false, why: orderNumber ? `no order ${orderNumber} punched from this chat` : 'no order has been punched from this chat yet' });
+    const soReview = require('../../core/soReview');
+    const t = require('../../core/lang').for(c.chatId);
+    const reply = async (text) => {
+      const id = await bot.transport.sendToChat(c.chatId, text);
+      if (bot.recordOutgoing) bot.recordOutgoing(c.chatId, id, text);
+      return true;
+    };
+    const ids = String(order.soNumber).split(/[,\s]+/).filter(Boolean);
+    const name = (order.portalCustomer && order.portalCustomer.name) || null;
+    await soReview.start(bot, { chatId: c.chatId, from: c.phone }, { soNumber: ids[0], placed: ids.map((soNumber) => ({ soNumber })) }, reply, t, { order, customerName: name });
+    const st = soReview.get(c.chatId);
+    if (st) soReview.open(c.chatId, { ...st, fromAgent: true });
+    store.log('staff-tools', `${c.chatId}: send_draft_so ${order.id} (${order.soNumber})`);
+    return JSON.stringify({ sent: true, orderNumber: order.soNumber, customer: name, note: 'the draft SO PDF has been sent to this chat for their check — "haan" confirms it, "2 hata do" or "cancel" corrects it. Say only that it is above.' });
+  },
+  {
+    name: 'send_draft_so',
+    description: 'The DRAFT SO (sales order PDF) of an order punched from this chat — "draft do", "draft so dedo", "SO ka pdf", "iska draft" right after an order: the latest one, or the order number they name. Never send an invoice or a ledger for this; an invoice is only for a bill that already exists.',
+    schema: z.object({ orderNumber: z.string().optional().describe('the portal order number (e.g. 2211) when they name one') }),
+  },
+);
+
+// A SIMILAR PART NO. THE AGENT CHOSE, ADDED AND LEARNED (founder, 13 Oct: "in
+// maruti partno. after R before last two digit give which part available bot
+// learn this"): 23710M69R00 asked, 23710M69R20 picked — into the cart, and
+// the next time anyone asks for 23710M69R00 it goes straight to 23710M69R20.
+// PART DETAILS, WITH OR WITHOUT A CUSTOMER (founder, 14 Oct: "when no
+// customer is selected by an agent and if they search for part number it is
+// fine but at last ask for customer selection and if they again part number
+// for search then again you will reply with the details"). Every part in
+// full (core/partCard); priced for the chosen customer when there is one,
+// otherwise MRP only, and the customer is asked for at the end.
+const partDetails = tool(
+  async ({ items, options, pick }, config) => {
+    const c = cfgOf(config);
+    const partOptions = require('../../core/partOptions');
+    // A SERIAL NUMBER FROM THE OPTIONS LIST JUST SHOWN (founder, 19 Oct): that part, then how many.
+    let picked = null;
+    if (pick != null) {
+      picked = partOptions.pick(c.chatId, pick);
+      if (!picked) return JSON.stringify({ error: 'no options list with that serial number is open in this chat — ask which part they mean' });
+      items = [{ partNumber: picked }];
+      partOptions.clear(c.chatId);
+    }
+    const wanted = (items || []).map((i) => ({ item: String((i && i.partNumber) || '').trim(), qty: Math.max(1, Math.floor(Number(i && i.qty)) || 1), qtyGiven: Number(i && i.qty) > 0 })).filter((i) => i.item);
+    if (!wanted.length) return JSON.stringify({ error: 'no part numbers were given' });
+    const customer = c.chatId ? salesOrder.activeCustomer(c.chatId) : null;
+    let lines;
+    try {
+      lines = await require('../../core/availability').resolve(wanted, { ...(customer || {}), packVariants: !picked });
+    } catch (e) {
+      store.log('staff-tools', `${c.chatId}: part_details failed: ` + String((e && e.message) || e).slice(0, 80));
+      return JSON.stringify({ error: 'the dealer portal did not answer — say you are checking and try again shortly' });
+    }
+    // NO QUANTITY SAID: THE WHOLE STOCK (founder, 15 Oct: "if the customer or
+    // agent search for any part number and has not mentioned any quantity
+    // then in stock details show total available stock in next step you will
+    // confirm the quantity" — agents for now). The order check answers only
+    // for the quantity asked, so the total is read from the portal's stock
+    // list, per branch: the home branch's count, and where else it is.
+    const home = Number((customer && customer.branchId) || require('../../config').dealerPortal.sourceBranchDealerId) || null;
+    const portal = require('../../integrations/dealerPortal');
+    await Promise.all(
+      lines.map(async (l, i) => {
+        if (!l || wanted[i].qtyGiven || l.source === 'unidentified' || l.source === 'unknown') return;
+        const res = await portal.searchByName(l.partNo || wanted[i].item, 3).catch(() => null);
+        const row = ((res && res.top) || []).find((r) => String(r.partNo).toUpperCase() === String(l.partNo || wanted[i].item).toUpperCase());
+        if (!row) return;
+        const dealers = row.dealers || [];
+        l.stockTotal = dealers.filter((d) => Number(d.dealerId) === home).reduce((s, d) => s + (Number(d.qty) || 0), 0);
+        // Every other place with stock; a vendor's name is shown only as its
+        // CT_ code (core/partCard.vendorCode — founder, 20 Oct).
+        l.otherBranches = dealers.filter((d) => Number(d.dealerId) !== home && Number(d.qty) > 0).map((d) => ({ name: require('../../core/partCard').placeName(d.name), qty: Number(d.qty), tatDays: null })); // the CT_ code, never a vendor's name
+        l.qtyMissing = true;
+      }),
+    );
+    const partCard = require('../../core/partCard');
+    const known = lines.filter((l) => l && l.source !== 'unidentified' && l.source !== 'unknown');
+    // SEVERAL OPTIONS FOR ONE THING ASKED (a search's matches, or one number
+    // with its pack variants): numbered, and "which one?" before any quantity.
+    const isOptions = !picked && known.length >= 2 && known.length <= partCard.BLOCKS_UP_TO && (options === true || wanted.length === 1);
+    if (isOptions) {
+      partOptions.set(c.chatId, known.map((l) => l.partNo || l.item));
+      store.log('staff-tools', `${c.chatId}: part_details — ${known.length} options shown, asking which one`);
+      return JSON.stringify({
+        show: partCard.render(known, require('../../core/lang').for(c.chatId), { staff: true, numbered: true }),
+        showRule: 'Reply by pasting "show" exactly as it is — every line, nothing reworded, dropped or added.',
+        askWhich: partOptions.ASK(known.length),
+        note: 'These are OPTIONS for one thing: end with askWhich exactly and nothing else — no quantity question yet. Their serial number ("2") → part_details with pick 2.',
+      });
+    }
+    // Chosen by serial number: how many is always the next question.
+    const askQty = Boolean(picked) || lines.some((l) => l && l.qtyMissing);
+    const notFound = lines.map((l, i) => (!l || l.source === 'unidentified' ? wanted[i].item : null)).filter(Boolean);
+    if (known.length > partCard.BLOCKS_UP_TO) partCard.sheetAfterReply(c.bot, c.chatId, known, `${known.length} parts`);
+    store.log('staff-tools', `${c.chatId}: part_details ${wanted.length} part(s) for ${customer ? customer.name : 'no customer yet'}`);
+    return JSON.stringify({
+      show: (picked ? '✅ ' : '') + partCard.render(known, require('../../core/lang').for(c.chatId), { staff: true }),
+      showRule: 'Reply by pasting "show" exactly as it is — every line, nothing reworded, dropped or added.',
+      ...(notFound.length ? { notFound, notFoundNote: 'Not on the portal as typed: search them with find_parts (the usual way — taught answers, similar numbers, then Prateek Sir); say so in one line after "show".' } : {}),
+      ...(askQty ? { askQuantity: 'They did not say how many: the stock shown is the whole count. End with ONE line asking how many pieces ("Kitne piece chahiye?"); add nothing until they say. Then add_to_order with that quantity (or part_details again with it, with no customer chosen).' } : {}),
+      ...(customer
+        ? { customer: customer.name, note: 'Priced for this customer. To order them: add_to_order.' }
+        : { customer: null, note: 'No customer is chosen: the discount is shown once one is. End the reply with ONE line asking which customer it is for ("Kis customer ke liye order karna hai? Naam ya number bhej dijiye."). If they send more part numbers instead, call part_details again and ask again — never hold the details back for the customer.' }),
+    });
+  },
+  {
+    name: 'part_details',
+    description:
+      'Full details of part numbers they sent — part number, name, MRP, the customer\'s discount and rate, and stock — with or without a customer chosen. Use whenever they send part numbers to look at ("available hai?", "rate batao", a part number alone) and when no customer is chosen yet. To put parts in the cart for a chosen customer, add_to_order instead (it shows the same details).',
+    schema: z.object({
+      items: z.array(z.object({ partNumber: z.string(), qty: z.number().optional() })).optional().describe('the part numbers exactly as they wrote them, with the quantity if they said one'),
+      options: z.boolean().optional().describe('true when these parts are OPTIONS for one thing they asked (several matches of a search) — they choose one by serial number first'),
+      pick: z.number().optional().describe('their serial number from the numbered options list just shown ("2", "2 wala") — leave items out'),
+    }),
+  },
+);
+
+// AN AGENT GIVES THE RIGHT NUMBER — IT IS LEARNED (founder, 15 Oct; live,
+// Ronak: "77220M82P00 = 77220M82P005PK", "Part No - CT001 GREEN" for "Green
+// Coolant CarTrends" — the bot used them once and forgot them, because only
+// Shubham Maurya may teach_bot). The portal must know the number he gives;
+// then it is learned for everyone, by words and by meaning, and put in the
+// cart in place of the one the portal did not know.
+const rightNumber = tool(
+  async ({ asked, partNumber, qty }, config) => {
+    const c = cfgOf(config);
+    const was = String(asked || '').trim();
+    const pn = String(partNumber || '').trim().toUpperCase();
+    if (!was || !pn) return JSON.stringify({ error: 'give what was asked and the right part number' });
+    const customer = c.chatId ? salesOrder.activeCustomer(c.chatId) : null;
+    const draft = c.chatId ? orders.findDraft(c.chatId) : null;
+    const old = draft ? draft.lines.find((l) => String(l.item || l.partNo).toUpperCase() === was.toUpperCase() || String(l.requested || '').toUpperCase() === was.toUpperCase()) : null;
+    const want = Math.max(1, Math.floor(Number(qty)) || (old && Number(old.qty)) || 1);
+    let line = null;
+    try {
+      [line] = await require('../../core/availability').resolve([{ item: pn, qty: want }], customer || null);
+    } catch (e) {
+      return JSON.stringify({ error: 'the dealer portal did not answer — nothing learned yet; try again shortly' });
+    }
+    if (!line || line.source === 'unidentified' || line.source === 'unknown') return JSON.stringify({ learned: false, why: `the Dealer Portal does not know ${pn} either — ask them to check it` });
+    let by = null;
+    try {
+      by = require('../../core/staffDirectory').whoIsSync(c.phone).name || null;
+    } catch (_) {
+      by = null;
+    }
+    require('../../core/knowledge').learnAlias(was, line.partNo || pn, 'agent' + (by ? ':' + by : ''));
+    require('../../core/parts').rememberPhrase({ phrase: was, partNo: line.partNo || pn, partName: null, source: 'agent' }).catch(() => {});
+    store.log('staff-tools', `${c.chatId}: learned "${was}" -> ${line.partNo || pn} from ${by || c.phone}`);
+    if (customer && draft) {
+      if (old) orders.removeItem(draft, old.partNo || old.item);
+      orders.addLines(draft, [{ ...line, qty: want }]);
+      return JSON.stringify({ learned: true, asked: was, partNo: line.partNo || pn, ...JSON.parse(cart.cartStateOf(draft)), note: `Learned for everyone: "${was}" is ${line.partNo || pn}. It is in the cart${old ? ' in place of ' + was : ''}. Say so in one line, then paste "show".` });
+    }
+    return JSON.stringify({ learned: true, asked: was, partNo: line.partNo || pn, note: `Learned for everyone: "${was}" is ${line.partNo || pn}. Say so in one line; to order it, add_to_order with ${line.partNo || pn}.` });
+  },
+  {
+    name: 'right_number',
+    description: 'They give the RIGHT part number for one the portal did not know or the bot could not find ("77220M82P00 = 77220M82P005PK", "is naam se hai 71711M78L015PK", "Part No - CT001 GREEN" after a name sent to Prateek Sir). One call per pair, all in the same turn. It is checked on the portal, learned for everyone, and swapped into the cart.',
+    schema: z.object({
+      asked: z.string().describe('what was asked first — the number or the words the bot could not find'),
+      partNumber: z.string().describe('the right part number they gave'),
+      qty: z.number().optional().describe('the quantity, if they said one'),
+    }),
+  },
+);
+
+const useSimilar = tool(
+  async ({ asked, partNo, qty }, config) => {
+    const c = cfgOf(config);
+    if (!c.chatId || !salesOrder.activeCustomer(c.chatId)) return NOT_CHOSEN;
+    const added = JSON.parse(await addToOrder.invoke({ items: [{ partNumber: partNo, qty: Number(qty) || 1 }], confirmed: true }, config));
+    require('../../core/knowledge').learnAlias(asked, partNo, 'agent');
+    require('../../core/parts').rememberPhrase({ phrase: asked, partNo, partName: null, source: 'agent' }).catch(() => {});
+    store.log('staff-tools', `${c.chatId}: use_similar ${asked} -> ${partNo} (learned)`);
+    return JSON.stringify({ ...added, learned: `${asked} -> ${partNo}`, note: 'added, and remembered: the next time this number is asked, this part is used. Show the cart line.' });
+  },
+  {
+    name: 'use_similar',
+    description: 'They chose one of the "🔁 Similar part no. found" variants (same number, other last two digits) — e.g. "1a", "haan R20 wala": adds it to the cart with the quantity they asked for and REMEMBERS it for that number. One call per line they chose; a line they said no to is left out.',
+    schema: z.object({
+      asked: z.string().describe('the part number they asked for (as listed)'),
+      partNo: z.string().describe('the variant they chose'),
+      qty: z.number().optional(),
+    }),
+  },
+);
 
 // LESS DISCOUNT ON A PART, FOR THIS ORDER (founder, 10 Oct: "add a feature
 // agent can reduce the discount on part while punching order"). Only DOWN from
@@ -150,7 +467,7 @@ const reduceDiscount = tool(
       return JSON.stringify({
         changed: false,
         currentPercent: now,
-        why: pct === now ? 'that is already the discount on this part' : `this can only LOWER the discount (it is ${now}% now); a higher discount is a request for approval — request_discount`,
+        why: pct === now ? 'that is already the discount on this part' : `this can only LOWER the discount (it is ${now}% now); a higher discount is a request for approval — discount_setup`,
       });
     }
     const round2 = (v) => Math.round(v * 100) / 100;
@@ -172,7 +489,7 @@ const reduceDiscount = tool(
   {
     name: 'reduce_discount',
     description:
-      'Give LESS discount on one part in the chosen customer\'s cart, for this order only — "is part pe 10% hi lagao", "ye 180 mein do". The new % (or the sale price per piece) must be lower than the discount the line has now; it is used when the order is punched instead of the customer\'s discount rule. A HIGHER discount is never this — that is request_discount, for approval.',
+      'Give LESS discount on one part in the chosen customer\'s cart, for this order only — "is part pe 10% hi lagao", "ye 180 mein do". The new % (or the sale price per piece) must be lower than the discount the line has now; it is used when the order is punched instead of the customer\'s discount rule. A HIGHER discount is never this — that is discount_setup, for approval.',
     schema: z.object({
       partNo: z.string().describe('the part in the cart'),
       percent: z.number().optional().describe('the new, lower discount %'),
@@ -194,23 +511,81 @@ function leftOut(order) {
 }
 
 const placeOrder = tool(
-  async (_input, config) => {
+  async (input, config) => {
     const c = cfgOf(config);
+    const answer = (input && input.answer) || null;
+    const cartDraft = require('../../core/cartDraft');
     const customer = c.chatId ? salesOrder.activeCustomer(c.chatId) : null;
     if (!customer) return JSON.stringify({ placed: false, error: 'no customer is chosen yet — find_customer, then use_customer' });
     const order = orders.findDraft(c.chatId);
     if (!order || !order.lines.length) return JSON.stringify({ placed: false, error: 'the cart is empty' });
-    const out = JSON.parse(await cart.confirmOrder.invoke({}, { configurable: { ...c, customer } }));
+    // DRAFT SO FIRST, PUNCHED ONLY ON "HAAN" (founder, 17 Oct; core/cartDraft).
+    if (answer === 'cancel') {
+      orders.cancel(order);
+      cartDraft.clear(c.chatId);
+      store.log('staff-tools', `${c.chatId}: place_order ${order.id} — cart cancelled at the draft, nothing punched`);
+      return JSON.stringify({ placed: false, cancelled: true, formSays: cartDraft.TEXT.cancelled });
+    }
+    if (answer === 'no') {
+      const round = cartDraft.no(c.chatId) || 1;
+      return JSON.stringify({ placed: false, draftNo: round, formSays: round <= 1 ? cartDraft.TEXT.whatToChange : cartDraft.TEXT.changeOrCancel, next: 'make the change they ask with your cart tools, then call place_order (no answer) for the new draft; "cancel" → place_order answer "cancel"; "badlo" → ask what to change' });
+    }
+    // No order while the portal has not answered for a part (22 Oct, live, Ronak).
+    {
+      const r = await orders.recheckUnchecked(order, customer).catch(() => ({ still: orders.unchecked(order).length }));
+      if (r.still) {
+        store.log('staff-tools', `${c.chatId}: place_order ${order.id} — the portal has not answered for some parts; nothing offered`);
+        return JSON.stringify({ placed: false, portalNotAnswering: r.still, formSays: orders.WAIT_TEXT(r.still), note: 'Nothing was punched and no draft was made. Send formSays (in their language if they do not write Hinglish); the full cart comes to this chat by itself once the portal answers.' });
+      }
+    }
+    if (answer !== 'yes' || !cartDraft.seen(c.chatId, order)) {
+      const by = (require('../../core/staffDirectory').whoIsSync(c.phone) || {}).name || null;
+      const d = await cartDraft.send(c.bot, c.chatId, order, { customer, by });
+      if (d.empty) return JSON.stringify({ placed: false, draftSent: false, formSays: cartDraft.TEXT.empty, note: 'Nothing in this cart is confirmed in stock: no draft SO was made. Send formSays exactly.' });
+      return JSON.stringify({
+        placed: false,
+        draftSent: d.sent,
+        draftLines: d.lines.length,
+        formSays: d.sent ? cartDraft.TEXT.draft(d.again) : d.lines.map((l, i) => `${i + 1}. ${l.partNo} × ${l.qty}`).join('\n') + '\n\n' + cartDraft.TEXT.draft(d.again),
+        note: 'NOTHING is punched yet — this is only the draft. Send formSays exactly. Their "haan" → place_order answer "yes" (punches and confirms); "nahi" → place_order answer "no"; "cancel" → answer "cancel".',
+      });
+    }
+    const out = JSON.parse(await cart.confirmOrder.invoke({}, { configurable: { ...c, customer, staffPlace: true } }));
+    if (out.placed) cartDraft.clear(c.chatId);
     // The parts it could not punch go to the purchase bot for an ETA, as on
     // every other way an order is placed (core/etaAsk).
     const bot = c.bot;
+    // PUNCHED AND CONFIRMED IN ONE STEP (founder, 17 Oct): the draft was
+    // already seen and agreed before this punch (core/cartDraft), so the SO is
+    // confirmed at once — allocation starts — and the confirmed SO PDF follows
+    // the reply. One that will not confirm stays open for "haan" (core/soReview).
+    if (out.placed && out.orderNumber) {
+      const who = (customer && customer.name) || (order.portalCustomer && order.portalCustomer.name) || '';
+      const ap = await cartDraft.afterPunch(bot, c.chatId, order, out.orderNumber, { who, phone: c.phone });
+      out.confirmed = ap.confirmed;
+      out.formSays = ap.formSays;
+      out.punchedRates = ap.rates;
+      out.note = 'Send formSays exactly. punchedRates are the rates the portal really punched (read back from the SO): if they ask the rate or price of this order, say ONLY these — never a figure from the cart, the draft or memory.';
+    }
     const nothingInStock = !out.placed && order.lines.every((l) => !(Number(l.available) > 0));
     if (bot && bot.offerEta && (out.placed || nothingInStock)) {
       const res = out.placed ? leftOut(order) : { skipped: order.lines, short: [] };
       if (res.skipped.length || res.short.length) {
-        const asked = await bot.offerEta(order, res, out.orderNumber || null).catch(() => null);
+        // ASKED SEPARATELY, AFTER THIS REPLY (founder, 13 Oct: "for ETA order
+        // ask agent/customer sepratly for approval. and this problem never
+        // come again" — ORD-1182: the ETA question went out before "order
+        // placed", and the reply said the part had been sent to the purchase
+        // bot when only the question had gone). The question is queued and
+        // sent right after the agent's reply; nothing goes to the purchase
+        // bot until they say haan.
+        const asked = await bot.offerEta(order, res, out.orderNumber || null, { afterReply: true }).catch(() => null);
         if (asked && asked.viaPurchase) out.etaAskedOfPurchase = { ref: require('../../core/etaAsk').ref(asked.ask), parts: asked.ask.lines.length, note: 'the purchase bot was asked when these come; its answer comes to this chat' };
-        else if (asked && asked.consentAsked) out.etaQuestionAsked = { parts: asked.lines.length, note: 'they were asked in a separate message whether to get these on ETA; their yes is taken by the bot itself and goes to the purchase bot — do not ask it again' };
+        else if (asked && asked.consentAsked) {
+          out.etaQuestionFollows = {
+            parts: asked.lines.map((l) => `${l.partNo || l.item} x${l.qty}`),
+            note: 'NOTHING has been sent to the purchase bot or any vendor. Right after your reply, a SEPARATE message asks them whether to get these on ETA (haan / nahi). In your reply say only that these parts (or pieces) were not in stock and that a separate ETA question follows for their yes or no — never that anything was sent, ordered or asked for them.',
+          };
+        }
       }
     }
     store.log('staff-tools', `${c.chatId}: place_order ${order.id} -> ${out.placed ? 'placed ' + (out.orderNumber || '') : JSON.stringify(out).slice(0, 120)}`);
@@ -219,8 +594,8 @@ const placeOrder = tool(
   {
     name: 'place_order',
     description:
-      'Place the order in the cart for the chosen customer — on the dealer portal, or to the Sales Head when it needs approval. THIS CANNOT BE UNDONE. Call it only when the staff member has clearly told you to place it after seeing the cart ("final", "punch karo", "order kar do", "8 order krdo" for the 8 in stock). Only what is in stock is punched; anything else goes to the purchase bot for an ETA by itself. Say "placed" only when it returns placed:true with an orderNumber.',
-    schema: z.object({}),
+      'Place the order in the cart for the chosen customer — only when they say to punch / place it ("punch karo", "order kar do", "final"); never for "cart dikhao" or "full cart" (that is show_cart). FIRST call (no answer): sends the DRAFT SO PDF of the cart to this chat — nothing punched — and asks "Sahi hai? (haan / nahi)". Their reply: haan → answer "yes" (punches on the dealer portal and confirms it; CANNOT BE UNDONE); nahi → answer "no" (asks what to change; change the cart, then call again with no answer for a new draft); cancel → answer "cancel" (cart cancelled). Only what is in stock is punched. Say "placed" only when it returns placed:true with an orderNumber. Send formSays exactly.',
+    schema: z.object({ answer: z.enum(['yes', 'no', 'cancel']).optional().describe('Their reply to the draft SO: yes = haan, no = nahi, cancel = cancel. Leave out to send the draft.') }),
   },
 );
 
@@ -295,7 +670,7 @@ const recentOrders = tool(
     const facts = await require('../../core/customerLookup').orderListFacts(row).catch(() => null);
     return JSON.stringify(facts || { orders: [], why: 'the orders could not be read just now' });
   },
-  { name: 'recent_orders', description: 'The chosen customer\'s recent orders on the dealer portal: order number, date, status, invoice, dispatch. For "order kahan hai", order status, and to pick the order for a signed bill.', schema: z.object({}) },
+  { name: 'recent_orders', description: 'The chosen customer\'s recent orders on the dealer portal, read LIVE: order number, date, stage (delivered, dispatched, packed, picking, cancelled), invoice, dispatch date. Call it every time they ask for a status — never answer a status from earlier in the chat. Also to pick the order for a signed bill.', schema: z.object({}) },
 );
 
 const sendSignedBill = tool(
@@ -521,7 +896,9 @@ const newAccount = tool(
     const chatId = chatOf(config);
     if (!chatId || !bot) return JSON.stringify({ error: 'no chat to open an account in' });
     const customerCreate = require('../../core/customerCreate');
-    const facts = (en) => en;
+    // The form's words go to the agent as they are (16 Oct), so in his language —
+    // English-only here sent "Noted — no GST. Let us fill…" into a Hinglish chat.
+    const facts = t(chatId);
     if (action === 'cancel') {
       customerCreate.cancel(chatId);
       return JSON.stringify({ cancelled: true });
@@ -569,10 +946,65 @@ const newAccount = tool(
   {
     name: 'new_account',
     description:
-      'Open a NEW customer account on the portal for a customer of this salesman ("new party", "customer bana do", "naya account"). action "start"; then "answer" with each thing they say, exactly as they wrote it, while the form is open (a photo or location pin they send reaches the form by itself); "cancel" if they drop it; "status" to check. It returns the form\'s next question (nextQuestion / formSays): ask it in your own words, one at a time. It has gone for approval ONLY when it returns done:true with a requestId.',
+      'Open a NEW customer account on the portal for a customer of this salesman ("new party", "customer bana do", "naya account"). action "start"; then "answer" with each thing they say, exactly as they wrote it, while the form is open (a photo or location pin they send reaches the form by itself); "cancel" if they drop it; "status" to check. It returns the form\'s next question (nextQuestion / formSays): send it to them EXACTLY as it is, one at a time — nothing reworded, nothing skipped. Their question about a step ("zaroori hai?") goes in as an answer too: the form explains it politely and asks again. It has gone for approval ONLY when it returns done:true with a requestId.',
     schema: z.object({
       action: z.enum(['start', 'answer', 'cancel', 'status']),
       answer: z.string().optional().describe('their answer, exactly as they wrote it'),
+    }),
+  },
+);
+
+// ---------------------------------------------------------------- discount setup
+// AN AGENT'S DISCOUNT, EVERY QUESTION ASKED (founder, 16 Oct: "for customer
+// creation or discount setup done by any agent it should give every question
+// dont skip any thing"; Jagdish's DSC-IWO6 went with no min/max, amounts or
+// time asked). The desk's step form (customerBot.startDiscountChange /
+// answerDiscount) asks them one by one; this tool drives it and hands back
+// its words, which go to the agent as they are.
+const discountSetupTool = tool(
+  async ({ action, answer }, config) => {
+    const c = cfgOf(config);
+    const bot = c.bot;
+    const chatId = chatOf(config);
+    if (!chatId || !bot) return JSON.stringify({ error: 'no chat to set a discount in' });
+    const ds = require('../../core/discountSetup');
+    if (action === 'cancel') {
+      ds.cancel(chatId);
+      return JSON.stringify({ cancelled: true });
+    }
+    const said = [];
+    const capture = async (x) => {
+      if (x) said.push(String(x));
+      return true;
+    };
+    const m = { ...(c.message || {}), chatId, from: c.phone, _capture: (x) => said.push(String(x)) };
+    const tt = t(chatId);
+    const open = ds.get(chatId);
+    if (action === 'start') {
+      if (open) return JSON.stringify({ inProgress: true, formSays: open.lastAsked || null, note: 'a discount setup is already open — use answer with what they say' });
+      await bot.startDiscountChange({ ...m, body: 'discount set karna hai' }, 'discount set karna hai', capture, tt);
+      store.log('staff-tools', `${chatId}: discount_setup start`);
+      return JSON.stringify({ inProgress: Boolean(ds.get(chatId)), formSays: said.join('\n\n') || null });
+    }
+    if (action === 'answer') {
+      if (!open) return JSON.stringify({ inProgress: false, note: 'no discount setup is open — start one if they want a discount' });
+      const text = String(answer != null ? answer : m.body || '').trim();
+      const done = await bot.answerDiscount({ ...m, body: text }, text, capture, tt);
+      if (!done && !said.length) {
+        const still = ds.get(chatId);
+        return JSON.stringify({ inProgress: Boolean(still), accepted: false, formStillAsks: (still && still.lastAsked) || null, note: 'not an answer to the discount question — deal with it, then ask formStillAsks again' });
+      }
+      return JSON.stringify({ inProgress: Boolean(ds.get(chatId)), formSays: said.join('\n\n') || null });
+    }
+    return JSON.stringify({ inProgress: Boolean(open), formSays: (open && open.lastAsked) || null });
+  },
+  {
+    name: 'discount_setup',
+    description:
+      'Set up or change a discount rule for a customer — every time a staff member wants a discount ("discount set karna hai", "isko 10% de do", "discount badhao"). action "start"; then "answer" with each thing they say, exactly as they wrote it, while it is open (also after new_account, which opens it by itself for the new customer); "cancel" if they drop it; "status" for the question it waits on. It returns formSays: send it to them EXACTLY as it is — every question, one at a time, nothing skipped, nothing answered for them. If they ask about a question ("zaroori hai?", "ye kya hai?"), pass that too: the form answers it politely and asks again.',
+    schema: z.object({
+      action: z.enum(['start', 'answer', 'cancel', 'status']),
+      answer: z.string().optional().describe('their reply, exactly as they wrote it'),
     }),
   },
 );
@@ -634,6 +1066,23 @@ const bulkDiscountTool = tool(
   },
 );
 
-const TOOLS = [findCustomer, useCustomer, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, requestDiscount, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
+// "EK EK KARKE PUCHO" (founder, 19 Oct): the parts still to confirm, asked
+// one at a time (core/agentPick).
+const oneByOne = tool(
+  async (_input, config) => {
+    const c = cfgOf(config);
+    const q = require('../../core/agentPick').oneByOne(c.chatId);
+    if (!q) return JSON.stringify({ asked: false, why: 'no parts are waiting to be confirmed in this chat' });
+    return JSON.stringify({ asked: true, show: q, showRule: 'Reply by pasting "show" exactly as it is — nothing added.', note: 'Their next replies (a letter, a part no., no, pata nahi) are read by the bot itself, one part after another.' });
+  },
+  {
+    name: 'confirm_one_by_one',
+    description: 'They want the parts waiting to be confirmed (the "❓ Ye parts confirm kar dijiye" list) asked ONE AT A TIME — "ek ek karke pucho", "one by one", "ek ek part batao". Asks the first one alone; the bot reads each answer and asks the next.',
+    schema: z.object({}),
+  },
+);
 
-module.exports = { TOOLS, findCustomer, useCustomer, placeOrder, _found: found, _leftOut: leftOut };
+const TOOLS = [oneByOne, findCustomer, useCustomer, takeList, partDetails, rightNumber, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, sendDraftSo, useSimilar, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, discountSetupTool, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
+
+// request_discount stays for its checks (scripts/smoke); agents get discount_setup.
+module.exports = { TOOLS, _retired: [requestDiscount], findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };

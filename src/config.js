@@ -317,6 +317,10 @@ const config = {
   // Payment reminders, two days before the collection date (core/collectionReminders).
   // REMINDER_TIME=off turns them off.
   reminderTime: (process.env.REMINDER_TIME || '10:00').trim(),
+  // 9 am: each field agent's beat for the day (core/beatRoute).
+  beatTime: (process.env.BEAT_TIME || '09:00').trim(),
+  // 6 pm: each agent's order updates of the day (core/orderUpdates).
+  orderSummaryTime: (process.env.ORDER_SUMMARY_TIME || '18:00').trim(),
   // Back-in-stock alerts (core/restockWatch): when, each day. RESTOCK_TIMES=off turns them off.
   restockTimes: String(process.env.RESTOCK_TIMES || '11:00,17:00')
     .split(',')
@@ -448,6 +452,11 @@ const config = {
     // includes GST. Compared ex-GST unless the cost is said to include it.
     costIncludesGst: String(process.env.LOSS_COST_INCLUDES_GST || '').toLowerCase() === 'true',
     defaultTaxPercent: Number(process.env.LOSS_DEFAULT_TAX_PERCENT || 18),
+    // THE PORTAL'S RULE, NOT JUST "BELOW COST" (13 Oct, live: ORD-1201
+    // passed our check and the portal refused it — LOSS_BILLING_DETECTED;
+    // 10 Oct it said "No line is below the required 2% FIFO margin"). A line
+    // is a loss when it sells under cost plus this margin.
+    minMarginPercent: Number(process.env.LOSS_MIN_MARGIN_PERCENT || 2),
     enabled: String(process.env.LOSS_BILLING_CHECK || 'true').toLowerCase() !== 'false',
   },
 

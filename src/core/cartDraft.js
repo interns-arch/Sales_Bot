@@ -1,0 +1,202 @@
+'use strict';
+// THE DRAFT SO BEFORE THE PUNCH (founder, 17 Oct: "after the confirmation of
+// part in the cart you will send a draft so and let the agent or customer
+// confirm the draft so then if agent say yes then you will confirm and punch
+// the order or if the agent or customer says no then you will again ask what
+// to change in the cart ... and if the agents says no you will also ask for to
+// cancle the cart"; he chose the bot's own draft, nothing on the portal until
+// "haan").
+//
+//   place_order            -> this draft PDF, made from the cart; "Sahi hai?"
+//   "haan"                 -> punched AND confirmed in one step
+//   first "nahi"           -> "kya badalna hai?"; the cart is changed, and the
+//                             next place_order sends a new draft
+//   a later "nahi"         -> "aur kuch badalna hai, ya cancel?"
+//   "cancel"               -> the cart is cancelled; nothing was ever punched
+//
+// What the draft showed is remembered by a fingerprint of the cart, so "haan"
+// punches exactly the cart that was seen; a cart changed since gets a new
+// draft first.
+const store = require('../store');
+const chatState = require('./chatState');
+
+const slot = chatState.slot('cartDraft', { maxAgeMs: 24 * 60 * 60 * 1000 }); // chatId -> { orderId, hash, round, at }
+
+const inStock = (l) => Math.min(Number(l.qty) || 0, Number(l.available) || 0);
+
+// The cart as it would be punched: what is in stock, at the cart's rates.
+function linesOf(order) {
+  const real = (order.lines || []).filter((l) => l.source !== 'unidentified' && l.source !== 'unknown');
+  return {
+    lines: real
+      .filter((l) => inStock(l) > 0)
+      .map((l) => ({
+        partNo: l.partNo || l.item,
+        name: l.partName || l.name || l.item || '',
+        qty: inStock(l),
+        mrp: Number(l.mrp) || null,
+        discountPercent: Number(l.discountPercent) || 0,
+        rate: Number(l.rate) || Number(l.price) || Number(l.mrp) || 0,
+        taxPercent: Number(l.taxPercent) || null,
+      })),
+    notInStock: real.filter((l) => inStock(l) < (Number(l.qty) || 0)).map((l) => ({ partNo: l.partNo || l.item, qty: (Number(l.qty) || 0) - inStock(l) })),
+  };
+}
+
+function hashOf(order) {
+  return (order.lines || [])
+    .map((l) => [l.partNo || l.item, Number(l.qty) || 0, inStock(l), Number(l.rate) || 0].join(':'))
+    .sort()
+    .join('|');
+}
+
+const get = (chatId) => slot.get(chatId) || null;
+const clear = (chatId) => slot.delete(chatId);
+
+// Was this exact cart shown as a draft in this chat?
+function seen(chatId, order) {
+  return Boolean(module.exports._testSkip) || shown(chatId, order); // scripts/smoke: the older checks punch on the first yes
+}
+
+// The draft really went out for this exact cart.
+function shown(chatId, order) {
+  const s = get(chatId);
+  return Boolean(s && s.orderId === order.id && s.hash === hashOf(order));
+}
+
+// The draft PDF to this chat. -> { sent, total, lines } (sent false when the
+// transport cannot send files; the caller still asks "Sahi hai?").
+async function send(bot, chatId, order, { customer, by } = {}) {
+  const { lines, notInStock } = linesOf(order);
+  // NOTHING CONFIRMED IN STOCK: no empty draft (19 Oct, live: a 2 KB draft SO
+  // with no lines went to Shubham Singh Rajput — the stock check had timed out).
+  if (!lines.length) return { sent: false, empty: true, again: false, lines, total: 0 };
+  const was = get(chatId);
+  const round = was && was.orderId === order.id ? was.round || 0 : 0;
+  const again = Boolean(was && was.orderId === order.id && was.hash !== hashOf(order));
+  slot.set(chatId, { orderId: order.id, hash: hashOf(order), round, at: Date.now(), again, lines: linesOf(order).lines.map((l) => ({ partNo: l.partNo, qty: l.qty, rate: l.rate })) });
+  let sent = false;
+  try {
+    const pc = order.portalCustomer || {};
+    const raw = pc.raw || {};
+    const buf = await require('./pdf').draftSoPdf({
+      customer: { name: (customer && customer.name) || pc.name, phone: pc.phone || raw.mobile || raw.phone, gst: pc.gstNo || raw.gst_no, address: raw.address },
+      by,
+      lines,
+      notInStock,
+    });
+    const tr = bot && bot.transport;
+    if (tr && typeof tr.sendDocument === 'function') {
+      const who = String((customer && customer.name) || pc.name || '').replace(/[\\/:*?"<>|]+/g, ' ').trim();
+      const title = `Draft SO - ${who}${again ? ' (naya)' : ''}`;
+      await tr.sendDocument(chatId, buf, title + '.pdf', 'application/pdf', title);
+      sent = true;
+    }
+  } catch (e) {
+    store.log('so', `${order.id}: draft SO PDF not sent: ${String((e && e.message) || e).slice(0, 120)}`);
+  }
+  store.log('so', `${order.id}: bot draft SO sent to ${chatId}${again ? ' (cart changed)' : ''} — nothing punched yet`);
+  return { sent, again, lines, total: lines.reduce((s, l) => s + l.rate * l.qty, 0) };
+}
+
+// "nahi": the first asks what to change, a later one offers cancel.
+function no(chatId) {
+  const s = get(chatId);
+  if (!s) return null;
+  s.round = (s.round || 0) + 1;
+  slot.set(chatId, s);
+  return s.round;
+}
+
+// THE ORDER AND ITS SO NUMBER, BOTH (founder, 20 Oct: "bot send only order id
+// not so id to agent" — "SO 2607" was the portal's order id; the SO number is
+// Odoo's, 237334, the one on the bill and the SO print).
+// -> "Order 2607 · SO 237334" (or "Order 2607" while Odoo has none yet).
+async function labelOf(ids) {
+  const portal = require('../integrations/dealerPortal');
+  const out = [];
+  for (const id of [].concat(ids || []).filter(Boolean)) {
+    const o = await portal.order(id).catch(() => null);
+    const odoo = o && o.odoo_so_name ? String(o.odoo_so_name) : null;
+    out.push(`Order ${id}${odoo ? ' · SO ' + odoo : ''}`);
+  }
+  return out.join(', ');
+}
+
+// AFTER "HAAN": the punched SO is confirmed at once (allocation starts) and
+// the confirmed SO PDF follows the reply. -> { confirmed, formSays }. One that
+// will not confirm stays open for "haan" (core/soReview); a customer is told
+// it is placed and the admins hear of the confirm.
+async function afterPunch(bot, chatId, order, orderNumber, { who = '', customer = false, phone = null } = {}) {
+  const soReview = require('./soReview');
+  const portal = require('../integrations/dealerPortal');
+  const ids = String(orderNumber || '').split(/[,\s]+/).filter(Boolean);
+  const agreed = ((get(chatId) || {}).orderId === order.id && (get(chatId) || {}).lines) || linesOf(order).lines.map((l) => ({ partNo: l.partNo, qty: l.qty, rate: l.rate }));
+  const checked = await ratesCheck(bot, ids, agreed, { who, order });
+  const done = [];
+  for (const id of ids) {
+    try {
+      await portal.confirmSO(id, order);
+      done.push(id);
+    } catch (e) {
+      store.log('so', `${chatId}: Confirm SO ${id} FAILED after the punch: ` + String((e && e.message) || e).slice(0, 120));
+    }
+  }
+  clear(chatId);
+  const so = await labelOf(ids);
+  // A rate the portal did not keep as the draft showed: the agent is told, never the customer.
+  const warn = !customer && checked.mismatch.length ? '\n\n⚠️ Portal ne rate draft se alag rakha:\n' + checked.mismatch.map((m) => `${m.partNo}: draft ₹${m.agreed} → SO ₹${m.punched}`).join('\n') + '\nAdmin ko bata diya hai.' : '';
+  if (ids.length && done.length === ids.length) {
+    if (bot && bot.afterReply) {
+      const t = require('./lang').for(chatId);
+      bot.afterReply(chatId, () => soReview._sendPdfs(bot, chatId, { orderIds: done, customerName: who }, t, 'confirmed').catch(() => 0));
+    }
+    return { confirmed: true, rates: checked.rates, mismatch: checked.mismatch, formSays: (customer ? `✅ Aapka order punch aur confirm ho gaya — ${so}. Allocation shuru, dispatch jaldi.` : `✅ Order punch aur confirm ho gaya — ${so}, ${who}. Allocation shuru.`) + warn };
+  }
+  // Not confirmed: queued, tried again by itself, and the result comes here
+  // (core/portalQueue — it tells the admins if the portal will not take it).
+  const left = ids.filter((id) => !done.includes(id));
+  require('./portalQueue').add({ kind: 'confirmSO', key: 'confirm:' + left.join(','), chatId, label: 'Order ' + left.join(', '), data: { ids: left, all: ids, who, customer, name: who || null } });
+  if (customer) return { confirmed: false, rates: checked.rates, mismatch: checked.mismatch, formSays: `✅ Aapka order punch ho gaya — ${so}. Confirm hote hi yahin bata dunga.` };
+  return { confirmed: false, rates: checked.rates, mismatch: checked.mismatch, formSays: `Order punch ho gaya — ${so}, ${who}. Confirm abhi nahi hua — main khud dobara try kar raha hun, ho jaate hi yahin bataunga.` + warn };
+}
+
+// THE RATES THE PORTAL REALLY PUNCHED, read back from the SO, against the
+// draft that was agreed (19 Oct: the bot told Alam "rate bhi ₹1,331" for SO
+// 2607, which the portal had punched at ₹798.60). -> { rates, mismatch }
+async function ratesCheck(bot, ids, agreed, { who, order }) {
+  const portal = require('../integrations/dealerPortal');
+  const rates = [];
+  const mismatch = [];
+  for (const id of ids) {
+    const o = await portal.order(id).catch(() => null);
+    for (const l of (o && o.lines) || []) {
+      const punched = Number(l.discounted_unit_price != null ? l.discounted_unit_price : l.price);
+      if (!Number.isFinite(punched)) continue;
+      const pn = String(l.part_no || '');
+      rates.push({ so: id, partNo: pn, qty: Number(l.quantity) || null, rate: punched, discountPercent: l.discount_applied_value != null ? Number(l.discount_applied_value) : null });
+      const a = (agreed || []).find((x) => String(x.partNo || '').toUpperCase() === pn.toUpperCase());
+      if (a && Number(a.rate) > 0 && Math.abs(Number(a.rate) - punched) >= 1) mismatch.push({ so: id, partNo: pn, agreed: Number(a.rate), punched });
+    }
+  }
+  if (mismatch.length) {
+    store.log('so', `${order.id}: the portal punched a rate other than the draft — ${JSON.stringify(mismatch)}`);
+    const note = `⚠️ *${order.id}* (${who || 'customer'}) — the Dealer Portal punched a rate other than the one agreed in the draft:\n` + mismatch.map((m) => `SO ${m.so} · ${m.partNo}: draft ₹${m.agreed}, punched ₹${m.punched}`).join('\n') + '\nPlease correct it on the portal.';
+    for (const a of require('../config').adminNumbers || []) if (bot && bot.transport) await bot.transport.sendText(a, note).catch(() => null);
+  }
+  return { rates, mismatch };
+}
+
+const TEXT = {
+  draft: (again) =>
+    again
+      ? '📝 Naya draft SO — abhi punch nahi hua. Sahi hai? (haan / nahi)'
+      : '📝 Draft SO bhej diya — abhi order punch nahi hua.\nCheck kar lijiye. Sahi hai? (haan / nahi)',
+  whatToChange: 'Theek hai — kya badalna hai?\n(jaise: "2 hata do", "16 inch 20 pcs", ya naya part number)',
+  changeOrCancel: 'Aur kuch badalna hai, ya poora cart cancel kar dun?\n(badlo / cancel)',
+  empty: 'Is cart mein abhi koi part stock mein confirm nahi hai, isliye draft SO nahi bana. Stock check ho jaane ke baad "cart dikhao" bolein, phir order karein.',
+  cancelled: '❌ Cart cancel kar diya — koi order punch nahi hua. Naya order ho to customer ka naam bhejiye.',
+  cancelledCustomer: '❌ Cart cancel kar diya — koi order punch nahi hua. Kuch aur chahiye to part number bhejiye.',
+};
+
+module.exports = { labelOf, send, seen, shown, get, clear, no, afterPunch, hashOf, linesOf, TEXT };

@@ -16,17 +16,23 @@ const availability = require('../../core/availability');
 
 function stockOf(line, qty) {
   const src = line.source || 'unknown';
-  if (src === 'unidentified') return { status: 'not_recognised_by_portal' };
-  if (src === 'unknown') return { status: 'not_confirmed_yet' };
+  if (src === 'unidentified') return { status: 'not_recognised_by_portal', say: 'Not recognised by the portal — checking.' };
+  if (src === 'unknown') return { status: 'not_confirmed_yet', say: 'Stock being confirmed.' };
   const have = Math.max(0, Number(line.available) || 0);
   const eta = appConfig.onOrderEtaDays;
-  if (src === 'unavailable' || have === 0) return { status: 'out_of_stock', canSupplyNow: 0, etaDays: eta };
+  // SAID PLAINLY (founder, 13 Oct: "if customer ask for 2pcs but portal has
+  // 1 stock then bot tell user that partial available"; and, of the home
+  // branch: "if ... stock not available then bot show not available").
+  if (src === 'unavailable' || have === 0) return { status: 'not_available', canSupplyNow: 0, etaDays: eta, say: `❌ Not available — comes in about ${eta} days.` };
   if (have < qty || src === 'partial') {
     const now = Math.min(have, qty);
-    if (now >= qty) return { status: 'in_stock' };
-    return { status: 'short', canSupplyNow: now, restOnOrder: qty - now, etaDays: eta };
+    if (now >= qty) return { status: 'in_stock', say: `✅ In stock (${qty}).` };
+    return { status: 'partially_available', canSupplyNow: now, restOnOrder: qty - now, etaDays: eta, say: `🟡 Partially available — ${now} of ${qty} in stock now, the other ${qty - now} in about ${eta} days.` };
   }
-  return { status: 'in_stock' };
+  // EVERY STATUS HAS ITS LINE (founder, 13 Oct: "stock availability not give
+  // correct answer" — an in-stock part had no words, so the model left the
+  // stock out or wrote its own).
+  return { status: 'in_stock', say: `✅ In stock (${qty}).` };
 }
 
 // Money for THIS customer only (availability.priceOf decides what may be

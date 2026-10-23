@@ -15,6 +15,7 @@ export const DATE_BY = {
   experts: [['requestedAt', 'Asked'], ['decidedAt', 'Answered']],
   reports: [['at', 'Sent']],
   cheques: [['at', 'Sent by agent'], ['enteredAt', 'PDC entered'], ['punchedAt', 'Order punched']],
+  enquiries: [['requestedAt', 'Sent'], ['decidedAt', 'Answered']],
 };
 export const blankRange = (which) => ({ range: 'all', from: '', to: '', by: DATE_BY[which][0][0] });
 export const PRESETS = [
@@ -97,10 +98,14 @@ export function summaryOf(data, ranges) {
     payments: { settled: n(p, 'settled'), open: p.length - n(p, 'settled') },
     creditNotes: { issued: n(cn, 'issued'), waiting: n(cn, 'waiting for approval') + n(cn, 'approved, waiting for accounts') + n(cn, 'waiting for accounts'), rejected: n(cn, 'rejected') },
     mrp: { fixed: n(m, 'fixed'), correct: n(m, 'already correct'), open: n(m, 'open') },
-    advance: { booked: n(a, 'booked'), waiting: n(a, 'waiting for customer'), declined: n(a, 'declined') },
+    advance: { booked: n(a, 'booked'), waiting: n(a, 'waiting for customer') + n(a, 'waiting for purchase') + n(a, 'waiting for agent'), declined: n(a, 'declined'), noVendor: n(a, 'no vendor'), refused: n(a, 'refused by portal') },
     experts: { answered: n(x, 'answered'), waiting: n(x, 'waiting') + n(x, 'waiting (customer told)'), unanswered: n(x, 'never answered') },
     cheques: { punched: n(q, 'order punched'), entered: q.filter((y) => /^entered/.test(y.status) || y.status === 'order kept').length, withAccounts: n(q, 'with accounts') },
     reports: { sent: n(r, 'sent') + n(r, 'delivered late'), missed: n(r, 'not delivered') + n(r, 'failed'), waiting: n(r, 'waiting for them to write') },
+    enquiries: (() => {
+      const e = R('enquiries');
+      return { total: e.length, noAgent: e.filter((y) => !y.agentMapped).length, responded: e.filter((y) => y.response).length, noResponse: e.filter((y) => !y.response && y.status !== 'closed — converted').length, converted: n(e, 'closed — converted') };
+    })(),
   };
 }
 
@@ -120,7 +125,7 @@ const Money = ({ v }) => <span className="whitespace-nowrap tabular-nums">{rs(v)
 const B = ({ children }) => <span className="font-medium">{children || '—'}</span>;
 export function Portal({ s, sub }) {
   if (!s) return <Dash />;
-  const v = /^(on portal|invoiced|dispatched|approved|allocated|closed)$/i.test(s) ? 'ok' : /not found|refused|rejected|inactive|cancel/i.test(s) ? 'bad' : /pending|waiting|not on portal yet/i.test(s) ? 'wait' : 'info';
+  const v = /^(on portal|invoiced|dispatched|delivered|approved|allocated|closed)$/i.test(s) ? 'ok' : /not found|refused|rejected|inactive|cancel/i.test(s) ? 'bad' : /pending|waiting|not on portal yet/i.test(s) ? 'wait' : 'info';
   return (
     <>
       <Badge variant={v}>{s}</Badge>
@@ -178,6 +183,44 @@ const Steps = ({ steps }) => (
 );
 
 // [label, value] pairs shown when a row is opened; blanks are left out.
+// A FILE FROM THE DASHBOARD (founder, 13 Oct: the shop photo, the order PDF):
+// fetched with the dashboard key, then saved — a plain link cannot carry it.
+async function downloadFile(url, fallbackName) {
+  let key = '';
+  try { key = localStorage.getItem('dashKey') || ''; } catch { /* no storage */ }
+  const r = await fetch(url, { credentials: 'same-origin', headers: key ? { 'x-dashboard-key': key } : {} });
+  if (!r.ok) {
+    const j = await r.json().catch(() => ({}));
+    alert(j.error || 'Could not download (HTTP ' + r.status + ').');
+    return;
+  }
+  const cd = r.headers.get('Content-Disposition') || '';
+  const name = (cd.match(/filename="([^"]+)"/) || [])[1] || fallbackName;
+  const blob = await r.blob();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+
+function Actions({ children }) {
+  return <div className="mt-3 flex flex-wrap gap-2">{children}</div>;
+}
+function ActionButton({ onClick, href, children }) {
+  const cls = 'inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium hover:bg-muted cursor-pointer';
+  return href
+    ? <a className={cls} href={href} target="_blank" rel="noreferrer">{children}</a>
+    : <button type="button" className={cls} onClick={(e) => { e.stopPropagation(); onClick(); }}>{children}</button>;
+}
+
+// "28.6129, 77.2295" -> a Google Maps link to that pin.
+const mapsUrl = (loc) => {
+  const m = String(loc || '').match(/(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/);
+  return m ? `https://www.google.com/maps?q=${m[1]},${m[2]}` : null;
+};
+
 export function Details({ pairs, children }) {
   const shown = pairs.filter(([, v]) => v !== null && v !== undefined && v !== '');
   return (
@@ -201,7 +244,7 @@ export function Details({ pairs, children }) {
 
 export const TABS = {
   customers: {
-    label: 'Customers', statuses: ['created', 'waiting for approval', 'rejected'],
+    label: 'Customers', statuses: ['created', 'waiting for approval', 'rejected', 'no GST OK — form not finished'],
     cols: ['Requested', 'Customer', 'WhatsApp', 'Status (bot)', 'On the portal', 'Tez ERP', 'Opened by', 'Approved / rejected by', 'Home branch'],
     row: (c) => [
       <Done iso={c.requestedAt} />,
@@ -232,7 +275,14 @@ export const TABS = {
           ['Opened by', c.openedBy], ['Approved by', c.approvedBy], ['Rejected by', c.rejectedBy], ['Decided', when(c.decidedAt)],
           ['Tez ERP', c.tezStatus], ['Made on Tez ERP by', c.tezCreatedBy], ['Made on Tez ERP', c.tezCreatedAt ? when(c.tezCreatedAt) : null], ['Note', c.note],
         ]}
-      />
+      >
+        {c.hasPhoto || mapsUrl(c.location) ? (
+          <Actions>
+            {c.hasPhoto ? <ActionButton onClick={() => downloadFile('/api/dashboard/shop-photo/' + encodeURIComponent(c.id), (c.customer || c.id) + ' - shop photo.jpg')}>⬇ Download shop photo</ActionButton> : null}
+            {mapsUrl(c.location) ? <ActionButton href={mapsUrl(c.location)}>📍 Shop location on Google Maps</ActionButton> : null}
+          </Actions>
+        ) : null}
+      </Details>
     ),
   },
   orders: {
@@ -260,7 +310,15 @@ export const TABS = {
           ['Dispatch', o.portal && [o.portal.dispatch, o.portal.dispatchedAt ? when(o.portal.dispatchedAt) : ''].filter(Boolean).join(' · ')], ['Odoo SO', o.portal && o.portal.odooSo],
           ['Portal total', o.portal && o.portal.total != null ? rs(o.portal.total) : null], ['Discount on the portal', o.portal && o.portal.discount],
         ]}
-      />
+      >
+        {o.portalOrder ? (
+          <Actions>
+            {String(o.portalOrder).split('/').map((n) => n.trim()).filter(Boolean).map((n) => (
+              <ActionButton key={n} onClick={() => downloadFile('/api/dashboard/order-pdf/' + encodeURIComponent(n), 'Order ' + n + '.pdf')}>⬇ Order PDF — {n}</ActionButton>
+            ))}
+          </Actions>
+        ) : null}
+      </Details>
     ),
   },
   discounts: {
@@ -332,13 +390,13 @@ export const TABS = {
     detail: (m) => <Details pairs={[['They said', m.said], ['Closed', when(m.decidedAt)], ['New MRP read from the portal', when(m.mrpReadAt)], ['Remark', m.remark]]} />,
   },
   advance: {
-    label: 'Advance orders', statuses: ['waiting for customer', 'booked', 'declined'],
+    label: 'Advance orders', statuses: ['waiting for customer', 'waiting for purchase', 'waiting for agent', 'booked', 'declined', 'no vendor', 'refused by portal', 'cancelled at purchase'],
     cols: ['Offered', 'Order', 'Customer', 'Offered by', 'Parts / ETA', 'Status', 'Result', 'Booked / declined'],
     row: (a) => [<Done iso={a.at} />, <span className="whitespace-nowrap font-mono text-xs">{a.id}</span>, <B>{a.customer}</B>, <T v={a.offeredBy} />, <T v={a.offer} />, <Status s={a.status} />, <T v={a.result} />, <Done iso={a.decidedAt} />],
     detail: (a) => <Details pairs={[['Decided', when(a.decidedAt)]]} />,
   },
   experts: {
-    label: 'Expert questions', statuses: ['waiting', 'waiting (customer told)', 'answered', 'never answered'],
+    label: 'Expert questions', statuses: ['waiting', 'waiting (customer told)', 'answered', 'never answered', 'closed'],
     cols: ['Asked', 'Question', 'Customer', 'About', 'Asked to', 'Status', 'Answered by', 'Answer', 'Answered', 'Took'],
     row: (x) => [
       <Done iso={x.requestedAt} />,
@@ -388,5 +446,37 @@ export const TABS = {
       <span className="line-clamp-3 max-w-[360px]">{r.detail || ''}</span>,
     ],
     detail: (r) => <Details pairs={[['Summary', r.detail], ['Delivered late', when(r.deliveredLateAt)], ['Note', r.note]]} />,
+  },
+  // CUSTOMER ENQUIRIES (founder, 16 Oct): the customer's agent, who the
+  // message went to, WhatsApp's ticks, the agent's answer, the customer after.
+  enquiries: {
+    label: 'Enquiries', statuses: ['sent', 'accepted', 'talked — will order', 'talked — rate only', 'talked — wants account', 'not reached', 'not interested', 'closed — converted'],
+    cols: ['When', 'Customer', 'Enquiry', 'Agent', 'Sent to', 'WhatsApp', 'Response', 'Customer after'],
+    row: (x) => [
+      <><Done iso={x.requestedAt} /><Sub><span className="font-mono">{x.id}</span></Sub></>,
+      <><B>{x.customer}</B><Sub>+{x.phone}</Sub><Sub>{x.account ? 'account ' + x.account : 'no account'}</Sub></>,
+      <><B>{x.about}</B>{x.words ? <Sub>"{x.words}"</Sub> : null}</>,
+      x.agentMapped ? <T v={x.agent} /> : <Badge variant="wait">none mapped</Badge>,
+      <><T v={x.sentTo} /><Sub>{x.passedBy ? 'passed on by ' + x.passedBy : x.agentMapped ? 'own agent' : 'fallback'}</Sub></>,
+      x.readAt ? <Badge variant="ok">read {when(x.readAt)}</Badge> : x.deliveredAt ? <Badge variant="info">delivered {when(x.deliveredAt)}</Badge> : <Dash />,
+      x.response ? (
+        <><Status s={x.response} /><Sub>{x.responseBy} {when(x.decidedAt)}</Sub>{x.note ? <Sub>"{x.note}"</Sub> : null}</>
+      ) : x.acceptedBy ? (
+        <><Badge variant="info">accepted by {x.acceptedBy}</Badge>{x.askedAt ? <Sub>asked {when(x.askedAt)}</Sub> : null}</>
+      ) : (
+        <><Badge variant="bad">none yet</Badge>{x.askedAt ? <Sub>asked {when(x.askedAt)}</Sub> : null}</>
+      ),
+      x.after ? <>{x.after}{x.customerWroteAt ? <Sub>{when(x.customerWroteAt)}</Sub> : null}</> : <span className="text-muted-foreground">no message</span>,
+    ],
+    detail: (x) => (
+      <Details
+        pairs={[
+          ['Customer phone', x.phone], ['Account', x.account], ['Agent (portal)', x.agent || 'none mapped'], ['Sent to', x.sentTo], ['Sent to phone', x.sentToPhone],
+          ['Delivered', when(x.deliveredAt)], ['Read', when(x.readAt)], ['Accepted', x.acceptedBy ? x.acceptedBy + ' · ' + when(x.acceptedAt) : null], ['Agent note', x.note], ['Customer last wrote', x.customerWrote], ['Message sent', x.message],
+        ]}
+      >
+        <Steps steps={x.steps} />
+      </Details>
+    ),
   },
 };

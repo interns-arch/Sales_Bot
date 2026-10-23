@@ -1,0 +1,67 @@
+'use strict';
+// THE SALES AGENT WHO LOOKS AFTER A CUSTOMER — for telling him what he should
+// follow up (founder, 15 Oct: "agent should get a msg about the customer
+// pending payment so they can follow up regarding the payment").
+//
+// The portal keeps it two ways: the account's group, "Agent Roshan Mishra-
+// 9953943927" (name and number), or only the agent's login on the agent
+// mapping, "ronak_sales". A login is matched by name against our own sales
+// team, so a number is only ever one of ours.
+const config = require('../config');
+const store = require('../store');
+
+const cache = new Map(); // accountId -> { at, value }
+const HOUR_MS = 60 * 60 * 1000;
+
+const firstWord = (s) => String(s || '').trim().split(/[\s_]+/)[0].toLowerCase();
+
+async function agentFor(accountId, customerName) {
+  const id = Number(accountId);
+  if (!id) return null;
+  const hit = cache.get(id);
+  if (hit && Date.now() - hit.at < HOUR_MS) return hit.value;
+  const portal = require('../integrations/dealerPortal');
+  const staff = require('./staffDirectory');
+  let value = null;
+  try {
+    const map = await portal.agentMappingOf(id, customerName).catch(() => null);
+    const acct = map && map.GroupName ? null : await portal.account(id).catch(() => null);
+    const group = String((map && map.GroupName) || (acct && acct.group_name) || '');
+    const g = group.match(/Agent\s*([A-Za-z .]+?)\s*-\s*\+?(\d[\d ]{9,})/i);
+    if (g) value = { name: g[1].trim(), phone: '91' + g[2].replace(/\D/g, '').slice(-10) };
+    if (!value) {
+      const login = (map && (map.AgentDisplayName || map.Agent)) || (acct && acct.achead2name) || '';
+      const want = firstWord(staff._nameFromUsername ? staff._nameFromUsername(login) || login : login);
+      if (want) {
+        for (const p of config.salesTeamNumbers || []) {
+          const who = await staff.whoIs(p).catch(() => staff.whoIsSync(p));
+          if (who && who.name && firstWord(who.name) === want) {
+            value = { name: who.name, phone: store.normPhone(p) };
+            break;
+          }
+        }
+      }
+    }
+  } catch (e) {
+    store.log('agent', `agent of account ${id} not found: ` + String((e && e.message) || e).slice(0, 80));
+  }
+  // None on the portal: the agent set on the dashboard (core/agentAssign).
+  if (!value) value = require('./agentAssign').chosen(id);
+  cache.set(id, { at: Date.now(), value });
+  return value;
+}
+
+// WHEN NO AGENT IS MAPPED: Ronak (founder, 15 Oct: "if no agent is selected
+// send the details of the customer also to the agents ronak").
+function fallback() {
+  const phone = store.normPhone(process.env.FALLBACK_AGENT_PHONE || '919217030415');
+  let name = 'Ronak';
+  try {
+    name = require('./staffDirectory').whoIsSync(phone).name || name;
+  } catch (_) {
+    /* the name is only a label */
+  }
+  return { name, phone: phone.length === 10 ? '91' + phone : phone };
+}
+
+module.exports = { agentFor, fallback, _forget: (id) => cache.delete(Number(id)) };

@@ -77,6 +77,10 @@ const msg = (o) => ({ chatId, from: phone, body: '', ...o });
   ok(sent.some((s) => s.image && s.to === '919000000001' && s.cap.includes(rid)), 'approver received the shop photo with the summary', sent);
   ok(cc.parkedFor(chatId) && cc.parkedFor(chatId).requestId === rid && !cc.pending(chatId), 'request parked, form closed');
   ok(fs.readFileSync(path.join(tmp, 'approvals.jsonl'), 'utf8').includes(rid), 'dashboard log has the request');
+  // KEPT FOR GOOD (founder, 13 Oct): the form's own photo, under the request's
+  // id, byte for byte — what the dashboard downloads.
+  const keptPhoto = require('../src/core/shopPhotos').find({ id: rid });
+  ok(keptPhoto && fs.readFileSync(keptPhoto.file).equals(Buffer.from(form._photo || '', 'base64')) && form._photo, 'the shop photo is kept under the request id, exactly as taken', keptPhoto);
 
   // 7. A shop photo after it was filed is not a part.
   r = await bot.answerFormMedia(msg({ mediaType: 'image', mediaBase64: 'SHOP3', mediaMime: 'image/jpeg' }), reply, t);

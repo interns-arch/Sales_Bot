@@ -519,7 +519,8 @@ async function completeNumber({ text, vehicle, customer, webSearch = undefined, 
 
 // -> { status: 'found'|'options'|'not_carried'|'nothing'|'unverified', candidates, rounds, webCandidates }
 async function hunt({ chatId, phrase, vehicle, customer, ours = ourSources, webSearch = undefined, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
-  const asked = String(phrase || '').trim();
+  // "71751M67P00 - SPK" is a part number with its 5-pack, not words (partish.packNumber).
+  const asked = require('./partish').packNumber(phrase) || String(phrase || '').trim();
   // THE CAR THIS CHAT IS ABOUT, when the search was not told one: from the
   // registration number or the make / model / year they gave (core/vehicle).
   if (!vehicle && chatId) {
@@ -558,7 +559,7 @@ async function hunt({ chatId, phrase, vehicle, customer, ours = ourSources, webS
       if (kept.length !== candidates.length) store.log('hunt', `"${asked.slice(0, 40)}": ${candidates.length - kept.length} without model code ${code} dropped`);
       candidates = kept;
       if (!kept.length) status = 'nothing';
-      else if (status === 'found' && kept.length > 1) status = 'options';
+      else if (status === 'found' && kept.length > 1 && !/taught/.test(String(kept[0].how || ''))) status = 'options';
     }
     // NOTHING FOUND WHILE THE PORTAL WAS FAILING is not "we don't have it":
     // the search could not be checked (search repair, 9 Oct).
@@ -611,18 +612,27 @@ async function hunt({ chatId, phrase, vehicle, customer, ours = ourSources, webS
   // with name match and score 90+ then show"). Only what a person on our team
   // already taught for these words comes before it — their own answer,
   // instant. A typed part number still goes to the portal first.
-  if (!isNumberQuery(asked) && search) {
+  // What our team taught for these words, with or without a web search behind it.
+  const taughtFirst = !isNumberQuery(asked) ? require('./knowledge').lookupAlias(asked) : null;
+  if (!isNumberQuery(asked) && (search || taughtFirst)) {
     const knowledge = require('./knowledge');
-    const taught = knowledge.lookupAlias(asked);
+    const taught = taughtFirst;
     if (taught) {
       // What was taught leads, and every product by the same name comes with
       // it (ourSources sameKind) — a lesson adds to the results, never hides
       // the rest (10 Oct, live, Shubham: "ye bhi part show hona chahiye").
       const t0 = Date.now();
       const r = await ours(asked, vehicle);
-      const cands = r.candidates && r.candidates.length ? r.candidates : [{ partNo: taught, name: null, how: 'taught to us before' }];
+      // WHAT HE TAUGHT WINS (founder, 13 Oct, "Cartrend wiper blade 24 inch":
+      // Prateek Sir taught CTWBSI26P-24INCH and the portal's name search also
+      // returns CTWIPER24INCH, so the bot kept asking which). It is FOUND, and
+      // first; the others stay behind it as alternatives — shown, not asked —
+      // and one in stock stands in when his has none (customerBot).
+      const others = (r.candidates || []).filter((c) => normNo(c.partNo) !== normNo(taught));
+      const mine = (r.candidates || []).find((c) => normNo(c.partNo) === normNo(taught));
+      const cands = [{ ...(mine || { partNo: taught, name: null }), how: 'taught to us before' }, ...others];
       rounds.push({ round: 1, source: 'taught by our team', confidence: 'high', found: cands.length, ms: Date.now() - t0 });
-      return finish(cands.length > 1 ? 'options' : 'found', cands);
+      return finish('found', cands);
     }
     const refused = knowledge.notCarried(asked);
     if (refused) {

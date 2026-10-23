@@ -81,6 +81,7 @@ function snapshot(e) {
     // old template path instead of the agent that asked.
     agentThread: e.agentThread || null,
     staffThread: e.staffThread || null,
+    staffGroup: e.staffGroup || null,
     customerName: e.customerName || null,
     context: e.context || null,
     askedAt: e.askedAt,
@@ -494,7 +495,7 @@ function candidatesFor(item) {
 
 async function create(
   customerBot,
-  { chatId, item, qty, kind, partNo, reason, customerPhone, photo, audio, docName, about, transcript, customerName, context, customerMessageId, agentThread, staffThread, botFailed, options, batchId },
+  { chatId, item, qty, kind, partNo, reason, customerPhone, photo, audio, docName, about, transcript, customerName, context, customerMessageId, agentThread, staffThread, staffGroup, botFailed, options, batchId, quiet },
 ) {
   // The gate chain handed this to a person - noted for the shadow log only.
   require('../pipeline/shadow').noteHandoff(reason);
@@ -751,6 +752,7 @@ async function create(
     // answered twice: once by resolveWithAnswer, once by the agent resuming.
     agentThread: agentThread || null,
     staffThread: staffThread || null,
+    staffGroup: staffGroup || null,
     candidates,
     // The parts the bot found and could not choose between (founder, 10 Oct):
     // shown to the helper as buttons to tap, a typed number picks one too.
@@ -764,6 +766,16 @@ async function create(
   persist();
 
   const msg = composeAsk(e);
+
+  // ONE OF SEVERAL ON THE SAME ORDER (13 Oct): kept, and asked in one
+  // message with the others (askGroup) instead of a message each.
+  if (quiet) {
+    e.sentTo = store.normPhone(helperFor(e));
+    e.grouped = true;
+    persist();
+    store.log('escalate', `E${id} kept for a grouped question ("${item}")`);
+    return id;
+  }
 
   const sender = pickSender(customerBot);
   if (!sender) {
@@ -1160,6 +1172,16 @@ async function relayWords(e, id, words) {
 }
 
 // Apply a resolved part number for an escalation and answer the customer.
+// A STAFF MEMBER'S LIST OF QUESTIONS (agent/staff ask_a_person, several
+// items at once): each answer is held here until every question of the list
+// is in, then they go back to that chat as ONE note — not a dozen turns.
+// groupId -> { chatId, phone, items: [item], answers: { item: answer }, at }
+const staffGroups = require('./chatState').slot('escalation.staffGroups', { maxAgeMs: 3 * 24 * 60 * 60 * 1000 });
+function openStaffGroup(id, { chatId, phone, items, source = null }) {
+  if (!id || !items || !items.length) return;
+  staffGroups.set(id, { chatId, phone, items: items.slice(), answers: {}, source, at: Date.now() });
+}
+
 // THE SPECIALIST HAS ANSWERED A QUESTION THE AGENT ASKED.
 //
 // The agent stopped mid-conversation waiting for this. His words go back to
@@ -1174,6 +1196,38 @@ async function relayWords(e, id, words) {
 async function handBackToAgent(e, specialistSaid) {
   // A SALES AGENT asked (agent/staff ask_a_person): his pick goes back to
   // that staff chat as a fresh turn, and the staff agent carries on with it.
+  if (e && e.staffThread && e.staffGroup && staffGroups.get(e.staffGroup)) {
+    const g = staffGroups.get(e.staffGroup);
+    g.answers[e.item] = String(specialistSaid || '').trim().slice(0, 300);
+    staffGroups.set(e.staffGroup, g);
+    const left = g.items.filter((it) => g.answers[it] === undefined);
+    store.log('escalate', `#${e.id} answer held for ${e.staffGroup} — ${left.length} of ${g.items.length} still open`);
+    if (left.length) return true;
+    staffGroups.delete(e.staffGroup);
+    // A LIST (agent/tools/staffOrders take_list): his parts go in the cart and
+    // the complete final list goes to the chat — by code, nothing left out.
+    if (g.source === 'take_list') {
+      await require('./listJob')
+        .finish({ bot: e.customerBot, chatId: g.chatId, phone: g.phone, items: g.items, answers: g.answers, part: 'prateek' })
+        .catch((err) => store.log('escalate', `${e.staffGroup}: final list not sent: ` + String((err && err.message) || err).slice(0, 90)));
+      return true;
+    }
+    try {
+      await require('../agent/staff').followUp({
+        bot: e.customerBot,
+        chatId: g.chatId,
+        phone: g.phone,
+        note:
+          '[Note from the shop, not from the person writing: Prateek Sir has answered every item you asked him about:\n' +
+          g.items.map((it) => `- "${it}": ${g.answers[it]}`).join('\n') +
+          '\nGo on with them for this customer: put the parts he named in the cart (add_to_order, all in one call), say which he said are not available, then show the cart.]',
+      });
+      store.log('escalate', `${e.staffGroup}: all ${g.items.length} answers handed back to the staff agent for ${g.chatId}`);
+    } catch (err) {
+      store.log('escalate', `${e.staffGroup}: staff agent could not take the answers: ` + String((err && err.message) || err).slice(0, 90));
+    }
+    return true;
+  }
   if (e && e.staffThread) {
     try {
       const done = await require('../agent/staff').followUp({
@@ -1279,12 +1333,16 @@ async function resolveWithAnswer(e, chosen, source) {
   // the bot anything.
   const teachable = !['VOICE', 'DOCUMENT', 'NOT_A_PART', 'RATE'].includes(e.reason);
   if (source !== 'memory' && teachable) knowledge.learnAlias(e.item, chosen, source || 'helper');
+  // EVERY ANSWER OF HIS IS LEARNED BY MEANING TOO, whichever way it then goes
+  // (founder, 13 Oct: "all prateek sir reply learn by bot" — #193, answered to
+  // a staff list, was kept by its exact words only, so other wording of the
+  // same part would have reached him again).
+  if (source !== 'memory' && teachable) require('./parts').rememberPhrase({ phrase: e.item, partNo: chosen, partName: null, source: source || 'helper' }).catch(() => {});
 
-  // PART OF A HELD ORDER (core/partBatch): the phrase is learned by meaning
-  // too, and the customer hears nothing until every line is answered — then
-  // the whole order is searched on the portal and said at once.
+  // PART OF A HELD ORDER (core/partBatch): the customer hears nothing until
+  // every line is answered — then the whole order is searched on the portal
+  // and said at once.
   if (e.batchId) {
-    if (teachable && source !== 'memory') require('./parts').rememberPhrase({ phrase: e.item, partNo: chosen, partName: null, source: source || 'helper' }).catch(() => {});
     await require('./partBatch').answered(e.customerBot, e, chosen);
     return true;
   }
@@ -1296,6 +1354,14 @@ async function resolveWithAnswer(e, chosen, source) {
   // The waiters above are deliberately handled first and never come through
   // here with an agentThread — they are different chats, and the clone that
   // serves them has it cleared.
+  // LEARNED BY MEANING TOO (founder, 13 Oct: "learn that part no. for
+  // future"): an agent's or a staff member's answered question used to teach
+  // only the exact words; "Cartend ka wiper 14 number" next week would not
+  // have found "Cartrend wiper blade 14 inch". The phrase memory gets it as
+  // the held-order path does.
+  if ((e.agentThread || e.staffThread) && teachable && source !== 'memory') {
+    require('./parts').rememberPhrase({ phrase: e.item, partNo: chosen, partName: null, source: source || 'helper' }).catch(() => {});
+  }
   if (await handBackToAgent(e, chosen)) return true;
 
   const asksOnly = asksOnlyFor(e);
@@ -1457,6 +1523,160 @@ async function closeSiblings(family) {
 }
 
 // Reply from the helper number (registered on every transport, claims first).
+// SEVERAL LINES OF ONE ORDER, ONE MESSAGE (founder, 13 Oct: Prateek Sir got
+// 26 questions in 35 seconds from one list, and answered none). The lines
+// are numbered 1..n with their options a, b, c; he answers them all in one
+// reply — "1b 2a 3 no", "1-2, 2-1", a part number for any — and each answer
+// goes through the question's own path (checked, carted, learned).
+const groups = require('./chatState').slot('escalation.groups', { maxAgeMs: 3 * 24 * 60 * 60 * 1000 }); // key -> { ids, at }
+const LETTERS = "abcdefghij";
+async function askGroup(customerBot, ids, { who = null, showWho = false } = {}) {
+  const es = ids.map((id) => pending.get(id)).filter(Boolean);
+  if (!es.length) return null;
+  const sender = pickSender(customerBot);
+  if (!sender) return null;
+  const to = helperFor(es[0]);
+  const clean = (n) => String(n || "").replace(/\s*#\S+\s*$/, "").split("|").map((x) => x.trim()).filter(Boolean).join(" | ").slice(0, 45);
+  const body = es
+    .map((e, i) => {
+      const opts = (e.options || []).map((o, k) => `   ${LETTERS[k]}) ${o.partNo}${o.name ? " — " + clean(o.name) : ""}`).join("\n");
+      return `*${i + 1}.* "${e.item}"${e.qty > 1 ? " ×" + e.qty : ""}${showWho ? " — " + (e.customerName || prettyPhone(e.customerPhone)) : ""}  _(#${e.id})_\n${opts || "   (nothing close — type the part no.)"}`;
+    })
+    .join("\n\n");
+  const text =
+    `📋 *${es.length} parts to confirm* — ${who || prettyPhone(es[0].customerPhone)}\n\n${body}\n\n` +
+    `*Reply in one message:* number + letter for each — e.g. *1b 2a 3 no* — or the part no. (*2 16510M65L10*). Lines you skip stay open.`;
+  await ensureWindow(sender, to);
+  const wamid = await sender.sendText(to, text);
+  const g = { ids: es.map((e) => e.id), at: Date.now(), to: store.normPhone(to) };
+  if (wamid) groups.set("msg:" + wamid, g);
+  groups.set("last:" + store.normPhone(to), g);
+  for (const e of es) {
+    e.wamid = wamid || e.wamid;
+    track(e, "asked", { to: store.normPhone(to), detail: "grouped with " + (es.length - 1) + " other(s)" });
+  }
+  persist();
+  store.log("escalate", `${es.length} question(s) sent to ${to} as one message: ${es.map((e) => "#" + e.id).join(", ")}`);
+  return wamid;
+}
+
+// PUTTING A WRONG ANSWER RIGHT (13 Oct, live: line 8's answer was taken for
+// #186). held: { item: answer } corrects what a staff list is holding; drop:
+// question ids to close without an answer (a duplicate); relearn:
+// [{ phrase, partNo }] replaces what the bot learned for those words.
+async function correct({ held = {}, drop = [], relearn = [], answer = [] } = {}) {
+  const out = { held: [], dropped: [], relearned: [], answered: [] };
+  // answer: [{ id, answer }] — what he already said for that question, put
+  // through the usual path as if he had written "#<id> <answer>".
+  for (const a of answer) {
+    const e = pending.get(Number(a && a.id));
+    if (!e || !a.answer) continue;
+    await handleReply({ from: e.sentTo || helperFor(e), chatId: (e.sentTo || helperFor(e)) + '@cloud', isGroup: false, body: `#${e.id} ${a.answer}`, _groupPart: true }).catch(() => null);
+    out.answered.push(`#${e.id} ${a.answer}`);
+  }
+  for (const [gid, g] of [...staffGroups.entries()]) {
+    let changed = false;
+    for (const [item, answer] of Object.entries(held)) {
+      if (g.items.includes(item)) {
+        g.answers[item] = String(answer);
+        changed = true;
+        out.held.push(`${gid}: "${item}" = ${answer}`);
+      }
+    }
+    if (changed) staffGroups.set(gid, g);
+  }
+  for (const id of drop) {
+    const e = pending.get(Number(id));
+    if (!e) continue;
+    clearTimeout(e.timer);
+    pending.delete(Number(id));
+    track(e, 'closed', { detail: 'duplicate, closed by hand' });
+    out.dropped.push(Number(id));
+  }
+  persist();
+  for (const r of relearn) {
+    if (!r || !r.phrase || !r.partNo) continue;
+    knowledge.forgetAlias && knowledge.forgetAlias(r.phrase);
+    knowledge.learnAlias(r.phrase, r.partNo, r.source || 'helper');
+    require('./parts').rememberPhrase({ phrase: r.phrase, partNo: r.partNo, partName: null, source: r.source || 'helper' }).catch(() => {});
+    out.relearned.push(`${r.phrase} -> ${r.partNo}`);
+  }
+  store.log('escalate', `corrected by hand: ${JSON.stringify(out).slice(0, 300)}`);
+  return out;
+}
+
+// THE OPEN QUESTIONS OF ONE CUSTOMER OR ASKER, SENT AGAIN (founder, 13 Oct:
+// "resend current part confirmation to prateek sir for anil auto spares").
+// Every open question whose asker, item or message mentions `match`, in
+// groups of ten. -> { sent, ids }
+async function resendOpen(customerBot, match) {
+  const want = String(match || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  if (!want) return { sent: 0, ids: [] };
+  const words = want.split(' ').filter((w) => w.length > 2);
+  const hay = (e) => [e.customerName, e.item, e.context, e.chatId].map((x) => String(x || '').toLowerCase()).join(' ');
+  const open = [...pending.values()].filter((e) => words.every((w) => hay(e).includes(w))).sort((a, b) => a.id - b.id);
+  let sent = 0;
+  for (let i = 0; i < open.length; i += 10) {
+    const ids = open.slice(i, i + 10).map((e) => e.id);
+    if (await askGroup(customerBot || anyBot, ids, { who: `${match} — sent again`, showWho: true })) sent += ids.length;
+  }
+  store.log('escalate', `resent ${sent} open question(s) matching "${match}": ${open.map((e) => '#' + e.id).join(', ')}`);
+  return { sent, ids: open.map((e) => e.id) };
+}
+
+// "1b 2a 3 no" / "1-2, 2-1" / "2 16510M65L10" against the group he was
+// sent (swiped onto, or the last one) -> [{ id, answer }], or null.
+function readGroupReply(m) {
+  const g = (m.contextId && groups.get("msg:" + m.contextId)) || groups.get("last:" + store.normPhone(m.from));
+  if (!g || !g.ids || g.ids.length < 2) return null;
+  const open = g.ids.filter((id) => pending.has(id));
+  if (!open.length) return null;
+  const text = String(m.body || "").trim();
+  const out = [];
+  const re = /(?:^|[\s,;])(\d{1,2})\s*[-:.)]?\s*([a-j](?![a-z0-9])|\d{1,2}(?![0-9a-z])|no|nahi|nhi|(?=[A-Za-z0-9-]*[0-9])[A-Za-z0-9][A-Za-z0-9-]{4,})/gi;
+  let mt;
+  while ((mt = re.exec(text))) {
+    const pos = Number(mt[1]);
+    const id = g.ids[pos - 1];
+    if (!id || !pending.has(id)) continue;
+    const e = pending.get(id);
+    let ans = mt[2];
+    const letter = /^[a-j]$/i.test(ans) ? LETTERS.indexOf(ans.toLowerCase()) : -1;
+    const num = /^\d{1,2}$/.test(ans) ? Number(ans) - 1 : -1;
+    const pick = letter >= 0 ? letter : num;
+    if (pick >= 0) {
+      if (!(e.options || [])[pick]) continue;
+      ans = e.options[pick].partNo;
+    }
+    out.push({ id, answer: ans });
+  }
+  // AN ANSWER LIST, NOT A SENTENCE WITH NUMBERS IN IT ("Cartrends wiper
+  // blade - 12 inch is CTWBSI26P-12INCH, 14 inch is …" read as "#2 0"):
+  // what is left once the answers are taken out must be next to nothing.
+  const rest = text.replace(re, ' ').replace(/[\s,;.:\-]+/g, ' ').trim();
+  if (rest.split(' ').filter((w) => w.length > 2).length <= 2 && out.length) return out;
+  // ONE ANSWER A LINE, IN WORDS (13 Oct, live: "8. 23710M69R20 mei pada hai
+  // which is similar" — line 8 of the group — was taken for question #186,
+  // and "abro oil treatment" was learned as 23710M69R20). A line that starts
+  // with a line number of this group is that line's answer: its part number,
+  // its letter, or its no.
+  const byLine = [];
+  for (const seg of text.split(/\n|;/)) {
+    const mt2 = seg.trim().match(/^(\d{1,2})\s*[.):\-]\s*(.+)$/);
+    if (!mt2) continue;
+    const id = g.ids[Number(mt2[1]) - 1];
+    if (!id || !pending.has(id)) continue;
+    const e = pending.get(id);
+    const said = mt2[2].trim();
+    const part = (said.match(/(?=[A-Za-z0-9-]*[0-9])[A-Za-z0-9][A-Za-z0-9-]{4,}/) || [])[0];
+    const letter = (said.match(/^([a-j])\b/i) || [])[1];
+    if (part) byLine.push({ id, answer: part.toUpperCase() });
+    else if (letter && (e.options || [])[LETTERS.indexOf(letter.toLowerCase())]) byLine.push({ id, answer: e.options[LETTERS.indexOf(letter.toLowerCase())].partNo });
+    else if (/^(no|nahi|nhi|not available)\b/i.test(said)) byLine.push({ id, answer: 'no' });
+  }
+  return byLine.length ? byLine : null;
+}
+
 async function handleReply(m) {
   if (m.isGroup || !helperNumbers().includes(store.normPhone(m.from))) return false;
 
@@ -1480,7 +1700,34 @@ async function handleReply(m) {
   // His Done / Reject on an order over the credit limit (core/creditException).
   if (/\bCRX-\d+\b/i.test(String(m.body || ''))) return false;
 
+  // HIS ANSWER TO A GROUP OF QUESTIONS (askGroup): each one through the
+  // usual path, as if he had written "#<id> <answer>".
+  if (!m._groupPart) {
+    const parts = readGroupReply(m);
+    if (parts) {
+      store.log('escalate', `group reply from ${m.from}: ${parts.map((p) => '#' + p.id + ' ' + p.answer).join(', ')}`);
+      for (const p of parts) await handleReply({ ...m, body: `#${p.id} ${p.answer}`, contextId: null, buttonId: null, _groupPart: true }).catch((err) => store.log('escalate', `#${p.id} group answer failed: ${String((err && err.message) || err).slice(0, 80)}`));
+      return true;
+    }
+  }
+
   const text = (m.body || '').trim();
+
+  // WHAT IS WAITING FOR HIM, WHEN HE WRITES (founder, 13 Oct: 58 questions
+  // open, one answered all day; his "Hello" got "kis customer ka kaam hai?").
+  // A greeting, "pending" or "next" while questions wait: the ten oldest in
+  // ONE message, each with who asked (askGroup), answered in one reply
+  // ("1b 2a 3 no"); the next ten the next time he writes.
+  const greeting = text.split(/\s+/).length <= 3 && /^(hi+|hello+|helo|hey|namaste|namaskar|good\s*(morning|afternoon|evening))\b/i.test(text);
+  if ((greeting || /^(pending|waiting|list|next|aur|baaki|baki|more|\?)$/i.test(text)) && !m.contextId) {
+    const mineOpen = [...pending.values()].filter((p) => !p.sentTo || p.sentTo === store.normPhone(m.from)).sort((a, b) => a.id - b.id);
+    if (mineOpen.length && anyBot) {
+      const ten = mineOpen.slice(0, 10).map((p) => p.id);
+      await askGroup(anyBot, ten, { who: `waiting for you (${mineOpen.length} open${mineOpen.length > 10 ? ', oldest 10 here' : ''})`, showWho: true });
+      store.log('escalate', `${m.from} wrote "${text.slice(0, 20)}": ${ten.length} of ${mineOpen.length} open question(s) put in front of him`);
+      return true;
+    }
+  }
 
   // "pending" / "?" — what is still open. Answered even when nothing is, so a
   // quiet day gives a clear answer instead of silence.
@@ -1595,6 +1842,15 @@ async function handleReply(m) {
     const r = await require('./partBatch').answered(e.customerBot, e, null);
     store.log('escalate', `#${id} helper said NOT available (held order)`);
     await ack(e, `✅ *#${id}* — "${e.partNo || e.item}" not available.${r.left ? ` ${r.left} more question(s) on this order still open.` : ' All answered — the result has gone to ' + prettyPhone(e.customerPhone) + '.'}` + waitingLine());
+    return true;
+  }
+  // A STAFF MEMBER'S QUESTION: "no" is his answer — it goes back to that
+  // chat (with the rest of its list) and is remembered (13 Oct).
+  if (/^(no|nahi|nhi|not available|na)\b/i.test(answer) && e.staffThread) {
+    if (!RELAY_REASONS.includes(e.reason)) knowledge.markNotCarried(e.partNo || e.item, 'helper');
+    await handBackToAgent(e, 'NOT AVAILABLE — we do not carry it');
+    store.log('escalate', `#${id} helper said NOT available (staff question)`);
+    await ack(e, `✅ *#${id}* — "${e.partNo || e.item}" not available. ${prettyPhone(e.customerPhone)} will be told.` + waitingLine());
     return true;
   }
   if (/^(no|nahi|nhi|not available|na)\b/i.test(answer)) {
@@ -1755,6 +2011,7 @@ function windowOpen(phone) {
 }
 
 module.exports = {
+  openStaffGroup,
   helperFor,
   noteInbound,
   ensureWindow,
@@ -1764,6 +2021,10 @@ module.exports = {
   create,
   hasPending,
   handleReply,
+  askGroup,
+  resendOpen,
+  correct,
+  _readGroupReply: readGroupReply,
   // exported so the timeout path can be exercised without waiting five minutes
   _testTimeout: onTimeout,
   _rehydrate: rehydrate,

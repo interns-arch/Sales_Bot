@@ -530,6 +530,14 @@ const placeOrder = tool(
       const round = cartDraft.no(c.chatId) || 1;
       return JSON.stringify({ placed: false, draftNo: round, formSays: round <= 1 ? cartDraft.TEXT.whatToChange : cartDraft.TEXT.changeOrCancel, next: 'make the change they ask with your cart tools, then call place_order (no answer) for the new draft; "cancel" → place_order answer "cancel"; "badlo" → ask what to change' });
     }
+    // No order while the portal has not answered for a part (22 Oct, live, Ronak).
+    {
+      const r = await orders.recheckUnchecked(order, customer).catch(() => ({ still: orders.unchecked(order).length }));
+      if (r.still) {
+        store.log('staff-tools', `${c.chatId}: place_order ${order.id} — the portal has not answered for some parts; nothing offered`);
+        return JSON.stringify({ placed: false, portalNotAnswering: r.still, formSays: orders.WAIT_TEXT(r.still), note: 'Nothing was punched and no draft was made. Send formSays (in their language if they do not write Hinglish); the full cart comes to this chat by itself once the portal answers.' });
+      }
+    }
     if (answer !== 'yes' || !cartDraft.seen(c.chatId, order)) {
       const by = (require('../../core/staffDirectory').whoIsSync(c.phone) || {}).name || null;
       const d = await cartDraft.send(c.bot, c.chatId, order, { customer, by });

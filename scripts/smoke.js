@@ -11884,6 +11884,34 @@ async function main() {
     const out158 = sf158([tool158], 'sim-919000001581');
     check('the status in plain words from the portal facts: both orders, the bill, when it reaches, days taken', /Order 2633 · SO 237361/.test(out158) && out158.includes('CT-DL-26-27/4025') && /Order 2579/.test(out158) && /(1 day|1 din)/.test(out158) && !/portal transit/.test(out158), out158);
   }
+  // 23 Oct (founder): parts the portal did not answer for — no order offered, asked again, the cart sent once priced.
+  {
+    const av159 = require('../src/core/availability');
+    const ord159 = require('../src/core/orders');
+    const was159 = av159.resolve;
+    const o159 = { id: 'ORD-159', chatId: 'sim-919000001591', status: 'draft', portalCustomer: { buyerId: 1590, name: 'Elegant' }, lines: [
+      { item: '990J0M66TPX010', qty: 1, source: 'unknown' },
+      { partNo: '16510M65L10', item: '16510M65L10', qty: 2, available: 2, mrp: 300, source: 'portal' },
+    ] };
+    store.orders().push(o159);
+    try {
+      av159.resolve = async (lines) => lines.map((l) => ({ ...l, source: 'unknown' }));
+      const st159 = JSON.parse(require('../src/agent/tools/orders').cartStateOf(o159));
+      check('portal silent: the cart says so plainly and offers no order', st159.portalNotAnswering === 1 && /check ho rahi/.test(st159.formSays) && !/portal/i.test(st159.formSays) && /Do NOT ask to place/.test(st159.nextStep), JSON.stringify(st159).slice(0, 300));
+      check('...a cart recheck is queued for it', require('../src/core/portalQueue').list().some((x) => x.key === 'cartRecheck:ORD-159'));
+      const r1 = await ord159.recheckUnchecked(o159);
+      check('...asked again, still silent: still waiting', r1.still === 1 && r1.checked === 0, JSON.stringify(r1));
+      av159.resolve = async (lines) => lines.map((l) => ({ ...l, partNo: l.item, name: 'Arm Rest', mrp: 1200, available: 3, source: 'portal' }));
+      const r2 = await ord159.recheckUnchecked(o159);
+      check('portal back: the part is priced in place, quantity kept', r2.checked === 1 && o159.lines[0].mrp === 1200 && o159.lines[0].qty === 1 && ord159.unchecked(o159).length === 0, JSON.stringify(o159.lines[0]));
+    } finally {
+      av159.resolve = was159;
+      store.orders().splice(store.orders().indexOf(o159), 1);
+      const q159 = require('../src/core/portalQueue').list();
+      const i159 = q159.findIndex((x) => x.key === 'cartRecheck:ORD-159');
+      if (i159 >= 0) q159.splice(i159, 1);
+    }
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

@@ -59,6 +59,22 @@ function cartState(order) {
       return staff && who ? `🛒 *${who}* ka cart:\n\n${body}` : body;
     })(),
     showRule: 'List the cart by pasting "show" exactly as it is — every line, nothing reworded, dropped or added — then your question.',
+    // THE PORTAL DID NOT ANSWER for some parts (22 Oct, live, Ronak): said
+    // plainly, no order offered; the full cart follows by itself (cartRecheck).
+    ...(() => {
+      const n = orders.unchecked(order).length;
+      if (!n) return {};
+      try {
+        require('../../core/portalQueue').add({ kind: 'cartRecheck', key: 'cartRecheck:' + order.id, chatId: order.chatId, label: 'Cart', data: { orderId: order.id }, important: false });
+      } catch (_) {
+        /* the next look at the cart asks again anyway */
+      }
+      return {
+        portalNotAnswering: n,
+        formSays: orders.WAIT_TEXT(n, require('../../core/salesOrder').isSalesPerson(String(order.chatId || '').split('@')[0])),
+        nextStep: 'The Dealer Portal did not answer for ' + n + ' part(s): they have no name, MRP or stock yet. After "show", send formSays (in their language if they do not write Hinglish). Do NOT ask to place the order and do not call place_order / confirm_order now — the full cart comes to this chat by itself once the portal answers.',
+      };
+    })(),
     // No ready-made summary: the agent lists the cart itself, from these
     // lines, numbered the way the customer expects. It adds no total — a sum
     // it worked out is a figure no tool gave it.
@@ -67,7 +83,10 @@ function cartState(order) {
 
 const showCart = tool(
   async (_input, config) => {
-    const order = draftFor(contextFrom(config), false);
+    const ctxS = contextFrom(config);
+    const order = draftFor(ctxS, false);
+    // Parts the portal did not answer for are asked again first.
+    if (order) await orders.recheckUnchecked(order, ctxS.customer).catch(() => null);
     // A LONG CART goes with its Excel too, every line (founder, 19 Oct: "when
     // agent/customer ask for cart/full cart bot give all part cart").
     const pc = require('../../core/partCard');
@@ -186,6 +205,8 @@ const addToOrder = tool(
     const order = draftFor(ctx, true);
     if (!order) return JSON.stringify({ error: 'no conversation to attach a cart to' });
     orders.addLines(order, resolved);
+    // Parts already in the cart the portal had not answered for: asked again too.
+    await orders.recheckUnchecked(order, ctx.customer).catch(() => null);
     try {
       const behavior = require('../../core/behavior');
       for (const i of wanted) behavior.tookPart(ctx.chatId, ctx.phone, i.partNumber);
@@ -363,6 +384,14 @@ const confirmOrder = tool(
       if (answer === 'no') {
         const round = cartDraft.no(chatId) || 1;
         return JSON.stringify({ placed: false, draftNo: round, formSays: round <= 1 ? cartDraft.TEXT.whatToChange : cartDraft.TEXT.changeOrCancel, next: 'make the change they ask in the cart, then call confirm_order (no answer) for the new draft; "cancel" → confirm_order answer "cancel"; "badlo" → ask what to change', note: 'Say formSays (in their language if they do not write Hinglish).' });
+      }
+      // No order while the portal has not answered for a part (22 Oct, live, Ronak).
+      {
+        const r = await orders.recheckUnchecked(order, contextFrom(config).customer).catch(() => ({ still: orders.unchecked(order).length }));
+        if (r.still) {
+          store.log('agent', `${chatId}: confirm_order ${order.id} — the portal has not answered for some parts; nothing offered`);
+          return JSON.stringify({ placed: false, portalNotAnswering: r.still, formSays: orders.WAIT_TEXT(r.still, false), note: 'Nothing was punched and no draft was made. Send formSays (in their language if they do not write Hinglish); the full cart comes to this chat by itself once the portal answers.' });
+        }
       }
     }
 

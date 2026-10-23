@@ -128,6 +128,52 @@ function addLines(order, resolvedLines, { replace = false } = {}) {
   return order;
 }
 
+// PARTS THE PORTAL DID NOT ANSWER FOR (22 Oct, live, Ronak / Elegant Car
+// Interiors: every portal call timed out, two arm rests went into the cart
+// as "Name — / MRP — / Stock being confirmed" with "Order place kar dun?",
+// and sent again they were shown the same, never checked again). Such a line
+// is asked again whenever the cart is touched; until the portal answers, no
+// order is offered.
+const unchecked = (order) => ((order && order.lines) || []).filter((l) => l && l.source === 'unknown');
+
+// A customer never hears of the portal (founder, 15 Oct).
+const WAIT_TEXT = (n, staff = true) =>
+  !staff
+    ? `${n} part ki details (naam, MRP, stock) abhi check ho rahi hain. Details aate hi poora cart yahin bhej dunga, phir order place karenge.`
+    : `Dealer Portal abhi jawab nahi de raha, isliye ${n} part ki details (naam, MRP, stock) nahi aa payi. Parts cart mein note hain — details aate hi poora cart yahin bhej dunga, phir order place karenge.`;
+
+// -> { checked, still }: how many were priced now, how many are still waiting.
+async function recheckUnchecked(order, customer) {
+  const todo = unchecked(order);
+  if (!todo.length) return { checked: 0, still: 0 };
+  let fresh = [];
+  try {
+    fresh = await availability.resolve(
+      todo.map((l) => ({ item: l.partNo || l.requested || l.item, qty: l.qty })),
+      customer || order.portalCustomer || null,
+    );
+  } catch (_) {
+    return { checked: 0, still: todo.length };
+  }
+  let checked = 0;
+  todo.forEach((was, i) => {
+    const f = fresh[i];
+    if (!f || f.source === 'unknown') return;
+    const keep = { qty: was.qty, requested: was.requested || was.item, ref: was.ref || null };
+    if (was.key) keep.key = was.key;
+    if (was.discountCap != null) keep.discountCap = was.discountCap;
+    Object.assign(was, f, keep);
+    was.partial = was.available > 0 && was.available < was.qty;
+    checked += 1;
+  });
+  if (checked) {
+    order.quotedAt = new Date().toISOString();
+    store.save();
+    store.log('orders', `${order.id}: ${checked} part(s) the portal had not answered for are priced now${todo.length - checked ? `, ${todo.length - checked} still waiting` : ''}`);
+  }
+  return { checked, still: todo.length - checked };
+}
+
 // A line answers to three names: the portal's ("DISC PAD"), the part number,
 // and what the customer actually typed. removeItem learned this the hard way;
 // setQty had the same blind spot, so "PART-4 ki qty 3 kr do" — and every
@@ -491,4 +537,4 @@ async function punch(order, opts = {}) {
   };
 }
 
-module.exports = { findDraft, takeExpiredNotice, getOrCreateDraft, addLines, setQty, removeItem, cancel, summary, ack, lineText, confirm };
+module.exports = { findDraft, takeExpiredNotice, getOrCreateDraft, addLines, setQty, removeItem, cancel, summary, ack, lineText, confirm, unchecked, recheckUnchecked, WAIT_TEXT };

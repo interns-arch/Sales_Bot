@@ -592,6 +592,28 @@ class CustomerBot {
         const reply = (text) => pq.say(bot, item, text);
         await bot.decideDiscount({ chatId: item.chatId, from: d.from, body: 'OK ' + d.requestId, _fromQueue: true }, { requestId: d.requestId, yes: true }, reply, t);
       });
+      // A CART THE PORTAL HAD NOT ANSWERED FOR (22 Oct, live, Ronak): its parts
+      // asked again; once all are priced, the full cart goes to the chat.
+      pq.register('cartRecheck', async (bot, item) => {
+        const order = store.orders().find((o) => o.id === item.data.orderId);
+        if (!order || order.status !== 'draft' || !orders.unchecked(order).length) return;
+        const r = await orders.recheckUnchecked(order);
+        if (r.still) {
+          if (item.tries < 3) throw Object.assign(new Error('the portal has not answered for the parts yet'), { portalDown: true });
+          store.log('portal-queue', `${order.id}: ${r.still} part(s) still not answered for — left for the next look at the cart`);
+          return;
+        }
+        const staffChat = salesOrder.isSalesPerson(String(item.chatId).split('@')[0]);
+        const pc = require('../core/partCard');
+        const body = pc.render(order.lines, lang.for(item.chatId), { staff: staffChat });
+        const who = (order.portalCustomer && order.portalCustomer.name) || '';
+        const head = staffChat && who ? `🛒 *${who}* ka cart — sab parts ki details aa gayi:` : 'Aapke cart ke sab parts ki details aa gayi:';
+        await pq.say(bot, item, `${head}
+
+${body}
+
+Order place karun?`);
+      });
       pq.register('orderPunch', async (bot, item) => {
         const order = store.orders().find((o) => o.id === item.data.orderId);
         if (!order || order.soNumber) return;

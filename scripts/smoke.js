@@ -6196,9 +6196,8 @@ async function main() {
     const notShop = await cc66.answer(CHP, { mediaBase64: 'QUJD', mediaMime: 'image/jpeg' }, '', t66);
     check('a photo that is not a shop is sent back', /shop ki photo nahi/i.test(notShop.reply));
     const notShop2 = await cc66.answer(CHP, { mediaBase64: 'QUJD', mediaMime: 'image/jpeg' }, '', t66);
-    check('...but asking twice is enough', /location bhej/i.test(notShop2.reply));
-    check('...and the approver is told what the picture looked like',
-      cc66.pending(CHP).answers.photoNote === 'does not look like a shop');
+    // 23 Oct (founder): no shop photo, no account — asked again every time.
+    check('...and again the second time: the form never goes on without a shop photo', /shop ki photo nahi/i.test(notShop2.reply) && /account nahi khul sakta/.test(notShop2.reply) && !cc66.pending(CHP).answers.shopPhoto, notShop2.reply);
 
     ai66.readShopPhoto = async () => ({ isShop: true, hasBanner: false, bannerText: null, why: 'no board' });
     await toPhoto(CHP);

@@ -901,21 +901,20 @@ async function answer(chatId, m, text, t) {
     // and the like). Taken from any photo sent here - even one retaken for a
     // better view of the board - so the pin is never asked for when we have it.
     const stamped = takeStampedGps(form, look);
+    // NO SHOP PHOTO, NO ACCOUNT (founder, 23 Oct, WA-MVJGWKJ9 SRI VARSHITH
+    // MOTORS went for approval with "Photo: does not look like a shop"): a
+    // photo that is not a shop is asked for again, every time — the form
+    // never goes on without one.
     if (look && !look.isShop) {
       form.photoTries = (form.photoTries || 0) + 1;
-      if (form.photoTries < 2) {
-        return {
-          reply: t(
-            'That does not look like a shop. Please send a photo of the shop front, with the signboard visible.',
-            'Ye shop ki photo nahi lag rahi. Shop ke saamne ki photo bhejiye, jisme board dikhe.',
-          ),
-          done: false,
-          form,
-        };
-      }
-      // Asked twice is enough. Some shops genuinely have no front worth
-      // photographing, and an account must not die on a camera angle.
-      form.answers.photoNote = 'does not look like a shop';
+      return {
+        reply: t(
+          'That does not look like a shop. Please send a photo of the shop front, with the signboard visible — the account cannot be opened without it.',
+          'Ye shop ki photo nahi lag rahi. Shop ke saamne ki photo bhejiye, jisme board dikhe — iske bina account nahi khul sakta.',
+        ),
+        done: false,
+        form,
+      };
     } else if (look && look.isShop && !look.hasBanner) {
       form.photoTries = (form.photoTries || 0) + 1;
       if (form.photoTries < 2) {

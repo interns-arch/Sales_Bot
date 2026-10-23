@@ -716,7 +716,14 @@ function stageOf(o) {
       : s.stage === 'dispatched' || s.stage === 'assigned'
         ? tat > 0 ? `on its way — the portal gives ${tat} day(s) to reach` : 'on its way'
         : `not dispatched yet${tat > 0 ? `; once dispatched it takes about ${tat} day(s) to reach (portal transit days)` : ''}; the customer gets a message the moment it is dispatched`;
-  return { stage: words[s.stage] || s.stage, ...(s.on ? { on: s.on } : {}), ...(s.invoiceNo ? { invoiceNo: s.invoiceNo } : {}), ...(reach ? { whenItReaches: reach } : {}) };
+  // How long it took (founder, 23 Oct): order date to dispatch, in whole days.
+  let tookDays = null;
+  if (s.stage === 'delivered' && o.order_date && o.dispatched_at) {
+    const a = Date.parse(String(o.order_date).slice(0, 10));
+    const b = Date.parse(String(o.dispatched_at).slice(0, 10));
+    if (Number.isFinite(a) && Number.isFinite(b) && b >= a) tookDays = Math.round((b - a) / 86400000);
+  }
+  return { stage: words[s.stage] || s.stage, ...(s.on ? { on: s.on } : {}), ...(s.invoiceNo ? { invoiceNo: s.invoiceNo } : {}), ...(reach ? { whenItReaches: reach } : {}), ...(tookDays != null ? { dispatchedInDays: tookDays } : {}) };
 }
 
 async function orderListFacts(row) {

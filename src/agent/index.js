@@ -261,6 +261,42 @@ function pausedAt(out) {
 //
 // Collapsing those into a bare null is how a customer ends up answered twice,
 // so they are kept apart.
+// THE ORDER STATUS IN PLAIN WORDS, from the last order_status result of this
+// turn — for when the model's own wording was stopped twice. -> text | null
+const STAGE_HI = {
+  delivered: 'deliver ho gaya',
+  dispatched: 'dispatch ho gaya',
+  'given to a rider (out for delivery)': 'rider ke paas hai, delivery ke raaste mein',
+  'packed and billed, dispatch pending': 'pack aur bill ho gaya, dispatch baaki',
+  'confirmed, being picked and packed': 'confirm hai, packing chal rahi hai',
+  cancelled: 'cancel ho gaya',
+  'returned by the customer': 'wapas aaya',
+  'waiting to be confirmed': 'confirm hona baaki',
+};
+function statusFromFacts(messages, chatId) {
+  let facts = null;
+  for (let i = messages.length - 1; i >= 0 && !facts; i--) {
+    const x = messages[i];
+    if ((x.getType ? x.getType() : '') !== 'tool' || x.name !== 'order_status') continue;
+    try {
+      facts = JSON.parse(typeof x.content === 'string' ? x.content : JSON.stringify(x.content || ''));
+    } catch (_) {
+      facts = null;
+    }
+  }
+  const list = facts && Array.isArray(facts.orders) ? facts.orders : facts && facts.stage ? [facts] : [];
+  if (!list.length) return null;
+  const t = require('../core/lang').for(chatId);
+  const one = (o) => {
+    const id = [o.orderId ? 'Order ' + o.orderId : null, o.salesOrder ? 'SO ' + o.salesOrder : null].filter(Boolean).join(' · ');
+    const stage = t(o.stage, STAGE_HI[o.stage] || o.stage);
+    const bits = [stage + (o.on ? ' ' + o.on : ''), o.invoiceNo ? 'bill ' + o.invoiceNo : null, o.dispatchedInDays != null ? t(`dispatched ${o.dispatchedInDays} day(s) after the order`, `order ke ${o.dispatchedInDays} din baad dispatch hua`) : null].filter(Boolean);
+    const when = o.whenItReaches ? '\n   ' + t(o.whenItReaches, o.whenItReaches.replace(/not dispatched yet/, 'abhi dispatch nahi hua').replace(/once dispatched it takes about (\d+) day\(s\) to reach \(portal transit days\)/, 'dispatch ke baad lagbhag $1 din mein pahunchega').replace(/the customer gets a message the moment it is dispatched/, 'dispatch hote hi aapko message aayega').replace(/on its way — the portal gives (\d+) day\(s\) to reach/, 'raaste mein hai — lagbhag $1 din mein pahunchega').replace(/on its way/, 'raaste mein hai')) : '';
+    return `• ${id}${o.date ? ' (' + o.date + ')' : ''} — ${bits.join(', ')}${when}`;
+  };
+  return t('Your orders:\n', 'Aapke orders ka status:\n') + list.slice(0, 5).map(one).join('\n');
+}
+
 async function handle({ bot, chatId, phone, customer, text, message }) {
   const said = String(text || '').trim();
   if (!said) return { handled: false, reply: null };
@@ -437,6 +473,17 @@ async function run(who, input, what, opts = {}) {
       const note = `${REPAIR_MARK} your last reply was NOT sent to the customer, because ${bad.fix}. Write the reply to them again, correctly — they have not seen the one that was stopped. Do not mention this note.]`;
       const again = await run(who, { messages: [{ role: 'user', content: note }] }, what + ' (rewrite)', { repaired: true });
       store.log('agent', `${who.chatId} rewrite after ${bad.kind}: ${again.handled ? (again.paused ? 'paused for the specialist' : 'sent') : 'failed again — fallback answers'}`);
+      // AN ORDER STATUS IS ALWAYS ANSWERED (founder, 23 Oct: "bot must reply of
+      // order status" — M/S BHAVNA SPARE PARTS' "kab tak aayega maal?" went to
+      // a person after two stopped replies, though the status was in hand).
+      // The facts order_status just read, in plain words, with nothing added.
+      if (!again.handled && calls.includes('order_status')) {
+        const plain = statusFromFacts(messages, who.chatId);
+        if (plain) {
+          store.log('agent', `${who.chatId} order status answered from the portal facts after two stopped replies`);
+          return { handled: true, reply: plain, paused: false };
+        }
+      }
       return again;
     }
     return { handled: false, reply: null, paused: false };
@@ -690,4 +737,4 @@ function textOf(msg) {
 
 const isGreetingOnly = (text) => GREETING_ONLY.test(String(text || ''));
 
-module.exports = { handle, resume, followUp, warmUp, enabled, isGreetingOnly, lastFailure: () => lastFailure, noteFailure, noteSuccess: () => { lastFailure = null; }, modelDown, TOOLS, _toolIndex: toolIndex, _threadOf: threadOf, _freshOnGreeting: freshOnGreeting, _markPaused: markPaused, _sessions: sessions, _build: build, _inventedMoney: inventedMoney, _claimsSentForApproval: claimsSentForApproval, _approvalThisTurn: approvalThisTurn, _inventedIds: inventedIds, _claimsAccountPending: claimsAccountPending, _claimsAccountCreated: claimsAccountCreated, _claimsHandoff: claimsHandoff, _claimsOrderPlaced: claimsOrderPlaced, _orderPlacedInContext: orderPlacedInContext, _firstViolation: firstViolation, _checkReply: checkReply, _run: run, REPAIR_MARK, _setAgentForTests: (a) => { agent = a; builtWith = a ? memory.currentCheckpointer() : null; } };
+module.exports = { _statusFromFacts: statusFromFacts, handle, resume, followUp, warmUp, enabled, isGreetingOnly, lastFailure: () => lastFailure, noteFailure, noteSuccess: () => { lastFailure = null; }, modelDown, TOOLS, _toolIndex: toolIndex, _threadOf: threadOf, _freshOnGreeting: freshOnGreeting, _markPaused: markPaused, _sessions: sessions, _build: build, _inventedMoney: inventedMoney, _claimsSentForApproval: claimsSentForApproval, _approvalThisTurn: approvalThisTurn, _inventedIds: inventedIds, _claimsAccountPending: claimsAccountPending, _claimsAccountCreated: claimsAccountCreated, _claimsHandoff: claimsHandoff, _claimsOrderPlaced: claimsOrderPlaced, _orderPlacedInContext: orderPlacedInContext, _firstViolation: firstViolation, _checkReply: checkReply, _run: run, REPAIR_MARK, _setAgentForTests: (a) => { agent = a; builtWith = a ? memory.currentCheckpointer() : null; } };

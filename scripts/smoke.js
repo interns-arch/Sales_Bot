@@ -11877,6 +11877,13 @@ async function main() {
     const card157 = pc157.render([{ partNo: 'X157', partName: 'Air Filter', qty: 2, available: 0, mrp: 500, otherBranches: [{ name: 'MAANSAROVAR WAREHOUSE', qty: 3 }, { name: 'Mohan Spares Parts Pvt. Ltd.', qty: 7 }] }], (en, hi) => hi, { staff: true });
     check('a vendor shows as its CT_ code (CT_MSP), our warehouse by name — never the vendor name', /CT_MSP 7/.test(card157) && /MAANSAROVAR WAREHOUSE 3/.test(card157) && !/Mohan/i.test(card157) && pc157.vendorCode('Shubham Maurya') === 'CT_SM', card157);
   }
+  // 23 Oct (founder): an order status is always answered — from the portal facts when the wording is stopped.
+  {
+    const sf158 = require('../src/agent/index')._statusFromFacts;
+    const tool158 = { getType: () => 'tool', name: 'order_status', content: JSON.stringify({ customer: 'BHAVNA', orders: [{ orderId: 2633, salesOrder: '237361', date: '15 Oct', stage: 'packed and billed, dispatch pending', invoiceNo: 'CT-DL-26-27/4025', whenItReaches: 'not dispatched yet; once dispatched it takes about 1 day(s) to reach (portal transit days); the customer gets a message the moment it is dispatched' }, { orderId: 2579, salesOrder: '237300', date: '17 Oct', stage: 'delivered', on: '18 Oct', dispatchedInDays: 1 }] }) };
+    const out158 = sf158([tool158], 'sim-919000001581');
+    check('the status in plain words from the portal facts: both orders, the bill, when it reaches, days taken', /Order 2633 · SO 237361/.test(out158) && out158.includes('CT-DL-26-27/4025') && /Order 2579/.test(out158) && /(1 day|1 din)/.test(out158) && !/portal transit/.test(out158), out158);
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

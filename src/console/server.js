@@ -327,6 +327,17 @@ function mountDashboard(app) {
   });
 }
 
+// WHO CALLED (founder, 23 Oct: "which another app sent the bot?" — nothing
+// said). Its address, and its name: x-app-name / body.app when it gives one,
+// else its user agent.
+function caller(req) {
+  const ip = String(req.get('x-forwarded-for') || '').split(',')[0].trim() || (req.socket && req.socket.remoteAddress) || req.ip || '?';
+  const b = req.body || {};
+  const app = String(req.get('x-app-name') || b.app || b.source || '').trim().slice(0, 60);
+  const ua = String(req.get('user-agent') || '').slice(0, 80);
+  return `from ${ip}${app ? ', app ' + app : ''}${ua ? ', agent ' + ua : ''}`;
+}
+
 // ANOTHER APP MESSAGES A CUSTOMER THROUGH US — mounted on the console and on
 // the public dashboard port (3011), so the other app has one fixed address.
 function mountNotify(app, bots) {
@@ -360,7 +371,7 @@ function mountNotify(app, bots) {
     if (!transport || typeof transport.sendTemplate !== 'function') return res.status(503).json({ sent: false, error: 'the WhatsApp line is not on the Cloud API here' });
     try {
       const messageId = await transport.sendTemplate(to, n.template, n.lang, components);
-      store.log('notify', `template ${n.template} sent to ${to} for the other app${body.name ? ' (' + String(body.name).slice(0, 40) + ')' : ''}`);
+      store.log('notify', `template ${n.template} sent to ${to} for the other app${body.name ? ' (' + String(body.name).slice(0, 40) + ')' : ''} — ${caller(req)}`);
       // THE BOT TAKES IT FROM HERE AS A CUSTOMER CHAT: what was sent, and the
       // order context the app gave, are kept against the number — their reply
       // reaches the agent with it (core/notifyContext) — and the message is in

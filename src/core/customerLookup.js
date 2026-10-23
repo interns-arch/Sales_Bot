@@ -705,7 +705,18 @@ function stageOf(o) {
     returned: 'returned by the customer',
     waiting: 'waiting to be confirmed',
   };
-  return { stage: words[s.stage] || s.stage, ...(s.on ? { on: s.on } : {}), ...(s.invoiceNo ? { invoiceNo: s.invoiceNo } : {}) };
+  // WHEN IT REACHES THEM (23 Oct, live: "kis time tak aa jayega maal?" was
+  // answered with a delivery time no tool gave, blocked twice, and went to a
+  // person). The portal's own transit days on the order's lines, and that a
+  // message follows on dispatch (core/orderUpdates).
+  const tat = Math.max(0, ...((o.lines || []).map((l) => Number(l.tat_days)).filter((x) => Number.isFinite(x))));
+  const reach =
+    s.stage === 'delivered' || s.stage === 'cancelled' || s.stage === 'returned'
+      ? null
+      : s.stage === 'dispatched' || s.stage === 'assigned'
+        ? tat > 0 ? `on its way — the portal gives ${tat} day(s) to reach` : 'on its way'
+        : `not dispatched yet${tat > 0 ? `; once dispatched it takes about ${tat} day(s) to reach (portal transit days)` : ''}; the customer gets a message the moment it is dispatched`;
+  return { stage: words[s.stage] || s.stage, ...(s.on ? { on: s.on } : {}), ...(s.invoiceNo ? { invoiceNo: s.invoiceNo } : {}), ...(reach ? { whenItReaches: reach } : {}) };
 }
 
 async function orderListFacts(row) {

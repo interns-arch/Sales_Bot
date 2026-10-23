@@ -87,7 +87,7 @@ const orderStatus = tool(
   {
     name: 'order_status',
     description:
-      'Where an order has got to, read LIVE from the portal — delivered, dispatched, packed, picking, cancelled. Call it every time they ask; never repeat a status from earlier in the chat. Give the order number when the customer names one; leave it out to list their recent orders so they can say which one they mean. ' +
+      'Where an order has got to, read LIVE from the portal — delivered, dispatched, packed, picking, cancelled. Call it every time they ask; never repeat a status from earlier in the chat. "Kab tak aayega / kitna time lagega": answer from whenItReaches (the portal transit days, and that a message comes on dispatch) — never a delivery time the tool did not give. Give the order number when the customer names one; leave it out to list their recent orders so they can say which one they mean. ' +
       'Returns the FACTS (stage, dates, bill number, transporter, proof of delivery); you write the reply from them. Never invent a delivery date.',
     schema: z.object({ orderId: z.string().optional().describe('the order number the customer named, if any') }),
   },

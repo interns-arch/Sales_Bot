@@ -62,7 +62,7 @@ async function check(reply, { theyWrote = '', toolResults = [] } = {}) {
   if (!text) return { ok: true };
   const ai = require('../core/ai');
   if (!ai.modelAvailable() && !ai._stubbed()) return null;
-  const facts = [...(toolResults || []).map((x) => String(x || '').slice(0, 3000)).slice(-15), businessFacts()];
+  const facts = [...(toolResults || []).map((x) => String(x || '').slice(0, 9000)).slice(-15), businessFacts()];
   try {
     const r = await ai._model(SYSTEM, JSON.stringify({ theyWrote: String(theyWrote || '').slice(0, 1500), toolResults: facts, reply: text }), { timeoutMs: 10000 });
     if (r && typeof r.ok === 'boolean') return r.ok ? { ok: true } : { ok: false, problem: String(r.problem || 'it says something the tools did not').slice(0, 240) };
@@ -87,7 +87,7 @@ async function rewrite(stopped, why, { theyWrote = '', toolResults = [] } = {}) 
   const ai = require('../core/ai');
   if (!ai.modelAvailable() && !ai._stubbed()) return null;
   try {
-    const r = await ai._model(REWRITE, JSON.stringify({ theyWrote: String(theyWrote || '').slice(0, 1500), toolResults: [...(toolResults || []).map((x) => String(x || '').slice(0, 3000)).slice(-15), businessFacts()], stopped: String(stopped || ''), why: String(why || '') }), { timeoutMs: 15000 });
+    const r = await ai._model(REWRITE, JSON.stringify({ theyWrote: String(theyWrote || '').slice(0, 1500), toolResults: [...(toolResults || []).map((x) => String(x || '').slice(0, 9000)).slice(-15), businessFacts()], stopped: String(stopped || ''), why: String(why || '') }), { timeoutMs: 15000 });
     const text = r && typeof r.reply === 'string' ? r.reply.trim() : '';
     return text || null;
   } catch (e) {

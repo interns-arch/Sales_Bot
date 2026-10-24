@@ -11891,6 +11891,28 @@ async function main() {
     const out158 = sf158([tool158], 'sim-919000001581');
     check('the status in plain words from the portal facts: both orders, the bill, when it reaches, days taken', /Order 2633 · SO 237361/.test(out158) && out158.includes('CT-DL-26-27/4025') && /Order 2579/.test(out158) && /(1 day|1 din)/.test(out158) && !/portal transit/.test(out158), out158);
   }
+  // 24 Oct (founder): a refused job — three tries, one more 5 minutes later, then one plain message.
+  {
+    const pq162 = require('../src/core/portalQueue');
+    const s162 = portal.searchByName;
+    portal.searchByName = async () => [{ part_no: '16510M65L10' }];
+    let tries162 = 0;
+    const told162 = [];
+    pq162.register('test162', async () => { tries162 += 1; throw Object.assign(new Error('HTTP 502'), { portalDown: true }); }, { lastTryAfterMs: 5 * 60 * 1000, giveUp: async (b, item) => told162.push(item.key) });
+    pq162.add({ kind: 'test162', key: 't162', label: 'T162' });
+    try {
+      for (let i = 0; i < 3; i++) await pq162.runOnce(customer, { force: true });
+      const it162 = pq162.list().find((x) => x.key === 't162');
+      check('three refusals: kept for one last try about 5 minutes later, nobody told yet', it162 && it162.lastTry && it162.nextAt - Date.now() > 4 * 60 * 1000 && told162.length === 0, JSON.stringify(it162 || null));
+      await pq162.runOnce(customer, { force: true });
+      check('...the last try refused: told once in its own plain words, cleared', tries162 === 4 && told162.join() === 't162' && !pq162.list().some((x) => x.key === 't162'), JSON.stringify({ tries162, told162 }));
+    } finally {
+      portal.searchByName = s162;
+      const q = pq162.list();
+      const i = q.findIndex((x) => x.key === 't162');
+      if (i >= 0) q.splice(i, 1);
+    }
+  }
   // 24 Oct (founder): a part number that starts with digits is never read as serial + part.
   {
     const ap161 = require('../src/core/agentPick');

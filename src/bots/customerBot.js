@@ -585,6 +585,21 @@ class CustomerBot {
         const again = new Error(lp.why || 'loss request not taken yet');
         again.portalDown = true; // stay queued: tried again on the next round
         throw again;
+      }, {
+        // Three refusals, then one more try 5 minutes later; still refused:
+        // one plain message — no codes, no errors (founder, 24 Oct).
+        lastTryAfterMs: 5 * 60 * 1000,
+        giveUp: async (bot, item) => {
+          const order = store.orders().find((o) => o.id === item.data.orderId);
+          if (!order || order.status !== 'lossQueued') return;
+          order.status = 'lossFailed';
+          store.save();
+          const cust = (order.portalCustomer && order.portalCustomer.name) || 'customer';
+          const admin = `⚠️ *Loss billing — ${order.id}* · ${cust}
+Ye loss billing request Dealer Portal pe approval ke liye nahi ja paayi (${item.tries} baar try kiya). Order place nahi hua hai — kripya portal pe check kijiye.`;
+          for (const p of [...new Set([...(require('../config').adminNumbers || []), ...Object.keys(require('../core/lossBilling').approvers())])]) await bot.transport.sendText(p, admin).catch(() => null);
+          await pq.say(bot, item, `${order.id} (${cust}): ye loss billing request approval ke liye nahi ja paayi. Order place nahi hua hai — admin ko bata diya hai.`, { important: true });
+        },
       });
       // An approved discount the portal did not take: written again, as the
       // approver's own OK; he hears it once it is on (decideDiscount).

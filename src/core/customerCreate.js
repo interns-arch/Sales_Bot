@@ -1095,8 +1095,8 @@ function withoutGst(form, why, t) {
   const who = noGstApprover(form, t);
   const lead =
     why === 'no-gst'
-      ? t(`Noted — no GST. Let us fill the rest of the form; when it is complete it goes to ${who} for approval, marked "no GST".`, `Theek hai — GST nahi hai. Baaki form bhar lete hain; poora hone par ${who} ko approval ke liye jayega, "bina GST" likh ke.`)
-      : t(`That GST number could not be verified, so we carry on without it; the form goes to ${who} for approval, marked "no GST".`, `Ye GST number verify nahi ho paya, isliye bina GST ke aage badhte hain; form ${who} ko approval ke liye jayega, "bina GST" likh ke.`);
+      ? t(`Noted — no GST, so the account is made without it. Let us fill the rest of the form; when it is complete it goes to ${who} for approval.`, `Theek hai — GST nahi hai, account bina GST ke banega. Baaki form bhar lete hain; poora hone par ${who} ko approval ke liye jayega.`)
+      : t(`That GST number could not be verified, so the account is made without GST; once the form is complete it goes to ${who} for approval.`, `Ye GST number verify nahi ho paya, isliye account bina GST ke banega; form poora hone par ${who} ko approval ke liye jayega.`);
   const next = advance(form, t);
   return { ...next, reply: next.reply ? lead + '\n\n' + next.reply : lead };
 }
@@ -1386,21 +1386,38 @@ async function fillFromGst(form, gstin, t) {
 }
 
 // What the agent sees before the account goes for approval (founder, 16 Oct).
+// ONE LABELLED LINE PER DETAIL (founder, 24 Oct, Dinesh Pal Singh: the
+// packed "Bina gst · 918000929772 / GST — · retailer" lines read as a mess,
+// and the city was written twice — once in his address, once after it).
 function summaryText(form, t) {
   const a = form.answers;
   const money = (v) => 'Rs.' + Number(v || 0).toLocaleString('en-IN');
+  const phone = (v) => {
+    const d = String(v || '').replace(/\D/g, '').slice(-10);
+    return d.length === 10 ? `+91 ${d.slice(0, 5)} ${d.slice(5)}` : String(v || '—');
+  };
+  const has = (whole, part) => Boolean(part) && String(whole || '').toLowerCase().includes(String(part).toLowerCase());
+  const addr = [a.address, has(a.address, a.city) ? null : a.city, has(a.address, a.state) ? null : a.state].filter(Boolean).join(', ') + (a.pin && !has(a.address, a.pin) ? ' ' + a.pin : '');
+  const cap = (v) => (v ? String(v).charAt(0).toUpperCase() + String(v).slice(1) : v);
+  const bank = a.bankDetails ? (typeof a.bankDetails === 'object' ? [a.bankDetails.account, a.bankDetails.ifsc, a.bankDetails.bank].filter(Boolean).join(' · ') : a.bankDetails) : null;
+  const row = (en, hi, v) => (v ? `*${t(en, hi)}:* ${v}` : null);
   const lines = [
-    `${a.name || '?'} · ${a.phone || '?'}`,
-    `GST ${a.gstNo || '—'}${a.businessType ? ' · ' + a.businessType : ''}`,
-    `${a.contactPerson || '—'}${a.contactPhone ? ' (' + a.contactPhone + ')' : ''} · ${a.email || '—'}`,
-    `${a.address || ''}${a.city ? ', ' + a.city : ''}${a.state ? ', ' + a.state : ''}${a.pin ? ' ' + a.pin : ''}`,
-    `photo ${a.shopPhoto || form._photo ? '✅' : '—'} location ${a.lat !== undefined ? '✅' : '—'}`,
-    a.creditLimit ? `Credit ${money(a.creditLimit)} · ${a.collectionDays} din` : null,
-    a.dob ? `DOB ${a.dob}` : null,
-    a.bankDetails ? `Bank: ${typeof a.bankDetails === 'object' ? [a.bankDetails.account, a.bankDetails.ifsc, a.bankDetails.bank].filter(Boolean).join(' · ') : a.bankDetails}` : null,
-    a.remarks && a.remarks !== 'skip' ? `Remarks: ${a.remarks}` : null,
+    row('Firm', 'Firm', a.name || '—'),
+    row('Mobile', 'Mobile', phone(a.phone)),
+    row('GST', 'GST', a.gstNo || t('none (account without GST)', 'nahi hai (bina GST account)')),
+    row('Business type', 'Business type', cap(a.businessType)),
+    row('Contact person', 'Contact person', a.contactPerson ? a.contactPerson + (a.contactPhone ? ' · ' + phone(a.contactPhone) : '') : null),
+    row('Email', 'Email', a.email),
+    row('PAN', 'PAN', a.panNo),
+    row('Address', 'Address', addr),
+    `*${t('Shop photo', 'Shop photo')}:* ${a.shopPhoto || form._photo ? '✅' : '—'}   *${t('Location', 'Location')}:* ${a.lat !== undefined ? '✅' : '—'}`,
+    row('Credit limit', 'Credit limit', a.creditLimit ? money(a.creditLimit) : null),
+    row('Collection days', 'Collection days', a.creditLimit && a.collectionDays ? t(`${a.collectionDays} days`, `${a.collectionDays} din`) : null),
+    row('Owner DOB', 'Owner DOB', a.dob),
+    row('Bank', 'Bank', bank),
+    row('Remarks', 'Remarks', a.remarks && String(a.remarks).trim().toLowerCase() !== 'skip' ? a.remarks : null),
   ].filter(Boolean);
-  return t('📋 All the details:\n', '📋 Sab details:\n') + lines.join('\n') + '\n\n' + t('Send it for approval? (yes / no)', 'Approval ke liye bhej dun? (haan / nahi)');
+  return t('📋 *New customer — all the details*\n\n', '📋 *Naye customer ki details*\n\n') + lines.join('\n') + '\n\n' + t('Send it for approval? (yes / no)', 'Approval ke liye bhej dun? (haan / nahi)');
 }
 
 // Which detail the agent wants to change at the summary, as the form names it.
@@ -1847,6 +1864,7 @@ function saysAlreadyExists(text) {
 }
 
 module.exports = {
+  _summaryText: summaryText,
   amend,
   noteResent,
   unparkOthersFor,

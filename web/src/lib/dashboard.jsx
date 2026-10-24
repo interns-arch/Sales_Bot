@@ -16,6 +16,7 @@ export const DATE_BY = {
   reports: [['at', 'Sent']],
   cheques: [['at', 'Sent by agent'], ['enteredAt', 'PDC entered'], ['punchedAt', 'Order punched']],
   enquiries: [['requestedAt', 'Sent'], ['decidedAt', 'Answered']],
+  loss: [['at', 'Sent for approval'], ['decidedAt', 'Approved']],
 };
 export const blankRange = (which) => ({ range: 'all', from: '', to: '', by: DATE_BY[which][0][0] });
 export const PRESETS = [
@@ -105,6 +106,12 @@ export function summaryOf(data, ranges) {
     enquiries: (() => {
       const e = R('enquiries');
       return { total: e.length, noAgent: e.filter((y) => !y.agentMapped).length, responded: e.filter((y) => y.response).length, noResponse: e.filter((y) => !y.response && y.status !== 'closed — converted').length, converted: n(e, 'closed — converted') };
+    })(),
+    loss: (() => {
+      const l = R('loss');
+      const sum = (list, k) => Math.round(list.reduce((s, y) => s + (Number(y[k]) || 0), 0));
+      const approved = l.filter((y) => y.status === 'approved — order placed');
+      return { total: l.length, loss: sum(l, 'lossTotal'), approvedLoss: sum(approved, 'lossTotal'), approved: approved.length, waiting: n(l, 'waiting for approval'), rejected: n(l, 'rejected') };
     })(),
   };
 }
@@ -476,6 +483,66 @@ export const TABS = {
         ]}
       >
         <Steps steps={x.steps} />
+      </Details>
+    ),
+  },
+  // LOSS BILLING (founder, 24 Oct): which customer's order went for a loss
+  // billing request, placed by whom, and every part with its price, our cost
+  // and the loss on it. Cost is shown here only — never in the sales chat.
+  loss: {
+    label: 'Loss billing', statuses: ['waiting for approval', 'approved — order placed', 'placed — portal saw no loss', 'rejected', 'cancelled on portal', 'not placed'],
+    cols: ['Sent', 'Order', 'Customer', 'Placed by', 'Request', 'Status', 'Parts at a loss', 'Selling (incl. GST)', 'Our cost', 'Loss', 'Portal order'],
+    row: (x) => [
+      <Done iso={x.at} />,
+      <span className="whitespace-nowrap font-mono text-xs">{x.id}</span>,
+      <><B>{x.customer}</B>{x.customerId ? <Sub>account {x.customerId}</Sub> : null}</>,
+      <T v={x.placedBy} />,
+      <><T v={x.request} /><Sub>{x.via}</Sub></>,
+      <><Status s={x.status} />{x.approvedBy || x.rejectedBy ? <Sub>by {x.approvedBy || x.rejectedBy}</Sub> : null}</>,
+      <div className="space-y-0.5">
+        {(x.partRows || []).map((p) => (
+          <div key={p.partNo} className="whitespace-nowrap"><span className="font-mono text-xs">{p.partNo}</span> <span className="text-muted-foreground">× {p.qty}</span></div>
+        ))}
+      </div>,
+      <Money v={x.sellValue} />,
+      <Money v={x.costValue} />,
+      <span className="whitespace-nowrap font-semibold tabular-nums text-bad">{rs(x.lossTotal)}</span>,
+      <T v={x.portalOrder} />,
+    ],
+    detail: (x) => (
+      <Details pairs={[['Customer portal id', x.customerId], ['Sent via', x.via], ['Approval request', x.request], ['Approved by', x.approvedBy], ['Rejected by', x.rejectedBy], ['Approved', when(x.decidedAt)], ['Portal order', x.portalOrder]]}>
+        <div className="mt-4">
+          <div className="mb-2 text-sm font-medium">Parts sold below cost</div>
+          <div className="overflow-x-auto rounded-lg border bg-background">
+            <table className="w-full text-sm">
+              <thead className="bg-muted/50 text-xs text-muted-foreground">
+                <tr>
+                  {['Part no.', 'Qty', 'Discount', 'Price / pc (incl. GST)', 'Price / pc (ex-GST)', 'Our cost / pc', 'Loss / pc', 'Loss'].map((h) => (
+                    <th key={h} className="px-3 py-2 text-left font-medium whitespace-nowrap">{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {(x.partRows || []).map((p) => (
+                  <tr key={p.partNo} className="border-t">
+                    <td className="px-3 py-2 font-mono text-xs">{p.partNo}</td>
+                    <td className="px-3 py-2 tabular-nums">{p.qty}</td>
+                    <td className="px-3 py-2 tabular-nums">{p.discount ? p.discount + '%' : '—'}</td>
+                    <td className="px-3 py-2"><Money v={p.sell} /></td>
+                    <td className="px-3 py-2"><Money v={p.sellEx} /></td>
+                    <td className="px-3 py-2"><Money v={p.cost} /></td>
+                    <td className="px-3 py-2"><Money v={p.lossUnit} /></td>
+                    <td className="px-3 py-2 font-semibold">{p.underMarginOnly ? <span className="text-wait">under the minimum margin</span> : <span className="text-bad"><Money v={p.loss} /></span>}</td>
+                  </tr>
+                ))}
+                <tr className="border-t bg-muted/30 font-semibold">
+                  <td className="px-3 py-2" colSpan={7}>Total loss on this order</td>
+                  <td className="px-3 py-2 text-bad"><Money v={x.lossTotal} /></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
       </Details>
     ),
   },

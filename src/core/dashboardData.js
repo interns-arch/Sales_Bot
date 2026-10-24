@@ -458,6 +458,77 @@ function reports(events) {
   return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
 }
 
+// Who placed an order, as recorded when it was asked for; the number's role
+// today only when nothing was recorded (7355374975 was a customer's number on
+// 25 Sep and is an agent's now).
+function placedByOf(o, log) {
+  const req = (log || []).find((e) => e.event === 'requested');
+  const agent = req ? (/sales team/i.test(req.by || '') ? String(req.by).replace(/\s*\(sales team\)\s*$/, '') : null) : whoIs(phoneOf(o.chatId));
+  return agent ? (/^Admin /.test(agent) ? agent : agent + ' (agent)') : 'customer';
+}
+
+// LOSS BILLING (founder, 24 Oct: "which customer order goes for loss billing
+// request and by agent and part no. with price and how much loss it get").
+// Every order the loss check stopped, with the parts that sell below cost.
+// The cost is shown: the dashboard is behind the management key, never the
+// sales chat (lossBilling.agentRows keeps it from agents).
+function lossBillingRows(events, archived = []) {
+  const logByOrder = grouped(events.filter((e) => e.kind === 'order'));
+  const live = store.orders();
+  const ids = new Set(live.map((o) => o.id));
+  const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+  const out = [];
+  for (const o of [...live, ...(archived || []).filter((a) => !ids.has(a.id))]) {
+    const d = o.lossDetail;
+    if (!d || !Array.isArray(d.lines) || !d.lines.length) continue;
+    const lp = o.lossPortal || null;
+    const pc = o.portalCustomer || (typeof o.customer === 'object' ? o.customer : null) || {};
+    const placedOrder = (lp && lp.lossOrder) || (o.placed || []).map((p) => p.soNumber).filter(Boolean).join(' / ') || o.soNumber || null;
+    const status = o.lossPortalPlaced
+      ? 'placed — portal saw no loss'
+      : o.portalCancelled
+        ? 'cancelled on portal'
+        : o.status === 'rejected'
+          ? 'rejected'
+          : o.status === 'confirmed' || placedOrder
+            ? 'approved — order placed'
+            : ['lossPortal', 'lossQueued', 'approval'].includes(o.status)
+              ? 'waiting for approval'
+              : 'not placed';
+    const parts = d.lines.map((x) => ({
+      partNo: x.partNo,
+      qty: Number(x.qty) || 1,
+      discount: Number(x.discount) || 0,
+      sell: r2(x.sell),
+      sellEx: r2(x.sellEx),
+      cost: r2(x.cost),
+      lossUnit: r2(x.lossUnit),
+      loss: r2(x.loss),
+      underMarginOnly: !(Number(x.loss) > 0),
+    }));
+    out.push({
+      id: o.id,
+      at: (lp && lp.at ? new Date(lp.at).toISOString() : null) || o.approvalAskedAt || o.confirmedAt || o.createdAt || null,
+      decidedAt: lp && lp.approvedAt ? new Date(lp.approvedAt).toISOString() : o.approvedAt || o.rejectedAt || null,
+      status,
+      customer: pc.name || (typeof o.customer === 'string' && !/@/.test(o.customer) ? o.customer : null),
+      customerId: pc.buyerId || null,
+      placedBy: placedByOf(o, logByOrder.get('order:' + o.id)),
+      via: lp ? 'Dealer Portal' : 'WhatsApp approval',
+      request: (lp && lp.requestNumber) || null,
+      approvedBy: o.approvedBy || null,
+      rejectedBy: o.rejectedBy || null,
+      portalOrder: placedOrder,
+      partRows: parts,
+      lines: parts.map((x) => `${x.partNo} x${x.qty} @ Rs ${x.sell} (cost ${x.cost}) loss ${x.loss}`).join('; '),
+      sellValue: r2(parts.reduce((s, x) => s + x.sell * x.qty, 0)),
+      costValue: r2(parts.reduce((s, x) => s + x.cost * x.qty, 0)),
+      lossTotal: r2(d.total),
+    });
+  }
+  return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+}
+
 function orders(events, archived = []) {
   const logByOrder = grouped(events.filter((e) => e.kind === 'order'));
   const status = (o) =>
@@ -474,18 +545,8 @@ function orders(events, archived = []) {
     const st = status(o) || (refusedHere ? 'refused by portal' : null);
     if (!st) continue; // drafts and carts nobody confirmed
     const log = logByOrder.get('order:' + o.id) || [];
-    const req = log.find((e) => e.event === 'requested');
     const failed = [...log].reverse().find((e) => e.event === 'failed') || (refusedHere ? { detail: o.punchRefused.why, at: o.punchRefused.at } : null);
     const pc = o.portalCustomer || (typeof o.customer === 'object' ? o.customer : null) || {};
-    const chatPhone = phoneOf(o.chatId);
-    // Who placed it, as recorded when it was asked for; the number's role
-    // today only when nothing was recorded (7355374975 was a customer's
-    // number on 25 Sep and is an agent's now).
-    const agent = req
-      ? /sales team/i.test(req.by || '')
-        ? String(req.by).replace(/\s*\(sales team\)\s*$/, '')
-        : null
-      : whoIs(chatPhone);
     const punched = (o.lines || []).filter((l) => l.source !== 'unidentified' && l.source !== 'unknown' && l.source !== 'unavailable' && (Number(l.available) || 0) > 0);
     const amount = punched.reduce((s, l) => s + (Number(l.rate) || Number(l.mrp) || 0) * Math.min(Number(l.qty) || 0, Number(l.available) || 0), 0);
     out.push({
@@ -496,7 +557,7 @@ function orders(events, archived = []) {
       cancelledAt: o.portalCancelled ? o.portalCancelled.at : null,
       customer: pc.name || (typeof o.customer === 'string' && !/@/.test(o.customer) ? o.customer : null),
       customerId: pc.buyerId || null,
-      placedBy: agent ? (/^Admin /.test(agent) ? agent : agent + ' (agent)') : 'customer',
+      placedBy: placedByOf(o, log),
       // Orders placed before the approval step existed (placing was on).
       approvedBy: o.approvedBy || (st === 'placed' ? 'placed directly (no approval step)' : null),
       rejectedBy: o.rejectedBy || null,
@@ -768,6 +829,7 @@ function build(archived = []) {
   const rp = reports(events);
   const cq = cheques(events);
   const enq = enquiries(events, c, o);
+  const loss = lossBillingRows(events, archived);
   const count = (list, s) => list.filter((x) => x.status === s).length;
   return {
     at: new Date().toISOString(),
@@ -803,6 +865,7 @@ function build(archived = []) {
     reports: rp,
     cheques: cq,
     enquiries: enq,
+    loss,
   };
 }
 

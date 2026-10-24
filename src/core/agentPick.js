@@ -101,7 +101,11 @@ function read(rec, body) {
     const one = pick(rec.items[0], text.replace(/^1\s*[-:.)]?\s*/, ''));
     if (one) return { 1: one };
   }
-  const re = /(?:^|[\s,;\n])(\d{1,2})\s*[-:.)]?\s*(pata\s*nahi|pta\s*nahi|nahi\s*pata|prateek|nahi\s*chahiye|[a-j](?![a-z0-9])|no|nahi|nhi|(?=[A-Za-z0-9-]*[0-9])[A-Za-z0-9][A-Za-z0-9-]{4,})/gi;
+  // The serial number is set apart from a part-number answer — by a space or
+  // "-:.)" — so a part number that starts with digits is never split (24 Oct,
+  // live, Ronak: "12860M83M00" was read as part 12 = "860M83M00"). Only a
+  // letter option may follow it directly ("1a 2b").
+  const re = /(?:^|[\s,;\n])(\d{1,2})(?:\s*[-:.)]\s*|\s+|(?=[a-j](?![a-z0-9])))(pata\s*nahi|pta\s*nahi|nahi\s*pata|prateek|nahi\s*chahiye|[a-j](?![a-z0-9])|no|nahi|nhi|(?=[A-Za-z0-9-]*[0-9])[A-Za-z0-9][A-Za-z0-9-]{4,})/gi;
   let m;
   while ((m = re.exec(text))) {
     const n = Number(m[1]);

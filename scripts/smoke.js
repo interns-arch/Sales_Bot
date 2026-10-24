@@ -11883,6 +11883,12 @@ async function main() {
     const out158 = sf158([tool158], 'sim-919000001581');
     check('the status in plain words from the portal facts: both orders, the bill, when it reaches, days taken', /Order 2633 · SO 237361/.test(out158) && out158.includes('CT-DL-26-27/4025') && /Order 2579/.test(out158) && /(1 day|1 din)/.test(out158) && !/portal transit/.test(out158), out158);
   }
+  // 24 Oct (founder): a part number that starts with digits is never read as serial + part.
+  {
+    const ap161 = require('../src/core/agentPick');
+    const rec161 = { items: Array.from({ length: 12 }, (_, i) => ({ item: 'p' + i, options: [{ partNo: 'X' + i }, { partNo: 'Y' + i }] })) };
+    check('"12860M83M00" is not part 12 = "860M83M00"; "12 860M83M00", "1a 2b" still are answers', ap161.read(rec161, '12860M83M00') === null && ap161.read(rec161, '12860M83M00 - 5 pcs') === null && JSON.stringify(ap161.read(rec161, '1a 2b 12 860M83M00')) === '{"1":"X0","2":"Y1","12":"860M83M00"}', JSON.stringify(ap161.read(rec161, '1a 2b 12 860M83M00')));
+  }
   // 23 Oct (founder): a loss request's order carries only what is in stock — never an advance order.
   {
     const p160 = await portal.confirmPayload({ id: 'ORD-160', lines: [

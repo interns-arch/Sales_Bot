@@ -5659,6 +5659,16 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       dropped.push('credit note request' + (cn.customer ? ' for ' + cn.customer.name : ''));
       creditNotes.dropForm(chatId);
     }
+    // The parts the agent was asked to confirm (core/agentPick): closed too
+    // (24 Oct, live, Ronak: a 12-part question from the day before stayed
+    // open through four "hi"s, and every part number he sent was read as an
+    // answer to it — "Noted. Abhi baaki: 1 … 11").
+    const agentPick = require('../core/agentPick');
+    const pick = agentPick.get(chatId);
+    if (pick) {
+      dropped.push(`parts question (${(pick.items || []).length} part(s))`);
+      agentPick._picks.delete(chatId);
+    }
     const chq = require('../core/chequeSubmissions');
     if (chq.asks.get(chatId)) {
       dropped.push('cheque photo waiting for its customer');

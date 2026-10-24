@@ -59,7 +59,10 @@ const placeName = (name) => (OWN_WAREHOUSE.test(String(name || '')) ? name : ven
 
 function elsewhere(line, t) {
   const qty = Math.max(1, Math.floor(Number(line.qty) || 1));
-  if (!line.qtyMissing && (Number(line.available) || 0) >= qty) return null;
+  // Only when the home branch is short: no quantity asked → only when it has
+  // none (founder, 24 Oct, Shubham Maurya: 64 at home and still "Dusri branch").
+  const home = Number(line.available) || 0;
+  if (line.qtyMissing ? home > 0 : home >= qty) return null;
   const at = (line.otherBranches || []).filter((b) => b && b.qty > 0);
   if (!at.length) return null;
   return at.map((b) => `${placeName(b.name)} ${b.qty}${b.tatDays != null ? ' (' + t(b.tatDays + ' day' + (b.tatDays === 1 ? '' : 's'), b.tatDays + ' din') + ')' : ''}`).join(', ');

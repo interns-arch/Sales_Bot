@@ -11876,6 +11876,14 @@ async function main() {
     const card157 = pc157.render([{ partNo: 'X157', partName: 'Air Filter', qty: 2, available: 0, mrp: 500, otherBranches: [{ name: 'MAANSAROVAR WAREHOUSE', qty: 3 }, { name: 'Mohan Spares Parts Pvt. Ltd.', qty: 7 }] }], (en, hi) => hi, { staff: true });
     check('a vendor shows as its CT_ code (CT_MSP), our warehouse by name — never the vendor name', /CT_MSP 7/.test(card157) && /MAANSAROVAR WAREHOUSE 3/.test(card157) && !/Mohan/i.test(card157) && pc157.vendorCode('Shubham Maurya') === 'CT_SM', card157);
   }
+  // 24 Oct (founder, Shubham Maurya): "Dusri branch" only when the home branch is short.
+  {
+    const pc162 = require('../src/core/partCard');
+    const other162 = [{ name: 'MAANSAROVAR WAREHOUSE', qty: 20 }];
+    const card162 = (l) => pc162.render([{ partNo: 'X162', partName: 'Oil', mrp: 2451, otherBranches: other162, ...l }], (en, hi) => hi, { staff: true });
+    const shows162 = (l) => /Dusri branch/.test(card162(l));
+    check('other branch: no qty + 64 at home → hidden; no qty + 0 → shown; 20 of 64 → hidden; 70 of 64 → shown', !shows162({ qtyMissing: true, available: 64 }) && shows162({ qtyMissing: true, available: 0 }) && !shows162({ qty: 20, available: 64 }) && shows162({ qty: 70, available: 64 }), card162({ qtyMissing: true, available: 64 }));
+  }
   // 23 Oct (founder): an order status is always answered — from the portal facts when the wording is stopped.
   {
     const sf158 = require('../src/agent/index')._statusFromFacts;

@@ -579,6 +579,9 @@ class CustomerBot {
           if (order.chatId) await pq.say(bot, item, `${order.id}: loss billing request roka hai — ${String(lp.why || '').replace(/^credit control:\s*/, 'customer ka credit control: ')}. Ye clear hone ke baad order dobara confirm kijiye.`);
           return;
         }
+        // THE PORTAL'S REASON, KEPT (24 Oct, live, ORD-1394: three retries
+        // refused and nobody could say why).
+        store.log('loss', `${order.id}: loss request not taken on try ${item.tries} — ${String(lp.why || 'no reason given').slice(0, 400)}`);
         const again = new Error(lp.why || 'loss request not taken yet');
         again.portalDown = true; // stay queued: tried again on the next round
         throw again;
@@ -680,6 +683,12 @@ Order place karun?`);
       pq.register('partCreate', async (bot, item) => {
         await require('../core/partApprovals')._createQueued(bot, item);
       });
+      // A loss order still waiting with no request and no job left for it
+      // (24 Oct, live, ORD-1394: the queue gave up after three refusals) is
+      // tried once more on start, its reason now logged.
+      for (const o of store.orders().filter((x) => x.status === 'lossQueued')) {
+        if (!pq.list().some((x) => x.key === 'loss:' + o.id)) pq.add({ kind: 'lossSubmit', key: 'loss:' + o.id, chatId: o.chatId || null, label: o.id, data: { orderId: o.id } });
+      }
       pq.start(this);
       // Dispatched and delivered, told to the customer by itself (core/orderUpdates).
       require('../core/orderUpdates').start(this);
@@ -8328,8 +8337,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       if (order.chatId) {
         const at = lang.for(order.chatId);
         const msg = at(
-          `${order.id} sells below our cost (loss billing), so it needs the Dealer Portal's approval. The request is on its way to the portal — you will get the order number once it is approved there.`,
-          `${order.id} cost se kam pe hai (loss billing), isliye Dealer Portal ka approval chahiye. Request portal pe ja rahi hai — wahan approve hote hi order number yahin milega.`,
+          `${order.id} sells below our cost (loss billing) and needs the Dealer Portal's approval. The portal has not taken the approval request yet, so there is no request number yet — the bot sends it again by itself and the request number comes here once it is made.`,
+          `${order.id} cost se kam pe hai (loss billing), Dealer Portal ka approval chahiye. Portal ne abhi approval request nahi li, isliye abhi koi request number nahi bana — bot khud dobara bhejega, request number bante hi yahin bataunga.`,
         );
         await this.transport.sendToChat(order.chatId, msg).then((id) => this.recordOutgoing(order.chatId, id, msg)).catch(() => null);
       }

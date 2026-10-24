@@ -256,6 +256,8 @@ const FIELDS = [
   {
     key: 'panNo',
     req: false,
+    // No GST, no PAN question (founder, 24 Oct).
+    when: (form) => form.gstWaived !== true,
     // Asked only if the GSTIN somehow did not supply it. Characters 3-12 of
     // any GSTIN ARE the PAN, by construction, so a verified GSTIN answers
     // this question and the customer never sees it.
@@ -1043,6 +1045,10 @@ async function answer(chatId, m, text, t) {
   }
   form.answers[field.key] = field.clean ? field.clean(said) : said;
 
+  // A FULL ADDRESS ANSWERS CITY, STATE AND PIN (founder, 24 Oct: "when agent
+  // give full shop address then bot take all the data ... dont ask again").
+  if (field.key === 'address') await addressParts(form, said);
+
   // THE GSTIN FILLS THE FORM IN. Five questions answered by one.
   if (field.type === 'gst') return fillFromGst(form, form.answers.gstNo, t);
 
@@ -1053,6 +1059,34 @@ async function answer(chatId, m, text, t) {
     if (taken) return taken;
   }
   return advance(form, t);
+}
+
+// What the address itself says of the city, state and PIN — read by the
+// model, only what is written there, never a guess. Each one found is not
+// asked; whatever it does not say is asked as before.
+async function addressParts(form, text) {
+  const a = form.answers;
+  if (a.city !== undefined && a.state !== undefined && a.pin !== undefined) return;
+  const ai = require('./ai');
+  if (!ai.modelAvailable() && !ai._stubbed()) return;
+  let r = null;
+  try {
+    r = await ai._model(
+      'From an Indian shop address, return ONLY JSON {"city": string|null, "state": string|null, "pin": string|null}. Each value exactly as it is written in the address (a state may be written short, e.g. "UP" -> "Uttar Pradesh"); null when the address does not say it. Never guess a value the address does not contain.',
+      JSON.stringify({ address: String(text || '').slice(0, 500) }),
+      { timeoutMs: 8000 },
+    );
+  } catch (e) {
+    store.log('create', `${form.chatId}: address not read for city/state/PIN — asked instead: ` + String((e && e.message) || e).slice(0, 80));
+    return;
+  }
+  const ok = (v) => typeof v === 'string' && v.trim() && v.trim().length <= 60;
+  const took = [];
+  if (a.city === undefined && r && ok(r.city)) (a.city = r.city.trim()), took.push('city');
+  if (a.state === undefined && r && ok(r.state)) (a.state = r.state.trim()), took.push('state');
+  const pin = r && r.pin != null ? String(r.pin).replace(/\s/g, '') : '';
+  if (a.pin === undefined && PIN_RE.test(pin) && String(text).replace(/\s/g, '').includes(pin)) (a.pin = pin), took.push('PIN');
+  if (took.length) store.log('create', `${form.chatId}: ${took.join(', ')} taken from the address — not asked`);
 }
 
 // How many GSTINs a customer may try before this stops being a typo and
@@ -1865,6 +1899,8 @@ function saysAlreadyExists(text) {
 
 module.exports = {
   _summaryText: summaryText,
+  _addressParts: addressParts,
+  _FIELDS: FIELDS,
   amend,
   noteResent,
   unparkOthersFor,

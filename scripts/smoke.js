@@ -11891,6 +11891,24 @@ async function main() {
     const out158 = sf158([tool158], 'sim-919000001581');
     check('the status in plain words from the portal facts: both orders, the bill, when it reaches, days taken', /Order 2633 · SO 237361/.test(out158) && out158.includes('CT-DL-26-27/4025') && /Order 2579/.test(out158) && /(1 day|1 din)/.test(out158) && !/portal transit/.test(out158), out158);
   }
+  // 24 Oct (founder): no GST, no PAN question; a full address answers city, state and PIN.
+  {
+    const cc163 = require('../src/core/customerCreate');
+    const ai163 = require('../src/core/ai');
+    const pan163 = cc163._FIELDS.find((f) => f.key === 'panNo');
+    check('no GST: the PAN question is not asked', pan163.when({ gstWaived: true, answers: {} }) === false && pan163.when({ answers: {} }) === true);
+    ai163._setModel(async () => ({ city: 'Greater Noida', state: 'Uttar Pradesh', pin: '201306' }));
+    try {
+      const f163 = { chatId: 'sim-163', answers: {} };
+      await cc163._addressParts(f163, 'Rihan Motors, Opp Crown Plaza, Surajpur, Greater Noida, UP 201306');
+      check('a full address: city, state and PIN taken from it', f163.answers.city === 'Greater Noida' && f163.answers.state === 'Uttar Pradesh' && f163.answers.pin === '201306', JSON.stringify(f163.answers));
+      const g163 = { chatId: 'sim-163b', answers: {} };
+      await cc163._addressParts(g163, 'Shop 4, Main Market, Surajpur');
+      check('...a PIN the address does not contain is never taken (asked instead)', g163.answers.pin === undefined, JSON.stringify(g163.answers));
+    } finally {
+      ai163._setModel(null);
+    }
+  }
   // 24 Oct (founder): a refused job — three tries, one more 5 minutes later, then one plain message.
   {
     const pq162 = require('../src/core/portalQueue');

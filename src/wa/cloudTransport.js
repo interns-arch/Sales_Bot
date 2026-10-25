@@ -12,6 +12,7 @@ const HEARD_GROUPS = new Set();
 const config = require('../config');
 const store = require('../store');
 const seen = require('../core/seen');
+const pyMirror = require('./pyMirror');
 // Every outgoing word passes through this: no backend code reaches a person (core/safeText).
 const { clean } = require('../core/safeText');
 
@@ -610,6 +611,8 @@ class CloudTransport {
             if (!isGroup && /group/i.test(JSON.stringify(msg))) {
               store.log(this.botKey, 'UNRECOGNISED GROUP PAYLOAD (raw): ' + JSON.stringify(msg).slice(0, 700));
             }
+            // A copy for the Python port in shadow; never waited on (wa/pyMirror).
+            pyMirror.inbound(this.botKey, msg, value, m);
             // Voice notes were never downloaded, so there was nothing to
             // pass on to a person — the customer just got "I cannot listen to
             // voice messages". Eleven of those in seventeen days on one chat.

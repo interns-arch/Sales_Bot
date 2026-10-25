@@ -486,6 +486,8 @@ function start(bots) {
       portalEnabled: portal.enabled(),
       extraBots: config.enableExtraBots,
       tz: config.tz,
+      // Copies to the Python port in shadow: delivered, retried, dropped (wa/pyMirror).
+      pyMirror: require('../wa/pyMirror').status(),
     });
   });
 

@@ -32,6 +32,7 @@
     "check:portal": "node scripts/check-portal-contracts.js",
     "test:staff": "node scripts/test-staff-agent.js",
     "test:formphoto": "node scripts/test-form-photo.js",
+    "test:pymirror": "node scripts/test-pymirror.js",
     "deploy:ec2": "bash scripts/deploy-ec2.sh",
     "rollback:ec2": "bash scripts/rollback-ec2.sh"
   },

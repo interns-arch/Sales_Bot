@@ -496,6 +496,7 @@ function watched(transport, botKey) {
                 ? { buffer: args[1], mime: args[2] }
                 : null;
           chatLog.outgoing(botKey, args[0], text, OUT_KINDS[prop], sent, media);
+          if (OUT_KINDS[prop] === 'text') require('./pyMirror').outbound(botKey, args[0], args[1], sent);
           return sent;
         };
       }

@@ -244,6 +244,28 @@ const config = {
     burstMaxMs: parseInt(process.env.WEBHOOK_BURST_MAX_MS || '6000', 10),
   },
 
+  // THE PYTHON PORT, IN SHADOW (founder, 25 Oct: "user msg is send to both code
+  // and send to customer by JS code for now"). BOT_MIGRATION_MODE:
+  //   js_only (default) - nothing leaves this bot
+  //   shadow            - every inbound message and every text we send is
+  //                       copied to the Python bot, which checks its own
+  //                       reading against ours. JS alone answers and acts.
+  // Any other value is refused at boot and treated as js_only: later stages
+  // (Python answering) do not exist yet and are never switched on by accident.
+  migration: {
+    mode: (process.env.BOT_MIGRATION_MODE || 'js_only').trim(),
+  },
+  pyMirror: {
+    url: (process.env.PY_MIRROR_URL || '').trim().replace(/\/$/, ''),
+    secret: (process.env.PY_MIRROR_SECRET || '').trim(),
+    timeoutMs: parseInt(process.env.PY_MIRROR_TIMEOUT_MS || '2000', 10),
+    // Copies waiting for a Python that is restarting: at most this many, for at
+    // most this long, tried at most this often. Past any of these, dropped.
+    queueMax: parseInt(process.env.PY_MIRROR_QUEUE_MAX || '500', 10),
+    maxAgeMs: parseInt(process.env.PY_MIRROR_MAX_AGE_MIN || '15', 10) * 60 * 1000,
+    maxAttempts: parseInt(process.env.PY_MIRROR_MAX_ATTEMPTS || '6', 10),
+  },
+
   adminNumbers: list(process.env.ADMIN_NUMBERS).map(digits).filter(Boolean),
 
   // Who hears about a Data Entry request that could NOT be completed. Kept

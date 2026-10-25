@@ -24,7 +24,7 @@ const pyMirror = require('../src/wa/pyMirror');
 
 // ---- a fake Python: records events, answers like the real one ----
 function fakePython({ delayMs = 0, status = null } = {}) {
-  const got = { inbound: [], outbound: [] };
+  const got = { inbound: [], outbound: [], trace: [], state: [] };
   const seenIds = new Set();
   const server = http.createServer((req, res) => {
     let body = '';
@@ -38,7 +38,7 @@ function fakePython({ delayMs = 0, status = null } = {}) {
         const ev = JSON.parse(body);
         const dup = seenIds.has(ev.eventId);
         seenIds.add(ev.eventId);
-        if (!dup) (req.url.endsWith('/inbound') ? got.inbound : got.outbound).push({ ev, secret: req.headers['x-mirror-secret'] });
+        if (!dup) got[req.url.split('/').pop()].push({ ev, secret: req.headers['x-mirror-secret'] });
         res.writeHead(dup ? 200 : 202, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ accepted: true, duplicate: dup }));
       }, delayMs);
@@ -225,6 +225,185 @@ function check(label, ok, detail) {
     const s = pyMirror.status();
     check('Python erroring + queue full: all 6 customers answered', t.sends.length === 6);
     check('...copies dropped or given up, queue bounded (' + JSON.stringify({ q: s.queue, d: s.dropped, f: s.failed }) + ')', s.queue <= 3 && s.dropped + s.failed >= 6);
+    py.server.close();
+  }
+
+  // The recording of a whole run (wa/pyTrace): calls, queries, clock, sends,
+  // state changes - with secrets blanked.
+  {
+    const py = await fakePython();
+    const portal = http.createServer((req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ price: 450, stock: 3, access_token: 'SECRET-TOKEN-1' }));
+    });
+    await new Promise((r) => portal.listen(0, '127.0.0.1', r));
+    shadowTo(py.url);
+    const db = require('../src/core/kb/db');
+    db._setPoolForTests({ query: async () => ({ rows: [{ part_no: '55311M76G21' }], rowCount: 1 }), connect: async () => ({}) });
+    const realUrl = config.kb.databaseUrl;
+    config.kb.databaseUrl = 'postgres://stub-for-test'; // db.query only runs when one is set
+    const store = require('../src/store');
+    const t = new CloudTransport('customer', 'test');
+    t._downloadMedia = async () => null;
+    t.sends = [];
+    t._post = async (url, payload) => {
+      t.sends.push(payload);
+      return { messages: [{ id: 'wamid.OUT' + t.sends.length }] };
+    };
+    const w = watched(t, 'customer');
+    w.onMessage(async (m) => {
+      const r = await fetch('http://127.0.0.1:' + portal.address().port + '/api/v1/parts/search?q=x&key=SECRET-KEY-2', { method: 'POST', body: JSON.stringify({ q: m.body, password: 'SECRET-PW-3' }) });
+      await r.json();
+      const q = await db.query('SELECT part_no FROM bot_parts WHERE norm_part_no = $1', ['55311M76G21']);
+      store.load().traceTest = { at: Date.now(), part: q.rows[0].part_no, r: Math.random() };
+      await w.sendText(m.from, 'Mil gaya: ' + q.rows[0].part_no);
+      return true;
+    });
+    await t.handleWebhook(webhook(text('55311M76G21 rate', 'wamid.TRACE1')));
+    await until(() => py.got.trace.length && py.got.state.length);
+    const tr = py.got.trace[0] && py.got.trace[0].ev;
+    const raw = JSON.stringify(py.got.trace);
+    check('trace: the run is recorded as a v1 trace tied to the message', tr && tr.schema === 'autoflow.shadow.trace/1' && tr.correlationId === 'customer:in:wamid.TRACE1');
+    check('trace: the portal call and its answer are in it', tr && tr.calls.length === 1 && tr.calls[0].method === 'POST' && tr.calls[0].response.json.price === 450 && tr.calls[0].request.json.q === '55311M76G21 rate');
+    check('trace: no secret reaches Python (key, password, token blanked)', !/SECRET-(TOKEN|KEY|PW)/.test(raw), raw.match(/SECRET-\w+-\d/g));
+    check('trace: the query and its rows are in it', tr && tr.db.length === 1 && tr.db[0].rows[0].part_no === '55311M76G21');
+    check('trace: the clock and random numbers it read are in it', tr && tr.clock.length >= 1 && tr.random.length === 1);
+    check('trace: the reply sent is in it', tr && tr.sends.some((x) => x.method === 'sendText' && /Mil gaya: 55311M76G21/.test(x.args[1])));
+    const ch = tr && tr.changes.find((c) => c.path[0] === 'traceTest');
+    check('trace: the state change is in it, with what was there before', ch && ch.value.part === '55311M76G21' && tr.stateBefore.find((c) => c.path[0] === 'traceTest').absent === true);
+    check('state: a full copy of state.json goes to Python for its replica', py.got.state[0] && py.got.state[0].ev.schema === 'autoflow.shadow.state/1' && !('logs' in py.got.state[0].ev.state));
+    config.kb.databaseUrl = realUrl;
+    db._setPoolForTests(null);
+    delete store.load().traceTest;
+    portal.close();
+    py.server.close();
+  }
+
+  // NO SECRET IN A RECORDING, WHEREVER IT SITS (review 25 Oct, HIGH): Odoo
+  // sends its API key inside the RPC args, Shopify a form-encoded client
+  // secret, a login answers with a token that later shows up in plain text.
+  {
+    const py = await fakePython();
+    let echo = '';
+    const svc = http.createServer((req, res) => {
+      let b = '';
+      req.on('data', (c) => (b += c));
+      req.on('end', () => {
+        res.writeHead(200, { 'content-type': req.url.includes('login') ? 'application/json' : 'text/plain' });
+        res.end(req.url.includes('login') ? JSON.stringify({ data: { access_token: 'DYN_TOKEN_789xyz', user: 'x' } }) : 'echo ' + echo + ' ' + process.env.ODOO_API_KEY);
+      });
+    });
+    await new Promise((r) => svc.listen(0, '127.0.0.1', r));
+    const base = 'http://127.0.0.1:' + svc.address().port;
+    process.env.ODOO_API_KEY = 'ODOO_KEY_LEAK_123';
+    process.env.DEALER_PORTAL_STAFF_LOGINS = 'jagdish:STAFF_PW_LEAK_1,arun:STAFF_PW_LEAK_2';
+    shadowTo(py.url);
+    const t = new CloudTransport('customer', 'test');
+    t._downloadMedia = async () => null;
+    t._post = async () => ({ messages: [{ id: 'wamid.S' }] });
+    const w = watched(t, 'customer');
+    w.onMessage(async (m) => {
+      await (await fetch(base + '/jsonrpc', { method: 'POST', body: JSON.stringify({ params: { service: 'object', method: 'execute_kw', args: ['db', 2, process.env.ODOO_API_KEY, 'res.partner'] } }) })).text();
+      await (await fetch(base + '/oauth', { method: 'POST', body: new URLSearchParams({ client_id: 'id1', client_secret: 'SHOP_SECRET_LEAK_4' }).toString() })).text();
+      await (await fetch(base + '/x', { method: 'POST', body: JSON.stringify({ apiKeys: ['ARR_KEY_LEAK_5'], token: { value: 'NESTED_TOK_LEAK_6' }, jwt: 'JWT_LEAK_7' }) })).text();
+      const login = await (await fetch(base + '/login', { method: 'POST', body: JSON.stringify({ username: 'jagdish', password: 'STAFF_PW_LEAK_1' }) })).json();
+      echo = login.data.access_token;
+      await (await fetch(base + '/later?sig=SIG_LEAK_8', { method: 'POST', body: 'plain text with ' + login.data.access_token })).text();
+      await w.sendText(m.from, 'ok');
+      return true;
+    });
+    await t.handleWebhook(webhook(text('secrets', 'wamid.SECRETS1')));
+    await until(() => py.got.trace.length);
+    await settle(400);
+    const raw = JSON.stringify(py.got.trace) + JSON.stringify(py.got.state);
+    const leaks = raw.match(/[A-Z_]*LEAK[A-Z_0-9]*|DYN_TOKEN_789xyz/g);
+    check('trace: no secret in any form (env value, form body, nested, learned token, URL sig)', !leaks, leaks && [...new Set(leaks)]);
+    check('trace: the calls themselves are still recorded', py.got.trace[0] && py.got.trace[0].ev.calls.length === 5);
+    delete process.env.ODOO_API_KEY;
+    delete process.env.DEALER_PORTAL_STAFF_LOGINS;
+    svc.close();
+    py.server.close();
+  }
+
+  // THE SCRUB TAKES SECRETS, NOT WORDS (re-test 25 Oct): a session's "active"
+  // or a token_type "Bearer" must not be learned and blanked in later messages;
+  // a secret URL-encoded the URLSearchParams way, or cut short, must still go.
+  {
+    const py = await fakePython();
+    const svc = http.createServer((req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ session: { status: 'active' }, token_type: 'Bearer', pin: '110001', access_token: 'ya29A1b2C3d4E5f6G7h8' }));
+    });
+    await new Promise((r) => svc.listen(0, '127.0.0.1', r));
+    const base = 'http://127.0.0.1:' + svc.address().port;
+    process.env.GST_API_KEY = "gst!key(1)~x 9ZQ";
+    process.env.WA_CLOUD_TOKEN = 'EAAT_WA_TOKEN_LEAK_0123456789abcdef';
+    shadowTo(py.url);
+    const store = require('../src/store');
+    const t = new CloudTransport('customer', 'test');
+    t._downloadMedia = async () => null;
+    t._post = async () => ({ messages: [{ id: 'wamid.S' }] });
+    const w = watched(t, 'customer');
+    w.onMessage(async (m) => {
+      if (m.body === 'first') {
+        await (await fetch(base + '/me', { method: 'POST', body: '{}' })).json();
+      } else {
+        await (await fetch(base + '/note', { method: 'POST', body: 'is my account active? pin 110001' })).text();
+        await (await fetch(base + '/gst', { method: 'POST', body: new URLSearchParams({ q: process.env.GST_API_KEY }).toString() + '&note=x' })).text();
+        await (await fetch(base + '/cut', { method: 'POST', body: 'cut access_token=' + process.env.WA_CLOUD_TOKEN.slice(0, 24) })).text();
+        await (await fetch(base + '/later', { method: 'POST', body: 'their token ya29A1b2C3d4E5f6G7h8 again' })).text();
+        store.load().scrubTest = { status: 'active', note: 'active of the cheque' };
+      }
+      await w.sendText(m.from, 'ok');
+      return true;
+    });
+    await t.handleWebhook(webhook(text('first', 'wamid.SCRUB1')));
+    await t.handleWebhook(webhook(text('second', 'wamid.SCRUB2')));
+    await until(() => py.got.trace.length >= 2);
+    await settle(400);
+    const second = py.got.trace.find((x) => x.ev.correlationId === 'customer:in:wamid.SCRUB2');
+    const raw = JSON.stringify(second && second.ev);
+    check('scrub: ordinary words stay (active, pin code) after a session / token_type answer', /is my account active\? pin 110001/.test(raw) && /active of the cheque/.test(raw), raw && raw.slice(0, 300));
+    check('scrub: a secret in URLSearchParams form, a cut-short token and a learned login token all go', !/gst%21key|gst!key|EAAT_WA_TOKEN_LEAK|ya29A1b2C3d4E5f6G7h8/.test(raw), (raw || '').match(/gst\S{0,20}|EAAT\S{0,20}|ya29\S{0,10}/g));
+    delete store.load().scrubTest;
+    delete process.env.GST_API_KEY;
+    delete process.env.WA_CLOUD_TOKEN;
+    svc.close();
+    py.server.close();
+  }
+
+  // A HUGE CREDENTIAL CANNOT TAKE THE BOT DOWN (round 3, CRITICAL: one learned
+  // 2,500-character token made the scrub pattern abort Node). And a token seen
+  // only in an Authorization header is still kept out of the recording.
+  {
+    const py = await fakePython();
+    const huge = 'a1' + 'Zq9'.repeat(1200); // 3,602 characters
+    const svc = http.createServer((req, res) => {
+      res.writeHead(200, { 'content-type': req.url.includes('login') ? 'application/json' : 'text/plain' });
+      res.end(req.url.includes('login') ? JSON.stringify({ access_token: huge }) : 'you are Bearer-authenticated as hdrTok9876543210abcdef');
+    });
+    await new Promise((r) => svc.listen(0, '127.0.0.1', r));
+    const base = 'http://127.0.0.1:' + svc.address().port;
+    shadowTo(py.url);
+    const t = new CloudTransport('customer', 'test');
+    t._downloadMedia = async () => null;
+    t._post = async () => ({ messages: [{ id: 'wamid.S' }] });
+    const w = watched(t, 'customer');
+    w.onMessage(async (m) => {
+      const j = await (await fetch(base + '/login', { method: 'POST', body: '{}' })).json();
+      await (await fetch(base + '/echo', { method: 'POST', body: 'token was ' + j.access_token.slice(0, 900), headers: { Authorization: 'Bearer hdrTok9876543210abcdef' } })).text();
+      await w.sendText(m.from, 'ok');
+      return true;
+    });
+    const t0 = Date.now();
+    await t.handleWebhook(webhook(text('huge', 'wamid.HUGE1')));
+    await until(() => py.got.trace.length);
+    await settle(400);
+    const raw = JSON.stringify(py.got.trace);
+    check('scrub: a 3,600-character credential does not crash the bot and is scrubbed', raw.length > 0 && !raw.includes('Zq9Zq9Zq9Zq9'), raw.match(/Zq9\S{0,20}/));
+    check('scrub: a token seen only in an Authorization header is scrubbed from the answer', !raw.includes('hdrTok9876543210abcdef'));
+    check('scrub: ...and quickly (' + (Date.now() - t0) + ' ms for the whole run)', Date.now() - t0 < 3000);
+    svc.close();
     py.server.close();
   }
 

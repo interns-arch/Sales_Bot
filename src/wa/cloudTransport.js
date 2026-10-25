@@ -13,6 +13,7 @@ const config = require('../config');
 const store = require('../store');
 const seen = require('../core/seen');
 const pyMirror = require('./pyMirror');
+const pyTrace = require('./pyTrace');
 // Every outgoing word passes through this: no backend code reaches a person (core/safeText).
 const { clean } = require('../core/safeText');
 
@@ -643,9 +644,12 @@ class CloudTransport {
               }
             }
             store.log(this.botKey, `recv <- ${m.from} [cloud]: ${(m.body || '(' + m.mediaType + ')').slice(0, 100).replace(/\n/g, ' | ')}`);
-            for (const fn of this.handlers) {
-              if ((await fn(m)) === true) break;
-            }
+            // In shadow, the whole run is recorded for the Python port to replay (wa/pyTrace).
+            await pyTrace.run(this.botKey, msg, m, async () => {
+              for (const fn of this.handlers) {
+                if ((await fn(m)) === true) break;
+              }
+            });
           } catch (e) {
             store.log(this.botKey, 'cloud webhook handler error: ' + String((e && e.message) || e).slice(0, 200));
             // NEVER SILENCE (QA review, 7 Oct): the message used to be marked

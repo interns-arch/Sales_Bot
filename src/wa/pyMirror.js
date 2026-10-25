@@ -24,12 +24,27 @@ const { clean } = require('../core/safeText');
 
 const INBOUND_SCHEMA = 'autoflow.shadow.inbound/1';
 const OUTBOUND_SCHEMA = 'autoflow.shadow.outbound/1';
+const STATE_SCHEMA = 'autoflow.shadow.state/1';
+// Recordings of whole runs (wa/pyTrace) are big - a model prompt, the state
+// before - so the queue is also capped by size, not only by count.
+const BYTES_MAX = 64 * 1024 * 1024;
+// Python refuses bigger (its PY_MAX_EVENT_MB, 4): keep the two equal.
+const EVENT_MAX = (Number(process.env.PY_MIRROR_EVENT_MAX_MB) || 4) * 1024 * 1024;
+// Every event carries this process's id and a running number, so Python can
+// tell order even when retries deliver them out of it.
+const BOOT_ID = crypto.randomUUID();
+let seq = 0;
+// One id per inbound message, shared by its copy and its recording (wa/pyTrace).
+const ids = new WeakMap();
+const STATE_EVERY_MS = 10 * 60 * 1000;
 const MODES = new Set(['js_only', 'shadow']);
 const PARALLEL = 4;
 const QUIET_MS = 10 * 60 * 1000;
 
-const queue = []; // { route, payload, eventId, firstAt, attempts, dueAt }
+const queue = []; // { route, body, bytes, eventId, correlationId, firstAt, attempts, dueAt }
+let queuedBytes = 0;
 let inFlight = 0;
+let stateTimer = null;
 let timer = null;
 let lastWarn = 0;
 let warnedMode = false;
@@ -62,9 +77,50 @@ function enqueue(route, payload) {
     warn(`queue full (${config.pyMirror.queueMax})`);
     return;
   }
-  queue.push({ route, payload, eventId: payload.eventId, firstAt: Date.now(), attempts: 0, dueAt: 0 });
+  payload.bootId = BOOT_ID;
+  payload.seq = ++seq;
+  const body = JSON.stringify(payload);
+  // Bytes, as Python counts them: Hindi text is three bytes a letter.
+  const bytes = Buffer.byteLength(body);
+  if (bytes > EVENT_MAX) {
+    stats.dropped++;
+    warn(`one event over ${EVENT_MAX >> 20} MB`);
+    return;
+  }
+  if (queuedBytes + bytes > BYTES_MAX) {
+    stats.dropped++;
+    warn(`queue over ${BYTES_MAX >> 20} MB`);
+    return;
+  }
+  queuedBytes += bytes;
+  queue.push({ route, body, bytes, eventId: payload.eventId, correlationId: payload.correlationId || '', firstAt: Date.now(), attempts: 0, dueAt: 0 });
   stats.queued++;
   schedule(0);
+  startStateSync();
+}
+
+// Python keeps its own copy of state.json, to replay each message from the
+// state it was handled in: a full copy now and every 10 minutes, the changes
+// in between come with each recorded run (wa/pyTrace).
+function sendState() {
+  if (!on()) return;
+  try {
+    const s = store.load();
+    const copy = {};
+    for (const k of Object.keys(s)) if (k !== 'logs' && k !== 'seenMessages') copy[k] = s[k];
+    const at = Date.now();
+    // No secret value leaves in the copy either (wa/pyTrace scrub).
+    const clean = JSON.parse(require('./pyTrace').scrub(JSON.stringify(copy)));
+    enqueue('/v1/events/state', { schema: STATE_SCHEMA, eventId: `state:${at}`, correlationId: null, takenAt: at, state: clean });
+  } catch (e) {
+    warn('could not copy state');
+  }
+}
+function startStateSync() {
+  if (stateTimer || !on()) return;
+  stateTimer = setInterval(sendState, STATE_EVERY_MS);
+  if (stateTimer.unref) stateTimer.unref();
+  setImmediate(sendState);
 }
 
 function schedule(ms) {
@@ -87,6 +143,7 @@ function drain() {
     const item = queue[i];
     if (now - item.firstAt > config.pyMirror.maxAgeMs) {
       queue.splice(i, 1);
+      queuedBytes -= item.bytes;
       stats.failed++;
       warn('too old to deliver');
       continue;
@@ -96,6 +153,7 @@ function drain() {
       continue;
     }
     queue.splice(i, 1);
+    queuedBytes -= item.bytes;
     send(item);
   }
   if (queue.length) {
@@ -110,8 +168,8 @@ function send(item) {
   let status = 0;
   fetch(config.pyMirror.url + item.route, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-mirror-secret': config.pyMirror.secret, 'x-correlation-id': item.payload.correlationId || '' },
-    body: JSON.stringify(item.payload),
+    headers: { 'content-type': 'application/json', 'x-mirror-secret': config.pyMirror.secret, 'x-correlation-id': item.correlationId },
+    body: item.body,
     signal: AbortSignal.timeout(config.pyMirror.timeoutMs),
   })
     .then(async (res) => {
@@ -127,8 +185,10 @@ function send(item) {
       if (retryable(status) && item.attempts < config.pyMirror.maxAttempts) {
         item.dueAt = Date.now() + backoff(item.attempts);
         stats.retried++;
-        if (queue.length < config.pyMirror.queueMax) queue.push(item);
-        else stats.dropped++;
+        if (queue.length < config.pyMirror.queueMax && queuedBytes + item.bytes <= BYTES_MAX) {
+          queue.push(item);
+          queuedBytes += item.bytes;
+        } else stats.dropped++;
         stats.lastError = why;
       } else {
         stats.failed++;
@@ -143,6 +203,15 @@ function send(item) {
 
 const idOf = (botKey, providerId, kind) =>
   providerId ? `${botKey}:${kind}:${providerId}` : `${botKey}:${kind}:noid:${crypto.randomUUID()}`;
+
+// The id of one inbound message: its wamid, or one made up once and kept, so
+// the copy and the recording of the same message agree (review 25 Oct).
+function inboundIdOf(m, providerId) {
+  if (providerId) return String(providerId);
+  if (!m || typeof m !== 'object') return 'noid:' + crypto.randomUUID();
+  if (!ids.has(m)) ids.set(m, 'noid:' + crypto.randomUUID());
+  return ids.get(m);
+}
 
 // What a media message carries: Meta's media id (fetched only through the JS
 // bot's own token, never handed to Python), its type and checksum. No bytes, no URL.
@@ -166,7 +235,7 @@ function inbound(botKey, msg, value, m) {
   if (!on()) return;
   try {
     const { mediaBase64, mediaMime, ...js } = m; // never ship file bytes
-    const eventId = idOf(botKey, msg && msg.id, 'in');
+    const eventId = `${botKey}:in:${inboundIdOf(m, msg && msg.id)}`;
     lastInbound.set(js.chatId, eventId);
     if (lastInbound.size > 2000) lastInbound.delete(lastInbound.keys().next().value);
     enqueue('/v1/events/inbound', {
@@ -218,13 +287,21 @@ function outbound(botKey, chatId, text, sentId) {
   }
 }
 
+// A whole run, recorded by wa/pyTrace.
+function enqueueTrace(payload) {
+  if (on()) enqueue('/v1/events/trace', payload);
+}
+
 function status() {
-  return { mode: mode(), target: config.pyMirror.url ? 'set' : 'unset', queue: queue.length, inFlight, ...stats };
+  return { mode: mode(), target: config.pyMirror.url ? 'set' : 'unset', queue: queue.length, queuedMB: Math.round(queuedBytes / 1048576), inFlight, ...stats };
 }
 
 function _resetForTests() {
   queue.length = 0;
+  queuedBytes = 0;
   inFlight = 0;
+  if (stateTimer) clearInterval(stateTimer);
+  stateTimer = null;
   if (timer) clearTimeout(timer);
   timer = null;
   lastWarn = 0;
@@ -233,4 +310,4 @@ function _resetForTests() {
   for (const k of Object.keys(stats)) stats[k] = typeof stats[k] === 'number' ? 0 : null;
 }
 
-module.exports = { inbound, outbound, status, mode, INBOUND_SCHEMA, OUTBOUND_SCHEMA, _resetForTests };
+module.exports = { inbound, outbound, enqueueTrace, sendState, status, mode, inboundIdOf, INBOUND_SCHEMA, OUTBOUND_SCHEMA, STATE_SCHEMA, _resetForTests };

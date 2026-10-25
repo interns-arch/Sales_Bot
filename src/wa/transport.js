@@ -497,7 +497,18 @@ function watched(transport, botKey) {
                 : null;
           chatLog.outgoing(botKey, args[0], text, OUT_KINDS[prop], sent, media);
           if (OUT_KINDS[prop] === 'text') require('./pyMirror').outbound(botKey, args[0], args[1], sent);
+          require('./pyTrace').noteSend(prop, args, sent);
           return sent;
+        };
+      }
+      // Every other send (choices, templates, typing, media) is noted for the
+      // Python port's replay too; nothing else about it changes.
+      if (/^send/.test(String(prop)) && require('./pyTrace').on()) {
+        return (...args) => {
+          const out = v.apply(t, args);
+          if (out && typeof out.then === 'function') out.then((sent) => require('./pyTrace').noteSend(prop, args, sent), () => {});
+          else require('./pyTrace').noteSend(prop, args, out);
+          return out; // exactly what the method returns
         };
       }
       return v.bind(t);

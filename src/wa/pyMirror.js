@@ -110,8 +110,10 @@ function sendState() {
     for (const k of Object.keys(s)) if (k !== 'logs' && k !== 'seenMessages') copy[k] = s[k];
     const at = Date.now();
     // No secret value leaves in the copy either (wa/pyTrace scrub).
-    const clean = JSON.parse(require('./pyTrace').scrub(JSON.stringify(copy)));
-    enqueue('/v1/events/state', { schema: STATE_SCHEMA, eventId: `state:${at}`, correlationId: null, takenAt: at, state: clean });
+    const trace = require('./pyTrace');
+    const clean = JSON.parse(trace.scrub(JSON.stringify(copy)));
+    // With the settings the bot runs on, so Python decides from the same ones.
+    enqueue('/v1/events/state', { schema: STATE_SCHEMA, eventId: `state:${at}`, correlationId: null, takenAt: at, state: clean, settings: trace.safeSettings() });
   } catch (e) {
     warn('could not copy state');
   }

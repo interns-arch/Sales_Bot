@@ -272,6 +272,11 @@ function check(label, ok, detail) {
     const ch = tr && tr.changes.find((c) => c.path[0] === 'traceTest');
     check('trace: the state change is in it, with what was there before', ch && ch.value.part === '55311M76G21' && tr.stateBefore.find((c) => c.path[0] === 'traceTest').absent === true);
     check('state: a full copy of state.json goes to Python for its replica', py.got.state[0] && py.got.state[0].ev.schema === 'autoflow.shadow.state/1' && !('logs' in py.got.state[0].ev.state));
+    const st = py.got.state[0] && py.got.state[0].ev.settings;
+    const stRaw = JSON.stringify(st || {});
+    const leakedEnv = Object.entries(process.env).filter(([k, v]) => /KEY|TOKEN|SECRET|PASSWORD/i.test(k) && v && v.length >= 8 && stRaw.includes(v)).map(([k]) => k);
+    check('state: the settings come with it (config + plain environment)', st && Array.isArray(st.config.adminNumbers) && typeof st.env === 'object');
+    check('state: ...with no credential in them', leakedEnv.length === 0 && !Object.keys((st && st.env) || {}).some((k) => /TOKEN|SECRET|PASSWORD|API_KEY/i.test(k)), leakedEnv);
     config.kb.databaseUrl = realUrl;
     db._setPoolForTests(null);
     delete store.load().traceTest;
@@ -404,6 +409,74 @@ function check(label, ok, detail) {
     check('scrub: a token seen only in an Authorization header is scrubbed from the answer', !raw.includes('hdrTok9876543210abcdef'));
     check('scrub: ...and quickly (' + (Date.now() - t0) + ' ms for the whole run)', Date.now() - t0 < 3000);
     svc.close();
+    py.server.close();
+  }
+
+  // FEATURE 3 REVIEW: a PIN-like secret never cuts digits out of numbers; the
+  // settings hold only what Python reads; the checkpoint and the janitor's
+  // sweep are in the recording.
+  {
+    const pyTrace = require('../src/wa/pyTrace');
+    process.env.WA_2FA_PIN = '811000';
+    const s = pyTrace.scrub('{"at":1761811000123,"n":"919811000901","pin":"811000","x":"a811000b"}');
+    check('scrub: a PIN is removed where it stands alone, never from inside a number', s === '{"at":1761811000123,"n":"919811000901","pin":"<redacted>","x":"a<redacted>b"}', s);
+    const s2 = pyTrace.scrub('{"t":"my pin is 811000","u":"/x?pin=811000&y=1"}');
+    check('scrub: ...also inside text and URLs', s2 === '{"t":"my pin is <redacted>","u":"/x?pin=<redacted>&y=1"}', s2);
+    process.env.DEALER_PORTAL_PASSWORD = 'pw81x23';
+    const s3 = pyTrace.scrub('{"t":"portal password pw81x23 hai"}');
+    check('scrub: a short password inside chat text goes too', s3 === '{"t":"portal password <redacted> hai"}', s3);
+    delete process.env.DEALER_PORTAL_PASSWORD;
+    const st = pyTrace.safeSettings();
+    const raw = JSON.stringify(st);
+    check('settings: phone lists survive a PIN-like secret', JSON.stringify(st.config.adminNumbers) === JSON.stringify(config.adminNumbers));
+    delete process.env.WA_2FA_PIN;
+    process.env.LEARNING_TEACHER = '919811000905:Teacher';
+    const st2 = pyTrace.safeSettings();
+    check('settings: only the environment Python reads', Object.keys(st2.env).every((k) => ['CREDIT_EXCEPTION_TO', 'LEARNING_TEACHER', 'ALWAYS_HINGLISH', 'DEFAULT_LANG', 'CONVERSATION_KEEP', 'CREATION_TEST_REQUESTERS', 'RESTOCK_SKIP_NUMBERS', 'GROUP_DEFAULT_MEMBERS', 'BEHAVIOR_SKIP_NUMBERS', 'BOT_MIGRATION_MODE', 'TZ'].includes(k)) && st2.env.LEARNING_TEACHER === '919811000905:Teacher', Object.keys(st2.env));
+    const dp = JSON.stringify(st2.config.dealerPortal || {});
+    check('settings: no portal usernames, URLs or machine paths', !/"(username|baseUrl)":"(?!<omitted>|")/.test(dp) && st2.config.dataDir === '<omitted>' && !/[A-Z]:\\\\|\/home\//.test(raw), dp.slice(0, 200));
+    delete process.env.LEARNING_TEACHER;
+
+    const py = await fakePython();
+    shadowTo(py.url);
+    const store = require('../src/store');
+    const cs = require('../src/core/chatState');
+    store.load().chatState = { ...(store.load().chatState || {}), 'test.stale': { old: { at: Date.now() - 3 * 86400000 } } };
+    const t = new CloudTransport('customer', 'test');
+    t._downloadMedia = async () => null;
+    t._post = async () => ({ messages: [{ id: 'wamid.M' }] });
+    const w = watched(t, 'customer');
+    const echoSrv = http.createServer((req, res) => res.end('{}'));
+    await new Promise((r) => echoSrv.listen(0, '127.0.0.1', r));
+    w.onMessage(async (m) => {
+      cs.slot('test.stale').get('x'); // the first touch since load: the janitor sweeps
+      store.load().markTest = 1;
+      await w.sendText(m.from, 'before the mark');
+      // Started before the mark, issued a moment after it (as the behaviour insert is).
+      (async () => {
+        await null;
+        await fetch('http://127.0.0.1:' + echoSrv.address().port + '/background').catch(() => null);
+      })();
+      pyTrace.mark('prologue.end');
+      store.load().markTest = 2;
+      await w.sendText(m.from, 'after the mark');
+      return true;
+    });
+    await t.handleWebhook(webhook(text('mark me', 'wamid.MARK1')));
+    await until(() => py.got.trace.length);
+    const tr = py.got.trace[0] && py.got.trace[0].ev;
+    const mk = tr && tr.marks && tr.marks[0];
+    const sendSeqs = tr ? tr.sends.filter((x) => x.method === 'sendText').map((x) => x.seq) : [];
+    check('mark: the checkpoint holds the state as it was there', mk && mk.step === 'prologue.end' && mk.changes.some((c) => c.path[0] === 'markTest' && c.value === 1));
+    check('mark: and sits between the sends before and after it', mk && sendSeqs[0] < mk.seq && mk.seq < sendSeqs[1], { mk: mk && mk.seq, sendSeqs });
+    const sweep = tr && (tr.janitor || []).find((j) => j.slot === 'test.stale');
+    check("janitor: the sweep's dropped entries are recorded, with the phase it ran in", sweep && sweep.keys.includes('old') && sweep.phase === 'run', tr && tr.janitor);
+    const bg = tr && tr.calls.find((c) => c.url.endsWith('/background'));
+    const after = tr && tr.sends.find((x) => x.method === 'sendText' && x.args[1] === 'after the mark');
+    check('mark: work started before the checkpoint keeps its phase, even when issued after it', bg && bg.phase === 'run' && bg.seq > mk.seq, bg && { phase: bg.phase, seq: bg.seq, mark: mk.seq });
+    check('mark: what follows the checkpoint is in the next phase', after && after.phase === 'after:prologue.end');
+    echoSrv.close();
+    delete store.load().markTest;
     py.server.close();
   }
 

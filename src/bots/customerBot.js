@@ -811,6 +811,9 @@ Order place karun?`);
     // They wrote, so their 24h window is open: an approval sent to them in
     // the next day goes as plain text, with no template in front of it.
     if (!m.isGroup && !viaAgent) escalation.noteInbound(m.from);
+    // The Python port's first checkpoint: the steps below act on what is held
+    // for this number, and Python stops at the first that does (wa/pyTrace).
+    require('../wa/pyTrace').mark('prologue.held');
     // A queued job's small result, kept while their window was shut (core/portalQueue).
     if (!m.isGroup && !viaAgent) require('../core/portalQueue').deliverHeld(this, m.chatId, m.from).catch(() => 0);
     // A field agent's beat kept while their window was shut (core/beatRoute): it goes first.
@@ -916,6 +919,9 @@ Order place karun?`);
     // longer wanted — whatever they said next IS the conversation.
     cancelNudge(m.chatId);
     cancelConfirmNudge(m.chatId);
+    // The Python port's checkpoint: what this message did up to here is
+    // compared in full in shadow (wa/pyTrace); a no-op otherwise.
+    require('../wa/pyTrace').mark('prologue.end');
 
     // Style for THIS customer — length, honorifics, emoji, their word for
     // "pcs". Never the facts: polish() throws its own work away if a digit or

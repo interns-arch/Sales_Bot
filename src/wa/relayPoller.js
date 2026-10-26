@@ -200,11 +200,11 @@ function start(bots) {
         if (evt.source === 'sensibot') {
           const b = evt.body || {};
           const want = String(process.env.SENSIBOT_WEBHOOK_SECRET || '');
-          if (!want || String(b.secret_key || '') !== want) store.log('sensibot', 'webhook ignored: secret_key does not match');
-          else {
-            const { secret_key, ...rest } = b; // eslint-disable-line no-unused-vars
-            store.log('sensibot', 'webhook: ' + JSON.stringify(rest).slice(0, 2000));
-          }
+          // Logged either way (it is only logged); a key that is not ours is
+          // marked, with its last 4 characters so the right one can be set.
+          const { secret_key, ...rest } = b;
+          const okKey = Boolean(want) && String(secret_key || '') === want;
+          store.log('sensibot', `webhook${okKey ? '' : ` (secret_key not ours: …${String(secret_key || '').slice(-4) || 'none'})`}: ` + JSON.stringify(rest).slice(0, 2000));
           if (evt.id) rejected.push(evt.id); // handled: acked with the rest
           continue;
         }

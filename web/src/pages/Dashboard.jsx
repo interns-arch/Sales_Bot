@@ -1031,6 +1031,21 @@ function OrderStats({ orders }) {
       return m;
     }, {}),
   ).sort((a, b) => b.n - a.n || b.amount - a.amount);
+  // Per customer (founder, 26 Oct): how many orders each customer got, and
+  // how many of them they placed themselves vs an agent placed for them.
+  const [custQ, setCustQ] = useState('');
+  const customers = Object.values(
+    rows.reduce((m, o) => {
+      const k = o.customer || 'unknown';
+      m[k] = m[k] || { name: k, n: 0, self: 0, byAgent: 0, amount: 0 };
+      m[k].n += 1;
+      m[k][byCustomer(o) ? 'self' : 'byAgent'] += 1;
+      m[k].amount += Number(o.amount) || 0;
+      return m;
+    }, {}),
+  )
+    .filter((c) => !custQ || c.name.toLowerCase().includes(custQ.toLowerCase()))
+    .sort((a, b) => b.n - a.n || b.amount - a.amount);
   const daily = Object.entries(
     rows.reduce((m, o) => {
       const d = o.at ? ymd(new Date(o.at)) : 'unknown';
@@ -1071,6 +1086,25 @@ function OrderStats({ orders }) {
           <div className="flex h-3 overflow-hidden rounded-full bg-muted" title={`Customers ${pct(cust.n)}% · Agents ${pct(agent.n)}%`}>
             <div className="bg-ok" style={{ width: pct(cust.n) + '%' }} />
             <div className="bg-primary" style={{ width: pct(agent.n) + '%' }} />
+          </div>
+          <div>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-sm font-medium">Orders by customer <span className="font-normal text-muted-foreground">({customers.length})</span></div>
+              <div className="relative w-full max-w-[260px]">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                <Input className="pl-9" placeholder="Search customer…" value={custQ} onChange={(e) => setCustQ(e.target.value)} />
+              </div>
+            </div>
+            <div className="max-h-[420px] overflow-auto scroll-thin">
+              <table className="w-full text-sm">
+                <thead className="sticky top-0 bg-card"><tr className="border-b text-left text-muted-foreground"><th className="py-1.5 font-normal">Customer</th><th className="py-1.5 text-right font-normal">Orders</th><th className="py-1.5 text-right font-normal">By customer</th><th className="py-1.5 text-right font-normal">By agent</th><th className="py-1.5 text-right font-normal">Value</th></tr></thead>
+                <tbody>
+                  {customers.length ? customers.map((c) => (
+                    <tr key={c.name} className="border-b last:border-0"><td className="py-1.5">{c.name}</td><td className="py-1.5 text-right tabular-nums">{c.n}</td><td className="py-1.5 text-right tabular-nums">{c.self}</td><td className="py-1.5 text-right tabular-nums">{c.byAgent}</td><td className="py-1.5 text-right tabular-nums">{rs(Math.round(c.amount))}</td></tr>
+                  )) : <tr><td colSpan={5} className="py-3 text-muted-foreground">No customer found.</td></tr>}
+                </tbody>
+              </table>
+            </div>
           </div>
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
             <div>

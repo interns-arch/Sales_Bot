@@ -821,7 +821,7 @@ Order place karun?`);
     // An agent's day summary of order updates kept while their window was shut (core/orderUpdates).
     if (!m.isGroup && !viaAgent) await require('../core/orderUpdates').deliverHeld(this, m.chatId, m.from).catch(() => false);
     // A customer with an enquiry out writing again: noted, and their agent told.
-    if (!m.isGroup && !viaAgent && !require('../core/staffDirectory').whoIsSync(m.from).staff) require('../core/enquiries').customerWrote(this, m).catch(() => {});
+    if (!m.isGroup && !viaAgent && !m.sensibotGroup && !require('../core/staffDirectory').whoIsSync(m.from).staff) require('../core/enquiries').customerWrote(this, m).catch(() => {});
     // An approver writing opens their window: whatever never reached them goes
     // now, before their message is read (their "OK WA-…" can then follow).
     if (!m.isGroup && !viaAgent) await this.resendUndelivered(m).catch(() => 0);

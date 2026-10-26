@@ -11891,6 +11891,23 @@ async function main() {
     const out158 = sf158([tool158], 'sim-919000001581');
     check('the status in plain words from the portal facts: both orders, the bill, when it reaches, days taken', /Order 2633 · SO 237361/.test(out158) && out158.includes('CT-DL-26-27/4025') && /Order 2579/.test(out158) && /(1 day|1 din)/.test(out158) && !/portal transit/.test(out158), out158);
   }
+  // 26 Oct (founder): the SensiBot group is one shared customer chat; its replies go back through SensiBot.
+  {
+    const sb165 = require('../src/integrations/sensibot');
+    const env165 = { ...process.env };
+    const fetch165 = global.fetch;
+    const sent165 = [];
+    Object.assign(process.env, { SENSIBOT_API_TOKEN: 't', SENSIBOT_WA_NUMBER: '+919217030421', SENSIBOT_GROUP_ID: '' });
+    global.fetch = async (url, o) => (sent165.push({ url, body: JSON.parse(o.body) }), { ok: true, text: async () => '{"status":200}' });
+    try {
+      sb165.noteGroup('120363412589393678');
+      const id165 = await sb165.reply(sb165.groupOf('120363412589393678'), 'Haan ji, ye part hai');
+      check('a group chat is known by its id, and the reply is posted to that group through SensiBot', sb165.groupOf('sbg-120363412589393678@sensibot') === '120363412589393678' && sb165.groupOf('919289015775') === null && id165 && sent165[0] && sent165[0].body.recipient === '120363412589393678' && sent165[0].body.is_group === true, JSON.stringify(sent165));
+    } finally {
+      global.fetch = fetch165;
+      for (const k of ['SENSIBOT_API_TOKEN', 'SENSIBOT_WA_NUMBER', 'SENSIBOT_GROUP_ID']) if (env165[k] === undefined) delete process.env[k]; else process.env[k] = env165[k];
+    }
+  }
   // 26 Oct (founder): the portal failing the punch's stock check is never "out of stock".
   {
     const av164 = require('../src/core/availability');

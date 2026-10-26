@@ -208,6 +208,28 @@ function start(bots) {
           const { secret_key, ...rest } = b;
           const okKey = Boolean(want) && String(secret_key || '') === want;
           store.log('sensibot', `webhook${okKey ? '' : ` (secret_key not ours: …${String(secret_key || '').slice(-4) || 'none'})`}: ` + JSON.stringify(rest).slice(0, 2000));
+          // THE GROUP AS ONE CUSTOMER (founder, 26 Oct: "apply 3 until they
+          // add" — SensiBot does not say WHO in the group wrote, and customers
+          // are in it). One shared chat per group, answered like a customer
+          // with no account: parts, prices, stock, nothing internal. The reply
+          // is posted back through SensiBot (cloudTransport, "sbg-" chats).
+          const group = String(rest.recipient || '').replace(/\D/g, '');
+          const text = String(rest.message || '').trim();
+          if (okKey && rest.from === 'user' && group && text && String(process.env.SENSIBOT_GROUP_REPLY || 'true') !== 'false') {
+            if (/^https?:\/\/\S+$/.test(text)) store.log('sensibot', `group ${group}: a photo/file — not read yet, not answered`);
+            else {
+              const m = { from: group, chatId: `sbg-${group}@sensibot`, chatName: 'WhatsApp group', isGroup: false, sensibotGroup: group, profileName: 'Group', id: null, contextId: null, body: text, buttonId: null, hasMedia: false, mediaType: 'text', fileName: '', location: null, sentAt: Date.now() };
+              require('../integrations/sensibot').noteGroup(group);
+              const key = 'sbg:' + group;
+              const next = (chains.get(key) || Promise.resolve())
+                .then(() => cloudTransports[0].injectIncoming(m))
+                .catch((e) => store.log('sensibot', `group ${group}: answering failed: ` + String((e && e.message) || e).slice(0, 120)))
+                .finally(() => {
+                  if (chains.get(key) === next) chains.delete(key);
+                });
+              chains.set(key, next);
+            }
+          }
           if (evt.id) rejected.push(evt.id); // handled: acked with the rest
           continue;
         }

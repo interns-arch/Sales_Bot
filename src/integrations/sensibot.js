@@ -53,4 +53,27 @@ async function postToGroup(text, { group } = {}) {
   }
 }
 
-module.exports = { postToGroup, enabled, _settings: settings };
+// THE GROUP'S OWN CHAT (founder, 26 Oct: customers are in it; SensiBot does
+// not say who wrote). Its messages reach the bot as chat "sbg-<group>@sensibot"
+// from "<group>" (wa/relayPoller); everything the bot sends to that chat or
+// that number is posted to the group here (wa/cloudTransport).
+const seen = new Set();
+const noteGroup = (g) => {
+  const d = String(g || '').replace(/\D/g, '');
+  if (d) seen.add(d);
+};
+function groupOf(x) {
+  const s = String(x || '');
+  if (s.startsWith('sbg-')) return s.slice(4).split('@')[0].replace(/\D/g, '') || null;
+  const d = s.split('@')[0].replace(/\D/g, '');
+  if (!d) return null;
+  return seen.has(d) || d === settings().group ? d : null;
+}
+// -> a message id of our own, so the bot's record of what it sent holds.
+async function reply(group, text) {
+  if (!text || !String(text).trim()) return null;
+  const ok = await postToGroup(text, { group });
+  return ok ? 'sbg-' + Date.now() : null;
+}
+
+module.exports = { postToGroup, enabled, groupOf, noteGroup, reply, _settings: settings };

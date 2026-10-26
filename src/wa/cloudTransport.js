@@ -151,6 +151,9 @@ class CloudTransport {
   // only thing tying that reply to the question is this id.
   async sendText(number, text) {
     text = clean(text);
+    // A SensiBot group chat (integrations/sensibot): posted there instead.
+    const sbg = require('../integrations/sensibot').groupOf(number);
+    if (sbg) return require('../integrations/sensibot').reply(sbg, text);
     const to = store.normPhone(number);
     // WhatsApp refuses a text over 4096 characters; a 30-part analysis is
     // more. It goes as several messages, cut between lines. The id returned is
@@ -191,6 +194,9 @@ class CloudTransport {
   // choices: [{ id, title, description? }] — the id comes back as the body.
   async sendChoices(number, text, choices, { button = 'Choose' } = {}) {
     text = clean(text);
+    // A SensiBot group chat (integrations/sensibot): posted there instead.
+    const sbg = require('../integrations/sensibot').groupOf(number);
+    if (sbg) return require('../integrations/sensibot').reply(sbg, [text, ...(choices || []).slice(0, 10).map((c, i) => `${i + 1}. ${c.title}`)].join('\n'));
     const to = store.normPhone(number);
     const list = (choices || []).slice(0, 10);
     if (!list.length) return this.sendText(to, text);
@@ -248,6 +254,9 @@ class CloudTransport {
   // theirs in the same form.
   async sendDocument(chatId, buffer, filename, mime, caption) {
     caption = clean(caption);
+    // A SensiBot group chat (integrations/sensibot): posted there instead.
+    const sbg = require('../integrations/sensibot').groupOf(chatId);
+    if (sbg) return require('../integrations/sensibot').reply(sbg, caption || null);
     const to = String(chatId || '').split('@')[0];
     const form = new FormData();
     form.append('messaging_product', 'whatsapp');
@@ -289,6 +298,9 @@ class CloudTransport {
 
   async sendMedia(chatId, buffer, mime, caption, kind) {
     caption = clean(caption);
+    // A SensiBot group chat (integrations/sensibot): posted there instead.
+    const sbg = require('../integrations/sensibot').groupOf(chatId);
+    if (sbg) return require('../integrations/sensibot').reply(sbg, caption || null);
     const to = String(chatId || '').split('@')[0];
     const type = kind || 'image';
     const name = type === 'audio' ? 'voice.ogg' : 'photo.jpg';
@@ -344,6 +356,9 @@ class CloudTransport {
   // chatId may be a 1:1 number or a group id — route accordingly.
   async sendToChat(chatId, text) {
     text = clean(text);
+    // A SensiBot group chat (integrations/sensibot): posted there instead.
+    const sbg = require('../integrations/sensibot').groupOf(chatId);
+    if (sbg) return require('../integrations/sensibot').reply(sbg, text);
     const id = String(chatId || '');
     const groups = require('../core/groups');
     // ...or one a group message came from (GROUPS_ANSWER_ALL answers groups

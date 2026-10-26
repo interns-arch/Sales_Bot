@@ -11891,6 +11891,23 @@ async function main() {
     const out158 = sf158([tool158], 'sim-919000001581');
     check('the status in plain words from the portal facts: both orders, the bill, when it reaches, days taken', /Order 2633 · SO 237361/.test(out158) && out158.includes('CT-DL-26-27/4025') && /Order 2579/.test(out158) && /(1 day|1 din)/.test(out158) && !/portal transit/.test(out158), out158);
   }
+  // 26 Oct (founder): the portal failing the punch's stock check is never "out of stock".
+  {
+    const av164 = require('../src/core/availability');
+    const ord164 = require('../src/core/orders');
+    const was164 = av164.resolve;
+    const o164 = { id: 'ORD-164', chatId: 'sim-919000001641', status: 'draft', quotedAt: new Date().toISOString(), portalCustomer: { buyerId: 1640, name: 'S K Auto' }, lines: [{ partNo: 'FGMFSM043420000', item: 'FGMFSM043420000', qty: 1, available: 5, mrp: 420, rate: 320, source: 'portal' }] };
+    store.orders().push(o164);
+    let err164 = null;
+    try {
+      av164.resolve = async (lines) => lines.map((l) => ({ ...l, source: 'unknown', available: 0, eta: 'checking' }));
+      await ord164.confirm(o164).catch((e) => (err164 = e));
+      check('portal silent at the punch\'s stock check: a portal failure (queued), not "nothing in stock" — the cart kept', err164 && err164.portalDown === true && o164.lines[0].available === 5 && o164.lines[0].source === 'portal', JSON.stringify({ err: err164 && err164.message, line: o164.lines[0] }));
+    } finally {
+      av164.resolve = was164;
+      store.orders().splice(store.orders().indexOf(o164), 1);
+    }
+  }
   // 24 Oct (founder): no GST, no PAN question; a full address answers city, state and PIN.
   {
     const cc163 = require('../src/core/customerCreate');

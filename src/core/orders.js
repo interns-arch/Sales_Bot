@@ -399,6 +399,17 @@ async function punch(order, opts = {}) {
     order.lines.map((l) => ({ item: l.partNo || l.item, qty: l.qty })),
     order.portalCustomer || null
   );
+  // THE PORTAL DID NOT ANSWER THE STOCK CHECK (26 Oct, live, Surender / S K
+  // Auto Parts, ORD-1424: analyze failed with a 502 at his "haan", the part
+  // came back unchecked, and he was told it was out of stock). Not "no
+  // stock": the cart is kept as it was and the punch goes back as a portal
+  // failure, so it waits in the queue and is placed when the portal answers.
+  if (fresh.some((f, i) => f && f.source === 'unknown' && order.lines[i] && order.lines[i].source !== 'unknown')) {
+    store.log('orders', `${order.id} confirm: the portal did not answer the stock check — cart kept, nothing punched`);
+    const err = new Error('the Dealer Portal did not answer the stock check');
+    err.portalDown = true;
+    throw err;
+  }
   const before = order.lines.map((l) => l.available || 0);
   order.lines = fresh.map((f, i) => {
     const was = order.lines[i];

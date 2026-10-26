@@ -30,7 +30,7 @@ const enabled = () => {
 // group must not stop what raised it.
 async function postToGroup(text, { group } = {}) {
   const s = settings();
-  const to = group || s.group;
+  const to = group || s.group.split(',')[0].trim();
   const message = String(text || '').trim();
   if (!s.token || !s.from || !to || !message) return false;
   try {
@@ -67,7 +67,7 @@ function groupOf(x) {
   if (s.startsWith('sbg-')) return s.slice(4).split('@')[0].replace(/\D/g, '') || null;
   const d = s.split('@')[0].replace(/\D/g, '');
   if (!d) return null;
-  return seen.has(d) || settings().group.split(',').map((g) => g.replace(/D/g, '')).includes(d) ? d : null;
+  return seen.has(d) || settings().group.split(',').map((g) => g.replace(/\D/g, '')).includes(d) ? d : null;
 }
 // -> a message id of our own, so the bot's record of what it sent holds.
 async function reply(group, text) {

@@ -624,6 +624,12 @@ function start(bots) {
       res.status(500).json({ ok: false, error: e.message });
     }
   });
+  // A TEST POST TO THE SENSIBOT GROUP (integrations/sensibot): { text }.
+  app.post('/api/group/test', express.json({ limit: '4kb' }), async (req, res) => {
+    const sb = require('../integrations/sensibot');
+    if (!sb.enabled()) return res.status(503).json({ ok: false, error: 'SENSIBOT_API_TOKEN / SENSIBOT_WA_NUMBER / SENSIBOT_GROUP_ID not all set' });
+    res.json({ ok: await sb.postToGroup(String((req.body && req.body.text) || 'Test from the Cartrends bot')) });
+  });
   // A LOSS-BILLING ORDER SENT TO THE DEALER PORTAL AGAIN (17 Oct, ORD-1270:
   // it went to Prateek Sir on WhatsApp before loss requests reached the
   // portal). The live bot sends it, so it keeps watching the request and

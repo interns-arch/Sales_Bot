@@ -198,7 +198,10 @@ function start(bots) {
         // WhatsApp beta). For now only logged — what it sends for a group is
         // not known yet — and only when its secret_key is ours. Never a chat.
         if (evt.source === 'sensibot') {
-          const b = evt.body || {};
+          // SensiBot posts form data (secret_key=…&wa_number=…), which the
+          // relay passes on unparsed.
+          let b = evt.body || {};
+          if (b.unparsed !== undefined) b = Object.fromEntries(new URLSearchParams(String(b.unparsed)));
           const want = String(process.env.SENSIBOT_WEBHOOK_SECRET || '');
           // Logged either way (it is only logged); a key that is not ours is
           // marked, with its last 4 characters so the right one can be set.

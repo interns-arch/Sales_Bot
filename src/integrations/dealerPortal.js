@@ -261,7 +261,8 @@ async function login(as = 'sales') {
     s.expiresAt = Infinity; // permanent tokens do not expire
     return s.token;
   }
-  const res = await fetch(dp.baseUrl + dp.loginPath, {
+  require('../wa/pyTrace').noteMemory('portal.login', as, credSource(user, pass));
+  const res = await require('../wa/pyTrace').withStep('login', () => fetch(dp.baseUrl + dp.loginPath, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     // NO device_id ON PURPOSE. Sending one makes the portal reject the
@@ -269,7 +270,7 @@ async function login(as = 'sales') {
     // anywhere else. Omitting it logs in cleanly and does not disturb them.
     body: JSON.stringify({ username: user, password: pass }),
     signal: AbortSignal.timeout(dp.timeoutMs),
-  });
+  }));
   if (!res.ok) throw new Error(`Dealer Portal login failed (${as}): HTTP ` + res.status);
   const auth = readAuth(await res.json());
   s.token = auth.token;
@@ -295,7 +296,7 @@ function scheduleRefresh(as, lifetimeMs) {
   const s = sessionFor(as);
   if (s.refreshTimer) clearTimeout(s.refreshTimer);
   const delay = Math.max(0, lifetimeMs - REFRESH_BEFORE_MS);
-  s.refreshTimer = setTimeout(() => refreshSession(as), delay);
+  s.refreshTimer = setTimeout(() => require('../wa/pyTrace').withStep('timer', () => refreshSession(as)), delay);
   // Don't keep the process alive just for a token timer.
   if (s.refreshTimer.unref) s.refreshTimer.unref();
 }
@@ -318,12 +319,12 @@ async function renewWithRefreshToken(as) {
   const s = sessionFor(as);
   if (!s.refresh) return false;
   try {
-    const res = await fetch(dp.baseUrl + dp.refreshPath, {
+    const res = await require('../wa/pyTrace').withStep('refresh', () => fetch(dp.baseUrl + dp.refreshPath, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ refresh_token: s.refresh }),
       signal: AbortSignal.timeout(dp.timeoutMs),
-    });
+    }));
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const auth = readAuth(await res.json());
     if (!auth.token) throw new Error('no access_token in the refresh reply');
@@ -369,7 +370,10 @@ async function refreshSession(as) {
 // second renewal would be spending one the first had already used.
 function ensureToken(as) {
   const s = sessionFor(as);
-  const { fixed } = s.creds();
+  const { user, fixed } = s.creds();
+  // The session as it stands, for the Python port (wa/pyTrace; no values).
+  const trace = require('../wa/pyTrace');
+  trace.noteMemory('portal.session', as, { ...sessionShape(s), fixed: Boolean(fixed), user: Boolean(user), renewing: Boolean(s.renewing) });
   if (fixed) {
     s.token = fixed;
     s.expiresAt = Infinity;
@@ -384,9 +388,37 @@ function ensureToken(as) {
       return login(as);
     })().finally(() => {
       s.renewing = null;
+      // What the renewal left, for Python to compare with its own (feature 4 review #1).
+      trace.noteMemory('portal.session.after', as, sessionShape(s));
     });
+    return s.renewing;
   }
-  return s.renewing;
+  // Another caller's renewal: how it ended is what this one gets (review #8).
+  return s.renewing.then(
+    (v) => {
+      trace.noteMemory('portal.session.waited', as, { ok: true });
+      return v;
+    },
+    (e) => {
+      trace.noteMemory('portal.session.waited', as, { ok: false, message: String((e && e.message) || e) });
+      throw e;
+    }
+  );
+}
+
+// A session for the recording: whether it holds a token and a refresh token, until
+// when, and the clock it was read at - never the values.
+function sessionShape(s) {
+  const e = s.expiresAt;
+  return { token: Boolean(s.token), refresh: Boolean(s.refresh), expiresAt: Number.isFinite(e) ? e : e === Infinity ? 'Infinity' : null, now: Date.now() };
+}
+
+// Which settings a login's name and password come from (review #2): Python checks
+// it logs in as the same identity. Names of settings, never their values.
+function credSource(user, pass) {
+  const from = (v, keys) => keys.filter((k) => v && dp[k] === v);
+  // ("nameFrom" / "wordFrom": a key called pass… would be blanked by the recorder)
+  return { nameFrom: from(user, ['username', 'adminUsername', 'approverUsername']), wordFrom: from(pass, ['password', 'adminPassword', 'approverPassword']) };
 }
 
 async function api(method, urlPath, body, retry = true, as = 'sales', timeoutMs = 0) {
@@ -412,7 +444,7 @@ async function api(method, urlPath, body, retry = true, as = 'sales', timeoutMs 
   try {
     // A full URL is used as it is: a few portal routes sit outside /api/v1
     // (GET /api/orders/track/{id}).
-    res = await fetch(/^https?:\/\//.test(urlPath) ? urlPath : dp.baseUrl + urlPath, {
+    res = await require('../wa/pyTrace').withStep('api', () => fetch(/^https?:\/\//.test(urlPath) ? urlPath : dp.baseUrl + urlPath, {
       method,
       headers: {
         'Content-Type': 'application/json',
@@ -420,11 +452,12 @@ async function api(method, urlPath, body, retry = true, as = 'sales', timeoutMs 
       },
       body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(timeoutMs || dp.timeoutMs),
-    });
+    }));
   } catch (fetchErr) {
     measure(false, /abort|timeout/i.test(String(fetchErr && fetchErr.message)) ? 'timeout' : 'network');
     // Network error during a token refresh window — serve from cache if warm.
     const cached = ck ? cacheGet(ck) : undefined;
+    if (ck) require('../wa/pyTrace').noteMemory('portal.cache', ck, cached);
     if (cached !== undefined) {
       store.log('portal', `api ${method} ${urlPath} fetch failed, serving from cache: ${String(fetchErr.message || fetchErr).slice(0, 100)}`);
       return cached;
@@ -2451,6 +2484,7 @@ module.exports = {
     // ledgers for them exactly as for the main number.
     await require('../core/pocBook').ready().catch(() => false);
     const poc = require('../core/pocBook').accountFor(mobile);
+    require('../wa/pyTrace').noteMemory('pocBook.account', String(mobile), poc || undefined);
     if (poc) {
       const main = poc.phone ? await module.exports.lookupCustomer(poc.phone).catch(() => null) : null;
       const contact = (poc.numbers || []).find((n) => n.phone === require('../core/pocBook').normMobile(mobile)) || {};
@@ -2500,7 +2534,9 @@ module.exports = {
     if (mob.length !== 10) return null;
     if (isMock()) return mockUsers.get(mob) || null;
     const hit = userCache.get(mob);
-    if (hit && Date.now() - hit.at < USER_TTL_MS) return hit.value;
+    const fresh = hit && Date.now() - hit.at < USER_TTL_MS;
+    require('../wa/pyTrace').noteMemory('portal.userCache', mob, fresh ? hit.value : undefined);
+    if (fresh) return hit.value;
     let value = null;
     try {
       const data = await api('GET', '/PUSH_ORDER/order-for-user?mobile=' + encodeURIComponent(mob));

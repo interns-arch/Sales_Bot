@@ -189,12 +189,15 @@ function redactUrl(u) {
   }
 }
 
+const LOGIN_NAME = /^(username|user_?name|login|email)$/i;
 function redactJson(v) {
   if (Array.isArray(v)) return v.map(redactJson);
   if (v && typeof v === 'object') {
     const out = {};
+    const login = Object.keys(v).some((k) => /passw|^pass$|^pwd$/i.test(k));
     for (const [k, x] of Object.entries(v)) {
-      if (SECRET_KEY.test(k) && x !== null && x !== '' && typeof x !== 'boolean') {
+      if (login && LOGIN_NAME.test(k) && typeof x === 'string' && x !== '') out[k] = '<redacted>';
+      else if (SECRET_KEY.test(k) && x !== null && x !== '' && typeof x !== 'boolean') {
         learn(k, x); // a credential's value is scrubbed wherever else it turns up
         out[k] = '<redacted>';
       } else out[k] = redactJson(x);
@@ -238,6 +241,41 @@ function bodyOf(text, type) {
   return { text: s };
 }
 
+// Keys that look like secrets anywhere in a raw JSON text, and the string values
+// under them learned (scrubbed everywhere after). Parsing alone misses a key
+// written twice: {"refresh_token":"x","refresh_token":null} parses to null.
+const RAW_PAIR = /"((?:[^"\\]|\\.){1,200})"\s*:\s*("(?:[^"\\]|\\.)*")?/g;
+// -> { found, unlearned }: unlearned when a secret key holds something that is not
+// a plain string (a number, an object) - the text is then never kept raw.
+const EMPTY_VALUE = /^\s*(null|""|true|false)\s*[,}\]]/;
+function rawSecrets(s) {
+  const out = { found: false, unlearned: false };
+  if (typeof s !== 'string' || s.length > BODY_MAX || s.indexOf('"') === -1) return out;
+  for (const m of s.matchAll(RAW_PAIR)) {
+    if (!SECRET_KEY.test(m[1])) continue;
+    out.found = true;
+    let v;
+    try {
+      v = m[2] ? JSON.parse(m[2]) : undefined;
+    } catch (_) {
+      v = undefined;
+    }
+    if (typeof v === 'string') {
+      if (v && !learn('authorization', v) && !learned.has(v)) out.unlearned = true;
+    } else if (!EMPTY_VALUE.test(s.slice(m.index + m[0].length))) out.unlearned = true;
+  }
+  return out;
+}
+
+// A STEP of the portal client (feature 4 review #5): the calls made inside carry
+// it, so Python's replay matches a login to a login and a refresh to a refresh,
+// and a refresh JS's own timer made is told apart from one the message caused.
+function withStep(step, fn) {
+  const ctx = als.getStore();
+  if (!ctx || !ctx.t || ctx.t.closed) return fn();
+  return als.run({ ...ctx, step: ctx.step ? ctx.step + '/' + step : step }, fn);
+}
+
 // ---------------------------------------------------------------- recording
 function install() {
   if (installed) return;
@@ -261,7 +299,7 @@ function install() {
     } catch (_) {
       /* unusual headers: nothing learned */
     }
-    const rec = { seq: t.seq++, phase: ctx.phase, method: ((init && init.method) || (input && input.method) || 'GET').toUpperCase(), url: redactUrl(url) };
+    const rec = { seq: t.seq++, phase: ctx.phase, ...(ctx.step ? { step: ctx.step } : {}), method: ((init && init.method) || (input && input.method) || 'GET').toUpperCase(), url: redactUrl(url) };
     try {
       const body = init && init.body;
       rec.request = typeof body === 'string' ? bodyOf(body, '') : body ? { binary: true } : null;
@@ -274,6 +312,7 @@ function install() {
       res = await realFetch(input, init);
     } catch (e) {
       rec.error = String((e && e.cause && e.cause.code) || (e && e.name) || e);
+      rec.errorMessage = String((e && e.message) || ''); // the code reads it (feature 4: /abort|timeout/)
       throw e;
     }
     rec.status = res.status;
@@ -285,7 +324,29 @@ function install() {
       res
         .clone()
         .text()
-        .then((s) => (rec.response = bodyOf(s, type)))
+        .then((s) => {
+          const b = bodyOf(s, type);
+          const secretKeys = rawSecrets(s);
+          if (b && b.text !== undefined) {
+            // What JSON.parse says about it: res.json() throws exactly this (review #3).
+            try {
+              JSON.parse(s);
+            } catch (e) {
+              b.parseError = String((e && e.message) || e);
+            }
+          }
+          // A refusal's text goes into the error the code raises (dealerPortal: "-> HTTP 422
+          // {...}"); JSON is kept parsed, so its first 200 characters are kept as they came -
+          // only when nothing in it was a secret (feature 4).
+          if (!res.ok && b && b.json !== undefined && !secretKeys.unlearned) {
+            try {
+              if (JSON.stringify(b.json) === JSON.stringify(JSON.parse(s))) b.head = s.slice(0, 200);
+            } catch (_) {
+              /* no head */
+            }
+          }
+          rec.response = b;
+        })
         .catch(() => (rec.response = null));
     }
     return res;
@@ -378,6 +439,24 @@ function noteJanitor(slot, keys) {
   t.janitor.push({ slot, keys, phase: ctx.phase });
 }
 
+// WHAT THE RUN READ FROM THIS PROCESS'S MEMORY (feature 4): a Dealer Portal
+// session as it stood (has a token, until when, a refresh token, a renewal in
+// flight - never the values), a cached answer served because the portal could
+// not be reached, a cached user lookup. Python has no such memory; it replays
+// these in order, as it replays the clock. `value` undefined = nothing there.
+function noteMemory(kind, key, value) {
+  const ctx = als.getStore();
+  const t = ctx && ctx.t;
+  if (!t || t.closed) return;
+  let v = null;
+  try {
+    v = value === undefined ? null : redactJson(JSON.parse(JSON.stringify(value)));
+  } catch (_) {
+    v = null;
+  }
+  t.memory.push({ seq: t.seq++, phase: ctx.phase, kind, key: String(key), hit: value !== undefined, value: v });
+}
+
 // ---------------------------------------------------------------- state diff
 // Path by path. Arrays: element by element while both have it, then what was
 // added; a shrunk array is recorded whole.
@@ -433,6 +512,7 @@ async function run(botKey, msg, m, fn) {
     sends: [],
     marks: [],
     janitor: [],
+    memory: [],
     overlapped: active > 0,
     closed: false,
   };
@@ -499,6 +579,7 @@ function finish(botKey, id, message, t, changes, thrown) {
       sends: t.sends,
       marks: t.marks,
       janitor: t.janitor,
+      memory: t.memory,
       changes: changes.map((c) => ({ path: c.path, value: c.after === undefined ? null : c.after, absent: c.after === undefined })),
     };
     t.before = null;
@@ -539,9 +620,24 @@ function safeSettings() {
   for (const k of ['dataDir', 'sharedDir']) if (k in cfg) cfg[k] = '<omitted>';
   if (cfg.pyMirror) cfg.pyMirror = omitStrings(cfg.pyMirror);
   if (cfg.payments) for (const k of ['upiId', 'upiName', 'qrImage']) if (cfg.payments[k]) cfg.payments[k] = '<omitted>';
+  // The portal client's own settings, none of them secret (feature 4): its paths
+  // (not its host - Python matches calls by path) and the token timing, which
+  // the secret-key rule would blank ("tokenLifetimeMs").
+  try {
+    const dp = config.dealerPortal || {};
+    cfg.portalClient = {
+      basePath: dp.baseUrl ? new URL(dp.baseUrl).pathname.replace(/\/$/, '') : '',
+      loginPath: dp.loginPath || '',
+      refreshPath: dp.refreshPath || '',
+      tokenLifetimeMs: Number(dp.tokenLifetimeMs) || null,
+      refreshBeforeMs: Number(dp.refreshBeforeMs) || null,
+    };
+  } catch (_) {
+    cfg.portalClient = null;
+  }
   const env = {};
   for (const k of ENV_FOR_PYTHON) if (process.env[k] !== undefined) env[k] = process.env[k];
   return JSON.parse(scrub(JSON.stringify({ config: cfg, env })));
 }
 
-module.exports = { run, noteSend, mark, noteJanitor, on, scrub, safeSettings, SCHEMA, _diff: diff, _redactJson: redactJson, _redactUrl: redactUrl };
+module.exports = { run, noteSend, mark, noteJanitor, noteMemory, withStep, on, scrub, safeSettings, SCHEMA, _diff: diff, _redactJson: redactJson, _redactUrl: redactUrl };

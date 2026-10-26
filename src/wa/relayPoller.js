@@ -220,13 +220,35 @@ function start(bots) {
           // cart posted in another group, 120363426275074403).
           const allowed = String(process.env.SENSIBOT_GROUP_ID || '').split(',').map((g) => g.replace(/\D/g, '')).filter(Boolean);
           if (okKey && rest.from === 'user' && group && text && allowed.includes(group) && String(process.env.SENSIBOT_GROUP_REPLY || 'true') !== 'false') {
-            if (/^https?:\/\/\S+$/.test(text)) store.log('sensibot', `group ${group}: a photo/file — not read yet, not answered`);
+            // A PHOTO OR FILE COMES AS A LINK to SensiBot's storage (founder,
+            // 26 Oct: read the group's photos). Fetched only from there, and
+            // handed to the bot exactly as a WhatsApp photo or document is.
+            const link = /^https:\/\/[a-z0-9.-]+\.amazonaws\.com\/\S+$/i.test(text) && /founderscartin/i.test(text) ? text : null;
+            const kind = link ? (/\.(jpe?g|png|webp)(\?|$)/i.test(link) ? 'image' : /\.(pdf|xlsx?|csv|docx?)(\?|$)/i.test(link) ? 'document' : null) : null;
+            const fetchMedia = async () => {
+              const r = await fetch(link, { signal: AbortSignal.timeout(30000) });
+              if (!r.ok) throw new Error('HTTP ' + r.status);
+              const buf = Buffer.from(await r.arrayBuffer());
+              if (buf.length > 15 * 1024 * 1024) throw new Error('file too large');
+              const ext = (link.split('?')[0].match(/\.([a-z0-9]+)$/i) || [])[1] || '';
+              const mime = r.headers.get('content-type') && !/octet-stream/.test(r.headers.get('content-type')) ? r.headers.get('content-type').split(';')[0] : ({ jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', pdf: 'application/pdf', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', xls: 'application/vnd.ms-excel', csv: 'text/csv' })[ext.toLowerCase()] || 'application/octet-stream';
+              return { base64: buf.toString('base64'), mime, fileName: link.split('?')[0].split('/').pop() };
+            };
+            if (/^https?:\/\/\S+$/.test(text) && !kind) store.log('sensibot', `group ${group}: a link that is not a photo or file we read — not answered`);
+            else if (/^\[(image|album|document|video|audio|sticker)\]$/i.test(text)) store.log('sensibot', `group ${group}: ${text} with no file in it — nothing to read`);
             else {
-              const m = { from: group, chatId: `sbg-${group}@sensibot`, chatName: 'WhatsApp group', isGroup: false, sensibotGroup: group, profileName: 'Group', id: null, contextId: null, body: text, buttonId: null, hasMedia: false, mediaType: 'text', fileName: '', location: null, sentAt: Date.now() };
+              const m = { from: group, chatId: `sbg-${group}@sensibot`, chatName: 'WhatsApp group', isGroup: false, sensibotGroup: group, profileName: 'Group', id: null, contextId: null, body: kind ? '' : text, buttonId: null, hasMedia: Boolean(kind), mediaType: kind || 'text', fileName: '', location: null, sentAt: Date.now() };
               require('../integrations/sensibot').noteGroup(group);
               const key = 'sbg:' + group;
               const next = (chains.get(key) || Promise.resolve())
-                .then(() => cloudTransports[0].injectIncoming(m))
+                .then(async () => {
+                  if (kind) {
+                    const f = await fetchMedia();
+                    Object.assign(m, { mediaBase64: f.base64, mediaMime: f.mime, fileName: kind === 'document' ? f.fileName : '' });
+                    store.log('sensibot', `group ${group}: ${kind} fetched (${Math.round(f.base64.length * 0.75 / 1024)} KB, ${f.mime}) — read like a WhatsApp ${kind}`);
+                  }
+                  return cloudTransports[0].injectIncoming(m);
+                })
                 .catch((e) => store.log('sensibot', `group ${group}: answering failed: ` + String((e && e.message) || e).slice(0, 120)))
                 .finally(() => {
                   if (chains.get(key) === next) chains.delete(key);

@@ -215,7 +215,11 @@ function start(bots) {
           // is posted back through SensiBot (cloudTransport, "sbg-" chats).
           const group = String(rest.recipient || '').replace(/\D/g, '');
           const text = String(rest.message || '').trim();
-          if (okKey && rest.from === 'user' && group && text && String(process.env.SENSIBOT_GROUP_REPLY || 'true') !== 'false') {
+          // ONLY THE GROUPS NAMED IN SENSIBOT_GROUP_ID (comma-separated): the
+          // linked phone is in many groups (26 Oct, live: the bot answered a
+          // cart posted in another group, 120363426275074403).
+          const allowed = String(process.env.SENSIBOT_GROUP_ID || '').split(',').map((g) => g.replace(/\D/g, '')).filter(Boolean);
+          if (okKey && rest.from === 'user' && group && text && allowed.includes(group) && String(process.env.SENSIBOT_GROUP_REPLY || 'true') !== 'false') {
             if (/^https?:\/\/\S+$/.test(text)) store.log('sensibot', `group ${group}: a photo/file — not read yet, not answered`);
             else {
               const m = { from: group, chatId: `sbg-${group}@sensibot`, chatName: 'WhatsApp group', isGroup: false, sensibotGroup: group, profileName: 'Group', id: null, contextId: null, body: text, buttonId: null, hasMedia: false, mediaType: 'text', fileName: '', location: null, sentAt: Date.now() };

@@ -625,7 +625,7 @@ const sendLedger = tool(
     const ok = await salesOrder.sendLedgerPdf(bot, msgOf(config), row, t(chatOf(config))).catch(() => false);
     return JSON.stringify(ok ? { sent: true, file: 'ledger PDF of ' + row.name } : { sent: false, why: 'the ledger could not be made — the account may not be linked to Odoo, or Odoo did not answer' });
   },
-  { name: 'send_ledger', description: 'Send the chosen customer\'s ledger (account statement, khata, hisab) as a PDF into this chat. Say it was sent only when this returns sent:true.', schema: z.object({}) },
+  { name: 'send_ledger', description: 'Send the chosen customer\'s ledger (account statement, khata, hisab) as a PDF into this chat — ONLY when the message you are answering asks for it in words (ledger, khata, hisab, statement). A customer\'s name alone ("car place") is NOT a ledger request: choose them (find_customer / use_customer) and show their details, nothing more. Say it was sent only when this returns sent:true.', schema: z.object({}) },
 );
 
 const listInvoices = tool(

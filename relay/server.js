@@ -104,6 +104,25 @@ const server = http.createServer((req, res) => {
     });
   }
 
+  // SensiBot's webhook (26 Oct, founder: the group bot runs through SensiBot's
+  // WhatsApp beta). Queued as it came, marked as SensiBot's; its secret_key is
+  // checked by the bot, which for now only logs what arrives.
+  if (req.method === 'POST' && url.pathname === '/webhook/sensibot') {
+    return readBody(req, 1e6, (raw) => {
+      const text = raw.toString('utf8');
+      let body = null;
+      try {
+        body = JSON.parse(text);
+      } catch {
+        body = { unparsed: text.slice(0, 5000) };
+      }
+      queue.push({ id: ++nextId, ts: Date.now(), body, raw: text, sig: null, source: 'sensibot', leasedAt: 0 });
+      if (queue.length > MAX_QUEUE) queue.splice(0, queue.length - MAX_QUEUE);
+      res.writeHead(200);
+      res.end('OK');
+    });
+  }
+
   // AutoFlow poll
   if (req.method === 'GET' && url.pathname === '/pull') {
     if (!authorised(req, url)) {
@@ -122,7 +141,7 @@ const server = http.createServer((req, res) => {
       out = queue.splice(0, queue.length);
     }
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    return res.end(JSON.stringify(out.map(({ id, ts, body, raw, sig }) => ({ id, ts, body, raw, sig }))));
+    return res.end(JSON.stringify(out.map(({ id, ts, body, raw, sig, source }) => ({ id, ts, body, raw, sig, ...(source ? { source } : {}) }))));
   }
 
   // AutoFlow: "these are handled, forget them"

@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { AnimatePresence, motion, animate, useMotionValue, useTransform } from 'framer-motion';
 import {
   UserPlus, ShoppingCart, Percent, Wallet, ReceiptText, Tag, CalendarClock, MessageCircleQuestion, Landmark, FileBarChart,
-  Search, Download, ChevronRight, RefreshCw, AlertTriangle, KeyRound, Phone, Trash2, Plus, Loader2, X, Users, Pencil, Trophy, Inbox, TrendingDown,
+  Search, Download, ChevronRight, RefreshCw, AlertTriangle, KeyRound, Phone, Trash2, Plus, Loader2, X, Users, Pencil, Trophy, Inbox, TrendingDown, BarChart3,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -333,6 +333,7 @@ export default function Dashboard() {
             <TabsTrigger value="poc"><Phone className="h-3.5 w-3.5" />POC numbers</TabsTrigger>
             <TabsTrigger value="agents"><Users className="h-3.5 w-3.5" />Sales agents</TabsTrigger>
             <TabsTrigger value="board"><Trophy className="h-3.5 w-3.5" />Agent leaderboard</TabsTrigger>
+            <TabsTrigger value="stats"><BarChart3 className="h-3.5 w-3.5" />Stats</TabsTrigger>
           </TabsList>
         </div>
       </Tabs>
@@ -345,6 +346,8 @@ export default function Dashboard() {
             <Agents dashKey={key} />
           ) : tab === 'board' ? (
             <AgentBoard dashKey={key} />
+          ) : tab === 'stats' ? (
+            <OrderStats orders={data.orders || []} />
           ) : (
             <Card className="overflow-hidden">
               {/* toolbar */}
@@ -1003,3 +1006,98 @@ function AgentBoard({ dashKey }) {
 }
 
 export { Dash };
+
+// WHO PLACES THE ORDERS (founder, 26 Oct: "a stats tab of how much order placed
+// by customer and how much it done by agent"). Placed orders only, from the
+// same list as the Orders tab: "customer" when the customer ordered on the
+// bot, else the agent (or admin) who placed it.
+function OrderStats({ orders }) {
+  const [days, setDays] = useState(30);
+  const since = days ? Date.now() - days * 86400000 : 0;
+  const rows = orders.filter((o) => o.status === 'placed' && (!since || Date.parse(o.at) >= since));
+  const byCustomer = (o) => o.placedBy === 'customer';
+  const who = (o) => String(o.placedBy || '').replace(/\s*\(agent\)\s*$/, '');
+  const sum = (list) => ({ n: list.length, amount: list.reduce((t, o) => t + (Number(o.amount) || 0), 0) });
+  const cust = sum(rows.filter(byCustomer));
+  const agent = sum(rows.filter((o) => !byCustomer(o)));
+  const all = cust.n + agent.n;
+  const pct = (n) => (all ? Math.round((n / all) * 100) : 0);
+  const agents = Object.values(
+    rows.filter((o) => !byCustomer(o)).reduce((m, o) => {
+      const k = who(o) || 'unknown';
+      m[k] = m[k] || { name: k, n: 0, amount: 0 };
+      m[k].n += 1;
+      m[k].amount += Number(o.amount) || 0;
+      return m;
+    }, {}),
+  ).sort((a, b) => b.n - a.n || b.amount - a.amount);
+  const daily = Object.entries(
+    rows.reduce((m, o) => {
+      const d = o.at ? ymd(new Date(o.at)) : 'unknown';
+      m[d] = m[d] || { c: 0, a: 0 };
+      m[d][byCustomer(o) ? 'c' : 'a'] += 1;
+      return m;
+    }, {}),
+  ).sort((a, b) => b[0].localeCompare(a[0]));
+
+  return (
+    <Card className="overflow-hidden">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b p-4">
+        <div>
+          <div className="font-semibold">Orders: customer vs agent</div>
+          <div className="mt-1 text-sm text-muted-foreground">Placed orders only — who placed each one on the bot.</div>
+        </div>
+        <Select value={days} onChange={(e) => setDays(Number(e.target.value))}>
+          <option value={1}>Last 24 hours</option>
+          <option value={7}>Last 7 days</option>
+          <option value={30}>Last 30 days</option>
+          <option value={90}>Last 90 days</option>
+          <option value={0}>All time</option>
+        </Select>
+      </div>
+      {!all ? (
+        <div className="p-10 text-center text-sm text-muted-foreground">No placed orders in this period.</div>
+      ) : (
+        <div className="space-y-5 p-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {[['By customers', cust, 'bg-ok'], ['By agents', agent, 'bg-primary']].map(([title, v, dot]) => (
+              <div key={title} className="rounded-lg border p-4">
+                <div className="flex items-center gap-2 text-sm text-muted-foreground"><span className={cn('h-2.5 w-2.5 rounded-full', dot)} />{title}</div>
+                <div className="mt-1 text-3xl font-semibold tabular-nums">{v.n}<span className="ml-2 text-base font-normal text-muted-foreground">{pct(v.n)}%</span></div>
+                <div className="text-sm text-muted-foreground tabular-nums">{rs(Math.round(v.amount))}</div>
+              </div>
+            ))}
+          </div>
+          <div className="flex h-3 overflow-hidden rounded-full bg-muted" title={`Customers ${pct(cust.n)}% · Agents ${pct(agent.n)}%`}>
+            <div className="bg-ok" style={{ width: pct(cust.n) + '%' }} />
+            <div className="bg-primary" style={{ width: pct(agent.n) + '%' }} />
+          </div>
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+            <div>
+              <div className="mb-2 text-sm font-medium">Orders by agent</div>
+              <table className="w-full text-sm">
+                <thead><tr className="border-b text-left text-muted-foreground"><th className="py-1.5 font-normal">Agent</th><th className="py-1.5 text-right font-normal">Orders</th><th className="py-1.5 text-right font-normal">Value</th></tr></thead>
+                <tbody>
+                  {agents.length ? agents.map((a) => (
+                    <tr key={a.name} className="border-b last:border-0"><td className="py-1.5">{a.name}</td><td className="py-1.5 text-right tabular-nums">{a.n}</td><td className="py-1.5 text-right tabular-nums">{rs(Math.round(a.amount))}</td></tr>
+                  )) : <tr><td colSpan={3} className="py-3 text-muted-foreground">No agent orders in this period.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+            <div>
+              <div className="mb-2 text-sm font-medium">By day</div>
+              <table className="w-full text-sm">
+                <thead><tr className="border-b text-left text-muted-foreground"><th className="py-1.5 font-normal">Date</th><th className="py-1.5 text-right font-normal">Customers</th><th className="py-1.5 text-right font-normal">Agents</th></tr></thead>
+                <tbody>
+                  {daily.slice(0, 31).map(([d, v]) => (
+                    <tr key={d} className="border-b last:border-0"><td className="py-1.5 tabular-nums">{d}</td><td className="py-1.5 text-right tabular-nums">{v.c}</td><td className="py-1.5 text-right tabular-nums">{v.a}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+    </Card>
+  );
+}

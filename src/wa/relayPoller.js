@@ -194,6 +194,20 @@ function start(bots) {
       for (const evt of events) {
         // Still being answered, offered again because its lease ran out.
         if (evt.id && inFlight.has(evt.id)) continue;
+        // SENSIBOT'S WEBHOOK (26 Oct, founder: groups through SensiBot's
+        // WhatsApp beta). For now only logged — what it sends for a group is
+        // not known yet — and only when its secret_key is ours. Never a chat.
+        if (evt.source === 'sensibot') {
+          const b = evt.body || {};
+          const want = String(process.env.SENSIBOT_WEBHOOK_SECRET || '');
+          if (!want || String(b.secret_key || '') !== want) store.log('sensibot', 'webhook ignored: secret_key does not match');
+          else {
+            const { secret_key, ...rest } = b; // eslint-disable-line no-unused-vars
+            store.log('sensibot', 'webhook: ' + JSON.stringify(rest).slice(0, 2000));
+          }
+          if (evt.id) rejected.push(evt.id); // handled: acked with the rest
+          continue;
+        }
         const genuine = verify(evt);
         if (genuine === false) {
           store.log('relay', 'webhook REJECTED: signature does not match WA_APP_SECRET');

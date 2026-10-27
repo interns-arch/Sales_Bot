@@ -318,7 +318,7 @@ const askAPerson = tool(
       'Write the customer\'s message yourself in tellCustomer — it is sent the moment this pauses, because you are not running while it waits, so it is ALL they get until he answers. ' +
       'When the same message asked for other parts too, check those FIRST (check_stock_and_price) and put their answer in tellCustomer: every part, in stock or not, then the one you are asking about, named — never only a holding line. Never guess at the part you are asking about.',
     schema: z.object({
-      item: z.string().describe('what the customer asked for, in their own words — this is what the specialist will read'),
+      item: z.string().describe('what the customer asked for, in their own words — this is what the specialist will read. Several items not found in one message: ALL of them here, in one question (e.g. "Mahindra Ultra 6L, 7L; Gulf X10 7L") — it pauses the chat, so a second question is never sent'),
       qty: z.number().int().optional().describe('how many they want, if they said'),
       reason: z
         .enum(['ambiguous', 'not_in_catalogue', 'no_part_number', 'business_question', 'voice_note'])

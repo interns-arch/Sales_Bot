@@ -82,7 +82,9 @@ function narrow(chatId, phrase) {
 // Parts that fit any car are not held up by it (agreed 6 Oct): a horn, a
 // wiper blade by its size, a bulb, car care, a charger. A part number is not
 // either — it already says which part.
-const UNIVERSAL = /\b(horn|horan|wiper|bulb|led|perfume|freshener|polish|shampoo|wax|cleaner|cleaning|microfib(?:er|re)|duster|inflator|charger|holder|mount|fuse|dash\s*cam|dashcam|car\s*care|engine\s*oil|gear\s*oil|coolant|tissue|sun\s*shade|neck\s*rest|cushion|cartrends?|cartends?)\b/i;
+// Oils by brand or grade too (27 Oct, live, 918901195657: "Castrol gtx 5w30
+// 3.5l" was asked which car before it was searched).
+const UNIVERSAL = /\b(horn|horan|wiper|bulb|led|perfume|freshener|polish|shampoo|wax|cleaner|cleaning|microfib(?:er|re)|duster|inflator|charger|holder|mount|fuse|dash\s*cam|dashcam|car\s*care|engine\s*oil|gear\s*oil|coolant|tissue|sun\s*shade|neck\s*rest|cushion|cartrends?|cartends?|castrol|gulf|servo|mobil|motul|veedol|valvoline|maximile|liqui\s*moly|\d{1,2}\s*w\s*-?\s*\d{2})\b/i;
 function partFitsAnyCar(phrase) {
   return UNIVERSAL.test(String(phrase || ''));
 }

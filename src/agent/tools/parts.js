@@ -323,7 +323,7 @@ const findParts = tool(
     await Promise.all(Array.from({ length: Math.min(6, list.length) }, worker));
     return JSON.stringify({
       items: out,
-      note: 'One line per item. "found": put it in the cart with its qty (add_to_order, together with the list\'s part numbers, in ONE call). "options": two or more fit — follow its nextStep (Prateek Sir picks). "need_vehicle": ask the car once for all of them. "nothing": say it plainly for that item. Never search these items again one by one.',
+      note: 'One line per item. "found": put it in the cart with its qty (add_to_order, together with the list\'s part numbers, in ONE call). "options": two or more fit — follow its nextStep (Prateek Sir picks). "need_vehicle": ask the car once for all of them. "nothing": say it plainly for that item, and put EVERY "nothing" item into ONE ask_a_person (item lists them all). Never search these items again one by one.',
     });
   },
   {

@@ -518,6 +518,8 @@ async function customerCard(row, t) {
   }
   const money = (v) => (v === null || v === undefined || v === '' ? null : '₹' + Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 }));
   const discounts = await portal.activeDiscounts(full.id).catch(() => []);
+  // The warehouse their orders go from (founder, 28 Oct: "add customer home branch").
+  const branch = await portal.homeBranchOf(full.id, full.name).catch(() => null);
   // Cheques given and not yet in Odoo count as paid (core/cheques).
   const pos = await require('./cheques')
     .positionOf(full.id)
@@ -579,6 +581,7 @@ async function customerCard(row, t) {
     'Phone: ' + dash(full.phone || full.mobile),
     'Contact: ' + dash(full.person),
     'Location: ' + dash(location),
+    'Home branch: ' + dash(branch && branch.name),
     'Agent: ' + dash(agentName),
     'Credit limit: ' + dash(full.credit_limit != null ? money(full.credit_limit) : null),
     `Credit days: ${dash(creditDays)} · Collection days: ${dash(collection)}`,

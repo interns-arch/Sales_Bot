@@ -661,6 +661,17 @@ function partBody(fields) {
   };
 }
 
+// ARCHIVED ACCOUNTS ARE SHOWN TO NO ONE (founder, 28 Oct: "customer who
+// archived on dealer portal not show to anyone"). The account searches return
+// them unmarked; the portal's customer list leaves them out (core/agentMap
+// listed). Every search drops them here, so no caller can offer one.
+function liveAccounts(rows) {
+  const agentMap = require('../core/agentMap');
+  const keep = (rows || []).filter((r) => agentMap.listed(r && r.id) !== false);
+  if (keep.length < (rows || []).length) store.log('portal', `archived / inactive accounts left out: ${(rows || []).filter((r) => !keep.includes(r)).map((r) => r.id + ' ' + r.name).join(', ').slice(0, 200)}`);
+  return keep;
+}
+
 function buildAnalyzeRequest(lines, ctx) {
   const body = {
     items: lines.map((l) => ({
@@ -1902,7 +1913,7 @@ module.exports = {
       if (e && (e.status === 404 || /abort|timeout/i.test(String(e.message || e.name || '')))) return [];
       throw e;
     }
-    return Array.isArray(data) ? data : (data && (data.items || data.data || data.results)) || [];
+    return liveAccounts(Array.isArray(data) ? data : (data && (data.items || data.data || data.results)) || []);
   },
 
   // The portal's credit control for one account: credit_days, collection_days,
@@ -2083,7 +2094,7 @@ module.exports = {
     }
     const rows = Array.isArray(data) ? data : (data && (data.items || data.data || data.results)) || [];
     // The portal's filter is a "contains"; only the account with this number.
-    return rows.filter((r) => [r.phone, r.mobile].some((p) => String(p || '').replace(/\D/g, '').slice(-10) === ten));
+    return liveAccounts(rows.filter((r) => [r.phone, r.mobile].some((p) => String(p || '').replace(/\D/g, '').slice(-10) === ten)));
   },
 
   // "Confirm SO": the step after the punch. The punch creates the SO with
@@ -2497,6 +2508,15 @@ module.exports = {
     }
     try {
       const data = await api('GET', `/users/customer/mobile?mobileno=${encodeURIComponent(mobile)}`);
+      // AN ARCHIVED ACCOUNT IS NOBODY'S (founder, 28 Oct): the live account on
+      // the same number when there is one, else not on the portal.
+      const id = data.selected_buyer_id ?? data.dealer_portal_customer_id ?? null;
+      if (id != null && require('../core/agentMap').listed(id) === false) {
+        const live = (await module.exports.searchAccountsByMobile(mobile).catch(() => []))[0];
+        store.log('portal', `customer ${mobile}: account ${id} is archived / inactive — ${live ? 'live account ' + live.id + ' used' : 'treated as not on the portal'}`);
+        if (!live) return { found: false, archived: true };
+        return { found: true, buyerId: Number(live.id), branchId: null, name: live.name || '', gstNo: live.gst_no || null, odooSynced: live.odoo_partner_id != null, canAnalyze: true, canConfirm: true, raw: live };
+      }
       return {
         found: true,
         buyerId: data.selected_buyer_id ?? data.dealer_portal_customer_id ?? null,

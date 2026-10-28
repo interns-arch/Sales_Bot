@@ -218,7 +218,11 @@ const addToOrder = tool(
       const c = (config && config.configurable) || {};
       require('../../core/partCard').sheetAfterReply(c.bot, ctx.chatId, order.lines, `${order.lines.length} parts`);
     }
-    return cartState(order);
+    // SAID OUTRIGHT (28 Oct, live, TEST group: "Cart mein add kar diya" was
+    // refused twice by the reply check — the tool showed the cart but never
+    // said it had added anything — and the customer got a generic line).
+    const state = JSON.parse(cartState(order));
+    return JSON.stringify({ added: wanted.map((i) => ({ partNumber: String(i.partNumber).trim(), qty: Number(i.qty) })), addedToCart: true, ...state });
   },
   {
     name: 'add_to_order',

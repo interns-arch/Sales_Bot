@@ -2647,6 +2647,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         if (!cartDraft.seen(m.chatId, order)) {
           const forDraft = salesOrder.activeCustomer(m.chatId);
           const d = await cartDraft.send(this, m.chatId, order, { customer: forDraft || order.portalCustomer, by: forDraft ? customerCreate.agentName(m.from) || null : null });
+          if (d.empty && (await cartDraft.offerAdvance(this, m.chatId, order))) return reply(cartDraft.TEXT.advanceAsked);
           if (d.empty) return reply(cartDraft.TEXT.empty);
           const asked = await reply((d.sent ? '' : d.lines.map((l, i) => `${i + 1}. ${l.partNo} × ${l.qty}`).join(String.fromCharCode(10)) + String.fromCharCode(10, 10)) + cartDraft.TEXT.draft(d.again)); order.confirmAskedAt = new Date().toISOString(); // the haan answers the draft
           store.save();

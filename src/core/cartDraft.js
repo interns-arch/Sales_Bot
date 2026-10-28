@@ -199,4 +199,23 @@ const TEXT = {
   cancelledCustomer: '❌ Cart cancel kar diya — koi order punch nahi hua. Kuch aur chahiye to part number bhejiye.',
 };
 
-module.exports = { labelOf, send, seen, shown, get, clear, no, afterPunch, hashOf, linesOf, TEXT };
+// NOTHING IN STOCK, SO NO DRAFT — BUT AN ADVANCE ORDER (founder, 28 Oct, live,
+// Shubham Maurya: "ujjwal test 1", both parts "comes in about 7 days"; "order
+// punch kardo" and "advance order punch kardo" each got "no part in stock
+// confirmed", and there was no way to book them). The "advance order?" question
+// is asked for every part at once — the same one asked after a punch for what
+// was short (bot.offerEta); their "haan" books it on the portal.
+// -> true when the question was asked (the cart is then closed as offered).
+async function offerAdvance(bot, chatId, order) {
+  if (!bot || typeof bot.offerEta !== 'function' || !order || !(order.lines || []).length) return false;
+  const asked = await bot.offerEta(order, { skipped: order.lines, short: [] }, null, { afterReply: true }).catch(() => null);
+  if (!asked || !(asked.consentAsked || asked.viaPurchase)) return false;
+  order.status = 'eta-offered';
+  clear(chatId);
+  store.save();
+  store.log('so', `${order.id}: nothing in stock — no draft SO; advance order asked for ${(asked.lines || order.lines).length} part(s)`);
+  return true;
+}
+TEXT.advanceAsked = 'Is cart ka koi part abhi stock mein nahi hai, isliye SO nahi bana — advance order ka sawaal neeche bhej raha hoon.';
+
+module.exports = { labelOf, send, seen, shown, get, clear, no, afterPunch, hashOf, linesOf, offerAdvance, TEXT };

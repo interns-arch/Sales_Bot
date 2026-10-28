@@ -541,6 +541,8 @@ const placeOrder = tool(
     if (answer !== 'yes' || !cartDraft.seen(c.chatId, order)) {
       const by = (require('../../core/staffDirectory').whoIsSync(c.phone) || {}).name || null;
       const d = await cartDraft.send(c.bot, c.chatId, order, { customer, by });
+      if (d.empty && (await cartDraft.offerAdvance(c.bot, c.chatId, order)))
+        return JSON.stringify({ placed: false, draftSent: false, advanceAsked: true, formSays: cartDraft.TEXT.advanceAsked, note: 'No part of this cart is in stock, so no SO. The "advance order?" question for all of them goes as its own message right after your reply. Send formSays exactly; add nothing about the parts.' });
       if (d.empty) return JSON.stringify({ placed: false, draftSent: false, formSays: cartDraft.TEXT.empty, note: 'Nothing in this cart is confirmed in stock: no draft SO was made. Send formSays exactly.' });
       return JSON.stringify({
         placed: false,

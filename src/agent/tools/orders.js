@@ -495,6 +495,8 @@ const confirmOrder = tool(
     // punch only on their "haan" to that same cart.
     if (selfOrder && (answer !== 'yes' || !cartDraft.seen(ctxNow.chatId, order))) {
       const d = await cartDraft.send(bot, ctxNow.chatId, order, { customer: ctxNow.customer });
+      if (d.empty && (await cartDraft.offerAdvance(bot, ctxNow.chatId, order)))
+        return JSON.stringify({ placed: false, draftSent: false, advanceAsked: true, formSays: cartDraft.TEXT.advanceAsked, note: 'No part of the cart is in stock, so no SO. The "advance order?" question goes as its own message right after your reply. Say formSays (in their language if they do not write Hinglish); add nothing about the parts.' });
       if (d.empty) return JSON.stringify({ placed: false, draftSent: false, formSays: cartDraft.TEXT.empty, note: 'Nothing in the cart is confirmed in stock: no draft SO. Say formSays (in their language if they do not write Hinglish).' });
       return JSON.stringify({
         placed: false,

@@ -12215,6 +12215,20 @@ async function main() {
     ai167._setModel(null);
     tk._reset();
   }
+  {
+    // [168] Nothing in stock: no draft SO, but the advance order is offered
+    // (founder, 28 Oct, live, Shubham Maurya: "advance order punch kardo" got
+    // "no part in stock confirmed" three times).
+    const cd168 = require('../src/core/cartDraft');
+    const asked168 = [];
+    const o168 = { id: 'ORD-168', chatId: 'sim-168', status: 'draft', lines: [{ partNo: '11115M74L00', item: '11115M74L00', qty: 16, available: 0, source: 'portal' }, { partNo: '11610M55RB0', item: '11610M55RB0', qty: 2, available: 0, source: 'portal' }] };
+    const fakeBot168 = { async offerEta(order, res, so, opts) { asked168.push({ res, so, opts }); return { consentAsked: true, lines: res.skipped }; } };
+    const ok168 = await cd168.offerAdvance(fakeBot168, 'sim-168', o168);
+    check('nothing in stock: the advance order is asked for every part, after the reply', ok168 && asked168.length === 1 && asked168[0].res.skipped.length === 2 && asked168[0].so === null && asked168[0].opts.afterReply === true && o168.status === 'eta-offered');
+    check('...and the agent is told so in one line, not "no part in stock confirmed"', /advance order/.test(cd168.TEXT.advanceAsked) && !/cart dikhao/.test(cd168.TEXT.advanceAsked));
+    const none168 = await cd168.offerAdvance({ offerEta: async () => null }, 'sim-168b', { id: 'ORD-168b', lines: [{ partNo: 'X', qty: 1 }], status: 'draft' });
+    check('...when nothing can be offered (unknown parts), the old message stays', none168 === false);
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

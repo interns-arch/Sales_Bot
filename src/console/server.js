@@ -729,9 +729,16 @@ function start(bots) {
     const hit = store.customers().find((c) => store.normPhone(c.phone) === p);
     return (hit && hit.name) || '';
   };
+  const takeover = () => require('../core/takeover');
   app.get('/api/chats', (req, res) => {
     const rows = chatLog.chats({ limit: Number(req.query.limit) || 200 });
-    res.json({ chats: rows.map((c) => ({ ...c, role: roleOf(c.phone), name: ((config.creation && config.creation.team) || {})[store.normPhone(c.phone)] || c.name || knownName(c.phone) })) });
+    const held = new Map(takeover().list().map((x) => [x.chat, x]));
+    res.json({
+      chats: rows.map((c) => {
+        const tk = held.get(takeover().key(c.chatId || c.phone));
+        return { ...c, role: roleOf(c.phone), name: ((config.creation && config.creation.team) || {})[store.normPhone(c.phone)] || c.name || knownName(c.phone), ...(tk ? { takeover: tk.on, pending: tk.pending.length } : {}) };
+      }),
+    });
   });
   app.get('/api/chats/:id', (req, res) => {
     const id = req.params.id;
@@ -740,7 +747,51 @@ function start(bots) {
       role: roleOf(id),
       name: knownName(id),
       messages: chatLog.messages(id, { limit: Number(req.query.limit) || 400 }),
+      takeover: takeover().view(id),
     });
+  });
+
+  // HUMAN TAKEOVER (core/takeover, founder, 28 Oct). ON: the bot says nothing
+  // to this chat and the admin replies from here. OFF: the bot answers the
+  // latest customer message once, if it still needs an answer. `version` is
+  // the state the page last showed — a toggle made on an older view (another
+  // admin moved it since) is refused with 409 and the state as it is now.
+  const adminOf = (req) => String((req.body && req.body.by) || '').trim().slice(0, 40);
+  app.post('/api/chats/:id/takeover', express.json({ limit: '4kb' }), async (req, res) => {
+    const by = adminOf(req);
+    if (!by) return res.status(400).json({ ok: false, error: 'your name is needed — it is shown on the chat and in the audit' });
+    const on = Boolean(req.body && req.body.on);
+    try {
+      const r = on ? takeover().set(req.params.id, true, { by, version: req.body.version }) : await takeover().handBack(bots.customer, req.params.id, { by, version: req.body.version });
+      res.status(r.conflict ? 409 : r.ok ? 200 : 400).json(r);
+    } catch (e) {
+      res.status(500).json({ ok: false, error: String((e && e.message) || e).slice(0, 160), state: takeover().view(req.params.id) });
+    }
+  });
+  // THE ADMIN'S OWN REPLY, through the bot's WhatsApp number. Only while the
+  // chat is taken over — otherwise the bot is answering it too. Logged as the
+  // admin's, kept in the bot's memory of the conversation, and it answers what
+  // was pending only when WhatsApp took it.
+  app.post('/api/chats/:id/send', express.json({ limit: '16kb' }), async (req, res) => {
+    const by = adminOf(req);
+    const text = String((req.body && req.body.text) || '').trim();
+    if (!by) return res.status(400).json({ sent: false, error: 'your name is needed' });
+    if (!text) return res.status(400).json({ sent: false, error: 'nothing to send' });
+    if (!takeover().active(req.params.id)) return res.status(409).json({ sent: false, error: 'turn Human Takeover on first — the bot is answering this chat', state: takeover().view(req.params.id) });
+    const transport = bots.customer && bots.customer.transport;
+    if (!transport) return res.status(503).json({ sent: false, error: 'the WhatsApp line is not running' });
+    const chatId = String(req.params.id).includes('@') ? req.params.id : takeover().key(req.params.id) + '@cloud';
+    try {
+      const id = await takeover().asAdmin(by, () => transport.sendToChat(chatId, text));
+      require('../core/conversation').record(chatId, 'admin', text, by);
+      store.log('takeover', `${takeover().key(chatId)}: ${by} replied by hand — ${text.slice(0, 80).replace(/\n/g, ' | ')}`);
+      res.json({ sent: true, id: id || null, state: takeover().view(req.params.id) });
+    } catch (e) {
+      // Not sent: nothing pending is marked answered.
+      const why = String((e && e.message) || e);
+      store.log('takeover', `${takeover().key(chatId)}: ${by}'s reply NOT sent — ${why.slice(0, 160)}`);
+      res.status(502).json({ sent: false, error: /131047|24 ?hour|re-engagement/i.test(why) ? 'Not delivered — more than 24 hours since the customer last wrote; WhatsApp allows only a template now.' : 'Not sent: ' + why.replace(/^CloudAPI:\s*/, '').slice(0, 160), state: takeover().view(req.params.id) });
+    }
   });
 
   // A CUSTOMER'S OBSERVED HABITS (core/behavior): the profile counted from

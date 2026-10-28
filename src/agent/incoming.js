@@ -180,9 +180,16 @@ function catchUp(chatId, before) {
   const seen = (agentSeen.get(chatId) || {}).at || 0;
   const turns = conversation.turns(chatId).filter((t) => t.at > seen && (!before || t.at < before));
   if (!turns.length) return '';
+  // A PERSON AT THE SHOP ANSWERED SOME OF IT (core/takeover, founder, 28 Oct):
+  // their lines are what the customer was told, by us — taken as said, never
+  // asked again. Facts in them (price, stock, a date) are checked with the
+  // tools before they are repeated.
+  const admin = turns.some((t) => t.role === 'admin');
   return (
-    "[Earlier in this chat, answered by the shop's order desk before this message reached you:\n" +
-    turns.map((t) => `${t.role === 'customer' ? 'Customer' : 'Us'}: ${clip(t.text, 300)}`).join('\n') +
+    (admin
+      ? "[Earlier in this chat, before this message reached you. A person at our shop (\"Admin\") took this chat over for a while and replied by hand — the customer saw those lines as our replies. Carry on from them: never ask again what the customer already told, keep what the admin promised, and check any price, stock or date with the tools before you repeat it:\n"
+      : "[Earlier in this chat, answered by the shop's order desk before this message reached you:\n") +
+    turns.map((t) => `${t.role === 'customer' ? 'Customer' : t.role === 'admin' ? 'Admin' + (t.by ? ' (' + t.by + ')' : '') : 'Us'}: ${clip(t.text, 300)}`).join('\n') +
     ']'
   );
 }

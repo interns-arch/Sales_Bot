@@ -879,7 +879,7 @@ Order place karun?`);
     if (!viaAgent && !customerCreate.pending(m.chatId)) lang.note(m.chatId, m.body || '', { staff: salesOrder.isSalesPerson(m.from) || Boolean(customerCreate.agentName(m.from)) });
     // WHAT THEY DID, as a fact (core/behavior): text / photo / voice, the
     // language, a price, stock, discount or person asked for. Staff are not.
-    if (!viaAgent) {
+    if (!viaAgent && !m._resumed) {
       try {
         require('../core/behavior').message(m);
       } catch (_) {
@@ -909,8 +909,10 @@ Order place karun?`);
     // 25 pcs" — not as bare words, so a caption is never mistaken for a typed
     // message later on. `receivedAt` marks where this message sits in that
     // record, so the agent's catch-up can leave it out (it is being answered).
-    m.receivedAt = Date.now();
-    if (!viaAgent) {
+    // A message held during a human takeover (core/takeover), answered at the
+    // handover: it is in the record already, from when it came in.
+    m.receivedAt = m._resumed && m._heldAt ? m._heldAt : Date.now();
+    if (!viaAgent && !m._resumed) {
       conversation.record(m.chatId, 'customer', incoming.forLog(m));
       rememberMsg(m.chatId, m.id, 'customer', m.body || '');
     }

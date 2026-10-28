@@ -157,7 +157,8 @@ function keepMedia(m, label) {
 }
 
 // A message the bot sent. `to` is a chat id or a number, as the transports use.
-function outgoing(bot, to, text, kind, wamid, media) {
+// `extra.admin`: typed by a person at the shop during a human takeover (core/takeover).
+function outgoing(bot, to, text, kind, wamid, media, extra) {
   write({
     at: new Date().toISOString(),
     bot,
@@ -173,6 +174,7 @@ function outgoing(bot, to, text, kind, wamid, media) {
     mime: (media && media.mime) || undefined,
     text: clean(text),
     wamid: wamid && typeof wamid === 'string' ? wamid : undefined,
+    ...(extra && extra.admin ? { sender: 'admin', admin: String(extra.admin).slice(0, 40) } : {}),
   });
 }
 

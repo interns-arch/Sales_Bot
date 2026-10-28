@@ -12020,6 +12020,173 @@ async function main() {
     const acct166 = de166.buildAccount({ kind: 'customer', name: 'M/S FIVE STAR ENTERPRISES', phone: '919911001080', address: 'RZ F 334, RAJ NAGAR II, PALAM COLONY', city: 'PALAM COLONY', state: 'Delhi', pin: '110077' });
     check('the portal gets the whole address — city, state and PIN on the end, none twice', acct166.address === 'RZ F 334, RAJ NAGAR II, PALAM COLONY, Delhi, 110077' && acct166.branchId === 23, acct166.address);
   }
+  {
+    // [167] HUMAN TAKEOVER (founder, 28 Oct): a person takes a chat over from
+    // the dashboard, replies by hand, hands it back; the bot answers only what
+    // is still unanswered. A fake WhatsApp line behind the real transport
+    // wrapper; the bot's handler is a stub that records what it was given.
+    console.log('\n[167] human takeover');
+    const tk = require('../src/core/takeover');
+    const conversation = require('../src/core/conversation');
+    const incoming167 = require('../src/agent/incoming');
+    tk._reset();
+    const out = [];
+    let failNext = false;
+    const line = {
+      handlers: [],
+      onMessage(fn) {
+        this.handlers.push(fn);
+      },
+      async sendText(to, text) {
+        if (failNext) {
+          failNext = false;
+          throw new Error('CloudAPI: (#131047) Re-engagement message');
+        }
+        out.push({ to: String(to), text });
+        return 'wamid.tk' + out.length;
+      },
+      async sendToChat(to, text) {
+        return this.sendText(String(to).split('@')[0], text);
+      },
+    };
+    const tr = require('../src/wa/transport')._watched(line, 'customer');
+    const seen = [];
+    const bot167 = {
+      transport: tr,
+      async handleMessage(m) {
+        seen.push({ body: m.body, resumed: Boolean(m._resumed), context: incoming167.catchUp(m.chatId, m._heldAt) });
+        await tr.sendToChat(m.chatId, 'BOT: ' + m.body);
+        return true;
+      },
+    };
+    tr.onMessage((m) => bot167.handleMessage(m));
+    const A = '919800000101@cloud';
+    const B = '919800000202@cloud';
+    let n167 = 0;
+    const say167 = async (chatId, body) => {
+      const m = { id: 'wamid.in' + ++n167, from: chatId.split('@')[0], chatId, body, isGroup: false, mediaType: 'chat' };
+      for (const fn of line.handlers) if ((await fn(m)) === true) break;
+      await new Promise((r) => setTimeout(r, 2)); // distinct timestamps
+    };
+    const admin167 = (chatId, text) => tk.asAdmin('Prateek', async () => {
+      const id = await tr.sendToChat(chatId, text);
+      conversation.record(chatId, 'admin', text, 'Prateek');
+      return id;
+    });
+
+    await say167(A, 'Bhai, Ford Figo ka clutch plate available hai?');
+    check('AI mode: the bot answers as before', seen.length === 1 && out.length === 1 && /BOT:/.test(out[0].text));
+    seen.length = 0;
+    out.length = 0;
+
+    let r167 = tk.set(A, true, { by: 'Prateek', version: 0 });
+    check('takeover ON is saved, with who and when', r167.ok && tk.active(A) && r167.state.by === 'Prateek' && r167.state.version === 1);
+    await say167(A, 'Price bhi bata do.');
+    check('...a customer message is held: no handler runs, nothing is sent', seen.length === 0 && out.length === 0);
+    check('...and it waits as unanswered', tk.view(A).pending.length === 1 && tk.view(A).pending[0].text === 'Price bhi bata do.');
+    await tr.sendToChat(A, 'automatic follow-up');
+    await tr.sendText(A.split('@')[0], 'queued notice');
+    check('...every automatic send to that chat is blocked (reply, notice, retry)', out.length === 0);
+    await say167(B, 'Other customer here');
+    check('...another customer is served normally', seen.length === 1 && out.length === 1 && out[0].to.endsWith('919800000202'));
+    seen.length = 0;
+    out.length = 0;
+
+    // Case A + G: several unanswered messages, answered once, as one request.
+    await say167(A, 'Right side.');
+    await say167(A, 'Black colour.');
+    r167 = await tk.handBack(bot167, A, { by: 'Prateek', version: tk.view(A).version });
+    check('handback with unanswered messages: the bot answers ONCE, the latest', r167.result === 'answered' && seen.length === 1 && seen[0].body === 'Black colour.' && seen[0].resumed && out.length === 1, JSON.stringify(r167));
+    check('...the earlier held messages are in its context, in order', /Price bhi bata do\.[\s\S]*Right side\./.test(seen[0].context) && !/Black colour/.test(seen[0].context), seen[0].context);
+    check('...nothing left unanswered', tk.view(A).pending.length === 0 && !tk.active(A));
+    seen.length = 0;
+    out.length = 0;
+    const again167 = await tk.handBack(bot167, A, { by: 'Prateek' });
+    check('a repeated hand-back sends nothing more', again167.unchanged && seen.length === 0 && out.length === 0);
+
+    // Case B: the admin answered the latest message.
+    tk.set(A, true, { by: 'Prateek' });
+    await say167(A, 'Clutch plate ka price kya hai?');
+    await admin167(A, 'Ji, main price check karke batata hoon.');
+    await say167(A, 'Okay.');
+    await admin167(A, 'Price ₹2,500 hai.');
+    check('the admin reply is sent and logged as the admin', out.length === 2 && out[1].text === 'Price ₹2,500 hai.');
+    const log167 = require('../src/core/chatLog').messages(A, { limit: 10 }).filter((x) => x.dir === 'out').pop() || {};
+    check('...attributed to the admin who sent it', log167.sender === 'admin' && log167.admin === 'Prateek', JSON.stringify(log167));
+    check('...and it answers what was pending', tk.view(A).pending.length === 0 && tk.view(A).handled.by === 'admin');
+    out.length = 0;
+    r167 = await tk.handBack(bot167, A, { by: 'Prateek' });
+    check('handback after the admin answered: no extra message', r167.result === 'nothing pending' && seen.length === 0 && out.length === 0);
+
+    // Case C/D: a later question the admin did not answer, with the admin's words in context.
+    tk.set(A, true, { by: 'Prateek' });
+    await say167(A, 'Part available hai?');
+    await admin167(A, 'Main stock check karta hoon.');
+    await say167(A, 'Delivery kab tak hogi?');
+    out.length = 0;
+    r167 = await tk.handBack(bot167, A, { by: 'Prateek' });
+    check('a question after the admin\'s reply is answered — that one only', r167.result === 'answered' && seen.length === 1 && seen[0].body === 'Delivery kab tak hogi?' && out.length === 1);
+    check('...with the admin\'s words in its context, marked as ours by a person', /Admin \(Prateek\): Main stock check karta hoon\./.test(seen[0].context) && /took this chat over/.test(seen[0].context), seen[0].context);
+    seen.length = 0;
+    out.length = 0;
+
+    // Case E: "Thank you" alone gets nothing; with a question it is answered.
+    tk.set(A, true, { by: 'Prateek' });
+    await say167(A, 'Price bata do.');
+    await admin167(A, 'Price ₹2,500 hai.');
+    await say167(A, 'Thank you bhai');
+    out.length = 0;
+    r167 = await tk.handBack(bot167, A, { by: 'Prateek' });
+    check('a standalone thanks: back with the bot, no reply', r167.result === 'acknowledgment' && seen.length === 0 && out.length === 0 && tk.view(A).pending.length === 0, JSON.stringify(r167));
+    tk.set(A, true, { by: 'Prateek' });
+    await say167(A, 'Thank you bhai, delivery kab hogi?');
+    r167 = await tk.handBack(bot167, A, { by: 'Prateek' });
+    check('thanks WITH a question is answered', r167.result === 'answered' && seen.length === 1);
+    check('ack list (no model): thanks / shukriya / 👍 yes; a question no', ['Thanks', 'Okay, thanks', 'Theek hai, thank you', 'Shukriya', 'Dhanyawad', '👍', 'Thanks ji'].every((x) => tk._ackByList(x)) && !tk._ackByList('Thank you, delivery kab hogi?') && !tk._ackByList('ok 5 pcs bhej do'));
+    seen.length = 0;
+    out.length = 0;
+
+    // Case F: nothing new during the takeover.
+    tk.set(A, true, { by: 'Prateek' });
+    r167 = await tk.handBack(bot167, A, { by: 'Prateek' });
+    check('no new message: handback sends nothing', r167.result === 'nothing pending' && out.length === 0 && seen.length === 0);
+
+    // A message waiting when the takeover starts is the admin's to answer.
+    const C = '919800000303@cloud';
+    tr.onMessage(() => true); // a later handler, as on the live line
+    const slow = line.handlers.shift(); // the bot is "thinking": its handler does not run
+    await say167(C, 'Honda City ka side mirror chahiye');
+    line.handlers.unshift(slow);
+    tk.set(C, true, { by: 'Arun' });
+    check('a message not yet answered when the takeover starts goes on the pending list', tk.view(C).pending.length === 1);
+
+    // Two admins at once: the second, on an older view, is refused.
+    const v167 = tk.view(C).version;
+    const first = await tk.handBack({ handleMessage: async () => true, transport: tr }, C, { by: 'Arun', version: v167 });
+    const second = tk.set(C, true, { by: 'Shubham', version: v167 });
+    check('two admins: a toggle made on an older view is refused', first.ok && second.conflict && !tk.active(C));
+
+    // Taken over again while the bot is writing: its reply is not sent.
+    tk.set(A, true, { by: 'Prateek' });
+    await say167(A, 'Rate kya hai?');
+    out.length = 0;
+    r167 = await tk.handBack({ transport: tr, async handleMessage(m) { tk.set(A, true, { by: 'Shubham' }); await tr.sendToChat(m.chatId, 'stale reply'); return true; } }, A, { by: 'Prateek' });
+    check('taken over again mid-reply: the stale reply is not sent, the message stays unanswered', r167.result === 'still taken over' && out.length === 0 && tk.view(A).pending.length === 1, JSON.stringify(r167));
+
+    // A refused admin send answers nothing.
+    failNext = true;
+    let refused167 = null;
+    await admin167(A, 'This will fail').catch((e) => (refused167 = e));
+    check('an admin send WhatsApp refused does not mark the question answered', refused167 && tk.view(A).pending.length === 1);
+
+    // A restart in the middle of a handover does not answer again by itself.
+    store.load().takeover.chats[tk.key(A)].resume = { status: 'processing', at: Date.now() };
+    tk.onBoot();
+    check('a handover cut off by a restart is marked, not re-run', tk.view(A).resume.status === 'interrupted' && tk.view(A).pending.length === 1 && tk.active(A));
+    check('the takeover itself survives (it is in state.json)', Boolean(store.load().takeover.chats[tk.key(A)].on));
+    check('every toggle is in the audit with who did it', store.load().takeover.audit.filter((a) => a.by === 'Shubham').length >= 1);
+    tk._reset();
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

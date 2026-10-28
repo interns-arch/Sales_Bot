@@ -1,0 +1,303 @@
+'use strict';
+// HUMAN TAKEOVER (founder, 28 Oct): a person at the shop takes one chat over
+// from the dashboard, replies by hand, and hands it back.
+//
+//   ON   the bot sends NOTHING automatic to that chat — not a reply, not a
+//        queued notice, not a retry, not a template. Every send goes through
+//        the one transport wrapper (wa/transport watched), and that wrapper
+//        asks blocks() first. Only a send made inside asAdmin() gets through.
+//        What the customer sends is logged and HELD: kept, in the bot's
+//        conversation memory, and on the chat's pending list — not answered.
+//   OFF  the latest customer message is answered ONCE, through the bot's own
+//        handleMessage, if it still needs an answer:
+//          nothing pending (the admin replied after it)  -> silence
+//          the latest is only thanks / ok / 👍            -> silence
+//          anything else                                 -> the bot answers it,
+//            with every held message and every admin reply in its catch-up.
+//
+// PENDING = what the customer sent after our last SUCCESSFUL send to them.
+// A send the WhatsApp API refused clears nothing (noteOutgoing runs only after
+// the send returned). An admin reply clears everything pending before it; a
+// message that arrives after it is pending on its own (founder's case D).
+//
+// The state is in state.json under `takeover` — not a chatState slot, whose
+// janitor drops a day-old entry: a takeover lasts until someone hands it back.
+// What the bot remembers of the last message per chat (to put it on the
+// pending list when a takeover starts mid-conversation) is in memory only.
+const { AsyncLocalStorage } = require('async_hooks');
+const store = require('../store');
+
+const adminCtx = new AsyncLocalStorage();
+const MAX_PENDING = 20;
+const MAX_AUDIT = 500;
+const lastIn = new Map(); // chat key -> { at, entry, m }   (m with its media, memory only)
+const lastOutAt = new Map(); // chat key -> ms of our last successful send
+const heldOnce = new WeakSet(); // one message reaches several handlers: held once
+const media = new Map(); // pending entry id -> the full message (media included), memory only
+
+function root() {
+  const st = store.load();
+  if (!st.takeover || typeof st.takeover !== 'object') st.takeover = {};
+  if (!st.takeover.chats) st.takeover.chats = {};
+  if (!Array.isArray(st.takeover.audit)) st.takeover.audit = [];
+  return st.takeover;
+}
+
+// One key per conversation, however a caller writes it: "9187…@cloud",
+// "+91 87…", "8741835695" -> "918741835695". Groups and SensiBot groups keep
+// their own id.
+function key(chatId) {
+  const s = String(chatId || '').trim();
+  if (!s) return '';
+  if (/@g\.us|@sensibot/.test(s)) return s;
+  const d = s.split('@')[0].replace(/\D/g, '');
+  return d ? store.normPhone(d) : s;
+}
+
+function get(chatId) {
+  return root().chats[key(chatId)] || null;
+}
+function active(chatId) {
+  const c = get(chatId);
+  return Boolean(c && c.on);
+}
+// Is this send to be stopped? Only an automatic one, to a chat taken over.
+function blocks(chatId) {
+  return active(chatId) && !adminCtx.getStore();
+}
+// Who is sending right now, when it is an admin's send; else null.
+function adminName() {
+  const c = adminCtx.getStore();
+  return c ? c.by : null;
+}
+function asAdmin(by, fn) {
+  return adminCtx.run({ by: by || 'admin' }, fn);
+}
+
+// The message as plain data, to keep in state.json: no media bytes, no
+// functions — enough to be answered after a restart, as words.
+function plain(m) {
+  const out = {};
+  for (const [k, v] of Object.entries(m || {})) {
+    if (typeof v === 'function' || k === 'mediaBase64' || k.startsWith('_')) continue;
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      try {
+        out[k] = JSON.parse(JSON.stringify(v));
+      } catch (_) {
+        /* not plain: left out */
+      }
+    } else out[k] = v;
+  }
+  return out;
+}
+const said = (m) => {
+  const body = String((m && m.body) || '').trim();
+  const mt = m && m.mediaType;
+  const kind = /^(image|video|audio|document|sticker|voice)$/.test(String(mt || '')) || (m && m.voice) ? `(${mt === 'image' ? 'photo' : m.voice ? 'voice note' : mt}) ` : '';
+  return (kind + body).trim() || '(message)';
+};
+
+function audit(event, chatId, by, extra = {}) {
+  const t = root();
+  t.audit.push({ at: new Date().toISOString(), event, chat: key(chatId), by: by || null, ...extra });
+  if (t.audit.length > MAX_AUDIT) t.audit.splice(0, t.audit.length - MAX_AUDIT);
+}
+
+function pendingEntry(m, at) {
+  const id = String((m && m.id) || 'msg-' + at);
+  if (m && m.mediaBase64) media.set(id, m);
+  return { id, at, text: said(m).slice(0, 500), m: plain(m) };
+}
+
+// EVERY INCOMING MESSAGE passes here (wa/transport watched), before any
+// handler. -> true when the chat is taken over: the message is held and no
+// handler sees it.
+function holdIncoming(m) {
+  if (!m || typeof m !== 'object' || m._resumed) return false;
+  const k = key(m.chatId || m.from);
+  if (!k) return false;
+  const now = Date.now();
+  if (!heldOnce.has(m)) {
+    heldOnce.add(m);
+    const entry = pendingEntry(m, now);
+    lastIn.set(k, { at: now, entry, m });
+    const c = root().chats[k];
+    if (c && c.on) {
+      c.pending = [...(c.pending || []), entry].slice(-MAX_PENDING);
+      c.lastInAt = now;
+      // In the bot's memory of the conversation, like any message it answers,
+      // so the catch-up after the handover has it in order.
+      try {
+        require('./conversation').record(m.chatId || m.from, 'customer', require('../agent/incoming').forLog(m));
+      } catch (_) {
+        /* memory is a help, never a gate */
+      }
+      store.log('takeover', `${k}: held (human takeover by ${c.by || 'admin'}) — ${entry.text.slice(0, 80)}`);
+      store.save();
+    }
+  }
+  return active(k);
+}
+
+// A send that WhatsApp took. An admin's clears what was pending: it is answered.
+function noteOutgoing(chatId) {
+  const k = key(chatId);
+  if (!k) return;
+  const now = Date.now();
+  lastOutAt.set(k, now);
+  const ctx = adminCtx.getStore();
+  const c = root().chats[k];
+  if (!c) return;
+  c.lastOutAt = now;
+  if (ctx && (c.pending || []).length) {
+    c.handled = { by: 'admin', admin: ctx.by, at: now, ids: c.pending.map((p) => p.id) };
+    for (const p of c.pending) media.delete(p.id);
+    c.pending = [];
+  }
+  store.save();
+}
+
+// ON / OFF, by a named admin. `version` is what the dashboard last saw: a
+// toggle made on an older view (another admin moved it since) is refused.
+function set(chatId, on, { by, version } = {}) {
+  const k = key(chatId);
+  if (!k) return { ok: false, error: 'no chat' };
+  const t = root();
+  const c = t.chats[k] || (t.chats[k] = { on: false, version: 0, pending: [] });
+  if (version != null && Number(version) !== Number(c.version || 0)) return { ok: false, conflict: true, state: view(k) };
+  if (Boolean(c.on) === Boolean(on)) return { ok: true, unchanged: true, state: view(k) };
+  const now = Date.now();
+  c.on = Boolean(on);
+  c.version = (c.version || 0) + 1;
+  c.by = by || 'admin';
+  c.at = now;
+  if (on) {
+    c.since = now;
+    c.resume = null;
+    // A message that came in before the takeover and was not answered yet
+    // is the admin's to answer now.
+    const li = lastIn.get(k);
+    const out = Math.max(lastOutAt.get(k) || 0, c.lastOutAt || 0);
+    if (li && li.at > out && !(c.pending || []).some((p) => p.id === li.entry.id)) {
+      c.pending = [...(c.pending || []), li.entry].slice(-MAX_PENDING);
+      if (li.m && li.m.mediaBase64) media.set(li.entry.id, li.m);
+    }
+  } else {
+    c.handedBackAt = now;
+  }
+  audit(on ? 'takeover on' : 'takeover off', k, by);
+  store.log('takeover', `${k}: human takeover ${on ? 'ON' : 'OFF'} by ${by || 'admin'}`);
+  store.save();
+  return { ok: true, state: view(k) };
+}
+
+// ONLY THANKS / OK / 👍? Read by the model, the way every reply is read
+// (no new regex — founder's rule); a configurable list only when no model is
+// there. A thanks WITH a question ("Thank you, delivery kab?") is not one.
+const ACK_FALLBACK = String(process.env.TAKEOVER_ACK_WORDS || 'thanks,thank you,thanku,thnx,thx,ty,ok,okay,ok ji,ok thanks,okay thanks,theek hai,thik hai,shukriya,dhanyawad,dhanyavad,👍,🙏,👌,done,hmm,acha,achha')
+  .split(',')
+  .map((s) => s.trim().toLowerCase())
+  .filter(Boolean);
+function ackByList(text) {
+  const s = String(text || '').toLowerCase().replace(/[!.,?]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!s) return false;
+  if (ACK_FALLBACK.includes(s)) return true;
+  // "thank you bhai", "theek hai, thank you": every word an ack word or a
+  // form of address.
+  const words = new Set(ACK_FALLBACK.flatMap((w) => w.split(' ')).concat(['bhai', 'ji', 'sir', 'bhaiya', 'sahab', 'you', 'very', 'much', 'so']));
+  return s.split(' ').every((w) => words.has(w)) && !/\?/.test(String(text));
+}
+async function isAckOnly(text) {
+  const t = String(text || '').trim();
+  if (!t) return false;
+  const ai = require('./ai');
+  if (ai.modelAvailable() || ai._stubbed()) {
+    try {
+      const r = await ai._model(
+        'A customer of a car-parts shop sent this WhatsApp message. Return ONLY JSON {"ackOnly": true|false}. ackOnly is true ONLY when the whole message is a thanks, an ok, a goodbye or an emoji like 👍 — nothing that asks, wants, tells or orders anything. "Thank you, delivery kab hogi?" is false; "theek hai, thank you" is true; "ok 5 pcs bhej do" is false.',
+        JSON.stringify({ message: t.slice(0, 400) }),
+        { timeoutMs: 8000 },
+      );
+      if (r && typeof r.ackOnly === 'boolean') return r.ackOnly;
+    } catch (_) {
+      /* the list below */
+    }
+  }
+  return ackByList(t);
+}
+
+// HAND BACK TO THE BOT, and answer what is still unanswered — once.
+// -> { ok, result: 'nothing pending' | 'acknowledgment' | 'answered' | 'still taken over' | 'already running' | 'failed', state }
+async function handBack(bot, chatId, { by, version } = {}) {
+  const k = key(chatId);
+  const before = get(k);
+  const res = set(k, false, { by, version });
+  if (!res.ok || res.unchanged) return { ...res, result: res.unchanged ? 'already with the bot' : undefined };
+  const c = root().chats[k];
+  const handoverId = 'HO-' + Date.now().toString(36);
+  const done = (result, extra = {}) => {
+    c.resume = { id: handoverId, status: 'done', result, at: Date.now(), ...extra };
+    store.save();
+    store.log('takeover', `${k}: handed back by ${by || 'admin'} — ${result}`);
+    audit('handover', k, by, { result });
+    return { ok: true, result, state: view(k) };
+  };
+  if (!before || !(c.pending || []).length) return done('nothing pending');
+  const latest = c.pending[c.pending.length - 1];
+  if (await isAckOnly(latest.text)) {
+    c.handled = { by: 'ack', at: Date.now(), ids: c.pending.map((p) => p.id) };
+    c.pending = [];
+    return done('acknowledgment');
+  }
+  if (c.resume && c.resume.status === 'processing') return { ok: true, result: 'already running', state: view(k) };
+  c.resume = { id: handoverId, status: 'processing', at: Date.now(), messageId: latest.id };
+  store.save();
+  const m = { ...(media.get(latest.id) || latest.m), _resumed: true, _heldAt: latest.at };
+  if (!m.chatId) m.chatId = latest.m.chatId || k;
+  if (!m.from) m.from = latest.m.from || k;
+  try {
+    await bot.handleMessage(m);
+  } catch (e) {
+    store.log('takeover', `${k}: the bot failed on the held message — ${String((e && e.message) || e).slice(0, 160)}`);
+    return done('failed', { why: String((e && e.message) || e).slice(0, 160) });
+  }
+  // Taken over again while it ran: what it wrote was blocked at the transport,
+  // and the messages stay pending for the admin.
+  if (c.on) return done('still taken over');
+  const ids = c.pending.map((p) => p.id);
+  for (const id of ids) media.delete(id);
+  c.handled = { by: 'bot', at: Date.now(), ids };
+  c.pending = [];
+  return done('answered');
+}
+
+// A handover cut off by a restart is NOT run again by itself: its messages
+// stay pending and the dashboard shows them unanswered.
+function onBoot() {
+  for (const c of Object.values(root().chats)) {
+    if (c && c.resume && c.resume.status === 'processing') c.resume = { ...c.resume, status: 'interrupted' };
+  }
+}
+
+function view(chatId) {
+  const c = get(chatId);
+  if (!c) return { on: false, version: 0, pending: [] };
+  return {
+    on: Boolean(c.on),
+    version: c.version || 0,
+    by: c.by || null,
+    at: c.at || null,
+    since: c.since || null,
+    handedBackAt: c.handedBackAt || null,
+    pending: (c.pending || []).map((p) => ({ id: p.id, at: p.at, text: p.text })),
+    handled: c.handled || null,
+    resume: c.resume || null,
+  };
+}
+function list() {
+  return Object.entries(root().chats)
+    .filter(([, c]) => c && (c.on || (c.pending || []).length))
+    .map(([k]) => ({ chat: k, ...view(k) }));
+}
+
+module.exports = { key, active, blocks, asAdmin, adminName, holdIncoming, noteOutgoing, set, handBack, isAckOnly, onBoot, view, list, _ackByList: ackByList, _reset: () => (lastIn.clear(), lastOutAt.clear(), media.clear(), (store.load().takeover = {})) };

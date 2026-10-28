@@ -472,14 +472,38 @@ function watched(transport, botKey) {
               logged.add(m);
               chatLog.incoming(botKey, m);
             }
+            // A CHAT A PERSON HAS TAKEN OVER (core/takeover): kept and held,
+            // and no handler answers it.
+            if (require('../core/takeover').holdIncoming(m)) return true;
             return fn(m);
           });
       }
-      // A wrapper put on the transport (agent/staff's file tap) that calls the
-      // logged original itself: logging it again wrote every file twice (30 Sep).
-      if (v._innerLogged) return v;
-      if (OUT_KINDS[prop]) {
-        return async (...args) => {
+      // NOTHING AUTOMATIC REACHES A CHAT A PERSON HAS TAKEN OVER (core/takeover):
+      // replies, queued notices, retries, templates, files — every send* but
+      // the typing dot. Only the admin's own send (takeover.asAdmin) passes.
+      // A send that went through is noted: what was pending before it is
+      // answered.
+      if (/^send/.test(String(prop)) && prop !== 'sendTyping') {
+        const takeover = require('../core/takeover');
+        const inner = v._innerLogged ? v : null;
+        const call = async (...args) => {
+          if (takeover.blocks(args[0])) {
+            store.log(botKey, `not sent — ${takeover.key(args[0])} is taken over by a person: ${String(prop)} ${String(typeof args[1] === 'string' ? args[1] : '').slice(0, 80).replace(/\n/g, ' | ')}`);
+            return null;
+          }
+          // A wrapper put on the transport (agent/staff's file tap) calls the
+          // logged original itself: logging it again wrote every file twice (30 Sep).
+          const sent = await (inner ? inner.apply(recv, args) : logSend(args));
+          takeover.noteOutgoing(args[0]);
+          return sent;
+        };
+        const logSend = async (args) => {
+          if (!OUT_KINDS[prop]) {
+            const out = v.apply(t, args);
+            if (out && typeof out.then === 'function' && require('./pyTrace').on()) out.then((sent) => require('./pyTrace').noteSend(prop, args, sent), () => {});
+            else if (require('./pyTrace').on()) require('./pyTrace').noteSend(prop, args, out);
+            return out;
+          }
           const sent = await v.apply(t, args);
           const text =
             prop === 'sendDocument'
@@ -495,11 +519,12 @@ function watched(transport, botKey) {
               : prop === 'sendImage' || prop === 'sendAudio'
                 ? { buffer: args[1], mime: args[2] }
                 : null;
-          chatLog.outgoing(botKey, args[0], text, OUT_KINDS[prop], sent, media);
+          chatLog.outgoing(botKey, args[0], text, OUT_KINDS[prop], sent, media, { admin: takeover.adminName() });
           if (OUT_KINDS[prop] === 'text') require('./pyMirror').outbound(botKey, args[0], args[1], sent);
           require('./pyTrace').noteSend(prop, args, sent);
           return sent;
         };
+        return call;
       }
       // Every other send (choices, templates, typing, media) is noted for the
       // Python port's replay too; nothing else about it changes.

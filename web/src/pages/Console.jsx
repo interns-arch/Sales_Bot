@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   MessagesSquare, Bot, FlaskConical, Megaphone, ScrollText, Package, Search, ArrowDown, Radio, Pause, ArrowLeft,
-  FileText, Image as ImageIcon, Mic, Send, Loader2, Users, X, Sparkles,
+  FileText, Image as ImageIcon, Mic, Send, Loader2, Users, X, Sparkles, Hand, UserRound,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -208,6 +208,7 @@ function Thread({ id, chat, live, onBack }) {
   const [meta, setMeta] = useState({ name: '', role: '' });
   const [newBelow, setNewBelow] = useState(0);
   const [habitsOpen, setHabitsOpen] = useState(false);
+  const [tk, setTk] = useState(null);
   const box = useRef(null);
   const sig = useRef('');
   const first = useRef(true);
@@ -226,6 +227,7 @@ function Thread({ id, chat, live, onBack }) {
     const last = list[list.length - 1] || {};
     const s = list.length + '|' + (last.at || '') + '|' + String(last.text || '').length;
     setMeta((m) => (m.name === r.name && m.role === r.role ? m : { name: r.name, role: r.role }));
+    if (r.takeover) setTk((p) => (p && JSON.stringify(p) === JSON.stringify(r.takeover) ? p : r.takeover));
     if (s === sig.current) return; // nothing new: no render, no jump
     const grew = sig.current && list.length > count.current;
     const stay = nearBottom();
@@ -235,6 +237,12 @@ function Thread({ id, chat, live, onBack }) {
     if (grew && !stay) setNewBelow((n) => n + 1);
   }, [id]);
   usePoll(load, 3000);
+  // Polled even when the thread is paused: two admins see the same control.
+  usePoll(async () => {
+    if (liveRef.current) return;
+    const r = await api('/api/chats/' + encodeURIComponent(id) + '?limit=1');
+    if (r.takeover) setTk(r.takeover);
+  }, 5000);
 
   // First paint: straight to the newest. Later: follow only if already there.
   useLayoutEffect(() => {
@@ -267,11 +275,13 @@ function Thread({ id, chat, live, onBack }) {
             {role ? <Badge variant={roleVariant(role)} className="px-1.5 py-0 text-[10px]">{role}</Badge> : null}
           </div>
         </div>
+        <TakeoverToggle id={id} tk={tk} onState={setTk} />
         <Button variant={habitsOpen ? 'secondary' : 'ghost'} size="sm" onClick={() => setHabitsOpen((v) => !v)} title="What this customer usually does, counted from their messages and orders">
           <Sparkles />Habits
         </Button>
         <Button variant="ghost" size="icon" className="hidden lg:inline-flex" onClick={onBack} title="Close"><X /></Button>
       </div>
+      <TakeoverBar tk={tk} />
       <AnimatePresence initial={false}>{habitsOpen ? <Habits phone={chat ? chat.phone : id} /> : null}</AnimatePresence>
       <div className="relative min-h-0 flex-1">
         <div
@@ -303,7 +313,145 @@ function Thread({ id, chat, live, onBack }) {
           ) : null}
         </AnimatePresence>
       </div>
+      {tk && tk.on ? <AdminComposer id={id} onSent={(st) => { if (st) setTk(st); load(); }} /> : null}
     </>
+  );
+}
+
+// ---------------------------------------------------------------- human takeover
+// (core/takeover, founder, 28 Oct). ON: the bot says nothing to this chat and
+// the admin replies from the box below. OFF: the bot answers the latest
+// customer message once, if it still needs an answer. The page shows a state
+// only after the server confirmed it.
+const ADMIN_KEY = 'ct.adminName';
+function adminName() {
+  try {
+    return localStorage.getItem(ADMIN_KEY) || '';
+  } catch (_) {
+    return '';
+  }
+}
+function askAdminName() {
+  let n = adminName();
+  if (n) return n;
+  n = (window.prompt('Your name — shown on the chat and in the audit for the messages you send:') || '').trim().slice(0, 40);
+  if (n) {
+    try {
+      localStorage.setItem(ADMIN_KEY, n);
+    } catch (_) {
+      /* asked again next time */
+    }
+  }
+  return n;
+}
+const HANDOVER_SAYS = {
+  'nothing pending': 'Back with the bot — nothing was waiting for a reply.',
+  acknowledgment: 'Back with the bot — the last message was only a thanks, so no reply was sent.',
+  answered: 'Back with the bot — it answered the customer’s last message.',
+  'still taken over': 'Taken over again while the bot was replying — its reply was not sent.',
+  failed: 'Back with the bot — but it could not answer the last message; please check the chat.',
+  'already with the bot': 'Already with the bot.',
+};
+function TakeoverToggle({ id, tk, onState }) {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const on = Boolean(tk && tk.on);
+  const flip = async () => {
+    const by = askAdminName();
+    if (!by) return;
+    setBusy(true);
+    setMsg('');
+    try {
+      const r = await post('/api/chats/' + encodeURIComponent(id) + '/takeover', { on: !on, by, version: tk ? tk.version : 0 });
+      if (r.state) onState(r.state);
+      setMsg(on ? HANDOVER_SAYS[r.result] || 'Back with the bot.' : 'You have this chat — the bot is paused.');
+    } catch (e) {
+      setMsg(/409|conflict/i.test(e.message) ? 'Someone else changed it just now — refreshed.' : e.message);
+      api('/api/chats/' + encodeURIComponent(id) + '?limit=1').then((r) => r.takeover && onState(r.takeover)).catch(() => {});
+    } finally {
+      setBusy(false);
+      setTimeout(() => setMsg(''), 6000);
+    }
+  };
+  return (
+    <div className="flex items-center gap-2">
+      {msg ? <span className="hidden max-w-[260px] truncate text-xs text-muted-foreground md:inline" title={msg}>{msg}</span> : null}
+      <Button variant={on ? 'secondary' : 'outline'} size="sm" onClick={flip} disabled={busy || !tk} title={on ? 'Hand this chat back to the bot' : 'Take this chat over — the bot stops replying to it'}>
+        {busy ? <Loader2 className="animate-spin" /> : on ? <Bot /> : <Hand />}
+        {on ? 'Hand back to bot' : 'Take over'}
+      </Button>
+    </div>
+  );
+}
+function TakeoverBar({ tk }) {
+  if (!tk) return null;
+  const pending = (tk.pending || []).length;
+  if (tk.on)
+    return (
+      <div className="flex flex-wrap items-center gap-2 border-b bg-wait-bg px-4 py-2 text-xs text-wait">
+        <UserRound className="h-3.5 w-3.5" />
+        <span className="font-semibold">Human Takeover Active — AI Paused</span>
+        <span>· {tk.by || 'admin'} since {when(tk.since || tk.at)} — you reply to this customer</span>
+        {pending ? <span className="ml-auto rounded-full bg-background/70 px-2 py-0.5 text-[10px] font-semibold">{pending} unanswered</span> : null}
+      </div>
+    );
+  if (tk.handedBackAt || pending)
+    return (
+      <div className="flex flex-wrap items-center gap-2 border-b px-4 py-1.5 text-[11px] text-muted-foreground">
+        <Bot className="h-3.5 w-3.5" />
+        <span>AI Active{tk.handedBackAt ? ` · handed back by ${tk.by || 'admin'} ${when(tk.handedBackAt)}` : ''}</span>
+        {tk.resume && tk.resume.status === 'interrupted' ? <span className="text-wait">· the handover was cut off by a restart — check the chat</span> : null}
+        {pending ? <span className="ml-auto rounded-full bg-wait-bg px-2 py-0.5 text-[10px] font-semibold text-wait">{pending} unanswered</span> : null}
+      </div>
+    );
+  return null;
+}
+function AdminComposer({ id, onSent }) {
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [ok, setOk] = useState('');
+  const send = async () => {
+    const t = text.trim();
+    if (!t || busy) return;
+    const by = askAdminName();
+    if (!by) return;
+    setBusy(true);
+    setErr('');
+    setOk('');
+    try {
+      const r = await post('/api/chats/' + encodeURIComponent(id) + '/send', { text: t, by });
+      setText('');
+      setOk('Sent ✓');
+      setTimeout(() => setOk(''), 3000);
+      onSent(r.state);
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="border-t bg-card px-3 py-2.5">
+      {err ? <div className="mb-1.5 text-xs text-bad">Not sent — {err}</div> : null}
+      <div className="flex items-end gap-2">
+        <Textarea
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              send();
+            }
+          }}
+          rows={2}
+          placeholder="Reply as Cartrends (sent from the bot’s WhatsApp number)…"
+          className="min-h-[44px] flex-1 resize-none"
+        />
+        <Button onClick={send} disabled={busy || !text.trim()}>{busy ? <Loader2 className="animate-spin" /> : <Send />}Send</Button>
+      </div>
+      <div className="mt-1 text-[10px] text-muted-foreground">{ok || `Enter to send · Shift+Enter for a new line · as ${adminName() || 'you'}`}</div>
+    </div>
   );
 }
 
@@ -371,7 +519,7 @@ function Bubble({ m }) {
       <div
         className={cn(
           'max-w-[85%] rounded-2xl px-3.5 py-2 text-sm shadow-sm sm:max-w-[70%]',
-          out ? 'rounded-br-md bg-bubble-out' : 'rounded-bl-md border bg-bubble-in',
+          out ? cn('rounded-br-md bg-bubble-out', m.sender === 'admin' && 'ring-1 ring-wait/60') : 'rounded-bl-md border bg-bubble-in',
         )}
       >
         {src && m.kind === 'photo' ? (
@@ -384,7 +532,7 @@ function Bubble({ m }) {
         {m.text ? <div className="whitespace-pre-wrap break-words">{m.text}</div> : null}
         <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-muted-foreground">
           {m.kind === 'photo' ? <ImageIcon className="h-3 w-3" /> : m.kind === 'voice' ? <Mic className="h-3 w-3" /> : null}
-          {out ? 'Bot' : 'They'} · {when(m.at)}
+          {out ? (m.sender === 'admin' ? 'Admin' + (m.admin ? ' · ' + m.admin : '') : 'Bot') : 'They'} · {when(m.at)}
         </div>
       </div>
     </motion.div>

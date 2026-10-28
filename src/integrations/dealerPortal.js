@@ -2850,7 +2850,10 @@ module.exports = {
     // On the agent's own login too, when the booking came from his number.
     const on = await punchIdentity(adv);
     if (on.userId) body.user_id = on.userId;
-    const data = await api('POST', dp.confirmPath, body, true, on.as, dp.punchTimeoutMs || 300000);
+    // ?mode=price, as the portal's own advance-order screen sends it (founder,
+    // 28 Oct): without it confirm refuses a part no branch holds ("No dealer
+    // allocations received"); with it the portal picks the vendor itself.
+    const data = await api('POST', dp.confirmPath + '?mode=price', body, true, on.as, dp.punchTimeoutMs || 300000);
     const result = readConfirmResponse(data);
     store.log('portal', `advance order placed: ${result.soNumber} (unallocated ${result.unallocatedOrderId || '-'})`);
     return result;

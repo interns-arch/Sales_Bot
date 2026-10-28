@@ -273,6 +273,36 @@ const STAGE_HI = {
   'returned by the customer': 'wapas aaya',
   'waiting to be confirmed': 'confirm hona baaki',
 };
+// A group chat (Whapi, SensiBot, WhatsApp): answers there may take minutes.
+const GROUP_CHAT = (id) => /@whapi|@sensibot|@g\.us/.test(String(id || ''));
+
+// What this turn's tools themselves said to send: the parts or cart text
+// (agent/staff shownByTools), else a formSays / say line. -> text | null.
+function factsReply(messages) {
+  let start = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if ((messages[i].getType ? messages[i].getType() : '') === 'human' && !isRepairNote(messages[i])) {
+      start = i;
+      break;
+    }
+  }
+  const turn = messages.slice(start);
+  const shown = require('./staff').shownByTools(turn);
+  if (shown) return shown;
+  for (let i = turn.length - 1; i >= 0; i--) {
+    const x = turn[i];
+    if ((x.getType ? x.getType() : '') !== 'tool') continue;
+    try {
+      const o = JSON.parse(typeof x.content === 'string' ? x.content : JSON.stringify(x.content || ''));
+      if (o && typeof o.say === 'string' && o.say.trim()) return o.say;
+      if (o && typeof o.formSays === 'string' && o.formSays.trim()) return o.formSays;
+    } catch (_) {
+      /* not JSON: not a line to send */
+    }
+  }
+  return null;
+}
+
 function statusFromFacts(messages, chatId) {
   let facts = null;
   for (let i = messages.length - 1; i >= 0 && !facts; i--) {
@@ -469,9 +499,15 @@ async function run(who, input, what, opts = {}) {
     metric('guard:' + bad.kind);
     store.log('agent', `${who.chatId} reply NOT sent — ${bad.log}: "${reply.slice(0, 100)}"`);
     require('./lessons').record(bad.kind, who.chatId, reply, bad.lesson);
-    if (config.agent.repair && !opts.repaired) {
+    // IN A GROUP, CORRECT OVER QUICK (founder, 28 Oct, "Test whapi 2" report:
+    // "send all response very fact full even it take 2-3 min"): up to three
+    // checked rewrites inside a three-minute budget; one, as before, elsewhere.
+    const tries = opts.repairs || 0;
+    const firstAt = opts.firstAt || started;
+    const maxTries = GROUP_CHAT(who.chatId) ? 3 : 1;
+    if (config.agent.repair && tries < maxTries && Date.now() - firstAt < 170000) {
       const note = `${REPAIR_MARK} your last reply was NOT sent to the customer, because ${bad.fix}. Write the reply to them again, correctly — they have not seen the one that was stopped. Do not mention this note.]`;
-      const again = await run(who, { messages: [{ role: 'user', content: note }] }, what + ' (rewrite)', { repaired: true });
+      const again = await run(who, { messages: [{ role: 'user', content: note }] }, what + ' (rewrite)', { repaired: true, repairs: tries + 1, firstAt });
       store.log('agent', `${who.chatId} rewrite after ${bad.kind}: ${again.handled ? (again.paused ? 'paused for the specialist' : 'sent') : 'failed again — fallback answers'}`);
       // AN ORDER STATUS IS ALWAYS ANSWERED (founder, 23 Oct: "bot must reply of
       // order status" — M/S BHAVNA SPARE PARTS' "kab tak aayega maal?" went to
@@ -482,6 +518,16 @@ async function run(who, input, what, opts = {}) {
         if (plain) {
           store.log('agent', `${who.chatId} order status answered from the portal facts after two stopped replies`);
           return { handled: true, reply: plain, paused: false };
+        }
+      }
+      // NEVER THE GENERIC LINE WHEN THE TOOLS HAVE THE ANSWER (founder, 28 Oct):
+      // the cart or parts exactly as the tool built them, or the line the tool
+      // said to send — checked facts, nothing added.
+      if (!again.handled && tries === 0) {
+        const own = factsReply(messages);
+        if (own) {
+          store.log('agent', `${who.chatId} answered with the tools' own words after the stopped replies`);
+          return { handled: true, reply: own, paused: false };
         }
       }
       return again;

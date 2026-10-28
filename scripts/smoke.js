@@ -12338,6 +12338,34 @@ async function main() {
       check('...each message says who wrote it', msgs172.filter((e) => e.dir === 'in').map((e) => e.sender).join(',') === 'Ravi,Ronak' && msgs172[0].phone === '919811110172');
     }
     {
+      // [174] Group answers from the report (founder, 28 Oct, "Test whapi 2").
+      const gc174 = require('../src/core/groupCustomer');
+      const G174 = 'wag-120363000000000174@whapi';
+      delete store.load().groupCustomers;
+      gc174.set(G174, { found: true, buyerId: 8366, name: 'Customer Testing' }, null);
+      check('group: an old link learns the account number when it writes', gc174.notePhone(G174, '917321807046') && gc174.get(G174).phone === '917321807046');
+      const ctx174 = require('../src/agent/context');
+      check('...the ledger / orders / "who am I" read the group account, whoever asks', ctx174.accountPhone({ chatId: G174, phone: '916388059016' }) === '917321807046' && ctx174.accountPhone({ chatId: '916388059016@cloud', phone: '916388059016' }) === '916388059016');
+      const env174 = require('../src/agent/incoming').envelope({ whapiGroup: '120363000000000174', chatId: G174, chatName: 'Test whapi 2', profileName: 'Shaad Ahmad', from: '916388059016', body: 'Mera naam kya hai' }, { text: 'Mera naam kya hai' });
+      check('...the agent is told who is speaking and whose group it is', /written by Shaad Ahmad \(\+916388059016\)/.test(env174) && /account "Customer Testing"/.test(env174), env174);
+      const realF174 = global.fetch;
+      const sent174 = [];
+      global.fetch = async (url, opts) => (sent174.push(JSON.parse(opts.body)), { ok: true, status: 200, json: async () => ({ sent: true, message: { id: 'q' } }) });
+      const tokWas = process.env.WHAPI_TOKEN;
+      process.env.WHAPI_TOKEN = 'test-token';
+      try {
+        const wh174 = require('../src/integrations/whapi');
+        wh174.replyTo('120363000000000174', 'PrDY6fdS1ErYqWg');
+        await wh174.postToGroup('Ji, cart mein add kar diya', { group: '120363000000000174' });
+        check('...the reply quotes the message it answers', sent174[0] && sent174[0].quoted === 'PrDY6fdS1ErYqWg', JSON.stringify(sent174));
+      } finally {
+        global.fetch = realF174;
+        if (tokWas === undefined) delete process.env.WHAPI_TOKEN;
+        else process.env.WHAPI_TOKEN = tokWas;
+        delete store.load().groupCustomers;
+      }
+    }
+    {
       // [173] No new customer in a group (founder, 28 Oct).
       const cc173 = require('../src/core/customerCreate');
       const said173 = cc173.start('wag-120363000000000173@whapi', '919217030415', (en, hi) => hi, { forSomeoneElse: true });

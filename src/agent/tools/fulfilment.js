@@ -18,10 +18,10 @@ const { contextFrom } = require('../context');
 const lookupCustomer = tool(
   async (_input, config) => {
     const ctx = contextFrom(config);
-    if (!ctx.phone) return JSON.stringify({ known: false });
+    if (!require('../context').accountPhone(ctx)) return JSON.stringify({ known: false });
     let who = null;
     try {
-      who = await customers.resolve(ctx.phone);
+      who = await customers.resolve(require('../context').accountPhone(ctx));
     } catch (e) {
       return JSON.stringify({ known: false, why: 'the portal did not answer' });
     }
@@ -63,7 +63,7 @@ const orderStatus = tool(
         const facts = await customerLookup.trackFacts(m.portalOrderId);
         return JSON.stringify({ ...facts, portalOrderId: m.portalOrderId, botOrderId: m.botOrderId || null, note: 'portalOrderId is THE order number to give them (bills, delivery and tracking go by it); botOrderId is our own reference for the same order.' });
       }
-      const who = await customers.resolve(ctx.phone);
+      const who = await customers.resolve(require('../context').accountPhone(ctx));
       if (!who || !who.found) return JSON.stringify({ orders: [], why: 'this number has no account, so there are no orders to show' });
       const list = await customerLookup.orderListFacts(who);
       for (const o of (list && list.orders) || []) {
@@ -126,7 +126,7 @@ const signedBill = tool(
     const last10 = (v) => String(v || '').replace(/\D/g, '').slice(-10);
     let who = null;
     try {
-      who = await customers.resolve(ctx.phone);
+      who = await customers.resolve(require('../context').accountPhone(ctx));
     } catch (_) {
       who = null;
     }
@@ -175,7 +175,7 @@ const reportShortShipment = tool(
   async (_input, config) => {
     const ctx = contextFrom(config);
     try {
-      const who = await customers.resolve(ctx.phone);
+      const who = await customers.resolve(require('../context').accountPhone(ctx));
       if (!who || !who.found) return JSON.stringify({ error: 'this number has no account', askAPerson: true });
       return JSON.stringify(await customerLookup.shortageFacts(who.name));
     } catch (e) {

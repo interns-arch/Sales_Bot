@@ -69,7 +69,7 @@ async function create(bot, { accountId, firm, answers, branchId } = {}) {
   st.customerGroups[accountId] = { groupId, link, name: nameFor(firm), members, at: new Date().toISOString() };
   store.save();
   // The group is this customer from the first message.
-  require('./groupCustomer').set(`wag-${groupId}@whapi`, { found: true, buyerId: accountId, branchId: branchId || null, name: firm }, 'account opened');
+  require('./groupCustomer').set(`wag-${groupId}@whapi`, { found: true, buyerId: accountId, branchId: branchId || null, name: firm }, 'account opened', (answers || {}).phone);
   store.log('group', `${firm}: group "${nameFor(firm)}" made (${groupId}) with ${members.length} member(s)`);
 
   const sentTo = [];

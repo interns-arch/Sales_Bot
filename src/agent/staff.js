@@ -615,7 +615,13 @@ async function handleTurn(bot, m) {
     if (v && !v.ok) {
       store.log('staff-agent', `${m.from}: reply NOT sent — the reply check says: ${v.problem}: "${reply.slice(0, 100)}"`);
       let again = await verifier.rewrite(reply, v.problem, { theyWrote: m.body, toolResults: facts });
-      const v2 = again ? await verifier.check(again, { theyWrote: m.body, toolResults: facts }) : null;
+      let v2 = again ? await verifier.check(again, { theyWrote: m.body, toolResults: facts }) : null;
+      // IN A GROUP, UP TO THREE REWRITES INSIDE THREE MINUTES (founder, 28 Oct).
+      const inGroup = /@whapi|@sensibot|@g\.us/.test(String(m.chatId || ''));
+      for (let n = 1; inGroup && !(again && v2 && v2.ok) && n < 3 && Date.now() - (c.startedAt || Date.now()) < 170000; n++) {
+        again = await verifier.rewrite(again || reply, (v2 && v2.problem) || v.problem, { theyWrote: m.body, toolResults: facts });
+        v2 = again ? await verifier.check(again, { theyWrote: m.body, toolResults: facts }) : null;
+      }
       if (!(again && v2 && v2.ok)) {
         // THE PARTS AS THE TOOL BUILT THEM, NOT NOTHING (15 Oct, live, Ronak:
         // Chaudhary Motors' list was stopped for not pasting "show" word for
@@ -728,4 +734,4 @@ function inventedFigure(reply, deskSaid, asked) {
   return null;
 }
 
-module.exports = { enabled, takes, handle, fresh, threadOf, followUp, _askPrateek: askPrateek, _tapFiles: tapFiles, STAFF_SYSTEM, _desk: desk, _orderToolsFor: orderToolsFor, _build: build, _inventedFigure: inventedFigure, _pickFromList: pickFromList, _claimsFileSent: claimsFileSent, _claimsSentToPurchase: claimsSentToPurchase, _deskOpenedAnAccount: deskOpenedAnAccount, _sinceLastTurn: sinceLastTurn, _noteTurn: noteTurn };
+module.exports = { enabled, takes, handle, fresh, threadOf, followUp, shownByTools, _askPrateek: askPrateek, _tapFiles: tapFiles, STAFF_SYSTEM, _desk: desk, _orderToolsFor: orderToolsFor, _build: build, _inventedFigure: inventedFigure, _pickFromList: pickFromList, _claimsFileSent: claimsFileSent, _claimsSentToPurchase: claimsSentToPurchase, _deskOpenedAnAccount: deskOpenedAnAccount, _sinceLastTurn: sinceLastTurn, _noteTurn: noteTurn };

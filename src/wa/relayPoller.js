@@ -177,6 +177,64 @@ function start(bots) {
     held.set(key, h);
   };
 
+  // ONE WHAPI GROUP MESSAGE, answered on its group's own queue.
+  const whapiRun = (w, m, done) => {
+    const whapi = require('../integrations/whapi');
+    const key = 'wag:' + w.group;
+    const next = (chains.get(key) || Promise.resolve())
+      .then(async () => {
+        m.chatName = (await whapi.groupName(w.group).catch(() => '')) || 'WhatsApp group';
+        if (w.kind) {
+          const f = await whapi.fetchMedia(w.media);
+          Object.assign(m, { mediaBase64: f.base64, mediaMime: f.mime, fileName: w.kind === 'document' ? f.fileName : '' });
+          store.log('whapi', `group ${w.group}: ${w.kind} fetched (${Math.round(f.base64.length * 0.75 / 1024)} KB, ${f.mime})`);
+        }
+        // The answers quote the message they answer (integrations/whapi).
+        whapi.replyTo(w.group, w.id);
+        return cloudTransports[0].injectIncoming(m);
+      })
+      .catch((e) => store.log('whapi', `group ${w.group}: answering failed: ` + String((e && e.message) || e).slice(0, 120)))
+      .finally(() => {
+        if (chains.get(key) === next) chains.delete(key);
+        done();
+      });
+    chains.set(key, next);
+  };
+  // A GROUP BURST IS ONE REQUEST (founder, 28 Oct, "Test whapi 2" report: five
+  // photos, a "1 pise" and a "?" became separate turns, and the bot asked
+  // "kitne piece?" right after being told). One member's messages are held
+  // until they go quiet for WHAPI_BURST_MS (20 s; at most WHAPI_BURST_MAX_MS,
+  // 60 s), then answered together: the photos and files first, in order, then
+  // every line they typed as one message.
+  const whapiBursts = new Map(); // group~sender -> { items, first, timer }
+  const BURST_MS = Math.max(0, Number(process.env.WHAPI_BURST_MS || 20000));
+  const BURST_MAX_MS = Math.max(BURST_MS, Number(process.env.WHAPI_BURST_MAX_MS || 60000));
+  const whapiFlush = (k) => {
+    const h = whapiBursts.get(k);
+    if (!h) return;
+    clearTimeout(h.timer);
+    whapiBursts.delete(k);
+    const media = h.items.filter((x) => x.w.kind);
+    const texts = h.items.filter((x) => !x.w.kind);
+    for (const x of media) whapiRun(x.w, x.m, x.done);
+    if (texts.length) {
+      const last = texts[texts.length - 1];
+      const m = { ...last.m, body: texts.map((x) => x.m.body).filter(Boolean).join('\n') };
+      if (texts.length > 1) store.log('whapi', `group ${last.w.group}: ${texts.length} quick messages from ${last.w.senderName || last.w.sender} answered as one`);
+      whapiRun(last.w, m, () => texts.forEach((x) => x.done()));
+    }
+  };
+  const whapiBurst = (w, m, done) => {
+    if (!BURST_MS) return whapiRun(w, m, done);
+    const k = w.group + '~' + (w.sender || '');
+    const now = Date.now();
+    const h = whapiBursts.get(k) || { items: [], first: now, timer: null };
+    h.items.push({ w, m, done });
+    clearTimeout(h.timer);
+    h.timer = setTimeout(() => whapiFlush(k), Math.max(0, Math.min(BURST_MS, h.first + BURST_MAX_MS - now)));
+    whapiBursts.set(k, h);
+  };
+
   const timer = setInterval(async () => {
     // Only the PULL is guarded now: answering happens on the chats' own queues.
     if (busy) return;
@@ -203,9 +261,24 @@ function start(bots) {
         if (evt.source === 'whapi') {
           const whapi = require('../integrations/whapi');
           const b = evt.body || {};
+          const msgs = whapi.keyOk(b._relayKey) ? whapi.messagesOf(b) : [];
           if (!whapi.keyOk(b._relayKey)) store.log('whapi', `webhook refused — the ?key= is not ours (…${String(b._relayKey || '').slice(-4) || 'none'})`);
-          else {
-            for (const w of whapi.messagesOf(b)) {
+          // KEPT UNTIL ANSWERED (founder, 28 Oct, "Test whapi 2": a "KRDO" that
+          // came 7 s before a restart was lost). Acknowledged only once every
+          // message in it is answered; a restart before that and the relay
+          // offers it again.
+          if (!msgs.length) {
+            if (evt.id) rejected.push(evt.id);
+            continue;
+          }
+          if (evt.id) inFlight.add(evt.id);
+          let left = msgs.length;
+          const evtDone = () => {
+            if (--left > 0 || !evt.id) return;
+            ack([evt.id]).finally(() => inFlight.delete(evt.id));
+          };
+          {
+            for (const w of msgs) {
               // WHO WROTE IT (founder, 28 Oct: "in group it not recognize person
               // who is customer"). Whapi names the sender, so the message is a
               // GROUP message from that number: the bot gives the member their
@@ -217,25 +290,9 @@ function start(bots) {
                 ? { from: store.normPhone(sender), chatId: `wag-${w.group}@whapi`, chatName: 'WhatsApp group', isGroup: true, whapiGroup: w.group, profileName: w.senderName || '', id: w.id, contextId: null, body: w.text, buttonId: null, hasMedia: Boolean(w.kind), mediaType: w.kind || 'text', fileName: '', location: null, sentAt: Date.now() }
                 : { from: w.group, chatId: `wag-${w.group}@whapi`, chatName: 'WhatsApp group', isGroup: false, sensibotGroup: w.group, whapiGroup: w.group, profileName: w.senderName || 'Group', id: w.id, contextId: null, body: w.text, buttonId: null, hasMedia: Boolean(w.kind), mediaType: w.kind || 'text', fileName: '', location: null, sentAt: Date.now() };
               store.log('whapi', `group ${w.group}: ${w.senderName || w.sender || 'someone'} — ${(w.kind ? '(' + w.kind + ') ' : '') + w.text.slice(0, 100)}`);
-              const key = 'wag:' + w.group;
-              const next = (chains.get(key) || Promise.resolve())
-                .then(async () => {
-                  m.chatName = (await whapi.groupName(w.group).catch(() => '')) || 'WhatsApp group';
-                  if (w.kind) {
-                    const f = await whapi.fetchMedia(w.media);
-                    Object.assign(m, { mediaBase64: f.base64, mediaMime: f.mime, fileName: w.kind === 'document' ? f.fileName : '' });
-                    store.log('whapi', `group ${w.group}: ${w.kind} fetched (${Math.round(f.base64.length * 0.75 / 1024)} KB, ${f.mime})`);
-                  }
-                  return cloudTransports[0].injectIncoming(m);
-                })
-                .catch((e) => store.log('whapi', `group ${w.group}: answering failed: ` + String((e && e.message) || e).slice(0, 120)))
-                .finally(() => {
-                  if (chains.get(key) === next) chains.delete(key);
-                });
-              chains.set(key, next);
+              whapiBurst(w, m, evtDone);
             }
           }
-          if (evt.id) rejected.push(evt.id); // handled: acked with the rest
           continue;
         }
         if (evt.source === 'sensibot') {

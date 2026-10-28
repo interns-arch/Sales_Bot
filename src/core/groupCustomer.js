@@ -27,11 +27,16 @@ function get(chatId) {
   const r = root()[String(chatId || '')];
   return r && r.customer && r.customer.buyerId ? r.customer : null;
 }
-function set(chatId, customer, by) {
+// `phone`: the account's own number, so its ledger and orders are read for the
+// group whoever in it asks (founder, 28 Oct, "Test whapi 2": LEDGER DEDO got
+// "not registered" — it was read for the sender's number).
+function set(chatId, customer, by, phone) {
   if (!chatId || !customer || !customer.buyerId) return false;
   const cur = get(chatId);
   if (cur && Number(cur.buyerId) === Number(customer.buyerId)) return false;
-  const c = { found: true, buyerId: customer.buyerId, branchId: customer.branchId || null, name: customer.name || '', gstNo: customer.gstNo || null, canAnalyze: customer.canAnalyze !== false, canConfirm: customer.canConfirm !== false, onBehalf: true };
+  const raw = customer.raw || {};
+  const ten = String(phone || customer.phone || raw.phone || raw.mobile || '').replace(/\D/g, '').slice(-10);
+  const c = { found: true, buyerId: customer.buyerId, branchId: customer.branchId || null, name: customer.name || '', gstNo: customer.gstNo || null, canAnalyze: customer.canAnalyze !== false, canConfirm: customer.canConfirm !== false, onBehalf: true, ...(ten.length === 10 ? { phone: '91' + ten } : {}) };
   root()[String(chatId)] = { customer: c, by: by || null, at: new Date().toISOString() };
   store.save();
   store.log('group', `${chatId}: this group is ${c.name} (account ${c.buyerId})${by ? ' — set by ' + by : ''}`);
@@ -61,4 +66,15 @@ async function forBot(text, lastBot) {
   return Boolean(lastBot) && /\?\s*(\(.*\))?\s*$/.test(String(lastBot).trim()) && said.split(/\s+/).length <= 3;
 }
 
-module.exports = { get, set, forBot };
+// The account's own number, learned when it writes in the group (a link made
+// before the number was kept).
+function notePhone(chatId, phone) {
+  const r = root()[String(chatId || '')];
+  const ten = String(phone || '').replace(/\D/g, '').slice(-10);
+  if (!r || !r.customer || r.customer.phone || ten.length !== 10) return false;
+  r.customer.phone = '91' + ten;
+  store.save();
+  return true;
+}
+
+module.exports = { get, set, forBot, notePhone };

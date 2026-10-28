@@ -812,7 +812,10 @@ Order place karun?`);
         if (gc.get(m.chatId)) salesOrder.activate(m.chatId, gc.get(m.chatId));
       } else if (!gc.get(m.chatId)) {
         const who = await customers.resolve(m.from).catch(() => null);
-        if (who && who.found) gc.set(m.chatId, who, null);
+        if (who && who.found) gc.set(m.chatId, who, null, m.from);
+      } else if (!gc.get(m.chatId).phone) {
+        const who = await customers.resolve(m.from).catch(() => null);
+        if (who && who.found && Number(who.buyerId) === Number(gc.get(m.chatId).buyerId)) gc.notePhone(m.chatId, m.from);
       }
     }
     if (m.isGroup && !m.groupId && !this.isOperator(m) && !m.whapiGroup) {
@@ -5582,7 +5585,12 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     const holdMs = config.agent.holdingAfterMs;
     const hold = holdMs > 0 ? setTimeout(() => {
       store.log(this.key, `${m.chatId}: still working after ${Math.round(holdMs / 1000)}s — "one moment" sent`);
-      Promise.resolve(reply(t('One moment — checking this for you.', 'Ek minute ji, check kar raha hoon.'))).catch(() => {});
+      // In a group the answer is checked before it goes and may take minutes
+      // (founder, 28 Oct): said once, so nobody waits wondering.
+      const holding = m.whapiGroup
+        ? t('Checking this — it can take 2–3 minutes; the full answer comes here.', 'Ji, check kar raha hoon — 2-3 minute lag sakte hain, poora jawab yahin bhejta hoon.')
+        : t('One moment — checking this for you.', 'Ek minute ji, check kar raha hoon.');
+      Promise.resolve(reply(holding)).catch(() => {});
     }, holdMs) : null;
     let res;
     try {

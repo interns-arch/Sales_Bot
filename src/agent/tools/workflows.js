@@ -282,7 +282,7 @@ const myAccount = tool(
     const intent = about === 'credit_notes' ? 'credit' : about === 'billed' ? 'billed' : about === 'orders' ? 'status' : 'ledger';
     let said = null;
     try {
-      said = await lookup.answerOwn(ctx.phone, intent, facts);
+      said = await lookup.answerOwn(require('../context').accountPhone(ctx), intent, facts);
     } catch (e) {
       return JSON.stringify({ error: 'the account could not be opened right now' });
     }

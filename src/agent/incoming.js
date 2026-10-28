@@ -53,6 +53,17 @@ function envelope(m, { text, quoted, attachment } = {}) {
   const update = m && m.from && !m.isGroup ? require('../core/notifyContext').noteFor(m.from) : null;
   if (update) notes.push(update);
 
+  // WHO IS SPEAKING IN A GROUP (founder, 28 Oct, "Test whapi 2": "Mera naam
+  // kya hai" got "aapka naam mujhe nahi pata"). The group is one customer's
+  // account; the writer is named so they can be answered as themselves.
+  if (m.whapiGroup) {
+    const g = require('../core/groupCustomer').get(String(m.chatId || '').replace(/~\d+$/, ''));
+    notes.push(
+      `[In the WhatsApp group${m.chatName && m.chatName !== 'WhatsApp group' ? ' "' + clip(m.chatName, 60) + '"' : ''}: written by ${m.profileName ? clip(m.profileName, 40) + ' ' : ''}(+${String(m.from || '').replace(/\D/g, '')}).` +
+        (g ? ` This group is the account "${clip(g.name, 60)}" — parts, cart, orders and ledger are for that account, whoever in the group asks.]` : ' No account is linked to this group yet.]'),
+    );
+  }
+
   if (m.forwarded) {
     notes.push(
       m.forwarded === 'frequently'

@@ -103,6 +103,19 @@ function groupOf(x) {
   return null;
 }
 
+// THE MESSAGE BEING ANSWERED, per group (founder, 28 Oct): every reply quotes
+// it, so in a busy group everyone sees which question it belongs to. For ten
+// minutes — a notice hours later quotes nothing.
+const replyingTo = new Map(); // group digits -> { id, at }
+function replyTo(group, id) {
+  const g = String(group || '').replace(/\D/g, '');
+  if (g && id) replyingTo.set(g, { id: String(id), at: Date.now() });
+}
+function quotedFor(group) {
+  const r = replyingTo.get(String(group || '').replace(/\D/g, ''));
+  return r && Date.now() - r.at < 10 * 60 * 1000 ? r.id : null;
+}
+
 // -> the WhatsApp message id, or null. Never throws: a group post that fails
 // must not stop what raised it.
 async function postToGroup(text, { group } = {}) {
@@ -114,7 +127,7 @@ async function postToGroup(text, { group } = {}) {
     const res = await fetch(`${s.url}/messages/text`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + s.token },
-      body: JSON.stringify({ to: to + '@g.us', body }),
+      body: JSON.stringify({ to: to + '@g.us', body, ...(quotedFor(to) ? { quoted: quotedFor(to) } : {}) }),
       signal: AbortSignal.timeout(20000),
     });
     const data = await res.json().catch(() => ({}));
@@ -225,6 +238,7 @@ async function sendFile(group, buffer, mime, filename, caption, kind = 'document
   const name = filename ? `;name=${encodeURIComponent(String(filename))}` : '';
   const body = { to: to + '@g.us', media: `data:${m}${name};base64,${Buffer.from(buffer).toString('base64')}` };
   if (caption && type !== 'audio') body.caption = String(caption).slice(0, 1000);
+  if (quotedFor(to)) body.quoted = quotedFor(to);
   if (type === 'document' && filename) body.filename = String(filename);
   try {
     const res = await fetch(`${s.url}/messages/${type}`, {
@@ -260,4 +274,4 @@ async function sendDirect(phone, text) {
   return (data.message && data.message.id) || true;
 }
 
-module.exports = { enabled, answers, keyOk, groupOf, postToGroup, reply, fetchMedia, messagesOf, start, ensureBaseline, createGroup, inviteLink, sendDirect, sendFile, groupName, _settings: settings };
+module.exports = { enabled, answers, keyOk, groupOf, postToGroup, reply, fetchMedia, messagesOf, start, ensureBaseline, createGroup, inviteLink, sendDirect, sendFile, groupName, replyTo, _settings: settings };

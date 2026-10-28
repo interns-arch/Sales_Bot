@@ -197,6 +197,37 @@ function start(bots) {
         // SENSIBOT'S WEBHOOK (26 Oct, founder: groups through SensiBot's
         // WhatsApp beta). For now only logged — what it sends for a group is
         // not known yet — and only when its secret_key is ours. Never a chat.
+        // WHAPI'S WEBHOOK (28 Oct, founder: the group number moves from
+        // SensiBot to Whapi). Only with our ?key=, only the groups in
+        // WHAPI_GROUP_ID; each group answered as one shared chat, as before.
+        if (evt.source === 'whapi') {
+          const whapi = require('../integrations/whapi');
+          const b = evt.body || {};
+          if (!whapi.keyOk(b._relayKey)) store.log('whapi', `webhook refused — the ?key= is not ours (…${String(b._relayKey || '').slice(-4) || 'none'})`);
+          else {
+            for (const w of whapi.messagesOf(b)) {
+              const m = { from: w.group, chatId: `wag-${w.group}@whapi`, chatName: 'WhatsApp group', isGroup: false, sensibotGroup: w.group, whapiGroup: w.group, profileName: w.senderName || 'Group', id: w.id, contextId: null, body: w.text, buttonId: null, hasMedia: Boolean(w.kind), mediaType: w.kind || 'text', fileName: '', location: null, sentAt: Date.now() };
+              store.log('whapi', `group ${w.group}: ${w.senderName || w.sender || 'someone'} — ${(w.kind ? '(' + w.kind + ') ' : '') + w.text.slice(0, 100)}`);
+              const key = 'wag:' + w.group;
+              const next = (chains.get(key) || Promise.resolve())
+                .then(async () => {
+                  if (w.kind) {
+                    const f = await whapi.fetchMedia(w.media);
+                    Object.assign(m, { mediaBase64: f.base64, mediaMime: f.mime, fileName: w.kind === 'document' ? f.fileName : '' });
+                    store.log('whapi', `group ${w.group}: ${w.kind} fetched (${Math.round(f.base64.length * 0.75 / 1024)} KB, ${f.mime})`);
+                  }
+                  return cloudTransports[0].injectIncoming(m);
+                })
+                .catch((e) => store.log('whapi', `group ${w.group}: answering failed: ` + String((e && e.message) || e).slice(0, 120)))
+                .finally(() => {
+                  if (chains.get(key) === next) chains.delete(key);
+                });
+              chains.set(key, next);
+            }
+          }
+          if (evt.id) rejected.push(evt.id); // handled: acked with the rest
+          continue;
+        }
         if (evt.source === 'sensibot') {
           // SensiBot posts form data (secret_key=…&wa_number=…), which the
           // relay passes on unparsed.
@@ -219,7 +250,8 @@ function start(bots) {
           // linked phone is in many groups (26 Oct, live: the bot answered a
           // cart posted in another group, 120363426275074403).
           const allowed = String(process.env.SENSIBOT_GROUP_ID || '').split(',').map((g) => g.replace(/\D/g, '')).filter(Boolean);
-          if (okKey && rest.from === 'user' && group && text && allowed.includes(group) && String(process.env.SENSIBOT_GROUP_REPLY || 'true') !== 'false') {
+          // A group Whapi answers is left to Whapi (founder, 28 Oct): never two replies.
+          if (okKey && rest.from === 'user' && group && text && allowed.includes(group) && !require('../integrations/whapi').answers(group) && String(process.env.SENSIBOT_GROUP_REPLY || 'true') !== 'false') {
             // A PHOTO OR FILE COMES AS A LINK to SensiBot's storage (founder,
             // 26 Oct: read the group's photos). Fetched only from there, and
             // handed to the bot exactly as a WhatsApp photo or document is.

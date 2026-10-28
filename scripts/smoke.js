@@ -12229,6 +12229,47 @@ async function main() {
     const none168 = await cd168.offerAdvance({ offerEta: async () => null }, 'sim-168b', { id: 'ORD-168b', lines: [{ partNo: 'X', qty: 1 }], status: 'draft' });
     check('...when nothing can be offered (unknown parts), the old message stays', none168 === false);
   }
+  {
+    // [169] The group number on Whapi (founder, 28 Oct). Read: only our groups,
+    // never our own messages; answered: posted back through Whapi, never SensiBot.
+    console.log('\n[169] whapi group');
+    const envWas = { t: process.env.WHAPI_TOKEN, g: process.env.WHAPI_GROUP_ID, k: process.env.WHAPI_WEBHOOK_KEY, sg: process.env.SENSIBOT_GROUP_ID };
+    process.env.WHAPI_TOKEN = 'test-token';
+    process.env.WHAPI_GROUP_ID = '120363412589393678';
+    process.env.WHAPI_WEBHOOK_KEY = 'k169';
+    process.env.SENSIBOT_GROUP_ID = '120363412589393678';
+    const whapi = require('../src/integrations/whapi');
+    const body169 = {
+      messages: [
+        { id: 'a', from_me: false, type: 'text', chat_id: '120363412589393678@g.us', from: '919811111111', from_name: 'Ravi', text: { body: '16510M65L10 5' } },
+        { id: 'b', from_me: true, type: 'text', chat_id: '120363412589393678@g.us', text: { body: 'our own reply' } },
+        { id: 'c', from_me: false, type: 'text', chat_id: '120363426275074403@g.us', text: { body: 'another group' } },
+        { id: 'd', from_me: false, type: 'text', chat_id: '919811111111@s.whatsapp.net', text: { body: 'a 1:1 chat' } },
+        { id: 'e', from_me: false, type: 'image', chat_id: '120363412589393678@g.us', image: { id: 'img1', link: 'https://s3.whapi.cloud/x.jpg', mime_type: 'image/jpeg', caption: 'ye part' } },
+      ],
+    };
+    const got169 = whapi.messagesOf(body169);
+    check('whapi: only our group, never our own message, another group or a 1:1', got169.length === 2 && got169[0].text === '16510M65L10 5' && got169[0].senderName === 'Ravi' && got169[1].kind === 'image' && got169[1].text === 'ye part', JSON.stringify(got169));
+    check('...the webhook key must be ours', whapi.keyOk('k169') && !whapi.keyOk('nope') && !whapi.keyOk(''));
+    const realFetch = global.fetch;
+    const posted = [];
+    global.fetch = async (url, opts) => {
+      posted.push({ url: String(url), body: opts && opts.body });
+      return { ok: true, status: 200, json: async () => ({ sent: true, message: { id: 'wamid.wh1' } }) };
+    };
+    try {
+      const CT = require('../src/wa/cloudTransport');
+      const ct = new (CT.CloudTransport || CT)('customer', 'test');
+      const id169 = await ct.sendToChat('wag-120363412589393678@whapi', 'Ji, 16510M65L10 stock mein hai.');
+      check('a reply to the group goes out through Whapi, to the group, not SensiBot', id169 === 'wamid.wh1' && posted.length === 1 && /gate\.whapi\.cloud\/messages\/text/.test(posted[0].url) && /120363412589393678@g\.us/.test(posted[0].body) && !/sensibot/.test(posted[0].url), JSON.stringify(posted));
+    } finally {
+      global.fetch = realFetch;
+      for (const [k, v] of Object.entries({ WHAPI_TOKEN: envWas.t, WHAPI_GROUP_ID: envWas.g, WHAPI_WEBHOOK_KEY: envWas.k, SENSIBOT_GROUP_ID: envWas.sg })) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

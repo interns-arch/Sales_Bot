@@ -152,6 +152,9 @@ class CloudTransport {
   async sendText(number, text) {
     text = clean(text);
     // A SensiBot group chat (integrations/sensibot): posted there instead.
+    // A Whapi group chat (integrations/whapi) — before SensiBot, which knows the same group ids.
+    const wag = require('../integrations/whapi').groupOf(number);
+    if (wag) return require('../integrations/whapi').reply(wag, text);
     const sbg = require('../integrations/sensibot').groupOf(number);
     if (sbg) return require('../integrations/sensibot').reply(sbg, text);
     const to = store.normPhone(number);
@@ -195,6 +198,9 @@ class CloudTransport {
   async sendChoices(number, text, choices, { button = 'Choose' } = {}) {
     text = clean(text);
     // A SensiBot group chat (integrations/sensibot): posted there instead.
+    // A Whapi group chat (integrations/whapi) — before SensiBot, which knows the same group ids.
+    const wag = require('../integrations/whapi').groupOf(number);
+    if (wag) return require('../integrations/whapi').reply(wag, [text, ...(choices || []).slice(0, 10).map((c, i) => `${i + 1}. ${c.title}`)].join('\n'));
     const sbg = require('../integrations/sensibot').groupOf(number);
     if (sbg) return require('../integrations/sensibot').reply(sbg, [text, ...(choices || []).slice(0, 10).map((c, i) => `${i + 1}. ${c.title}`)].join('\n'));
     const to = store.normPhone(number);
@@ -255,6 +261,9 @@ class CloudTransport {
   async sendDocument(chatId, buffer, filename, mime, caption) {
     caption = clean(caption);
     // A SensiBot group chat (integrations/sensibot): posted there instead.
+    // A Whapi group chat (integrations/whapi) — before SensiBot, which knows the same group ids.
+    const wag = require('../integrations/whapi').groupOf(chatId);
+    if (wag) return require('../integrations/whapi').reply(wag, caption || null);
     const sbg = require('../integrations/sensibot').groupOf(chatId);
     if (sbg) return require('../integrations/sensibot').reply(sbg, caption || null);
     const to = String(chatId || '').split('@')[0];
@@ -299,6 +308,9 @@ class CloudTransport {
   async sendMedia(chatId, buffer, mime, caption, kind) {
     caption = clean(caption);
     // A SensiBot group chat (integrations/sensibot): posted there instead.
+    // A Whapi group chat (integrations/whapi) — before SensiBot, which knows the same group ids.
+    const wag = require('../integrations/whapi').groupOf(chatId);
+    if (wag) return require('../integrations/whapi').reply(wag, caption || null);
     const sbg = require('../integrations/sensibot').groupOf(chatId);
     if (sbg) return require('../integrations/sensibot').reply(sbg, caption || null);
     const to = String(chatId || '').split('@')[0];
@@ -357,6 +369,9 @@ class CloudTransport {
   async sendToChat(chatId, text) {
     text = clean(text);
     // A SensiBot group chat (integrations/sensibot): posted there instead.
+    // A Whapi group chat (integrations/whapi) — before SensiBot, which knows the same group ids.
+    const wag = require('../integrations/whapi').groupOf(chatId);
+    if (wag) return require('../integrations/whapi').reply(wag, text);
     const sbg = require('../integrations/sensibot').groupOf(chatId);
     if (sbg) return require('../integrations/sensibot').reply(sbg, text);
     const id = String(chatId || '');

@@ -49,7 +49,7 @@ function root() {
 function key(chatId) {
   const s = String(chatId || '').trim();
   if (!s) return '';
-  if (/@g\.us|@sensibot/.test(s)) return s;
+  if (/@g\.us|@sensibot|@whapi/.test(s)) return s;
   const d = s.split('@')[0].replace(/\D/g, '');
   return d ? store.normPhone(d) : s;
 }

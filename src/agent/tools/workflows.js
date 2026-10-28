@@ -183,6 +183,7 @@ const accountForm = tool(
           note: 'this number already has an account. Tell them so; they can order on it. An account for someone else is not opened on this chat.',
         });
       }
+      if (customerCreate.inGroup(chatId)) return JSON.stringify({ started: false, refused: 'group', say: customerCreate.GROUP_REFUSAL(facts), note: 'No account is opened in a group. Send "say" as it is; open no form.' });
       const first = customerCreate.start(chatId, ctx.phone, facts, { forSomeoneElse: false });
       return JSON.stringify({ started: true, nextQuestion: first });
     }

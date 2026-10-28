@@ -571,7 +571,20 @@ function fieldAt(i) {
 // is being typed from: a sales agent standing at a counter, or a customer
 // who already has an account registering someone they know. The first
 // question then becomes whose number it is.
+// NO NEW CUSTOMER IN A GROUP (founder, 28 Oct: "in group no one can create a
+// new customer"). A group is one customer already; an account is opened in a
+// one-to-one chat with the bot's number.
+const inGroup = (chatId) => /@g\.us|@whapi|@sensibot|~\d+$/.test(String(chatId || ''));
+const GROUP_REFUSAL = (t) =>
+  t(
+    'A new customer account is not opened in a group. Please open it in a one-to-one chat with this number.',
+    'Group mein naya customer account nahi banta. Bot ke number par alag (1:1) chat mein account bana dijiye.',
+  );
 function start(chatId, phone, t, opts) {
+  if (inGroup(chatId)) {
+    store.log('create', `${chatId}: account form refused — a group (${store.normPhone(phone) || 'someone'} asked)`);
+    return GROUP_REFUSAL(typeof t === 'function' ? t : (en) => en);
+  }
   sweep();
   forgetLapsed(chatId); // a fresh form replaces whatever ran out of time here
   const filler = store.normPhone(phone);
@@ -1904,6 +1917,8 @@ function saysAlreadyExists(text) {
 }
 
 module.exports = {
+  inGroup,
+  GROUP_REFUSAL,
   _summaryText: summaryText,
   _addressParts: addressParts,
   _FIELDS: FIELDS,

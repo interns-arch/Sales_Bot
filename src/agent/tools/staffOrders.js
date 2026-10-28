@@ -908,6 +908,7 @@ const newAccount = tool(
     const open = customerCreate.pending(chatId);
     if (action === 'start') {
       if (open) return JSON.stringify({ alreadyInProgress: true, note: 'a form is already open — use answer with what they say' });
+      if (customerCreate.inGroup(chatId)) return JSON.stringify({ started: false, refused: 'group', say: customerCreate.GROUP_REFUSAL(facts), note: 'No account is opened in a group. Send "say" as it is; open no form.' });
       const first = customerCreate.start(chatId, c.phone, facts, { forSomeoneElse: true });
       store.log('staff-tools', `${chatId}: new_account start`);
       return JSON.stringify({ started: true, nextQuestion: first });

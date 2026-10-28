@@ -12337,6 +12337,12 @@ async function main() {
       check('group on the dashboard: one chat for the group, not one per sender', rows172.length === 1 && rows172[0].key === G172 && rows172[0].count === 3, JSON.stringify(rows172));
       check('...each message says who wrote it', msgs172.filter((e) => e.dir === 'in').map((e) => e.sender).join(',') === 'Ravi,Ronak' && msgs172[0].phone === '919811110172');
     }
+    {
+      // [173] No new customer in a group (founder, 28 Oct).
+      const cc173 = require('../src/core/customerCreate');
+      const said173 = cc173.start('wag-120363000000000173@whapi', '919217030415', (en, hi) => hi, { forSomeoneElse: true });
+      check('no account form in a group — a plain line, and no form opened', /Group mein naya customer account nahi banta/.test(said173) && !cc173.pending('wag-120363000000000173@whapi') && cc173.inGroup('120363@g.us~919811111111') && !cc173.inGroup('919811111111@cloud'));
+    }
     const route169 = require('../src/pipeline/route');
     const gm169 = { isGroup: true, whapiGroup: '120363412589393678', chatId: 'wag-120363412589393678@whapi', from: '919811111111' };
     check('...a member of a Whapi group is answered as themselves (their number), in the group', route169.forBot(gm169) && require('../src/core/groupChat').groupOf(require('../src/core/groupChat').memberKey(gm169.chatId, gm169.from)) === gm169.chatId);

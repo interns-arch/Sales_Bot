@@ -206,7 +206,16 @@ function start(bots) {
           if (!whapi.keyOk(b._relayKey)) store.log('whapi', `webhook refused — the ?key= is not ours (…${String(b._relayKey || '').slice(-4) || 'none'})`);
           else {
             for (const w of whapi.messagesOf(b)) {
-              const m = { from: w.group, chatId: `wag-${w.group}@whapi`, chatName: 'WhatsApp group', isGroup: false, sensibotGroup: w.group, whapiGroup: w.group, profileName: w.senderName || 'Group', id: w.id, contextId: null, body: w.text, buttonId: null, hasMedia: Boolean(w.kind), mediaType: w.kind || 'text', fileName: '', location: null, sentAt: Date.now() };
+              // WHO WROTE IT (founder, 28 Oct: "in group it not recognize person
+              // who is customer"). Whapi names the sender, so the message is a
+              // GROUP message from that number: the bot gives the member their
+              // own conversation, cart and account (core/groupChat) and posts
+              // the reply in the group, addressed to them. No number: the
+              // group as one shared customer, as before.
+              const sender = String(w.sender || '').replace(/\D/g, '');
+              const m = sender
+                ? { from: store.normPhone(sender), chatId: `wag-${w.group}@whapi`, chatName: 'WhatsApp group', isGroup: true, whapiGroup: w.group, profileName: w.senderName || '', id: w.id, contextId: null, body: w.text, buttonId: null, hasMedia: Boolean(w.kind), mediaType: w.kind || 'text', fileName: '', location: null, sentAt: Date.now() }
+                : { from: w.group, chatId: `wag-${w.group}@whapi`, chatName: 'WhatsApp group', isGroup: false, sensibotGroup: w.group, whapiGroup: w.group, profileName: w.senderName || 'Group', id: w.id, contextId: null, body: w.text, buttonId: null, hasMedia: Boolean(w.kind), mediaType: w.kind || 'text', fileName: '', location: null, sentAt: Date.now() };
               store.log('whapi', `group ${w.group}: ${w.senderName || w.sender || 'someone'} — ${(w.kind ? '(' + w.kind + ') ' : '') + w.text.slice(0, 100)}`);
               const key = 'wag:' + w.group;
               const next = (chains.get(key) || Promise.resolve())

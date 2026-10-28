@@ -12251,6 +12251,9 @@ async function main() {
     const got169 = whapi.messagesOf(body169);
     check('whapi: only our group, never our own message, another group or a 1:1', got169.length === 2 && got169[0].text === '16510M65L10 5' && got169[0].senderName === 'Ravi' && got169[1].kind === 'image' && got169[1].text === 'ye part', JSON.stringify(got169));
     check('...the webhook key must be ours', whapi.keyOk('k169') && !whapi.keyOk('nope') && !whapi.keyOk(''));
+    const route169 = require('../src/pipeline/route');
+    const gm169 = { isGroup: true, whapiGroup: '120363412589393678', chatId: 'wag-120363412589393678@whapi', from: '919811111111' };
+    check('...a member of a Whapi group is answered as themselves (their number), in the group', route169.forBot(gm169) && require('../src/core/groupChat').groupOf(require('../src/core/groupChat').memberKey(gm169.chatId, gm169.from)) === gm169.chatId);
     const realFetch = global.fetch;
     const posted = [];
     global.fetch = async (url, opts) => {

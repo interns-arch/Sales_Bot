@@ -18,6 +18,9 @@ function listensTo(m) {
   // company group can never make it start answering there.
   // ...unless GROUPS_ANSWER_ALL says any group it is in (config).
   if (config.groupsAnswerAll) return true;
+  // A group on Whapi (integrations/whapi): only the ones in WHAPI_GROUP_ID
+  // ever reach here (wa/relayPoller).
+  if (m.whapiGroup) return true;
   return Boolean(require('../core/groups').findByGroupId(m.groupId || m.chatId));
 }
 

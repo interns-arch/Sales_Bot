@@ -123,6 +123,26 @@ const server = http.createServer((req, res) => {
     });
   }
 
+  // Whapi's webhook (28 Oct, founder: the group number moves from SensiBot to
+  // Whapi). Queued as it came, with the ?key= it was called with — the bot
+  // checks that key (WHAPI_WEBHOOK_KEY), so nothing needs setting here.
+  if (req.method === 'POST' && url.pathname === '/webhook/whapi') {
+    return readBody(req, 2e6, (raw) => {
+      const text = raw.toString('utf8');
+      let body = null;
+      try {
+        body = JSON.parse(text);
+      } catch {
+        body = { unparsed: text.slice(0, 5000) };
+      }
+      if (body && typeof body === 'object') body._relayKey = url.searchParams.get('key') || '';
+      queue.push({ id: ++nextId, ts: Date.now(), body, raw: text, sig: null, source: 'whapi', leasedAt: 0 });
+      if (queue.length > MAX_QUEUE) queue.splice(0, queue.length - MAX_QUEUE);
+      res.writeHead(200);
+      res.end('OK');
+    });
+  }
+
   // AutoFlow poll
   if (req.method === 'GET' && url.pathname === '/pull') {
     if (!authorised(req, url)) {

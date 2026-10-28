@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   MessagesSquare, Bot, FlaskConical, Megaphone, ScrollText, Package, Search, ArrowDown, Radio, Pause, ArrowLeft,
-  FileText, Image as ImageIcon, Mic, Send, Loader2, Users, X, Sparkles, Hand, UserRound,
+  FileText, Image as ImageIcon, Mic, Send, Loader2, Users, X, Sparkles, Hand, UserRound, MessageSquarePlus,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -105,6 +105,7 @@ function Chats() {
   const [q, setQ] = useState('');
   const [who, setWho] = useState('all');
   const [live, setLive] = useState(true);
+  const [starting, setStarting] = useState(false);
   const [openId, setOpenId] = useState(() => new URLSearchParams(location.search).get('chat') || null);
   const listSig = useRef('');
 
@@ -139,10 +140,14 @@ function Chats() {
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input className="pl-9" placeholder="Search number, name, word" value={q} onChange={(e) => setQ(e.target.value)} />
             </div>
+            <Button variant={starting ? 'secondary' : 'outline'} size="icon" onClick={() => setStarting((v) => !v)} title="New chat — message a customer first (you reply by hand; hand it to the bot later)">
+              <MessageSquarePlus />
+            </Button>
             <Button variant={live ? 'secondary' : 'outline'} size="icon" onClick={() => setLive((v) => !v)} title={live ? 'Live — click to pause' : 'Paused — click to go live'}>
               {live ? <Radio className="text-ok" /> : <Pause />}
             </Button>
           </div>
+          {starting ? <NewChat onStarted={(key) => { setStarting(false); setOpenId(key); }} onClose={() => setStarting(false)} /> : null}
           <div className="flex gap-1">
             {[['all', 'All'], ['customers', 'Customers'], ['staff', 'Staff']].map(([k, l]) => (
               <button key={k} onClick={() => setWho(k)} className={cn('rounded-md px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors', who === k ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent')}>{l}</button>
@@ -315,6 +320,45 @@ function Thread({ id, chat, live, onBack }) {
       </div>
       {tk && tk.on ? <AdminComposer id={id} onSent={(st) => { if (st) setTk(st); load(); }} /> : null}
     </>
+  );
+}
+
+// THE ADMIN WRITES FIRST (founder, 28 Oct): the chat starts in human hands; the
+// bot takes it only when handed it. A number that has not written in 24 hours
+// gets WhatsApp's approved template with these words in it.
+function NewChat({ onStarted, onClose }) {
+  const [phone, setPhone] = useState('');
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const start = async () => {
+    const by = askAdminName();
+    if (!by) return;
+    setBusy(true);
+    setErr('');
+    try {
+      const r = await post('/api/chats/start', { phone, text, by });
+      onStarted(r.key);
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="space-y-2 rounded-lg border bg-muted/40 p-2.5">
+      <div className="flex items-center justify-between text-xs font-medium">
+        <span>New chat — you reply by hand</span>
+        <button onClick={onClose} className="cursor-pointer text-muted-foreground hover:text-foreground"><X className="h-3.5 w-3.5" /></button>
+      </div>
+      <Input placeholder="Mobile number (10 digits)" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
+      <Textarea rows={3} placeholder="First message…" value={text} onChange={(e) => setText(e.target.value)} className="resize-none" />
+      {err ? <div className="text-xs text-bad">{err}</div> : null}
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[10px] leading-tight text-muted-foreground">Never wrote to us (or not in 24 h)? It goes as WhatsApp’s approved “order update” message.</span>
+        <Button size="sm" onClick={start} disabled={busy || !phone.trim() || !text.trim()}>{busy ? <Loader2 className="animate-spin" /> : <Send />}Send</Button>
+      </div>
+    </div>
   );
 }
 

@@ -768,6 +768,48 @@ function start(bots) {
       res.status(500).json({ ok: false, error: String((e && e.message) || e).slice(0, 160), state: takeover().view(req.params.id) });
     }
   });
+  // THE ADMIN STARTS A CHAT (founder, 28 Oct: "admin can … initiate a msg to new
+  // customer who never send msg … its by default in human hand but after that
+  // admin can give takeover to ai bot"). The chat is taken over first, so the
+  // bot says nothing on its own; the admin hands it back when they want.
+  // WhatsApp lets a business write first only with an approved template: a
+  // number that wrote to us in the last 24 hours gets the plain text, any
+  // other gets the order_update template carrying the admin's words.
+  app.post('/api/chats/start', express.json({ limit: '16kb' }), async (req, res) => {
+    const by = adminOf(req);
+    const text = String((req.body && req.body.text) || '').trim();
+    const digits = String((req.body && req.body.phone) || '').replace(/\D/g, '');
+    const ten = digits.slice(-10);
+    if (!by) return res.status(400).json({ sent: false, error: 'your name is needed' });
+    if (!/^[6-9]\d{9}$/.test(ten) || (digits.length > 10 && !/^(91|091|0)?[6-9]\d{9}$/.test(digits))) return res.status(400).json({ sent: false, error: 'an Indian mobile number, 10 digits' });
+    if (!text) return res.status(400).json({ sent: false, error: 'write the first message' });
+    const phone = '91' + ten;
+    const transport = bots.customer && bots.customer.transport;
+    if (!transport) return res.status(503).json({ sent: false, error: 'the WhatsApp line is not running' });
+    takeover().set(phone, true, { by });
+    const chatId = phone + '@cloud';
+    const lastIn = chatLog.messages(phone, { limit: 400 }).filter((e) => e.dir === 'in').pop();
+    const open = lastIn && Date.now() - new Date(lastIn.at).getTime() < 23.5 * 60 * 60 * 1000;
+    try {
+      let id;
+      if (open) id = await takeover().asAdmin(by, () => transport.sendToChat(chatId, text));
+      else {
+        if (typeof transport.sendTemplate !== 'function') throw new Error('templates need the Cloud API line');
+        // order_update: {{1}} a heading, {{2}} the words — one line, as Meta wants a parameter.
+        const components = [{ type: 'body', parameters: [{ type: 'text', text: 'Cartrends' }, { type: 'text', text: text.replace(/\s*\n+\s*/g, ' · ').replace(/\s{4,}/g, ' ').slice(0, 900) }] }];
+        id = await takeover().asAdmin(by, () => transport.sendTemplate(phone, 'order_update', 'en', components));
+        chatLog.outgoing('customer', phone, '[template order_update] ' + text, 'text', id || null, null, { admin: by });
+      }
+      require('../core/conversation').record(chatId, 'admin', text, by);
+      store.log('takeover', `${phone}: ${by} started the chat (${open ? 'text' : 'template'}) — ${text.slice(0, 80).replace(/\n/g, ' | ')}`);
+      res.json({ sent: true, key: phone, as: open ? 'text' : 'template', id: id || null, state: takeover().view(phone) });
+    } catch (e) {
+      const why = String((e && e.message) || e);
+      store.log('takeover', `${phone}: ${by}'s first message NOT sent — ${why.slice(0, 160)}`);
+      res.status(502).json({ sent: false, key: phone, error: /131042|payment|billing/i.test(why) ? 'WhatsApp refused the template — the Meta account has a billing problem (131042). Fix billing in WhatsApp Manager.' : 'Not sent: ' + why.replace(/^CloudAPI:\s*/, '').slice(0, 160), state: takeover().view(phone) });
+    }
+  });
+
   // THE ADMIN'S OWN REPLY, through the bot's WhatsApp number. Only while the
   // chat is taken over — otherwise the bot is answering it too. Logged as the
   // admin's, kept in the bot's memory of the conversation, and it answers what

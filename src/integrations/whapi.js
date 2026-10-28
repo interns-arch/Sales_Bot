@@ -7,28 +7,90 @@
 // shared chat per group, "wag-<group>@whapi".
 //
 //   WHAPI_TOKEN         the channel's API token (Authorization: Bearer)
-//   WHAPI_GROUP_ID      the groups the bot answers, comma-separated (120363…)
+//   WHAPI_GROUP_ID      the groups the bot answers, comma-separated (120363…);
+//                       "new" in the list also answers every group the number
+//                       is added to after the baseline (founder, 28 Oct)
 //   WHAPI_WEBHOOK_KEY   the ?key= in the webhook URL set on Whapi
 //   WHAPI_URL           https://gate.whapi.cloud (default)
 const store = require('../store');
 
 function settings() {
+  const tokens = String(process.env.WHAPI_GROUP_ID || '')
+    .split(',')
+    .map((g) => g.trim())
+    .filter(Boolean);
   return {
     token: String(process.env.WHAPI_TOKEN || '').trim(),
     url: String(process.env.WHAPI_URL || 'https://gate.whapi.cloud').trim().replace(/\/$/, ''),
-    groups: String(process.env.WHAPI_GROUP_ID || '')
-      .split(',')
-      .map((g) => g.replace(/\D/g, ''))
-      .filter(Boolean),
+    groups: tokens.map((g) => g.replace(/\D/g, '')).filter(Boolean),
+    newGroups: tokens.some((g) => /^new$/i.test(g)),
     key: String(process.env.WHAPI_WEBHOOK_KEY || '').trim(),
   };
 }
 const enabled = () => {
   const s = settings();
-  return Boolean(s.token && s.groups.length);
+  return Boolean(s.token && (s.groups.length || s.newGroups));
 };
+
+// EVERY GROUP THE NUMBER IS ADDED TO FROM NOW ON (founder, 28 Oct: "run on all
+// group where i add +91 92170 30421" — new groups only; the 428 it was already
+// in stay silent unless named). The groups it is in when "new" is first turned
+// on are read once, whole, and kept in state.json (whapi.baseline); any group
+// not on that list is a new one. Until the list is read, no group is new —
+// never the other way round.
+function baseline() {
+  const b = store.load().whapi;
+  return b && Array.isArray(b.baseline) ? new Set(b.baseline) : null;
+}
+let reading = null;
+async function ensureBaseline() {
+  const s = settings();
+  if (!s.newGroups || !s.token || baseline()) return baseline();
+  if (reading) return reading;
+  reading = (async () => {
+    const ids = [];
+    for (let offset = 0, total = 1; offset < total && offset < 20000; ) {
+      const r = await fetch(`${s.url}/groups?count=100&offset=${offset}`, { headers: { Authorization: 'Bearer ' + s.token }, signal: AbortSignal.timeout(30000) });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const j = await r.json();
+      total = Number(j.total) || 0;
+      const page = j.groups || [];
+      for (const g of page) ids.push(String(g.id || '').replace(/@g\.us$/, '').replace(/\D/g, ''));
+      if (!page.length) break;
+      offset += page.length;
+    }
+    const st = store.load();
+    st.whapi = { ...(st.whapi || {}), baseline: [...new Set(ids.filter(Boolean))], baselineAt: new Date().toISOString() };
+    store.save();
+    store.log('whapi', `groups already joined: ${st.whapi.baseline.length} — these stay silent; every group the number joins after this is answered`);
+    return baseline();
+  })()
+    .catch((e) => {
+      store.log('whapi', 'could not read the groups already joined (no new group is answered until it is): ' + String((e && e.message) || e).slice(0, 120));
+      return null;
+    })
+    .finally(() => {
+      reading = null;
+    });
+  return reading;
+}
+function start() {
+  if (!settings().newGroups) return;
+  ensureBaseline();
+  const t = setInterval(() => (baseline() ? clearInterval(t) : ensureBaseline()), 10 * 60 * 1000);
+  if (t.unref) t.unref();
+}
+
 // The groups Whapi answers — SensiBot leaves these alone (wa/relayPoller).
-const answers = (group) => enabled() && settings().groups.includes(String(group || '').replace(/\D/g, ''));
+function answers(group) {
+  if (!enabled()) return false;
+  const g = String(group || '').replace(/\D/g, '');
+  const s = settings();
+  if (s.groups.includes(g)) return true;
+  if (!s.newGroups) return false;
+  const b = baseline();
+  return Boolean(b) && !b.has(g);
+}
 const keyOk = (k) => {
   const want = settings().key;
   return Boolean(want) && String(k || '') === want;
@@ -107,4 +169,4 @@ function messagesOf(body) {
   return out;
 }
 
-module.exports = { enabled, answers, keyOk, groupOf, postToGroup, reply, fetchMedia, messagesOf, _settings: settings };
+module.exports = { enabled, answers, keyOk, groupOf, postToGroup, reply, fetchMedia, messagesOf, start, ensureBaseline, _settings: settings };

@@ -12251,6 +12251,26 @@ async function main() {
     const got169 = whapi.messagesOf(body169);
     check('whapi: only our group, never our own message, another group or a 1:1', got169.length === 2 && got169[0].text === '16510M65L10 5' && got169[0].senderName === 'Ravi' && got169[1].kind === 'image' && got169[1].text === 'ye part', JSON.stringify(got169));
     check('...the webhook key must be ours', whapi.keyOk('k169') && !whapi.keyOk('nope') && !whapi.keyOk(''));
+    {
+      // "new" groups: every group joined after the baseline (founder, 28 Oct).
+      const was = process.env.WHAPI_GROUP_ID;
+      const realF = global.fetch;
+      process.env.WHAPI_GROUP_ID = '120363412589393678,new';
+      delete store.load().whapi;
+      check('new groups: before the baseline is read, no unknown group is answered', !whapi.answers('120363999999999999') && whapi.answers('120363412589393678'));
+      const pages = [{ total: 3, groups: [{ id: '120363426275074403@g.us' }, { id: '120363408004418411@g.us' }] }, { total: 3, groups: [{ id: '120363403023594725@g.us' }] }];
+      let call = 0;
+      global.fetch = async () => ({ ok: true, json: async () => pages[call++] || { total: 3, groups: [] } });
+      try {
+        await whapi.ensureBaseline();
+      } finally {
+        global.fetch = realF;
+      }
+      check('...after it: the groups it was already in stay silent', !whapi.answers('120363426275074403') && !whapi.answers('120363403023594725') && store.load().whapi.baseline.length === 3);
+      check('...a group it is added to later is answered; a named one always', whapi.answers('120363999999999999') && whapi.answers('120363412589393678'));
+      delete store.load().whapi;
+      process.env.WHAPI_GROUP_ID = was;
+    }
     const route169 = require('../src/pipeline/route');
     const gm169 = { isGroup: true, whapiGroup: '120363412589393678', chatId: 'wag-120363412589393678@whapi', from: '919811111111' };
     check('...a member of a Whapi group is answered as themselves (their number), in the group', route169.forBot(gm169) && require('../src/core/groupChat').groupOf(require('../src/core/groupChat').memberKey(gm169.chatId, gm169.from)) === gm169.chatId);

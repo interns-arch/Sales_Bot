@@ -82,6 +82,8 @@ async function main() {
   require('./core/agentCustomers').start();
   // A handover a restart cut off is not run again by itself (core/takeover).
   require('./core/takeover').onBoot();
+  // Whapi groups: the ones already joined, read once (integrations/whapi).
+  require('./integrations/whapi').start();
 
   // Our website's product photos (integrations/siteCatalog): read from
   // cartrends.in's sitemaps when the copy is missing or a week old, then

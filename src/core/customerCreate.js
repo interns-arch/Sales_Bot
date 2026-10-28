@@ -1387,9 +1387,15 @@ async function fillFromGst(form, gstin, t) {
   a.name = firm.name;
   a.legalName = firm.legalName;
   a.address = firm.address;
-  a.city = firm.city;
-  a.state = firm.state;
-  a.pin = firm.pin;
+  a.city = firm.city || undefined;
+  a.state = firm.state || undefined;
+  a.pin = firm.pin || undefined;
+  // THE REGISTER LEFT THE STATE OR CITY OUT (founder, 28 Oct: M/S FIVE STAR
+  // ENTERPRISES had neither, and its home branch was then guessed from "RAJ
+  // NAGAR" in a Delhi address). The state is the GSTIN's own state code; the
+  // rest is read from the whole address — the home branch is set from these.
+  if (!a.state) a.state = require('./dataEntryRequests').stateFromGst(a.gstNo) || undefined;
+  if (a.address && (!a.city || !a.state || !a.pin)) await addressParts(form, a.address);
   // Characters 3-12 of a GSTIN ARE the PAN. Reading it off a verified
   // GSTIN is not a guess, and it removes a question.
   const pan = a.gstNo.slice(2, 12).toUpperCase();

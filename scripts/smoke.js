@@ -12008,6 +12008,18 @@ async function main() {
       if (i159 >= 0) q159.splice(i159, 1);
     }
   }
+  {
+    // [166] Home branch from the state and city only (founder, 28 Oct: FIVE
+    // STAR ENTERPRISES, "RAJ NAGAR II … Delhi", was set to Mansarovar).
+    const de166 = require('../src/core/dataEntryRequests');
+    check('home branch: "Raj Nagar … Delhi" with a Delhi GSTIN is Bijwasan', de166.branchFor({ address: 'RZ F 334, RAJ NAGAR II, PALAM COLONY, Delhi, 110077', gstNo: '07ATLPK3731C1ZX' }) === 23);
+    check('...the same address with no GSTIN: its PIN says Delhi, Bijwasan', de166.branchFor({ address: 'RZ F 334, RAJ NAGAR II, PALAM COLONY, Delhi, 110077' }) === 23);
+    check('...Rajasthan by state, GSTIN 08, PIN 30xxxx or city: Mansarovar', [{ state: 'Rajasthan' }, { gstNo: '08ABCDE1234F1Z5' }, { address: 'Shop 4, Mansarovar, Jaipur 302020' }, { city: 'Jodhpur' }].every((f) => de166.branchFor(f) === 1078));
+    check('...a Delhi state with a Rajasthan-sounding city stays Bijwasan', de166.branchFor({ state: 'Delhi', city: 'Jaipur' }) === 23 && de166.branchFor({ address: 'Rajouri Garden, New Delhi' }) === 23);
+    check('...the GSTIN gives the state when the register leaves it out', de166.stateFromGst('07ATLPK3731C1ZX') === 'Delhi' && de166.stateFromGst('08ABCDE1234F1Z5') === 'Rajasthan');
+    const acct166 = de166.buildAccount({ kind: 'customer', name: 'M/S FIVE STAR ENTERPRISES', phone: '919911001080', address: 'RZ F 334, RAJ NAGAR II, PALAM COLONY', city: 'PALAM COLONY', state: 'Delhi', pin: '110077' });
+    check('the portal gets the whole address — city, state and PIN on the end, none twice', acct166.address === 'RZ F 334, RAJ NAGAR II, PALAM COLONY, Delhi, 110077' && acct166.branchId === 23, acct166.address);
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

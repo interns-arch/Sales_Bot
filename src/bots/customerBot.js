@@ -9580,8 +9580,9 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     const choices = [];
     const lines = [];
     // Catalogue numbers with a space in them ("CT001 GREEN"): whole, never cut
-    // to their first word (8 Oct, live, Bhupendra).
-    const wholeNos = await parts.exactNumbers(requestedLines.map((l) => l && l.item).filter((x) => /[\s-]/.test(String(x || '').trim()))).catch(() => null);
+    // to their first word (8 Oct, live, Bhupendra). And typed without the
+    // catalogue's spaces ("PVA30480GREEN" = "PV A30 480 GREEN", 28 Oct).
+    const wholeNos = await parts.exactNumbers(requestedLines.map((l) => l && l.item).filter((x) => /\d/.test(String(x || '')))).catch(() => null);
     for (const l of requestedLines) {
       const wholeNo = wholeNos && wholeNos.get(String((l && l.item) || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
       if (wholeNo) {

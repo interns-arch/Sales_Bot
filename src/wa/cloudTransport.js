@@ -262,8 +262,10 @@ class CloudTransport {
     caption = clean(caption);
     // A SensiBot group chat (integrations/sensibot): posted there instead.
     // A Whapi group chat (integrations/whapi) — before SensiBot, which knows the same group ids.
+    // THE FILE ITSELF, in a Whapi group (founder, 28 Oct: "in group bot send
+    // all the pdf image which he sending … in one o one msg").
     const wag = require('../integrations/whapi').groupOf(chatId);
-    if (wag) return require('../integrations/whapi').reply(wag, caption || null);
+    if (wag) return require('../integrations/whapi').sendFile(wag, buffer, mime, filename, caption, 'document');
     const sbg = require('../integrations/sensibot').groupOf(chatId);
     if (sbg) return require('../integrations/sensibot').reply(sbg, caption || null);
     const to = String(chatId || '').split('@')[0];
@@ -310,7 +312,7 @@ class CloudTransport {
     // A SensiBot group chat (integrations/sensibot): posted there instead.
     // A Whapi group chat (integrations/whapi) — before SensiBot, which knows the same group ids.
     const wag = require('../integrations/whapi').groupOf(chatId);
-    if (wag) return require('../integrations/whapi').reply(wag, caption || null);
+    if (wag) return require('../integrations/whapi').sendFile(wag, buffer, mime, null, caption, kind || 'image');
     const sbg = require('../integrations/sensibot').groupOf(chatId);
     if (sbg) return require('../integrations/sensibot').reply(sbg, caption || null);
     const to = String(chatId || '').split('@')[0];

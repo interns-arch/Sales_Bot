@@ -196,6 +196,38 @@ async function inviteLink(group) {
   if (!res.ok || !code) throw new Error('no invite link (HTTP ' + res.status + '): ' + JSON.stringify(data).slice(0, 160));
   return 'https://chat.whatsapp.com/' + code;
 }
+// A FILE TO THE GROUP — the PDF, the photo, the voice note itself, not just its
+// caption. Sent inline as a data URL. -> the message id, or null; never throws.
+async function sendFile(group, buffer, mime, filename, caption, kind = 'document') {
+  const s = settings();
+  const to = String(group || '').replace(/\D/g, '');
+  if (!s.token || !to || !buffer) return caption ? reply(group, caption) : null;
+  const type = kind === 'image' ? 'image' : kind === 'audio' ? 'audio' : kind === 'video' ? 'video' : 'document';
+  const m = String(mime || 'application/octet-stream').split(';')[0];
+  const name = filename ? `;name=${encodeURIComponent(String(filename))}` : '';
+  const body = { to: to + '@g.us', media: `data:${m}${name};base64,${Buffer.from(buffer).toString('base64')}` };
+  if (caption && type !== 'audio') body.caption = String(caption).slice(0, 1000);
+  if (type === 'document' && filename) body.filename = String(filename);
+  try {
+    const res = await fetch(`${s.url}/messages/${type}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + s.token },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(60000),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.sent === false) {
+      store.log('whapi', `${type} to group ${to} refused (HTTP ${res.status}): ${JSON.stringify(data).slice(0, 200)}`);
+      return caption ? reply(group, caption) : null; // the words at least
+    }
+    store.log('whapi', `${type} posted to group ${to}: ${filename || m} (${Math.round(buffer.length / 1024)} KB)`);
+    return (data.message && data.message.id) || 'wag-' + Date.now();
+  } catch (e) {
+    store.log('whapi', `${type} to group ${to} failed: ` + String((e && e.message) || e).slice(0, 120));
+    return caption ? reply(group, caption) : null;
+  }
+}
+
 // A text to one number from the group number (when the sales number cannot reach them).
 async function sendDirect(phone, text) {
   const s = settings();
@@ -210,4 +242,4 @@ async function sendDirect(phone, text) {
   return (data.message && data.message.id) || true;
 }
 
-module.exports = { enabled, answers, keyOk, groupOf, postToGroup, reply, fetchMedia, messagesOf, start, ensureBaseline, createGroup, inviteLink, sendDirect, _settings: settings };
+module.exports = { enabled, answers, keyOk, groupOf, postToGroup, reply, fetchMedia, messagesOf, start, ensureBaseline, createGroup, inviteLink, sendDirect, sendFile, _settings: settings };

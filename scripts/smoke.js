@@ -12339,6 +12339,13 @@ async function main() {
       const ct = new (CT.CloudTransport || CT)('customer', 'test');
       const id169 = await ct.sendToChat('wag-120363412589393678@whapi', 'Ji, 16510M65L10 stock mein hai.');
       check('a reply to the group goes out through Whapi, to the group, not SensiBot', id169 === 'wamid.wh1' && posted.length === 1 && /gate\.whapi\.cloud\/messages\/text/.test(posted[0].url) && /120363412589393678@g\.us/.test(posted[0].body) && !/sensibot/.test(posted[0].url), JSON.stringify(posted));
+      posted.length = 0;
+      await ct.sendDocument('wag-120363412589393678@whapi', Buffer.from('%PDF-1.4 test'), 'Draft SO - Demo.pdf', 'application/pdf', 'Draft SO - Demo');
+      await ct.sendImage('wag-120363412589393678@whapi', Buffer.from('jpegbytes'), 'image/jpeg', 'Pay here');
+      const doc169 = JSON.parse(posted[0].body);
+      const img169 = JSON.parse(posted[1].body);
+      check('a PDF to the group goes as the file itself, named, with its caption', /messages\/document$/.test(posted[0].url) && /^data:application\/pdf;name=Draft%20SO%20-%20Demo\.pdf;base64,/.test(doc169.media) && doc169.filename === 'Draft SO - Demo.pdf' && doc169.caption === 'Draft SO - Demo', JSON.stringify(posted[0]).slice(0, 300));
+      check('...and a photo as the photo', /messages\/image$/.test(posted[1].url) && /^data:image\/jpeg;base64,/.test(img169.media) && img169.caption === 'Pay here');
     } finally {
       global.fetch = realFetch;
       for (const [k, v] of Object.entries({ WHAPI_TOKEN: envWas.t, WHAPI_GROUP_ID: envWas.g, WHAPI_WEBHOOK_KEY: envWas.k, SENSIBOT_GROUP_ID: envWas.sg })) {

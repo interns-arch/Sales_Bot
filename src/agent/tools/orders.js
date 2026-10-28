@@ -352,7 +352,7 @@ async function finishLate(bot, chatId, order, res, err, startedAt) {
 // limit or any loss billing or any type of msg if their is stucked"). Money
 // due: the order is held for it and the QR sent — the gentle reminder.
 // Nothing due: a final check, and nothing more.
-async function customerStuck(bot, order, ctxNow) {
+async function customerStuck(bot, order, ctxNow, blockedBecause = []) {
   const hold = bot && bot.holdForPayment && ctxNow.customer && ctxNow.customer.buyerId ? await bot.holdForPayment(order, ctxNow.customer, { force: true }).catch(() => null) : null;
   if (hold && hold.due) {
     return JSON.stringify({
@@ -364,7 +364,16 @@ async function customerStuck(bot, order, ctxNow) {
       why: 'Their previous balance is not settled. Give them a GENTLE, warm reminder in their language - thank them for the order first, then say politely that ' + ('Rs.' + hold.due) + ' from earlier is still pending on their account, and that the new order is kept ready and goes ahead the moment the payment is received' + (hold.qrSent ? '; the payment QR has been sent to them just now' : '; our team will share how to pay') + '. NOTHING else — never the credit limit, credit days, the portal, loss or any other reason. When they say they have paid, call payment_done. It is NOT placed yet.',
     });
   }
-  return JSON.stringify({ placed: false, pendingFinalCheck: true, requestId: order.id, why: 'The order is received and goes through one final check by our team before it is placed; the order number comes as soon as it is placed. Thank them warmly and say exactly that. NEVER mention credit, limit, the portal, loss or any reason. It is NOT placed yet.' });
+  // NOTHING DUE, STILL HELD (founder, 28 Oct, live, "Test whapi 2": ORD-1464
+  // was refused by credit control and the chat heard "final check … order
+  // number in a minute" three times). Said plainly: NOT placed, and why.
+  return JSON.stringify({
+    placed: false,
+    notPlaced: true,
+    orderKept: true,
+    ...(blockedBecause.length ? { because: blockedBecause } : {}),
+    why: 'The order is NOT placed: their account is on hold for new orders right now. Say plainly, warmly, in their language and in one or two lines, that the order could not be placed yet' + (blockedBecause.length ? ' and why, in simple words from "because" (amounts as given)' : '') + ', that our team has been told, and that the cart is kept so it can be placed once the hold is cleared. NEVER say it is processing, being checked, or that a confirmation or order number is coming.',
+  });
 }
 
 const confirmOrder = tool(
@@ -594,8 +603,8 @@ const confirmOrder = tool(
       // A customer's own order: the due and its QR if credit control stopped it,
       // otherwise a final check — never the portal's words (founder, 15 Oct).
       if (!staff) {
-        if (/credit control/i.test(said)) return customerStuck(cfgC.bot, order, ctxNow);
-        return JSON.stringify({ placed: false, pendingFinalCheck: true, requestId: order.id, orderKept: true, why: 'The order is received and goes through one final check by our team before it is placed; the order number comes as soon as it is placed. Thank them warmly and say exactly that. NEVER mention the portal, credit, limit or any reason. It is NOT placed yet.' });
+        if (/credit control/i.test(said)) return customerStuck(cfgC.bot, order, ctxNow, blockedBecause);
+        return JSON.stringify({ placed: false, notPlaced: true, orderKept: true, why: 'The order is NOT placed: something on their account needs our team first, and our team has been told. Say that plainly and warmly in one or two lines, and that the cart is kept. NEVER say it is processing, being checked, or that a confirmation or order number is coming. No portal words.' });
       }
       return JSON.stringify({
         placed: false,

@@ -147,6 +147,24 @@ async function fetchMedia(media) {
   return { base64: buf.toString('base64'), mime, fileName: media.filename || media.file_name || '' };
 }
 
+// A group's own name, as WhatsApp shows it (for the dashboard), read once a day.
+const names = new Map();
+async function groupName(group) {
+  const g = String(group || '').replace(/\D/g, '');
+  const hit = names.get(g);
+  if (hit && Date.now() - hit.at < 24 * 60 * 60 * 1000) return hit.name;
+  const s = settings();
+  try {
+    const r = await fetch(`${s.url}/groups/${g}@g.us`, { headers: { Authorization: 'Bearer ' + s.token }, signal: AbortSignal.timeout(10000) });
+    const j = await r.json().catch(() => ({}));
+    const name = String(j.name || j.subject || '').trim();
+    if (name) names.set(g, { name, at: Date.now() });
+    return name || (hit && hit.name) || '';
+  } catch (_) {
+    return (hit && hit.name) || '';
+  }
+}
+
 // One Whapi webhook body -> the group messages in it the bot should answer:
 // [{ group, text, kind: 'image'|'document'|null, media, sender, senderName, id }].
 // Our own messages (from_me), other groups, 1:1 chats and anything without
@@ -242,4 +260,4 @@ async function sendDirect(phone, text) {
   return (data.message && data.message.id) || true;
 }
 
-module.exports = { enabled, answers, keyOk, groupOf, postToGroup, reply, fetchMedia, messagesOf, start, ensureBaseline, createGroup, inviteLink, sendDirect, sendFile, _settings: settings };
+module.exports = { enabled, answers, keyOk, groupOf, postToGroup, reply, fetchMedia, messagesOf, start, ensureBaseline, createGroup, inviteLink, sendDirect, sendFile, groupName, _settings: settings };

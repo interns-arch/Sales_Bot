@@ -567,6 +567,7 @@ function Bubble({ m }) {
           out ? cn('rounded-br-md bg-bubble-out', m.sender === 'admin' && 'ring-1 ring-wait/60') : 'rounded-bl-md border bg-bubble-in',
         )}
       >
+        {!out && m.group ? <GroupSender m={m} /> : null}
         {src && m.kind === 'photo' ? (
           <a href={src} target="_blank" rel="noreferrer"><img src={src} loading="lazy" alt="" className="mb-1.5 max-h-72 rounded-lg" /></a>
         ) : src && m.kind === 'voice' ? (
@@ -581,6 +582,23 @@ function Bubble({ m }) {
         </div>
       </div>
     </motion.div>
+  );
+}
+
+// WHO WROTE IT, IN A GROUP (founder, 28 Oct: "as it is in whatsapp chat with
+// who send which msg"): their name and number on top, in a colour that stays
+// theirs, and whether they are our staff or the customer.
+const SENDER_COLOURS = ['text-[#1f7aec]', 'text-[#d6336c]', 'text-[#0ca678]', 'text-[#e8590c]', 'text-[#7048e8]', 'text-[#0b7285]', 'text-[#c2255c]', 'text-[#5c940d]'];
+function GroupSender({ m }) {
+  const phone = String(m.phone || '');
+  const colour = SENDER_COLOURS[[...phone].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % SENDER_COLOURS.length];
+  const staff = m.senderRole && m.senderRole !== 'customer';
+  return (
+    <div className="mb-0.5 flex flex-wrap items-center gap-x-1.5 text-xs">
+      <span className={cn('font-semibold', colour)}>{m.senderName || m.sender || fmtPhone(phone)}</span>
+      <span className="text-[10px] text-muted-foreground">{fmtPhone(phone)}</span>
+      <span className={cn('rounded px-1 py-px text-[9px] font-medium', staff ? 'bg-info-bg text-info' : 'bg-muted text-muted-foreground')}>{staff ? m.senderRole : 'customer'}</span>
+    </div>
   );
 }
 

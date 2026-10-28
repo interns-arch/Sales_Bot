@@ -220,6 +220,7 @@ function start(bots) {
               const key = 'wag:' + w.group;
               const next = (chains.get(key) || Promise.resolve())
                 .then(async () => {
+                  m.chatName = (await whapi.groupName(w.group).catch(() => '')) || 'WhatsApp group';
                   if (w.kind) {
                     const f = await whapi.fetchMedia(w.media);
                     Object.assign(m, { mediaBase64: f.base64, mediaMime: f.mime, fileName: w.kind === 'document' ? f.fileName : '' });

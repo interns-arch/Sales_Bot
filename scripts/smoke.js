@@ -12325,6 +12325,18 @@ async function main() {
         delete store.load().groupCustomers;
       }
     }
+    {
+      // [172] A group on the dashboard is one chat, each message with who wrote it.
+      const cl = require('../src/core/chatLog');
+      const G172 = 'wag-120363000000000172@whapi';
+      cl.incoming('customer', { from: '919811110172', chatId: G172, chatName: 'Demo X Cartrends', isGroup: true, whapiGroup: '120363000000000172', profileName: 'Ravi', body: 'ARVM001605 2' });
+      cl.incoming('customer', { from: '919217030415', chatId: G172, chatName: 'Demo X Cartrends', isGroup: true, whapiGroup: '120363000000000172', profileName: 'Ronak', body: 'order punch karo' });
+      cl.outgoing('customer', G172, 'Cart: ARVM001605 × 2');
+      const rows172 = cl.chats({ limit: 500 }).filter((c) => String(c.key).includes('120363000000000172'));
+      const msgs172 = cl.messages(G172);
+      check('group on the dashboard: one chat for the group, not one per sender', rows172.length === 1 && rows172[0].key === G172 && rows172[0].count === 3, JSON.stringify(rows172));
+      check('...each message says who wrote it', msgs172.filter((e) => e.dir === 'in').map((e) => e.sender).join(',') === 'Ravi,Ronak' && msgs172[0].phone === '919811110172');
+    }
     const route169 = require('../src/pipeline/route');
     const gm169 = { isGroup: true, whapiGroup: '120363412589393678', chatId: 'wag-120363412589393678@whapi', from: '919811111111' };
     check('...a member of a Whapi group is answered as themselves (their number), in the group', route169.forBot(gm169) && require('../src/core/groupChat').groupOf(require('../src/core/groupChat').memberKey(gm169.chatId, gm169.from)) === gm169.chatId);

@@ -736,6 +736,7 @@ function start(bots) {
     res.json({
       chats: rows.map((c) => {
         const tk = held.get(takeover().key(c.chatId || c.phone));
+        if (c.group) return { ...c, role: 'group', name: c.name && c.name !== 'WhatsApp group' ? c.name : 'WhatsApp group ' + String(c.chatId || '').replace(/\D/g, '').slice(-6), ...(tk ? { takeover: tk.on, pending: tk.pending.length } : {}) };
         return { ...c, role: roleOf(c.phone), name: ((config.creation && config.creation.team) || {})[store.normPhone(c.phone)] || c.name || knownName(c.phone), ...(tk ? { takeover: tk.on, pending: tk.pending.length } : {}) };
       }),
     });
@@ -746,7 +747,9 @@ function start(bots) {
       id,
       role: roleOf(id),
       name: knownName(id),
-      messages: chatLog.messages(id, { limit: Number(req.query.limit) || 400 }),
+      // In a group: who wrote each message, as on WhatsApp — their name, and
+      // whether they are our staff or the customer.
+      messages: chatLog.messages(id, { limit: Number(req.query.limit) || 400 }).map((e) => (e.group && e.dir === 'in' ? { ...e, senderRole: roleOf(e.phone), senderName: e.sender || knownName(e.phone) || '' } : e)),
       takeover: takeover().view(id),
     });
   });

@@ -115,7 +115,10 @@ function incoming(bot, m) {
     chatId: String(m.chatId || m.from || ''),
     phone: digits(m.from),
     name: clean(m.chatName || ''),
-    group: Boolean(m.isGroup),
+    group: Boolean(m.isGroup || m.whapiGroup || m.sensibotGroup),
+    // WHO IN THE GROUP WROTE IT (founder, 28 Oct: the group on the dashboard
+    // "as it is in whatsapp chat with who send which msg").
+    ...(m.isGroup || m.whapiGroup ? { sender: clean(m.profileName || '') || undefined } : {}),
     kind: kindOf(m),
     // NOT KEPT BY DEFAULT (founder, 6 Oct: "store only customer shop photo,
     // chaque photo, payment screenshot, credit note voice note and there
@@ -235,8 +238,11 @@ function tail(bytes = TAIL_BYTES) {
   });
 }
 
+// A group is ONE chat, whoever in it wrote (its id, never the sender's number).
 function keyOf(e) {
-  return e.phone || e.chatId || '';
+  const c = String(e.chatId || '');
+  if (e.group || /@g\.us|@whapi|@sensibot/.test(c)) return c.replace(/~\d+$/, '');
+  return e.phone || c || '';
 }
 
 // One row per conversation, newest first.

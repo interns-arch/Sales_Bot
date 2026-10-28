@@ -348,6 +348,7 @@ const HANDOVER_SAYS = {
   'nothing pending': 'Back with the bot — nothing was waiting for a reply.',
   acknowledgment: 'Back with the bot — the last message was only a thanks, so no reply was sent.',
   answered: 'Back with the bot — it answered the customer’s last message.',
+  "answered after the admin's promise": 'Back with the bot — you had said you would check, so it checked and answered the customer.',
   'still taken over': 'Taken over again while the bot was replying — its reply was not sent.',
   failed: 'Back with the bot — but it could not answer the last message; please check the chat.',
   'already with the bot': 'Already with the bot.',

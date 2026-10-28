@@ -12071,6 +12071,7 @@ async function main() {
     const admin167 = (chatId, text) => tk.asAdmin('Prateek', async () => {
       const id = await tr.sendToChat(chatId, text);
       conversation.record(chatId, 'admin', text, 'Prateek');
+      await new Promise((r) => setTimeout(r, 2)); // distinct timestamps
       return id;
     });
 
@@ -12185,6 +12186,33 @@ async function main() {
     check('a handover cut off by a restart is marked, not re-run', tk.view(A).resume.status === 'interrupted' && tk.view(A).pending.length === 1 && tk.active(A));
     check('the takeover itself survives (it is in state.json)', Boolean(store.load().takeover.chats[tk.key(A)].on));
     check('every toggle is in the audit with who did it', store.load().takeover.audit.filter((a) => a.by === 'Shubham').length >= 1);
+
+    // The admin only PROMISED (28 Oct, live, 917355374975: "68p Air filter
+    // hai" -> "yess sirrr", "check kar rha hu sir" -> handed back, silence).
+    tk._reset();
+    const ai167 = require('../src/core/ai');
+    const D = '919800000404@cloud';
+    const promise167 = (sys, user) => (/"open"/.test(sys) ? { open: /check kar|batata/i.test(user) } : { ackOnly: false });
+    ai167._setModel(promise167);
+    seen.length = 0;
+    out.length = 0;
+    tk.set(D, true, { by: 'Shubham' });
+    await say167(D, '68p Air filter hai');
+    await admin167(D, 'yess sirrr');
+    await admin167(D, 'check kar rha hu sir');
+    out.length = 0;
+    r167 = await tk.handBack(bot167, D, { by: 'Shubham' });
+    check('the admin only promised to check: the bot takes the question up at the handover', r167.result === "answered after the admin's promise" && seen.length === 1 && seen[0].body === '68p Air filter hai' && out.length === 1, JSON.stringify(r167));
+    check('...with the admin\'s promise in its context', /Admin \(Prateek\): check kar rha hu sir/.test(seen[0].context), seen[0].context);
+    seen.length = 0;
+    out.length = 0;
+    tk.set(D, true, { by: 'Shubham' });
+    await say167(D, 'Price?');
+    await admin167(D, 'Price ₹450 hai, stock mein hai.');
+    out.length = 0;
+    r167 = await tk.handBack(bot167, D, { by: 'Shubham' });
+    check('...but when the admin answered, nothing more is sent', r167.result === 'nothing pending' && seen.length === 0 && out.length === 0, JSON.stringify(r167));
+    ai167._setModel(null);
     tk._reset();
   }
   console.log(

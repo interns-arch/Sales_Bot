@@ -151,6 +151,9 @@ function noteOutgoing(chatId) {
   c.lastOutAt = now;
   if (ctx && (c.pending || []).length) {
     c.handled = { by: 'admin', admin: ctx.by, at: now, ids: c.pending.map((p) => p.id) };
+    // What the admin replied to, kept: a reply that only PROMISED ("check kar
+    // raha hoon") leaves it open, and the bot takes it up at the handover.
+    c.answered = { at: now, entries: c.pending.map((p) => ({ id: p.id, at: p.at, text: p.text, m: p.m })) };
     for (const p of c.pending) media.delete(p.id);
     c.pending = [];
   }
@@ -174,6 +177,7 @@ function set(chatId, on, { by, version } = {}) {
   if (on) {
     c.since = now;
     c.resume = null;
+    c.answered = null;
     // A message that came in before the takeover and was not answered yet
     // is the admin's to answer now.
     const li = lastIn.get(k);
@@ -226,6 +230,27 @@ async function isAckOnly(text) {
   return ackByList(t);
 }
 
+// DID THE ADMIN ANSWER IT, OR ONLY SAY THEY WOULD? (founder, 28 Oct, live,
+// 917355374975: "68p Air filter hai" — the admin wrote "yess sirrr", "check
+// kar rha hu sir" and handed back; the bot said nothing and the customer was
+// left waiting.) Read by the model; without one, taken as answered (silence
+// is the safe side).
+async function stillOpen(asked, adminLines) {
+  if (!adminLines.length) return false;
+  const ai = require('./ai');
+  if (!ai.modelAvailable() && !ai._stubbed()) return false;
+  try {
+    const r = await ai._model(
+      'A customer of a car-parts shop asked something on WhatsApp; a person at the shop then replied by hand. Return ONLY JSON {"open": true|false}. open is true when the replies did NOT give what was asked — they only acknowledged it or promised to check and come back ("yes sir", "check kar raha hoon", "batata hoon", "ek minute"). open is false when the replies answered it (gave the price, stock, availability, a date, said no, asked a question back).',
+      JSON.stringify({ customer: String(asked || '').slice(0, 400), shopReplies: adminLines.map((x) => String(x).slice(0, 300)) }),
+      { timeoutMs: 8000 },
+    );
+    return Boolean(r && r.open === true);
+  } catch (_) {
+    return false;
+  }
+}
+
 // HAND BACK TO THE BOT, and answer what is still unanswered — once.
 // -> { ok, result: 'nothing pending' | 'acknowledgment' | 'answered' | 'still taken over' | 'already running' | 'failed', state }
 async function handBack(bot, chatId, { by, version } = {}) {
@@ -242,19 +267,40 @@ async function handBack(bot, chatId, { by, version } = {}) {
     audit('handover', k, by, { result });
     return { ok: true, result, state: view(k) };
   };
-  if (!before || !(c.pending || []).length) return done('nothing pending');
+  if (!before) return done('nothing pending');
+  if (!(c.pending || []).length) {
+    // Answered by the admin — or only promised? Then the bot keeps the promise.
+    const ans = c.answered && (c.answered.entries || []).length ? c.answered : null;
+    if (!ans) return done('nothing pending');
+    const last = ans.entries[ans.entries.length - 1];
+    const chat = (last.m && last.m.chatId) || k;
+    const adminLines = require('./conversation')
+      .turns(chat)
+      .filter((t) => t.role === 'admin' && t.at >= last.at)
+      .map((t) => t.text);
+    if (!(await stillOpen(last.text, adminLines))) return done('nothing pending');
+    c.answered = null;
+    // Everything up to now goes in its catch-up — the admin's promise included.
+    return resume(bot, k, c, last, Date.now(), done, handoverId, 'answered after the admin\'s promise');
+  }
   const latest = c.pending[c.pending.length - 1];
   if (await isAckOnly(latest.text)) {
     c.handled = { by: 'ack', at: Date.now(), ids: c.pending.map((p) => p.id) };
     c.pending = [];
     return done('acknowledgment');
   }
+  return resume(bot, k, c, latest, latest.at, done, handoverId, 'answered');
+}
+
+// The bot's own handleMessage on one message, once. `upTo`: where its
+// catch-up stops (the message's own time, or now to take in what came after).
+async function resume(bot, k, c, entry, upTo, done, handoverId, result) {
   if (c.resume && c.resume.status === 'processing') return { ok: true, result: 'already running', state: view(k) };
-  c.resume = { id: handoverId, status: 'processing', at: Date.now(), messageId: latest.id };
+  c.resume = { id: handoverId, status: 'processing', at: Date.now(), messageId: entry.id };
   store.save();
-  const m = { ...(media.get(latest.id) || latest.m), _resumed: true, _heldAt: latest.at };
-  if (!m.chatId) m.chatId = latest.m.chatId || k;
-  if (!m.from) m.from = latest.m.from || k;
+  const m = { ...(media.get(entry.id) || entry.m), _resumed: true, _heldAt: upTo };
+  if (!m.chatId) m.chatId = (entry.m && entry.m.chatId) || k;
+  if (!m.from) m.from = (entry.m && entry.m.from) || k;
   try {
     await bot.handleMessage(m);
   } catch (e) {
@@ -264,11 +310,11 @@ async function handBack(bot, chatId, { by, version } = {}) {
   // Taken over again while it ran: what it wrote was blocked at the transport,
   // and the messages stay pending for the admin.
   if (c.on) return done('still taken over');
-  const ids = c.pending.map((p) => p.id);
+  const ids = (c.pending || []).map((p) => p.id);
   for (const id of ids) media.delete(id);
-  c.handled = { by: 'bot', at: Date.now(), ids };
+  c.handled = { by: 'bot', at: Date.now(), ids: ids.length ? ids : [entry.id] };
   c.pending = [];
-  return done('answered');
+  return done(result);
 }
 
 // A handover cut off by a restart is NOT run again by itself: its messages

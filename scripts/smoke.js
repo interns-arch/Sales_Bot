@@ -12271,6 +12271,28 @@ async function main() {
       delete store.load().whapi;
       process.env.WHAPI_GROUP_ID = was;
     }
+    {
+      // [170] A group is one customer; staff in it order for that customer
+      // (founder, 28 Oct).
+      const gcu = require('../src/core/groupCustomer');
+      const so170 = require('../src/core/salesOrder');
+      const G = 'wag-120363412589393678@whapi';
+      delete store.load().groupCustomers;
+      check('group: no customer until one is linked', gcu.get(G) === null);
+      gcu.set(G, { found: true, buyerId: 8097, branchId: 23, name: 'ujjwal test 1' }, 'Roshan');
+      check('...linked once, kept in state.json, with who set it', gcu.get(G).buyerId === 8097 && store.load().groupCustomers[G].by === 'Roshan');
+      so170.activate(G, gcu.get(G));
+      check('...the staff in the group order for it without picking anyone', (so170.activeCustomer(G) || {}).buyerId === 8097);
+      const ai170 = require('../src/core/ai');
+      ai170._setModel((sys, user) => ({ forBot: /punch|16510|haan/i.test(JSON.parse(user).staffMessage) }));
+      check('...a staff instruction is for the bot; talk to the customer is not', (await gcu.forBot('57420M67L00 5 add karo aur order punch karo', '')) && !(await gcu.forBot('ok sir kal tak aa jayega', '')) && (await gcu.forBot('haan', 'Sahi hai? (haan / nahi)')));
+      ai170._setModel(null);
+      const route170 = require('../src/pipeline/route');
+      const adminNo = (require('../src/config').adminNumbers || [])[0];
+      if (adminNo) check('...an admin in a Whapi group is heard (not in other groups)', route170.forBot({ isGroup: true, whapiGroup: '120363412589393678', chatId: G, from: adminNo }) && !route170.forBot({ isGroup: true, chatId: '1203@g.us', groupId: '1203@g.us', from: adminNo }));
+      so170.clear(G);
+      delete store.load().groupCustomers;
+    }
     const route169 = require('../src/pipeline/route');
     const gm169 = { isGroup: true, whapiGroup: '120363412589393678', chatId: 'wag-120363412589393678@whapi', from: '919811111111' };
     check('...a member of a Whapi group is answered as themselves (their number), in the group', route169.forBot(gm169) && require('../src/core/groupChat').groupOf(require('../src/core/groupChat').memberKey(gm169.chatId, gm169.from)) === gm169.chatId);

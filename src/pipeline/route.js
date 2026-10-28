@@ -68,7 +68,9 @@ function forBot(m) {
   // helper) talk to the customer as humans — the bot must never read
   // their "Brake Pad - 5" as an order, and never take THEIR "yes" as the
   // customer's confirmation.
-  if (m.isGroup && isStaff(m.from)) return false;
+  // ...except in a Whapi group, where staff order for the group's customer
+  // and the bot reads whether a staff message is for it (core/groupCustomer).
+  if (m.isGroup && isStaff(m.from) && !m.whapiGroup) return false;
   return true;
 }
 

@@ -795,7 +795,27 @@ Order place karun?`);
     // the group's, shared with every other customer in it. The reply is still
     // posted in the group (core/groupChat). Staff in a group keep the group's
     // own chat, as before.
-    if (m.isGroup && !m.groupId && !this.isOperator(m)) {
+    // A WHAPI GROUP IS ONE CUSTOMER (core/groupCustomer, founder, 28 Oct): the
+    // customer, their POCs and our staff share the group's one conversation
+    // and cart. Staff are heard only when they write to the bot; the group's
+    // customer is linked by itself, or by a staff member naming them.
+    if (m.whapiGroup && !m._desk) {
+      const gc = require('../core/groupCustomer');
+      if (!gc.get(m.chatId) && salesOrder.activeCustomer(m.chatId)) gc.set(m.chatId, salesOrder.activeCustomer(m.chatId), 'staff');
+      if (this.isOperator(m)) {
+        const lastBot = [...conversation.turns(m.chatId)].reverse().find((x) => x.role === 'us');
+        if (!(await gc.forBot(m.body, lastBot && lastBot.text))) {
+          store.log(this.key, `${m.chatId}: staff ${m.from} talking in the group, not to the bot — no reply`);
+          conversation.record(m.chatId, 'admin', String(m.body || ''), m.profileName || m.from);
+          return true;
+        }
+        if (gc.get(m.chatId)) salesOrder.activate(m.chatId, gc.get(m.chatId));
+      } else if (!gc.get(m.chatId)) {
+        const who = await customers.resolve(m.from).catch(() => null);
+        if (who && who.found) gc.set(m.chatId, who, null);
+      }
+    }
+    if (m.isGroup && !m.groupId && !this.isOperator(m) && !m.whapiGroup) {
       m.groupId = m.chatId;
       m.chatId = require('../core/groupChat').memberKey(m.chatId, store.normPhone(m.from));
       require('../core/groupChat').noteName(m.chatId, m.profileName);
@@ -5532,7 +5552,9 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   // -> the reply's result when the agent answered (the caller returns it), or
   //    null when it could not run.
   async askAgent(m, text, reply, t, attachment) {
-    const who = await customers.resolve(m.from).catch(() => null);
+    // A Whapi group's own customer (core/groupCustomer), whoever in it wrote.
+    const groupCust = m.whapiGroup ? require('../core/groupCustomer').get(m.chatId) : null;
+    const who = groupCust || (await customers.resolve(m.from).catch(() => null));
     // In a group, replies are addressed by the name their account carries.
     if (m.groupId && who && who.found && who.name) require('../core/groupChat').noteName(m.chatId, who.name);
     // Their observed habits, ready for the agent's prompt (core/behavior).

@@ -1474,6 +1474,13 @@ async function choose(chatId, index) {
   sessions.set(chatId, { stage: 'active', customer, at: Date.now() });
   return { customer, items: s.items };
 }
+// A GROUP'S OWN CUSTOMER, made the one the staff in it order for (core/groupCustomer).
+function activate(chatId, customer) {
+  if (!chatId || !customer || !customer.buyerId) return;
+  const cur = activeCustomer(chatId);
+  if (cur && Number(cur.buyerId) === Number(customer.buyerId)) return;
+  sessions.set(chatId, { stage: 'active', customer: { ...customer }, at: Date.now() });
+}
 // The customer this salesman is ordering for right now, or null.
 function activeCustomer(chatId) {
   const s = session(chatId);
@@ -2741,6 +2748,7 @@ function askToOpen(m, what, key, t) {
 }
 
 module.exports = {
+  activate,
   orderAsked,
   customerCard,
   customerBrief,

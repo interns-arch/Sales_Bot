@@ -12293,6 +12293,38 @@ async function main() {
       so170.clear(G);
       delete store.load().groupCustomers;
     }
+    {
+      // [171] A new customer's WhatsApp group (founder, 28 Oct).
+      const cg = require('../src/core/customerGroup');
+      const answers171 = { name: 'M/S DEMO AUTO', phone: '919800001111', contactPhone: '9800002222', createdByPhone: '919217030413', createdByName: 'Rajeev' };
+      const members171 = cg.membersFor(answers171);
+      check('new customer group: customer, POC, Prateek Sir, Ronak and the agent who opened it', ['919800001111', '919800002222', '919999492550', '919217030415', '919217030413'].every((p) => members171.includes(p)) && members171.length === 5 && !members171.includes('919217030421'), JSON.stringify(members171));
+      check('...named "<Firm> X Cartrends"', cg.nameFor('M/S DEMO AUTO') === 'M/S DEMO AUTO X Cartrends');
+      const realF171 = global.fetch;
+      const calls171 = [];
+      global.fetch = async (url, opts) => {
+        const u = String(url);
+        calls171.push({ u, body: opts && opts.body });
+        if (/\/groups$/.test(u)) return { ok: true, status: 200, json: async () => ({ group_id: '120363000000000171@g.us' }) };
+        if (/\/invite$/.test(u)) return { ok: true, status: 200, json: async () => ({ invite_code: 'INV171' }) };
+        return { ok: true, status: 200, json: async () => ({ sent: true, message: { id: 'wh' } }) };
+      };
+      const sales171 = [];
+      const bot171 = { transport: { async sendText(to, text) { if (String(to).endsWith('800001111')) throw new Error('outside 24h'); sales171.push({ to, text }); return 'id'; } } };
+      try {
+        delete store.load().customerGroups;
+        const g171 = await cg.create(bot171, { accountId: 99171, firm: 'M/S DEMO AUTO', answers: answers171, branchId: 23 });
+        check('...the group is made with all of them, and its link sent to each', g171.groupId === '120363000000000171' && g171.link === 'https://chat.whatsapp.com/INV171' && g171.sentTo.length === 5 && !g171.failed.length, JSON.stringify(g171));
+        check('...on the sales number, else from the group number', sales171.length === 4 && calls171.some((c) => /messages\/text/.test(c.u) && /800001111/.test(c.body)) && /chat\.whatsapp\.com\/INV171/.test(sales171[0].text));
+        check('...and the group IS that customer from its first message', (require('../src/core/groupCustomer').get('wag-120363000000000171@whapi') || {}).buyerId === 99171);
+        const again171 = await cg.create(bot171, { accountId: 99171, firm: 'M/S DEMO AUTO', answers: answers171 });
+        check('...never a second group for the same account', again171.skipped === 'already has a group' && calls171.filter((c) => /\/groups$/.test(c.u)).length === 1);
+      } finally {
+        global.fetch = realF171;
+        delete store.load().customerGroups;
+        delete store.load().groupCustomers;
+      }
+    }
     const route169 = require('../src/pipeline/route');
     const gm169 = { isGroup: true, whapiGroup: '120363412589393678', chatId: 'wag-120363412589393678@whapi', from: '919811111111' };
     check('...a member of a Whapi group is answered as themselves (their number), in the group', route169.forBot(gm169) && require('../src/core/groupChat').groupOf(require('../src/core/groupChat').memberKey(gm169.chatId, gm169.from)) === gm169.chatId);

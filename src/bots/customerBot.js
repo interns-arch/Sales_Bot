@@ -4867,6 +4867,21 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         // (dealerPortal.setAgentGroup): without the group it shows "Agent: —"
         // and is missing from the agent's reports.
         // Refused by the portal today: kept and tried again (core/agentGroups).
+        // ITS WHATSAPP GROUP (core/customerGroup, founder, 28 Oct): "<Firm> X
+        // Cartrends" with the customer, their POC and our staff, and the invite
+        // link to each. In the background — the account is open either way.
+        if (created) {
+          const firm = created.name || req.answers.name;
+          require('../core/customerGroup')
+            .create(this, { accountId: created.id, firm, answers: req.answers, branchId: want })
+            .then((g) => {
+              if (!g || g.skipped) return;
+              if (g.failed && !g.groupId) return this.tellAccountAgent(req, (tt) => tt(`⚠️ The WhatsApp group for ${firm} could not be made — please make it by hand.`, `⚠️ ${firm} ka WhatsApp group nahi ban paya — haath se bana dijiye.`));
+              const missed = (g.failed || []).length ? ` (${g.failed.length} number(s) could not be sent the link: ${g.failed.map((p) => '+' + p).join(', ')})` : '';
+              return this.tellAccountAgent(req, (tt) => tt(`👥 WhatsApp group *${g.name}* made — the invite link went to the customer, their POC and the staff${missed}.\n${g.link || ''}`, `👥 WhatsApp group *${g.name}* ban gaya — invite link customer, POC aur staff ko bhej diya${missed}.\n${g.link || ''}`));
+            })
+            .catch((e) => store.log(this.key, `${decision.requestId}: customer group: ${String((e && e.message) || e).slice(0, 100)}`));
+        }
         if (created && req.answers.createdByName && req.answers.createdByPhone)
           await require('../core/agentGroups')
             .assign(created.id, created.name, req.answers.createdByName, req.answers.createdByPhone)

@@ -169,4 +169,45 @@ function messagesOf(body) {
   return out;
 }
 
-module.exports = { enabled, answers, keyOk, groupOf, postToGroup, reply, fetchMedia, messagesOf, start, ensureBaseline, _settings: settings };
+// A NEW GROUP, made by the number itself (core/customerGroup): -> its digits.
+async function createGroup(subject, participants) {
+  const s = settings();
+  if (!s.token) throw new Error('Whapi is not set up');
+  const res = await fetch(`${s.url}/groups`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + s.token },
+    body: JSON.stringify({ subject: String(subject).slice(0, 100), participants: participants.map((p) => String(p).replace(/\D/g, '')) }),
+    signal: AbortSignal.timeout(30000),
+  });
+  const data = await res.json().catch(() => ({}));
+  const id = String(data.group_id || data.id || (data.group && data.group.id) || '').replace(/@g\.us$/, '').replace(/\D/g, '');
+  if (!res.ok || !id) throw new Error('group not made (HTTP ' + res.status + '): ' + JSON.stringify(data).slice(0, 160));
+  return id;
+}
+// -> "https://chat.whatsapp.com/…" for a group the number is admin of.
+async function inviteLink(group) {
+  const s = settings();
+  const res = await fetch(`${s.url}/groups/${encodeURIComponent(String(group).replace(/\D/g, '') + '@g.us')}/invite`, {
+    headers: { Authorization: 'Bearer ' + s.token },
+    signal: AbortSignal.timeout(20000),
+  });
+  const data = await res.json().catch(() => ({}));
+  const code = data.invite_code || data.code || data.invite || (data.link ? String(data.link).split('/').pop() : '');
+  if (!res.ok || !code) throw new Error('no invite link (HTTP ' + res.status + '): ' + JSON.stringify(data).slice(0, 160));
+  return 'https://chat.whatsapp.com/' + code;
+}
+// A text to one number from the group number (when the sales number cannot reach them).
+async function sendDirect(phone, text) {
+  const s = settings();
+  const res = await fetch(`${s.url}/messages/text`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + s.token },
+    body: JSON.stringify({ to: String(phone).replace(/\D/g, ''), body: String(text) }),
+    signal: AbortSignal.timeout(20000),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.sent === false) throw new Error('HTTP ' + res.status + ' ' + JSON.stringify(data).slice(0, 120));
+  return (data.message && data.message.id) || true;
+}
+
+module.exports = { enabled, answers, keyOk, groupOf, postToGroup, reply, fetchMedia, messagesOf, start, ensureBaseline, createGroup, inviteLink, sendDirect, _settings: settings };

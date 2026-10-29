@@ -367,6 +367,23 @@ async function poll(bot) {
         }
       }
       let made = order.lossPortal.lossOrder || (await portal.punchedAlready({ ...order, lines: parts.loss }, since).catch(() => null));
+      // AN ADVANCE ORDER ALREADY ON THE PORTAL FOR THIS ORDER, made before the
+      // request (founder, 29 Oct, live: ORD-1497-ADV approved at 17:55 while
+      // portal order 3080, remarks "… on WhatsApp (ORD-1497)", was made at
+      // 17:42 — too early for the time match, and the bot was about to book a
+      // second one). Found by its own order id in the remarks, never booked twice.
+      if (!made && order.advance) {
+        const ids = [order.id, order.advance.of].filter(Boolean);
+        const rows = await portal.recentOrders(pc.name || '', { limit: 10 }).catch(() => []);
+        const hit = (rows || []).find((r) => ids.some((id) => new RegExp('\\(' + id.replace(/[-]/g, '\\-') + '\\)').test(String(r.remarks || ''))) && !/cancel/i.test(String(r.status || '')));
+        if (hit) {
+          made = String(hit.order_id);
+          order.lossPortal.lossOrder = made;
+          order.lossPortal.restOrder = 'in ' + made;
+          store.save();
+          store.log('loss', `${order.id}: approved — advance order ${made} is already on the portal (remarks name ${ids.join(' / ')}), not booked again`);
+        }
+      }
       // AN ADVANCE ORDER MUST BE PUNCHED ONCE APPROVED (founder, 29 Oct). The
       // portal makes it from the request; when it has not (no order attached,
       // or none after half an hour), the bot books it itself, once.

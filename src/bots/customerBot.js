@@ -228,6 +228,8 @@ const payments = require('../core/payments');
 const lossBilling = require('../core/lossBilling');
 const advanceOrders = require('../core/advanceOrders');
 const etaAsk = require('../core/etaAsk');
+// The day whose loss-refused advance orders are sent again after a start (resendAdvanceLoss; founder, 29 Oct).
+const ADVANCE_LOSS_RESEND_DAY = '2026-10-29';
 const deliveryWatch = require('../core/deliveryWatch');
 // The car a customer last NAMED in words, for the half hour after. "Swift
 // Dzire bumper price", then "mera gaadi 2018 model hai, kaun sa rear bumper"
@@ -517,6 +519,8 @@ class CustomerBot {
     if (this.transport.onStatus) this.transport.onStatus((s) => require('../core/enquiries').onStatus(s));
     require('../core/enquiries').backfill();
     advanceOrders.backfillRefusals();
+    // Today's advance orders refused for loss billing, sent again the new way (once).
+    setTimeout(() => this.resendAdvanceLoss(ADVANCE_LOSS_RESEND_DAY).catch((e) => store.log(this.key, 'advance loss resend failed: ' + String((e && e.message) || e).slice(0, 120))), 2 * 60 * 1000).unref();
     require('../core/enquiries').start(this);
     // Discount rules waiting for the Super Admin on the portal: the agent is
     // told when one is approved (core/discountWatch).
@@ -9145,6 +9149,58 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       store.save();
     }
     return sent ? order : null;
+  }
+
+  // TODAY'S ADVANCE ORDERS THAT WENT IN LOSS BILLING, SENT AGAIN (founder,
+  // 29 Oct: "resend all the advance order of today which goes in loss
+  // billing"). Before advanceLoss they were refused and left to be booked by
+  // hand. Their ETA offer / purchase ETA still stands (a refused booking never
+  // closed it), so each is booked again the way a yes books it now: placed if
+  // the portal takes it, else its loss-approval request. Once per day given,
+  // after a start. -> how many were sent again
+  async resendAdvanceLoss(day) {
+    if (!day) return 0;
+    const st = store.load();
+    if ((st.advanceLossResent || []).includes(day)) return 0;
+    const ymd = (at) => new Date(at).toLocaleDateString('en-CA', { timeZone: config.tz || 'Asia/Kolkata' });
+    const refused = approvalLog
+      .between('2000-01-01', '2100-01-01')
+      .filter((e) => e.kind === 'advance' && e.event === 'booking failed' && /loss billing|LOSS_BILLING/i.test(String(e.detail || '')) && ymd(e.at) === day);
+    const ids = [...new Set(refused.map((e) => String(e.id)))];
+    st.advanceLossResent = [...(st.advanceLossResent || []), day];
+    store.save();
+    const done = [];
+    for (const id of ids) {
+      // Already sent the new way, booked, or answered since: nothing to do.
+      if (store.orders().some((o) => o.id === id + '-ADV')) continue;
+      let r = null;
+      const offerChat = [...advanceOrders._offers.entries()].find(([, o]) => o && o.orderId === id);
+      const ask = [...etaAsk._asks.entries()].find(([, a]) => a && a.orderId === id && a.stage === 'answered');
+      try {
+        if (offerChat) {
+          r = await this.etaOfferAnswered(offerChat[0], true);
+          done.push(`${id}: ${r.booked ? 'booked, advance order ' + r.orderNo : r.lossBilling ? 'sent for loss billing approval (' + r.lossOrderId + ')' : r.bookingFailed ? 'refused again — book by hand' : 'offer no longer open'}`);
+        } else if (ask) {
+          const rec = { ...ask[1], id: ask[0] };
+          r = await etaAsk.decide(this, rec.id, true);
+          if (r.bookingFailed && r.error && r.error.code === 'LOSS_BILLING_DETECTED') {
+            const etaDate = r.book.map((l) => l.etaDate).filter(Boolean).sort().pop() || null;
+            const loss = await this.advanceLoss({ orderId: rec.orderId, ctx: rec.ctx, lines: r.book, etaDate, actorUserId: rec.actorUserId, punchedBy: rec.punchedBy, customerName: rec.customerName, agentName: rec.agentName, agentChat: rec.agentChat, to: rec.customerChat || null }, r.error);
+            if (loss) etaAsk._asks.delete(rec.id);
+            done.push(`${id} (${etaAsk.ref(rec)}): ${loss ? 'sent for loss billing approval (' + loss.id + ')' : 'refused again — book by hand'}`);
+          } else {
+            done.push(`${id} (${etaAsk.ref(rec)}): ${r.orderNo ? 'booked, advance order ' + r.orderNo : r.bookingFailed ? 'refused again (' + String(r.why || '').slice(0, 80) + ') — book by hand' : 'no longer open'}`);
+          }
+        } else {
+          done.push(`${id}: its ETA offer is no longer open — book by hand`);
+        }
+      } catch (e) {
+        done.push(`${id}: not sent again (${String((e && e.message) || e).slice(0, 80)})`);
+      }
+    }
+    store.log(this.key, `advance orders refused for loss billing on ${day}: ${ids.length} — ${done.join('; ') || 'none'}`);
+    if (ids.length) await this.toApprovers(`🔁 Advance orders refused for loss billing today (${day}), sent again:\n${done.map((x) => '• ' + x).join('\n')}`).catch(() => {});
+    return done.length;
   }
 
   async etaOfferAnswered(chatId, yes) {

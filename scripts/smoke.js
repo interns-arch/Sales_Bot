@@ -12478,6 +12478,29 @@ async function main() {
       const i175 = store.orders().findIndex((x) => x.id === 'ORD-175-ADV');
       if (i175 >= 0) store.orders().splice(i175, 1);
     }
+    // [176] Today's advance orders refused for loss billing before this, sent again (founder, 29 Oct).
+    console.log('\n[176] today\'s loss-refused advance orders sent again, once');
+    const cust176 = '919811000177@cloud';
+    const day176 = new Date().toLocaleDateString('en-CA', { timeZone: config.tz || 'Asia/Kolkata' });
+    require('../src/core/approvalLog').record({ kind: 'advance', id: 'ORD-177', event: 'booking failed', by: 'Fixture Agent', customer: 'Happening Fixture', detail: 'the price is below our cost (loss billing) — it needs the loss approval on the portal' });
+    adv175._offers.set(cust176, { id: 'ORD-177', orderId: 'ORD-177', ctx: { buyerId: 1760, name: 'Happening Fixture' }, customerName: 'Happening Fixture', lines: [{ partNo: '11610M55RB0', qty: 5, price: 210, etaDate: '2026-11-05' }], etaDate: '2026-11-05', askedAt: Date.now(), agentChat: agent175, agentName: 'Fixture Agent', to: cust176 });
+    Object.assign(portal, { advanceOrder: async () => { throw Object.assign(new Error('HTTP 400 LOSS_BILLING_DETECTED'), { code: 'LOSS_BILLING_DETECTED', body: { detail: { details: [{ part_no: '11610M55RB0', quantity: 5, sale_unit_price_gross: 210 }] } } }); }, requestLossApproval: async () => ({ request_id: 'REQ-176' }), identityFor: async () => ({ as: 'sales', userId: null }), creditControl: async () => ({ allowed: true }) });
+    pay175.creditRoom = async () => ({ ok: true });
+    customer.transport.outbox.length = 0;
+    store.load().advanceLossResent = []; // the start's own catch-up may have run already
+    try {
+      const n176 = await customer.resendAdvanceLoss(day176);
+      const o176 = store.orders().find((x) => x.id === 'ORD-177-ADV');
+      const said176 = customer.transport.outbox.map((x) => x.text || '').join(' | ');
+      check('a loss-refused advance order of today is sent for loss billing approval, and the Sales Heads get the list', n176 >= 1 && o176 && o176.status === 'lossPortal' && /sent again/.test(said176) && /ORD-177: sent for loss billing approval \(ORD-177-ADV\)/.test(said176), JSON.stringify({ n176, st: o176 && o176.status, said: said176.slice(0, 300) }));
+      check('...once only: a second start sends nothing', (await customer.resendAdvanceLoss(day176)) === 0);
+    } finally {
+      Object.assign(portal, { advanceOrder: saved175.adv, requestLossApproval: saved175.req, identityFor: saved175.id, creditControl: saved175.cc });
+      pay175.creditRoom = saved175.room;
+      adv175._offers.delete(cust176);
+      const i176 = store.orders().findIndex((x) => x.id === 'ORD-177-ADV');
+      if (i176 >= 0) store.orders().splice(i176, 1);
+    }
   }
   console.log(
     failures === 0

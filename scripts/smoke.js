@@ -12298,7 +12298,9 @@ async function main() {
       const cg = require('../src/core/customerGroup');
       const answers171 = { name: 'M/S DEMO AUTO', phone: '919800001111', contactPhone: '9800002222', createdByPhone: '919217030413', createdByName: 'Rajeev' };
       const members171 = cg.membersFor(answers171);
-      check('new customer group: customer, POC, Prateek Sir, Ronak and the agent who opened it', ['919800001111', '919800002222', '919999492550', '919217030415', '919217030413'].every((p) => members171.includes(p)) && members171.length === 5 && !members171.includes('919217030421'), JSON.stringify(members171));
+      // 29 Oct (founder): N.K. Jain, Arun Sir and the customer's agent; never Prateek Sir.
+      check('new customer group: customer, POC, N.K. Jain, Arun Sir and the agent who opened it — never Prateek Sir', ['919800001111', '919800002222', '919810238966', '919773900582', '919217030413'].every((p) => members171.includes(p)) && members171.length === 5 && !members171.includes('919217030421') && !members171.includes('919999492550'), JSON.stringify(members171));
+      check("...the customer's mapped agent comes in place of the one who opened it", cg.membersFor({ ...answers171, agentPhone: '919953943927' }).includes('919953943927') && !cg.membersFor({ ...answers171, agentPhone: '919953943927' }).includes('919217030413'));
       check('...named "<Firm> X Cartrends"', cg.nameFor('M/S DEMO AUTO') === 'M/S DEMO AUTO X Cartrends');
       const realF171 = global.fetch;
       const calls171 = [];

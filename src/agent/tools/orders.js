@@ -540,7 +540,20 @@ const confirmOrder = tool(
       // THE PORTAL IS DOWN (founder, 15 Oct): the order waits in the queue and
       // is placed by itself when the portal answers; the number comes here.
       if (e && e.portalDown) {
-        require('../../core/portalQueue').add({ kind: 'orderPunch', key: 'order:' + order.id, chatId: ctxNow.chatId, label: order.id, data: { orderId: order.id } });
+        const pq = require('../../core/portalQueue');
+        const item = { kind: 'orderPunch', key: 'order:' + order.id, chatId: ctxNow.chatId, label: order.id, data: { orderId: order.id } };
+        pq.add(item);
+        // THE CONFIRMATION IS SENT, NOT LEFT TO THE MODEL'S WORDING (founder,
+        // 29 Oct: "bot always send confirmation msg even dealer portal down"):
+        // a fixed message, by code, that the order is saved and the number
+        // follows. A customer never hears of the portal.
+        const staffChat = ctxNow.chatId ? require('../../core/salesOrder').isSalesPerson(String(ctxNow.chatId).split('@')[0]) : false;
+        const who = (order.portalCustomer && order.portalCustomer.name) || '';
+        const saved = staffChat
+          ? `⏳ ${order.id}${who ? ' — ' + who : ''}: order save ho gaya. Dealer Portal abhi jawab nahi de raha — portal wapas aate hi order khud place hoga aur order number (ya na hone ki wajah) yahin aayega. Dobara place mat kijiye.`
+          : `⏳ Aapka order save ho gaya hai. Thodi der mein place hoga — order number yahin bhej denge.`;
+        const told = bot && bot.transport && ctxNow.chatId ? await pq.say(bot, { ...item, important: true }, saved).catch(() => false) : false;
+        if (told) return JSON.stringify({ placed: false, queued: true, orderId: order.id, alreadyTold: true, note: 'They have ALREADY been sent the message that the order is saved and will be placed by itself, with its number (or the reason it could not be) to follow here. Say nothing more about this order: reply exactly (no reply). Do not place it again.' });
         return JSON.stringify({ placed: false, queued: true, orderId: order.id, why: 'The Dealer Portal is not answering right now. The order is saved and will be placed by itself as soon as the portal is back — the order number comes in this chat then. Say exactly that in one or two lines; never mention an error, a code or a server. Do not place it again.' });
       }
       // THE PORTAL'S OWN REASON, SAID AS IT IS (13 Oct, live: Friends Motors

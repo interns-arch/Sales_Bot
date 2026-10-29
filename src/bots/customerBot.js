@@ -642,13 +642,46 @@ Order place karun?`);
           order.status = 'confirmed';
           store.save();
           store.log('portal-queue', `${order.id}: already on the portal as order ${soNumber} — not punched again`);
-        } else {
-          const res = await orders.confirm(order); // the portal down again: stays queued
-          soNumber = res && res.soNumber;
         }
         const t = lang.for(item.chatId);
         // A customer never hears of the portal (founder, 15 Oct).
         const staffChat = salesOrder.isSalesPerson(String(item.chatId).split('@')[0]);
+        if (!soNumber) {
+          try {
+            const res = await orders.confirm(order);
+            soNumber = res && res.soNumber;
+          } catch (e) {
+            if (e && e.portalDown) throw e; // the portal down again: stays queued
+            // THE PORTAL ANSWERED AND SAID NO (founder, 29 Oct: "when it
+            // restart bot send confirmation or rejection message"): its own
+            // reason, in plain words — loss billing goes the loss way, as on a
+            // first punch. Nothing is placed; the cart is kept.
+            const who = (order.portalCustomer && order.portalCustomer.name) || '';
+            if (e && e.code === 'LOSS_BILLING_DETECTED') {
+              const loss = require('../core/lossPortal').lossFromRefusal(order, e);
+              if (loss) order.lossDetail = { lines: loss.lines.map(({ raw, ...x }) => x), total: loss.total };
+              const lp = await require('../core/lossPortal').submit(bot, order, { loss, refusal: e }).catch(() => ({ sent: false }));
+              if (lp.sent) {
+                const said = bot.lossSaid ? bot.lossSaid(order, t) : null;
+                return pq.say(bot, item, said || `${order.id}${who ? ' (' + who + ')' : ''}: loss billing approval ke liye bhej diya — approve hote hi order number yahin aayega.`);
+              }
+            }
+            order.punchRefused = { at: new Date().toISOString(), why: 'portal: ' + require('../core/portalWhy').portalWhy(e).en, by: 'queue retry' };
+            store.save();
+            store.log('portal-queue', `${order.id}: the portal refused it on the retry — ${String((e && e.message) || e).slice(0, 160)}`);
+            const why = require('../core/portalWhy').portalWhy(e);
+            // A customer's own order: the admins hear why, the customer only that the team will call.
+            if (!staffChat) for (const p of require('../config').adminNumbers || []) await bot.transport.sendText(p, `⚠️ ${order.id}${who ? ' — ' + who : ''} (+${String(item.chatId).split('@')[0]}): the Dealer Portal is back but did not take this order — ${why.en}. The customer was told our team will call them.`).catch(() => null);
+            return pq.say(
+              bot,
+              item,
+              staffChat
+                ? t(`❌ ${order.id}${who ? ' — ' + who : ''}: the Dealer Portal is back, but it did not take the order — ${why.en}. Nothing is placed; the cart is kept. Fix it and say "place karo" to try again.`, `❌ ${order.id}${who ? ' — ' + who : ''}: Dealer Portal wapas aa gaya, par order nahi liya — ${why.hi}. Kuch place nahi hua, cart rakha hai. Theek karke dobara "place karo" bhejiye.`)
+                : `Aapka order abhi place nahi ho paya — hamari team aapse baat karegi. Cart rakha hai.`,
+              { important: true },
+            );
+          }
+        }
         if (!soNumber) {
           return pq.say(bot, item, staffChat ? t(`${order.id}: the Dealer Portal is back, but the order is not placed yet — the cart is kept; say "place karo" to try again.`, `${order.id}: Dealer Portal wapas aa gaya, par order abhi place nahi hua — cart rakha hai; dobara "place karo" bhejiye.`) : `Aapka order abhi place nahi ho paya — cart rakha hai. Dobara "order kar do" bhejiye.`);
         }

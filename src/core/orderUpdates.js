@@ -63,6 +63,24 @@ async function tellBill(bot, phone, b) {
   const esc = require('./escalation');
   try {
     if (esc.windowOpen && esc.windowOpen(phone)) return await sendBill(bot, phone, b);
+    // OUTSIDE THE WINDOW, THE PDF IN A TEMPLATE (founder, 29 Oct: "send invoice
+    // too"): BILL_TEMPLATE (default "invoice_pdf", a DOCUMENT header and the body
+    // "Your bill {{1}} for order {{2}} is attached."). Until Meta approves it the
+    // send fails and the old way follows: the notice now, the PDF when they write.
+    const tpl = String(process.env.BILL_TEMPLATE || 'invoice_pdf').trim();
+    if (tpl && bot.transport.sendDocumentTemplate) {
+      const pdf = await require('../integrations/dealerPortal').invoicePdf(b.so, { confirmedOnly: true }).catch(() => null);
+      if (pdf) {
+        try {
+          const title = ['Bill', b.invoiceNo, '- Order', b.so].filter(Boolean).join(' ').replace(/[\\/:*?"<>|]+/g, ' ');
+          await bot.transport.sendDocumentTemplate(phone, tpl, 'en', pdf, title + '.pdf', [b.invoiceNo || '-', String(b.so)]);
+          store.log('order-updates', `SO ${b.so}: bill ${b.invoiceNo || ''} sent to +${phone} in the ${tpl} template`);
+          return true;
+        } catch (e) {
+          store.log('order-updates', `SO ${b.so}: ${tpl} template not sent (${String((e && e.message) || e).slice(0, 100)}) — the notice instead`);
+        }
+      }
+    }
     const label = `Order ${b.so}${b.odoo ? ' · SO ' + b.odoo : ''}`;
     if (!bot.transport.sendTemplate) return false;
     await bot.transport.sendTemplate(phone, (process.env.ESCALATION_TEMPLATE || 'order_update').trim(), 'en', [

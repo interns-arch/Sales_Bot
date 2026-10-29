@@ -431,6 +431,24 @@ class CloudTransport {
   }
 
   // template send — business-initiated messages (24h window ke bahar) ke liye
+  // A TEMPLATE WITH A FILE ON TOP (founder, 29 Oct: "send invoice too" — a
+  // customer silent for over 24 hours can be sent only a template, and only a
+  // template with a DOCUMENT header carries a file). The PDF is uploaded as
+  // for sendDocument, then named in the header.
+  async sendDocumentTemplate(number, templateName, langCode, buffer, filename, bodyTexts) {
+    const form = new FormData();
+    form.append('messaging_product', 'whatsapp');
+    form.append('type', 'application/pdf');
+    form.append('file', new Blob([buffer], { type: 'application/pdf' }), filename);
+    const up = await fetch(`${GRAPH}/${config.cloud.phoneNumberId}/media`, { method: 'POST', headers: { Authorization: 'Bearer ' + config.cloud.token }, body: form });
+    const upData = await up.json().catch(() => ({}));
+    if (!up.ok || !upData.id) throw new Error('CloudAPI media upload: ' + ((upData.error && upData.error.message) || 'HTTP ' + up.status));
+    return this.sendTemplate(number, templateName, langCode, [
+      { type: 'header', parameters: [{ type: 'document', document: { id: upData.id, filename } }] },
+      ...(bodyTexts && bodyTexts.length ? [{ type: 'body', parameters: bodyTexts.map((t) => ({ type: 'text', text: String(t).slice(0, 900) })) }] : []),
+    ]);
+  }
+
   async sendTemplate(number, templateName, langCode, components) {
     const to = store.normPhone(number);
     const data = await this._post(`${config.cloud.phoneNumberId}/messages`, {

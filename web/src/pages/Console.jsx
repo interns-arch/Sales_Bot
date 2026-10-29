@@ -96,7 +96,7 @@ export default function Console() {
 }
 
 // ---------------------------------------------------------------- chats
-const roleVariant = (role) => (/admin/.test(role) ? 'bad' : /sales team|data entry|helper/.test(role) ? 'info' : 'secondary');
+const roleVariant = (role) => (/admin/.test(role) ? 'bad' : /customer group/.test(role) ? 'ok' : /sales team|data entry|helper/.test(role) ? 'info' : 'secondary');
 const initials = (s) => String(s || '?').replace(/^\+?\d[\d\s]*$/, '#').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
 const msgKey = (m, i) => m.id || m.wamid || `${m.at}|${m.dir}|${i}`;
 
@@ -125,7 +125,9 @@ function Chats() {
     return (chats || []).filter((c) => {
       if (who === 'customers' && c.role && c.role !== 'customer') return false;
       if (who === 'staff' && (!c.role || c.role === 'customer')) return false;
-      return !t || `${c.phone} ${c.name || ''} ${c.last || ''} ${c.role || ''}`.toLowerCase().includes(t);
+      // Groups with our staff and a customer in them (founder, 29 Oct).
+      if (who === 'customerGroups' && c.groupKind !== 'customer') return false;
+      return !t || `${c.phone} ${c.name || ''} ${c.last || ''} ${c.role || ''} ${c.groupCustomer || ''}`.toLowerCase().includes(t);
     });
   }, [chats, q, who]);
   const current = (chats || []).find((c) => c.key === openId) || null;
@@ -149,7 +151,7 @@ function Chats() {
           </div>
           {starting ? <NewChat onStarted={(key) => { setStarting(false); setOpenId(key); }} onClose={() => setStarting(false)} /> : null}
           <div className="flex gap-1">
-            {[['all', 'All'], ['customers', 'Customers'], ['staff', 'Staff']].map(([k, l]) => (
+            {[['all', 'All'], ['customers', 'Customers'], ['staff', 'Staff'], ['customerGroups', 'Customer groups']].map(([k, l]) => (
               <button key={k} onClick={() => setWho(k)} className={cn('rounded-md px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors', who === k ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent')}>{l}</button>
             ))}
             <span className="ml-auto self-center text-xs text-muted-foreground">{shown.length}</span>
@@ -179,6 +181,7 @@ function Chats() {
                   </div>
                   <div className="mt-1 flex items-center gap-1.5">
                     {c.role ? <Badge variant={roleVariant(c.role)} className="px-1.5 py-0 text-[10px]">{c.role}</Badge> : null}
+                    {c.groupCustomer ? <span className="truncate text-[10px] text-muted-foreground">{c.groupCustomer}</span> : null}
                     <span className="text-[10px] text-muted-foreground">{c.count} msg</span>
                   </div>
                 </div>

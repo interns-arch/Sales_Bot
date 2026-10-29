@@ -733,10 +733,25 @@ function start(bots) {
   app.get('/api/chats', (req, res) => {
     const rows = chatLog.chats({ limit: Number(req.query.limit) || 200 });
     const held = new Map(takeover().list().map((x) => [x.chat, x]));
+    // CUSTOMER GROUPS (founder, 29 Oct: "add category … of group where all
+    // staff and customer has"): a group linked to a customer's account, or one
+    // where both our staff and someone else have written.
+    const staffOf = (p) => require('../core/staffDirectory').whoIsSync(p).staff;
+    const groupKindOf = (c) => {
+      const link = require('../core/groupCustomer').get(c.chatId);
+      if (link && link.name) return { groupKind: 'customer', groupCustomer: link.name };
+      const senders = chatLog.messages(c.chatId, { limit: 80 }).filter((x) => x.dir === 'in' && x.phone);
+      const staff = senders.some((x) => staffOf(x.phone));
+      const others = senders.some((x) => !staffOf(x.phone));
+      return { groupKind: staff && others ? 'customer' : staff ? 'staff' : 'other', groupCustomer: null };
+    };
     res.json({
       chats: rows.map((c) => {
         const tk = held.get(takeover().key(c.chatId || c.phone));
-        if (c.group) return { ...c, role: 'group', name: c.name && c.name !== 'WhatsApp group' ? c.name : 'WhatsApp group ' + String(c.chatId || '').replace(/\D/g, '').slice(-6), ...(tk ? { takeover: tk.on, pending: tk.pending.length } : {}) };
+        if (c.group) {
+          const g = groupKindOf(c);
+          return { ...c, ...g, role: g.groupKind === 'customer' ? 'customer group' : 'group', name: c.name && c.name !== 'WhatsApp group' ? c.name : 'WhatsApp group ' + String(c.chatId || '').replace(/\D/g, '').slice(-6), ...(tk ? { takeover: tk.on, pending: tk.pending.length } : {}) };
+        }
         return { ...c, role: roleOf(c.phone), name: ((config.creation && config.creation.team) || {})[store.normPhone(c.phone)] || c.name || knownName(c.phone), ...(tk ? { takeover: tk.on, pending: tk.pending.length } : {}) };
       }),
     });

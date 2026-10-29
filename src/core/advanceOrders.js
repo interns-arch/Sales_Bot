@@ -139,6 +139,8 @@ async function offer(bot, { order, res, soNumber, to, customerName, agentChat = 
   const phone = String(to).split('@')[0];
   if (/^\d{10,15}$/.test(phone)) await escalation.ensureWindow(bot.transport, phone, `Parts on order for ${o.customerName || 'you'} — ETA ${pretty(etaDate)}`, soNumber || order.id).catch(() => {});
   const text = offerText(o, t);
+  // The draft first, then the question its "haan" answers (founder, 29 Oct).
+  await sendPdf(bot, to, { ref: order.id, customer: o.customerName, by: agentName, lines: eta, etaDate, draft: true });
   const id = await bot.transport.sendToChat(to, text);
   if (bot.recordOutgoing) bot.recordOutgoing(to, id, text);
   offers.set(to, o);
@@ -216,14 +218,16 @@ const bookedText = (o, so, t) =>
 
 // THE ADVANCE ORDER AS A PDF, to whoever is told it is booked (founder,
 // 29 Oct). Best effort: the booking stands without it. -> true when sent.
-async function sendPdf(bot, chatId, { orderNo, ref, customer, by, lines, etaDate } = {}) {
+// draft: the same parts BEFORE booking, sent with the "advance order?"
+// question (founder, 29 Oct: "make draft of advance order before punching").
+async function sendPdf(bot, chatId, { orderNo, ref, customer, by, lines, etaDate, draft = false } = {}) {
   const tr = bot && bot.transport;
   if (!tr || typeof tr.sendDocument !== 'function' || !chatId || !(lines || []).length) return false;
   try {
-    const buf = await require('./pdf').advanceOrderPdf({ orderNo, ref, customer, by, lines, etaDate });
-    const title = ['Advance Order', orderNo, customer].filter(Boolean).join(' - ').replace(/[\\/:*?"<>|]+/g, ' ');
+    const buf = await require('./pdf').advanceOrderPdf({ orderNo, ref, customer, by, lines, etaDate, draft });
+    const title = [draft ? 'Draft Advance Order' : 'Advance Order', orderNo, customer].filter(Boolean).join(' - ').replace(/[\\/:*?"<>|]+/g, ' ');
     await tr.sendDocument(chatId, buf, title + '.pdf', 'application/pdf', title);
-    store.log('advance', `${ref || orderNo}: advance order PDF sent to ${chatId}`);
+    store.log('advance', `${ref || orderNo}: ${draft ? 'draft ' : ''}advance order PDF sent to ${chatId}`);
     return true;
   } catch (e) {
     store.log('advance', `${ref || orderNo}: advance order PDF not sent to ${chatId}: ` + String((e && e.message) || e).slice(0, 100));

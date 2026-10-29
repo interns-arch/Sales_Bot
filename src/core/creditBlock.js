@@ -40,7 +40,12 @@ function explain(cc) {
   }
   if (reasons.some((r) => /SINGLE_ORDER/.test(r)) || cc.single_order_blocked) out.push('This one order is bigger than the account allows in a single order. A smaller order clears it.');
   if (reasons.some((r) => /CONFIG/.test(r)) || cc.configuration_blocked) out.push('The account is not set up for credit on the portal (configuration). The accounts team has to fix it.');
-  const known = /PDC_BEYOND|CREDIT_LIMIT|CREDIT_DAYS|OVERDUE|SINGLE_ORDER|CONFIG/;
+  // ADVANCE ONLY (founder, 29 Oct, ORD-1468 / ORD-1481): the customer pays
+  // before an order is placed; what is paid in advance does not cover it.
+  if (reasons.some((r) => /ADVANCE/.test(r)) || cc.advance_payment_blocked || (String(cc.credit_policy || '').toUpperCase() === 'ADVANCE_ONLY' && Number(cc.advance_shortfall) > 0)) {
+    out.push(`Advance-only account: advance paid ${rs(cc.advance_payment_amount)}, this order needs ${rs(cc.advance_shortfall)} more. An advance payment entered on the portal, or a smaller order, clears it.`);
+  }
+  const known = /PDC_BEYOND|CREDIT_LIMIT|CREDIT_DAYS|OVERDUE|SINGLE_ORDER|CONFIG|ADVANCE/;
   for (const r of reasons) if (!known.test(r)) out.push('Portal reason: ' + r.toLowerCase().replace(/_/g, ' ') + '.');
   return out;
 }

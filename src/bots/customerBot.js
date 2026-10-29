@@ -9026,6 +9026,11 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         const q = require('../core/etaConsent').text(rec, lang.for(order.chatId));
         const ask = async () => {
           try {
+            // THE DRAFT ADVANCE ORDER WITH THE QUESTION (founder, 29 Oct: "make
+            // draft of advance order before punching"): the parts, qty, rate
+            // and ETA as they would be booked; their "haan" books it.
+            const { lines: eta, etaDate } = await advanceOrders.withEta(lines).catch(() => ({ lines, etaDate: null }));
+            await advanceOrders.sendPdf(this, order.chatId, { ref: order.id, customer: (order.portalCustomer && order.portalCustomer.name) || null, by: order.requestedBy || null, lines: eta, etaDate, draft: true });
             const id = await this.transport.sendToChat(order.chatId, q);
             this.recordOutgoing(order.chatId, id, q);
             store.log(this.key, `${order.id}: asked ${order.chatId} whether to order ${lines.length} part(s) on ETA`);
@@ -9270,11 +9275,21 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
           return { bookingFailed: true, lossBilling: true, lossOrderId: loss.id, offer: o };
         }
       }
-      store.log(this.key, `${o.orderId}: advance order refused by the portal: ${why}`);
+      // THE PORTAL'S OWN REASON, IN PLAIN WORDS (founder, 29 Oct, live, ORD-1498,
+      // Shubham Singh / M/S BHAVNA SPARE PARTS: a Rs 39,391 advance order with
+      // Rs 36,081 of credit free was refused on the credit limit, and he heard
+      // only "portal ne nahi liya — Sales Head haath se book karenge").
+      const cc = (() => {
+        const d = e && e.body && (e.body.detail !== undefined ? e.body.detail : e.body);
+        return (d && (d.credit_control || d.creditControl)) || null;
+      })();
+      const plain = cc ? require('../core/creditBlock').explain(cc) : [];
+      const reason = plain.length ? plain.join(' ') : require('../core/portalWhy').portalWhy(e).en;
+      store.log(this.key, `${o.orderId}: advance order refused by the portal: ${why}${cc ? ' — credit: ' + JSON.stringify({ reasons: cc.block_reasons, policy: cc.credit_policy, limit: cc.credit_limit, free: cc.available_credit_after_pdc, order: cc.current_order_amount, advanceShort: cc.advance_shortfall }) : ''}`);
       // On the dashboard's Advance orders tab as refused (16 Oct: they were missing).
-      approvalLog.record({ kind: 'advance', id: o.orderId, event: 'booking failed', by: o.agentName || o.customerName || null, customer: o.customerName || null, detail: require('../core/portalWhy').portalWhy(e).en });
-      await this.toApprovers(`⚠️ Advance order for ${o.customerName || chatId} (${o.orderId}) — the customer accepted ETA ${advanceOrders.pretty(o.etaDate)}, but the portal refused it: ${require('../core/portalWhy').portalWhy(e).en}.\nParts:\n${o.lines.map((l) => `• ${l.partNo} × ${l.qty}`).join('\n')}\nPlease book it on the portal by hand.`).catch(() => {});
-      return { bookingFailed: true, offer: o };
+      approvalLog.record({ kind: 'advance', id: o.orderId, event: 'booking failed', by: o.agentName || o.customerName || null, customer: o.customerName || null, detail: reason });
+      await this.toApprovers(`⚠️ Advance order for ${o.customerName || chatId} (${o.orderId}) — the customer accepted ETA ${advanceOrders.pretty(o.etaDate)}, but the portal refused it: ${reason}\nParts:\n${o.lines.map((l) => `• ${l.partNo} × ${l.qty}`).join('\n')}\n${cc ? 'Nothing is booked until that is cleared.' : 'Please book it on the portal by hand.'}`).catch(() => {});
+      return { bookingFailed: true, offer: o, why: reason, credit: Boolean(cc) };
     }
     if (!done) return { none: true };
     await tellAgent(
@@ -9320,7 +9335,11 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       return reply(advanceOrders.bookedText(a.offer, a.orderNo, t));
     }
     if (a && a.lossBilling) return reply(t(`The advance order sells below our cost, so it has gone for loss billing approval (${a.lossOrderId}) — the parts follow in a separate message; the order number comes here once it is approved.`, `Advance order cost se kam pe hai, isliye loss billing approval ke liye bhej diya (${a.lossOrderId}) — parts alag message mein; approve hote hi order number yahin aayega.`));
-    if (a && a.bookingFailed) return reply(t('The portal did not take the advance order just now — the Sales Head has the parts and will book it by hand.', 'Portal ne abhi advance order nahi liya — Sales Head ko parts bhej diye hain, wo haath se book karenge.'));
+    // A customer never hears of the portal or its credit control (founder, 15 Oct).
+    if (a && a.bookingFailed && !salesOrder.isSalesPerson(m.from)) return reply(t('Your advance order could not be booked just now — our team will call you about it.', 'Aapka advance order abhi book nahi ho paya — hamari team aapse is baare mein baat karegi.'));
+    if (a && a.bookingFailed && a.credit)
+      return reply(t(`❌ Advance order not booked — the Dealer Portal refused it on credit control: ${a.why} Nothing is booked; the Sales Head has been told.`, `❌ Advance order book nahi hua — Dealer Portal ne credit control pe roka: ${a.why} Kuch book nahi hua; Sales Head ko bata diya hai.`));
+    if (a && a.bookingFailed) return reply(t(`The portal did not take the advance order just now${a.why ? ' (' + a.why + ')' : ''} — the Sales Head has the parts and will book it by hand.`, `Portal ne abhi advance order nahi liya${a.why ? ' (' + a.why + ')' : ''} — Sales Head ko parts bhej diye hain, wo haath se book karenge.`));
     return reply(
       a && a.viaPurchase
         ? t(`Sent to purchase (${etaAsk.ref(a.ask)}). Once the vendor confirms, you get each part's MRP and days here for your OK — the advance order is booked only after that.`, `Purchase ko bhej diya (${etaAsk.ref(a.ask)}). Vendor confirm karte hi har part ka MRP aur din yahin aayega, aapke OK ke baad hi advance order book hoga.`)

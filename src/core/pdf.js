@@ -159,10 +159,12 @@ async function draftSoPdf(d = {}) {
 // THE ADVANCE ORDER, AS PUNCHED (founder, 29 Oct: "when advance order punch i
 // need a pdf of item advance order punched"). d = { orderNo, ref, customer,
 // by, etaDate, lines: [{ partNo, item, qty, price, mrp, etaDate }] } —
-// price per piece incl. GST as the cart had it.
+// price per piece incl. GST as the cart had it. d.draft: the same, before it
+// is booked — sent with the "advance order?" question (founder, 29 Oct).
 async function advanceOrderPdf(d = {}) {
-  const doc = new PDFDocument({ size: 'A4', margin: 36, info: { Title: `Advance Order ${d.orderNo || ''} — ${d.customer || ''}` } });
-  heading(doc, 'ADVANCE ORDER', `Punched on the Dealer Portal · ${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}`);
+  const doc = new PDFDocument({ size: 'A4', margin: 36, info: { Title: `${d.draft ? 'Draft ' : ''}Advance Order ${d.orderNo || ''} — ${d.customer || ''}` } });
+  const now = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
+  heading(doc, d.draft ? 'DRAFT ADVANCE ORDER' : 'ADVANCE ORDER', d.draft ? `Not booked yet — for checking only · ${now}` : `Punched on the Dealer Portal · ${now}`);
   doc.font('Helvetica-Bold').fontSize(10).text(d.customer || 'Customer');
   doc.font('Helvetica').fontSize(9);
   const who = [d.orderNo ? 'Portal order no.: ' + d.orderNo : null, d.ref ? 'Our ref: ' + d.ref : null, d.by ? 'Order by: ' + d.by : null].filter(Boolean);
@@ -191,7 +193,7 @@ async function advanceOrderPdf(d = {}) {
   rows.push(Object.assign(['', '', 'Total', qty, '', total ? rs(total) : '', ''], { bold: true }));
   table(doc, cols, rows);
   doc.moveDown(1);
-  doc.font('Helvetica').fontSize(7).fillColor('#666').text('These parts are not in stock: they are booked in advance and sent when they arrive. The ETA is expected, not promised. Rates include GST; the final bill may round them.');
+  doc.font('Helvetica').fontSize(7).fillColor('#666').text(d.draft ? 'A draft made from the parts not in stock. Nothing is booked yet: the advance order is punched on the Dealer Portal only after it is confirmed on WhatsApp. The ETA is expected, not promised. Rates include GST; the final bill may round them.' : 'These parts are not in stock: they are booked in advance and sent when they arrive. The ETA is expected, not promised. Rates include GST; the final bill may round them.');
   return toBuffer(doc);
 }
 

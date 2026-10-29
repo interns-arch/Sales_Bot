@@ -222,6 +222,10 @@ async function settle(bot, rec, ph) {
   rec.stage = 'answered';
   asks.set(rec.id, rec);
   logEvent(rec, 'purchase answered', `${ref(rec)}: ${rec.lines.map((l) => `${l.partNo} ${l.available ? (l.days != null ? l.days + 'd' : '?') : 'NA'}`).join(', ')}`);
+  // THE DRAFT ADVANCE ORDER before the HAAN question (founder, 29 Oct): what
+  // HAAN would book — the parts a vendor has, at the quantity and date given.
+  const draftLines = avail.filter((l) => l.qty > 0).map((l) => ({ partNo: l.partNo, item: l.item, qty: l.qty, price: l.price, etaDate: l.etaDate }));
+  if (draftLines.length) await advanceOrders.sendPdf(bot, rec.agentChat, { ref: rec.orderId, customer: rec.customerName, by: rec.agentName, lines: draftLines, etaDate: draftLines.map((l) => l.etaDate).filter(Boolean).sort().pop() || null, draft: true });
   const id = await tell(bot, rec.agentChat, answerText(rec, t));
   rec.questionMsgId = id || null;
   asks.set(rec.id, rec);

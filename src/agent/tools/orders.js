@@ -190,6 +190,26 @@ const addToOrder = tool(
     // have just answered that very question (confirmed).
     if (!confirmed) {
       const doubts = await doubtsAbout(wanted, resolved).catch(() => []);
+      // A PART ALREADY IN THE CART, ASKED FOR AGAIN (founder, 29 Oct, live,
+      // ORD-1481, MUKUNDSIDDHI: "Motul CNg 50 pcs" at 07:33, the same message
+      // again at 09:21 — 50 more were added, 100 punched, the portal refused
+      // it on the advance). More, or the same order said again? They say.
+      const key = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const inCart = (draftFor(ctx, false) || {}).lines || [];
+      wanted.forEach((i, n) => {
+        const r = resolved[n] || {};
+        const have = inCart.find((l) => [key(l.partNo), key(l.item)].some((k) => k && (k === key(r.partNo) || k === key(i.partNumber))));
+        if (!have || doubts.some((d) => d.partNumber === i.partNumber)) return;
+        const had = Number(have.qty) || 0;
+        const more = Number(i.qty) || 0;
+        doubts.push({
+          partNumber: i.partNumber,
+          qty: more,
+          why: `already ${had} in the cart`,
+          ask: `${have.partNo || i.partNumber} pehle se cart mein ${had} hai — total ${had + more} karun, ya ${more} hi rakhun?`,
+          readings: [`add ${more} more — total ${had + more}: add_to_order with confirmed: true`, `the same order said again — keep ${more} in all: change_quantity to ${more}`],
+        });
+      });
       if (doubts.length) {
         store.log('agent', `${ctx.phone}: not added yet — ${doubts.map((d) => `${d.partNumber} x${d.qty} (${d.why})`).join(', ')}: asking`);
         return JSON.stringify({

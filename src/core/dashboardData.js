@@ -394,7 +394,7 @@ function advanceOrders(events) {
       customer: last.customer || offered.customer || null,
       offeredBy: first.by || null,
       offer: first.detail || null,
-      result: end ? end.detail || null : answered ? answered.detail || null : null,
+      result: lossState === 'booked' && advOrder ? `booked as order ${advOrder.soNumber || (advOrder.lossPortal && advOrder.lossPortal.lossOrder) || ''} after loss approval`.replace(/\s+/g, ' ') : end ? end.detail || null : answered ? answered.detail || null : null,
     });
   }
   return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));

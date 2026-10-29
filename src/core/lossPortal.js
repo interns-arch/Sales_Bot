@@ -289,9 +289,16 @@ async function sendAdvancePdf(bot, order, chatId, orderNo) {
   return require('./advanceOrders').sendPdf(bot, chatId, { orderNo, ref: a.of || order.id, customer: (order.portalCustomer || {}).name || null, by: order.requestedBy || null, lines: order.lines, etaDate: a.etaDate || null });
 }
 
+// The customer's own chat for an advance order: the one it was offered in,
+// else — an agent's order (founder, 29 Oct: ORD-1497 / ORD-1505, placed by
+// Shubham Maurya, booked with no word to Happening or Mohit Automobile) — the
+// account's own number, as for every agent order (bot.customerChatOf).
+const customerChatFor = (bot, order) => order.advance.customerChat || (bot && bot.customerChatOf ? bot.customerChatOf(order) : null);
+
 async function tellCustomerBooked(bot, order, orderNo) {
   const advanceOrders = require('./advanceOrders');
-  const chat = order.advance.customerChat;
+  const chat = customerChatFor(bot, order);
+  if (!chat) return;
   const o = { orderId: order.advance.of, customerName: (order.portalCustomer || {}).name || null, lines: order.lines, etaDate: order.advance.etaDate };
   await require('./escalation').ensureWindow(bot.transport, String(chat).split('@')[0], 'Advance order booked', o.customerName || 'Order').catch(() => {});
   const text = advanceOrders.bookedText(o, orderNo, require('./lang').for(chat));
@@ -447,7 +454,7 @@ async function poll(bot) {
         // An advance order: its PDF to the agent who placed it; the customer
         // hears it is booked (with the PDF) - never the loss.
         if (order.advance) await sendAdvancePdf(bot, order, order.chatId, order.soNumber).catch(() => {});
-        if (order.advance && order.advance.customerChat) await tellCustomerBooked(bot, order, order.soNumber).catch(() => {});
+        if (order.advance && customerChatFor(bot, order)) await tellCustomerBooked(bot, order, order.soNumber).catch(() => {});
         await tell(
           bot,
           order.chatId,

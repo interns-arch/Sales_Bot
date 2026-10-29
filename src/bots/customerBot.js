@@ -314,6 +314,11 @@ function isOurOwnMessageBack(chatId, body) {
     let back = 0;
     for (const w of theirSet) if (ourSet.has(w)) back++;
     const coversTheirs = back / theirSet.size;
+    // OUR WORDS WITH THEIRS ADDED is a message, not an echo (founder, 29 Oct,
+    // live, Shubham Maurya: our "ORD-1487: Dealer Portal wapas aa gaya …"
+    // pasted back with "Iska cart dikhao pahle" was dropped as an echo, and
+    // got no reply at all). Three words of their own make it theirs.
+    if (theirSet.size - back >= 3) continue;
     if (coversOurs >= ECHO_OVERLAP && coversTheirs >= ECHO_OVERLAP) return true;
   }
   return false;
@@ -654,6 +659,21 @@ Order place karun?`);
           try {
             const res = await orders.confirm(order);
             soNumber = res && res.soNumber;
+            // OUR OWN LOSS CHECK STOPPED IT (founder, 29 Oct, live, ORD-1487,
+            // Bhimra Motors: the retry found the line below cost and the agent
+            // heard "not placed — place karo again", with nothing sent for
+            // approval). It goes for loss approval exactly as on a first punch;
+            // the agent hears which parts, a customer only that it follows.
+            if (!soNumber && res && res.loss) {
+              await bot.requestOrderApproval(order, { loss: res.loss }).catch((e) => store.log('portal-queue', `${order.id}: loss approval not raised on the retry: ` + String((e && e.message) || e).slice(0, 120)));
+              store.log('portal-queue', `${order.id}: below cost on the retry — sent for loss approval (${order.status})`);
+              if (staffChat) {
+                if (order.lossNoticeAt) return null; // the "🔻 Loss billing" notice is on its way (tellAgentLoss)
+                const said = bot.lossSaid ? bot.lossSaid(order, t) : null;
+                return pq.say(bot, item, said || `${order.id}: cost se kam pe hai (loss billing) — approval ke liye bhej diya, approve hote hi order number yahin aayega.`);
+              }
+              return pq.say(bot, item, 'Aapka order ek aakhri check ke baad place hoga — order number yahin bhej denge.');
+            }
           } catch (e) {
             if (e && e.portalDown) throw e; // the portal down again: stays queued
             // THE PORTAL ANSWERED AND SAID NO (founder, 29 Oct: "when it

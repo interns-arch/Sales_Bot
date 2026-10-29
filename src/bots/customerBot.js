@@ -9055,6 +9055,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         await require('../core/escalation').ensureWindow(this.transport, String(customerChat).split('@')[0], 'Advance order booked', o.customerName || 'Order').catch(() => {});
         const id = await this.transport.sendToChat(customerChat, text);
         this.recordOutgoing(customerChat, id, text);
+        await advanceOrders.sendPdf(this, customerChat, { orderNo: r.orderNo, ref: order.id, customer: o.customerName, by: o.agentName, lines: o.lines, etaDate: o.etaDate });
       } catch (e) {
         store.log(this.key, `${order.id}: advance order booked, the customer not told: ` + String((e && e.message) || e).slice(0, 80));
       }
@@ -9134,7 +9135,10 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     if (!order) return reply(t(`${rec.orderId} is no longer here — please send the parts again.`, `${rec.orderId} ab nahi mila — parts dobara bhej dijiye.`));
     const a = await this.offerEta(order, rec.res, rec.so, { consented: true, customerChat: rec.customerChat });
     store.log(this.key, `${rec.orderId}: ETA order agreed by ${m.from} — ${a && a.booked ? 'advance order ' + a.orderNo : a && a.bookingFailed ? 'portal refused' : 'not booked'}`);
-    if (a && a.booked) return reply(advanceOrders.bookedText(a.offer, a.orderNo, t));
+    if (a && a.booked) {
+      this.afterReply(m.chatId, () => advanceOrders.sendPdf(this, m.chatId, { orderNo: a.orderNo, ref: rec.orderId, customer: a.offer.customerName, by: a.offer.agentName, lines: a.offer.lines, etaDate: a.offer.etaDate }));
+      return reply(advanceOrders.bookedText(a.offer, a.orderNo, t));
+    }
     if (a && a.bookingFailed) return reply(t('The portal did not take the advance order just now — the Sales Head has the parts and will book it by hand.', 'Portal ne abhi advance order nahi liya — Sales Head ko parts bhej diye hain, wo haath se book karenge.'));
     return reply(
       a && a.viaPurchase
@@ -9269,6 +9273,10 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     // The customer is told it is booked, on their own number — unless they
     // are the one who just said HAAN.
     r.customerTold = rec.customerChat && store.normPhone(String(rec.customerChat).split('@')[0]) !== store.normPhone(m.from) ? await etaAsk.tellCustomer(this, r) : false;
+    // The advance order as a PDF, to the agent and to the customer told (founder, 29 Oct).
+    const pdfOf = { orderNo: r.orderNo, ref: rec.orderId, customer: rec.customerName, by: rec.agentName, lines: r.book, etaDate: r.etaDate };
+    if (r.customerTold) await advanceOrders.sendPdf(this, rec.customerChat, pdfOf);
+    this.afterReply(m.chatId, () => advanceOrders.sendPdf(this, m.chatId, pdfOf));
     return reply(etaAsk.bookedText(r, t));
   }
 
@@ -9310,6 +9318,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     if (r.none) return false;
     if (r.declined) return reply(t('No problem — nothing has been booked. Just message us whenever you need them.', 'Koi baat nahi — kuch book nahi kiya. Jab zaroorat ho, bas message kar dijiye.'));
     if (r.bookingFailed) return reply(t('Thank you! Our team is booking these for you and will confirm shortly.', 'Shukriya! Hamari team inhe aapke liye book kar rahi hai, thodi der mein confirm karenge.'));
+    this.afterReply(m.chatId, () => advanceOrders.sendPdf(this, m.chatId, { orderNo: r.orderNo, ref: o.orderId, customer: o.customerName, by: o.agentName, lines: o.lines, etaDate: o.etaDate }));
     return reply(advanceOrders.bookedText(o, r.orderNo, t));
   }
 

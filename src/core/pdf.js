@@ -156,6 +156,45 @@ async function draftSoPdf(d = {}) {
   return toBuffer(doc);
 }
 
+// THE ADVANCE ORDER, AS PUNCHED (founder, 29 Oct: "when advance order punch i
+// need a pdf of item advance order punched"). d = { orderNo, ref, customer,
+// by, etaDate, lines: [{ partNo, item, qty, price, mrp, etaDate }] } —
+// price per piece incl. GST as the cart had it.
+async function advanceOrderPdf(d = {}) {
+  const doc = new PDFDocument({ size: 'A4', margin: 36, info: { Title: `Advance Order ${d.orderNo || ''} — ${d.customer || ''}` } });
+  heading(doc, 'ADVANCE ORDER', `Punched on the Dealer Portal · ${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}`);
+  doc.font('Helvetica-Bold').fontSize(10).text(d.customer || 'Customer');
+  doc.font('Helvetica').fontSize(9);
+  const who = [d.orderNo ? 'Portal order no.: ' + d.orderNo : null, d.ref ? 'Our ref: ' + d.ref : null, d.by ? 'Order by: ' + d.by : null].filter(Boolean);
+  if (who.length) doc.text(who.join('   ·   '));
+  if (d.etaDate) doc.text('Expected by: ' + dmy(d.etaDate));
+  doc.moveDown(0.5);
+  const cols = [
+    { label: '#', width: 22 },
+    { label: 'Part no.', width: 100 },
+    { label: 'Description', width: 165 },
+    { label: 'Qty', width: 35, align: 'right' },
+    { label: 'Rate (incl. GST)', width: 70, align: 'right' },
+    { label: 'Amount', width: 65, align: 'right' },
+    { label: 'ETA', width: 66 },
+  ];
+  let total = 0;
+  let qty = 0;
+  const rows = (d.lines || []).map((l, i) => {
+    const rate = Number(l.price) || null;
+    const amt = (rate || 0) * (Number(l.qty) || 0);
+    total += amt;
+    qty += Number(l.qty) || 0;
+    const name = l.item && l.item !== l.partNo ? String(l.item).split('|').filter((x) => !x.trim().startsWith('#')).slice(0, 3).join(' ').trim() : '';
+    return [i + 1, l.partNo || '', name, l.qty, rate ? rs(rate) : '', rate ? rs(amt) : '', l.etaDate ? dmy(l.etaDate) : ''];
+  });
+  rows.push(Object.assign(['', '', 'Total', qty, '', total ? rs(total) : '', ''], { bold: true }));
+  table(doc, cols, rows);
+  doc.moveDown(1);
+  doc.font('Helvetica').fontSize(7).fillColor('#666').text('These parts are not in stock: they are booked in advance and sent when they arrive. The ETA is expected, not promised. Rates include GST; the final bill may round them.');
+  return toBuffer(doc);
+}
+
 // The morning outstanding, every customer under their agent.
 // r = outstandingReport.build().
 async function outstandingPdf(r) {
@@ -298,4 +337,4 @@ async function reportPdf(r) {
   return toBuffer(doc);
 }
 
-module.exports = { ledgerPdf, reportPdf, outstandingPdf, draftSoPdf, rs };
+module.exports = { ledgerPdf, reportPdf, outstandingPdf, draftSoPdf, advanceOrderPdf, rs };

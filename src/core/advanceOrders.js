@@ -214,6 +214,23 @@ const bookedText = (o, so, t) =>
     `✅ Advance mein book ho gaya — order no. ${so}.\n${o.lines.map((l) => `• ${l.partNo} × ${l.qty}`).join('\n')}\n\n*${pretty(o.etaDate)}* tak aane ki ummeed hai. Aate hi aapko bhej denge. Shukriya!`,
   );
 
+// THE ADVANCE ORDER AS A PDF, to whoever is told it is booked (founder,
+// 29 Oct). Best effort: the booking stands without it. -> true when sent.
+async function sendPdf(bot, chatId, { orderNo, ref, customer, by, lines, etaDate } = {}) {
+  const tr = bot && bot.transport;
+  if (!tr || typeof tr.sendDocument !== 'function' || !chatId || !(lines || []).length) return false;
+  try {
+    const buf = await require('./pdf').advanceOrderPdf({ orderNo, ref, customer, by, lines, etaDate });
+    const title = ['Advance Order', orderNo, customer].filter(Boolean).join(' - ').replace(/[\\/:*?"<>|]+/g, ' ');
+    await tr.sendDocument(chatId, buf, title + '.pdf', 'application/pdf', title);
+    store.log('advance', `${ref || orderNo}: advance order PDF sent to ${chatId}`);
+    return true;
+  } catch (e) {
+    store.log('advance', `${ref || orderNo}: advance order PDF not sent to ${chatId}: ` + String((e && e.message) || e).slice(0, 100));
+    return false;
+  }
+}
+
 // THE PORTAL'S REFUSALS BEFORE THEY WERE RECORDED (16 Oct): read once from the
 // "⚠️ Advance order for … the portal refused it" messages the Sales Heads got,
 // so the dashboard's Advance orders tab shows them. -> how many.
@@ -249,4 +266,4 @@ function backfillRefusals() {
   return n;
 }
 
-module.exports = { offer, pending, readReply, accept, decline, notPunched, withEta, offerText, bookedText, pretty, backfillRefusals, YES, NO, _offers: offers };
+module.exports = { offer, pending, readReply, accept, decline, notPunched, withEta, offerText, bookedText, sendPdf, pretty, backfillRefusals, YES, NO, _offers: offers };

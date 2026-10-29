@@ -27,6 +27,7 @@ function settings() {
     key: String(process.env.WHAPI_WEBHOOK_KEY || '').trim(),
   };
 }
+const allGroups = () => String(process.env.WHAPI_GROUPS_ALL || 'true').trim().toLowerCase() !== 'false';
 const enabled = () => {
   const s = settings();
   return Boolean(s.token && (s.groups.length || s.newGroups));
@@ -82,9 +83,15 @@ function start() {
 }
 
 // The groups Whapi answers — SensiBot leaves these alone (wa/relayPoller).
+// EVERY GROUP THE NUMBER IS IN (founder, 29 Oct: "group bot must reply on all
+// existing group it already in with number +91 92170 30421"): the groups it
+// was already in too, not only the listed ones and the new ones. WHAPI_GROUPS_ALL=false
+// goes back to the list (and "new").
 function answers(group) {
-  if (!enabled()) return false;
+  if (!enabled() && !(settings().token && allGroups())) return false;
   const g = String(group || '').replace(/\D/g, '');
+  if (!g) return false;
+  if (allGroups()) return true;
   const s = settings();
   if (s.groups.includes(g)) return true;
   if (!s.newGroups) return false;

@@ -12238,6 +12238,8 @@ async function main() {
     process.env.WHAPI_GROUP_ID = '120363412589393678';
     process.env.WHAPI_WEBHOOK_KEY = 'k169';
     process.env.SENSIBOT_GROUP_ID = '120363412589393678';
+    const allWas169 = process.env.WHAPI_GROUPS_ALL;
+    process.env.WHAPI_GROUPS_ALL = 'false'; // the listed-groups rule first; every group below
     const whapi = require('../src/integrations/whapi');
     const body169 = {
       messages: [
@@ -12270,6 +12272,16 @@ async function main() {
       check('...a group it is added to later is answered; a named one always', whapi.answers('120363999999999999') && whapi.answers('120363412589393678'));
       delete store.load().whapi;
       process.env.WHAPI_GROUP_ID = was;
+    }
+    {
+      // EVERY GROUP THE NUMBER IS IN (founder, 29 Oct): the groups it was already in too.
+      delete process.env.WHAPI_GROUPS_ALL;
+      const all169 = whapi.messagesOf(body169);
+      check('every group: a group it was already in is answered too — still never our own message or a 1:1', all169.length === 3 && all169.some((x) => /another group/.test(x.text)) && !all169.some((x) => /our own|1:1/.test(x.text)) && whapi.answers('120363426275074403') && !whapi.answers(''), JSON.stringify(all169.map((x) => x.text)));
+      process.env.WHAPI_GROUPS_ALL = 'false';
+      check('...WHAPI_GROUPS_ALL=false goes back to the listed groups', !whapi.answers('120363426275074403') && whapi.answers('120363412589393678'));
+      if (allWas169 === undefined) delete process.env.WHAPI_GROUPS_ALL;
+      else process.env.WHAPI_GROUPS_ALL = allWas169;
     }
     {
       // [170] A group is one customer; staff in it order for that customer

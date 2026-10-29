@@ -563,6 +563,16 @@ const confirmOrder = tool(
         const pq = require('../../core/portalQueue');
         const item = { kind: 'orderPunch', key: 'order:' + order.id, chatId: ctxNow.chatId, label: order.id, data: { orderId: order.id } };
         pq.add(item);
+        // OUT OF THE CART, INTO THE QUEUE (founder, 29 Oct: "while waiting for
+        // order confirm from dealer portal bot save its order in queue and
+        // after that agent can send hii and work on new customer"). Agreed and
+        // waiting for the portal, it is no longer the chat's cart: a "hi" does
+        // not drop it, the next customer gets a cart of their own, and the
+        // queue places it by itself.
+        order.status = 'queued';
+        order.queuedAt = new Date().toISOString();
+        store.save();
+        require('../../core/cartDraft').clear(ctxNow.chatId);
         // THE CONFIRMATION IS SENT, NOT LEFT TO THE MODEL'S WORDING (founder,
         // 29 Oct: "bot always send confirmation msg even dealer portal down"):
         // a fixed message, by code, that the order is saved and the number
@@ -570,7 +580,7 @@ const confirmOrder = tool(
         const staffChat = ctxNow.chatId ? require('../../core/salesOrder').isSalesPerson(String(ctxNow.chatId).split('@')[0]) : false;
         const who = (order.portalCustomer && order.portalCustomer.name) || '';
         const saved = staffChat
-          ? `⏳ ${order.id}${who ? ' — ' + who : ''}: order save ho gaya. Dealer Portal abhi jawab nahi de raha — portal wapas aate hi order khud place hoga aur order number (ya na hone ki wajah) yahin aayega. Dobara place mat kijiye.`
+          ? `⏳ ${order.id}${who ? ' — ' + who : ''}: order save ho gaya. Dealer Portal abhi jawab nahi de raha — portal wapas aate hi order khud place hoga aur order number (ya na hone ki wajah) yahin aayega. Dobara place mat kijiye.\nAap "hi" bhej kar agle customer ka kaam shuru kar sakte hain — ye order queue mein rahega.`
           : `⏳ Aapka order save ho gaya hai. Thodi der mein place hoga — order number yahin bhej denge.`;
         const told = bot && bot.transport && ctxNow.chatId ? await pq.say(bot, { ...item, important: true }, saved).catch(() => false) : false;
         if (told) return JSON.stringify({ placed: false, queued: true, orderId: order.id, alreadyTold: true, note: 'They have ALREADY been sent the message that the order is saved and will be placed by itself, with its number (or the reason it could not be) to follow here. Say nothing more about this order: reply exactly (no reply). Do not place it again.' });

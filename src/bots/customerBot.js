@@ -655,6 +655,17 @@ Order place karun?`);
         const t = lang.for(item.chatId);
         // A customer never hears of the portal (founder, 15 Oct).
         const staffChat = salesOrder.isSalesPerson(String(item.chatId).split('@')[0]);
+        // NOT PLACED AFTER ALL: a queued order (out of the cart while it waited)
+        // comes back as that customer's cart — set aside, as when another
+        // customer is chosen, so the agent's work in hand is not touched; it is
+        // their cart again when they choose that customer (staffOrders
+        // use_customer). A customer's own chat with no cart open gets it back
+        // as the cart.
+        const backAsCart = () => {
+          if (order.status !== 'queued') return;
+          order.status = staffChat || orders.findDraft(order.chatId) ? 'parked' : 'draft';
+          store.save();
+        };
         if (!soNumber) {
           try {
             const res = await orders.confirm(order);
@@ -691,7 +702,7 @@ Order place karun?`);
               }
             }
             order.punchRefused = { at: new Date().toISOString(), why: 'portal: ' + require('../core/portalWhy').portalWhy(e).en, by: 'queue retry' };
-            store.save();
+            backAsCart();
             store.log('portal-queue', `${order.id}: the portal refused it on the retry — ${String((e && e.message) || e).slice(0, 160)}`);
             const why = require('../core/portalWhy').portalWhy(e);
             // A customer's own order: the admins hear why, the customer only that the team will call.
@@ -700,14 +711,16 @@ Order place karun?`);
               bot,
               item,
               staffChat
-                ? t(`❌ ${order.id}${who ? ' — ' + who : ''}: the Dealer Portal is back, but it did not take the order — ${why.en}. Nothing is placed; the cart is kept. Fix it and say "place karo" to try again.`, `❌ ${order.id}${who ? ' — ' + who : ''}: Dealer Portal wapas aa gaya, par order nahi liya — ${why.hi}. Kuch place nahi hua, cart rakha hai. Theek karke dobara "place karo" bhejiye.`)
+                ? t(`❌ ${order.id}${who ? ' — ' + who : ''}: the Dealer Portal is back, but it did not take the order — ${why.en}. Nothing is placed; the cart is kept for ${who || 'this customer'} — choose them again, fix it and say "place karo".`, `❌ ${order.id}${who ? ' — ' + who : ''}: Dealer Portal wapas aa gaya, par order nahi liya — ${why.hi}. Kuch place nahi hua, ${who || 'is customer'} ka cart rakha hai — unhe dobara chun kar, theek karke "place karo" bhejiye.`)
                 : `Aapka order abhi place nahi ho paya — hamari team aapse baat karegi. Cart rakha hai.`,
               { important: true },
             );
           }
         }
         if (!soNumber) {
-          return pq.say(bot, item, staffChat ? t(`${order.id}: the Dealer Portal is back, but the order is not placed yet — the cart is kept; say "place karo" to try again.`, `${order.id}: Dealer Portal wapas aa gaya, par order abhi place nahi hua — cart rakha hai; dobara "place karo" bhejiye.`) : `Aapka order abhi place nahi ho paya — cart rakha hai. Dobara "order kar do" bhejiye.`);
+          backAsCart();
+          const whoNow = (order.portalCustomer && order.portalCustomer.name) || '';
+          return pq.say(bot, item, staffChat ? t(`${order.id}: the Dealer Portal is back, but the order is not placed yet — the cart is kept for ${whoNow || 'this customer'}; choose them again and say "place karo".`, `${order.id}: Dealer Portal wapas aa gaya, par order abhi place nahi hua — ${whoNow || 'is customer'} ka cart rakha hai; unhe dobara chun kar "place karo" bhejiye.`) : `Aapka order abhi place nahi ho paya — cart rakha hai. Dobara "order kar do" bhejiye.`);
         }
         // The draft was agreed before it was queued: confirmed now, the confirmed SO follows.
         const who = (order.portalCustomer && order.portalCustomer.name) || '';

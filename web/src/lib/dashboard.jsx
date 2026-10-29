@@ -91,7 +91,7 @@ export function summaryOf(data, ranges) {
   return {
     customers: { created: n(c, 'created'), waiting: n(c, 'waiting for approval'), rejected: n(c, 'rejected'), notDelivered: c.filter((y) => y.approvalNotDelivered).length },
     orders: {
-      placed: n(o, 'placed'), waiting: n(o, 'waiting for approval') + n(o, 'waiting for payment'), rejected: n(o, 'rejected'),
+      placed: n(o, 'placed'), waiting: n(o, 'waiting for approval') + n(o, 'waiting for payment') + n(o, 'waiting for portal'), rejected: n(o, 'rejected'),
       refused: n(o, 'refused by portal'), cancelled: n(o, 'cancelled on portal'),
       value: Math.round(o.filter((y) => y.status === 'placed').reduce((s, y) => s + (Number(y.amount) || 0), 0)),
     },
@@ -293,7 +293,7 @@ export const TABS = {
     ),
   },
   orders: {
-    label: 'Orders', statuses: ['placed', 'waiting for approval', 'waiting for payment', 'rejected', 'refused by portal', 'cancelled on portal'],
+    label: 'Orders', statuses: ['placed', 'waiting for approval', 'waiting for payment', 'waiting for portal', 'rejected', 'refused by portal', 'cancelled on portal'],
     cols: ['When', 'Order', 'Customer', 'Placed by', 'Status (bot)', 'On the portal', 'Approved / rejected by', 'Portal order', 'Amount'],
     row: (o) => [
       <Done iso={o.at} />,

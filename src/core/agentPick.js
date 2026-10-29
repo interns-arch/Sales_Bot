@@ -20,7 +20,11 @@ const chatState = require('./chatState');
 
 const picks = chatState.slot('agentPick', { maxAgeMs: 3 * 24 * 60 * 60 * 1000 }); // chatId -> { id, items, answers, source, customer, phone, asker, at }
 const LETTERS = 'abcdefghij';
-const clean = (n) => String(n || '').replace(/\s*#\S+\s*$/, '').split('|').map((x) => x.trim()).filter(Boolean).join(' | ').slice(0, 45);
+// The whole name, so two options that differ only at the end (size, car, pack)
+// can be told apart (founder, 29 Oct: "PERFOMAX | KWID/TRIBER/DUSTER | 5W40
+// 8000 | 3" was cut at 45 characters).
+// The portal's own "#PARTNO" piece is left out (it can hold a space: "#5W30 3.5LTR MOTUL").
+const clean = (n) => String(n || '').split('|').map((x) => x.trim()).filter((x) => x && !x.startsWith('#')).join(' | ');
 
 // A sales agent's chat (not a customer's): only there the agent is asked.
 function isAgentChat(phone) {

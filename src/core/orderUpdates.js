@@ -33,12 +33,12 @@ const heldForAgent = chatState.slot('orderUpdates.held', { maxAgeMs: 20 * 60 * 6
 const billsHeld = chatState.slot('orderUpdates.bills', { maxAgeMs: 14 * 24 * 60 * 60 * 1000 }); // customer phone (10) -> [{ so, invoiceNo, odoo }]
 
 // The confirmed bill as a PDF to the customer's chat. -> true when sent.
-async function sendBill(bot, phone, b) {
+async function sendBill(bot, phone, b, chat) {
   const pdf = await require('../integrations/dealerPortal').invoicePdf(b.so, { confirmedOnly: true }).catch(() => null);
   if (!pdf || !bot.transport.sendDocument) return false;
   const title = ['Bill', b.invoiceNo, '- Order', b.so].filter(Boolean).join(' ').replace(/[\\/:*?"<>|]+/g, ' ');
-  await bot.transport.sendDocument(phone + '@cloud', pdf, title + '.pdf', 'application/pdf', `🧾 Aapka bill ${b.invoiceNo || ''} — Order ${b.so}${b.odoo ? ' · SO ' + b.odoo : ''}`.replace(/\s+/g, ' '));
-  store.log('order-updates', `SO ${b.so}: bill ${b.invoiceNo || ''} sent to +${phone}`);
+  await bot.transport.sendDocument(chat || phone + '@cloud', pdf, title + '.pdf', 'application/pdf', `🧾 Aapka bill ${b.invoiceNo || ''} — Order ${b.so}${b.odoo ? ' · SO ' + b.odoo : ''}`.replace(/\s+/g, ' '));
+  store.log('order-updates', `SO ${b.so}: bill ${b.invoiceNo || ''} sent to ${chat ? 'the group ' + chat : '+' + phone}`);
   return true;
 }
 
@@ -46,7 +46,20 @@ async function sendBill(bot, phone, b) {
 // the order_update template says it is ready and the PDF waits until they
 // write (a file outside the window is refused). -> true when told either way.
 async function tellBill(bot, phone, b) {
-  if (!bot || !bot.transport || !phone) return false;
+  if (!bot || !bot.transport) return false;
+  // THE CUSTOMER'S OWN GROUP, WHEN THEY HAVE ONE (founder, 29 Oct: "bot send
+  // invoice pdf too"): the group number posts a file at any hour, so the PDF
+  // itself goes there — no 24-hour window, no template — and nothing more is
+  // sent 1:1.
+  const group = b.buyerId ? require('./groupCustomer').groupFor(b.buyerId) : null;
+  if (group) {
+    try {
+      if (await sendBill(bot, '', b, group)) return true;
+    } catch (e) {
+      store.log('order-updates', `SO ${b.so}: bill NOT posted in the group ${group}: ` + String((e && e.message) || e).slice(0, 120));
+    }
+  }
+  if (!phone) return false;
   const esc = require('./escalation');
   try {
     if (esc.windowOpen && esc.windowOpen(phone)) return await sendBill(bot, phone, b);
@@ -154,8 +167,9 @@ async function runOnce(bot) {
         if (was.stage !== s.stage) rec.changedAt = Date.now();
         const phone = phoneOfCustomer(order);
         // THE BILL IS MADE: its PDF to the customer, once (founder, 29 Oct).
-        if (s.invoiceNo && !rec.sent.bill && phone) {
-          if (await tellBill(bot, phone, { so, invoiceNo: s.invoiceNo, odoo: o.odoo_so_name || null })) {
+        const buyerId = (order.portalCustomer && order.portalCustomer.buyerId) || null;
+        if (s.invoiceNo && !rec.sent.bill && (phone || buyerId)) {
+          if (await tellBill(bot, phone, { so, invoiceNo: s.invoiceNo, odoo: o.odoo_so_name || null, buyerId })) {
             rec.sent.bill = Date.now();
             told++;
           }
@@ -247,4 +261,4 @@ function start(bot) {
   setTimeout(() => runOnce(bot).catch(() => 0), 60 * 1000).unref?.();
 }
 
-module.exports = { start, runOnce, agentSummaries, summaryFor, deliverHeld, _seen: seen, _lineFor: lineFor };
+module.exports = { start, runOnce, agentSummaries, summaryFor, deliverHeld, _seen: seen, _lineFor: lineFor, _tellBill: tellBill };

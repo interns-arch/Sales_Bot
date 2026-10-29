@@ -27,6 +27,16 @@ function get(chatId) {
   const r = root()[String(chatId || '')];
   return r && r.customer && r.customer.buyerId ? r.customer : null;
 }
+// The other way: the group chat of an account ("wag-…@whapi"), the one linked
+// last, or null — where a file can be sent at any hour (core/orderUpdates).
+function groupFor(buyerId) {
+  const id = Number(buyerId);
+  if (!id) return null;
+  const hits = Object.entries(root()).filter(([chat, r]) => /@whapi$/.test(chat) && r && r.customer && Number(r.customer.buyerId) === id);
+  if (!hits.length) return null;
+  hits.sort((a, b) => String(b[1].at || '').localeCompare(String(a[1].at || '')));
+  return hits[0][0];
+}
 // `phone`: the account's own number, so its ledger and orders are read for the
 // group whoever in it asks (founder, 28 Oct, "Test whapi 2": LEDGER DEDO got
 // "not registered" — it was read for the sender's number).
@@ -120,4 +130,4 @@ function notePhone(chatId, phone) {
   return true;
 }
 
-module.exports = { get, set, forBot, notePhone, addressedToBot, customerForBot };
+module.exports = { get, set, groupFor, forBot, notePhone, addressedToBot, customerForBot };

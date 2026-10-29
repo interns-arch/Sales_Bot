@@ -12443,8 +12443,21 @@ async function main() {
       portal.punchedAlready = async (o) => (o.lines.length === 2 ? '2905' : null);
       customer.transport.outbox.length = 0;
       await lp175.poll(customer);
-      const told175 = customer.transport.outbox.filter((x) => x.to === '919811000175').map((x) => x.text || '').join(' | ');
+      const told175 = customer.transport.outbox.filter((x) => String(x.to).startsWith('919811000175')).map((x) => x.text || '').join(' | ');
+      const pdfs175 = customer.transport.outbox.filter((x) => x.document);
       check('approved: the order the portal made is taken, the customer hears it is booked (never the loss)', o175.status === 'confirmed' && o175.soNumber === '2905' && /Booked in advance|Advance mein book/.test(told175) && /2905/.test(told175) && !/loss|cost/i.test(told175), JSON.stringify({ st: o175.status, so: o175.soNumber, told: told175.slice(0, 200) }));
+      check('...and the advance order PDF goes to the agent who placed it (and to the customer)', pdfs175.some((x) => String(x.to) === store.normPhone(agent175) && /Advance Order - 2905/.test(x.filename || '')) && pdfs175.some((x) => String(x.to) === '919811000175'), JSON.stringify(pdfs175.map((x) => ({ to: x.to, f: x.filename }))));
+      // Approved, but the portal made no order (half an hour on): the bot books it itself, once.
+      const o175b = { ...JSON.parse(JSON.stringify(o175)), id: 'ORD-176-ADV', status: 'lossPortal', soNumber: null, lossNoticeAt: null, lossPortal: { requestNumber: 'REQ-176', at: Date.now() - 3600000, approvedAt: Date.now() - 31 * 60000, lines: ['11610M55RB0'], as: 'sales', withPayload: true }, advance: { ...o175.advance, of: 'ORD-176' } };
+      store.orders().push(o175b);
+      portal.punchedAlready = async () => null;
+      portal.advanceOrder = async (a) => (booked175.push(a), { soNumber: '2911', unallocatedOrderId: '2911' });
+      const before175 = booked175.length;
+      customer.transport.outbox.length = 0;
+      await lp175.poll(customer);
+      await lp175.poll(customer);
+      check('approved with no order from the portal: the bot books the advance order itself, once, and the agent gets its PDF', o175b.status === 'confirmed' && o175b.soNumber === '2911' && booked175.length === before175 + 1 && customer.transport.outbox.some((x) => x.document && /Advance Order - 2911/.test(x.filename || '') && String(x.to) === store.normPhone(agent175)), JSON.stringify({ st: o175b.status, so: o175b.soNumber, booked: booked175.length - before175 }));
+      store.orders().splice(store.orders().indexOf(o175b), 1);
     } finally {
       Object.assign(portal, { advanceOrder: saved175.adv, requestLossApproval: saved175.req, identityFor: saved175.id, creditControl: saved175.cc, lossApprovalStatus: saved175.st, punchedAlready: saved175.made, confirmSO: saved175.cso });
       pay175.creditRoom = saved175.room;

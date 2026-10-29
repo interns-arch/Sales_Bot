@@ -276,9 +276,17 @@ async function bookAdvance(bot, order) {
     order.status = 'confirmed';
     order.soNumber = String(so);
     store.save();
+    if (order.chatId) await sendAdvancePdf(bot, order, order.chatId, so).catch(() => {});
     if (order.advance && order.advance.customerChat) await tellCustomerBooked(bot, order, so).catch(() => {});
   }
   return so ? { soNumber: so } : res;
+}
+
+// The advance order as a PDF (the same one a booking sends), to one chat.
+async function sendAdvancePdf(bot, order, chatId, orderNo) {
+  if (!chatId) return false;
+  const a = order.advance || {};
+  return require('./advanceOrders').sendPdf(bot, chatId, { orderNo, ref: a.of || order.id, customer: (order.portalCustomer || {}).name || null, by: order.requestedBy || null, lines: order.lines, etaDate: a.etaDate || null });
 }
 
 async function tellCustomerBooked(bot, order, orderNo) {
@@ -289,6 +297,7 @@ async function tellCustomerBooked(bot, order, orderNo) {
   const text = advanceOrders.bookedText(o, orderNo, require('./lang').for(chat));
   const id = await bot.transport.sendToChat(chat, text);
   if (bot.recordOutgoing) bot.recordOutgoing(chat, id, text);
+  await sendAdvancePdf(bot, order, chat, orderNo);
 }
 
 async function statusOf(requestNumber, as = 'sales') {
@@ -357,7 +366,26 @@ async function poll(bot) {
           store.log('loss', `${order.id}: approved — the portal created order ${whole} with every part`);
         }
       }
-      const made = order.lossPortal.lossOrder || (await portal.punchedAlready({ ...order, lines: parts.loss }, since).catch(() => null));
+      let made = order.lossPortal.lossOrder || (await portal.punchedAlready({ ...order, lines: parts.loss }, since).catch(() => null));
+      // AN ADVANCE ORDER MUST BE PUNCHED ONCE APPROVED (founder, 29 Oct). The
+      // portal makes it from the request; when it has not (no order attached,
+      // or none after half an hour), the bot books it itself, once.
+      if (!made && order.advance && !order.lossPortal.selfBooked && (!order.lossPortal.withPayload || Date.now() - order.lossPortal.approvedAt >= 30 * 60 * 1000)) {
+        order.lossPortal.selfBooked = Date.now();
+        store.save();
+        try {
+          const res = await portal.advanceOrder(portal.advanceOf(order));
+          made = res && (res.unallocatedOrderId || res.soNumber) ? String(res.unallocatedOrderId || res.soNumber) : null;
+          if (made) {
+            order.lossPortal.lossOrder = made;
+            order.lossPortal.restOrder = 'in ' + made; // every part in it
+            store.save();
+            store.log('loss', `${order.id}: approved — the portal made no order, the bot booked advance order ${made}`);
+          }
+        } catch (e) {
+          store.log('loss', `${order.id}: approved, but the bot's own advance booking was refused: ` + String((e && e.message) || e).slice(0, 160));
+        }
+      }
       if (made) {
         if (!order.lossPortal.lossOrder) {
           order.lossPortal.lossOrder = made;
@@ -399,8 +427,10 @@ async function poll(bot) {
         const restLabel = restSo ? await require('./cartDraft').labelOf([restSo]).catch(() => 'Order ' + restSo) : null;
         const oneOrder = !restSo && parts.rest.length > 0;
         require('./approvalLog').record({ kind: 'order', id: order.id, event: 'approved', by: 'Dealer Portal (loss billing)', customer: pc.name || null });
-        // An advance order's customer hears it is booked - never the loss.
-        if (order.advance && order.advance.customerChat) await tellCustomerBooked(bot, order, made).catch(() => {});
+        // An advance order: its PDF to the agent who placed it; the customer
+        // hears it is booked (with the PDF) - never the loss.
+        if (order.advance) await sendAdvancePdf(bot, order, order.chatId, order.soNumber).catch(() => {});
+        if (order.advance && order.advance.customerChat) await tellCustomerBooked(bot, order, order.soNumber).catch(() => {});
         await tell(
           bot,
           order.chatId,

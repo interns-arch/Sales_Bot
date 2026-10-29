@@ -9117,7 +9117,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       const ctx = adv.ctx || {};
       order = {
         id,
-        chatId: isAgent(adv.agentChat) ? adv.agentChat : isAgent(adv.to) ? adv.to : null,
+        // The agent who placed it hears it and gets its PDF: his chat, else his own number.
+        chatId: isAgent(adv.agentChat) ? adv.agentChat : isAgent(adv.to) ? adv.to : isAgent(adv.punchedBy) ? store.normPhone(adv.punchedBy) + '@cloud' : null,
         status: 'approval',
         approvalKind: 'loss',
         createdAt: new Date().toISOString(),

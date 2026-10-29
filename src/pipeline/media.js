@@ -273,6 +273,20 @@ async function handleMedia(bot, m, reply, t) {
     // Nothing orderable in it — almost always our own invoice or sales order
     // coming back at us. A person decides what that means.
     store.log(bot.key, `pdf "${m.fileName || 'file'}": nothing orderable`);
+    // OUR OWN STAFF ARE NOT ASKED ABOUT (founder, 29 Oct: Shubham Singh's
+    // "Odoo_SO_237681.pdf" — our own SO — went to Prateek Sir as Question #540,
+    // "customer's inquiry … needs a person"). The staff member is right here:
+    // they are told what the bot found and asked what to do with it.
+    const fromStaff = require('../core/staffDirectory').whoIsSync(m.from).staff || require('../core/salesOrder').isSalesPerson(m.from);
+    if (fromStaff) {
+      store.log(bot.key, `pdf "${m.fileName || 'file'}" from staff ${m.from}: no order in it — asked them, nobody else`);
+      return reply(
+        t(
+          `I got ${m.fileName || 'the PDF'}, but there is no new order in it — it looks like one of our own SOs or bills. What should I do with it? (e.g. send it to a customer, or the part numbers to order)`,
+          `${m.fileName || 'PDF'} mil gaya, par isme koi naya order nahi hai — ye hamara apna SO/bill lagta hai. Isse kya karna hai? (jaise kisi customer ko bhejna, ya order ke part number)`,
+        ),
+      );
+    }
     const asked = await escalation.create(bot, {
       chatId: m.chatId,
       customerPhone: m.from,

@@ -2,7 +2,7 @@
 // ORDER UPDATES, SENT BY THEMSELVES (founder, 20 Oct: automatic status
 // updates — the customer on dispatch and on delivery, the agent once a day).
 //
-//   - Every 30 minutes the bot's own punched orders of the last 14 days are
+//   - Every 15 minutes (founder, 29 Oct; ORDER_UPDATES_EVERY_MIN) the bot's own punched orders of the last 14 days are
 //     read from the Dealer Portal's live tracker (customerLookup.liveStage).
 //   - The BILL (founder, 29 Oct): once the confirmed invoice is made, its PDF
 //     goes to the customer by itself, once — or, outside their 24-hour
@@ -22,7 +22,8 @@ const config = require('../config');
 const store = require('../store');
 const chatState = require('./chatState');
 
-const EVERY_MS = 30 * 60 * 1000;
+// Every 15 minutes (founder, 29 Oct: "bot check dealer portal in 15 min for invoice of customer"); was 30.
+const EVERY_MS = Math.max(5, Number(process.env.ORDER_UPDATES_EVERY_MIN) || 15) * 60 * 1000;
 const WINDOW_DAYS = 14;
 const seen = chatState.slot('orderUpdates.seen', { maxAgeMs: 30 * 24 * 60 * 60 * 1000 }); // soNumber -> { stage, at, sent: { dispatched, delivered }, orderId, agent, customer, invoiceNo, on }
 const heldForAgent = chatState.slot('orderUpdates.held', { maxAgeMs: 20 * 60 * 60 * 1000 }); // agent phone -> [text]

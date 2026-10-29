@@ -102,7 +102,10 @@ async function sendPdfs(bot, chatId, s, t, stage) {
       store.log('so', 'SO PDF for order ' + id + ' failed: ' + String((e && e.message) || e).slice(0, 110));
     }
     if (!pdf) continue;
-    const title = (stage === 'confirmed' ? 'SO ' : 'Draft SO ') + pdf.name + (who ? ' - ' + who : '');
+    // The Dealer Portal's order number beside the ERP's SO number (founder,
+    // 29 Oct: the PDF went out with no portal order id). Odoo's PDF itself
+    // does not carry it, so its name and caption do.
+    const title = (stage === 'confirmed' ? 'SO ' : 'Draft SO ') + pdf.name + ' - Order ' + id + (who ? ' - ' + who : '');
     await tr.sendDocument(chatId, pdf.buffer, title + '.pdf', 'application/pdf', title);
     sent++;
   }

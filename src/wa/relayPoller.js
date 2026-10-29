@@ -19,6 +19,15 @@ const signature = require('./signature');
 
 const MAX_ATTEMPTS = 3;
 
+// HOW MANY MESSAGES OF A CHAT ARE WAITING behind the one being answered
+// (founder, 29 Oct, Shubham Maurya: six part lines typed one by one got six
+// full carts). The staff agent asks before it sends a cart (agent/staff).
+const waiting = new Map(); // 'chat:<phone>' -> messages queued, not yet started
+const digitsOf = (p) => String(p || '').replace(/\D/g, '');
+function newerWaiting(phone) {
+  return (waiting.get('chat:' + digitsOf(phone)) || 0) > 0;
+}
+
 // true = genuine, false = forged, null = cannot tell (the relay did not send
 // the raw body - an older relay build).
 function verify(evt) {
@@ -119,8 +128,17 @@ function start(bots) {
   const enqueue = (key, evt) => {
     const ids = (evt.ids || [evt.id]).filter(Boolean);
     for (const id of ids) inFlight.add(id);
+    waiting.set(key, (waiting.get(key) || 0) + 1);
+    const started = () => {
+      const n = (waiting.get(key) || 1) - 1;
+      if (n > 0) waiting.set(key, n);
+      else waiting.delete(key);
+    };
     const next = (chains.get(key) || Promise.resolve())
-      .then(() => handle(evt))
+      .then(() => {
+        started();
+        return handle(evt);
+      })
       .catch((e) => store.log('relay', 'event failed: ' + String((e && e.message) || e).slice(0, 120)))
       .finally(() => {
         for (const id of ids) inFlight.delete(id);
@@ -393,4 +411,4 @@ function start(bots) {
   return { stop: () => clearInterval(timer) };
 }
 
-module.exports = { start, _verify: verify };
+module.exports = { start, newerWaiting, _verify: verify };

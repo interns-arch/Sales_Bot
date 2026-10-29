@@ -587,6 +587,17 @@ async function handleTurn(bot, m) {
     reply = reply.trim();
   }
   store.log('staff-agent', `${m.from} ${Date.now() - started}ms, ${c.run.calls} desk call(s)`);
+  // ONLY THE LAST CART (founder, 29 Oct, Shubham Maurya: six part lines typed
+  // one by one got six full carts). The cart changed this turn and their next
+  // message is already waiting: the change stands, the cart is not sent — the
+  // reply to the last one shows it. A question the tools asked is still sent.
+  const toolMsgs = msgs.filter((x) => (x.getType ? x.getType() : '') === 'tool');
+  const cartChanged = toolMsgs.some((x) => /^(add_to_order|change_quantity|remove_from_order)$/.test(String(x.name || '')));
+  const asks = toolMsgs.some((x) => /needsAnswer/.test(typeof x.content === 'string' ? x.content : JSON.stringify(x.content || '')));
+  if (cartChanged && !asks && require('../wa/relayPoller').newerWaiting(m.from)) {
+    store.log('staff-agent', `${m.from}: cart changed, their next message is waiting — this cart not sent`);
+    return { handled: true, silent: true, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
+  }
   // THE AI REPLY CHECK ON EVERY STAFF REPLY (founder, 9 Oct: "AI checks
   // replies"; 13 Oct: "agent only reply 100% confirm reply, never say false
   // thing" — after "collection days 30 set ho gaye" was written three times

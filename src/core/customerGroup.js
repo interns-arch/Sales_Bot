@@ -12,9 +12,11 @@
 // being new it is answered (integrations/whapi "new").
 //
 //   NEW_CUSTOMER_GROUP_STAFF   the staff in every such group, comma-separated
-//                              (default Ronak 919217030415); the agent who opened
-//                              the account is added to them. Prateek Sir is never
-//                              in a group (founder, 29 Oct; config.neverInGroups)
+//                              (default N.K. Jain 919810238966, Arun Sir
+//                              919773900582 — founder, 29 Oct); the customer's
+//                              own agent is added to them (the portal's agent
+//                              mapping, else the agent who opened the account).
+//                              Prateek Sir is never in a group (config.neverInGroups)
 //   NEW_CUSTOMER_GROUP         "false" turns it off
 const store = require('../store');
 
@@ -22,7 +24,7 @@ const ten = (v) => String(v || '').replace(/\D/g, '').slice(-10);
 const full = (v) => (ten(v).length === 10 ? '91' + ten(v) : '');
 
 function staff() {
-  return String(process.env.NEW_CUSTOMER_GROUP_STAFF || '919217030415')
+  return String(process.env.NEW_CUSTOMER_GROUP_STAFF || '919810238966,919773900582')
     .split(',')
     .map(full)
     .filter(Boolean);
@@ -30,11 +32,12 @@ function staff() {
 const nameFor = (firm) => `${String(firm || 'Customer').replace(/\s+/g, ' ').trim().slice(0, 80)} X Cartrends`;
 
 // Who goes in: the customer's number, their contact (POC) number, the staff,
-// the agent who opened it — once each, never the group number itself.
+// the customer's agent (agentPhone; else the agent who opened it) — once
+// each, never the group number itself.
 function membersFor(answers) {
   const a = answers || {};
   const own = full((require('../integrations/whapi')._settings().self) || '919217030421');
-  const list = [a.phone, a.contactPhone, ...(Array.isArray(a.pocNumbers) ? a.pocNumbers : []), ...staff(), a.createdByPhone].map(full).filter(Boolean);
+  const list = [a.phone, a.contactPhone, ...(Array.isArray(a.pocNumbers) ? a.pocNumbers : []), ...staff(), a.agentPhone || a.createdByPhone].map(full).filter(Boolean);
   return [...new Set(list)].filter((p) => p !== own && require('../config').notBarredFromGroups(p));
 }
 
@@ -57,7 +60,9 @@ async function create(bot, { accountId, firm, answers, branchId } = {}) {
   // NO SECOND GROUP for the same account (a retry, a restart).
   const had = st.customerGroups[accountId];
   if (had && had.groupId) return { skipped: 'already has a group', ...had };
-  const members = membersFor(answers);
+  // THE CUSTOMER'S AGENT, as the portal maps the account (founder, 29 Oct).
+  const agent = await require('./customerAgent').agentFor(accountId, firm).catch(() => null);
+  const members = membersFor({ ...(answers || {}), agentPhone: agent && agent.phone });
   let groupId;
   let link;
   try {

@@ -264,7 +264,7 @@ async function login(as = 'sales') {
   require('../wa/pyTrace').noteMemory('portal.login', as, credSource(user, pass));
   const res = await require('../wa/pyTrace').withStep('login', () => fetch(dp.baseUrl + dp.loginPath, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...cfHeaders() },
     // NO device_id ON PURPOSE. Sending one makes the portal reject the
     // login with 409 SESSION_ALREADY_ACTIVE whenever that user is signed in
     // anywhere else. Omitting it logs in cleanly and does not disturb them.
@@ -321,7 +321,7 @@ async function renewWithRefreshToken(as) {
   try {
     const res = await require('../wa/pyTrace').withStep('refresh', () => fetch(dp.baseUrl + dp.refreshPath, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...cfHeaders() },
       body: JSON.stringify({ refresh_token: s.refresh }),
       signal: AbortSignal.timeout(dp.timeoutMs),
     }));
@@ -421,6 +421,22 @@ function credSource(user, pass) {
   return { nameFrom: from(user, ['username', 'adminUsername', 'approverUsername']), wordFrom: from(pass, ['password', 'adminPassword', 'approverPassword']) };
 }
 
+// CLOUDFLARE ACCESS IN FRONT OF THE PORTAL (portal team, 29 Oct): every
+// request carries the service token — DEALER_PORTAL_CF_CLIENT_ID and
+// DEALER_PORTAL_CF_CLIENT_SECRET, set in the server's .env only — beside the
+// portal's own JWT; neither replaces the other. Never logged (wa/pyTrace
+// records no header and scrubs every secret value from the environment).
+function cfHeaders() {
+  const id = dp.cfClientId;
+  const secret = dp.cfClientSecret;
+  return id && secret ? { 'CF-Access-Client-Id': id, 'CF-Access-Client-Secret': secret } : {};
+}
+// A refusal from Cloudflare Access, not from the portal: its own login page
+// or a 403 with no JSON. Not retried (portal team's rule) — named plainly.
+function cfRefused(res, text) {
+  return (res.status === 401 || res.status === 403) && (/cloudflare|cf-access|access denied/i.test(String(text || '')) || /text\/html/i.test(String(res.headers.get('content-type') || '')));
+}
+
 async function api(method, urlPath, body, retry = true, as = 'sales', timeoutMs = 0) {
   const s = sessionFor(as);
 
@@ -447,6 +463,7 @@ async function api(method, urlPath, body, retry = true, as = 'sales', timeoutMs 
     res = await require('../wa/pyTrace').withStep('api', () => fetch(/^https?:\/\//.test(urlPath) ? urlPath : dp.baseUrl + urlPath, {
       method,
       headers: {
+        ...cfHeaders(),
         'Content-Type': 'application/json',
         Authorization: 'Bearer ' + s.token,
       },
@@ -470,7 +487,8 @@ async function api(method, urlPath, body, retry = true, as = 'sales', timeoutMs 
 
   // A 401 is usually this identity's session being evicted by another login,
   // not a bad password — so re-login once before giving up.
-  if (res.status === 401 && retry && !s.creds().fixed && s.creds().user) {
+  // Not when Cloudflare Access is the one refusing (its HTML page): never retried.
+  if (res.status === 401 && retry && !/text\/html/i.test(String(res.headers.get('content-type') || '')) && !s.creds().fixed && s.creds().user) {
     // The clock said the token was still good and the portal disagreed, so
     // do not trust the refresh token either — start clean with a login.
     s.token = null;
@@ -485,6 +503,13 @@ async function api(method, urlPath, body, retry = true, as = 'sales', timeoutMs 
     try { parsed = JSON.parse(text); } catch {}
     // A gateway's error page (502/503/504) is the portal being down, not an
     // answer: it is never carried in the message (core/safeText).
+    if (cfRefused(res, text)) {
+      const err = new Error(`Dealer Portal ${method} ${urlPath} -> HTTP ${res.status}: refused by Cloudflare Access — the CF service token (DEALER_PORTAL_CF_CLIENT_ID / _SECRET) is missing, wrong or revoked`);
+      err.status = res.status;
+      err.cfAccess = true;
+      store.log('portal', err.message);
+      throw err;
+    }
     const page = /^\s*</.test(text);
     const err = new Error(`Dealer Portal ${method} ${urlPath} -> HTTP ${res.status} ${page ? '(portal down)' : text.slice(0, 200)}`);
     err.status = res.status;
@@ -510,10 +535,11 @@ async function apiPdf(urlPath, retry = true, as = 'sales') {
   // Safety-net expiry check (same as api()).
   await ensureToken(as);
   const res = await fetch(dp.baseUrl + urlPath, {
-    headers: { Authorization: 'Bearer ' + s.token },
+    headers: { Authorization: 'Bearer ' + s.token, ...cfHeaders() },
     signal: AbortSignal.timeout(Math.max(dp.timeoutMs, 60000)),
   });
-  if (res.status === 401 && retry && !s.creds().fixed && s.creds().user) {
+  // Not when Cloudflare Access is the one refusing (its HTML page): never retried.
+  if (res.status === 401 && retry && !/text\/html/i.test(String(res.headers.get('content-type') || '')) && !s.creds().fixed && s.creds().user) {
     s.token = null;
     s.refresh = null;
     s.expiresAt = 0;
@@ -2038,7 +2064,7 @@ module.exports = {
     form.append('file', new Blob([csv], { type: 'text/csv' }), 'home-branch-' + accountId + '.csv');
     const res = await fetch(dp.baseUrl + '/account/update/customer-branch-mapping/upload', {
       method: 'POST',
-      headers: { Authorization: 'Bearer ' + sessions.admin.token },
+      headers: { Authorization: 'Bearer ' + sessions.admin.token, ...cfHeaders() },
       body: form,
     });
     const text = await res.text().catch(() => '');
@@ -2333,7 +2359,7 @@ module.exports = {
     if (!d) return { found: false, status: (mine[0] && (mine[0].tracker_status || mine[0].status)) || null };
     await ensureToken('sales');
     const res = await fetch(dp.baseUrl + `/warehouse/orders/${d.order_id}/pod/${d.pod_id}`, {
-      headers: { Authorization: 'Bearer ' + sessionFor('sales').token },
+      headers: { Authorization: 'Bearer ' + sessionFor('sales').token, ...cfHeaders() },
       signal: AbortSignal.timeout(Math.max(dp.timeoutMs, 60000)),
     });
     if (!res.ok) throw new Error(`Dealer Portal GET /warehouse/orders/${d.order_id}/pod/${d.pod_id} -> HTTP ${res.status}`);

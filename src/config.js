@@ -130,6 +130,9 @@ const config = {
   dealerPortal: {
     baseUrl: (process.env.DEALER_PORTAL_BASE_URL || '').trim().replace(/\/$/, ''),
     username: (process.env.DEALER_PORTAL_USERNAME || '').trim(),
+    // Cloudflare Access service token in front of the portal (29 Oct). Both or neither.
+    cfClientId: (process.env.DEALER_PORTAL_CF_CLIENT_ID || '').trim(),
+    cfClientSecret: (process.env.DEALER_PORTAL_CF_CLIENT_SECRET || '').trim(),
     password: (process.env.DEALER_PORTAL_PASSWORD || '').trim(),
     // Permanent / refresh token. When set, no interactive login is performed.
     token: (process.env.DEALER_PORTAL_TOKEN || '').trim(),

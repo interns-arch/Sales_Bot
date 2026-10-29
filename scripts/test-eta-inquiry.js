@@ -44,7 +44,7 @@ const lines = [
   check('only the parts not in stock (or short) are asked about, at what is missing', r && JSON.stringify(r.lines.map((l) => l.partNo + 'x' + l.qty)) === '["BB2x2","CC3x1"]', r && r.lines);
   check('...the question waits until after the reply', sent.length === 0 && queued.length === 1);
   await queued.shift()();
-  check('...then goes as its own message', /Purchase se pata karun|Check with purchase/.test(sent[0] || ''), sent[0]);
+  check('...then goes as its own message — "team se pooch kar", never purchase, a vendor or a rate (29 Oct)', /Team se pooch kar bataun|check with the team/.test(sent[0] || '') && !/purchase|vendor|rate/i.test(sent[0] || ''), sent[0]);
   check('the same parts are not asked about twice in a day', ei.offer(bot, { chatId: 'c1', customer, lines }) === null);
   const a = await ei.accept(bot, 'c1');
   check('their yes sends them to the purchase bot, for that customer', a && a.id === '77' && asked.order.portalCustomer.buyerId === 5 && JSON.stringify(asked.res.skipped.map((x) => x.partNo + 'x' + x.qty)) === '["BB2x2","CC3x1"]' && !ei.get('c1'), asked);

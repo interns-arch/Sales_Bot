@@ -9456,7 +9456,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     if (v === 'no') {
       ei.close(m.chatId);
       store.log(this.key, `${rec.id}: purchase check declined by ${m.from}`);
-      return reply(t('OK — not asking purchase.', 'Theek hai — purchase se nahi poochenge.'));
+      return reply(t('OK — I will not check.', 'Theek hai — nahi poochenge.'));
     }
     let a = null;
     try {
@@ -9464,8 +9464,9 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     } catch (e) {
       store.log(this.key, `${rec.id}: purchase bot ask failed: ` + String((e && e.message) || e).slice(0, 120));
     }
-    if (!a) return reply(t('Sorry — it could not be sent to purchase just now. Please try again in a while.', 'Maaf kijiye — abhi purchase ko nahi bhej paya. Thodi der baad dobara try kijiye.'));
-    return reply(t(`Sent to purchase (${etaAsk.ref(a)}). The vendor's days and price come back here; the advance order is booked only on your OK.`, `Purchase ko bhej diya (${etaAsk.ref(a)}). Vendor ke din aur rate yahin aayenge; aapke OK pe hi advance order book hoga.`));
+    if (!a) return reply(t('Sorry — I could not check with the team just now. Please try again in a while.', 'Maaf kijiye — abhi team se nahi pooch paya. Thodi der baad dobara try kijiye.'));
+    // Only "the team will tell" — never purchase, a vendor or their rate (founder, 29 Oct).
+    return reply(t(`I'll check with the team and tell you (${etaAsk.ref(a)}).`, `Team se pooch kar batata hoon (${etaAsk.ref(a)}).`));
   }
 
   async answerPurchaseEta(m, reply, t) {

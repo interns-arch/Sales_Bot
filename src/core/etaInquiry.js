@@ -35,9 +35,12 @@ function missing(lines) {
 
 function text(rec, t) {
   const rows = rec.lines.map((l) => `• ${l.partNo} × ${l.qty}`).join('\n');
+  // "Team se pooch kar batata hoon" — never purchase, a vendor or their rate
+  // (founder, 29 Oct: "bot reply only team se puch kar batata hu and never
+  // share rate of purchase from vendour").
   return t(
-    `📦 *Check with purchase?* — not in stock right now:\n${rows}\n\nShall I ask purchase when these can come? The vendor's days and price come back here, and then you decide on an advance order. (yes / no)`,
-    `📦 *Purchase se pata karun?* — abhi stock mein nahi hai:\n${rows}\n\nPurchase se pata karun ki kab tak aa sakta hai? Vendor ke din aur rate yahin aayenge, phir aap advance order ka decide kar lijiye. (haan / nahi)`,
+    `📦 Not in stock right now:\n${rows}\n\nShall I check with the team when these can come? (yes / no)`,
+    `📦 Abhi stock mein nahi hai:\n${rows}\n\nTeam se pooch kar bataun ki kab tak aa sakta hai? (haan / nahi)`,
   );
 }
 

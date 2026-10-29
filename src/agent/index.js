@@ -343,7 +343,9 @@ async function handle({ bot, chatId, phone, customer, text, message }) {
     require('../core/partOptions').clear(chatId);
     pickNote = `[Their "${own.trim()}" is the serial number from the options list just shown: part ${picked}. It is NOT a quantity. check_stock_and_price on ${picked}, say it back in one line, and ask how many pieces.]\n`;
   }
-  return await run({ bot, chatId, phone, customer, message }, { messages: [{ role: 'user', content: learned + pickNote + said }] }, 'turn');
+  // IN A GROUP, THE GROUP'S CONVERSATION SO FAR (core/groupContext; founder, 29 Oct).
+  const group = require('../core/groupContext').block(chatId, own);
+  return await run({ bot, chatId, phone, customer, message }, { messages: [{ role: 'user', content: group + learned + pickNote + said }] }, 'turn');
 }
 
 // THE SPECIALIST HAS ANSWERED.

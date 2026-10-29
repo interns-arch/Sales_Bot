@@ -564,7 +564,9 @@ async function handleTurn(bot, m) {
     return row && id ? row.items.find((x) => x.id === id) || null : null;
   };
   const said = require('./incoming').envelope(m, { text: String(m.body || '').trim(), quoted });
-  const content = (note ? note + '\n' : '') + freshNote + learned + sinceLastTurn(m) + said;
+  // IN A GROUP, THE GROUP'S CONVERSATION SO FAR (core/groupContext; founder, 29 Oct).
+  const group = require('../core/groupContext').block(m.chatId, String(m.body || ''));
+  const content = (note ? note + '\n' : '') + group + freshNote + learned + sinceLastTurn(m) + said;
   let out;
   try {
     // The same deadline and the same shared limit as the customers' agent.
@@ -621,6 +623,8 @@ async function handleTurn(bot, m) {
       note ? 'about the person writing: ' + note : '',
       freshNote ? 'system note: ' + freshNote : '',
       sinceLastTurn(m) || '',
+      // What was said in the group before (core/groupContext): facts too.
+      group || '',
     ].filter(Boolean);
     const v = await verifier.check(reply, { theyWrote: m.body, toolResults: facts });
     if (v && !v.ok) {

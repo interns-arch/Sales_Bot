@@ -2282,13 +2282,15 @@ module.exports = {
   // The bill for one order, as the portal own PDF. The warehouse endpoint
   // serves the confirmed invoice; before it is billed there is a draft one.
   // Verified 12 Sep on order 486: 97 KB of application/pdf. null = no bill.
-  async invoicePdf(orderId) {
+  // confirmedOnly: the final bill alone, never the draft — what is sent to a
+  // customer by itself once the bill is made (core/orderUpdates).
+  async invoicePdf(orderId, { confirmedOnly = false } = {}) {
     const id = String(orderId == null ? '' : orderId).replace(/[^0-9]/g, '');
     if (!id) return null;
     if (isMock()) {
       return id === '999' ? null : Buffer.from('%PDF-1.4' + String.fromCharCode(10) + '% mock bill ' + id + String.fromCharCode(10), 'latin1');
     }
-    for (const path of ['/warehouse/orders/' + id + '/confirmed-invoice', '/warehouse/orders/' + id + '/draft-invoice']) {
+    for (const path of ['/warehouse/orders/' + id + '/confirmed-invoice', ...(confirmedOnly ? [] : ['/warehouse/orders/' + id + '/draft-invoice'])]) {
       try {
         return await apiPdf(path);
       } catch (e) {

@@ -4,6 +4,9 @@
 //
 //   - Every 30 minutes the bot's own punched orders of the last 14 days are
 //     read from the Dealer Portal's live tracker (customerLookup.liveStage).
+//   - The BILL (founder, 29 Oct): once the confirmed invoice is made, its PDF
+//     goes to the customer by itself, once — or, outside their 24-hour
+//     window, the template says it is ready and the PDF goes when they write.
 //   - The CUSTOMER hears two things per order, once each: dispatched (with
 //     the bill and the transporter) and delivered. Packing and picking are not
 //     sent — they change all day.
@@ -23,6 +26,43 @@ const EVERY_MS = 30 * 60 * 1000;
 const WINDOW_DAYS = 14;
 const seen = chatState.slot('orderUpdates.seen', { maxAgeMs: 30 * 24 * 60 * 60 * 1000 }); // soNumber -> { stage, at, sent: { dispatched, delivered }, orderId, agent, customer, invoiceNo, on }
 const heldForAgent = chatState.slot('orderUpdates.held', { maxAgeMs: 20 * 60 * 60 * 1000 }); // agent phone -> [text]
+// THE BILL, TO THE CUSTOMER, BY ITSELF (founder, 29 Oct: "bot always send
+// invoice to customer order when it made"). Bills a customer could not be
+// sent (their 24-hour window shut) wait here until they write.
+const billsHeld = chatState.slot('orderUpdates.bills', { maxAgeMs: 14 * 24 * 60 * 60 * 1000 }); // customer phone (10) -> [{ so, invoiceNo, odoo }]
+
+// The confirmed bill as a PDF to the customer's chat. -> true when sent.
+async function sendBill(bot, phone, b) {
+  const pdf = await require('../integrations/dealerPortal').invoicePdf(b.so, { confirmedOnly: true }).catch(() => null);
+  if (!pdf || !bot.transport.sendDocument) return false;
+  const title = ['Bill', b.invoiceNo, '- Order', b.so].filter(Boolean).join(' ').replace(/[\\/:*?"<>|]+/g, ' ');
+  await bot.transport.sendDocument(phone + '@cloud', pdf, title + '.pdf', 'application/pdf', `🧾 Aapka bill ${b.invoiceNo || ''} — Order ${b.so}${b.odoo ? ' · SO ' + b.odoo : ''}`.replace(/\s+/g, ' '));
+  store.log('order-updates', `SO ${b.so}: bill ${b.invoiceNo || ''} sent to +${phone}`);
+  return true;
+}
+
+// The bill is made: inside their 24-hour window the PDF goes now; outside it
+// the order_update template says it is ready and the PDF waits until they
+// write (a file outside the window is refused). -> true when told either way.
+async function tellBill(bot, phone, b) {
+  if (!bot || !bot.transport || !phone) return false;
+  const esc = require('./escalation');
+  try {
+    if (esc.windowOpen && esc.windowOpen(phone)) return await sendBill(bot, phone, b);
+    const label = `Order ${b.so}${b.odoo ? ' · SO ' + b.odoo : ''}`;
+    if (!bot.transport.sendTemplate) return false;
+    await bot.transport.sendTemplate(phone, (process.env.ESCALATION_TEMPLATE || 'order_update').trim(), 'en', [
+      { type: 'body', parameters: [{ type: 'text', text: label.slice(0, 60) }, { type: 'text', text: `bill ${b.invoiceNo || ''} ban gaya. Bill ki PDF ke liye yahan koi bhi message bhejiye`.replace(/\s+/g, ' ') }] },
+    ]);
+    const k = ten(phone);
+    billsHeld.set(k, [...(billsHeld.get(k) || []).filter((x) => x.so !== b.so), b]);
+    store.log('order-updates', `SO ${b.so}: bill ${b.invoiceNo || ''} — template sent to +${phone}, PDF kept until they write`);
+    return true;
+  } catch (e) {
+    store.log('order-updates', `SO ${b.so}: bill NOT sent to +${phone}: ` + String((e && e.message) || e).slice(0, 120));
+    return false;
+  }
+}
 let timer = null;
 let running = false;
 
@@ -95,13 +135,22 @@ async function runOnce(bot) {
         const was = seen.get(so);
         const rec = { ...(was || {}), stage: s.stage, at: Date.now(), orderId: order.id, agent: order.punchedBy && isAgent(order.punchedBy) ? order.punchedBy : (was && was.agent) || null, customer: (order.portalCustomer && order.portalCustomer.name) || '', invoiceNo: s.invoiceNo || null, on: s.on || null, odoo: o.odoo_so_name || (was && was.odoo) || null, sent: (was && was.sent) || {} };
         if (!was) {
-          // First sight: noted only — nothing already delivered is announced.
+          // First sight: noted only — nothing already delivered is announced,
+          // and a bill already made then is not sent now.
           rec.firstSeen = Date.now();
+          if (s.invoiceNo) rec.sent.bill = Date.now();
           seen.set(so, rec);
           continue;
         }
         if (was.stage !== s.stage) rec.changedAt = Date.now();
         const phone = phoneOfCustomer(order);
+        // THE BILL IS MADE: its PDF to the customer, once (founder, 29 Oct).
+        if (s.invoiceNo && !rec.sent.bill && phone) {
+          if (await tellBill(bot, phone, { so, invoiceNo: s.invoiceNo, odoo: o.odoo_so_name || null })) {
+            rec.sent.bill = Date.now();
+            told++;
+          }
+        }
         if (s.stage === 'delivered' && !rec.sent.delivered) {
           if (await tellCustomer(bot, phone, so, 'delivered', s, { odoo: o.odoo_so_name || null })) {
             rec.sent.delivered = Date.now();
@@ -165,11 +214,17 @@ async function agentSummaries(bot) {
   return n;
 }
 
-// They wrote: the day's summary kept for them goes now.
+// They wrote: the day's summary kept for them goes now — and any bill kept
+// for a customer whose window was shut when it was made.
 async function deliverHeld(bot, chatId, from) {
   const k = ten(from);
+  const bills = k ? billsHeld.get(k) : null;
+  if (bills && bills.length) {
+    billsHeld.delete(k);
+    for (const b of bills) await sendBill(bot, '91' + k, b).catch((e) => store.log('order-updates', `SO ${b.so}: kept bill NOT sent to +91${k}: ` + String((e && e.message) || e).slice(0, 100)));
+  }
   const text = k ? heldForAgent.get(k) : null;
-  if (!text) return false;
+  if (!text) return Boolean(bills && bills.length);
   heldForAgent.delete(k);
   const id = await bot.transport.sendToChat(chatId, text).catch(() => null);
   if (bot.recordOutgoing) bot.recordOutgoing(chatId, id, text);

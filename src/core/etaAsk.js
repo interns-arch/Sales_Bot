@@ -342,7 +342,7 @@ async function decide(bot, id, yes) {
     // portal takes it.
     store.log('advance', `${ref(rec)} (${rec.orderId}): the portal refused the advance order: ${why}`);
     logEvent(rec, 'booking failed', why);
-    return { bookingFailed: true, rec, why, book };
+    return { bookingFailed: true, rec, why, book, error: e };
   }
   const orderNo = res.unallocatedOrderId || res.soNumber;
   asks.delete(rec.id);

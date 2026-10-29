@@ -12402,6 +12402,58 @@ async function main() {
       }
     }
   }
+  // [175] An advance order below our cost goes for loss billing approval (founder, 29 Oct, ORD-1484:
+  // "it never come in loss billing req for that advance order").
+  console.log('\n[175] advance order refused for loss billing: the loss-approval request, as a normal order');
+  {
+    const lp175 = require('../src/core/lossPortal');
+    const adv175 = require('../src/core/advanceOrders');
+    const pay175 = require('../src/core/payments');
+    const saved175 = { adv: portal.advanceOrder, req: portal.requestLossApproval, id: portal.identityFor, cc: portal.creditControl, st: portal.lossApprovalStatus, made: portal.punchedAlready, cso: portal.confirmSO, room: pay175.creditRoom, due: pay175.dueOf };
+    const asked175 = [];
+    const booked175 = [];
+    portal.advanceOrder = async (a) => {
+      booked175.push(a);
+      throw Object.assign(new Error('HTTP 400 LOSS_BILLING_DETECTED'), { code: 'LOSS_BILLING_DETECTED', body: { detail: { details: [{ part_no: '11610M55RB0', quantity: 5, sale_unit_price_gross: 210, purchase_unit_price: 230 }] } } });
+    };
+    portal.requestLossApproval = async (b) => (asked175.push(b), { request_id: 'REQ-175' });
+    portal.identityFor = async () => ({ as: 'sales', userId: null });
+    portal.creditControl = async () => ({ allowed: true });
+    portal.confirmSO = async () => ({ ok: true });
+    pay175.creditRoom = async () => ({ ok: true });
+    pay175.dueOf = async () => null;
+    const agent175 = 'sim-' + config.salesTeamNumbers[0];
+    const cust175 = '919811000175@cloud';
+    adv175._offers.set(cust175, {
+      id: 'ORD-175', orderId: 'ORD-175', soNumber: '2890', ctx: { buyerId: 1750, name: 'Happening Fixture' }, customerName: 'Happening Fixture',
+      lines: [{ partNo: '11610M55RB0', qty: 5, price: 210, etaDate: '2026-11-05' }, { partNo: '17100M68P00', qty: 3, price: 95, etaDate: '2026-11-05' }],
+      etaDate: '2026-11-05', askedAt: Date.now(), agentChat: agent175, agentName: 'Fixture Agent', to: cust175,
+    });
+    customer.transport.outbox.length = 0;
+    try {
+      const r175 = await customer.etaOfferAnswered(cust175, true);
+      const o175 = store.orders().find((x) => x.id === 'ORD-175-ADV');
+      const out175 = customer.transport.outbox.map((x) => x.text || '').join(' | ');
+      check('the refusal goes for loss billing approval, not "book it by hand"', r175.lossBilling === true && o175 && o175.status === 'lossPortal' && o175.lossPortal.requestNumber === 'REQ-175' && !/book it on the portal by hand/i.test(out175), JSON.stringify({ r175: r175 && { lb: r175.lossBilling, bf: r175.bookingFailed }, st: o175 && o175.status, out: out175.slice(0, 300) }));
+      check('...the request carries both advance parts at their prices', asked175[0] && asked175[0].lines.map((l) => l.part_no).join() === '11610M55RB0,17100M68P00' && Number(asked175[0].dealerId) === 1750, JSON.stringify(asked175[0] && asked175[0].lines));
+      check('...Prateek Sir is told, and the offer is closed (a second yes books nothing)', /Loss billing — sent to the Dealer Portal for approval/.test(out175) && !adv175.pending(cust175));
+      check('...the customer hears nothing about the loss', !customer.transport.outbox.some((x) => x.to === '919811000175' && /loss|cost/i.test(x.text || '')));
+      // Approved on the portal: the advance order it created is found, the customer told it is booked.
+      portal.lossApprovalStatus = async () => ({ status: 'APPROVED' });
+      portal.punchedAlready = async (o) => (o.lines.length === 2 ? '2905' : null);
+      customer.transport.outbox.length = 0;
+      await lp175.poll(customer);
+      const told175 = customer.transport.outbox.filter((x) => x.to === '919811000175').map((x) => x.text || '').join(' | ');
+      check('approved: the order the portal made is taken, the customer hears it is booked (never the loss)', o175.status === 'confirmed' && o175.soNumber === '2905' && /Booked in advance|Advance mein book/.test(told175) && /2905/.test(told175) && !/loss|cost/i.test(told175), JSON.stringify({ st: o175.status, so: o175.soNumber, told: told175.slice(0, 200) }));
+    } finally {
+      Object.assign(portal, { advanceOrder: saved175.adv, requestLossApproval: saved175.req, identityFor: saved175.id, creditControl: saved175.cc, lossApprovalStatus: saved175.st, punchedAlready: saved175.made, confirmSO: saved175.cso });
+      pay175.creditRoom = saved175.room;
+      pay175.dueOf = saved175.due;
+      adv175._offers.delete(cust175);
+      const i175 = store.orders().findIndex((x) => x.id === 'ORD-175-ADV');
+      if (i175 >= 0) store.orders().splice(i175, 1);
+    }
+  }
   console.log(
     failures === 0
       ? '\n✅ ALL CHECKS PASSED\n'

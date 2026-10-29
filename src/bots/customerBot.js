@@ -9100,6 +9100,52 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
   // eta_offer tool (agent/tools/advance) and the fixed yes/no path below.
   // Returns FACTS; whoever talks to the customer words them.
   //   -> { none } | { declined, offer } | { booked, orderNo, offer } | { bookingFailed, offer }
+  // AN ADVANCE ORDER BELOW OUR COST (founder, 29 Oct, ORD-1484): the portal
+  // refused the booking LOSS_BILLING_DETECTED. It goes the way a normal
+  // order's loss does (requestOrderApproval -> core/lossPortal): the portal's
+  // approval request with the advance order attached, Prateek Sir told, the
+  // agent told which parts; once approved, the order the portal created is
+  // found and its number sent. Kept as its own order, "<ORD>-ADV", so the
+  // first order's own record is not touched. A customer is never told of the
+  // loss: only an agent's chat goes on it. -> the order, or null
+  async advanceLoss(adv, err) {
+    const lossPortal = require('../core/lossPortal');
+    const id = `${adv.orderId}-ADV`;
+    const isAgent = (c) => Boolean(c) && salesOrder.isSalesPerson(String(c).split('@')[0]);
+    let order = store.orders().find((x) => x.id === id && ['approval', 'lossPortal', 'lossQueued'].includes(x.status));
+    if (!order) {
+      const ctx = adv.ctx || {};
+      order = {
+        id,
+        chatId: isAgent(adv.agentChat) ? adv.agentChat : isAgent(adv.to) ? adv.to : null,
+        status: 'approval',
+        approvalKind: 'loss',
+        createdAt: new Date().toISOString(),
+        portalCustomer: ctx.buyerId ? { ...ctx, name: ctx.name || adv.customerName || null } : null,
+        actorUserId: adv.actorUserId || null,
+        punchedBy: adv.punchedBy || null,
+        // Every line counts as "to punch" (available = qty): the portal books
+        // an advance order for parts nobody holds.
+        lines: (adv.lines || []).map((l) => ({ ...l, partNo: l.partNo || l.item, qty: Number(l.qty) || 1, rate: l.price != null ? Number(l.price) : l.rate, available: Number(l.qty) || 1, source: 'advance' })),
+        advance: { of: adv.orderId, etaDate: adv.etaDate || null, remarks: adv.remarks || null, customerChat: isAgent(adv.to) ? null : adv.to || null },
+      };
+      if (!order.portalCustomer) return null;
+      store.orders().push(order);
+      store.save();
+    }
+    const loss = lossPortal.lossFromRefusal(order, err) || { lines: [], total: 0 };
+    const sent = await this.requestOrderApproval(order, { loss, refusal: err, ...(adv.agentName ? { by: adv.agentName } : {}) });
+    store.log(this.key, `${adv.orderId}: advance order below cost — ${id} ${sent ? 'sent for loss billing approval' : 'not sent for loss billing approval'} (${order.status})`);
+    if (!sent && order.status === 'approval') {
+      // Not sent (credit control, say): no order left waiting; the Sales Heads book it by hand as before.
+      const all = store.orders();
+      const i = all.indexOf(order);
+      if (i >= 0) all.splice(i, 1);
+      store.save();
+    }
+    return sent ? order : null;
+  }
+
   async etaOfferAnswered(chatId, yes) {
     const o = advanceOrders.pending(chatId);
     if (!o) return { none: true };
@@ -9123,6 +9169,17 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       done = await advanceOrders.accept(this, chatId);
     } catch (e) {
       const why = String((e && e.message) || e).slice(0, 200);
+      // BELOW OUR COST: the loss-approval request, as a normal order's punch
+      // makes it (founder, 29 Oct, ORD-1484: "it never come in loss billing
+      // req for that advance order") — not "book it by hand".
+      if (e && e.code === 'LOSS_BILLING_DETECTED') {
+        const loss = await this.advanceLoss(o, e).catch((x) => (store.log(this.key, `${o.orderId}: advance loss request not made: ` + String((x && x.message) || x).slice(0, 120)), null));
+        if (loss) {
+          advanceOrders._offers.delete(chatId);
+          approvalLog.record({ kind: 'advance', id: o.orderId, event: 'loss billing', by: o.agentName || o.customerName || null, customer: o.customerName || null, detail: `below cost — ${loss.id} sent for loss billing approval` });
+          return { bookingFailed: true, lossBilling: true, lossOrderId: loss.id, offer: o };
+        }
+      }
       store.log(this.key, `${o.orderId}: advance order refused by the portal: ${why}`);
       // On the dashboard's Advance orders tab as refused (16 Oct: they were missing).
       approvalLog.record({ kind: 'advance', id: o.orderId, event: 'booking failed', by: o.agentName || o.customerName || null, customer: o.customerName || null, detail: require('../core/portalWhy').portalWhy(e).en });
@@ -9172,6 +9229,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       this.afterReply(m.chatId, () => advanceOrders.sendPdf(this, m.chatId, { orderNo: a.orderNo, ref: rec.orderId, customer: a.offer.customerName, by: a.offer.agentName, lines: a.offer.lines, etaDate: a.offer.etaDate }));
       return reply(advanceOrders.bookedText(a.offer, a.orderNo, t));
     }
+    if (a && a.lossBilling) return reply(t(`The advance order sells below our cost, so it has gone for loss billing approval (${a.lossOrderId}) — the parts follow in a separate message; the order number comes here once it is approved.`, `Advance order cost se kam pe hai, isliye loss billing approval ke liye bhej diya (${a.lossOrderId}) — parts alag message mein; approve hote hi order number yahin aayega.`));
     if (a && a.bookingFailed) return reply(t('The portal did not take the advance order just now — the Sales Head has the parts and will book it by hand.', 'Portal ne abhi advance order nahi liya — Sales Head ko parts bhej diye hain, wo haath se book karenge.'));
     return reply(
       a && a.viaPurchase
@@ -9297,6 +9355,15 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     if (r.declined) return reply(t(`OK — nothing booked for ${rec.orderId}; purchase has been told to cancel ${etaAsk.ref(rec)}.`, `Theek hai — ${rec.orderId} ka kuch book nahi kiya; purchase ko ${etaAsk.ref(rec)} cancel bhej diya.`));
     // A due balance: nothing booked, nobody asked to book it by hand.
     if (r.dueHeld) return reply(t(`Not booked: ${r.why}.`, `Book nahi kiya: ${r.why}.`));
+    // Below our cost: the loss-approval request, as a normal order's (founder, 29 Oct, ORD-1484).
+    if (r.bookingFailed && r.error && r.error.code === 'LOSS_BILLING_DETECTED') {
+      const etaDate = r.book.map((l) => l.etaDate).filter(Boolean).sort().pop() || null;
+      const loss = await this.advanceLoss({ orderId: rec.orderId, ctx: rec.ctx, lines: r.book, etaDate, actorUserId: rec.actorUserId, punchedBy: rec.punchedBy, customerName: rec.customerName, agentName: rec.agentName, agentChat: m.chatId, to: rec.customerChat || null, remarks: `Advance order - purchase bot ETA${etaDate ? ' ' + etaDate : ''} agreed by ${rec.agentName || 'agent'} on WhatsApp (${rec.orderId}, ProcureHub ${rec.id})` }, r.error).catch((x) => (store.log(this.key, `${rec.orderId}: advance loss request not made: ` + String((x && x.message) || x).slice(0, 120)), null));
+      if (loss) {
+        etaAsk._asks.delete(rec.id); // answered: a second HAAN must not book it again
+        return reply(t(`${etaAsk.ref(rec)}: the advance order sells below our cost, so it has gone for loss billing approval (${loss.id}) — the parts follow in a separate message; the order number comes here once it is approved.`, `${etaAsk.ref(rec)}: advance order cost se kam pe hai, isliye loss billing approval ke liye bhej diya (${loss.id}) — parts alag message mein; approve hote hi order number yahin aayega.`));
+      }
+    }
     if (r.bookingFailed) {
       await this.toApprovers(`⚠️ Advance order for ${rec.customerName || 'customer'} (${rec.orderId}, ${etaAsk.ref(rec)}) — ${rec.agentName || 'the agent'} agreed to the purchase bot's ETA, but the portal refused it: ${require('../core/portalWhy').portalWhy(r.why).en}.\nParts:\n${r.book.map((l) => `• ${l.partNo} × ${l.qty}${l.etaDate ? ' — ' + advanceOrders.pretty(l.etaDate) : ''}`).join('\n')}\nPlease book it on the portal by hand.`).catch(() => {});
       return reply(t(`The portal did not take the advance order (${require('../core/portalWhy').portalWhy(r.why).en}). The Sales Head has the details to book it by hand; you can also send *HAAN ${etaAsk.ref(rec)}* again.`, `Portal ne advance order nahi liya (${require('../core/portalWhy').portalWhy(r.why).hi}). Sales Head ko details bhej di hain, wo haath se book karenge; aap dobara *HAAN ${etaAsk.ref(rec)}* bhi bhej sakte hain.`));

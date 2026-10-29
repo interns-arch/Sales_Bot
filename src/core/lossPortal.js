@@ -145,7 +145,8 @@ async function submit(bot, order, opts = {}) {
   // refused with LOSS_BILLING_DETECTED is handed in as opts.refusal).
   let refusal = opts.refusal && opts.refusal.code === 'LOSS_BILLING_DETECTED' ? opts.refusal : null;
   if (!refusal) try {
-    const res = await orders.confirm(order, { approvedBy: 'portal loss check', lossApprovedBy: 'portal loss check' });
+    // An advance order (customerBot.advanceLoss) is booked as one, not punched.
+    const res = order.advance ? await bookAdvance(bot, order) : await orders.confirm(order, { approvedBy: 'portal loss check', lossApprovedBy: 'portal loss check' });
     if (res && (res.soNumber || (res.placed && res.placed.length))) {
       store.log('loss', `${order.id}: the portal took it with no loss approval — placed ${res.soNumber || ''}`);
       return { placed: true, res };
@@ -265,6 +266,31 @@ async function submit(bot, order, opts = {}) {
 }
 
 // The request as the portal has it now -> 'APPROVED' | 'REJECTED' | 'PENDING' | null.
+// An advance order below cost, tried again (core/portalQueue lossSubmit): booked as an
+// advance order. Placed -> the same shape as a punch ({ soNumber }).
+async function bookAdvance(bot, order) {
+  const portal = require('../integrations/dealerPortal');
+  const res = await portal.advanceOrder(portal.advanceOf(order));
+  const so = res && (res.unallocatedOrderId || res.soNumber);
+  if (so) {
+    order.status = 'confirmed';
+    order.soNumber = String(so);
+    store.save();
+    if (order.advance && order.advance.customerChat) await tellCustomerBooked(bot, order, so).catch(() => {});
+  }
+  return so ? { soNumber: so } : res;
+}
+
+async function tellCustomerBooked(bot, order, orderNo) {
+  const advanceOrders = require('./advanceOrders');
+  const chat = order.advance.customerChat;
+  const o = { orderId: order.advance.of, customerName: (order.portalCustomer || {}).name || null, lines: order.lines, etaDate: order.advance.etaDate };
+  await require('./escalation').ensureWindow(bot.transport, String(chat).split('@')[0], 'Advance order booked', o.customerName || 'Order').catch(() => {});
+  const text = advanceOrders.bookedText(o, orderNo, require('./lang').for(chat));
+  const id = await bot.transport.sendToChat(chat, text);
+  if (bot.recordOutgoing) bot.recordOutgoing(chat, id, text);
+}
+
 async function statusOf(requestNumber, as = 'sales') {
   const portal = require('../integrations/dealerPortal');
   const r = await portal.lossApprovalStatus(requestNumber, as).catch(() => null);
@@ -343,7 +369,8 @@ async function poll(bot) {
         let restSo = order.lossPortal.restOrder || null;
         if (parts.rest.length && !restSo) {
           try {
-            const res = await portal.confirm({ ...order, lines: parts.rest });
+            const res = order.advance ? await portal.advanceOrder(portal.advanceOf(order, parts.rest)) : await portal.confirm({ ...order, lines: parts.rest });
+            if (order.advance && res) res.soNumber = res.unallocatedOrderId || res.soNumber;
             restSo = res && (res.soNumber || ((res.placed || [])[0] || {}).soNumber);
             if (restSo) {
               order.lossPortal.restOrder = String(restSo);
@@ -372,6 +399,8 @@ async function poll(bot) {
         const restLabel = restSo ? await require('./cartDraft').labelOf([restSo]).catch(() => 'Order ' + restSo) : null;
         const oneOrder = !restSo && parts.rest.length > 0;
         require('./approvalLog').record({ kind: 'order', id: order.id, event: 'approved', by: 'Dealer Portal (loss billing)', customer: pc.name || null });
+        // An advance order's customer hears it is booked - never the loss.
+        if (order.advance && order.advance.customerChat) await tellCustomerBooked(bot, order, made).catch(() => {});
         await tell(
           bot,
           order.chatId,

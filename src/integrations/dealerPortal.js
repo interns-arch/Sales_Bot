@@ -1976,6 +1976,15 @@ module.exports = {
   },
   // The order exactly as a punch sends it (confirm), for a loss request's order_payload.
   async confirmPayload(order) {
+    // AN ADVANCE ORDER below cost (customerBot.advanceLoss): the advance
+    // booking itself goes with the request, every line (none is in stock).
+    if (order && order.advance) {
+      const body = advanceBody(advanceOf(order));
+      if (isMock()) return { mock: true, lines: body.lines.length };
+      const on = await punchIdentity(order);
+      if (on.userId) body.user_id = on.userId;
+      return body;
+    }
     // IN STOCK ONLY, as a punch itself (core/orders confirm). 22 Oct, live,
     // ORD-1354 NOIDA BODY PARTS: the payload carried all 33 lines, 24 with no
     // stock, and "Approve & Create Order" made Order 2784 an advance order.
@@ -2930,8 +2939,25 @@ module.exports = {
     }
   },
   _advanceBody: (adv) => advanceBody(adv),
+  // An advance order kept as its own order (customerBot.advanceLoss), as advanceOrder() takes it.
+  advanceOf: (order, lines) => advanceOf(order, lines),
   _mockAdvance: () => mockAdvance,
 };
+
+// An advance order kept as an order of its own (customerBot.advanceLoss), as
+// advanceOrder() takes it. `lines` replaces the order's (the parts left to book).
+function advanceOf(order, lines) {
+  const a = order.advance || {};
+  return {
+    id: a.of || order.id,
+    ctx: order.portalCustomer || {},
+    lines: (lines || order.lines || []).map((l) => ({ partNo: l.partNo || l.item, partName: l.partName, qty: l.qty, price: l.price != null ? l.price : l.rate, tatDays: l.tatDays, etaDate: l.etaDate })),
+    etaDate: a.etaDate || null,
+    actorUserId: order.actorUserId || null,
+    punchedBy: order.punchedBy || null,
+    remarks: a.remarks || undefined,
+  };
+}
 
 function advanceBody(adv) {
   const ctx = adv.ctx || {};

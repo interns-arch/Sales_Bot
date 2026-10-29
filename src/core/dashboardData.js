@@ -353,12 +353,28 @@ function advanceOrders(events) {
     const answered = list.find((e) => e.event === 'purchase answered');
     const cancelled = list.find((e) => e.event === 'purchase cancelled');
     const failed = [...list].reverse().find((e) => e.event === 'booking failed');
-    const end = booked || declined || noVendor || cancelled || failed || null;
+    // BELOW COST: sent for loss billing approval as its own order "<ORD>-ADV"
+    // (founder, 29 Oct: ORD-1497 showed "waiting for customer" beside "below
+    // cost — ORD-1497-ADV sent for loss billing approval"). Its state is that
+    // order's: waiting for the approval, booked once placed, or rejected.
+    const lossEv = [...list].reverse().find((e) => e.event === 'loss billing');
+    const advId = lossEv ? (String(lossEv.detail || '').match(/ORD-[A-Z0-9]+-ADV/) || [])[0] : null;
+    const advOrder = advId ? (store.orders() || []).find((o) => o.id === advId) : null;
+    const lossState = !lossEv
+      ? null
+      : advOrder && (advOrder.soNumber || advOrder.status === 'confirmed')
+        ? 'booked'
+        : advOrder && advOrder.status === 'rejected'
+          ? 'loss rejected'
+          : 'waiting for loss approval';
+    const end = booked || declined || noVendor || cancelled || (lossState && lossState !== 'waiting for loss approval' ? lossEv : null) || failed || null;
     const status = booked
       ? 'booked'
       : declined
         ? 'declined'
-        : failed
+        : lossState
+          ? lossState
+          : failed
           ? 'refused by portal'
           : noVendor
             ? 'no vendor'
@@ -848,7 +864,7 @@ function build(archived = []) {
       payments: { total: p.length, settled: count(p, 'settled'), open: p.length - count(p, 'settled') },
       creditNotes: { total: cn.length, issued: count(cn, 'issued'), waiting: count(cn, 'waiting for approval') + count(cn, 'approved, waiting for accounts') + count(cn, 'waiting for accounts'), rejected: count(cn, 'rejected') },
       mrp: { total: mrp.length, fixed: count(mrp, 'fixed'), correct: count(mrp, 'already correct'), open: count(mrp, 'open') },
-      advance: { total: adv.length, booked: count(adv, 'booked'), waiting: count(adv, 'waiting for customer') + count(adv, 'waiting for purchase') + count(adv, 'waiting for agent'), declined: count(adv, 'declined'), noVendor: count(adv, 'no vendor'), refused: count(adv, 'refused by portal') },
+      advance: { total: adv.length, booked: count(adv, 'booked'), waiting: count(adv, 'waiting for customer') + count(adv, 'waiting for purchase') + count(adv, 'waiting for agent') + count(adv, 'waiting for loss approval'), declined: count(adv, 'declined'), noVendor: count(adv, 'no vendor'), refused: count(adv, 'refused by portal') },
       experts: { total: ex.length, answered: count(ex, 'answered'), waiting: ex.length - count(ex, 'answered') - count(ex, 'never answered'), unanswered: count(ex, 'never answered') },
       cheques: { total: cq.length, punched: count(cq, 'order punched'), entered: cq.filter((x) => /^entered/.test(x.status) || x.status === 'order kept').length, withAccounts: count(cq, 'with accounts') },
       enquiries: { total: enq.length, noAgent: enq.filter((x) => !x.agentMapped).length, responded: enq.filter((x) => x.response).length, noResponse: enq.filter((x) => !x.response && x.status !== 'closed — converted').length, converted: count(enq, 'closed — converted') },

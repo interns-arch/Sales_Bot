@@ -38,25 +38,30 @@ function whoWrote(row) {
   return `${name || 'Customer'} (+${p})`;
 }
 
-// -> the block to put before the message in hand, or '' when there is nothing
-// earlier in the group (or it is not a group). `current` is the message in hand,
-// left out of the list.
-function block(chatId, current = '') {
-  if (!isGroupChat(chatId)) return '';
+// The last messages of the group as lines, "HH:MM who: text", oldest first —
+// the message in hand (`current`) left out. [] when not a group or none.
+function recentLines(chatId, current = '') {
+  if (!isGroupChat(chatId)) return [];
   let rows = [];
   try {
     rows = require('./chatLog').messages(groupIdOf(chatId), { limit: 60 });
   } catch (_) {
-    return '';
+    return [];
   }
   const since = Date.now() - WITHIN_MS;
   rows = rows.filter((r) => r && r.dir !== 'note' && new Date(r.at).getTime() >= since && String(r.text || '').trim());
   // The message in hand is logged before this turn: not repeated as history.
   const cur = String(current || '').trim();
   if (rows.length && rows[rows.length - 1].dir === 'in' && cur && String(rows[rows.length - 1].text || '').trim() === cur) rows = rows.slice(0, -1);
-  rows = rows.slice(-LAST);
-  if (!rows.length) return '';
-  const lines = rows.map((r) => `${hhmm(r.at)} ${whoWrote(r)}: ${String(r.text).replace(/\s+/g, ' ').trim().slice(0, 260)}`);
+  return rows.slice(-LAST).map((r) => `${hhmm(r.at)} ${whoWrote(r)}: ${String(r.text).replace(/\s+/g, ' ').trim().slice(0, 260)}`);
+}
+
+// -> the block to put before the message in hand, or '' when there is nothing
+// earlier in the group (or it is not a group). `current` is the message in hand,
+// left out of the list.
+function block(chatId, current = '') {
+  const lines = recentLines(chatId, current);
+  if (!lines.length) return '';
   return (
     '[THE GROUP CONVERSATION SO FAR — the last messages in this WhatsApp group, oldest first, everyone\'s and yours:\n' +
     lines.join('\n') +
@@ -65,4 +70,4 @@ function block(chatId, current = '') {
   );
 }
 
-module.exports = { block, isGroupChat };
+module.exports = { block, recentLines, isGroupChat };

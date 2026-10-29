@@ -884,7 +884,7 @@ Order place karun?`);
       if (this.isOperator(m) && !gc.get(m.chatId) && !listedGroup && !gc.addressedToBot(m.body)) return quiet(`staff ${m.from} in a group with no customer, not calling the bot`, 'admin');
       if (this.isOperator(m)) {
         const lastBot = [...conversation.turns(m.chatId)].reverse().find((x) => x.role === 'us');
-        if (!(await gc.forBot(m.body, lastBot && lastBot.text))) {
+        if (!(await gc.forBot(m.body, lastBot && lastBot.text, require('../core/groupContext').recentLines(m.chatId, m.body).join(' | ')))) {
           store.log(this.key, `${m.chatId}: staff ${m.from} talking in the group, not to the bot — no reply`);
           conversation.record(m.chatId, 'admin', String(m.body || ''), m.profileName || m.from);
           return true;
@@ -10669,7 +10669,11 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     }
     if (row && row.name) {
       store.log(this.key, `order status for ${row.name} - from the portal`);
-      return lookup.ordersFor(row, t);
+      // WHERE THE CUSTOMER READS IT — a group, or their own chat — short and
+      // plain (lookup.ordersPlain, founder 29 Oct); our agent's own chat keeps
+      // the full view.
+      const customerSees = m.isGroup || m.whapiGroup || m.sensibotGroup || !salesOrder.isSalesPerson(m.from);
+      return customerSees ? lookup.ordersPlain(row, t) : lookup.ordersFor(row, t);
     }
     return this.localOrderStatus(m, t);
   }

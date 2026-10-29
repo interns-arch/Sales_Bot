@@ -47,15 +47,19 @@ function set(chatId, customer, by, phone) {
 // last (a "haan" to its "Sahi hai?" is for the bot). No model: only a reply to
 // a question the bot just asked counts — the bot stays out of a conversation
 // it cannot read.
-async function forBot(text, lastBot) {
+// With the group's last messages too (founder, 29 Oct, CARTRENDS🤝CAR SHOPPE:
+// Dinesh asked a colleague "@… pls share CN", Shubham answered "in process",
+// and the bot posted the customer's whole order list into the group).
+async function forBot(text, lastBot, recent = '') {
   const said = String(text || '').trim();
   if (!said) return false;
+  if (addressedToBot(said)) return true;
   const ai = require('./ai');
   if (ai.modelAvailable() || ai._stubbed()) {
     try {
       const r = await ai._model(
-        'A WhatsApp group has a car-parts shop\'s customer, the shop\'s staff and the shop\'s ordering bot in it. A STAFF member wrote the message below. Return ONLY JSON {"forBot": true|false}. forBot is true when it is work for the ordering bot: part numbers or parts with quantities, add/remove/change in the cart, show the cart, place/punch an order or an advance order, check stock/price/discount, ledger/invoice/order status, or an answer (haan/nahi/a choice/a number) to the question the bot just asked. forBot is false when the staff member is talking to the customer or to colleagues ("ok sir", "kal tak aa jayega", "payment kar dijiye", "main dekh leta hoon").',
-        JSON.stringify({ staffMessage: said.slice(0, 500), botLastSaid: String(lastBot || '').slice(0, 400) }),
+        'A WhatsApp group has a car-parts shop\'s customer, the shop\'s staff and the shop\'s ordering bot in it. A STAFF member wrote the message below. Return ONLY JSON {"forBot": true|false}. forBot is true when it is work for the ordering bot: part numbers or parts with quantities, add/remove/change in the cart, show the cart, place/punch an order or an advance order, check stock/price/discount, ledger/invoice/order status, or an answer (haan/nahi/a choice/a number) to the question the bot just asked. forBot is false when the staff member is talking to the customer or to colleagues ("ok sir", "kal tak aa jayega", "payment kar dijiye", "main dekh leta hoon") — including a short status or reply to what a PERSON just asked in the group ("in process", "done", "ho gaya", "bhej diya", "check karta hoon"): read groupSoFar to see whom it answers.',
+        JSON.stringify({ staffMessage: said.slice(0, 500), botLastSaid: String(lastBot || '').slice(0, 400), groupSoFar: String(recent || '').slice(-1500) }),
         { timeoutMs: 8000 },
       );
       if (r && typeof r.forBot === 'boolean') return r.forBot;

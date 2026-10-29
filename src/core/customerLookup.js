@@ -270,6 +270,64 @@ async function ordersFor(row, t) {
   return [openText, portalText].filter(Boolean).join('\n\n');
 }
 
+// THE CUSTOMER'S OWN VIEW OF THEIR ORDERS (founder, 29 Oct, CARTRENDS🤝CAR
+// SHOPPE: "Abhi portal pe nahi … ORD-1245 … SO 237572 … on order" and every
+// part was posted in the customer's group — "Not able to understand this").
+// Short, plain words a customer reads at a glance: "Order ID - 2923 (26 Oct):
+// Deliver ho gaya ✅" and the bill — no part lists, SO numbers, "portal" or
+// "on order". The agents' own chat keeps the full view (ordersFor).
+async function ordersPlain(row, t) {
+  const portal = require('../integrations/dealerPortal');
+  let rows = [];
+  try {
+    rows = await portal.recentOrders(row.name, { limit: 8 });
+  } catch (e) {
+    store.log('sales', 'orders lookup failed for ' + row.name + ': ' + String((e && e.message) || e).slice(0, 120));
+    return t('I cannot see your orders just now — please ask again in a minute.', 'Abhi aapke order nahi dikh rahe — ek minute baad phir poochhiye.');
+  }
+  const mine = rows.filter((o) => same(o.customer_name, row.name) || same(o.buyer_name, row.name));
+  const list = (mine.length ? mine : rows).slice(0, 3);
+  const held = require('./orderMap')
+    .openFor({ buyerId: row.id || row.buyerId || null, name: row.name })
+    .filter((o) => o.status !== 'draft');
+  if (!list.length && !held.length) return t('There is no order on your account yet.', 'Aapke account pe abhi koi order nahi hai.');
+  const heldWord = (o) =>
+    o.status === 'awaitingPayment'
+      ? t('will be sent once the payment comes', 'payment aane ke baad bhejenge')
+      : o.status === 'eta-offered'
+        ? t('parts are coming — we send them when they arrive', 'parts aa rahe hain, aate hi bhejenge')
+        : t('being checked — it will be placed soon', 'check ho raha hai, jaldi lagega');
+  const stageWord = (o) => {
+    const s = liveStage(o);
+    const on = s.on ? ' ' + s.on : '';
+    switch (s.stage) {
+      case 'delivered':
+        return t('Delivered ✅', 'Deliver ho gaya ✅');
+      case 'dispatched':
+        return t('Sent 🚚' + on, 'Bhej diya 🚚' + on);
+      case 'assigned':
+        return t('On the way with our rider 🚚', 'Rider le ja raha hai 🚚');
+      case 'packed':
+        return t('Packed — sending soon 📦', 'Pack ho gaya, jaldi bhejenge 📦');
+      case 'picking':
+        return t('Being packed', 'Taiyaar ho raha hai');
+      case 'cancelled':
+        return t('Cancelled ❌', 'Cancel ho gaya ❌');
+      case 'returned':
+        return t('Returned', 'Wapas aaya');
+      default:
+        return t('Not confirmed yet', 'Confirm hona baaki');
+    }
+  };
+  const out = [t('Your orders:', 'Aapke order:')];
+  for (const o of held) out.push(`Order ID - ${o.id}: ${heldWord(o)}`);
+  for (const o of list) {
+    const s = liveStage(o);
+    out.push(`Order ID - ${o.order_id} (${day(o.order_date)}): ${stageWord(o)}${s.invoiceNo ? '\n   Bill - ' + s.invoiceNo : ''}`);
+  }
+  return out.join('\n');
+}
+
 async function ledgerFor(row, t) {
   const odoo = require('../integrations/odoo');
   // Cheques given and not yet in Odoo count as paid (core/cheques): "owes"
@@ -893,4 +951,4 @@ async function answer(row, intent, t) {
   return ordersFor(row, t);
 }
 
-module.exports = { _liveStage: liveStage, _where: where, _stageOf: stageOf, parse, parseOwn, answer, answerOwn, ownRow, ordersFor, parseBill, sendBill, sendPod, sendPodByName, parseOrderDetail, orderDetail, parseDesk, classifyDesk, trackText, invoiceStatusText, shortageText, partStatusText, incomingText, orderListFacts, trackFacts, invoiceFacts, shortageFacts, _internals: { money, day, where, same, cleanName, stageOf }, _ledgerFor: ledgerFor };
+module.exports = { _liveStage: liveStage, _where: where, _stageOf: stageOf, parse, parseOwn, answer, answerOwn, ownRow, ordersFor, ordersPlain, parseBill, sendBill, sendPod, sendPodByName, parseOrderDetail, orderDetail, parseDesk, classifyDesk, trackText, invoiceStatusText, shortageText, partStatusText, incomingText, orderListFacts, trackFacts, invoiceFacts, shortageFacts, _internals: { money, day, where, same, cleanName, stageOf }, _ledgerFor: ledgerFor };

@@ -241,7 +241,12 @@ async function creditRoom(customer, orderValue) {
   const value = round2(orderValue || 0);
   if (!(limit > 0) || available == null) return { ok: false, why: 'no limit', limit, available, creditDays };
   if (!(creditDays > 0)) return { ok: false, why: 'no credit days', limit, available, creditDays };
-  if (overdue > 0 || cc.credit_days_blocked === true) return { ok: false, why: 'credit days', limit, available, creditDays, overdue, overdueBills };
+  // PAISE ARE NOT A DUE (founder, 29 Oct, live, ORD-1506 NOIDA BODY PARTS:
+  // Rs 0.34 "overdue" held the order while the portal said allowed). Overdue
+  // counts above the portal's own tolerance (balance_tolerance, Rs 10 today),
+  // as the portal counts it.
+  const tolerance = n(cc.balance_tolerance) != null ? n(cc.balance_tolerance) : 10;
+  if (overdue > tolerance || cc.credit_days_blocked === true) return { ok: false, why: 'credit days', limit, available, creditDays, overdue, overdueBills };
   if (cc.credit_limit_blocked === true || value > available)
     return { ok: false, why: 'limit', limit, available, creditDays, orderValue: value, excess: round2(value - Math.max(0, available)) };
   return { ok: true, limit, available, creditDays, orderValue: value, left: round2(available - value) };

@@ -872,6 +872,16 @@ Order place karun?`);
     if (m.whapiGroup && !m._desk) {
       const gc = require('../core/groupCustomer');
       if (!gc.get(m.chatId) && salesOrder.activeCustomer(m.chatId)) gc.set(m.chatId, salesOrder.activeCustomer(m.chatId), 'staff');
+      // FIX 1 (founder, 29 Oct, group review): a group with no customer in it -
+      // our staff's own groups, a vendor's - hears the bot only when someone
+      // calls it ("bot", "@bot"). The groups in WHAPI_GROUP_ID are answered in full.
+      const listedGroup = require('../integrations/whapi').listed(m.whapiGroup);
+      const quiet = (why, role) => {
+        store.log(this.key, `${m.chatId}: ${why} — no reply`);
+        conversation.record(m.chatId, role, String(m.body || ''), m.profileName || m.from);
+        return true;
+      };
+      if (this.isOperator(m) && !gc.get(m.chatId) && !listedGroup && !gc.addressedToBot(m.body)) return quiet(`staff ${m.from} in a group with no customer, not calling the bot`, 'admin');
       if (this.isOperator(m)) {
         const lastBot = [...conversation.turns(m.chatId)].reverse().find((x) => x.role === 'us');
         if (!(await gc.forBot(m.body, lastBot && lastBot.text))) {
@@ -886,6 +896,15 @@ Order place karun?`);
       } else if (!gc.get(m.chatId).phone) {
         const who = await customers.resolve(m.from).catch(() => null);
         if (who && who.found && Number(who.buyerId) === Number(gc.get(m.chatId).buyerId)) gc.notePhone(m.chatId, m.from);
+      }
+      if (!this.isOperator(m) && !listedGroup) {
+        // Still no customer: a vendor, or someone with no account - not called by name, not answered.
+        if (!gc.get(m.chatId) && !gc.addressedToBot(m.body)) return quiet(`${m.from} in a group with no customer account, not calling the bot`, 'customer');
+        // FIX 2 (founder, 29 Oct, group review): the customer talking to one of our
+        // people - an @mention, a nudge, an "ok" or "thanks" to them - gets no reply.
+        const lastBot = [...conversation.turns(m.chatId)].reverse().find((x) => x.role === 'us');
+        const recent = require('../core/groupContext').block(m.chatId, String(m.body || ''));
+        if (!m.hasMedia && !(await gc.customerForBot(m.body, lastBot && lastBot.text, recent))) return quiet(`${m.from} talking to a person in the group, not to the bot`, 'customer');
       }
     }
     if (m.isGroup && !m.groupId && !this.isOperator(m) && !m.whapiGroup) {
@@ -5652,7 +5671,9 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     // holdingAfterMs gets one natural "ek minute" — a hunt on the web can take
     // most of a minute.
     const typing = this.transport.sendTyping && m.id ? setInterval(() => Promise.resolve(this.transport.sendTyping(m.id)).catch(() => {}), 20000) : null;
-    const holdMs = config.agent.holdingAfterMs;
+    // FIX 3 (founder, 29 Oct, group review): in a group the "2-3 minute" line
+    // went out 17 times, often a second before the answer - only when slow.
+    const holdMs = m.whapiGroup ? Math.max(config.agent.holdingAfterMs, Number(process.env.GROUP_HOLDING_AFTER_MS || 45000)) : config.agent.holdingAfterMs;
     const hold = holdMs > 0 ? setTimeout(() => {
       store.log(this.key, `${m.chatId}: still working after ${Math.round(holdMs / 1000)}s — "one moment" sent`);
       // In a group the answer is checked before it goes and may take minutes
@@ -5702,7 +5723,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       // AS A PERSON TEXTS (QA review Phase 3): a reply the model wrote as two
       // or three short parts, a blank line apart, goes as that many messages,
       // with the typing dots and a reading-speed pause between them.
-      const parts = bubbles(res.reply);
+      // In a group, ONE message per answer (founder, 29 Oct, group review fix 3).
+      const parts = m.whapiGroup ? [String(res.reply).trim()] : bubbles(res.reply);
       for (let i = 0; i < parts.length; i++) {
         if (i) {
           if (this.transport.sendTyping && m.id) Promise.resolve(this.transport.sendTyping(m.id)).catch(() => {});

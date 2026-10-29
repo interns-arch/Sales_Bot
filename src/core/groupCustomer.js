@@ -66,6 +66,45 @@ async function forBot(text, lastBot) {
   return Boolean(lastBot) && /\?\s*(\(.*\))?\s*$/.test(String(lastBot).trim()) && said.split(/\s+/).length <= 3;
 }
 
+// ADDRESSED TO THE BOT BY NAME (founder, 29 Oct, group review fix 1): in a
+// group with no customer in it (our staff's groups, a vendor's), the bot
+// speaks only when someone calls it: "bot", "@bot", or an @ of the bot's own
+// WhatsApp ids (WHAPI_SELF_IDS, comma-separated digits).
+function addressedToBot(text) {
+  const s = String(text || '');
+  if (/(^|[^a-z])(@?bot|@?cartrends\s*bot)([^a-z]|$)/i.test(s)) return true;
+  const self = String(process.env.WHAPI_SELF_IDS || '').split(',').map((x) => x.replace(/\D/g, '')).filter(Boolean);
+  return self.some((id) => s.includes('@' + id));
+}
+
+// IS THIS CUSTOMER MESSAGE FOR THE BOT? (founder, 29 Oct, group review fix 2:
+// "@… कृपया जवाब दे" to our staff got "kaun sa part chahiye?"; "Marka hain GKP"
+// got "Ronak ji aapse baat karenge"). Asked only of a message that may be for
+// a person — it @mentions someone, or is a short word with no part or number
+// in it ("ok", "thanks", "marka GKP"). Read by the model with what the bot
+// and the group said last; no model: an @mention of someone else is not for
+// the bot, anything else is.
+const MAYBE_FOR_PERSON = (s) => /@\d{6,}/.test(s) || (s.split(/\s+/).length <= 4 && !/\d/.test(s));
+async function customerForBot(text, lastBot, recent = '') {
+  const said = String(text || '').trim();
+  if (!said || !MAYBE_FOR_PERSON(said)) return true;
+  if (addressedToBot(said)) return true;
+  const ai = require('./ai');
+  if (ai.modelAvailable() || ai._stubbed()) {
+    try {
+      const r = await ai._model(
+        'A WhatsApp group has a car-parts shop\'s CUSTOMER, the shop\'s staff and the shop\'s ordering bot. The customer wrote the message below. Return ONLY JSON {"forBot": true|false}. forBot is true when the bot should answer it: a part, stock, price, cart, order, bill or ledger question it can answer, or an answer (haan/nahi/ok/a choice) to the question the BOT just asked. forBot is false when it is for a person: it @mentions someone (unless it asks for parts, prices or an order), nudges our staff ("please reply", "kripya jawab de"), thanks or acknowledges what a PERSON said ("ok", "thanks sir"), or gives a person information (transport, marka, payment done).',
+        JSON.stringify({ customerMessage: said.slice(0, 500), botLastSaid: String(lastBot || '').slice(0, 400), groupSoFar: String(recent || '').slice(-1500) }),
+        { timeoutMs: 8000 },
+      );
+      if (r && typeof r.forBot === 'boolean') return r.forBot;
+    } catch (_) {
+      /* below */
+    }
+  }
+  return !/@\d{6,}/.test(said);
+}
+
 // The account's own number, learned when it writes in the group (a link made
 // before the number was kept).
 function notePhone(chatId, phone) {
@@ -77,4 +116,4 @@ function notePhone(chatId, phone) {
   return true;
 }
 
-module.exports = { get, set, forBot, notePhone };
+module.exports = { get, set, forBot, notePhone, addressedToBot, customerForBot };

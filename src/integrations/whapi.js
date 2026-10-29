@@ -282,4 +282,7 @@ async function sendDirect(phone, text) {
   return (data.message && data.message.id) || true;
 }
 
-module.exports = { enabled, answers, keyOk, groupOf, postToGroup, reply, fetchMedia, messagesOf, start, ensureBaseline, createGroup, inviteLink, sendDirect, sendFile, groupName, replyTo, _settings: settings };
+// A group named in WHAPI_GROUP_ID (the test groups): answered in full, as before.
+const listed = (group) => settings().groups.includes(String(group || '').replace(/\D/g, ''));
+
+module.exports = { enabled, answers, listed, keyOk, groupOf, postToGroup, reply, fetchMedia, messagesOf, start, ensureBaseline, createGroup, inviteLink, sendDirect, sendFile, groupName, replyTo, _settings: settings };

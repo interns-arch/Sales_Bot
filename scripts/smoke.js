@@ -12414,6 +12414,39 @@ async function main() {
       }
     }
   }
+  // [177] Group review fixes 1-3 (founder, 29 Oct).
+  console.log('\n[177] groups: quiet where no customer is, out of people\'s talk, one message per answer');
+  {
+    const gc177 = require('../src/core/groupCustomer');
+    check('the bot is called by name: "bot", "@bot", or its own @id', gc177.addressedToBot('bot hyundai stock batao') && gc177.addressedToBot('@Bot 16510M65L10') && !gc177.addressedToBot('robot toy') && !gc177.addressedToBot('plz share hyundai stock'));
+    const ai177 = require('../src/core/ai');
+    const was177 = { av: ai177.modelAvailable, st: ai177._stubbed };
+    ai177.modelAvailable = () => false;
+    ai177._stubbed = () => false;
+    try {
+      check('a customer\'s @mention to a person is not for the bot; a part question is', !(await gc177.customerForBot('@214645436579871 कृपया जवाब दे', 'Ji, kaun sa part?')) && (await gc177.customerForBot('16510M65L10 5 pcs', null)) && (await gc177.customerForBot('@214645436579871 16510M65L10 ka rate', null)) === false);
+    } finally {
+      ai177.modelAvailable = was177.av;
+      ai177._stubbed = was177.st;
+    }
+    // A staff group (no customer linked): a staff note gets no reply; calling the bot does.
+    const g177 = '120363999000000177';
+    const envG177 = process.env.WHAPI_GROUP_ID;
+    process.env.WHAPI_GROUP_ID = '120363412589393678';
+    customer.transport.outbox.length = 0;
+    const staff177 = config.salesTeamNumbers[0];
+    const mk177 = (from, body) => ({ from, chatId: `wag-${g177}@whapi`, chatName: 'Sales Order', isGroup: true, whapiGroup: g177, profileName: 'Fixture', id: 'w177-' + Math.random(), contextId: null, body, buttonId: null, hasMedia: false, mediaType: 'text', fileName: '', location: null, sentAt: Date.now() });
+    try {
+      await customer.handleMessage(mk177(staff177, 'Gams Auto'));
+      await customer.handleMessage(mk177('919811000777', 'Thanks sir for making payment Have a nice day'));
+      check('a staff or vendor group with no customer: no reply to a note, a thanks or a vendor', customer.transport.outbox.length === 0, JSON.stringify(customer.transport.outbox.map((x) => x.text).slice(0, 3)));
+    } finally {
+      if (envG177 === undefined) delete process.env.WHAPI_GROUP_ID;
+      else process.env.WHAPI_GROUP_ID = envG177;
+    }
+    const bub177 = require('../src/bots/customerBot')._bubbles('• *P001809* — Motul CNG\n\nYahi add kar dun cart mein, sir?');
+    check('...(1:1 chats still get two bubbles; groups get the reply as one message)', bub177.length === 2);
+  }
   // [175] An advance order below our cost goes for loss billing approval (founder, 29 Oct, ORD-1484:
   // "it never come in loss billing req for that advance order").
   console.log('\n[175] advance order refused for loss billing: the loss-approval request, as a normal order');

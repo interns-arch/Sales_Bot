@@ -133,6 +133,14 @@ async function runOnce(bot) {
         const o = await portal.order(so).catch(() => null);
         if (!o) continue;
         const s = liveStage(o);
+        // THE BILL NUMBER WHEN THE ORDER DOES NOT CARRY IT (founder, 29 Oct:
+        // "why this customer +91 98110 39067 invoice not sent?" — order 3071
+        // answered invoice_status "confirmed" with invoice_no null, so no bill
+        // was ever seen). Read from the invoice route, as "bill bana?" is.
+        if (!s.invoiceNo && /confirm|posted|invoiced/i.test(String(o.invoice_status || ''))) {
+          const inv = await portal.invoiceStatus(so).catch(() => null);
+          if (inv && inv.invoice_no) s.invoiceNo = inv.invoice_no;
+        }
         const was = seen.get(so);
         const rec = { ...(was || {}), stage: s.stage, at: Date.now(), orderId: order.id, agent: order.punchedBy && isAgent(order.punchedBy) ? order.punchedBy : (was && was.agent) || null, customer: (order.portalCustomer && order.portalCustomer.name) || '', invoiceNo: s.invoiceNo || null, on: s.on || null, odoo: o.odoo_so_name || (was && was.odoo) || null, sent: (was && was.sent) || {} };
         if (!was) {

@@ -395,7 +395,8 @@ class CloudTransport {
       subject: String(subject).slice(0, 100),
       join_approval_mode: joinApprovalMode || 'auto_approve',
     };
-    const people = (participants || []).map((p) => store.normPhone(p)).filter(Boolean);
+    // Whoever must never be in a group is left out here too (config.neverInGroups).
+    const people = (participants || []).map((p) => store.normPhone(p)).filter(Boolean).filter(config.notBarredFromGroups);
     if (people.length) body.participants = people.map((user) => ({ user }));
 
     const data = await this._post(`${config.cloud.phoneNumberId}/groups`, body);

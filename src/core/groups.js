@@ -77,7 +77,7 @@ async function create(transport, { subject, customer, participants, autoApprove 
     ...new Set(
       [...(participants || []), ...config.groupDefaultMembers].map((p) => store.normPhone(p)).filter(Boolean)
     ),
-  ];
+  ].filter(config.notBarredFromGroups);
   const result = await transport.createGroup({
     subject,
     participants: people,

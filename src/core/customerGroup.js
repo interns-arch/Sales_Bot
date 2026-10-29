@@ -12,8 +12,9 @@
 // being new it is answered (integrations/whapi "new").
 //
 //   NEW_CUSTOMER_GROUP_STAFF   the staff in every such group, comma-separated
-//                              (default Prateek Sir 919999492550, Ronak 919217030415);
-//                              the agent who opened the account is added to them
+//                              (default Ronak 919217030415); the agent who opened
+//                              the account is added to them. Prateek Sir is never
+//                              in a group (founder, 29 Oct; config.neverInGroups)
 //   NEW_CUSTOMER_GROUP         "false" turns it off
 const store = require('../store');
 
@@ -21,7 +22,7 @@ const ten = (v) => String(v || '').replace(/\D/g, '').slice(-10);
 const full = (v) => (ten(v).length === 10 ? '91' + ten(v) : '');
 
 function staff() {
-  return String(process.env.NEW_CUSTOMER_GROUP_STAFF || '919999492550,919217030415')
+  return String(process.env.NEW_CUSTOMER_GROUP_STAFF || '919217030415')
     .split(',')
     .map(full)
     .filter(Boolean);
@@ -34,7 +35,7 @@ function membersFor(answers) {
   const a = answers || {};
   const own = full((require('../integrations/whapi')._settings().self) || '919217030421');
   const list = [a.phone, a.contactPhone, ...(Array.isArray(a.pocNumbers) ? a.pocNumbers : []), ...staff(), a.createdByPhone].map(full).filter(Boolean);
-  return [...new Set(list)].filter((p) => p !== own);
+  return [...new Set(list)].filter((p) => p !== own && require('../config').notBarredFromGroups(p));
 }
 
 function inviteText(firm, link, t) {

@@ -207,7 +207,8 @@ async function createGroup(subject, participants) {
   const res = await fetch(`${s.url}/groups`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + s.token },
-    body: JSON.stringify({ subject: String(subject).slice(0, 100), participants: participants.map((p) => String(p).replace(/\D/g, '')) }),
+    // Whoever must never be in a group is left out here too (config.neverInGroups).
+    body: JSON.stringify({ subject: String(subject).slice(0, 100), participants: participants.map((p) => String(p).replace(/\D/g, '')).filter(require('../config').notBarredFromGroups) }),
     signal: AbortSignal.timeout(30000),
   });
   const data = await res.json().catch(() => ({}));

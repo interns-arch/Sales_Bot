@@ -107,6 +107,14 @@ const config = {
   // Numbers added to EVERY customer group the bot creates (dealer, customer
   // care, monitoring...). The customer's own number is added on top.
   groupDefaultMembers: list(process.env.GROUP_DEFAULT_MEMBERS).map(digits).filter(Boolean),
+  // NEVER PUT IN A GROUP the bot makes, whatever list names them (founder,
+  // 29 Oct: "bot never add prateek sir (+91 99994 92550) in any group").
+  neverInGroups: list(process.env.NEVER_IN_GROUPS || '919999492550').map(digits).filter(Boolean),
+  // The same check every group-making call uses (last 10 digits compared).
+  notBarredFromGroups: (p) => {
+    const ten = String(p || '').replace(/\D/g, '').slice(-10);
+    return Boolean(ten) && !list(process.env.NEVER_IN_GROUPS || '919999492550').map(digits).some((n) => n.slice(-10) === ten);
+  },
   groupSubjectPrefix: (process.env.GROUP_SUBJECT_PREFIX || 'Cartrends').trim(),
   // GROUPS_ANSWER_ALL=true: answer customers in ANY group the bot's number is
   // in - one it was added to, not only one it created. Off by default: an

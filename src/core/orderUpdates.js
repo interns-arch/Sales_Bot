@@ -37,7 +37,14 @@ async function sendBill(bot, phone, b, chat) {
   const pdf = await require('../integrations/dealerPortal').invoicePdf(b.so, { confirmedOnly: true }).catch(() => null);
   if (!pdf || !bot.transport.sendDocument) return false;
   const title = ['Bill', b.invoiceNo, '- Order', b.so].filter(Boolean).join(' ').replace(/[\\/:*?"<>|]+/g, ' ');
-  await bot.transport.sendDocument(chat || phone + '@cloud', pdf, title + '.pdf', 'application/pdf', `🧾 Aapka bill ${b.invoiceNo || ''} — Order ${b.so}${b.odoo ? ' · SO ' + b.odoo : ''}`.replace(/\s+/g, ' '));
+  const id = await bot.transport.sendDocument(chat || phone + '@cloud', pdf, title + '.pdf', 'application/pdf', `🧾 Aapka bill ${b.invoiceNo || ''} — Order ${b.so}${b.odoo ? ' · SO ' + b.odoo : ''}`.replace(/\s+/g, ' '));
+  // A GROUP THAT REFUSED IT (30 Oct, live: Whapi "trial version limit exceeded",
+  // HTTP 402) answers nothing: not sent, so tellBill goes on to the customer's
+  // own number instead of marking the bill sent.
+  if (chat && !id) {
+    store.log('order-updates', `SO ${b.so}: bill NOT posted in the group ${chat} — the group number refused it`);
+    return false;
+  }
   store.log('order-updates', `SO ${b.so}: bill ${b.invoiceNo || ''} sent to ${chat ? 'the group ' + chat : '+' + phone}`);
   return true;
 }

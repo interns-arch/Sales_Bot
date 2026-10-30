@@ -361,9 +361,9 @@ export const TABS = {
         ]}
       >
         {SUPER && c.status === 'waiting for approval' && /^WA-/.test(c.id) ? <EditCustomer id={c.id} /> : null}
-        {c.hasPhoto || mapsUrl(c.location) || c.status === 'waiting for approval' ? (
+        {c.hasPhoto || mapsUrl(c.location) || (SUPER && c.status === 'waiting for approval') ? (
           <Actions>
-            {c.status === 'waiting for approval' && /^WA-/.test(c.id) ? <ActionButton onClick={() => resendApproval(c.id)}>🔁 Send approval again</ActionButton> : null}
+            {SUPER && c.status === 'waiting for approval' && /^WA-/.test(c.id) ? <ActionButton onClick={() => resendApproval(c.id)}>🔁 Send approval again</ActionButton> : null}
             {c.hasPhoto ? <ActionButton onClick={() => downloadFile('/api/dashboard/shop-photo/' + encodeURIComponent(c.id), (c.customer || c.id) + ' - shop photo.jpg')}>⬇ Download shop photo</ActionButton> : null}
             {mapsUrl(c.location) ? <ActionButton href={mapsUrl(c.location)}>📍 Shop location on Google Maps</ActionButton> : null}
           </Actions>
@@ -427,7 +427,7 @@ export const TABS = {
           ['Valid from', d.portal && d.portal.validFrom ? when(d.portal.validFrom) : null], ['Valid to', d.portal && d.portal.validTo ? when(d.portal.validTo) : null], ['Dealer id', d.portal && d.portal.dealer],
         ]}
       >
-        {d.status === 'waiting for approval' && /^(DSC|DSB|CLD)-/.test(d.id) ? (
+        {SUPER && d.status === 'waiting for approval' && /^(DSC|DSB|CLD)-/.test(d.id) ? (
           <Actions>
             <ActionButton onClick={() => resendApproval(d.id)}>🔁 Send approval again</ActionButton>
           </Actions>

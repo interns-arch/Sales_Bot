@@ -649,7 +649,7 @@ function start(bots) {
       res.status(500).json({ ok: false, why: String((e && e.message) || e).slice(0, 200) });
     }
   });
-  app.post('/api/approvals/resend-one', async (req, res) => {
+  app.post('/api/approvals/resend-one', requireSuper, async (req, res) => {
     try {
       res.json(await bots.customer.resendOne(req.body && req.body.id, req.body && req.body.to));
     } catch (e) {

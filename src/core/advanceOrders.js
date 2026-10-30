@@ -68,7 +68,7 @@ function notPunched(order, res) {
     const line = (order.lines || []).find((x) => String(x.partNo || x.item) === partNo) || {};
     const cur = byPart.get(partNo);
     if (cur) cur.qty += qty;
-    else byPart.set(partNo, { partNo, item: l.item || line.item || partNo, qty, price: l.price != null ? l.price : line.rate != null ? line.rate : line.price != null ? line.price : null, mrp: l.mrp || line.mrp || null });
+    else byPart.set(partNo, { partNo, item: l.item || line.item || partNo, partName: l.partName || line.partName || line.name || null, qty, price: l.price != null ? l.price : line.rate != null ? line.rate : line.price != null ? line.price : null, mrp: l.mrp || line.mrp || null });
   };
   for (const l of (res && res.skipped) || []) {
     if (l.source === 'unidentified' || l.source === 'unknown') continue; // not a known part: nothing to book

@@ -28,6 +28,19 @@ function toBuffer(doc) {
 
 // A table that wraps its cells and breaks onto new pages, repeating the
 // header. cols: [{ label, width, align }]; rows: arrays of strings.
+// THE PART'S FULL NAME, AS THE DEALER PORTAL HAS IT (founder, 30 Oct: "when bot
+// send draft of sales order or advance order it has incomplete part name"): every
+// part of "Engine Mounting | Front Left Side | Swift 3rd Gen … | Petrol / Diesel |
+// #11620M55R01" but the blank ones and the "#part no." the next column shows.
+function fullName(name, partNo) {
+  const pn = String(partNo || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return String(name || '')
+    .split('|')
+    .map((x) => x.trim())
+    .filter((x) => x && !x.startsWith('#') && x.toUpperCase().replace(/[^A-Z0-9]/g, '') !== pn)
+    .join(' | ');
+}
+
 function table(doc, cols, rows, { fontSize = 8, header = true } = {}) {
   const x0 = doc.page.margins.left;
   const bottom = () => doc.page.height - doc.page.margins.bottom - 20;
@@ -142,7 +155,7 @@ async function draftSoPdf(d = {}) {
     const amt = (Number(l.rate) || 0) * (Number(l.qty) || 0);
     total += amt;
     qty += Number(l.qty) || 0;
-    return [i + 1, l.partNo || '', String(l.name || '').split('|').slice(0, 3).join(' ').trim(), l.qty, l.mrp ? rs(l.mrp) : '', l.discountPercent ? Number(l.discountPercent) + '%' : '', l.rate ? rs(l.rate) : '', rs(amt)];
+    return [i + 1, l.partNo || '', fullName(l.name, l.partNo), l.qty, l.mrp ? rs(l.mrp) : '', l.discountPercent ? Number(l.discountPercent) + '%' : '', l.rate ? rs(l.rate) : '', rs(amt)];
   });
   rows.push(Object.assign(['', '', 'Total', qty, '', '', '', rs(total)], { bold: true }));
   table(doc, cols, rows);
@@ -187,7 +200,7 @@ async function advanceOrderPdf(d = {}) {
     const amt = (rate || 0) * (Number(l.qty) || 0);
     total += amt;
     qty += Number(l.qty) || 0;
-    const name = l.item && l.item !== l.partNo ? String(l.item).split('|').filter((x) => !x.trim().startsWith('#')).slice(0, 3).join(' ').trim() : '';
+    const name = fullName(l.partName || l.name || (l.item && l.item !== l.partNo ? l.item : ''), l.partNo);
     return [i + 1, l.partNo || '', name, l.qty, rate ? rs(rate) : '', rate ? rs(amt) : '', l.etaDate ? dmy(l.etaDate) : ''];
   });
   rows.push(Object.assign(['', '', 'Total', qty, '', total ? rs(total) : '', ''], { bold: true }));
@@ -339,4 +352,4 @@ async function reportPdf(r) {
   return toBuffer(doc);
 }
 
-module.exports = { ledgerPdf, reportPdf, outstandingPdf, draftSoPdf, advanceOrderPdf, rs };
+module.exports = { fullName, ledgerPdf, reportPdf, outstandingPdf, draftSoPdf, advanceOrderPdf, rs };

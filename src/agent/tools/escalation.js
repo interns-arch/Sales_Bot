@@ -175,7 +175,10 @@ const askAPerson = tool(
     if (reason === 'ambiguous') {
       const h = require('../../core/partHunt').last(ctx.chatId);
       const given = (options || []).filter((o) => o && o.partNo);
-      choices = (given.length ? given : (h && h.status === 'options' && h.candidates) || []).map((o) => ({ partNo: String(o.partNo).trim(), name: o.name || null }));
+      // The search's options for these words come first, so every chat asking
+      // the same thing puts the same choices to him (30 Oct).
+      const found = require('../../core/partHunt').optionsFor(ctx.chatId, what);
+      choices = (found.length >= 2 ? found : given.length ? given : (h && h.status === 'options' && h.candidates) || []).map((o) => ({ partNo: String(o.partNo).trim(), name: o.name || null }));
       choices = choices.filter((o, i) => o.partNo && choices.findIndex((x) => x.partNo === o.partNo) === i).slice(0, 10);
       if (choices.length < 2) {
         return JSON.stringify({ asked: false, refused: 'no_options', why: 'Give the parts you could not choose between in "options" (two or more) — or, with one part, check it with check_stock_and_price.' });

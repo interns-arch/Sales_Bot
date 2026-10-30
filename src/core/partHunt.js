@@ -39,6 +39,13 @@ const hunts = chatState.slot('partHunt'); // chatId -> { at, phrase, status, can
 // same hunt found the same close numbers, but only Shubham's confirm list
 // carried them — the model left them out of Dinesh's ask_a_person call).
 const byPhrase = chatState.slot('partHuntByPhrase'); // chatId -> { PHRASE: { at, status, candidates } }
+// ONE ANSWER FOR EVERYONE (founder, 30 Oct: "make it consistent for everyone
+// parts check"). A part searched in one chat gives every other chat the same
+// result for a while — the web answers differently from one call to the next,
+// so two people asking the same thing could be shown different parts. Keyed
+// by what was asked and the car; a lesson from our team since then wins.
+const shared = chatState.slot('partHuntShared'); // PHRASE|CAR -> { at, status, candidates, rounds, webCandidates }
+const SHARED_MS = 6 * 60 * 60 * 1000;
 
 // ---------------------------------------------------------------- round 1
 
@@ -541,6 +548,8 @@ async function hunt({ chatId, phrase, vehicle, customer, ours = ourSources, webS
   const errorsBefore = require('./availability').nameSearchErrors();
   const makerOf = require('../agent/tools/web')._internals.makerOf;
   const wantedMaker = makerOf(asked) || makerOf(vehicle || '');
+  const sharedKey = normNo(asked) + '|' + normNo(vehicle || '');
+  let fromShared = false;
   const finish = (status, candidates = []) => {
     // OPTIONS FOR ANOTHER MAKER'S CAR ARE NOT OPTIONS (a number they typed
     // themselves is theirs, whatever its name says — only options are cut).
@@ -570,6 +579,9 @@ async function hunt({ chatId, phrase, vehicle, customer, ours = ourSources, webS
     // the search could not be checked (search repair, 9 Oct).
     if (status === 'nothing' && require('./availability').nameSearchErrors() > errorsBefore) status = 'unverified';
     const result = { status, candidates, rounds, webCandidates: [...new Set(leads)].slice(0, 6) };
+    // Kept for everyone — not a search the portal or the web could not finish.
+    const failed = rounds.some((r) => r.confidence === 'error');
+    if (!fromShared && normNo(asked) && !failed && status !== 'unverified') shared.set(sharedKey, { at: Date.now(), status, candidates, rounds, webCandidates: result.webCandidates });
     if (chatId) {
       hunts.set(chatId, { at: Date.now(), phrase: asked, ...result });
       const fresh = Object.entries(byPhrase.get(chatId) || {}).filter(([, v]) => Date.now() - (v.at || 0) < FRESH_MS);
@@ -579,6 +591,19 @@ async function hunt({ chatId, phrase, vehicle, customer, ours = ourSources, webS
     return result;
   };
   if (!asked) return finish('nothing');
+
+  // The same search done in the last hours, in any chat: the same answer.
+  const before = shared.get(sharedKey);
+  if (before && Date.now() - (before.at || 0) < SHARED_MS) {
+    const knowledge = require('./knowledge');
+    if (!knowledge.lookupAlias(asked) && !knowledge.notCarried(asked)) {
+      fromShared = true;
+      rounds.push(...(before.rounds || []));
+      leads.push(...(before.webCandidates || []));
+      store.log('hunt', `"${asked.slice(0, 50)}": searched before ${Math.round((Date.now() - before.at) / 60000)} min ago — the same answer`);
+      return finish(before.status, before.candidates || []);
+    }
+  }
 
   const search = webSearch === undefined ? defaultWebSearch() : webSearch;
   // A PIECE OF A NUMBER WITH THE PART'S NAME ("C7000 ARM"): the whole number

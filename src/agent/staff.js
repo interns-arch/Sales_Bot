@@ -130,10 +130,15 @@ const askPrateek = tool(
       .map((x) => ({ item: String((x && x.item) || '').trim(), qty: Number(x && x.qty) || 1, options: ((x && x.options) || []).filter((o) => o && o.partNo).map((o) => ({ partNo: String(o.partNo).trim(), name: o.name || null })) }))
       .filter((x) => x.item)
       .slice(0, 30);
-    // An item sent with no options gets the ones the search found for it, so
-    // the same part asked in two chats gets the same list (30 Oct, live:
-    // Dinesh got "kuch close nahi mila" where Shubham Maurya got a/b/c).
-    for (const x of list) if (!x.options.length) x.options = require('../core/partHunt').optionsFor(c.chatId, x.item);
+    // THE SEARCH'S OPTIONS, NOT THE MODEL'S: an item the search found options
+    // for carries exactly those — the model may leave them out, cut them or
+    // rename them — so the same part asked in two chats gets the same list
+    // (30 Oct, live: Dinesh got "kuch close nahi mila" where Shubham Maurya
+    // got a/b/c).
+    for (const x of list) {
+      const found = require('../core/partHunt').optionsFor(c.chatId, x.item);
+      if (found.length >= 2 || (found.length && !x.options.length)) x.options = found.map((o) => ({ partNo: String(o.partNo).trim(), name: o.name || null }));
+    }
     if (!list.length) return JSON.stringify({ asked: false, why: 'give the items: each with what they asked for, and the options when several fit' });
     // THE SALES AGENT PICKS FIRST (founder, 13 Oct: "agent always ask part
     // which he not able to confirm the part to agent and if it has multiple

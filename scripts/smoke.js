@@ -7006,6 +7006,18 @@ async function main() {
             {
               // Founder, 30 Oct: an email the portal would refuse is caught when it is given, with the fix in one line.
               const em = require('../src/core/customerCreate').emailProblem;
+              // Founder, 30 Oct: the Super Admin edits a waiting customer request; the approver's message ends with the edit, in plain text.
+              {
+                const cc = require('../src/core/customerCreate');
+                cc.park({ chatId: '919000000099@cloud', byName: 'Dinesh', answers: { requestId: 'WA-EDIT99', kind: 'customer', name: 'EDIT FIRM', phone: '919990000099', email: 'edit.@gmail.com', city: 'Noida', pin: '201301', creditLimit: 50000, collectionDays: 15 } });
+                const bad = cc.editFields('WA-EDIT99', { email: 'edit.@gmail.com2' }, 'Super Admin');
+                const bad2 = cc.editFields('WA-EDIT99', { phone: '919990000011' }, 'Super Admin');
+                const ok = cc.editFields('WA-EDIT99', { email: 'edit@gmail.com', creditLimit: '75,000' }, 'Super Admin');
+                const txt = cc.summary(cc.parked('WA-EDIT99'), (en) => en);
+                check('super admin edit: a bad email or an identity field is refused; a good change is kept and listed at the end, not in bold', bad.ok === false && bad2.ok === false && ok.ok === true && cc.parked('WA-EDIT99').answers.creditLimit === 75000 && /Edited info[\s\S]*Email: edit\.@gmail\.com → edit@gmail\.com[\s\S]*Credit limit: 50000 → 75000\s*$/.test(txt) && !/\*[^*\n]*Edited info/.test(txt), JSON.stringify({ bad, bad2, ok, tail: txt.slice(-220) }));
+                check('...and putting a value back removes it from the list', cc.editFields('WA-EDIT99', { creditLimit: '50000' }, 'x').ok === true && !/Credit limit: 50000 →/.test(cc.summary(cc.parked('WA-EDIT99'), (en) => en)));
+                cc.unpark('WA-EDIT99');
+              }
               // Founder, 30 Oct: the dashboard sends ONE open approval again (customer.resendOne).
               const r1 = await customer.resendOne('ORD-1');
               const r2 = await customer.resendOne('WA-NOSUCH99');

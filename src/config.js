@@ -361,6 +361,10 @@ const config = {
     .filter((s) => /^\d{1,2}:\d{2}$/.test(s)),
   // The dashboard (/dashboard): its data is shown only with this key. Unset = off.
   dashboardKey: (process.env.DASHBOARD_KEY || '').trim(),
+  // SUPER ADMIN (founder, 30 Oct): signing in to the dashboard with THIS key also
+  // opens the super-admin features (editing a customer request before it is
+  // approved). Unset = nobody is super admin.
+  superAdminKey: (process.env.SUPER_ADMIN_KEY || '').trim(),
   // ANOTHER APP ASKS US TO MESSAGE A CUSTOMER (founder, 10 Oct): it calls
   // POST /api/notify/customer with the customer's number, and the bot sends
   // them this approved WhatsApp template. Its own key — never the dashboard's.

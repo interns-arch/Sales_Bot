@@ -34,7 +34,17 @@ function sameSecret(a, b) {
   const y = Buffer.from(String(b || ''));
   return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y);
 }
-const keyOk = (k) => Boolean(config.dashboardKey) && sameSecret(k, config.dashboardKey);
+const superKeyOk = (k) => Boolean(config.superAdminKey) && sameSecret(k, config.superAdminKey);
+const keyOk = (k) => (Boolean(config.dashboardKey) && sameSecret(k, config.dashboardKey)) || superKeyOk(k);
+const SUPER_COOKIE = 'cf_super';
+const superToken = () => crypto.createHmac('sha256', config.superAdminKey).update('console-super-v1').digest('hex');
+function cookieNamed(req, name) {
+  const hit = String(req.headers.cookie || '').split(/;s*/).find((c) => c.startsWith(name + '='));
+  return hit ? decodeURIComponent(hit.slice(name.length + 1)) : '';
+}
+// Signed in with the super-admin key: its own cookie, or the key itself on this request.
+const isSuper = (req) => Boolean(config.superAdminKey) && (sameSecret(cookieNamed(req, SUPER_COOKIE), superToken()) || superKeyOk(req.get('x-dashboard-key')));
+const requireSuper = (req, res, next) => (isSuper(req) ? next() : res.status(403).json({ ok: false, why: 'Super Admin only — sign in to the dashboard with the super-admin key' }));
 function cookieOf(req) {
   const hit = String(req.headers.cookie || '').split(/;\s*/).find((c) => c.startsWith(COOKIE + '='));
   return hit ? decodeURIComponent(hit.slice(COOKIE.length + 1)) : '';
@@ -50,8 +60,10 @@ function visitor(req) {
   return (req.socket && req.socket.remoteAddress) || '?';
 }
 const overHttps = (req) => String(req.headers['x-forwarded-proto'] || '').includes('https') || /"scheme":"https"/.test(String(req.headers['cf-visitor'] || ''));
-function signIn(res, req) {
-  res.setHeader('Set-Cookie', `${COOKIE}=${sessionToken()}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_S}${req && overHttps(req) ? '; Secure' : ''}`);
+function signIn(res, req, key) {
+  const tail = `; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_S}${req && overHttps(req) ? '; Secure' : ''}`;
+  // The super-admin key also opens the dashboard; its own cookie carries the role.
+  res.setHeader('Set-Cookie', [`${COOKIE}=${sessionToken()}${tail}`, ...(superKeyOk(key) ? [`${SUPER_COOKIE}=${superToken()}${tail}`] : [])]);
 }
 // Wrong keys, per visitor: ten in fifteen minutes and that visitor waits.
 const misses = new Map();
@@ -101,11 +113,11 @@ function mountGate(app) {
       missed(req);
       return res.status(401).type('html').send(loginPage(config.dashboardKey ? 'Wrong key.' : 'DASHBOARD_KEY is not set on the server.', next));
     }
-    signIn(res, req);
+    signIn(res, req, req.body && req.body.key);
     res.redirect(303, next);
   });
   app.get('/logout', (req, res) => {
-    res.setHeader('Set-Cookie', `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`);
+    res.setHeader('Set-Cookie', [`${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`, `${SUPER_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`]);
     res.redirect(303, '/login');
   });
   app.use((req, res, next) => {
@@ -113,7 +125,7 @@ function mountGate(app) {
     if (signedIn(req)) return next();
     const k = req.get('x-dashboard-key');
     if (k && !tooMany(req) && keyOk(k)) {
-      signIn(res, req);
+      signIn(res, req, k);
       return next();
     }
     if (k) missed(req);
@@ -317,10 +329,10 @@ function mountDashboard(app) {
       }
       // The same key opens the console: the dashboard's "Console" link
       // needs no second sign-in.
-      signIn(res, req);
+      signIn(res, req, key);
     }
     try {
-      res.json(await require('../core/dashboardData').buildLive());
+      res.json({ ...(await require('../core/dashboardData').buildLive()), superAdmin: isSuper(req) || superKeyOk(key) });
     } catch (e) {
       res.status(500).json({ error: String((e && e.message) || e) });
     }
@@ -617,6 +629,26 @@ function start(bots) {
     }
   });
   // ONE request sent again (dashboard button): { id: 'WA-…'|'DSC-…'|'DSB-…'|'CLD-…', to?: approver's number }.
+  // SUPER ADMIN ONLY (signed in with SUPER_ADMIN_KEY): a customer request's details
+  // before it is approved — read, then changed; the approval goes out again with
+  // the edited info at its end (customerCreate.editedText).
+  app.get('/api/approvals/customer/:id', requireSuper, (req, res) => {
+    const r = require('../core/customerCreate').editableOf(req.params.id);
+    if (!r) return res.status(404).json({ ok: false, why: String(req.params.id) + ' is not waiting for approval' });
+    res.json({ ok: true, ...r });
+  });
+  app.post('/api/approvals/edit-customer', requireSuper, async (req, res) => {
+    try {
+      const id = String((req.body && req.body.id) || '').toUpperCase();
+      if (!/^WA-/.test(id)) return res.status(400).json({ ok: false, why: 'only a new-customer request (WA-…) can be edited' });
+      const done = require('../core/customerCreate').editFields(id, req.body && req.body.changes, 'Super Admin (dashboard)');
+      if (!done.ok) return res.status(400).json({ ok: false, why: done.error });
+      const sent = await bots.customer.resendOne(id, req.body && req.body.to);
+      res.json({ ok: true, changed: done.changed, resent: sent });
+    } catch (e) {
+      res.status(500).json({ ok: false, why: String((e && e.message) || e).slice(0, 200) });
+    }
+  });
   app.post('/api/approvals/resend-one', async (req, res) => {
     try {
       res.json(await bots.customer.resendOne(req.body && req.body.id, req.body && req.body.to));

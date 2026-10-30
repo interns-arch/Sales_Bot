@@ -1,5 +1,6 @@
 // The dashboard's rules, ported as they were from public/dashboard.html: the
 // same date ranges per tab, the same counts on the cards, the same columns.
+import { useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { when, rs, ymd } from '@/lib/utils';
 
@@ -238,6 +239,66 @@ function ActionButton({ onClick, href, children }) {
     : <button type="button" className={cls} onClick={(e) => { e.stopPropagation(); onClick(); }}>{children}</button>;
 }
 
+// SUPER ADMIN (founder, 30 Oct): signed in with the super-admin key, the dashboard
+// can change a customer request's details before it is approved. Set by the page
+// from /api/dashboard ("superAdmin").
+let SUPER = false;
+export const setSuperAdmin = (b) => { SUPER = Boolean(b); };
+
+function EditCustomer({ id }) {
+  const [form, setForm] = useState(null);
+  const [vals, setVals] = useState({});
+  const [busy, setBusy] = useState(false);
+  const headers = () => {
+    let key = '';
+    try { key = localStorage.getItem('dashKey') || ''; } catch { /* no storage */ }
+    return { 'Content-Type': 'application/json', ...(key ? { 'x-dashboard-key': key } : {}) };
+  };
+  async function open() {
+    setBusy(true);
+    try {
+      const r = await fetch('/api/approvals/customer/' + encodeURIComponent(id), { credentials: 'same-origin', headers: headers() });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.fields) return alert(j.why || 'Could not open (HTTP ' + r.status + ').');
+      setVals(Object.fromEntries(j.fields.map((f) => [f.key, f.value])));
+      setForm(j);
+    } finally { setBusy(false); }
+  }
+  async function save() {
+    const changes = {};
+    for (const f of form.fields) if ((vals[f.key] ?? '') !== f.value) changes[f.key] = vals[f.key] ?? '';
+    if (!Object.keys(changes).length) return alert('Nothing changed.');
+    if (!window.confirm('Save these changes and send ' + id + ' to the approver again?')) return;
+    setBusy(true);
+    try {
+      const r = await fetch('/api/approvals/edit-customer', { method: 'POST', credentials: 'same-origin', headers: headers(), body: JSON.stringify({ id, changes }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) return alert(j.why || 'Not saved (HTTP ' + r.status + ').');
+      const sent = j.resent && j.resent.sent && j.resent.sent.length ? 'Sent again to ' + j.resent.sent.join(', ') + '.' : 'Saved, but not sent: ' + ((j.resent && j.resent.why) || 'no approver reached') + ' Use "Send approval again" later.';
+      alert('Saved (' + j.changed.map((c) => c.label).join(', ') + '). ' + sent);
+      setForm(null);
+    } finally { setBusy(false); }
+  }
+  if (!form) return <Actions><ActionButton onClick={open}>{busy ? '…' : '✏️ Edit details (Super Admin)'}</ActionButton></Actions>;
+  return (
+    <div className="mt-3 rounded-md border p-3" onClick={(e) => e.stopPropagation()}>
+      <div className="mb-2 text-xs font-medium">Edit {id} — the approver gets it again with the changes listed at the end</div>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {form.fields.map((f) => (
+          <label key={f.key} className="text-xs">
+            <span className="text-muted-foreground">{f.label}</span>
+            <input className="mt-0.5 w-full rounded-md border bg-background px-2 py-1 text-sm" value={vals[f.key] ?? ''} onChange={(e) => setVals((v) => ({ ...v, [f.key]: e.target.value }))} />
+          </label>
+        ))}
+      </div>
+      <div className="mt-3 flex gap-2">
+        <ActionButton onClick={save}>{busy ? 'Saving…' : '💾 Save + send approval again'}</ActionButton>
+        <ActionButton onClick={() => setForm(null)}>Cancel</ActionButton>
+      </div>
+    </div>
+  );
+}
+
 // "28.6129, 77.2295" -> a Google Maps link to that pin.
 const mapsUrl = (loc) => {
   const m = String(loc || '').match(/(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/);
@@ -299,6 +360,7 @@ export const TABS = {
           ['Tez ERP', c.tezStatus], ['Made on Tez ERP by', c.tezCreatedBy], ['Made on Tez ERP', c.tezCreatedAt ? when(c.tezCreatedAt) : null], ['Note', c.note],
         ]}
       >
+        {SUPER && c.status === 'waiting for approval' && /^WA-/.test(c.id) ? <EditCustomer id={c.id} /> : null}
         {c.hasPhoto || mapsUrl(c.location) || c.status === 'waiting for approval' ? (
           <Actions>
             {c.status === 'waiting for approval' && /^WA-/.test(c.id) ? <ActionButton onClick={() => resendApproval(c.id)}>🔁 Send approval again</ActionButton> : null}

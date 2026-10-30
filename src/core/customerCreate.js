@@ -1768,6 +1768,7 @@ function summary(form, t) {
       'Already has an account? Swipe-reply to this message with "already hai".',
       'Account pehle se hai? Is message pe swipe karke "already hai" likh dijiye.',
     ),
+    editedText(form),
   ]
     .filter((l) => l !== null)
     .join('\n');
@@ -1850,6 +1851,95 @@ function amend(requestId, patch) {
   req.answers = { ...req.answers, ...(patch || {}) };
   awaiting.set(id, req);
   return req;
+}
+
+// A REQUEST'S DETAILS CHANGED BY THE SUPER ADMIN, before it is approved
+// (founder, 30 Oct: "before customer creation approval get approved I can edit
+// the customer information and then it resends the approval msg ... it shows
+// the edited info, not in bold, at the end"). Identity fields — the mobile,
+// GSTIN and PAN — are not here: they were checked, and a change is a new request.
+const EDITABLE = {
+  name: 'Firm',
+  businessType: 'Business type',
+  contactPerson: 'Contact',
+  contactPhone: 'Contact phone',
+  email: 'Email',
+  address: 'Address',
+  city: 'City',
+  state: 'State',
+  pin: 'PIN',
+  creditLimit: 'Credit limit',
+  collectionDays: 'Collection days',
+  bannerText: 'Board reads',
+  remarks: 'Remarks',
+};
+// -> { fields: [{ key, label, value }], edits: [...] } | null when it is not waiting.
+function editableOf(requestId) {
+  const form = parked(requestId);
+  if (!form || !form.answers || form.answers.kind === 'gst-review') return null;
+  return {
+    id: String(requestId).toUpperCase(),
+    fields: Object.entries(EDITABLE).map(([key, label]) => ({ key, label, value: form.answers[key] == null ? '' : String(form.answers[key]) })),
+    edits: Object.values(form.edits || {}),
+  };
+}
+// changes: { key: newValue }. Each value is checked as the form checks it.
+// -> { ok: true, changed: [{ key, label, from, to }] } | { ok: false, error }.
+function editFields(requestId, changes, by) {
+  const id = String(requestId || '').toUpperCase();
+  const form = parked(id);
+  if (!form || !form.answers) return { ok: false, error: `${id} is not waiting for approval` };
+  const next = {};
+  for (const [key, raw] of Object.entries(changes || {})) {
+    if (!EDITABLE[key]) return { ok: false, error: `${key} cannot be edited here` };
+    let v = String(raw == null ? '' : raw).trim();
+    if (v === String(form.answers[key] == null ? '' : form.answers[key])) continue;
+    const field = FIELDS.find((f) => f.key === key);
+    if (v === '') {
+      if (field && field.req) return { ok: false, error: `${EDITABLE[key]} cannot be empty` };
+      next[key] = undefined;
+      continue;
+    }
+    if (key === 'pin' && !/^\d{6}$/.test(v)) return { ok: false, error: 'PIN must be 6 digits' };
+    if (key === 'contactPhone') {
+      const d = v.replace(/\D/g, '').slice(-10);
+      if (!/^[6-9]\d{9}$/.test(d)) return { ok: false, error: 'Contact phone must be a 10-digit mobile number' };
+      v = '91' + d;
+    }
+    if (key === 'creditLimit' || key === 'collectionDays') {
+      const n = Number(v.replace(/[, ]/g, ''));
+      if (!Number.isFinite(n) || n < 0) return { ok: false, error: `${EDITABLE[key]} must be a number` };
+      next[key] = n;
+      continue;
+    }
+    if (field && field.check) {
+      const problem = field.check(v);
+      if (problem) return { ok: false, error: `${EDITABLE[key]}: ${problem}` };
+    }
+    next[key] = field && field.clean ? field.clean(v) : v;
+  }
+  const changed = [];
+  form.edits = form.edits || {};
+  for (const [key, to] of Object.entries(next)) {
+    const from = form.answers[key];
+    const first = form.edits[key] ? form.edits[key].from : from;
+    changed.push({ key, label: EDITABLE[key], from: from == null ? '' : String(from), to: to == null ? '' : String(to) });
+    if (String(first == null ? '' : first) === String(to == null ? '' : to)) delete form.edits[key];
+    else form.edits[key] = { key, label: EDITABLE[key], from: first == null ? '' : String(first), to: to == null ? '' : String(to), at: new Date().toISOString(), by: by || null };
+    if (to === undefined) delete form.answers[key];
+    else form.answers[key] = to;
+  }
+  if (!changed.length) return { ok: false, error: 'nothing changed' };
+  awaiting.set(id, form);
+  store.log('create', `${id}: edited by ${by || 'the super admin'} — ${changed.map((c) => `${c.label}: "${c.from}" -> "${c.to}"`).join('; ').slice(0, 300)}`);
+  return { ok: true, changed };
+}
+// What was edited, for the end of the approver's message — plain text, not bold.
+function editedText(form) {
+  const e = Object.values((form && form.edits) || {});
+  if (!e.length) return null;
+  const at = new Date(Math.max(...e.map((x) => Date.parse(x.at) || 0))).toLocaleString('en-IN', { timeZone: config.tz || 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true });
+  return ['', `✏️ Edited info (changed on the dashboard, ${at}):`, ...e.map((x) => `${x.label}: ${x.from || '—'} → ${x.to || '—'}`)].join('\n');
 }
 
 function parked(requestId) {
@@ -1944,6 +2034,10 @@ function saysAlreadyExists(text) {
 }
 
 module.exports = {
+  editableOf,
+  editFields,
+  editedText,
+  EDITABLE,
   emailProblem,
   inGroup,
   GROUP_REFUSAL,

@@ -11,7 +11,7 @@ import { Input, Select } from '@/components/ui/input';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Skeleton } from '@/components/ui/table';
 import { cn, when, rs, ymd, store, fmtPhone } from '@/lib/utils';
-import { DATE_BY, PRESETS, TABS, blankRange, bounds, byDay, rangeLabel, rowsOf, summaryOf, Dash } from '@/lib/dashboard.jsx';
+import { setSuperAdmin, DATE_BY, PRESETS, TABS, blankRange, bounds, byDay, rangeLabel, rowsOf, summaryOf, Dash } from '@/lib/dashboard.jsx';
 import { downloadOne, downloadAll } from '@/lib/excel';
 
 const PAGE = 100;
@@ -50,6 +50,7 @@ function useDashboard() {
       // THE SAME DATA DRAWS NOTHING: the minute's refresh only touches the
       // screen when something changed — nobody loses their place.
       const body = text.replace(/"at":"[^"]*"/, '');
+      setSuperAdmin(JSON.parse(text).superAdmin);
       if (body !== last.current) {
         last.current = body;
         setData(JSON.parse(text));

@@ -91,6 +91,8 @@ function answers(group) {
   if (!enabled() && !(settings().token && allGroups())) return false;
   const g = String(group || '').replace(/\D/g, '');
   if (!g) return false;
+  // The collection group is where payment photos are posted, never a chat to answer.
+  if (g === require('../config').payments.collectionGroup) return false;
   if (allGroups()) return true;
   const s = settings();
   if (s.groups.includes(g)) return true;

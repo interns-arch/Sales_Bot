@@ -465,6 +465,11 @@ const config = {
   payments: {
     // "919971194578:Anurag" — who confirms a payment arrived.
     accountants: nameMap(process.env.ACCOUNTANT_NUMBERS || '919971194578:Anurag'),
+    // THE COLLECTION GROUP (founder, 30 Oct): every payment photo — a UPI
+    // screenshot, a cheque, a phone showing the payment — goes there with the
+    // customer's details, and no longer to the accountants one by one. The
+    // Whapi group number is a member. "" sends them to the accountants as before.
+    collectionGroup: String(process.env.COLLECTION_GROUP_ID ?? '120363429330854010').replace(/\D/g, ''),
     // The QR: built for the exact amount from a UPI id, or a fixed image.
     upiId: (process.env.PAYMENT_UPI_ID || '').trim(),
     upiName: (process.env.PAYMENT_UPI_NAME || 'Cartrends').trim(),

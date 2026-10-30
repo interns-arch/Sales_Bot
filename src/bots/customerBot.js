@@ -4200,7 +4200,14 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     approvalLog.record({ kind: 'cheque', id: rec.id, event: 'sent to accounts', by: agentName, customer: customer.name, phone: customer.phone, detail: caption || null, due: due ? due.due : null });
     const text = chq.accountsText(rec);
     let sure = 0;
-    for (const acc of Object.keys(config.payments.accountants || {})) {
+    // To the collection group only (founder, 30 Oct).
+    const cg = config.payments.collectionGroup;
+    if (cg) {
+      const id = await require('../integrations/whapi').sendFile(cg, Buffer.from(photo.base64, 'base64'), photo.mime, null, text, 'image');
+      if (id) sure++;
+      else store.log(this.key, `${rec.id}: the collection group refused the cheque photo`);
+    }
+    for (const acc of cg ? [] : Object.keys(config.payments.accountants || {})) {
       const open = escalation.windowOpen(acc);
       try {
         if (!open) await escalation.ensureWindow(this.transport, acc, 'Cheque to enter — details follow');
@@ -4216,7 +4223,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     }
     if (!rec.pendingTo.length) rec.photo = null;
     chq.put(rec);
-    const names = Object.values(config.payments.accountants || {}).join(', ') || 'accounts';
+    const names = cg ? 'the collection group' : Object.values(config.payments.accountants || {}).join(', ') || 'accounts';
     store.log(this.key, `${rec.id}: cheque for ${customer.name} sent to ${names} (${sure} surely)`);
     return reply(
       t(
@@ -8080,8 +8087,17 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     require('../core/chatLog').keepMedia(m, 'payment screenshot'); // one of the kinds kept (6 Oct)
     const photos = attachment.photos && attachment.photos.length ? attachment.photos : m.mediaBase64 ? [{ base64: m.mediaBase64, mime: m.mediaMime || 'image/jpeg' }] : [];
     if (!photos.length) return null;
-    const who = await customers.resolve(m.from).catch(() => null);
-    const customer = who && who.found && who.buyerId ? { name: who.name, buyerId: who.buyerId } : reminder && reminder.accountId ? { name: reminder.name, buyerId: reminder.accountId } : null;
+    // WHOSE PAYMENT (founder, 30 Oct): in a customer's own group, that
+    // customer; in any other group, the customer the message names; else the
+    // sender's own account.
+    const own = m.whapiGroup ? require('../core/groupCustomer').get(m.chatId) : null;
+    let named = null;
+    if (!own && m.whapiGroup && String(caption || '').trim().length >= 3) {
+      const r = await this.resolveCreditNoteCustomer(String(caption).trim()).catch(() => null);
+      if (r && r.customer && r.customer.found && r.customer.accountId) named = { name: r.customer.name, buyerId: r.customer.accountId };
+    }
+    const who = own || named ? null : await customers.resolve(m.from).catch(() => null);
+    const customer = own ? { name: own.name, buyerId: own.buyerId } : named || (who && who.found && who.buyerId ? { name: who.name, buyerId: who.buyerId } : reminder && reminder.accountId ? { name: reminder.name, buyerId: reminder.accountId } : null);
     // No account on this number: nobody's balance to settle — the agent
     // handles it (a person is asked).
     if (!customer) return null;
@@ -8103,7 +8119,18 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     }
     const text = payments.screenshotText(req, { agent: agentName, reminder, detail, screenshots: photos.length });
     let sent = 0;
-    for (const acc of Object.keys(config.payments.accountants || {})) {
+    // To the collection group only, not the accountants one by one (founder, 30 Oct).
+    const cg = config.payments.collectionGroup;
+    if (cg) {
+      const whapi = require('../integrations/whapi');
+      const from = m.whapiGroup ? `\nSent in: ${(await whapi.groupName(whapi.groupOf(m.chatId)).catch(() => null)) || 'a WhatsApp group'}` : '';
+      for (let i = 0; i < photos.length; i++) {
+        const cap = i === 0 ? text + from : `${req.id} — ${customer.name} (${i + 1}/${photos.length})`;
+        if (await whapi.sendFile(cg, Buffer.from(photos[i].base64, 'base64'), photos[i].mime, null, cap, 'image')) sent = 1;
+      }
+      if (!sent) store.log(this.key, `${req.id}: the collection group refused the payment photo`);
+    }
+    for (const acc of cg ? [] : Object.keys(config.payments.accountants || {})) {
       try {
         await escalation.ensureWindow(this.transport, acc, 'Payment screenshot to check — details follow');
         for (let i = 0; i < photos.length; i++) {

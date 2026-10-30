@@ -42,16 +42,9 @@ function membersFor(answers) {
 }
 
 // THE FIRST MESSAGE IN THE GROUP (founder, 29 Oct: "when bot created group bot
-// also send greeting msg"): who it is for, what to send here, their agent.
-function greetingText(firm, agentName) {
-  return [
-    `Namaste 🙏 *${firm}* ji, Cartrends mein aapka swagat hai!`,
-    '',
-    'Ye group aapke orders ke liye hai. Yahan part number, part ka naam ya photo bhejiye — rate, stock, order aur dispatch ki jaankari yahin milegi.',
-    agentName ? `\nAapke agent: *${agentName}*` : null,
-  ]
-    .filter((x) => x !== null)
-    .join('\n');
+// also send greeting msg"). The words are the founder's own (30 Oct).
+function greetingText() {
+  return 'Jai Jinendra! Thank you for becoming a Valuable Part of the Cartrends family. This is our Cateloge https://catalogue.cartrends.co.in';
 }
 
 function inviteText(firm, link, t) {
@@ -91,7 +84,7 @@ async function create(bot, { accountId, firm, answers, branchId } = {}) {
   require('./groupCustomer').set(`wag-${groupId}@whapi`, { found: true, buyerId: accountId, branchId: branchId || null, name: firm }, 'account opened', (answers || {}).phone);
   store.log('group', `${firm}: group "${nameFor(firm)}" made (${groupId}) with ${members.length} member(s)`);
   // The greeting, first thing in the group. Best effort: the group stands without it.
-  const greeted = await whapi.postToGroup(greetingText(firm, (agent && agent.name) || (answers || {}).createdByName || null), { group: groupId }).catch(() => null);
+  const greeted = await whapi.postToGroup(greetingText(), { group: groupId }).catch(() => null);
   if (!greeted) store.log('group', `${firm}: greeting not posted in ${groupId}`);
 
   const sentTo = [];

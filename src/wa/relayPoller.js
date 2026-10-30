@@ -52,6 +52,7 @@ function start(bots) {
   const attempts = new Map(); // relay event id -> failures so far
   let failures = 0;
   let busy = false;
+  let busySince = 0;
   let warnedUnverifiable = false;
   let warnedNoAck = false;
 
@@ -255,12 +256,24 @@ function start(bots) {
 
   const timer = setInterval(async () => {
     // Only the PULL is guarded now: answering happens on the chats' own queues.
-    if (busy) return;
+    // A PULL THAT NEVER CAME BACK (30 Oct, live: during a server stall at 08:33
+    // one pull hung past its own timeout, "busy" stayed set, and no message was
+    // taken for 75 minutes — 248 waited on the relay until a restart). After a
+    // minute the pull is given up on and the next one goes; the relay offers
+    // anything leased by the lost pull again.
+    if (busy) {
+      if (Date.now() - busySince < 60000) return;
+      store.log('relay', `a pull hung for ${Math.round((Date.now() - busySince) / 1000)} s — given up, pulling again`);
+    }
     busy = true;
+    busySince = Date.now();
+    const mine = busySince;
+    const hard = new AbortController();
+    const hardTimer = setTimeout(() => hard.abort(new Error('pull took over 20 s')), 20000);
     try {
       const res = await fetch(`${config.relay.url}/pull?${q}&lease=1`, {
         headers: auth,
-        signal: AbortSignal.timeout(15000),
+        signal: AbortSignal.any ? AbortSignal.any([AbortSignal.timeout(15000), hard.signal]) : hard.signal,
       });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const events = await res.json();
@@ -404,7 +417,9 @@ function start(bots) {
         store.log('relay', `poll failing (${failures}x): ${String(e.message || e).slice(0, 80)} — Render service so raha hoga, jagane ki koshish jaari`);
       }
     } finally {
-      busy = false;
+      clearTimeout(hardTimer);
+      // A pull given up on that ends later does not free the one running now.
+      if (busySince === mine) busy = false;
     }
   }, Math.max(2000, config.relay.pollMs));
   store.log('relay', `webhook relay poller on: ${config.relay.url} (har ${config.relay.pollMs}ms)`);

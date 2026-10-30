@@ -336,6 +336,7 @@ export const TABS = {
       <span className="whitespace-nowrap">{c.phone}</span>,
       <>
         <Status s={c.status} />
+        {SUPER && c.status === 'waiting for approval' && /^WA-/.test(c.id) ? <Sub>✏️ 🔁 open to edit / send again</Sub> : null}
         {c.approvalNotDelivered ? (
           <div className="mt-1">
             <Badge variant="bad">not delivered to {c.approvalNotDelivered}</Badge>
@@ -416,7 +417,7 @@ export const TABS = {
       <B>{d.customer}</B>,
       <T v={d.asked} />,
       <T v={d.createdBy} />,
-      <Status s={d.status} />,
+      <><Status s={d.status} />{SUPER && d.status === 'waiting for approval' && /^(DSC|DSB|CLD)-/.test(d.id) ? <Sub>🔁 open to send again</Sub> : null}</>,
       d.portal && d.portal.rule ? <span>#{d.portal.rule} · {d.portal.on || ''} {d.portal.value || ''}</span> : <Dash />,
     ],
     detail: (d) => (

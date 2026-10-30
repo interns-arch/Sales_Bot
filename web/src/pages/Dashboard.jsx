@@ -322,6 +322,22 @@ export default function Dashboard() {
         ))}
       </div>
 
+      {/* SUPER ADMIN (founder, 30 Oct: "this super admin feature not showing when I open
+          with 654321"): a normal sign-in that is still active never asks for a key, so the
+          switch is here; and when on, it says so and where the buttons are. */}
+      {data && data.superAdmin ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
+          <Badge variant="wait">Super Admin</Badge>
+          <span>Open a row that is <b>waiting for approval</b> (Customers or Discounts) to <b>edit</b> it or <b>send the approval again</b>.</span>
+        </div>
+      ) : (
+        <div className="flex justify-end">
+          <button type="button" className="text-xs text-muted-foreground underline-offset-2 hover:underline" onClick={() => { const k = window.prompt('Super Admin key'); if (k) signIn(k.trim()); }}>
+            Super Admin sign-in
+          </button>
+        </div>
+      )}
+
       <Tabs value={tab} onValueChange={pick}>
         <div className="-mx-4 overflow-x-auto px-4 scroll-thin sm:mx-0 sm:px-0">
           <TabsList className="flex-nowrap sm:flex-wrap">

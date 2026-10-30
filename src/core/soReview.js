@@ -108,6 +108,25 @@ async function sendPdfs(bot, chatId, s, t, stage) {
     const title = (stage === 'confirmed' ? 'SO ' : 'Draft SO ') + pdf.name + ' - Order ' + id + (who ? ' - ' + who : '');
     await tr.sendDocument(chatId, pdf.buffer, title + '.pdf', 'application/pdf', title);
     sent++;
+    // THE CONFIRMED SO, ALSO TO THE CUSTOMER'S GROUP — else to them and their
+    // agent (founder, 30 Oct; core/customerDocs). Once per order.
+    if (stage === 'confirmed') {
+      const order = store.orders().find((o) => String(o.soNumber || '').split(/[,\s]+/).includes(String(id))) || null;
+      const pc = (order && order.portalCustomer) || s.portalCustomer || {};
+      const raw = pc.raw || {};
+      require('./customerDocs')
+        .share(bot, {
+          key: 'so:' + id,
+          buyerId: pc.buyerId || null,
+          firm: pc.name || s.customerName || '',
+          customerPhone: pc.phone || raw.mobile || raw.phone || null,
+          make: { kind: 'so', orderId: id, odooSoName: pdf.name, firm: who },
+          label: 'SO ' + pdf.name + ' (Order ' + id + ')',
+          have: [chatId],
+          content: { buffer: pdf.buffer, filename: title + '.pdf', caption: title },
+        })
+        .catch((e) => store.log('so', 'SO ' + id + ' not shared with the customer: ' + String((e && e.message) || e).slice(0, 110)));
+    }
   }
   return sent;
 }

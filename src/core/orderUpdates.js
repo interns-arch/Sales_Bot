@@ -66,6 +66,14 @@ async function tellBill(bot, phone, b) {
       store.log('order-updates', `SO ${b.so}: bill NOT posted in the group ${group}: ` + String((e && e.message) || e).slice(0, 120));
     }
   }
+  // NO GROUP: THEIR AGENT GETS THE BILL TOO (founder, 30 Oct: "if customer has
+  // no any group send him in personal msg and his agent"). Once (core/customerDocs);
+  // the customer's own copy goes below, as before.
+  if (b.buyerId) {
+    await require('./customerDocs')
+      .share(bot, { key: 'bill:' + b.so, buyerId: b.buyerId, firm: b.firm || '', make: { kind: 'bill', so: b.so, invoiceNo: b.invoiceNo, odoo: b.odoo }, label: `Bill ${b.invoiceNo || ''} (Order ${b.so})`.replace(/\s+/g, ' '), have: [phone], noGroup: true })
+      .catch((e) => store.log('order-updates', `SO ${b.so}: bill not sent to the agent: ` + String((e && e.message) || e).slice(0, 100)));
+  }
   if (!phone) return false;
   const esc = require('./escalation');
   try {
@@ -194,7 +202,7 @@ async function runOnce(bot) {
         // THE BILL IS MADE: its PDF to the customer, once (founder, 29 Oct).
         const buyerId = (order.portalCustomer && order.portalCustomer.buyerId) || null;
         if (s.invoiceNo && !rec.sent.bill && (phone || buyerId)) {
-          if (await tellBill(bot, phone, { so, invoiceNo: s.invoiceNo, odoo: o.odoo_so_name || null, buyerId })) {
+          if (await tellBill(bot, phone, { so, invoiceNo: s.invoiceNo, odoo: o.odoo_so_name || null, buyerId, firm: rec.customer })) {
             rec.sent.bill = Date.now();
             told++;
           }

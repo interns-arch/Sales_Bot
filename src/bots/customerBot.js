@@ -932,6 +932,8 @@ Order place karun?`);
     if (!m.isGroup && !viaAgent) await require('../core/beatRoute').deliverHeld(this, m.chatId, m.from).catch(() => false);
     // An agent's day summary of order updates kept while their window was shut (core/orderUpdates).
     if (!m.isGroup && !viaAgent) await require('../core/orderUpdates').deliverHeld(this, m.chatId, m.from).catch(() => false);
+    // An SO or bill PDF kept for a customer or agent while their window was shut (core/customerDocs).
+    if (!m.isGroup && !viaAgent) await require('../core/customerDocs').deliverHeld(this, m.chatId, m.from).catch(() => 0);
     // A customer with an enquiry out writing again: noted, and their agent told.
     if (!m.isGroup && !viaAgent && !m.sensibotGroup && !require('../core/staffDirectory').whoIsSync(m.from).staff) require('../core/enquiries').customerWrote(this, m).catch(() => {});
     // An approver writing opens their window: whatever never reached them goes
@@ -4053,6 +4055,20 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     creditNotes.put(req);
     approvalLog.record({ kind: 'creditNote', id: req.id, event: 'issued', by: who, customer: c, detail: req.cnNumber || null });
     await tellAgent(`🧾 ${req.id} (${c}) — credit note ban gaya${req.cnNumber ? ': ' + req.cnNumber : ''} (${who}).`);
+    // THE CUSTOMER IS TOLD TOO — in their group, else them and their agent
+    // (founder, 30 Oct; core/customerDocs). In words: the portal has no credit note PDF.
+    const cust = req.customer || {};
+    await require('../core/customerDocs')
+      .share(this, {
+        key: 'cn:' + req.id,
+        buyerId: cust.accountId || null,
+        firm: cust.name || '',
+        customerPhone: cust.phone || null,
+        make: { kind: 'text', text: `🧾 *${cust.name || 'Aapka'}* — aapka credit note ban gaya hai${req.cnNumber ? ': *' + req.cnNumber + '*' : ''}${req.bill ? ' (bill / order ' + req.bill + ')' : ''}.` },
+        label: `Credit note${req.cnNumber ? ' ' + req.cnNumber : ''}`,
+        have: [req.agent && req.agent.phone],
+      })
+      .catch((e) => store.log(this.key, `${req.id}: customer not told: ` + String((e && e.message) || e).slice(0, 100)));
     for (const r of others.filter((x) => x.role === 'approver' || x.role === 'warehouse')) await this.sendCreditNoteMsg(req, r.phone, `🧾 ${req.id} (${c}) — ${who} ne credit note bana diya${req.cnNumber ? ': ' + req.cnNumber : ''}.`);
     store.log(this.key, `${req.id} issued by ${who}${req.cnNumber ? ' as ' + req.cnNumber : ''}`);
     return reply(t(`${req.id} marked done — the agent is told.`, `${req.id} done — agent ko bata diya.`));

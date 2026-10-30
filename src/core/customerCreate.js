@@ -81,6 +81,33 @@ function forgetLapsed(chatId) {
 const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z][Z][0-9A-Z]$/i;
 const PAN_RE = /^[A-Z]{5}[0-9]{4}[A-Z]$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+// THE EMAIL, CHECKED AS THE PORTAL CHECKS IT (founder, 30 Oct: "add check of
+// email when customer giving the email and bot also suggest the error and how
+// to fix in short" — CARIGARI AUTOMOBILE's "carigariautomobil.@gmail.com",
+// a dot before the @, passed our check and was refused by the portal at the
+// create). -> null when fine, else one short line: what is wrong and the fix.
+const MAIL_TYPOS = { 'gmial.com': 'gmail.com', 'gamil.com': 'gmail.com', 'gmai.com': 'gmail.com', 'gmail.co': 'gmail.com', 'gmail.con': 'gmail.com', 'gnail.com': 'gmail.com', 'gmaill.com': 'gmail.com', 'yahooo.com': 'yahoo.com', 'yaho.com': 'yahoo.com', 'yahoo.co': 'yahoo.com', 'hotmial.com': 'hotmail.com', 'outlok.com': 'outlook.com' };
+function emailProblem(v) {
+  const e = String(v || '').trim();
+  const again = ' Sahi email dobara bhejiye.';
+  if (!e) return 'Email likha nahi.' + again;
+  if (/\s/.test(e)) return 'Email theek nahi — space hai, hata dijiye (jaise: naam@gmail.com).';
+  const at = e.split('@');
+  if (at.length < 2) return 'Email theek nahi — @ nahi hai, jaise: naam@gmail.com.';
+  if (at.length > 2) return 'Email mein @ ek hi baar aata hai.' + again;
+  const [local, domain] = at;
+  if (!local) return '@ se pehle naam chahiye — jaise: naam@gmail.com.';
+  if (/^\.|\.$/.test(local)) return `@ se pehle ya shuru mein dot (.) nahi lag sakta — "${local.replace(/^\.+|\.+$/g, '')}@${domain}" try kijiye.`;
+  if (/\.\./.test(local)) return `Do dot (..) saath nahi hote — "${local.replace(/\.{2,}/g, '.')}@${domain}" try kijiye.`;
+  if (!/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+$/.test(local)) return 'Email ke naam mein sirf letter, number aur . _ - + chalte hain.' + again;
+  if (!domain || !domain.includes('.')) return `@ ke baad domain chahiye, jaise ${local}@gmail.com.`;
+  if (/^\.|\.$|\.\./.test(domain) || /^-|-$/.test(domain)) return `@ ke baad ka hissa theek nahi (${domain}) — jaise gmail.com.`;
+  if (!/^[A-Za-z0-9.-]+$/.test(domain)) return 'Email ke domain mein sirf letter, number aur - chalta hai.' + again;
+  const fix = MAIL_TYPOS[domain.toLowerCase()];
+  if (fix) return `"${domain}" galat lag raha hai — "${local}@${fix}" to nahi?`;
+  if (!/^[A-Za-z]{2,}$/.test(domain.split('.').pop())) return `Email ka ant (${domain.split('.').pop()}) theek nahi — jaise .com ya .in.`;
+  return null;
+}
 const PIN_RE = /^[1-9][0-9]{5}$/;
 
 const SKIP = /^(skip|nahi|nhi|no|na|-|n\/a|none|baad mein|later)$/i;
@@ -271,7 +298,7 @@ const FIELDS = [
     // an account opened without one has no way to be billed.
     req: true,
     ask: ['Email address?', 'Email address? (invoice isi par jayega)'],
-    check: (v) => (EMAIL_RE.test(v) ? null : 'Email theek nahi lag raha. Dobara bhejiye.'),
+    check: (v) => emailProblem(v) || (EMAIL_RE.test(v) ? null : 'Email theek nahi lag raha. Dobara bhejiye.'),
     clean: (v) => v.trim().toLowerCase(),
   },
   {
@@ -1917,6 +1944,7 @@ function saysAlreadyExists(text) {
 }
 
 module.exports = {
+  emailProblem,
   inGroup,
   GROUP_REFUSAL,
   _summaryText: summaryText,

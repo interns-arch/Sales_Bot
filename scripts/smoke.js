@@ -7003,6 +7003,15 @@ async function main() {
               customer.offerEta = offWas; orders.confirm = cfWas;
               for (const id of ['ORD-7620', 'ORD-7621-ADV']) { const i = store.orders().findIndex((x) => x.id === id); if (i >= 0) store.orders().splice(i, 1); }
               store.save();
+            {
+              // Founder, 30 Oct: an email the portal would refuse is caught when it is given, with the fix in one line.
+              const em = require('../src/core/customerCreate').emailProblem;
+              // Founder, 30 Oct: the dashboard sends ONE open approval again (customer.resendOne).
+              const r1 = await customer.resendOne('ORD-1');
+              const r2 = await customer.resendOne('WA-NOSUCH99');
+              check('resend one approval: only a creation/discount request that is still open can be sent again', r1.ok === false && /customer-creation or discount/.test(r1.why) && r2.ok === false && /not waiting/.test(r2.why), JSON.stringify([r1, r2]));
+              check('email check: a dot before the @ is refused with the fixed address; a good email passes', /carigariautomobil@gmail.com/.test(em('carigariautomobil.@gmail.com') || '') && /gmail.com/.test(em('abc@gmial.com') || '') && /@/.test(em('abc.gmail.com') || '') && em('ok.name+1@gmail.com') === null && em('sales@car-trends.co.in') === null, JSON.stringify([em('carigariautomobil.@gmail.com'), em('abc@gmial.com')]));
+            }
               check('loss billing with a part not in stock: that part is offered as an advance order at once, once only, never for an advance order', offered.length === 1 && offered[0].id === 'ORD-7620' && offered[0].parts.join() === 'NOSTK-76x3' && mix.status === 'lossPortal', JSON.stringify({ offered, st: mix.status }));
             }
             st76 = 'APPROVED';

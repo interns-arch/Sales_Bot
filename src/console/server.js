@@ -616,6 +616,14 @@ function start(bots) {
       res.status(500).json({ ok: false, error: e.message });
     }
   });
+  // ONE request sent again (dashboard button): { id: 'WA-…'|'DSC-…'|'DSB-…'|'CLD-…', to?: approver's number }.
+  app.post('/api/approvals/resend-one', async (req, res) => {
+    try {
+      res.json(await bots.customer.resendOne(req.body && req.body.id, req.body && req.body.to));
+    } catch (e) {
+      res.status(500).json({ ok: false, why: String((e && e.message) || e).slice(0, 200) });
+    }
+  });
   app.post('/api/approvals/resend', async (req, res) => {
     try {
       const to = (req.body && req.body.to) || Object.keys((config.creation && config.creation.discountApprovers) || {})[0];

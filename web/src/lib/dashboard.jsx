@@ -212,6 +212,22 @@ async function downloadFile(url, fallbackName) {
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
 
+// AN APPROVAL SENT AGAIN (founder, 30 Oct): one the approver ignored, or one that
+// failed on the portal. Goes to the approvers of that kind; says who got it.
+async function resendApproval(id) {
+  if (!window.confirm('Send ' + id + ' to the approver again?')) return;
+  let key = '';
+  try { key = localStorage.getItem('dashKey') || ''; } catch { /* no storage */ }
+  try {
+    const r = await fetch('/api/approvals/resend-one', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', ...(key ? { 'x-dashboard-key': key } : {}) }, body: JSON.stringify({ id }) });
+    const j = await r.json().catch(() => ({}));
+    const miss = (j.notReached || []).map((x) => x.name + ' — ' + x.why).join(' | ');
+    alert((j.sent && j.sent.length ? 'Sent again to ' + j.sent.join(', ') + '.' : 'Not sent. ' + (j.why || 'HTTP ' + r.status)) + (miss && j.sent && j.sent.length ? ' Not reached: ' + miss : ''));
+  } catch (e) {
+    alert('Could not send: ' + (e && e.message ? e.message : e));
+  }
+}
+
 function Actions({ children }) {
   return <div className="mt-3 flex flex-wrap gap-2">{children}</div>;
 }
@@ -283,8 +299,9 @@ export const TABS = {
           ['Tez ERP', c.tezStatus], ['Made on Tez ERP by', c.tezCreatedBy], ['Made on Tez ERP', c.tezCreatedAt ? when(c.tezCreatedAt) : null], ['Note', c.note],
         ]}
       >
-        {c.hasPhoto || mapsUrl(c.location) ? (
+        {c.hasPhoto || mapsUrl(c.location) || c.status === 'waiting for approval' ? (
           <Actions>
+            {c.status === 'waiting for approval' && /^WA-/.test(c.id) ? <ActionButton onClick={() => resendApproval(c.id)}>🔁 Send approval again</ActionButton> : null}
             {c.hasPhoto ? <ActionButton onClick={() => downloadFile('/api/dashboard/shop-photo/' + encodeURIComponent(c.id), (c.customer || c.id) + ' - shop photo.jpg')}>⬇ Download shop photo</ActionButton> : null}
             {mapsUrl(c.location) ? <ActionButton href={mapsUrl(c.location)}>📍 Shop location on Google Maps</ActionButton> : null}
           </Actions>
@@ -347,7 +364,13 @@ export const TABS = {
           ['Portal rule', d.portal && d.portal.rule], ['Portal name', d.portal && d.portal.name], ['Portal approval', d.portal && d.portal.approval],
           ['Valid from', d.portal && d.portal.validFrom ? when(d.portal.validFrom) : null], ['Valid to', d.portal && d.portal.validTo ? when(d.portal.validTo) : null], ['Dealer id', d.portal && d.portal.dealer],
         ]}
-      />
+      >
+        {d.status === 'waiting for approval' && /^(DSC|DSB|CLD)-/.test(d.id) ? (
+          <Actions>
+            <ActionButton onClick={() => resendApproval(d.id)}>🔁 Send approval again</ActionButton>
+          </Actions>
+        ) : null}
+      </Details>
     ),
   },
   payments: {

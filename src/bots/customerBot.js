@@ -7645,6 +7645,63 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     return now ? { sent, ids } : sent;
   }
 
+  // ONE REQUEST, SENT AGAIN FROM THE DASHBOARD (founder, 30 Oct: "make a feature
+  // in dashboard to resend approval which is ignored by Arun Sir / Prateek Sir
+  // or by any chance due to dealer portal error — customer creation approval
+  // and discount request"). Goes to the approvers of that kind (or to the one
+  // named in `to`), each inside his 24-hour window — outside it a plain message
+  // is dropped without a word, so he is named as not reached instead.
+  // -> { ok, id, sent: [names], notReached: [{ name, why }] } | { ok: false, why }
+  async resendOne(id, to) {
+    const rid = String(id || '').toUpperCase();
+    if (!/^(WA|DSC|DSB|CLD)-/.test(rid)) return { ok: false, why: 'only a customer-creation or discount request can be sent again' };
+    if (!this.openApprovals().includes(rid)) return { ok: false, why: `${rid} is not waiting for anyone (already decided, or closed)` };
+    const who = to
+      ? [store.normPhone(to)]
+      : /^WA-/.test(rid)
+      ? customerCreate.accountApprovers(customerCreate.parked(rid) || undefined)
+      : this.discountApproverNumbers();
+    const targets = [...new Set(who.filter(Boolean))].filter((p) => this.mayDecide(rid, p));
+    if (!targets.length) return { ok: false, why: `${to || 'no one'} cannot decide ${rid}` };
+    const sent = [];
+    const notReached = [];
+    for (const p of targets) {
+      const name = customerCreate.approverName(p);
+      if (!escalation.windowOpen(p)) {
+        notReached.push({ name, why: 'his 24-hour window is closed — it goes when he next writes to the bot' });
+        continue;
+      }
+      try {
+        const t = lang.for(p + '@cloud');
+        const lead = t('Still waiting for your approval:\n\n', 'Abhi bhi aapke approval ka intezaar hai:\n\n');
+        let msgId;
+        if (/^CLD-/.test(rid)) msgId = await this.sendForApproval(p, lead + collectionDays.approvalText(collectionDays.find(rid)), rid);
+        else if (/^DSC-/.test(rid)) {
+          await discountSetup.fillPartNames([discountSetup.find(rid)]);
+          msgId = await this.sendForApproval(p, lead + discountSetup.approvalText(discountSetup.find(rid)), rid);
+        } else if (/^DSB-/.test(rid)) {
+          await discountSetup.fillPartNames(bulkDiscount.requestsOf(bulkDiscount.get(rid)));
+          msgId = await this.sendForApproval(p, lead + bulkDiscount.approvalText(bulkDiscount.get(rid)), rid);
+        } else {
+          const form = customerCreate.parked(rid);
+          const text = lead + customerCreate.summary(form, t);
+          msgId =
+            form._photo && this.transport.sendImage && form.answers.shopPhoto
+              ? await this.transport.sendImage(p, Buffer.from(form._photo, 'base64'), form.answers.shopPhoto.mime, text)
+              : await this.sendForApproval(p, text, rid);
+          if (form._photo && form.answers.shopPhoto) customerCreate.noteSummary(await this.sendApprovalButtons(p, rid, form.answers.name), rid);
+        }
+        customerCreate.noteSummary(msgId, rid);
+        deliveryWatch.track(msgId, { ref: rid, to: p });
+        sent.push(name);
+      } catch (e) {
+        notReached.push({ name, why: String((e && e.message) || e).slice(0, 80) });
+      }
+    }
+    store.log(this.key, `${rid}: sent again from the dashboard — reached ${sent.join(', ') || 'no one'}${notReached.length ? '; not reached ' + notReached.map((x) => x.name).join(', ') : ''}`);
+    return { ok: sent.length > 0, id: rid, sent, notReached, ...(sent.length ? {} : { why: notReached.map((x) => `${x.name}: ${x.why}`).join('; ') }) };
+  }
+
   // Every open approval to this approver NOW — only inside his 24-hour window,
   // since outside it WhatsApp drops a plain message without a word (and the
   // window-opening template is refused while Meta billing is on hold).

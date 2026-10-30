@@ -262,6 +262,9 @@ async function submit(bot, order, opts = {}) {
     }
   }
   start(bot);
+  // The parts not in stock are asked about as an advance order, now — not
+  // after the approval (founder, 30 Oct; customerBot.askRestOnEta).
+  if (bot && bot.askRestOnEta) bot.askRestOnEta(order);
   return { sent: true, requestNumber };
 }
 
@@ -301,6 +304,7 @@ async function tellCustomerBooked(bot, order, orderNo) {
   if (!chat) return;
   const o = { orderId: order.advance.of, customerName: (order.portalCustomer || {}).name || null, lines: order.lines, etaDate: order.advance.etaDate };
   await require('./escalation').ensureWindow(bot.transport, String(chat).split('@')[0], 'Advance order booked', o.customerName || 'Order').catch(() => {});
+  await require('../integrations/dealerPortal').odooSoOf(orderNo, 2).catch(() => null);
   const text = advanceOrders.bookedText(o, orderNo, require('./lang').for(chat));
   const id = await bot.transport.sendToChat(chat, text);
   if (bot.recordOutgoing) bot.recordOutgoing(chat, id, text);

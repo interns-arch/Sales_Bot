@@ -1223,6 +1223,7 @@ function buildConfirmRequest(order) {
 // had in fact been created: the customer was told "our system did not accept
 // it" for an order that exists in the portal. Guessing a field name here is the
 // most expensive kind of guess, so the documented path is tried first.
+const soNames = new Map(); // portal order id -> Odoo SO number (odooSoOf)
 function readConfirmResponse(data) {
   const primary = data.primary_order || data.unallocated_order || null;
   const soNumber =
@@ -2913,8 +2914,31 @@ module.exports = {
     const data = await api('POST', dp.confirmPath + '?mode=price', body, true, on.as, dp.punchTimeoutMs || 300000);
     const result = readConfirmResponse(data);
     store.log('portal', `advance order placed: ${result.soNumber} (unallocated ${result.unallocatedOrderId || '-'})`);
+    // THE REAL SO (founder, 30 Oct: "when advance order punch on dealer portal
+    // then bot give real so of advance order"): Odoo's SO number, read back
+    // from the order when the confirm answer did not carry it (3080 -> 237677).
+    const no = result.unallocatedOrderId || result.soNumber;
+    if (result.odooSoName) soNames.set(String(no), String(result.odooSoName));
+    else result.odooSoName = await this.odooSoOf(no, 3);
     return result;
   },
+  // Odoo's SO number of a portal order, kept once read; `tries` reads, 4 s
+  // apart, while Odoo has not made it yet. -> '237677' or null.
+  async odooSoOf(orderId, tries = 1) {
+    const k = String(orderId || '');
+    if (!k) return null;
+    if (soNames.has(k)) return soNames.get(k);
+    for (let i = 0; i < tries; i++) {
+      if (i) await new Promise((r) => setTimeout(r, 4000));
+      const o = await this.order(k).catch(() => null);
+      if (o && o.odoo_so_name) {
+        soNames.set(k, String(o.odoo_so_name));
+        return soNames.get(k);
+      }
+    }
+    return null;
+  },
+  soNameOf: (orderId) => soNames.get(String(orderId || '')) || null,
   // BEFORE AN ADVANCE ORDER: has this customer had these parts punched in the
   // last 45 days? (POST /purchase-orders/advance_order_analysis — the portal's
   // own check, on the root SO lines.) -> [{ partNo, orders: [{ orderId, qty,

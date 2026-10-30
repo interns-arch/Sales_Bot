@@ -8482,6 +8482,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       order.status = 'lossQueued';
       order.approvalKind = 'loss';
       store.save();
+      this.askRestOnEta(order);
       require('../core/portalQueue').add({ kind: 'lossSubmit', key: 'loss:' + order.id, chatId: order.chatId || null, label: order.id, data: { orderId: order.id } });
       const lossInfo = [
         `🔻 *Loss billing — ${order.id}* · ${custName}${opts.by ? ` · by ${opts.by}` : ''}`,
@@ -8565,6 +8566,28 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
   // agent in the same chat ... so that the agents dont get confuse"). Not
   // left to the agent's wording: one notice, after its reply, naming the
   // parts and where it went. Never to a customer — cost is ours.
+  // THE PARTS NOT IN STOCK, WHEN THE REST GOES FOR LOSS BILLING (founder, 30
+  // Oct: "if available part goes in loss billing then bot ask for advance order
+  // punch too"): the in-stock parts wait for the loss approval, and the parts
+  // with no stock (or the missing quantity) are offered as an advance order at
+  // once, as after any punch — the draft advance order PDF and "haan / nahi".
+  // Once per order; never for an advance order itself.
+  askRestOnEta(order) {
+    if (!order || order.advance || order.restEtaAsked || !order.chatId) return false;
+    const real = (order.lines || []).filter((l) => l.source !== 'unidentified' && l.source !== 'unknown');
+    const has = (l) => l.source !== 'unavailable' && (Number(l.available) || 0) > 0;
+    const res = {
+      skipped: real.filter((l) => !has(l)),
+      short: real.filter((l) => has(l) && Number(l.available) < Number(l.qty)).map((l) => ({ partNo: l.partNo || l.item, item: l.item, asked: Number(l.qty), punched: Number(l.available) })),
+    };
+    if (!advanceOrders.notPunched(order, res).length) return false;
+    order.restEtaAsked = Date.now();
+    store.save();
+    store.log(this.key, `${order.id}: in loss billing — the parts not in stock are offered as an advance order`);
+    this.offerEta(order, res, null, { afterReply: true }).catch((e) => store.log(this.key, `${order.id}: advance offer after loss not made: ` + String((e && e.message) || e).slice(0, 100)));
+    return true;
+  }
+
   tellAgentLoss(order) {
     const chatId = order && order.chatId;
     if (!chatId || order.lossNoticeAt) return;
@@ -9315,10 +9338,10 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     }
     if (!done) return { none: true };
     await tellAgent(
-      `✅ ${o.customerName || 'The customer'} accepted the ETA — ${o.lines.length} part(s) of ${o.orderId} booked as advance order ${done.soNumber} (expected ${advanceOrders.pretty(o.etaDate)}).`,
-      `✅ ${o.customerName || 'Customer'} ne ETA maan li — ${o.orderId} ke ${o.lines.length} part advance order ${done.soNumber} mein book (${advanceOrders.pretty(o.etaDate)} tak).`,
+      `✅ ${o.customerName || 'The customer'} accepted the ETA — ${o.lines.length} part(s) of ${o.orderId} booked as advance order ${advanceOrders.soLabel(done.soNumber)} (expected ${advanceOrders.pretty(o.etaDate)}).`,
+      `✅ ${o.customerName || 'Customer'} ne ETA maan li — ${o.orderId} ke ${o.lines.length} part advance order ${advanceOrders.soLabel(done.soNumber)} mein book (${advanceOrders.pretty(o.etaDate)} tak).`,
     );
-    await this.toApprovers(`📦 *Advance order* ${done.soNumber} — ${o.customerName || chatId} accepted ETA ${advanceOrders.pretty(o.etaDate)} for ${o.orderId}:\n${o.lines.map((l) => `• ${l.partNo} × ${l.qty}`).join('\n')}`).catch(() => {});
+    await this.toApprovers(`📦 *Advance order* ${advanceOrders.soLabel(done.soNumber)} — ${o.customerName || chatId} accepted ETA ${advanceOrders.pretty(o.etaDate)} for ${o.orderId}:\n${o.lines.map((l) => `• ${l.partNo} × ${l.qty}`).join('\n')}`).catch(() => {});
     return { booked: true, orderNo: done.soNumber, offer: o };
   }
 
@@ -9501,7 +9524,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       return reply(t(`The portal did not take the advance order (${require('../core/portalWhy').portalWhy(r.why).en}). The Sales Head has the details to book it by hand; you can also send *HAAN ${etaAsk.ref(rec)}* again.`, `Portal ne advance order nahi liya (${require('../core/portalWhy').portalWhy(r.why).hi}). Sales Head ko details bhej di hain, wo haath se book karenge; aap dobara *HAAN ${etaAsk.ref(rec)}* bhi bhej sakte hain.`));
     }
     const rows = r.book.map((l) => `• ${l.partNo} × ${l.qty}${l.etaDate ? ' — ' + advanceOrders.pretty(l.etaDate) : ''}`).join('\n');
-    await this.toApprovers(`📦 *Advance order* ${r.orderNo} — ${rec.customerName || 'customer'} (${rec.orderId}), purchase bot ETA agreed by ${rec.agentName || 'the agent'}:\n${rows}${r.purchaseFailed ? `\n⚠️ ProcureHub was not told (${r.purchaseFailed}) — please tell purchase to order ${etaAsk.ref(rec)}.` : ''}`).catch(() => {});
+    await this.toApprovers(`📦 *Advance order* ${advanceOrders.soLabel(r.orderNo)} — ${rec.customerName || 'customer'} (${rec.orderId}), purchase bot ETA agreed by ${rec.agentName || 'the agent'}:\n${rows}${r.purchaseFailed ? `\n⚠️ ProcureHub was not told (${r.purchaseFailed}) — please tell purchase to order ${etaAsk.ref(rec)}.` : ''}`).catch(() => {});
     // The customer is told it is booked, on their own number — unless they
     // are the one who just said HAAN.
     r.customerTold = rec.customerChat && store.normPhone(String(rec.customerChat).split('@')[0]) !== store.normPhone(m.from) ? await etaAsk.tellCustomer(this, r) : false;

@@ -210,10 +210,15 @@ function decline(chatId) {
   return o;
 }
 
+// The order number as told: the portal's, with Odoo's SO when known (30 Oct).
+function soLabel(so) {
+  const name = so ? require('../integrations/dealerPortal').soNameOf(so) : null;
+  return name && String(name) !== String(so) ? `${so} · SO ${name}` : String(so || '');
+}
 const bookedText = (o, so, t) =>
   t(
-    `✅ Booked in advance — order no. ${so}.\n${o.lines.map((l) => `• ${l.partNo} × ${l.qty}`).join('\n')}\n\nExpected by *${pretty(o.etaDate)}*. We will send them as soon as they arrive. Thank you!`,
-    `✅ Advance mein book ho gaya — order no. ${so}.\n${o.lines.map((l) => `• ${l.partNo} × ${l.qty}`).join('\n')}\n\n*${pretty(o.etaDate)}* tak aane ki ummeed hai. Aate hi aapko bhej denge. Shukriya!`,
+    `✅ Booked in advance — order no. ${soLabel(so)}.\n${o.lines.map((l) => `• ${l.partNo} × ${l.qty}`).join('\n')}\n\nExpected by *${pretty(o.etaDate)}*. We will send them as soon as they arrive. Thank you!`,
+    `✅ Advance mein book ho gaya — order no. ${soLabel(so)}.\n${o.lines.map((l) => `• ${l.partNo} × ${l.qty}`).join('\n')}\n\n*${pretty(o.etaDate)}* tak aane ki ummeed hai. Aate hi aapko bhej denge. Shukriya!`,
   );
 
 // THE ADVANCE ORDER AS A PDF, to whoever is told it is booked (founder,
@@ -224,7 +229,8 @@ async function sendPdf(bot, chatId, { orderNo, ref, customer, by, lines, etaDate
   const tr = bot && bot.transport;
   if (!tr || typeof tr.sendDocument !== 'function' || !chatId || !(lines || []).length) return false;
   try {
-    const buf = await require('./pdf').advanceOrderPdf({ orderNo, ref, customer, by, lines, etaDate, draft });
+    if (orderNo && !draft) await require('../integrations/dealerPortal').odooSoOf(orderNo).catch(() => null);
+    const buf = await require('./pdf').advanceOrderPdf({ orderNo: orderNo ? soLabel(orderNo) : orderNo, ref, customer, by, lines, etaDate, draft });
     const title = [draft ? 'Draft Advance Order' : 'Advance Order', orderNo, customer].filter(Boolean).join(' - ').replace(/[\\/:*?"<>|]+/g, ' ');
     await tr.sendDocument(chatId, buf, title + '.pdf', 'application/pdf', title);
     store.log('advance', `${ref || orderNo}: ${draft ? 'draft ' : ''}advance order PDF sent to ${chatId}`);
@@ -270,4 +276,4 @@ function backfillRefusals() {
   return n;
 }
 
-module.exports = { offer, pending, readReply, accept, decline, notPunched, withEta, offerText, bookedText, sendPdf, pretty, backfillRefusals, YES, NO, _offers: offers };
+module.exports = { soLabel, offer, pending, readReply, accept, decline, notPunched, withEta, offerText, bookedText, sendPdf, pretty, backfillRefusals, YES, NO, _offers: offers };

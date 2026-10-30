@@ -367,8 +367,8 @@ function bookedText(r, t) {
   const who = r.rec.customerName || 'customer';
   const told = r.customerTold ? t(' The customer has been told too.', ' Customer ko bhi bata diya.') : '';
   return t(
-    `✅ Advance order punched on the dealer portal — order no. *${r.orderNo}* for ${who} (${r.rec.orderId}):\n${rows}\n\n${r.purchaseFailed ? `⚠️ Purchase could not be told (${r.purchaseFailed}) — the Sales Head has been asked to pass it on.` : 'Purchase is ordering them from the vendor.'}${told}`,
-    `✅ Dealer portal pe advance order punch ho gaya — order no. *${r.orderNo}*, ${who} (${r.rec.orderId}):\n${rows}\n\n${r.purchaseFailed ? `⚠️ Purchase ko confirm nahi ho paya (${r.purchaseFailed}) — Sales Head ko bata diya hai.` : 'Purchase vendor se mangwa raha hai.'}${told}`,
+    `✅ Advance order punched on the dealer portal — order no. *${advanceOrders.soLabel(r.orderNo)}* for ${who} (${r.rec.orderId}):\n${rows}\n\n${r.purchaseFailed ? `⚠️ Purchase could not be told (${r.purchaseFailed}) — the Sales Head has been asked to pass it on.` : 'Purchase is ordering them from the vendor.'}${told}`,
+    `✅ Dealer portal pe advance order punch ho gaya — order no. *${advanceOrders.soLabel(r.orderNo)}*, ${who} (${r.rec.orderId}):\n${rows}\n\n${r.purchaseFailed ? `⚠️ Purchase ko confirm nahi ho paya (${r.purchaseFailed}) — Sales Head ko bata diya hai.` : 'Purchase vendor se mangwa raha hai.'}${told}`,
   );
 }
 

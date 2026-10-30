@@ -6987,6 +6987,24 @@ async function main() {
             check('...Prateek Sir is only told (no OK asked)', /sent to the Dealer Portal for approval/.test(prP) && /APR-76/.test(prP) && !/OK ORD-7610/.test(prP), prP);
             check('...whoever placed it hears where it went', /Dealer Portal/.test(customer.lossSaid(lpo, (en) => en)));
             check('the request carries the order itself (order_payload), so the portal can create it', asked76[0] && asked76[0].orderPayload && asked76[0].orderPayload.mock === true, JSON.stringify(asked76[0] && asked76[0].orderPayload));
+            // Founder, 30 Oct: the in-stock part goes for loss billing, and the part with
+            // no stock is offered as an advance order at once — once, never for an -ADV order.
+            {
+              const offWas = customer.offerEta; const offered = []; const cfWas = orders.confirm;
+              orders.confirm = async () => { throw Object.assign(new Error('HTTP 400 LOSS_BILLING_DETECTED'), { code: 'LOSS_BILLING_DETECTED', body: { detail: { details: [{ part_no: 'LOSS-76', quantity: 2, sale_unit_price_gross: 880, sale_unit_price_net: 745.76 }] } } }); };
+              customer.offerEta = async (o, res) => (offered.push({ id: o.id, parts: require('../src/core/advanceOrders').notPunched(o, res).map((l) => l.partNo + 'x' + l.qty) }), { consentAsked: true });
+              const mix = mkOrder('ORD-7620', 'LOSS-76', LM, '919000007601@cloud');
+              mix.lines.push({ item: 'NOSTK-76', partNo: 'NOSTK-76', requested: 'NOSTK-76', qty: 3, available: 0, source: 'unavailable' });
+              await customer.requestOrderApproval(mix, { loss: rl.loss, by: 'Ronak' });
+              await customer.requestOrderApproval(mix, { loss: rl.loss, by: 'Ronak' });
+              const adv = mkOrder('ORD-7621-ADV', 'LOSS-76', LM, '919000007601@cloud'); adv.advance = { of: 'ORD-7621' };
+              adv.lines.push({ item: 'NOSTK-77', partNo: 'NOSTK-77', qty: 1, available: 0, source: 'unavailable' });
+              await customer.requestOrderApproval(adv, { loss: rl.loss, by: 'Ronak' });
+              customer.offerEta = offWas; orders.confirm = cfWas;
+              for (const id of ['ORD-7620', 'ORD-7621-ADV']) { const i = store.orders().findIndex((x) => x.id === id); if (i >= 0) store.orders().splice(i, 1); }
+              store.save();
+              check('loss billing with a part not in stock: that part is offered as an advance order at once, once only, never for an advance order', offered.length === 1 && offered[0].id === 'ORD-7620' && offered[0].parts.join() === 'NOSTK-76x3' && mix.status === 'lossPortal', JSON.stringify({ offered, st: mix.status }));
+            }
             st76 = 'APPROVED';
             const realMade76 = portal.punchedAlready;
             let n76p = 0;

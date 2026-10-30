@@ -34,6 +34,11 @@ const BACKOFF_MS = [0, 1000, 2000];
 const FRESH_MS = 30 * 60 * 1000;
 
 const hunts = chatState.slot('partHunt'); // chatId -> { at, phrase, status, candidates, rounds, webCandidates }
+// EVERY HUNT OF THE CHAT BY WHAT WAS ASKED, not only the last one (30 Oct,
+// live: Dinesh and Shubham Maurya both sent "48800m74L00 | 48800m69R00"; the
+// same hunt found the same close numbers, but only Shubham's confirm list
+// carried them — the model left them out of Dinesh's ask_a_person call).
+const byPhrase = chatState.slot('partHuntByPhrase'); // chatId -> { PHRASE: { at, status, candidates } }
 
 // ---------------------------------------------------------------- round 1
 
@@ -565,7 +570,11 @@ async function hunt({ chatId, phrase, vehicle, customer, ours = ourSources, webS
     // the search could not be checked (search repair, 9 Oct).
     if (status === 'nothing' && require('./availability').nameSearchErrors() > errorsBefore) status = 'unverified';
     const result = { status, candidates, rounds, webCandidates: [...new Set(leads)].slice(0, 6) };
-    if (chatId) hunts.set(chatId, { at: Date.now(), phrase: asked, ...result });
+    if (chatId) {
+      hunts.set(chatId, { at: Date.now(), phrase: asked, ...result });
+      const fresh = Object.entries(byPhrase.get(chatId) || {}).filter(([, v]) => Date.now() - (v.at || 0) < FRESH_MS);
+      byPhrase.set(chatId, Object.fromEntries([...fresh, [normNo(asked), { at: Date.now(), status, candidates: candidates.map((c) => ({ partNo: c.partNo, name: c.name || null })) }]].slice(-20)));
+    }
     store.log('hunt', `${chatId || '-'} "${asked.slice(0, 50)}": ${rounds.map((r) => `R${r.round} ${r.source} ${r.confidence}`).join(' → ')} => ${status}${candidates.length ? ' ' + candidates.map((c) => c.partNo).join(', ') : ''}`);
     return result;
   };
@@ -682,6 +691,13 @@ function note(chatId, { phrase, status, candidates = [], webCandidates = [], how
   hunts.set(chatId, { at: Date.now(), phrase: String(phrase || ''), status, candidates, rounds: [{ round: 1, source: how, confidence: status }], webCandidates });
 }
 
+// The options this chat's hunt found for these words -> [{ partNo, name }].
+function optionsFor(chatId, phrase) {
+  const h = chatId && phrase ? (byPhrase.get(chatId) || {})[normNo(phrase)] : null;
+  if (!h || Date.now() - (h.at || 0) >= FRESH_MS || (h.status !== 'options' && h.status !== 'found')) return [];
+  return h.candidates || [];
+}
+
 function last(chatId) {
   const h = chatId ? hunts.get(chatId) : null;
   return h && Date.now() - (h.at || 0) < FRESH_MS ? h : null;
@@ -730,4 +746,4 @@ function mayEscalate(chatId) {
   };
 }
 
-module.exports = { hunt, completeNumber, fragmentIn, note, last, mayEscalate, isNumberQuery, codeSizeOf, MAX_ROUNDS, BACKOFF_MS, _ourSources: ourSources, _REJECTED: REJECTED, _namesTheProduct: namesTheProduct, _carriesEveryWord: carriesEveryWord, _otherMaker: otherMaker };
+module.exports = { hunt, completeNumber, fragmentIn, note, last, optionsFor, mayEscalate, isNumberQuery, codeSizeOf, MAX_ROUNDS, BACKOFF_MS, _ourSources: ourSources, _REJECTED: REJECTED, _namesTheProduct: namesTheProduct, _carriesEveryWord: carriesEveryWord, _otherMaker: otherMaker };

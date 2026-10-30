@@ -386,8 +386,16 @@ function advanceOrders(events) {
                   ? 'waiting for purchase'
                   : 'waiting for customer';
     const first = list.find((e) => e.event === 'offered' || e.event === 'asked purchase') || list[0];
+    // THE PORTAL ORDER, for its SO PDF (founder, 30 Oct: "advance order SO pdf also
+    // downloadable like normal order"): read from "advance order 3080, ETA …", or
+    // the -ADV order placed after its loss approval.
+    const portalOrder =
+      (booked && (String(booked.detail || '').match(/advance order\s+(\d+)/i) || [])[1]) ||
+      (lossState === 'booked' && advOrder ? String(advOrder.soNumber || (advOrder.lossPortal && advOrder.lossPortal.lossOrder) || '').split(/[,\s]+/).filter((x) => /^\d+$/.test(x)).join(' / ') : '') ||
+      null;
     out.push({
       id: list[0].id,
+      portalOrder,
       at: first.at || list[0].at,
       decidedAt: end ? end.at : null,
       status,

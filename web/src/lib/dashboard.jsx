@@ -486,7 +486,17 @@ export const TABS = {
     label: 'Advance orders', statuses: ['waiting for customer', 'waiting for purchase', 'waiting for agent', 'waiting for loss approval', 'booked', 'declined', 'no vendor', 'refused by portal', 'loss rejected', 'cancelled at purchase'],
     cols: ['Offered', 'Order', 'Customer', 'Offered by', 'Parts / ETA', 'Status', 'Result', 'Booked / declined'],
     row: (a) => [<Done iso={a.at} />, <span className="whitespace-nowrap font-mono text-xs">{a.id}</span>, <B>{a.customer}</B>, <T v={a.offeredBy} />, <T v={a.offer} />, <Status s={a.status} />, <T v={a.result} />, <Done iso={a.decidedAt} />],
-    detail: (a) => <Details pairs={[['Decided', when(a.decidedAt)]]} />,
+    detail: (a) => (
+      <Details pairs={[['Decided', when(a.decidedAt)], ['Portal order', a.portalOrder]]}>
+        {a.portalOrder ? (
+          <Actions>
+            {String(a.portalOrder).split('/').map((n) => n.trim()).filter(Boolean).map((n) => (
+              <ActionButton key={n} onClick={() => downloadFile('/api/dashboard/order-pdf/' + encodeURIComponent(n), 'Advance order ' + n + '.pdf')}>⬇ SO PDF — {n}</ActionButton>
+            ))}
+          </Actions>
+        ) : null}
+      </Details>
+    ),
   },
   experts: {
     label: 'Expert questions', statuses: ['waiting', 'waiting (customer told)', 'answered', 'never answered', 'closed'],

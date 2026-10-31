@@ -127,7 +127,7 @@ async function ledgerPdf(s, c = {}) {
 // THE BOT'S OWN DRAFT SO, made from the cart BEFORE anything is punched
 // (founder, 17 Oct: draft first, the order is punched only on "haan").
 // d = { customer: { name, phone, gst, address }, by, round, lines: [{ partNo,
-// name, qty, mrp, discountPercent, rate, taxPercent }], notInStock: [{ partNo, qty }] }
+// name, brand, qty, mrp, discountPercent, rate, taxPercent }], notInStock: [{ partNo, qty }] }
 // `rate` is per piece incl. GST, as the cart shows it.
 async function draftSoPdf(d = {}) {
   const c = d.customer || {};
@@ -141,13 +141,14 @@ async function draftSoPdf(d = {}) {
   doc.moveDown(0.5);
   const cols = [
     { label: '#', width: 22 },
-    { label: 'Part no.', width: 95 },
-    { label: 'Description', width: 150 },
-    { label: 'Qty', width: 35, align: 'right' },
-    { label: 'MRP', width: 60, align: 'right' },
-    { label: 'Disc %', width: 40, align: 'right' },
-    { label: 'Rate (incl. GST)', width: 60, align: 'right' },
-    { label: 'Amount', width: 61, align: 'right' },
+    { label: 'Part no.', width: 84 },
+    { label: 'Description', width: 108 },
+    { label: 'Brand', width: 70 },
+    { label: 'Qty', width: 26, align: 'right' },
+    { label: 'MRP', width: 56, align: 'right' },
+    { label: 'Disc %', width: 34, align: 'right' },
+    { label: 'Rate (incl. GST)', width: 56, align: 'right' },
+    { label: 'Amount', width: 66, align: 'right' },
   ];
   let total = 0;
   let qty = 0;
@@ -155,9 +156,9 @@ async function draftSoPdf(d = {}) {
     const amt = (Number(l.rate) || 0) * (Number(l.qty) || 0);
     total += amt;
     qty += Number(l.qty) || 0;
-    return [i + 1, l.partNo || '', fullName(l.name, l.partNo), l.qty, l.mrp ? rs(l.mrp) : '', l.discountPercent ? Number(l.discountPercent) + '%' : '', l.rate ? rs(l.rate) : '', rs(amt)];
+    return [i + 1, l.partNo || '', fullName(l.name, l.partNo), l.brand || '', l.qty, l.mrp ? rs(l.mrp) : '', l.discountPercent ? Number(l.discountPercent) + '%' : '', l.rate ? rs(l.rate) : '', rs(amt)];
   });
-  rows.push(Object.assign(['', '', 'Total', qty, '', '', '', rs(total)], { bold: true }));
+  rows.push(Object.assign(['', '', 'Total', '', qty, '', '', '', rs(total)], { bold: true }));
   table(doc, cols, rows);
   if ((d.notInStock || []).length) {
     doc.moveDown(0.6);

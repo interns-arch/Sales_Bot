@@ -424,6 +424,17 @@ async function namesOf(partNos) {
   return new Map(((r && r.rows) || []).filter((x) => x.name).map((x) => [x.norm_part_no, x.name]));
 }
 
+// The catalogue's BRAND for each part number -> Map(normalised number -> brand),
+// for a priced line the portal sent without one (founder, 31 Oct: brand on the
+// draft SO and on every part search result).
+async function brandsOf(partNos) {
+  if (!enabled()) return new Map();
+  const want = [...new Set((partNos || []).map((x) => parse.normPartNo(x)).filter((x) => x.length >= 4))].slice(0, 200);
+  if (!want.length) return new Map();
+  const r = await db.query('SELECT norm_part_no, brand FROM bot_parts WHERE active AND norm_part_no = ANY($1)', [want], null);
+  return new Map(((r && r.rows) || []).filter((x) => x.brand).map((x) => [x.norm_part_no, x.brand]));
+}
+
 async function containing(fragment, limit = 400) {
   if (!enabled()) return null;
   const want = parse.normPartNo(fragment);
@@ -539,6 +550,7 @@ module.exports = {
   containing,
   exactNumbers,
   namesOf,
+  brandsOf,
   _resetTrigram: () => {
     trgm = null;
   },

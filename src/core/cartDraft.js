@@ -33,6 +33,7 @@ function linesOf(order) {
       .map((l) => ({
         partNo: l.partNo || l.item,
         name: l.partName || l.name || l.item || '',
+        brand: l.brand || null,
         qty: inStock(l),
         mrp: Number(l.mrp) || null,
         discountPercent: Number(l.discountPercent) || 0,

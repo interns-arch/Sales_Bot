@@ -89,7 +89,7 @@ function block(line, t, o = {}) {
   const qty = Math.max(1, Math.floor(Number(line.qty) || 1));
   const m = money(line);
   const pc = qty > 1 ? '/pc' : '';
-  const rows = [`${o.n ? o.n + '.' : '•'} *${line.partNo || line.item}*`, `  Name: ${nameOf(line) || '—'}`, `  MRP: ${m.mrp ? rupees(m.mrp) + pc : '—'}`, `  Discount: ${discountText(m, t, o)}${m.priced ? pc : ''}`, `  Stock: ${stockSay(line)}`];
+  const rows = [`${o.n ? o.n + '.' : '•'} *${line.partNo || line.item}*`, `  Name: ${nameOf(line) || '—'}`, ...(line.brand ? [`  Brand: ${line.brand}`] : []), `  MRP: ${m.mrp ? rupees(m.mrp) + pc : '—'}`, `  Discount: ${discountText(m, t, o)}${m.priced ? pc : ''}`, `  Stock: ${stockSay(line)}`];
   const other = o.staff ? elsewhere(line, t) : null;
   if (other) rows.push(`  📍 ${t('Other branch', 'Dusri branch mein')}: ${other}`);
   const each = m.priced ? m.rate : m.mrp;
@@ -100,7 +100,7 @@ function block(line, t, o = {}) {
 function row(line, i, t, o = {}) {
   const qty = Math.max(1, Math.floor(Number(line.qty) || 1));
   const m = money(line);
-  const bits = [`${i}. *${line.partNo || line.item}*`, nameOf(line) || '—', `MRP ${m.mrp ? rupees(m.mrp) : '—'}`, discountText(m, t, { ...o, short: true }), `Qty ${line.qtyMissing ? '?' : qty}`, stockSay(line)];
+  const bits = [`${i}. *${line.partNo || line.item}*`, nameOf(line) || '—', ...(line.brand ? [line.brand] : []), `MRP ${m.mrp ? rupees(m.mrp) : '—'}`, discountText(m, t, { ...o, short: true }), `Qty ${line.qtyMissing ? '?' : qty}`, stockSay(line)];
   const other = o.staff ? elsewhere(line, t) : null;
   if (other) bits.push(`📍 ${t('other branch', 'dusri branch')}: ${other}`);
   return bits.join(' · ');
@@ -125,6 +125,7 @@ function sheetRows(lines) {
       '#': i + 1,
       'Part No': l.partNo || l.item,
       Name: nameOf(l) || '',
+      Brand: l.brand || '',
       MRP: m.mrp || '',
       'Discount %': m.priced ? m.pct : 'on choosing the customer',
       Rate: m.priced ? m.rate : '',
@@ -139,7 +140,7 @@ function sheetRows(lines) {
 function excel(lines) {
   const XLSX = require('xlsx');
   const ws = XLSX.utils.json_to_sheet(sheetRows(lines));
-  ws['!cols'] = [{ wch: 4 }, { wch: 22 }, { wch: 46 }, { wch: 10 }, { wch: 14 }, { wch: 10 }, { wch: 6 }, { wch: 10 }, { wch: 36 }];
+  ws['!cols'] = [{ wch: 4 }, { wch: 22 }, { wch: 46 }, { wch: 16 }, { wch: 10 }, { wch: 14 }, { wch: 10 }, { wch: 6 }, { wch: 10 }, { wch: 36 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Parts');
   return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });

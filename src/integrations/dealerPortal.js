@@ -2704,6 +2704,10 @@ module.exports = {
       if (!byPart.has(k)) byPart.set(k, []);
       byPart.get(k).push(r);
     }
+    // The catalogue's brand for a row the portal sent without one — shown
+    // only: the row itself is left as it came (a brand discount rule reads it).
+    const noBrand = rows.filter((r) => !r.brand && r.part_no).map((r) => r.part_no);
+    const brands = noBrand.length ? await require('../core/parts').brandsOf(noBrand).catch(() => new Map()) : new Map();
 
     return lines.map((line) => {
       const queue = byPart.get(norm(line.partNo || line.item));
@@ -2754,6 +2758,9 @@ module.exports = {
       out.taxPercent = numOrNull(row.tax_percent);
       out.hsn = row.hsn_code || null;
       out.partName = row.part_name || null;
+      // THE BRAND (founder, 31 Oct: "show brand name also in draft so and when
+      // part search result come"); the catalogue's when the portal sends none.
+      out.brand = row.brand || brands.get(norm(row.part_no)) || null;
       out.portalStatus = row.status || null;
       out.shortfall = numOrNull(row.shortfall);
       // Stock at OTHER branches, kept aside: never punched, and shown to our

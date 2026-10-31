@@ -10235,6 +10235,19 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     }
 
     const resolved = await availability.resolve(lines, ctx);
+    // THE PORTAL DID NOT ANSWER (31 Oct, live: eight staff sent the same
+    // 35-line list at 13:06 IST, every pricing call timed out, each was told
+    // "Ye 35 item check kar raha hoon, thodi der mein batata hoon" — and
+    // nothing ever checked them again). The lines it did not answer are asked
+    // again twice, a little apart, before anyone hears "checking".
+    for (let tries = 0; tries < 2; tries++) {
+      const idx = resolved.map((l, i) => (l && l.source === 'unknown' ? i : -1)).filter((i) => i >= 0);
+      if (!idx.length) break;
+      await new Promise((r) => setTimeout(r, 15000 * (tries + 1)));
+      const again = await availability.resolve(idx.map((i) => lines[i]), ctx).catch(() => null);
+      if (again) idx.forEach((i, k) => again[k] && (resolved[i] = again[k]));
+      store.log(this.key, `${m.chatId}: ${idx.length} line(s) the portal did not answer, asked again — ${again ? again.filter((l) => l && l.source !== 'unknown').length : 0} answered`);
+    }
     // A LINE THE PORTAL DID NOT KNOW IS SEARCHED, NOT JUST REPORTED (founder,
     // 8 Oct: "some of product are on dealer portal but not able to find fix
     // this use web search or give related product"; live the same day,
@@ -10604,6 +10617,39 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       // every line went to a human got no reply at all — they sat watching an
       // empty chat while the helper was being asked behind the scenes.
       if (askText) return reply(askText);
+      // Still no answer from the portal: the list is checked again in a few
+      // minutes and the answer sent on its own — "thodi der mein batata hoon"
+      // is kept. Twice; after that they are told plainly to send it again.
+      if (checking.length && checking.length === resolved.length) {
+        const round = Number(opts._portalRetry) || 0;
+        if (round >= 2) {
+          store.log(this.key, `${m.chatId}: portal still not answering for ${checking.length} line(s) — asked to send again`);
+          return reply(
+            t(
+              `I could not check these ${checking.length} item(s) right now. Please send the list again in a little while.`,
+              `Ye ${checking.length} item abhi check nahi ho paaye. Thodi der baad list dobara bhejiye.`,
+            ),
+          );
+        }
+        const later = { ...m, _capture: undefined, _desk: m._desk };
+        let led = false;
+        const lateReply = async (text) => {
+          const lead = led ? '' : t(`Your list of ${requestedLines.length} item(s), checked again:`, `Aapki ${requestedLines.length} item ki list dobara check ki:`);
+          led = true;
+          const out = [lead, text].filter(Boolean).join('\n\n');
+          const id = await this.transport.sendToChat(m.chatId, out);
+          conversation.record(m.chatId, 'us', out);
+          rememberMsg(m.chatId, id, 'us', out);
+          return true;
+        };
+        setTimeout(() => {
+          this.processOrderLines(later, requestedLines, lateReply, heading, { ...opts, _portalRetry: round + 1 }).catch((e) =>
+            store.log(this.key, `${m.chatId}: list checked again — failed: ` + String((e && e.message) || e).slice(0, 120)),
+          );
+        }, 3 * 60 * 1000).unref?.();
+        store.log(this.key, `${m.chatId}: portal not answering for ${checking.length} line(s) — checked again in 3 min (round ${round + 1})`);
+        if (round > 0) return true; // they were told already
+      }
       if (checking.length) {
         const names = checking.map((l) => availability.displayName(l));
         return reply(

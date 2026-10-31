@@ -1109,62 +1109,81 @@ const oneByOne = tool(
   },
 );
 
-// A WHATSAPP GROUP FOR AN EXISTING CUSTOMER, ON A STAFF MEMBER'S REQUEST
-// (founder, 31 Oct: "can bot create a group of existing customer who has no
-// group yet?" — "On request by staff"). The same group a new account gets
-// (core/customerGroup): "<Firm> X Cartrends", the customer's number, the staff,
-// their portal agent (else the one asking), the greeting and the invite links.
-// Shown first; made only on the staff member's own haan in a later message.
-const groupAsks = chatState.slot('staffTools.groupAsk', { maxAgeMs: 60 * 60 * 1000 }); // chatId -> { accountId, name, askedOn, at }
+// A WHATSAPP GROUP FOR AN EXISTING CUSTOMER, ON AN ADMIN'S WORD (founder, 31
+// Oct: "only admin can make group and by saying customer number iska group
+// bna do and bot check that customer information on dealer portal and then
+// send msg of like templete it create like customer name X cartrend and when
+// admin say ok then create group"). Only ADMIN_NUMBERS. The number is looked
+// up on the Dealer Portal; the admin is shown what will be made; his own "ok"
+// in a later message makes it — the same group a new account gets
+// (core/customerGroup): the customer, the staff, their portal agent, the
+// greeting and the invite links. A customer with a group gets no second one.
+const groupAsks = chatState.slot('staffTools.groupAsk', { maxAgeMs: 60 * 60 * 1000 }); // chatId -> { accountId, name, phone, askedOn, at }
+const ten10 = (p) => String(p || '').replace(/\D/g, '').slice(-10);
 const customerGroupTool = tool(
-  async ({ confirm }, config) => {
-    const row = chosenRow(config);
-    if (!row) return NOT_CHOSEN;
+  async ({ customerNumber, confirm }, config) => {
     const c = cfgOf(config);
     const chatId = chatOf(config);
     const m = c.message || {};
+    const me = ten10(c.phone || m.from);
+    if (!require('../../config').adminNumbers.some((a) => ten10(a) === me)) {
+      store.log('staff-tools', `${chatId}: customer group asked by a non-admin — refused`);
+      return JSON.stringify({ made: false, why: 'only an admin can have a customer group made', say: 'Group sirf admin banwa sakte hain.' });
+    }
     const turn = String(m.id || '').split(':desk')[0];
-    const existing = require('../../core/groupCustomer').groupFor(row.id) || ((store.load().customerGroups || {})[row.id] || {}).groupId;
-    if (existing) return JSON.stringify({ made: false, why: `${row.name} already has a WhatsApp group — no second one is made` });
-    const phone = row.phone || row.mobile || null;
-    const agent = await require('../../core/customerAgent').agentFor(row.id, row.name).catch(() => null);
     const cg = require('../../core/customerGroup');
-    const answers = { phone, createdByPhone: c.phone || m.from || null };
-    const members = cg.membersFor({ ...answers, agentPhone: agent && agent.phone });
     const asked = groupAsks.get(chatId);
+
     if (confirm) {
-      // HIS OWN YES, to the preview put in an earlier message.
-      const shown = asked && Number(asked.accountId) === Number(row.id) && asked.askedOn && asked.askedOn !== turn;
-      const own = shown && m.body ? await require('../../core/replyReader').readReply({ question: `Make the WhatsApp group "${cg.nameFor(row.name)}"?`, reply: String(m.body), options: { yes: 'make the group', no: 'do not make it' }, phone: store.normPhone(c.phone || m.from || '') }).catch(() => null) : null;
+      // HIS OWN OK, to the preview put in an earlier message.
+      const shown = asked && asked.askedOn && asked.askedOn !== turn;
+      const own = shown && m.body ? await require('../../core/replyReader').readReply({ question: `Make the WhatsApp group "${cg.nameFor(asked.name)}"?`, reply: String(m.body), options: { yes: 'ok, make the group', no: 'do not make it' }, phone: me }).catch(() => null) : null;
       if (!own || own.answer !== 'yes') {
-        store.log('staff-tools', `${chatId}: customer group for ${row.name} — not made, ${shown ? 'his words are not a yes' : 'the preview was not shown to him yet'}`);
-        if (!shown) groupAsks.set(chatId, { accountId: Number(row.id), name: row.name, askedOn: turn, at: Date.now() });
-        return JSON.stringify({ made: false, needsHisYes: true, show: `${cg.nameFor(row.name)} — ${members.length} member(s)`, nextStep: own && own.answer === 'no' ? 'He said no: the group is not made. Say so in one line.' : `NOT made. Ask him ONE line: "${cg.nameFor(row.name)} group bana dun? (haan / nahi)" and wait for his own reply.` });
+        if (own && own.answer === 'no') groupAsks.delete(chatId);
+        store.log('staff-tools', `${chatId}: customer group ${asked ? 'for ' + asked.name : ''} — not made, ${shown ? 'his words are not an ok' : 'nothing shown to him yet'}`);
+        return JSON.stringify({ made: false, nextStep: own && own.answer === 'no' ? 'He said no: nothing is made. Say so in one line.' : asked ? `NOT made. Paste the preview again and wait for HIS own "ok".` : 'NOT made. Ask for the customer\'s 10-digit number first.' });
       }
       groupAsks.delete(chatId);
-      if (!members.length) return JSON.stringify({ made: false, why: 'nobody to put in it' });
-      const g = await cg.create(c.bot || null, { accountId: Number(row.id), firm: row.name, answers, branchId: null }).catch((e) => ({ failed: String((e && e.message) || e).slice(0, 120) }));
-      store.log('staff-tools', `${chatId}: customer group for ${row.name} on request — ${g.groupId ? 'made ' + g.groupId : g.skipped || g.failed}`);
-      if (!g.groupId) return JSON.stringify({ made: false, why: g.skipped === 'already has a group' ? 'it already has a group' : 'the group could not be made just now — it can be made by hand' });
-      return JSON.stringify({ made: true, group: g.name, link: g.link || null, inviteSentTo: (g.sentTo || []).length, inviteNotSent: (g.failed || []).map((p) => '+' + p), say: `👥 *${g.name}* ban gaya — invite link ${(g.sentTo || []).length} logon ko bhej diya.${g.link ? '\n' + g.link : ''}` });
+      const answers = { phone: asked.phone, createdByPhone: '91' + me };
+      const g = await cg.create(c.bot || null, { accountId: asked.accountId, firm: asked.name, answers, branchId: asked.branchId || null }).catch((e) => ({ failed: String((e && e.message) || e).slice(0, 120) }));
+      store.log('staff-tools', `${chatId}: customer group for ${asked.name} (account ${asked.accountId}) on the admin's ok — ${g.groupId ? 'made ' + g.groupId : g.skipped || g.failed}`);
+      if (!g.groupId) return JSON.stringify({ made: false, why: g.skipped === 'already has a group' ? 'it already has a group' : 'the group could not be made just now — it can be made by hand', say: g.skipped === 'already has a group' ? `${asked.name} ka group pehle se hai.` : `${cg.nameFor(asked.name)} abhi nahi ban paya — haath se bana dijiye.` });
+      return JSON.stringify({ made: true, say: `👥 *${g.name}* ban gaya — invite link ${(g.sentTo || []).length} logon ko bhej diya.${(g.failed || []).length ? ' (' + g.failed.length + ' ko nahi gaya)' : ''}${g.link ? '\n' + g.link : ''}`, sayRule: 'Paste "say" exactly.' });
     }
-    groupAsks.set(chatId, { accountId: Number(row.id), name: row.name, askedOn: turn, at: Date.now() });
-    store.log('staff-tools', `${chatId}: customer group for ${row.name} — preview shown, waiting for his yes`);
-    return JSON.stringify({
-      made: false,
-      preview: {
-        group: cg.nameFor(row.name),
-        customerNumber: phone ? '+' + String(phone).replace(/\D/g, '').slice(-10) : 'none on the portal — the group will have only our staff',
-        agent: agent ? agent.name || '+' + agent.phone : 'none on the portal — you are added instead',
-        members: members.length,
-      },
-      nextStep: `Show him this preview in two or three lines and ask ONE line: "${cg.nameFor(row.name)} group bana dun? (haan / nahi)". Only after HIS reply says yes, call create_customer_group again with confirm: true.`,
-    });
+
+    // THE CUSTOMER, BY THE NUMBER HE GAVE — read from the Dealer Portal.
+    const num = ten10(customerNumber);
+    if (num.length !== 10) return JSON.stringify({ made: false, nextStep: 'Ask him for the customer\'s 10-digit mobile number.' });
+    const cust = await require('../../core/customers').resolve('91' + num).catch(() => null);
+    if (!cust || cust.found === null) return JSON.stringify({ made: false, say: 'Dealer Portal abhi jawab nahi de raha — thodi der baad dobara bhejiye.' });
+    if (!cust.found) return JSON.stringify({ made: false, say: `+91 ${num} ka koi account Dealer Portal pe nahi mila.` });
+    const name = cust.name || ('Account ' + cust.buyerId);
+    const existing = require('../../core/groupCustomer').groupFor(cust.buyerId) || ((store.load().customerGroups || {})[cust.buyerId] || {}).groupId;
+    if (existing) return JSON.stringify({ made: false, say: `${name} ka WhatsApp group pehle se hai — dusra nahi banega.` });
+    const agent = await require('../../core/customerAgent').agentFor(cust.buyerId, name).catch(() => null);
+    const members = cg.membersFor({ phone: '91' + num, createdByPhone: '91' + me, agentPhone: agent && agent.phone });
+    groupAsks.set(chatId, { accountId: Number(cust.buyerId), name, phone: '91' + num, branchId: cust.branchId || null, askedOn: turn, at: Date.now() });
+    store.log('staff-tools', `${chatId}: customer group for ${name} (account ${cust.buyerId}, +91${num}) — shown to the admin, waiting for his ok`);
+    const show = [
+      '👥 *Naya WhatsApp group*',
+      '',
+      `*Group:* ${cg.nameFor(name)}`,
+      `*Customer:* ${name} (account ${cust.buyerId})`,
+      `*Number:* +91 ${num}`,
+      `*Agent:* ${agent ? agent.name || '+' + agent.phone : 'portal pe nahi — aap add honge'}`,
+      `*Members:* ${members.length}`,
+      '',
+      'Bana dun? *OK* likhiye.',
+    ].join('\n');
+    return JSON.stringify({ made: false, show, showRule: 'Paste "show" exactly as it is and nothing else. Only after HIS own reply says ok/haan, call create_customer_group with confirm: true.' });
   },
   {
     name: 'create_customer_group',
-    description: 'Make the WhatsApp group "<Firm> X Cartrends" for the chosen customer when a staff member asks for it ("iska group bana do"). First call without confirm: it returns a preview to show and the question to ask. Call again with confirm: true only after the staff member\'s own reply says yes. A customer who already has a group gets no second one.',
-    schema: z.object({ confirm: z.boolean().optional().describe('true only after the staff member said yes to the preview') }),
+    description: 'ADMINS ONLY. Make the WhatsApp group "<Customer> X Cartrends" for an existing customer when an admin gives the customer\'s number and asks ("9868332898 iska group bana do"). First call with customerNumber: it is looked up on the Dealer Portal and a preview comes back to paste. Call again with confirm: true only after the admin\'s own reply says ok. A customer who already has a group gets no second one.',
+    schema: z.object({
+      customerNumber: z.string().optional().describe('the customer\'s 10-digit mobile number, as the admin gave it'),
+      confirm: z.boolean().optional().describe('true only after the admin said ok to the preview'),
+    }),
   },
 );
 

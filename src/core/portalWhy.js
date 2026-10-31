@@ -40,7 +40,6 @@ const OTHERS = [
   [/credits? (are )?depleted|prepay|\b402\b|billing|quota|RESOURCE_EXHAUSTED/i, 'the AI (Gemini) has run out of credit', 'Gemini ka credit khatam ho gaya hai'],
   [/API key|PERMISSION_DENIED|invalid.*key/i, 'the AI (Gemini) key is not working', 'Gemini ki key kaam nahi kar rahi'],
   [/CloudAPI|Authorization Error|OAuthException|\(#\d+\)/i, 'WhatsApp did not allow it', 'WhatsApp ne permission nahi di'],
-  [/procure|purchase bot|:4008/i, 'the purchase bot is not answering right now', 'purchase bot abhi jawab nahi de raha'],
 ];
 function plainWhy(e) {
   const full = String((e && e.message) || e || '');

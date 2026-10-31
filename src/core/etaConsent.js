@@ -1,11 +1,9 @@
 'use strict';
 // "ETA ORDER CHAHIYE?" — ASKED FIRST, SEPARATELY (founder, 10 Oct: "bot always
 // ask for eta order to agent/customer sepratly (and when agent/customer say
-// yes for ETA then bot only send msg to purchase bot ..."). The parts that
-// could not be punched are put to whoever placed the order; only their yes
-// sends them to the purchase bot (core/etaAsk), whose vendor ETA then comes
-// back with MRP and days for their approval, and that approval books the
-// advance order and tells purchase to buy — as before.
+// yes ..."). The parts that could not be punched are put to whoever placed
+// the order; only their yes books them as an advance order on the dealer
+// portal (founder, 31 Oct: never ProcureHub).
 const store = require('../store');
 const chatState = require('./chatState');
 

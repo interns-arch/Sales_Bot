@@ -1,12 +1,12 @@
 'use strict';
-// AN INQUIRY FOR A PART NOT IN STOCK -> THE PURCHASE BOT, ON THEIR YES
-// (founder, 13 Oct: "yes for inquiry also send to purchase bot").
+// AN INQUIRY FOR A PART NOT IN STOCK -> AN ADVANCE ORDER ON THE DEALER
+// PORTAL, ON THEIR YES (founder, 31 Oct: "sales bot from now only punch
+// advance order on dealer portal ... and never call procurehub bot").
 //
 // An ORDER's missing parts are booked as an advance order on the yes to
 // "advance order?" (core/etaConsent). Someone only ASKING about a part we do
-// not have is asked, after the answer, whether to check with purchase; their
-// yes sends it to the purchase bot (core/etaAsk) — the vendor's days and MRP
-// come back to the agent, whose HAAN books the advance order, as for orders.
+// not have is asked, after the answer, whether to book it as an advance
+// order; their yes books it on the portal the same way (bot.bookAdvanceNow).
 // The same parts are not asked about twice in a day.
 const store = require('../store');
 const chatState = require('./chatState');
@@ -35,21 +35,19 @@ function missing(lines) {
 
 function text(rec, t) {
   const rows = rec.lines.map((l) => `• ${l.partNo} × ${l.qty}`).join('\n');
-  // "Team se pooch kar batata hoon" — never purchase, a vendor or their rate
-  // (founder, 29 Oct: "bot reply only team se puch kar batata hu and never
-  // share rate of purchase from vendour").
+  const days = require('../config').onOrderEtaDays;
   return t(
-    `📦 Not in stock right now:\n${rows}\n\nShall I check with the team when these can come? (yes / no)`,
-    `📦 Abhi stock mein nahi hai:\n${rows}\n\nTeam se pooch kar bataun ki kab tak aa sakta hai? (haan / nahi)`,
+    `📦 Not in stock right now:\n${rows}\n\nShall I book them as an advance order? They come in about ${days} days and are sent as soon as they arrive. (yes / no)`,
+    `📦 Abhi stock mein nahi hai:\n${rows}\n\nInhe advance order mein book kar dun? Lagbhag ${days} din mein aayenge, aate hi bhej denge. (haan / nahi)`,
   );
 }
 
-// After a stock answer: ask, once, whether to send the missing parts to the
-// purchase bot. -> the question record, or null when there is nothing to ask.
+// After a stock answer: ask, once, whether to book the missing parts as an
+// advance order. -> the question record, or null when there is nothing to ask.
 function offer(bot, { chatId, customer, lines, requestedBy = null, customerChat = null }) {
   if (!bot || !bot.transport || !chatId) return null;
   if (!customer || !customer.buyerId) return null;
-  if (!require('./etaAsk').enabled()) return null;
+  if (!bot.bookAdvanceNow || !require('../config').advanceAskFirst) return null;
   // An order's own question is already waiting: that one is answered first.
   if (require('./etaConsent').get(chatId)) return null;
   const now = Date.now();
@@ -70,9 +68,9 @@ function offer(bot, { chatId, customer, lines, requestedBy = null, customerChat 
       const q = text(rec, require('./lang').for(chatId));
       const id = await bot.transport.sendToChat(chatId, q);
       if (bot.recordOutgoing) bot.recordOutgoing(chatId, id, q);
-      store.log('advance', `${chatId}: asked whether to check ${fresh.length} part(s) with purchase (${rec.id})`);
+      store.log('advance', `${chatId}: asked whether to book ${fresh.length} part(s) as an advance order (${rec.id})`);
     } catch (e) {
-      store.log('advance', `${chatId}: purchase question not sent: ` + String((e && e.message) || e).slice(0, 80));
+      store.log('advance', `${chatId}: advance order question not sent: ` + String((e && e.message) || e).slice(0, 80));
     }
   };
   if (bot.afterReply) bot.afterReply(chatId, send);
@@ -80,14 +78,14 @@ function offer(bot, { chatId, customer, lines, requestedBy = null, customerChat 
   return rec;
 }
 
-// Their yes: to the purchase bot, as an advance-order inquiry for that
-// customer. -> the purchase ask (core/etaAsk), or null.
+// Their yes: the advance order, booked on the portal for that customer.
+// -> bot.bookAdvanceNow's answer ({ booked, orderNo, offer } | { bookingFailed } …), or null.
 async function accept(bot, chatId) {
   const rec = get(chatId);
   if (!rec) return null;
   close(chatId);
   const order = { id: rec.id, chatId, portalCustomer: rec.ctx, requestedBy: rec.requestedBy || null, lines: [] };
-  return require('./etaAsk').ask(bot, { order, res: { skipped: rec.lines.map((l) => ({ ...l, source: 'unavailable' })), short: [] }, customerChat: rec.customerChat || null });
+  return bot.bookAdvanceNow(order, { skipped: rec.lines.map((l) => ({ ...l, source: 'unavailable' })), short: [] }, null, rec.customerChat || null);
 }
 
 module.exports = { offer, accept, get, close, text, missing, _asks: asks, _asked: asked };

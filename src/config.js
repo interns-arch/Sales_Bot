@@ -127,6 +127,11 @@ const config = {
   // (core/advanceOrders), and tell whoever placed it. OFF for now (founder,
   // 29 Sep).
   etaOffers: String(process.env.ETA_OFFERS || '').toLowerCase() === 'true',
+  // The parts an order could not punch: whoever placed it is asked "advance
+  // order?" and their yes books it on the dealer portal (core/etaConsent).
+  // On unless ADVANCE_ASK_FIRST=false, which goes back to the ETA offer above.
+  // Nothing goes to ProcureHub either way (founder, 31 Oct).
+  advanceAskFirst: String(process.env.ADVANCE_ASK_FIRST || '').toLowerCase() !== 'false',
   internalWarehouseName: process.env.INTERNAL_WAREHOUSE_NAME || 'Bijwasan',
 
   stockBroadcastTimes: times(process.env.STOCK_BROADCAST_TIMES, ['09:30', '16:00']),

@@ -604,7 +604,7 @@ const ENV_FOR_PYTHON = [
   'CREDIT_EXCEPTION_TO', 'LEARNING_TEACHER', 'ALWAYS_HINGLISH', 'DEFAULT_LANG', 'CONVERSATION_KEEP',
   'CREATION_TEST_REQUESTERS', 'RESTOCK_SKIP_NUMBERS', 'GROUP_DEFAULT_MEMBERS', 'BEHAVIOR_SKIP_NUMBERS', 'BOT_MIGRATION_MODE', 'TZ',
 ];
-const INTEGRATIONS = ['dealerPortal', 'relay', 'mailbox', 'odoo', 'gst', 'vahan', 'site', 'cloud', 'shopify', 'procureHub', 'twilio', 'ivr', 'gmail', 'gemini', 'kb'];
+const INTEGRATIONS = ['dealerPortal', 'relay', 'mailbox', 'odoo', 'gst', 'vahan', 'site', 'cloud', 'shopify', 'twilio', 'ivr', 'gmail', 'gemini', 'kb'];
 const PHONEISH = /^\+?\d[\d\s-]{8,}$/;
 function omitStrings(v, keepTruthy) {
   if (Array.isArray(v)) return v.map((x) => omitStrings(x, keepTruthy));

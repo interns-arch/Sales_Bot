@@ -209,7 +209,7 @@ const TEXT = {
 async function offerAdvance(bot, chatId, order) {
   if (!bot || typeof bot.offerEta !== 'function' || !order || !(order.lines || []).length) return false;
   const asked = await bot.offerEta(order, { skipped: order.lines, short: [] }, null, { afterReply: true }).catch(() => null);
-  if (!asked || !(asked.consentAsked || asked.viaPurchase)) return false;
+  if (!asked || !asked.consentAsked) return false;
   order.status = 'eta-offered';
   clear(chatId);
   store.save();

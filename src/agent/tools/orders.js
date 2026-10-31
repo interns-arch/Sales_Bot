@@ -318,7 +318,6 @@ async function askEta(config, order, left, so) {
       },
     };
   }
-  if (asked && asked.viaPurchase) return { etaAskedOfPurchase: { parts: asked.ask.lines.length, note: 'the purchase team was asked when these come; the answer comes to this chat' } };
   return {};
 }
 

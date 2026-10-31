@@ -41,11 +41,9 @@ process.env.SHOPIFY_STORE = '';
 process.env.SHOPIFY_CLIENT_ID = '';
 process.env.SHOPIFY_CLIENT_SECRET = '';
 process.env.SHOPIFY_ADMIN_TOKEN = '';
-// No live purchase bot: a real ProcureHub order would WhatsApp real vendors.
-// The advance-order section stands ProcureHub in with a mock.
-process.env.PROCUREHUB_API_URL = '';
-process.env.PROCUREHUB_BASE_URL = '';
-process.env.PROCUREHUB_API_KEY = '';
+// The older sections test the ETA offer; the "advance order?" question is
+// switched on where it is tested.
+process.env.ADVANCE_ASK_FIRST = 'false';
 // The photo tests have no reader: both AI keys are blanked above and the
 // local character recogniser is gone (it was Windows-only and never ran in
 // production). So parseOrderImage is stood in for where a photo has to be
@@ -6503,156 +6501,6 @@ async function main() {
       check('ETA: the portal date when it has one, the standard days otherwise', eta71.lines[0].etaDate === '2099-01-15' && eta71.lines[1].etaFromPortal === false && eta71.etaDate === '2099-01-15');
       orders.cancel(d71b);
 
-      // THROUGH THE PURCHASE BOT (founder, 8 Oct): the parts not in stock go to
-      // ProcureHub (+91 92170 30414) for "in how many days", its answer to the
-      // agent, and the agent's HAAN punches the advance order on the portal.
-      console.log('\n[71b] advance order: purchase bot ETA -> agent -> portal');
-      const ph71b = require('../src/integrations/procureHub');
-      const eta71b = require('../src/core/etaAsk');
-      const calls71b = [];
-      const phOrders71b = new Map();
-      let nextId71b = 501;
-      ph71b._setMock(async (method, p, body) => {
-        calls71b.push({ method, p, body });
-        if (method === 'POST' && p === '/api/advance-orders') {
-          const o = { id: nextId71b++, status: 'asking', lines: body.lines.map((l, i) => ({ id: 9000 + nextId71b * 10 + i, part_number: String(l.part_number).toUpperCase(), qty: l.qty, status: 'asking' })) };
-          phOrders71b.set(String(o.id), o);
-          return o;
-        }
-        const o = phOrders71b.get(p.split('/')[3]);
-        if (method === 'GET') return o;
-        if (p.endsWith('/confirm')) o.status = 'confirmed';
-        if (p.endsWith('/cancel')) o.status = 'cancelled';
-        return o;
-      });
-      const toChat71b = (chat) => customer.transport.outbox.filter((o) => o.to === chat).map((o) => o.text || '').join('\n');
-      const stockWas71b = orders.confirm;
-      const opWas71b = customer.isOperator;
-      try {
-        check('the purchase bot route is on once ProcureHub is there', eta71b.enabled());
-        const A71b = '919000000731';
-        const AC71b = 'sim-' + A71b;
-        const d71e = orders.getOrCreateDraft(AC71b, A71b);
-        orders.addLines(d71e, [
-          { item: 'AA-1', partNo: 'AA-1', qty: 4, source: 'portal', available: 10, mrp: 100 },
-          { item: 'JJ-1', partNo: 'JJ-1', qty: 3, source: 'unavailable', available: 0, mrp: 200 },
-          { item: 'KK-2', partNo: 'KK-2', qty: 5, source: 'unavailable', available: 0, mrp: 300 },
-        ]);
-        d71e.portalCustomer = { buyerId: 347, name: 'Purchase Test Motors', phone: '9000000732' };
-        const CC71b = '919000000732@cloud';
-        await customer.requestOrderApproval(d71e, { by: 'Test Agent' }).catch(() => {});
-        d71e.status = 'approval';
-        orders.confirm = async () => ({ soNumber: 'SO-71E', placed: [{ soNumber: 'SO-71E' }], punchedLines: [{ partNo: 'AA-1', qty: 4 }], skipped: [{ partNo: 'JJ-1', qty: 3 }, { partNo: 'KK-2', qty: 5 }], short: [] });
-        customer.isOperator = realIsOperator;
-        const nAdv71b = portal._mockAdvance().length;
-        customer.transport.outbox.length = 0;
-        await customer.decideOrder({ from: '919999492550', chatId: 'sim-919999492550' }, { requestId: d71e.id, yes: true }, async () => {}, (en) => en);
-        orders.confirm = stockWas71b;
-        customer.isOperator = opWas71b;
-        // Founder, 10 Oct: asked first, separately — only their yes goes to the purchase bot.
-        const q71b = toChat71b(AC71b);
-        check('the agent is asked separately whether to book the out-of-stock parts as an advance order', q71b.includes('Advance order?') && q71b.includes('JJ-1') && q71b.includes('KK-2'), q71b);
-        check('...and nothing is booked before their yes', portal._mockAdvance().length === nAdv71b && !calls71b.some((c) => c.method === 'POST' && c.p === '/api/advance-orders'));
-        customer.transport.outbox.length = 0;
-        await customer.transport.injectIncoming({ id: 'wamid.s71b-eta', from: A71b, chatId: AC71b, isGroup: false, body: 'haan', hasMedia: false, mediaType: 'chat' });
-        // Founder, 13 Oct: "tell us again for confirmation and then punch advance order".
-        const now71b = portal._mockAdvance()[portal._mockAdvance().length - 1];
-        check('their "haan" punches the advance order on the portal at once — no purchase-bot round', portal._mockAdvance().length === nAdv71b + 1 && now71b.selected_buyer_id === 347 && now71b.lines.map((l) => l.part_no).join(',') === 'JJ-1,KK-2' && !calls71b.some((c) => c.method === 'POST' && c.p === '/api/advance-orders'), JSON.stringify(now71b));
-        check('...not the part that was punched', now71b && !/AA-1/.test(JSON.stringify(now71b.lines)));
-        check('...the agent gets the advance order number', /Advance mein book|Booked in advance/.test(toChat71b(AC71b)) && /ADV-/.test(toChat71b(AC71b)), toChat71b(AC71b));
-        check('...and the customer is told on their own number', /ADV-/.test(toChat71b(CC71b)), toChat71b(CC71b));
-
-        // The purchase bot's vendor ETA (an inquiry's route) still works as before.
-        customer.transport.outbox.length = 0;
-        await eta71b.ask(customer, { order: d71e, res: { skipped: [{ partNo: 'JJ-1', qty: 3 }, { partNo: 'KK-2', qty: 5 }], short: [] }, customerChat: CC71b });
-        const create71b = calls71b.find((c) => c.method === 'POST' && c.p === '/api/advance-orders');
-        check('the purchase bot route: the parts go to ProcureHub, for that customer', Boolean(create71b) && create71b.body.lines.map((l) => l.part_number).join(',') === 'JJ-1,KK-2' && create71b.body.external_ref === d71e.id + '-ADV' && create71b.body.customer.portal_id === 347, JSON.stringify(create71b && create71b.body));
-        const nAdv71b2 = portal._mockAdvance().length;
-
-        customer.transport.outbox.length = 0;
-        await eta71b.poll(customer);
-        check('while purchase is still asking the vendors, the agent hears nothing more', !toChat71b(AC71b), toChat71b(AC71b));
-
-        // Purchase answers: JJ-1 in 3 days, KK-2 only 2 of the 5, by a date.
-        const ph501 = phOrders71b.get('501');
-        ph501.status = 'quoted';
-        ph501.lines[0] = { ...ph501.lines[0], status: 'available', tat_days: 3, available_qty: 3 };
-        ph501.lines[1] = { ...ph501.lines[1], status: 'available', eta_date: '2099-01-20', available_qty: 2 };
-        customer.transport.outbox.length = 0;
-        const n71b = await eta71b.poll(customer);
-        const ans71b = toChat71b(AC71b);
-        check('the purchase bot\'s answer goes to the agent, in days', n71b === 1 && /JJ-1/.test(ans71b) && /\*(3 din|3 days)\*/.test(ans71b) && /HAAN/.test(ans71b) && /NAHI/.test(ans71b), ans71b);
-        check('...a part only partly available is said so', /sirf 2|only 2 of 5/.test(ans71b), ans71b);
-        check('...and it waits for the agent', eta71b.awaiting(A71b).length === 1);
-
-        customer.transport.outbox.length = 0;
-        await customer.transport.injectIncoming({ id: 'wamid.s71b-yes', from: A71b, chatId: AC71b, isGroup: false, body: 'haan', hasMedia: false, mediaType: 'chat' });
-        const booked71b = portal._mockAdvance()[portal._mockAdvance().length - 1];
-        const after71b = toChat71b(AC71b);
-        check('the agent\'s bare "haan" under it books the advance order on the portal', portal._mockAdvance().length === nAdv71b2 + 1 && booked71b.selected_buyer_id === 347 && booked71b.include_unallocated === true && booked71b.lines.map((l) => l.part_no).join(',') === 'JJ-1,KK-2', JSON.stringify(booked71b));
-        check('...each line with the quantity purchase has and its own days', booked71b.lines[0].requested_qty === 3 && booked71b.lines[0].tat_days === 3 && booked71b.lines[1].requested_qty === 2 && booked71b.lines[1].tat_days > 3 && booked71b.lines.every((l) => l.status === 'Not Available' && l.dealers.length === 0), JSON.stringify(booked71b.lines));
-        const conf71b = calls71b.find((c) => c.p === '/api/advance-orders/501/confirm');
-        check('...ProcureHub is told to order them from the vendors', Boolean(conf71b) && conf71b.body.line_ids.length === 2, JSON.stringify(calls71b.map((c) => c.method + ' ' + c.p)));
-        check('...the agent gets the portal order number', /punch ho gaya|punched on the dealer portal/i.test(after71b) && /ADV-/.test(after71b), after71b);
-        const cust71b = toChat71b(CC71b);
-        check('...and the customer is told it is booked: the parts, the order no. and the date', /Advance mein book|Booked in advance/.test(cust71b) && /ADV-/.test(cust71b) && /JJ-1 × 3/.test(cust71b) && /KK-2 × 2/.test(cust71b), cust71b);
-        check('...the agent hears the customer was told', /Customer ko bhi bata diya|customer has been told/i.test(after71b), after71b);
-        check('...and the ask is closed', eta71b.awaiting(A71b).length === 0);
-
-        // NAHI, named by its ref; a bare "nahi" after something else was sent is not taken.
-        const d71f = orders.getOrCreateDraft(AC71b, A71b);
-        orders.addLines(d71f, [{ item: 'LL-1', partNo: 'LL-1', qty: 2, source: 'unavailable', available: 0, mrp: 100 }]);
-        d71f.portalCustomer = { buyerId: 348, name: 'Nahi Purchase Motors' };
-        await customer.requestOrderApproval(d71f, { by: 'Test Agent' }).catch(() => {});
-        d71f.status = 'approval';
-        orders.confirm = async () => ({ nothingInStock: true, skipped: d71f.lines });
-        customer.isOperator = realIsOperator;
-        let decided71b = '';
-        await customer.decideOrder({ from: '919999492550', chatId: 'sim-919999492550' }, { requestId: d71f.id, yes: true }, async (x) => { decided71b = x; }, (en) => en);
-        orders.confirm = stockWas71b;
-        customer.isOperator = opWas71b;
-        check('with nothing in stock, the approver hears whoever placed it was asked about ETA', /asked whether to get these 1 part/.test(decided71b), decided71b);
-        const nAdv71d = portal._mockAdvance().length;
-        await customer.transport.injectIncoming({ id: 'wamid.s71b-eta2', from: A71b, chatId: AC71b, isGroup: false, body: 'haan', hasMedia: false, mediaType: 'chat' });
-        check('...and their yes books it as an advance order at once', portal._mockAdvance().length === nAdv71d + 1);
-        await eta71b.ask(customer, { order: d71f, res: { skipped: d71f.lines, short: [] } });
-        check('the purchase bot route, asked directly, opens the next ref', calls71b.filter((c) => c.method === 'POST' && c.p === '/api/advance-orders').length === 2);
-        const ph502 = phOrders71b.get('502');
-        ph502.status = 'quoted';
-        ph502.lines[0] = { ...ph502.lines[0], status: 'available', tat_days: 7, available_qty: 2 };
-        await eta71b.poll(customer);
-        const other71b = await customer.transport.sendToChat(AC71b, 'Aapka order SO-99 dispatch ho gaya.');
-        customer.recordOutgoing(AC71b, other71b, 'Aapka order SO-99 dispatch ho gaya.');
-        await customer.transport.injectIncoming({ id: 'wamid.s71b-bare', from: A71b, chatId: AC71b, isGroup: false, body: 'nahi', hasMedia: false, mediaType: 'chat' });
-        check('a bare "nahi" when the ETA is no longer the last message is not taken for it', eta71b.awaiting(A71b).length === 1 && !calls71b.some((c) => c.p === '/api/advance-orders/502/cancel'));
-        const nAdv71c = portal._mockAdvance().length;
-        customer.transport.outbox.length = 0;
-        await customer.transport.injectIncoming({ id: 'wamid.s71b-no', from: A71b, chatId: AC71b, isGroup: false, body: 'NAHI ETA-502', hasMedia: false, mediaType: 'chat' });
-        check('"NAHI ETA-502" cancels it at ProcureHub and books nothing', calls71b.some((c) => c.p === '/api/advance-orders/502/cancel') && portal._mockAdvance().length === nAdv71c && eta71b.awaiting(A71b).length === 0 && /cancel/i.test(toChat71b(AC71b)), toChat71b(AC71b));
-
-        // No vendor has any of it: the agent is told, nothing to decide.
-        const d71g = orders.getOrCreateDraft(AC71b, A71b);
-        orders.addLines(d71g, [{ item: 'MM-1', partNo: 'MM-1', qty: 1, source: 'unavailable', available: 0, mrp: 100 }]);
-        d71g.portalCustomer = { buyerId: 349, name: 'Koi Nahi Motors' };
-        await eta71b.ask(customer, { order: d71g, res: { skipped: d71g.lines, short: [] } });
-        const ph503 = phOrders71b.get('503');
-        ph503.status = 'no_vendor';
-        ph503.lines[0] = { ...ph503.lines[0], status: 'unavailable' };
-        customer.transport.outbox.length = 0;
-        await eta71b.poll(customer);
-        // A customer's own order, no salesman, no mapped agent: the escalation number decides.
-        const esc71b = config.escalationNumber + '@cloud';
-        check('no vendor has it: whoever decides is told, and nothing waits on them', /kisi vendor ke paas nahi|no vendor has/i.test(toChat71b(esc71b)) && eta71b.awaiting(config.escalationNumber).length === 0, toChat71b(esc71b));
-
-        check('a customer\'s own order with no mapped agent goes to the escalation number', eta71b.agentFor({ chatId: 'sim-919000000777', portalCustomer: {} }).chat === config.escalationNumber + '@cloud');
-        orders.cancel(d71e);
-        orders.cancel(d71f);
-        orders.cancel(d71g);
-      } finally {
-        orders.confirm = stockWas71b;
-        customer.isOperator = opWas71b;
-        ph71b._setMock(null);
-      }
 
       // 26 Sep, live: DSC-NH2X reached Prateek sir only - WhatsApp refused
       // Arun sir's and Shad's (131042 template, then 131047) - and the agent
@@ -10806,14 +10654,11 @@ async function main() {
   // "SO nahi banaya" — and nothing went to the purchase bot.
   console.log('\n[132] a salesman\'s order with nothing in stock goes to the purchase bot for an ETA');
   {
-    const ph = require('../src/integrations/procureHub');
     const so = require('../src/core/salesOrder');
+    // Nothing goes to ProcureHub any more (founder, 31 Oct); no call is ever recorded.
     const calls = [];
-    ph._setMock(async (method, p, body) => {
-      calls.push({ method, p, body });
-      if (method === 'POST' && p === '/api/advance-orders') return { id: 777, status: 'asking', lines: body.lines.map((l, i) => ({ id: 7770 + i, part_number: String(l.part_number).toUpperCase(), qty: l.qty, status: 'asking' })) };
-      return { id: 777, status: 'asking', lines: [] };
-    });
+    const askFirstWas = config.advanceAskFirst;
+    config.advanceAskFirst = true;
     const S = '919000001321';
     config.salesTeamNumbers.push(S);
     const wasOn = config.dealerPortal.confirmEnabled;
@@ -10839,36 +10684,11 @@ async function main() {
       check('his "haan" punches the advance order on the portal at once', portal._mockAdvance().length === nAdv + 1 && /ADV-/.test(out) && !calls.some((c) => c.method === 'POST' && c.p === '/api/advance-orders'), out);
       check('...in HIS chat, not the escalation number', /Advance mein book|Booked in advance/.test(out) && !customer.transport.outbox.some((o) => /917004130460/.test(String(o.to)) && /Purchase bot/i.test(o.text || '')), out);
     } finally {
-      ph._setMock(null);
+      config.advanceAskFirst = askFirstWas;
       config.dealerPortal.confirmEnabled = wasOn;
       config.dealerPortal.selfConfirm = selfWas;
       portal.setMockStock([]);
       portal.setMockCustomers([]);
-    }
-  }
-  // 31 Oct, live: ProcureHub's "awaiting_approval" (lines still "asking") was
-  // read as an answer — "no vendor" in seconds, and the ask dropped.
-  console.log('\n[132b] the purchase bot answer is waited for until it is final');
-  {
-    const ph = require('../src/integrations/procureHub');
-    const eta = require('../src/core/etaAsk');
-    let status = 'awaiting_approval';
-    let lineStatus = 'asking';
-    ph._setMock(async () => ({ id: 9132, status, lines: [{ id: 1, part_number: '48220M78T00', qty: 1, status: lineStatus }] }));
-    eta._asks.set('9132', { id: '9132', orderId: 'INQ-T132B', ctx: null, customerName: 'Test', lines: [{ partNo: '48220M78T00', item: '48220M78T00', qty: 1 }], agentChat: 'sim-919000001329', agentName: null, stage: 'asking', askedAt: Date.now() });
-    try {
-      const n1 = await eta.poll(customer);
-      check('"awaiting_approval" with its lines still asking is not an answer: the ask stays open', n1 === 0 && eta._asks.get('9132') && eta._asks.get('9132').stage === 'asking');
-      status = 'quoted';
-      const n2 = await eta.poll(customer);
-      check('...nor "quoted" while a line is still asking', n2 === 0 && eta._asks.get('9132'));
-      status = 'no_vendor';
-      lineStatus = 'unavailable';
-      const n3 = await eta.poll(customer);
-      check('...and a final "no vendor" is', n3 === 1 && !eta._asks.get('9132'));
-    } finally {
-      ph._setMock(null);
-      eta._asks.delete('9132');
     }
   }
   // 8 Oct, live (Ronak): Moto Speed's "MARUTI ACCESSORIES 30% — 30%" (rule

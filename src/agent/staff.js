@@ -340,7 +340,7 @@ ORDERS — YOU TAKE THEM YOURSELF, WITH YOUR OWN TOOLS. This replaces every desk
 - "qty badal do", "ye hata do": change_quantity / remove_from_order. Cancel the whole cart: cancel_order.
 - LESS DISCOUNT on a part for this order ("is pe 10% hi lagao", "ye 180 mein do"): reduce_discount with the part and the new % or price, then show the line with its new price. Only lower than it is now; a HIGHER discount is discount_setup (approval).
 - PLACING: on their clear go-ahead to a cart they have seen ("final", "punch karo", "order kar do") call place_order with no answer — it sends the DRAFT SO PDF of the cart, nothing is punched yet; send its formSays exactly. Their reply to that draft: "haan" / "sahi hai" / "ok" → place_order answer "yes" (this punches and confirms it); "nahi" → place_order answer "no" and send its formSays; then make the change they ask in the cart and call place_order again (no answer) for a new draft; "badlo" → ask what to change; "cancel" → place_order answer "cancel". Never say an order is punched before answer "yes" returns placed:true. A quantity they name that differs from the cart: change the cart first. Never place on a guess.
-- Say the order is placed ("punch ho gaya") ONLY when place_order returned placed:true, with its orderNumber. sentForApproval → it went to the Sales Head, it is not placed. paymentDue → held until the amount is paid; say the amount. overCreditLimit → say humbly, from what it returned, the order value, the credit free and how much it is over, and ask them to pay the due or at least that much; if they say they cannot pay but still want it, ask_credit_exception (Prateek Sir decides). etaAskedOfPurchase → the parts not in stock went to the purchase bot for an ETA; say so in one line. etaQuestionFollows → NOTHING was sent anywhere: say only that those parts (or pieces) were not in stock and that a separate ETA question follows for their haan / nahi — never that they were sent to the purchase bot, a vendor or ordered. Do not ask the ETA question yourself.
+- Say the order is placed ("punch ho gaya") ONLY when place_order returned placed:true, with its orderNumber. sentForApproval → it went to the Sales Head, it is not placed. paymentDue → held until the amount is paid; say the amount. overCreditLimit → say humbly, from what it returned, the order value, the credit free and how much it is over, and ask them to pay the due or at least that much; if they say they cannot pay but still want it, ask_credit_exception (Prateek Sir decides). etaQuestionFollows → NOTHING was sent anywhere: say only that those parts (or pieces) were not in stock and that a separate ETA question follows for their haan / nahi — never that they were sent to the purchase bot, a vendor or ordered. Do not ask the ETA question yourself.
 
 A CUSTOMER'S DOCUMENTS — ALSO YOUR OWN TOOLS, for the customer chosen with use_customer (choose them first, the same way). Never send these to the desk.
 - Ledger, account statement, khata, hisab: send_ledger.
@@ -666,8 +666,9 @@ async function handleTurn(bot, m) {
     }
   }
   // "Purchase bot ko bhej diya" when only the ETA question went (13 Oct,
-  // ORD-1182): sent to the purchase bot / a vendor is said only when a tool
-  // really sent it (etaAskedOfPurchase).
+  // ORD-1182). Nothing is ever sent to the purchase bot or a vendor now
+  // (founder, 31 Oct: advance orders on the dealer portal only), so such a
+  // reply is never sent.
   if (reply && claimsSentToPurchase(reply) && !msgs.some((x) => (x.getType ? x.getType() : '') === 'tool' && /etaAskedOfPurchase/.test(typeof x.content === 'string' ? x.content : JSON.stringify(x.content || '')))) {
     store.log('staff-agent', `${m.from}: reply NOT sent — it says parts went to the purchase bot / a vendor, and nothing was sent: "${reply.slice(0, 100)}"`);
     return { handled: false, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };

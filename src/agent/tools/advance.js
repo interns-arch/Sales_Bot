@@ -46,14 +46,6 @@ const etaOffer = tool(
       const order = require('../../store').orders().find((x) => x.id === q.orderId);
       if (!order || !bot || !bot.offerEta) return JSON.stringify({ error: 'the order is no longer here — ask them to send the parts again' });
       const a = await bot.offerEta(order, q.res, q.so, { consented: true, customerChat: q.customerChat }).catch(() => null);
-      if (a && a.viaPurchase) {
-        return JSON.stringify({
-          advanceOrderOpened: true,
-          ref: require('../../core/etaAsk').ref(a.ask),
-          parts: a.ask.lines.map((l) => `${l.partNo || l.item} x${l.qty}`),
-          note: 'The advance order is opened with our purchase team under this ref. The vendor confirms each part\'s MRP and days, which come to this chat for their OK; then it is booked for delivery. Tell them that, with the ref — do not say it is dispatched or delivered.',
-        });
-      }
       if (a && a.booked) return JSON.stringify({ booked: true, advanceOrderNo: a.orderNo, ...offerFacts(a.offer), note: 'Booked on the dealer portal as an advance order. Tell them the order number, the parts and the expected date (etaDateWords); they are sent as soon as they arrive.' });
       if (a && a.bookingFailed) return JSON.stringify({ bookingPending: true, note: 'The portal did not take it just now; the Sales Head has the parts to book by hand. Say the team will confirm shortly — do NOT say it is booked.' });
       return JSON.stringify({ bookingPending: true, note: 'It could not be opened just now; the team has been told. Say the team will confirm shortly — do NOT say it is booked.' });

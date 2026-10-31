@@ -101,8 +101,10 @@ function save(req) {
   requests.set(req.id, req);
   return req;
 }
-function open({ chatId, phone, customer, buyerId, due, orderId }) {
-  const was = forChat(chatId);
+// `fresh`: a request of its own even if one is open on this chat (a staff
+// group carries many customers' payments).
+function open({ chatId, phone, customer, buyerId, due, orderId, fresh = false }) {
+  const was = fresh ? null : forChat(chatId);
   if (was) {
     Object.assign(was, { due, orderId: orderId || was.orderId, customer: customer || was.customer, buyerId: buyerId || was.buyerId });
     return save(was);

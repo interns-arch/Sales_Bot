@@ -227,7 +227,6 @@ const creditNotes = require('../core/creditNotes');
 const payments = require('../core/payments');
 const lossBilling = require('../core/lossBilling');
 const advanceOrders = require('../core/advanceOrders');
-const etaAsk = require('../core/etaAsk');
 // The day whose loss-refused advance orders are sent again after a start (resendAdvanceLoss; founder, 29 Oct).
 const ADVANCE_LOSS_RESEND_DAY = '2026-10-29';
 const deliveryWatch = require('../core/deliveryWatch');
@@ -779,9 +778,6 @@ Order place karun?`);
       // Dispatched and delivered, told to the customer by itself (core/orderUpdates).
       require('../core/orderUpdates').start(this);
     }
-    // Parts not in stock, asked of the purchase bot: its answer read back and
-    // sent to the agent (core/etaAsk).
-    if (etaAsk.enabled()) etaAsk.start(this);
     // A cheque an agent sent: looked for on the portal while accounts enter it.
     this.startChequeSubWatch();
     // Customers' secondary numbers (core/pocBook), from the database, before the first message.
@@ -1075,8 +1071,6 @@ Order place karun?`);
     if (!viaAgent && (await this.answerAgentPick(m, reply, t))) return true;
     // Their yes/no to "purchase se pata karun?" after an inquiry (core/etaInquiry).
     if (!viaAgent && (await this.answerEtaInquiry(m, reply, t))) return true;
-    // The agent's HAAN/NAHI to the purchase bot's ETA (core/etaAsk).
-    if (!viaAgent && (await this.answerPurchaseEta(m, reply, t))) return true;
 
     // A WRONG MRP (founder, 3 Oct): reported by a customer or our own sales
     // team, sent to the MRP team to check and fix, and closed by their
@@ -2871,15 +2865,12 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
           // there is punched). The list stays open.
           if (result.nothingInStock) {
             const names = (result.skipped || []).map((l) => l.requested || l.item).join(', ');
-            // TO THE PURCHASE BOT FOR AN ETA (8 Oct, live, Shubham Maurya:
-            // 45201M76T01 for Customer Testing — "SO nahi banaya", and nothing
-            // went to 30414). The same step the approval path takes.
-            if (etaAsk.enabled()) this.markPlacedBy(order, m);
-            const offered = etaAsk.enabled() ? await this.offerEta(order, { skipped: result.skipped || order.lines, short: [] }, null).catch(() => null) : null;
-            if (offered && offered.viaPurchase) {
-              // The purchase-bot step has told this chat what it asked (📦 …).
-              order.status = 'eta-offered';
-              store.save();
+            // THE ADVANCE ORDER QUESTION (8 Oct, live, Shubham Maurya:
+            // 45201M76T01 for Customer Testing — "SO nahi banaya"). Their yes
+            // books it on the portal; the same step the approval path takes.
+            if (config.advanceAskFirst) {
+              this.markPlacedBy(order, m);
+              await this.offerEta(order, { skipped: result.skipped || order.lines, short: [] }, null).catch(() => null);
             }
             return reply(
               t(
@@ -2937,9 +2928,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
           // (core/soReview). The next yes is what starts the packing, and
           // the confirmed SO comes back after it.
           // What could not go in — not in stock, or the rest of a short line —
-          // to the purchase bot for an ETA, as on the approval path (it tells
-          // this chat what it asked).
-          if (etaAsk.enabled() && ((result.skipped || []).length || (result.short || []).length)) {
+          // is offered as an advance order on the portal, as on the approval path.
+          if (config.advanceAskFirst && ((result.skipped || []).length || (result.short || []).length)) {
             this.markPlacedBy(order, m);
             await this.offerEta(order, result, soNumber).catch(() => null);
           }
@@ -8165,9 +8155,17 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     // No account on this number: nobody's balance to settle — the agent
     // handles it (a person is asked).
     if (!customer) return null;
+    return this.sendPaymentToAccounts(m, customer, photos, { caption, reminder, by: 'customer (' + store.normPhone(m.from) + ')' });
+  }
+
+  // A PAYMENT PHOTO, ITS CUSTOMER KNOWN: a PAY- request, to the collection
+  // group with the customer's summary and Approve / Reject. `fresh`: its own
+  // request, not merged with another open on the same chat (a staff group
+  // carries many customers' payments). -> { sent, req }
+  async sendPaymentToAccounts(m, customer, photos, { caption = '', reminder = null, ocr = null, fresh = false, by = null } = {}) {
     const detail = await payments.dueOf(customer).catch(() => null);
-    let req = payments.forChat(m.chatId);
-    if (!req) req = payments.open({ chatId: m.chatId, phone: store.normPhone(m.from), customer: customer.name, buyerId: customer.buyerId, due: detail ? detail.due : null, orderId: null });
+    let req = fresh ? null : payments.forChat(m.chatId);
+    if (!req) req = payments.open({ chatId: m.chatId, phone: store.normPhone(m.from), customer: customer.name, buyerId: customer.buyerId, due: detail ? detail.due : null, orderId: null, fresh });
     else if (detail) req.due = detail.due;
     req.status = 'checking';
     req.claim = String(caption || '').trim() || null;
@@ -8175,7 +8173,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     req.screenshots = (req.screenshots || 0) + photos.length;
     // The amount on it, read off the photo (founder, 31 Oct) — beside it for
     // whoever approves, and what an Approve tap counts as received.
-    req.ocr = (await ai.readPaymentPhoto(photos[0].base64, photos[0].mime).catch(() => null)) || req.ocr || null;
+    req.ocr = ocr || (await ai.readPaymentPhoto(photos[0].base64, photos[0].mime).catch(() => null)) || req.ocr || null;
     payments.save(req);
     let agentName = null;
     try {
@@ -8218,7 +8216,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       }
     }
     store.log(this.key, `${req.id}: payment screenshot from ${customer.name} (${m.from}) — sent to ${sent} accountant(s)${reminder ? ', after the reminder for ' + reminder.collectDate : ''}`);
-    approvalLog.record({ kind: 'payment', id: req.id, event: 'claimed', by: 'customer (' + store.normPhone(m.from) + ')', customer: customer.name, detail: 'payment screenshot' + (req.claim ? ': ' + req.claim.slice(0, 100) : ''), amount: req.due });
+    approvalLog.record({ kind: 'payment', id: req.id, event: 'claimed', by: by || 'customer (' + store.normPhone(m.from) + ')', customer: customer.name, detail: 'payment screenshot' + (req.claim ? ': ' + req.claim.slice(0, 100) : ''), amount: req.due });
     return { sent: sent > 0, req };
   }
 
@@ -9051,27 +9049,14 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       store.log(this.key, `${order.id} approved by ${who} — nothing in stock, nothing placed`);
       // All of it is on order: the customer is offered the lot with its ETA.
       const offered = await this.offerEta(order, { skipped: res.skipped || order.lines, short: [] }, null);
-      if (offered && offered.viaPurchase) {
-        order.status = 'eta-offered';
-        order.approvedBy = who;
-        store.save();
-        const a = offered.ask;
-        const agentIs = a.agentName || '+' + String(a.agentChat || '').split('@')[0];
-        return reply(
-          t(
-            `Nothing in ${order.id} is in stock, so nothing was placed now. The list went to the purchase bot (${etaAsk.purchaseLabel()}) for an ETA (${etaAsk.ref(a)}); its answer goes to ${agentIs}, and on their HAAN the parts are booked on the portal as an advance order.`,
-            `${order.id} mein abhi kuch stock mein nahi hai, isliye abhi kuch place nahi hua. List purchase bot (${etaAsk.purchaseLabel()}) ko ETA ke liye bhej di (${etaAsk.ref(a)}); jawab ${agentIs} ko jayega, unke HAAN pe portal pe advance order book ho jayega.`,
-          ),
-        );
-      }
       if (offered && offered.consentAsked) {
         order.status = 'eta-offered';
         order.approvedBy = who;
         store.save();
         return reply(
           t(
-            `Nothing in ${order.id} is in stock, so nothing was placed now. Whoever placed it has been asked whether to get these ${offered.lines.length} part(s) on ETA; on their yes the list goes to the purchase bot, and the vendor's MRP and days come back for their OK before anything is booked.`,
-            `${order.id} mein abhi kuch stock mein nahi hai, isliye abhi kuch place nahi hua. Order lagane wale se poocha hai ki ye ${offered.lines.length} part ETA pe mangwane hain; unke haan pe list purchase bot ko jayegi, aur vendor ka MRP aur din unke OK ke liye aayega — tabhi book hoga.`,
+            `Nothing in ${order.id} is in stock, so nothing was placed now. Whoever placed it has been asked whether to get these ${offered.lines.length} part(s) on ETA; on their yes they are booked on the dealer portal as an advance order.`,
+            `${order.id} mein abhi kuch stock mein nahi hai, isliye abhi kuch place nahi hua. Order lagane wale se poocha hai ki ye ${offered.lines.length} part ETA pe mangwane hain; unke haan pe dealer portal pe advance order book ho jayega.`,
           ),
         );
       }
@@ -9336,9 +9321,9 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
   // Offer the parts that could not be punched to the customer, with their ETA
   // (core/advanceOrders). With no customer number on a salesman's order, the
   // salesman is asked instead. The salesman hears either way.
-  // The salesman placing it from this chat, on the order, so the purchase
-  // bot's answer comes back to HIM (core/etaAsk agentFor) — not to the
-  // escalation number (8 Oct: Shubham's order's ETA went to 70041 30460).
+  // The salesman placing it from this chat, on the order, so the advance
+  // order question and its answer stay with HIM — not the escalation number
+  // (8 Oct: Shubham's order's ETA went to 70041 30460).
   markPlacedBy(order, m) {
     if (order.requestedBy || !salesOrder.isSalesPerson(m.from)) return;
     let name = null;
@@ -9352,15 +9337,14 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
   }
 
   async offerEta(order, res, so, opts = {}) {
-    // THROUGH THE PURCHASE BOT (founder, 8 Oct): the list goes to ProcureHub
-    // (+91 92170 30414) for "in how many days", its answer to the agent, and
-    // the agent's HAAN books the advance order (core/etaAsk). The customer is
-    // not asked. ADVANCE_VIA_PURCHASE=false goes back to the customer offer.
-    if (etaAsk.enabled()) {
+    // ONLY THE DEALER PORTAL (founder, 31 Oct: "sales bot from now only punch
+    // advance order on dealer portal ... and never call procurehub bot"). The
+    // parts not in stock are put to whoever placed the order; their yes books
+    // the advance order on the portal. Nothing goes to ProcureHub / 30414.
+    if (opts.consented || (order.chatId && config.advanceAskFirst)) {
       // ASKED FIRST, SEPARATELY (founder, 10 Oct: "bot always ask for eta
-      // order to agent/customer sepratly (and when agent/customer say yes for
-      // ETA then bot only send msg to purchase bot"). Their yes
-      // (answerEtaConsent) sends it to the purchase bot; opts.consented skips this.
+      // order to agent/customer sepratly"). Their yes (answerEtaConsent)
+      // books it; opts.consented skips the question.
       if (!opts.consented && order.chatId) {
         const lines = advanceOrders.notPunched(order, res);
         if (!lines.length) return null;
@@ -9389,20 +9373,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       // tell us again for confirmation and then punch advance order"): an
       // ORDER's missing parts go on the portal as an advance order straight
       // away, at the portal's ETA (or the standard days) — no vendor round.
-      // The purchase bot's vendor ETA is for an inquiry, not an order.
-      if (opts.consented) return this.bookAdvanceNow(order, res, so, opts.customerChat !== undefined ? opts.customerChat : this.customerChatOf(order));
-      try {
-        const a = await etaAsk.ask(this, { order, res, soNumber: so, customerChat: opts.customerChat !== undefined ? opts.customerChat : this.customerChatOf(order) });
-        return a ? { viaPurchase: true, ask: a } : null;
-      } catch (e) {
-        const why = String((e && e.message) || e).slice(0, 160);
-        store.log(this.key, `${order.id}: purchase bot ETA ask failed: ${why}`);
-        const lines = advanceOrders.notPunched(order, res);
-        if (lines.length) {
-          await this.toApprovers(`⚠️ ${order.id} — ${lines.length} part(s) not in stock could not be sent to the purchase bot for an ETA (${require('../core/portalWhy').plainWhy(e).en}). Please ask purchase by hand:\n${lines.map((l) => `• ${l.partNo} × ${l.qty}`).join('\n')}`).catch(() => {});
-        }
-        return null;
-      }
+      return this.bookAdvanceNow(order, res, so, opts.customerChat !== undefined ? opts.customerChat : this.customerChatOf(order));
     }
     // OFF FOR NOW (founder, 29 Sep: "for now dont escalate eta to customer and
     // prateek sir"): no ETA offer to the customer, no note to whoever placed
@@ -9555,22 +9526,10 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       if (store.orders().some((o) => o.id === id + '-ADV')) continue;
       let r = null;
       const offerChat = [...advanceOrders._offers.entries()].find(([, o]) => o && o.orderId === id);
-      const ask = [...etaAsk._asks.entries()].find(([, a]) => a && a.orderId === id && a.stage === 'answered');
       try {
         if (offerChat) {
           r = await this.etaOfferAnswered(offerChat[0], true);
           done.push(`${id}: ${r.booked ? 'booked, advance order ' + r.orderNo : r.lossBilling ? 'sent for loss billing approval (' + r.lossOrderId + ')' : r.bookingFailed ? 'refused again — book by hand' : 'offer no longer open'}`);
-        } else if (ask) {
-          const rec = { ...ask[1], id: ask[0] };
-          r = await etaAsk.decide(this, rec.id, true);
-          if (r.bookingFailed && r.error && r.error.code === 'LOSS_BILLING_DETECTED') {
-            const etaDate = r.book.map((l) => l.etaDate).filter(Boolean).sort().pop() || null;
-            const loss = await this.advanceLoss({ orderId: rec.orderId, ctx: rec.ctx, lines: r.book, etaDate, actorUserId: rec.actorUserId, punchedBy: rec.punchedBy, customerName: rec.customerName, agentName: rec.agentName, agentChat: rec.agentChat, to: rec.customerChat || null }, r.error);
-            if (loss) etaAsk._asks.delete(rec.id);
-            done.push(`${id} (${etaAsk.ref(rec)}): ${loss ? 'sent for loss billing approval (' + loss.id + ')' : 'refused again — book by hand'}`);
-          } else {
-            done.push(`${id} (${etaAsk.ref(rec)}): ${r.orderNo ? 'booked, advance order ' + r.orderNo : r.bookingFailed ? 'refused again (' + String(r.why || '').slice(0, 80) + ') — book by hand' : 'no longer open'}`);
-          }
         } else {
           done.push(`${id}: its ETA offer is no longer open — book by hand`);
         }
@@ -9642,13 +9601,9 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     return { booked: true, orderNo: done.soNumber, offer: o };
   }
 
-  // THE AGENT'S HAAN / NAHI TO THE PURCHASE BOT'S ETA (core/etaAsk). Only a
-  // reply that is plainly about it: swiped onto the answer we sent, naming
-  // "ETA-12", or a bare yes/no while that answer is the last thing we sent
-  // them. Anything else goes on to be handled as usual. true when it was one.
   // THE ANSWER TO "ETA ORDER?" (core/etaConsent), read by the model against
   // the question; anything that is not a yes or a no goes on as usual and
-  // the question stands. A yes sends the parts to the purchase bot.
+  // the question stands. A yes books the advance order on the portal.
   async answerEtaConsent(m, reply, t) {
     if (m.isGroup) return false;
     const ec = require('../core/etaConsent');
@@ -9672,8 +9627,13 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     if (!order) return reply(t(`${rec.orderId} is no longer here — please send the parts again.`, `${rec.orderId} ab nahi mila — parts dobara bhej dijiye.`));
     const a = await this.offerEta(order, rec.res, rec.so, { consented: true, customerChat: rec.customerChat });
     store.log(this.key, `${rec.orderId}: ETA order agreed by ${m.from} — ${a && a.booked ? 'advance order ' + a.orderNo : a && a.bookingFailed ? 'portal refused' : 'not booked'}`);
+    return this.advanceBookedReply(m, rec.orderId, a, reply, t);
+  }
+
+  // What a "haan" to an advance order booked on the portal is answered with.
+  advanceBookedReply(m, refId, a, reply, t) {
     if (a && a.booked) {
-      this.afterReply(m.chatId, () => advanceOrders.sendPdf(this, m.chatId, { orderNo: a.orderNo, ref: rec.orderId, customer: a.offer.customerName, by: a.offer.agentName, lines: a.offer.lines, etaDate: a.offer.etaDate }));
+      this.afterReply(m.chatId, () => advanceOrders.sendPdf(this, m.chatId, { orderNo: a.orderNo, ref: refId, customer: a.offer.customerName, by: a.offer.agentName, lines: a.offer.lines, etaDate: a.offer.etaDate }));
       return reply(advanceOrders.bookedText(a.offer, a.orderNo, t));
     }
     if (a && a.lossBilling) return reply(t(`The advance order sells below our cost, so it has gone for loss billing approval (${a.lossOrderId}) — the parts follow in a separate message; the order number comes here once it is approved.`, `Advance order cost se kam pe hai, isliye loss billing approval ke liye bhej diya (${a.lossOrderId}) — parts alag message mein; approve hote hi order number yahin aayega.`));
@@ -9682,11 +9642,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     if (a && a.bookingFailed && a.credit)
       return reply(t(`❌ Advance order not booked — the Dealer Portal refused it on credit control: ${a.why} Nothing is booked; the Sales Head has been told.`, `❌ Advance order book nahi hua — Dealer Portal ne credit control pe roka: ${a.why} Kuch book nahi hua; Sales Head ko bata diya hai.`));
     if (a && a.bookingFailed) return reply(t(`The portal did not take the advance order just now${a.why ? ' (' + a.why + ')' : ''} — the Sales Head has the parts and will book it by hand.`, `Portal ne abhi advance order nahi liya${a.why ? ' (' + a.why + ')' : ''} — Sales Head ko parts bhej diye hain, wo haath se book karenge.`));
-    return reply(
-      a && a.viaPurchase
-        ? t(`Sent to purchase (${etaAsk.ref(a.ask)}). Once the vendor confirms, you get each part's MRP and days here for your OK — the advance order is booked only after that.`, `Purchase ko bhej diya (${etaAsk.ref(a.ask)}). Vendor confirm karte hi har part ka MRP aur din yahin aayega, aapke OK ke baad hi advance order book hoga.`)
-        : t('Sorry — it could not be sent to purchase just now. The Sales Head has been told.', 'Maaf kijiye — abhi purchase ko nahi bhej paya. Sales Head ko bata diya hai.'),
-    );
+    return reply(t('Sorry — the advance order could not be booked just now. The Sales Head has been told.', 'Maaf kijiye — advance order abhi book nahi ho paya. Sales Head ko bata diya hai.'));
   }
 
   // THE SALES AGENT'S PICKS (core/agentPick): "1a 2b 3 16510M65L10 4 no 5
@@ -9758,9 +9714,9 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     return reply(listJob.fullList(m.chatId, customer, { notAvailable: r.notNeeded.map((n) => n.item), title: 'Cart' }));
   }
 
-  // THE ANSWER TO "PURCHASE SE PATA KARUN?" after an inquiry (core/etaInquiry):
-  // a yes sends the parts to the purchase bot; anything that is not a yes or a
-  // no goes on as usual and the question stands.
+  // THE ANSWER TO "ADVANCE ORDER BOOK KARUN?" after an inquiry
+  // (core/etaInquiry): a yes books it on the dealer portal; anything that is
+  // not a yes or a no goes on as usual and the question stands.
   async answerEtaInquiry(m, reply, t) {
     if (m.isGroup) return false;
     const ei = require('../core/etaInquiry');
@@ -9769,68 +9725,25 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     const said = String(m.body || '').trim();
     if (!said || said.split(/\s+/).length > 12) return false;
     const read = await replyReader
-      .readFormReply({ flow: 'checking out-of-stock parts with purchase', step: YESNO('ask purchase when these out-of-stock parts can come (a no, or not wanting them, is a no)'), question: ei.text(rec, t), reply: said, phone: store.normPhone(m.from) })
+      .readFormReply({ flow: 'booking out-of-stock parts as an advance order', step: YESNO('book these out-of-stock parts as an advance order (a no, or not wanting them, is a no)'), question: ei.text(rec, t), reply: said, phone: store.normPhone(m.from) })
       .catch(() => null);
     const v = !read ? (ai.modelAvailable() ? null : advanceOrders.readReply(said, m.buttonId)) : read.intent === 'answer' ? String(read.value).toLowerCase() : read.intent === 'quit' ? 'no' : null;
     if (v !== 'yes' && v !== 'no') return false;
     if (v === 'no') {
       ei.close(m.chatId);
-      store.log(this.key, `${rec.id}: purchase check declined by ${m.from}`);
-      return reply(t('OK — I will not check.', 'Theek hai — nahi poochenge.'));
+      store.log(this.key, `${rec.id}: advance order declined by ${m.from}`);
+      return reply(t('OK — no advance order for these.', 'Theek hai — inka advance order nahi karenge.'));
     }
     let a = null;
     try {
       a = await ei.accept(this, m.chatId);
     } catch (e) {
-      store.log(this.key, `${rec.id}: purchase bot ask failed: ` + String((e && e.message) || e).slice(0, 120));
+      store.log(this.key, `${rec.id}: advance order not booked: ` + String((e && e.message) || e).slice(0, 120));
     }
-    if (!a) return reply(t('Sorry — I could not check with the team just now. Please try again in a while.', 'Maaf kijiye — abhi team se nahi pooch paya. Thodi der baad dobara try kijiye.'));
-    // Only "the team will tell" — never purchase, a vendor or their rate (founder, 29 Oct).
-    return reply(t(`I'll check with the team and tell you (${etaAsk.ref(a)}).`, `Team se pooch kar batata hoon (${etaAsk.ref(a)}).`));
+    store.log(this.key, `${rec.id}: advance order agreed by ${m.from} — ${a && a.booked ? 'advance order ' + a.orderNo : a && a.bookingFailed ? 'portal refused' : 'not booked'}`);
+    return this.advanceBookedReply(m, rec.id, a, reply, t);
   }
 
-  async answerPurchaseEta(m, reply, t) {
-    if (m.isGroup) return false;
-    const open = etaAsk.awaiting(m.from);
-    if (!open.length) return false;
-    const said = String(m.body || '').trim();
-    const rec = etaAsk.pick(open, { text: said, contextId: m.contextId, lastOursId: lastOursId(m.chatId) });
-    if (!rec) return false;
-    const answer = etaAsk.readDecision(said);
-    if (!answer) {
-      // Swiped onto it or named it, but not a yes or a no.
-      if (m.contextId || /\bETA[\s-]?\d+\b/i.test(said)) return reply(t(`${etaAsk.ref(rec)}: reply *HAAN* to book the advance order, or *NAHI*.`, `${etaAsk.ref(rec)}: advance order book karne ke liye *HAAN* likhiye, ya *NAHI*.`));
-      return false;
-    }
-    const r = await etaAsk.decide(this, rec.id, answer === 'yes');
-    if (r.none) return false;
-    if (r.declined) return reply(t(`OK — nothing booked for ${rec.orderId}; purchase has been told to cancel ${etaAsk.ref(rec)}.`, `Theek hai — ${rec.orderId} ka kuch book nahi kiya; purchase ko ${etaAsk.ref(rec)} cancel bhej diya.`));
-    // A due balance: nothing booked, nobody asked to book it by hand.
-    if (r.dueHeld) return reply(t(`Not booked: ${r.why}.`, `Book nahi kiya: ${r.why}.`));
-    // Below our cost: the loss-approval request, as a normal order's (founder, 29 Oct, ORD-1484).
-    if (r.bookingFailed && r.error && r.error.code === 'LOSS_BILLING_DETECTED') {
-      const etaDate = r.book.map((l) => l.etaDate).filter(Boolean).sort().pop() || null;
-      const loss = await this.advanceLoss({ orderId: rec.orderId, ctx: rec.ctx, lines: r.book, etaDate, actorUserId: rec.actorUserId, punchedBy: rec.punchedBy, customerName: rec.customerName, agentName: rec.agentName, agentChat: m.chatId, to: rec.customerChat || null, remarks: `Advance order - purchase bot ETA${etaDate ? ' ' + etaDate : ''} agreed by ${rec.agentName || 'agent'} on WhatsApp (${rec.orderId}, ProcureHub ${rec.id})` }, r.error).catch((x) => (store.log(this.key, `${rec.orderId}: advance loss request not made: ` + String((x && x.message) || x).slice(0, 120)), null));
-      if (loss) {
-        etaAsk._asks.delete(rec.id); // answered: a second HAAN must not book it again
-        return reply(t(`${etaAsk.ref(rec)}: the advance order sells below our cost, so it has gone for loss billing approval (${loss.id}) — the parts follow in a separate message; the order number comes here once it is approved.`, `${etaAsk.ref(rec)}: advance order cost se kam pe hai, isliye loss billing approval ke liye bhej diya (${loss.id}) — parts alag message mein; approve hote hi order number yahin aayega.`));
-      }
-    }
-    if (r.bookingFailed) {
-      await this.toApprovers(`⚠️ Advance order for ${rec.customerName || 'customer'} (${rec.orderId}, ${etaAsk.ref(rec)}) — ${rec.agentName || 'the agent'} agreed to the purchase bot's ETA, but the portal refused it: ${require('../core/portalWhy').portalWhy(r.why).en}.\nParts:\n${r.book.map((l) => `• ${l.partNo} × ${l.qty}${l.etaDate ? ' — ' + advanceOrders.pretty(l.etaDate) : ''}`).join('\n')}\nPlease book it on the portal by hand.`).catch(() => {});
-      return reply(t(`The portal did not take the advance order (${require('../core/portalWhy').portalWhy(r.why).en}). The Sales Head has the details to book it by hand; you can also send *HAAN ${etaAsk.ref(rec)}* again.`, `Portal ne advance order nahi liya (${require('../core/portalWhy').portalWhy(r.why).hi}). Sales Head ko details bhej di hain, wo haath se book karenge; aap dobara *HAAN ${etaAsk.ref(rec)}* bhi bhej sakte hain.`));
-    }
-    const rows = r.book.map((l) => `• ${l.partNo} × ${l.qty}${l.etaDate ? ' — ' + advanceOrders.pretty(l.etaDate) : ''}`).join('\n');
-    await this.toApprovers(`📦 *Advance order* ${advanceOrders.soLabel(r.orderNo)} — ${rec.customerName || 'customer'} (${rec.orderId}), purchase bot ETA agreed by ${rec.agentName || 'the agent'}:\n${rows}${r.purchaseFailed ? `\n⚠️ ProcureHub was not told (${r.purchaseFailed}) — please tell purchase to order ${etaAsk.ref(rec)}.` : ''}`).catch(() => {});
-    // The customer is told it is booked, on their own number — unless they
-    // are the one who just said HAAN.
-    r.customerTold = rec.customerChat && store.normPhone(String(rec.customerChat).split('@')[0]) !== store.normPhone(m.from) ? await etaAsk.tellCustomer(this, r) : false;
-    // The advance order as a PDF, to the agent and to the customer told (founder, 29 Oct).
-    const pdfOf = { orderNo: r.orderNo, ref: rec.orderId, customer: rec.customerName, by: rec.agentName, lines: r.book, etaDate: r.etaDate };
-    if (r.customerTold) await advanceOrders.sendPdf(this, rec.customerChat, pdfOf);
-    this.afterReply(m.chatId, () => advanceOrders.sendPdf(this, m.chatId, pdfOf));
-    return reply(etaAsk.bookedText(r, t));
-  }
 
   // A plain yes/no to a standing ETA offer, answered without the agent: for
   // a salesman asked on the customer's behalf (staff never reach the agent),
@@ -10975,9 +10888,9 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
           : t(`${asked} - not on the portal. Please check the part number.`, `${asked} - portal pe nahi mila. Part number check kar lijiye.`);
       })
       .join('\n');
-    // NOT IN STOCK, ONLY ASKED ABOUT (founder, 13 Oct: "for inquiry also send
-    // to purchase bot"): a salesman is asked, after this answer, whether to
-    // check the missing parts with purchase (core/etaInquiry).
+    // NOT IN STOCK, ONLY ASKED ABOUT: a salesman is asked, after this answer,
+    // whether to book the missing parts as an advance order on the portal
+    // (core/etaInquiry).
     if (m && !m.isGroup && salesOrder.isSalesPerson(m.from)) {
       try {
         const cx = route.onBehalfOf(m);

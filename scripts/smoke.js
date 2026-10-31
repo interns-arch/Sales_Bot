@@ -12352,6 +12352,60 @@ async function main() {
     const bub177 = require('../src/bots/customerBot')._bubbles('• *P001809* — Motul CNG\n\nYahi add kar dun cart mein, sir?');
     check('...(1:1 chats still get two bubbles; groups get the reply as one message)', bub177.length === 2);
   }
+  // [178] A payment photo in a staff group: the agent names the customer, the bot
+  // confirms them by replying on the photo, and asks which one when several fit
+  // (founder, 31 Oct).
+  console.log('\n[178] a payment photo in a staff group: whose it is, confirmed on the photo');
+  {
+    const g178 = '120363999000000178';
+    const staff178 = config.salesTeamNumbers[0];
+    const whapi178 = require('../src/integrations/whapi');
+    const ai178 = require('../src/core/ai');
+    const pay178 = require('../src/core/payments');
+    const saved178 = { read: ai178.readPaymentPhoto, send: customer.sendPaymentToAccounts, quote: whapi178.replyTo, due: pay178.dueOf };
+    const quoted178 = [];
+    const filed178 = [];
+    let kind178 = 'upi';
+    ai178.readPaymentPhoto = async () => ({ kind: kind178, amount: 5000, number: 'UTR178', bank: null, date: null });
+    customer.sendPaymentToAccounts = async (m, c, photos, opts) => (filed178.push({ m, c, photos, opts }), { sent: true, req: { id: 'PAY-T178' + filed178.length } });
+    whapi178.replyTo = (g, id) => quoted178.push(id);
+    pay178.dueOf = async () => ({ due: 1200 });
+    portal.setMockCustomers([
+      { id: 1781, name: 'Sharma Auto Parts', phone: '9811000781' },
+      { id: 1782, name: 'Sharma Auto Store', phone: '9811000782' },
+      { id: 1783, name: 'Gupta Motors 178', phone: '9811000783' },
+    ]);
+    const mk178 = (body, extra = {}) => ({ from: staff178, chatId: `wag-${g178}@whapi`, chatName: 'Sales Team', isGroup: true, whapiGroup: g178, profileName: 'Fixture', id: 'w178-' + Math.random(), contextId: null, body, buttonId: null, hasMedia: false, mediaType: 'text', fileName: '', location: null, sentAt: Date.now(), ...extra });
+    const photo178 = (id, caption = '') => mk178(caption, { id, hasMedia: true, mediaType: 'image', mediaBase64: 'aGk=', mediaMime: 'image/jpeg' });
+    const said178 = () => customer.transport.outbox.map((x) => x.text || '').join(' | ');
+    try {
+      customer.transport.outbox.length = 0;
+      await customer.handleMessage(photo178('ph178a'));
+      check('a payment photo in a staff group: "whose is it?", quoted on the photo', /kis customer ka hai/i.test(said178()) && quoted178.includes('ph178a'), said178());
+      customer.transport.outbox.length = 0;
+      await customer.handleMessage(mk178('Sharma Auto'));
+      check('...a name with several customers: a numbered list to choose from, quoted on the photo', /2 customer mile/.test(said178()) && /1\. Sharma Auto Parts/.test(said178()) && /2\. Sharma Auto Store/.test(said178()) && quoted178.filter((x) => x === 'ph178a').length >= 2, said178());
+      customer.transport.outbox.length = 0;
+      await customer.handleMessage(mk178('2'));
+      check('...their number is the customer: the photo goes to the collection group for that account', filed178.length === 1 && filed178[0].c.buyerId === 1782 && filed178[0].opts.fresh === true && /Sharma Auto Store.*collection group ko bhej diya/.test(said178()), JSON.stringify({ f: filed178.map((f) => f.c), s: said178() }));
+      customer.transport.outbox.length = 0;
+      await customer.handleMessage(photo178('ph178b', 'Gupta Motors 178 payment 5000'));
+      check('the name in the caption: the customer\'s details to confirm, quoted on the photo', /Gupta Motors 178/.test(said178()) && /Due on portal: Rs 1,200/.test(said178()) && /UPI Rs 5,000/.test(said178()) && /Sahi customer hai/.test(said178()) && quoted178.includes('ph178b') && filed178.length === 1, said178());
+      customer.transport.outbox.length = 0;
+      await customer.handleMessage(mk178('haan'));
+      check('...a yes sends it', filed178.length === 2 && filed178[1].c.buyerId === 1783 && /collection group ko bhej diya/.test(said178()), said178());
+      kind178 = 'other';
+      customer.transport.outbox.length = 0;
+      await customer.handleMessage(photo178('ph178c'));
+      check('a photo that is not a payment gets nothing', customer.transport.outbox.length === 0 && filed178.length === 2, said178());
+    } finally {
+      ai178.readPaymentPhoto = saved178.read;
+      customer.sendPaymentToAccounts = saved178.send;
+      whapi178.replyTo = saved178.quote;
+      pay178.dueOf = saved178.due;
+      portal.setMockCustomers([]);
+    }
+  }
   // [175] An advance order below our cost goes for loss billing approval (founder, 29 Oct, ORD-1484:
   // "it never come in loss billing req for that advance order").
   console.log('\n[175] advance order refused for loss billing: the loss-approval request, as a normal order');

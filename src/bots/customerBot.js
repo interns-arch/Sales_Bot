@@ -881,6 +881,9 @@ Order place karun?`);
         conversation.record(m.chatId, role, String(m.body || ''), m.profileName || m.from);
         return true;
       };
+      // A PAYMENT PHOTO IN A GROUP THAT IS NOT ONE CUSTOMER'S, and the agent
+      // naming its customer (core/groupPayment, founder, 31 Oct).
+      if (this.isOperator(m) && !gc.get(m.chatId) && (await this.groupPaymentPhoto(m))) return true;
       if (this.isOperator(m) && !gc.get(m.chatId) && !listedGroup && !gc.addressedToBot(m.body)) return quiet(`staff ${m.from} in a group with no customer, not calling the bot`, 'admin');
       if (this.isOperator(m)) {
         const lastBot = [...conversation.turns(m.chatId)].reverse().find((x) => x.role === 'us');
@@ -8156,6 +8159,109 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     // handles it (a person is asked).
     if (!customer) return null;
     return this.sendPaymentToAccounts(m, customer, photos, { caption, reminder, by: 'customer (' + store.normPhone(m.from) + ')' });
+  }
+
+  // A PAYMENT PHOTO IN A STAFF GROUP (core/groupPayment): held, its customer
+  // found from the caption or the agent's next words and confirmed with them —
+  // every answer quoted on the photo — then sent to the collection group.
+  // -> true when the message was the photo or the answer about it.
+  async groupPaymentPhoto(m) {
+    const gp = require('../core/groupPayment');
+    const whapi = require('../integrations/whapi');
+    const group = whapi.groupOf(m.chatId) || m.whapiGroup;
+    const say = async (text) => {
+      const h = gp.get(m.chatId);
+      if (h && h.photoId) whapi.replyTo(group, h.photoId);
+      const id = await this.transport.sendToChat(m.chatId, text);
+      conversation.record(m.chatId, 'us', text);
+      rememberMsg(m.chatId, id, 'us', text);
+      if (h && id) h.ourIds = [...(h.ourIds || []), String(id)].slice(-5);
+      return true;
+    };
+    const heard = () => conversation.record(m.chatId, 'admin', String(m.body || (m.hasMedia ? '[photo]' : '')), m.profileName || m.from);
+    const isImage = m.hasMedia && m.mediaBase64 && (m.mediaType === 'image' || /^image\//.test(String(m.mediaMime || '')));
+    if (isImage) {
+      const caption = String(m.body || '').trim();
+      const PAY_WORDS = /\b(payment|paid|pay|cheque|check|chq|upi|neft|rtgs|imps|transfer|deposit|jama|received|recd|bheja|bhej\s*diya|ka|ki|ke|hai|ji)\b/gi;
+      const saysPaid = /\b(payment|paid|pay|cheque|chq|upi|neft|rtgs|imps|deposit|jama)\b/i.test(caption);
+      const ocr = await ai.readPaymentPhoto(m.mediaBase64, m.mediaMime || 'image/jpeg').catch(() => null);
+      if (!(ocr && ocr.kind !== 'other') && !saysPaid) return false;
+      heard();
+      require('../core/chatLog').keepMedia(m, 'payment screenshot');
+      gp.hold(m.chatId, { photoId: m.id || null, from: m.from, photo: { base64: m.mediaBase64, mime: m.mediaMime || 'image/jpeg' }, caption, ocr });
+      store.log(this.key, `${m.chatId}: payment photo from ${m.from}${ocr ? ' (' + gp.photoLine(ocr) + ')' : ''} — finding its customer`);
+      // The name in the caption, without the payment words and the amount (a mobile number stays).
+      const named = caption.replace(PAY_WORDS, ' ').replace(/(?:₹|rs\.?)\s*[\d,]+/gi, ' ').replace(/\b\d{1,7}(?:[.,]\d+)?\b/g, ' ').replace(/\s+/g, ' ').trim();
+      if (named.length >= 3) return this.groupPaymentCustomer(m, named, say);
+      return say(gp.askText(ocr));
+    }
+    const h = gp.get(m.chatId);
+    if (!h || !gp.isAnswer(h, m, h.ourIds || [])) return false;
+    heard();
+    const text = String(m.body || '').trim();
+    if (gp.CANCEL.test(text)) {
+      await say('Theek hai — payment photo chhod di.');
+      gp.drop(m.chatId);
+      return true;
+    }
+    if (h.stage === 'pick' && /^\d{1,2}$/.test(text)) {
+      const o = (h.options || [])[Number(text) - 1];
+      if (!o) return say(`List mein se number bhejiye (1–${(h.options || []).length}), ya customer ka naam.`);
+      return this.fileGroupPayment(m, h, o, say);
+    }
+    if (h.stage === 'confirm' && h.customer) {
+      if (gp.YES.test(text)) return this.fileGroupPayment(m, h, h.customer, say);
+      if (gp.NO.test(text) && text.split(/\s+/).length <= 3) {
+        gp.update(m.chatId, { stage: 'name', customer: null });
+        return say('Theek hai — sahi customer ka naam ya mobile number bhejiye.');
+      }
+    }
+    return this.groupPaymentCustomer(m, text, say);
+  }
+
+  // The words they gave -> one customer to confirm, several to choose from, or none.
+  async groupPaymentCustomer(m, asked, say) {
+    const gp = require('../core/groupPayment');
+    const h = gp.get(m.chatId);
+    const r = await this.resolveCreditNoteCustomer(asked).catch(() => null);
+    if (r && r.options && r.options.length) {
+      gp.update(m.chatId, { stage: 'pick', options: r.options, customer: null });
+      return say(gp.optionsText(asked, r.options));
+    }
+    const c = r && r.customer;
+    if (!c || !c.found || !c.accountId) {
+      gp.update(m.chatId, { stage: 'name', customer: null });
+      return say(gp.notFoundText(asked));
+    }
+    const info = await this.groupPaymentInfo(c);
+    gp.update(m.chatId, { stage: 'confirm', customer: c, info });
+    return say(gp.confirmText(c, info, h && h.ocr));
+  }
+
+  // What the agent is shown about a customer: their agent and what is due.
+  async groupPaymentInfo(c) {
+    const due = await payments.dueOf({ name: c.name, buyerId: c.accountId }).catch(() => null);
+    let agentName = null;
+    try {
+      const mapped = require('../core/agentMap').forAccount(c.accountId);
+      agentName = (mapped && mapped.agent) || null;
+    } catch (_) {
+      agentName = null;
+    }
+    return { due: due ? due.due : null, agent: agentName };
+  }
+
+  async fileGroupPayment(m, h, c, say) {
+    const gp = require('../core/groupPayment');
+    const info = h.info && h.customer === c ? h.info : await this.groupPaymentInfo(c);
+    const r = await this.sendPaymentToAccounts({ ...m, from: h.from }, { name: c.name, buyerId: c.accountId }, [h.photo], { caption: h.caption, ocr: h.ocr, fresh: true, by: 'agent ' + this.chequeWho(h.from) }).catch((e) => {
+      store.log(this.key, `${m.chatId}: group payment not sent: ` + String((e && e.message) || e).slice(0, 100));
+      return null;
+    });
+    if (!r || !r.sent) return say(`⚠️ ${c.name} ka payment collection group tak nahi pahuncha — accounts ko ye photo haath se bhej dijiye.`);
+    await say(gp.sentText(c, info, h.ocr, r.req.id));
+    gp.drop(m.chatId);
+    return true;
   }
 
   // A PAYMENT PHOTO, ITS CUSTOMER KNOWN: a PAY- request, to the collection

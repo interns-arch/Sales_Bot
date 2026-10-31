@@ -232,7 +232,9 @@ function messagesOf(body) {
     const media = kind ? m[type] || null : null;
     const text = type === 'text' ? String((m.text && m.text.body) || '') : media ? String(media.caption || '') : '';
     if (!kind && !text.trim()) continue;
-    out.push({ group, text: text.trim(), kind, media, sender: String(m.from || ''), senderName: String(m.from_name || ''), id: m.id || null });
+    // The message it swipe-replies to, when it does (Whapi's context.quoted_id).
+    const quotedId = (m.context && (m.context.quoted_id || m.context.id)) || null;
+    out.push({ group, text: text.trim(), kind, media, sender: String(m.from || ''), senderName: String(m.from_name || ''), id: m.id || null, quotedId });
   }
   return out;
 }

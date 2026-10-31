@@ -178,7 +178,7 @@ async function ask(bot, { order, res, soNumber = null, customerChat = null }) {
     store.log('advance', `${ref(rec)}: could not tell ${rec.agentChat}: ${String((e && e.message) || e).slice(0, 80)}`);
   }
   // Already answered (ProcureHub had nothing to ask, or answered at once).
-  if (ph.status && ph.status !== 'asking') await settle(bot, rec, ph).catch(() => null);
+  if (answered(ph)) await settle(bot, rec, ph).catch(() => null);
   return rec;
 }
 
@@ -242,6 +242,18 @@ function answerTextNone(rec, t) {
   );
 }
 
+// ONLY A FINAL ANSWER IS AN ANSWER (31 Oct, live: ProcureHub put ETA-34 and
+// ETA-35 at "awaiting_approval", their lines still "asking"; read as an
+// answer, they came out "no vendor" within seconds, the agents were told so
+// and the asks were dropped while the vendors were still being asked). Any
+// other status — and any line still asking — is waited on.
+const FINAL = new Set(['quoted', 'no_vendor', 'confirmed', 'cancelled']);
+function answered(ph) {
+  if (!ph || !FINAL.has(String(ph.status || '').toLowerCase())) return false;
+  if (ph.status === 'cancelled') return true;
+  return !(ph.lines || []).some((l) => String(l.status || '').toLowerCase() === 'asking');
+}
+
 // One look at every open ask. -> how many were answered.
 async function poll(bot) {
   if (!procureHub.enabled()) return 0;
@@ -250,7 +262,7 @@ async function poll(bot) {
     if (!rec || rec.stage !== 'asking') continue;
     try {
       const ph = await procureHub.getAdvanceOrder(id);
-      if (!ph || ph.status === 'asking') continue;
+      if (!answered(ph)) continue;
       await settle(bot, { ...rec, id: String(id) }, ph);
       n++;
     } catch (e) {
@@ -260,9 +272,35 @@ async function poll(bot) {
   return n;
 }
 
+// ASKS DROPPED BEFORE THEIR ANSWER CAME, put back (31 Oct: ETA-34 and ETA-35
+// were read as "no vendor" while ProcureHub was still asking). Both were
+// enquiries, closed once asked, so what the ask needs is written here from
+// that day's log; the parts come from ProcureHub. Nobody is told anything
+// again — the real answer goes to the agent when it comes.
+const REOPEN = [
+  { id: '34', orderId: 'INQ-MVVWV6VH', agentChat: '919999492550@cloud', agentName: null, customerChat: '919205806808@cloud', ctx: { buyerId: 7741, branchId: 23, name: 'Vinod Automobile Reg', phone: '919205806808' } },
+  { id: '35', orderId: 'INQ-MVW47EYH', agentChat: '919312464667@cloud', agentName: 'Sunny', customerChat: '916204992523@cloud', ctx: { buyerId: 1483, branchId: 23, name: 'Amit (Sample)', phone: '916204992523' } },
+];
+async function reopenDropped() {
+  for (const r of REOPEN) {
+    const id = r.id;
+    if (asks.get(id)) continue;
+    try {
+      const ph = await procureHub.getAdvanceOrder(id);
+      if (!ph || answered(ph)) continue;
+      const lines = (ph.lines || []).map((x) => ({ partNo: x.part_number, item: x.part_name || x.part_number, qty: Number(x.qty) || 1 }));
+      asks.set(id, { id, orderId: r.orderId, soNumber: null, ctx: r.ctx, actorUserId: null, punchedBy: null, customerName: r.ctx.name, customerChat: r.customerChat, lines, agentChat: r.agentChat, agentName: r.agentName, stage: 'asking', askedAt: Date.now() });
+      store.log('advance', `ETA-${id} (${r.orderId}): put back — ProcureHub is still asking (${ph.status}); the answer goes to ${r.agentName || phoneOf(r.agentChat)}`);
+    } catch (e) {
+      store.log('advance', `ETA-${id}: could not be put back: ${String((e && e.message) || e).slice(0, 100)}`);
+    }
+  }
+}
+
 let timer = null;
 function start(bot) {
   if (timer) return;
+  reopenDropped().catch(() => null);
   const run = () => poll(bot).catch((e) => store.log('advance', 'purchase ETA poll failed: ' + String((e && e.message) || e).slice(0, 100)));
   setTimeout(run, 45 * 1000).unref();
   timer = setInterval(run, EVERY_MS);

@@ -10846,6 +10846,31 @@ async function main() {
       portal.setMockCustomers([]);
     }
   }
+  // 31 Oct, live: ProcureHub's "awaiting_approval" (lines still "asking") was
+  // read as an answer — "no vendor" in seconds, and the ask dropped.
+  console.log('\n[132b] the purchase bot answer is waited for until it is final');
+  {
+    const ph = require('../src/integrations/procureHub');
+    const eta = require('../src/core/etaAsk');
+    let status = 'awaiting_approval';
+    let lineStatus = 'asking';
+    ph._setMock(async () => ({ id: 9132, status, lines: [{ id: 1, part_number: '48220M78T00', qty: 1, status: lineStatus }] }));
+    eta._asks.set('9132', { id: '9132', orderId: 'INQ-T132B', ctx: null, customerName: 'Test', lines: [{ partNo: '48220M78T00', item: '48220M78T00', qty: 1 }], agentChat: 'sim-919000001329', agentName: null, stage: 'asking', askedAt: Date.now() });
+    try {
+      const n1 = await eta.poll(customer);
+      check('"awaiting_approval" with its lines still asking is not an answer: the ask stays open', n1 === 0 && eta._asks.get('9132') && eta._asks.get('9132').stage === 'asking');
+      status = 'quoted';
+      const n2 = await eta.poll(customer);
+      check('...nor "quoted" while a line is still asking', n2 === 0 && eta._asks.get('9132'));
+      status = 'no_vendor';
+      lineStatus = 'unavailable';
+      const n3 = await eta.poll(customer);
+      check('...and a final "no vendor" is', n3 === 1 && !eta._asks.get('9132'));
+    } finally {
+      ph._setMock(null);
+      eta._asks.delete('9132');
+    }
+  }
   // 8 Oct, live (Ronak): Moto Speed's "MARUTI ACCESSORIES 30% — 30%" (rule
   // #3855, REJECTED by the Super Admin) was listed among their discount rules
   // as if they had it.

@@ -387,17 +387,9 @@ function mountNotify(app, bots) {
       // THE BOT TAKES IT FROM HERE AS A CUSTOMER CHAT: what was sent, and the
       // order context the app gave, are kept against the number — their reply
       // reaches the agent with it (core/notifyContext) — and the message is in
-      // the chat log like any other the bot sent.
+      // the chat log like any other the bot sent (the transport writes it).
       const said = params.length ? `[${n.template}] ` + params.map((v) => String(v == null ? '' : v)).join(' · ') : `[${n.template}]`;
       const notifyContext = require('../core/notifyContext');
-      const log = (text, id) => {
-        try {
-          require('../core/chatLog').outgoing('customer', to, text, 'text', id || null);
-        } catch (_) {
-          /* the log is a record, never a gate */
-        }
-      };
-      log(said, messageId);
       // THEN THE BOT SAYS WHO IT IS, in one line (founder, 12 Oct). Only
       // inside their 24-hour window does a plain text reach them — outside it
       // WhatsApp drops it without a word — so then their first reply from the
@@ -409,7 +401,7 @@ function mountNotify(app, bots) {
           try {
             const intro = notifyContext.introText(body.name);
             await new Promise((r) => setTimeout(r, 1200)); // after the template, not beside it
-            log(intro, await transport.sendText(to, intro));
+            await transport.sendText(to, intro);
             introduced = 'sent';
           } catch (e) {
             store.log('notify', `intro to ${to} not sent: ` + String((e && e.message) || e).slice(0, 120));
@@ -856,7 +848,6 @@ function start(bots) {
         // order_update: {{1}} a heading, {{2}} the words — one line, as Meta wants a parameter.
         const components = [{ type: 'body', parameters: [{ type: 'text', text: 'Cartrends' }, { type: 'text', text: text.replace(/\s*\n+\s*/g, ' · ').replace(/\s{4,}/g, ' ').slice(0, 900) }] }];
         id = await takeover().asAdmin(by, () => transport.sendTemplate(phone, 'order_update', 'en', components));
-        chatLog.outgoing('customer', phone, '[template order_update] ' + text, 'text', id || null, null, { admin: by });
       }
       require('../core/conversation').record(chatId, 'admin', text, by);
       store.log('takeover', `${phone}: ${by} started the chat (${open ? 'text' : 'template'}) — ${text.slice(0, 80).replace(/\n/g, ' | ')}`);

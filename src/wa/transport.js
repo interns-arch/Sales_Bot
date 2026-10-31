@@ -451,6 +451,12 @@ const OUT_KINDS = {
   sendImage: 'photo',
   sendAudio: 'voice',
   sendDocument: 'file',
+  // Buttons, lists and templates too (founder, 31 Oct: the dashboard's chat
+  // log was missing every message the bot sent with buttons).
+  sendChoices: 'text',
+  sendMedia: 'photo',
+  sendTemplate: 'text',
+  sendDocumentTemplate: 'file',
 };
 
 function watched(transport, botKey) {
@@ -505,8 +511,18 @@ function watched(transport, botKey) {
             return out;
           }
           const sent = await v.apply(t, args);
+          const bodyOf = (components) =>
+            ((components || []).find((c) => c && c.type === 'body') || { parameters: [] }).parameters.map((x) => x && x.text).filter(Boolean).join(' | ');
           const text =
-            prop === 'sendDocument'
+            prop === 'sendChoices'
+              ? [args[1], ...(args[2] || []).slice(0, 10).map((c, i) => `[${i + 1}. ${c && c.title}]`)].filter(Boolean).join('\n')
+              : prop === 'sendMedia'
+                ? (args[4] === 'audio' ? '[voice note]' : '[photo] ' + (args[3] || ''))
+                : prop === 'sendTemplate'
+                  ? `[template ${args[1]}] ` + bodyOf(args[3])
+                  : prop === 'sendDocumentTemplate'
+                    ? `[template ${args[1]}] [file] ${args[4] || ''}` + (args[5] && args[5].length ? ' - ' + args[5].join(' | ') : '')
+                    : prop === 'sendDocument'
               ? '[file] ' + (args[2] || '') + (args[4] ? ' - ' + args[4] : '')
               : prop === 'sendImage'
                 ? '[photo] ' + (args[3] || '')
@@ -516,10 +532,11 @@ function watched(transport, botKey) {
           const media =
             prop === 'sendDocument'
               ? { buffer: args[1], mime: args[3] }
-              : prop === 'sendImage' || prop === 'sendAudio'
+              : prop === 'sendImage' || prop === 'sendAudio' || prop === 'sendMedia'
                 ? { buffer: args[1], mime: args[2] }
                 : null;
-          chatLog.outgoing(botKey, args[0], text, OUT_KINDS[prop], sent, media, { admin: takeover.adminName() });
+          const kind = prop === 'sendMedia' && args[4] === 'audio' ? 'voice' : OUT_KINDS[prop];
+          chatLog.outgoing(botKey, args[0], text, kind, sent, media, { admin: takeover.adminName() });
           if (OUT_KINDS[prop] === 'text') require('./pyMirror').outbound(botKey, args[0], args[1], sent);
           require('./pyTrace').noteSend(prop, args, sent);
           return sent;

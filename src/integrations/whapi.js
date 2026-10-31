@@ -219,6 +219,38 @@ function messagesOf(body) {
   return out;
 }
 
+// THE REST OF A WEBHOOK BODY, for the dashboard's chat log only (founder,
+// 31 Oct: "chat log in dashboard don't have complete chat log"): the group
+// messages messagesOf() does not hand to the bot — a voice note, video,
+// location or sticker, the collection group's talk, and what someone typed on
+// the group phone itself (from_me, not sent through the API: the bot's own
+// sends are logged when it sends them). `handled`: the ids passed on.
+// -> [{ group, dir, kind, text, sender, senderName, id }]
+function othersOf(body, handled) {
+  const out = [];
+  const seen = new Set((handled || []).filter(Boolean).map(String));
+  for (const m of (body && body.messages) || []) {
+    if (!m || (m.id && seen.has(String(m.id)))) continue;
+    const chat = String(m.chat_id || '');
+    if (!/@g\.us$/.test(chat)) continue;
+    if (m.from_me && (!m.source || m.source === 'api')) continue;
+    const group = chat.replace(/@g\.us$/, '').replace(/\D/g, '');
+    const type = String(m.type || '');
+    const media = m[type] && typeof m[type] === 'object' ? m[type] : {};
+    const caption = String(media.caption || '');
+    const kind = type === 'voice' || type === 'audio' || type === 'ptt' ? 'voice' : type === 'image' || type === 'sticker' ? 'photo' : type === 'document' || type === 'video' ? 'file' : 'text';
+    const text =
+      type === 'text' ? String((m.text && m.text.body) || '')
+        : type === 'location' || type === 'live_location' ? `[location] ${media.latitude || ''},${media.longitude || ''}${media.name ? ' ' + media.name : ''}`
+          : type === 'reply' && m.reply ? String((m.reply.buttons_reply || m.reply.list_reply || {}).title || '')
+            : kind === 'text' ? (type ? `[${type}]` : '')
+              : caption || (type === 'video' ? '[video]' : type === 'sticker' ? '[sticker]' : '');
+    if (!text && kind === 'text') continue;
+    out.push({ group, dir: m.from_me ? 'out' : 'in', kind, text, sender: String(m.from || ''), senderName: String(m.from_name || ''), id: m.id || null });
+  }
+  return out;
+}
+
 // A NEW GROUP, made by the number itself (core/customerGroup): -> its digits.
 async function createGroup(subject, participants) {
   const s = settings();
@@ -330,4 +362,4 @@ async function sendDirect(phone, text) {
 // A group named in WHAPI_GROUP_ID (the test groups): answered in full, as before.
 const listed = (group) => settings().groups.includes(String(group || '').replace(/\D/g, ''));
 
-module.exports = { enabled, answers, listed, keyOk, groupOf, postToGroup, reply, fetchMedia, messagesOf, start, ensureBaseline, createGroup, inviteLink, sendDirect, sendFile, sendButtons, groupName, replyTo, _settings: settings };
+module.exports = { enabled, answers, listed, keyOk, groupOf, postToGroup, reply, fetchMedia, messagesOf, othersOf, start, ensureBaseline, createGroup, inviteLink, sendDirect, sendFile, sendButtons, groupName, replyTo, _settings: settings };

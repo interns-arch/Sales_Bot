@@ -85,6 +85,7 @@ async function create(bot, { accountId, firm, answers, branchId } = {}) {
   store.log('group', `${firm}: group "${nameFor(firm)}" made (${groupId}) with ${members.length} member(s)`);
   // The greeting, first thing in the group. Best effort: the group stands without it.
   const greeted = await whapi.postToGroup(greetingText(), { group: groupId }).catch(() => null);
+  if (greeted) require('./chatLog').groupMessage({ group: groupId, dir: 'out', text: greetingText(), id: greeted });
   if (!greeted) store.log('group', `${firm}: greeting not posted in ${groupId}`);
 
   const sentTo = [];
@@ -103,6 +104,7 @@ async function create(bot, { accountId, firm, answers, branchId } = {}) {
         // Outside the sales number's window: from the group number instead.
         try {
           await whapi.sendDirect(p, text);
+          require('./chatLog').outgoing('group', p, text, 'text');
           sentTo.push(p);
         } catch (e2) {
           failed.push(p);

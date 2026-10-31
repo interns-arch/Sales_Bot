@@ -4210,6 +4210,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     const cg = config.payments.collectionGroup;
     if (cg) {
       const id = await require('../integrations/whapi').sendFile(cg, Buffer.from(photo.base64, 'base64'), photo.mime, null, text, 'image');
+      if (id) require('../core/chatLog').groupMessage({ group: cg, dir: 'out', kind: 'photo', text: '[photo] ' + text, id });
       if (id) {
         sure++;
         await this.collectionButtons(rec.id, customer.name, rec.ocr);
@@ -8140,7 +8141,9 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       const from = m.whapiGroup ? `\nSent in: ${(await whapi.groupName(whapi.groupOf(m.chatId)).catch(() => null)) || 'a WhatsApp group'}` : '';
       for (let i = 0; i < photos.length; i++) {
         const cap = i === 0 ? text + from : `${req.id} — ${customer.name} (${i + 1}/${photos.length})`;
-        if (await whapi.sendFile(cg, Buffer.from(photos[i].base64, 'base64'), photos[i].mime, null, cap, 'image')) sent = 1;
+        const id = await whapi.sendFile(cg, Buffer.from(photos[i].base64, 'base64'), photos[i].mime, null, cap, 'image');
+        if (id) require('../core/chatLog').groupMessage({ group: cg, dir: 'out', kind: 'photo', text: '[photo] ' + cap, id });
+        if (id) sent = 1;
       }
       if (!sent) store.log(this.key, `${req.id}: the collection group refused the payment photo`);
       else await this.collectionButtons(req.id, customer.name, req.ocr);
@@ -8210,6 +8213,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     const cg = config.payments.collectionGroup;
     if (!cg) return null;
     const amt = ocr && ocr.amount ? ' · ' + payments.money(ocr.amount) : '';
+    require('../core/chatLog').groupMessage({ group: cg, dir: 'out', text: `${id} — ${customerName}${amt}\n[✅ Approve] [❌ Reject]` });
     return require('../integrations/whapi').sendButtons(
       cg,
       `${id} — ${customerName}${amt}`,

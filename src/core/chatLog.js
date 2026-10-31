@@ -15,7 +15,7 @@ const config = require('../config');
 
 const MAX_BYTES = 20 * 1024 * 1024;
 const TEXT_CAP = 2000;
-const TAIL_BYTES = 4 * 1024 * 1024;
+const TAIL_BYTES = 8 * 1024 * 1024;
 
 // In SHARED_DIR, not DATA_DIR: the data-entry container sends WhatsApp too
 // ("naam ye rakhun?"), and each container has its own /data. One shared
@@ -181,6 +181,31 @@ function outgoing(bot, to, text, kind, wamid, media, extra) {
   });
 }
 
+// A Whapi group message that never passes through a transport: a voice note,
+// video, location or sticker the bot does not read, something typed on the
+// group phone itself, or a post the bot made straight to Whapi (the
+// collection group, a new group's greeting). Same chat as the bot's own
+// messages in that group ("wag-<id>@whapi").
+function groupMessage({ group, dir = 'in', kind = 'text', text = '', sender = '', senderName = '', id, admin } = {}) {
+  const g = digits(group);
+  if (!g) return;
+  write({
+    at: new Date().toISOString(),
+    bot: 'customer',
+    dir,
+    chatId: `wag-${g}@whapi`,
+    phone: dir === 'in' ? digits(sender) : g,
+    group: true,
+    ...(dir === 'in' ? { sender: clean(senderName) || undefined } : {}),
+    kind,
+    media: null,
+    id: dir === 'in' && id ? String(id) : undefined,
+    wamid: dir === 'out' && id && typeof id === 'string' ? id : undefined,
+    text: clean(text),
+    ...(admin ? { sender: 'admin', admin: String(admin).slice(0, 40) } : {}),
+  });
+}
+
 // Why the bot did what it did, for the question a person asks later ("why
 // did it not read my photo?"). Shown as a grey line in the console thread.
 function note(bot, chatId, phone, text) {
@@ -195,35 +220,49 @@ function note(bot, chatId, phone, text) {
   });
 }
 
-// The last stretch of the file, parsed. Reading the tail keeps the console
-// fast however long the day has been.
-function tail(bytes = TAIL_BYTES) {
-  const out = [];
+function oldFile() {
+  return path.join(config.sharedDir, 'chats.1.jsonl');
+}
+
+// The last `bytes` of one file, as lines (the first, half a line, dropped).
+function linesOf(f, bytes) {
   let fd = null;
   try {
-    const f = file();
     const size = fs.statSync(f).size;
-    const start = Math.max(0, size - bytes);
+    const start = bytes == null ? 0 : Math.max(0, size - bytes);
     fd = fs.openSync(f, 'r');
     const buf = Buffer.alloc(size - start);
     fs.readSync(fd, buf, 0, buf.length, start);
     const lines = buf.toString('utf8').split('\n');
-    if (start > 0) lines.shift(); // the first line is half a line
-    for (const l of lines) {
-      if (!l.trim()) continue;
-      try {
-        out.push(JSON.parse(l));
-      } catch (e) {
-        // a torn line, from a write that was interrupted
-      }
-    }
+    if (start > 0) lines.shift();
+    return lines;
   } catch (e) {
-    // no file yet
+    return []; // no file yet
   } finally {
     if (fd !== null) {
       try {
         fs.closeSync(fd);
       } catch (e) {}
+    }
+  }
+}
+
+function sizeOf(f) {
+  try {
+    return fs.statSync(f).size;
+  } catch (e) {
+    return 0;
+  }
+}
+
+function parsed(lines) {
+  const out = [];
+  for (const l of lines) {
+    if (!l.trim()) continue;
+    try {
+      out.push(JSON.parse(l));
+    } catch (e) {
+      // a torn line, from a write that was interrupted
     }
   }
   // A kept photo / voice note joins the message it came with (keepMedia).
@@ -238,6 +277,16 @@ function tail(bytes = TAIL_BYTES) {
   });
 }
 
+// The last stretch of the log, parsed. Reading the tail keeps the console
+// fast however long the day has been. Just after the file rotates the new
+// one is nearly empty, so the stretch goes on into the old one (founder,
+// 31 Oct: "chat log in dashboard don't have complete chat log").
+function tail(bytes = TAIL_BYTES) {
+  const now = sizeOf(file());
+  const before = now < bytes ? linesOf(oldFile(), bytes - now) : [];
+  return parsed(before.concat(linesOf(file(), bytes)));
+}
+
 // A group is ONE chat, whoever in it wrote (its id, never the sender's number).
 function keyOf(e) {
   const c = String(e.chatId || '');
@@ -246,7 +295,7 @@ function keyOf(e) {
 }
 
 // One row per conversation, newest first.
-function chats({ limit = 200 } = {}) {
+function chats({ limit = 1000 } = {}) {
   const byKey = new Map();
   for (const e of tail()) {
     const key = keyOf(e);
@@ -265,11 +314,15 @@ function chats({ limit = 200 } = {}) {
   return [...byKey.values()].sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, limit);
 }
 
-// One conversation, oldest first — the way a chat reads.
-function messages(id, { limit = 400 } = {}) {
+// One conversation, oldest first — the way a chat reads. The WHOLE log, both
+// files, not only the tail: a chat quiet for a few days lost its start.
+// Lines that cannot be about it are skipped before they are parsed.
+function messages(id, { limit = 3000 } = {}) {
   const want = digits(id) || String(id || '');
-  const rows = tail().filter((e) => keyOf(e) === want || e.chatId === String(id) || (e.phone && e.phone === want));
+  const needles = [want, String(id || '')].filter(Boolean);
+  const lines = linesOf(oldFile()).concat(linesOf(file())).filter((l) => needles.some((n) => l.includes(n)));
+  const rows = parsed(lines).filter((e) => keyOf(e) === want || e.chatId === String(id) || (e.phone && e.phone === want));
   return rows.slice(-limit);
 }
 
-module.exports = { incoming, outgoing, note, chats, messages, keepMedia, _file: file, _tail: tail, _mediaDir: mediaDir };
+module.exports = { incoming, outgoing, groupMessage, note, chats, messages, keepMedia, _file: file, _tail: tail, _mediaDir: mediaDir };

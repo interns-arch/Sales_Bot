@@ -294,6 +294,15 @@ function start(bots) {
           const b = evt.body || {};
           const msgs = whapi.keyOk(b._relayKey) ? whapi.messagesOf(b) : [];
           if (!whapi.keyOk(b._relayKey)) store.log('whapi', `webhook refused — the ?key= is not ours (…${String(b._relayKey || '').slice(-4) || 'none'})`);
+          // What the bot is not handed still goes in the dashboard's chat log.
+          else
+            for (const o of whapi.othersOf(b, msgs.map((w) => w.id))) {
+              try {
+                require('../core/chatLog').groupMessage({ ...o, admin: o.dir === 'out' ? 'group phone' : undefined });
+              } catch (_) {
+                /* the log is a record, never a gate */
+              }
+            }
           // KEPT UNTIL ANSWERED (founder, 28 Oct, "Test whapi 2": a "KRDO" that
           // came 7 s before a restart was lost). Acknowledged only once every
           // message in it is answered; a restart before that and the relay

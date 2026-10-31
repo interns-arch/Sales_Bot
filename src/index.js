@@ -167,6 +167,9 @@ async function main() {
     .then((p) => store.log('boot', 'LLM cost helper: ' + (p && p.ok ? 'LiteLLM ' + (p.litellm || 'not installed — fallback prices') : 'not answering')))
     .catch(() => {});
 
+  // The chat log's file, copied into Postgres as it grows (core/chatLog).
+  require('./core/chatLog').startSync();
+
   store.log('boot', 'ready. Console: http://localhost:' + config.consolePort);
 }
 

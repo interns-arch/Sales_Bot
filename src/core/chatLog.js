@@ -168,6 +168,68 @@ async function flush() {
   const res = await db().query(`INSERT INTO bot_chat_messages (uniq, at, chat_key, dir, source, e) VALUES ${vals.join(', ')} ON CONFLICT (uniq) DO NOTHING`, params);
   return res ? res.rowCount : 0;
 }
+// THE FILE, FOLLOWED: the data-entry container writes to the same file
+// (SHARED_DIR) and not to the table, and a message written while the
+// database was down is only in the file. Once a minute the lines added since
+// go in too; the same message has the same key, so one already there is not
+// added twice. At boot it starts TAIL_BYTES back, for what came in while the
+// bot was down.
+let syncAt = null;
+function readRange(f, from, to) {
+  if (to <= from) return { lines: [], used: 0 };
+  let fd = null;
+  try {
+    fd = fs.openSync(f, 'r');
+    const buf = Buffer.alloc(to - from);
+    fs.readSync(fd, buf, 0, buf.length, from);
+    const end = buf.lastIndexOf(0x0a);
+    if (end < 0) return { lines: [], used: 0 }; // half a line: next time
+    return { lines: buf.subarray(0, end).toString('utf8').split('\n'), used: end + 1 };
+  } catch (e) {
+    return { lines: [], used: 0 };
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch (e) {}
+    }
+  }
+}
+function syncFile() {
+  const size = sizeOf(file());
+  let lines = [];
+  if (syncAt == null) syncAt = Math.max(0, size - TAIL_BYTES);
+  else if (size < syncAt) {
+    // It was rotated: the end of the old file first, then the new one from the start.
+    lines = readRange(oldFile(), syncAt, sizeOf(oldFile())).lines;
+    syncAt = 0;
+  }
+  const got = readRange(file(), syncAt, size);
+  syncAt += got.used;
+  for (const l of lines.concat(got.lines)) {
+    if (!l.trim()) continue;
+    try {
+      toDb(JSON.parse(l), 'file');
+    } catch (e) {
+      // a torn line
+    }
+  }
+}
+function startSync() {
+  if (!db().configured()) return;
+  const step = () => {
+    try {
+      syncFile();
+    } catch (e) {
+      // the file is a record, never a gate
+    }
+  };
+  const first = setTimeout(step, 5000);
+  const every = setInterval(step, 60 * 1000);
+  if (first.unref) first.unref();
+  if (every.unref) every.unref();
+}
+
 // Everything queued, now (scripts/import-chat-history.js). -> rows added.
 async function drain() {
   let added = 0;
@@ -466,4 +528,4 @@ async function historyMessages(id, { limit = 5000 } = {}) {
   return parsed(linesOf(oldFile()).concat(linesOf(file())).filter((l) => needles.some((n) => l.includes(n)))).filter(matcher(id)).slice(-limit);
 }
 
-module.exports = { incoming, outgoing, groupMessage, note, chats, messages, historyChats, historyMessages, _uniqOf: uniqOf, _keyOf: keyOf, _toDb: toDb, _flush: flush, _drain: drain, _ensureTable: ensureTable, keepMedia, _file: file, _tail: tail, _mediaDir: mediaDir };
+module.exports = { incoming, outgoing, groupMessage, note, chats, messages, historyChats, historyMessages, _uniqOf: uniqOf, _keyOf: keyOf, _toDb: toDb, _flush: flush, _drain: drain, startSync, _syncFile: syncFile, _ensureTable: ensureTable, keepMedia, _file: file, _tail: tail, _mediaDir: mediaDir };

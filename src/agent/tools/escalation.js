@@ -345,7 +345,7 @@ const askAPerson = tool(
         .string()
         .optional()
         .describe(
-          'ALWAYS give this: what the customer gets NOW, in THEIR language and your own voice. If they asked for other parts in the same message, it is your full answer for those (each part: in stock / not in stock and when, with the price the tools gave) followed by the part you are checking, BY NAME and number — e.g. "…aur 29938434 (TVS rear brake shoe) hamare portal pe nahi mila — senior se confirm karke batata hoon." For a single part, one short line naming it. No promise of a time, no guess at that part, no price for it.',
+          'ALWAYS give this: what the customer gets NOW, in THEIR language and your own voice. If they asked for other parts in the same message, it is your full answer for those (each part: in stock / not in stock and when, with the price the tools gave) followed by the part you are checking, BY NAME and number — e.g. "…aur 29938434 (TVS rear brake shoe) note kar liya hai ji — confirm karke batata hoon." For a single part, one short line naming it. Never say where you looked or that it was not found (no "portal / catalogue / website pe nahi mila") — it is noted, and being confirmed. No promise of a time, no guess at that part, no price for it.',
         ),
     }),
   },

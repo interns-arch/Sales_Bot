@@ -476,7 +476,7 @@ async function run(who, input, what, opts = {}) {
       reply: null,
       paused: true,
       escalationId: stop.escalationId || null,
-      holding: stop.tellCustomer || null,
+      holding: notedNotMissing(stop.tellCustomer) || null,
     };
   }
 
@@ -604,6 +604,10 @@ function firstViolation(reply, messages, chatId) {
   // 15 Oct, live, ENDLESS CAR-CREATION: "abhi ke liye portal par MRP hi show
   // ho raha hai" — our systems are never named to a customer (founder: "why
   // you are using word portal").
+  // 31 Oct, Orix group: "hamare portal aur catalogue par nahi mila" — a part
+  // we could not find is noted and confirmed, never "not found there".
+  if (NOT_FOUND_WHERE.test(String(reply || '')))
+    return { kind: 'not_found_where', log: 'it tells a customer where a part was not found', lesson: 'a part not found is noted, never "not found"', fix: 'it tells the customer the part was not found in our portal / catalogue / website. Never say where you looked or that it was not there — say it is noted: "<part> note kar liya hai ji — confirm karke batata hoon"' };
   if (BACKEND_WORDS.test(String(reply || '')))
     return { kind: 'backend_word', log: 'it names our internal systems to a customer', lesson: 'portal / Odoo / server are never named to a customer', fix: 'it names our internal systems (portal, dealer portal, Odoo, server, backend, API, database). A customer never hears these — say what it means for them instead: "aapke account pe", "hamare stock mein", "MRP rate", "hamari team"' };
   // 1 Oct: "(Request ID: ACQ-84920)" — no such request, no such shape.
@@ -613,6 +617,15 @@ function firstViolation(reply, messages, chatId) {
   return null;
 }
 
+// "hamare portal aur catalogue par nahi mila", "website pe nahi mila".
+const NOT_FOUND_WHERE =
+  /(?:hamare\s+|hamari\s+|our\s+)?(?:(?:dealer\s*)?portal|catalog(?:ue)?|website|system|stock\s*list)(?:\s*(?:aur|ya|and|or|,)\s*(?:(?:dealer\s*)?portal|catalog(?:ue)?|website|system|stock\s*list))*\s*(?:par|pe|pr|me|mein|main|mai|on|in)?\s*(?:bhi\s+)?(?:nahi|nahin|nhi|not)\s*(?:mila|mile|mil\s*raha|hai|found|available)/i;
+// The holding line goes out unchecked (the model is paused), so the words are
+// changed here instead: "X hamare portal pe nahi mila" -> "X note kar liya hai".
+function notedNotMissing(text) {
+  if (!text) return text;
+  return String(text).replace(new RegExp(NOT_FOUND_WHERE.source, 'gi'), 'note kar liya hai');
+}
 const BACKEND_WORDS = /\b(?:dealer\s*)?portal\b|\bodoo\b|\bbackend\b|\bserver\b|\bdatabase\b|\bAPI\b/i;
 
 // "approval ke liye bhej diya", "request Sales Head ke paas chali gayi",
@@ -785,4 +798,4 @@ function textOf(msg) {
 
 const isGreetingOnly = (text) => GREETING_ONLY.test(String(text || ''));
 
-module.exports = { _statusFromFacts: statusFromFacts, handle, resume, followUp, warmUp, enabled, isGreetingOnly, lastFailure: () => lastFailure, noteFailure, noteSuccess: () => { lastFailure = null; }, modelDown, TOOLS, _toolIndex: toolIndex, _threadOf: threadOf, _freshOnGreeting: freshOnGreeting, _markPaused: markPaused, _sessions: sessions, _build: build, _inventedMoney: inventedMoney, _claimsSentForApproval: claimsSentForApproval, _approvalThisTurn: approvalThisTurn, _inventedIds: inventedIds, _claimsAccountPending: claimsAccountPending, _claimsAccountCreated: claimsAccountCreated, _claimsHandoff: claimsHandoff, _claimsOrderPlaced: claimsOrderPlaced, _orderPlacedInContext: orderPlacedInContext, _firstViolation: firstViolation, _checkReply: checkReply, _run: run, REPAIR_MARK, _setAgentForTests: (a) => { agent = a; builtWith = a ? memory.currentCheckpointer() : null; } };
+module.exports = { _statusFromFacts: statusFromFacts, handle, resume, followUp, warmUp, enabled, isGreetingOnly, lastFailure: () => lastFailure, noteFailure, noteSuccess: () => { lastFailure = null; }, modelDown, TOOLS, _toolIndex: toolIndex, _threadOf: threadOf, _freshOnGreeting: freshOnGreeting, _markPaused: markPaused, _sessions: sessions, _build: build, _inventedMoney: inventedMoney, _claimsSentForApproval: claimsSentForApproval, _approvalThisTurn: approvalThisTurn, _inventedIds: inventedIds, _claimsAccountPending: claimsAccountPending, _claimsAccountCreated: claimsAccountCreated, _claimsHandoff: claimsHandoff, _claimsOrderPlaced: claimsOrderPlaced, _orderPlacedInContext: orderPlacedInContext, _firstViolation: firstViolation, _notedNotMissing: notedNotMissing, _checkReply: checkReply, _run: run, REPAIR_MARK, _setAgentForTests: (a) => { agent = a; builtWith = a ? memory.currentCheckpointer() : null; } };

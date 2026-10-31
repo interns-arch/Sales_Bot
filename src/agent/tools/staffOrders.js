@@ -174,6 +174,26 @@ const addToOrder = tool(
       }
     }
     const { forThisCustomer, ...rest } = input || {};
+    // SEVERAL PARTS FOUND FOR ONE THING: THEY CHOOSE, NOT THE BOT (founder,
+    // 31 Oct, Shubham Singh's horn / Motul / Abro — core/partOptions). Such a
+    // part goes in only once the options were shown in an earlier reply, or
+    // when they wrote its number themselves; the rest of the call goes ahead.
+    const m = c.message || {};
+    const since = Number(m.receivedAt) || Number(m.sentAt) || Date.now();
+    const held = require('../../core/partOptions').unchosen(c.chatId, (rest.items || []).map((i) => i.partNumber), m.body, since);
+    if (held.length) {
+      const heldNos = new Set(held.map((h) => h.partNo));
+      const go = (rest.items || []).filter((i) => !heldNos.has(i.partNumber));
+      const byAsked = new Map();
+      for (const h of held) byAsked.set(h.asked, h.parts);
+      store.log('staff-tools', `${c.chatId}: add_to_order held back ${held.map((h) => h.partNo).join(', ')} — several parts were found for it, not yet shown`);
+      const added = go.length ? JSON.parse(await baseAdd.invoke({ ...rest, items: go }, config)) : { added: false };
+      return JSON.stringify({
+        ...added,
+        notAdded: [...byAsked].map(([asked, parts]) => ({ asked, options: parts })),
+        notAddedStep: `NOT added: ${[...byAsked.keys()].map((a) => `"${a}"`).join(', ')} — the search found several parts (or only a near one) for ${byAsked.size === 1 ? 'it' : 'each'}. For each, part_details with its options and options: true, and paste its numbered list; they choose by serial number. Never pick one for them.`,
+      });
+    }
     return baseAdd.invoke(rest, config);
   },
   {
@@ -333,6 +353,7 @@ const partDetails = tool(
     const isOptions = !picked && known.length >= 2 && known.length <= partCard.BLOCKS_UP_TO && (options === true || wanted.length === 1);
     if (isOptions) {
       partOptions.set(c.chatId, known.map((l) => l.partNo || l.item));
+      partOptions.markShown(c.chatId, known.map((l) => l.partNo || l.item));
       store.log('staff-tools', `${c.chatId}: part_details — ${known.length} options shown, asking which one`);
       return JSON.stringify({
         show: partCard.render(known, require('../../core/lang').for(c.chatId), { staff: true, numbered: true }),

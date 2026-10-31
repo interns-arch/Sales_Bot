@@ -151,6 +151,7 @@ const searchPortalCatalogue = tool(
     // no photos of them go to the customer — those asked him to pick by sight
     // (3 Oct). A single confident match gets its photo from
     // check_stock_and_price, which the agent calls next.
+    require('../../core/partOptions').markChoice(contextFrom(cfg).chatId, asked, rows.slice(0, 5).map((r) => r.partNo || r.part_no));
     return options(rows, rows.length === 1 ? 'the only match is not the brand they asked for' : rows.length + ' parts carry that name');
   },
   {
@@ -252,6 +253,12 @@ const findPart = tool(
     const res = await hunt.hunt({ chatId: ctx.chatId, phrase: description, vehicle, customer: ctx.customer });
     const tried =res.rounds.map((r) => `round ${r.round}: ${r.source} — ${r.confidence}`).join('; ');
     const list = res.candidates.map((c) => ({ partNo: c.partNo, name: c.name, how: c.how }));
+    // Several parts for one thing asked, or only a near one: theirs to choose (core/partOptions).
+    if ((res.status === 'found' && list.length >= 2) || res.status === 'options') require('../../core/partOptions').markChoice(ctx.chatId, description, list);
+    if (res.status === 'found' && list.length >= 2) {
+      require('../../core/partOptions').set(ctx.chatId, list.map((c) => c.partNo));
+      return JSON.stringify({ result: 'options', parts: list.map((c, i) => ({ sno: i + 1, ...c })), searched: tried, nextStep: OPTIONS_STEP });
+    }
     if (res.status === 'found') {
       return JSON.stringify({ result: 'found', parts: list, searched: tried, nextStep: 'Call check_stock_and_price on it and make sure it is the part they mean. If they say it is not, then ask_a_person.' });
     }

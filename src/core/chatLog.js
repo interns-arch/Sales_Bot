@@ -14,7 +14,8 @@ const path = require('path');
 const config = require('../config');
 
 const MAX_BYTES = 20 * 1024 * 1024;
-const TEXT_CAP = 2000;
+// A whole cart or list fits (31 Oct: a 9-line cart was cut at 2,000 and the dashboard showed half of it).
+const TEXT_CAP = 8000;
 const TAIL_BYTES = 8 * 1024 * 1024;
 
 // In SHARED_DIR, not DATA_DIR: the data-entry container sends WhatsApp too
@@ -337,9 +338,15 @@ function outgoing(bot, to, text, kind, wamid, media, extra) {
 // group phone itself, or a post the bot made straight to Whapi (the
 // collection group, a new group's greeting). Same chat as the bot's own
 // messages in that group ("wag-<id>@whapi").
+const groupIds = new Set(); // Whapi sends some messages twice: logged once
 function groupMessage({ group, dir = 'in', kind = 'text', text = '', sender = '', senderName = '', id, admin } = {}) {
   const g = digits(group);
   if (!g) return;
+  if (id) {
+    if (groupIds.has(String(id))) return;
+    groupIds.add(String(id));
+    if (groupIds.size > 5000) groupIds.delete(groupIds.values().next().value);
+  }
   write({
     at: new Date().toISOString(),
     bot: 'customer',

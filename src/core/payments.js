@@ -160,6 +160,13 @@ function accountantText(req, claim) {
 // shot send to anurag with customer summary"). What the accountant reads
 // under the screenshot. `s`: { accountId, agent, reminder, detail (dueOf),
 // screenshots }.
+// What the photo says (ai.readPaymentPhoto), for the people who check it. -> a line, or null.
+function ocrLine(o) {
+  if (!o) return null;
+  const kind = { cheque: 'Cheque', upi: 'UPI', bank: 'Bank transfer' }[o.kind] || 'Payment';
+  return `Read from the photo: ${kind} ${o.amount != null ? '*' + money(o.amount) + '*' : '(amount not readable)'}${o.number ? ' · no. ' + o.number : ''}${o.bank ? ' · ' + o.bank : ''}${o.date ? ' · ' + o.date : ''}`;
+}
+
 function screenshotText(req, s = {}) {
   const en = (a) => a;
   const r = s.reminder;
@@ -173,9 +180,10 @@ function screenshotText(req, s = {}) {
     s.detail && s.detail.owed > s.detail.due + 1 && !s.detail.chequeAmount ? `Total open balance: ${money(s.detail.owed)}` : null,
     req.orderId ? `Held order: ${req.orderId} (goes for approval once this is settled)` : null,
     req.claim ? `Customer wrote: "${String(req.claim).slice(0, 200)}"` : null,
+    ocrLine(req.ocr),
     '',
-    'Check the account, record what came in on the portal, then reply:',
-    `*OK ${req.id} <amount received>* — e.g. OK ${req.id} ${Math.round((r && r.dueAmount) || req.due || 0)}`,
+    'Check the account, then tap *Approve* or *Reject* below — anyone in this group can. Or reply:',
+    `*OK ${req.id} <amount received>* — e.g. OK ${req.id} ${Math.round((req.ocr && req.ocr.amount) || (r && r.dueAmount) || req.due || 0)}`,
     `*NO ${req.id}* — nothing has come in`,
   ]
     .filter((l) => l !== null)
@@ -271,4 +279,4 @@ function roomText(room, t, due = null) {
   return '';
 }
 
-module.exports = { creditRoom, roomText, dueOf, settled, breakdown, open, forChat, find, save, qr, accountantText, screenshotText, isPaymentShot, readDecision, isAccountant, accountantName, money, requests };
+module.exports = { creditRoom, roomText, dueOf, settled, breakdown, open, forChat, find, save, qr, accountantText, screenshotText, ocrLine, isPaymentShot, readDecision, isAccountant, accountantName, money, requests };

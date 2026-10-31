@@ -135,7 +135,16 @@ function payments(events) {
     const claim = list.find((e) => e.event === 'claimed');
     const settled = list.find((e) => e.event === 'settled');
     const last = list[list.length - 1];
+    // Who decided it in the collection group, what the photo read, and what is
+    // still due after it (founder, 31 Oct).
+    const decided = [...list].reverse().find((e) => e.event === 'approved' || e.event === 'rejected');
+    const read = [...list].reverse().find((e) => e.ocrAmount != null);
     out.push({
+      photoAmount: read ? read.ocrAmount : null,
+      decision: decided ? decided.event : null,
+      decidedBy: decided ? decided.by || null : null,
+      decidedAt: decided ? decided.at : null,
+      dueAfter: decided && decided.dueAfter != null ? decided.dueAfter : null,
       id: list[0].id,
       at: req.at || list[0].at,
       customer: req.customer || last.customer || null,
@@ -225,10 +234,13 @@ function cheques(events) {
     const entered = list.find((e) => e.event === 'PDC entered');
     const punched = list.filter((e) => e.event === 'order punched');
     const kept = list.find((e) => e.event === 'order not punched');
+    const decided = [...list].reverse().find((e) => e.event === 'approved' || e.event === 'rejected');
     let status = 'with accounts';
-    if (punched.length) status = 'order punched';
+    if (decided && decided.event === 'rejected') status = 'rejected';
+    else if (punched.length) status = 'order punched';
     else if (kept) status = 'order kept';
     else if (entered) status = entered.dueAfter != null && entered.dueAfter >= 1 ? 'entered, still due' : (entered.held || []).length ? 'entered, waiting for confirm' : 'entered';
+    else if (decided) status = 'approved, PDC to enter';
     const steps = list.map((e) => ({ at: e.at, step: e.event, who: e.by || null, note: e.event === 'PDC entered' ? [e.amount ? 'Rs.' + Number(e.amount).toLocaleString('en-IN') : null, e.detail, e.dueAfter != null ? 'due after: Rs.' + Number(e.dueAfter).toLocaleString('en-IN') : null].filter(Boolean).join(' · ') : e.detail || null }));
     out.push({
       id: list[0].id,
@@ -238,6 +250,11 @@ function cheques(events) {
       phone: sent.phone || null,
       agent: sent.by || null,
       dueAtSend: sent.due != null ? sent.due : null,
+      photoAmount: sent.ocrAmount != null ? sent.ocrAmount : null,
+      photoNumber: sent.ocrNumber || null,
+      decision: decided ? decided.event : null,
+      decidedBy: decided ? decided.by || null : null,
+      decidedAt: decided ? decided.at : null,
       amount: entered ? entered.amount || null : null,
       cheque: entered ? entered.detail || null : null,
       enteredBy: entered ? entered.by || null : null,

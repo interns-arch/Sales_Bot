@@ -104,8 +104,11 @@ function accountsText(rec) {
     `Sent by agent: ${rec.agent.name || '+' + rec.agent.phone}${rec.agent.name ? ' (+' + rec.agent.phone + ')' : ''}`,
     rec.dueAtSend != null ? `Due now: ${money(rec.dueAtSend)}` : null,
     rec.caption ? `Agent wrote: "${String(rec.caption).slice(0, 300)}"` : null,
+    require('./payments').ocrLine(rec.ocr),
     '',
-    `Please enter it as a PDC on the portal for this customer. The bot sees it there and tells the agent and the customer — or reply *done ${rec.id}* once it is in.`,
+    config.payments.collectionGroup
+      ? `Tap *Approve* or *Reject* below — anyone in this group can; the customer and the agent are told at once. Then enter it as a PDC on the portal: the bot sees it there and tells them the new balance.`
+      : `Please enter it as a PDC on the portal for this customer. The bot sees it there and tells the agent and the customer — or reply *done ${rec.id}* once it is in.`,
   ]
     .filter((l) => l !== null)
     .join('\n');

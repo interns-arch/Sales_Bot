@@ -282,9 +282,9 @@
     },
     payments: {
       label: 'Payments', statuses: ['settled', 'checking', 'waiting for payment', 'not received'],
-      cols: ['When', 'Request', 'Customer', 'Due', 'Status', 'Checked by'],
-      row: (p) => [when(p.at), esc(p.id), `<b>${esc(p.customer || '—')}</b>`, `<span class="num">${rs(p.due)}</span>`, pill(p.status), esc(p.checkedBy || '—')],
-      detail: (p) => grid([['Detail', p.detail], ['Received', p.received]]),
+      cols: ['When', 'Request', 'Customer', 'Due', 'On photo', 'Status', 'Decided by', 'Due after'],
+      row: (p) => [when(p.at), esc(p.id), `<b>${esc(p.customer || '—')}</b>`, `<span class="num">${rs(p.due)}</span>`, p.photoAmount != null ? `<span class="num">${rs(p.photoAmount)}</span>` : '<span class="muted">—</span>', pill(p.status), p.decidedBy ? esc(p.decidedBy) + ` ${pill(p.decision)}<div class="muted">${esc(when(p.decidedAt))}</div>` : esc(p.checkedBy || '—'), p.dueAfter != null ? `<span class="num">${rs(p.dueAfter)}</span>` : '<span class="muted">—</span>'],
+      detail: (p) => grid([['Detail', p.detail], ['Received', p.received], ['Checked by', p.checkedBy]]),
     },
     creditNotes: {
       label: 'Credit notes', statuses: ['waiting for accounts', 'waiting for approval', 'approved, waiting for accounts', 'issued', 'rejected'],
@@ -319,9 +319,9 @@
       detail: (x) => grid([['Why a person', x.reason], ['Detail', x.detail], ['Answered', when(x.decidedAt)]]),
     },
     cheques: {
-      label: 'Cheques', statuses: ['with accounts', 'entered', 'entered, still due', 'entered, waiting for confirm', 'order punched', 'order kept'],
-      cols: ['Sent', 'Cheque', 'Customer', 'Agent', 'Status', 'Amount', 'Entered by', 'PDC entered', 'Due after', 'Order', 'Punched by'],
-      row: (c) => [when(c.at), esc(c.id), `<b>${esc(c.customer || '—')}</b>`, esc(c.agent || '—'), pill(c.status), c.amount ? `<span class="num">${rs(c.amount)}</span>` : '<span class="muted">—</span>', esc(c.enteredBy || '—'), done(c.enteredAt), c.dueAfter != null ? `<span class="num">${rs(c.dueAfter)}</span>` : '<span class="muted">—</span>', esc(c.orders || '—'), c.punchedBy ? esc(c.punchedBy) + `<div class="muted">${esc(when(c.punchedAt))}</div>` : '<span class="muted">—</span>'],
+      label: 'Cheques', statuses: ['with accounts', 'approved, PDC to enter', 'rejected', 'entered', 'entered, still due', 'entered, waiting for confirm', 'order punched', 'order kept'],
+      cols: ['Sent', 'Cheque', 'Customer', 'Agent', 'Status', 'On photo', 'Decided by', 'Amount', 'Entered by', 'PDC entered', 'Due after', 'Order', 'Punched by'],
+      row: (c) => [when(c.at), esc(c.id), `<b>${esc(c.customer || '—')}</b>`, esc(c.agent || '—'), pill(c.status), c.photoAmount != null ? `<span class="num">${rs(c.photoAmount)}</span>` + (c.photoNumber ? `<div class="muted">no. ${esc(c.photoNumber)}</div>` : '') : '<span class="muted">—</span>', c.decidedBy ? esc(c.decidedBy) + ` ${pill(c.decision)}<div class="muted">${esc(when(c.decidedAt))}</div>` : '<span class="muted">—</span>', c.amount ? `<span class="num">${rs(c.amount)}</span>` : '<span class="muted">—</span>', esc(c.enteredBy || '—'), done(c.enteredAt), c.dueAfter != null ? `<span class="num">${rs(c.dueAfter)}</span>` : '<span class="muted">—</span>', esc(c.orders || '—'), c.punchedBy ? esc(c.punchedBy) + `<div class="muted">${esc(when(c.punchedAt))}</div>` : '<span class="muted">—</span>'],
       detail: (c) =>
         grid([['Customer phone', c.phone], ['Due when sent', c.dueAtSend != null ? rs(c.dueAtSend) : null], ['Cheque', c.cheque], ['Result', c.result]]) +
         `<div style="margin-top:10px"><b>Every step</b><table style="min-width:0;margin-top:6px"><thead><tr><th>When</th><th>Step</th><th>Who</th><th>Note</th></tr></thead><tbody>${
@@ -557,22 +557,22 @@
     homeBranch: 'Home branch', tezCreatedBy: 'Tez ERP by', tezCreatedAt: 'Tez ERP at', openedBy: 'Opened by', approvedBy: 'Approved by', rejectedBy: 'Rejected by', portalLogin: 'Portal login',
     odooPartner: 'Odoo partner', note: 'Note', placedBy: 'Placed by', portalOrder: 'Portal order', lines: 'Parts', amount: 'Amount (Rs)',
     paymentHold: 'Payment hold', asked: 'Asked', result: 'Result', createdBy: 'Created by', due: 'Due (Rs)', detail: 'Detail',
-    checkedBy: 'Checked by', received: 'Received',
+    checkedBy: 'Checked by', received: 'Received', photoAmount: 'On photo (Rs)', photoNumber: 'Number on photo', decision: 'Decision', decidedBy: 'Decided by', dueAfter: 'Due after (Rs)',
   };
   const DATES = new Set(['requestedAt', 'decidedAt', 'at']);
-  const MONEY = new Set(['amount', 'due', 'received']);
+  const MONEY = new Set(['amount', 'due', 'received', 'photoAmount', 'dueAfter']);
   const EMPTY = {
     customers: ['id', 'requestedAt', 'decidedAt', 'status', 'customer', 'phone', 'gst', 'openedBy', 'approvedBy', 'rejectedBy', 'homeBranch', 'tezCreatedBy', 'tezCreatedAt'],
     orders: ['id', 'at', 'status', 'customer', 'placedBy', 'approvedBy', 'rejectedBy', 'portalOrder', 'lines', 'amount'],
     discounts: ['id', 'requestedAt', 'decidedAt', 'status', 'customer', 'asked', 'result', 'createdBy', 'approvedBy', 'rejectedBy'],
-    payments: ['id', 'at', 'customer', 'due', 'detail', 'status', 'checkedBy', 'received'],
+    payments: ['id', 'at', 'customer', 'due', 'photoAmount', 'detail', 'status', 'decision', 'decidedBy', 'decidedAt', 'dueAfter', 'checkedBy', 'received'],
     creditNotes: ['id', 'requestedAt', 'issuedAt', 'status', 'customer', 'via', 'request', 'reason', 'amount', 'bill', 'requestedBy', 'sentTo', 'decidedBy', 'why', 'issuedBy', 'cnNumber', 'steps'],
     mrp: ['id', 'requestedAt', 'decidedAt', 'status', 'part', 'reportedBy', 'said', 'oldMrp', 'newMrp', 'change', 'remark', 'closedBy', 'mrpReadAt'],
     advance: ['id', 'at', 'decidedAt', 'status', 'customer', 'offeredBy', 'offer', 'result'],
     experts: ['id', 'requestedAt', 'decidedAt', 'status', 'customer', 'question', 'reason', 'askedTo', 'answeredBy', 'answer', 'minutes'],
     reports: ['at', 'report', 'day', 'to', 'phone', 'status', 'detail', 'note'],
     enquiries: ['id', 'requestedAt', 'status', 'customer', 'phone', 'account', 'about', 'words', 'agent', 'sentTo', 'sentToPhone', 'passedBy', 'deliveredAt', 'readAt', 'acceptedBy', 'acceptedAt', 'askedAt', 'response', 'responseBy', 'decidedAt', 'note', 'customerWrote', 'customerWroteAt', 'after'],
-    cheques: ['id', 'at', 'status', 'customer', 'phone', 'agent', 'dueAtSend', 'amount', 'cheque', 'enteredBy', 'enteredAt', 'dueAfter', 'orders', 'punchedBy', 'punchedAt', 'result', 'steps'],
+    cheques: ['id', 'at', 'status', 'customer', 'phone', 'agent', 'dueAtSend', 'photoAmount', 'photoNumber', 'decision', 'decidedBy', 'decidedAt', 'amount', 'cheque', 'enteredBy', 'enteredAt', 'dueAfter', 'orders', 'punchedBy', 'punchedAt', 'result', 'steps'],
   };
   // The portal's facts sit in a nested object: in the file each gets its own
   // column ("Portal: status", "Portal: invoiceNo" …).

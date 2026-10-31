@@ -198,8 +198,18 @@ function messagesOf(body) {
     const chat = String(m.chat_id || '');
     if (!/@g\.us$/.test(chat)) continue;
     const group = chat.replace(/@g\.us$/, '').replace(/\D/g, '');
-    if (!answers(group)) continue;
     const type = String(m.type || '');
+    // THE COLLECTION GROUP (founder, 31 Oct: "ok approved and reject button
+    // done can done by any member"): only a decision on a payment or cheque is
+    // taken from it — a tapped button (its id is "OK PAY-…" / "NO CHQ-…") or
+    // the same words typed. Everything else there is people talking.
+    if (group && group === require('../config').payments.collectionGroup) {
+      const r = type === 'reply' && m.reply ? m.reply.buttons_reply || m.reply.list_reply || null : null;
+      const said = r ? String(r.id || '').replace(/^[A-Za-z0-9]+:/, '') : type === 'text' ? String((m.text && m.text.body) || '') : '';
+      if (/\b(PAY|CHQ)-[A-Z0-9]+\b/i.test(said)) out.push({ group, text: said.trim(), kind: null, media: null, sender: String(m.from || ''), senderName: String(m.from_name || ''), id: m.id || null, collection: true, tapped: Boolean(r) });
+      continue;
+    }
+    if (!answers(group)) continue;
     const kind = type === 'image' ? 'image' : type === 'document' ? 'document' : null;
     const media = kind ? m[type] || null : null;
     const text = type === 'text' ? String((m.text && m.text.body) || '') : media ? String(media.caption || '') : '';
@@ -271,6 +281,39 @@ async function sendFile(group, buffer, mime, filename, caption, kind = 'document
 }
 
 // A text to one number from the group number (when the sales number cannot reach them).
+// TAP BUTTONS IN A GROUP (founder, 31 Oct: approve / reject a payment in the
+// collection group). Up to three; each tap comes back as a "reply" whose id is
+// the button's id (messagesOf). A refused post falls back to the words, with
+// what to type instead. -> the message id, or null; never throws.
+async function sendButtons(group, text, buttons, fallback) {
+  const s = settings();
+  const to = String(group || '').replace(/\D/g, '');
+  if (!s.token || !to || !buttons || !buttons.length) return null;
+  try {
+    const res = await fetch(`${s.url}/messages/interactive`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + s.token },
+      body: JSON.stringify({
+        to: to + '@g.us',
+        type: 'button',
+        body: { text: String(text).slice(0, 1000) },
+        action: { buttons: buttons.slice(0, 3).map((b) => ({ type: 'quick_reply', title: String(b.title).slice(0, 25), id: String(b.id).slice(0, 256) })) },
+      }),
+      signal: AbortSignal.timeout(20000),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.sent === false) {
+      store.log('whapi', `buttons to group ${to} refused (HTTP ${res.status}): ${JSON.stringify(data).slice(0, 200)}`);
+      return fallback ? postToGroup(fallback, { group: to }) : null;
+    }
+    store.log('whapi', `buttons posted to group ${to}: ${buttons.map((b) => b.id).join(' / ')}`);
+    return (data.message && data.message.id) || 'wag-' + Date.now();
+  } catch (e) {
+    store.log('whapi', 'buttons failed: ' + String((e && e.message) || e).slice(0, 120));
+    return fallback ? postToGroup(fallback, { group: to }) : null;
+  }
+}
+
 async function sendDirect(phone, text) {
   const s = settings();
   const res = await fetch(`${s.url}/messages/text`, {
@@ -287,4 +330,4 @@ async function sendDirect(phone, text) {
 // A group named in WHAPI_GROUP_ID (the test groups): answered in full, as before.
 const listed = (group) => settings().groups.includes(String(group || '').replace(/\D/g, ''));
 
-module.exports = { enabled, answers, listed, keyOk, groupOf, postToGroup, reply, fetchMedia, messagesOf, start, ensureBaseline, createGroup, inviteLink, sendDirect, sendFile, groupName, replyTo, _settings: settings };
+module.exports = { enabled, answers, listed, keyOk, groupOf, postToGroup, reply, fetchMedia, messagesOf, start, ensureBaseline, createGroup, inviteLink, sendDirect, sendFile, sendButtons, groupName, replyTo, _settings: settings };

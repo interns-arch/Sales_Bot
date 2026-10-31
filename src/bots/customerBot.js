@@ -856,6 +856,9 @@ Order place karun?`);
   }
 
   async handleMessage(m) {
+    // An Approve / Reject in the collection group (integrations/whapi takes
+    // only those from it): decided here, by whoever in it tapped or wrote it.
+    if (m.collectionGroup) return this.collectionDecision(m);
     // For the bot at all? A chat it listens to, not one of our own numbers,
     // not a Cartrends person talking in a group (pipeline/route).
     if (!route.forBot(m)) return false;
@@ -4197,15 +4200,20 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     const due = buyerId ? await payments.dueOf({ name: row.name, buyerId }).catch(() => null) : null;
     const agentName = this.chequeWho(m.from);
     const rec = chq.file({ agent: { phone: store.normPhone(m.from), name: agentName, chatId: m.chatId }, customer, photo, caption, due: due ? due.due : null, knownTxns: (known || []).map((c) => c.txn_id) });
-    approvalLog.record({ kind: 'cheque', id: rec.id, event: 'sent to accounts', by: agentName, customer: customer.name, phone: customer.phone, detail: caption || null, due: due ? due.due : null });
+    // The amount and number on the cheque, read off the photo (founder, 31 Oct).
+    rec.ocr = await ai.readPaymentPhoto(photo.base64, photo.mime).catch(() => null);
+    chq.put(rec);
+    approvalLog.record({ kind: 'cheque', id: rec.id, event: 'sent to accounts', by: agentName, customer: customer.name, phone: customer.phone, detail: caption || null, due: due ? due.due : null, ocrAmount: rec.ocr ? rec.ocr.amount : null, ocrNumber: rec.ocr ? rec.ocr.number : null });
     const text = chq.accountsText(rec);
     let sure = 0;
     // To the collection group only (founder, 30 Oct).
     const cg = config.payments.collectionGroup;
     if (cg) {
       const id = await require('../integrations/whapi').sendFile(cg, Buffer.from(photo.base64, 'base64'), photo.mime, null, text, 'image');
-      if (id) sure++;
-      else store.log(this.key, `${rec.id}: the collection group refused the cheque photo`);
+      if (id) {
+        sure++;
+        await this.collectionButtons(rec.id, customer.name, rec.ocr);
+      } else store.log(this.key, `${rec.id}: the collection group refused the cheque photo`);
     }
     for (const acc of cg ? [] : Object.keys(config.payments.accountants || {})) {
       const open = escalation.windowOpen(acc);
@@ -4318,18 +4326,21 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       held: heldLines.length ? held.map((o) => o.id) : [],
     });
     const custPhone = rec.customer.phone;
+    // The customer in their own group, when they have one (founder, 31 Oct).
+    const custGroup = rec.customer.buyerId ? require('../core/groupCustomer').groupFor(rec.customer.buyerId) : null;
     const targets = [{ phone: rec.agent.phone, chatId: rec.agent.chatId, who: 'agent' }];
-    if (custPhone && custPhone !== rec.agent.phone) targets.push({ phone: custPhone, chatId: custPhone + '@cloud', who: 'customer' });
+    if (custGroup) targets.push({ phone: custPhone || null, chatId: custGroup, who: 'group' });
+    else if (custPhone && custPhone !== rec.agent.phone) targets.push({ phone: custPhone, chatId: custPhone + '@cloud', who: 'customer' });
     for (const x of targets) {
       const tt = lang.for(x.chatId);
       try {
         if (x.who === 'customer' && !escalation.windowOpen(x.phone)) await escalation.ensureWindow(this.transport, x.phone, `Cheque submitted — ${rec.customer.name}`).catch(() => {});
-        const id = x.who === 'agent' ? await this.transport.sendToChat(x.chatId, tt(words.en, words.hi)) : await this.transport.sendText(x.phone, tt(words.en, words.hi));
+        const id = x.who === 'customer' ? await this.transport.sendText(x.phone, tt(words.en, words.hi)) : await this.transport.sendToChat(x.chatId, tt(words.en, words.hi));
         chq.noteMessage(id, rec.id);
       } catch (e) {
         store.log(this.key, `${rec.id}: could not tell the ${x.who}: ${String((e && e.message) || e).slice(0, 80)}`);
       }
-      if (heldLines.length) chq.confirms.set(x.phone, { id: rec.id, orderIds: held.map((o) => o.id), phones: targets.map((y) => y.phone), at: Date.now() });
+      if (heldLines.length && x.phone) chq.confirms.set(x.phone, { id: rec.id, orderIds: held.map((o) => o.id), phones: targets.map((y) => y.phone).filter(Boolean), at: Date.now() });
     }
     store.log(this.key, `${rec.id}: PDC ${c.txn_id} (${payments.money(c.pdc_amount)}) on the portal for ${rec.customer.name} — agent and customer told${due ? (due.clear ? ', nothing due' : ', still due ' + payments.money(due.due)) : ''}${heldLines.length ? ', asked to punch ' + held.map((o) => o.id).join(', ') : ''}`);
   }
@@ -8109,6 +8120,9 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     req.claim = String(caption || '').trim() || null;
     req.shotAt = Date.now();
     req.screenshots = (req.screenshots || 0) + photos.length;
+    // The amount on it, read off the photo (founder, 31 Oct) — beside it for
+    // whoever approves, and what an Approve tap counts as received.
+    req.ocr = (await ai.readPaymentPhoto(photos[0].base64, photos[0].mime).catch(() => null)) || req.ocr || null;
     payments.save(req);
     let agentName = null;
     try {
@@ -8129,6 +8143,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         if (await whapi.sendFile(cg, Buffer.from(photos[i].base64, 'base64'), photos[i].mime, null, cap, 'image')) sent = 1;
       }
       if (!sent) store.log(this.key, `${req.id}: the collection group refused the payment photo`);
+      else await this.collectionButtons(req.id, customer.name, req.ocr);
     }
     for (const acc of cg ? [] : Object.keys(config.payments.accountants || {})) {
       try {
@@ -8188,17 +8203,141 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     return { sent: sent > 0, req };
   }
 
+  // APPROVE / REJECT UNDER A PAYMENT OR CHEQUE PHOTO in the collection group
+  // (founder, 31 Oct). Each button's id is the words it stands for, so a tap
+  // and a typed "OK PAY-…" are read the same way (collectionDecision).
+  async collectionButtons(id, customerName, ocr) {
+    const cg = config.payments.collectionGroup;
+    if (!cg) return null;
+    const amt = ocr && ocr.amount ? ' · ' + payments.money(ocr.amount) : '';
+    return require('../integrations/whapi').sendButtons(
+      cg,
+      `${id} — ${customerName}${amt}`,
+      [
+        { id: `OK ${id}`, title: '✅ Approve' },
+        { id: `NO ${id}`, title: '❌ Reject' },
+      ],
+      `${id} — ${customerName}${amt}\nReply *OK ${id}* to approve or *NO ${id}* to reject.`,
+    );
+  }
+
+  // A DECISION IN THE COLLECTION GROUP (founder, 31 Oct: "ok approved and
+  // reject button done can done by any member"): from anyone in it, by a tap
+  // or in words. Answered in the group; the customer is told in their own
+  // group, else 1:1.
+  async collectionDecision(m) {
+    const text = String(m.body || '').trim();
+    const t = (en) => en; // the collection group is staff: English
+    const reply = async (s) => {
+      const id = await this.transport.sendToChat(m.chatId, s).catch(() => null);
+      this.recordOutgoing(m.chatId, id, s);
+      return true;
+    };
+    let by = String(m.profileName || '').trim();
+    try {
+      by = require('../core/staffDirectory').whoIsSync(m.from).name || by;
+    } catch (_) {
+      /* the name WhatsApp gave */
+    }
+    by = by || '+' + store.normPhone(m.from);
+    const pay = payments.readDecision(text);
+    if (pay) {
+      const req = payments.find(pay.requestId);
+      // Two people tapping the same photo: the first decides.
+      if (req && req.decided && m.tapped) return reply(`${req.id} was already ${req.decided.yes ? 'approved' : 'rejected'} by ${req.decided.by}.`);
+      // An Approve tap carries no amount: the one read off the photo.
+      if (req && pay.yes && !pay.amount && req.ocr && req.ocr.amount) pay.amount = req.ocr.amount;
+      if (req) {
+        req.decided = { yes: pay.yes, by, at: Date.now() };
+        payments.save(req);
+      }
+      store.log(this.key, `${pay.requestId}: ${pay.yes ? 'approved' : 'rejected'} in the collection group by ${by}${m.tapped ? ' (button)' : ''}`);
+      return this.decidePayment({ ...m, _by: by }, pay, reply, t);
+    }
+    const chq = require('../core/chequeSubmissions');
+    const id = chq.idIn(text);
+    if (!id) return true;
+    const rest = text.replace(/\bCHQ-\d+\b/i, ' ').trim();
+    const yes = /^(ok|okay|approve[d]?|yes|haan|done|received|mila)\b/i.test(rest);
+    const no = /^(no|reject(ed)?|nahi|nhi|bounce[d]?|not\s+received)\b/i.test(rest);
+    if (!yes && !no) return reply(`${id}: reply *OK ${id}* to approve or *NO ${id}* to reject.`);
+    return this.decideCheque(chq.get(id), id, yes, by, Boolean(m.tapped), reply);
+  }
+
+  // The customer of a payment, told where they talk to us: their group, else
+  // their own chat (a template first when their 24 hours are up). -> the chat.
+  async tellPayer(buyerId, phone, words, label) {
+    const group = buyerId ? require('../core/groupCustomer').groupFor(buyerId) : null;
+    const p = phone ? store.normPhone(phone) : null;
+    const to = group || (p ? p + '@cloud' : null);
+    if (!to) return null;
+    const text = lang.for(to)(words.en, words.hi);
+    try {
+      if (!group && !escalation.windowOpen(p)) await escalation.ensureWindow(this.transport, p, label).catch(() => {});
+      const id = await this.transport.sendToChat(to, text);
+      this.recordOutgoing(to, id, text);
+      return to;
+    } catch (e) {
+      store.log(this.key, `${label}: could not tell the customer: ${String((e && e.message) || e).slice(0, 80)}`);
+      return null;
+    }
+  }
+
+  // A CHEQUE APPROVED OR REJECTED in the collection group (founder, 31 Oct):
+  // the customer and the agent hear it at once, with what is still due after
+  // it. Approved, the PDC is still looked for: once it is on the portal they
+  // hear the new balance (chequeEntered).
+  async decideCheque(rec, id, yes, by, tapped, reply) {
+    const chq = require('../core/chequeSubmissions');
+    if (!rec) return reply(`${id} not found.`);
+    if (rec.decided && tapped) return reply(`${id} was already ${rec.decided.yes ? 'approved' : 'rejected'} by ${rec.decided.by}.`);
+    if (rec.status === 'rejected' && yes) return reply(`${id} was rejected by ${(rec.decided && rec.decided.by) || 'someone'} — send the cheque again if it is good.`);
+    rec.decided = { yes, by, at: Date.now() };
+    rec.log.push({ at: Date.now(), event: yes ? 'approved' : 'rejected', by });
+    if (!yes) rec.status = 'rejected';
+    chq.put(rec);
+    const c = rec.customer || {};
+    const amt = rec.ocr && rec.ocr.amount ? rec.ocr.amount : null;
+    const what = { en: 'cheque' + (amt ? ' of ' + payments.money(amt) : ''), hi: 'cheque' + (amt ? ' (' + payments.money(amt) + ')' : '') };
+    const no = rec.ocr && rec.ocr.number ? ' no. ' + rec.ocr.number : '';
+    const d = c.buyerId ? await payments.dueOf({ name: c.name, buyerId: c.buyerId }).catch(() => null) : null;
+    // Approved and not on the portal yet: the due there, less this cheque.
+    const after = d ? (yes && amt ? Math.max(0, Math.round((d.due - amt) * 100) / 100) : d.due) : null;
+    approvalLog.record({ kind: 'cheque', id, event: yes ? 'approved' : 'rejected', by, customer: c.name, amount: amt, detail: rec.ocr && rec.ocr.number ? 'no. ' + rec.ocr.number : null, dueAfter: after });
+    if (yes && rec.status === 'with accounts' && (await this.checkChequeSub(rec).catch(() => false))) {
+      return reply(`${id} approved by ${by} — the PDC is already on the portal; ${c.name} and the agent are told the new balance.`);
+    }
+    const dueLine = (en) =>
+      after == null ? '' : en ? (payments.settled(after) ? (yes ? ' After it, nothing is due.' : '') : ` ${yes ? 'After it, ' : ''}${payments.money(after)} is ${yes ? 'still ' : ''}due.`) : payments.settled(after) ? (yes ? ' Iske baad kuch baaki nahi.' : '') : ` ${yes ? 'Iske baad ' : 'Abhi '}${payments.money(after)} baaki hai.`;
+    const words = yes
+      ? { en: `✅ ${c.name}: your ${what.en}${no} has been received, thank you.${dueLine(true)}`, hi: `✅ ${c.name}: aapka ${what.hi}${no} mil gaya hai, shukriya.${dueLine(false)}` }
+      : { en: `❌ ${c.name}: your ${what.en}${no} could not be accepted. Your agent will talk to you about it.${dueLine(true)}`, hi: `❌ ${c.name}: aapka ${what.hi}${no} accept nahi ho paya. Aapke agent aapse baat karenge.${dueLine(false)}` };
+    const told = await this.tellPayer(c.buyerId, c.phone, words, `Cheque — ${c.name}`);
+    // The agent who sent it, unless they are in the customer's group already.
+    if (rec.agent && rec.agent.chatId && told !== rec.agent.chatId) {
+      const at = lang.for(rec.agent.chatId);
+      const msg = at(`${yes ? '✅' : '❌'} ${id} (${c.name}) — cheque ${yes ? 'approved' : 'rejected'} by ${by}.${after != null ? ' Due ' + (yes ? 'after it' : 'now') + ': ' + payments.money(after) + '.' : ''}`, `${yes ? '✅' : '❌'} ${id} (${c.name}) — cheque ${yes ? 'approve' : 'reject'} kiya ${by} ne.${after != null ? ' ' + (yes ? 'Iske baad' : 'Abhi') + ' due: ' + payments.money(after) + '.' : ''}`);
+      const mid = await this.transport.sendToChat(rec.agent.chatId, msg).catch(() => null);
+      this.recordOutgoing(rec.agent.chatId, mid, msg);
+    }
+    store.log(this.key, `${id}: cheque for ${c.name} ${yes ? 'approved' : 'rejected'} by ${by} — customer ${told ? 'told in ' + told : 'NOT told'}`);
+    return reply(`${id} ${yes ? 'approved' : 'rejected'} by ${by} — ${told ? c.name + ' told' : c.name + ' could not be told (no number)'}${rec.agent && rec.agent.name ? ', agent ' + rec.agent.name + ' told' : ''}.${yes ? ' Enter it as a PDC on the portal; they hear the new balance when it is there.' : ''}`);
+  }
+
   // "OK PAY-7F3K 22002" / "NO PAY-7F3K" from the accountant.
   async decidePayment(m, decision, reply, t) {
     const req = payments.find(decision.requestId);
     if (!req) return reply(t(`${decision.requestId} not found.`, `${decision.requestId} nahi mila.`));
     if (req.status === 'settled') return reply(t(`${req.id} is already settled.`, `${req.id} pehle hi settle ho chuka hai.`));
-    const who = payments.accountantName(m.from);
-    const ct = lang.for(req.chatId);
+    // m._by: the collection group member who decided it (collectionDecision).
+    const who = m._by || payments.accountantName(m.from);
+    // THE CUSTOMER HEARS IT IN THEIR GROUP, when they have one (founder, 31 Oct).
+    const custChat = (req.buyerId && require('../core/groupCustomer').groupFor(req.buyerId)) || req.chatId;
+    const ct = lang.for(custChat);
     const tell = async (text) => {
       try {
-        const id = await this.transport.sendToChat(req.chatId, text);
-        this.recordOutgoing(req.chatId, id, text);
+        const id = await this.transport.sendToChat(custChat, text);
+        this.recordOutgoing(custChat, id, text);
       } catch (e) {
         store.log(this.key, `${req.id}: could not tell the customer: ${String((e && e.message) || e).slice(0, 80)}`);
       }
@@ -8207,7 +8346,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     if (!decision.yes) {
       req.status = 'waiting';
       payments.save(req);
-      approvalLog.record({ kind: 'payment', id: req.id, event: 'rejected', by: who, customer: req.customer, detail: 'payment not received' });
+      approvalLog.record({ kind: 'payment', id: req.id, event: 'rejected', by: who, customer: req.customer, detail: 'payment not received', ocrAmount: req.ocr ? req.ocr.amount : null, dueAfter: req.due });
       await tell(
         ct(
           req.due != null
@@ -8227,7 +8366,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     require('./../core/customers').forget(req.phone);
     const now = await payments.dueOf({ name: req.customer, buyerId: req.buyerId }).catch(() => null);
     const left = now ? now.due : null;
-    approvalLog.record({ kind: 'payment', id: req.id, event: 'approved', by: who, customer: req.customer, detail: `received ${decision.amount ? payments.money(decision.amount) : '(amount not given)'}; portal due now ${left === null ? 'unknown' : payments.money(left)}`, amount: decision.amount || null });
+    approvalLog.record({ kind: 'payment', id: req.id, event: 'approved', by: who, customer: req.customer, detail: `received ${decision.amount ? payments.money(decision.amount) : '(amount not given)'}; portal due now ${left === null ? 'unknown' : payments.money(left)}`, amount: decision.amount || null, ocrAmount: req.ocr ? req.ocr.amount : null, dueAfter: left != null && decision.amount && left >= req.due - 0.5 ? Math.max(0, Math.round((left - decision.amount) * 100) / 100) : left });
 
     if (left === null) {
       payments.save(req);
@@ -8238,10 +8377,12 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     if (!payments.settled(left) && decision.amount && left >= req.due - 0.5) {
       req.status = 'checking';
       payments.save(req);
+      // WHAT IS STILL DUE AFTER IT (founder, 31 Oct): the portal's due less this payment.
+      const after = Math.max(0, Math.round((left - decision.amount) * 100) / 100);
       await tell(
         ct(
-          `${payments.money(decision.amount)} received, thank you — your account is being updated. You will hear as soon as it is done.`,
-          `${payments.money(decision.amount)} mil gaya, shukriya — aapka account update ho raha hai. Hote hi bata denge.`,
+          `${payments.money(decision.amount)} received, thank you — your account is being updated. ${payments.settled(after) ? 'After it, nothing is due.' : `After it, ${payments.money(after)} is still due.`}`,
+          `${payments.money(decision.amount)} mil gaya, shukriya — aapka account update ho raha hai. ${payments.settled(after) ? 'Iske baad kuch baaki nahi.' : `Iske baad ${payments.money(after)} baaki hai.`}`,
         ),
       );
       return reply(

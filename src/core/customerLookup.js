@@ -226,7 +226,10 @@ async function ordersFor(row, t) {
   const portal = require('../integrations/dealerPortal');
   let rows = [];
   try {
-    rows = await portal.recentOrders(row.name, { limit: 8 });
+    // NEWEST BY DATE (31 Oct, live): the portal lists by its own id, and its
+    // ids mix formats (318600001, 92900001 … 3162), so the 30 Oct order 3162
+    // fell outside the first eight and the Mahindra bill was never listed.
+    rows = await portal.recentOrders(row.name, { limit: 30 });
   } catch (e) {
     store.log('sales', 'orders lookup failed for ' + row.name + ': ' + String((e && e.message) || e).slice(0, 120));
     return t("I can't open the order list right now - one more time in a minute?", 'Order list abhi khul nahi rahi - ek minute mein phir poochhiye?');
@@ -234,7 +237,7 @@ async function ordersFor(row, t) {
   // buyer_search matches on the name, so keep only the account that was
   // picked: "Kalra" also brings Kalra Car Decor's orders.
   const mine = rows.filter((o) => same(o.customer_name, row.name) || same(o.buyer_name, row.name));
-  const list = (mine.length ? mine : rows).slice(0, 5);
+  const list = [...(mine.length ? mine : rows)].sort((a, b) => String(b.order_date || '').localeCompare(String(a.order_date || ''))).slice(0, 5);
   // NOT ON THE PORTAL YET (founder, 7 Oct): held for payment, waiting for an
   // OK, a cart — nobody remembers ORD-1083, so they are shown here in full.
   const orderMap = require('./orderMap');
@@ -280,7 +283,10 @@ async function ordersPlain(row, t) {
   const portal = require('../integrations/dealerPortal');
   let rows = [];
   try {
-    rows = await portal.recentOrders(row.name, { limit: 8 });
+    // NEWEST BY DATE (31 Oct, live): the portal lists by its own id, and its
+    // ids mix formats (318600001, 92900001 … 3162), so the 30 Oct order 3162
+    // fell outside the first eight and the Mahindra bill was never listed.
+    rows = await portal.recentOrders(row.name, { limit: 30 });
   } catch (e) {
     store.log('sales', 'orders lookup failed for ' + row.name + ': ' + String((e && e.message) || e).slice(0, 120));
     return t('I cannot see your orders just now — please ask again in a minute.', 'Abhi aapke order nahi dikh rahe — ek minute baad phir poochhiye.');
@@ -784,17 +790,45 @@ function stageOf(o) {
   return { stage: words[s.stage] || s.stage, ...(s.on ? { on: s.on } : {}), ...(s.invoiceNo ? { invoiceNo: s.invoiceNo } : {}), ...(reach ? { whenItReaches: reach } : {}), ...(tookDays != null ? { dispatchedInDays: tookDays } : {}) };
 }
 
+// WHAT IS IN AN ORDER, part by part (31 Oct, live, Lalit Gaur: "VW ka part
+// agaya?" — the orders carried only a count of items, so the latest bill, a
+// Mahindra one, was said to be the VW order's). Up to 12 parts, by number and
+// the portal's name, which carries the car ("BRAKE PAD | MAHINDRA SCORPIO").
+// `names`: the catalogue's names (partNames), for lines the portal left unnamed.
+function partsOf(o, names = new Map()) {
+  const orderMap = require('./orderMap');
+  const norm = require('./parts/parse').normPartNo;
+  const lines = Array.isArray(o && o.lines) ? o.lines : [];
+  const out = lines.slice(0, 12).map((l) => {
+    const nm = orderMap.cleanName({ name: l.part_name || l.name || names.get(norm(l.part_no)) });
+    return `${l.part_no}${nm ? ' — ' + nm : ''} x${Number(l.final_quantity) || Number(l.quantity) || Number(l.requested_qty) || ''}`;
+  });
+  if (lines.length > 12) out.push(`… ${lines.length - 12} more`);
+  return out.length ? out : null;
+}
+// The catalogue names of every part on these orders, in one query.
+async function partNames(orders) {
+  const nos = [];
+  for (const o of orders || []) for (const l of (o && Array.isArray(o.lines) ? o.lines : []).slice(0, 12)) if (!(l.part_name || l.name) && l.part_no) nos.push(l.part_no);
+  if (!nos.length) return new Map();
+  return require('./parts').namesOf(nos).catch(() => new Map());
+}
+
 async function orderListFacts(row) {
   const portal = require('../integrations/dealerPortal');
   let rows = [];
   try {
-    rows = await portal.recentOrders(row.name, { limit: 8 });
+    // NEWEST BY DATE (31 Oct, live): the portal lists by its own id, and its
+    // ids mix formats (318600001, 92900001 … 3162), so the 30 Oct order 3162
+    // fell outside the first eight and the Mahindra bill was never listed.
+    rows = await portal.recentOrders(row.name, { limit: 30 });
   } catch (e) {
     store.log('sales', 'orders lookup failed for ' + row.name + ': ' + String((e && e.message) || e).slice(0, 120));
     return { error: 'the portal did not answer' };
   }
   const mine = rows.filter((o) => same(o.customer_name, row.name) || same(o.buyer_name, row.name));
-  const list = (mine.length ? mine : rows).slice(0, 5);
+  const list = [...(mine.length ? mine : rows)].sort((a, b) => String(b.order_date || '').localeCompare(String(a.order_date || ''))).slice(0, 5);
+  const names = await partNames(list);
   return {
     customer: row.name,
     orders: list.map((o) => ({
@@ -802,6 +836,7 @@ async function orderListFacts(row) {
       salesOrder: o.odoo_so_name || null,
       date: day(o.order_date) || null,
       items: Array.isArray(o.lines) ? o.lines.length : null,
+      parts: partsOf(o, names),
       ...stageOf(o),
     })),
   };
@@ -825,6 +860,7 @@ async function trackFacts(orderId) {
   }
   const o = tr && Array.isArray(tr.orders) ? tr.orders.find((x) => String(x.order_id) === String(orderId)) || tr.orders[0] : null;
   if (!o && !disp) return { orderId, error: 'the portal did not answer' };
+  const names = await partNames(o ? [o] : []);
   const stage = (disp && disp.tracker_status) || (o && o.tracker_status) || (o && o.status) || null;
   return {
     orderId,
@@ -842,6 +878,7 @@ async function trackFacts(orderId) {
         : 'not yet'
       : null,
     items: (o && o.line_count) || null,
+    parts: partsOf(o, names),
     totalQty: (o && o.total_qty) || null,
     // The order's own total on the portal — theirs, and repeatable as given.
     total: o && Number(o.total_amount) ? '₹' + money(o.total_amount) : null,
@@ -916,13 +953,16 @@ async function billedFor(row, t) {
   const portal = require('../integrations/dealerPortal');
   let rows = [];
   try {
-    rows = await portal.recentOrders(row.name, { limit: 8 });
+    // NEWEST BY DATE (31 Oct, live): the portal lists by its own id, and its
+    // ids mix formats (318600001, 92900001 … 3162), so the 30 Oct order 3162
+    // fell outside the first eight and the Mahindra bill was never listed.
+    rows = await portal.recentOrders(row.name, { limit: 30 });
   } catch (e) {
     store.log('sales', 'billing lookup failed for ' + row.name + ': ' + String((e && e.message) || e).slice(0, 110));
     return t("I can't open the order list right now.", 'Order list abhi khul nahi rahi.');
   }
   const mine = rows.filter((o) => same(o.customer_name, row.name) || same(o.buyer_name, row.name));
-  const list = (mine.length ? mine : rows).slice(0, 5);
+  const list = [...(mine.length ? mine : rows)].sort((a, b) => String(b.order_date || '').localeCompare(String(a.order_date || ''))).slice(0, 5);
   if (!list.length) return t('Nothing on your account yet.', 'Aapke naam pe abhi koi order nahi hai.');
   const lines = list.map((o) => {
     const billed = o.invoice_no

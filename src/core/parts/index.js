@@ -413,6 +413,17 @@ async function exactNumbers(texts) {
   return new Map(((r && r.rows) || []).map((x) => [x.norm_part_no, x.part_no]));
 }
 
+// The catalogue's NAME for each part number -> Map(normalised number -> name).
+// The portal's order lines carry no names, and a bare "0102EZ101350NA" does
+// not say it is a Mahindra Scorpio N hood (31 Oct, live).
+async function namesOf(partNos) {
+  if (!enabled()) return new Map();
+  const want = [...new Set((partNos || []).map((x) => parse.normPartNo(x)).filter((x) => x.length >= 4))].slice(0, 200);
+  if (!want.length) return new Map();
+  const r = await db.query('SELECT norm_part_no, name FROM bot_parts WHERE active AND norm_part_no = ANY($1)', [want], null);
+  return new Map(((r && r.rows) || []).filter((x) => x.name).map((x) => [x.norm_part_no, x.name]));
+}
+
 async function containing(fragment, limit = 400) {
   if (!enabled()) return null;
   const want = parse.normPartNo(fragment);
@@ -527,6 +538,7 @@ module.exports = {
   nearNumbers,
   containing,
   exactNumbers,
+  namesOf,
   _resetTrigram: () => {
     trgm = null;
   },

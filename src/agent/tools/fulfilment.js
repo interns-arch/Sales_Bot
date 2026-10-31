@@ -88,7 +88,8 @@ const orderStatus = tool(
     name: 'order_status',
     description:
       'Where an order has got to, read LIVE from the portal — delivered, dispatched, packed, picking, cancelled. Call it every time they ask; never repeat a status from earlier in the chat. "Kab tak aayega / kitna time lagega": answer from whenItReaches (the portal transit days, and that a message comes on dispatch) — never a delivery time the tool did not give. Give the order number when the customer names one; leave it out to list their recent orders so they can say which one they mean. ' +
-      'Returns the FACTS (stage, dates, bill number, transporter, proof of delivery); you write the reply from them. Never invent a delivery date.',
+      'Returns the FACTS (stage, dates, bill number, transporter, proof of delivery, and each order\'s parts); you write the reply from them. Never invent a delivery date. ' +
+      'A QUESTION ABOUT ONE CAR, BRAND OR PART ("VW ka part aaya?", "Mahindra wala bill"): answer about the order whose parts are that one — read each order\'s parts (their names carry the car) — never simply the latest. Never say an order or a bill is for a car or brand unless its parts show it; when none of the orders shows it, say you cannot find an order with it and ask which order or part they mean. Asked "ye X ka bill hai?": check the parts and answer truthfully, yes or no.',
     schema: z.object({ orderId: z.string().optional().describe('the order number the customer named, if any') }),
   },
 );

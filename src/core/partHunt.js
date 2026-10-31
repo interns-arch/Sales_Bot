@@ -627,6 +627,13 @@ async function hunt({ chatId, phrase, vehicle, customer, ours = ourSources, webS
     rounds.push({ round: rounds.length + 1, source: 'related parts on the portal', confidence: rel.length ? 'medium' : 'none', found: rel.length, ms: Date.now() - t });
     return rel.length ? finish('options', rel) : finish('nothing');
   };
+  // Options that the car's maker, the model code or the number written all
+  // ruled out (31 Oct, live: "dzire side mirror bracket" had one option, for
+  // another maker, and ended as "nothing"): the related parts are tried.
+  const optionsOr = async (cands) => {
+    const r = finish('options', cands);
+    return r.status === 'nothing' ? relatedOrNothing() : r;
+  };
 
   // The same search done in the last hours, in any chat: the same answer.
   const before = shared.get(sharedKey);
@@ -721,8 +728,8 @@ async function hunt({ chatId, phrase, vehicle, customer, ours = ourSources, webS
     rounds.push({ round: rounds.length + 1, source: 'our catalogue', confidence: r1b.confidence, found: r1b.candidates.length, ms: Date.now() - t1 });
     if (r1b.confidence === 'not_carried') return finish('not_carried');
     if (r1b.confidence === 'high') return finish('found', r1b.candidates);
-    if (r1b.confidence === 'medium') return finish('options', r1b.candidates);
-    if ((r1b.close || []).length) return finish('options', r1b.close);
+    if (r1b.confidence === 'medium') return optionsOr(r1b.candidates);
+    if ((r1b.close || []).length) return optionsOr(r1b.close);
     return relatedOrNothing();
   }
 
@@ -737,7 +744,7 @@ async function hunt({ chatId, phrase, vehicle, customer, ours = ourSources, webS
   // A part number that was not ours exactly: the portal's near numbers are
   // the fallback when the web has nothing better.
   const close = r1.close || [];
-  const fallback = () => (close.length ? finish('options', close) : relatedOrNothing());
+  const fallback = () => (close.length ? optionsOr(close) : relatedOrNothing());
 
   // We could not understand it ourselves: the web is enabled.
   if (!search) {

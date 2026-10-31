@@ -379,17 +379,28 @@ function fits(asked, row) {
 // the size — and once more in the catalogue's own words — and every row that
 // names that product is shown to choose from. Nothing that names a product
 // ("car part"): still nothing, and a person is asked.
-async function relatedOnPortal(phrase) {
+// THE CAR FIRST, and never another maker's part (31 Oct, live: "dzire side
+// mirror bracket" — the portal has mirror brackets only for Hyundai cars, and
+// ten of them filled the list before the Dzire's own mirrors were looked at).
+async function relatedOnPortal(phrase, vehicle) {
   const mine = productWords(phrase);
   if (!mine.length) return [];
   const availability = require('./availability');
   const words = require('./partWords');
-  const asks = [...new Set([mine.join(' '), words.inCatalogueWords(mine.join(' ')), ...(mine.length > 1 ? [mine.slice(0, 2).join(' ')] : [])].map((q) => String(q || '').trim()).filter(Boolean))];
+  const makerOf = require('../agent/tools/web')._internals.makerOf;
+  const wanted = makerOf(phrase) || makerOf(vehicle || '');
+  // The car's model as they wrote it ("dzire"), else its maker.
+  const carWords = String(phrase + ' ' + (vehicle || '')).toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2 && makerOf(w));
+  const car = carWords.find((w) => !/^(maruti|suzuki|hyundai|tata|mahindra|kia|toyota|honda|renault|ford|volkswagen|skoda|nissan)$/.test(w)) || carWords[0] || '';
+  const plain = [mine.join(' '), words.inCatalogueWords(mine.join(' ')), ...(mine.length > 1 ? [mine.slice(0, 2).join(' ')] : [])];
+  const withCar = car ? [car + ' ' + mine.join(' '), ...mine.map((w) => car + ' ' + w)] : [];
+  const asks = [...new Set([...withCar, ...plain].map((q) => String(q || '').trim()).filter(Boolean))];
   const out = [];
   for (const q of asks) {
     const r = await availability.byName(q).catch(() => null);
     for (const row of (r && r.top) || []) {
       if (!row.partNo || out.some((x) => normNo(x.partNo) === normNo(row.partNo))) continue;
+      if (otherMaker(wanted, row)) continue;
       if (namesTheProduct(phrase, row)) out.push({ partNo: row.partNo, name: row.name || null, how: 'a related part on the portal' });
     }
     if (out.length >= OPTIONS_MAX) break;
@@ -623,7 +634,7 @@ async function hunt({ chatId, phrase, vehicle, customer, ours = ourSources, webS
     // A part number they typed is not "related" to another product's rows.
     if (isNumberQuery(asked)) return finish('nothing');
     const t = Date.now();
-    const rel = await relatedOnPortal(asked).catch(() => []);
+    const rel = await relatedOnPortal(asked, vehicle).catch(() => []);
     rounds.push({ round: rounds.length + 1, source: 'related parts on the portal', confidence: rel.length ? 'medium' : 'none', found: rel.length, ms: Date.now() - t });
     return rel.length ? finish('options', rel) : finish('nothing');
   };

@@ -7901,7 +7901,7 @@ async function main() {
     // from the web, our own catalogue places it ----
     const w1 = webSays([]);
     const h1 = await ph84.hunt({ chatId: 'sim-919000000841', phrase: 'cabin filter brezza', ours: async () => ({ confidence: 'high', candidates: [{ partNo: '95860M55T00', name: 'Cabin Filter', how: 'portal catalogue' }] }), webSearch: w1, sleep: sleep84 });
-    check('a part asked by name goes to the web first; with nothing there, our own catalogue places it', h1.status === 'found' && w1.asked.length === 1 && h1.rounds[0].source === 'web' && h1.rounds[h1.rounds.length - 1].source === 'our catalogue', JSON.stringify(h1.rounds));
+    check('a part asked by name goes to the web first — the open web, then Boodmo; with nothing there, our own catalogue places it', h1.status === 'found' && w1.asked.length === 2 && /boodmo/i.test(w1.asked[1]) && h1.rounds[0].source === 'web' && h1.rounds[h1.rounds.length - 1].source === 'our catalogue', JSON.stringify(h1.rounds));
 
     // ---- ours cannot understand it: the web, its number confirmed on the portal ----
     waits.length = 0;
@@ -7910,19 +7910,40 @@ async function main() {
     check('a part asked by name: the web finds the number, the portal has it and its name matches ("AC jaali" is the Cabin Filter) — shown', h2.status === 'found' && h2.candidates[0].partNo === '95860M55T00' && h2.rounds.length === 1 && w2.asked.length === 1, JSON.stringify(h2));
     check('...with no wait before the first web search', JSON.stringify(waits) === '[]', JSON.stringify(waits));
 
-    // ---- the first web search has nothing at all: the rest is skipped ----
+    // ---- the first web search has nothing at all: Boodmo is still asked
+    // (founder, 31 Oct), and then the rest is skipped ----
     waits.length = 0;
     const w3 = webSays(['I could not find anything about this.', 'should never be asked']);
     const h3 = await ph84.hunt({ chatId: 'sim-919000000843', phrase: 'woh gol wala purza', ours: nothingOurs, webSearch: w3, sleep: sleep84 });
-    check('a web round with no lead at all skips the further searches', h3.status === 'nothing' && w3.asked.length === 1 && h3.rounds.length === 2, JSON.stringify(h3.rounds));
+    check('a web round with no lead at all still asks Boodmo, then skips the further searches', h3.status === 'nothing' && w3.asked.length === 2 && /boodmo/i.test(w3.asked[1]) && h3.rounds.filter((r) => r.source === 'web').length === 2, JSON.stringify(h3.rounds));
 
     // ---- leads the portal does not know: one more round, then stop — three at most ----
     waits.length = 0;
     const w4 = webSays(['Try 12345X99Z01.', 'Also seen as 12345X99Z02.', 'a fourth round must never happen']);
     const h4 = await ph84.hunt({ chatId: 'sim-919000000844', phrase: 'some rare bracket', ours: nothingOurs, webSearch: w4, sleep: sleep84 });
-    check('weak leads earn one more round, never more than three in all', h4.status === 'nothing' && h4.rounds.length === 3 && w4.asked.length === 2 && w4.asked[0] !== w4.asked[1], JSON.stringify(h4.rounds));
+    check('weak leads earn one more round, never more than three in all', h4.status === 'nothing' && h4.rounds.filter((r) => r.source === 'web').length === 2 && w4.asked.length === 2 && w4.asked[0] !== w4.asked[1], JSON.stringify(h4.rounds));
     check('...with a wait before the second', JSON.stringify(waits) === '[1000]', JSON.stringify(waits));
     check('...and the web leads kept for the expert', h4.webCandidates.includes('12345X99Z01') && h4.webCandidates.includes('12345X99Z02'), JSON.stringify(h4.webCandidates));
+
+    // ---- nothing from the web or our catalogue: the portal's RELATED parts
+    // are shown, every one (founder, 31 Oct: "never show not found on dealer
+    // portal or nothing related match found") ----
+    {
+      const av84 = require('../src/core/availability');
+      const byNameWas84 = av84.byName;
+      const rows84 = Array.from({ length: 12 }, (_, k) => ({ partNo: 'BRK' + String(k).padStart(3, '0'), name: 'SIDE MIRROR BRACKET ' + k }));
+      av84.byName = async (q) => (/bracket/i.test(q) ? { total: rows84.length, top: [...rows84, { partNo: 'HRN001', name: 'HORN 12V' }] } : { total: 0, top: [] });
+      try {
+        const w5 = webSays([]);
+        const h5 = await ph84.hunt({ chatId: 'sim-919000000845', phrase: 'side mirror bracket xyz-model', ours: async () => ({ confidence: 'none', candidates: [], close: [] }), webSearch: w5, sleep: sleep84 });
+        check('nothing from the web or our catalogue: the related parts on the portal are offered, not "nothing"', h5.status === 'options' && h5.candidates.every((c) => /^BRK/.test(c.partNo)) && h5.rounds.some((r) => /related/.test(r.source)), JSON.stringify(h5).slice(0, 300));
+        check('...all of them up to ten, not five', h5.candidates.length === ph84.OPTIONS_MAX && ph84.OPTIONS_MAX === 10, String(h5.candidates.length));
+        const h6 = await ph84.hunt({ chatId: 'sim-919000000846', phrase: '12345X99Z77', ours: async () => ({ confidence: 'none', candidates: [], close: [] }), webSearch: webSays([]), sleep: sleep84 });
+        check('...but a part number they typed is never "related" to other products', h6.status === 'nothing', JSON.stringify(h6.candidates));
+      } finally {
+        av84.byName = byNameWas84;
+      }
+    }
 
     // ---- the gate: the expert is the last step ----
     check('no search yet: the expert is held back — search first', !ph84.mayEscalate('sim-919000000849').ok && /find_part/.test(ph84.mayEscalate('sim-919000000849').why));

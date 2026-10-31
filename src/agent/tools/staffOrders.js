@@ -370,7 +370,7 @@ const partDetails = tool(
     return JSON.stringify({
       show: (picked ? '✅ ' : '') + partCard.render(known, require('../../core/lang').for(c.chatId), { staff: true }),
       showRule: 'Reply by pasting "show" exactly as it is — every line, nothing reworded, dropped or added.',
-      ...(notFound.length ? { notFound, notFoundNote: 'Not on the portal as typed: search them with find_parts (the usual way — taught answers, similar numbers, then Prateek Sir); say so in one line after "show".' } : {}),
+      ...(notFound.length ? { notFound, notFoundNote: 'Not on the portal as typed: search EVERY one of them with find_parts in this same turn (taught answers, similar numbers, the web and Boodmo, then Prateek Sir) and show what it finds after "show". A line still not settled is "note kar liya — confirm karke batata hoon", never "not found".' } : {}),
       ...(askQty ? { askQuantity: 'They did not say how many: the stock shown is the whole count. End with ONE line asking how many pieces ("Kitne piece chahiye?"); add nothing until they say. Then add_to_order with that quantity (or part_details again with it, with no customer chosen).' } : {}),
       ...(customer
         ? { customer: customer.name, note: 'Priced for this customer. To order them: add_to_order.' }

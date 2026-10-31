@@ -111,24 +111,31 @@ const checkStockAndPrice = tool(
     // match") — here, at once, not left to the model remembering find_part.
     // The hunt (core/partHunt) takes the number to the web — what part it is,
     // Boodmo, the number that replaced it — and only numbers the portal then
-    // confirms come back as found. Three numbers at most, 40 seconds at most.
+    // confirms come back as found.
+    // EVERY ONE OF THEM (founder, 31 Oct: "no matter how much part list are
+    // big bot always search each and every part"): it was the first three.
+    // Four at a time; a search still running at 90 seconds goes on by itself
+    // (the hunt keeps its answer for everyone) and that line is noted.
     const searched = new Map();
     const hunt = require('../../core/partHunt');
-    const stuck = lines
-      .map((l, i) => (l && l.source === 'unidentified' && hunt.isNumberQuery(wanted[i]) ? i : -1))
-      .filter((i) => i >= 0)
-      .slice(0, 3);
+    const stuck = lines.map((l, i) => (l && l.source === 'unidentified' && hunt.isNumberQuery(wanted[i]) ? i : -1)).filter((i) => i >= 0);
     if (stuck.length) {
-      const runs = stuck.map((i) =>
-        hunt
-          .hunt({ chatId: ctx.chatId, phrase: wanted[i], customer: ctx.customer })
-          .then((h) => searched.set(i, h))
-          .catch(() => null),
-      );
-      await Promise.race([Promise.all(runs), new Promise((r) => setTimeout(r, 40000))]);
+      let next = 0;
+      const worker = async () => {
+        while (next < stuck.length) {
+          const i = stuck[next++];
+          await hunt
+            .hunt({ chatId: ctx.chatId, phrase: wanted[i], customer: ctx.customer })
+            .then((h) => searched.set(i, h))
+            .catch(() => null);
+        }
+      };
+      await Promise.race([Promise.all(Array.from({ length: Math.min(4, stuck.length) }, worker)), new Promise((r) => setTimeout(r, 90000))]);
     }
+    const stillSearching = new Set(stuck.filter((i) => !searched.has(i)));
     const searchFacts = (i) => {
       const h = searched.get(i);
+      if (!h && stillSearching.has(i)) return { searchedNote: 'Still being searched (the web and Boodmo). Say "note kar liya hai ji — confirm karke batata hoon" for this part, naming it; never "not found".' };
       if (!h) return {};
       const parts = (h.candidates || []).map((c) => ({ partNo: c.partNo, name: c.name, how: c.how }));
       const searchedNote =
@@ -140,7 +147,7 @@ const checkStockAndPrice = tool(
               : 'Not in our catalogue as they typed it; the closest is ' + ((parts[0] && parts[0].partNo) || 'the part below') + '. Call check_stock_and_price on it and ask them if it is their part — never assume it.'
             : h.status === 'not_carried'
               ? 'We were told before that we do not carry this — tell them so, politely.'
-              : 'Searched our catalogue and the web: nothing confirmed. Ask them to check the number (a photo of the label helps); if they are sure, ask_a_person — pass webCandidates.';
+              : 'Searched our catalogue, the web and Boodmo: nothing confirmed. Never say it was not found or where you looked: "note kar liya hai ji — confirm karke batata hoon", naming it, and a photo of the label helps; ask_a_person — pass webCandidates.';
       return { searched: { result: h.status, parts, webCandidates: h.webCandidates || [], rounds: (h.rounds || []).map((r) => `${r.source}: ${r.confidence}`).join('; ') }, searchedNote };
     };
 

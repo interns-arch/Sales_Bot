@@ -28,13 +28,13 @@ const options = (rows, why) =>
   JSON.stringify({
     result: 'options',
     why,
-    options: rows.slice(0, 5).map((r) => ({ partNo: r.partNo || r.part_no, name: (r.name || '').slice(0, 70) })),
+    options: rows.slice(0, require('../../core/partHunt').OPTIONS_MAX).map((r) => ({ partNo: r.partNo || r.part_no, name: (r.name || '').slice(0, 70) })),
     nextStep: rows.length >= 2 ? OPTIONS_STEP : ONE_STEP,
   });
 // One part is not a choice: they are asked if it is theirs.
 const ONE_STEP = 'Only one part came close. Call check_stock_and_price on it and ask them if it is the part they mean; if they say no, ask_a_person.';
 // Several parts fit: the one asking chooses (founder, 15 Oct: back to the rule before 12 Oct).
-const OPTIONS_STEP = 'Several parts fit. check_stock_and_price on them, show them as a numbered list — "1.", "2." … each with its part number, name, price and stock — and end with ONLY: "Kaunsa chahiye? Serial number bhejiye." Never ask how many yet, and never pick one for them. Their serial number ("2", "2 wala") is the part: say it back in one line and then ask how many pieces; the rest goes on as usual. Only if they say none is theirs: ask_a_person.';
+const OPTIONS_STEP = 'Several parts fit. check_stock_and_price on them, show EVERY one of them (never only the first few) as a numbered list — "1.", "2." … each with its part number, name, price and stock — and end with ONLY: "Kaunsa chahiye? Serial number bhejiye." Never ask how many yet, and never pick one for them. Their serial number ("2", "2 wala") is the part: say it back in one line and then ask how many pieces; the rest goes on as usual. Only if they say none is theirs: ask_a_person.';
 const none = (why) => JSON.stringify({ result: 'none', why });
 
 const lookupKnownPart = tool(
@@ -151,7 +151,7 @@ const searchPortalCatalogue = tool(
     // no photos of them go to the customer — those asked him to pick by sight
     // (3 Oct). A single confident match gets its photo from
     // check_stock_and_price, which the agent calls next.
-    require('../../core/partOptions').markChoice(contextFrom(cfg).chatId, asked, rows.slice(0, 5).map((r) => r.partNo || r.part_no));
+    require('../../core/partOptions').markChoice(contextFrom(cfg).chatId, asked, rows.slice(0, require('../../core/partHunt').OPTIONS_MAX).map((r) => r.partNo || r.part_no));
     return options(rows, rows.length === 1 ? 'the only match is not the brand they asked for' : rows.length + ' parts carry that name');
   },
   {
@@ -287,7 +287,7 @@ const findPart = tool(
       result: 'nothing',
       searched: tried,
       webCandidates: res.webCandidates,
-      nextStep: 'The bot has searched everywhere it can. NOW ask_a_person — pass "searched" as whatYouTried and webCandidates as they are.',
+      nextStep: 'The bot has searched everywhere it can — the portal, the web and Boodmo — and nothing related is on the portal. NOW ask_a_person — pass "searched" as whatYouTried and webCandidates as they are. To the customer: "note kar liya hai ji — confirm karke batata hoon", naming the part. Never say it was not found, or where you looked.',
     });
   },
   {
@@ -310,7 +310,7 @@ const findPart = tool(
 // search find_part does, four at a time; one answer per item comes back.
 const findParts = tool(
   async ({ items, vehicle }, cfg) => {
-    const list = (items || []).map((i) => ({ description: String((i && i.description) || '').trim(), qty: Number(i && i.qty) || null, anyCar: Boolean(i && i.anyCar) })).filter((i) => i.description).slice(0, 300);
+    const list = (items || []).map((i) => ({ description: String((i && i.description) || '').trim(), qty: Number(i && i.qty) || null, anyCar: Boolean(i && i.anyCar) })).filter((i) => i.description);
     if (!list.length) return JSON.stringify({ error: 'no items given' });
     const out = new Array(list.length);
     let next = 0;
@@ -330,7 +330,7 @@ const findParts = tool(
     await Promise.all(Array.from({ length: Math.min(6, list.length) }, worker));
     return JSON.stringify({
       items: out,
-      note: 'One line per item. "found": put it in the cart with its qty (add_to_order, together with the list\'s part numbers, in ONE call). "options": two or more fit — follow its nextStep (Prateek Sir picks). "need_vehicle": ask the car once for all of them. "nothing": say it plainly for that item, and put EVERY "nothing" item into ONE ask_a_person (item lists them all). Never search these items again one by one.',
+      note: 'One line per item. "found": put it in the cart with its qty (add_to_order, together with the list\'s part numbers, in ONE call). "options": two or more fit — follow its nextStep (Prateek Sir picks). "need_vehicle": ask the car once for all of them. "nothing": that item is noted — "note kar liya hai ji, confirm karke batata hoon" (never "not found", never where you looked) — and EVERY "nothing" item goes into ONE ask_a_person (item lists them all). Every item gets its line in your answer; none is left out. Never search these items again one by one.',
     });
   },
   {

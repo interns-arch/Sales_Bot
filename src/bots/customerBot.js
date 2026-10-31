@@ -10245,11 +10245,11 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     //     with a part ("79M water"), a number a character or two off
     //     ("83402M69R00" -> 83402M69R10), the web.
     // Only a number the portal knows is used. One -> it is that line; several
-    // -> they choose. Up to 12 lines, 4 at a time, 45 s each at most.
+    // -> they choose. Every line, 4 at a time, 45 s each at most.
     const askedAs = (i) => (lines[i] && (lines[i].requested || lines[i].item)) || '';
     // "76G-Disc", "79M-Water": a model code joined to the part's name.
     const spaced = (x) => String(x || '').replace(/\b([A-Za-z0-9]{2,6})-([A-Za-z]{3,})\b/g, '$1 $2').trim();
-    const lost = resolved.map((l, i) => ({ l, i })).filter(({ l, i }) => l && l.source === 'unidentified' && spaced(askedAs(i)).length >= 3).slice(0, 12);
+    const lost = resolved.map((l, i) => ({ l, i })).filter(({ l, i }) => l && l.source === 'unidentified' && spaced(askedAs(i)).length >= 3); // every line, not the first 12 (founder, 31 Oct: "always search each and every part")
     const within = (p) => Promise.race([p, new Promise((r) => setTimeout(() => r(null), 45000))]);
     for (let k = 0; k < lost.length; k += 4) {
       await Promise.all(
@@ -10279,7 +10279,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
               }
             }
           } else {
-            choices.push({ asked: askedAs(i), total: got.candidates.length, top: got.candidates.slice(0, 6).map((c) => ({ partNo: c.partNo, name: c.name })), qty: l.qty, ref: l.ref, key: l.key });
+            choices.push({ asked: askedAs(i), total: got.candidates.length, top: got.candidates.slice(0, require('../core/partHunt').OPTIONS_MAX).map((c) => ({ partNo: c.partNo, name: c.name })), qty: l.qty, ref: l.ref, key: l.key });
             resolved[i] = null;
           }
         }),

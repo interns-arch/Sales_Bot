@@ -45,7 +45,7 @@ function listLine(l, i) {
   const eta = config.onOrderEtaDays;
   const stock =
     l.source === 'unidentified' || l.source === 'unknown'
-      ? 'not recognised by the portal'
+      ? '📝 note kar liya — confirm ho raha hai'
       : have >= q
         ? `✅ in stock (${q})`
         : have > 0
@@ -309,6 +309,7 @@ async function run(bot, job) {
     const unknown = ((order && order.lines) || []).filter((l) => l.source === 'unidentified');
     const similar = [];
     const learnedNow = [];
+    const toHunt = [];
     for (const l of unknown) {
       const asked = l.partNo || l.item;
       // Chosen before (use_similar) or answered before: that part, no question.
@@ -319,7 +320,20 @@ async function run(bot, job) {
       }
       const near = await similarByLastDigits(asked).catch(() => null);
       if (near) similar.push({ asked, qty: Number(l.qty) || 1, ...near });
-      else unsettled.push({ item: asked, qty: Number(l.qty) || 1, options: [] });
+      else toHunt.push({ description: asked, qty: Number(l.qty) || 1 });
+    }
+    // A NUMBER THE PORTAL DOES NOT KNOW IS SEARCHED LIKE ANY OTHER PART
+    // (founder, 31 Oct: "no matter how much part list are big bot always
+    // search each and every part"): the web, Boodmo and the number that
+    // replaced it, then the portal's close numbers — before anyone is asked.
+    if (toHunt.length) {
+      const fp = JSON.parse(await require('../agent/tools/parts').findParts.invoke({ items: toHunt.map((x) => ({ description: x.description, qty: x.qty, anyCar: true })) }, cfg).catch(() => '{}'));
+      toHunt.forEach((x, k) => {
+        const it = (fp.items || [])[k] || {};
+        const parts = it.parts || [];
+        if (it.result === 'found' && parts[0]) learnedNow.push({ partNumber: parts[0].partNo, qty: x.qty });
+        else unsettled.push({ item: x.description, qty: x.qty, options: it.result === 'options' ? parts.map((p) => ({ partNo: p.partNo, name: p.name || undefined })) : [] });
+      });
     }
     job.similar = similar;
     if (unknown.length && order) {
@@ -376,7 +390,7 @@ async function run(bot, job) {
       // A customer: their choice question is already in the chat; the parts
       // not found are named in plain words (no names of our people).
       const nf = (job.notFoundAsked || []).map((x) => `• "${x}"${(job.qty || {})[x] > 1 ? ' ×' + job.qty[x] : ''}`);
-      if (nf.length) await say(bot, job.chatId, `Ye part abhi nahi mil rahe — team se confirm karke bata dete hain:\n${nf.join('\n')}\n\nBaaki sab confirm hote hi poori list yahin bhej dunga.`);
+      if (nf.length) await say(bot, job.chatId, `Ye part note kar liye hain — confirm karke batata hoon:\n${nf.join('\n')}\n\nBaaki sab confirm hote hi poori list yahin bhej dunga.`);
       job.waitingSince = Date.now();
     } else if (items.length && job.askedAgent) {
       job.waitingSince = Date.now(); // the agent's own numbered question is already in the chat

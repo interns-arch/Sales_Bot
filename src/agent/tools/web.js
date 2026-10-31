@@ -43,7 +43,7 @@ function queriesFor(phrase, vehicle) {
   if (require('../../core/partHunt').isNumberQuery(what)) {
     return [
       `"${what}" auto part number${car ? ' ' + car : ''} — which part is it, and its current OEM part number`,
-      `boodmo.com ${what} part number`,
+      `site:boodmo.com ${what} — the part on Boodmo, its name and OEM part number`,
       `${what} superseded by new part number replacement OEM India`,
     ];
   }
@@ -58,14 +58,14 @@ function queriesFor(phrase, vehicle) {
     const named = words.inCatalogueWords(base).replace(new RegExp('\\bm?' + code.slice(1) + '\\b', 'i'), '').replace(/\b(original|genuine|new)\b/gi, '').replace(/\s+/g, ' ').trim();
     return [
       `Maruti Suzuki genuine part number for ${named}, model code ${code} (the part number looks like XXXXX${code}XX)`,
-      `boodmo.com Maruti ${named} ${code} part number`,
+      `site:boodmo.com Maruti ${named} ${code} — the part on Boodmo and its OEM part number`,
       `Maruti Suzuki ${named} ${code} OEM part number India`,
     ];
   }
   const maker = makerOf(base);
   return [
     (maker ? maker + ' genuine part number for ' : 'genuine OEM part number for ') + base,
-    'boodmo.com ' + base + ' OEM part number',
+    'site:boodmo.com ' + base + ' — the part on Boodmo and its OEM part number',
     base + ' OEM part number India',
   ];
 }

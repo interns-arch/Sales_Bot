@@ -272,6 +272,9 @@ const desk = tool(
         buttonId: null,
         contextId: run.calls === 1 ? m.contextId || null : null,
         _desk: true,
+        // What the agent himself wrote this turn: a yes the desk must hear
+        // from him, not from the assistant (customerBot.answerDiscount).
+        _said: m.body || '',
         _capture: (x) => said.push(String(x || '')),
       });
     } catch (e) {

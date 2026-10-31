@@ -5827,6 +5827,9 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     const st = discountSetup.get(m.chatId);
     if (st) {
       st.lastAsked = String(text || '').slice(0, 600);
+      // Which of the agent's messages this approval question was put in
+      // (answerDiscount: a yes in that same turn is not his).
+      if (['confirm', 'confirmChange', 'bulkConfirm'].includes(st.step)) st.askedOn = String(m.id || '').split(':desk')[0];
       discountSetup.save(m.chatId, st);
     }
     if (m._capture) {
@@ -6307,11 +6310,31 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     const st = discountSetup.get(m.chatId);
     const d = st.draft;
     const money = discountSetup.money;
+    // THE AGENT'S OWN HAAN, TO A SUMMARY HE HAS SEEN (founder, 31 Oct: "bot
+    // never directly send discount approval before showing to agent and
+    // taking his haan"). 30 Oct, live, Rahul Sinha: he wrote only "CUSTOMER NE
+    // 6400 PAYMENTS KIYE HAI PURA ITEMS KA"; the staff assistant answered the
+    // whole form itself — part, rate, four skips, "hamesha" and "haan" — in
+    // one turn, and DSC-SCAR went to Arun Sir unseen. A step that sends rules
+    // for approval takes its yes from the assistant only when the question was
+    // put in an earlier message of the agent's and his own words now say yes.
+    const GATED = ['confirm', 'confirmChange', 'bulkConfirm'];
+    const turnOf = (msg) => String((msg && msg.id) || '').split(':desk')[0];
     const next = (step, text, buttons) => {
       st.step = step;
       discountSetup.save(m.chatId, st);
       return this.askDiscount(m, text, buttons, t);
     };
+    if (m._desk && !m.buttonId && GATED.includes(st.step)) {
+      const shownBefore = Boolean(st.askedOn) && st.askedOn !== turnOf(m);
+      const own = shownBefore && m._said ? await this.readDiscountYesNo({ ...m, _read: null, buttonId: null }, m._said, st.lastAsked || '', { yes: 'send it for approval', no: 'do not send it' }).catch(() => null) : null;
+      const theirs = own && own.answer;
+      if (theirs === 'no') said = m._said;
+      else if (theirs !== 'yes') {
+        store.log(this.key, `${m.chatId}: discount ${st.step} — the assistant's "${String(said).slice(0, 30)}" is not the agent's own yes (${shownBefore ? 'he wrote "' + String(m._said || '').slice(0, 40) + '"' : 'summary not shown to him yet'}) — shown, not sent`);
+        return next(st.step, st.lastAsked || t('Send this rule for approval? Yes or no.', 'Ye rule approval ke liye bhejun? Haan ya Nahi.'));
+      }
+    }
     const skipHint = t(' ("skip" if none)', ' (nahi hai to "skip")');
 
     // BULK, FROM AN EXCEL FILE (founder, 9 Oct): at the brand / part question
@@ -6919,6 +6942,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     checked.bad.sort((a, b) => (a.row || 0) - (b.row || 0));
     st.bulk = { ok: checked.ok, bad: checked.bad, by: read.by, file: m.fileName || null };
     if (checked.ok.length) st.step = 'bulkConfirm';
+    if (checked.ok.length) st.askedOn = String(m.id || '').split(':desk')[0];
     discountSetup.save(m.chatId, st);
     store.log(this.key, `${m.chatId}: bulk discount file for ${st.customer} — ${checked.ok.length} ready, ${checked.bad.length} not (read by ${read.by})`);
     const text = bulkDiscount.summaryText(st.customer, checked, t, read.by);

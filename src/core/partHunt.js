@@ -569,7 +569,37 @@ async function completeNumber({ text, vehicle, customer, webSearch = undefined, 
 // ---------------------------------------------------------------- the hunt
 
 // -> { status: 'found'|'options'|'not_carried'|'nothing'|'unverified', candidates, rounds, webCandidates }
-async function hunt({ chatId, phrase, vehicle, customer, ours = ourSources, webSearch = undefined, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+// THE SAME SEARCH AT THE SAME TIME IS DONE ONCE (founder, 31 Oct: "someone
+// else try to search about the same part bot not search for two time of same
+// part it search for one time and give answer to everyone"). A second chat
+// asking what is being searched right now waits for that search, then takes
+// its answer from the shared memory above, in a moment. The price and the
+// stock are never part of this: each chat's lines still go to the portal for
+// its own account (availability.resolve).
+const huntsRunning = new Map(); // PHRASE|CAR -> the search on its way
+async function hunt(opts = {}) {
+  // Only the real sources are shared — a test's own stubs are its own.
+  if (opts.ours || opts.webSearch !== undefined) return huntOnce(opts);
+  const asked = require('./partish').packNumber(opts.phrase) || String(opts.phrase || '').trim();
+  let vehicle = opts.vehicle;
+  if (!vehicle && opts.chatId) {
+    const car = require('./vehicle').get(opts.chatId);
+    if (car) vehicle = [require('../integrations/vahan').searchWords(car) || [car.maker, car.model].filter(Boolean).join(' '), car.year, car.fuel].filter(Boolean).join(' ');
+  }
+  const key = normNo(asked) + '|' + normNo(vehicle || '');
+  if (!normNo(asked)) return huntOnce(opts);
+  const running = huntsRunning.get(key);
+  if (running) {
+    store.log('hunt', `${opts.chatId || '-'} "${asked.slice(0, 50)}": already being searched for another chat — waiting for that answer`);
+    await running.catch(() => null);
+    return huntOnce(opts);
+  }
+  const p = huntOnce(opts).finally(() => huntsRunning.delete(key));
+  huntsRunning.set(key, p);
+  return p;
+}
+
+async function huntOnce({ chatId, phrase, vehicle, customer, ours = ourSources, webSearch = undefined, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   // "71751M67P00 - SPK" is a part number with its 5-pack, not words (partish.packNumber).
   const asked = require('./partish').packNumber(phrase) || String(phrase || '').trim();
   // THE CAR THIS CHAT IS ABOUT, when the search was not told one: from the

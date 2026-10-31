@@ -86,11 +86,100 @@ function write(entry) {
     fs.mkdirSync(path.dirname(f), { recursive: true });
     fs.appendFileSync(f, JSON.stringify(entry) + '\n');
     const size = fs.statSync(f).size;
-    // One old file is kept, so the cost on disk is bounded at about 40 MB.
-    if (size > MAX_BYTES) fs.renameSync(f, path.join(path.dirname(f), 'chats.1.jsonl'));
+    // NOTHING IS THROWN AWAY (founder, 31 Oct: "complete history of chat from
+    // day one"): the file before is gzipped into archive/ first, then this one
+    // takes its place. About 2 MB a month on disk.
+    if (size > MAX_BYTES) {
+      archive();
+      fs.renameSync(f, oldFile());
+    }
   } catch (e) {
     // A bot must never stop talking because a log line could not be written.
   }
+  toDb(entry, 'live');
+}
+
+function archive() {
+  const old = oldFile();
+  if (!fs.existsSync(old)) return;
+  const dir = path.join(config.sharedDir, 'archive');
+  fs.mkdirSync(dir, { recursive: true });
+  const name = 'chats-' + new Date().toISOString().replace(/[:.]/g, '-') + '.jsonl.gz';
+  fs.writeFileSync(path.join(dir, name), require('zlib').gzipSync(fs.readFileSync(old)));
+  fs.unlinkSync(old);
+}
+
+// EVERY MESSAGE ALSO GOES TO POSTGRES (bot_chat_messages, migrations/010):
+// the dashboard reads a chat's whole history, and the list of every chat
+// ever, from there. Batched; with the database down the file still has it,
+// and scripts/import-chat-history.js puts it in later (the same message
+// always gets the same key, so nothing goes in twice).
+const crypto = require('crypto');
+const db = () => require('./kb/db');
+let pending = [];
+let flushTimer = null;
+let tableReady = false;
+function uniqOf(e) {
+  return crypto.createHash('sha1').update([e.at, e.chatId, e.dir, e.text, e.media || '', e.keptFor || '', e.ref || ''].join('|')).digest('hex');
+}
+async function ensureTable() {
+  if (tableReady) return true;
+  const r = await db().query(
+    `CREATE TABLE IF NOT EXISTS bot_chat_messages (
+       uniq      text PRIMARY KEY,
+       at        timestamptz NOT NULL,
+       chat_key  text NOT NULL,
+       dir       text NOT NULL,
+       source    text NOT NULL DEFAULT 'live',
+       e         jsonb NOT NULL
+     );
+     CREATE INDEX IF NOT EXISTS bot_chat_messages_chat ON bot_chat_messages (chat_key, at);
+     CREATE INDEX IF NOT EXISTS bot_chat_messages_at ON bot_chat_messages (at);`,
+    undefined,
+  );
+  tableReady = Boolean(r);
+  return tableReady;
+}
+function toDb(entry, source) {
+  if (!entry || !entry.at || !db().configured()) return;
+  const key = keyOf(entry);
+  if (!key) return;
+  pending.push({ uniq: uniqOf(entry), at: entry.at, key, dir: entry.dir, source, e: entry });
+  if (!flushTimer) {
+    flushTimer = setTimeout(() => flush().catch(() => {}), 2000);
+    if (flushTimer.unref) flushTimer.unref();
+  }
+}
+async function flush() {
+  flushTimer = null;
+  const rows = pending.splice(0, 500);
+  if (!rows.length) return 0;
+  if (pending.length && !flushTimer) {
+    flushTimer = setTimeout(() => flush().catch(() => {}), 200);
+    if (flushTimer.unref) flushTimer.unref();
+  }
+  if (!(await ensureTable())) return 0;
+  const vals = [];
+  const params = [];
+  rows.forEach((r, i) => {
+    vals.push(`($${i * 6 + 1}, $${i * 6 + 2}, $${i * 6 + 3}, $${i * 6 + 4}, $${i * 6 + 5}, $${i * 6 + 6})`);
+    params.push(r.uniq, r.at, r.key, r.dir, r.source, JSON.stringify(r.e));
+  });
+  const res = await db().query(`INSERT INTO bot_chat_messages (uniq, at, chat_key, dir, source, e) VALUES ${vals.join(', ')} ON CONFLICT (uniq) DO NOTHING`, params);
+  return res ? res.rowCount : 0;
+}
+// Everything queued, now (scripts/import-chat-history.js). -> rows added.
+async function drain() {
+  let added = 0;
+  while (pending.length) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+    if (!(await ensureTable())) throw new Error('bot_chat_messages could not be reached');
+    added += await flush();
+  }
+  clearTimeout(flushTimer);
+  flushTimer = null;
+  return added;
 }
 
 function clean(s) {
@@ -265,7 +354,11 @@ function parsed(lines) {
       // a torn line, from a write that was interrupted
     }
   }
-  // A kept photo / voice note joins the message it came with (keepMedia).
+  return joined(out);
+}
+
+// A kept photo / voice note joins the message it came with (keepMedia).
+function joined(out) {
   const byId = new Map();
   for (const e of out) if (e.dir === 'in' && e.id && !e.keptFor) byId.set(e.id, e);
   return out.filter((e) => {
@@ -295,9 +388,9 @@ function keyOf(e) {
 }
 
 // One row per conversation, newest first.
-function chats({ limit = 1000 } = {}) {
+function chatRows(entries, limit) {
   const byKey = new Map();
-  for (const e of tail()) {
+  for (const e of entries) {
     const key = keyOf(e);
     if (!key || e.dir === 'note') continue; // a note is not a message in the list
     const c = byKey.get(key) || { key, phone: e.phone || '', chatId: e.chatId || '', name: '', group: false, count: 0, inCount: 0, at: e.at, last: '', lastDir: '' };
@@ -313,16 +406,64 @@ function chats({ limit = 1000 } = {}) {
   }
   return [...byKey.values()].sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, limit);
 }
-
-// One conversation, oldest first — the way a chat reads. The WHOLE log, both
-// files, not only the tail: a chat quiet for a few days lost its start.
-// Lines that cannot be about it are skipped before they are parsed.
-function messages(id, { limit = 3000 } = {}) {
-  const want = digits(id) || String(id || '');
-  const needles = [want, String(id || '')].filter(Boolean);
-  const lines = linesOf(oldFile()).concat(linesOf(file())).filter((l) => needles.some((n) => l.includes(n)));
-  const rows = parsed(lines).filter((e) => keyOf(e) === want || e.chatId === String(id) || (e.phone && e.phone === want));
-  return rows.slice(-limit);
+function chats({ limit = 1000 } = {}) {
+  return chatRows(tail(), limit);
 }
 
-module.exports = { incoming, outgoing, groupMessage, note, chats, messages, keepMedia, _file: file, _tail: tail, _mediaDir: mediaDir };
+// One conversation, oldest first — the way a chat reads. From the tail: the
+// bot reads this on every reply, so it must stay quick. The whole history is
+// historyMessages().
+function matcher(id) {
+  const want = digits(id) || String(id || '');
+  return (e) => keyOf(e) === want || e.chatId === String(id) || (e.phone && e.phone === want);
+}
+function messages(id, { limit = 400 } = {}) {
+  return tail().filter(matcher(id)).slice(-limit);
+}
+
+// THE WHOLE HISTORY, for the dashboard (founder, 31 Oct: "complete history of
+// chat from day one of all customer/agent"): from Postgres, every chat there
+// has ever been and every message in it. Without the database, the two files.
+async function historyChats({ limit = 5000 } = {}) {
+  if (db().configured() && (await ensureTable().catch(() => false))) {
+    const r = await db().query(
+      `WITH agg AS (
+         SELECT chat_key, count(*) AS n, count(*) FILTER (WHERE dir = 'in') AS nin, max(at) AS last_at,
+                bool_or(coalesce((e->>'group')::boolean, false)) AS grp,
+                (array_agg(e->>'name' ORDER BY at DESC) FILTER (WHERE coalesce(e->>'name', '') <> ''))[1] AS nm
+           FROM bot_chat_messages WHERE dir <> 'note' GROUP BY chat_key ORDER BY max(at) DESC LIMIT $1)
+       SELECT agg.*, l.e FROM agg
+         JOIN LATERAL (SELECT e FROM bot_chat_messages m WHERE m.chat_key = agg.chat_key AND m.dir <> 'note' ORDER BY m.at DESC LIMIT 1) l ON true
+        ORDER BY agg.last_at DESC`,
+      [limit],
+    );
+    if (r)
+      return r.rows.map((x) => ({
+        key: x.chat_key,
+        phone: x.e.phone || '',
+        chatId: x.e.chatId || '',
+        name: x.nm || '',
+        group: Boolean(x.grp),
+        count: Number(x.n),
+        inCount: Number(x.nin),
+        at: new Date(x.last_at).toISOString(),
+        last: x.e.kind === 'text' ? x.e.text : '[' + x.e.kind + '] ' + x.e.text,
+        lastDir: x.e.dir,
+      }));
+  }
+  return chatRows(parsed(linesOf(oldFile()).concat(linesOf(file()))), limit);
+}
+async function historyMessages(id, { limit = 5000 } = {}) {
+  const want = digits(id) || String(id || '');
+  if (db().configured() && (await ensureTable().catch(() => false))) {
+    const r = await db().query(
+      'SELECT e FROM (SELECT e, at FROM bot_chat_messages WHERE chat_key = ANY($1) ORDER BY at DESC LIMIT $2) x ORDER BY at',
+      [[...new Set([want, String(id || '')].filter(Boolean))], limit],
+    );
+    if (r) return joined(r.rows.map((x) => x.e)).filter(matcher(id));
+  }
+  const needles = [want, String(id || '')].filter(Boolean);
+  return parsed(linesOf(oldFile()).concat(linesOf(file())).filter((l) => needles.some((n) => l.includes(n)))).filter(matcher(id)).slice(-limit);
+}
+
+module.exports = { incoming, outgoing, groupMessage, note, chats, messages, historyChats, historyMessages, _uniqOf: uniqOf, _keyOf: keyOf, _toDb: toDb, _flush: flush, _drain: drain, _ensureTable: ensureTable, keepMedia, _file: file, _tail: tail, _mediaDir: mediaDir };

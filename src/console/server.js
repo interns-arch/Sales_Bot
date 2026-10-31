@@ -762,41 +762,45 @@ function start(bots) {
     return (hit && hit.name) || '';
   };
   const takeover = () => require('../core/takeover');
-  app.get('/api/chats', (req, res) => {
-    const rows = chatLog.chats({ limit: Number(req.query.limit) || 200 });
+  // EVERY CHAT THERE HAS EVER BEEN (founder, 31 Oct: "complete history of
+  // chat from day one of all customer/agent") — core/chatLog's Postgres copy.
+  app.get('/api/chats', async (req, res) => {
+    const rows = await chatLog.historyChats({ limit: Number(req.query.limit) || 5000 }).catch(() => chatLog.chats({ limit: 1000 }));
     const held = new Map(takeover().list().map((x) => [x.chat, x]));
     // CUSTOMER GROUPS (founder, 29 Oct: "add category … of group where all
     // staff and customer has"): a group linked to a customer's account, or one
     // where both our staff and someone else have written.
     const staffOf = (p) => require('../core/staffDirectory').whoIsSync(p).staff;
-    const groupKindOf = (c) => {
+    const groupKindOf = async (c) => {
       const link = require('../core/groupCustomer').get(c.chatId);
       if (link && link.name) return { groupKind: 'customer', groupCustomer: link.name };
-      const senders = chatLog.messages(c.chatId, { limit: 80 }).filter((x) => x.dir === 'in' && x.phone);
+      const senders = (await chatLog.historyMessages(c.chatId, { limit: 80 }).catch(() => [])).filter((x) => x.dir === 'in' && x.phone);
       const staff = senders.some((x) => staffOf(x.phone));
       const others = senders.some((x) => !staffOf(x.phone));
       return { groupKind: staff && others ? 'customer' : staff ? 'staff' : 'other', groupCustomer: null };
     };
+    const kinds = new Map(await Promise.all(rows.filter((c) => c.group).map(async (c) => [c.key, await groupKindOf(c)])));
     res.json({
       chats: rows.map((c) => {
         const tk = held.get(takeover().key(c.chatId || c.phone));
         if (c.group) {
-          const g = groupKindOf(c);
+          const g = kinds.get(c.key);
           return { ...c, ...g, role: g.groupKind === 'customer' ? 'customer group' : 'group', name: c.name && c.name !== 'WhatsApp group' ? c.name : 'WhatsApp group ' + String(c.chatId || '').replace(/\D/g, '').slice(-6), ...(tk ? { takeover: tk.on, pending: tk.pending.length } : {}) };
         }
         return { ...c, role: roleOf(c.phone), name: ((config.creation && config.creation.team) || {})[store.normPhone(c.phone)] || c.name || knownName(c.phone), ...(tk ? { takeover: tk.on, pending: tk.pending.length } : {}) };
       }),
     });
   });
-  app.get('/api/chats/:id', (req, res) => {
+  app.get('/api/chats/:id', async (req, res) => {
     const id = req.params.id;
+    const all = await chatLog.historyMessages(id, { limit: Number(req.query.limit) || 5000 }).catch(() => chatLog.messages(id, { limit: 400 }));
     res.json({
       id,
       role: roleOf(id),
       name: knownName(id),
       // In a group: who wrote each message, as on WhatsApp — their name, and
       // whether they are our staff or the customer.
-      messages: chatLog.messages(id, { limit: Number(req.query.limit) || 400 }).map((e) => (e.group && e.dir === 'in' ? { ...e, senderRole: roleOf(e.phone), senderName: e.sender || knownName(e.phone) || '' } : e)),
+      messages: all.map((e) => (e.group && e.dir === 'in' ? { ...e, senderRole: roleOf(e.phone), senderName: e.sender || knownName(e.phone) || '' } : e)),
       takeover: takeover().view(id),
     });
   });

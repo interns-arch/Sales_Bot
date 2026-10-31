@@ -327,7 +327,9 @@ function outgoing(bot, to, text, kind, wamid, media, extra) {
     // when they come in (keepMedia).
     media: null,
     mime: (media && media.mime) || undefined,
-    text: clean(text),
+    // Refused by WhatsApp or the group service: marked, so the dashboard never shows it as sent.
+    text: extra && extra.notDelivered ? '⚠️ NOT DELIVERED — ' + clean(text) : clean(text),
+    ...(extra && extra.notDelivered ? { notDelivered: String(extra.notDelivered).slice(0, 160) } : {}),
     wamid: wamid && typeof wamid === 'string' ? wamid : undefined,
     ...(extra && extra.admin ? { sender: 'admin', admin: String(extra.admin).slice(0, 40) } : {}),
   });

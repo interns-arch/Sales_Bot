@@ -125,6 +125,23 @@ function quotedFor(group) {
   return r && Date.now() - r.at < 10 * 60 * 1000 ? r.id : null;
 }
 
+// WHAPI REFUSES EVERYTHING when its plan runs out (29–30 Oct, live: "trial
+// version limit exceeded", HTTP 402 — 136 group replies never reached the
+// groups, and nobody knew). A refusal for the plan, the key or the number is
+// passed to whoever listens (customerBot tells the admins).
+let refusedHook = null;
+const onRefused = (fn) => {
+  refusedHook = fn;
+};
+function refused(status, data) {
+  if (![401, 402, 403].includes(Number(status)) || !refusedHook) return;
+  try {
+    refusedHook({ status: Number(status), message: String((data && data.error && data.error.message) || (data && data.message) || '').slice(0, 160) });
+  } catch (_) {
+    /* an alert is never a gate */
+  }
+}
+
 // -> the WhatsApp message id, or null. Never throws: a group post that fails
 // must not stop what raised it.
 async function postToGroup(text, { group } = {}) {
@@ -142,6 +159,7 @@ async function postToGroup(text, { group } = {}) {
     const data = await res.json().catch(() => ({}));
     if (!res.ok || data.sent === false) {
       store.log('whapi', `group post refused (HTTP ${res.status}): ${JSON.stringify(data).slice(0, 200)}`);
+      refused(res.status, data);
       return null;
     }
     store.log('whapi', `posted to group ${to}: ${body.split('\n')[0].slice(0, 80)}`);
@@ -302,6 +320,7 @@ async function sendFile(group, buffer, mime, filename, caption, kind = 'document
     const data = await res.json().catch(() => ({}));
     if (!res.ok || data.sent === false) {
       store.log('whapi', `${type} to group ${to} refused (HTTP ${res.status}): ${JSON.stringify(data).slice(0, 200)}`);
+      refused(res.status, data);
       return caption ? reply(group, caption) : null; // the words at least
     }
     store.log('whapi', `${type} posted to group ${to}: ${filename || m} (${Math.round(buffer.length / 1024)} KB)`);
@@ -336,6 +355,7 @@ async function sendButtons(group, text, buttons, fallback) {
     const data = await res.json().catch(() => ({}));
     if (!res.ok || data.sent === false) {
       store.log('whapi', `buttons to group ${to} refused (HTTP ${res.status}): ${JSON.stringify(data).slice(0, 200)}`);
+      refused(res.status, data);
       return fallback ? postToGroup(fallback, { group: to }) : null;
     }
     store.log('whapi', `buttons posted to group ${to}: ${buttons.map((b) => b.id).join(' / ')}`);
@@ -362,4 +382,4 @@ async function sendDirect(phone, text) {
 // A group named in WHAPI_GROUP_ID (the test groups): answered in full, as before.
 const listed = (group) => settings().groups.includes(String(group || '').replace(/\D/g, ''));
 
-module.exports = { enabled, answers, listed, keyOk, groupOf, postToGroup, reply, fetchMedia, messagesOf, othersOf, start, ensureBaseline, createGroup, inviteLink, sendDirect, sendFile, sendButtons, groupName, replyTo, _settings: settings };
+module.exports = { onRefused, enabled, answers, listed, keyOk, groupOf, postToGroup, reply, fetchMedia, messagesOf, othersOf, start, ensureBaseline, createGroup, inviteLink, sendDirect, sendFile, sendButtons, groupName, replyTo, _settings: settings };

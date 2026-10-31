@@ -510,7 +510,6 @@ function watched(transport, botKey) {
             else if (require('./pyTrace').on()) require('./pyTrace').noteSend(prop, args, out);
             return out;
           }
-          const sent = await v.apply(t, args);
           const bodyOf = (components) =>
             ((components || []).find((c) => c && c.type === 'body') || { parameters: [] }).parameters.map((x) => x && x.text).filter(Boolean).join(' | ');
           const text =
@@ -536,7 +535,19 @@ function watched(transport, botKey) {
                 ? { buffer: args[1], mime: args[2] }
                 : null;
           const kind = prop === 'sendMedia' && args[4] === 'audio' ? 'voice' : OUT_KINDS[prop];
-          chatLog.outgoing(botKey, args[0], text, kind, sent, media, { admin: takeover.adminName() });
+          // A SEND THAT DID NOT GO is logged as one (31 Oct: two days of group
+          // replies the group service refused showed on the dashboard as
+          // sent). A Cloud API refusal throws; a group post (Whapi, SensiBot)
+          // that was refused comes back with no message id.
+          let sent;
+          try {
+            sent = await v.apply(t, args);
+          } catch (e) {
+            chatLog.outgoing(botKey, args[0], text, kind, null, media, { admin: takeover.adminName(), notDelivered: String((e && e.message) || e).slice(0, 160) });
+            throw e;
+          }
+          const groupChat = /^(wag|sbg)-|@whapi|@sensibot/.test(String(args[0] || ''));
+          chatLog.outgoing(botKey, args[0], text, kind, sent, media, { admin: takeover.adminName(), ...(groupChat && !sent ? { notDelivered: 'the group service refused it' } : {}) });
           if (OUT_KINDS[prop] === 'text') require('./pyMirror').outbound(botKey, args[0], args[1], sent);
           require('./pyTrace').noteSend(prop, args, sent);
           return sent;

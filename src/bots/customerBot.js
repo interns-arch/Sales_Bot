@@ -511,6 +511,7 @@ class CustomerBot {
     // "<group>~<phone>" (core/groupChat); whatever is sent to that key is
     // posted in the group.
     this.transport = require('../core/groupChat').wrapTransport(createTransport(this.key));
+    require('../integrations/whapi').onRefused((info) => this.alertGroupsDown(info).catch(() => {}));
   }
 
   async start() {
@@ -5613,6 +5614,33 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       }
     }
     store.log(this.key, 'model is down — admins alerted: ' + f.message.slice(0, 120));
+  }
+
+  // THE GROUP NUMBER CANNOT POST (31 Oct: Whapi's trial ran out on 29 Oct and
+  // two days of group replies — "Cartrends🤝 Lucky Auto Spare Parts" among
+  // them — showed on the dashboard but never reached the groups). Once per 6
+  // hours while it lasts: the admins, in plain words.
+  async alertGroupsDown(info) {
+    const slot = require('../core/chatState').slot('whapi.downAlert');
+    const last = slot.get('last') || 0;
+    if (Date.now() - last < 6 * 60 * 60 * 1000) return;
+    slot.set('last', Date.now());
+    const plan = Number(info && info.status) === 402 || /trial|limit|plan|payment|billing/i.test(String((info && info.message) || ''));
+    const text = [
+      '⚠️ WhatsApp groups mein bot ke messages nahi ja rahe — group wala number (Whapi) message bhejne se mana kar raha hai.',
+      plan ? 'Wajah: Whapi ka plan / trial khatam ho gaya hai.' : 'Wajah: Whapi ne number ya key mana kar di hai.',
+      plan ? 'Kya karein: Whapi ka plan renew / upgrade kar dijiye.' : 'Kya karein: Whapi dashboard mein number aur key check karwa lijiye.',
+      'Tab tak: groups mein jawab nahi pahunchenge; 1:1 chats chal rahi hain.',
+    ].join('\n');
+    for (const n of config.adminNumbers || []) {
+      try {
+        await escalation.ensureWindow(this.transport, n, 'Bot alert — details follow');
+        await this.transport.sendText(n, text);
+      } catch (e) {
+        store.log(this.key, `groups-down alert to ${n} failed: ${String((e && e.message) || e).slice(0, 80)}`);
+      }
+    }
+    store.log(this.key, `group posting refused (HTTP ${info && info.status}) — admins alerted: ${String((info && info.message) || '').slice(0, 120)}`);
   }
 
   // ONE STAFF MESSAGE TO THE STAFF AGENT. -> true when answered, null when

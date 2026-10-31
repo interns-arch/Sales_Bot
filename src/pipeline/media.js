@@ -110,7 +110,8 @@ async function readForAgent(bot, m) {
     // A photo sent while an account form is open is the shop photograph the
     // form asked for, not an order: it goes to the form, unread.
     if (require('../core/customerCreate').pending(m.chatId)) return { text: caption, attachment: { kind: 'photo', forForm: true } };
-    const lines = (await ai.parseOrderImage(m.mediaBase64, m.mediaMime)) || [];
+    // Read once: a staff group's photo was already read to sort it (customerBot.groupPaymentPhoto).
+    const lines = m._photoLines || (await ai.parseOrderImage(m.mediaBase64, m.mediaMime)) || [];
     // What the photo IS, when it is not an order — "payment" for a UPI
     // screenshot, a receipt or a cheque (customerBot.paymentScreenshot).
     return { text: caption, attachment: { kind: 'photo', lines, docType: lines.docType || null, note: lines.length ? null : ai.imageNote() } };
@@ -359,7 +360,7 @@ async function handleMedia(bot, m, reply, t) {
   if (m.mediaBase64 && /^image\//.test(m.mediaMime || '')) {
     const caption = (m.body || '').trim();
     const capQty = ai.captionQty(caption); // "2pc" / "3pise" / "2pise ye hi ji"
-    let lines = await ai.parseOrderImage(m.mediaBase64, m.mediaMime);
+    let lines = m._photoLines || (await ai.parseOrderImage(m.mediaBase64, m.mediaMime));
 
     // The customer wrote the part number themselves, under the picture:
     //   "Rear shoker Swift 2025 model 2pise no 41800m75t00"

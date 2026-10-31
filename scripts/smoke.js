@@ -12362,7 +12362,10 @@ async function main() {
     const whapi178 = require('../src/integrations/whapi');
     const ai178 = require('../src/core/ai');
     const pay178 = require('../src/core/payments');
-    const saved178 = { read: ai178.readPaymentPhoto, send: customer.sendPaymentToAccounts, quote: whapi178.replyTo, due: pay178.dueOf };
+    const saved178 = { read: ai178.readPaymentPhoto, parse: ai178.parseOrderImage, send: customer.sendPaymentToAccounts, quote: whapi178.replyTo, due: pay178.dueOf };
+    // What the photo reader sees: a payment, parts, or nothing.
+    let sees178 = 'payment';
+    ai178.parseOrderImage = async () => (sees178 === 'payment' ? Object.assign([], { docType: 'payment' }) : sees178 === 'part' ? [{ item: 'BP-1001', partNo: 'BP-1001', qty: 1 }] : []);
     const quoted178 = [];
     const filed178 = [];
     let kind178 = 'upi';
@@ -12394,10 +12397,16 @@ async function main() {
       customer.transport.outbox.length = 0;
       await customer.handleMessage(mk178('haan'));
       check('...a yes sends it', filed178.length === 2 && filed178[1].c.buyerId === 1783 && /collection group ko bhej diya/.test(said178()), said178());
+      sees178 = 'nothing';
       kind178 = 'other';
       customer.transport.outbox.length = 0;
       await customer.handleMessage(photo178('ph178c'));
-      check('a photo that is not a payment gets nothing', customer.transport.outbox.length === 0 && filed178.length === 2, said178());
+      check('a random photo (no payment, no part) gets nothing', customer.transport.outbox.length === 0 && filed178.length === 2, said178());
+      sees178 = 'part';
+      customer.transport.outbox.length = 0;
+      await customer.handleMessage(photo178('ph178p'));
+      check('a photo with a part on it is searched: the part comes back', /BP-1001/.test(said178()) && filed178.length === 2 && !/kis customer ka/i.test(said178()), said178());
+      sees178 = 'nothing';
       customer.transport.outbox.length = 0;
       await customer.handleMessage(photo178('ph178d', 'Gupta Motors 178 payment'));
       check('...even when its caption says payment: the agent is told it is not one, quoted on it, and nothing is sent', /payment ki nahi lag rahi/.test(said178()) && quoted178[quoted178.length - 1] === 'ph178d' && filed178.length === 2 && !/Sahi customer hai/.test(said178()), said178());
@@ -12407,6 +12416,7 @@ async function main() {
       check('...and a photo that could not be read is never sent', filed178.length === 2 && /payment ki nahi lag rahi/.test(said178()), said178());
     } finally {
       ai178.readPaymentPhoto = saved178.read;
+      ai178.parseOrderImage = saved178.parse;
       customer.sendPaymentToAccounts = saved178.send;
       whapi178.replyTo = saved178.quote;
       pay178.dueOf = saved178.due;

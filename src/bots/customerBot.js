@@ -881,13 +881,18 @@ Order place karun?`);
         conversation.record(m.chatId, role, String(m.body || ''), m.profileName || m.from);
         return true;
       };
-      // A PAYMENT PHOTO IN A GROUP THAT IS NOT ONE CUSTOMER'S, and the agent
-      // naming its customer (core/groupPayment, founder, 31 Oct).
-      if (this.isOperator(m) && !gc.get(m.chatId) && (await this.groupPaymentPhoto(m))) return true;
-      if (this.isOperator(m) && !gc.get(m.chatId) && !listedGroup && !gc.addressedToBot(m.body)) return quiet(`staff ${m.from} in a group with no customer, not calling the bot`, 'admin');
+      // A STAFF PHOTO IN A GROUP THAT IS NOT ONE CUSTOMER'S (founder, 31 Oct:
+      // "if it payment image then ask for customer confirmation and if it has
+      // part info then search about part ... if its random image bot not
+      // react"): a payment goes to its customer check (core/groupPayment), a
+      // part is searched as if they had asked, anything else gets nothing.
+      const staffPhoto = this.isOperator(m) && !gc.get(m.chatId) ? await this.groupPaymentPhoto(m) : false;
+      if (staffPhoto === true) return true;
+      const partPhoto = staffPhoto === 'part';
+      if (!partPhoto && this.isOperator(m) && !gc.get(m.chatId) && !listedGroup && !gc.addressedToBot(m.body)) return quiet(`staff ${m.from} in a group with no customer, not calling the bot`, 'admin');
       if (this.isOperator(m)) {
         const lastBot = [...conversation.turns(m.chatId)].reverse().find((x) => x.role === 'us');
-        if (!(await gc.forBot(m.body, lastBot && lastBot.text, require('../core/groupContext').recentLines(m.chatId, m.body).join(' | ')))) {
+        if (!partPhoto && !(await gc.forBot(m.body, lastBot && lastBot.text, require('../core/groupContext').recentLines(m.chatId, m.body).join(' | ')))) {
           store.log(this.key, `${m.chatId}: staff ${m.from} talking in the group, not to the bot — no reply`);
           conversation.record(m.chatId, 'admin', String(m.body || ''), m.profileName || m.from);
           return true;
@@ -8164,7 +8169,9 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
   // A PAYMENT PHOTO IN A STAFF GROUP (core/groupPayment): held, its customer
   // found from the caption or the agent's next words and confirmed with them —
   // every answer quoted on the photo — then sent to the collection group.
-  // -> true when the message was the photo or the answer about it.
+  // -> true when the message was the photo or the answer about it; 'part'
+  // when the photo carries parts (searched as usual, its reading kept on
+  // m._photoLines); false for anything else.
   async groupPaymentPhoto(m) {
     const gp = require('../core/groupPayment');
     const whapi = require('../integrations/whapi');
@@ -8184,6 +8191,20 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       const caption = String(m.body || '').trim();
       const PAY_WORDS = /\b(payment|paid|pay|cheque|check|chq|upi|neft|rtgs|imps|transfer|deposit|jama|received|recd|bheja|bhej\s*diya|ka|ki|ke|hai|ji)\b/gi;
       const saysPaid = /\b(payment|paid|pay|cheque|chq|upi|neft|rtgs|imps|deposit|jama)\b/i.test(caption);
+      // WHAT THE PHOTO IS, read once: parts, a payment, or nothing for us.
+      const read = (await ai.parseOrderImage(m.mediaBase64, m.mediaMime || 'image/jpeg').catch(() => null)) || [];
+      if (read.docType !== 'payment' && !saysPaid) {
+        if (!read.length) {
+          // Called by name ("bot ye kya hai?"): answered as usual.
+          if (require('../core/groupCustomer').addressedToBot(m.body)) return false;
+          store.log(this.key, `${m.chatId}: photo from ${m.from} — not a payment and no part on it — no reply`);
+          conversation.record(m.chatId, 'admin', String(m.body || '[photo]'), m.profileName || m.from);
+          return true;
+        }
+        m._photoLines = read;
+        store.log(this.key, `${m.chatId}: photo from ${m.from} carries ${read.length} part line(s) — searched`);
+        return 'part';
+      }
       // ONLY A PHOTO THAT IS A PAYMENT (founder, 31 Oct: "bot verify that this
       // photo is payment image (upi, cheque etc.) if it payment image then only
       // send"): the photo itself must read as a cheque, a UPI / bank app

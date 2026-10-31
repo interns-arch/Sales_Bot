@@ -1109,7 +1109,66 @@ const oneByOne = tool(
   },
 );
 
-const TOOLS = [oneByOne, findCustomer, useCustomer, takeList, partDetails, rightNumber, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, sendDraftSo, useSimilar, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, discountSetupTool, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
+// A WHATSAPP GROUP FOR AN EXISTING CUSTOMER, ON A STAFF MEMBER'S REQUEST
+// (founder, 31 Oct: "can bot create a group of existing customer who has no
+// group yet?" — "On request by staff"). The same group a new account gets
+// (core/customerGroup): "<Firm> X Cartrends", the customer's number, the staff,
+// their portal agent (else the one asking), the greeting and the invite links.
+// Shown first; made only on the staff member's own haan in a later message.
+const groupAsks = chatState.slot('staffTools.groupAsk', { maxAgeMs: 60 * 60 * 1000 }); // chatId -> { accountId, name, askedOn, at }
+const customerGroupTool = tool(
+  async ({ confirm }, config) => {
+    const row = chosenRow(config);
+    if (!row) return NOT_CHOSEN;
+    const c = cfgOf(config);
+    const chatId = chatOf(config);
+    const m = c.message || {};
+    const turn = String(m.id || '').split(':desk')[0];
+    const existing = require('../../core/groupCustomer').groupFor(row.id) || ((store.load().customerGroups || {})[row.id] || {}).groupId;
+    if (existing) return JSON.stringify({ made: false, why: `${row.name} already has a WhatsApp group — no second one is made` });
+    const phone = row.phone || row.mobile || null;
+    const agent = await require('../../core/customerAgent').agentFor(row.id, row.name).catch(() => null);
+    const cg = require('../../core/customerGroup');
+    const answers = { phone, createdByPhone: c.phone || m.from || null };
+    const members = cg.membersFor({ ...answers, agentPhone: agent && agent.phone });
+    const asked = groupAsks.get(chatId);
+    if (confirm) {
+      // HIS OWN YES, to the preview put in an earlier message.
+      const shown = asked && Number(asked.accountId) === Number(row.id) && asked.askedOn && asked.askedOn !== turn;
+      const own = shown && m.body ? await require('../../core/replyReader').readReply({ question: `Make the WhatsApp group "${cg.nameFor(row.name)}"?`, reply: String(m.body), options: { yes: 'make the group', no: 'do not make it' }, phone: store.normPhone(c.phone || m.from || '') }).catch(() => null) : null;
+      if (!own || own.answer !== 'yes') {
+        store.log('staff-tools', `${chatId}: customer group for ${row.name} — not made, ${shown ? 'his words are not a yes' : 'the preview was not shown to him yet'}`);
+        if (!shown) groupAsks.set(chatId, { accountId: Number(row.id), name: row.name, askedOn: turn, at: Date.now() });
+        return JSON.stringify({ made: false, needsHisYes: true, show: `${cg.nameFor(row.name)} — ${members.length} member(s)`, nextStep: own && own.answer === 'no' ? 'He said no: the group is not made. Say so in one line.' : `NOT made. Ask him ONE line: "${cg.nameFor(row.name)} group bana dun? (haan / nahi)" and wait for his own reply.` });
+      }
+      groupAsks.delete(chatId);
+      if (!members.length) return JSON.stringify({ made: false, why: 'nobody to put in it' });
+      const g = await cg.create(c.bot || null, { accountId: Number(row.id), firm: row.name, answers, branchId: null }).catch((e) => ({ failed: String((e && e.message) || e).slice(0, 120) }));
+      store.log('staff-tools', `${chatId}: customer group for ${row.name} on request — ${g.groupId ? 'made ' + g.groupId : g.skipped || g.failed}`);
+      if (!g.groupId) return JSON.stringify({ made: false, why: g.skipped === 'already has a group' ? 'it already has a group' : 'the group could not be made just now — it can be made by hand' });
+      return JSON.stringify({ made: true, group: g.name, link: g.link || null, inviteSentTo: (g.sentTo || []).length, inviteNotSent: (g.failed || []).map((p) => '+' + p), say: `👥 *${g.name}* ban gaya — invite link ${(g.sentTo || []).length} logon ko bhej diya.${g.link ? '\n' + g.link : ''}` });
+    }
+    groupAsks.set(chatId, { accountId: Number(row.id), name: row.name, askedOn: turn, at: Date.now() });
+    store.log('staff-tools', `${chatId}: customer group for ${row.name} — preview shown, waiting for his yes`);
+    return JSON.stringify({
+      made: false,
+      preview: {
+        group: cg.nameFor(row.name),
+        customerNumber: phone ? '+' + String(phone).replace(/\D/g, '').slice(-10) : 'none on the portal — the group will have only our staff',
+        agent: agent ? agent.name || '+' + agent.phone : 'none on the portal — you are added instead',
+        members: members.length,
+      },
+      nextStep: `Show him this preview in two or three lines and ask ONE line: "${cg.nameFor(row.name)} group bana dun? (haan / nahi)". Only after HIS reply says yes, call create_customer_group again with confirm: true.`,
+    });
+  },
+  {
+    name: 'create_customer_group',
+    description: 'Make the WhatsApp group "<Firm> X Cartrends" for the chosen customer when a staff member asks for it ("iska group bana do"). First call without confirm: it returns a preview to show and the question to ask. Call again with confirm: true only after the staff member\'s own reply says yes. A customer who already has a group gets no second one.',
+    schema: z.object({ confirm: z.boolean().optional().describe('true only after the staff member said yes to the preview') }),
+  },
+);
+
+const TOOLS = [customerGroupTool, oneByOne,findCustomer, useCustomer, takeList, partDetails, rightNumber, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, sendDraftSo, useSimilar, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, discountSetupTool, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
 
 // request_discount stays for its checks (scripts/smoke); agents get discount_setup.
 module.exports = { TOOLS, _retired: [requestDiscount], findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };

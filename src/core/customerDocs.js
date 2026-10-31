@@ -21,6 +21,7 @@ const chatState = require('./chatState');
 const DAY = 24 * 60 * 60 * 1000;
 const sent = chatState.slot('customerDocs.sent', { maxAgeMs: 30 * DAY }); // key -> { at, to: [] }
 const held = chatState.slot('customerDocs.held', { maxAgeMs: 14 * DAY }); // phone (10) -> [{ key, make, label }]
+const nowhere = chatState.slot('customerDocs.nowhere', { maxAgeMs: DAY }); // key -> when nobody was found to send it to
 
 const ten = (p) => String(p || '').replace(/\D/g, '').slice(-10);
 const fileSafe = (s) => String(s || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -83,24 +84,39 @@ async function share(bot, doc) {
   if (!bot || !bot.transport || !doc || !doc.key || !doc.make) return [];
   const was = sent.get(doc.key);
   if (was) return [];
+  // NOBODY TO SEND IT TO — no group, no customer number, no agent on the
+  // portal (31 Oct, live: five bills were fetched every 15 minutes and went
+  // nowhere). Looked at again after six hours, and the PDF is not fetched for it.
+  const none = nowhere.get(doc.key);
+  if (none && Date.now() - none < 6 * 60 * 60 * 1000) return [];
   const have = new Set((doc.have || []).map((x) => (String(x).includes('@whapi') ? String(x) : ten(String(x).split('@')[0]))).filter(Boolean));
+  // noGroup: the caller has tried the group already.
+  const group = doc.buyerId && !doc.noGroup ? require('./groupCustomer').groupFor(doc.buyerId) : null;
+  let people = null;
+  const peopleOf = async () => {
+    if (people) return people;
+    const agent = doc.buyerId ? await require('./customerAgent').agentFor(doc.buyerId, doc.firm).catch(() => null) : null;
+    people = [...new Set([doc.customerPhone, agent && agent.phone].map(ten).filter((p) => p.length === 10))];
+    return people;
+  };
+  if (!group && !(await peopleOf()).length) {
+    nowhere.set(doc.key, Date.now());
+    store.log('customer-docs', `${doc.key}${doc.firm ? ' (' + doc.firm + ')' : ''}: no group, no customer number, no agent on the portal — nothing sent (looked at again in 6 hours)`);
+    return [];
+  }
   const c = doc.content || (await contentOf(doc.make)); // content: already in hand
   if (!c) {
     store.log('customer-docs', `${doc.key}: not made yet — nothing sent`);
     return [];
   }
   const to = [];
-  // noGroup: the caller has tried the group already.
-  const group = doc.buyerId && !doc.noGroup ? require('./groupCustomer').groupFor(doc.buyerId) : null;
   if (group) {
     if (have.has(group)) to.push(group);
     else if (await put(bot, group, c).catch(() => null)) to.push(group);
     else store.log('customer-docs', `${doc.key}: the group ${group} refused it — to the customer and agent instead`);
   }
   if (!to.length) {
-    const agent = doc.buyerId ? await require('./customerAgent').agentFor(doc.buyerId, doc.firm).catch(() => null) : null;
-    const people = [...new Set([doc.customerPhone, agent && agent.phone].map(ten).filter((p) => p.length === 10))];
-    for (const p of people) {
+    for (const p of await peopleOf()) {
       if (have.has(p)) to.push(p);
       else if (await toPerson(bot, p, doc.key, doc.make, doc.label || doc.key, c)) to.push(p);
     }

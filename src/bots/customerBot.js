@@ -8184,8 +8184,23 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       const caption = String(m.body || '').trim();
       const PAY_WORDS = /\b(payment|paid|pay|cheque|check|chq|upi|neft|rtgs|imps|transfer|deposit|jama|received|recd|bheja|bhej\s*diya|ka|ki|ke|hai|ji)\b/gi;
       const saysPaid = /\b(payment|paid|pay|cheque|chq|upi|neft|rtgs|imps|deposit|jama)\b/i.test(caption);
+      // ONLY A PHOTO THAT IS A PAYMENT (founder, 31 Oct: "bot verify that this
+      // photo is payment image (upi, cheque etc.) if it payment image then only
+      // send"): the photo itself must read as a cheque, a UPI / bank app
+      // screenshot or a bank slip. A caption saying "payment" is not enough —
+      // the agent is told the photo is not one; any other photo gets nothing.
       const ocr = await ai.readPaymentPhoto(m.mediaBase64, m.mediaMime || 'image/jpeg').catch(() => null);
-      if (!(ocr && ocr.kind !== 'other') && !saysPaid) return false;
+      if (!(ocr && ['cheque', 'upi', 'bank'].includes(ocr.kind))) {
+        if (!saysPaid) return false;
+        heard();
+        store.log(this.key, `${m.chatId}: photo from ${m.from} says payment but is not one (${ocr ? ocr.kind : 'not read'}) — not sent`);
+        const warn = '⚠️ Ye photo payment ki nahi lag rahi (UPI / cheque / bank slip nahi dikh raha) — isliye collection group ko nahi bheji. Payment ka saaf screenshot ya cheque ki photo bhejiye.';
+        if (m.id) whapi.replyTo(group, m.id); // quoted on this photo, not one held before
+        const id = await this.transport.sendToChat(m.chatId, warn);
+        conversation.record(m.chatId, 'us', warn);
+        rememberMsg(m.chatId, id, 'us', warn);
+        return true;
+      }
       heard();
       require('../core/chatLog').keepMedia(m, 'payment screenshot');
       gp.hold(m.chatId, { photoId: m.id || null, from: m.from, photo: { base64: m.mediaBase64, mime: m.mediaMime || 'image/jpeg' }, caption, ocr });

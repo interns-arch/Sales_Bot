@@ -12398,6 +12398,13 @@ async function main() {
       customer.transport.outbox.length = 0;
       await customer.handleMessage(photo178('ph178c'));
       check('a photo that is not a payment gets nothing', customer.transport.outbox.length === 0 && filed178.length === 2, said178());
+      customer.transport.outbox.length = 0;
+      await customer.handleMessage(photo178('ph178d', 'Gupta Motors 178 payment'));
+      check('...even when its caption says payment: the agent is told it is not one, quoted on it, and nothing is sent', /payment ki nahi lag rahi/.test(said178()) && quoted178[quoted178.length - 1] === 'ph178d' && filed178.length === 2 && !/Sahi customer hai/.test(said178()), said178());
+      ai178.readPaymentPhoto = async () => null;
+      customer.transport.outbox.length = 0;
+      await customer.handleMessage(photo178('ph178e', 'payment'));
+      check('...and a photo that could not be read is never sent', filed178.length === 2 && /payment ki nahi lag rahi/.test(said178()), said178());
     } finally {
       ai178.readPaymentPhoto = saved178.read;
       customer.sendPaymentToAccounts = saved178.send;

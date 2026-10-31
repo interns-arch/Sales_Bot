@@ -437,7 +437,32 @@ function cfRefused(res, text) {
   return (res.status === 401 || res.status === 403) && (/cloudflare|cf-access|access denied/i.test(String(text || '')) || /text\/html/i.test(String(res.headers.get('content-type') || '')));
 }
 
+// PRICES REUSED FOR 5 MINUTES (31 Oct, live: 96 pricing calls timed out at
+// 13:06-13:10 IST — after a restart the waiting messages came in together and
+// every message re-priced its whole cart: a 35-line cart five times in a
+// minute). The same lines for the same account within 5 minutes get the
+// answer already in hand, and the same call already on its way is shared, not
+// sent again. Only analyze / commercial-analyze; never a write.
+const PRICE_REUSE_MS = 5 * 60 * 1000;
+const priceInFlight = new Map();
+function isPricing(method, urlPath) {
+  return method === 'POST' && /\/(?:PUSH_ORDER\/)?(?:commercial-)?analyze\b/i.test(String(urlPath));
+}
+
 async function api(method, urlPath, body, retry = true, as = 'sales', timeoutMs = 0) {
+  if (!isPricing(method, urlPath)) return apiCall(method, urlPath, body, retry, as, timeoutMs);
+  const ck = as + '|' + cacheKey(method, urlPath, body);
+  const hit = responseCache.get(ck);
+  // Each caller gets its own copy: the rows are written on afterwards (the
+  // discount rules go onto them), and the kept answer must stay as it came.
+  if (hit && Date.now() - hit.at < PRICE_REUSE_MS) return structuredClone(hit.data);
+  if (priceInFlight.has(ck)) return structuredClone(await priceInFlight.get(ck));
+  const p = apiCall(method, urlPath, body, retry, as, timeoutMs).finally(() => priceInFlight.delete(ck));
+  priceInFlight.set(ck, p);
+  return structuredClone(await p);
+}
+
+async function apiCall(method, urlPath, body, retry = true, as = 'sales', timeoutMs = 0) {
   const s = sessionFor(as);
 
   // ---- Safety-net expiry check ----
@@ -494,7 +519,7 @@ async function api(method, urlPath, body, retry = true, as = 'sales', timeoutMs 
     s.token = null;
     s.refresh = null;
     s.expiresAt = 0;
-    return api(method, urlPath, body, false, as, timeoutMs);
+    return apiCall(method, urlPath, body, false, as, timeoutMs);
   }
   measure(res.ok, res.status);
   if (!res.ok) {

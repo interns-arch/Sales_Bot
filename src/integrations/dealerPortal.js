@@ -445,6 +445,7 @@ function cfRefused(res, text) {
 // sent again. Only analyze / commercial-analyze; never a write.
 const PRICE_REUSE_MS = 5 * 60 * 1000;
 const priceInFlight = new Map();
+const PRICING_MAX = Math.max(1, parseInt(process.env.PORTAL_PRICING_MAX_CONCURRENT || '4', 10) || 4);
 function isPricing(method, urlPath) {
   return method === 'POST' && /\/(?:PUSH_ORDER\/)?(?:commercial-)?analyze\b/i.test(String(urlPath));
 }
@@ -457,7 +458,18 @@ async function api(method, urlPath, body, retry = true, as = 'sales', timeoutMs 
   // discount rules go onto them), and the kept answer must stay as it came.
   if (hit && Date.now() - hit.at < PRICE_REUSE_MS) return structuredClone(hit.data);
   if (priceInFlight.has(ck)) return structuredClone(await priceInFlight.get(ck));
-  const p = apiCall(method, urlPath, body, retry, as, timeoutMs).finally(() => priceInFlight.delete(ck));
+  // A FEW AT A TIME (founder, 31 Oct: "what happen when multiple people(50-100
+  // people) try to search large list of part … can bot handle at once?"). Eight
+  // 35-line lists at 13:06 IST put every pricing call on the portal at once
+  // and all of them timed out. Now at most PORTAL_PRICING_MAX_CONCURRENT go
+  // (default 4); the rest wait their turn in arrival order, and a call's own
+  // timeout only starts once it goes.
+  const limiter = require('../core/limiter');
+  const queued = limiter.stats('portal-pricing').waiting;
+  if (queued && queued % 10 === 0) store.log('portal', `pricing: ${queued} call(s) waiting their turn`);
+  const p = limiter
+    .run('portal-pricing', PRICING_MAX, () => apiCall(method, urlPath, body, retry, as, timeoutMs))
+    .finally(() => priceInFlight.delete(ck));
   priceInFlight.set(ck, p);
   return structuredClone(await p);
 }

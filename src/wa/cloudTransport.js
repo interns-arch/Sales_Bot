@@ -284,13 +284,17 @@ class CloudTransport {
       throw new Error('CloudAPI media upload: ' + ((upData.error && upData.error.message) || 'HTTP ' + up.status));
     }
 
-    await this._post(`${config.cloud.phoneNumberId}/messages`, {
+    const data = await this._post(`${config.cloud.phoneNumberId}/messages`, {
       messaging_product: 'whatsapp',
       to,
       type: 'document',
       document: { id: upData.id, filename, ...(caption ? { caption } : {}) },
     });
     store.log(this.botKey, `send -> ${to} [cloud]: 📄 ${filename} (${buffer.length} bytes)`);
+    // The message id, as sendMedia gives (31 Oct, live: nothing came back, so
+    // core/customerDocs took a delivered bill as refused and sent Rahul Sinha
+    // Mangla Motors' bill every 15 minutes — 29 times).
+    return (data && data.messages && data.messages[0] && data.messages[0].id) || true;
   }
 
   // Send a PICTURE. Same two steps as a document. The helper cannot say what

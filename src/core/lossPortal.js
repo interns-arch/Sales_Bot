@@ -465,6 +465,16 @@ async function poll(bot) {
           oneOrder ? `✅ Loss billing approved on the Dealer Portal — ${pc.name || ''} order placed with every part: ${lossLabel}.` : `✅ Loss billing approved on the Dealer Portal — ${pc.name || ''} order placed:\n• ${lossLabel} (loss billing part)${restLabel ? '\n• ' + restLabel + ' (the other ' + parts.rest.length + ' part' + (parts.rest.length === 1 ? '' : 's') + ')' : ''}`,
           oneOrder ? `✅ Dealer Portal pe loss billing approve ho gaya — ${pc.name || ''} ka poora order (saare parts) ek hi order mein place ho gaya: ${lossLabel}.` : `✅ Dealer Portal pe loss billing approve ho gaya — ${pc.name || ''} ka order place ho gaya:\n• ${lossLabel} (loss billing wala part)${restLabel ? '\n• ' + restLabel + ' (baaki ' + parts.rest.length + ' part)' : ''}`,
         );
+        // THE CONFIRMED SO PDF, as any punched order gets it (founder, 31 Oct:
+        // "the order agent punch his so pdf not sent why ?" — Rahul Sinha's
+        // Mangla Motors order 3172 came through loss billing and only the
+        // words above went). To the agent's chat, and on to the customer's
+        // group / the customer and their agent (soReview → customerDocs).
+        if (!order.advance && order.chatId) {
+          await require('./soReview')
+            ._sendPdfs(bot, order.chatId, { orderIds: [made, restSo].filter(Boolean), customerName: pc.name || '', portalCustomer: pc }, require('./lang').for(order.chatId), 'confirmed')
+            .catch((e) => store.log('loss', `${order.id}: SO PDF not sent: ` + String((e && e.message) || e).slice(0, 120)));
+        }
         moved++;
         continue;
       }

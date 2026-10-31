@@ -348,6 +348,12 @@ const partDetails = tool(
     );
     const partCard = require('../../core/partCard');
     const known = lines.filter((l) => l && l.source !== 'unidentified' && l.source !== 'unknown');
+    // WHAT IS SHOWN HERE HAS BEEN SHOWN, however many (31 Oct, live, Rahul
+    // Sinha: "Masking tape abro" found 10 parts, part_details showed all ten
+    // and the Excel, he wrote "1 dedo" then "300" — and add_to_order held
+    // M6124X2050300 back nine times as "not yet shown": only a list of five
+    // or fewer was ever marked shown).
+    partOptions.markShown(c.chatId, known.map((l) => l.partNo || l.item));
     // SEVERAL OPTIONS FOR ONE THING ASKED (a search's matches, or one number
     // with its pack variants): numbered, and "which one?" before any quantity.
     const isOptions = !picked && known.length >= 2 && known.length <= partCard.BLOCKS_UP_TO && (options === true || wanted.length === 1);

@@ -12911,6 +12911,43 @@ async function main() {
     const bub177 = require('../src/bots/customerBot')._bubbles('• *P001809* — Motul CNG\n\nYahi add kar dun cart mein, sir?');
     check('...(1:1 chats still get two bubbles; groups get the reply as one message)', bub177.length === 2);
   }
+  // [180] One Maruti part under several numbers: all of them are answered (founder, 2 Nov).
+  console.log('\n[180] the same part under other numbers');
+  {
+    const fam = require('../src/core/partFamily');
+    const parts180 = require('../src/core/parts');
+    const avail180 = require('../src/core/availability');
+    const saved180 = { family: parts180.family, resolve: avail180.resolve };
+    const row = (partNo, brand = 'MARUTI') => ({ partNo, name: 'Ignition Coil', brand });
+    try {
+      check('the stem is what comes before the digits after the last letter', fam.stemOf('33400M68P21') === '33400M68P' && fam.stemOf('23710-M69R20') === '23710M69R' && fam.stemOf('77220M82P005PK') === null);
+      parts180.family = async () => [row('33400M68P20'), row('33400M68P21'), row('33400M68P21X'), row('33400M68P201A')];
+      check('...its family: other revisions only, not other parts', JSON.stringify(await fam.twinsOf('33400M68P21')) === '["33400M68P20"]');
+      parts180.family = async () => [row('12345A67B20', 'HYUNDAI'), row('12345A67B21', 'HYUNDAI')];
+      check('...and only for Maruti', (await fam.twinsOf('12345A67B21')).length === 0);
+      fam._reset();
+      parts180.family = async () => [row('33400M68P20'), row('33400M68P21')];
+      avail180.resolve = async (ls) => ls.map((l) => ({ item: l.item, partNo: l.item, qty: l.qty, source: 'portal', available: 3 }));
+      const a180 = await fam.expand({ chatId: 'c180', asked: ['33400M68P21'], lines: [{ partNo: '33400M68P21', source: 'portal', available: 0 }], ctx: {}, qtyOf: () => 4 });
+      check('asked for one: its twin is added, at the same quantity', a180.found && a180.add.length === 1 && a180.add[0].item === '33400M68P20' && a180.add[0].qty === 4 && !a180.replace.size, JSON.stringify(a180));
+      const b180 = await fam.expand({ chatId: 'c180', asked: ['33400M68P20'], lines: [{ partNo: '33400M68P20', source: 'portal', available: 3 }], ctx: {} });
+      check('...their pick, checked again, does not bring the question back', !b180.found && !b180.add.length);
+      const c180 = await fam.expand({ chatId: 'c180b', asked: ['33400M68P22'], lines: [{ item: '33400M68P22', source: 'unidentified' }], ctx: {} });
+      check('a number the portal does not know gives its place to its family', c180.found && c180.replace.get(0) && /33400M68P2[01]/.test(c180.replace.get(0).item) && c180.add.length === 1, JSON.stringify([...c180.replace]));
+      avail180.resolve = async (ls) => ls.map((l) => ({ item: l.item, source: 'unidentified' }));
+      const d180 = await fam.expand({ chatId: 'c180c', asked: ['33400M68P21'], lines: [{ partNo: '33400M68P21', source: 'portal' }], ctx: {} });
+      check('a twin the portal does not know is not offered', !d180.found && !d180.add.length);
+      avail180.resolve = async () => { throw new Error('portal down'); };
+      const e180 = await fam.expand({ chatId: 'c180d', asked: ['33400M68P21'], lines: [{ partNo: '33400M68P21', source: 'portal' }], ctx: {} });
+      check('...and a failure there never costs the answer', !e180.found);
+      parts180.family = async () => null;
+      check('no catalogue: nothing to add', !(await fam.expand({ chatId: 'c180e', asked: ['33400M68P21'], lines: [{ partNo: '33400M68P21', source: 'portal' }], ctx: {} })).found);
+    } finally {
+      parts180.family = saved180.family;
+      avail180.resolve = saved180.resolve;
+      fam._reset();
+    }
+  }
   // [179] A number that is an agent's is never a customer (founder, 2 Nov, Samrat group).
   console.log('\n[179] a customer on an agent number is ignored');
   {

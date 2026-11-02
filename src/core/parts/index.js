@@ -447,6 +447,15 @@ async function containing(fragment, limit = 400) {
   return r ? r.rows.map((x) => ({ partNo: x.part_no, name: x.name })) : null;
 }
 
+// Every part whose number starts with this stem (core/partFamily). -> [{ partNo, name, brand }] | null
+async function family(stem, limit = 40) {
+  if (!enabled()) return null;
+  const want = parse.normPartNo(stem);
+  if (want.length < 6) return null;
+  const r = await db.query(`SELECT part_no, name, brand FROM bot_parts WHERE active AND norm_part_no LIKE $1 || '%' ORDER BY part_no LIMIT $2`, [want, limit], null);
+  return r ? r.rows.map((x) => ({ partNo: x.part_no, name: x.name, brand: x.brand })) : null;
+}
+
 // REMEMBER A PART THE BOT JUST WORKED OUT.
 //
 // The catalogue export fills this table in one go, but the bot also resolves
@@ -541,6 +550,7 @@ async function stats() {
 const aliases = require('./aliases');
 
 module.exports = {
+  family,
   enabled,
   importFile,
   embedPending,

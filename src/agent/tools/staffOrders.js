@@ -324,6 +324,20 @@ const partDetails = tool(
       store.log('staff-tools', `${c.chatId}: part_details failed: ` + String((e && e.message) || e).slice(0, 80));
       return JSON.stringify({ error: 'the dealer portal did not answer — say you are checking and try again shortly' });
     }
+    // THE SAME PART UNDER ITS OTHER NUMBERS (core/partFamily): all of them, numbered
+    // when one thing was asked. Not on their pick from such a list.
+    const askedCount = wanted.length;
+    const family = !picked && options !== true
+      ? await require('../../core/partFamily').expand({ chatId: c.chatId, asked: wanted.map((w) => w.item), lines, ctx: customer || {}, qtyOf: (i) => wanted[i].qty })
+      : { add: [], replace: new Map(), found: false };
+    for (const [i, r] of family.replace) {
+      wanted[i] = { ...wanted[i], item: r.item };
+      lines[i] = r.line;
+    }
+    for (const a of family.add) {
+      wanted.push({ item: a.item, qty: a.qty, qtyGiven: false });
+      lines.push(a.line);
+    }
     // NO QUANTITY SAID: THE WHOLE STOCK (founder, 15 Oct: "if the customer or
     // agent search for any part number and has not mentioned any quantity
     // then in stock details show total available stock in next step you will
@@ -356,7 +370,7 @@ const partDetails = tool(
     partOptions.markShown(c.chatId, known.map((l) => l.partNo || l.item));
     // SEVERAL OPTIONS FOR ONE THING ASKED (a search's matches, or one number
     // with its pack variants): numbered, and "which one?" before any quantity.
-    const isOptions = !picked && known.length >= 2 && known.length <= partCard.BLOCKS_UP_TO && (options === true || wanted.length === 1);
+    const isOptions = !picked && known.length >= 2 && known.length <= partCard.BLOCKS_UP_TO && (options === true || askedCount === 1);
     if (isOptions) {
       partOptions.set(c.chatId, known.map((l) => l.partNo || l.item));
       partOptions.markShown(c.chatId, known.map((l) => l.partNo || l.item));
@@ -375,6 +389,7 @@ const partDetails = tool(
     store.log('staff-tools', `${c.chatId}: part_details ${wanted.length} part(s) for ${customer ? customer.name : 'no customer yet'}`);
     return JSON.stringify({
       show: (picked ? '✅ ' : '') + partCard.render(known, require('../../core/lang').for(c.chatId), { staff: true }),
+      ...(family.found ? { sameParts: 'Some of these are one part under different numbers (they differ only after the last letter). Ask in one line which number they want for it; put only that one in the cart.' } : {}),
       showRule: 'Reply by pasting "show" exactly as it is — every line, nothing reworded, dropped or added.',
       ...(notFound.length ? { notFound, notFoundNote: 'Not on the portal as typed: search EVERY one of them with find_parts in this same turn (taught answers, similar numbers, the web and Boodmo, then Prateek Sir) and show what it finds after "show". A line still not settled is "note kar liya — confirm karke batata hoon", never "not found".' } : {}),
       ...(askQty ? { askQuantity: 'They did not say how many: the stock shown is the whole count. End with ONE line asking how many pieces ("Kitne piece chahiye?"); add nothing until they say. Then add_to_order with that quantity (or part_details again with it, with no customer chosen).' } : {}),

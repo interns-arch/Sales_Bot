@@ -8828,6 +8828,16 @@ async function main() {
       check('...part of a word counts', !M('Khan auto').exact && M('Khan auto').options[0].id === 4);
       check('...a name several fit lists them', !M('Jyoti').exact && M('Jyoti').options.length === 2);
       check('...nothing related: nothing to ask', !M('Delta').exact && M('Delta').options.length === 0);
+      const resWas = customer.resolveCreditNoteCustomer;
+      const row = { id: 4763, name: 'Sai-Car Accessories', agentPhone: '919711539878' };
+      am.load = () => ({ byAccount: { 4763: row } });
+      customer.resolveCreditNoteCustomer = async () => ({ customer: { name: 'SAI CAR ACCESSORIES', accountId: 8400, found: true } });
+      const twoOf = await customer.findPayerForAgent('Sai car accessories', '919711539878');
+      check('a full name under the agent, but another account on the portal fits: the agent is asked', !twoOf.c && twoOf.options.length === 2 && twoOf.options[0].accountId === 4763 && twoOf.options[1].accountId === 8400, JSON.stringify(twoOf));
+      customer.resolveCreditNoteCustomer = async () => ({ customer: { name: 'Sai-Car Accessories', accountId: 4763, found: true } });
+      const oneOf = await customer.findPayerForAgent('Sai car accessories', '919711539878');
+      check('...the same account everywhere: it goes at once', oneOf.c && oneOf.c.accountId === 4763, JSON.stringify(oneOf));
+      customer.resolveCreditNoteCustomer = resWas;
       am.load = was;
       check('the question names the customer', /kya ye \*Sidhi Auto Parts\* ka hai\? \(haan \/ nahi\)/.test(gp.confirmText(null, [{ name: 'Sidhi Auto Parts' }])));
       // The answer on the photo.

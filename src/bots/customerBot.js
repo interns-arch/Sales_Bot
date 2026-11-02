@@ -8410,7 +8410,13 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     if (exact && /[6-9]\d{9}/.test(words)) return { c: exact };
     const mine = gp.matchForAgent(words, from, this.chequeWho(from));
     const row = (x) => ({ name: x.name, accountId: x.id, phone: x.phone || null, found: true });
-    if (mine.exact) return { c: row(mine.exact) };
+    if (mine.exact) {
+      // Others on the portal fit the same words: not clear after all (founder, 2 Nov, "Sai car
+      // accessories": #4763 under the agent, but #8400 and #582 on the portal too).
+      const others = [...((r && r.options) || []), ...(exact ? [exact] : [])].filter((o) => o.accountId && Number(o.accountId) !== Number(mine.exact.id));
+      if (!others.length) return { c: row(mine.exact) };
+      return { options: [row(mine.exact), ...others.map((o) => ({ ...o, found: true }))].slice(0, 5) };
+    }
     if (mine.options.length) return { options: mine.options.map(row) };
     if (exact) return { options: [{ ...exact, found: true }] };
     if (r && r.options && r.options.length) return { options: r.options.map((o) => ({ ...o, found: true })) };

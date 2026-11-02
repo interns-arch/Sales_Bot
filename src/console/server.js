@@ -39,11 +39,14 @@ const keyOk = (k) => (Boolean(config.dashboardKey) && sameSecret(k, config.dashb
 const SUPER_COOKIE = 'cf_super';
 const superToken = () => crypto.createHmac('sha256', config.superAdminKey).update('console-super-v1').digest('hex');
 function cookieNamed(req, name) {
-  const hit = String(req.headers.cookie || '').split(/;s*/).find((c) => c.startsWith(name + '='));
+  const hit = String(req.headers.cookie || '').split(/;\s*/).find((c) => c.startsWith(name + '='));
   return hit ? decodeURIComponent(hit.slice(name.length + 1)) : '';
 }
-// Signed in with the super-admin key: its own cookie, or the key itself on this request.
-const isSuper = (req) => Boolean(config.superAdminKey) && (sameSecret(cookieNamed(req, SUPER_COOKIE), superToken()) || superKeyOk(req.get('x-dashboard-key')));
+// THE PASSWORD DECIDES THE ROLE (founder, 2 Nov: "when I enter admin login admin
+// dashboard opens, when I enter super admin login super admin dashboard opens").
+// A valid key on this request says which; else the cookie the last sign-in left.
+const cookieIsSuper = (req) => Boolean(config.superAdminKey) && sameSecret(cookieNamed(req, SUPER_COOKIE), superToken());
+const isSuper = (req, key = req.get('x-dashboard-key')) => (key && keyOk(key) ? superKeyOk(key) : cookieIsSuper(req));
 const requireSuper = (req, res, next) => (isSuper(req) ? next() : res.status(403).json({ ok: false, why: 'Super Admin only — sign in to the dashboard with the super-admin key' }));
 function cookieOf(req) {
   const hit = String(req.headers.cookie || '').split(/;\s*/).find((c) => c.startsWith(COOKIE + '='));
@@ -63,7 +66,8 @@ const overHttps = (req) => String(req.headers['x-forwarded-proto'] || '').includ
 function signIn(res, req, key) {
   const tail = `; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_S}${req && overHttps(req) ? '; Secure' : ''}`;
   // The super-admin key also opens the dashboard; its own cookie carries the role.
-  res.setHeader('Set-Cookie', [`${COOKIE}=${sessionToken()}${tail}`, ...(superKeyOk(key) ? [`${SUPER_COOKIE}=${superToken()}${tail}`] : [])]);
+  // The admin password takes a Super Admin's cookie away.
+  res.setHeader('Set-Cookie', [`${COOKIE}=${sessionToken()}${tail}`, superKeyOk(key) ? `${SUPER_COOKIE}=${superToken()}${tail}` : `${SUPER_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`]);
 }
 // Wrong keys, per visitor: ten in fifteen minutes and that visitor waits.
 const misses = new Map();
@@ -97,9 +101,10 @@ form{max-width:380px;margin:12vh auto;background:var(--panel);border:1px solid v
 h1{font-size:18px;margin:0 0 6px}p{color:var(--muted);margin:0 0 14px}
 input{width:100%;box-sizing:border-box;padding:9px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);font:inherit}
 button{margin-top:12px;padding:9px 16px;border:0;border-radius:8px;background:var(--accent);color:#fff;font:inherit;cursor:pointer}.err{color:var(--bad);margin-top:10px}</style></head>
-<body><form method="post" action="/login"><h1>Cartrends Console</h1><p>Enter the dashboard key (DASHBOARD_KEY on the server).</p>
-<input type="password" name="key" autofocus autocomplete="current-password" placeholder="key"><input type="hidden" name="next" value="${esc(next)}">
-<button type="submit">Open</button>${msg ? `<div class="err">${esc(msg)}</div>` : ''}</form></body></html>`;
+<body><form method="post" action="/login"><h1>Cartrends Console</h1><p>Enter your admin or super admin password.</p>
+<input type="password" name="key" autofocus autocomplete="current-password" placeholder="Password"><input type="hidden" name="next" value="${esc(next)}">
+<button type="submit">Open</button>${msg ? `<div class="err">${esc(msg)}</div>` : ''}</form>
+<script>try{localStorage.removeItem('dashKey')}catch(e){}</script></body></html>`;
 }
 const safeNext = (n) => (typeof n === 'string' && /^\/(?!\/)[^\s]*$/.test(n) ? n : '/dashboard');
 
@@ -108,10 +113,10 @@ function mountGate(app) {
   app.get('/login', (req, res) => res.type('html').send(loginPage('', safeNext(req.query.next))));
   app.post('/login', (req, res) => {
     const next = safeNext(req.body && req.body.next);
-    if (tooMany(req)) return res.status(429).type('html').send(loginPage('Too many wrong keys — wait 15 minutes.', next));
+    if (tooMany(req)) return res.status(429).type('html').send(loginPage('Too many wrong passwords — wait 15 minutes.', next));
     if (!keyOk(req.body && req.body.key)) {
       missed(req);
-      return res.status(401).type('html').send(loginPage(config.dashboardKey ? 'Wrong key.' : 'DASHBOARD_KEY is not set on the server.', next));
+      return res.status(401).type('html').send(loginPage(config.dashboardKey ? 'Wrong password.' : 'DASHBOARD_KEY is not set on the server.', next));
     }
     signIn(res, req, req.body && req.body.key);
     res.redirect(303, next);
@@ -122,8 +127,11 @@ function mountGate(app) {
   });
   app.use((req, res, next) => {
     if (OPEN_PATHS.has(req.path) || isAppAsset(req.path)) return next();
-    if (signedIn(req)) return next();
     const k = req.get('x-dashboard-key');
+    if (signedIn(req)) {
+      if (k && keyOk(k) && superKeyOk(k) !== cookieIsSuper(req)) signIn(res, req, k);
+      return next();
+    }
     if (k && !tooMany(req) && keyOk(k)) {
       signIn(res, req, k);
       return next();
@@ -330,13 +338,18 @@ function mountDashboard(app) {
       // The same key opens the console: the dashboard's "Console" link
       // needs no second sign-in.
       signIn(res, req, key);
-    } else if (superKeyOk(key) && !sameSecret(cookieNamed(req, SUPER_COOKIE), superToken())) {
-      // Already signed in with the normal key, then the Super Admin sign-in: the
-      // console sends no key, so the role has to be on a cookie.
+    } else if (keyOk(key) && superKeyOk(key) !== cookieIsSuper(req)) {
+      // Signed in as one role, this key is the other: the console sends no key,
+      // so the role has to be on a cookie.
       signIn(res, req, key);
     }
     try {
-      res.json({ ...(await require('../core/dashboardData').buildLive()), superAdmin: isSuper(req) || superKeyOk(key) });
+      // AT ONCE (founder, 2 Nov: "make dashboard and console open fast"): the last
+      // result now, a fresh one in the background (dashboardData.liveCached). The role
+      // is this visitor's, so it goes on here, not in what is kept.
+      const c = await require('../core/dashboardData').liveCached();
+      res.set('X-Data-Age', String(Math.round((Date.now() - c.at) / 1000)));
+      res.type('application/json').send(c.text.slice(0, -1) + ',"superAdmin":' + Boolean(isSuper(req, key)) + '}');
     } catch (e) {
       res.status(500).json({ error: String((e && e.message) || e) });
     }
@@ -445,6 +458,12 @@ function startDashboard(bots) {
 function start(bots) {
   startDashboard(bots);
   const app = express();
+  // Smaller on the wire (the page's script 456 KB, the dashboard's data 732 KB,
+  // the chat list 157 KB every 3 seconds).
+  app.use(require('compression')({ threshold: 1024 }));
+  // Ready before anyone opens the dashboard, also just after a restart.
+  const warm = setTimeout(() => require('../core/dashboardData').liveCached().catch(() => null), 15000);
+  if (warm.unref) warm.unref();
   // The RAW body is kept: a re-serialised object hashes differently, so the
   // Meta signature can only be checked against the bytes that arrived.
   app.use(express.json({ limit: '15mb', verify: (req, res, buf) => { req.rawBody = buf; } }));
@@ -453,6 +472,10 @@ function start(bots) {
   // Everything below needs the dashboard key (mountGate) - the static pages
   // included, so the gate goes in before them.
   mountGate(app);
+  // Before the static folder below, which answers these with "ask me every time".
+  app.use('/app/assets', express.static(path.join(APP_DIR, 'assets'), { immutable: true, maxAge: '365d', fallthrough: false }));
+  // Who is signed in, for the top of the page.
+  app.get('/api/me', (req, res) => res.json({ role: isSuper(req) ? 'super' : 'admin' }));
   // The React console at / (signed in); the old one stays at /classic.
   app.get(['/', '/console'], (req, res, next) => (hasApp() ? res.sendFile(APP_INDEX) : next()));
   app.get('/classic', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
@@ -766,6 +789,7 @@ function start(bots) {
     return (hit && hit.name) || '';
   };
   const takeover = () => require('../core/takeover');
+  const groupKinds = new Map(); // chat key -> { at, value }
   // EVERY CHAT THERE HAS EVER BEEN (founder, 31 Oct: "complete history of
   // chat from day one of all customer/agent") — core/chatLog's Postgres copy.
   app.get('/api/chats', async (req, res) => {
@@ -778,10 +802,16 @@ function start(bots) {
     const groupKindOf = async (c) => {
       const link = require('../core/groupCustomer').get(c.chatId);
       if (link && link.name) return { groupKind: 'customer', groupCustomer: link.name };
+      // Read from the history once in 5 minutes: 55 groups were read at every
+      // refresh, every 3 seconds.
+      const known = groupKinds.get(c.key);
+      if (known && Date.now() - known.at < 5 * 60 * 1000) return known.value;
       const senders = (await chatLog.historyMessages(c.chatId, { limit: 80 }).catch(() => [])).filter((x) => x.dir === 'in' && x.phone);
       const staff = senders.some((x) => staffOf(x.phone));
       const others = senders.some((x) => !staffOf(x.phone));
-      return { groupKind: staff && others ? 'customer' : staff ? 'staff' : 'other', groupCustomer: null };
+      const value = { groupKind: staff && others ? 'customer' : staff ? 'staff' : 'other', groupCustomer: null };
+      groupKinds.set(c.key, { at: Date.now(), value });
+      return value;
     };
     const kinds = new Map(await Promise.all(rows.filter((c) => c.group).map(async (c) => [c.key, await groupKindOf(c)])));
     res.json({

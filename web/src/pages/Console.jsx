@@ -100,8 +100,10 @@ const roleVariant = (role) => (/admin/.test(role) ? 'bad' : /customer group/.tes
 const initials = (s) => String(s || '?').replace(/^\+?\d[\d\s]*$/, '#').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
 const msgKey = (m, i) => m.id || m.wamid || `${m.at}|${m.dir}|${i}`;
 
+// The list as last shown: back on the console from another screen, it shows at once.
+let lastChats = null;
 function Chats() {
-  const [chats, setChats] = useState(null);
+  const [chats, setChats] = useState(lastChats);
   const [q, setQ] = useState('');
   const [who, setWho] = useState('all');
   const [live, setLive] = useState(true);
@@ -116,6 +118,7 @@ function Chats() {
     const sig = rows.map((c) => [c.key, c.at, c.count, c.name, c.role].join('|')).join('\n');
     if (sig !== listSig.current) {
       listSig.current = sig;
+      lastChats = rows;
       setChats(rows);
     }
   }, 3000, live);
@@ -253,6 +256,7 @@ function Thread({ id, chat, live, onBack }) {
     if (liveRef.current) return;
     const r = await api('/api/chats/' + encodeURIComponent(id) + '?limit=1');
     if (r.takeover) setTk(r.takeover);
+    setSuperAdmin(Boolean(r.superAdmin));
   }, 5000);
 
   // First paint: straight to the newest. Later: follow only if already there.

@@ -18,6 +18,9 @@ const PAGE = 100;
 const saveKey = (k) => { try { k ? localStorage.setItem('dashKey', k) : localStorage.removeItem('dashKey'); } catch { /* ignore */ } };
 
 // ---------------------------------------------------------------- data
+// What the dashboard last showed: back on it from another screen, it shows at once.
+let lastData = null;
+let lastBody = '';
 function useDashboard() {
   // Kept as plain text under "dashKey", as the old page kept it.
   const [key, setKey] = useState(() => {
@@ -29,11 +32,13 @@ function useDashboard() {
     }
     try { return localStorage.getItem('dashKey') || ''; } catch { return ''; }
   });
-  const [data, setData] = useState(null);
-  const [state, setState] = useState('loading'); // loading | ready | login | error
+  const [data, setDataNow] = useState(lastData);
+  const setData = useCallback((v) => setDataNow((d) => (lastData = typeof v === 'function' ? v(d) : v)), []);
+  const [state, setState] = useState(lastData ? 'ready' : 'loading'); // loading | ready | login | error
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const last = useRef('');
+  const last = useRef(lastBody);
+  const moreSoon = useRef(false);
 
   const load = useCallback(async (k = key) => {
     setBusy(true);
@@ -42,17 +47,24 @@ function useDashboard() {
       if (r.status === 401) {
         saveKey('');
         setState('login');
-        setError(k ? 'Wrong key.' : '');
+        setError(k ? 'Wrong password.' : '');
         return;
       }
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'HTTP ' + r.status);
       const text = await r.text();
+      // An older copy, answered at once while a fresh one is built: read again shortly.
+      if (Number(r.headers.get('x-data-age')) > 20 && !moreSoon.current) {
+        moreSoon.current = true;
+        setTimeout(() => load(k), 6000);
+      } else if (Number(r.headers.get('x-data-age')) <= 20) moreSoon.current = false;
       // THE SAME DATA DRAWS NOTHING: the minute's refresh only touches the
       // screen when something changed — nobody loses their place.
       const body = text.replace(/"at":"[^"]*"/, '');
       setSuperAdmin(JSON.parse(text).superAdmin);
       if (body !== last.current) {
         last.current = body;
+        lastBody = body;
+        dispatchEvent(new Event('role-changed'));
         setData(JSON.parse(text));
       } else setData((d) => (d ? { ...d, at: JSON.parse(text).at } : JSON.parse(text)));
       setState('ready');
@@ -124,8 +136,8 @@ function KeyLogin({ onSubmit, error }) {
       <motion.div initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} className="w-full max-w-sm">
         <Card className="p-6">
           <div className="mb-4 grid h-10 w-10 place-items-center rounded-lg bg-muted"><KeyRound className="h-5 w-5" /></div>
-          <div className="text-lg font-semibold">Dashboard key</div>
-          <p className="mt-1 text-sm text-muted-foreground">Enter the dashboard key (DASHBOARD_KEY on the server).</p>
+          <div className="text-lg font-semibold">Sign in</div>
+          <p className="mt-1 text-sm text-muted-foreground">Enter your admin or super admin password.</p>
           <form
             className="mt-4 space-y-3"
             onSubmit={(e) => {
@@ -133,7 +145,7 @@ function KeyLogin({ onSubmit, error }) {
               if (k.trim()) onSubmit(k.trim());
             }}
           >
-            <Input type="password" autoFocus placeholder="Key" value={k} onChange={(e) => setK(e.target.value)} />
+            <Input type="password" autoFocus placeholder="Password" value={k} onChange={(e) => setK(e.target.value)} />
             <Button className="w-full" type="submit">Open dashboard</Button>
             {error ? <div className="text-sm text-bad">{error}</div> : null}
           </form>

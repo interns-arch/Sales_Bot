@@ -857,6 +857,45 @@ async function buildLive() {
   return out;
 }
 
+// THE DASHBOARD OPENS AT ONCE (founder, 2 Nov: "make dashboard and console open
+// fast"; 30 Oct: the first read after a restart took over five minutes). The last
+// result is answered straight away, also after a restart (kept on disk), and a
+// fresh one is built behind it when it is over 30 seconds old. Only one build runs.
+const FRESH_MS = 30 * 1000;
+const cacheFile = () => require('path').join(require('../config').dataDir, 'dashboard-cache.json');
+let kept = null; // { text, at }
+let building = null;
+function rebuild() {
+  if (building) return building;
+  building = buildLive()
+    .then((out) => {
+      kept = { text: JSON.stringify(out), at: Date.now() };
+      const fs = require('fs');
+      const tmp = cacheFile() + '.tmp';
+      fs.promises.writeFile(tmp, kept.text).then(() => fs.promises.rename(tmp, cacheFile())).catch(() => null);
+      return kept;
+    })
+    .finally(() => {
+      building = null;
+    });
+  return building;
+}
+async function liveCached() {
+  if (!kept) {
+    const fs = require('fs');
+    try {
+      const st = await fs.promises.stat(cacheFile());
+      kept = { text: await fs.promises.readFile(cacheFile(), 'utf8'), at: st.mtimeMs };
+      JSON.parse(kept.text);
+    } catch (_) {
+      kept = null;
+    }
+  }
+  if (!kept) return rebuild();
+  if (Date.now() - kept.at > FRESH_MS) rebuild().catch((e) => store.log('dashboard', 'refresh failed: ' + String((e && e.message) || e).slice(0, 120)));
+  return kept;
+}
+
 function build(archived = []) {
   const events = approvalLog.between('2000-01-01', '2100-01-01');
   const c = customers(events);
@@ -910,4 +949,4 @@ function build(archived = []) {
   };
 }
 
-module.exports = { build, buildLive };
+module.exports = { liveCached, build, buildLive };

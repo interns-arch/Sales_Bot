@@ -8612,6 +8612,130 @@ async function main() {
 
   // Founder, 6 Oct: "when customer get payment remainder bot aske them to send
   // payment screenshot and this screen shot send to anurag with customer summary".
+  // Founder, 2 Nov: part answers against the quantity needed; not in stock in one
+  // short message; a mixed list sells what is there; a due is asked for humbly and
+  // the order is punched and its SO sent once it is nil.
+  console.log('\n[93b] the answer to a part search, a mixed list, and a due');
+  {
+    const commerce = require('../src/agent/tools/commerce');
+    const ordersTool = require('../src/agent/tools/orders');
+    const inq = require('../src/core/etaInquiry');
+    const pay = require('../src/core/payments');
+    const askWas93 = config.advanceAskFirst;
+    config.advanceAskFirst = true; // on in live; the suite starts with it off
+    const ACC = { found: true, buyerId: 9350, name: 'Goal Motors', phone: '919000009350' };
+    const cfgOf = (chatId) => ({ configurable: { chatId, phone: chatId.replace(/\D/g, ''), bot: customer, customer: ACC } });
+    portal.setMockStock([
+      { part_no: 'GOAL-IN', name: 'Brake Pad | Swift | Front', quantity: 10, price: 500, mrp: 600, vendor: 'Northend' },
+      { part_no: 'GOAL-FEW', name: 'Oil Seal | Swift', quantity: 2, price: 100, mrp: 150, vendor: 'Northend' },
+      { part_no: 'GOAL-OUT', name: 'Side Mirror | Swift | Left', quantity: 0, price: 900, mrp: 1100, vendor: 'Northend' },
+    ]);
+    const after = async (chat) => {
+      await customer.flushAfterReply(chat);
+      return customer.transport.outbox.filter((o) => String(o.to).includes(chat.replace(/\D/g, '')));
+    };
+    const ask = async (chat, partNumbers, quantities) => {
+      customer.transport.outbox.length = 0;
+      inq.close(chat);
+      return JSON.parse(await commerce.checkStockAndPrice.invoke({ partNumbers, ...(quantities ? { quantities } : {}) }, cfgOf(chat)));
+    };
+
+    let r = await ask('sim-919000009351', ['GOAL-IN'], [5]);
+    check('a part with a quantity: what they need and that it is there, never what we hold', /chahiye: 5 pcs|You need: 5 pcs/.test(r.show) && /5 pcs available/.test(r.show) && /MRP/.test(r.show) && !/\b10\b/.test(r.show), r.show);
+    r = await ask('sim-919000009352', ['GOAL-IN']);
+    check('...no quantity said: in stock, no count, and how many is asked', /Stock mein hai|In stock/.test(r.show) && !/pcs available|\(1\)/.test(r.show) && r.askQuantity === true, r.show);
+    r = await ask('sim-919000009353', ['GOAL-FEW'], [5]);
+    check('...short of what they need: how many now, and the rest', /2 of 5/.test(r.show) || /5 mein se 2/.test(r.show), r.show);
+
+    const OUT = 'sim-919000009354';
+    r = await ask(OUT, ['GOAL-OUT'], [2]);
+    let sent = await after(OUT);
+    check('not in stock: one short message that says so and offers the advance order', /stock mein nahi|Not in stock/i.test(r.show) && /advance order/i.test(r.show) && /GOAL-OUT/.test(r.show) && r.show.length < 320 && r.advanceAsked === true, r.show);
+    check('...the name, how many and the price are in it', /Side Mirror/.test(r.show) && /× 2/.test(r.show) && /₹/.test(r.show), r.show);
+    check('...no second message follows it, and no photo', sent.length === 0, JSON.stringify(sent.map((o) => o.text)));
+    check('...their yes can be answered', Boolean(inq.get(OUT)) && inq.get(OUT).lines[0].partNo === 'GOAL-OUT' && inq.get(OUT).lines[0].qty === 2, JSON.stringify(inq.get(OUT)));
+
+    const MIX = 'sim-919000009355';
+    r = await ask(MIX, ['GOAL-IN', 'GOAL-OUT'], [3, 2]);
+    sent = await after(MIX);
+    check('a mixed list: the part in stock in full, the missing one short, and a nudge to order', /GOAL-IN/.test(r.show) && /3 pcs available/.test(r.show) && /GOAL-OUT/.test(r.show) && /order laga dun|place the order/i.test(r.show) && r.sellInStockFirst === true, r.show);
+    check('...the advance order is not asked yet, and nothing else is sent', !inq.get(MIX) && sent.length === 0, JSON.stringify(sent.map((o) => o.text)));
+    await ordersTool.addToOrder.invoke({ items: [{ partNumber: 'GOAL-IN', qty: 3 }, { partNumber: 'GOAL-OUT', qty: 2 }] }, cfgOf(MIX));
+    const cart = orders.findDraft(MIX);
+    check('...both parts go in the cart', cart && cart.lines.length === 2, JSON.stringify(cart && cart.lines.map((l) => l.partNo)));
+    if (cart) {
+      const res = await orders.confirm(cart, { approvedBy: 'test' });
+      check('...only the part in stock is punched', Boolean(res.soNumber) && (res.punchedLines || []).map((l) => l.partNo).join() === 'GOAL-IN' && (res.skipped || []).length === 1, JSON.stringify(res).slice(0, 200));
+      customer.transport.outbox.length = 0;
+      await customer.offerEta(cart, res, res.soNumber);
+      await customer.flushAfterReply(MIX);
+      check('...and after the punch the advance order is asked for the missing part', require('../src/core/etaConsent').get(MIX) && /advance order/i.test(customer.transport.outbox.map((o) => o.text || '').join('\n')) && /GOAL-OUT/.test(customer.transport.outbox.map((o) => o.text || '').join('\n')), JSON.stringify(customer.transport.outbox.map((o) => o.text)));
+      require('../src/core/etaConsent').close(MIX);
+    }
+
+    // The due.
+    const DUE = 'sim-919000009356';
+    const PHONE = '919000009356';
+    const dueWas = pay.dueOf, roomWas = pay.creditRoom, opWas = customer.isOperator, qrWas = { ...config.payments }, soPdfWas = portal.soPdf, accWas = { ...config.payments.accountants }, cgWas = config.payments.collectionGroup;
+    let owed = 4500;
+    pay.dueOf = async () => ({ due: owed, owed, chequeAmount: 0, cheques: [] });
+    pay.creditRoom = async () => ({ ok: false, why: 'credit days', limit: 100, available: 0, creditDays: 1, overdue: owed });
+    const QRWAS = pay.qr;
+    pay.qr = async () => ({ buffer: Buffer.from('qr'), mime: 'image/png' });
+    const pdfs = [];
+    portal.soPdf = async (id) => (pdfs.push(String(id)), { name: 'S' + id, buffer: Buffer.from('%PDF') });
+    customer.isOperator = () => false;
+    const ANU = '919000009357';
+    config.payments.accountants = { [ANU]: 'Anurag' };
+    config.payments.collectionGroup = '';
+    try {
+      customer.transport.outbox.length = 0;
+      const o = { id: 'ORD-GOAL4', chatId: DUE, status: 'draft', lines: [{ item: 'GOAL-IN', partNo: 'GOAL-IN', requested: 'GOAL-IN', qty: 1, available: 1, source: 'stock', rate: 500, mrp: 600 }], portalCustomer: { buyerId: 9350, name: 'Goal Motors' }, createdAt: new Date().toISOString(), quotedAt: Date.now() };
+      store.orders().push(o);
+      const hold = await customer.holdForPayment(o, { buyerId: 9350, name: 'Goal Motors' }, {});
+      const t = (en) => en;
+      const said = customer.gentleDueText({ name: 'Goal Motors' }, hold, t);
+      check('a due: the order waits, the amount is said gently, and the screenshot is asked for', Boolean(hold) && o.status === 'awaitingPayment' && /4,?500/.test(said) && /screenshot/i.test(said) && /thank/i.test(said) && !/credit limit|portal/i.test(said), said);
+      check('...the QR goes with the amount', hold.qrSent === true && customer.transport.outbox.some((x) => String(x.to).includes(PHONE) && /4,?500/.test(x.text || '')), JSON.stringify(customer.transport.outbox.map((x) => [x.to, x.text])));
+
+      // A plain photo, nothing said with it: the payment asked for.
+      const ai = require('../src/core/ai');
+      const readWas = ai.parseOrderImage;
+      ai.parseOrderImage = async () => Object.assign([], { docType: null });
+      customer.transport.outbox.length = 0;
+      await customer.transport.injectIncoming({ id: 'wamid.goal4', from: PHONE, chatId: DUE, isGroup: false, body: '', hasMedia: true, mediaType: 'image', mediaBase64: Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64'), mediaMime: 'image/jpeg' });
+      ai.parseOrderImage = readWas;
+      const toAnu = customer.transport.outbox.filter((x) => String(x.to).includes(ANU));
+      check('...their screenshot goes for checking, with who it is and what is due', toAnu.length >= 1 && /Goal Motors|Mock Customer/.test(toAnu.map((x) => x.text).join('\n')) && /PAY-/.test(toAnu.map((x) => x.text).join('\n')), JSON.stringify(customer.transport.outbox.map((x) => [x.to, String(x.text).slice(0, 60)])));
+
+      // Part paid: still due, nothing punched.
+      const req = pay.find(o.paymentId);
+      owed = 1500;
+      customer.transport.outbox.length = 0;
+      await customer.decidePayment({ from: ANU, chatId: 'sim-' + ANU, _by: 'Anurag' }, { yes: true, requestId: req.id, amount: 3000 }, async () => true, t);
+      check('...part paid: they hear what is left, and the order still waits', o.status === 'awaitingPayment' && /1,?500/.test(customer.transport.outbox.filter((x) => String(x.to).includes(PHONE)).map((x) => x.text).join('\n')), JSON.stringify(customer.transport.outbox.map((x) => [x.to, String(x.text).slice(0, 80)])));
+
+      // Nil: punched, and the SO sent.
+      owed = 0;
+      customer.transport.outbox.length = 0;
+      await customer.decidePayment({ from: ANU, chatId: 'sim-' + ANU, _by: 'Anurag' }, { yes: true, requestId: req.id, amount: null }, async () => true, t);
+      await customer.flushAfterReply(DUE);
+      const toCust = customer.transport.outbox.filter((x) => String(x.to).includes(PHONE));
+      check('...due nil: the order is punched and they are told its number', o.status === 'confirmed' && Boolean(o.soNumber) && toCust.some((x) => new RegExp(String(o.soNumber)).test(x.text || '')), JSON.stringify({ st: o.status, so: o.soNumber, msgs: toCust.map((x) => String(x.text).slice(0, 90)) }));
+      check('...and the SO PDF is sent to them', pdfs.includes(String(o.soNumber)) && toCust.some((x) => /\.pdf/i.test(String(x.filename || x.text || ''))), JSON.stringify({ pdfs, msgs: toCust.map((x) => [x.filename, String(x.text).slice(0, 60)]) }));
+    } finally {
+      pay.dueOf = dueWas;
+      pay.creditRoom = roomWas;
+      pay.qr = QRWAS;
+      portal.soPdf = soPdfWas;
+      customer.isOperator = opWas;
+      config.payments.accountants = accWas;
+      config.payments.collectionGroup = cgWas;
+      void qrWas;
+      config.advanceAskFirst = askWas93;
+    }
+  }
+
   console.log('\n[94] a payment reminder asks for the screenshot; the screenshot goes to Anurag with the customer summary');
   {
     const pay = require('../src/core/payments');

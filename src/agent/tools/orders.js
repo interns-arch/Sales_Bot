@@ -380,7 +380,7 @@ async function customerStuck(bot, order, ctxNow, blockedBecause = []) {
       amountDue: 'Rs.' + hold.due,
       paymentRequest: hold.req.id,
       qrSent: hold.qrSent,
-      why: 'Their previous balance is not settled. Give them a GENTLE, warm reminder in their language - thank them for the order first, then say politely that ' + ('Rs.' + hold.due) + ' from earlier is still pending on their account, and that the new order is kept ready and goes ahead the moment the payment is received' + (hold.qrSent ? '; the payment QR has been sent to them just now' : '; our team will share how to pay') + '. NOTHING else — never the credit limit, credit days, the portal, loss or any other reason. When they say they have paid, call payment_done. It is NOT placed yet.',
+      why: 'Their previous balance is not settled. Give them a GENTLE, warm reminder in their language - thank them for the order first, then say politely that ' + ('Rs.' + hold.due) + ' from earlier is still pending on their account, and that the new order is kept ready and goes ahead the moment the payment is received' + (hold.qrSent ? '; the payment QR has been sent to them just now' : '; our team will share how to pay') + ', and humbly ask them to send the payment screenshot here once paid. NOTHING else — never the credit limit, credit days, the portal, loss or any other reason. When they say they have paid, call payment_done. It is NOT placed yet.',
     });
   }
   // NOTHING DUE, STILL HELD (founder, 28 Oct, live, "Test whapi 2": ORD-1464

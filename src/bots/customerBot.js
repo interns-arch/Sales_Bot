@@ -4217,7 +4217,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         await this.collectionButtons(rec.id, customer.name, rec.ocr);
       } else store.log(this.key, `${rec.id}: the collection group refused the cheque photo`);
     }
-    for (const acc of cg ? [] : Object.keys(config.payments.accountants || {})) {
+    // The group refused it (Whapi down): to the accountants, so it is not lost.
+    for (const acc of sure ? [] : Object.keys(config.payments.accountants || {})) {
       const open = escalation.windowOpen(acc);
       try {
         if (!open) await escalation.ensureWindow(this.transport, acc, 'Cheque to enter — details follow');
@@ -8001,16 +8002,16 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
 
 ${payments.breakdown(due, ct)}
 
-The new order${opts.agent ? ' placed by ' + opts.agent : ''} is on hold until the remaining ${payments.money(due.due)} is paid. Please pay it with the QR below and reply "payment done" — the order goes ahead as soon as it is confirmed.`,
+The new order${opts.agent ? ' placed by ' + opts.agent : ''} is on hold until the remaining ${payments.money(due.due)} is paid. Please pay it with the QR below and send the payment screenshot here — the order goes ahead as soon as it is confirmed.`,
             `Namaste ${customer.name}. Aapka cheque mil gaya hai, shukriya — wo gin liya gaya hai.
 
 ${payments.breakdown(due, ct)}
 
-Baaki ${payments.money(due.due)} pay hone tak naya order${opts.agent ? ' (' + opts.agent + ' ne lagaya)' : ''} ruka hua hai. Neeche QR se pay karke "payment kar diya" likhiye — confirm hote hi order aage badh jayega.`,
+Baaki ${payments.money(due.due)} pay hone tak naya order${opts.agent ? ' (' + opts.agent + ' ne lagaya)' : ''} ruka hua hai. Kripya neeche QR se pay karke payment ka screenshot yahin bhej dijiye — confirm hote hi order aage badh jayega.`,
           )
         : ct(
-            `Dear ${customer.name}, thank you for your new order${opts.agent ? ' (placed by ' + opts.agent + ')' : ''}. A gentle reminder: ${payments.money(due.due)} from earlier is still pending on your account. We are keeping the order ready, and it goes ahead the moment the payment is received. You can pay with the QR below and reply "payment done". Thank you!`,
-            `${customer.name} ji, naye order${opts.agent ? ' (' + opts.agent + ' ne lagaya)' : ''} ke liye shukriya. Ek vinamra yaad-dihani: aapke account mein pichla ${payments.money(due.due)} abhi baaki hai. Aapka order hum taiyaar rakh rahe hain — payment milte hi turant aage badha denge. Neeche diye QR se pay karke "payment kar diya" likh dijiye. Dhanyawaad!`,
+            `Dear ${customer.name}, thank you for your new order${opts.agent ? ' (placed by ' + opts.agent + ')' : ''}. A gentle reminder: ${payments.money(due.due)} from earlier is still pending on your account. We are keeping the order ready, and it goes ahead the moment the payment is received. Please pay with the QR below and send the payment screenshot here. Thank you!`,
+            `${customer.name} ji, naye order${opts.agent ? ' (' + opts.agent + ' ne lagaya)' : ''} ke liye shukriya. Ek vinamra yaad-dihani: aapke account mein pichla ${payments.money(due.due)} abhi baaki hai. Aapka order hum taiyaar rakh rahe hain — payment milte hi turant aage badha denge. Kripya neeche diye QR se pay karke payment ka screenshot yahin bhej dijiye. Dhanyawaad!`,
           );
       try {
         await escalation.ensureWindow(this.transport, store.normPhone(opts.customerPhone), 'Payment due — details follow', customer.name);
@@ -8103,17 +8104,17 @@ Order ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''} is
 
 ${payments.breakdown(hold.detail, t)}
 
-We are keeping the order ready — it goes ahead the moment the remaining ${payments.money(hold.due)} is received. ${hold.qrSent ? 'The payment QR is above; ' : ''}reply "payment done" once paid.`,
+We are keeping the order ready — it goes ahead the moment the remaining ${payments.money(hold.due)} is received. ${hold.qrSent ? 'The payment QR is above; p' : 'P'}lease send the payment screenshot here once paid. Thank you!`,
         `Order ke liye shukriya${name ? ' ' + name + ' ji' : ''}. Aapka cheque mil gaya hai aur gin liya gaya hai.
 
 ${payments.breakdown(hold.detail, t)}
 
-Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi turant aage badha denge. ${hold.qrSent ? 'Payment QR upar hai; ' : ''}pay karke "payment kar diya" likh dijiye.`,
+Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi turant aage badha denge. ${hold.qrSent ? 'Payment QR upar hai; ' : ''}kripya pay karke payment ka screenshot yahin bhej dijiye. Dhanyawaad!`,
       );
     }
     return t(
-      `Thank you for your order${name ? ', ' + name : ''}. A gentle reminder: ${payments.money(hold.due)} from earlier is still pending on your account. We are keeping the order ready, and it goes ahead the moment the payment is received. ${hold.qrSent ? 'The payment QR is above; ' : ''}reply "payment done" once paid.`,
-      `Order ke liye shukriya${name ? ' ' + name + ' ji' : ''}. Ek vinamra yaad-dihani: aapke account mein pichla ${payments.money(hold.due)} abhi baaki hai. Order hum taiyaar rakh rahe hain — payment milte hi turant aage badha denge. ${hold.qrSent ? 'Payment QR upar hai; ' : ''}pay karke "payment kar diya" likh dijiye.`,
+      `Thank you for your order${name ? ', ' + name : ''}. A gentle reminder: ${payments.money(hold.due)} from earlier is still pending on your account. We are keeping the order ready, and it goes ahead the moment the payment is received. ${hold.qrSent ? 'The payment QR is above; p' : 'P'}lease send the payment screenshot here once paid. Thank you!`,
+      `Order ke liye shukriya${name ? ' ' + name + ' ji' : ''}. Ek vinamra yaad-dihani: aapke account mein pichla ${payments.money(hold.due)} abhi baaki hai. Order hum taiyaar rakh rahe hain — payment milte hi turant aage badha denge. ${hold.qrSent ? 'Payment QR upar hai; ' : ''}kripya pay karke payment ka screenshot yahin bhej dijiye. Dhanyawaad!`,
     );
   }
 
@@ -8147,7 +8148,9 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
   async paymentScreenshot(m, caption, attachment) {
     if (!attachment || attachment.kind !== 'photo' || m.groupId) return null;
     const reminder = require('../core/collectionReminders').reminderFor(m.from);
-    if (!payments.isPaymentShot(attachment, caption, Boolean(reminder))) return null;
+    // A payment asked for (a reminder, or an order held for one): a photo that is
+    // not an order, a bill or a shop is taken as the screenshot.
+    if (!payments.isPaymentShot(attachment, caption, Boolean(reminder || payments.forChat(m.chatId)))) return null;
     require('../core/chatLog').keepMedia(m, 'payment screenshot'); // one of the kinds kept (6 Oct)
     const photos = attachment.photos && attachment.photos.length ? attachment.photos : m.mediaBase64 ? [{ base64: m.mediaBase64, mime: m.mediaMime || 'image/jpeg' }] : [];
     if (!photos.length) return null;
@@ -8342,7 +8345,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       if (!sent) store.log(this.key, `${req.id}: the collection group refused the payment photo`);
       else await this.collectionButtons(req.id, customer.name, req.ocr);
     }
-    for (const acc of cg ? [] : Object.keys(config.payments.accountants || {})) {
+    // The group refused it (Whapi down): to the accountants, so it is not lost.
+    for (const acc of sent ? [] : Object.keys(config.payments.accountants || {})) {
       try {
         await escalation.ensureWindow(this.transport, acc, 'Payment screenshot to check — details follow');
         for (let i = 0; i < photos.length; i++) {
@@ -8829,7 +8833,17 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       if (sent && res.loss) return { en: `Your order ${order.id} goes through one final check now — you get the order number as soon as it is placed.`, hi: `Aapka order ${order.id} ab ek final check se guzar raha hai — place hote hi order number mil jayega.` };
       return sent ? (config.dealerPortal.selfConfirm ? { en: `Your order ${order.id} is sent to you above — reply OK to punch it.`, hi: `Aapka order ${order.id} upar bheja hai — OK likhiye, punch ho jayega.` } : { en: `Your order ${order.id} has gone for approval.`, hi: `Aapka order ${order.id} approval ke liye bhej diya hai.` }) : null;
     }
-    if (res && res.soNumber) return { en: `Your order is placed — order no. ${res.soNumber}.`, hi: `Aapka order place ho gaya — order no. ${res.soNumber}.` };
+    if (res && res.soNumber) {
+      // DUE PAID, ORDER PUNCHED, SO SENT (founder, 2 Nov): confirmed as any punch
+      // is, its SO PDF to the customer's chat, and what was not in stock is
+      // offered as an advance order.
+      const chat = this.customerChatOf(order) || order.chatId;
+      const who = (order.portalCustomer && order.portalCustomer.name) || '';
+      const ap = await require('../core/cartDraft').afterPunch(this, chat, order, res.soNumber, { who, customer: true }).catch((e) => (store.log(this.key, `${order.id}: SO after the payment not sent: ` + String((e && e.message) || e).slice(0, 100)), null));
+      if (ap && this.flushAfterReply) await this.flushAfterReply(chat).catch(() => {});
+      if (config.advanceAskFirst && ((res.skipped || []).length || (res.short || []).length)) await this.offerEta(order, res, res.soNumber).catch(() => null);
+      return { en: `Your order is placed — order no. ${res.soNumber}.`, hi: `Aapka order place ho gaya — order no. ${res.soNumber}.` };
+    }
     return null;
   }
 

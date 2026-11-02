@@ -32,7 +32,15 @@ function nameOf(line) {
   return raw.slice(0, 90);
 }
 
-function stockSay(line) {
+function stockSay(line, t) {
+  // A CUSTOMER'S ANSWER, AGAINST WHAT THEY NEED (founder, 2 Nov: "bot give full
+  // info with quantity customer needed and is dealer portal has that much").
+  // Their number, never how many we hold. No number said: only whether it is there.
+  if (t && line.qtyKnown !== undefined) {
+    const need = Math.max(1, Math.floor(Number(line.qty) || 1));
+    const s = require('../agent/tools/partFacts').stockOf(line, need);
+    if (s.status === 'in_stock') return line.qtyKnown ? t(`✅ ${need} pcs available`, `✅ ${need} pcs available hain`) : t('✅ In stock', '✅ Stock mein hai');
+  }
   // No quantity said (agents): the whole count at the home branch.
   if (line.qtyMissing && line.stockTotal != null) {
     const eta = require('../config').onOrderEtaDays;
@@ -89,7 +97,8 @@ function block(line, t, o = {}) {
   const qty = Math.max(1, Math.floor(Number(line.qty) || 1));
   const m = money(line);
   const pc = qty > 1 ? '/pc' : '';
-  const rows = [`${o.n ? o.n + '.' : '•'} *${line.partNo || line.item}*`, `  Name: ${nameOf(line) || '—'}`, ...(line.brand ? [`  Brand: ${line.brand}`] : []), `  MRP: ${m.mrp ? rupees(m.mrp) + pc : '—'}`, `  Discount: ${discountText(m, t, o)}${m.priced ? pc : ''}`, `  Stock: ${stockSay(line)}`];
+  const rows = [`${o.n ? o.n + '.' : '•'} *${line.partNo || line.item}*`, `  Name: ${nameOf(line) || '—'}`, ...(line.brand ? [`  Brand: ${line.brand}`] : []), `  MRP: ${m.mrp ? rupees(m.mrp) + pc : '—'}`, `  Discount: ${discountText(m, t, o)}${m.priced ? pc : ''}`, `  Stock: ${stockSay(line, t)}`];
+  if (line.qtyKnown) rows.splice(rows.length - 1, 0, `  ${t('You need', 'Aapko chahiye')}: ${qty} pcs`);
   const other = o.staff ? elsewhere(line, t) : null;
   if (other) rows.push(`  📍 ${t('Other branch', 'Dusri branch mein')}: ${other}`);
   const each = m.priced ? m.rate : m.mrp;
@@ -100,7 +109,7 @@ function block(line, t, o = {}) {
 function row(line, i, t, o = {}) {
   const qty = Math.max(1, Math.floor(Number(line.qty) || 1));
   const m = money(line);
-  const bits = [`${i}. *${line.partNo || line.item}*`, nameOf(line) || '—', ...(line.brand ? [line.brand] : []), `MRP ${m.mrp ? rupees(m.mrp) : '—'}`, discountText(m, t, { ...o, short: true }), `Qty ${line.qtyMissing ? '?' : qty}`, stockSay(line)];
+  const bits = [`${i}. *${line.partNo || line.item}*`, nameOf(line) || '—', ...(line.brand ? [line.brand] : []), `MRP ${m.mrp ? rupees(m.mrp) : '—'}`, discountText(m, t, { ...o, short: true }), `Qty ${line.qtyMissing || line.qtyKnown === false ? '?' : qty}`, stockSay(line, t)];
   const other = o.staff ? elsewhere(line, t) : null;
   if (other) bits.push(`📍 ${t('other branch', 'dusri branch')}: ${other}`);
   return bits.join(' · ');
@@ -113,6 +122,14 @@ function render(lines, t, o = {}) {
   if (!list.length) return '';
   if (list.length <= BLOCKS_UP_TO) return list.map((l, i) => block(l, t, o.numbered ? { ...o, n: i + 1 } : o)).join('\n\n');
   return list.map((l, i) => row(l, i + 1, t, o)).join('\n');
+}
+
+// ONE SHORT LINE for a part not in stock: number, how many, name, price.
+function shortLine(line, t, qty) {
+  const m = money(line);
+  const each = m.priced ? m.rate : m.mrp;
+  const name = nameOf(line);
+  return [`• *${line.partNo || line.item}*${qty > 1 ? ' × ' + qty : ''}`, name, each ? rupees(each) + (qty > 1 ? '/pc' : '') : null].filter(Boolean).join(' — ');
 }
 
 // The same parts as spreadsheet rows, for the Excel sent with a long list.
@@ -164,4 +181,4 @@ function sheetAfterReply(bot, chatId, lines, caption) {
   return true;
 }
 
-module.exports = { vendorCode, placeName, render, row, sheetRows, excel, sheetAfterReply, nameOf, BLOCKS_UP_TO };
+module.exports = { shortLine, vendorCode, placeName, render, row, sheetRows, excel, sheetAfterReply, nameOf, BLOCKS_UP_TO };

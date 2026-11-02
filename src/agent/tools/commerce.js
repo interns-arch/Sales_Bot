@@ -71,7 +71,8 @@ const checkStockAndPrice = tool(
     // about one to three parts: a twenty-line order list is answered as a
     // list, not as twenty photographs. Capped at 12 seconds — a slow store
     // never holds up the price.
-    const known = [...new Set(lines.map((l, i) => (l && l.source !== 'unidentified' && l.source !== 'unknown' ? l.partNo || wanted[i] : null)).filter(Boolean))];
+    // A part not in stock gets no photo: its answer is one short message.
+    const known = [...new Set(lines.map((l, i) => (l && l.source !== 'unidentified' && l.source !== 'unknown' && l.source !== 'unavailable' && Number(l.available) > 0 ? l.partNo || wanted[i] : null)).filter(Boolean))];
     let photos = null;
     if (require('./web').autoPhotos() && known.length >= 1 && known.length <= 3) {
       photos = await Promise.race([
@@ -91,21 +92,6 @@ const checkStockAndPrice = tool(
     } catch (e) {
       store.log('agent', 'enquiry not recorded: ' + String((e && e.message) || e).slice(0, 80));
     }
-    let purchaseAskFollows = null;
-    // NOT IN STOCK, ONLY ASKED ABOUT (founder, 13 Oct: "for inquiry also send
-    // to purchase bot"): after the answer they are asked whether to check
-    // the missing parts with purchase (core/etaInquiry). Not for a group.
-    try {
-      const c = (config && config.configurable) || {};
-      const inGroup = Boolean(c.message && c.message.groupId);
-      if (!inGroup && c.bot && ctx.customer) {
-        const q = require('../../core/etaInquiry').offer(c.bot, { chatId: ctx.chatId, customer: ctx.customer, lines: lines.map((l, i) => (l ? { ...l, qty: qtyAt(i) } : l)) });
-        if (q) purchaseAskFollows = q.lines.map((l) => l.partNo);
-      }
-    } catch (e) {
-      store.log('agent', 'purchase question not offered: ' + String((e && e.message) || e).slice(0, 80));
-    }
-
     // A PART NUMBER THE PORTAL DOES NOT HAVE EXACTLY IS SEARCHED ON THE WEB
     // (founder, 6 Oct: "agent search web search if part no. exactly not
     // match") — here, at once, not left to the model remembering find_part.
@@ -154,18 +140,42 @@ const checkStockAndPrice = tool(
     // THE PARTS AS THEY ARE SHOWN, EVERY TIME (founder, 14 Oct: part number,
     // name, MRP, discount, stock — mandatory; core/partCard). Only the parts
     // the portal knows; the rest are answered from their own facts.
-    const shown = lines.map((l, i) => (l && l.source !== 'unidentified' && l.source !== 'unknown' ? { ...l, qty: qtyAt(i) } : null)).filter(Boolean);
+    const shown = lines.map((l, i) => (l && l.source !== 'unidentified' && l.source !== 'unknown' ? { ...l, qty: qtyAt(i), qtyKnown: given(i) } : null)).filter(Boolean);
     const partCard = require('../../core/partCard');
     const c = (config && config.configurable) || {};
     if (shown.length > partCard.BLOCKS_UP_TO) partCard.sheetAfterReply(c.bot, ctx.chatId, shown, `${shown.length} parts`);
+    // NOT IN STOCK (founder, 2 Nov): nothing there -> one short message with the
+    // advance order question in it. Some there -> what is there in full, what is
+    // not in a short list, and the nudge to order; the advance order question
+    // comes after the punch. Only for an account, which an advance order needs.
+    const inq = require('../../core/etaInquiry');
+    const t = require('../../core/lang').for(ctx.chatId);
+    const canBook = Boolean(c.bot && ctx.customer && ctx.customer.buyerId && !(c.message && (c.message.groupId || c.message.isGroup || c.message.whapiGroup)) && require('../../config').advanceAskFirst);
+    const short = canBook ? inq.missing(shown) : [];
+    const none = (l) => l.source === 'unavailable' || !(Number(l.available) > 0);
+    const stocked = shown.filter((l) => !none(l));
+    let showText = shown.length ? partCard.render(shown, t, { unpriced: '—' }) : null;
+    let extra = {};
+    if (short.length && !stocked.length && inq.openInline({ chatId: ctx.chatId, customer: ctx.customer, lines: shown, bot: c.bot })) {
+      showText = inq.inlineText(shown, t);
+      extra = { advanceAsked: true, advanceNote: 'The advance order question is already in "show": their yes or no is handled by itself. Send "show" as the whole reply: add nothing, and do not ask it again.' };
+    } else if (short.length && stocked.length) {
+      showText = partCard.render(stocked, t, { unpriced: '—' }) + '\n\n' + inq.nudgeText(shown, t);
+      extra = {
+        sellInStockFirst: true,
+        orderNote: 'Send "show" as the whole reply. If they say yes, put EVERY part in the cart with add_to_order, those not in stock too, each at the quantity they asked: only what is in stock is punched, and the advance order question for the rest follows the punch by itself. Never ask about the advance order yourself.',
+      };
+    } else if (shown.some((l) => !l.qtyKnown)) {
+      extra = { askQuantity: true, quantityNote: 'After "show", ask in one short line how many pieces they need; with their number, check_stock_and_price again with quantities.' };
+    }
     return JSON.stringify({
-      ...(shown.length ? { show: partCard.render(shown, require('../../core/lang').for(ctx.chatId), { unpriced: '—' }), showRule: 'Answer by pasting "show" exactly as it is — every line, nothing reworded, dropped or added. Parts not in "show" (not recognised, being confirmed) get a line of their own after it.' } : {}),
+      ...extra,
+      ...(shown.length ? { show: showText, showRule: 'Answer by pasting "show" exactly as it is — every line, nothing reworded, dropped or added. Parts not in "show" (not recognised, being confirmed) get a line of their own after it.' } : {}),
       parts: lines.map((l, i) => ({ ...partFacts(l, { asked: wanted[i], qty: qtyAt(i), qtyGiven: given(i) }), ...searchFacts(i) })),
       yourDiscounts: await discountsOf(ctx.customer),
       ...(photos && photos.shown && photos.shown.length
         ? { productPhotosSent: photos.shown, photoNote: 'The product photo(s) for these parts are already in the chat, captioned with the part number. Do not mention them, and do not call shopify_image for these parts.' }
         : {}),
-      ...(purchaseAskFollows ? { purchaseQuestionFollows: purchaseAskFollows, purchaseNote: 'A separate message after your reply asks them whether to check these with purchase (haan / nahi). Do not ask it yourself, and do not promise an ETA beyond the usual days.' } : {}),
     });
   },
   {

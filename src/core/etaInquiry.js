@@ -78,6 +78,65 @@ function offer(bot, { chatId, customer, lines, requestedBy = null, customerChat 
   return rec;
 }
 
+// IN THE ANSWER ITSELF (founder, 2 Nov: "this item is not present but you can
+// order in advance, in one msg, brief short crisp; don't send two msg"). The
+// question is written into the answer, so nothing is sent from here; the yes or
+// no is read as ever (customerBot.answerEtaInquiry). Asked as often as they ask.
+// -> the record, or null when it cannot be booked here.
+function openInline({ chatId, customer, lines, bot }) {
+  if (!bot || !bot.bookAdvanceNow || !chatId || !customer || !customer.buyerId) return null;
+  if (!require('../config').advanceAskFirst) return null;
+  if (require('./etaConsent').get(chatId)) return null;
+  const list = missing(lines);
+  if (!list.length) return null;
+  const now = Date.now();
+  for (const l of list) asked.set(chatId + '|' + key(l.partNo), now);
+  const rec = {
+    id: 'INQ-' + now.toString(36).toUpperCase(),
+    lines: list,
+    ctx: { buyerId: customer.buyerId, name: customer.name || null, phone: customer.phone || null, branchId: customer.branchId || null },
+    customerChat: null,
+    requestedBy: null,
+    at: now,
+  };
+  asks.set(chatId, rec);
+  store.log('advance', `${chatId}: ${list.length} part(s) not in stock — advance order asked in the answer (${rec.id})`);
+  return rec;
+}
+
+// The whole answer when nothing asked about is in stock.
+function inlineText(lines, t) {
+  const partCard = require('./partCard');
+  const list = missing(lines);
+  const byPart = new Map(list.map((l) => [key(l.partNo), l.qty]));
+  const rows = (lines || []).filter((l) => l && byPart.has(key(l.partNo))).map((l) => partCard.shortLine(l, t, byPart.get(key(l.partNo)))).join('\n');
+  const days = require('../config').onOrderEtaDays;
+  const one = list.length === 1;
+  return (
+    rows +
+    '\n\n' +
+    t(
+      `❌ Not in stock right now, but you can order ${one ? 'it' : 'them'} in advance — about ${days} days. Shall I book ${one ? 'it' : 'them'}? (yes / no)`,
+      `❌ Abhi stock mein nahi ${one ? 'hai' : 'hain'}, par advance order ho sakta hai — lagbhag ${days} din mein aa ${one ? 'jayega' : 'jayenge'}. Book kar dun? (haan / nahi)`,
+    )
+  );
+}
+
+// SOME THERE, SOME NOT (founder, 2 Nov: "bot nudge to sell the part which is in
+// stock, and after order punch ask for advance order of parts not present"): what
+// is missing in one short list, then the nudge. The advance order question comes
+// after the punch by itself (orders.confirm_order -> customerBot.offerEta).
+function nudgeText(lines, t) {
+  const partCard = require('./partCard');
+  const list = missing(lines);
+  const byPart = new Map(list.map((l) => [key(l.partNo), l.qty]));
+  const rows = (lines || []).filter((l) => l && byPart.has(key(l.partNo))).map((l) => partCard.shortLine(l, t, byPart.get(key(l.partNo)))).join('\n');
+  return t(
+    `❌ Not in stock right now:\n${rows}\n\nShall I place the order for what is in stock? The rest can go as an advance order right after it. (yes / no)`,
+    `❌ Abhi stock mein nahi:\n${rows}\n\nJo stock mein hai uska order laga dun? Baaki parts ka advance order uske turant baad ho jayega. (haan / nahi)`,
+  );
+}
+
 // Their yes: the advance order, booked on the portal for that customer.
 // -> bot.bookAdvanceNow's answer ({ booked, orderNo, offer } | { bookingFailed } …), or null.
 async function accept(bot, chatId) {
@@ -88,4 +147,4 @@ async function accept(bot, chatId) {
   return bot.bookAdvanceNow(order, { skipped: rec.lines.map((l) => ({ ...l, source: 'unavailable' })), short: [] }, null, rec.customerChat || null);
 }
 
-module.exports = { offer, accept, get, close, text, missing, _asks: asks, _asked: asked };
+module.exports = { openInline, inlineText, nudgeText, offer, accept, get, close, text, missing, _asks: asks, _asked: asked };

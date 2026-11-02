@@ -8263,11 +8263,22 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       }
       if (payer) return this.fileGroupPayment(m, rec, payer, say);
       // The name in the caption, without the payment words and the amount (a mobile number stays).
-      const named = caption.replace(PAY_WORDS, ' ').replace(/(?:₹|rs\.?)\s*[\d,]+/gi, ' ').replace(/\b\d{1,7}(?:[.,]\d+)?\b/g, ' ').replace(/\s+/g, ' ').trim();
-      if (named.length >= 3) return this.fileGroupPayment(m, rec, named, say);
-      // Several photos before the name: each is kept, and all go with it.
+      const named = caption.replace(PAY_WORDS, ' ').replace(/(?:₹|\brs\.?)\s*[\d,]+/gi, ' ').replace(/\b\d{1,7}(?:[.,]\d+)?\b/g, ' ').replace(/\s+/g, ' ').trim();
+      if (named.length >= 3) {
+        // Photos waiting for words: these are the words.
+        const waiting = gp.get(m.chatId);
+        if (waiting && String(waiting.from).slice(-10) === String(m.from).slice(-10)) await this.flushGroupPayment(m, say, caption);
+        return this.fileGroupPayment(m, rec, named, say);
+      }
+      // No words with it: kept a moment for the words that often follow, and sent
+      // whatever comes. Nobody is asked.
       gp.hold(m.chatId, rec);
-      return say(gp.askText(ocr));
+      clearTimeout(this._groupPayTimers && this._groupPayTimers.get(m.chatId));
+      this._groupPayTimers = this._groupPayTimers || new Map();
+      const later = setTimeout(() => this.flushGroupPayment(m, say).catch((e) => store.log(this.key, `${m.chatId}: group payment not sent: ` + String((e && e.message) || e).slice(0, 100))), gp.timing.wordsMs);
+      if (later.unref) later.unref();
+      this._groupPayTimers.set(m.chatId, later);
+      return true;
     }
     const h = gp.get(m.chatId);
     if (!h || !gp.isAnswer(h, m, h.ourIds || [])) return false;
@@ -8281,8 +8292,18 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       gp.drop(m.chatId);
       return true;
     }
+    await this.flushGroupPayment(m, say, text);
+    return true;
+  }
+
+  // The photos waiting in this group go now, with these words or none.
+  async flushGroupPayment(m, say, words = '') {
+    const gp = require('../core/groupPayment');
+    const h = gp.get(m.chatId);
+    if (this._groupPayTimers) clearTimeout(this._groupPayTimers.get(m.chatId));
+    if (!h) return false;
     gp.drop(m.chatId);
-    for (const rec of [...(h.earlier || []), h]) await this.fileGroupPayment(m, rec, text, (s) => say(s, rec.photoId));
+    for (const rec of [...(h.earlier || []), h]) await this.fileGroupPayment(m, rec, String(words || ''), (s) => say(s, rec.photoId));
     return true;
   }
 
@@ -8305,21 +8326,27 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
   async fileGroupPayment(m, rec, who, say) {
     const gp = require('../core/groupPayment');
     const words = typeof who === 'string' ? who : null;
-    let c = words ? null : who;
+    let c = words === null ? who : null;
     let alike = null;
-    if (words) {
+    const own = words === null && require('../core/groupCustomer').get(m.chatId);
+    const agent = this.isOperator({ ...m, from: rec.from }) || require('../core/groupCustomer').isInternal(m.chatId);
+    const agentName = agent ? this.chequeWho(rec.from) : null;
+    if (words !== null && words.trim()) {
       const r = await this.resolveCreditNoteCustomer(words).catch(() => null);
-      if (r && r.customer && r.customer.found && r.customer.accountId) c = r.customer;
+      const exact = r && r.customer && r.customer.found && r.customer.accountId;
+      // An agent's words count for a customer mapped to that agent, or a mobile number
+      // that is the customer's; another agent's customer is only "could be".
+      const mapped = agent ? gp.customerOfAgent(words, rec.from, agentName) : null;
+      if (mapped) c = { name: mapped.name, accountId: mapped.id, phone: mapped.phone || null, found: true };
+      else if (exact && (!agent || /[6-9]\d{9}/.test(words))) c = r.customer;
       else {
-        alike = (r && r.options) || null;
-        c = { name: words, accountId: null, phone: (r && r.customer && r.customer.phone) || null, found: false };
+        alike = (r && r.options) || (exact ? [r.customer] : null);
+        c = { name: words, accountId: null, phone: (r && !exact && r.customer && r.customer.phone) || null, found: false };
       }
-    }
-    const own = !words && require('../core/groupCustomer').get(m.chatId);
-    const agent = this.isOperator(m) || require('../core/groupCustomer').isInternal(m.chatId);
+    } else if (words !== null) c = { name: 'Customer not named', accountId: null, phone: null, found: false, unnamed: true };
     const said = [rec.caption, words].filter((x, i, all) => x && all.indexOf(x) === i).join(' — ');
     const info = c.accountId ? await this.groupPaymentInfo(c) : null;
-    const r = await this.sendPaymentToAccounts({ ...m, from: rec.from }, { name: c.name, buyerId: c.accountId }, [rec.photo], { caption: said, ocr: rec.ocr, fresh: !own, by: agent ? 'agent ' + this.chequeWho(rec.from) : null, agentSaid: agent, customerPhone: c.phone || null, alike }).catch((e) => {
+    const r = await this.sendPaymentToAccounts({ ...m, from: rec.from }, { name: c.name, buyerId: c.accountId }, [rec.photo], { caption: said, ocr: rec.ocr, fresh: !own, by: agent ? `agent ${agentName} (+${store.normPhone(rec.from)})` : null, agentSaid: agent, customerPhone: c.phone || null, alike, connectAgent: agent && !c.accountId }).catch((e) => {
       store.log(this.key, `${m.chatId}: group payment not sent: ` + String((e && e.message) || e).slice(0, 100));
       return null;
     });
@@ -8336,7 +8363,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
   // group with the customer's summary and Approve / Reject. `fresh`: its own
   // request, not merged with another open on the same chat (a staff group
   // carries many customers' payments). -> { sent, req }
-  async sendPaymentToAccounts(m, customer, photos, { caption = '', reminder = null, ocr = null, fresh = false, by = null, agentSaid = false, customerPhone = null, alike = null } = {}) {
+  async sendPaymentToAccounts(m, customer, photos, { caption = '', reminder = null, ocr = null, fresh = false, by = null, agentSaid = false, customerPhone = null, alike = null, connectAgent = false } = {}) {
     const detail = await payments.dueOf(customer).catch(() => null);
     let req = fresh ? null : payments.forChat(m.chatId);
     if (!req) req = payments.open({ chatId: m.chatId, phone: agentSaid ? customerPhone : store.normPhone(m.from), customer: customer.name, buyerId: customer.buyerId, due: detail ? detail.due : null, orderId: null, fresh });
@@ -8356,7 +8383,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     } catch (_) {
       agentName = null;
     }
-    const text = payments.screenshotText(req, { agent: agentName, reminder, detail, screenshots: photos.length, sentBy: agentSaid && by ? by.replace(/^agent /, '') : null, alike });
+    const text = payments.screenshotText(req, { agent: agentName, reminder, detail, screenshots: photos.length, sentBy: agentSaid && by ? by.replace(/^agent /, '') : null, alike, connectAgent });
     let sent = 0;
     // To the collection group only, not the accountants one by one (founder, 30 Oct).
     const cg = config.payments.collectionGroup;

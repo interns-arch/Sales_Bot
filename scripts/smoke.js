@@ -8783,7 +8783,7 @@ async function main() {
         customer.transport.outbox.length = 0;
         await customer.handleMessage(pic93(STAFF93, 'jyoti-cheque'));
         await customer.handleMessage(pic93(STAFF93, 'jyoti-cheque'));
-        check('a cheque photo there is read, whose is asked, nothing is filed yet', filed93.length === 0 && /kis customer ka hai/i.test(customer.transport.outbox.map((x) => x.text || '').join(' ')), customer.transport.outbox.map((x) => x.text).join(' | '));
+        check('a cheque photo there is read, and nobody is asked whose it is', filed93.length === 0 && !/kis customer ka/i.test(customer.transport.outbox.map((x) => x.text || '').join(' ')), customer.transport.outbox.map((x) => x.text).join(' | '));
         await customer.handleMessage(msg93(STAFF93, 'Jyoti Lubricants ( Moti Nagar)'));
         check('...the name in the next message files it, once, for the collection group', filed93.length === 1 && /Jyoti Lubricants/.test(filed93[0].c.name) && !filed93[0].c.buyerId, JSON.stringify(filed93.map((f) => f.c)));
         const DIN93 = '919000009370';
@@ -8795,7 +8795,27 @@ async function main() {
           await customer.handleMessage(pic93(DIN93, 'someone-else-cheque'));
           check('...a sender whose number is also an account: the photo is not filed under that account', !filed93.some((f) => f.c.buyerId === 8456) && gc93.get(chatI) === null, JSON.stringify(filed93.map((f) => f.c)));
           await customer.handleMessage(msg93(DIN93, 'Delta Motors'));
-          check('...it goes under the name they write, and the group stays unlinked', filed93.length === 2 && /Delta Motors/.test(filed93[1].c.name) && gc93.get(chatI) === null, JSON.stringify(filed93.map((f) => f.c)));
+          // No words at all: it goes by itself, for the collection group to ask the agent.
+          await customer.handleMessage(pic93(STAFF93, 'no-words-cheque'));
+          const held93 = require('../src/core/groupPayment').get(chatI);
+          check('a photo with no words waits a moment, nothing asked', Boolean(held93) && filed93.length === 2 && !/kis customer ka/i.test(customer.transport.outbox.map((x) => x.text || '').join(' ')));
+          await customer.flushGroupPayment(msg93(STAFF93, ''), async () => true);
+          check('...then goes anyway, marked to connect with the agent', filed93.length === 3 && filed93[2].opts.connectAgent === true && filed93[2].c.buyerId == null, JSON.stringify(filed93[2] && filed93[2].opts));
+          // What the collection group reads.
+          const rd = require('../src/core/payments').screenshotText({ id: 'PAY-X', customer: 'Customer not named', claim: null, buyerId: null }, { sentBy: 'Ashok Kumar (+919217030422)', connectAgent: true });
+          check('...the collection group reads the agent, their number, and to connect with them', /Sent by agent: \*Ashok Kumar \(\+919217030422\)\*/.test(rd) && /Agent wrote nothing/.test(rd) && /Customer: not named/.test(rd) && /connect with the agent/.test(rd), rd);
+          const rd2 = require('../src/core/payments').screenshotText({ id: 'PAY-Y', customer: 'Jyoti Lubricants', claim: 'Jyoti Lubricants ( Moti Nagar)', buyerId: 77 }, { sentBy: 'Ashok Kumar (+919217030422)' });
+          check('...and with the customer found: their account, the agent and the words', /Customer: \*Jyoti Lubricants\* · account 77/.test(rd2) && /Agent wrote: "Jyoti Lubricants \( Moti Nagar\)"/.test(rd2) && !/connect with the agent/.test(rd2), rd2);
+          // The customer among those mapped to this agent.
+          const am93 = require('../src/core/agentMap');
+          const loadWas93 = am93.load;
+          am93.load = () => ({ byAccount: { 1: { id: 1, name: 'Jyoti Lubricants', agent: 'Ashok', agentPhone: '919217030422', phone: '9811111111' }, 2: { id: 2, name: 'Jyoti Motors', agent: 'Ashok', agentPhone: '919217030422' }, 3: { id: 3, name: 'Delta Motors', agent: 'Ronak', agentPhone: '919217030415' } } });
+          const gpm = require('../src/core/groupPayment');
+          check('the customer their words name, among that agent\'s own', (gpm.customerOfAgent('Jyoti Lubricants ( Moti Nagar)', '919217030422', 'Ashok Kumar') || {}).id === 1);
+          check('...another agent\'s customer is not theirs', gpm.customerOfAgent('Delta Motors', '919217030422', 'Ashok Kumar') === null);
+          check('...a word that fits two is nobody', gpm.customerOfAgent('Jyoti', '919217030422', 'Ashok Kumar') === null);
+          am93.load = loadWas93;
+          check('...it goes under the name they write, and the group stays unlinked', /Delta Motors/.test(filed93[1].c.name) && gc93.get(chatI) === null, JSON.stringify(filed93.map((f) => f.c)));
         } finally {
           require('../src/core/customers').resolve = res93;
           customer.isOperator = opWas93;
@@ -12590,13 +12610,17 @@ async function main() {
       { id: 1782, name: 'Sharma Auto Store', phone: '9811000782' },
       { id: 1783, name: 'Gupta Motors 178', phone: '9811000783' },
     ]);
+    // Gupta Motors is mapped to this agent on the portal.
+    const am178 = require('../src/core/agentMap');
+    const amLoad178 = am178.load;
+    am178.load = () => ({ byAccount: { 1783: { id: 1783, name: 'Gupta Motors 178', agent: 'Fixture', agentPhone: store.normPhone(staff178), phone: '9811000783' } } });
     const mk178 = (body, extra = {}) => ({ from: staff178, chatId: `wag-${g178}@whapi`, chatName: 'Sales Team', isGroup: true, whapiGroup: g178, profileName: 'Fixture', id: 'w178-' + Math.random(), contextId: null, body, buttonId: null, hasMedia: false, mediaType: 'text', fileName: '', location: null, sentAt: Date.now(), ...extra });
     const photo178 = (id, caption = '', base64 = Buffer.from(id).toString('base64')) => mk178(caption, { id, hasMedia: true, mediaType: 'image', mediaBase64: base64, mediaMime: 'image/jpeg' });
     const said178 = () => customer.transport.outbox.map((x) => x.text || '').join(' | ');
     try {
       customer.transport.outbox.length = 0;
       await customer.handleMessage(photo178('ph178a'));
-      check('no word about whose it is: "whose is it?", quoted on the photo, nothing sent yet', /kis customer ka hai/i.test(said178()) && quoted178.includes('ph178a') && !filed178.length, said178());
+      check('no word about whose it is: nobody is asked, it waits a moment for their words', !/kis customer ka/i.test(said178()) && customer.transport.outbox.length === 0 && !filed178.length, said178());
       await customer.handleMessage(photo178('ph178a2'));
       customer.transport.outbox.length = 0;
       await customer.handleMessage(mk178('Sharma Auto'));
@@ -12647,6 +12671,7 @@ async function main() {
       await customer.handleMessage(photo178('ph178e', 'payment'));
       check('...and a photo that could not be read is never sent', filed178.length === 6 && /payment ki nahi lag rahi/.test(said178()), said178());
     } finally {
+      am178.load = amLoad178;
       ai178.readPaymentPhoto = saved178.read;
       ai178.parseOrderImage = saved178.parse;
       customer.sendPaymentToAccounts = saved178.send;

@@ -8,12 +8,18 @@
 //   * words that fit one customer: that customer;
 //   * words that fit several, or none: the words themselves, and whoever checks
 //     it in the collection group decides.
-// Only a photo with no word about whose it is waits here for their next words.
+// NOTHING IS ASKED (founder, 2 Nov: "don't ask the agent ... send in collection group
+// with which agent shared it, their phone number and what they wrote; if bot found the
+// correct customer mapped under that agent send his info also, or say connect with the
+// agent"). A photo with no words waits a moment for the words that often follow it
+// (live: 26 seconds, Jyoti Lubricants), then goes whatever came.
 // Held in memory for two hours: the photo itself is too big for state.json.
 const WAIT_MS = 2 * 60 * 60 * 1000;
 // The agent's words count as the answer this long after the photo or the
 // bot's last question — unless they swipe-reply to it, which always counts.
 const ANSWER_MS = 30 * 60 * 1000;
+// How long a photo with no words waits for them.
+const timing = { wordsMs: 60 * 1000 };
 
 const held = new Map(); // group chat id -> { photoId, from, at, askedAt, photo, caption, ocr, earlier }
 const sent = new Map(); // the photo's hash -> when it was taken up
@@ -55,7 +61,32 @@ function isAnswer(h, m, ourIds = []) {
   if (!text) return false;
   if (m.contextId && (m.contextId === h.photoId || ourIds.includes(m.contextId))) return true;
   const same = String(m.from || '').replace(/\D/g, '').slice(-10) === String(h.from || '').replace(/\D/g, '').slice(-10);
-  return same && Date.now() - (h.askedAt || h.at) < ANSWER_MS && text.split(/\s+/).length <= 8;
+  return same && Date.now() - (h.askedAt || h.at) < ANSWER_MS;
+}
+
+// THE CUSTOMER THEIR WORDS NAME, AMONG THOSE MAPPED TO THIS AGENT on the portal. Only
+// one that fits is theirs: none, or several, and nobody is guessed.
+const NOISE = new Set(['m', 's', 'ms', 'pvt', 'private', 'ltd', 'limited', 'and', 'the', 'co', 'company']);
+const wordsOf = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').split(' ').filter((w) => w && !NOISE.has(w));
+function customerOfAgent(words, phone, staffName) {
+  const said = wordsOf(words);
+  if (!said.length) return null;
+  const map = require('./agentMap').load();
+  const all = Object.values((map && map.byAccount) || {});
+  const ten = String(phone || '').replace(/\D/g, '').slice(-10);
+  let mine = ten.length === 10 ? all.filter((x) => String(x.agentPhone || '').slice(-10) === ten) : [];
+  if (!mine.length) {
+    const first = wordsOf(staffName)[0];
+    mine = first ? all.filter((x) => wordsOf(x.agent)[0] === first) : [];
+  }
+  const whole = mine.filter((x) => {
+    const n = wordsOf(x.name);
+    return n.length && n.every((w) => said.includes(w));
+  });
+  if (whole.length) return whole.length === 1 ? whole[0] : null;
+  const big = said.filter((w) => w.length >= 3);
+  const part = big.length >= 2 ? mine.filter((x) => big.every((w) => wordsOf(x.name).includes(w))) : [];
+  return part.length === 1 ? part[0] : null;
 }
 
 const YES = /^(haan|han|ha|haa|hn|yes|y|ok|okay|ji|haan\s*ji|sahi|sahi\s*hai|correct|theek|thik)\b/i;
@@ -78,7 +109,7 @@ function photoLine(ocr) {
 const askText = (ocr) => `🧾 Payment photo mil gayi${photoLine(ocr) ? ' (' + photoLine(ocr) + ')' : ''}. Ye kis customer ka hai? Customer ka naam ya mobile number bhejiye.`;
 const sentText = (customer, info, ocr, reqId) =>
   [
-    customer.accountId ? `✅ *${customer.name}* (account ${customer.accountId}) ka payment collection group ko bhej diya — ${reqId}.` : `✅ Payment collection group ko bhej diya — ${reqId}. Customer: "${customer.name}" (aapke likhe hue naam se).`,
+    customer.accountId ? `✅ *${customer.name}* (account ${customer.accountId}) ka payment collection group ko bhej diya — ${reqId}.` : customer.unnamed ? `✅ Payment collection group ko bhej diya — ${reqId}.` : `✅ Payment collection group ko bhej diya — ${reqId}. Customer: "${customer.name}" (aapke likhe hue naam se).`,
     info && info.due != null ? `Due on portal: ${rs(info.due)}` : null,
     photoLine(ocr) ? `Photo: ${photoLine(ocr)}` : null,
   ]
@@ -86,4 +117,4 @@ const sentText = (customer, info, ocr, reqId) =>
     .join('\n');
 const receivedText = () => '✅ Payment ka screenshot mil gaya. Accounts team check karke confirm kar degi — shukriya!';
 
-module.exports = { get, hold, drop, firstTime, forget, isAnswer, askText, sentText, receivedText, photoLine, YES, NO, CANCEL, ANSWER_MS };
+module.exports = { timing, customerOfAgent, get, hold, drop, firstTime, forget, isAnswer, askText, sentText, receivedText, photoLine, YES, NO, CANCEL, ANSWER_MS };

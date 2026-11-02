@@ -8839,7 +8839,18 @@ async function main() {
       check('...the same account everywhere: it goes at once', oneOf.c && oneOf.c.accountId === 4763, JSON.stringify(oneOf));
       customer.resolveCreditNoteCustomer = resWas;
       am.load = was;
-      check('the question names the customer', /kya ye \*Sidhi Auto Parts\* ka hai\? \(haan \/ nahi\)/.test(gp.confirmText(null, [{ name: 'Sidhi Auto Parts' }])));
+      const one = gp.confirmText(null, [{ name: 'Sidhi Auto Parts', phone: '9310343231.0', address: 'Karol Bagh, New Delhi', agent: 'Ashok' }]);
+      check('the question names the customer, with phone, address and agent', /kya ye \*Sidhi Auto Parts\* ka hai\?/.test(one) && /\+91 9310343231(?!\.)/.test(one) && /Karol Bagh/.test(one) && /Agent: Ashok/.test(one) && /haan \/ nahi/.test(one), one);
+      const many = gp.confirmText(null, [{ name: 'Sai-Car Accessories', phone: '9811111111', address: 'Delhi', agent: 'Jagdish' }, { name: 'SAI CAR ACCESSORIES', phone: null, address: null, agent: null }]);
+      check('...several: each numbered with theirs, and what is missing is left out', /1\. \*Sai-Car Accessories\*/.test(many) && /2\. \*SAI CAR ACCESSORIES\*/.test(many) && /Agent: Jagdish/.test(many) && /Agent: koi nahi/.test(many) && !/null|undefined/.test(many) && /Number bhejiye/.test(many), many);
+      const amd = require('../src/core/agentMap');
+      const faWas = amd.forAccount, saWas = portal.searchAccounts;
+      amd.forAccount = (id) => (Number(id) === 4763 ? { agent: 'Jagdish', phone: '9810000000' } : null);
+      portal.searchAccounts = async () => [{ id: 4763, address: '12 Ring Road, Delhi', mobile: '9811111111' }];
+      const det = await customer.payerDetails([{ name: 'Sai-Car Accessories', accountId: 4763 }, { name: 'Other', accountId: 8400 }]);
+      amd.forAccount = faWas;
+      portal.searchAccounts = saWas;
+      check('...the details are read from the portal and its agent mapping', det[0].address === '12 Ring Road, Delhi' && det[0].agent === 'Jagdish' && det[0].phone === '9811111111' && det[1].agent === null && det[1].address === null, JSON.stringify(det));
       // The answer on the photo.
       const whapi = require('../src/integrations/whapi');
       const pay = require('../src/core/payments');
@@ -12761,7 +12772,7 @@ async function main() {
       await customer.handleMessage(photo178('ph178a2'));
       customer.transport.outbox.length = 0;
       await customer.handleMessage(mk178('Sharma Auto'));
-      check('their words fit several customers: the agent is asked which, on the photo, nothing sent yet', /kis customer ka hai/i.test(said178()) && /1\. Sharma Auto Parts/.test(said178()) && /2\. Sharma Auto Store/.test(said178()) && !filed178.length && quoted178.includes('ph178a2'), said178());
+      check('their words fit several customers: the agent is asked which, on the photo, nothing sent yet', /kis customer ka hai/i.test(said178()) && /1\. \*Sharma Auto Parts\*/.test(said178()) && /2\. \*Sharma Auto Store\*/.test(said178()) && !filed178.length && quoted178.includes('ph178a2'), said178());
       customer.transport.outbox.length = 0;
       await customer.handleMessage(mk178('2'));
       check('...their number picks it: both photos go for that customer', filed178.length === 2 && filed178[0].c.buyerId === 1782 && filed178[1].c.buyerId === 1782 && filed178[0].opts.photoId === 'ph178a', JSON.stringify(filed178.map((f) => f.c)));

@@ -8415,12 +8415,26 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       // accessories": #4763 under the agent, but #8400 and #582 on the portal too).
       const others = [...((r && r.options) || []), ...(exact ? [exact] : [])].filter((o) => o.accountId && Number(o.accountId) !== Number(mine.exact.id));
       if (!others.length) return { c: row(mine.exact) };
-      return { options: [row(mine.exact), ...others.map((o) => ({ ...o, found: true }))].slice(0, 5) };
+      return { options: await this.payerDetails([row(mine.exact), ...others.map((o) => ({ ...o, found: true }))].slice(0, 5)) };
     }
-    if (mine.options.length) return { options: mine.options.map(row) };
-    if (exact) return { options: [{ ...exact, found: true }] };
-    if (r && r.options && r.options.length) return { options: r.options.map((o) => ({ ...o, found: true })) };
+    if (mine.options.length) return { options: await this.payerDetails(mine.options.map(row)) };
+    if (exact) return { options: await this.payerDetails([{ ...exact, found: true }]) };
+    if (r && r.options && r.options.length) return { options: await this.payerDetails(r.options.map((o) => ({ ...o, found: true }))) };
     return {};
+  }
+
+  // Phone, address and agent of each customer offered: the agent from the portal's mapping,
+  // the address from the account search. What cannot be read is left out, never guessed.
+  async payerDetails(options) {
+    const agentMap = require('../core/agentMap');
+    return Promise.all(
+      options.map(async (o) => {
+        const mapped = agentMap.forAccount(o.accountId) || {};
+        const rows = await portal.searchAccounts(o.name).catch(() => []);
+        const hit = (rows || []).find((x) => Number(x.id) === Number(o.accountId)) || {};
+        return { ...o, phone: o.phone || hit.mobile || hit.phone || mapped.phone || null, address: hit.address || [mapped.city, mapped.state, mapped.pin].filter(Boolean).join(', ') || null, agent: mapped.agent || null };
+      }),
+    );
   }
 
   // What the agent is shown about a customer: their agent and what is due.

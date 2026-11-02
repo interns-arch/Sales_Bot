@@ -133,8 +133,15 @@ function matchForAgent(words, phone, staffName) {
 // "Is it this customer?", or which of these.
 const confirmText = (ocr, options) => {
   const what = photoLine(ocr) ? ' (' + photoLine(ocr) + ')' : '';
-  if (options.length === 1) return `🧾 Payment photo${what}: kya ye *${options[0].name}* ka hai? (haan / nahi)`;
-  return `🧾 Payment photo${what}: kis customer ka hai?\n${options.map((o, i) => `${i + 1}. ${o.name}`).join('\n')}\nNumber bhejiye.`;
+  // WITH WHO THEY ARE (founder, 2 Nov: "ask about customer to select with his basic info like
+  // phone number, address, agent"): names alone do not tell "Sai Car Accessories" apart.
+  const about = (o) => {
+    const ten = String(o.phone || '').replace(/\.0+$/, '').replace(/\D/g, '').slice(-10);
+    const place = String(o.address || '').replace(/\s+/g, ' ').trim().slice(0, 70);
+    return [ten.length === 10 ? '📞 +91 ' + ten : null, place ? '📍 ' + place : null, o.agent ? '👤 Agent: ' + o.agent : '👤 Agent: koi nahi'].filter(Boolean).join('\n   ');
+  };
+  if (options.length === 1) return `🧾 Payment photo${what}: kya ye *${options[0].name}* ka hai?\n   ${about(options[0])}\n(haan / nahi)`;
+  return `🧾 Payment photo${what}: kis customer ka hai?\n${options.map((o, i) => `${i + 1}. *${o.name}*\n   ${about(o)}`).join('\n')}\nNumber bhejiye.`;
 };
 
 const YES = /^(haan|han|ha|haa|hn|yes|y|ok|okay|ji|haan\s*ji|sahi|sahi\s*hai|correct|theek|thik)\b/i;

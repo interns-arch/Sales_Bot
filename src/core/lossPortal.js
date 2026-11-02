@@ -170,9 +170,9 @@ async function submit(bot, order, opts = {}) {
     const cc = await portal.creditControl(pc.buyerId).catch(() => null);
     const value = (order.lines || []).reduce((s, l) => s + (Number(l.rate) || Number(l.price) || 0) * Math.min(Number(l.qty) || 0, Number(l.available) || Number(l.qty) || 0), 0);
     const room = await require('./payments').creditRoom({ buyerId: pc.buyerId, name: pc.name }, value).catch(() => null);
-    const blocked = (cc && cc.allowed === false) || (room && room.ok === false && ['limit', 'credit days'].includes(room.why));
+    const blocked = (cc && cc.allowed === false) || (room && room.ok === false && ['limit', 'credit days', 'advance'].includes(room.why));
     if (blocked) {
-      const reasons = cc && cc.allowed === false ? require('./creditBlock').explain(cc) : [];
+      const reasons = cc && cc.allowed === false ? require('./creditBlock').explain(cc) : room && room.why === 'advance' ? [require('./payments').roomText(room, (en) => en)] : [];
       store.log('loss', `${order.id}: credit control would refuse the punch (${room && room.why ? room.why : (cc && (cc.block_reasons || []).join(', ')) || 'credit'}) — loss request held, not sent`);
       return { sent: false, held: true, why: 'credit control: ' + (reasons.join(' ') || (room && room.why === 'limit' ? `over the credit limit (order ${money(value)}, credit free ${money(room.available)})` : 'overdue past the credit days')) };
     }

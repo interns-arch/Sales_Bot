@@ -488,6 +488,20 @@ const confirmOrder = tool(
       // at least the amount over; if they cannot pay and still want it,
       // ask_credit_exception takes it to Prateek Sir.
       // A customer hears the due and the QR only (the plain reminder below).
+      // ADVANCE-ONLY, usually no agent mapped (core/creditBlock): our staff hear
+      // that paying the due will not be enough. A customer hears the due and the QR only.
+      if (hold && hold.room && hold.room.why === 'advance' && staffAsk) {
+        return JSON.stringify({
+          placed: false,
+          paymentDue: true,
+          amountDue: 'Rs.' + hold.due,
+          orderId: order.id,
+          paymentRequest: hold.req.id,
+          qrSent: hold.qrSent,
+          advanceOnly: require('../../core/payments').roomText(hold.room, require('../../core/lang').for(ctxNow.chatId)),
+          why: 'NOT placed. Tell them both, in a few words: ' + ('Rs.' + hold.due) + ' is due, and "advanceOnly" exactly — paying the due alone will not get this order through. It is NOT placed.',
+        });
+      }
       if (hold && hold.room && hold.room.why === 'limit' && staffAsk) {
         const r = hold.room;
         return JSON.stringify({
@@ -631,7 +645,7 @@ const confirmOrder = tool(
       }
       // CREDIT CONTROL: the portal's own reason, in plain words (core/creditBlock;
       // 13 Oct, live: ORD-1220 — a cheque dated past the collection window).
-      const blockedBecause = /credit control/i.test(said) ? await require('../../core/creditBlock').why((order.portalCustomer || {}).buyerId) : [];
+      const blockedBecause = /credit control/i.test(said) ? await require('../../core/creditBlock').why((order.portalCustomer || {}).buyerId, (order.lines || []).reduce((s, l) => s + (Number(l.rate) || Number(l.price) || 0) * Math.min(Number(l.qty) || 0, Number(l.available) || Number(l.qty) || 0), 0)) : [];
       const key = order.id + '|' + said.slice(0, 80);
       if (!refusalsTold.has(key)) {
         refusalsTold.add(key);

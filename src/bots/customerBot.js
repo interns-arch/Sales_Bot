@@ -7989,7 +7989,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     // customer heard "credit limit ka issue"). Money is due and the portal
     // would block: it is held as a payment. opts.force: it already refused.
     if (room && room.ok) {
-      const cc = opts.force ? { allowed: false, block_reasons: ['portal refused'] } : await require('../integrations/dealerPortal').creditControl(customer.buyerId).catch(() => null);
+      const cc = opts.force ? { allowed: false, block_reasons: ['portal refused'] } : await require('../integrations/dealerPortal').creditControl(customer.buyerId, orderValue).catch(() => null);
       if (cc && cc.allowed === false && !cc.bypassed) {
         store.log(this.key, `${order.id}: ${customer.name} owes ${payments.money(due.due)} and the portal's credit control blocks (${(cc.block_reasons || []).join(', ') || 'blocked'}) - held for the payment`);
         room = { ...room, ok: false, why: 'portal', reasons: cc.block_reasons || [] };
@@ -8078,7 +8078,7 @@ Baaki ${payments.money(due.due)} pay hone tak naya order${opts.agent ? ' (' + op
       await this.toApprovers(
         `📌 *Payment follow-up* — ${customer.name}
 Order ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''} is waiting for ${payments.money(due)} pending from earlier. The payment QR has been sent to them.
-⚠️ No sales agent is mapped to this customer on the portal — please follow up, or assign an agent.`,
+⚠️ No sales agent is mapped to this customer on the portal — please follow up, or assign an agent.${order.creditHold && order.creditHold.room && order.creditHold.room.why === 'advance' ? '\n' + payments.roomText(order.creditHold.room, (en) => en) : ''}`,
         { ref: order.id },
       ).catch(() => {});
       agent = require('../core/customerAgent').fallback();
@@ -8087,14 +8087,15 @@ Order ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''} is
     store.save();
     const chat = agent.phone + '@cloud';
     const t = lang.for(chat);
+    const advanceLine = order.creditHold && order.creditHold.room && order.creditHold.room.why === 'advance' ? '\n\n⚠️ ' + payments.roomText(order.creditHold.room, t) : '';
     const text = t(
       `📌 *Payment follow-up* — ${customer.name}${unmapped ? '\n⚠️ No agent is mapped to this customer — so it comes to you.' : ''}\nThey placed order ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''}, but ${payments.money(due)} from earlier is still pending, so the order is waiting for the payment. The payment QR has been sent to them — please follow up. The order goes ahead by itself once it is paid.`,
       `📌 *Payment follow-up* — ${customer.name}${unmapped ? '\n⚠️ Is customer pe koi agent mapped nahi hai — isliye aapko bheja gaya hai.' : ''}\nInhone order ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''} lagaya hai, par pichla ${payments.money(due)} abhi pending hai, isliye order payment tak ruka hai. Customer ko payment QR bhej diya hai — kripya follow up kar lijiye. Payment aate hi order apne aap aage badh jayega.`,
     );
     try {
       await escalation.ensureWindow(this.transport, agent.phone, 'Payment follow-up — details follow', customer.name).catch(() => {});
-      const id = await this.transport.sendToChat(chat, text);
-      this.recordOutgoing(chat, id, text);
+      const id = await this.transport.sendToChat(chat, text + advanceLine);
+      this.recordOutgoing(chat, id, text + advanceLine);
       store.log(this.key, `${order.id}: agent ${agent.name} (${agent.phone}) told ${customer.name} owes ${payments.money(due)}`);
     } catch (e) {
       store.log(this.key, `${order.id}: agent ${agent.name} not told of the due: ` + String((e && e.message) || e).slice(0, 80));

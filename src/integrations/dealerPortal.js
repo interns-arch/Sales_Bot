@@ -2226,11 +2226,15 @@ module.exports = {
   // only true flag single_order_blocked: one order (633 / SO 235954) was
   // already open and the account credit term is 1 day. Money and house rule
   // are different things to say to a customer, so they are read, not guessed.
-  async creditControl(accountId) {
+  // orderAmount: the order it is asked for. Without one the portal judges an
+  // order of Rs 0, and an advance-only account reads "allowed" (2 Nov, live:
+  // Vinod Automobile Reg's card said clear, every real order was refused).
+  async creditControl(accountId, orderAmount = 0) {
     const id = String(accountId == null ? '' : accountId).replace(/[^0-9]/g, '');
     if (!id) return null;
     if (isMock()) return mockCredit;
-    const data = await api('GET', '/accounts/' + id + '/credit-control');
+    const amount = Number(orderAmount) > 0 ? '?current_order_amount=' + Math.round(Number(orderAmount) * 100) / 100 : '';
+    const data = await api('GET', '/accounts/' + id + '/credit-control' + amount);
     return (data && data.data) || data || null;
   },
   // CHEQUES (founder, 29 Sep): a cheque the customer gave is on the portal

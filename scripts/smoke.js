@@ -1388,6 +1388,15 @@ async function main() {
     const was = config.payments.creditRoom;
     config.payments.creditRoom = true;
     const cc = (o) => (portal0.creditControl = async () => ({ credit_limit: 50000, available_credit_after_pdc: 40000, credit_days: 1, collection_days: 30, uncovered_overdue_amount: 0, ...o }));
+    // No agent mapped: the portal treats the account as advance-only (2 Nov).
+    const asked0 = [];
+    portal0.creditControl = async (id, amount) => (asked0.push(amount), { credit_policy: 'ADVANCE_ONLY', sales_agent_mapping_source: 'UNMAPPED', credit_limit: 50000, available_credit_after_pdc: 48592, credit_days: 8, uncovered_overdue_amount: 0, advance_payment_blocked: amount > 0, advance_shortfall: amount || 0, block_reasons: amount > 0 ? ['ADVANCE_PAYMENT_REQUIRED'] : [], allowed: !(amount > 0) });
+    const adv0 = await payments0.creditRoom({ buyerId: 1 }, 7296);
+    check('advance-only: asked with the real order amount, and held with what it needs', asked0[0] === 7296 && adv0.ok === false && adv0.why === 'advance' && adv0.shortfall === 7296 && adv0.noAgent === true, adv0);
+    check('...staff hear that paying the due alone will not do', /no sales agent is mapped/.test(payments0.roomText(adv0, (en) => en)) && /even after the due is paid/.test(payments0.roomText(adv0, (en) => en)));
+    check('...the reason names the mapping', /Super Admin mapping its agent/.test(require('../src/core/creditBlock').explain(await portal0.creditControl(1, 7296)).join(' ')));
+    cc({ credit_policy: 'ADVANCE_ONLY', advance_shortfall: 0, unused_advance_amount: 20000 });
+    check('...an order the advance covers goes ahead', (await payments0.creditRoom({ buyerId: 1 }, 12000)).ok === true);
     cc({ collection_overdue_amount: 9000 });
     check('credit: fits the free credit, only collection-overdue -> punched', (await payments0.creditRoom({ buyerId: 1 }, 12000)).ok === true);
     cc({ uncovered_overdue_amount: 3000 });

@@ -244,7 +244,7 @@ function readDecision(text) {
 //    | null when it cannot be read (then the order is held, as before).
 async function creditRoom(customer, orderValue) {
   if (!config.payments.creditRoom || !customer || !customer.buyerId) return null;
-  const cc = await require('../integrations/dealerPortal').creditControl(customer.buyerId).catch(() => null);
+  const cc = await require('../integrations/dealerPortal').creditControl(customer.buyerId, orderValue).catch(() => null);
   if (!cc) return null;
   const n = (v) => (v == null || v === '' ? null : Number(v));
   const limit = n(cc.credit_limit);
@@ -253,6 +253,11 @@ async function creditRoom(customer, orderValue) {
   const overdue = n(cc.uncovered_overdue_amount) || 0;
   const overdueBills = (cc.overdue_invoices || []).length;
   const value = round2(orderValue || 0);
+  // ADVANCE-ONLY (core/creditBlock): the free credit is not theirs to use. What
+  // the advance does not cover, the portal refuses.
+  const block = require('./creditBlock');
+  if (value > 0 && block.advanceOnly(cc) && (cc.advance_payment_blocked === true || n(cc.advance_shortfall) > 0))
+    return { ok: false, why: 'advance', limit, available, creditDays, orderValue: value, shortfall: n(cc.advance_shortfall), noAgent: block.noAgent(cc) };
   if (!(limit > 0) || available == null) return { ok: false, why: 'no limit', limit, available, creditDays };
   if (!(creditDays > 0)) return { ok: false, why: 'no credit days', limit, available, creditDays };
   // PAISE ARE NOT A DUE (founder, 29 Oct, live, ORD-1506 NOIDA BODY PARTS:
@@ -274,6 +279,11 @@ function roomText(room, t, due = null) {
     return t(
       `This order is ${money(room.orderValue)}, and ${money(Math.max(0, room.available))} of the ${money(room.limit)} credit limit is free — it is ${money(room.excess)} more than the credit left. We are sorry we cannot go ahead with it on credit as it is: kindly pay ${due ? 'the due of ' + money(due) + ', or ' : ''}at least ${money(room.excess)}, and it goes ahead at once.`,
       `Ye order ${money(room.orderValue)} ka hai, aur ${money(room.limit)} ki credit limit mein ${money(Math.max(0, room.available))} khaali hai — credit se ${money(room.excess)} zyada. Maaf kijiye, aise credit pe aage nahi badha sakte: kripya ${due ? money(due) + ' ka due, ya ' : ''}kam se kam ${money(room.excess)} pay kar dijiye, turant aage badha denge.`,
+    );
+  if (room.why === 'advance')
+    return t(
+      `Advance-only account${room.noAgent ? ' — no sales agent is mapped on the portal' : ''}: this order needs ${money(room.shortfall)} more advance, so the portal will refuse it${room.noAgent ? ' until the Super Admin maps the agent, even after the due is paid' : ''}.`,
+      `Advance-only account${room.noAgent ? ' — portal pe koi sales agent mapped nahi hai' : ''}: is order ke liye ${money(room.shortfall)} aur advance chahiye, isliye portal ise nahi lega${room.noAgent ? ' jab tak Super Admin agent map na kare, due pay hone ke baad bhi' : ''}.`,
     );
   if (room.why === 'no credit days')
     return t('The account has no credit days, so orders go ahead once the balance is paid.', 'Account pe credit days nahi hain, isliye balance clear hone par order aage jayega.');

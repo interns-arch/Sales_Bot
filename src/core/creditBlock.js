@@ -18,6 +18,12 @@ const plus = (d, n) => {
 };
 
 // -> [line] — one per reason, each saying what blocks it and what clears it.
+// AN ACCOUNT WITH NO AGENT IS ADVANCE-ONLY (2 Nov, live: all 58 of 120 recent
+// customers with no agent mapped on the portal were; all 62 with one were on
+// normal credit). Its credit limit and credit days do not count for an order.
+const advanceOnly = (cc) => Boolean(cc) && !cc.bypassed && String(cc.credit_policy || '').toUpperCase() === 'ADVANCE_ONLY';
+const noAgent = (cc) => Boolean(cc) && (String(cc.sales_agent_mapping_source || '').toUpperCase() === 'UNMAPPED' || cc.has_active_sales_agent === false);
+
 function explain(cc) {
   if (!cc || cc.allowed !== false) return [];
   const out = [];
@@ -42,8 +48,8 @@ function explain(cc) {
   if (reasons.some((r) => /CONFIG/.test(r)) || cc.configuration_blocked) out.push('The account is not set up for credit on the portal (configuration). The accounts team has to fix it.');
   // ADVANCE ONLY (founder, 29 Oct, ORD-1468 / ORD-1481): the customer pays
   // before an order is placed; what is paid in advance does not cover it.
-  if (reasons.some((r) => /ADVANCE/.test(r)) || cc.advance_payment_blocked || (String(cc.credit_policy || '').toUpperCase() === 'ADVANCE_ONLY' && Number(cc.advance_shortfall) > 0)) {
-    out.push(`Advance-only account: advance paid ${rs(cc.advance_payment_amount)}, this order needs ${rs(cc.advance_shortfall)} more. An advance payment entered on the portal, or a smaller order, clears it.`);
+  if (reasons.some((r) => /ADVANCE/.test(r)) || cc.advance_payment_blocked || (advanceOnly(cc) && Number(cc.advance_shortfall) > 0)) {
+    out.push(`Advance-only account${noAgent(cc) ? ' (no sales agent is mapped on the portal)' : ''}: this order needs ${rs(cc.advance_shortfall)} more advance. ${noAgent(cc) ? 'The Super Admin mapping its agent on the portal, or an' : 'An'} advance payment entered on the portal, clears it.`);
   }
   const known = /PDC_BEYOND|CREDIT_LIMIT|CREDIT_DAYS|OVERDUE|SINGLE_ORDER|CONFIG|ADVANCE/;
   for (const r of reasons) if (!known.test(r)) out.push('Portal reason: ' + r.toLowerCase().replace(/_/g, ' ') + '.');
@@ -51,14 +57,14 @@ function explain(cc) {
 }
 
 // -> the lines, or [] when the portal cannot be asked.
-async function why(accountId) {
+async function why(accountId, orderAmount = 0) {
   if (!accountId) return [];
   try {
-    const cc = await require('../integrations/dealerPortal').creditControl(accountId);
+    const cc = await require('../integrations/dealerPortal').creditControl(accountId, orderAmount);
     return explain(cc);
   } catch (_) {
     return [];
   }
 }
 
-module.exports = { explain, why };
+module.exports = { explain, why, advanceOnly, noAgent };

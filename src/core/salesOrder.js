@@ -563,6 +563,17 @@ async function customerCard(row, t) {
       const cheques = pos && pos.cheques.length ? require('./cheques').chequeLines(pos, t) : [];
       return [t('⚠️ Credit control: BLOCKED — a new order will be refused until it is cleared', '⚠️ Credit control: BLOCKED — naya order portal nahi lega jab tak clear na ho'), ...rows, ...cheques];
     }
+    // The portal judged an order of Rs 0 here: an advance-only account passes
+    // that, and any real order is refused (core/creditBlock).
+    const block = require('./creditBlock');
+    if (block.advanceOnly(cc) && !(Number(cc.unused_advance_amount) > 0))
+      return [
+        block.noAgent(cc)
+          ? t('⚠️ Credit control: ADVANCE-ONLY — no sales agent is mapped on the portal, so a new order will be refused. The Super Admin maps the agent, or the order is paid in advance.', '⚠️ Credit control: ADVANCE-ONLY — portal pe koi sales agent mapped nahi hai, isliye naya order portal nahi lega. Super Admin agent map kare, ya order ka advance aaye.')
+          : t('⚠️ Credit control: ADVANCE-ONLY — a new order needs advance payment first.', '⚠️ Credit control: ADVANCE-ONLY — naye order ke liye pehle advance chahiye.'),
+      ];
+    if (block.advanceOnly(cc))
+      return [t(`⚠️ Credit control: ADVANCE-ONLY — only orders up to the unused advance of Rs.${cc.unused_advance_amount} go through.`, `⚠️ Credit control: ADVANCE-ONLY — sirf Rs.${cc.unused_advance_amount} ke unused advance tak ka order jayega.`)];
     return ['Credit control: ✅ clear'];
   })();
   const dueLine = (() => {

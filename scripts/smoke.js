@@ -8821,6 +8821,12 @@ async function main() {
       st93.groupCustomers[GS] = { customer: { buyerId: 1483, name: 'Amit (Sample)', phone: staffNo }, by: null, at: new Date().toISOString() };
       const G2 = 'wag-120363000000093801@whapi';
       gc93.set(G2, { buyerId: 500, name: 'Real Motors', phone: '919000009381' }, null, '919000009381');
+      // One removed on the dashboard still works from that number (live: Amit Kumar).
+      const sa93 = require('../src/core/salesAgents');
+      const wasEver = sa93.everAgent;
+      sa93.everAgent = (p) => String(p).endsWith('9000009382');
+      check('...an agent removed on the dashboard does not link a group either', gc93.set('wag-120363000000093802@whapi', { buyerId: 1483, name: 'Removed Agent (Sample)', phone: '919000009382' }, null, '919000009382') === false);
+      sa93.everAgent = wasEver;
       check('...one already made is dropped at boot, a real customer\'s stays', gc93.dropStaffLinks() >= 1 && gc93.get(GS) === null && Boolean(gc93.get(G2)), JSON.stringify(gc93.get(G2)));
     }
     // Founder, 2 Nov: our own group, customers' payment photos in it. Live: two copies of

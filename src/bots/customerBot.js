@@ -8198,7 +8198,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     const group = whapi.groupOf(m.chatId) || m.whapiGroup;
     // In our own group everyone counts as staff: whose payment is what they write,
     // never the account a sender's number happens to have.
-    const staff = this.isOperator(m) || gc.isInternal(m.chatId);
+    const staff = this.isOperator(m) || gc.isInternal(m.chatId) || gc.isStaffNumber(m.from);
     const own = gc.get(m.chatId);
     const say = async (text, photoId = m.id) => {
       if (photoId) whapi.replyTo(group, photoId);
@@ -8316,7 +8316,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     if (this._groupPayTimers) clearTimeout(this._groupPayTimers.get(key));
     if (!h) return false;
     const text = String(words || '').trim();
-    const agent = this.isOperator(m) || require('../core/groupCustomer').isInternal(m.chatId);
+    const gcx = require('../core/groupCustomer');
+    const agent = this.isOperator(m) || gcx.isInternal(m.chatId) || gcx.isStaffNumber(m.from);
     const found = text && agent ? await this.findPayerForAgent(text, m.from) : null;
     // Not clear: the agent confirms; it waits, and goes as written if they do not.
     if (found && found.options) {
@@ -8407,7 +8408,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     let c = words === null ? who : null;
     let alike = rec.alike || null;
     const own = words === null && !rec.words && require('../core/groupCustomer').get(m.chatId);
-    const agent = this.isOperator({ ...m, from: rec.from }) || require('../core/groupCustomer').isInternal(m.chatId);
+    const gcy = require('../core/groupCustomer');
+    const agent = this.isOperator({ ...m, from: rec.from }) || gcy.isInternal(m.chatId) || gcy.isStaffNumber(rec.from);
     const agentName = agent ? this.chequeWho(rec.from) : null;
     if (words !== null && words.trim()) {
       // Whose an agent's words mean was settled before this (findPayerForAgent): as written.

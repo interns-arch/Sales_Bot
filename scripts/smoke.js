@@ -12653,6 +12653,27 @@ async function main() {
     const bub177 = require('../src/bots/customerBot')._bubbles('• *P001809* — Motul CNG\n\nYahi add kar dun cart mein, sir?');
     check('...(1:1 chats still get two bubbles; groups get the reply as one message)', bub177.length === 2);
   }
+  // [179] A number that is an agent's is never a customer (founder, 2 Nov, Samrat group).
+  console.log('\n[179] a customer on an agent number is ignored');
+  {
+    const agents179 = require('../src/core/salesAgents');
+    const map179 = require('../src/core/agentMap');
+    const cust179 = require('../src/core/customers');
+    const gc179 = require('../src/core/groupCustomer');
+    const was179 = { ever: agents179.everAgent, map: map179.isAgentNumber };
+    try {
+      agents179.everAgent = (p) => String(p).slice(-10) === '9811000179';
+      map179.isAgentNumber = (p) => String(p).slice(-10) === '9811000180';
+      check('a removed agent, on the portal as a customer: not found', (await cust179.resolve('919811000179')).found === false);
+      check("a number in the portal's agent groups: not found", (await cust179.resolve('919811000180')).found === false);
+      check('...and it links no group', gc179.set('wag-179@whapi', { found: true, buyerId: 179, name: 'Sample 179', phone: '919811000179' }, null, '919811000179') === false && gc179.get('wag-179@whapi') === null);
+      check('anyone else is looked up as usual', (await cust179.resolve('919811000181')).found === true);
+    } finally {
+      agents179.everAgent = was179.ever;
+      map179.isAgentNumber = was179.map;
+      cust179.forget('919811000181');
+    }
+  }
   // [178] A payment photo in any group goes to the collection group at once, with
   // what the agent gave and no question (founder, 31 Oct; 2 Nov).
   console.log('\n[178] a payment photo in a group: sent at once, taken over or not');

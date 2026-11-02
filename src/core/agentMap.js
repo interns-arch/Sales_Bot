@@ -137,4 +137,20 @@ function note(accountId, agentName, phone, opts = {}) {
   }
 }
 
-module.exports = { parseGroup, fromRows, ensure, load, forPartner, forAccount, listed, note, _reset: () => { loaded = null; } };
+// Is this number an agent's, as the portal's own agent groups name them
+// ("Agent Jagdish- 8700390286")? Kept as a set per read of the map.
+let agentNumbers = null;
+function isAgentNumber(phone) {
+  const t = String(phone || '').replace(/\D/g, '').slice(-10);
+  if (t.length !== 10) return false;
+  const m = load();
+  if (!m || !m.byAccount) return false;
+  if (!agentNumbers || agentNumbers.map !== m) {
+    const set = new Set();
+    for (const a of Object.values(m.byAccount)) if (a && a.agentPhone) set.add(String(a.agentPhone).slice(-10));
+    agentNumbers = { map: m, set };
+  }
+  return agentNumbers.set.has(t);
+}
+
+module.exports = { isAgentNumber, parseGroup, fromRows, ensure, load, forPartner, forAccount, listed, note, _reset: () => { loaded = null; } };

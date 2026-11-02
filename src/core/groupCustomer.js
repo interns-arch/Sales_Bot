@@ -36,9 +36,13 @@ function get(chatId) {
 // "Amit (Sample)" account: one reply of his made the Samrat group and Sales Experts that
 // account, so Samrat was priced on it, and payments for Pawan Motor and Khan Automobile
 // were settled on it. Other staff numbers have accounts too.
+const isAgentNumber = (p) => {
+  const ten = String(p || '').replace(/\D/g, '').slice(-10);
+  return ten.length === 10 && (require('./salesAgents').everAgent(ten) || require('./agentMap').isAgentNumber(ten));
+};
 const isStaffNumber = (p) => {
   const ten = String(p || '').replace(/\D/g, '').slice(-10);
-  return ten.length === 10 && (Boolean(require('./staffDirectory').whoIsSync('91' + ten).staff) || require('./salesAgents').everAgent(ten));
+  return ten.length === 10 && (Boolean(require('./staffDirectory').whoIsSync('91' + ten).staff) || isAgentNumber(ten));
 };
 // A LINK MADE ONLY BECAUSE STAFF PICKED A CUSTOMER THERE IS NOT ONE (founder, 2 Nov:
 // "CarTrends Sales Order" — our staff's own group, for every customer — stood linked to
@@ -161,4 +165,4 @@ function notePhone(chatId, phone) {
   return true;
 }
 
-module.exports = { isStaffNumber, isInternal, dropStaffLinks, get, set, groupFor, forBot, notePhone, addressedToBot, customerForBot };
+module.exports = { isAgentNumber, isStaffNumber, isInternal, dropStaffLinks, get, set, groupFor, forBot, notePhone, addressedToBot, customerForBot };

@@ -36,6 +36,14 @@ async function resolve(phone) {
   const p = store.normPhone(phone);
   if (!p) return { found: false };
 
+  // AN AGENT'S NUMBER IS NEVER A CUSTOMER (founder, 2 Nov: "if on any agent number
+  // also has customer with same number ignore that customer completly"). Live: Amit
+  // Kumar's number is also the portal's "Amit (Sample)": he was taken for that
+  // customer, and the Samrat group was told its balance. Who they are is settled by
+  // the sales agents' list, removed or not, and the portal's agent groups
+  // (core/groupCustomer). An admin may still order on their own account.
+  if (require('./groupCustomer').isAgentNumber(p)) return { found: false, agentNumber: true };
+
   const hit = cached(p);
   if (hit !== undefined) return hit;
 

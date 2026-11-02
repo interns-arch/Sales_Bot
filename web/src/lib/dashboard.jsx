@@ -10,6 +10,7 @@ export const DATE_BY = {
   discounts: [['decidedAt', 'Approved / decided'], ['requestedAt', 'Requested']],
   orders: [['at', 'Placed']],
   payments: [['at', 'Date']],
+  cash: [['at', 'Received']],
   creditNotes: [['requestedAt', 'Requested'], ['decidedAt', 'Approved / decided'], ['issuedAt', 'Issued']],
   mrp: [['requestedAt', 'Reported'], ['decidedAt', 'Closed']],
   advance: [['at', 'Offered'], ['decidedAt', 'Booked / declined']],
@@ -88,6 +89,7 @@ export function summaryOf(data, ranges) {
   const R = (w) => rowsOf(data, ranges, w);
   const n = (list, st) => list.filter((x) => x.status === st).length;
   const c = R('customers'), o = R('orders'), d = R('discounts'), p = R('payments');
+  const cashRows = R('cash');
   const cn = R('creditNotes'), m = R('mrp'), a = R('advance'), x = R('experts'), r = R('reports'), q = R('cheques');
   return {
     customers: { created: n(c, 'created'), waiting: n(c, 'waiting for approval'), rejected: n(c, 'rejected'), notDelivered: c.filter((y) => y.approvalNotDelivered).length },
@@ -98,6 +100,7 @@ export function summaryOf(data, ranges) {
     },
     discounts: { approved: n(d, 'approved'), waiting: n(d, 'waiting for approval') + n(d, 'waiting for Super Admin'), rejected: n(d, 'rejected') },
     payments: { settled: n(p, 'settled'), open: p.length - n(p, 'settled') },
+    cash: { total: cashRows.filter((y) => y.status !== 'rejected').reduce((t, y) => t + (Number(y.amount) || 0), 0), waiting: n(cashRows, 'waiting for accounts'), notes: cashRows.length },
     creditNotes: { issued: n(cn, 'issued'), waiting: n(cn, 'waiting for approval') + n(cn, 'approved, waiting for accounts') + n(cn, 'waiting for accounts'), rejected: n(cn, 'rejected') },
     mrp: { fixed: n(m, 'fixed'), correct: n(m, 'already correct'), open: n(m, 'open') },
     advance: { booked: n(a, 'booked'), waiting: n(a, 'waiting for customer') + n(a, 'waiting for purchase') + n(a, 'waiting for agent') + n(a, 'waiting for loss approval'), declined: n(a, 'declined'), noVendor: n(a, 'no vendor'), refused: n(a, 'refused by portal') },
@@ -441,6 +444,19 @@ export const TABS = {
     cols: ['When', 'Request', 'Customer', 'Due', 'Status', 'Checked by'],
     row: (p) => [<Done iso={p.at} />, <span className="whitespace-nowrap font-mono text-xs">{p.id}</span>, <B>{p.customer}</B>, <Money v={p.due} />, <Status s={p.status} />, <T v={p.checkedBy} />],
     detail: (p) => <Details pairs={[['Detail', p.detail], ['Received', p.received]]} />,
+  },
+  cash: {
+    label: 'Cash collected', statuses: ['waiting for accounts', 'approved', 'rejected'],
+    cols: ['Received', 'Agent', 'Customer', 'Cash', 'Status', 'Checked by'],
+    row: (c) => [
+      <Done iso={c.at} />,
+      <><B>{c.agent}</B>{c.agentPhone ? <Sub>+{c.agentPhone}</Sub> : null}</>,
+      <><B>{c.customer}</B>{c.accountId ? <Sub>account {c.accountId}</Sub> : <Sub>not confirmed — ask the agent</Sub>}</>,
+      <Money v={c.amount} />,
+      <Status s={c.status} />,
+      <T v={c.decidedBy} />,
+    ],
+    detail: (c) => <Details pairs={[['Request', c.id], ['Agent wrote', c.note], ['Noted', when(c.notedAt)], ['Checked', when(c.decidedAt)]]} />,
   },
   creditNotes: {
     label: 'Credit notes', statuses: ['waiting for accounts', 'waiting for approval', 'approved, waiting for accounts', 'issued', 'rejected'],

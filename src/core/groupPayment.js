@@ -130,6 +130,26 @@ function matchForAgent(words, phone, staffName) {
   if (!options.length && big[0] && big[0].length >= 4) options = mine.filter((x) => inName(x, big[0]));
   return { exact: null, options: options.slice(0, 5) };
 }
+// CASH AN AGENT SAYS THEY COLLECTED (founder, 2 Nov: "bot also work on cash amount"; live:
+// "R.S.M Battery & Inverter ( Paschim vihar) Rs 6357 Cash Received" got no reply). Read by
+// the model, only when the word is there. -> { amount, customer, date } or null.
+const mentionsCash = (text) => /(^|[^a-z])(cash|nakad|nagad)([^a-z]|$)|नकद|कैश/i.test(String(text || ''));
+async function readCashNote(text) {
+  const ai = require('./ai');
+  if (!ai.modelAvailable() && !ai._stubbed()) return null;
+  try {
+    const r = await ai._model(
+      'A sales agent of a car-parts shop wrote this in a WhatsApp group. Return ONLY JSON {"received": true|false, "amount": <rupees as a number, or null>, "customer": <the customer\'s name or mobile number exactly as written, or null>, "date": <YYYY-MM-DD only if a date is written, or null>}. received is true ONLY when they say cash HAS BEEN collected or received from a customer. It is false for a question, for cash that is still to come ("cash lena hai", "kal cash denge"), for a cash discount, or for a product or an order. The amount is the cash, not a rate or a part price.',
+      JSON.stringify({ message: String(text || '').slice(0, 500) }),
+      { timeoutMs: 8000 },
+    );
+    if (!r || r.received !== true || !(Number(r.amount) > 0)) return null;
+    return { amount: Number(r.amount), customer: r.customer ? String(r.customer).trim() : null, date: /^\d{4}-\d{2}-\d{2}$/.test(String(r.date || '')) ? r.date : null };
+  } catch (_) {
+    return null;
+  }
+}
+
 // "Is it this customer?", or which of these.
 const confirmText = (ocr, options) => {
   const what = photoLine(ocr) ? ' (' + photoLine(ocr) + ')' : '';
@@ -140,6 +160,10 @@ const confirmText = (ocr, options) => {
     const place = String(o.address || '').replace(/\s+/g, ' ').trim().slice(0, 70);
     return [ten.length === 10 ? '📞 +91 ' + ten : null, place ? '📍 ' + place : null, o.agent ? '👤 Agent: ' + o.agent : '👤 Agent: koi nahi'].filter(Boolean).join('\n   ');
   };
+  if (ocr && ocr.kind === 'cash') {
+    if (options.length === 1) return `💵 ${photoLine(ocr)}: kya ye *${options[0].name}* ka hai?\n   ${about(options[0])}\n(haan / nahi)`;
+    return `💵 ${photoLine(ocr)}: kis customer ka hai?\n${options.map((o, i) => `${i + 1}. *${o.name}*\n   ${about(o)}`).join('\n')}\nNumber bhejiye.`;
+  }
   if (options.length === 1) return `🧾 Payment photo${what}: kya ye *${options[0].name}* ka hai?\n   ${about(options[0])}\n(haan / nahi)`;
   return `🧾 Payment photo${what}: kis customer ka hai?\n${options.map((o, i) => `${i + 1}. *${o.name}*\n   ${about(o)}`).join('\n')}\nNumber bhejiye.`;
 };
@@ -157,7 +181,7 @@ const phoneOf = (p) => {
 // What the photo says, in one line ("UPI Rs 5,000 · UTR 4123…").
 function photoLine(ocr) {
   if (!ocr) return null;
-  const kind = { cheque: 'Cheque', upi: 'UPI', bank: 'Bank transfer' }[ocr.kind] || 'Payment';
+  const kind = { cheque: 'Cheque', upi: 'UPI', bank: 'Bank transfer', cash: 'Cash' }[ocr.kind] || 'Payment';
   return [kind + (ocr.amount != null ? ' ' + rs(ocr.amount) : ''), ocr.number ? (ocr.kind === 'cheque' ? 'cheque no. ' : 'ref ') + ocr.number : null, ocr.bank].filter(Boolean).join(' · ');
 }
 
@@ -166,10 +190,10 @@ const sentText = (customer, info, ocr, reqId) =>
   [
     customer.accountId ? `✅ *${customer.name}* (account ${customer.accountId}) ka payment collection group ko bhej diya — ${reqId}.` : customer.unnamed ? `✅ Payment collection group ko bhej diya — ${reqId}.` : `✅ Payment collection group ko bhej diya — ${reqId}. Customer: "${customer.name}" (aapke likhe hue naam se).`,
     info && info.due != null ? `Due on portal: ${rs(info.due)}` : null,
-    photoLine(ocr) ? `Photo: ${photoLine(ocr)}` : null,
+    photoLine(ocr) ? (ocr.kind === 'cash' ? photoLine(ocr) : `Photo: ${photoLine(ocr)}`) : null,
   ]
     .filter(Boolean)
     .join('\n');
 const receivedText = () => '✅ Payment ka screenshot mil gaya. Accounts team check karke confirm kar degi — shukriya!';
 
-module.exports = { takeSaved, persist, keyOf, matchForAgent, confirmText, timing, customerOfAgent, get, hold, drop, firstTime, forget, isAnswer, askText, sentText, receivedText, photoLine, YES, NO, CANCEL, ANSWER_MS };
+module.exports = { mentionsCash, readCashNote, takeSaved, persist, keyOf, matchForAgent, confirmText, timing, customerOfAgent, get, hold, drop, firstTime, forget, isAnswer, askText, sentText, receivedText, photoLine, YES, NO, CANCEL, ANSWER_MS };

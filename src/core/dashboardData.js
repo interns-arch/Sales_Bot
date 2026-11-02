@@ -355,6 +355,34 @@ function enquiries(events, customers = [], orderRows = []) {
   return out.sort((a, b) => String(b.requestedAt).localeCompare(String(a.requestedAt)));
 }
 
+// CASH AGENTS COLLECTED (founder, 2 Nov: "section in dashboard about cash collected by agent:
+// under agent name, cash amount, customer name, date they received"). One row per note; its
+// state is the PAY- request's.
+function cashCollected(events) {
+  const payments = require('./payments');
+  return events
+    .filter((e) => e.kind === 'cash' && e.event === 'collected')
+    .map((e) => {
+      const req = payments.find(e.id) || {};
+      const d = req.decided || null;
+      return {
+        id: e.id,
+        at: e.date ? e.date + 'T12:00:00.000Z' : e.at,
+        notedAt: e.at,
+        agent: e.by || null,
+        agentPhone: e.agentPhone || null,
+        customer: e.customer || null,
+        accountId: e.accountId || null,
+        amount: Number(e.amount) || 0,
+        note: e.detail || null,
+        status: d ? (d.yes ? 'approved' : 'rejected') : 'waiting for accounts',
+        decidedBy: d ? d.by : null,
+        decidedAt: d && d.at ? new Date(d.at).toISOString() : null,
+      };
+    })
+    .sort((a, b) => String(b.at).localeCompare(String(a.at)));
+}
+
 function advanceOrders(events) {
   const out = [];
   for (const [, list] of grouped(events.filter((e) => e.kind === 'advance'))) {
@@ -938,6 +966,7 @@ function build(archived = []) {
     orders: o,
     discounts: d,
     payments: p,
+    cash: cashCollected(events),
     creditNotes: cn,
     mrp,
     advance: adv,

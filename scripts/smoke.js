@@ -8871,6 +8871,76 @@ async function main() {
       pay.dueOf = dueW;
       whapi.replyTo = qW;
     }
+    // Founder, 2 Nov: cash an agent writes in a group goes to the collection group, and on the dashboard.
+    {
+      const gp = require('../src/core/groupPayment');
+      const ai = require('../src/core/ai');
+      const pay = require('../src/core/payments');
+      const dash = require('../src/core/dashboardData');
+      const am = require('../src/core/agentMap');
+      const G = '120363000000094000';
+      const chat = 'wag-' + G + '@whapi';
+      const STAFF = config.salesTeamNumbers[0];
+      const was = { due: pay.dueOf, load: am.load, res: customer.resolveCreditNoteCustomer, cg: config.payments.collectionGroup, acc: { ...config.payments.accountants } };
+      const seen = [];
+      ai._setModel(async (sys, body) => {
+        if (!/ONLY JSON \{"received"/.test(sys)) return { forBot: false };
+        const said = JSON.parse(body).message;
+        seen.push(said);
+        if (/lena hai/.test(said)) return { received: false, amount: null, customer: null, date: null };
+        return { received: true, amount: 6357, customer: /R\.S\.M/.test(said) ? 'R.S.M Battery & Inverter' : /Sai/.test(said) ? 'Sai Car' : null, date: null };
+      });
+      pay.dueOf = async () => ({ due: 0, owed: 0, chequeAmount: 0, cheques: [] });
+      am.load = () => ({ byAccount: { 77: { id: 77, name: 'R.S.M Battery & Inverter', agentPhone: store.normPhone(STAFF), agent: 'Fixture', phone: '9811000077' } } });
+      customer.resolveCreditNoteCustomer = async (w) => (/Sai/.test(w) ? { customer: { found: false }, options: [{ name: 'Sai Car One', accountId: 81, phone: '9811000081' }, { name: 'Sai Car Two', accountId: 82, phone: '9811000082' }] } : { customer: { name: 'R.S.M Battery & Inverter', accountId: 77, found: true } });
+      config.payments.collectionGroup = '';
+      config.payments.accountants = { '919000009401': 'Anurag' };
+      require('../src/core/escalation').noteInbound('919000009401');
+      const msg = (body) => ({ from: STAFF, chatId: chat, chatName: 'Sales', isGroup: true, whapiGroup: G, profileName: 'Fixture', id: 'c-' + Math.random(), contextId: null, body, mediaType: 'chat' });
+      try {
+        customer.transport.outbox.length = 0;
+        await customer.handleMessage(msg('kal cash lena hai R.S.M se'));
+        check('cash still to come is not a collection', !customer.transport.outbox.some((x) => String(x.to).includes('919000009401')) && seen.length === 1);
+        await customer.handleMessage(msg('hello team'));
+        check('...and a message with no word of cash does not go to the model for it', seen.length === 1);
+        const T = 'R.S.M Battery & Inverter ( Paschim vihar) Rs 6357 Cash Received';
+        customer.transport.outbox.length = 0;
+        await customer.handleMessage(msg(T));
+        const toA = customer.transport.outbox.filter((x) => String(x.to).includes('919000009401')).map((x) => x.text).join(' ');
+        check('cash collected goes for checking: the agent, the customer, the amount and their words', /Cash collected/.test(toA) && /6,?357/.test(toA) && /R\.S\.M Battery/.test(toA) && /account 77/.test(toA) && /Sent by agent/.test(toA) && /Agent wrote/.test(toA), toA);
+        check('...the agent is told', customer.transport.outbox.some((x) => String(x.to).includes(G) && /collection group ko bhej diya/.test(x.text || '')), customer.transport.outbox.map((x) => x.text).join(' | '));
+        customer.transport.outbox.length = 0;
+        await customer.handleMessage(msg(T));
+        check('...the same words again are not a second collection', !customer.transport.outbox.length, customer.transport.outbox.map((x) => x.text).join(' | '));
+        const row = dash.build().cash.find((c) => c.customer === 'R.S.M Battery & Inverter');
+        check('it is on the dashboard: agent, phone, customer, amount, date, waiting', row && row.amount === 6357 && row.agentPhone === store.normPhone(STAFF) && row.status === 'waiting for accounts' && Boolean(row.at), JSON.stringify(row));
+        const req = pay.find(row.id);
+        await customer.collectionDecision({ from: '919000009401', chatId: 'sim-x', profileName: 'Anurag', body: 'OK ' + req.id, tapped: true });
+        const after = dash.build().cash.find((c) => c.id === row.id);
+        check('...approved in the collection group: it says so, and who', after.status === 'approved' && Boolean(after.decidedBy) && after.note === T, JSON.stringify(after));
+        // Unclear whose: asked as for a photo, with who they are.
+        customer.transport.outbox.length = 0;
+        await customer.handleMessage(msg('Sai Car 900 cash received'));
+        const asked = customer.transport.outbox.map((x) => x.text).join(' | ');
+        check('cash, unclear whose: the agent chooses, with phone and agent', /💵/.test(asked) && /1\. \*Sai Car One\*/.test(asked) && /2\. \*Sai Car Two\*/.test(asked) && /9811000081/.test(asked) && !customer.transport.outbox.some((x) => String(x.to).includes('919000009401')), asked);
+        customer.transport.outbox.length = 0;
+        await customer.handleMessage(msg('2'));
+        const chosen = dash.build().cash.find((c) => c.accountId === 82);
+        check('...their answer files it under that customer', chosen && chosen.customer === 'Sai Car Two' && customer.transport.outbox.some((x) => String(x.to).includes('919000009401') && /Cash collected/.test(x.text || '')), JSON.stringify(chosen));
+        // No customer named at all: still noted, marked to ask the agent.
+        const anon = dash.build().cash.length;
+        await customer.handleMessage(msg('Rs 500 cash received today'));
+        const un = dash.build().cash.length > anon ? dash.build().cash.find((c) => /Rs 500/.test(c.note || '')) : null;
+        check('...no customer named: it still goes, with no account on it', un && un.customer === 'Customer not named' && !un.accountId, JSON.stringify(un));
+      } finally {
+        ai._setModel(null);
+        pay.dueOf = was.due;
+        am.load = was.load;
+        customer.resolveCreditNoteCustomer = was.res;
+        config.payments.collectionGroup = was.cg;
+        config.payments.accountants = was.acc;
+      }
+    }
     // Founder, 2 Nov: a staff number that is also a portal account never links a group.
     {
       const staffNo = String(config.salesTeamNumbers[0]);

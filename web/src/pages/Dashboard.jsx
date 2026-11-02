@@ -283,6 +283,7 @@ export default function Dashboard() {
     ['orders', ShoppingCart, 'Orders placed', s.orders.placed, <>{rs(s.orders.value)} · {s.orders.waiting} waiting · {s.orders.rejected} rejected{s.orders.refused ? <> · <span className="text-bad">{s.orders.refused} refused</span></> : null}{s.orders.cancelled ? <> · <span className="text-bad">{s.orders.cancelled} cancelled</span></> : null}</>],
     ['discounts', Percent, 'Discounts approved', s.discounts.approved, <>{s.discounts.waiting} waiting · {s.discounts.rejected} rejected</>],
     ['payments', Wallet, 'Payments settled', s.payments.settled, <>{s.payments.open} open</>],
+    ['cash', Wallet, 'Cash collected', rs(s.cash.total), <>{s.cash.notes} notes · {s.cash.waiting} waiting</>],
     ['creditNotes', ReceiptText, 'Credit notes issued', s.creditNotes.issued, <>{s.creditNotes.waiting} waiting · {s.creditNotes.rejected} rejected</>],
     ['mrp', Tag, 'MRP fixed', s.mrp.fixed, <>{s.mrp.correct} already correct · {s.mrp.open ? <span className="text-wait">{s.mrp.open} open</span> : '0 open'}</>],
     ['advance', CalendarClock, 'Advance orders booked', s.advance.booked, <>{s.advance.waiting} waiting · {s.advance.declined} declined{s.advance.noVendor ? <> · <span className="text-bad">{s.advance.noVendor} no vendor</span></> : null}{s.advance.refused ? <> · <span className="text-bad">{s.advance.refused} refused by portal</span></> : null}</>],
@@ -495,6 +496,17 @@ export default function Dashboard() {
                   ) : (
                     <div className="text-sm text-muted-foreground">Nothing on these dates{DATE_BY[tab].length > 1 && r.by === 'decidedAt' ? ' (counted by the day it was decided)' : ''}.</div>
                   )}
+                </div>
+              ) : null}
+
+              {/* Cash collected: each agent's total on these dates (rejected left out). */}
+              {tab === 'cash' && list.length ? (
+                <div className="flex flex-wrap gap-2 border-b px-4 py-3 text-sm">
+                  {Object.entries(list.filter((x) => x.status !== 'rejected').reduce((all, x) => ({ ...all, [x.agent || '—']: (all[x.agent || '—'] || 0) + (Number(x.amount) || 0) }), {}))
+                    .sort((a, b) => b[1] - a[1])
+                    .map(([who, total]) => (
+                      <span key={who} className="rounded-md border px-2.5 py-1"><span className="text-muted-foreground">{who}</span> <b className="tabular-nums">{rs(total)}</b></span>
+                    ))}
                 </div>
               ) : null}
 

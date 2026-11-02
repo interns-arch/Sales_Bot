@@ -171,6 +171,7 @@ function accountantText(req, claim) {
 // What the photo says (ai.readPaymentPhoto), for the people who check it. -> a line, or null.
 function ocrLine(o) {
   if (!o) return null;
+  if (o.kind === 'cash') return `Cash collected: *${money(o.amount)}*${o.date ? ' · ' + o.date : ''}`;
   const kind = { cheque: 'Cheque', upi: 'UPI', bank: 'Bank transfer' }[o.kind] || 'Payment';
   return `Read from the photo: ${kind} ${o.amount != null ? '*' + money(o.amount) + '*' : '(amount not readable)'}${o.number ? ' · no. ' + o.number : ''}${o.bank ? ' · ' + o.bank : ''}${o.date ? ' · ' + o.date : ''}`;
 }
@@ -180,7 +181,7 @@ function screenshotText(req, s = {}) {
   const r = s.reminder;
   const when = (d) => new Date(d + 'T00:00:00Z').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' });
   return [
-    `💸 *Payment screenshot* — ${req.id}${s.screenshots > 1 ? ` (${s.screenshots} photos)` : ''}`,
+    s.cash ? `💵 *Cash collected* — ${req.id}` : `💸 *Payment screenshot* — ${req.id}${s.screenshots > 1 ? ` (${s.screenshots} photos)` : ''}`,
     s.sentBy ? `Sent by agent: *${s.sentBy}*` : null,
     s.sentBy ? (req.claim ? `Agent wrote: "${String(req.claim).slice(0, 200)}"` : 'Agent wrote nothing with it') : null,
     s.connectAgent && !req.claim ? 'Customer: not named' : `Customer: *${req.customer}*${req.phone ? ` (+${String(req.phone).replace(/^\+/, '')})` : ''}${req.buyerId ? ' · account ' + req.buyerId : ''}`,

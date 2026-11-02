@@ -22,6 +22,7 @@ const EMPTY = {
   orders: ['id', 'at', 'status', 'customer', 'placedBy', 'approvedBy', 'rejectedBy', 'portalOrder', 'lines', 'amount'],
   discounts: ['id', 'requestedAt', 'decidedAt', 'status', 'customer', 'asked', 'result', 'createdBy', 'approvedBy', 'rejectedBy'],
   payments: ['id', 'at', 'customer', 'due', 'detail', 'status', 'checkedBy', 'received'],
+  cash: ['id', 'at', 'agent', 'agentPhone', 'customer', 'accountId', 'amount', 'status', 'decidedBy', 'note'],
   creditNotes: ['id', 'requestedAt', 'issuedAt', 'status', 'customer', 'via', 'request', 'reason', 'amount', 'bill', 'requestedBy', 'sentTo', 'decidedBy', 'why', 'issuedBy', 'cnNumber', 'steps'],
   mrp: ['id', 'requestedAt', 'decidedAt', 'status', 'part', 'reportedBy', 'said', 'oldMrp', 'newMrp', 'change', 'remark', 'closedBy', 'mrpReadAt'],
   advance: ['id', 'at', 'decidedAt', 'status', 'customer', 'offeredBy', 'offer', 'result'],

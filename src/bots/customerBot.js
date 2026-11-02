@@ -8312,7 +8312,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     }
     const held = gp.keyOf(m.chatId, m.from);
     const h = gp.get(held);
-    if (!h || !gp.isAnswer(h, m, h.ourIds || [])) return false;
+    if (!h || !gp.isAnswer(h, m, h.ourIds || [])) return staff ? this.groupCashNote(m, own, say, heard) : false;
     const text = String(m.body || '').trim();
     // THEIR ANSWER TO "WHICH CUSTOMER?"
     if (h.options) {
@@ -8337,6 +8337,66 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     }
     await this.flushGroupPayment(m, say, text);
     return true;
+  }
+
+  // CASH AN AGENT COLLECTED, written in a group: to the collection group, whose customer as
+  // for a photo, and on the dashboard's Cash collected tab. -> true when it was that.
+  async groupCashNote(m, own, say, heard) {
+    const gp = require('../core/groupPayment');
+    const text = String(m.body || '').trim();
+    if (!text || m.hasMedia || !gp.mentionsCash(text)) return false;
+    const note = await gp.readCashNote(text);
+    if (!note) return false;
+    heard();
+    m._paymentHandled = true;
+    // The same words twice (Whapi hands each message over twice): one collection.
+    const once = 'cash:' + store.normPhone(m.from) + ':' + text;
+    if (!gp.firstTime(once)) return true;
+    const rec = { photoId: m.id || null, from: m.from, photo: null, caption: text, ocr: { kind: 'cash', amount: note.amount, date: note.date }, cash: true, once };
+    store.log(this.key, `${m.chatId}: cash from ${m.from}: ${gp.photoLine(rec.ocr)}${note.customer ? ' · ' + note.customer : ''}`);
+    if (own) return this.fileGroupPayment(m, rec, { name: own.name, accountId: own.buyerId, phone: own.phone || null, found: true }, say);
+    gp.hold(gp.keyOf(m.chatId, m.from), rec);
+    return this.flushGroupPayment(m, say, note.customer || '');
+  }
+
+  // To the collection group, with Approve / Reject, as a PAY- request; its record is what
+  // the Cash collected tab shows. -> { sent, req }
+  async sendCashToAccounts(m, customer, { caption = '', ocr, by = null, agentName = null, customerPhone = null, alike = null, connectAgent = false, photoId = null } = {}) {
+    const detail = await payments.dueOf(customer).catch(() => null);
+    let req = customer.buyerId ? payments.forBuyer(customer.buyerId) : null;
+    if (!req) req = payments.open({ chatId: m.chatId, phone: customerPhone, customer: customer.name, buyerId: customer.buyerId, due: detail ? detail.due : null, orderId: null, fresh: true });
+    else if (detail) req.due = detail.due;
+    Object.assign(req, { status: 'checking', claim: String(caption || '').trim() || null, shotAt: Date.now(), ocr, cash: true, byAgent: true, ...(photoId ? { photoId } : {}) });
+    payments.save(req);
+    let agent = null;
+    try {
+      agent = (require('../core/agentMap').forAccount(customer.buyerId) || {}).agent || null;
+    } catch (_) {
+      agent = null;
+    }
+    const text = payments.screenshotText(req, { cash: true, agent, detail, sentBy: by ? by.replace(/^agent /, '') : null, alike, connectAgent });
+    let sent = 0;
+    const cg = config.payments.collectionGroup;
+    if (cg) {
+      const id = await require('../integrations/whapi').postToGroup(text, { group: cg });
+      if (id) {
+        require('../core/chatLog').groupMessage({ group: cg, dir: 'out', text, id });
+        await this.collectionButtons(req.id, customer.name, req.ocr);
+        sent = 1;
+      } else store.log(this.key, `${req.id}: the collection group refused the cash note`);
+    }
+    for (const acc of sent ? [] : Object.keys(config.payments.accountants || {})) {
+      try {
+        await escalation.ensureWindow(this.transport, acc, 'Cash to check — details follow');
+        deliveryWatch.track(await this.transport.sendText(acc, text), { ref: req.id, to: acc });
+        sent++;
+      } catch (e) {
+        store.log(this.key, `${req.id}: could not reach accountant ${acc}: ${String((e && e.message) || e).slice(0, 80)}`);
+      }
+    }
+    if (sent) approvalLog.record({ kind: 'cash', id: req.id, event: 'collected', by: agentName, agentPhone: store.normPhone(m.from), customer: customer.name, accountId: customer.buyerId || null, amount: ocr.amount, date: ocr.date || null, detail: String(caption || '').slice(0, 300), chat: m.chatId });
+    store.log(this.key, `${req.id}: cash ${payments.money(ocr.amount)} from ${agentName || m.from} for ${customer.name} — ${sent ? 'sent' : 'NOT sent'}`);
+    return { sent: sent > 0, req };
   }
 
   // The photos waiting in this group go now, with these words or none.
@@ -8474,12 +8534,16 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     } else if (words !== null) c = { name: 'Customer not named', accountId: null, phone: null, found: false, unnamed: true };
     const said = [rec.caption, words, rec.words].filter((x, i, all) => x && all.indexOf(x) === i).join(' — ');
     const info = c.accountId ? await this.groupPaymentInfo(c) : null;
-    const r = await this.sendPaymentToAccounts({ ...m, from: rec.from }, { name: c.name, buyerId: c.accountId }, [rec.photo], { caption: said, ocr: rec.ocr, fresh: !own, by: agent ? `agent ${agentName} (+${store.normPhone(rec.from)})` : null, agentSaid: agent, customerPhone: c.phone || null, alike, connectAgent: agent && !c.accountId, photoId: rec.photoId || null }).catch((e) => {
+    const toAccounts = rec.cash
+      ? this.sendCashToAccounts({ ...m, from: rec.from }, { name: c.name, buyerId: c.accountId }, { caption: rec.caption, ocr: rec.ocr, by: `agent ${agentName} (+${store.normPhone(rec.from)})`, agentName, customerPhone: c.phone || null, alike, connectAgent: !c.accountId, photoId: rec.photoId || null })
+      : null;
+    const r = await (toAccounts || this.sendPaymentToAccounts({ ...m, from: rec.from }, { name: c.name, buyerId: c.accountId }, [rec.photo], { caption: said, ocr: rec.ocr, fresh: !own, by: agent ? `agent ${agentName} (+${store.normPhone(rec.from)})` : null, agentSaid: agent, customerPhone: c.phone || null, alike, connectAgent: agent && !c.accountId, photoId: rec.photoId || null })).catch((e) => {
       store.log(this.key, `${m.chatId}: group payment not sent: ` + String((e && e.message) || e).slice(0, 100));
       return null;
     });
     if (!r || !r.sent) {
-      gp.forget(rec.photo.base64);
+      gp.forget(rec.photo ? rec.photo.base64 : rec.once);
+      if (rec.cash) return say(`⚠️ ${c.name} ka cash ${payments.money(rec.ocr.amount)} collection group tak nahi pahuncha — accounts ko haath se bata dijiye.`);
       return say(`⚠️ ${c.name} ka payment collection group tak nahi pahuncha — accounts ko ye photo haath se bhej dijiye.`);
     }
     // In a customer's group they read it too: the plain words.

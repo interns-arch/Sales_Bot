@@ -238,7 +238,9 @@ function start(bots) {
     for (const x of media) whapiRun(x.w, x.m, x.done);
     if (texts.length) {
       const last = texts[texts.length - 1];
-      const m = { ...last.m, body: texts.map((x) => x.m.body).filter(Boolean).join('\n') };
+      // Whapi hands each message over twice, seconds apart (live, 2 Nov: "New Durga | New
+      // Durga" reached the collection group): the same words count once.
+      const m = { ...last.m, body: [...new Set(texts.map((x) => String(x.m.body || '').trim()).filter(Boolean))].join('\n') };
       if (texts.length > 1) store.log('whapi', `group ${last.w.group}: ${texts.length} quick messages from ${last.w.senderName || last.w.sender} answered as one`);
       whapiRun(last.w, m, () => texts.forEach((x) => x.done()));
     }

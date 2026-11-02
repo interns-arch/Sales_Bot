@@ -113,9 +113,11 @@ function inlineText(lines, t) {
   const rows = (lines || []).filter((l) => l && byPart.has(key(l.partNo))).map((l) => partCard.shortLine(l, t, byPart.get(key(l.partNo)))).join('\n');
   const days = require('../config').onOrderEtaDays;
   const one = list.length === 1;
+  // One line break, not a blank line: a blank line sends what follows as a second
+  // message (customerBot.bubbles; live, 2 Nov, Vinod Automobile got two).
   return (
     rows +
-    '\n\n' +
+    '\n' +
     t(
       `❌ Not in stock right now, but you can order ${one ? 'it' : 'them'} in advance — about ${days} days. Shall I book ${one ? 'it' : 'them'}? (yes / no)`,
       `❌ Abhi stock mein nahi ${one ? 'hai' : 'hain'}, par advance order ho sakta hai — lagbhag ${days} din mein aa ${one ? 'jayega' : 'jayenge'}. Book kar dun? (haan / nahi)`,
@@ -133,8 +135,8 @@ function nudgeText(lines, t) {
   const byPart = new Map(list.map((l) => [key(l.partNo), l.qty]));
   const rows = (lines || []).filter((l) => l && byPart.has(key(l.partNo))).map((l) => partCard.shortLine(l, t, byPart.get(key(l.partNo)))).join('\n');
   return t(
-    `❌ Not in stock right now:\n${rows}\n\nShall I place the order for what is in stock? The rest can go as an advance order right after it. (yes / no)`,
-    `❌ Abhi stock mein nahi:\n${rows}\n\nJo stock mein hai uska order laga dun? Baaki parts ka advance order uske turant baad ho jayega. (haan / nahi)`,
+    `❌ Not in stock right now:\n${rows}\nShall I place the order for what is in stock? The rest can go as an advance order right after it. (yes / no)`,
+    `❌ Abhi stock mein nahi:\n${rows}\nJo stock mein hai uska order laga dun? Baaki parts ka advance order uske turant baad ho jayega. (haan / nahi)`,
   );
 }
 

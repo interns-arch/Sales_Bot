@@ -8668,11 +8668,14 @@ async function main() {
       inq.close(GRP);
     }
 
+    const bub = require('../src/bots/customerBot')._bubbles;
+    check('...and it really is one message: nothing splits it', bub(r.show).length === 1, JSON.stringify(bub(r.show)));
     const MIX = 'sim-919000009355';
     r = await ask(MIX, ['GOAL-IN', 'GOAL-OUT'], [3, 2]);
     sent = await after(MIX);
     check('a mixed list: the part in stock in full, the missing one short, and a nudge to order', /GOAL-IN/.test(r.show) && /3 pcs available/.test(r.show) && /GOAL-OUT/.test(r.show) && /order laga dun|place the order/i.test(r.show) && r.sellInStockFirst === true, r.show);
     check('...the advance order is not asked yet, and nothing else is sent', !inq.get(MIX) && sent.length === 0, JSON.stringify(sent.map((o) => o.text)));
+    check('...the whole answer is one message', bub(r.show).length === 1, JSON.stringify(bub(r.show)));
     await ordersTool.addToOrder.invoke({ items: [{ partNumber: 'GOAL-IN', qty: 3 }, { partNumber: 'GOAL-OUT', qty: 2 }] }, cfgOf(MIX));
     const cart = orders.findDraft(MIX);
     check('...both parts go in the cart', cart && cart.lines.length === 2, JSON.stringify(cart && cart.lines.map((l) => l.partNo)));

@@ -484,7 +484,9 @@ function watched(transport, botKey) {
               // ...but a group's payment work goes on (customerBot handleMessage,
               // founder, 2 Nov), and the collection group's decisions are decided.
               if (m.collectionGroup) return fn(m);
-              if (!m.whapiGroup || !(m.hasMedia || require('../core/groupPayment').get(m.chatId))) return true;
+              // A cash note too (founder, 2 Nov, CarTrends Sales Order), and this agent's answer about their photo.
+              const gp = require('../core/groupPayment');
+              if (!m.whapiGroup || !(m.hasMedia || gp.get(gp.keyOf(m.chatId, m.from)) || gp.mentionsCash(m.body))) return true;
               m._collectionOnly = true;
               return fn(m);
             }

@@ -12942,6 +12942,37 @@ async function main() {
       customer.transport.outbox.length = 0;
       await customer.transport.injectIncoming(mk178('Bot rate batao BP-1001'));
       check('...anything else in it stays held: no reply', customer.transport.outbox.length === 0, said178());
+      // Founder, 2 Nov: a cash note goes on in a taken-over group too; other words with "cash" in them do not.
+      {
+        const ai178 = require('../src/core/ai');
+        const gp178 = require('../src/core/groupPayment');
+        const was178 = customer.sendCashToAccounts;
+        const cash178 = [];
+        customer.sendCashToAccounts = async (m, c, o) => (cash178.push({ c, o }), { sent: true, req: { id: 'PAY-C178' } });
+        ai178._setModel(async (sys, body) => {
+          if (!/ONLY JSON \{"received"/.test(sys)) return { forBot: false };
+          return /lena hai/.test(JSON.parse(body).message) ? { received: false } : { received: true, amount: 6357, customer: 'Gupta Motors 178', date: null };
+        });
+        try {
+          customer.transport.outbox.length = 0;
+          await customer.transport.injectIncoming(mk178('Gupta Motors 178 Rs 6357 Cash Received'));
+          check('taken over: a cash note still goes to the collection group, and the agent is told', cash178.length === 1 && cash178[0].c.buyerId === 1783 && cash178[0].o.ocr.amount === 6357 && /collection group ko bhej diya/.test(said178()), said178());
+          check('...and it is not left for the handover', !(take178.view(chat178).pending || []).some((p) => /Cash Received/.test(p.text || '')), JSON.stringify(take178.view(chat178)).slice(0, 300));
+          customer.transport.outbox.length = 0;
+          await customer.transport.injectIncoming(mk178('kal cash lena hai'));
+          check('...cash still to come stays held, with no reply', cash178.length === 1 && customer.transport.outbox.length === 0 && (take178.view(chat178).pending || []).some((p) => /cash lena hai/.test(p.text || '')), said178());
+          const key178 = gp178.keyOf(chat178, mk178('x').from);
+          gp178.hold(key178, { photoId: 'q178', from: mk178('x').from, photo: null, caption: '', ocr: { kind: 'cash', amount: 700 }, cash: true, once: 'q178' });
+          gp178.get(key178).options = [{ name: 'Gupta Motors 178', accountId: 1783, found: true }];
+          gp178.get(key178).askedAt = Date.now();
+          customer.transport.outbox.length = 0;
+          await customer.transport.injectIncoming(mk178('1'));
+          check("...the agent's answer about their own held note goes on too", cash178.length === 2 && cash178[1].c.buyerId === 1783 && !gp178.get(key178), JSON.stringify(cash178.map((x) => x.c)));
+        } finally {
+          customer.sendCashToAccounts = was178;
+          ai178._setModel(null);
+        }
+      }
       take178.set(chat178, false, { by: 'test' });
       // A customer's own group.
       const gc178 = require('../src/core/groupCustomer');

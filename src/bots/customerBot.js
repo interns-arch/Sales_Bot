@@ -8245,7 +8245,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       const id = await this.transport.sendToChat(m.chatId, text);
       conversation.record(m.chatId, 'us', text);
       rememberMsg(m.chatId, id, 'us', text);
-      const h = gp.get(m.chatId);
+      const h = gp.get(gp.keyOf(m.chatId, m.from));
       if (h && id) h.ourIds = [...(h.ourIds || []), String(id)].slice(-5);
       return true;
     };

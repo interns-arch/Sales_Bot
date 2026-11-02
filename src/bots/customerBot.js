@@ -349,6 +349,16 @@ function quotedMsg(chatId, id) {
   const row = quotable.get(chatId);
   return row && id ? row.items.find((x) => x.id === id) || null : null;
 }
+// THE SAME ANSWER TWICE IN A ROW (founder's goal, 2 Nov: "don't send two msg"; live, CTM group
+// 11:39: the album and "Front dick" answered together, then the queued "Front dick" got its own
+// turn and the model wrote the same long answer again, 4 s later). A short line may repeat.
+function justSaid(chatId, text, now = Date.now()) {
+  const row = quotable.get(chatId);
+  const ours = row ? row.items.filter((x) => x.dir === 'us') : [];
+  const last = ours[ours.length - 1];
+  const same = (s) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 1400);
+  return Boolean(last) && same(text).length >= 80 && now - last.at < 60 * 1000 && same(last.text) === same(text);
+}
 // The id of the last message we sent this chat: the question on their screen.
 function lastOursId(chatId) {
   const row = quotable.get(chatId);
@@ -5814,7 +5824,9 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       // with the typing dots and a reading-speed pause between them.
       // In a group, ONE message per answer (founder, 29 Oct, group review fix 3).
       const parts = m.whapiGroup ? [String(res.reply).trim()] : bubbles(res.reply);
-      for (let i = 0; i < parts.length; i++) {
+      const repeat = justSaid(m.chatId, profiles.polish(m.from, parts[parts.length - 1]));
+      if (repeat) store.log(this.key, `${m.chatId}: the same answer again within a minute — not sent`);
+      for (let i = 0; i < parts.length && !repeat; i++) {
         if (i) {
           if (this.transport.sendTyping && m.id) Promise.resolve(this.transport.sendTyping(m.id)).catch(() => {});
           await new Promise((r) => setTimeout(r, Math.min(1600, 500 + parts[i].length * 12) * BUBBLE_PACE));

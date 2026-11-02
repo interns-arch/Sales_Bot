@@ -6357,6 +6357,23 @@ async function main() {
       const react = await say70({ body: '', mediaType: 'reaction', reaction: { messageId: 'wamid.X', emoji: '👍' } });
       check('a reaction reaches the agent too', /Reacted 👍/.test(got70[got70.length - 1].text) && react.length === 1);
 
+      // Founder's goal, 2 Nov: the same long answer twice in a row goes once.
+      {
+        const LONG = '• *ABC123* — Sample Part | Swift | Front\n MRP: ₹600\n Stock: ✅ In stock\nOrder place kar dun? (haan / nahi) and some more words here';
+        const wasH = agent70.handle;
+        let next = LONG;
+        agent70.handle = async () => ({ handled: true, reply: next });
+        const one = await say70({ body: 'part ABC123' });
+        const two = await say70({ body: 'part ABC123 please' });
+        check('the same long answer again at once is not sent twice', one.length === 1 && two.length === 0, JSON.stringify([one, two]));
+        next = LONG + ' changed';
+        check('...a different one is', (await say70({ body: 'aur?' })).length === 1);
+        next = 'Ji, theek hai.';
+        const s1 = await say70({ body: 'ok' });
+        const s2 = await say70({ body: 'ok ji' });
+        check('...and a short line may repeat', s1.length === 1 && s2.length === 1, JSON.stringify([s1, s2]));
+        agent70.handle = wasH;
+      }
       // THE ONE FIXED LINE: the model could not run. A person is asked.
       agent70.handle = async () => ({ handled: false, reply: null });
       const down = await say70({ body: 'clutch plate swift chahiye' });

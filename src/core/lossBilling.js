@@ -95,7 +95,7 @@ function lossRows(loss) {
 // margin (founder, 20 Oct: "sales bot should not show our cost price to sales
 // member"). lossRows, with the cost, is for the approvers only.
 function agentRows(loss) {
-  return ((loss && loss.lines) || []).map((x, i) => `${i + 1}. ${x.partNo} × ${x.qty} — ${money(x.sell)} incl. GST${x.discount ? ` (${x.discount}% off)` : ''} — is rate pe loss billing`);
+  return ((loss && loss.lines) || []).map((x, i) => `${i + 1}. ${x.partNo} × ${x.qty} — ${money(x.sell)} incl. GST${x.discount ? ` (${x.discount}% off)` : ''}`);
 }
 
 module.exports = { agentRows, check, checkOrder, costOf, sellOf, lossRows, money, isApprover, approverName, approverNames, approvers };

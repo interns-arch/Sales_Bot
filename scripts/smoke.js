@@ -6842,7 +6842,7 @@ async function main() {
             const prP = toNum76(PRATEEK76);
             check('loss billing: the portal\'s own loss lines go to POST /finance/approval-requests for that customer', sentP === 1 && asked76[0] && asked76[0].dealerId === 7601 && asked76[0].lines[0].part_no === 'LOSS-76' && asked76[0].lines[0].unit_price === 880 && lpo.status === 'lossPortal', JSON.stringify(asked76));
             check('...Prateek Sir is only told (no OK asked)', /sent to the Dealer Portal for approval/.test(prP) && /APR-76/.test(prP) && !/OK ORD-7610/.test(prP), prP);
-            check('...whoever placed it hears where it went', /Dealer Portal/.test(customer.lossSaid(lpo, (en) => en)));
+            check('...whoever placed it hears where it went', /Finance Department/.test(customer.lossSaid(lpo, (en) => en)));
             check('the request carries the order itself (order_payload), so the portal can create it', asked76[0] && asked76[0].orderPayload && asked76[0].orderPayload.mock === true, JSON.stringify(asked76[0] && asked76[0].orderPayload));
             // Founder, 30 Oct: the in-stock part goes for loss billing, and the part with
             // no stock is offered as an advance order at once — once, never for an -ADV order.
@@ -12206,6 +12206,18 @@ async function main() {
     const lb155 = require('../src/core/lossBilling');
     const loss155 = { lines: [{ partNo: '18213M68P01', qty: 1, sell: 1695.75, sellEx: 1437.08, discount: 15, cost: 1436.5, loss: 0, floor: 1465.23 }], total: 0 };
     const ag155 = lb155.agentRows(loss155).join(' ');
+    // Founder, 31 Oct: the loss notice in his words: no "loss billing", no portal, no names.
+    {
+      const ob155 = { id: 'ORD-155W', status: 'lossPortal', chatId: 'sim-' + config.salesTeamNumbers[0], portalCustomer: { name: 'MONTY TIMBER' }, lossPortal: { requestNumber: 'REQ-155', lines: [{}] }, lossDetail: loss155, lines: [{ partNo: '18213M68P01', qty: 1, available: 1 }] };
+      customer.transport.outbox.length = 0;
+      customer.tellAgentLoss(ob155);
+      await customer.flushAfterReply(ob155.chatId);
+      const said155 = customer.transport.outbox.map((x) => x.text || '').join(' | ');
+      check('the loss notice: the founder\'s words, the parts and the request', /Company ko loss hora hai is Part Pe/.test(said155) && /Rukiye Finance Department se approval lena hoga, puchta hoon unse/.test(said155) && /18213M68P01/.test(said155) && /REQ-155/.test(said155), said155);
+      check('...never the old words', !/loss billing|Dealer Portal|Prateek|cost se kam|discount kam/i.test(said155), said155);
+      const direct155 = customer.lossSaid(ob155, (en, hi) => hi);
+      check('...the same when asked directly', /Company ko loss hora hai/.test(direct155) && /Finance Department/.test(direct155) && !/loss billing|Dealer Portal|Prateek|cost se kam/i.test(direct155), direct155);
+    }
     check('the agent sees the part and its selling price — never our cost, margin or floor', /18213M68P01/.test(ag155) && /1,695/.test(ag155) && !/1,436|1436|1,465|cost|margin/i.test(ag155) && /1,436/.test(lb155.lossRows(loss155).join(' ')), ag155);
   }
   // 20 Oct (founder): only the loss part goes for approval; after it, the rest is punched; rejected, all is cancelled.

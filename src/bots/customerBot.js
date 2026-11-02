@@ -503,6 +503,11 @@ function bubbles(text) {
   return parts;
 }
 
+// A LOSS ORDER, IN THE FOUNDER'S WORDS (31 Oct, REQ-20261031-4677F7: "Chamge this Language"), for
+// our sales team: no portal, no "loss billing", no names. A customer never hears this.
+const LOSS_PART = (t) => t('The company makes a loss on this part', 'Company ko loss hora hai is Part Pe');
+const LOSS_WAIT = (t) => t('Please wait, this needs approval from the Finance Department. I am asking them.', 'Rukiye Finance Department se approval lena hoga, puchta hoon unse.');
+
 class CustomerBot {
   constructor() {
     this.key = 'customer';
@@ -686,7 +691,7 @@ Order place karun?`);
               if (staffChat) {
                 if (order.lossNoticeAt) return null; // the "🔻 Loss billing" notice is on its way (tellAgentLoss)
                 const said = bot.lossSaid ? bot.lossSaid(order, t) : null;
-                return pq.say(bot, item, said || `${order.id}: cost se kam pe hai (loss billing) — approval ke liye bhej diya, approve hote hi order number yahin aayega.`);
+                return pq.say(bot, item, said || `${order.id}: ${LOSS_PART(t)}. ${LOSS_WAIT(t)} Approve hote hi order number yahin aayega.`);
               }
               return pq.say(bot, item, 'Aapka order ek aakhri check ke baad place hoga — order number yahin bhej denge.');
             }
@@ -703,7 +708,7 @@ Order place karun?`);
               const lp = await require('../core/lossPortal').submit(bot, order, { loss, refusal: e }).catch(() => ({ sent: false }));
               if (lp.sent) {
                 const said = bot.lossSaid ? bot.lossSaid(order, t) : null;
-                return pq.say(bot, item, said || `${order.id}${who ? ' (' + who + ')' : ''}: loss billing approval ke liye bhej diya — approve hote hi order number yahin aayega.`);
+                return pq.say(bot, item, said || `${order.id}${who ? ' (' + who + ')' : ''}: ${LOSS_PART(t)}. ${LOSS_WAIT(t)} Approve hote hi order number yahin aayega.`);
               }
             }
             order.punchRefused = { at: new Date().toISOString(), why: 'portal: ' + require('../core/portalWhy').portalWhy(e).en, by: 'queue retry' };
@@ -9254,8 +9259,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       if (order.chatId) {
         const at = lang.for(order.chatId);
         const msg = at(
-          `${order.id} sells below our cost (loss billing) and needs the Dealer Portal's approval. The portal has not taken the approval request yet, so there is no request number yet — the bot sends it again by itself and the request number comes here once it is made.`,
-          `${order.id} cost se kam pe hai (loss billing), Dealer Portal ka approval chahiye. Portal ne abhi approval request nahi li, isliye abhi koi request number nahi bana — bot khud dobara bhejega, request number bante hi yahin bataunga.`,
+          `${order.id}: ${LOSS_PART(at)}. It needs approval from the Finance Department. The approval request has not gone yet, so there is no request number yet — the bot sends it again by itself and the request number comes here once it is made.`,
+          `${order.id}: ${LOSS_PART(at)}. Finance Department se approval lena hoga. Approval request abhi nahi gayi, isliye abhi koi request number nahi bana — bot khud dobara bhejega, request number bante hi yahin bataunga.`,
         );
         await this.transport.sendToChat(order.chatId, msg).then((id) => this.recordOutgoing(order.chatId, id, msg)).catch(() => null);
       }
@@ -9356,13 +9361,10 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     const lossSet = new Set(((order.lossPortal && order.lossPortal.lines) || (d.lines || []).map((x) => x.partNo)).map((p) => String(p || '').toUpperCase().replace(/[^A-Z0-9]/g, '')));
     const held = (order.lines || []).filter((l) => !lossSet.has(String(l.partNo || l.item || '').toUpperCase().replace(/[^A-Z0-9]/g, '')) && Math.min(Number(l.qty) || 0, Number(l.available) || 0) > 0).length;
     const cust = (order.portalCustomer && order.portalCustomer.name) || '';
-    const where =
-      order.status === 'lossPortal'
-        ? t(`the Dealer Portal for loss billing approval${order.lossPortal && order.lossPortal.requestNumber ? ' (' + order.lossPortal.requestNumber + ')' : ''}; Prateek Sir has been informed`, `Dealer Portal pe loss billing approval ke liye${order.lossPortal && order.lossPortal.requestNumber ? ' (' + order.lossPortal.requestNumber + ')' : ''}; Prateek Sir ko bata diya hai`)
-        : t(`${lossBilling.approverNames()} for loss billing approval`, `${lossBilling.approverNames()} ko loss billing approval ke liye`);
+    const head = `🔻 *${LOSS_PART(t)}*${order.lossPortal && order.lossPortal.requestNumber ? ' — ' + order.lossPortal.requestNumber : ''}${cust ? ' · ' + cust : ''}${parts ? '\n' + parts : ''}`;
     const text = t(
-      `🔻 *Loss billing*${order.lossPortal && order.lossPortal.requestNumber ? ' — ' + order.lossPortal.requestNumber : ''}${cust ? ' · ' + cust : ''}\nThese part(s) sell below our cost${parts ? ':\n' + parts : '.'}\n\nThey have gone to ${where}.${held ? ` The other ${held} part(s) go in the same request: once approved, the whole order is placed as ONE order and its number comes here; if it is rejected, the whole order is cancelled.` : ' The order number comes here as soon as it is approved.'} (Less discount on these parts would avoid it.)`,
-      `🔻 *Loss billing*${order.lossPortal && order.lossPortal.requestNumber ? ' — ' + order.lossPortal.requestNumber : ''}${cust ? ' · ' + cust : ''}\nYe part cost se kam pe hai${parts ? ':\n' + parts : '.'}\n\nBhej diya: ${where}.${held ? ` Baaki ${held} part bhi isi request mein hain: approve hote hi poora order ek hi order mein punch hoga aur order number yahin aayega; reject hua to poora order cancel.` : ' Approve hote hi order number yahin aayega.'} (In parts pe discount kam karne se loss nahi hoga.)`,
+      `${head}\n\n${LOSS_WAIT(t)}${held ? ` The other ${held} part(s) go in the same request: once approved, the whole order is placed as ONE order and its number comes here; if it is rejected, the whole order is cancelled.` : ' The order number comes here as soon as it is approved.'}`,
+      `${head}\n\n${LOSS_WAIT(t)}${held ? ` Baaki ${held} part bhi isi request mein hain: approve hote hi poora order ek hi order mein punch hoga aur order number yahin aayega; reject hua to poora order cancel.` : ' Approve hote hi order number yahin aayega.'}`,
     );
     const send = async () => {
       try {
@@ -9385,8 +9387,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     // THE PARTS THAT CAUSE IT (founder, 13 Oct: "also tell agent which part cause the loss billing").
     const parts = order.lossDetail && order.lossDetail.lines && order.lossDetail.lines.length ? '\n' + lossBilling.agentRows(order.lossDetail).join('\n') : '';
     return t(
-      `${order.id} sells below cost on ${order.lossPortal.lines.length} line(s):${parts}\nIt has gone to the Dealer Portal for loss billing approval${req}; Prateek Sir has been informed. You get the order number here as soon as it is approved — nothing is punched yet. (Less discount on these parts would avoid it.)`,
-      `${order.id} ${order.lossPortal.lines.length} line pe cost se kam pe hai:${parts}\nDealer Portal pe loss billing approval ke liye bhej diya${req}; Prateek Sir ko bata diya hai. Approve hote hi order number yahin milega — abhi punch nahi hua. (In parts pe discount kam karne se loss nahi hoga.)`,
+      `${order.id}${req}: ${LOSS_PART(t)}${parts}\n${LOSS_WAIT(t)} You get the order number here as soon as it is approved — nothing is punched yet.`,
+      `${order.id}${req}: ${LOSS_PART(t)}${parts}\n${LOSS_WAIT(t)} Approve hote hi order number yahin milega — abhi punch nahi hua.`,
     );
   }
 
@@ -9466,7 +9468,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         if (lp.held) return reply(t(`${order.id}: the loss billing request is held — ${lp.why}. Send it again once that is cleared.`, `${order.id}: loss billing request roka hai — ${String(lp.why || '').replace(/^credit control:\s*/, 'customer ka credit control: ')}. Clear hone ke baad dobara bhejiye.`));
         if (lp.sent) {
           const said = this.lossSaid(order, ct);
-          if (said && order.chatId) await tell(said);
+          if (said && order.chatId && salesOrder.isSalesPerson(String(order.chatId).split('@')[0])) await tell(said);
           return reply(t(`${order.id}: the portal needs its own loss billing approval — sent there${order.lossPortal && order.lossPortal.requestNumber ? ' (' + order.lossPortal.requestNumber + ')' : ''}. Approve it on the Dealer Portal; the bot punches it then.`, `${order.id}: portal ko apna loss billing approval chahiye — wahan bhej diya${order.lossPortal && order.lossPortal.requestNumber ? ' (' + order.lossPortal.requestNumber + ')' : ''}. Dealer Portal pe approve kijiye; bot tab punch kar dega.`));
         }
       }

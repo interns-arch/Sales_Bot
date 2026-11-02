@@ -8655,6 +8655,19 @@ async function main() {
     check('...no second message follows it, and no photo', sent.length === 0, JSON.stringify(sent.map((o) => o.text)));
     check('...their yes can be answered', Boolean(inq.get(OUT)) && inq.get(OUT).lines[0].partNo === 'GOAL-OUT' && inq.get(OUT).lines[0].qty === 2, JSON.stringify(inq.get(OUT)));
 
+    // In a group: the same one message; the yes only from whoever asked.
+    {
+      const GRP = 'wag-120363000000093500@whapi';
+      const cfgG = { configurable: { chatId: GRP, phone: '919000009358', bot: customer, customer: ACC, message: { from: '919000009358', isGroup: true, whapiGroup: '120363000000093500', chatId: GRP } } };
+      inq.close(GRP);
+      const g = JSON.parse(await commerce.checkStockAndPrice.invoke({ partNumbers: ['GOAL-OUT'], quantities: [1] }, cfgG));
+      check('in a customer group too: one short message with the advance order in it', g.advanceAsked === true && /advance order/i.test(g.show) && inq.get(GRP) && inq.get(GRP).asker === '919000009358', g.show);
+      const said = [];
+      const other = await customer.answerEtaInquiry({ isGroup: true, from: '919000009359', chatId: GRP, body: 'haan' }, async (x) => (said.push(x), true), (en) => en);
+      check('...someone else saying "haan" in the group books nothing', other === false && Boolean(inq.get(GRP)), JSON.stringify(said));
+      inq.close(GRP);
+    }
+
     const MIX = 'sim-919000009355';
     r = await ask(MIX, ['GOAL-IN', 'GOAL-OUT'], [3, 2]);
     sent = await after(MIX);
@@ -8696,7 +8709,7 @@ async function main() {
       const t = (en) => en;
       const said = customer.gentleDueText({ name: 'Goal Motors' }, hold, t);
       check('a due: the order waits, the amount is said gently, and the screenshot is asked for', Boolean(hold) && o.status === 'awaitingPayment' && /4,?500/.test(said) && /screenshot/i.test(said) && /thank/i.test(said) && !/credit limit|portal/i.test(said), said);
-      check('...the QR goes with the amount', hold.qrSent === true && customer.transport.outbox.some((x) => String(x.to).includes(PHONE) && /4,?500/.test(x.text || '')), JSON.stringify(customer.transport.outbox.map((x) => [x.to, x.text])));
+      check('...the QR goes with the amount, and asks for the screenshot itself', hold.qrSent === true && customer.transport.outbox.some((x) => String(x.to).includes(PHONE) && /4,?500/.test(x.text || '') && /screenshot/i.test(x.text || '')), JSON.stringify(customer.transport.outbox.map((x) => [x.to, x.text])));
 
       // A plain photo, nothing said with it: the payment asked for.
       const ai = require('../src/core/ai');

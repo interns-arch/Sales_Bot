@@ -8123,7 +8123,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     const q = await payments.qr(amount, `${req.customer} ${req.id}`).catch(() => null);
     if (!q || !this.transport.sendImage) return false;
     const t = lang.for(req.chatId);
-    const caption = t(`Pay ${payments.money(amount)} — scan to pay (${req.id})`, `${payments.money(amount)} pay kijiye — scan karke (${req.id})`);
+    const caption = t(`Pending: ${payments.money(amount)} (${req.id}). Please scan to pay and send the payment screenshot here. Thank you`, `Baaki: ${payments.money(amount)} (${req.id}). Kripya scan karke pay kijiye aur payment ka screenshot yahin bhej dijiye. Dhanyawaad`);
     try {
       const id = await this.transport.sendImage(req.chatId, q.buffer, q.mime, caption);
       this.recordOutgoing(req.chatId, id, caption);
@@ -8388,7 +8388,19 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     const text = payments.accountantText(req, claim);
     const photo = incoming.heldPhoto(chatId); // a payment screenshot, if they sent one
     let sent = 0;
-    for (const acc of Object.keys(config.payments.accountants || {})) {
+    // To the collection group, with its approve / reject (founder, 2 Nov; live: it
+    // went to one accountant, whose WhatsApp window was closed, and nobody saw it).
+    const cg = config.payments.collectionGroup;
+    if (cg) {
+      const whapi = require('../integrations/whapi');
+      const id = photo ? await whapi.sendFile(cg, Buffer.from(photo.base64, 'base64'), photo.mime, null, text, 'image') : await whapi.postToGroup(text, { group: cg });
+      if (id) {
+        require('../core/chatLog').groupMessage({ group: cg, dir: 'out', ...(photo ? { kind: 'photo' } : {}), text: (photo ? '[photo] ' : '') + text, id });
+        await this.collectionButtons(req.id, req.customer, req.ocr);
+        sent = 1;
+      } else store.log(this.key, `${req.id}: the collection group refused the payment message`);
+    }
+    for (const acc of sent ? [] : Object.keys(config.payments.accountants || {})) {
       try {
         await escalation.ensureWindow(this.transport, acc, 'Payment to check — details follow');
         const sentId =
@@ -8399,7 +8411,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         store.log(this.key, `${req.id}: could not reach accountant ${acc}: ${String((e && e.message) || e).slice(0, 80)}`);
       }
     }
-    store.log(this.key, `${req.id}: ${req.customer} says paid — sent to ${sent} accountant(s)`);
+    store.log(this.key, `${req.id}: ${req.customer} says paid — sent ${cg && sent ? 'to the collection group' : 'to ' + sent + ' accountant(s)'}`);
     approvalLog.record({ kind: 'payment', id: req.id, event: 'claimed', by: 'customer (' + store.normPhone(phone) + ')', customer: req.customer, detail: claim ? String(claim).slice(0, 120) : 'says paid', amount: req.due });
     return { sent: sent > 0, req };
   }
@@ -9876,7 +9888,6 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
   // (core/etaInquiry): a yes books it on the dealer portal; anything that is
   // not a yes or a no goes on as usual and the question stands.
   async answerEtaInquiry(m, reply, t) {
-    if (m.isGroup) return false;
     const ei = require('../core/etaInquiry');
     const rec = ei.get(m.chatId);
     if (!rec) return false;
@@ -9914,6 +9925,9 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     if (!this.isOperator(m) && agent.enabled()) return false;
     if (!m.buttonId && !aboutOurQuestion(m, (x) => o.lines.every((l) => x.includes(l.partNo)) && /ETA/.test(x))) return false;
     const said = String(m.body || '').trim();
+    // In a group: only from whoever asked, within two hours. A "haan" between
+    // other people there is not a yes to book anything.
+    if (m.isGroup && !(rec.asker && store.normPhone(m.from) === rec.asker && Date.now() - rec.at < 2 * 60 * 60 * 1000)) return false;
     // Gemini reads a typed reply against the offer (founder, 29 Sep); the
     // patterns only when there is no model. Anything else goes on to be
     // answered, and the offer stands.

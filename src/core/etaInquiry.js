@@ -83,7 +83,7 @@ function offer(bot, { chatId, customer, lines, requestedBy = null, customerChat 
 // question is written into the answer, so nothing is sent from here; the yes or
 // no is read as ever (customerBot.answerEtaInquiry). Asked as often as they ask.
 // -> the record, or null when it cannot be booked here.
-function openInline({ chatId, customer, lines, bot }) {
+function openInline({ chatId, customer, lines, bot, asker = null }) {
   if (!bot || !bot.bookAdvanceNow || !chatId || !customer || !customer.buyerId) return null;
   if (!require('../config').advanceAskFirst) return null;
   if (require('./etaConsent').get(chatId)) return null;
@@ -97,6 +97,7 @@ function openInline({ chatId, customer, lines, bot }) {
     ctx: { buyerId: customer.buyerId, name: customer.name || null, phone: customer.phone || null, branchId: customer.branchId || null },
     customerChat: null,
     requestedBy: null,
+    asker: asker || null,
     at: now,
   };
   asks.set(chatId, rec);

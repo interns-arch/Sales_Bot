@@ -481,7 +481,7 @@ const confirmOrder = tool(
           why:
             'Their cheque has been received and counted, but it does not cover everything they owe. Tell them, in their language, all three: the total due (' + ('Rs.' + hold.owed) + '), the cheque received (' + ('Rs.' + hold.chequeAmount) + ', with its number and date), and the amount still to pay (' + ('Rs.' + hold.due) + '). The new order is kept and goes ahead once that remaining amount is paid and confirmed' +
             (hold.qrSent ? '; a payment QR for the remaining amount has been sent to them just now' : '; our team will share how to pay') +
-            '. When they say they have paid, call payment_done. It is NOT placed and NOT sent for approval yet.',
+            '. Humbly ask them to send the payment screenshot here once paid. When they say they have paid, call payment_done. It is NOT placed and NOT sent for approval yet.',
         });
       }
       // OVER THE CREDIT STILL FREE (founder, 10 Oct): ask humbly for the due or
@@ -518,7 +518,7 @@ const confirmOrder = tool(
           why:
             'Their previous balance is not settled. Give them a GENTLE, warm reminder in their language - thank them for the order first, then say politely that ' + ('Rs.' + hold.due) + ' from earlier is still pending on their account, and that the new order is kept ready and goes ahead the moment the payment is received' +
             (hold.qrSent ? '; the payment QR has been sent to them just now' : '; our team will share how to pay') +
-            '. Never sound like a demand or a refusal. When they say they have paid, call payment_done. It is NOT placed yet.',
+            '. Humbly ask them to send the payment screenshot here once paid. Never sound like a demand or a refusal. When they say they have paid, call payment_done. It is NOT placed yet.',
         });
       }
     }
@@ -818,13 +818,13 @@ const paymentDone = tool(
     return JSON.stringify({
       sentToAccountant: true,
       paymentRequest: r.req.id,
-      note: 'Tell them: thank you, our accounts team is checking the payment; they will hear as soon as it is confirmed' + (r.req.orderId ? ', and then their order goes for approval' : '') + '. Do NOT say it is confirmed or settled.',
+      note: 'Tell them: thank you, our accounts team is checking the payment, and if they have not sent the payment screenshot, humbly ask for it; they will hear as soon as it is confirmed' + (r.req.orderId ? ', and then their order goes for approval' : '') + '. Do NOT say it is confirmed or settled.',
     });
   },
   {
     name: 'payment_done',
     description:
-      'The customer says they have paid what they owed ("payment kar diya", "paid", "transfer ho gaya", or sends a payment screenshot). Sends it to our accountant to check. Call it once per claim; the customer is told the result when the accountant confirms.',
+      'The customer says they have paid what they owed ("payment kar diya", "paid", "transfer ho gaya", or sends a payment screenshot). Sends it to our accounts team to check. Only when they say the money was PAID: asking for the invoice or asking about the order is not that (live, 2 Nov: "please get the invoice generated" went to accounts as a payment). Call it once per claim; the customer is told the result when it is confirmed.',
     schema: z.object({ whatTheySaid: z.string().optional().describe('their words about the payment, e.g. "22000 bhej diya UPI se"') }),
   },
 );

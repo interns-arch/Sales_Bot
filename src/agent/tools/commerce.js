@@ -150,13 +150,14 @@ const checkStockAndPrice = tool(
     // comes after the punch. Only for an account, which an advance order needs.
     const inq = require('../../core/etaInquiry');
     const t = require('../../core/lang').for(ctx.chatId);
-    const canBook = Boolean(c.bot && ctx.customer && ctx.customer.buyerId && !(c.message && (c.message.groupId || c.message.isGroup || c.message.whapiGroup)) && require('../../config').advanceAskFirst);
+    const canBook = Boolean(c.bot && ctx.customer && ctx.customer.buyerId && !(c.message && c.message.groupId) && require('../../config').advanceAskFirst);
+    const inGroup = Boolean(c.message && (c.message.isGroup || c.message.whapiGroup));
     const short = canBook ? inq.missing(shown) : [];
     const none = (l) => l.source === 'unavailable' || !(Number(l.available) > 0);
     const stocked = shown.filter((l) => !none(l));
     let showText = shown.length ? partCard.render(shown, t, { unpriced: '—' }) : null;
     let extra = {};
-    if (short.length && !stocked.length && inq.openInline({ chatId: ctx.chatId, customer: ctx.customer, lines: shown, bot: c.bot })) {
+    if (short.length && !stocked.length && inq.openInline({ chatId: ctx.chatId, customer: ctx.customer, lines: shown, bot: c.bot, asker: inGroup ? store.normPhone(c.message.from) : null })) {
       showText = inq.inlineText(shown, t);
       extra = { advanceAsked: true, advanceNote: 'The advance order question is already in "show": their yes or no is handled by itself. Send "show" as the whole reply: add nothing, and do not ask it again.' };
     } else if (short.length && stocked.length) {

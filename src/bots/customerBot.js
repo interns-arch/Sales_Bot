@@ -8056,8 +8056,39 @@ Baaki ${payments.money(due.due)} pay hone tak naya order${opts.agent ? ' (' + op
     store.log(this.key, `${order.id} held: ${customer.name} owes ${payments.money(due.due)} (${req.id})`);
     approvalLog.record({ kind: 'payment', id: req.id, event: 'requested', by: 'bot (order ' + order.id + ')', customer: customer.name, phone: req.phone, detail: 'due ' + payments.money(due.due) + ' before ' + order.id, amount: due.due });
     const qrSent = await this.sendPaymentQr(req, due.due);
+    if (opts.alsoCustomer) await this.tellCustomerDue(order, customer, req, due.due);
     this.tellAgentDue(order, customer, due.due, orderValue).catch(() => {});
     return { req, due: due.due, owed: due.owed, chequeAmount: due.chequeAmount || 0, cheques: due.cheques || [], detail: due, qrSent, room };
+  }
+
+  // AN AGENT'S ORDER HELD FOR A DUE: THE CUSTOMER IS TOLD TOO (founder, 2 Nov: "tell customer
+  // how much due he has, send QR, ask for the screenshot"; live: ORD-1593's Rs 18,377 and QR
+  // reached only Ronak). In their group when they have one, else on their own number.
+  async tellCustomerDue(order, customer, req, amount) {
+    const raw = customer.raw || {};
+    const ten = String(customer.phone || raw.phone || raw.mobile || '').replace(/\D/g, '').slice(-10);
+    const chat = require('../core/groupCustomer').groupFor(customer.buyerId) || (ten.length === 10 ? '91' + ten + '@cloud' : null);
+    if (!chat || chat === req.chatId) return false;
+    const ct = lang.for(chat);
+    const text = ct(
+      `Dear ${customer.name}, thank you for your new order. A gentle reminder: ${payments.money(amount)} from earlier is still pending on your account. We are keeping the order ready, and it goes ahead the moment the payment is received. Please pay with the QR below and send the payment screenshot here. Thank you!`,
+      `${customer.name} ji, naye order ke liye shukriya. Ek vinamra yaad-dihani: aapke account mein pichla ${payments.money(amount)} abhi baaki hai. Aapka order hum taiyaar rakh rahe hain — payment milte hi turant aage badha denge. Kripya neeche diye QR se pay karke payment ka screenshot yahin bhej dijiye. Dhanyawaad!`,
+    );
+    try {
+      if (/@cloud$/.test(chat)) await escalation.ensureWindow(this.transport, chat.split('@')[0], 'Payment due — details follow', customer.name).catch(() => {});
+      const id = await this.transport.sendToChat(chat, text);
+      this.recordOutgoing(chat, id, text);
+      await this.sendPaymentQr({ ...req, chatId: chat }, amount);
+      req.customerChat = chat;
+      payments.save(req);
+      order.dueCustomerChat = chat;
+      store.save();
+      store.log(this.key, `${order.id}: ${customer.name} told of the due in ${chat}`);
+      return true;
+    } catch (e) {
+      store.log(this.key, `${order.id}: could not tell ${customer.name} about the due: ` + String((e && e.message) || e).slice(0, 80));
+      return false;
+    }
   }
 
   // THE CUSTOMER'S AGENT FOLLOWS IT UP (founder, 15 Oct: "agent should get a
@@ -8442,7 +8473,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
   // carries many customers' payments). -> { sent, req }
   async sendPaymentToAccounts(m, customer, photos, { caption = '', reminder = null, ocr = null, fresh = false, by = null, agentSaid = false, customerPhone = null, alike = null, connectAgent = false, photoId = null } = {}) {
     const detail = await payments.dueOf(customer).catch(() => null);
-    let req = fresh ? null : payments.forChat(m.chatId);
+    let req = (customer.buyerId && payments.forBuyer(customer.buyerId)) || (fresh ? null : payments.forChat(m.chatId));
     if (!req) req = payments.open({ chatId: m.chatId, phone: agentSaid ? customerPhone : store.normPhone(m.from), customer: customer.name, buyerId: customer.buyerId, due: detail ? detail.due : null, orderId: null, fresh });
     else if (detail) req.due = detail.due;
     req.status = 'checking';
@@ -8680,7 +8711,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     // m._by: the collection group member who decided it (collectionDecision).
     const who = m._by || payments.accountantName(m.from);
     // THE CUSTOMER HEARS IT IN THEIR GROUP, when they have one (founder, 31 Oct).
-    const custChat = (req.buyerId && require('../core/groupCustomer').groupFor(req.buyerId)) || req.chatId;
+    const custChat = (req.buyerId && require('../core/groupCustomer').groupFor(req.buyerId)) || req.customerChat || req.chatId;
     const ct = lang.for(custChat);
     // THE ANSWER ON THE PAYMENT PHOTO ITSELF (founder, 2 Nov: "if payment received bot reply
     // on that original image"). An agent's group hears it from here, not as if it were the
@@ -8720,7 +8751,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
             : 'Payment abhi tak nahi aaya hai — check karke bata dijiye.',
         ),
       );
-      if (req.due > 0 && !agentsChat) await this.sendPaymentQr(req, req.due);
+      if (req.due > 0 && !agentsChat) await this.sendPaymentQr({ ...req, chatId: custChat }, req.due);
       return reply(t(`Noted — ${req.customer} was told it has not come in.`, `Theek hai — ${req.customer} ko bata diya ki payment nahi aaya.`));
     }
 
@@ -8774,7 +8805,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
           `${decision.amount ? payments.money(decision.amount) + ' mil gaya, shukriya. ' : ''}Abhi ${payments.money(left)} baaki hai — naye order se pehle ise settle kar dijiye.`,
         ),
       );
-      if (!agentsChat) await this.sendPaymentQr(req, left);
+      if (!agentsChat) await this.sendPaymentQr({ ...req, chatId: custChat }, left);
       return reply(
         t(
           `The portal still shows ${payments.money(left)} due for ${req.customer}. The customer was asked for it. If the full amount has come in, record it on the portal and send *OK ${req.id}* again.`,
@@ -8800,7 +8831,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       const went = await this.releaseHeldOrder(order);
       next = went;
       // A salesman's order: the agent hears it is moving again.
-      if (order.chatId && order.chatId !== req.chatId) {
+      if (order.chatId && order.chatId !== custChat) {
         const at = lang.for(order.chatId);
         const msg = at(
           `✅ ${req.customer} has paid — balance settled. ${order.id} ${went ? 'has gone on (' + went.en + ')' : 'can go ahead now'}.`,
@@ -9011,6 +9042,10 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       const who = (order.portalCustomer && order.portalCustomer.name) || '';
       const ap = await require('../core/cartDraft').afterPunch(this, chat, order, res.soNumber, { who, customer: true }).catch((e) => (store.log(this.key, `${order.id}: SO after the payment not sent: ` + String((e && e.message) || e).slice(0, 100)), null));
       if (ap && this.flushAfterReply) await this.flushAfterReply(chat).catch(() => {});
+      // An agent's order: the customer who paid gets the SO too.
+      if (order.dueCustomerChat && order.dueCustomerChat !== chat) {
+        await require('../core/soReview')._sendPdfs(this, order.dueCustomerChat, { orderIds: String(res.soNumber).split(/[,\s]+/).filter(Boolean), customerName: who }, lang.for(order.dueCustomerChat), 'confirmed').catch(() => 0);
+      }
       if (config.advanceAskFirst && ((res.skipped || []).length || (res.short || []).length)) await this.offerEta(order, res, res.soNumber).catch(() => null);
       return { en: `Your order is placed — order no. ${res.soNumber}.`, hi: `Aapka order place ho gaya — order no. ${res.soNumber}.` };
     }

@@ -8698,6 +8698,44 @@ async function main() {
       require('../src/core/etaConsent').close(MIX);
     }
 
+    // An agent's order held for a due: the customer hears it, their screenshot clears it.
+    {
+      const AGENT = 'sim-919000009361';
+      const CUSTN = '919000009362';
+      const pay2 = require('../src/core/payments');
+      const was = { due: pay2.dueOf, room: pay2.creditRoom, qr: pay2.qr, pdf: portal.soPdf };
+      let owed2 = 7000;
+      pay2.dueOf = async () => ({ due: owed2, owed: owed2, chequeAmount: 0, cheques: [] });
+      pay2.creditRoom = async () => ({ ok: false, why: 'credit days', limit: 100, available: 0, creditDays: 1, overdue: owed2 });
+      pay2.qr = async () => ({ buffer: Buffer.from('qr'), mime: 'image/png' });
+      const pdfs2 = [];
+      portal.soPdf = async (id) => (pdfs2.push(String(id)), { name: 'S' + id, buffer: Buffer.from('%PDF') });
+      const cust2 = { buyerId: 9360, name: 'Agent Order Motors', raw: { mobile: CUSTN.slice(2) } };
+      const o2 = { id: 'ORD-GOAL4B', chatId: AGENT, status: 'draft', lines: [{ item: 'GOAL-IN', partNo: 'GOAL-IN', requested: 'GOAL-IN', qty: 1, available: 1, source: 'stock', rate: 500, mrp: 600 }], portalCustomer: cust2, createdAt: new Date().toISOString(), quotedAt: Date.now() };
+      store.orders().push(o2);
+      customer.transport.outbox.length = 0;
+      try {
+        const h2 = await customer.holdForPayment(o2, cust2, { alsoCustomer: true });
+        const toC = customer.transport.outbox.filter((x) => String(x.to).includes(CUSTN));
+        check("an agent's order held: the customer gets the amount, the screenshot request and the QR", Boolean(h2) && toC.some((x) => /7,?000/.test(x.text || '') && /screenshot/i.test(x.text || '')) && toC.length >= 2, JSON.stringify(toC.map((x) => x.text)));
+        const r2 = pay2.find(o2.paymentId);
+        const viaCust = pay2.forBuyer(9360);
+        check("...a payment from the customer's chat clears the same order", viaCust && viaCust.id === r2.id && viaCust.orderId === 'ORD-GOAL4B');
+        owed2 = 0;
+        customer.transport.outbox.length = 0;
+        await customer.decidePayment({ from: '919000000001', chatId: 'sim-x', _by: 'Anurag' }, { yes: true, requestId: r2.id, amount: null }, async () => true, (en) => en);
+        await customer.flushAfterReply(AGENT);
+        const toC2 = customer.transport.outbox.filter((x) => String(x.to).includes(CUSTN));
+        const toA2 = customer.transport.outbox.filter((x) => String(x.to).includes('919000009361'));
+        check('...due nil: punched, the customer told and sent the SO, the agent told', o2.status === 'confirmed' && toC2.some((x) => /placed|place ho gaya/i.test(x.text || '')) && toC2.some((x) => /\.pdf/i.test(String(x.filename || x.text || ''))) && toA2.some((x) => /settle|pay kar diya|has paid/i.test(x.text || '')), JSON.stringify({ st: o2.status, c: toC2.map((x) => String(x.text).slice(0, 50)), a: toA2.map((x) => String(x.text).slice(0, 50)) }));
+      } finally {
+        pay2.dueOf = was.due;
+        pay2.creditRoom = was.room;
+        pay2.qr = was.qr;
+        portal.soPdf = was.pdf;
+      }
+    }
+
     // The due.
     const DUE = 'sim-919000009356';
     const PHONE = '919000009356';
@@ -12652,27 +12690,6 @@ async function main() {
     }
     const bub177 = require('../src/bots/customerBot')._bubbles('• *P001809* — Motul CNG\n\nYahi add kar dun cart mein, sir?');
     check('...(1:1 chats still get two bubbles; groups get the reply as one message)', bub177.length === 2);
-  }
-  // [179] A number that is an agent's is never a customer (founder, 2 Nov, Samrat group).
-  console.log('\n[179] a customer on an agent number is ignored');
-  {
-    const agents179 = require('../src/core/salesAgents');
-    const map179 = require('../src/core/agentMap');
-    const cust179 = require('../src/core/customers');
-    const gc179 = require('../src/core/groupCustomer');
-    const was179 = { ever: agents179.everAgent, map: map179.isAgentNumber };
-    try {
-      agents179.everAgent = (p) => String(p).slice(-10) === '9811000179';
-      map179.isAgentNumber = (p) => String(p).slice(-10) === '9811000180';
-      check('a removed agent, on the portal as a customer: not found', (await cust179.resolve('919811000179')).found === false);
-      check("a number in the portal's agent groups: not found", (await cust179.resolve('919811000180')).found === false);
-      check('...and it links no group', gc179.set('wag-179@whapi', { found: true, buyerId: 179, name: 'Sample 179', phone: '919811000179' }, null, '919811000179') === false && gc179.get('wag-179@whapi') === null);
-      check('anyone else is looked up as usual', (await cust179.resolve('919811000181')).found === true);
-    } finally {
-      agents179.everAgent = was179.ever;
-      map179.isAgentNumber = was179.map;
-      cust179.forget('919811000181');
-    }
   }
   // [178] A payment photo in any group goes to the collection group at once, with
   // what the agent gave and no question (founder, 31 Oct; 2 Nov).

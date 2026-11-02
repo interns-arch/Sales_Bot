@@ -95,6 +95,12 @@ function forChat(chatId) {
   for (const r of requests.values()) if (r.chatId === chatId && r.status !== 'settled') return r;
   return null;
 }
+// The open request holding an order for this account, whoever's chat it was opened in: a
+// payment from any chat clears it (live, 2 Nov: an agent's order, the customer pays).
+function forBuyer(buyerId) {
+  for (const r of requests.values()) if (r.orderId && Number(r.buyerId) === Number(buyerId) && r.status !== 'settled') return r;
+  return null;
+}
 const find = (id) => requests.get(String(id || '').toUpperCase()) || null;
 function save(req) {
   req.at = req.at || Date.now();
@@ -295,4 +301,4 @@ function roomText(room, t, due = null) {
   return '';
 }
 
-module.exports = { creditRoom, roomText, dueOf, settled, breakdown, open, forChat, find, save, qr, accountantText, screenshotText, ocrLine, isPaymentShot, readDecision, isAccountant, accountantName, money, requests };
+module.exports = { forBuyer, creditRoom, roomText, dueOf, settled, breakdown, open, forChat, find, save, qr, accountantText, screenshotText, ocrLine, isPaymentShot, readDecision, isAccountant, accountantName, money, requests };

@@ -436,7 +436,7 @@ const confirmOrder = tool(
     const cfgS = (config && config.configurable) || {};
     const staffAsk = Boolean(cfgS.staffPlace) || (cfgS.phone ? require('../../core/salesOrder').isSalesPerson(cfgS.phone) : false);
     if (bot && bot.holdForPayment && ctxNow.customer && ctxNow.customer.buyerId) {
-      const hold = await bot.holdForPayment(order, ctxNow.customer, { checkLimit: true }).catch((e) => {
+      const hold = await bot.holdForPayment(order, ctxNow.customer, { checkLimit: true, alsoCustomer: staffAsk }).catch((e) => {
         store.log('agent', 'due check failed: ' + String((e && e.message) || e).slice(0, 90));
         return null;
       });

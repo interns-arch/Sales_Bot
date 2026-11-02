@@ -8764,6 +8764,45 @@ async function main() {
     check('...a customer group the bot opened stays linked', Boolean(gc93.get('wag-120363000000093601@whapi')) && gc93.dropStaffLinks() === 0);
     const src93 = require('fs').readFileSync(require('path').join(__dirname, '../src/bots/customerBot.js'), 'utf8');
     check('...and staff picking a customer makes no link any more', !/gc\.set\(m\.chatId, salesOrder\.activeCustomer/.test(src93));
+    // Founder, 2 Nov: an incomplete name is confirmed; the answer goes back on the photo.
+    {
+      const gp = require('../src/core/groupPayment');
+      const am = require('../src/core/agentMap');
+      const was = am.load;
+      am.load = () => ({ byAccount: {
+        1: { id: 1, name: 'Sidhi Auto Parts', agentPhone: '919217030422' },
+        2: { id: 2, name: 'Jyoti Lubricants', agentPhone: '919217030422' },
+        3: { id: 3, name: 'Jyoti Motors', agentPhone: '919217030422' },
+        4: { id: 4, name: 'Khan Automobile', agentPhone: '919217030422' },
+      } });
+      const M = (w) => gp.matchForAgent(w, '919217030422', 'Ashok');
+      check('a full name is clear', M('Jyoti Lubricants ( Moti Nagar)').exact && M('Jyoti Lubricants ( Moti Nagar)').exact.id === 2);
+      check('...an incomplete name with one match is confirmed, not taken', !M('Sidhi Auto').exact && M('Sidhi Auto').options.length === 1 && M('Sidhi Auto').options[0].id === 1);
+      check('...part of a word counts', !M('Khan auto').exact && M('Khan auto').options[0].id === 4);
+      check('...a name several fit lists them', !M('Jyoti').exact && M('Jyoti').options.length === 2);
+      check('...nothing related: nothing to ask', !M('Delta').exact && M('Delta').options.length === 0);
+      am.load = was;
+      check('the question names the customer', /kya ye \*Sidhi Auto Parts\* ka hai\? \(haan \/ nahi\)/.test(gp.confirmText(null, [{ name: 'Sidhi Auto Parts' }])));
+      // The answer on the photo.
+      const whapi = require('../src/integrations/whapi');
+      const pay = require('../src/core/payments');
+      const G = '120363000000093900';
+      const chat = 'wag-' + G + '@whapi';
+      const dueW = pay.dueOf, qW = whapi.replyTo;
+      const quoted = [];
+      whapi.replyTo = (g, id) => quoted.push([g, id]);
+      pay.dueOf = async () => ({ due: 0, owed: 0, chequeAmount: 0, cheques: [] });
+      const req = pay.open({ chatId: chat, phone: null, customer: 'Pawan Motor', buyerId: 9393, due: 594, orderId: null });
+      Object.assign(req, { photoId: 'wamid-photo-1', byAgent: true, status: 'checking' });
+      pay.save(req);
+      customer.transport.outbox.length = 0;
+      await customer.decidePayment({ from: '919000000001', chatId: 'sim-x', _by: 'Anurag' }, { yes: true, requestId: req.id, amount: 594 }, async () => true, (en) => en);
+      const said = customer.transport.outbox.filter((x) => String(x.to).includes(G)).map((x) => x.text).join(' | ');
+      check('approved: the agent group gets the answer on the original photo', quoted.some((q) => q[0] === G && q[1] === 'wamid-photo-1') && /Payment mil gaya/.test(said) && /594/.test(said) && /Pawan Motor/.test(said), said);
+      check('...and is not told "aapka balance settle ho gaya"', !/balance settle|balance is settled/i.test(said), said);
+      pay.dueOf = dueW;
+      whapi.replyTo = qW;
+    }
     // Founder, 2 Nov: a staff number that is also a portal account never links a group.
     {
       const staffNo = String(config.salesTeamNumbers[0]);
@@ -8811,7 +8850,7 @@ async function main() {
           await customer.handleMessage(msg93(DIN93, 'Delta Motors'));
           // No words at all: it goes by itself, for the collection group to ask the agent.
           await customer.handleMessage(pic93(STAFF93, 'no-words-cheque'));
-          const held93 = require('../src/core/groupPayment').get(chatI);
+          const held93 = require('../src/core/groupPayment').get(require('../src/core/groupPayment').keyOf(chatI, STAFF93));
           check('a photo with no words waits a moment, nothing asked', Boolean(held93) && filed93.length === 2 && !/kis customer ka/i.test(customer.transport.outbox.map((x) => x.text || '').join(' ')));
           await customer.flushGroupPayment(msg93(STAFF93, ''), async () => true);
           check('...then goes anyway, marked to connect with the agent', filed93.length === 3 && filed93[2].opts.connectAgent === true && filed93[2].c.buyerId == null, JSON.stringify(filed93[2] && filed93[2].opts));
@@ -12627,7 +12666,7 @@ async function main() {
     // Gupta Motors is mapped to this agent on the portal.
     const am178 = require('../src/core/agentMap');
     const amLoad178 = am178.load;
-    am178.load = () => ({ byAccount: { 1783: { id: 1783, name: 'Gupta Motors 178', agent: 'Fixture', agentPhone: store.normPhone(staff178), phone: '9811000783' } } });
+    am178.load = () => ({ byAccount: { 1783: { id: 1783, name: 'Gupta Motors', agent: 'Fixture', agentPhone: store.normPhone(staff178), phone: '9811000783' } } });
     const mk178 = (body, extra = {}) => ({ from: staff178, chatId: `wag-${g178}@whapi`, chatName: 'Sales Team', isGroup: true, whapiGroup: g178, profileName: 'Fixture', id: 'w178-' + Math.random(), contextId: null, body, buttonId: null, hasMedia: false, mediaType: 'text', fileName: '', location: null, sentAt: Date.now(), ...extra });
     const photo178 = (id, caption = '', base64 = Buffer.from(id).toString('base64')) => mk178(caption, { id, hasMedia: true, mediaType: 'image', mediaBase64: base64, mediaMime: 'image/jpeg' });
     const said178 = () => customer.transport.outbox.map((x) => x.text || '').join(' | ');
@@ -12638,10 +12677,14 @@ async function main() {
       await customer.handleMessage(photo178('ph178a2'));
       customer.transport.outbox.length = 0;
       await customer.handleMessage(mk178('Sharma Auto'));
-      check('...their words fit several customers: both photos go at once, with the words and the names, no list to choose from', filed178.length === 2 && !filed178[0].c.buyerId && filed178[0].c.name === 'Sharma Auto' && filed178[0].opts.alike.length === 2 && !/customer mile|Number bhejiye/.test(said178()) && /collection group ko bhej diya/.test(said178()), said178());
+      check('their words fit several customers: the agent is asked which, on the photo, nothing sent yet', /kis customer ka hai/i.test(said178()) && /1\. Sharma Auto Parts/.test(said178()) && /2\. Sharma Auto Store/.test(said178()) && !filed178.length && quoted178.includes('ph178a2'), said178());
+      customer.transport.outbox.length = 0;
+      await customer.handleMessage(mk178('2'));
+      check('...their number picks it: both photos go for that customer', filed178.length === 2 && filed178[0].c.buyerId === 1782 && filed178[1].c.buyerId === 1782 && filed178[0].opts.photoId === 'ph178a', JSON.stringify(filed178.map((f) => f.c)));
+      check('...and the words they wrote go with it', /Sharma Auto/.test(filed178[0].opts.caption) && /collection group ko bhej diya/.test(said178()), said178());
       customer.transport.outbox.length = 0;
       await customer.handleMessage(photo178('ph178b', 'Gupta Motors 178 payment 5000'));
-      check('the name in the caption: sent at once for that account, with no question', filed178.length === 3 && filed178[2].c.buyerId === 1783 && filed178[2].opts.fresh === true && !/Sahi customer hai/.test(said178()) && /Gupta Motors 178.*collection group ko bhej diya/.test(said178()) && /Due on portal: Rs 1,200/.test(said178()), said178());
+      check('the name in the caption: sent at once for that account, with no question', filed178.length === 3 && filed178[2].c.buyerId === 1783 && filed178[2].opts.fresh === true && !/Sahi customer hai/.test(said178()) && /Gupta Motors.*collection group ko bhej diya/.test(said178()) && /Due on portal: Rs 1,200/.test(said178()), said178());
       customer.transport.outbox.length = 0;
       await customer.handleMessage(photo178('ph178b2', 'Nobody Known 178 payment'));
       check('...a name the portal does not know: the words go anyway', filed178.length === 4 && !filed178[3].c.buyerId && filed178[3].c.name === 'Nobody Known', said178());

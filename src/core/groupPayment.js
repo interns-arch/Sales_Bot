@@ -13,13 +13,18 @@
 // correct customer mapped under that agent send his info also, or say connect with the
 // agent"). A photo with no words waits a moment for the words that often follow it
 // (live: 26 seconds, Jyoti Lubricants), then goes whatever came.
-// Held in memory for two hours: the photo itself is too big for state.json.
+// A NAME THAT IS NOT CLEAR IS CONFIRMED (founder, 2 Nov: "if agent gives an incomplete name,
+// if bot finds it or has multiple related customers, ask the agent to confirm which
+// customer's payment this is"). Their answer sends it; no answer in ten minutes, it goes
+// as they wrote it.
+// Held in memory for two hours (the photo is too big for state.json), and in a file of its
+// own so a restart does not lose a payment.
 const WAIT_MS = 2 * 60 * 60 * 1000;
 // The agent's words count as the answer this long after the photo or the
 // bot's last question — unless they swipe-reply to it, which always counts.
 const ANSWER_MS = 30 * 60 * 1000;
 // How long a photo with no words waits for them.
-const timing = { wordsMs: 60 * 1000 };
+const timing = { wordsMs: 60 * 1000, confirmMs: 10 * 60 * 1000 };
 
 const held = new Map(); // group chat id -> { photoId, from, at, askedAt, photo, caption, ocr, earlier }
 const sent = new Map(); // the photo's hash -> when it was taken up
@@ -37,6 +42,30 @@ function firstTime(base64, now = Date.now()) {
 // It did not reach the collection group: the same photo may be sent again.
 const forget = (base64) => sent.delete(hashOf(base64));
 
+const heldFile = () => require('path').join(require('../config').dataDir, 'group-payments-held.json');
+function persist() {
+  try {
+    const fs = require('fs');
+    if (!held.size) return void fs.rmSync(heldFile(), { force: true });
+    fs.writeFileSync(heldFile(), JSON.stringify([...held.entries()]));
+  } catch (_) {
+    /* in memory still */
+  }
+}
+// After a restart: what was waiting, handed back once, for the bot to send.
+function takeSaved() {
+  try {
+    const fs = require('fs');
+    const rows = JSON.parse(fs.readFileSync(heldFile(), 'utf8'));
+    fs.rmSync(heldFile(), { force: true });
+    return rows.map(([key, h]) => ({ key, h }));
+  } catch (_) {
+    return [];
+  }
+}
+// Each person's photos wait apart: two agents in one group do not answer for each other.
+const keyOf = (chatId, from) => chatId + '~' + String(from || '').replace(/\D/g, '').slice(-10);
+
 function get(chatId) {
   const h = held.get(chatId);
   if (h && Date.now() - h.at > WAIT_MS) {
@@ -48,9 +77,14 @@ function get(chatId) {
 function hold(chatId, rec) {
   const was = get(chatId);
   held.set(chatId, { askedAt: Date.now(), ...rec, earlier: was ? [...(was.earlier || []), was] : [], at: Date.now() });
+  persist();
   return held.get(chatId);
 }
-const drop = (chatId) => held.delete(chatId);
+const drop = (chatId) => {
+  const gone = held.delete(chatId);
+  persist();
+  return gone;
+};
 
 // Is this message the agent's answer about the held photo? A swipe-reply to
 // the photo (or to the bot's question on it) always is; otherwise only the
@@ -69,8 +103,12 @@ function isAnswer(h, m, ourIds = []) {
 const NOISE = new Set(['m', 's', 'ms', 'pvt', 'private', 'ltd', 'limited', 'and', 'the', 'co', 'company']);
 const wordsOf = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').split(' ').filter((w) => w && !NOISE.has(w));
 function customerOfAgent(words, phone, staffName) {
+  return matchForAgent(words, phone, staffName).exact;
+}
+// -> { exact: the one customer their whole name fits, options: others it could be }.
+function matchForAgent(words, phone, staffName) {
   const said = wordsOf(words);
-  if (!said.length) return null;
+  if (!said.length) return { exact: null, options: [] };
   const map = require('./agentMap').load();
   const all = Object.values((map && map.byAccount) || {});
   const ten = String(phone || '').replace(/\D/g, '').slice(-10);
@@ -83,11 +121,21 @@ function customerOfAgent(words, phone, staffName) {
     const n = wordsOf(x.name);
     return n.length && n.every((w) => said.includes(w));
   });
-  if (whole.length) return whole.length === 1 ? whole[0] : null;
   const big = said.filter((w) => w.length >= 3);
-  const part = big.length >= 2 ? mine.filter((x) => big.every((w) => wordsOf(x.name).includes(w))) : [];
-  return part.length === 1 ? part[0] : null;
+  const inName = (x, w) => wordsOf(x.name).some((n) => n.startsWith(w));
+  const part = big.length ? mine.filter((x) => !whole.includes(x) && big.every((w) => inName(x, w))) : [];
+  if (whole.length === 1 && !part.length) return { exact: whole[0], options: [] };
+  let options = [...whole, ...part];
+  // Not all their words fit anyone: those with their first word in the name are related.
+  if (!options.length && big[0] && big[0].length >= 4) options = mine.filter((x) => inName(x, big[0]));
+  return { exact: null, options: options.slice(0, 5) };
 }
+// "Is it this customer?", or which of these.
+const confirmText = (ocr, options) => {
+  const what = photoLine(ocr) ? ' (' + photoLine(ocr) + ')' : '';
+  if (options.length === 1) return `🧾 Payment photo${what}: kya ye *${options[0].name}* ka hai? (haan / nahi)`;
+  return `🧾 Payment photo${what}: kis customer ka hai?\n${options.map((o, i) => `${i + 1}. ${o.name}`).join('\n')}\nNumber bhejiye.`;
+};
 
 const YES = /^(haan|han|ha|haa|hn|yes|y|ok|okay|ji|haan\s*ji|sahi|sahi\s*hai|correct|theek|thik)\b/i;
 const NO = /^(nahi|nhi|nai|no|n|galat|wrong|ye\s*nahi|dusra)\b/i;
@@ -117,4 +165,4 @@ const sentText = (customer, info, ocr, reqId) =>
     .join('\n');
 const receivedText = () => '✅ Payment ka screenshot mil gaya. Accounts team check karke confirm kar degi — shukriya!';
 
-module.exports = { timing, customerOfAgent, get, hold, drop, firstTime, forget, isAnswer, askText, sentText, receivedText, photoLine, YES, NO, CANCEL, ANSWER_MS };
+module.exports = { takeSaved, persist, keyOf, matchForAgent, confirmText, timing, customerOfAgent, get, hold, drop, firstTime, forget, isAnswer, askText, sentText, receivedText, photoLine, YES, NO, CANCEL, ANSWER_MS };

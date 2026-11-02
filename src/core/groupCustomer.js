@@ -31,6 +31,15 @@ function get(chatId) {
   const r = root()[String(chatId || '')];
   return r && r.customer && r.customer.buyerId ? r.customer : null;
 }
+// A STAFF NUMBER IS NEVER A GROUP'S CUSTOMER (founder, 2 Nov: "in Samrat group why it
+// shows aapka balance settle ho gaya?"). Amit Kumar's number is also the portal's
+// "Amit (Sample)" account: one reply of his made the Samrat group and Sales Experts that
+// account, so Samrat was priced on it, and payments for Pawan Motor and Khan Automobile
+// were settled on it. Other staff numbers have accounts too.
+const isStaffNumber = (p) => {
+  const ten = String(p || '').replace(/\D/g, '').slice(-10);
+  return ten.length === 10 && Boolean(require('./staffDirectory').whoIsSync('91' + ten).staff);
+};
 // A LINK MADE ONLY BECAUSE STAFF PICKED A CUSTOMER THERE IS NOT ONE (founder, 2 Nov:
 // "CarTrends Sales Order" — our staff's own group, for every customer — stood linked to
 // Gams Auto since one order on 29 Oct, so a Jyoti Lubricants cheque there was ignored,
@@ -39,8 +48,9 @@ function dropStaffLinks() {
   const r = root();
   let n = 0;
   for (const [chat, v] of Object.entries(r)) {
-    if (!v || (v.by !== 'staff' && !isInternal(chat))) continue;
-    store.log('group', `${chat}: not linked to ${(v.customer && v.customer.name) || 'a customer'} any more — that link came only from staff picking a customer there`);
+    const staffAccount = v && v.by !== 'account opened' && v.customer && isStaffNumber(v.customer.phone);
+    if (!v || (v.by !== 'staff' && !isInternal(chat) && !staffAccount)) continue;
+    store.log('group', `${chat}: not linked to ${(v.customer && v.customer.name) || 'a customer'} any more — that link came from a staff member, not the customer`);
     delete r[chat];
     n++;
   }
@@ -62,6 +72,7 @@ function groupFor(buyerId) {
 // "not registered" — it was read for the sender's number).
 function set(chatId, customer, by, phone) {
   if (!chatId || !customer || !customer.buyerId || isInternal(chatId)) return false;
+  if (by !== 'account opened' && (isStaffNumber(phone) || isStaffNumber(customer.phone))) return false;
   const cur = get(chatId);
   if (cur && Number(cur.buyerId) === Number(customer.buyerId)) return false;
   const raw = customer.raw || {};

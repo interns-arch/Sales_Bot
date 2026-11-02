@@ -8764,6 +8764,17 @@ async function main() {
     check('...a customer group the bot opened stays linked', Boolean(gc93.get('wag-120363000000093601@whapi')) && gc93.dropStaffLinks() === 0);
     const src93 = require('fs').readFileSync(require('path').join(__dirname, '../src/bots/customerBot.js'), 'utf8');
     check('...and staff picking a customer makes no link any more', !/gc\.set\(m\.chatId, salesOrder\.activeCustomer/.test(src93));
+    // Founder, 2 Nov: a staff number that is also a portal account never links a group.
+    {
+      const staffNo = String(config.salesTeamNumbers[0]);
+      const GS = 'wag-120363000000093800@whapi';
+      check('a staff number that is also an account does not make a group that customer', gc93.set(GS, { buyerId: 1483, name: 'Amit (Sample)', phone: staffNo }, null, staffNo) === false && gc93.get(GS) === null);
+      const st93 = store.load();
+      st93.groupCustomers[GS] = { customer: { buyerId: 1483, name: 'Amit (Sample)', phone: staffNo }, by: null, at: new Date().toISOString() };
+      const G2 = 'wag-120363000000093801@whapi';
+      gc93.set(G2, { buyerId: 500, name: 'Real Motors', phone: '919000009381' }, null, '919000009381');
+      check('...one already made is dropped at boot, a real customer\'s stays', gc93.dropStaffLinks() >= 1 && gc93.get(GS) === null && Boolean(gc93.get(G2)), JSON.stringify(gc93.get(G2)));
+    }
     // Founder, 2 Nov: our own group, customers' payment photos in it. Live: two copies of
     // a photo, then the name in the next message; one sender's number is also an account.
     {

@@ -364,6 +364,10 @@ const config = {
     .split(',')
     .map((s) => s.trim())
     .filter((s) => /^\d{1,2}:\d{2}$/.test(s)),
+  // OUR OWN GROUPS (founder, 2 Nov: "CarTrends Sales Order is a group of internal
+  // members, but customer payment images come here too"): never one customer's group;
+  // a payment photo there is for the customer written with it. Comma-separated ids.
+  internalGroups: String(process.env.INTERNAL_GROUP_IDS ?? '120363426275074403').split(',').map((g) => g.replace(/\D/g, '')).filter(Boolean),
   // The dashboard (/dashboard): its data is shown only with this key. Unset = off.
   dashboardKey: (process.env.DASHBOARD_KEY || '').trim(),
   // SUPER ADMIN (founder, 30 Oct): signing in to the dashboard with THIS key also

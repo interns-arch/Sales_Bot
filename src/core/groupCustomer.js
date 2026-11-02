@@ -22,8 +22,12 @@ function root() {
   if (!st.groupCustomers || typeof st.groupCustomers !== 'object') st.groupCustomers = {};
   return st.groupCustomers;
 }
+// One of our own groups: no customer, however it was linked or whoever writes in it
+// (live, 2 Nov: Dinesh Pal Singh's number is also the account of Mohsin Quality Motors).
+const isInternal = (chatId) => require('../config').internalGroups.includes(String(chatId || '').replace(/^wag-/, '').replace(/@.*$/, ''));
 // The customer this group is, as customers.resolve gives one, or null.
 function get(chatId) {
+  if (isInternal(chatId)) return null;
   const r = root()[String(chatId || '')];
   return r && r.customer && r.customer.buyerId ? r.customer : null;
 }
@@ -35,7 +39,7 @@ function dropStaffLinks() {
   const r = root();
   let n = 0;
   for (const [chat, v] of Object.entries(r)) {
-    if (!v || v.by !== 'staff') continue;
+    if (!v || (v.by !== 'staff' && !isInternal(chat))) continue;
     store.log('group', `${chat}: not linked to ${(v.customer && v.customer.name) || 'a customer'} any more — that link came only from staff picking a customer there`);
     delete r[chat];
     n++;
@@ -48,7 +52,7 @@ function dropStaffLinks() {
 function groupFor(buyerId) {
   const id = Number(buyerId);
   if (!id) return null;
-  const hits = Object.entries(root()).filter(([chat, r]) => /@whapi$/.test(chat) && r && r.customer && Number(r.customer.buyerId) === id);
+  const hits = Object.entries(root()).filter(([chat, r]) => /@whapi$/.test(chat) && !isInternal(chat) && r && r.customer && Number(r.customer.buyerId) === id);
   if (!hits.length) return null;
   hits.sort((a, b) => String(b[1].at || '').localeCompare(String(a[1].at || '')));
   return hits[0][0];
@@ -57,7 +61,7 @@ function groupFor(buyerId) {
 // group whoever in it asks (founder, 28 Oct, "Test whapi 2": LEDGER DEDO got
 // "not registered" — it was read for the sender's number).
 function set(chatId, customer, by, phone) {
-  if (!chatId || !customer || !customer.buyerId) return false;
+  if (!chatId || !customer || !customer.buyerId || isInternal(chatId)) return false;
   const cur = get(chatId);
   if (cur && Number(cur.buyerId) === Number(customer.buyerId)) return false;
   const raw = customer.raw || {};
@@ -146,4 +150,4 @@ function notePhone(chatId, phone) {
   return true;
 }
 
-module.exports = { dropStaffLinks, get, set, groupFor, forBot, notePhone, addressedToBot, customerForBot };
+module.exports = { isInternal, dropStaffLinks, get, set, groupFor, forBot, notePhone, addressedToBot, customerForBot };

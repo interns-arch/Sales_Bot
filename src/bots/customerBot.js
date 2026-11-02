@@ -8192,7 +8192,9 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     const whapi = require('../integrations/whapi');
     const gc = require('../core/groupCustomer');
     const group = whapi.groupOf(m.chatId) || m.whapiGroup;
-    const staff = this.isOperator(m);
+    // In our own group everyone counts as staff: whose payment is what they write,
+    // never the account a sender's number happens to have.
+    const staff = this.isOperator(m) || gc.isInternal(m.chatId);
     const own = gc.get(m.chatId);
     const say = async (text, photoId = m.id) => {
       if (photoId) whapi.replyTo(group, photoId);
@@ -8314,7 +8316,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       }
     }
     const own = !words && require('../core/groupCustomer').get(m.chatId);
-    const agent = this.isOperator(m);
+    const agent = this.isOperator(m) || require('../core/groupCustomer').isInternal(m.chatId);
     const said = [rec.caption, words].filter((x, i, all) => x && all.indexOf(x) === i).join(' — ');
     const info = c.accountId ? await this.groupPaymentInfo(c) : null;
     const r = await this.sendPaymentToAccounts({ ...m, from: rec.from }, { name: c.name, buyerId: c.accountId }, [rec.photo], { caption: said, ocr: rec.ocr, fresh: !own, by: agent ? 'agent ' + this.chequeWho(rec.from) : null, agentSaid: agent, customerPhone: c.phone || null, alike }).catch((e) => {

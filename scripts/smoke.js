@@ -8761,6 +8761,53 @@ async function main() {
     check('...a customer group the bot opened stays linked', Boolean(gc93.get('wag-120363000000093601@whapi')) && gc93.dropStaffLinks() === 0);
     const src93 = require('fs').readFileSync(require('path').join(__dirname, '../src/bots/customerBot.js'), 'utf8');
     check('...and staff picking a customer makes no link any more', !/gc\.set\(m\.chatId, salesOrder\.activeCustomer/.test(src93));
+    // Founder, 2 Nov: our own group, customers' payment photos in it. Live: two copies of
+    // a photo, then the name in the next message; one sender's number is also an account.
+    {
+      const GI = '120363000000093700';
+      const chatI = `wag-${GI}@whapi`;
+      config.internalGroups.push(GI);
+      const ai93 = require('../src/core/ai');
+      const pay93 = require('../src/core/payments');
+      const was93 = { read: ai93.readPaymentPhoto, parse: ai93.parseOrderImage, send: customer.sendPaymentToAccounts, due: pay93.dueOf };
+      const filed93 = [];
+      ai93.parseOrderImage = async () => Object.assign([], { docType: 'payment' });
+      ai93.readPaymentPhoto = async () => ({ kind: 'cheque', amount: 25000, number: '004512', bank: 'HDFC', date: null });
+      customer.sendPaymentToAccounts = async (m, c, photos, opts) => (filed93.push({ c, photos, opts }), { sent: true, req: { id: 'PAY-I93' + filed93.length } });
+      pay93.dueOf = async () => ({ due: 0 });
+      const STAFF93 = config.salesTeamNumbers[0];
+      const msg93 = (from, body, extra = {}) => ({ from, chatId: chatI, chatName: 'Sales Order', isGroup: true, whapiGroup: GI, profileName: 'X', id: 'i93-' + Math.random(), contextId: null, body, mediaType: 'chat', ...extra });
+      const pic93 = (from, b64) => msg93(from, '', { hasMedia: true, mediaType: 'image', mediaBase64: Buffer.from(b64).toString('base64'), mediaMime: 'image/jpeg' });
+      try {
+        check('our own group is never one customer: a link there does not count, and none is made', gc93.isInternal(chatI) && gc93.set(chatI, { buyerId: 167, name: 'Gams Auto' }, 'staff') === false && gc93.get(chatI) === null);
+        customer.transport.outbox.length = 0;
+        await customer.handleMessage(pic93(STAFF93, 'jyoti-cheque'));
+        await customer.handleMessage(pic93(STAFF93, 'jyoti-cheque'));
+        check('a cheque photo there is read, whose is asked, nothing is filed yet', filed93.length === 0 && /kis customer ka hai/i.test(customer.transport.outbox.map((x) => x.text || '').join(' ')), customer.transport.outbox.map((x) => x.text).join(' | '));
+        await customer.handleMessage(msg93(STAFF93, 'Jyoti Lubricants ( Moti Nagar)'));
+        check('...the name in the next message files it, once, for the collection group', filed93.length === 1 && /Jyoti Lubricants/.test(filed93[0].c.name) && !filed93[0].c.buyerId, JSON.stringify(filed93.map((f) => f.c)));
+        const DIN93 = '919000009370';
+        const res93 = require('../src/core/customers').resolve;
+        require('../src/core/customers').resolve = async (p) => (String(p).includes('9000009370') ? { found: true, buyerId: 8456, name: 'Mohsin Quality Motors', phone: DIN93 } : res93(p));
+        const opWas93 = customer.isOperator;
+        customer.isOperator = (m) => (m && m.from === DIN93 ? false : opWas93.call(customer, m));
+        try {
+          await customer.handleMessage(pic93(DIN93, 'someone-else-cheque'));
+          check('...a sender whose number is also an account: the photo is not filed under that account', !filed93.some((f) => f.c.buyerId === 8456) && gc93.get(chatI) === null, JSON.stringify(filed93.map((f) => f.c)));
+          await customer.handleMessage(msg93(DIN93, 'Delta Motors'));
+          check('...it goes under the name they write, and the group stays unlinked', filed93.length === 2 && /Delta Motors/.test(filed93[1].c.name) && gc93.get(chatI) === null, JSON.stringify(filed93.map((f) => f.c)));
+        } finally {
+          require('../src/core/customers').resolve = res93;
+          customer.isOperator = opWas93;
+        }
+      } finally {
+        ai93.readPaymentPhoto = was93.read;
+        ai93.parseOrderImage = was93.parse;
+        customer.sendPaymentToAccounts = was93.send;
+        pay93.dueOf = was93.due;
+        config.internalGroups.pop();
+      }
+    }
   }
 
   console.log('\n[94] a payment reminder asks for the screenshot; the screenshot goes to Anurag with the customer summary');

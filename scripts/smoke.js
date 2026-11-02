@@ -8749,6 +8749,20 @@ async function main() {
     }
   }
 
+  // Founder, 2 Nov: "CarTrends Sales Order" stood linked to Gams Auto since a staff member picked it once.
+  console.log('\n[93c] picking a customer in a group does not make the group that customer');
+  {
+    const gc93 = require('../src/core/groupCustomer');
+    const G93 = 'wag-120363000000093600@whapi';
+    gc93.set(G93, { buyerId: 167, name: 'Gams Auto' }, 'staff');
+    gc93.set('wag-120363000000093601@whapi', { buyerId: 168, name: 'Real Customer' }, 'account opened');
+    const dropped = gc93.dropStaffLinks();
+    check('a link that came only from staff picking a customer is dropped at boot', dropped === 1 && !gc93.get(G93));
+    check('...a customer group the bot opened stays linked', Boolean(gc93.get('wag-120363000000093601@whapi')) && gc93.dropStaffLinks() === 0);
+    const src93 = require('fs').readFileSync(require('path').join(__dirname, '../src/bots/customerBot.js'), 'utf8');
+    check('...and staff picking a customer makes no link any more', !/gc\.set\(m\.chatId, salesOrder\.activeCustomer/.test(src93));
+  }
+
   console.log('\n[94] a payment reminder asks for the screenshot; the screenshot goes to Anurag with the customer summary');
   {
     const pay = require('../src/core/payments');

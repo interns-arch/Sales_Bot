@@ -883,7 +883,6 @@ Order place karun?`);
     // customer is linked by itself, or by a staff member naming them.
     if (m.whapiGroup && !m._desk) {
       const gc = require('../core/groupCustomer');
-      if (!gc.get(m.chatId) && salesOrder.activeCustomer(m.chatId)) gc.set(m.chatId, salesOrder.activeCustomer(m.chatId), 'staff');
       // FIX 1 (founder, 29 Oct, group review): a group with no customer in it -
       // our staff's own groups, a vendor's - hears the bot only when someone
       // calls it ("bot", "@bot"). The groups in WHAPI_GROUP_ID are answered in full.
@@ -901,7 +900,7 @@ Order place karun?`);
       const staffPhoto = await this.groupPaymentPhoto(m);
       if (staffPhoto === true) return true;
       const partPhoto = staffPhoto === 'part';
-      if (!partPhoto && this.isOperator(m) && !gc.get(m.chatId) && !listedGroup && !gc.addressedToBot(m.body)) return quiet(`staff ${m.from} in a group with no customer, not calling the bot`, 'admin');
+      if (!partPhoto && this.isOperator(m) && !gc.get(m.chatId) && !listedGroup && !salesOrder.activeCustomer(m.chatId) && !gc.addressedToBot(m.body)) return quiet(`staff ${m.from} in a group with no customer, not calling the bot`, 'admin');
       if (this.isOperator(m)) {
         const lastBot = [...conversation.turns(m.chatId)].reverse().find((x) => x.role === 'us');
         if (!partPhoto && !(await gc.forBot(m.body, lastBot && lastBot.text, require('../core/groupContext').recentLines(m.chatId, m.body).join(' | ')))) {

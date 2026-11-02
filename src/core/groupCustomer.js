@@ -27,6 +27,22 @@ function get(chatId) {
   const r = root()[String(chatId || '')];
   return r && r.customer && r.customer.buyerId ? r.customer : null;
 }
+// A LINK MADE ONLY BECAUSE STAFF PICKED A CUSTOMER THERE IS NOT ONE (founder, 2 Nov:
+// "CarTrends Sales Order" — our staff's own group, for every customer — stood linked to
+// Gams Auto since one order on 29 Oct, so a Jyoti Lubricants cheque there was ignored,
+// and would be filed under Gams Auto). Dropped at boot; none is made any more.
+function dropStaffLinks() {
+  const r = root();
+  let n = 0;
+  for (const [chat, v] of Object.entries(r)) {
+    if (!v || v.by !== 'staff') continue;
+    store.log('group', `${chat}: not linked to ${(v.customer && v.customer.name) || 'a customer'} any more — that link came only from staff picking a customer there`);
+    delete r[chat];
+    n++;
+  }
+  if (n) store.save();
+  return n;
+}
 // The other way: the group chat of an account ("wag-…@whapi"), the one linked
 // last, or null — where a file can be sent at any hour (core/orderUpdates).
 function groupFor(buyerId) {
@@ -130,4 +146,4 @@ function notePhone(chatId, phone) {
   return true;
 }
 
-module.exports = { get, set, groupFor, forBot, notePhone, addressedToBot, customerForBot };
+module.exports = { dropStaffLinks, get, set, groupFor, forBot, notePhone, addressedToBot, customerForBot };

@@ -82,6 +82,8 @@ async function main() {
   require('./core/agentCustomers').start();
   // A handover a restart cut off is not run again by itself (core/takeover).
   require('./core/takeover').onBoot();
+  // Group links that came only from staff picking a customer (core/groupCustomer).
+  require('./core/groupCustomer').dropStaffLinks();
   // Whapi groups: the ones already joined, read once (integrations/whapi).
   require('./integrations/whapi').start();
 

@@ -330,6 +330,10 @@ function mountDashboard(app) {
       // The same key opens the console: the dashboard's "Console" link
       // needs no second sign-in.
       signIn(res, req, key);
+    } else if (superKeyOk(key) && !sameSecret(cookieNamed(req, SUPER_COOKIE), superToken())) {
+      // Already signed in with the normal key, then the Super Admin sign-in: the
+      // console sends no key, so the role has to be on a cookie.
+      signIn(res, req, key);
     }
     try {
       res.json({ ...(await require('../core/dashboardData').buildLive()), superAdmin: isSuper(req) || superKeyOk(key) });
@@ -802,6 +806,7 @@ function start(bots) {
       // whether they are our staff or the customer.
       messages: all.map((e) => (e.group && e.dir === 'in' ? { ...e, senderRole: roleOf(e.phone), senderName: e.sender || knownName(e.phone) || '' } : e)),
       takeover: takeover().view(id),
+      superAdmin: isSuper(req),
     });
   });
 
@@ -815,8 +820,14 @@ function start(bots) {
     const by = adminOf(req);
     if (!by) return res.status(400).json({ ok: false, error: 'your name is needed — it is shown on the chat and in the audit' });
     const on = Boolean(req.body && req.body.on);
+    // A GROUP IS THE SUPER ADMIN'S (founder, 2 Nov): 24 hours or permanent, chosen each time.
+    const group = takeover().isGroup(req.params.id);
+    if (group && !isSuper(req)) return res.status(403).json({ ok: false, error: 'Only the Super Admin controls AI takeover on a group', state: takeover().view(req.params.id) });
+    const duration = String((req.body && req.body.duration) || '');
+    if (group && on && !['24h', 'permanent'].includes(duration)) return res.status(400).json({ ok: false, error: 'choose 24 hours or permanent', state: takeover().view(req.params.id) });
+    const until = group && on ? (duration === '24h' ? Date.now() + 24 * 60 * 60 * 1000 : null) : undefined;
     try {
-      const r = on ? takeover().set(req.params.id, true, { by, version: req.body.version }) : await takeover().handBack(bots.customer, req.params.id, { by, version: req.body.version });
+      const r = on ? takeover().set(req.params.id, true, { by, version: req.body.version, until }) : await takeover().handBack(bots.customer, req.params.id, { by, version: req.body.version });
       res.status(r.conflict ? 409 : r.ok ? 200 : 400).json(r);
     } catch (e) {
       res.status(500).json({ ok: false, error: String((e && e.message) || e).slice(0, 160), state: takeover().view(req.params.id) });
@@ -872,6 +883,7 @@ function start(bots) {
     const text = String((req.body && req.body.text) || '').trim();
     if (!by) return res.status(400).json({ sent: false, error: 'your name is needed' });
     if (!text) return res.status(400).json({ sent: false, error: 'nothing to send' });
+    if (takeover().isGroup(req.params.id) && !isSuper(req)) return res.status(403).json({ sent: false, error: 'Only the Super Admin replies by hand in a group' });
     if (!takeover().active(req.params.id)) return res.status(409).json({ sent: false, error: 'turn Human Takeover on first — the bot is answering this chat', state: takeover().view(req.params.id) });
     const transport = bots.customer && bots.customer.transport;
     if (!transport) return res.status(503).json({ sent: false, error: 'the WhatsApp line is not running' });

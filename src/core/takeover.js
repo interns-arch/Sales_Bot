@@ -22,6 +22,12 @@
 //
 // The state is in state.json under `takeover` — not a chatState slot, whose
 // janitor drops a day-old entry: a takeover lasts until someone hands it back.
+//
+// A GROUP IS THE SUPER ADMIN'S (founder, 2 Nov: "in super admin I need full
+// control of AI takeover on group ... option of 24 hour or permanent"). A
+// taken-over chat may carry `until`: when that time passes the chat is handed
+// back by itself, as a person's handback is (tick). No `until`: permanent, until
+// someone hands it back. Who may do it is the console's check (console/server).
 // What the bot remembers of the last message per chat (to put it on the
 // pending list when a takeover starts mid-conversation) is in memory only.
 const { AsyncLocalStorage } = require('async_hooks');
@@ -53,6 +59,8 @@ function key(chatId) {
   const d = s.split('@')[0].replace(/\D/g, '');
   return d ? store.normPhone(d) : s;
 }
+
+const isGroup = (chatId) => /@g\.us|@sensibot|@whapi/.test(key(chatId));
 
 function get(chatId) {
   return root().chats[key(chatId)] || null;
@@ -162,15 +170,30 @@ function noteOutgoing(chatId) {
 
 // ON / OFF, by a named admin. `version` is what the dashboard last saw: a
 // toggle made on an older view (another admin moved it since) is refused.
-function set(chatId, on, { by, version } = {}) {
+// `until`: ms when it ends by itself, null for permanent; left out, unchanged.
+function set(chatId, on, { by, version, until } = {}) {
   const k = key(chatId);
   if (!k) return { ok: false, error: 'no chat' };
   const t = root();
   const c = t.chats[k] || (t.chats[k] = { on: false, version: 0, pending: [] });
   if (version != null && Number(version) !== Number(c.version || 0)) return { ok: false, conflict: true, state: view(k) };
-  if (Boolean(c.on) === Boolean(on)) return { ok: true, unchanged: true, state: view(k) };
+  if (Boolean(c.on) === Boolean(on)) {
+    // Already taken over, its length changed: 24 hours <-> permanent.
+    if (on && until !== undefined && (c.until || null) !== (until || null)) {
+      c.until = until || null;
+      c.version = (c.version || 0) + 1;
+      c.by = by || 'admin';
+      c.at = Date.now();
+      audit(c.until ? 'takeover until ' + new Date(c.until).toISOString() : 'takeover permanent', k, by);
+      store.log('takeover', `${k}: human takeover now ${c.until ? 'until ' + new Date(c.until).toISOString() : 'permanent'} — by ${by || 'admin'}`);
+      store.save();
+      return { ok: true, changed: true, state: view(k) };
+    }
+    return { ok: true, unchanged: true, state: view(k) };
+  }
   const now = Date.now();
   c.on = Boolean(on);
+  c.until = on && until ? until : null;
   c.version = (c.version || 0) + 1;
   c.by = by || 'admin';
   c.at = now;
@@ -317,6 +340,28 @@ async function resume(bot, k, c, entry, upTo, done, handoverId, result) {
   return done(result);
 }
 
+// A TAKEOVER WHOSE TIME IS UP goes back to the bot, as a person's handback does.
+// The time is on the chat in state.json, so a restart does not lose it.
+async function tick(bot, now = Date.now()) {
+  let n = 0;
+  for (const [k, c] of Object.entries(root().chats)) {
+    if (!c || !c.on || !c.until || now < c.until) continue;
+    try {
+      await handBack(bot, k, { by: 'the 24-hour timer' });
+      n++;
+    } catch (e) {
+      store.log('takeover', `${k}: the timed handback failed — ${String((e && e.message) || e).slice(0, 120)}`);
+    }
+  }
+  return n;
+}
+let tickTimer = null;
+function start(bot) {
+  if (tickTimer) return;
+  tickTimer = setInterval(() => tick(bot).catch(() => {}), 60 * 1000);
+  if (tickTimer.unref) tickTimer.unref();
+}
+
 // A handover cut off by a restart is NOT run again by itself: its messages
 // stay pending and the dashboard shows them unanswered.
 function onBoot() {
@@ -334,6 +379,7 @@ function view(chatId) {
     by: c.by || null,
     at: c.at || null,
     since: c.since || null,
+    until: c.on ? c.until || null : null,
     handedBackAt: c.handedBackAt || null,
     pending: (c.pending || []).map((p) => ({ id: p.id, at: p.at, text: p.text })),
     handled: c.handled || null,
@@ -346,4 +392,4 @@ function list() {
     .map(([k]) => ({ chat: k, ...view(k) }));
 }
 
-module.exports = { key, active, blocks, asAdmin, adminName, holdIncoming, noteOutgoing, set, handBack, isAckOnly, onBoot, view, list, _ackByList: ackByList, _reset: () => (lastIn.clear(), lastOutAt.clear(), media.clear(), (store.load().takeover = {})) };
+module.exports = { tick, start, isGroup, key, active, blocks, asAdmin, adminName, holdIncoming, noteOutgoing, set, handBack, isAckOnly, onBoot, view, list, _ackByList: ackByList, _reset: () => (lastIn.clear(), lastOutAt.clear(), media.clear(), (store.load().takeover = {})) };

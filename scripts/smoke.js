@@ -12052,6 +12052,21 @@ async function main() {
     seen.length = 0;
     out.length = 0;
 
+    // Founder, 2 Nov: a group's AI goes off for 24 hours, or permanently until handed back.
+    {
+      const G = 'wag-120363000000000099@whapi';
+      const whapi167 = require('../src/integrations/whapi');
+      const day = tk.set(G, true, { by: 'Super', until: Date.now() + 24 * 3600 * 1000 });
+      check('group takeover for 24 hours: on, and it says until when', day.ok && tk.active(G) && tk.isGroup(G) && day.state.until > Date.now());
+      check('...nothing automatic is posted in that group, by any path', (await whapi167.postToGroup('auto', { group: '120363000000000099' })) === null && (await whapi167.sendFile('120363000000000099', Buffer.from('x'), 'application/pdf', 'a.pdf', 'cap')) === null);
+      check('...before its time it stays taken over', (await tk.tick({ handleMessage: async () => {} })) === 0 && tk.active(G));
+      const perm = tk.set(G, true, { by: 'Super', until: null });
+      check('...it can be made permanent while on', perm.ok && perm.changed && perm.state.on && perm.state.until === null);
+      check('...and permanent never ends by itself', (await tk.tick({ handleMessage: async () => {} }, Date.now() + 365 * 24 * 3600 * 1000)) === 0 && tk.active(G));
+      const back = tk.set(G, true, { by: 'Super', until: Date.now() + 1000 });
+      check('...24 hours again, and when the time is up it goes back to the bot', back.ok && (await tk.tick({ handleMessage: async () => {} }, Date.now() + 5000)) === 1 && !tk.active(G) && tk.view(G).by === 'the 24-hour timer');
+      check('a phone chat is not a group: takeover there is as before', !tk.isGroup('919800000000@cloud') && tk.isGroup(G));
+    }
     // Case F: nothing new during the takeover.
     tk.set(A, true, { by: 'Prateek' });
     r167 = await tk.handBack(bot167, A, { by: 'Prateek' });

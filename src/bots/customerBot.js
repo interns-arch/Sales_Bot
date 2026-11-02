@@ -535,6 +535,8 @@ class CustomerBot {
     require('../core/agentGroups').start();
     // Loss-billing orders waiting on the Dealer Portal's approval (core/lossPortal).
     require('../core/lossPortal').start(this);
+    // A chat taken over for 24 hours goes back to the bot by itself (core/takeover).
+    require('../core/takeover').start(this);
     // Orders punched and then cancelled on the portal: marked, and the
     // customer (and the salesman) told (core/cancelWatch).
     require('../core/cancelWatch').start(this);

@@ -144,11 +144,20 @@ function refused(status, data) {
 
 // -> the WhatsApp message id, or null. Never throws: a group post that fails
 // must not stop what raised it.
+// A GROUP THE SUPER ADMIN TOOK OVER (core/takeover): nothing automatic is posted,
+// by any path — some posts come here without passing the transport. The admin's
+// own send (takeover.asAdmin) goes through.
+const takenOver = (to) => require('../core/takeover').blocks(`wag-${to}@whapi`);
+
 async function postToGroup(text, { group } = {}) {
   const s = settings();
   const to = String(group || s.groups[0] || '').replace(/\D/g, '');
   const body = String(text || '').trim();
   if (!s.token || !to || !body) return null;
+  if (takenOver(to)) {
+    store.log('whapi', `not posted — group ${to} is taken over by a person`);
+    return null;
+  }
   try {
     const res = await fetch(`${s.url}/messages/text`, {
       method: 'POST',
@@ -304,6 +313,10 @@ async function inviteLink(group) {
 async function sendFile(group, buffer, mime, filename, caption, kind = 'document') {
   const s = settings();
   const to = String(group || '').replace(/\D/g, '');
+  if (takenOver(to)) {
+    store.log('whapi', `file not posted — group ${to} is taken over by a person`);
+    return null;
+  }
   if (!s.token || !to || !buffer) return caption ? reply(group, caption) : null;
   const type = kind === 'image' ? 'image' : kind === 'audio' ? 'audio' : kind === 'video' ? 'video' : 'document';
   const m = String(mime || 'application/octet-stream').split(';')[0];

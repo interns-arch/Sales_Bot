@@ -168,6 +168,12 @@ const checkStockAndPrice = tool(
       };
     } else if (shown.some((l) => !l.qtyKnown)) {
       extra = { askQuantity: true, quantityNote: 'After "show", ask in one short line how many pieces they need; with their number, check_stock_and_price again with quantities.' };
+    } else if (ctx.customer && ctx.customer.buyerId && shown.length === lines.length && stocked.length === shown.length && !short.length) {
+      // ALL THERE: ASKED TO ORDER, IN THE ANSWER (founder, 2 Nov: "bot not ask for to punch order
+      // in group of available part"; live, Kalra Motors 10:00: two parts in stock, no question at
+      // 10:00, the same question at 09:50: it was left to the model).
+      showText += '\n' + t('Shall I place the order? (yes / no)', 'Order place kar dun? (haan / nahi)');
+      extra = { orderAsked: true, orderNote: 'The question to order is already in "show": send "show" as the whole reply and do not ask it again. Their yes: add_to_order each part at its quantity, then confirm_order.' };
     }
     return JSON.stringify({
       ...extra,

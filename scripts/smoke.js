@@ -8650,9 +8650,17 @@ async function main() {
     };
 
     let r = await ask('sim-919000009351', ['GOAL-IN'], [5]);
+    check('all in stock, quantity known: asked to order, in the same message', r.orderAsked === true && /Order place kar dun\? \(haan \/ nahi\)|Shall I place the order\?/.test(r.show) && require('../src/bots/customerBot')._bubbles(r.show).length === 1, JSON.stringify(require('../src/bots/customerBot')._bubbles(r.show)));
+    {
+      const noAcc = await commerce.checkStockAndPrice.invoke({ partNumbers: ['GOAL-IN'], quantities: [1] }, { configurable: { chatId: 'sim-919000009350', phone: '919000009350', bot: customer, customer: null } });
+      check('...no account: not asked', !/Order place kar dun|Shall I place/.test(JSON.parse(noAcc).show || ''), noAcc.slice(0, 200));
+      const GQ = 'wag-120363000000093501@whapi';
+      const inG = JSON.parse(await commerce.checkStockAndPrice.invoke({ partNumbers: ['GOAL-IN'], quantities: [1] }, { configurable: { chatId: GQ, phone: '919000009358', bot: customer, customer: ACC, message: { from: '919000009358', isGroup: true, whapiGroup: '120363000000093501', chatId: GQ } } }));
+      check('...in a group too', inG.orderAsked === true && /Order place kar dun|Shall I place/.test(inG.show), inG.show);
+    }
     check('a part with a quantity: what they need and that it is there, never what we hold', /chahiye: 5 pcs|You need: 5 pcs/.test(r.show) && /5 pcs available/.test(r.show) && /MRP/.test(r.show) && !/\b10\b/.test(r.show), r.show);
     r = await ask('sim-919000009352', ['GOAL-IN']);
-    check('...no quantity said: in stock, no count, and how many is asked', /Stock mein hai|In stock/.test(r.show) && !/pcs available|\(1\)/.test(r.show) && r.askQuantity === true, r.show);
+    check('...no quantity said: in stock, no count, and how many is asked', /Stock mein hai|In stock/.test(r.show) && !/pcs available|\(1\)/.test(r.show) && r.askQuantity === true && !r.orderAsked, r.show);
     r = await ask('sim-919000009353', ['GOAL-FEW'], [5]);
     check('...short of what they need: how many now, and the rest', /2 of 5/.test(r.show) || /5 mein se 2/.test(r.show), r.show);
 

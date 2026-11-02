@@ -8507,6 +8507,12 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     if (mine.options.length) return { options: await this.payerDetails(mine.options.map(row)) };
     if (exact) return { options: await this.payerDetails([{ ...exact, found: true }]) };
     if (r && r.options && r.options.length) return { options: await this.payerDetails(r.options.map((o) => ({ ...o, found: true }))) };
+    // Nothing fits as written: close names on the portal, for the agent to choose.
+    const mapped = Object.values((require('../core/agentMap').load() || {}).byAccount || {});
+    const q = gp.searchWord(words);
+    const searched = q ? await portal.searchAccounts(q).catch(() => []) : [];
+    const close = gp.closeNames(words, [...mapped, ...(searched || [])]);
+    if (close.length) return { options: await this.payerDetails(close.map((x) => ({ name: x.name, accountId: x.id, phone: x.phone || x.mobile || null, found: true }))) };
     return {};
   }
 

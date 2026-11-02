@@ -130,6 +130,41 @@ function matchForAgent(words, phone, staffName) {
   if (!options.length && big[0] && big[0].length >= 4) options = mine.filter((x) => inName(x, big[0]));
   return { exact: null, options: options.slice(0, 5) };
 }
+// CLOSE NAMES, when nothing fits as written (live, 2 Nov: "R.S.M Battery & Inverter ( Paschim
+// vihar)" is #8227 R.S.M. BATTERY & INVERTOR, and went as "customer not confirmed"). The spelling
+// may differ and a place may be added; the name's first word must be there, and most of the
+// name. These are only offered: the agent chooses. -> at most 5 of rows.
+function editDistance(a, b) {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length];
+}
+function nearWord(a, b) {
+  if (a === b) return true;
+  if (Math.min(a.length, b.length) < 5) return false;
+  return a.startsWith(b) || b.startsWith(a) || editDistance(a, b) <= (Math.max(a.length, b.length) >= 8 ? 2 : 1);
+}
+function closeNames(words, rows) {
+  const said = wordsOf(words);
+  const seen = new Set();
+  return (rows || [])
+    .map((x) => {
+      const name = wordsOf(x.name);
+      return { x, name, fit: name.filter((w) => said.some((s) => nearWord(w, s))).length };
+    })
+    .filter(({ name, fit }) => name.length && fit >= 2 && fit / name.length >= 0.6 && said.some((s) => nearWord(name[0], s)))
+    .sort((a, b) => b.fit / b.name.length - a.fit / a.name.length || b.fit - a.fit)
+    .filter(({ x }) => !seen.has(Number(x.id)) && seen.add(Number(x.id)))
+    .slice(0, 5)
+    .map(({ x }) => x);
+}
+// The word to ask the portal's account search with: their first that says something.
+const searchWord = (words) => wordsOf(words).find((w) => w.length >= 3) || '';
+
 // CASH AN AGENT SAYS THEY COLLECTED (founder, 2 Nov: "bot also work on cash amount"; live:
 // "R.S.M Battery & Inverter ( Paschim vihar) Rs 6357 Cash Received" got no reply). Read by
 // the model, only when the word is there. -> { amount, customer, date } or null.
@@ -196,4 +231,4 @@ const sentText = (customer, info, ocr, reqId) =>
     .join('\n');
 const receivedText = () => '✅ Payment ka screenshot mil gaya. Accounts team check karke confirm kar degi — shukriya!';
 
-module.exports = { mentionsCash, readCashNote, takeSaved, persist, keyOf, matchForAgent, confirmText, timing, customerOfAgent, get, hold, drop, firstTime, forget, isAnswer, askText, sentText, receivedText, photoLine, YES, NO, CANCEL, ANSWER_MS };
+module.exports = { closeNames, searchWord, mentionsCash, readCashNote, takeSaved, persist, keyOf, matchForAgent, confirmText, timing, customerOfAgent, get, hold, drop, firstTime, forget, isAnswer, askText, sentText, receivedText, photoLine, YES, NO, CANCEL, ANSWER_MS };

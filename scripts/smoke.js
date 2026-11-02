@@ -8862,6 +8862,31 @@ async function main() {
       customer.resolveCreditNoteCustomer = async () => ({ customer: { name: 'Sai-Car Accessories', accountId: 4763, found: true } });
       const oneOf = await customer.findPayerForAgent('Sai car accessories', '919711539878');
       check('...the same account everywhere: it goes at once', oneOf.c && oneOf.c.accountId === 4763, JSON.stringify(oneOf));
+      // Live, 2 Nov: #8227 R.S.M. BATTERY & INVERTOR, written differently, under another agent.
+      {
+        const rows = [
+          { id: 8227, name: 'R.S.M. BATTERY & INVERTOR', agentPhone: '919000000001' },
+          { id: 8228, name: 'Paschim Vihar Motors', agentPhone: '919000000001' },
+          { id: 8229, name: 'Delhi Battery House', agentPhone: '919000000001' },
+        ];
+        const RSM = 'R.S.M Battery & Inverter ( Paschim vihar)';
+        const hit = gp.closeNames(RSM, rows);
+        check('a name written differently, with a place added: the close one is found', hit.length >= 1 && hit[0].id === 8227, JSON.stringify(hit));
+        check('...a name sharing one word is not', !gp.closeNames('Delhi Motors Traders', [{ id: 1, name: 'Sharma Motors' }]).length && !gp.closeNames('Sharma Traders', [{ id: 2, name: 'Sharma Auto Parts' }]).length);
+        check('...nor one without its first word', !gp.closeNames('Battery Inverter', [{ id: 3, name: 'RSM Battery Inverter' }]).length);
+        check('...one letter off counts, a short word must be exact', gp.closeNames('Jyoti Lubricant', [{ id: 4, name: 'Jyoti Lubricants' }]).length === 1 && !gp.closeNames('Sai Bar', [{ id: 5, name: 'Sai Car' }]).length);
+        check('...the same account twice is offered once', gp.closeNames(RSM, [rows[0], { id: 8227, name: rows[0].name }]).length === 1);
+        am.load = () => ({ byAccount: { 8227: rows[0], 8229: rows[2] } });
+        const saW = portal.searchAccounts;
+        const asked = [];
+        portal.searchAccounts = async (q) => (asked.push(q), []);
+        customer.resolveCreditNoteCustomer = async (w) => ({ customer: { name: w, accountId: null, phone: null, found: false } });
+        const got = await customer.findPayerForAgent(RSM, '919217030422');
+        check('...under another agent: the agent is asked, with that account', !got.c && got.options && got.options.length === 1 && got.options[0].accountId === 8227, JSON.stringify(got));
+        const none = await customer.findPayerForAgent('Nobody Known At All', '919217030422');
+        check('...nothing close: nothing to ask', !none.options && !none.c, JSON.stringify(none));
+        portal.searchAccounts = saW;
+      }
       customer.resolveCreditNoteCustomer = resWas;
       am.load = was;
       const one = gp.confirmText(null, [{ name: 'Sidhi Auto Parts', phone: '9310343231.0', address: 'Karol Bagh, New Delhi', agent: 'Ashok' }]);

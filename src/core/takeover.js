@@ -76,10 +76,16 @@ function blocks(chatId) {
 // Who is sending right now, when it is an admin's send; else null.
 function adminName() {
   const c = adminCtx.getStore();
-  return c ? c.by : null;
+  return c && !c.collection ? c.by : null;
 }
 function asAdmin(by, fn) {
   return adminCtx.run({ by: by || 'admin' }, fn);
+}
+// COLLECTION IS NOT TAKEN OVER (founder, 2 Nov: "even super admin takeover ai
+// still collection of payment feature work on all group"). Its sends pass, and
+// are not an admin's: what the person at the shop has to answer stays pending.
+function asCollection(fn) {
+  return adminCtx.run({ by: 'collection', collection: true }, fn);
 }
 
 // The message as plain data, to keep in state.json: no media bytes, no
@@ -147,6 +153,17 @@ function holdIncoming(m) {
   return active(k);
 }
 
+// A message the collection work took care of: not left for the handover.
+function unhold(m) {
+  const k = key(m && (m.chatId || m.from));
+  const last = lastIn.get(k);
+  const c = root().chats[k];
+  if (!c || !last || !last.entry) return;
+  c.pending = (c.pending || []).filter((p) => p.id !== last.entry.id);
+  media.delete(last.entry.id);
+  store.save();
+}
+
 // A send that WhatsApp took. An admin's clears what was pending: it is answered.
 function noteOutgoing(chatId) {
   const k = key(chatId);
@@ -157,7 +174,7 @@ function noteOutgoing(chatId) {
   const c = root().chats[k];
   if (!c) return;
   c.lastOutAt = now;
-  if (ctx && (c.pending || []).length) {
+  if (ctx && !ctx.collection && (c.pending || []).length) {
     c.handled = { by: 'admin', admin: ctx.by, at: now, ids: c.pending.map((p) => p.id) };
     // What the admin replied to, kept: a reply that only PROMISED ("check kar
     // raha hoon") leaves it open, and the bot takes it up at the handover.
@@ -392,4 +409,4 @@ function list() {
     .map(([k]) => ({ chat: k, ...view(k) }));
 }
 
-module.exports = { tick, start, isGroup, key, active, blocks, asAdmin, adminName, holdIncoming, noteOutgoing, set, handBack, isAckOnly, onBoot, view, list, _ackByList: ackByList, _reset: () => (lastIn.clear(), lastOutAt.clear(), media.clear(), (store.load().takeover = {})) };
+module.exports = { tick, start, isGroup, key, active, blocks, asAdmin, asCollection, unhold, adminName, holdIncoming, noteOutgoing, set, handBack, isAckOnly, onBoot, view, list, _ackByList: ackByList, _reset: () => (lastIn.clear(), lastOutAt.clear(), media.clear(), (store.load().takeover = {})) };

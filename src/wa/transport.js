@@ -480,7 +480,14 @@ function watched(transport, botKey) {
             }
             // A CHAT A PERSON HAS TAKEN OVER (core/takeover): kept and held,
             // and no handler answers it.
-            if (require('../core/takeover').holdIncoming(m)) return true;
+            if (require('../core/takeover').holdIncoming(m)) {
+              // ...but a group's payment work goes on (customerBot handleMessage,
+              // founder, 2 Nov), and the collection group's decisions are decided.
+              if (m.collectionGroup) return fn(m);
+              if (!m.whapiGroup || !(m.hasMedia || require('../core/groupPayment').get(m.chatId))) return true;
+              m._collectionOnly = true;
+              return fn(m);
+            }
             return fn(m);
           });
       }

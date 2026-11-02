@@ -12504,10 +12504,9 @@ async function main() {
     const bub177 = require('../src/bots/customerBot')._bubbles('• *P001809* — Motul CNG\n\nYahi add kar dun cart mein, sir?');
     check('...(1:1 chats still get two bubbles; groups get the reply as one message)', bub177.length === 2);
   }
-  // [178] A payment photo in a staff group: the agent names the customer, the bot
-  // confirms them by replying on the photo, and asks which one when several fit
-  // (founder, 31 Oct).
-  console.log('\n[178] a payment photo in a staff group: whose it is, confirmed on the photo');
+  // [178] A payment photo in any group goes to the collection group at once, with
+  // what the agent gave and no question (founder, 31 Oct; 2 Nov).
+  console.log('\n[178] a payment photo in a group: sent at once, taken over or not');
   {
     const g178 = '120363999000000178';
     const staff178 = config.salesTeamNumbers[0];
@@ -12531,41 +12530,61 @@ async function main() {
       { id: 1783, name: 'Gupta Motors 178', phone: '9811000783' },
     ]);
     const mk178 = (body, extra = {}) => ({ from: staff178, chatId: `wag-${g178}@whapi`, chatName: 'Sales Team', isGroup: true, whapiGroup: g178, profileName: 'Fixture', id: 'w178-' + Math.random(), contextId: null, body, buttonId: null, hasMedia: false, mediaType: 'text', fileName: '', location: null, sentAt: Date.now(), ...extra });
-    const photo178 = (id, caption = '') => mk178(caption, { id, hasMedia: true, mediaType: 'image', mediaBase64: 'aGk=', mediaMime: 'image/jpeg' });
+    const photo178 = (id, caption = '', base64 = Buffer.from(id).toString('base64')) => mk178(caption, { id, hasMedia: true, mediaType: 'image', mediaBase64: base64, mediaMime: 'image/jpeg' });
     const said178 = () => customer.transport.outbox.map((x) => x.text || '').join(' | ');
     try {
       customer.transport.outbox.length = 0;
       await customer.handleMessage(photo178('ph178a'));
-      check('a payment photo in a staff group: "whose is it?", quoted on the photo', /kis customer ka hai/i.test(said178()) && quoted178.includes('ph178a'), said178());
+      check('no word about whose it is: "whose is it?", quoted on the photo, nothing sent yet', /kis customer ka hai/i.test(said178()) && quoted178.includes('ph178a') && !filed178.length, said178());
+      await customer.handleMessage(photo178('ph178a2'));
       customer.transport.outbox.length = 0;
       await customer.handleMessage(mk178('Sharma Auto'));
-      check('...a name with several customers: a numbered list to choose from, quoted on the photo', /2 customer mile/.test(said178()) && /1\. Sharma Auto Parts/.test(said178()) && /2\. Sharma Auto Store/.test(said178()) && quoted178.filter((x) => x === 'ph178a').length >= 2, said178());
-      customer.transport.outbox.length = 0;
-      await customer.handleMessage(mk178('2'));
-      check('...their number is the customer: the photo goes to the collection group for that account', filed178.length === 1 && filed178[0].c.buyerId === 1782 && filed178[0].opts.fresh === true && /Sharma Auto Store.*collection group ko bhej diya/.test(said178()), JSON.stringify({ f: filed178.map((f) => f.c), s: said178() }));
+      check('...their words fit several customers: both photos go at once, with the words and the names, no list to choose from', filed178.length === 2 && !filed178[0].c.buyerId && filed178[0].c.name === 'Sharma Auto' && filed178[0].opts.alike.length === 2 && !/customer mile|Number bhejiye/.test(said178()) && /collection group ko bhej diya/.test(said178()), said178());
       customer.transport.outbox.length = 0;
       await customer.handleMessage(photo178('ph178b', 'Gupta Motors 178 payment 5000'));
-      check('the name in the caption: the customer\'s details to confirm, quoted on the photo', /Gupta Motors 178/.test(said178()) && /Due on portal: Rs 1,200/.test(said178()) && /UPI Rs 5,000/.test(said178()) && /Sahi customer hai/.test(said178()) && quoted178.includes('ph178b') && filed178.length === 1, said178());
+      check('the name in the caption: sent at once for that account, with no question', filed178.length === 3 && filed178[2].c.buyerId === 1783 && filed178[2].opts.fresh === true && !/Sahi customer hai/.test(said178()) && /Gupta Motors 178.*collection group ko bhej diya/.test(said178()) && /Due on portal: Rs 1,200/.test(said178()), said178());
       customer.transport.outbox.length = 0;
-      await customer.handleMessage(mk178('haan'));
-      check('...a yes sends it', filed178.length === 2 && filed178[1].c.buyerId === 1783 && /collection group ko bhej diya/.test(said178()), said178());
+      await customer.handleMessage(photo178('ph178b2', 'Nobody Known 178 payment'));
+      check('...a name the portal does not know: the words go anyway', filed178.length === 4 && !filed178[3].c.buyerId && filed178[3].c.name === 'Nobody Known', said178());
+      customer.transport.outbox.length = 0;
+      await customer.handleMessage(photo178('ph178b3', 'Gupta Motors 178 payment', Buffer.from('ph178b').toString('base64')));
+      check('the same photo twice: sent once, and no reply', filed178.length === 4 && customer.transport.outbox.length === 0, said178());
+      // A group a person has taken over.
+      const take178 = require('../src/core/takeover');
+      const chat178 = `wag-${g178}@whapi`;
+      take178.set(chat178, true, { by: 'test' });
+      customer.transport.outbox.length = 0;
+      await customer.transport.injectIncoming(photo178('ph178t', 'Gupta Motors 178 payment'));
+      check('taken over: the payment is still sent, and answered on the photo', filed178.length === 5 && filed178[4].c.buyerId === 1783 && /collection group ko bhej diya/.test(said178()), said178());
+      check('...and it is not left for the handover', !(take178.view(chat178).pending || []).some((p) => /Gupta Motors/.test(p.text || '')), JSON.stringify(take178.view(chat178)).slice(0, 300));
+      customer.transport.outbox.length = 0;
+      await customer.transport.injectIncoming(mk178('Bot rate batao BP-1001'));
+      check('...anything else in it stays held: no reply', customer.transport.outbox.length === 0, said178());
+      take178.set(chat178, false, { by: 'test' });
+      // A customer's own group.
+      const gc178 = require('../src/core/groupCustomer');
+      const chatC178 = 'wag-120363999000000179@whapi';
+      gc178.set(chatC178, { name: 'Gupta Motors 178', buyerId: 1783, found: true }, 'staff');
+      customer.transport.outbox.length = 0;
+      await customer.handleMessage({ ...photo178('ph178c1'), chatId: chatC178, whapiGroup: '120363999000000179' });
+      check("a customer's group: their account, no name asked, and plain words in the chat", filed178.length === 6 && filed178[5].c.buyerId === 1783 && filed178[5].opts.fresh === false && /screenshot mil gaya/.test(said178()) && !/collection group|account 1783/.test(said178()), said178());
       sees178 = 'nothing';
       kind178 = 'other';
       customer.transport.outbox.length = 0;
       await customer.handleMessage(photo178('ph178c'));
-      check('a random photo (no payment, no part) gets nothing', customer.transport.outbox.length === 0 && filed178.length === 2, said178());
+      check('a random photo (no payment, no part) gets nothing', customer.transport.outbox.length === 0 && filed178.length === 6, said178());
       sees178 = 'part';
       customer.transport.outbox.length = 0;
       await customer.handleMessage(photo178('ph178p'));
-      check('a photo with a part on it is searched: the part comes back', /BP-1001/.test(said178()) && filed178.length === 2 && !/kis customer ka/i.test(said178()), said178());
+      check('a photo with a part on it is searched: the part comes back', /BP-1001/.test(said178()) && filed178.length === 6 && !/kis customer ka/i.test(said178()), said178());
       sees178 = 'nothing';
       customer.transport.outbox.length = 0;
       await customer.handleMessage(photo178('ph178d', 'Gupta Motors 178 payment'));
-      check('...even when its caption says payment: the agent is told it is not one, quoted on it, and nothing is sent', /payment ki nahi lag rahi/.test(said178()) && quoted178[quoted178.length - 1] === 'ph178d' && filed178.length === 2 && !/Sahi customer hai/.test(said178()), said178());
+      check('...even when its caption says payment: the agent is told it is not one, quoted on it, and nothing is sent', /payment ki nahi lag rahi/.test(said178()) && quoted178[quoted178.length - 1] === 'ph178d' && filed178.length === 6 && !/Sahi customer hai/.test(said178()), said178());
       ai178.readPaymentPhoto = async () => null;
       customer.transport.outbox.length = 0;
       await customer.handleMessage(photo178('ph178e', 'payment'));
-      check('...and a photo that could not be read is never sent', filed178.length === 2 && /payment ki nahi lag rahi/.test(said178()), said178());
+      check('...and a photo that could not be read is never sent', filed178.length === 6 && /payment ki nahi lag rahi/.test(said178()), said178());
     } finally {
       ai178.readPaymentPhoto = saved178.read;
       ai178.parseOrderImage = saved178.parse;

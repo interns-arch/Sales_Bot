@@ -650,7 +650,7 @@ async function huntOnce({ chatId, phrase, vehicle, customer, ours = ourSources, 
     const result = { status, candidates, rounds, webCandidates: [...new Set(leads)].slice(0, 6) };
     // Kept for everyone — not a search the portal or the web could not finish.
     const failed = rounds.some((r) => r.confidence === 'error');
-    if (!fromShared && normNo(asked) && !failed && status !== 'unverified') shared.set(sharedKey, { at: Date.now(), status, candidates, rounds, webCandidates: result.webCandidates });
+    if (!fromShared && ours === ourSources && webSearch === undefined && normNo(asked) && !failed && status !== 'unverified') shared.set(sharedKey, { at: Date.now(), status, candidates, rounds, webCandidates: result.webCandidates });
     if (chatId) {
       hunts.set(chatId, { at: Date.now(), phrase: asked, ...result });
       const fresh = Object.entries(byPhrase.get(chatId) || {}).filter(([, v]) => Date.now() - (v.at || 0) < FRESH_MS);
@@ -677,7 +677,7 @@ async function huntOnce({ chatId, phrase, vehicle, customer, ours = ourSources, 
   };
 
   // The same search done in the last hours, in any chat: the same answer.
-  const before = shared.get(sharedKey);
+  const before = ours === ourSources && webSearch === undefined ? shared.get(sharedKey) : null;
   if (before && Date.now() - (before.at || 0) < SHARED_MS) {
     const knowledge = require('./knowledge');
     if (!knowledge.lookupAlias(asked) && !knowledge.notCarried(asked)) {

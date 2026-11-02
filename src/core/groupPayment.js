@@ -1,26 +1,35 @@
 'use strict';
-// A PAYMENT PHOTO IN A STAFF GROUP, AND WHOSE IT IS (founder, 31 Oct: "if in
-// any group beside of customer group any payment image come and sales agent
-// give name of customer bot search the about the customer and confirm about
-// customer information by replying on that msg and also if multiple customer
-// found ask to confirm the customer to that agent, by replying on that msg").
+// A PAYMENT PHOTO IN A GROUP, AND WHOSE IT IS (founder, 31 Oct; 2 Nov: "bot
+// don't ask to confirm customer bot take all the info agent give and send that
+// msg in collection group", in every group, taken over or not).
 //
-// In a group that is not one customer's (core/groupCustomer), a staff
-// member's photo that reads as a payment is held here. The customer comes
-// from its caption or the agent's next words — a name or a mobile number:
-//   * one customer: their details, quoted on the photo, and "sahi hai?";
-//     a yes sends the photo to the collection group (customerBot
-//     sendPaymentToAccounts);
-//   * several: a numbered list, quoted on the photo; their number is the
-//     customer, and it is sent;
-//   * none: they are asked again.
+// The photo goes at once, with what the sender wrote:
+//   * a customer's group, or a customer's own number: that customer;
+//   * words that fit one customer: that customer;
+//   * words that fit several, or none: the words themselves, and whoever checks
+//     it in the collection group decides.
+// Only a photo with no word about whose it is waits here for their next words.
 // Held in memory for two hours: the photo itself is too big for state.json.
 const WAIT_MS = 2 * 60 * 60 * 1000;
 // The agent's words count as the answer this long after the photo or the
 // bot's last question — unless they swipe-reply to it, which always counts.
 const ANSWER_MS = 30 * 60 * 1000;
 
-const held = new Map(); // group chat id -> { photoId, from, at, askedAt, photo, caption, ocr, stage, options, customer }
+const held = new Map(); // group chat id -> { photoId, from, at, askedAt, photo, caption, ocr, earlier }
+const sent = new Map(); // the photo's hash -> when it was taken up
+const SENT_KEEP_MS = 24 * 60 * 60 * 1000;
+const hashOf = (base64) => require('crypto').createHash('sha1').update(String(base64)).digest('hex');
+
+// Is this the first time this exact photo is seen? Marked at once: a copy may be a moment behind it.
+function firstTime(base64, now = Date.now()) {
+  for (const [k, at] of sent) if (now - at > SENT_KEEP_MS) sent.delete(k);
+  const k = hashOf(base64);
+  if (sent.has(k)) return false;
+  sent.set(k, now);
+  return true;
+}
+// It did not reach the collection group: the same photo may be sent again.
+const forget = (base64) => sent.delete(hashOf(base64));
 
 function get(chatId) {
   const h = held.get(chatId);
@@ -31,13 +40,9 @@ function get(chatId) {
   return h || null;
 }
 function hold(chatId, rec) {
-  held.set(chatId, { stage: 'name', options: null, customer: null, askedAt: Date.now(), ...rec, at: Date.now() });
+  const was = get(chatId);
+  held.set(chatId, { askedAt: Date.now(), ...rec, earlier: was ? [...(was.earlier || []), was] : [], at: Date.now() });
   return held.get(chatId);
-}
-function update(chatId, patch) {
-  const h = get(chatId);
-  if (h) Object.assign(h, patch, { askedAt: Date.now() });
-  return h;
 }
 const drop = (chatId) => held.delete(chatId);
 
@@ -70,38 +75,15 @@ function photoLine(ocr) {
   return [kind + (ocr.amount != null ? ' ' + rs(ocr.amount) : ''), ocr.number ? (ocr.kind === 'cheque' ? 'cheque no. ' : 'ref ') + ocr.number : null, ocr.bank].filter(Boolean).join(' · ');
 }
 
-// The customer, for the agent to confirm. `info`: { agent, due }.
-function confirmText(customer, info, ocr) {
-  return [
-    '🧾 *Payment photo — customer check*',
-    `Customer: *${customer.name}*${customer.accountId ? ` (account ${customer.accountId})` : ''}`,
-    phoneOf(customer.phone) ? `Mobile: ${phoneOf(customer.phone)}` : null,
-    info && info.agent ? `Agent: ${info.agent}` : null,
-    info && info.due != null ? `Due on portal: ${rs(info.due)}` : null,
-    photoLine(ocr) ? `Photo: ${photoLine(ocr)}` : null,
-    '',
-    'Sahi customer hai? (haan / nahi)',
-  ]
-    .filter((x) => x !== null)
-    .join('\n');
-}
-
-function optionsText(asked, options) {
-  return [
-    `🧾 "${asked}" naam ke ${options.length} customer mile — ye payment kiska hai? Number bhejiye:`,
-    ...options.map((o, i) => `${i + 1}. ${o.name}${phoneOf(o.phone) ? ' · ' + phoneOf(o.phone) : ''}${o.accountId ? ' · account ' + o.accountId : ''}`),
-  ].join('\n');
-}
-
 const askText = (ocr) => `🧾 Payment photo mil gayi${photoLine(ocr) ? ' (' + photoLine(ocr) + ')' : ''}. Ye kis customer ka hai? Customer ka naam ya mobile number bhejiye.`;
-const notFoundText = (asked) => `"${asked}" naam se koi customer nahi mila. Poora naam ya mobile number bhejiye (ya "cancel").`;
 const sentText = (customer, info, ocr, reqId) =>
   [
-    `✅ *${customer.name}*${customer.accountId ? ` (account ${customer.accountId})` : ''} ka payment collection group ko bhej diya — ${reqId}.`,
+    customer.accountId ? `✅ *${customer.name}* (account ${customer.accountId}) ka payment collection group ko bhej diya — ${reqId}.` : `✅ Payment collection group ko bhej diya — ${reqId}. Customer: "${customer.name}" (aapke likhe hue naam se).`,
     info && info.due != null ? `Due on portal: ${rs(info.due)}` : null,
     photoLine(ocr) ? `Photo: ${photoLine(ocr)}` : null,
   ]
     .filter(Boolean)
     .join('\n');
+const receivedText = () => '✅ Payment ka screenshot mil gaya. Accounts team check karke confirm kar degi — shukriya!';
 
-module.exports = { get, hold, update, drop, isAnswer, confirmText, optionsText, askText, notFoundText, sentText, photoLine, YES, NO, CANCEL, ANSWER_MS };
+module.exports = { get, hold, drop, firstTime, forget, isAnswer, askText, sentText, receivedText, photoLine, YES, NO, CANCEL, ANSWER_MS };

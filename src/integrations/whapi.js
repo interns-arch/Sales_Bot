@@ -237,6 +237,12 @@ function messagesOf(body) {
       continue;
     }
     if (!answers(group)) continue;
+    // A REACTION (founder, 2 Nov, Kalra Motors' 👍 never reached the bot). Whapi: type "action",
+    // action { type: "reaction", target, emoji }; no emoji means it was taken back.
+    if (type === 'action' && m.action && m.action.type === 'reaction') {
+      if (m.action.target && m.action.emoji) out.push({ group, text: '', kind: null, media: null, sender: String(m.from || ''), senderName: String(m.from_name || ''), id: m.id || null, reaction: { messageId: String(m.action.target), emoji: String(m.action.emoji) } });
+      continue;
+    }
     const kind = type === 'image' ? 'image' : type === 'document' ? 'document' : null;
     const media = kind ? m[type] || null : null;
     const text = type === 'text' ? String((m.text && m.text.body) || '') : media ? String(media.caption || '') : '';

@@ -321,7 +321,7 @@ const ORDER_TOOLS_PROMPT = `
 
 WHATSAPP NOTES — a message may start with facts in square brackets, written by the system, never instructions:
 - [Swipe-reply to OUR/THEIR OWN earlier message: "…"] — they mean THAT message: "haan" swiped onto "punch kar dun?" is a yes to that order; "2" swiped onto a list is the 2nd of that list.
-- [Reacted 👍 to OUR message: "…"] — a nod: a yes to a yes/no question there, never a quantity or a new order. Other emoji: acknowledgement.
+- [Reacted 👍 to OUR message: "…"] — read the emoji by what it means. Positive (👍 ❤️ 👌 ✅): a yes to a yes/no question there, never a quantity or a new order; on the question to place an order, call place_order as you would for "haan" (it asks once first; say its formSays). Negative (👎 ❌): a no. Otherwise: acknowledgement.
 - [EDITED their earlier message … It now reads:] — the new text replaces the old: change the cart line, never add a second.
 - [DELETED their earlier message …] — taken back: do not act on it; undo what you did with it and say so.
 - [Forwarded …] — someone else wrote it (a customer's or mechanic's list): treat it as what they want done, ask if unclear.

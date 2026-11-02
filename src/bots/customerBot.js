@@ -895,6 +895,14 @@ Order place karun?`);
         conversation.record(m.chatId, role, String(m.body || ''), m.profileName || m.from);
         return true;
       };
+      // A REACTION (founder, 2 Nov, Kalra Motors): only a customer's, on what the bot wrote.
+      if (m.reaction) {
+        const on = quotedMsg(m.chatId, m.reaction.messageId);
+        if (!on || on.dir !== 'us' || this.isOperator(m)) {
+          store.log(this.key, `${m.chatId}: ${m.from} reacted ${m.reaction.emoji} — not a customer on our message, no reply`);
+          return true;
+        }
+      }
       // A PAYMENT PHOTO, IN ANY GROUP, FROM ANYONE (core/groupPayment; founder, 2
       // Nov). A staff photo in a group that is not one customer's (founder, 31
       // Oct: "if it has part info then search about part ... if its random image
@@ -8223,6 +8231,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
   // it; 'part' when a staff photo carries parts (searched as usual, its reading
   // kept on m._photoLines); false for anything else.
   async groupPaymentPhoto(m) {
+    if (m.reaction) return false;
     const gp = require('../core/groupPayment');
     const whapi = require('../integrations/whapi');
     const gc = require('../core/groupCustomer');
@@ -8366,6 +8375,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     let req = customer.buyerId ? payments.forBuyer(customer.buyerId) : null;
     if (!req) req = payments.open({ chatId: m.chatId, phone: customerPhone, customer: customer.name, buyerId: customer.buyerId, due: detail ? detail.due : null, orderId: null, fresh: true });
     else if (detail) req.due = detail.due;
+    req.cheques = (detail && detail.cheques) || [];
     Object.assign(req, { status: 'checking', claim: String(caption || '').trim() || null, shotAt: Date.now(), ocr, cash: true, byAgent: true, ...(photoId ? { photoId } : {}) });
     payments.save(req);
     let agent = null;
@@ -8560,6 +8570,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     let req = (customer.buyerId && payments.forBuyer(customer.buyerId)) || (fresh ? null : payments.forChat(m.chatId));
     if (!req) req = payments.open({ chatId: m.chatId, phone: agentSaid ? customerPhone : store.normPhone(m.from), customer: customer.name, buyerId: customer.buyerId, due: detail ? detail.due : null, orderId: null, fresh });
     else if (detail) req.due = detail.due;
+    req.cheques = (detail && detail.cheques) || [];
     req.status = 'checking';
     req.claim = String(caption || '').trim() || null;
     req.shotAt = Date.now();
@@ -8805,8 +8816,9 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     if (photoGroup) whapi.replyTo(photoGroup, req.photoId);
     const agentsChat = Boolean(req.byAgent) && custChat === req.chatId;
     if (photoGroup && (req.byAgent || custChat !== req.chatId)) {
+      const after = payments.afterWords(payments.leftAfter({ due: req.due, cheques: req.cheques }, decision.amount, req.ocr));
       const note = decision.yes
-        ? `✅ Payment mil gaya${decision.amount ? ' — ' + payments.money(decision.amount) : ''} · ${req.customer} (${req.id})`
+        ? `✅ Payment mil gaya${decision.amount ? ' — ' + payments.money(decision.amount) : ''} · ${req.customer} (${req.id})${after ? '\n' + after : ''}`
         : `❌ Payment nahi mila — ${req.customer} (${req.id}). Accounts ne reject kiya.`;
       const noted = await this.transport.sendToChat(req.chatId, note).catch(() => null);
       if (noted) this.recordOutgoing(req.chatId, noted, note);
@@ -8929,8 +8941,9 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         }
       }
     }
+    const paid = decision.amount ? payments.money(decision.amount) : null;
     await tell(
-      ct(`✅ Your balance is settled. Thank you!${next ? ' ' + next.en : ''}`, `✅ Aapka balance settle ho gaya. Shukriya!${next ? ' ' + next.hi : ''}`),
+      ct(`✅ ${paid ? paid + ' received. ' : ''}Your balance is settled. Thank you!${next ? ' ' + next.en : ''}`, `✅ ${paid ? paid + ' mil gaya. ' : ''}Aapka balance settle ho gaya. Shukriya!${next ? ' ' + next.hi : ''}`),
     );
     return reply(t(`Settled — ${req.customer}.${order ? ' Their order ' + order.id + ' has gone on.' : ''}`, `Settle ho gaya — ${req.customer}.${order ? ' Unka order ' + order.id + ' aage bhej diya.' : ''}`));
   }

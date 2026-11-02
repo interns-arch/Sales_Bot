@@ -405,6 +405,10 @@ const confirmOrder = tool(
     const cartDraft = require('../../core/cartDraft');
     const selfOrder = !((config && config.configurable) || {}).staffPlace;
     const answer = (input && input.answer) || null;
+    if (answer !== 'no' && answer !== 'cancel') {
+      const ask = cartDraft.askAfterReaction(order, ((config && config.configurable) || {}).message);
+      if (ask) return JSON.stringify({ placed: false, asked: true, formSays: ask, note: 'Nothing done: they only reacted, so they are asked once. Say formSays exactly. Their "haan" or a positive reaction next → call this again, the same way.' });
+    }
     if (selfOrder) {
       const chatId = contextFrom(config).chatId;
       if (answer === 'cancel') {
@@ -780,7 +784,7 @@ const confirmOrder = tool(
   {
     name: 'confirm_order',
     description:
-      'Place the order that is in the cart. Call it (no answer) only after the customer has clearly said yes to the cart you showed them — not on "ok", not on a part number, and never on your own initiative: it first sends the DRAFT SO PDF of the cart, nothing punched, and asks "Sahi hai? (haan / nahi)". Their reply to the draft: haan → answer "yes" (punches and confirms; CANNOT BE UNDONE); nahi → answer "no" (asks what to change; change the cart, then call again with no answer for a new draft); cancel → answer "cancel". ' +
+      'Place the order that is in the cart. A positive reaction on your question counts as their yes: call it the same way, it asks them once first. Call it (no answer) only after the customer has clearly said yes to the cart you showed them — not on "ok", not on a part number, and never on your own initiative: it first sends the DRAFT SO PDF of the cart, nothing punched, and asks "Sahi hai? (haan / nahi)". Their reply to the draft: haan → answer "yes" (punches and confirms; CANNOT BE UNDONE); nahi → answer "no" (asks what to change; change the cart, then call again with no answer for a new draft); cancel → answer "cancel". ' +
       'If it comes back placed:false with "stale", the stock moved and nothing was ordered: show the new figures and wait for a fresh yes.',
     schema: z.object({ answer: z.enum(['yes', 'no', 'cancel']).optional().describe('Their reply to the draft SO: yes = haan, no = nahi, cancel = cancel. Leave out to send the draft.') }),
   },

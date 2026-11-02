@@ -546,6 +546,10 @@ const placeOrder = tool(
     if (!customer) return JSON.stringify({ placed: false, error: 'no customer is chosen yet — find_customer, then use_customer' });
     const order = orders.findDraft(c.chatId);
     if (!order || !order.lines.length) return JSON.stringify({ placed: false, error: 'the cart is empty' });
+    if (answer !== 'no' && answer !== 'cancel') {
+      const ask = cartDraft.askAfterReaction(order, c.message);
+      if (ask) return JSON.stringify({ placed: false, asked: true, formSays: ask, note: 'Nothing done: they only reacted, so they are asked once. Say formSays exactly. Their "haan" or a positive reaction next → call this again, the same way.' });
+    }
     // DRAFT SO FIRST, PUNCHED ONLY ON "HAAN" (founder, 17 Oct; core/cartDraft).
     if (answer === 'cancel') {
       orders.cancel(order);

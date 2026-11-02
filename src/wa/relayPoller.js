@@ -209,7 +209,7 @@ function start(bots) {
           store.log('whapi', `group ${w.group}: ${w.kind} fetched (${Math.round(f.base64.length * 0.75 / 1024)} KB, ${f.mime})`);
         }
         // The answers quote the message they answer (integrations/whapi).
-        whapi.replyTo(w.group, w.id);
+        whapi.replyTo(w.group, w.reaction ? w.reaction.messageId : w.id);
         return cloudTransports[0].injectIncoming(m);
       })
       .catch((e) => store.log('whapi', `group ${w.group}: answering failed: ` + String((e && e.message) || e).slice(0, 120)))
@@ -225,6 +225,7 @@ function start(bots) {
   // until they go quiet for WHAPI_BURST_MS (20 s; at most WHAPI_BURST_MAX_MS,
   // 60 s), then answered together: the photos and files first, in order, then
   // every line they typed as one message.
+  const whapiReactions = new Map(); // group~sender~message~emoji -> when: Whapi hands each over twice
   const whapiBursts = new Map(); // group~sender -> { items, first, timer }
   const BURST_MS = Math.max(0, Number(process.env.WHAPI_BURST_MS || 20000));
   const BURST_MAX_MS = Math.max(BURST_MS, Number(process.env.WHAPI_BURST_MAX_MS || 60000));
@@ -331,7 +332,20 @@ function start(bots) {
               const m = sender
                 ? { from: store.normPhone(sender), chatId: `wag-${w.group}@whapi`, chatName: 'WhatsApp group', isGroup: true, whapiGroup: w.group, profileName: w.senderName || '', id: w.id, contextId: w.quotedId || null, body: w.text, buttonId: null, hasMedia: Boolean(w.kind), mediaType: w.kind || 'text', fileName: '', location: null, sentAt: Date.now() }
                 : { from: w.group, chatId: `wag-${w.group}@whapi`, chatName: 'WhatsApp group', isGroup: false, sensibotGroup: w.group, whapiGroup: w.group, profileName: w.senderName || 'Group', id: w.id, contextId: null, body: w.text, buttonId: null, hasMedia: Boolean(w.kind), mediaType: w.kind || 'text', fileName: '', location: null, sentAt: Date.now() };
-              store.log('whapi', `group ${w.group}: ${w.senderName || w.sender || 'someone'} — ${(w.kind ? '(' + w.kind + ') ' : '') + w.text.slice(0, 100)}`);
+              store.log('whapi', `group ${w.group}: ${w.senderName || w.sender || 'someone'} — ${w.reaction ? 'reacted ' + w.reaction.emoji : (w.kind ? '(' + w.kind + ') ' : '') + w.text.slice(0, 100)}`);
+              // A reaction: at once, never merged with their words, and once.
+              if (w.reaction) {
+                const k = [w.group, w.sender, w.reaction.messageId, w.reaction.emoji].join('~');
+                const seen = whapiReactions.get(k);
+                if (whapiReactions.size > 500) whapiReactions.clear();
+                whapiReactions.set(k, Date.now());
+                if (seen && Date.now() - seen < 120000) {
+                  evtDone();
+                  continue;
+                }
+                whapiRun(w, { ...m, reaction: w.reaction }, evtDone);
+                continue;
+              }
               // A decision in the collection group: at once, never merged with other words.
               if (w.collection) {
                 whapiRun(w, { ...m, from: store.normPhone(sender || w.group), isGroup: true, sensibotGroup: undefined, collectionGroup: true, tapped: Boolean(w.tapped) }, evtDone);

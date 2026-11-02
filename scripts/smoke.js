@@ -8871,6 +8871,73 @@ async function main() {
       pay.dueOf = dueW;
       whapi.replyTo = qW;
     }
+    // Founder, 2 Nov: what stays on the account after this payment, not "Due: Rs.0".
+    {
+      const pa = require('../src/core/payments');
+      const shot = (d, amount) => pa.screenshotText({ id: 'PAY-T', customer: 'Sai-Car', buyerId: 1, ocr: { kind: 'cheque', amount, number: '00149' } }, { detail: d });
+      const same = shot({ due: 70150, owed: 70150, chequeAmount: 0, cheques: [] }, 70150);
+      check('a cheque of the whole due: the due, then nothing stays', /Due: Rs\.70,150/.test(same) && /After this payment: nothing stays due/.test(same), same);
+      const part = shot({ due: 100000, owed: 100000, chequeAmount: 0, cheques: [] }, 70150);
+      check('...part of it: what stays', /\*Rs\.29,850\* stays due/.test(part), part);
+      const none = shot({ due: 0, owed: 0, chequeAmount: 0, cheques: [] }, 70150);
+      check('...nothing due on the portal: no "Due: Rs.0", it says what stays extra, and to check the customer', !/Due: Rs\.0/.test(none) && /\*Rs\.70,150\* stays extra/.test(none) && /right customer/.test(none), none);
+      const counted = shot({ due: 5000, owed: 75150, chequeAmount: 70150, cheques: [{ number: '00149', amount: 70150 }] }, 70150);
+      check('...a cheque the due already counts is not taken off twice', /\*Rs\.5,000\* stays due/.test(counted), counted);
+      check('...and for the agent, in words', pa.afterWords(29850) === 'Iske baad Rs.29,850 baaki rahega' && pa.afterWords(0) === 'Iske baad kuch baaki nahi' && pa.afterWords(-500) === 'Iske baad Rs.500 extra account mein rahega' && pa.afterWords(null) === '');
+    }
+    // Founder, 2 Nov: a reaction in a group reaches the bot; on an order question it is asked back once.
+    {
+      const wh = require('../src/integrations/whapi');
+      const cd = require('../src/core/cartDraft');
+      const was = { g: process.env.WHAPI_GROUP_ID, t: process.env.WHAPI_TOKEN };
+      process.env.WHAPI_GROUP_ID = '120363000000095000';
+      process.env.WHAPI_TOKEN = 'smoke';
+      const body = (emoji) => ({ messages: [{ id: 'act1', from: '919000009501', from_name: 'N Kalra', chat_id: '120363000000095000@g.us', type: 'action', action: { type: 'reaction', target: 'ourMsg1', emoji } }] });
+      const got = wh.messagesOf(body('👍'));
+      const gone = wh.messagesOf(body(''));
+      process.env.WHAPI_GROUP_ID = was.g === undefined ? '' : was.g;
+      process.env.WHAPI_TOKEN = was.t === undefined ? '' : was.t;
+      check("Whapi's reaction comes through, with the message it is on", got.length === 1 && got[0].reaction.messageId === 'ourMsg1' && got[0].reaction.emoji === '👍' && got[0].sender === '919000009501', JSON.stringify(got));
+      check('...a reaction taken back does not', gone.length === 0);
+      const o = { lines: [{ partNo: 'A1', qty: 2 }] };
+      const r = (emoji) => ({ reaction: { messageId: 'x', emoji } });
+      check('a typed yes is never asked back', cd.askAfterReaction(o, { body: 'haan' }) === null && !o.reactionAsked);
+      const first = cd.askAfterReaction(o, r('👍'), 1000);
+      check('the first reaction on an order question is asked back, with their emoji', /Aapne 👍 react kiya/.test(first) && /order place kar du\?/.test(first), first);
+      check('...their next reaction goes on', cd.askAfterReaction(o, r('❤️'), 2000) === null);
+      check('...half an hour later it is asked again', Boolean(cd.askAfterReaction(o, r('👍'), 2000 + 31 * 60 * 1000)));
+      o.lines[0].qty = 3;
+      check('...and when the cart changed', Boolean(cd.askAfterReaction(o, r('👍'), 2000 + 32 * 60 * 1000)));
+      check('no pressed-hands in the question', !/🙏/.test(cd.TEXT.reactionAsk('👍')));
+      // Through the bot, in a group: a customer's reaction on what the bot wrote reaches the agent.
+      const ag = require('../src/agent');
+      const gcr = require('../src/core/groupCustomer');
+      const G5 = '120363000000095001';
+      const chat5 = 'wag-' + G5 + '@whapi';
+      const wasA = { handle: ag.handle, enabled: ag.enabled, op: customer.isOperator };
+      customer.isOperator = realIsOperator;
+      const seen5 = [];
+      ag.enabled = () => true;
+      ag.handle = async (a) => (seen5.push(a), { handled: true, reply: 'ok' });
+      const ours = 'ourReactMsg5';
+      customer.recordOutgoing(chat5, ours, 'Order place kar du? (haan / nahi)');
+      const react5 = (id, from) => ({ from, chatId: chat5, chatName: 'Kalra Motors', isGroup: true, whapiGroup: G5, profileName: 'N Kalra', id: 'act-' + id, contextId: null, body: '', mediaType: 'text', hasMedia: false, reaction: { messageId: id, emoji: '👍' } });
+      const C5 = '919812345671';
+      check('(the sender here is not staff)', !customer.isOperator({ from: C5 }));
+      gcr.set(chat5, { name: 'Kalra Motors', buyerId: 265, found: true }, null, C5);
+      try {
+        await customer.handleMessage(react5('someoneElsesMsg', C5));
+        check('a reaction on a message that is not ours is left alone', seen5.length === 0);
+        await customer.handleMessage(react5(ours, config.salesTeamNumbers[0]));
+        check("...and our own staff's", seen5.length === 0);
+        await customer.handleMessage(react5(ours, C5));
+        check('a customer\'s reaction on what the bot wrote reaches the agent, naming that message', seen5.length === 1 && /Reacted 👍/.test(seen5[0].text) && /Order place kar du/.test(seen5[0].text) && Boolean(seen5[0].message.reaction), JSON.stringify(seen5.map((x) => x.text)));
+      } finally {
+        ag.handle = wasA.handle;
+        ag.enabled = wasA.enabled;
+        customer.isOperator = wasA.op;
+      }
+    }
     // Founder, 2 Nov: cash an agent writes in a group goes to the collection group, and on the dashboard.
     {
       const gp = require('../src/core/groupPayment');

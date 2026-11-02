@@ -189,6 +189,7 @@ async function ratesCheck(bot, ids, agreed, { who, order }) {
 }
 
 const TEXT = {
+  reactionAsk: (emoji) => `Aapne ${emoji} react kiya hai — order place kar du? (haan / ${emoji})`,
   draft: (again) =>
     again
       ? '📝 Naya draft SO — abhi punch nahi hua. Sahi hai? (haan / nahi)'
@@ -219,4 +220,19 @@ async function offerAdvance(bot, chatId, order) {
 }
 TEXT.advanceAsked = 'Is cart ka koi part abhi stock mein nahi hai, isliye SO nahi bana — advance order ka sawaal neeche bhej raha hoon.';
 
-module.exports = { labelOf, send, seen, shown, get, clear, no, afterPunch, hashOf, linesOf, offerAdvance, TEXT };
+// A REACTION IS ASKED BACK ONCE (founder, 2 Nov, Kalra Motors: "again ask to customer that you
+// reacted on order place kardo msg with thumbs up, can i punch the order; if customer say haan
+// or react with positive emoji bot punch order"). -> the question, or null when it may go on:
+// no reaction, or already asked for this same cart in the last half hour.
+function askAfterReaction(order, message, now = Date.now()) {
+  const emoji = message && message.reaction && message.reaction.emoji;
+  if (!emoji) return null;
+  const cart = order.lines.map((l) => `${l.partNo || l.item}x${l.qty}`).join(',');
+  const asked = order.reactionAsked;
+  if (asked && asked.cart === cart && now - asked.at < 30 * 60 * 1000) return null;
+  order.reactionAsked = { cart, at: now };
+  store.save();
+  return TEXT.reactionAsk(emoji);
+}
+
+module.exports = { askAfterReaction, labelOf, send, seen, shown, get, clear, no, afterPunch, hashOf, linesOf, offerAdvance, TEXT };

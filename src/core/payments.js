@@ -169,6 +169,28 @@ function accountantText(req, claim) {
 // under the screenshot. `s`: { accountId, agent, reminder, detail (dueOf),
 // screenshots }.
 // What the photo says (ai.readPaymentPhoto), for the people who check it. -> a line, or null.
+// WHAT STAYS AFTER THIS PAYMENT (founder, 2 Nov, PAY-3ITS: "Due: Rs.0" beside a cheque of
+// Rs.70,150: "after amount is settle then your account has this much of amount remain").
+// d: dueOf(). A cheque the due already counts is not taken off twice. Below 0: more than was due.
+function leftAfter(d, amount, ocr) {
+  if (!d || d.due == null || !(Number(amount) > 0)) return null;
+  const counted = (d.cheques || []).some((c) => (ocr && ocr.number && String(c.number) === String(ocr.number)) || Math.abs(Number(c.amount) - Number(amount)) < 1);
+  return round2(counted ? d.due : d.due - Number(amount));
+}
+function afterWords(left) {
+  if (left === null || left === undefined) return '';
+  if (left >= 1) return `Iske baad ${money(left)} baaki rahega`;
+  return left > -1 ? 'Iske baad kuch baaki nahi' : `Iske baad ${money(-left)} extra account mein rahega`;
+}
+function dueLine(d, ocr) {
+  const en = (a) => a;
+  const left = leftAfter(d, ocr && ocr.amount, ocr);
+  if (left === null) return breakdown(d, en);
+  const check = 'please check it is the right customer';
+  if (left <= -1 && d.due < 1 && !d.chequeAmount) return `⚠️ The portal shows nothing due on this account. After this payment *${money(-left)}* stays extra on it — ${check}`;
+  return breakdown(d, en) + '\n' + (left >= 1 ? `After this payment: *${money(left)}* stays due` : left > -1 ? 'After this payment: nothing stays due' : `After this payment: *${money(-left)}* stays extra on the account — ${check}`);
+}
+
 function ocrLine(o) {
   if (!o) return null;
   if (o.kind === 'cash') return `Cash collected: *${money(o.amount)}*${o.date ? ' · ' + o.date : ''}`;
@@ -189,7 +211,7 @@ function screenshotText(req, s = {}) {
     s.alike && s.alike.length ? `Could be: ${s.alike.map((o) => o.name).join(' · ')}` : null,
     s.agent ? `Customer's agent (portal): ${s.agent}` : null,
     r ? `Reminder sent ${new Date(r.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}: ${money(r.dueAmount)} for ${(r.invoices || []).join(', ')} — due ${when(r.collectDate)}` : null,
-    s.detail ? breakdown(s.detail, en) : req.buyerId ? 'Due on the portal: could not be read just now' : null,
+    s.detail ? dueLine(s.detail, req.ocr) : req.buyerId ? 'Due on the portal: could not be read just now' : null,
     s.detail && s.detail.owed > s.detail.due + 1 && !s.detail.chequeAmount ? `Total open balance: ${money(s.detail.owed)}` : null,
     req.orderId ? `Held order: ${req.orderId} (goes for approval once this is settled)` : null,
     req.claim && !s.sentBy ? `Customer wrote: "${String(req.claim).slice(0, 200)}"` : null,
@@ -302,4 +324,4 @@ function roomText(room, t, due = null) {
   return '';
 }
 
-module.exports = { forBuyer, creditRoom, roomText, dueOf, settled, breakdown, open, forChat, find, save, qr, accountantText, screenshotText, ocrLine, isPaymentShot, readDecision, isAccountant, accountantName, money, requests };
+module.exports = { leftAfter, afterWords, forBuyer, creditRoom, roomText, dueOf, settled, breakdown, open, forChat, find, save, qr, accountantText, screenshotText, ocrLine, isPaymentShot, readDecision, isAccountant, accountantName, money, requests };

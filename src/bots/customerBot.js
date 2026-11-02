@@ -9891,6 +9891,9 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     const ei = require('../core/etaInquiry');
     const rec = ei.get(m.chatId);
     if (!rec) return false;
+    // In a group: only from whoever asked, within two hours. A "haan" between
+    // other people there is not a yes to book anything.
+    if (m.isGroup && !(rec.asker && store.normPhone(m.from) === rec.asker && Date.now() - rec.at < 2 * 60 * 60 * 1000)) return false;
     const said = String(m.body || '').trim();
     if (!said || said.split(/\s+/).length > 12) return false;
     const read = await replyReader
@@ -9925,9 +9928,6 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     if (!this.isOperator(m) && agent.enabled()) return false;
     if (!m.buttonId && !aboutOurQuestion(m, (x) => o.lines.every((l) => x.includes(l.partNo)) && /ETA/.test(x))) return false;
     const said = String(m.body || '').trim();
-    // In a group: only from whoever asked, within two hours. A "haan" between
-    // other people there is not a yes to book anything.
-    if (m.isGroup && !(rec.asker && store.normPhone(m.from) === rec.asker && Date.now() - rec.at < 2 * 60 * 60 * 1000)) return false;
     // Gemini reads a typed reply against the offer (founder, 29 Sep); the
     // patterns only when there is no model. Anything else goes on to be
     // answered, and the offer stands.

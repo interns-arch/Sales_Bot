@@ -2945,7 +2945,10 @@ module.exports = {
   // commercial-analyze itself returns for such a part.
   //   adv = { id, ctx: portalCustomer, lines: [{ partNo, item, qty, price }], etaDate, actorUserId, punchedBy }
   async advanceOrder(adv) {
-    const body = advanceBody(adv);
+    const ctx = adv.ctx || {};
+    // The credit terms the portal's own screen sends with it.
+    const cc = !isMock() && ctx.buyerId ? await this.creditControl(ctx.buyerId).catch(() => null) : null;
+    const body = advanceBody(adv, advanceTerms(cc));
     if (isMock()) {
       const soNumber = 'ADV-' + store.nextSeq('so');
       mockAdvance.push(body);
@@ -2958,9 +2961,12 @@ module.exports = {
     // ?mode=price, as the portal's own advance-order screen sends it (founder,
     // 28 Oct): without it confirm refuses a part no branch holds ("No dealer
     // allocations received"); with it the portal picks the vendor itself.
-    const data = await api('POST', dp.confirmPath + '?mode=price', body, true, on.as, dp.punchTimeoutMs || 300000);
+    const data = await postAdvance((b) => api('POST', dp.confirmPath + '?mode=price', b, true, on.as, dp.punchTimeoutMs || 300000), body);
     const result = readConfirmResponse(data);
     store.log('portal', `advance order placed: ${result.soNumber} (unallocated ${result.unallocatedOrderId || '-'})`);
+    // AND CONFIRMED, as the screen does next (founder, 3 Nov: its Confirm SO call, on order
+    // 3333). Left unconfirmed, 3080 and 3174 were still "Unallocated, pending" days later.
+    await this.confirmSO(result.unallocatedOrderId || result.soNumber, adv).catch((e) => store.log('portal', `advance order ${result.soNumber}: not confirmed: ${String((e && e.message) || e).slice(0, 120)}`));
     // THE REAL SO (founder, 30 Oct: "when advance order punch on dealer portal
     // then bot give real so of advance order"): Odoo's SO number, read back
     // from the order when the confirm answer did not carry it (3080 -> 237677).
@@ -3011,7 +3017,9 @@ module.exports = {
       return [];
     }
   },
-  _advanceBody: (adv) => advanceBody(adv),
+  _advanceBody: (adv, terms) => advanceBody(adv, terms),
+  _advanceTerms: (cc, now) => advanceTerms(cc, now),
+  _postAdvance: (post, body) => postAdvance(post, body),
   // An advance order kept as its own order (customerBot.advanceLoss), as advanceOrder() takes it.
   advanceOf: (order, lines) => advanceOf(order, lines),
   _mockAdvance: () => mockAdvance,
@@ -3032,7 +3040,36 @@ function advanceOf(order, lines) {
   };
 }
 
-function advanceBody(adv) {
+// THE DATES THE PORTAL'S ADVANCE ORDER SCREEN SENDS, from today in India: due after the
+// credit days, collected after the collection days (order 3333, 3 Nov: 12 and 15 days).
+function advanceTerms(cc, now = Date.now()) {
+  if (!cc) return {};
+  const day = (n) => new Date(now + 5.5 * 3600000 + n * 86400000).toISOString().slice(0, 10);
+  const credit = Number(cc.credit_days);
+  const collect = Number(cc.collection_days);
+  return {
+    ...(credit >= 0 && cc.credit_days != null ? { credit_days: credit, due_date: day(credit) } : {}),
+    ...(collect >= 0 && cc.collection_days != null ? { collection_date: day(collect) } : {}),
+  };
+}
+
+// THE PART WITH NO VENDOR FOR THE BOT, BOOKED BY THE SCREEN (founder, 3 Nov, M/S Car Place:
+// 71711M50S105PK refused as "No dealer allocations received" at 10:56, punched by Shubham on
+// the portal as order 3333). Refused like that nothing is made, so it is sent again in the
+// screen's own words only: no branch, price or days of ours; the portal prices it itself.
+async function postAdvance(post, body) {
+  try {
+    return await post(body);
+  } catch (e) {
+    if (!/No dealer allocations/i.test(String((e && e.message) || e))) throw e;
+    const { external_order_reference, source_branch_dealer_id, actor_user_id, ...plain } = body;
+    plain.lines = body.lines.map(({ price, tat_days, ...l }) => l);
+    store.log('portal', `${external_order_reference || 'advance order'}: no vendor picked; sent again as the portal's screen sends it`);
+    return post(plain);
+  }
+}
+
+function advanceBody(adv, terms = {}) {
   const ctx = adv.ctx || {};
   // Each line's TAT: the days the purchase bot gave for it, else from its own
   // date, else the order's.
@@ -3042,6 +3079,9 @@ function advanceBody(adv) {
     user_id: dp.userId,
     ...(ctx.buyerId ? { selected_buyer_id: Number(ctx.buyerId) } : {}),
     external_order_reference: `${adv.id}-ADV`,
+    source_quotation_id: null,
+    order_type: 'advance_order',
+    ...terms,
     include_unallocated: true,
     allow_empty_dealers: true,
     client_source: 'whatsapp-bot',

@@ -13221,6 +13221,39 @@ async function main() {
       fam._reset();
     }
   }
+  // [183] Founder, 3 Nov, M/S Car Place: an advance order as the portal's own screen sends it.
+  console.log('\n[183] an advance order as the portal screen sends it');
+  {
+    const p183 = require('../src/integrations/dealerPortal');
+    const now183 = Date.parse('2026-11-03T11:00:00Z');
+    const terms183 = p183._advanceTerms({ credit_days: 12, collection_days: 15 }, now183);
+    check('the dates: credit and collection days from today', terms183.credit_days === 12 && terms183.due_date === '2026-11-15' && terms183.collection_date === '2026-11-18', JSON.stringify(terms183));
+    check('...no credit control: no dates', Object.keys(p183._advanceTerms(null)).length === 0);
+    check('...late at night, by the date in India', p183._advanceTerms({ credit_days: 1 }, Date.parse('2026-11-03T20:00:00Z')).due_date === '2026-11-05');
+    const body183 = p183._advanceBody({ id: 'ORD-183', ctx: { buyerId: 335, branchId: 23 }, lines: [{ partNo: '71711M50S105PK', partName: 'Bumper', qty: 1, price: 1870, tatDays: 7 }] }, terms183);
+    check('the body: an advance order, with its dates', body183.order_type === 'advance_order' && body183.source_quotation_id === null && body183.due_date === '2026-11-15' && body183.credit_days === 12 && body183.allow_empty_dealers === true && body183.include_unallocated === true, JSON.stringify(body183));
+    const sent183 = [];
+    const ok183 = await p183._postAdvance(async (b) => {
+      sent183.push(b);
+      if (sent183.length === 1) throw new Error('Dealer Portal POST /purchase-orders/confirm?mode=price -> HTTP 400 {"detail":"No dealer allocations received"}');
+      return { primary_order: { order_id: 183 } };
+    }, body183);
+    const again183 = sent183[1] || { lines: [{}] };
+    check('no vendor picked: sent again, in the screen\'s own words', sent183.length === 2 && ok183.primary_order.order_id === 183 && again183.source_branch_dealer_id === undefined && again183.external_order_reference === undefined && again183.lines[0].price === undefined && again183.lines[0].tat_days === undefined && again183.order_type === 'advance_order' && again183.lines[0].part_no === '71711M50S105PK' && again183.lines[0].shortfall === 1 && again183.selected_buyer_id === 335, JSON.stringify(again183));
+    check('...the first try keeps our price and days', sent183[0].lines[0].price === 1870 && sent183[0].lines[0].tat_days === 7);
+    let tries183 = 0;
+    const failed183 = await p183._postAdvance(async () => {
+      tries183++;
+      throw new Error('LOSS_BILLING_DETECTED');
+    }, body183).catch((e) => e.message);
+    check('another refusal is not sent again', tries183 === 1 && failed183 === 'LOSS_BILLING_DETECTED');
+    let both183 = 0;
+    const still183 = await p183._postAdvance(async () => {
+      both183++;
+      throw new Error('No dealer allocations received');
+    }, body183).catch((e) => e.message);
+    check('...refused twice: once more only, and the refusal stands', both183 === 2 && /No dealer allocations/.test(still183));
+  }
   // [182] Founder, 3 Nov, Kalra Motors: a voice note in a group reaches the bot, by what it says.
   console.log('\n[182] a voice note in a group is heard');
   {

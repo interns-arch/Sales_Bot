@@ -12911,6 +12911,40 @@ async function main() {
     const bub177 = require('../src/bots/customerBot')._bubbles('• *P001809* — Motul CNG\n\nYahi add kar dun cart mein, sir?');
     check('...(1:1 chats still get two bubbles; groups get the reply as one message)', bub177.length === 2);
   }
+  // [182] Back in stock, to an agent: the whole part name and whose enquiry it was (founder, 3 Nov).
+  console.log('\n[182] back in stock to an agent names the part and the customer');
+  {
+    const rw = require('../src/core/restockWatch');
+    const inq = require('../src/core/inquiries');
+    const agent182 = config.salesTeamNumbers[0];
+    const chat182 = 'sim-' + agent182;
+    inq.record({ item: 'RS182A', partNo: 'RS182A', qty: 5, customer: agent182, chatId: chat182, outcome: 'na', available: 0, forCustomer: 'Bhavna Spare Parts' });
+    const sent = [];
+    const bot = { transport: { sendToChat: async (to, text) => { sent.push({ to, text }); return 'w182'; } } };
+    const stock = (lines) => lines.map((l) => (/^RS182/.test(l.item) ? { source: 'portal', available: 1, partName: 'Tensioner | | Baleno / Swift | Petrol | #RS182A' } : { source: 'unavailable', available: 0 }));
+    await rw.run(bot, { resolve: async (l) => stock(l) });
+    const m182 = (sent.find((x) => x.to === chat182) || {}).text || '';
+    check('one part: the customer and the whole name, without its "#part no."', /Bhavna Spare Parts/.test(m182) && /Tensioner \| Baleno \/ Swift \| Petrol/.test(m182) && !/#RS182A/.test(m182), m182);
+    inq.record({ item: 'RS182B', partNo: 'RS182B', qty: 1, customer: agent182, chatId: chat182, outcome: 'na', available: 0, forCustomer: 'Kalra Motors' });
+    inq.record({ item: 'RS182C', partNo: 'RS182C', qty: 2, customer: agent182, chatId: chat182, outcome: 'na', available: 0 });
+    sent.length = 0;
+    await rw.run(bot, { resolve: async (l) => stock(l) });
+    const l182 = (sent.find((x) => x.to === chat182) || {}).text || '';
+    check('several parts: each line has its name, and its customer when known', /RS182B\*? — Tensioner.*Kalra Motors/.test(l182) && /RS182C\*? — Tensioner/.test(l182), l182);
+    const cust182 = '919811000182';
+    inq.record({ item: 'RS182D', partNo: 'RS182D', qty: 1, customer: cust182, chatId: 'sim-' + cust182, outcome: 'na', available: 0, forCustomer: 'Other Firm' });
+    sent.length = 0;
+    await rw.run(bot, { resolve: async (l) => stock(l) });
+    const c182 = (sent.find((x) => x.to === 'sim-' + cust182) || {}).text || '';
+    check("a customer's own message is as before: no customer's name", /RS182D/.test(c182) && !/Other Firm/.test(c182), c182);
+    const so182 = require('../src/core/salesOrder');
+    const was182 = so182.activeCustomer;
+    so182.activeCustomer = () => ({ name: 'Picked Firm' });
+    const r182 = inq.recordMany([{ item: 'RS182E', partNo: 'RS182E', qty: 1, source: 'unavailable', available: 0, partName: 'A Part' }], { customer: agent182, chatId: chat182 });
+    so182.activeCustomer = was182;
+    check('an enquiry keeps the customer they were on, and the name', r182[0].forCustomer === 'Picked Firm' && r182[0].partName === 'A Part', JSON.stringify(r182[0]));
+    for (const pn of ['RS182E']) { const all = store.load().inquiries || []; const i = all.findIndex((x) => x.partNo === pn); if (i >= 0) all.splice(i, 1); }
+  }
   // [181] A draft they agreed is not asked again (founder, 2 Nov).
   console.log('\n[181] a held or queued punch does not ask for the draft again');
   {

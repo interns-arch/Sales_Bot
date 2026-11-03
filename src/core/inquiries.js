@@ -25,7 +25,7 @@ function keyFor(item, partNo) {
 
 // Record one requested line and how we answered it.
 //   outcome: 'available' | 'partial' | 'na' | 'unknown'
-function record({ item, partNo, qty, customer, chatId, outcome, available }) {
+function record({ item, partNo, qty, customer, chatId, outcome, available, forCustomer, partName }) {
   const row = {
     id: 'INQ-' + store.nextSeq('inquiry'),
     key: keyFor(item, partNo),
@@ -36,6 +36,9 @@ function record({ item, partNo, qty, customer, chatId, outcome, available }) {
     chatId: chatId || null,
     outcome: outcome || 'unknown',
     available: Number(available) || 0,
+    // The customer an agent was working on when they asked (core/restockWatch tells them).
+    ...(forCustomer ? { forCustomer: String(forCustomer) } : {}),
+    ...(partName ? { partName: String(partName) } : {}),
     at: new Date().toISOString(),
   };
   bucket().push(row);
@@ -66,6 +69,13 @@ function record({ item, partNo, qty, customer, chatId, outcome, available }) {
 }
 
 function recordMany(lines, { customer, chatId }) {
+  let forCustomer = null;
+  try {
+    const on = chatId ? require('./salesOrder').activeCustomer(chatId) : null;
+    forCustomer = (on && on.name) || null;
+  } catch (_) {
+    /* a record, never a gate */
+  }
   return (lines || []).map((l) =>
     record({
       item: l.requested || l.item,
@@ -76,6 +86,8 @@ function recordMany(lines, { customer, chatId }) {
       outcome:
         l.source === 'unavailable' ? 'na' : l.source === 'unknown' ? 'unknown' : l.partial ? 'partial' : 'available',
       available: l.available,
+      forCustomer,
+      partName: l.partName || l.name || null,
     })
   );
 }

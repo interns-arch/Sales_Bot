@@ -318,10 +318,17 @@ async function statusOf(requestNumber, as = 'sales') {
   return r;
 }
 
-async function tell(bot, chatId, en, hi) {
+// forCustomer: [en, hi] for a customer's own chat or group, which never hears of the loss; null: they
+// hear nothing. Left out: the words are fit for anyone.
+async function tell(bot, chatId, en, hi, forCustomer) {
   if (!chatId) return;
   try {
-    const text = require('./lang').for(chatId)(en, hi);
+    let words = [en, hi];
+    if (forCustomer !== undefined && !require('./teamNames').isOurs(chatId)) {
+      if (!forCustomer) return;
+      words = forCustomer;
+    }
+    const text = require('./lang').for(chatId)(words[0], words[1]);
     const id = await bot.transport.sendToChat(chatId, text);
     if (bot.recordOutgoing) bot.recordOutgoing(chatId, id, text);
   } catch (_) {
@@ -426,7 +433,7 @@ async function poll(bot) {
       store.save();
       require('./approvalLog').record({ kind: 'order', id: order.id, event: 'rejected', by: 'Dealer Portal (loss billing)', customer: pc.name || null });
       const req = order.lossPortal.requestNumber || '';
-      await tell(bot, order.chatId, `❌ Loss billing ${req} was rejected on the Dealer Portal${st.why ? ': ' + st.why : ''} — the whole ${pc.name || ''} order (every part) is cancelled; nothing was placed.`, `❌ Loss billing ${req} Dealer Portal pe reject ho gaya${st.why ? ': ' + st.why : ''} — ${pc.name || ''} ka poora order (saare parts) cancel kar diya; kuch punch nahi hua.`);
+      await tell(bot, order.chatId, `❌ Loss billing ${req} was rejected on the Dealer Portal${st.why ? ': ' + st.why : ''} — the whole ${pc.name || ''} order (every part) is cancelled; nothing was placed.`, `❌ Loss billing ${req} Dealer Portal pe reject ho gaya${st.why ? ': ' + st.why : ''} — ${pc.name || ''} ka poora order (saare parts) cancel kar diya; kuch punch nahi hua.`, ['Your order could not be placed just now — our team will talk to you about it.', 'Aapka order abhi place nahi ho paya — hamari team aapse baat karegi.']);
       moved++;
       continue;
     }
@@ -536,12 +543,16 @@ async function poll(bot) {
         // An advance order: its PDF to the agent who placed it; the customer
         // hears it is booked (with the PDF) - never the loss.
         if (order.advance) await sendAdvancePdf(bot, order, order.chatId, order.soNumber).catch(() => {});
-        if (order.advance && customerChatFor(bot, order)) await tellCustomerBooked(bot, order, order.soNumber).catch(() => {});
+        // They said no while it waited (core/advanceNo): a person decides, and they are not told it is booked.
+        const saidNo = order.advance && order.advance.customerNo;
+        if (saidNo) await toApprovers(bot, order, `⚠️ ${order.id} · ${pc.name || 'customer'}: approved, and the portal made order ${order.soNumber}. But ${saidNo.by || 'the customer'} wrote "${saidNo.said}" while it waited, so they have NOT been told it is booked. Please keep it or cancel it.`).catch(() => {});
+        else if (order.advance && customerChatFor(bot, order)) await tellCustomerBooked(bot, order, order.soNumber).catch(() => {});
         await tell(
           bot,
           order.chatId,
           oneOrder ? `✅ Loss billing approved on the Dealer Portal — ${pc.name || ''} order placed with every part: ${lossLabel}.` : `✅ Loss billing approved on the Dealer Portal — ${pc.name || ''} order placed:\n• ${lossLabel} (loss billing part)${restLabel ? '\n• ' + restLabel + ' (the other ' + parts.rest.length + ' part' + (parts.rest.length === 1 ? '' : 's') + ')' : ''}`,
           oneOrder ? `✅ Dealer Portal pe loss billing approve ho gaya — ${pc.name || ''} ka poora order (saare parts) ek hi order mein place ho gaya: ${lossLabel}.` : `✅ Dealer Portal pe loss billing approve ho gaya — ${pc.name || ''} ka order place ho gaya:\n• ${lossLabel} (loss billing wala part)${restLabel ? '\n• ' + restLabel + ' (baaki ' + parts.rest.length + ' part)' : ''}`,
+          order.advance ? null : [`✅ Your order is placed: ${[lossLabel, restLabel].filter(Boolean).join(', ')}.`, `✅ Aapka order place ho gaya: ${[lossLabel, restLabel].filter(Boolean).join(', ')}.`],
         );
         // THE CONFIRMED SO PDF, as any punched order gets it (founder, 31 Oct:
         // "the order agent punch his so pdf not sent why ?" — Rahul Sinha's
@@ -565,7 +576,7 @@ async function poll(bot) {
         store.save();
         const lb = require('./lossBilling');
         for (const p of Object.keys(lb.approvers())) await bot.transport.sendText(p, `⚠️ ${order.id} (${pc.name || ''}) — loss billing is approved on the portal (${order.lossPortal.requestNumber}), but no order was created from it. Please create the order on the Dealer Portal.`).catch(() => {});
-        await tell(bot, order.chatId, `${order.id} (${pc.name || ''}): loss billing is approved on the Dealer Portal, but the order is not created there yet — Prateek Sir has been told.`, `${order.id} (${pc.name || ''}): Dealer Portal pe loss billing approve ho gaya, par order abhi wahan bana nahi — Prateek Sir ko bata diya hai.`);
+        await tell(bot, order.chatId, `${order.id} (${pc.name || ''}): loss billing is approved on the Dealer Portal, but the order is not created there yet — Prateek Sir has been told.`, `${order.id} (${pc.name || ''}): Dealer Portal pe loss billing approve ho gaya, par order abhi wahan bana nahi — Prateek Sir ko bata diya hai.`, null);
       }
       continue;
     }

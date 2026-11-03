@@ -234,6 +234,7 @@ async function sendPdf(bot, chatId, { orderNo, ref, customer, by, lines, etaDate
     const title = [draft ? 'Draft Advance Order' : 'Advance Order', orderNo, customer].filter(Boolean).join(' - ').replace(/[\\/:*?"<>|]+/g, ' ');
     await tr.sendDocument(chatId, buf, title + '.pdf', 'application/pdf', title);
     store.log('advance', `${ref || orderNo}: ${draft ? 'draft ' : ''}advance order PDF sent to ${chatId}`);
+    if (orderNo && !draft) require('./advanceNo').noteBooked(chatId, { orderNo, lines, customer });
     return true;
   } catch (e) {
     store.log('advance', `${ref || orderNo}: advance order PDF not sent to ${chatId}: ` + String((e && e.message) || e).slice(0, 100));

@@ -85,6 +85,20 @@ function toDepartments(text) {
   return s;
 }
 
+// OUR COST AND THE LOSS STAY WITH US TOO (founder, 20 Oct; live, 3 Nov, Kalra Motor group: "Advance
+// order cost se kam pe hai, isliye loss billing approval ke liye bhej diya"; 29 Oct, Bansal: "Dealer
+// Portal pe loss billing approve ho gaya"). The texts that speak of it say something else to a
+// customer; this is the last step, for whatever still gets here: one line about it, and the whole
+// message goes for a plain one.
+const COST_TALK =
+  /cost\s+se\s+(?:\w+\s+)?(?:kam|neeche)|below\s+(?:our\s+)?cost|(?:hamari|our)\s+cost|loss[\s-]*bill|company\s+ko\s+loss|company\s+makes\s+a\s+loss|purchase\s+(?:price|rate|cost)|finance\s+department\s+se\s+approval|approval\s+from\s+the\s+finance/i;
+
+function withoutCost(text, to) {
+  if (typeof text !== 'string' || !COST_TALK.test(text)) return text;
+  require('../store').log('names', `${to}: a message about our cost stopped: "${text.slice(0, 80)}"`);
+  return require('./lang').for(to)('Your order is with our team for a final check — you will hear here as soon as it is done.', 'Aapka order hamari team ke paas final check mein hai — hote hi yahin bata denge.');
+}
+
 // Who reads it: a chat or number we send to. Ours keep the names.
 function isOurs(to) {
   const id = String(to || '');
@@ -94,9 +108,9 @@ function isOurs(to) {
   }
   const ten = digitsOf(id.split('@')[0]);
   if (ten.length !== 10) return false;
-  return known().numbers.has(ten) || require('./groupCustomer').isStaffNumber(ten);
+  return known().numbers.has(ten) || (config.adminNumbers || []).some((p) => digitsOf(p) === ten) || require('./groupCustomer').isStaffNumber(ten);
 }
 
-const forReader = (text, to) => (isOurs(to) ? text : toDepartments(text));
+const forReader = (text, to) => (isOurs(to) ? text : withoutCost(toDepartments(text), to));
 
-module.exports = { forReader, toDepartments, isOurs, _reset: () => { built = null; } };
+module.exports = { forReader, toDepartments, isOurs, COST_TALK, _reset: () => { built = null; } };

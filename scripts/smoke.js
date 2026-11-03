@@ -6908,7 +6908,7 @@ async function main() {
             check('approved, the order not on the portal yet: waited for, never punched by the bot', lpo.status === 'lossPortal' && !lpo.soNumber && n76 === 1);
             await lp76.poll(customer);
             portal.punchedAlready = realMade76;
-            check('...then the order the portal created is taken, and the agent told with its numbers', lpo.soNumber === '7610' && lpo.status === 'confirmed' && /loss billing approve ho gaya|Loss billing approved/i.test(toNum76('919000007601')) && /Order 7610/.test(toNum76('919000007601')), toNum76('919000007601'));
+            check('...then the order the portal created is taken, and the customer told its number, never the loss', lpo.soNumber === '7610' && lpo.status === 'confirmed' && /order place ho gaya|order is placed/i.test(toNum76('919000007601')) && /Order 7610/.test(toNum76('919000007601')) && !/loss billing/i.test(toNum76('919000007601')), toNum76('919000007601'));
             // 19 Oct (founder): credit control is checked BEFORE the loss request
             // goes; a customer the punch would be refused for is held, not sent.
             {
@@ -13382,6 +13382,144 @@ async function main() {
     }
   }
   // [181] Founder, 3 Nov, Seema Pandey, ORD-1629: a cancel reaches an order waiting for approval.
+  console.log('\n[180b] an advance order nobody agreed to; our cost is never told to a customer');
+  {
+    // Founder, 3 Nov, Kalra Motors: "why bot punch advance order?"
+    const ai182 = require('../src/core/ai');
+    const inq182 = require('../src/core/etaInquiry');
+    const no182 = require('../src/core/advanceNo');
+    const names182 = require('../src/core/teamNames');
+    const lp182 = require('../src/core/lossPortal');
+    const portal182 = require('../src/integrations/dealerPortal');
+    const GRP = 'wag-120363000000182000@whapi';
+    const ACC = { buyerId: 18200, name: 'Sample 182', phone: '919000018200', branchId: 23 };
+    const RAJU = '919000018201';
+    const KALRA = '919000018202';
+    const lines = [{ partNo: 'P182', qty: 4, available: 0, source: 'unavailable', item: 'Clutch Plate' }];
+    let answer = { intent: 'answer', value: 'yes' };
+    let reads = 0;
+    ai182._setModel(async () => (reads++, answer));
+    const sent = [];
+    const told = [];
+    const bot = { transport: { sendToChat: async (to, text) => (sent.push({ to, text }), 'id'), sendText: async (to, text) => (sent.push({ to, text }), 'id') }, toApprovers: async (text) => told.push(text), bookAdvanceNow: async () => ({}) };
+    const was = { book: customer.bookAdvanceNow, status: portal182.lossApprovalStatus, made: portal182.punchedAlready, odoo: portal182.odooSoOf };
+    let booked = 0;
+    customer.bookAdvanceNow = async () => (booked++, { bookingFailed: true, lossBilling: true, lossOrderId: 'INQ-182-ADV', offer: { lines } });
+    const askWas182 = config.advanceAskFirst;
+    config.advanceAskFirst = true; // on in live; the suite starts with it off
+    const open = () => inq182.openInline({ chatId: GRP, customer: ACC, lines, bot, asker: RAJU });
+    const said = [];
+    const rep = async (x) => (said.push(x), true);
+    const en = (a) => a;
+    try {
+      open();
+      let r = await customer.answerEtaInquiry({ isGroup: true, from: RAJU, chatId: GRP, body: '1set', hasMedia: true, mediaType: 'image' }, rep, en);
+      check("a photo's caption \"1set\" is no yes: nothing booked, the question stands", r === false && booked === 0 && Boolean(inq182.get(GRP)), JSON.stringify(said));
+      r = await customer.answerEtaInquiry({ isGroup: true, from: RAJU, chatId: GRP, body: '4pise', hasMedia: true, mediaType: 'image' }, rep, en);
+      check('...nor a no', r === false && Boolean(inq182.get(GRP)));
+      r = await customer.answerEtaInquiry({ isGroup: true, from: RAJU, chatId: GRP, body: 'haan' }, rep, en);
+      check('...their typed haan still books it', r === true && booked === 1, JSON.stringify(said));
+      check('...and below cost, the customer hears only of a final check', /final check/.test(said[0]) && !names182.COST_TALK.test(said[0]), said[0]);
+      const STAFF = (config.salesTeamNumbers || [])[0];
+      said.length = 0;
+      await customer.advanceBookedReply({ chatId: STAFF + '@cloud', from: STAFF }, 'INQ-182', { lossBilling: true, lossOrderId: 'INQ-182-ADV' }, rep, en);
+      check('...our own people still hear why', /loss billing/.test(said[0]), said[0]);
+
+      // Someone else on the customer's side.
+      open();
+      answer = { intent: 'answer', value: 'no' };
+      r = await no182.read(bot, { isGroup: true, chatId: GRP, from: KALRA }, 'Jo available hai bhejo');
+      check("someone else's no closes the question, and their words go on as usual", r === false && !inq182.get(GRP));
+      open();
+      answer = { intent: 'new' };
+      r = await no182.read(bot, { isGroup: true, chatId: GRP, from: KALRA }, '1 and 2 available?');
+      check('...anything else leaves it open', r === false && Boolean(inq182.get(GRP)));
+      answer = { intent: 'answer', value: 'yes' };
+      r = await no182.read(bot, { isGroup: true, chatId: GRP, from: KALRA }, 'haan');
+      check("...and someone else's yes books nothing", r === false && booked === 1 && Boolean(inq182.get(GRP)));
+      reads = 0;
+      await no182.read(bot, { isGroup: true, chatId: GRP, from: RAJU }, 'haan');
+      check('...whoever asked is answered by the question itself', reads === 0);
+      inq182.close(GRP);
+
+      // A no while it waits for approval.
+      const mk = (id) => {
+        const o = { id, chatId: null, status: 'lossPortal', createdAt: new Date().toISOString(), portalCustomer: ACC, lines: [{ partNo: 'P182', qty: 4 }], approvalKind: 'loss', advance: { of: id, customerChat: GRP }, lossPortal: { requestNumber: 'REQ-' + id, at: Date.now(), as: 'sales' } };
+        store.orders().push(o);
+        return o;
+      };
+      const unwanted = mk('INQ-182A-ADV');
+      answer = { intent: 'answer', value: 'no' };
+      r = await no182.read(bot, { isGroup: true, chatId: GRP, from: KALRA, profileName: 'N Kalra' }, 'So leave');
+      check('a no while it waits: kept, and the approvers told', r === false && unwanted.advance.customerNo && /So leave/.test(unwanted.advance.customerNo.said) && told.some((x) => /REQ-INQ-182A-ADV/.test(x) && /So leave/.test(x)), JSON.stringify(told));
+      const wanted = mk('INQ-182B-ADV');
+      portal182.lossApprovalStatus = async () => ({ status: 'APPROVED' });
+      portal182.punchedAlready = async (order) => (order.id === 'INQ-182A-ADV' ? '18201' : '18202');
+      portal182.odooSoOf = async () => null;
+      sent.length = 0;
+      await lp182.poll(bot);
+      const toGroup = sent.filter((x) => x.to === GRP).map((x) => x.text).join(' | ');
+      check('...approved after it: the customer is not told it is booked, and a person is asked', (toGroup.match(/18201/g) || []).length === 0 && sent.some((x) => /18201/.test(x.text) && /NOT been told/.test(x.text)), JSON.stringify(sent));
+      check('...one nobody said no to is booked as ever', /18202/.test(toGroup), toGroup);
+
+      // A no right after it is booked.
+      told.length = 0;
+      sent.length = 0;
+      no182.noteBooked(GRP, { orderNo: '3372', lines: [{ partNo: 'P182', qty: 4 }], customer: 'Sample 182' });
+      r = await no182.read(bot, { isGroup: true, chatId: GRP, from: KALRA, profileName: 'N Kalra' }, 'No Leave');
+      check('a no right after it is booked: the team told, the customer answered, nothing about cost', r === true && told.some((x) => /3372/.test(x) && /No Leave/.test(x)) && sent.some((x) => x.to === GRP && /team/.test(x.text)) && !names182.COST_TALK.test(sent.map((x) => x.text).join(' ')), JSON.stringify({ told, sent }));
+      r = await no182.read(bot, { isGroup: true, chatId: GRP, from: KALRA }, 'No');
+      check('...once', r === false);
+      // The whole way in: "No Leave" is otherwise taken for talking to a person.
+      const opWas = customer.isOperator;
+      customer.isOperator = () => false;
+      customer.transport.outbox.length = 0;
+      no182.noteBooked(GRP, { orderNo: '3374', lines: [{ partNo: 'P182', qty: 4 }], customer: 'Sample 182' });
+      await customer.handleMessage({ from: KALRA, chatId: GRP, chatName: 'WhatsApp group', isGroup: true, whapiGroup: '120363000000182000', profileName: 'N Kalra', body: 'No Leave', id: 'msg-182-noleave', hasMedia: false });
+      customer.isOperator = opWas;
+      const in182 = customer.transport.outbox.map((x) => x.text || '').join(' | ');
+      check('...from the group itself: answered, not left as talk between people', /hamari team|our team/i.test(in182) && !no182._booked.get(GRP), in182);
+      no182.noteBooked(GRP, { orderNo: '3373', lines: [{ partNo: 'P182', qty: 4 }] });
+      no182._booked.get(GRP).at = Date.now() - 31 * 60 * 1000;
+      reads = 0;
+      r = await no182.read(bot, { isGroup: true, chatId: GRP, from: KALRA }, 'No');
+      check('...half an hour later it is not read', r === false && reads === 0);
+      no182._booked.delete(GRP);
+
+      // A customer's own chat.
+      const CHAT = '919000018203@cloud';
+      const rej = { id: 'ORD-182C', chatId: CHAT, status: 'lossPortal', createdAt: new Date().toISOString(), portalCustomer: ACC, lines: [{ partNo: 'P182', qty: 1 }], lossPortal: { requestNumber: 'REQ-182C', at: Date.now(), as: 'sales' } };
+      store.orders().push(rej);
+      portal182.lossApprovalStatus = async () => ({ status: 'REJECTED', why: 'below purchase' });
+      sent.length = 0;
+      await lp182.poll(bot);
+      const toChat = sent.filter((x) => x.to === CHAT).map((x) => x.text).join(' | ');
+      check("a rejected loss request: the customer's own chat hears nothing of the loss", /could not be placed|place nahi ho paya/.test(toChat) && !names182.COST_TALK.test(toChat), toChat);
+
+      // The last step.
+      names182._reset();
+      const leak = 'Advance order cost se kam pe hai, isliye loss billing approval ke liye bhej diya (INQ-X-ADV)';
+      const out = names182.forReader(leak, GRP);
+      check("the last step: a customer's group never reads it", !names182.COST_TALK.test(out) && /final check/.test(out), out);
+      check('...nor their own chat', !names182.COST_TALK.test(names182.forReader('Company ko loss hora hai is Part Pe', CHAT)));
+      check('...the words the model used live are caught', names182.COST_TALK.test('kuch parts ke rates cost se thode kam pad rahe hain'));
+      check('...our own people read it as written', names182.forReader(leak, STAFF + '@cloud') === leak);
+      check('...an ordinary message goes as written', names182.forReader('Clutch Plate 4 pcs, Rs 807 each', GRP) === 'Clutch Plate 4 pcs, Rs 807 each');
+    } finally {
+      config.advanceAskFirst = askWas182;
+      ai182._setModel(null);
+      customer.bookAdvanceNow = was.book;
+      portal182.lossApprovalStatus = was.status;
+      portal182.punchedAlready = was.made;
+      portal182.odooSoOf = was.odoo;
+      inq182.close(GRP);
+      for (const id of ['INQ-182A-ADV', 'INQ-182B-ADV', 'ORD-182C']) {
+        const i = store.orders().findIndex((o) => o.id === id);
+        if (i >= 0) store.orders().splice(i, 1);
+      }
+    }
+  }
+
   console.log('\n[181] cancelling an order that waits');
   {
     const tools181 = require('../src/agent/tools/orders');

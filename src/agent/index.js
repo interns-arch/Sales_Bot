@@ -610,6 +610,9 @@ function firstViolation(reply, messages, chatId) {
   // we could not find is noted and confirmed, never "not found there".
   if (NOT_FOUND_WHERE.test(String(reply || '')))
     return { kind: 'not_found_where', log: 'it tells a customer where a part was not found', lesson: 'a part not found is noted, never "not found"', fix: 'it tells the customer the part was not found in our portal / catalogue / website. Never say where you looked or that it was not there — say it is noted: "<part> note kar liya hai ji — confirm karke batata hoon"' };
+  // 3 Nov, Kalra Motor group: "kuch parts ke rates cost se thode kam pad rahe hain".
+  if (require('../core/teamNames').COST_TALK.test(String(reply || '')))
+    return { kind: 'cost_talk', log: 'it tells a customer about our cost or the loss', lesson: 'our cost and loss billing are never told to a customer', fix: 'it tells the customer about our cost or loss billing. A customer never hears this — say only that the team is doing a final check and the order number comes here: "hamari team final check kar rahi hai, order number yahin aayega"' };
   if (BACKEND_WORDS.test(String(reply || '')))
     return { kind: 'backend_word', log: 'it names our internal systems to a customer', lesson: 'portal / Odoo / server are never named to a customer', fix: 'it names our internal systems (portal, dealer portal, Odoo, server, backend, API, database). A customer never hears these — say what it means for them instead: "aapke account pe", "hamare stock mein", "MRP rate", "hamari team"' };
   // 1 Oct: "(Request ID: ACQ-84920)" — no such request, no such shape.

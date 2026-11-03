@@ -190,6 +190,11 @@ const albums = new Map(); // chatId -> { items: [{ m, text, attachment }], timer
 // against (core/replyReader.readFormReply). The value it pulls out is then
 // read by the step exactly as if it had been typed that way.
 const YESNO = (what) => `A yes or a no: ${what}. value: "yes" or "no".`;
+// The advance order question. A quantity is neither (founder, 3 Nov, Kalra Motors: "why bot punch
+// advance order?"; live, Raju's "1set" was read as a yes and "4pise" as a no).
+const ADVANCE_YESNO = YESNO('book these out-of-stock parts as an advance order (a no, not wanting them, or wanting only what is in stock is a no). A quantity ("1set", "4pise", "2 pcs"), a part, or anything about other parts is neither yes nor no: that is "new"');
+// Their words on a photo or a file are about that photo or file, not our question.
+const captionOnly = (m) => Boolean(m.hasMedia && !['ptt', 'audio'].includes(m.mediaType));
 const DISCOUNT_STEP = {
   customer: (st) =>
     st.candidates
@@ -949,6 +954,12 @@ Order place karun?`);
         const who = await customers.resolve(m.from).catch(() => null);
         if (who && who.found && Number(who.buyerId) === Number(gc.get(m.chatId).buyerId)) gc.notePhone(m.chatId, m.from);
       }
+      // Their no to an advance order on its way (core/advanceNo), before they are taken to be
+      // talking to a person (live, 3 Nov: N Kalra's "No, Leave" under "Advance mein book ho gaya").
+      if (!this.isOperator(m) && (!m.hasMedia || isVoiceNote) && (await require('../core/advanceNo').read(this, m, words))) {
+        conversation.record(m.chatId, 'customer', String(words || ''), m.profileName || m.from);
+        return true;
+      }
       if (!this.isOperator(m) && !listedGroup) {
         // Still no customer: a vendor, or someone with no account - not called by name, not answered.
         if (!gc.get(m.chatId) && !gc.addressedToBot(words)) return quiet(`${m.from} in a group with no customer account, not calling the bot`, 'customer');
@@ -1123,6 +1134,8 @@ Order place karun?`);
     if (!viaAgent && (await this.answerAgentPick(m, reply, t))) return true;
     // Their yes/no to "purchase se pata karun?" after an inquiry (core/etaInquiry).
     if (!viaAgent && (await this.answerEtaInquiry(m, reply, t))) return true;
+    // Their no to an advance order on its way (a group's was read before the group's checks).
+    if (!viaAgent && !m.isGroup && !this.isOperator(m) && !m.hasMedia && (await require('../core/advanceNo').read(this, m, m.body))) return true;
 
     // A WRONG MRP (founder, 3 Oct): reported by a customer or our own sales
     // team, sent to the MRP team to check and fix, and closed by their
@@ -10189,12 +10202,12 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     if (m.isGroup) return false;
     const ec = require('../core/etaConsent');
     const rec = ec.get(m.chatId);
-    if (!rec) return false;
+    if (!rec || captionOnly(m)) return false;
     const said = String(m.body || '').trim();
     if (!said || said.split(/\s+/).length > 12) return false;
     if (!aboutOurQuestion(m, (x) => x.includes(rec.orderId) && /order\?/i.test(x))) return false;
     const read = await replyReader
-      .readFormReply({ flow: 'ordering out-of-stock parts on ETA', step: YESNO('book these out-of-stock parts as an advance order (a no, or not wanting them, is a no)'), question: ec.text(rec, t), reply: said, phone: store.normPhone(m.from) })
+      .readFormReply({ flow: 'ordering out-of-stock parts on ETA', step: ADVANCE_YESNO, question: ec.text(rec, t), reply: said, phone: store.normPhone(m.from) })
       .catch(() => null);
     // No model behind the bot: the same plain yes/no reading an ETA offer uses.
     const v = !read ? (ai.modelAvailable() ? null : advanceOrders.readReply(said, m.buttonId)) : read.intent === 'answer' ? String(read.value).toLowerCase() : read.intent === 'quit' ? 'no' : null;
@@ -10217,9 +10230,11 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       this.afterReply(m.chatId, () => advanceOrders.sendPdf(this, m.chatId, { orderNo: a.orderNo, ref: refId, customer: a.offer.customerName, by: a.offer.agentName, lines: a.offer.lines, etaDate: a.offer.etaDate }));
       return reply(advanceOrders.bookedText(a.offer, a.orderNo, t));
     }
+    const toCustomer = !require('../core/teamNames').isOurs(m.chatId);
+    if (a && a.lossBilling && toCustomer) return reply(t('Thank you, your advance order is received. It goes through one final check with our team, and the order number comes here as soon as it is booked.', 'Shukriya, aapka advance order mil gaya hai. Hamari team ek final check kar rahi hai — book hote hi order number yahin aayega.'));
     if (a && a.lossBilling) return reply(t(`The advance order sells below our cost, so it has gone for loss billing approval (${a.lossOrderId}) — the parts follow in a separate message; the order number comes here once it is approved.`, `Advance order cost se kam pe hai, isliye loss billing approval ke liye bhej diya (${a.lossOrderId}) — parts alag message mein; approve hote hi order number yahin aayega.`));
     // A customer never hears of the portal or its credit control (founder, 15 Oct).
-    if (a && a.bookingFailed && !salesOrder.isSalesPerson(m.from)) return reply(t('Your advance order could not be booked just now — our team will call you about it.', 'Aapka advance order abhi book nahi ho paya — hamari team aapse is baare mein baat karegi.'));
+    if (a && a.bookingFailed && (toCustomer || !salesOrder.isSalesPerson(m.from))) return reply(t('Your advance order could not be booked just now — our team will call you about it.', 'Aapka advance order abhi book nahi ho paya — hamari team aapse is baare mein baat karegi.'));
     if (a && a.bookingFailed && a.credit)
       return reply(t(`❌ Advance order not booked — the Dealer Portal refused it on credit control: ${a.why} Nothing is booked; the Sales Head has been told.`, `❌ Advance order book nahi hua — Dealer Portal ne credit control pe roka: ${a.why} Kuch book nahi hua; Sales Head ko bata diya hai.`));
     if (a && a.bookingFailed) return reply(t(`The portal did not take the advance order just now${a.why ? ' (' + a.why + ')' : ''} — the Sales Head has the parts and will book it by hand.`, `Portal ne abhi advance order nahi liya${a.why ? ' (' + a.why + ')' : ''} — Sales Head ko parts bhej diye hain, wo haath se book karenge.`));
@@ -10301,14 +10316,14 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
   async answerEtaInquiry(m, reply, t) {
     const ei = require('../core/etaInquiry');
     const rec = ei.get(m.chatId);
-    if (!rec) return false;
+    if (!rec || captionOnly(m)) return false;
     // In a group: only from whoever asked, within two hours. A "haan" between
     // other people there is not a yes to book anything.
     if (m.isGroup && !(rec.asker && store.normPhone(m.from) === rec.asker && Date.now() - rec.at < 2 * 60 * 60 * 1000)) return false;
     const said = String(m.body || '').trim();
     if (!said || said.split(/\s+/).length > 12) return false;
     const read = await replyReader
-      .readFormReply({ flow: 'booking out-of-stock parts as an advance order', step: YESNO('book these out-of-stock parts as an advance order (a no, or not wanting them, is a no)'), question: ei.text(rec, t), reply: said, phone: store.normPhone(m.from) })
+      .readFormReply({ flow: 'booking out-of-stock parts as an advance order', step: ADVANCE_YESNO, question: ei.text(rec, t), reply: said, phone: store.normPhone(m.from) })
       .catch(() => null);
     const v = !read ? (ai.modelAvailable() ? null : advanceOrders.readReply(said, m.buttonId)) : read.intent === 'answer' ? String(read.value).toLowerCase() : read.intent === 'quit' ? 'no' : null;
     if (v !== 'yes' && v !== 'no') return false;
@@ -10335,7 +10350,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
   // was one.
   async answerEtaOffer(m, reply, t) {
     const o = advanceOrders.pending(m.chatId);
-    if (!o) return false;
+    if (!o || captionOnly(m)) return false;
     if (!this.isOperator(m) && agent.enabled()) return false;
     if (!m.buttonId && !aboutOurQuestion(m, (x) => o.lines.every((l) => x.includes(l.partNo)) && /ETA/.test(x))) return false;
     const said = String(m.body || '').trim();
@@ -10349,7 +10364,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       ? null
       : await replyReader.readFormReply({
           flow: 'an offer to book out-of-stock parts in advance',
-          step: YESNO('book these parts in advance (a no, or not wanting them, is a no)'),
+          step: ADVANCE_YESNO,
           question: advanceOrders.offerText(o, t),
           reply: said,
           phone: store.normPhone(m.from),

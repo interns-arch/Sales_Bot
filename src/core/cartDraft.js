@@ -52,6 +52,20 @@ function hashOf(order) {
 }
 
 const get = (chatId) => slot.get(chatId) || null;
+
+// A DRAFT THEY AGREED IS AGREED (founder, 2 Nov: "when order punch on hold due to
+// credit block and dealer portal down, it ask again for confirmation with customer
+// draft so"). Their "haan" is kept on the order: the punch held on credit, or waiting
+// for the portal, comes back to the same cart with no second draft, though a "hi", a
+// queue or a restart cleared the chat's own record. The same cart means what the draft
+// showed: stock or a rate that really moved gets a new draft, as ever. For a day: older
+// than that, today's stock and rate are shown first (customerBot isStaleHeld).
+const AGREED_MS = 24 * 60 * 60 * 1000;
+function agree(order) {
+  order.draftAgreed = { cart: hashOf(order), at: Date.now() };
+  store.save();
+}
+const agreed = (order, now = Date.now()) => Boolean(order && order.draftAgreed && order.draftAgreed.cart === hashOf(order) && now - order.draftAgreed.at < AGREED_MS);
 const clear = (chatId) => slot.delete(chatId);
 
 // Was this exact cart shown as a draft in this chat?
@@ -106,6 +120,8 @@ function no(chatId) {
   if (!s) return null;
   s.round = (s.round || 0) + 1;
   slot.set(chatId, s);
+  const order = store.orders().find((o) => o.id === s.orderId);
+  if (order) delete order.draftAgreed;
   return s.round;
 }
 
@@ -235,4 +251,4 @@ function askAfterReaction(order, message, now = Date.now()) {
   return TEXT.reactionAsk(emoji);
 }
 
-module.exports = { askAfterReaction, labelOf, send, seen, shown, get, clear, no, afterPunch, hashOf, linesOf, offerAdvance, TEXT };
+module.exports = { agree, agreed, askAfterReaction, labelOf, send, seen, shown, get, clear, no, afterPunch, hashOf, linesOf, offerAdvance, TEXT };

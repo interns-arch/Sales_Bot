@@ -1657,7 +1657,7 @@ async function main() {
   // and the rate for a number it does not know belongs to whoever the bot is
   // logged in as. The mock portal prices for the asking customer, so their
   // own rate is expected here.
-  check('...and the price goes out with the stock', /rs\.?\s*\d/i.test(lastOut(customer)));
+  check('...and the price goes out with the stock', /rs\.?\s*\d/i.test(customer.transport.outbox.filter((o) => String(o.to).includes(PAUSE)).map((o) => o.text || '').join(' ')));
   check(
     '...but a rate that is NOT theirs is never quoted',
     (() => {
@@ -12910,6 +12910,56 @@ async function main() {
     }
     const bub177 = require('../src/bots/customerBot')._bubbles('• *P001809* — Motul CNG\n\nYahi add kar dun cart mein, sir?');
     check('...(1:1 chats still get two bubbles; groups get the reply as one message)', bub177.length === 2);
+  }
+  // [181] A draft they agreed is not asked again (founder, 2 Nov).
+  console.log('\n[181] a held or queued punch does not ask for the draft again');
+  {
+    const cd = require('../src/core/cartDraft');
+    const pq181 = require('../src/core/portalQueue');
+    const orders181 = require('../src/core/orders');
+    const line = (partNo, qty) => ({ partNo, item: partNo, qty, available: qty, rate: 100, source: 'portal' });
+    const o181 = { id: 'ORD-181', chatId: 'c181@cloud', lines: [line('A1', 2), line('B1', 1)] };
+    check('not agreed before the "haan"', !cd.agreed(o181));
+    cd.agree(o181);
+    check('agreed once they say "haan"', cd.agreed(o181));
+    cd.clear(o181.chatId);
+    check("...and it outlives the chat's own record (a queue, a \"hi\")", cd.agreed(o181));
+    o181.lines[0].rate = 90;
+    check('...a rate that moved: a new draft', !cd.agreed(o181));
+    o181.lines[0].rate = 100;
+    o181.lines[0].available = 1;
+    check('...stock that moved: a new draft', !cd.agreed(o181));
+    o181.lines[0].available = 2;
+    o181.lines[0].qty = 3;
+    check('...another quantity does: a new draft', !cd.agreed(o181));
+    o181.lines[0].qty = 2;
+    o181.lines.push(line('C1', 1));
+    check('...another part does', !cd.agreed(o181));
+    o181.lines.pop();
+    check('...and after a day it is shown again', cd.agreed(o181) && !cd.agreed(o181, Date.now() + 25 * 60 * 60 * 1000));
+    const savedC = orders181.confirm;
+    const savedA = pq181.add;
+    const savedApp = customer.requestOrderApproval;
+    const queued = [];
+    let askedAgain = 0;
+    customer.requestOrderApproval = async () => (askedAgain++, 1);
+    pq181.add = (x) => queued.push(x);
+    const held = (id) => { const o = { id, chatId: 'sim-919811000181', status: 'awaitingPayment', lines: [line('A1', 1)], portalCustomer: { name: 'Test 181', buyerId: 181 } }; store.orders().push(o); return o; };
+    try {
+      orders181.confirm = async () => { throw Object.assign(new Error('down'), { portalDown: true }); };
+      const a = held('ORD-181A');
+      const wentA = await customer.releaseHeldOrder(a);
+      check('paid, portal down: into the queue, no "reply OK"', a.status === 'queued' && queued.length === 1 && queued[0].data.orderId === 'ORD-181A' && !askedAgain && !/OK/.test(wentA.hi), JSON.stringify(wentA));
+      orders181.confirm = async () => { throw Object.assign(new Error('HTTP 409 Customer credit control blocked order confirmation'), { status: 409 }); };
+      const b = held('ORD-181B');
+      const wentB = await customer.releaseHeldOrder(b);
+      check('paid, portal says no: the team hears, no "reply OK", and nobody is told it went', wentB.notPlaced === true && !askedAgain && !/OK likhiye/.test(wentB.hi) && b.punchRefused, JSON.stringify(wentB));
+    } finally {
+      orders181.confirm = savedC;
+      pq181.add = savedA;
+      customer.requestOrderApproval = savedApp;
+      for (const id of ['ORD-181A', 'ORD-181B']) { const i = store.orders().findIndex((o) => o.id === id); if (i >= 0) store.orders().splice(i, 1); }
+    }
   }
   // [180] One Maruti part under several numbers: all of them are answered (founder, 2 Nov).
   console.log('\n[180] the same part under other numbers');

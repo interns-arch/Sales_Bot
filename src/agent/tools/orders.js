@@ -543,7 +543,7 @@ const confirmOrder = tool(
 
     // Nothing owed and nothing held: the draft SO of this cart first, and the
     // punch only on their "haan" to that same cart.
-    if (selfOrder && (answer !== 'yes' || !cartDraft.seen(ctxNow.chatId, order))) {
+    if (selfOrder && !cartDraft.agreed(order) && (answer !== 'yes' || !cartDraft.seen(ctxNow.chatId, order))) {
       const d = await cartDraft.send(bot, ctxNow.chatId, order, { customer: ctxNow.customer });
       if (d.empty && (await cartDraft.offerAdvance(bot, ctxNow.chatId, order)))
         return JSON.stringify({ placed: false, draftSent: false, advanceAsked: true, formSays: cartDraft.TEXT.advanceAsked, note: 'No part of the cart is in stock, so no SO. The "advance order?" question goes as its own message right after your reply. Say formSays (in their language if they do not write Hinglish); add nothing about the parts.' });
@@ -555,6 +555,8 @@ const confirmOrder = tool(
         note: 'NOTHING is punched yet — this is only the draft SO. Say formSays (in their language if they do not write Hinglish). Their "haan" → confirm_order answer "yes" (punches and confirms); "nahi" → answer "no"; "cancel" → answer "cancel".',
       });
     }
+
+    if (selfOrder) cartDraft.agree(order);
 
     // The number this order came from, kept on it: an agent with his own
     // portal login is punched on that login (dealerPortal.punchIdentity).

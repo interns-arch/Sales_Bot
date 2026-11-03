@@ -584,7 +584,7 @@ const placeOrder = tool(
         return JSON.stringify({ placed: false, portalNotAnswering: r.still, formSays: orders.WAIT_TEXT(r.still), note: 'Nothing was punched and no draft was made. Send formSays (in their language if they do not write Hinglish); the full cart comes to this chat by itself once the portal answers.' });
       }
     }
-    if (answer !== 'yes' || !cartDraft.seen(c.chatId, order)) {
+    if (!cartDraft.agreed(order) && (answer !== 'yes' || !cartDraft.seen(c.chatId, order))) {
       const by = (require('../../core/staffDirectory').whoIsSync(c.phone) || {}).name || null;
       const d = await cartDraft.send(c.bot, c.chatId, order, { customer, by });
       if (d.empty && (await cartDraft.offerAdvance(c.bot, c.chatId, order)))
@@ -598,6 +598,7 @@ const placeOrder = tool(
         note: 'NOTHING is punched yet — this is only the draft. Send formSays exactly. Their "haan" → place_order answer "yes" (punches and confirms); "nahi" → place_order answer "no"; "cancel" → answer "cancel".',
       });
     }
+    cartDraft.agree(order);
     const out = JSON.parse(await cart.confirmOrder.invoke({}, { configurable: { ...c, customer, staffPlace: true } }));
     if (out.placed) cartDraft.clear(c.chatId);
     // The parts it could not punch are offered as an advance order on the

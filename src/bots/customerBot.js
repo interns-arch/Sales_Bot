@@ -2646,7 +2646,7 @@ Order place karun?`);
         // chat line - and the "ok" at 14:23, answering THOSE, punched all ten
         // lines as SO 687. Once the bot has said anything else since asking, a
         // yes is answered by showing the list and asking again.
-        if (order.confirmAskedAt && !cartDraft.shown(m.chatId, order)) {
+        if (order.confirmAskedAt && !cartDraft.agreed(order) && !cartDraft.shown(m.chatId, order)) {
           const askedAt = Date.parse(order.confirmAskedAt);
           const since = conversation
             .turns(m.chatId)
@@ -2801,7 +2801,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         // DRAFT SO FIRST (founder, 17 Oct; core/cartDraft): the yes to the cart
         // brings the draft SO PDF, nothing punched; the "haan" to that same
         // draft is what punches and confirms it.
-        if (!cartDraft.seen(m.chatId, order)) {
+        if (!cartDraft.agreed(order) && !cartDraft.seen(m.chatId, order)) {
           const forDraft = salesOrder.activeCustomer(m.chatId);
           const d = await cartDraft.send(this, m.chatId, order, { customer: forDraft || order.portalCustomer, by: forDraft ? customerCreate.agentName(m.from) || null : null });
           if (d.empty && (await cartDraft.offerAdvance(this, m.chatId, order))) return reply(cartDraft.TEXT.advanceAsked);
@@ -2810,6 +2810,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
           store.save();
           return asked;
         }
+        cartDraft.agree(order);
         try {
           const result = await orders.confirm(order);
 
@@ -8953,8 +8954,12 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       if (order.chatId && order.chatId !== custChat) {
         const at = lang.for(order.chatId);
         const msg = at(
-          `✅ ${req.customer} has paid — balance settled. ${order.id} ${went ? 'has gone on (' + went.en + ')' : 'can go ahead now'}.`,
-          `✅ ${req.customer} ne pay kar diya — balance settle ho gaya. ${order.id} ${went ? 'aage badh gaya (' + went.hi + ')' : 'ab aage ja sakta hai'}.`,
+          went && went.notPlaced
+            ? `✅ ${req.customer} has paid — balance settled. ${went.en}`
+            : `✅ ${req.customer} has paid — balance settled. ${order.id} ${went ? 'has gone on (' + went.en + ')' : 'can go ahead now'}.`,
+          went && went.notPlaced
+            ? `✅ ${req.customer} ne pay kar diya — balance settle ho gaya. ${went.hi}`
+            : `✅ ${req.customer} ne pay kar diya — balance settle ho gaya. ${order.id} ${went ? 'aage badh gaya (' + went.hi + ')' : 'ab aage ja sakta hai'}.`,
         );
         try {
           const id = await this.transport.sendToChat(order.chatId, msg);
@@ -8968,6 +8973,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     await tell(
       ct(`✅ ${paid ? paid + ' received. ' : ''}Your balance is settled. Thank you!${next ? ' ' + next.en : ''}`, `✅ ${paid ? paid + ' mil gaya. ' : ''}Aapka balance settle ho gaya. Shukriya!${next ? ' ' + next.hi : ''}`),
     );
+    if (next && next.notPlaced) return reply(t(`Settled — ${req.customer}. ${order.id} was NOT placed: the Dealer Portal did not take it.`, `Settle ho gaya — ${req.customer}. ${order.id} place NAHI hua: Dealer Portal ne nahi liya.`));
     return reply(t(`Settled — ${req.customer}.${order ? ' Their order ' + order.id + ' has gone on.' : ''}`, `Settle ho gaya — ${req.customer}.${order ? ' Unka order ' + order.id + ' aage bhej diya.' : ''}`));
   }
 
@@ -9144,6 +9150,31 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       res = await orders.confirm(order, { released: true });
     } catch (e) {
       store.log(this.key, `${order.id}: placing after the payment failed: ${String((e && e.message) || e).slice(0, 100)}`);
+      // THEY ALREADY AGREED (core/cartDraft): never "reply OK" a second time. The
+      // portal down: it waits in the queue and goes in by itself. The portal said no:
+      // loss billing the loss way, anything else to the team.
+      if (config.dealerPortal.selfConfirm) {
+        if (e && e.portalDown) {
+          require('../core/portalQueue').add({ kind: 'orderPunch', key: 'order:' + order.id, chatId: order.chatId, label: order.id, data: { orderId: order.id } });
+          order.status = 'queued';
+          order.queuedAt = new Date().toISOString();
+          store.save();
+          return { en: `Your order ${order.id} is saved and goes in by itself; the order number comes here.`, hi: `Aapka order ${order.id} save hai, apne aap place ho jayega; order number yahin aayega.` };
+        }
+        if (e && e.code === 'LOSS_BILLING_DETECTED') {
+          const loss = require('../core/lossPortal').lossFromRefusal(order, e);
+          if (loss) order.lossDetail = { lines: loss.lines.map(({ raw, ...x }) => x), total: loss.total };
+          const lp = await require('../core/lossPortal').submit(this, order, { loss, refusal: e }).catch(() => ({ sent: false }));
+          if (lp.sent) return { en: `Your order ${order.id} goes through one final check now — you get the order number as soon as it is placed.`, hi: `Aapka order ${order.id} ab ek final check se guzar raha hai — place hote hi order number mil jayega.` };
+        }
+        const why = require('../core/portalWhy').portalWhy(e);
+        order.punchRefused = { at: new Date().toISOString(), why: 'portal: ' + why.en, by: 'after the payment' };
+        order.status = salesOrder.isSalesPerson(placer) || orders.findDraft(order.chatId) ? 'parked' : 'draft';
+        store.save();
+        const who = (order.portalCustomer && order.portalCustomer.name) || '';
+        await this.toApprovers(`⚠️ ${order.id}${who ? ' — ' + who : ''}: paid, but the Dealer Portal did not take the order — ${why.en}. Nothing is placed; please see to it.`, { ref: order.id }).catch(() => {});
+        return { notPlaced: true, en: `Your order ${order.id} could not be placed just now; our team is on it and will get back to you.`, hi: `Aapka order ${order.id} abhi place nahi ho paya; hamari team dekh rahi hai aur aapse baat karegi.` };
+      }
       const sent = await this.requestOrderApproval(order, byAgent);
       return sent ? (config.dealerPortal.selfConfirm ? { en: `Your order ${order.id} is sent to you above — reply OK to punch it.`, hi: `Aapka order ${order.id} upar bheja hai — OK likhiye, punch ho jayega.` } : { en: `Your order ${order.id} has gone for approval.`, hi: `Aapka order ${order.id} approval ke liye bhej diya hai.` }) : null;
     }

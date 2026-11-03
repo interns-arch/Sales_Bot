@@ -23,6 +23,7 @@ const config = require('../config');
 const store = require('../store');
 
 const EVERY_MS = 10 * 60 * 1000;
+const TOO_OLD_MS = 48 * 60 * 60 * 1000;
 let timer = null;
 
 const money = (v) => 'Rs.' + Math.round(Number(v) || 0).toLocaleString('en-IN');
@@ -356,6 +357,10 @@ async function poll(bot) {
       moved++;
       continue;
     }
+    // AN OLD REQUEST IS LEFT ALONE (founder, 3 Nov: "don't order older order"; live, ORD-1309
+    // of 20 Oct still tried to punch its other parts every 10 minutes): nothing punched,
+    // nobody messaged. Whoever wants it orders it afresh.
+    if (Date.now() - (order.lossPortal.at || 0) > TOO_OLD_MS) continue;
     if (st.status === 'APPROVED') {
       // APPROVED: THE PORTAL CREATES THE ORDER ("Approve & Create Order", from
       // the request's order_payload). The bot finds it — a punch of its own is

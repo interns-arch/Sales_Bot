@@ -13323,6 +13323,8 @@ async function main() {
     const again183 = sent183[1] || { lines: [{}] };
     check('no vendor picked: sent again, in the screen\'s own words', sent183.length === 2 && ok183.primary_order.order_id === 183 && again183.source_branch_dealer_id === undefined && again183.external_order_reference === undefined && again183.lines[0].price === undefined && again183.lines[0].tat_days === undefined && again183.order_type === 'advance_order' && again183.lines[0].part_no === '71711M50S105PK' && again183.lines[0].shortfall === 1 && again183.selected_buyer_id === 335, JSON.stringify(again183));
     check('...the first try keeps our price and days', sent183[0].lines[0].price === 1870 && sent183[0].lines[0].tat_days === 7);
+    const why183 = require('../src/core/portalWhy').portalWhy('Dealer Portal POST /purchase-orders/confirm?mode=price -> HTTP 400 {"detail":"No dealer allocations received"}');
+    check('the refusal is said as it is: no talk of a vendor', /allocate/.test(why183.en) && /allocation/.test(why183.hi) && !/vendor/i.test(why183.en + why183.hi), JSON.stringify(why183));
     let tries183 = 0;
     const failed183 = await p183._postAdvance(async () => {
       tries183++;

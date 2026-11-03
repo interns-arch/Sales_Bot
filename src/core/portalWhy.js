@@ -8,7 +8,9 @@
 
 // Known refusals first: what it means and what to do about it.
 const KNOWN = [
-  [/No dealer allocations/i, 'the portal would not book these parts without a vendor attached to them', 'portal bina vendor ke in parts ko book nahi kar raha'],
+  // Never "no vendor" (founder, 3 Nov: a vendor is not compulsory on the portal; its own
+  // screen books the same part without choosing one).
+  [/No dealer allocations/i, 'the portal did not allocate these parts', 'portal ne in parts ka allocation nahi banaya'],
   [/LOSS_BILLING|Loss Billing/i, 'the price is below our cost (loss billing) — it needs the loss approval on the portal', 'rate hamari cost se kam hai (loss billing) — portal pe loss approval chahiye'],
   [/dealer mapping is ambiguous/i, "this customer's account is linked twice on the portal — the portal team has to fix the mapping", 'is customer ka account portal pe do baar juda hai — portal team ko mapping theek karni hogi'],
   [/credit control/i, 'this customer is on credit control (credit limit or overdue bills)', 'customer credit control pe hai (credit limit ya overdue)'],

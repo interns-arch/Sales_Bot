@@ -13184,6 +13184,27 @@ async function main() {
       fam._reset();
     }
   }
+  // [180] Founder, 3 Nov: a customer hears the department, never our people's names.
+  console.log('\n[180] a customer never reads our people\'s names');
+  {
+    const names180 = require('../src/core/teamNames');
+    names180._reset();
+    const d180 = names180.toDepartments;
+    check('Prateek Sir: Management', d180('Ye 2 part Prateek Sir se confirm kar raha hoon') === 'Ye 2 part Management se confirm kar raha hoon');
+    check('...in a fixed text too', d180('⏳ 4 with Prateek Sir') === '⏳ 4 with Management');
+    check('...with no title before se', d180('Prateek se confirm karke') === 'Management se confirm karke');
+    check('Arun Sir: Management', d180('Arun Sir ko approval ke liye bhej diya') === 'Management ko approval ke liye bhej diya');
+    check('the accountant: Finance', d180('Anurag ji ko payment bhej di') === 'Finance ko payment bhej di');
+    check("the bot's own name stays", d180('Namaste ji, Main Prateek, Cartrends se.') === 'Namaste ji, Main Prateek, Cartrends se.');
+    check('a shop stays', d180('Prateek Motors ka order') === 'Prateek Motors ka order');
+    check('someone greeted by name stays', d180('Namaste Arun ji, boliye') === 'Namaste Arun ji, boliye');
+    check('spoken to: the name goes', d180('Arun ji, cart abhi khali hai.') === 'Cart abhi khali hai.' && d180('Kitne piece chahiye, Arun ji?') === 'Kitne piece chahiye?');
+    check('our own keep the names: the approver', names180.forReader('Prateek Sir', '919999492550') === 'Prateek Sir');
+    check('...our own groups', names180.forReader('Prateek Sir', 'wag-' + config.internalGroups[0] + '@whapi') === 'Prateek Sir');
+    check('a customer does not', names180.forReader('Prateek Sir', '919000018001') === 'Management');
+    check("...nor a customer's group", names180.forReader('Prateek Sir', 'wag-120363000000180@whapi') === 'Management');
+    names180._reset();
+  }
   // [179] A number that is an agent's is never a customer (founder, 2 Nov, Samrat group).
   console.log('\n[179] a customer on an agent number is ignored');
   {

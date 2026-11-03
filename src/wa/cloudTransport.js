@@ -16,6 +16,8 @@ const pyMirror = require('./pyMirror');
 const pyTrace = require('./pyTrace');
 // Every outgoing word passes through this: no backend code reaches a person (core/safeText).
 const { clean } = require('../core/safeText');
+// And a customer never reads our people's names: their department (core/teamNames).
+const forReader = (text, to) => require('../core/teamNames').forReader(text, to);
 
 const GRAPH = 'https://graph.facebook.com/v23.0';
 
@@ -150,7 +152,7 @@ class CloudTransport {
   // answers by REPLYING to our question rather than typing "E7 <part>", and the
   // only thing tying that reply to the question is this id.
   async sendText(number, text) {
-    text = clean(text);
+    text = forReader(clean(text), number);
     // A SensiBot group chat (integrations/sensibot): posted there instead.
     // A Whapi group chat (integrations/whapi) — before SensiBot, which knows the same group ids.
     const wag = require('../integrations/whapi').groupOf(number);
@@ -196,7 +198,7 @@ class CloudTransport {
   // buttons; four to ten go as a list (one "Choose" button opening the rows).
   // choices: [{ id, title, description? }] — the id comes back as the body.
   async sendChoices(number, text, choices, { button = 'Choose' } = {}) {
-    text = clean(text);
+    text = forReader(clean(text), number);
     // A SensiBot group chat (integrations/sensibot): posted there instead.
     // A Whapi group chat (integrations/whapi) — before SensiBot, which knows the same group ids.
     const wag = require('../integrations/whapi').groupOf(number);
@@ -259,7 +261,7 @@ class CloudTransport {
   // the customer sent a spreadsheet and can only check our answer against
   // theirs in the same form.
   async sendDocument(chatId, buffer, filename, mime, caption) {
-    caption = clean(caption);
+    caption = forReader(clean(caption), chatId);
     // A SensiBot group chat (integrations/sensibot): posted there instead.
     // A Whapi group chat (integrations/whapi) — before SensiBot, which knows the same group ids.
     // THE FILE ITSELF, in a Whapi group (founder, 28 Oct: "in group bot send
@@ -312,7 +314,7 @@ class CloudTransport {
   }
 
   async sendMedia(chatId, buffer, mime, caption, kind) {
-    caption = clean(caption);
+    caption = forReader(clean(caption), chatId);
     // A SensiBot group chat (integrations/sensibot): posted there instead.
     // A Whapi group chat (integrations/whapi) — before SensiBot, which knows the same group ids.
     const wag = require('../integrations/whapi').groupOf(chatId);
@@ -373,7 +375,7 @@ class CloudTransport {
 
   // chatId may be a 1:1 number or a group id — route accordingly.
   async sendToChat(chatId, text) {
-    text = clean(text);
+    text = forReader(clean(text), chatId);
     // A SensiBot group chat (integrations/sensibot): posted there instead.
     // A Whapi group chat (integrations/whapi) — before SensiBot, which knows the same group ids.
     const wag = require('../integrations/whapi').groupOf(chatId);

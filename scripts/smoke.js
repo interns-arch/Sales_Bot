@@ -13221,6 +13221,44 @@ async function main() {
       fam._reset();
     }
   }
+  // [184] Founder, 3 Nov, Future Force: "Q" means "kyu": asked back, not a customer's name.
+  console.log('\n[184] a short reply to "which customer?"');
+  {
+    const gp184 = require('../src/core/groupPayment');
+    const was184 = { op: customer.isOperator, find: customer.findPayerForAgent, read: gp184.readAnswer };
+    const chat184 = 'wag-120363000000184000@whapi';
+    const from184 = '919000018400';
+    const options184 = [{ id: 1, name: 'Shri Shyam Motor' }, { id: 2, name: 'New Shri Shyam Motors' }];
+    const m184 = (body) => ({ from: from184, chatId: chat184, chatName: 'Group 184', isGroup: true, whapiGroup: '120363000000184000', profileName: 'Agent', id: 'q184-' + Math.random(), contextId: null, body, buttonId: null, hasMedia: false, mediaType: 'text', fileName: '', location: null, sentAt: Date.now() });
+    const key184 = gp184.keyOf(chat184, from184);
+    let searched184 = [];
+    try {
+      customer.isOperator = () => true;
+      customer.findPayerForAgent = async (t) => (searched184.push(t), { options: [{ id: 3, name: 'Unique Automobiles' }] });
+      gp184.hold(key184, { from: from184, at: Date.now(), askedAt: Date.now(), ocr: { kind: 'cash', amount: 1350 }, options: options184, words: 'Shri shyam motor' });
+      customer.transport.outbox.length = 0;
+      check('no model: too short is no name', (await gp184.readAnswer('Q', {})) === 'other' && (await gp184.readAnswer('New Shyam', {})) === 'customer');
+      for (const short of ['Q', 'Q 1', 'ab']) await customer.groupPaymentPhoto(m184(short));
+      const h184 = gp184.get(key184);
+      check('not an answer: no search, no new list, and what was asked stands', searched184.length === 0 && customer.transport.outbox.length === 0 && h184 && h184.options[1].name === 'New Shri Shyam Motors', JSON.stringify({ searched184, out: customer.transport.outbox.map((x) => x.text) }));
+      gp184.readAnswer = async () => 'asking';
+      const was184At = (h184.askedAt = Date.now() - 60000);
+      await customer.groupPaymentPhoto(m184('Q'));
+      const said184 = customer.transport.outbox.map((x) => x.text || '').join(' | ');
+      check('"Q" read as "why": told why, the same customers asked again, nothing searched', /isliye poochh raha hoon/.test(said184) && /New Shri Shyam Motors/.test(said184) && /Number bhejiye/.test(said184) && !/Unique/.test(said184) && searched184.length === 0 && gp184.get(key184).askedAt > was184At, said184);
+      gp184.readAnswer = was184.read;
+      await customer.groupPaymentPhoto(m184('2'));
+      check('...their number then chooses', !gp184.get(key184), JSON.stringify(gp184.get(key184)));
+      gp184.hold(key184, { from: from184, at: Date.now(), askedAt: Date.now(), ocr: { kind: 'cash', amount: 1350 }, options: options184, words: 'Shri shyam motor' });
+      await customer.groupPaymentPhoto(m184('New Shri Shyam Motors'));
+      check('...a name is still read', searched184[0] === 'New Shri Shyam Motors', JSON.stringify(searched184));
+    } finally {
+      customer.isOperator = was184.op;
+      customer.findPayerForAgent = was184.find;
+      gp184.readAnswer = was184.read;
+      gp184.drop(key184);
+    }
+  }
   // [183] Founder, 3 Nov, M/S Car Place: an advance order as the portal's own screen sends it.
   console.log('\n[183] an advance order as the portal screen sends it');
   {

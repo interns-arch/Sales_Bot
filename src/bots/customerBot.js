@@ -8376,6 +8376,21 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     }
     // "ok", "haan" is talk, not a customer's name.
     if ((gp.YES.test(text) || gp.NO.test(text)) && text.split(/\s+/).length <= 3) return false;
+    // A short reply may not be a name (founder, 3 Nov, Future Force: Nirmal's "Q" means "kyu";
+    // it was searched as a name, and five customers with a Q in theirs were offered). Asking
+    // back: told why, asked again, and the wait starts over. Anything else: what they were
+    // asked stands.
+    const kind = text.split(/\s+/).length <= 2 ? await gp.readAnswer(text, h) : 'customer';
+    if (kind === 'other') return false;
+    if (kind === 'asking') {
+      heard();
+      m._paymentHandled = true;
+      h.askedAt = Date.now();
+      gp.persist();
+      await say(gp.whyText(h), h.photoId);
+      if (h.options) this.armGroupPayment(m, say, gp.timing.confirmMs, true);
+      return true;
+    }
     heard();
     m._paymentHandled = true;
     if (gp.CANCEL.test(text)) {

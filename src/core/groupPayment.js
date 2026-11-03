@@ -227,6 +227,35 @@ function photoLine(ocr) {
   return [kind + (ocr.amount != null ? ' ' + rs(ocr.amount) : ''), ocr.number ? (ocr.kind === 'cheque' ? 'cheque no. ' : 'ref ') + ocr.number : null, ocr.bank].filter(Boolean).join(' · ');
 }
 
+// A SHORT REPLY TO "WHICH CUSTOMER?": A NAME, OR ASKING BACK? (founder, 3 Nov, Future Force:
+// Nirmal's "Q" means "kyu", and it was searched as a name: "here Q means why so bot
+// understand this".) Read by the model, with what the words were taught to mean (core/learning).
+// -> 'customer' | 'asking' | 'other'. No model: only what is long enough to be a name.
+async function readAnswer(text, h) {
+  const said = String(text || '').trim();
+  const fallback = said.replace(/\s/g, '').length < 3 ? 'other' : 'customer';
+  const ai = require('./ai');
+  if (!ai.modelAvailable() && !ai._stubbed()) return fallback;
+  try {
+    const r = await ai._model(
+      'A car-parts shop\'s bot asked a sales agent in a WhatsApp group which customer a payment belongs to. The agent replied. Return ONLY JSON {"kind":"customer"|"asking"|"other"}. customer: the reply names a customer or gives their number. asking: the agent is asking back, why they are being asked or what this is ("kyu", "why", "?"). other: anything else, such as talk to someone else. Agents write Hinglish and short forms; "learned" says what some of their words mean.',
+      JSON.stringify({ reply: said.slice(0, 200), learned: require('./learning').wordsIn(said), botAsked: confirmText(h && h.ocr, (h && h.options) || []).slice(0, 300) }),
+      { timeoutMs: 8000 },
+    );
+    if (r && ['customer', 'asking', 'other'].includes(r.kind)) return r.kind;
+  } catch (_) {
+    /* below */
+  }
+  return fallback;
+}
+
+// Why they were asked, and the question again.
+const whyText = (h) => {
+  const options = (h && h.options) || [];
+  const why = `Ye ${h && h.ocr && h.ocr.kind === 'cash' ? 'cash' : 'payment'} collection group ko jayega, aur sahi customer ke account mein chadhna chahiye, isliye poochh raha hoon.`;
+  return options.length ? `${why}\n\n${confirmText(h.ocr, options)}` : `${why} Customer ka naam ya mobile number bhejiye.`;
+};
+
 const askText = (ocr) => `🧾 Payment photo mil gayi${photoLine(ocr) ? ' (' + photoLine(ocr) + ')' : ''}. Ye kis customer ka hai? Customer ka naam ya mobile number bhejiye.`;
 const sentText = (customer, info, ocr, reqId) =>
   [
@@ -238,4 +267,4 @@ const sentText = (customer, info, ocr, reqId) =>
     .join('\n');
 const receivedText = () => '✅ Payment ka screenshot mil gaya. Accounts team check karke confirm kar degi — shukriya!';
 
-module.exports = { sameName, isYesReaction, closeNames, searchWord, mentionsCash, readCashNote, takeSaved, persist, keyOf, matchForAgent, confirmText, timing, customerOfAgent, get, hold, drop, firstTime, forget, isAnswer, askText, sentText, receivedText, photoLine, YES, NO, CANCEL, ANSWER_MS };
+module.exports = { readAnswer, whyText, sameName, isYesReaction, closeNames, searchWord, mentionsCash, readCashNote, takeSaved, persist, keyOf, matchForAgent, confirmText, timing, customerOfAgent, get, hold, drop, firstTime, forget, isAnswer, askText, sentText, receivedText, photoLine, YES, NO, CANCEL, ANSWER_MS };

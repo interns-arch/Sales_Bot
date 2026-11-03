@@ -904,5 +904,49 @@ const paymentDone = tool(
   },
 );
 
+// "Payment details bhejiye", "bank account details", "QR do" (founder, 3 Nov, KGN
+// Radiators: the group asked twice and was told the Sales Team would share it): the
+// company's QR and the photo of our bank details, into this chat. Never the balance — that is my_account's.
+const sendPaymentQr = tool(
+  async (_, config) => {
+    const ctx = contextFrom(config);
+    const bot = config && config.configurable && config.configurable.bot;
+    if (!ctx.chatId || !bot || !bot.transport || !bot.transport.sendImage) return JSON.stringify({ error: 'the QR cannot be sent in this chat', askAPerson: true });
+    const payments = require('../../core/payments');
+    const q = await payments.qr(0).catch(() => null);
+    if (!q) return JSON.stringify({ error: 'the QR is not available right now', askAPerson: true });
+    const t = require('../../core/lang').for(ctx.chatId);
+    const caption = t('Cartrends payment QR. Please scan to pay and send the payment screenshot here. Thank you', 'Cartrends payment QR. Kripya scan karke pay kijiye aur payment ka screenshot yahin bhej dijiye. Dhanyavaad');
+    let id = null;
+    try {
+      id = await bot.transport.sendImage(ctx.chatId, q.buffer, q.mime, caption);
+    } catch (e) {
+      store.log('agent', `${ctx.chatId}: payment QR not sent: ${String((e && e.message) || e).slice(0, 80)}`);
+    }
+    if (!id) return JSON.stringify({ error: 'the QR could not be sent', askAPerson: true });
+    if (bot.recordOutgoing) bot.recordOutgoing(ctx.chatId, id, caption);
+    // The bank details photo beside it; the QR has gone even if this does not.
+    const bank = payments.bankPhoto();
+    let bankSent = false;
+    if (bank) {
+      const words = t('Cartrend Auto Parts Private Limited: bank account details', 'Cartrend Auto Parts Private Limited: bank account details');
+      try {
+        const bankId = await bot.transport.sendImage(ctx.chatId, bank.buffer, bank.mime, words);
+        if (bankId && bot.recordOutgoing) bot.recordOutgoing(ctx.chatId, bankId, words);
+        bankSent = !!bankId;
+      } catch (e) {
+        store.log('agent', `${ctx.chatId}: bank details photo not sent: ${String((e && e.message) || e).slice(0, 80)}`);
+      }
+    }
+    return JSON.stringify({ qrSent: true, bankDetailsSent: bankSent, note: bankSent ? 'The QR and the photo with our bank account details are in the chat: say so in one short line.' : 'The QR is in the chat with its caption: say so in one short line. If they asked for an account number, say this QR is how to pay.' });
+  },
+  {
+    name: 'send_payment_qr',
+    description:
+      'Send our company payment QR and the photo of our bank account details into this chat. Call it whenever they ask how to pay or for payment details, bank details, account details, UPI or a QR. It answers those questions: do not call ask_a_person or answer_business_question for them.',
+    schema: z.object({}),
+  },
+);
+
 module.exports = {
-  cartStateOf: cartState, _doubtsAbout: doubtsAbout, _finishLate: finishLate, _askEta: askEta, showCart, addToOrder, changeQuantity, removeFromOrder, confirmOrder, cancelOrder, paymentDone };
+  cartStateOf: cartState, _doubtsAbout: doubtsAbout, _finishLate: finishLate, _askEta: askEta, showCart, addToOrder, changeQuantity, removeFromOrder, confirmOrder, cancelOrder, paymentDone, sendPaymentQr };

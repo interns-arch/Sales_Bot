@@ -483,6 +483,8 @@ const config = {
     upiId: (process.env.PAYMENT_UPI_ID || '').trim(),
     upiName: (process.env.PAYMENT_UPI_NAME || 'Cartrends').trim(),
     qrImage: (process.env.PAYMENT_QR_IMAGE || '').trim(),
+    // The cheque-leaf photo with our account number and IFSC, sent with the QR (founder, 3 Nov).
+    bankImage: (process.env.PAYMENT_BANK_IMAGE ?? 'payment-bank.jpg').trim(),
     // Below this, a balance counts as settled.
     settledBelow: Number(process.env.PAYMENT_SETTLED_BELOW || 1),
     // ORDER ON CREDIT WHILE THERE IS ROOM (founder, 7 Oct): an amount due does

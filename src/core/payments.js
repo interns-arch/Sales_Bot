@@ -126,7 +126,7 @@ async function qr(amount, note) {
     const url =
       'upi://pay?pa=' + encodeURIComponent(p.upiId) +
       '&pn=' + encodeURIComponent(p.upiName || 'Cartrends') +
-      '&am=' + encodeURIComponent(round2(amount).toFixed(2)) +
+      (amount > 0 ? '&am=' + encodeURIComponent(round2(amount).toFixed(2)) : '') +
       '&cu=INR' +
       (note ? '&tn=' + encodeURIComponent(String(note).slice(0, 60)) : '');
     const buffer = await require('qrcode').toBuffer(url, { type: 'png', width: 512, margin: 2 });
@@ -147,6 +147,20 @@ async function qr(amount, note) {
 }
 
 // What the accountant reads.
+// The photo of our bank details. -> { buffer, mime } or null when there is none.
+function bankPhoto() {
+  const name = config.payments.bankImage;
+  if (!name) return null;
+  try {
+    const path = require('path');
+    const file = path.isAbsolute(name) ? name : path.join(config.sharedDir, name);
+    return { buffer: require('fs').readFileSync(file), mime: /.png$/i.test(file) ? 'image/png' : 'image/jpeg' };
+  } catch (e) {
+    store.log('payments', 'bank details photo not readable: ' + String((e && e.message) || e).slice(0, 80));
+    return null;
+  }
+}
+
 function accountantText(req, claim) {
   return [
     `*Payment check* — ${req.id}`,
@@ -324,4 +338,4 @@ function roomText(room, t, due = null) {
   return '';
 }
 
-module.exports = { leftAfter, afterWords, forBuyer, creditRoom, roomText, dueOf, settled, breakdown, open, forChat, find, save, qr, accountantText, screenshotText, ocrLine, isPaymentShot, readDecision, isAccountant, accountantName, money, requests };
+module.exports = { leftAfter, afterWords, forBuyer, creditRoom, roomText, dueOf, settled, breakdown, open, forChat, find, save, qr, bankPhoto, accountantText, screenshotText, ocrLine, isPaymentShot, readDecision, isAccountant, accountantName, money, requests };

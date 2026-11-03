@@ -61,6 +61,7 @@ const TOOLS = [
   cart.removeFromOrder,
   cart.confirmOrder,
   cart.paymentDone,
+  cart.sendPaymentQr,
   cart.cancelOrder,
   knowledge.answerBusinessQuestion,
   knowledge.answerGeneralChat,

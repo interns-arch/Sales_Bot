@@ -188,10 +188,37 @@ const addToOrder = tool(
       for (const h of held) byAsked.set(h.asked, h.parts);
       store.log('staff-tools', `${c.chatId}: add_to_order held back ${held.map((h) => h.partNo).join(', ')} — several parts were found for it, not yet shown`);
       const added = go.length ? JSON.parse(await baseAdd.invoke({ ...rest, items: go }, config)) : { added: false };
+      // The options themselves, in this answer: their names and stock (core/partOptions).
+      const partOptions = require('../../core/partOptions');
+      const allParts = [...new Set([...byAsked.values()].flat())];
+      const read = await require('../../core/availability').resolve(allParts.map((p) => ({ item: p, qty: 1 })), { ...customer, packVariants: true }).catch(() => null);
+      const home185 = Number((customer && customer.branchId) || require('../../config').dealerPortal.sourceBranchDealerId) || null;
+      await Promise.all(
+        (read || []).map(async (l) => {
+          const res = await require('../../integrations/dealerPortal').searchByName(l.partNo || l.item, 3).catch(() => null);
+          const row = ((res && res.top) || []).find((r) => String(r.partNo).toUpperCase() === String(l.partNo || l.item).toUpperCase());
+          if (!row) return;
+          const dealers = row.dealers || [];
+          l.stockTotal = dealers.filter((d) => Number(d.dealerId) === home185).reduce((s, d) => s + (Number(d.qty) || 0), 0);
+          l.otherBranches = dealers.filter((d) => Number(d.dealerId) !== home185 && Number(d.qty) > 0).map((d) => ({ name: require('../../core/partCard').placeName(d.name), qty: Number(d.qty), tatDays: null }));
+        }),
+      );
+      const options = read ? partOptions.heldText([...byAsked], read, require('../../core/lang').for(c.chatId)) : null;
+      if (options) partOptions.markShown(c.chatId, allParts);
+      const wantedQty = new Map(held.map((h) => [h.asked, ((rest.items || []).find((i) => i.partNumber === h.partNo) || {}).qty]));
       return JSON.stringify({
         ...added,
         notAdded: [...byAsked].map(([asked, parts]) => ({ asked, options: parts })),
-        notAddedStep: `NOT added: ${[...byAsked.keys()].map((a) => `"${a}"`).join(', ')} — the search found several parts (or only a near one) for ${byAsked.size === 1 ? 'it' : 'each'}. For each, part_details with its options and options: true, and paste its numbered list; they choose by serial number. Never pick one for them.`,
+        ...(options
+          ? {
+              show: [added.show, options.text].filter(Boolean).join('\n\n'),
+              showRule: 'Reply by pasting "show" exactly as it is — every line, nothing reworded, dropped or added.',
+              chooseFrom: options.chooseFrom.map((x) => ({ ...x, qty: wantedQty.get(x.asked) || null })),
+              notAddedStep: 'These are NOT in the cart. Their answer ("1a 2b") -> add_to_order those parts, each at its qty. "Available wala" / "jo stock mein hai": for each line with exactly one option inStock, add that one; for a line with several in stock, ask which, and for a line with none in stock, say so. Never pick otherwise.',
+            }
+          : {
+              notAddedStep: `NOT added: ${[...byAsked.keys()].map((a) => `"${a}"`).join(', ')} — the search found several parts (or only a near one) for ${byAsked.size === 1 ? 'it' : 'each'}. For each, part_details with its options and options: true, and paste its numbered list; they choose by serial number. Never pick one for them.`,
+            }),
       });
     }
     return baseAdd.invoke(rest, config);

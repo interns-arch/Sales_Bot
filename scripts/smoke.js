@@ -13221,6 +13221,50 @@ async function main() {
       fam._reset();
     }
   }
+  // [185] Founder, 3 Nov, Shubham Maurya's wipers: several parts fit: all shown, with stock and name.
+  console.log('\n[185] every option shown with its stock and name');
+  {
+    const po185 = require('../src/core/partOptions');
+    const lines185 = [
+      { partNo: 'CTWIPER24INCH', partName: 'Wiper Blade 24 INCH', available: 0, source: 'unavailable', mrp: 799 },
+      { partNo: 'CTWBSI26P-24INCH', partName: 'Wiper Blade | 24 Inches', available: 6, source: 'portal', mrp: 799 },
+      { partNo: 'CTWBSI26P-16 Inch', partName: 'Wiper Blade | 16 Inches', available: 3, source: 'portal', mrp: 399 },
+      { partNo: 'CTWIPER16INCH', partName: 'Wiper Blade 16 INCH', available: 2, source: 'portal', mrp: 399 },
+    ];
+    const r185 = po185.heldText([['wiper 24', ['CTWIPER24INCH', 'CTWBSI26P-24INCH']], ['wiper 16', ['CTWIPER16INCH', 'CTWBSI26P-16 Inch']]], lines185, (en) => en);
+    check('all of them, each with its name and stock', /CTWIPER24INCH/.test(r185.text) && /Wiper Blade 24 INCH/.test(r185.text) && /Not available/.test(r185.text) && /CTWBSI26P-24INCH/.test(r185.text) && /In stock \(6\)/.test(r185.text) && /In stock \(3\)/.test(r185.text), r185.text);
+    check('...what is in stock comes first, marked to answer', r185.chooseFrom[0].options[0].partNo === 'CTWBSI26P-24INCH' && r185.chooseFrom[0].options[0].mark === '1a' && r185.chooseFrom[0].options[0].inStock === true && r185.chooseFrom[0].options[1].inStock === false && r185.chooseFrom[1].options[1].mark === '2b', JSON.stringify(r185.chooseFrom));
+    const whole185 = po185.heldText([['y', ['CTWIPER24INCH', 'CTWIPER16INCH']]], [{ partNo: 'CTWIPER24INCH', available: 0, stockTotal: 0, otherBranches: [{ name: 'CT_CC', qty: 4 }] }, { partNo: 'CTWIPER16INCH', available: 1, stockTotal: 9 }], (en) => en);
+    check('...the whole count, not the one piece checked, and other branches', /In stock \(9\)/.test(whole185.text) && /CT_CC 4/.test(whole185.text) && whole185.chooseFrom[0].options[0].partNo === 'CTWIPER16INCH', whole185.text);
+    check('...a part the portal did not answer for is still listed, as not available', /GHOST185/.test(po185.heldText([['x', ['GHOST185', 'CTWIPER16INCH']]], lines185, (en) => en).text));
+    check('...and it is one message', require('../src/bots/customerBot')._bubbles(r185.text).length === 1, JSON.stringify(require('../src/bots/customerBot')._bubbles(r185.text)));
+    // Through add_to_order, as Shubham's list went.
+    const portal185 = require('../src/integrations/dealerPortal');
+    const so185 = require('../src/core/salesOrder');
+    const was185 = so185.activeCustomer;
+    const chat185 = 'sim-919000018500';
+    try {
+      portal185.setMockStock([
+        { part_no: 'CTWIPER24INCH', name: 'Wiper Blade 24 INCH', quantity: 0, price: 799, mrp: 799, vendor: 'K' },
+        { part_no: 'CTWBSI26P-24INCH', name: 'Wiper Blade | 24 Inches', quantity: 6, price: 187, mrp: 799, vendor: 'K' },
+        { part_no: 'SERVO185', name: 'Car Engine Oil', quantity: 8, price: 1260, mrp: 1824, vendor: 'K' },
+      ]);
+      so185.activeCustomer = () => ({ buyerId: 18500, accountId: 18500, name: 'Sample 185', found: true });
+      po185.markChoice(chat185, 'Cartrend wiper blade 24 inch', ['CTWIPER24INCH', 'CTWBSI26P-24INCH']);
+      const add185 = require('../src/agent/tools/staffOrders').TOOLS.find((x) => x.name === 'add_to_order');
+      const cfg185 = (body) => ({ configurable: { chatId: chat185, phone: '919000018500', bot: customer, message: { body, receivedAt: Date.now() } } });
+      const a185 = JSON.parse(await add185.invoke({ items: [{ partNumber: 'SERVO185', qty: 8 }, { partNumber: 'CTWIPER24INCH', qty: 2 }], forThisCustomer: true }, cfg185('Ecstar 8pcs cartrend wiper 24inch 2pcs')));
+      const cart185 = orders.findDraft(chat185);
+      check('add_to_order: the clear part goes in; the choice is shown in the same answer', cart185 && cart185.lines.length === 1 && /SERVO185/.test(a185.show) && /CTWIPER24INCH/.test(a185.show) && /CTWBSI26P-24INCH/.test(a185.show) && /Stock mein \(\d+\)|In stock \(\d+\)/.test(a185.show) && /1a/.test(a185.show) && a185.chooseFrom[0].qty === 2 && a185.chooseFrom[0].options[0].partNo === 'CTWBSI26P-24INCH', JSON.stringify(a185).slice(0, 500));
+      await new Promise((r) => setTimeout(r, 5));
+      const b185 = JSON.parse(await add185.invoke({ items: [{ partNumber: 'CTWBSI26P-24INCH', qty: 2 }], forThisCustomer: true }, cfg185('1a')));
+      check('...their pick then goes in', b185.addedToCart === true && orders.findDraft(chat185).lines.length === 2, JSON.stringify(b185).slice(0, 300));
+    } finally {
+      so185.activeCustomer = was185;
+      const c185 = orders.findDraft(chat185);
+      if (c185) orders.cancel(c185);
+    }
+  }
   // [184] Founder, 3 Nov, Future Force: "Q" means "kyu": asked back, not a customer's name.
   console.log('\n[184] a short reply to "which customer?"');
   {

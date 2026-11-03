@@ -61,6 +61,41 @@ function unchosen(chatId, partNos, said, since) {
     .map(({ p, c }) => ({ partNo: p, asked: c.asked, parts: c.parts }));
 }
 
+// EVERY CHOICE LEFT, WRITTEN OUT WITH ITS NAME AND STOCK (founder, 3 Nov: "when bot get similar
+// part like this it show all option with there stock + part name"; live, Shubham Maurya's
+// eight wiper sizes: each had an in-stock CTWBSI26P and a CTWIPER that was not, the bot said
+// "options hain, serial number bhejiye" three times and showed none, and the wrong ones
+// went in by hand). What is in stock first. byAsked: [[asked, [partNo]]]; lines: the portal's.
+function heldText(byAsked, lines, t) {
+  const key = (l) => norm(l && (l.partNo || l.item));
+  const { shortLine } = require('./partCard');
+  // The whole count at their branch when it was read (part_details'), else what was checked.
+  const countOf = (l) => Math.floor(Number(l.stockTotal != null ? l.stockTotal : l.available) || 0);
+  const chooseFrom = [];
+  const blocks = byAsked.map(([asked, parts], i) => {
+    const rows = parts
+      .map((p) => (lines || []).find((l) => key(l) === norm(p)) || { partNo: p, available: 0 })
+      .sort((a, b) => (countOf(b) > 0) - (countOf(a) > 0));
+    const letter = (n) => String.fromCharCode(97 + n);
+    chooseFrom.push({ asked, options: rows.map((l, n) => ({ mark: `${i + 1}${letter(n)}`, partNo: l.partNo || l.item, inStock: countOf(l) > 0 })) });
+    return [
+      `*${i + 1}. ${asked}*`,
+      ...rows.map((l, n) => {
+        const have = countOf(l) > 0;
+        const stock = have ? t(`✅ In stock (${countOf(l)})`, `✅ Stock mein (${countOf(l)})`) : t('❌ Not available', '❌ Stock mein nahi');
+        const other = (l.otherBranches || []).map((b) => `${b.name} ${b.qty}`).join(', ');
+        return `${letter(n)}) ${shortLine(l, t, 1).replace(/^•\s*/, '')} — ${stock}${other ? ` · 📍 ${other}` : ''}`;
+      }),
+    ].join('\n');
+  });
+  const text = [
+    t('🔎 *More than one part fits — which one?*', '🔎 *Ek se zyada part mile — kaunsa chahiye?*'),
+    ...blocks,
+    t('Reply with number + letter for each, e.g. *1a 2b*.', 'Har ek ka number + letter bhejiye, jaise *1a 2b*.'),
+  ].join('\n');
+  return { text, chooseFrom };
+}
+
 const ASK = (n) => `Kaunsa chahiye? Serial number bhejiye (${Array.from({ length: Math.min(n, 5) }, (_, i) => i + 1).join(n === 2 ? ' ya ' : ', ')}).`;
 
-module.exports = { set, get, clear, pick, ASK, markChoice, markShown, unchosen };
+module.exports = { set, get, clear, pick, ASK, markChoice, markShown, unchosen, heldText };

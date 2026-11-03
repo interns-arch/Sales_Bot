@@ -817,23 +817,64 @@ function chequeFacts(order) {
   };
 }
 
+// THE ORDERS OF THIS CHAT WAITING ON SOMETHING: not punched, so still theirs to cancel (founder,
+// 3 Nov, Seema Pandey, ORD-1629: in loss approval it had left the cart, so "cancle kar dgye"
+// cancelled nothing, the reply said it had, and an approval would have made the order).
+const CANCEL_BY_ITSELF_MS = 24 * 60 * 60 * 1000;
+function heldOrders(ctx) {
+  const held = require('../../core/repeatOrder').HELD;
+  const buyer = Number(ctx.customer && ctx.customer.buyerId) || 0;
+  return store.orders().filter((o) => o && o.chatId === ctx.chatId && held.has(o.status) && (!buyer || Number(o.portalCustomer && o.portalCustomer.buyerId) === buyer));
+}
+const heldRow = (o) => ({ orderId: o.id, customer: (o.portalCustomer && o.portalCustomer.name) || null, parts: (o.lines || []).length, placedAt: o.createdAt });
+
 const cancelOrder = tool(
-  async (_input, config) => {
-    const order = draftFor(contextFrom(config), false);
-    if (!order) return NO_CART;
+  async ({ orderId }, config) => {
+    const ctx = contextFrom(config);
+    const wanted = String(orderId || '').trim().toUpperCase();
+    const order = draftFor(ctx, false);
+    const held = heldOrders(ctx);
+    if (!order || (wanted && order.id !== wanted)) {
+      const age = (o) => Date.now() - (Date.parse(o.createdAt) || 0);
+      const pick = wanted ? held.find((o) => o.id === wanted) : held.length === 1 && age(held[0]) < CANCEL_BY_ITSELF_MS ? held[0] : null;
+      if (!held.length || (wanted && !pick))
+        return JSON.stringify({ cancelled: false, nothingToCancel: true, note: 'NOTHING was cancelled: there is no cart and no order waiting here. Say so in a few words, and never that it is cancelled. An order already placed on the portal is not cancelled from this chat: our team does that on the portal.' });
+      if (!pick)
+        return JSON.stringify({ cancelled: false, askWhich: true, waiting: held.map(heldRow), note: 'NOTHING was cancelled. Show them these orders and ask which one; then cancel_order with its orderId.' });
+      const t = require('../../core/lang').for(ctx.chatId);
+      const name = (pick.portalCustomer && pick.portalCustomer.name) || '';
+      const onPortal = pick.status === 'lossPortal' && pick.lossPortal;
+      const bot = ((config && config.configurable) || {}).bot;
+      if (onPortal && bot) await require('../../core/lossPortal').withdraw(bot, pick, ctx.phone);
+      else orders.cancel(pick);
+      store.log('agent', `${ctx.chatId}: cancel_order ${pick.id} — waiting, not punched: cancelled`);
+      return JSON.stringify({
+        cancelled: true,
+        orderId: pick.id,
+        formSays: onPortal
+          ? t(`${pick.id} (${name}) is cancelled. Its approval request is still on the portal, and Management has been told to reject it.`, `${pick.id} (${name}) cancel kar diya. Iski approval request abhi portal pe hai; Management ko bata diya hai ki use reject kar dein.`)
+          : t(`${pick.id} (${name}) is cancelled. It will not be punched.`, `${pick.id} (${name}) cancel kar diya. Ye order punch nahi hoga.`),
+        note: 'Say formSays (in their language if they do not write Hinglish).',
+      });
+    }
     orders.cancel(order);
     try {
-      const ctx = contextFrom(config);
       require('../../core/behavior').record('order_cancelled', { phone: ctx.phone, accountId: ctx.customer && ctx.customer.buyerId, chatId: ctx.chatId, orderId: order.id, lines: (order.lines || []).length });
     } catch (_) {
       /* a record, never a gate */
     }
-    return JSON.stringify({ cancelled: true, cart: 'empty' });
+    return JSON.stringify({
+      cancelled: true,
+      cart: 'empty',
+      orderId: order.id,
+      ...(held.length ? { stillWaiting: held.map(heldRow), stillWaitingNote: 'These orders are still waiting, not cancelled: say so in a line and ask if they want them cancelled too (cancel_order with its orderId).' } : {}),
+    });
   },
   {
     name: 'cancel_order',
-    description: 'Throw away the whole cart without ordering anything. Use for "rehne do", "cancel everything". Does not touch orders that were already placed.',
-    schema: z.object({}),
+    description:
+      'Cancel without ordering: the cart, or if there is none, an order waiting for approval or a payment and not yet punched. Use for "rehne do", "cancel kar do". Say it is cancelled only when this returns cancelled: true. Does not touch orders already placed on the portal.',
+    schema: z.object({ orderId: z.string().optional().describe('the order to cancel, when they named one or chose it from "waiting"') }),
   },
 );
 

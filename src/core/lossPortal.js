@@ -330,7 +330,80 @@ async function tell(bot, chatId, en, hi) {
 }
 
 // 4. Every order waiting on the portal: approved -> punched; rejected -> told.
+// CANCELLED WHILE THE PORTAL HOLDS ITS REQUEST (founder, 3 Nov, Seema Pandey, ORD-1629:
+// "cancle kar dgye" got "cart cancel kar diya", and REQ-20261103-FE46C4 stayed open, so an
+// approval would have made the order). We cannot withdraw a request on the portal: the
+// approvers are told to reject it, and if it is approved anyway the order it makes is taken
+// back. Watched for a week.
+const WITHDRAWN_WATCH_MS = 7 * 24 * 60 * 60 * 1000;
+
+async function toApprovers(bot, order, text) {
+  for (const p of Object.keys(require('./lossBilling').approvers())) {
+    try {
+      await require('./escalation').ensureWindow(bot.transport, p, 'Loss billing — details follow', order.id).catch(() => {});
+      await bot.transport.sendText(p, text);
+    } catch (e) {
+      store.log('loss', `${order.id}: could not tell ${p}: ${String((e && e.message) || e).slice(0, 80)}`);
+    }
+  }
+}
+
+async function withdraw(bot, order, by) {
+  const pc = order.portalCustomer || {};
+  require('./orders').cancel(order);
+  order.lossPortal.withdrawn = { at: Date.now(), by: by || null };
+  store.save();
+  store.log('loss', `${order.id}: cancelled by ${by || 'them'} while ${order.lossPortal.requestNumber || 'its request'} is open on the portal`);
+  require('./approvalLog').record({ kind: 'order', id: order.id, event: 'cancelled', by: by || 'bot', customer: pc.name || null, detail: 'loss billing request open on the portal' });
+  await toApprovers(bot, order, `🚫 *Loss billing — order cancelled, please reject the request* (${order.lossPortal.requestNumber || 'request'})\n${order.id} · ${pc.name || 'customer'}${by ? ` · cancelled by ${by}` : ''}\n\nReject it on the Dealer Portal. If it is approved, the bot cancels the order it makes.`);
+  start(bot);
+}
+
+async function pollWithdrawn(bot) {
+  const portal = require('../integrations/dealerPortal');
+  const list = store.orders().filter((o) => o.status === 'cancelled' && o.lossPortal && o.lossPortal.withdrawn && !o.lossPortal.withdrawn.closed);
+  for (const order of list) {
+    const lp = order.lossPortal;
+    const close = () => {
+      lp.withdrawn.closed = Date.now();
+      store.save();
+    };
+    if (Date.now() - lp.withdrawn.at > WITHDRAWN_WATCH_MS) {
+      close();
+      continue;
+    }
+    if (!lp.requestNumber) {
+      lp.requestNumber = (await portal.lossRequestFor(order.id, lp.as || 'sales').catch(() => null)) || null;
+      if (!lp.requestNumber) continue;
+      store.save();
+    }
+    const st = await statusOf(lp.requestNumber, lp.as || 'sales');
+    if (!st || st.status === 'PENDING') continue;
+    if (st.status === 'REJECTED') {
+      store.log('loss', `${order.id}: cancelled, and ${lp.requestNumber} was rejected: nothing more to do`);
+      close();
+      continue;
+    }
+    // Approved: the order the portal made, never one the bot placed for someone since.
+    const made = await portal.punchedAlready(order, (lp.at || Date.now()) - 5 * 60 * 1000).catch(() => null);
+    if (!made || store.orders().some((o) => o.id !== order.id && String(o.soNumber || '') === made)) continue;
+    const pc = order.portalCustomer || {};
+    try {
+      await portal.cancelOrder(made, order);
+      store.log('loss', `${order.id}: cancelled, ${lp.requestNumber} approved anyway: portal order ${made} taken back`);
+      close();
+      await toApprovers(bot, order, `🚫 ${order.id} · ${pc.name || 'customer'}: it was cancelled, and ${lp.requestNumber} was approved after that. The bot cancelled portal order ${made}.`);
+      await tell(bot, order.chatId, `${order.id} (${pc.name || ''}): the request was approved after you cancelled, so the order it made (${made}) was cancelled too. Nothing is ordered.`, `${order.id} (${pc.name || ''}): aapke cancel ke baad request approve ho gayi thi, isliye uska order (${made}) bhi cancel kar diya. Koi order nahi laga.`);
+    } catch (e) {
+      store.log('loss', `${order.id}: portal order ${made} could not be taken back: ${String((e && e.message) || e).slice(0, 120)}`);
+      close();
+      await toApprovers(bot, order, `⚠️ ${order.id} · ${pc.name || 'customer'}: it was cancelled, but ${lp.requestNumber} was approved and made portal order ${made}, which the bot could not cancel. Please cancel order ${made} on the Dealer Portal.`);
+    }
+  }
+}
+
 async function poll(bot) {
+  await pollWithdrawn(bot).catch((e) => store.log('loss', 'cancelled requests not read: ' + String((e && e.message) || e).slice(0, 120)));
   // A request sent before its number was read (17 Oct, ORD-1270): found on
   // the portal by the order id in its remarks, and kept.
   for (const o of store.orders().filter((x) => x.status === 'lossPortal' && x.lossPortal && !x.lossPortal.requestNumber)) {
@@ -506,4 +579,4 @@ function start(bot) {
   if (timer.unref) timer.unref();
 }
 
-module.exports = { submit, poll, start, statusOf, lossFromRefusal, _lossLinesOf: lossLinesOf, _linesFor: linesFor };
+module.exports = { submit, poll, start, statusOf, withdraw, lossFromRefusal, _lossLinesOf: lossLinesOf, _linesFor: linesFor };

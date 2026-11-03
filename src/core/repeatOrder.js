@@ -122,4 +122,4 @@ async function since(order, now = Date.now()) {
   return (await find(order, now)).filter((x) => !x.held && x.at > from && !own.includes(String(x.orderId)));
 }
 
-module.exports = { find, since, text, agentText, placedBy, question };
+module.exports = { HELD, find, since, text, agentText, placedBy, question };

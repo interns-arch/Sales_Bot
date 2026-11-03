@@ -13184,6 +13184,90 @@ async function main() {
       fam._reset();
     }
   }
+  // [181] Founder, 3 Nov, Seema Pandey, ORD-1629: a cancel reaches an order waiting for approval.
+  console.log('\n[181] cancelling an order that waits');
+  {
+    const tools181 = require('../src/agent/tools/orders');
+    const lp181 = require('../src/core/lossPortal');
+    const portal181 = require('../src/integrations/dealerPortal');
+    const sent181 = [];
+    const bot181 = { transport: { sendText: async (to, text) => (sent181.push({ to, text }), 'id'), sendToChat: async (to, text) => (sent181.push({ to, text }), 'id') } };
+    const was181 = { status: portal181.lossApprovalStatus, made: portal181.punchedAlready, cancel: portal181.cancelOrder };
+    const chat181 = '919000018100@cloud';
+    const acc181 = { buyerId: 18100, name: 'Sample 181' };
+    const mk181 = (id, status, extra = {}) => {
+      const o = { id, chatId: chat181, status, createdAt: new Date().toISOString(), portalCustomer: acc181, lines: [{ partNo: 'P181', qty: 1 }], ...extra };
+      store.orders().push(o);
+      return o;
+    };
+    const cancel181 = async (input = {}) => JSON.parse(await tools181.cancelOrder.invoke(input, { configurable: { chatId: chat181, phone: '919000018100', customer: acc181, bot: bot181 } }));
+    try {
+      let r = await cancel181();
+      check('nothing there: says nothing was cancelled', r.cancelled === false && r.nothingToCancel === true, JSON.stringify(r));
+      const a = mk181('ORD-181A', 'lossPortal', { lossPortal: { requestNumber: 'REQ-181A', at: Date.now(), as: 'sales' } });
+      r = await cancel181();
+      check('in loss approval: cancelled', r.cancelled === true && a.status === 'cancelled' && /Management/.test(r.formSays), JSON.stringify(r));
+      check('...the approvers are told to reject it', sent181.some((x) => /please reject/.test(x.text) && /REQ-181A/.test(x.text)), JSON.stringify(sent181));
+      sent181.length = 0;
+      portal181.lossApprovalStatus = async () => ({ status: 'PENDING' });
+      let took181 = [];
+      portal181.punchedAlready = async () => '18101';
+      portal181.cancelOrder = async (id) => (took181.push(id), { ok: true });
+      await lp181.poll(bot181);
+      check('...still pending: nothing done, still watched', took181.length === 0 && !a.lossPortal.withdrawn.closed);
+      portal181.lossApprovalStatus = async () => ({ status: 'APPROVED' });
+      await lp181.poll(bot181);
+      check('...approved anyway: the order it made is taken back, and all are told', took181.join() === '18101' && a.status === 'cancelled' && Boolean(a.lossPortal.withdrawn.closed) && sent181.some((x) => /18101/.test(x.text) && x.to === chat181) && sent181.some((x) => /18101/.test(x.text) && x.to !== chat181), JSON.stringify(sent181));
+      took181 = [];
+      await lp181.poll(bot181);
+      check('...once', took181.length === 0);
+      // Rejected; an order the bot placed since is never the one taken back.
+      const b = mk181('ORD-181B', 'cancelled', { lossPortal: { requestNumber: 'REQ-181B', at: Date.now(), as: 'sales', withdrawn: { at: Date.now() } } });
+      mk181('ORD-181C', 'confirmed', { soNumber: '18101' });
+      await lp181.poll(bot181);
+      check("another order's portal number is left alone", took181.length === 0 && !b.lossPortal.withdrawn.closed);
+      portal181.lossApprovalStatus = async () => ({ status: 'REJECTED' });
+      await lp181.poll(bot181);
+      check('...rejected: closed', Boolean(b.lossPortal.withdrawn.closed) && took181.length === 0);
+      portal181.lossApprovalStatus = async () => ({ status: 'APPROVED' });
+      portal181.punchedAlready = async () => '18102';
+      portal181.cancelOrder = async () => {
+        throw new Error('portal refused');
+      };
+      const c = mk181('ORD-181D', 'cancelled', { lossPortal: { requestNumber: 'REQ-181D', at: Date.now(), as: 'sales', withdrawn: { at: Date.now() } } });
+      sent181.length = 0;
+      await lp181.poll(bot181);
+      check('...could not be taken back: the approvers are asked to', sent181.some((x) => /18102/.test(x.text) && /Please cancel/.test(x.text)) && Boolean(c.lossPortal.withdrawn.closed), JSON.stringify(sent181));
+      // Held for payment; several; the cart first; old ones are named, not assumed.
+      const d = mk181('ORD-181E', 'awaitingPayment');
+      r = await cancel181();
+      check('held for a payment: cancelled, and it will not be punched', r.cancelled === true && d.status === 'cancelled' && /punch/.test(r.formSays), JSON.stringify(r));
+      const e = mk181('ORD-181F', 'awaitingCredit');
+      const f = mk181('ORD-181G', 'approval');
+      r = await cancel181();
+      check('two waiting: asks which, cancels neither', r.askWhich === true && r.waiting.length === 2 && e.status === 'awaitingCredit' && f.status === 'approval', JSON.stringify(r));
+      r = await cancel181({ orderId: 'ord-181g' });
+      check('...the one they name', r.cancelled === true && f.status === 'cancelled' && e.status === 'awaitingCredit', JSON.stringify(r));
+      e.createdAt = new Date(Date.now() - 3 * 86400000).toISOString();
+      r = await cancel181();
+      check('one, but days old: asked, not assumed', r.askWhich === true && e.status === 'awaitingCredit', JSON.stringify(r));
+      const cart = mk181('ORD-181H', 'draft');
+      r = await cancel181();
+      check('a cart and an order waiting: the cart goes, and it says what still waits', r.cancelled === true && cart.status === 'cancelled' && e.status === 'awaitingCredit' && r.stillWaiting[0].orderId === 'ORD-181F', JSON.stringify(r));
+      r = await cancel181({ orderId: 'ORD-999' });
+      check('an order not here: nothing cancelled', r.cancelled === false && e.status === 'awaitingCredit', JSON.stringify(r));
+      const other = { id: 'ORD-181I', chatId: chat181, status: 'awaitingPayment', createdAt: new Date().toISOString(), portalCustomer: { buyerId: 999, name: 'Other' }, lines: [] };
+      store.orders().push(other);
+      e.status = 'cancelled';
+      r = await cancel181();
+      check("another customer's order in this chat is not touched", r.cancelled === false && other.status === 'awaitingPayment', JSON.stringify(r));
+      other.status = 'cancelled';
+    } finally {
+      portal181.lossApprovalStatus = was181.status;
+      portal181.punchedAlready = was181.made;
+      portal181.cancelOrder = was181.cancel;
+    }
+  }
   // [180] Founder, 3 Nov: a customer hears the department, never our people's names.
   console.log('\n[180] a customer never reads our people\'s names');
   {

@@ -11975,6 +11975,19 @@ async function main() {
     portal.recentOrders = async () => [{ order_id: 2611, order_date: new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().replace('Z', '123'), lines: [{ part_no: 'BP-1001' }] }];
     const o142 = { portalCustomer: { name: 'Lucky Auto Spare Parts' }, lines: [{ partNo: 'BP-1001', qty: 2, available: 5 }] };
     check('an order punched by a try whose answer was lost is found, not punched again', (await portal.punchedAlready(o142, Date.now() - 60000)) === '2611');
+    {
+      const was142 = portal.recentOrders;
+      const line142 = (part_no, quantity) => ({ part_no, quantity });
+      const when142 = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().replace('Z', '');
+      const o142b = { portalCustomer: { name: 'Split Lots' }, lines: [{ partNo: 'AA-1', qty: 16, available: 16 }, { partNo: 'BB-1', qty: 2, available: 2 }] };
+      portal.recentOrders = async () => [{ order_id: 3299, order_date: when142, status: 'confirmed', do_status: 'confirmed', lines: [line142('AA-1', 5), line142('AA-1', 11), line142('BB-1', 2)] }];
+      check('a part on two lines of the order (two stock lots) is still found', (await portal.punchedAlready(o142b, Date.now() - 60000)) === '3299');
+      portal.recentOrders = async () => [{ order_id: 3300, order_date: when142, status: 'cancelled', do_status: 'cancelled', lines: [line142('AA-1', 16), line142('BB-1', 2)] }];
+      check('...a cancelled order is not taken for it', (await portal.punchedAlready(o142b, Date.now() - 60000)) === null);
+      portal.recentOrders = async () => [{ order_id: 3301, order_date: when142, status: 'confirmed', do_status: 'confirmed', lines: [line142('AA-1', 16)] }];
+      check('...and an order with only some of the parts is not', (await portal.punchedAlready(o142b, Date.now() - 60000)) === null);
+      portal.recentOrders = was142;
+    }
     check('...an older order with the same parts is not mistaken for it', (await portal.punchedAlready(o142, Date.now() + 10 * 60000)) === null);
     portal.recentOrders = realRecent142;
   }

@@ -2302,11 +2302,11 @@ module.exports = {
   async punchedAlready(order, sinceMs) {
     const name = order && order.portalCustomer && order.portalCustomer.name;
     if (!name) return null;
-    const want = (order.lines || [])
-      .filter((l) => Math.min(Number(l.qty) || 0, Number(l.available) || 0) > 0)
-      .map((l) => norm(l.partNo || l.item))
-      .sort()
-      .join('|');
+    // ONE PART MAY BE SEVERAL LINES ON THE PORTAL'S ORDER, one per stock lot (3 Nov, live,
+    // ORD-1608: order 3299 held 55850M69R01 as 5 + 11, so the order made on approval
+    // was "not found", and the approvers were told to create it again). Parts, not lines.
+    const partsOf = (list) => [...new Set(list)].sort().join('|');
+    const want = partsOf((order.lines || []).filter((l) => Math.min(Number(l.qty) || 0, Number(l.available) || 0) > 0).map((l) => norm(l.partNo || l.item)));
     if (!want) return null;
     // The list is not newest-first (20 Oct: order 2653 came only within 40).
     const rows = await this.recentOrders(name, { limit: 50 });
@@ -2314,9 +2314,8 @@ module.exports = {
     // of them is not this one).
     const hit = rows.find((r) => {
       const at = Date.parse(String(r.order_date || '').replace(/(\.\d{3})\d*$/, '$1') + '+05:30'); // the portal's times are IST, with no zone
-      if (!(at >= sinceMs - 2 * 60 * 1000)) return false;
-      const got = (r.lines || []).map((l) => norm(l.part_no)).sort().join('|');
-      return got === want;
+      if (!(at >= sinceMs - 2 * 60 * 1000) || /cancel/i.test(`${r.status} ${r.do_status}`)) return false;
+      return partsOf((r.lines || []).map((l) => norm(l.part_no))) === want;
     });
     return hit ? String(hit.order_id) : null;
   },

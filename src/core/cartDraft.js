@@ -66,7 +66,11 @@ function agree(order) {
   store.save();
 }
 const agreed = (order, now = Date.now()) => Boolean(order && order.draftAgreed && order.draftAgreed.cart === hashOf(order) && now - order.draftAgreed.at < AGREED_MS);
-const clear = (chatId) => slot.delete(chatId);
+const clear = (chatId) => {
+  slot.delete(chatId);
+  // Ordered or cancelled: what was offered is done with too.
+  require('./offeredParts').forget(chatId);
+};
 
 // Was this exact cart shown as a draft in this chat?
 function seen(chatId, order) {

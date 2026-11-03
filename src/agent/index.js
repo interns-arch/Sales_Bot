@@ -53,6 +53,7 @@ const TOOLS = [
   web.identifyPartFromPhoto,
   web.shopifyImage,
   commerce.checkStockAndPrice,
+  commerce.forgetOfferedParts,
   commerce.myDiscounts,
   cart.showCart,
   cart.addToOrder,
@@ -198,6 +199,7 @@ function freshOnGreeting(chatId, text) {
     return false;
   }
   sessions.set(chatId, { n: (s.n || 0) + 1, paused: false, at: Date.now() });
+  require('../core/offeredParts').forget(chatId);
   store.log('agent', `${chatId} said hi — fresh conversation (session ${(s.n || 0) + 1})`);
   return true;
 }

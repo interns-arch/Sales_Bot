@@ -8723,6 +8723,59 @@ async function main() {
       require('../src/core/etaConsent').close(MIX);
     }
 
+    // Founder, 3 Nov, Khalsa Motors: parts searched one by one are brought together to order.
+    {
+      const offered = require('../src/core/offeredParts');
+      const C1 = 'sim-919000009371';
+      const bub3 = require('../src/bots/customerBot')._bubbles;
+      let a = await ask(C1, ['GOAL-IN'], [3]);
+      check('the first part alone: asked as usual, nothing to bring together', a.orderAsked === true && !a.compiled);
+      a = await ask(C1, ['GOAL-FEW'], [5]);
+      check('the second: this part, then both together with the question', a.compiled === true && /Aapke saare parts|All your parts/.test(a.show) && /\*GOAL-IN\* × 3/.test(a.show) && /\*GOAL-FEW\* × 2/.test(a.show) && /\*GOAL-FEW\* × 3/.test(a.show) && /order laga dun|place the order/.test(a.show), a.show);
+      check('...what to add on their yes: each at what they asked', JSON.stringify(a.addThese) === JSON.stringify([{ partNumber: 'GOAL-IN', qty: 3 }, { partNumber: 'GOAL-FEW', qty: 5 }]), JSON.stringify(a.addThese));
+      check('...one message', bub3(a.show).length === 1, JSON.stringify(bub3(a.show)));
+      a = await ask(C1, ['GOAL-OUT'], [2]);
+      check('a part not in stock, with others waiting: no separate advance question, all together', a.compiled === true && !a.advanceAsked && !inq.get(C1) && /\*GOAL-IN\* × 3/.test(a.show) && /\*GOAL-OUT\* × 2/.test(a.show) && /order laga dun|place the order/.test(a.show), a.show);
+      a = await ask(C1, ['GOAL-IN'], [4]);
+      check('the same part again: the newer quantity, once', (a.show.match(/\*GOAL-IN\* × 4/g) || []).length === 1 && !/\*GOAL-IN\* × 3/.test(a.show), a.show);
+      await commerce.forgetOfferedParts.invoke({ partNumbers: ['GOAL-OUT'] }, cfgOf(C1));
+      a = await ask(C1, ['GOAL-FEW'], [1]);
+      check('a part they do not want is left out next time', !/GOAL-OUT/.test(a.show) && /GOAL-IN/.test(a.show), a.show);
+      await commerce.forgetOfferedParts.invoke({}, cfgOf(C1));
+      a = await ask(C1, ['GOAL-IN'], [1]);
+      check('...and after a no to all: back to one part', a.orderAsked === true && !a.compiled);
+      offered.forget(C1);
+      // In the cart already.
+      const C2 = 'sim-919000009372';
+      await ask(C2, ['GOAL-IN'], [2]);
+      await ordersTool.addToOrder.invoke({ items: [{ partNumber: 'GOAL-IN', qty: 2 }] }, cfgOf(C2));
+      a = await ask(C2, ['GOAL-FEW'], [1]);
+      check('a part in the cart is in the list, and not added again', a.compiled === true && /GOAL-IN/.test(a.show) && JSON.stringify(a.addThese) === JSON.stringify([{ partNumber: 'GOAL-FEW', qty: 1 }]), JSON.stringify(a));
+      const cartC2 = orders.findDraft(C2);
+      if (cartC2) orders.cancel(cartC2);
+      a = await ask(C2, ['GOAL-FEW'], [1]);
+      check('a cancelled cart ends the list', !a.compiled, JSON.stringify(a).slice(0, 200));
+      offered.forget(C2);
+      // No quantity, another chat, nothing in stock anywhere.
+      const C3 = 'sim-919000009373';
+      await ask(C3, ['GOAL-IN'], [2]);
+      a = await ask(C3, ['GOAL-FEW']);
+      check('no quantity said: how many first', a.askQuantity === true && !a.compiled, JSON.stringify(a).slice(0, 200));
+      a = await ask('sim-919000009374', ['GOAL-FEW'], [1]);
+      check("another chat's parts are not in it", !a.compiled && !/GOAL-IN/.test(a.show), a.show);
+      offered.forget('sim-919000009374');
+      offered.forget(C3);
+      const C5 = 'sim-919000009375';
+      a = await ask(C5, ['GOAL-OUT'], [1]);
+      inq.close(C5);
+      offered.forget(C5);
+      offered.note(C5, [{ partNo: 'GOAL-OUT', source: 'unavailable', available: 0, qty: 1 }]);
+      a = await ask(C5, ['GOAL-OUT2'], [1]);
+      check('nothing in stock anywhere: no list, no order question', !a.compiled, JSON.stringify(a).slice(0, 240));
+      inq.close(C5);
+      offered.forget(C5);
+    }
+
     // An agent's order held for a due: the customer hears it, their screenshot clears it.
     {
       const AGENT = 'sim-919000009361';

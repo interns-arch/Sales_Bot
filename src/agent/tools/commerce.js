@@ -172,10 +172,26 @@ const checkStockAndPrice = tool(
     const stocked = shown.filter((l) => !none(l));
     let showText = shown.length ? partCard.render(shown, t, { unpriced: '—' }) : null;
     let extra = {};
+    // THE PARTS THEY SEARCHED ONE BY ONE, TOGETHER (founder, 3 Nov; core/offeredParts).
+    const offered = require('../../core/offeredParts');
+    const hasAccount = Boolean(ctx.customer && ctx.customer.buyerId);
+    const allKnown = hasAccount && !family.found && shown.length > 0 && shown.length === lines.length && shown.every((l) => l.qtyKnown);
+    const cartNow = allKnown ? (require('../../core/orders').findDraft(ctx.chatId) || {}).lines || [] : [];
+    const before = allKnown ? offered.earlier(ctx.chatId, shown, cartNow) : [];
+    if (allKnown) offered.note(ctx.chatId, shown);
     if (family.found) {
       // Which number first: no order or advance order question over parts they may not all want.
       showText = partCard.render(shown, t, { unpriced: '—', numbered: true }) + '\n\n' + require('../../core/partFamily').TEXT.which(t);
       extra = { askWhich: true, whichNote: 'The question is already in "show": send "show" as the whole reply. Their pick: check_stock_and_price on that number alone, then go on as usual. Never put more than one of these numbers in the cart.' };
+    } else if (before.length && (stocked.length || before.some(offered.inStock))) {
+      const all = [...before, ...shown];
+      showText = (stocked.length ? partCard.render(stocked, t, { unpriced: '—' }) + '\n\n' : '') + offered.text(all, t, { withLater: canBook });
+      const addThese = all.filter((l) => !l.inCart && (canBook || offered.inStock(l))).map((l) => ({ partNumber: l.partNo || l.item, qty: Math.max(1, Number(l.qty) || 1) }));
+      extra = {
+        compiled: true,
+        addThese,
+        orderNote: 'The parts they searched so far are together in "show", with the question: send "show" as the whole reply and do not ask it again. Their yes: add_to_order exactly the parts in addThese at those quantities (those not in stock too: only what is in stock is punched, and the advance order question for the rest follows the punch by itself), then confirm_order. Their no, or a part they do not want: forget_offered_parts, and take that part out of the cart if it is there.',
+      };
     } else if (short.length && !stocked.length && inq.openInline({ chatId: ctx.chatId, customer: ctx.customer, lines: shown, bot: c.bot, asker: inGroup ? store.normPhone(c.message.from) : null })) {
       showText = inq.inlineText(shown, t);
       extra = { advanceAsked: true, advanceNote: 'The advance order question is already in "show": their yes or no is handled by itself. Send "show" as the whole reply: add nothing, and do not ask it again.' };
@@ -221,6 +237,18 @@ const checkStockAndPrice = tool(
   },
 );
 
+const forgetOfferedParts = tool(
+  async ({ partNumbers }, config) => {
+    require('../../core/offeredParts').forget(contextFrom(config).chatId, partNumbers || []);
+    return JSON.stringify({ forgotten: true });
+  },
+  {
+    name: 'forget_offered_parts',
+    description: 'They said no to the parts brought together to order, or do not want one of them: it is left out of the list next time. Name the parts, or none for all of them.',
+    schema: z.object({ partNumbers: z.array(z.string()).optional().describe('the parts they do not want; leave out for all of them') }),
+  },
+);
+
 // "Mera discount kitna hai", "kis par discount hai" — the customer's own
 // rules that apply today. 25 Sep, live: that question went to a person.
 const myDiscounts = tool(
@@ -242,4 +270,4 @@ const myDiscounts = tool(
   },
 );
 
-module.exports = { checkStockAndPrice, myDiscounts, STATUS_HELP, discountsOf };
+module.exports = { forgetOfferedParts, checkStockAndPrice, myDiscounts, STATUS_HELP, discountsOf };

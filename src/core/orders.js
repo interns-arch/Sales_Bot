@@ -231,6 +231,7 @@ function recordPlaced(order) {
 
 function cancel(order) {
   order.status = 'cancelled';
+  if (order.chatId) require('./offeredParts').forget(order.chatId);
   store.save();
 }
 

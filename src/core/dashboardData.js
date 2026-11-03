@@ -360,8 +360,10 @@ function enquiries(events, customers = [], orderRows = []) {
 // state is the PAY- request's.
 function cashCollected(events) {
   const payments = require('./payments');
+  // A note marked as the same cash as another (event "duplicate") is not counted.
+  const twice = new Set(events.filter((e) => e.kind === 'cash' && e.event === 'duplicate').map((e) => e.id));
   return events
-    .filter((e) => e.kind === 'cash' && e.event === 'collected')
+    .filter((e) => e.kind === 'cash' && e.event === 'collected' && !twice.has(e.id))
     .map((e) => {
       const req = payments.find(e.id) || {};
       const d = req.decided || null;

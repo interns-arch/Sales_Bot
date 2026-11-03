@@ -915,8 +915,10 @@ Order place karun?`);
         conversation.record(m.chatId, role, String(words || ''), m.profileName || m.from);
         return true;
       };
-      // A REACTION (founder, 2 Nov, Kalra Motors): only a customer's, on what the bot wrote.
+      // A REACTION (founder, 2 Nov, Kalra Motors): only a customer's, on what the bot wrote;
+      // or anyone's answer to the question about their own payment.
       if (m.reaction) {
+        if ((await this.groupPaymentPhoto(m)) === true) return true;
         const on = quotedMsg(m.chatId, m.reaction.messageId);
         if (!on || on.dir !== 'us' || this.isOperator(m)) {
           store.log(this.key, `${m.chatId}: ${m.from} reacted ${m.reaction.emoji} — not a customer on our message, no reply`);
@@ -8260,7 +8262,6 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
   // it; 'part' when a staff photo carries parts (searched as usual, its reading
   // kept on m._photoLines); false for anything else.
   async groupPaymentPhoto(m) {
-    if (m.reaction) return false;
     const gp = require('../core/groupPayment');
     const whapi = require('../integrations/whapi');
     const gc = require('../core/groupCustomer');
@@ -8278,6 +8279,15 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       if (h && id) h.ourIds = [...(h.ourIds || []), String(id)].slice(-5);
       return true;
     };
+    // Their 👍 on "kya ye ... ka hai?": as if they wrote haan. Any other reaction is not for here.
+    if (m.reaction) {
+      const asked = gp.get(gp.keyOf(m.chatId, m.from));
+      if (!asked || !asked.options || asked.options.length !== 1 || !(asked.ourIds || []).includes(String(m.reaction.messageId)) || !gp.isYesReaction(m.reaction.emoji)) return false;
+      m._paymentHandled = true;
+      store.log(this.key, `${m.chatId}: ${m.from} reacted ${m.reaction.emoji} on the question: ${asked.options[0].name}`);
+      await this.sendHeldGroupPayment(m, say, asked.options[0]);
+      return true;
+    }
     const heard = () => conversation.record(m.chatId, staff ? 'admin' : 'customer', String(m.body || (m.hasMedia ? '[photo]' : '')), m.profileName || m.from);
     const isImage = m.hasMedia && m.mediaBase64 && (m.mediaType === 'image' || /^image\//.test(String(m.mediaMime || '')));
     if (isImage) {
@@ -8390,11 +8400,36 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     // The same words twice (Whapi hands each message over twice): one collection.
     const once = 'cash:' + store.normPhone(m.from) + ':' + text;
     if (!gp.firstTime(once)) return true;
+    // THE SAME CASH IN A LATER MESSAGE (founder, 3 Nov: "bot update this twice"; live: Ashok's
+    // note at 05:58 pm, then the same Rs 6,357 in his evening visit report, in another group).
+    const before = this.cashAlreadyNoted(m.from, note);
+    if (before) {
+      store.log(this.key, `${m.chatId}: cash ${payments.money(note.amount)} from ${m.from} for ${note.customer} is ${before.id} — not filed again`);
+      return say(`ℹ️ ${note.customer} ka ${payments.money(note.amount)} cash pehle hi collection group ko gaya hua hai (${before.id}) — dobara nahi bheja. Naya cash hai to accounts ko bata dijiye.`);
+    }
     const rec = { photoId: m.id || null, from: m.from, photo: null, caption: text, ocr: { kind: 'cash', amount: note.amount, date: note.date }, cash: true, once };
     store.log(this.key, `${m.chatId}: cash from ${m.from}: ${gp.photoLine(rec.ocr)}${note.customer ? ' · ' + note.customer : ''}`);
     if (own) return this.fileGroupPayment(m, rec, { name: own.name, accountId: own.buyerId, phone: own.phone || null, found: true }, say);
     gp.hold(gp.keyOf(m.chatId, m.from), rec);
     return this.flushGroupPayment(m, say, note.customer || '');
+  }
+
+  // The same agent, the same amount, the same customer in the last 2 days, not rejected. No
+  // customer named: nothing to tell them apart by, so it is not taken for the same one.
+  cashAlreadyNoted(from, note) {
+    if (!note.customer) return null;
+    const gp = require('../core/groupPayment');
+    const now = Date.now();
+    const phone = store.normPhone(from);
+    const events = approvalLog.between(new Date(now - 2 * 24 * 60 * 60 * 1000), new Date(now));
+    return (
+      events.find((e) => {
+        if (e.kind !== 'cash' || e.event !== 'collected' || e.agentPhone !== phone || Number(e.amount) !== Number(note.amount)) return false;
+        const req = payments.find(e.id);
+        if (req && req.decided && !req.decided.yes) return false;
+        return gp.sameName(note.customer, e.customer);
+      }) || null
+    );
   }
 
   // To the collection group, with Approve / Reject, as a PAY- request; its record is what

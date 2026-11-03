@@ -162,6 +162,13 @@ function closeNames(words, rows) {
     .slice(0, 5)
     .map(({ x }) => x);
 }
+// THE SAME CUSTOMER, WRITTEN TWO WAYS ("R.S.M Battery & Inverter" and "... ( Paschim vihar)").
+const sameName = (a, b) => closeNames(a, [{ id: 1, name: b }]).length > 0 || closeNames(b, [{ id: 1, name: a }]).length > 0;
+// A POSITIVE REACTION on our question counts as their haan (live, 2 Nov: Ashok's 👍 on "kya ye
+// R.S.M. BATTERY & INVERTOR ka hai?" was not read, and it went as "customer not confirmed").
+const YES_REACTIONS = new Set(['👍', '❤️', '❤', '👌', '✅', '🙏', '🔥', '💯']);
+const isYesReaction = (emoji) => YES_REACTIONS.has(String(emoji || '').replace(/[\u{1F3FB}-\u{1F3FF}]/gu, ''));
+
 // The word to ask the portal's account search with: their first that says something.
 const searchWord = (words) => wordsOf(words).find((w) => w.length >= 3) || '';
 
@@ -231,4 +238,4 @@ const sentText = (customer, info, ocr, reqId) =>
     .join('\n');
 const receivedText = () => '✅ Payment ka screenshot mil gaya. Accounts team check karke confirm kar degi — shukriya!';
 
-module.exports = { closeNames, searchWord, mentionsCash, readCashNote, takeSaved, persist, keyOf, matchForAgent, confirmText, timing, customerOfAgent, get, hold, drop, firstTime, forget, isAnswer, askText, sentText, receivedText, photoLine, YES, NO, CANCEL, ANSWER_MS };
+module.exports = { sameName, isYesReaction, closeNames, searchWord, mentionsCash, readCashNote, takeSaved, persist, keyOf, matchForAgent, confirmText, timing, customerOfAgent, get, hold, drop, firstTime, forget, isAnswer, askText, sentText, receivedText, photoLine, YES, NO, CANCEL, ANSWER_MS };

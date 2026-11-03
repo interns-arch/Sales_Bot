@@ -9074,11 +9074,11 @@ async function main() {
         const said = JSON.parse(body).message;
         seen.push(said);
         if (/lena hai/.test(said)) return { received: false, amount: null, customer: null, date: null };
-        return { received: true, amount: 6357, customer: /R\.S\.M/.test(said) ? 'R.S.M Battery & Inverter' : /Sai/.test(said) ? 'Sai Car' : null, date: null };
+        return { received: true, amount: Number((said.match(/\d{3,}/) || [])[0]) || 6357, customer: /R\.S\.M/.test(said) ? 'R.S.M Battery & Inverter' : /Sai/.test(said) ? 'Sai Car' : /Solo/.test(said) ? 'Solo Motors' : null, date: null };
       });
       pay.dueOf = async () => ({ due: 0, owed: 0, chequeAmount: 0, cheques: [] });
       am.load = () => ({ byAccount: { 77: { id: 77, name: 'R.S.M Battery & Inverter', agentPhone: store.normPhone(STAFF), agent: 'Fixture', phone: '9811000077' } } });
-      customer.resolveCreditNoteCustomer = async (w) => (/Sai/.test(w) ? { customer: { found: false }, options: [{ name: 'Sai Car One', accountId: 81, phone: '9811000081' }, { name: 'Sai Car Two', accountId: 82, phone: '9811000082' }] } : { customer: { name: 'R.S.M Battery & Inverter', accountId: 77, found: true } });
+      customer.resolveCreditNoteCustomer = async (w) => (/Solo/.test(w) ? { customer: { found: false }, options: [{ name: 'Solo Motors', accountId: 91, phone: '9811000091' }] } : /Sai/.test(w) ? { customer: { found: false }, options: [{ name: 'Sai Car One', accountId: 81, phone: '9811000081' }, { name: 'Sai Car Two', accountId: 82, phone: '9811000082' }] } : { customer: { name: 'R.S.M Battery & Inverter', accountId: 77, found: true } });
       config.payments.collectionGroup = '';
       config.payments.accountants = { '919000009401': 'Anurag' };
       require('../src/core/escalation').noteInbound('919000009401');
@@ -9118,6 +9118,43 @@ async function main() {
         await customer.handleMessage(msg('Rs 500 cash received today'));
         const un = dash.build().cash.length > anon ? dash.build().cash.find((c) => /Rs 500/.test(c.note || '')) : null;
         check('...no customer named: it still goes, with no account on it', un && un.customer === 'Customer not named' && !un.accountId, JSON.stringify(un));
+        // Founder, 3 Nov: the same cash in a later report, in another group, is not filed again.
+        const count = () => dash.build().cash.length;
+        const n0 = count();
+        customer.transport.outbox.length = 0;
+        const REPORT = 'Today Visit...\n1.Kapoor Oils\nCollection - R.S.M Battery & Inverter - Cash -6357 Rs..';
+        await customer.handleMessage({ ...msg(REPORT), chatId: 'wag-120363000000094009@whapi', whapiGroup: '120363000000094009' });
+        const said1 = customer.transport.outbox.map((x) => x.text || '').join(' | ');
+        check('the same cash in a later report, in another group: not filed again, and they are told which', count() === n0 && /pehle hi/.test(said1) && new RegExp(row.id).test(said1) && !customer.transport.outbox.some((x) => String(x.to).includes('919000009401')), said1);
+        await customer.handleMessage(msg('R.S.M Battery & Inverter Rs 7000 Cash Received'));
+        check('...another amount is new cash', count() === n0 + 1);
+        const OTHER = config.salesTeamNumbers[1] || '919000009499';
+        customer.transport.outbox.length = 0;
+        await customer.handleMessage({ ...msg('R.S.M Battery & Inverter Rs 6357 cash from the other agent'), from: OTHER });
+        const said2 = customer.transport.outbox.map((x) => x.text || '').join(' | ');
+        check('...and so is another agent', !/pehle hi/.test(said2) && /Cash Rs 6,357/.test(said2), said2);
+        gp.drop(gp.keyOf(chat, OTHER));
+        pay.find(row.id).decided = { yes: false, by: 'Anurag', at: Date.now() };
+        await customer.handleMessage(msg('Again R.S.M Battery & Inverter Rs 6357 Cash Received'));
+        check('...a note accounts rejected can be sent again', count() === n0 + 2);
+        pay.find(row.id).decided = { yes: true, by: 'Anurag', at: Date.now() };
+        check('close spelling is the same customer, another shop is not', gp.sameName('R.S.M Battery & Inverter', 'R.S.M. BATTERY & INVERTOR ( Paschim vihar)') && !gp.sameName('R.S.M Battery & Inverter', 'Sharma Battery House'));
+        // Their 👍 on the question.
+        const n1 = count();
+        customer.transport.outbox.length = 0;
+        await customer.handleMessage(msg('Solo Motors 800 cash received'));
+        const key5 = gp.keyOf(chat, STAFF);
+        const qId = (gp.get(key5).ourIds || [])[0];
+        await customer.handleMessage({ ...msg(''), reaction: { messageId: 'another-message', emoji: '👍' } });
+        check("a reaction on another message does not answer the question", Boolean(gp.get(key5)) && count() === n1);
+        await customer.handleMessage({ ...msg(''), reaction: { messageId: qId, emoji: '😂' } });
+        check('...nor a reaction that is not a yes', Boolean(gp.get(key5)) && count() === n1);
+        await customer.handleMessage({ ...msg(''), reaction: { messageId: qId, emoji: '👍🏽' } });
+        const solo = dash.build().cash.find((c) => c.accountId === 91);
+        check('their 👍 on the question files it under that customer', Boolean(qId) && solo && solo.customer === 'Solo Motors' && !gp.get(key5), JSON.stringify(solo));
+        // A note marked as the same cash is not counted.
+        require('../src/core/approvalLog').record({ kind: 'cash', id: solo.id, event: 'duplicate', of: row.id });
+        check('a note marked as the same cash leaves the tab', !dash.build().cash.some((c) => c.id === solo.id));
       } finally {
         ai._setModel(null);
         pay.dueOf = was.due;

@@ -8667,17 +8667,17 @@ async function main() {
     };
 
     let r = await ask('sim-919000009351', ['GOAL-IN'], [5]);
-    check('all in stock, quantity known: asked to order, in the same message', r.orderAsked === true && /Order place kar dun\? \(haan \/ nahi\)|Shall I place the order\?/.test(r.show) && require('../src/bots/customerBot')._bubbles(r.show).length === 1, JSON.stringify(require('../src/bots/customerBot')._bubbles(r.show)));
+    check('all in stock, quantity known: in the cart, and asked to order, in the same message', r.compiled === true && orders.findDraft('sim-919000009351').lines.length === 1 && /Order punch kar dun\? \(haan \/ nahi\)|Shall I punch the order\?/.test(r.show) && require('../src/bots/customerBot')._bubbles(r.show).length === 1, JSON.stringify(require('../src/bots/customerBot')._bubbles(r.show)));
     {
       const noAcc = await commerce.checkStockAndPrice.invoke({ partNumbers: ['GOAL-IN'], quantities: [1] }, { configurable: { chatId: 'sim-919000009350', phone: '919000009350', bot: customer, customer: null } });
-      check('...no account: not asked', !/Order place kar dun|Shall I place/.test(JSON.parse(noAcc).show || ''), noAcc.slice(0, 200));
+      check('...no account: not asked, and no cart', !/Order punch kar dun|Shall I punch/.test(JSON.parse(noAcc).show || '') && !orders.findDraft('sim-919000009350'), noAcc.slice(0, 200));
       const GQ = 'wag-120363000000093501@whapi';
       const inG = JSON.parse(await commerce.checkStockAndPrice.invoke({ partNumbers: ['GOAL-IN'], quantities: [1] }, { configurable: { chatId: GQ, phone: '919000009358', bot: customer, customer: ACC, message: { from: '919000009358', isGroup: true, whapiGroup: '120363000000093501', chatId: GQ } } }));
-      check('...in a group too', inG.orderAsked === true && /Order place kar dun|Shall I place/.test(inG.show), inG.show);
+      check('...in a group too', inG.compiled === true && /Order punch kar dun|Shall I punch/.test(inG.show), inG.show);
     }
     check('a part with a quantity: what they need and that it is there, never what we hold', /chahiye: 5 pcs|You need: 5 pcs/.test(r.show) && /5 pcs available/.test(r.show) && /MRP/.test(r.show) && !/\b10\b/.test(r.show), r.show);
     r = await ask('sim-919000009352', ['GOAL-IN']);
-    check('...no quantity said: in stock, no count, and how many is asked', /Stock mein hai|In stock/.test(r.show) && !/pcs available|\(1\)/.test(r.show) && r.askQuantity === true && !r.orderAsked, r.show);
+    check('...no quantity said: in stock, no count, how many is asked, nothing in the cart', /Stock mein hai|In stock/.test(r.show) && !/pcs available|\(1\)/.test(r.show) && r.askQuantity === true && !r.compiled && !orders.findDraft('sim-919000009352'), r.show);
     r = await ask('sim-919000009353', ['GOAL-FEW'], [5]);
     check('...short of what they need: how many now, and the rest', /2 of 5/.test(r.show) || /5 mein se 2/.test(r.show), r.show);
 
@@ -8707,10 +8707,10 @@ async function main() {
     const MIX = 'sim-919000009355';
     r = await ask(MIX, ['GOAL-IN', 'GOAL-OUT'], [3, 2]);
     sent = await after(MIX);
-    check('a mixed list: the part in stock in full, the missing one short, and a nudge to order', /GOAL-IN/.test(r.show) && /3 pcs available/.test(r.show) && /GOAL-OUT/.test(r.show) && /order laga dun|place the order/i.test(r.show) && r.sellInStockFirst === true, r.show);
+    check('a mixed list: the part in stock in full and in the cart, the missing one short, and asked to order', /GOAL-IN/.test(r.show) && /3 pcs available/.test(r.show) && /GOAL-OUT/.test(r.show) && /order punch kar dun|punch the order/i.test(r.show) && r.compiled === true && JSON.stringify(r.addThese) === JSON.stringify([{ partNumber: 'GOAL-OUT', qty: 2 }]), r.show);
     check('...the advance order is not asked yet, and nothing else is sent', !inq.get(MIX) && sent.length === 0, JSON.stringify(sent.map((o) => o.text)));
     check('...the whole answer is one message', bub(r.show).length === 1, JSON.stringify(bub(r.show)));
-    await ordersTool.addToOrder.invoke({ items: [{ partNumber: 'GOAL-IN', qty: 3 }, { partNumber: 'GOAL-OUT', qty: 2 }] }, cfgOf(MIX));
+    await ordersTool.addToOrder.invoke({ items: r.addThese }, cfgOf(MIX));
     const cart = orders.findDraft(MIX);
     check('...both parts go in the cart', cart && cart.lines.length === 2, JSON.stringify(cart && cart.lines.map((l) => l.partNo)));
     if (cart) {
@@ -8723,57 +8723,73 @@ async function main() {
       require('../src/core/etaConsent').close(MIX);
     }
 
-    // Founder, 3 Nov, Khalsa Motors: parts searched one by one are brought together to order.
+    // Founder, 3 Nov: what is in stock goes in the cart as they send it, and every answer shows
+    // the cart and asks to punch. Their "haan" makes the draft SO; the punch waits for its yes.
     {
       const offered = require('../src/core/offeredParts');
       const C1 = 'sim-919000009371';
       const bub3 = require('../src/bots/customerBot')._bubbles;
+      const cartOf = (chat) => ((orders.findDraft(chat) || {}).lines || []).map((l) => `${l.partNo}x${l.qty}`).join();
       let a = await ask(C1, ['GOAL-IN'], [3]);
-      check('the first part alone: asked as usual, nothing to bring together', a.orderAsked === true && !a.compiled);
-      a = await ask(C1, ['GOAL-FEW'], [5]);
-      check('the second: this part, then both together with the question', a.compiled === true && /Aapke saare parts|All your parts/.test(a.show) && /\*GOAL-IN\* × 3/.test(a.show) && /\*GOAL-FEW\* × 2/.test(a.show) && /\*GOAL-FEW\* × 3/.test(a.show) && /order laga dun|place the order/.test(a.show), a.show);
-      check('...what to add on their yes: each at what they asked', JSON.stringify(a.addThese) === JSON.stringify([{ partNumber: 'GOAL-IN', qty: 3 }, { partNumber: 'GOAL-FEW', qty: 5 }]), JSON.stringify(a.addThese));
+      check('the first part: in the cart, shown as the cart, asked to punch', cartOf(C1) === 'GOAL-INx3' && /Aapka cart|Your cart/.test(a.show) && /Order punch kar dun|Shall I punch/.test(a.show) && a.addThese.length === 0, a.show);
+      a = await ask(C1, ['GOAL-FEW'], [2]);
+      check('the second: both in the cart, both shown, one question', cartOf(C1) === 'GOAL-INx3,GOAL-FEWx2' && /\*GOAL-IN\* × 3/.test(a.show) && /\*GOAL-FEW\* × 2/.test(a.show) && (a.show.match(/punch/gi) || []).length === 1, a.show);
       check('...one message', bub3(a.show).length === 1, JSON.stringify(bub3(a.show)));
       a = await ask(C1, ['GOAL-OUT'], [2]);
-      check('a part not in stock, with others waiting: no separate advance question, all together', a.compiled === true && !a.advanceAsked && !inq.get(C1) && /\*GOAL-IN\* × 3/.test(a.show) && /\*GOAL-OUT\* × 2/.test(a.show) && /order laga dun|place the order/.test(a.show), a.show);
+      check('a part not in stock: not in the cart, listed apart, no separate advance question', cartOf(C1) === 'GOAL-INx3,GOAL-FEWx2' && a.compiled === true && !a.advanceAsked && !inq.get(C1) && /\*GOAL-OUT\* × 2/.test(a.show) && JSON.stringify(a.addThese) === JSON.stringify([{ partNumber: 'GOAL-OUT', qty: 2 }]), a.show);
+      a = await ask(C1, ['GOAL-IN'], [3]);
+      check('the same part at the same count: not added twice', cartOf(C1) === 'GOAL-INx3,GOAL-FEWx2' && a.compiled === true && (a.show.match(/\*GOAL-IN\* × 3/g) || []).length === 1, a.show);
       a = await ask(C1, ['GOAL-IN'], [4]);
-      check('the same part again: the newer quantity, once', (a.show.match(/\*GOAL-IN\* × 4/g) || []).length === 1 && !/\*GOAL-IN\* × 3/.test(a.show), a.show);
+      check('the same part at another count: they are asked, the cart waits', cartOf(C1) === 'GOAL-INx3,GOAL-FEWx2' && a.needsAnswer === true && !a.compiled && /total 7/.test(JSON.stringify(a.doubts)), JSON.stringify(a).slice(0, 300));
       await commerce.forgetOfferedParts.invoke({ partNumbers: ['GOAL-OUT'] }, cfgOf(C1));
-      a = await ask(C1, ['GOAL-FEW'], [1]);
+      a = await ask(C1, ['GOAL-FEW'], [2]);
       check('a part they do not want is left out next time', !/GOAL-OUT/.test(a.show) && /GOAL-IN/.test(a.show), a.show);
-      await commerce.forgetOfferedParts.invoke({}, cfgOf(C1));
-      a = await ask(C1, ['GOAL-IN'], [1]);
-      check('...and after a no to all: back to one part', a.orderAsked === true && !a.compiled);
+      await ordersTool.removeFromOrder.invoke({ partNumber: 'GOAL-FEW' }, cfgOf(C1));
+      a = await ask(C1, ['GOAL-IN'], [3]);
+      check('a part taken out of the cart does not come back by itself', cartOf(C1) === 'GOAL-INx3' && !/GOAL-FEW/.test(a.show), a.show);
+      // The whole cart goes to the draft, and "haan" to the question punches nothing.
+      await ask(C1, ['GOAL-FEW'], [1]);
+      customer.transport.outbox.length = 0;
+      const d1 = JSON.parse(await ordersTool.confirmOrder.invoke({}, cfgOf(C1)));
+      check('their yes: a draft SO of the whole cart, nothing punched', d1.placed === false && Boolean(d1.formSays) && cartOf(C1) === 'GOAL-INx3,GOAL-FEWx1', JSON.stringify(d1).slice(0, 300));
+      const was = orders.findDraft(C1);
+      was.createdAt = new Date(Date.now() - 48 * 3600000).toISOString();
+      was.quotedAt = was.createdAt;
+      check('a cart of searched parts closes after a day without a word', orders.findDraft(C1) === null && orders.takeExpiredNotice(C1) === '');
       offered.forget(C1);
-      // In the cart already.
-      const C2 = 'sim-919000009372';
-      await ask(C2, ['GOAL-IN'], [2]);
-      await ordersTool.addToOrder.invoke({ items: [{ partNumber: 'GOAL-IN', qty: 2 }] }, cfgOf(C2));
-      a = await ask(C2, ['GOAL-FEW'], [1]);
-      check('a part in the cart is in the list, and not added again', a.compiled === true && /GOAL-IN/.test(a.show) && JSON.stringify(a.addThese) === JSON.stringify([{ partNumber: 'GOAL-FEW', qty: 1 }]), JSON.stringify(a));
-      const cartC2 = orders.findDraft(C2);
-      if (cartC2) orders.cancel(cartC2);
-      a = await ask(C2, ['GOAL-FEW'], [1]);
-      check('a cancelled cart ends the list', !a.compiled, JSON.stringify(a).slice(0, 200));
-      offered.forget(C2);
+      // Their own add_to_order makes it their order: told if it closes.
+      const C6 = 'sim-919000009376';
+      await ask(C6, ['GOAL-IN'], [1]);
+      await ordersTool.addToOrder.invoke({ items: [{ partNumber: 'GOAL-FEW', qty: 1 }] }, cfgOf(C6));
+      const c6 = orders.findDraft(C6);
+      check('...one they asked for is not silent', !c6.fromSearch);
+      if (c6) orders.cancel(c6);
+      a = await ask(C6, ['GOAL-FEW'], [1]);
+      check('a cancelled cart ends the list', cartOf(C6) === 'GOAL-FEWx1' && !/GOAL-IN/.test(a.show), a.show);
+      orders.cancel(orders.findDraft(C6));
+      offered.forget(C6);
       // No quantity, another chat, nothing in stock anywhere.
       const C3 = 'sim-919000009373';
       await ask(C3, ['GOAL-IN'], [2]);
       a = await ask(C3, ['GOAL-FEW']);
-      check('no quantity said: how many first', a.askQuantity === true && !a.compiled, JSON.stringify(a).slice(0, 200));
+      check('no quantity said: how many first, and it waits', a.askQuantity === true && !a.compiled && cartOf(C3) === 'GOAL-INx2', JSON.stringify(a).slice(0, 200));
       a = await ask('sim-919000009374', ['GOAL-FEW'], [1]);
-      check("another chat's parts are not in it", !a.compiled && !/GOAL-IN/.test(a.show), a.show);
+      check("another chat's parts are not in it", !/GOAL-IN/.test(a.show), a.show);
       offered.forget('sim-919000009374');
       offered.forget(C3);
       const C5 = 'sim-919000009375';
       a = await ask(C5, ['GOAL-OUT'], [1]);
+      check('nothing in stock: no cart and no order question', a.advanceAsked === true && !a.compiled && !orders.findDraft(C5), JSON.stringify(a).slice(0, 240));
       inq.close(C5);
       offered.forget(C5);
-      offered.note(C5, [{ partNo: 'GOAL-OUT', source: 'unavailable', available: 0, qty: 1 }]);
-      a = await ask(C5, ['GOAL-OUT2'], [1]);
-      check('nothing in stock anywhere: no list, no order question', !a.compiled, JSON.stringify(a).slice(0, 240));
-      inq.close(C5);
-      offered.forget(C5);
+
+      // Kalra, 3 Nov: the message they swiped on reaches the agent whole, and "(no reply)" never goes out.
+      const inc3 = require('../src/agent/incoming');
+      const long3 = 'x'.repeat(400) + ' 22100M83K40';
+      check('a swipe-reply carries the whole message', /22100M83K40/.test(inc3.forAgent({ contextId: 'q1', body: 'Already arranged', chatId: 'sim-919000009377' }, { text: 'Already arranged', quoted: () => ({ dir: 'us', text: long3 }) })));
+      const said3 = /^[\s*_~(]*no reply[\s*_~).]*$/i;
+      check('"(no reply)" in bold is silence too', said3.test('*(no reply)*') && said3.test('(no reply)') && !said3.test('no reply aaya abhi tak'));
+      check('...both agents read it that way', ['../src/agent/index.js', '../src/agent/staff.js'].every((f) => require('fs').readFileSync(require('path').join(__dirname, f), 'utf8').includes(said3.source)));
     }
 
     // An agent's order held for a due: the customer hears it, their screenshot clears it.

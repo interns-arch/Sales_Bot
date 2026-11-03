@@ -714,7 +714,7 @@ async function handleTurn(bot, m) {
     return { handled: false, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
   }
   // "(no reply)": nothing to say to a reaction taken back or a sticker — handled, nothing sent.
-  if (/^\(?\s*no reply\s*\)?\.?$/i.test(String(reply || "").trim())) return { handled: true, silent: true, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
+  if (/^[\s*_~(]*no reply[\s*_~).]*$/i.test(String(reply || "").trim())) return { handled: true, silent: true, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
   return { handled: Boolean(reply), reply: reply || null, deskCalls: c.run.calls, deskSaid: c.run.said };
 }
 

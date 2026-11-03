@@ -541,7 +541,7 @@ async function run(who, input, what, opts = {}) {
 
   // "(no reply)": the model decided there is nothing to say — a reaction taken
   // back, a sticker after the deal. Handled, and nothing is sent.
-  if (/^\(?\s*no reply\s*\)?\.?$/i.test(reply)) {
+  if (/^[\s*_~(]*no reply[\s*_~).]*$/i.test(reply)) {
     metric('silent');
     return { handled: true, reply: null, paused: false };
   }

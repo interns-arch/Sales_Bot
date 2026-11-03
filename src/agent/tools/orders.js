@@ -222,19 +222,25 @@ const addToOrder = tool(
       }
     }
 
+    // Put in by a search (core/offeredParts), not asked for: no signal of what they took,
+    // no second Excel, and a cart with only such parts closes without a word.
+    const auto = Boolean(((config && config.configurable) || {}).autoCart);
+    const hadCart = Boolean(draftFor(ctx, false));
     const order = draftFor(ctx, true);
     if (!order) return JSON.stringify({ error: 'no conversation to attach a cart to' });
+    if (!auto) delete order.fromSearch;
+    else if (!hadCart) order.fromSearch = true;
     orders.addLines(order, resolved);
     // Parts already in the cart the portal had not answered for: asked again too.
     await orders.recheckUnchecked(order, ctx.customer).catch(() => null);
     try {
       const behavior = require('../../core/behavior');
-      for (const i of wanted) behavior.tookPart(ctx.chatId, ctx.phone, i.partNumber);
+      if (!auto) for (const i of wanted) behavior.tookPart(ctx.chatId, ctx.phone, i.partNumber);
     } catch (_) {
       /* a record, never a gate */
     }
     // A long list also goes as an Excel file, after the reply (core/partCard).
-    if (wanted.length > require('../../core/partCard').BLOCKS_UP_TO) {
+    if (!auto && wanted.length > require('../../core/partCard').BLOCKS_UP_TO) {
       const c = (config && config.configurable) || {};
       require('../../core/partCard').sheetAfterReply(c.bot, ctx.chatId, order.lines, `${order.lines.length} parts`);
     }
@@ -248,7 +254,7 @@ const addToOrder = tool(
     name: 'add_to_order',
     description:
       'Add parts to the cart. Takes exact part numbers with quantities — never a description. ' +
-      'Only call this when the customer has actually asked for the part, not merely asked its price. If they did not say how many, ask them first rather than assuming one. ' +
+      'check_stock_and_price already puts what is in stock in the cart: use this for what it lists in addThese, for a list they send, and for the answer to a question about a quantity. If they did not say how many, ask them first rather than assuming one. ' +
       'Prices and stock are re-checked as part of adding, so the cart it returns is current. Returns the updated cart — or needsAnswer: a quantity that can be read two ways (part of a longer part number, the price, or unusually large); then NOTHING was added: ask their question and call again. ' +
       'Never split a part number to make a quantity: "0w20_1824" is a part number, not 0w20 x1824.',
     schema: z.object({
@@ -283,6 +289,7 @@ const removeFromOrder = tool(
     const order = draftFor(contextFrom(config), false);
     if (!order) return NO_CART;
     orders.removeItem(order, String(partNumber || '').trim());
+    require('../../core/offeredParts').forget(order.chatId, [String(partNumber || '').trim()]);
     return cartState(order);
   },
   {

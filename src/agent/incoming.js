@@ -29,6 +29,10 @@ function clip(t, n = 160) {
   return s.length > n ? s.slice(0, n) + '…' : s;
 }
 
+// The message they swiped on, whole (3 Nov, live, Kalra: at 160 characters only the first part
+// of a two-part cart was seen, so "Already arranged" on it took that part out).
+const QUOTE_CHARS = 2000;
+
 // A message that carries no text but still says something.
 function isEvent(m) {
   return Boolean(
@@ -79,7 +83,7 @@ function envelope(m, { text, quoted, attachment } = {}) {
     const q = which(quoted, m.contextId);
     notes.push(
       q
-        ? `[Swipe-reply to ${whose(q)} earlier message: "${clip(q.text)}"]`
+        ? `[Swipe-reply to ${whose(q)} earlier message: "${clip(q.text, QUOTE_CHARS)}"]`
         : '[Swipe-reply to an older message we no longer have on record]',
     );
   }

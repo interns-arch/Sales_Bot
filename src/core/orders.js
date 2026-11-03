@@ -63,7 +63,8 @@ function findDraft(chatId) {
     // Remember what was dropped so the customer can be TOLD. Closing their
     // cart silently means they look for it later, find it empty, and think we
     // lost their order — the same worry the bot exists to remove.
-    lastExpired.set(chatId, { id: d.id, items: d.lines.length, hours: Math.round(totalMs / 3600000), at: Date.now() });
+    // Parts they only searched, never said to order: nothing of theirs is lost.
+    if (!d.fromSearch) lastExpired.set(chatId, { id: d.id, items: d.lines.length, hours: Math.round(totalMs / 3600000), at: Date.now() });
     return null;
   }
   lastExpired.delete(chatId);

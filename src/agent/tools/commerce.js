@@ -175,22 +175,36 @@ const checkStockAndPrice = tool(
     // THE PARTS THEY SEARCHED ONE BY ONE, TOGETHER (founder, 3 Nov; core/offeredParts).
     const offered = require('../../core/offeredParts');
     const hasAccount = Boolean(ctx.customer && ctx.customer.buyerId);
-    const allKnown = hasAccount && !family.found && shown.length > 0 && shown.length === lines.length && shown.every((l) => l.qtyKnown);
+    const allKnown = hasAccount && !family.found && shown.length > 0 && shown.every((l) => l.qtyKnown);
+    // WHAT IS IN STOCK GOES IN THE CART AS THEY SEND IT (founder, 3 Nov: "bot take all the
+    // avilable part by adding in cart and showing customer your current available part cart,
+    // as he giving one by one part and always saying order punch kardu"). Their "haan" makes
+    // the draft SO, and the punch still waits for their yes to that (cartDraft).
+    const added = allKnown ? await offered.addInStock({ chatId: ctx.chatId, shown, config }) : { doubts: [], added: new Set() };
     const cartNow = allKnown ? (require('../../core/orders').findDraft(ctx.chatId) || {}).lines || [] : [];
     const before = allKnown ? offered.earlier(ctx.chatId, shown, cartNow) : [];
-    if (allKnown) offered.note(ctx.chatId, shown);
+    if (allKnown) {
+      const held = new Set(added.doubts.map((d) => offered.lineKey({ partNo: d.partNumber })));
+      offered.note(ctx.chatId, shown.filter((l) => !held.has(offered.lineKey(l)) && !cartNow.some((x) => offered.lineKey(x) === offered.lineKey(l))));
+    }
     if (family.found) {
       // Which number first: no order or advance order question over parts they may not all want.
       showText = partCard.render(shown, t, { unpriced: '—', numbered: true }) + '\n\n' + require('../../core/partFamily').TEXT.which(t);
       extra = { askWhich: true, whichNote: 'The question is already in "show": send "show" as the whole reply. Their pick: check_stock_and_price on that number alone, then go on as usual. Never put more than one of these numbers in the cart.' };
-    } else if (before.length && (stocked.length || before.some(offered.inStock))) {
-      const all = [...before, ...shown];
+    } else if (added.doubts.length) {
+      extra = {
+        needsAnswer: true,
+        doubts: added.doubts,
+        doubtNote: 'After "show", ask these question(s) in one short line, giving the readings to choose from, and nothing else: no order question yet. These parts are NOT in the cart until they answer: then add_to_order with what they meant, with confirmed: true.',
+      };
+    } else if (allKnown && (stocked.length || before.some(offered.inStock))) {
+      const all = [...before, ...shown.map((l) => (added.added.has(offered.lineKey(l)) || cartNow.some((x) => offered.lineKey(x) === offered.lineKey(l)) ? { ...l, inCart: true } : l))];
       showText = (stocked.length ? partCard.render(stocked, t, { unpriced: '—' }) + '\n\n' : '') + offered.text(all, t, { withLater: canBook });
       const addThese = all.filter((l) => !l.inCart && (canBook || offered.inStock(l))).map((l) => ({ partNumber: l.partNo || l.item, qty: Math.max(1, Number(l.qty) || 1) }));
       extra = {
         compiled: true,
         addThese,
-        orderNote: 'The parts they searched so far are together in "show", with the question: send "show" as the whole reply and do not ask it again. Their yes: add_to_order exactly the parts in addThese at those quantities (those not in stock too: only what is in stock is punched, and the advance order question for the rest follows the punch by itself), then confirm_order. Their no, or a part they do not want: forget_offered_parts, and take that part out of the cart if it is there.',
+        orderNote: 'What is in stock is ALREADY IN THE CART, and "show" lists the cart with the question: send "show" as the whole reply and do not ask it again. Their yes: add_to_order only the parts in addThese, if any (those not in stock: only what is in stock is punched, and the advance order question for the rest follows the punch by itself), then confirm_order, which sends the draft SO for their final yes. A part they do not want: remove_from_order and forget_offered_parts. A plain no: the cart stays; say so in a few words, and that they can have parts taken out or cancel it.',
       };
     } else if (short.length && !stocked.length && inq.openInline({ chatId: ctx.chatId, customer: ctx.customer, lines: shown, bot: c.bot, asker: inGroup ? store.normPhone(c.message.from) : null })) {
       showText = inq.inlineText(shown, t);
@@ -224,6 +238,7 @@ const checkStockAndPrice = tool(
     name: 'check_stock_and_price',
     description:
       'Ask the dealer portal whether we have these parts and what they cost. ALWAYS call this once you have a part number — the customer should get the price without having to ask for it. ' +
+      'For an account with the quantity known, what is in stock also goes into the cart here: never add it again. ' +
       'Takes exact part numbers only, never a description; get the number from lookup_known_part, search_catalogue_index or search_portal_catalogue first. Several numbers in one call is cheaper than one call each. ' +
       'Returns FACTS per part; you write the reply. The "price" field is already correct for THIS customer and is the only money you may state — quote it exactly as given. If it is null, say nothing about price. Never calculate, discount, total or convert a price yourself. ' +
       STATUS_HELP,

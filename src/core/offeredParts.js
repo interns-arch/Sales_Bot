@@ -51,6 +51,39 @@ function earlier(chatId, shown, cartLines = []) {
 
 const inStock = (l) => l.source !== 'unavailable' && Number(l.available) > 0;
 
+// The parts of this answer that are in stock, into the cart, through add_to_order's own
+// checks. In the cart already at this quantity: left as it is. A quantity that can be read
+// two ways, or another count of a part in the cart: not added, and returned to be asked.
+async function addInStock({ chatId, shown, config }) {
+  const out = { doubts: [], added: new Set() };
+  const orders = require('./orders');
+  const cart = (orders.findDraft(chatId) || {}).lines || [];
+  const items = shown
+    .filter(inStock)
+    .filter((l) => {
+      const have = cart.find((x) => lineKey(x) === lineKey(l));
+      return !have || Number(have.qty) !== Number(l.qty);
+    })
+    .map((l) => ({ partNumber: l.partNo || l.item, qty: Math.max(1, Number(l.qty) || 1) }));
+  if (!items.length) return out;
+  const { addToOrder } = require('../agent/tools/orders');
+  const auto = { ...config, configurable: { ...((config && config.configurable) || {}), autoCart: true } };
+  const add = async (list) => JSON.parse(await addToOrder.invoke({ items: list }, auto));
+  try {
+    let r = await add(items);
+    if (r.needsAnswer) {
+      out.doubts = r.doubts || [];
+      const held = new Set(out.doubts.map((d) => d.partNumber));
+      const rest = items.filter((i) => !held.has(i.partNumber));
+      r = rest.length ? await add(rest) : {};
+    }
+    if (r.addedToCart) for (const a of r.added || []) out.added.add(keyOf(a.partNumber));
+  } catch (e) {
+    store.log('agent', `${chatId}: parts not put in the cart by themselves: ${String((e && e.message) || e).slice(0, 80)}`);
+  }
+  return out;
+}
+
 // One message: what is there to order, what would follow as an advance order, and the question.
 // withLater false: no advance orders here, so only what is there.
 function text(lines, t, { withLater = true } = {}) {
@@ -61,13 +94,13 @@ function text(lines, t, { withLater = true } = {}) {
     ? []
     : lines.map((l) => (!inStock(l) ? shortLine(l, t, qtyOf(l)) : Number(l.available) < qtyOf(l) ? shortLine(l, t, qtyOf(l) - Math.floor(Number(l.available))) : null)).filter(Boolean);
   return [
-    t('🛒 *All your parts — in stock now:*', '🛒 *Aapke saare parts — stock mein hain:*'),
+    t('🛒 *Your cart — available in stock:*', '🛒 *Aapka cart — stock mein available:*'),
     ...ready,
     ...(later.length ? [t('⏳ *Not in stock (advance order):*', '⏳ *Stock mein nahi (advance order):*'), ...later] : []),
     later.length
-      ? t('Shall I place the order for what is in stock? The rest can go as an advance order right after it. (yes / no)', 'Jo stock mein hai uska order laga dun? Baaki parts ka advance order uske turant baad ho jayega. (haan / nahi)')
-      : t('Shall I place the order for all of these? (yes / no)', 'In sab ka order place kar dun? (haan / nahi)'),
+      ? t('Shall I punch the order for what is in stock? The rest can go as an advance order right after it. (yes / no)', 'Jo stock mein hai uska order punch kar dun? Baaki parts ka advance order uske turant baad ho jayega. (haan / nahi)')
+      : t('Shall I punch the order? (yes / no)', 'Order punch kar dun? (haan / nahi)'),
   ].join('\n');
 }
 
-module.exports = { note, forget, earlier, inStock, text };
+module.exports = { note, forget, earlier, inStock, addInStock, lineKey, text };

@@ -584,6 +584,11 @@ const placeOrder = tool(
         return JSON.stringify({ placed: false, portalNotAnswering: r.still, formSays: orders.WAIT_TEXT(r.still), note: 'Nothing was punched and no draft was made. Send formSays (in their language if they do not write Hinglish); the full cart comes to this chat by itself once the portal answers.' });
       }
     }
+    // THIS CUSTOMER HAS IT ON ORDER ALREADY: who ordered it, and repeat or not (core/repeatOrder).
+    if (!cartDraft.agreed(order)) {
+      const again = await require('../../core/repeatOrder').question(order, require('../../core/lang').for(c.chatId), { phone: c.phone, customer }).catch(() => null);
+      if (again) return JSON.stringify({ placed: false, repeatAsked: true, formSays: again, note: 'NOTHING is punched. Send formSays exactly. Their "haan" -> place_order answer "yes" (the draft SO comes next); "nahi" -> place_order answer "no".' });
+    }
     if (!cartDraft.agreed(order) && (answer !== 'yes' || !cartDraft.seen(c.chatId, order))) {
       const by = (require('../../core/staffDirectory').whoIsSync(c.phone) || {}).name || null;
       const d = await cartDraft.send(c.bot, c.chatId, order, { customer, by });

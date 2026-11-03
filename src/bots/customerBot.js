@@ -2801,6 +2801,12 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         // DRAFT SO FIRST (founder, 17 Oct; core/cartDraft): the yes to the cart
         // brings the draft SO PDF, nothing punched; the "haan" to that same
         // draft is what punches and confirms it.
+        // ORDERED THIS RECENTLY? A customer is asked; our staff are told who (core/repeatOrder).
+        const onCustomer = salesOrder.activeCustomer(m.chatId);
+        if (!cartDraft.agreed(order) && (onCustomer || !this.isOperator(m))) {
+          const again = await require('../core/repeatOrder').question(order, t, onCustomer ? { phone: m.from, customer: onCustomer } : null).catch(() => null);
+          if (again) return reply(again);
+        }
         if (!cartDraft.agreed(order) && !cartDraft.seen(m.chatId, order)) {
           const forDraft = salesOrder.activeCustomer(m.chatId);
           const d = await cartDraft.send(this, m.chatId, order, { customer: forDraft || order.portalCustomer, by: forDraft ? customerCreate.agentName(m.from) || null : null });
@@ -8942,10 +8948,10 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     store.log(this.key, `${req.id}: ${req.customer} settled (portal due ${payments.money(left)}), confirmed by ${who}`);
     const order = req.orderId ? store.orders().find((o) => o.id === req.orderId) : null;
     let next = '';
-    if (order && order.status === 'awaitingPayment' && this.isStaleHeld(order)) {
+    if (order && order.status === 'awaitingPayment' && (this.isStaleHeld(order) || (await require('../core/repeatOrder').since(order).catch(() => [])).length)) {
       await this.askStaleHeld(order, req.customer);
       await tell(ct('✅ Your balance is settled. Thank you!', '✅ Aapka balance settle ho gaya. Shukriya!'));
-      return reply(t(`Settled — ${req.customer}. ${order.id} is old, so its agent is asked before it is punched.`, `Settle ho gaya — ${req.customer}. ${order.id} purana hai, isliye punch se pehle agent se poocha hai.`));
+      return reply(t(`Settled — ${req.customer}. ${order.id} is not punched by itself: its agent is asked first.`, `Settle ho gaya — ${req.customer}. ${order.id} apne aap punch nahi hua: pehle agent se poocha hai.`));
     }
     if (order && order.status === 'awaitingPayment') {
       const went = await this.releaseHeldOrder(order);
@@ -8997,8 +9003,17 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     const to = placer || (agent && agent.phone ? store.normPhone(agent.phone) + '@cloud' : null);
     const since = new Intl.DateTimeFormat('en-IN', { timeZone: config.tz, day: 'numeric', month: 'short' }).format(new Date(order.heldAt || Date.parse(order.createdAt) || Date.now()));
     const parts = (order.lines || []).map((l) => `• ${l.partNo || l.item} × ${l.qty}`).join('\n');
-    const en = `✅ ${customer} has paid — balance settled.\n${order.id} has waited since ${since}, so it is NOT punched by itself:\n${parts}\n\nIf they still want it, send *recall ${order.id}* — I show today's stock and rate, and punch it on your yes.`;
-    const hi = `✅ ${customer} ne pay kar diya — balance settle ho gaya.\n${order.id} ${since} se ruka hai, isliye apne aap punch nahi kiya:\n${parts}\n\nAbhi bhi chahiye to *recall ${order.id}* likhiye — aaj ka stock aur rate dikhakar aapke haan pe punch kar dunga.`;
+    // SOMEONE ORDERED IT MEANWHILE (core/repeatOrder): said, with the order and who.
+    const repeat = require('../core/repeatOrder');
+    const meanwhile = await repeat.since(order).catch(() => []);
+    const line = (x, tt) => {
+      const by = repeat.placedBy(x, to);
+      return `• ${x.partNo} — order ${x.orderId}${by.name ? tt(' by ', ' — ') + by.name + tt('', ' ne lagaya') : by.customer ? tt(' by the customer', ' — customer ne khud lagaya') : by.me ? tt(' by you', ' — aapne lagaya') : ''}`;
+    };
+    const alsoEn = meanwhile.length ? `\n\n⚠️ Ordered since it was held:\n${meanwhile.map((x) => line(x, (a) => a)).join('\n')}` : '';
+    const alsoHi = meanwhile.length ? `\n\n⚠️ Iske rukne ke baad ye order ho chuka hai:\n${meanwhile.map((x) => line(x, (a, b) => b)).join('\n')}` : '';
+    const en = `✅ ${customer} has paid — balance settled.\n${order.id} has waited since ${since}, so it is NOT punched by itself:\n${parts}${alsoEn}\n\nIf they still want it, send *recall ${order.id}* — I show today's stock and rate, and punch it on your yes.`;
+    const hi = `✅ ${customer} ne pay kar diya — balance settle ho gaya.\n${order.id} ${since} se ruka hai, isliye apne aap punch nahi kiya:\n${parts}${alsoHi}\n\nAbhi bhi chahiye to *recall ${order.id}* likhiye — aaj ka stock aur rate dikhakar aapke haan pe punch kar dunga.`;
     store.log(this.key, `${order.id}: ${customer} settled, but held since ${since} — not punched; asking ${to || 'the Sales Heads'}`);
     if (!to) return this.toApprovers(en).catch(() => {});
     try {
@@ -9029,7 +9044,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         payments.save(req);
         approvalLog.record({ kind: 'payment', id: req.id, event: 'settled', by: 'portal balance', customer: req.customer, detail: 'balance settled — seen on the portal' });
       }
-      if (this.isStaleHeld(order, now)) {
+      if (this.isStaleHeld(order, now) || (await require('../core/repeatOrder').since(order, now).catch(() => [])).length) {
         await this.askStaleHeld(order, order.portalCustomer.name);
         continue;
       }

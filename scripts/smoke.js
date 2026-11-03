@@ -12964,6 +12964,76 @@ async function main() {
     const bub177 = require('../src/bots/customerBot')._bubbles('• *P001809* — Motul CNG\n\nYahi add kar dun cart mein, sir?');
     check('...(1:1 chats still get two bubbles; groups get the reply as one message)', bub177.length === 2);
   }
+  // [183] A customer is asked before ordering a part they ordered recently; an agent is not (founder, 3 Nov).
+  console.log('\n[183] a repeat of a recent order: the customer is asked');
+  {
+    const ro = require('../src/core/repeatOrder');
+    const was = portal.recentOrders;
+    const ist = (ms) => new Date(ms + 5.5 * 3600 * 1000).toISOString().replace('Z', '');
+    const now = Date.now();
+    const o = () => ({ id: 'ORD-183', portalCustomer: { name: 'Repeat Motors', buyerId: 183 }, lines: [{ partNo: 'AB-183', qty: 2, available: 5, rate: 10 }, { partNo: 'CD-183', qty: 1, available: 0, rate: 10 }] });
+    try {
+      portal.recentOrders = async () => [
+        { order_id: 900, order_date: ist(now - 2 * 3600 * 1000), customer_name: 'Repeat Motors', status: 'confirmed', do_status: 'confirmed', lines: [{ part_no: 'AB-183', quantity: 4 }] },
+        { order_id: 901, order_date: ist(now - 3600 * 1000), customer_name: 'Repeat Motors', status: 'cancelled', do_status: 'cancelled', lines: [{ part_no: 'AB-183', quantity: 9 }] },
+        { order_id: 902, order_date: ist(now - 3600 * 1000), customer_name: 'Repeat Motors Two', status: 'confirmed', lines: [{ part_no: 'AB-183', quantity: 8 }] },
+        { order_id: 903, order_date: ist(now - 3600 * 1000), customer_name: 'Repeat Motors', status: 'confirmed', lines: [{ part_no: 'CD-183', quantity: 1 }] },
+      ];
+      const list = await ro.find(o());
+      check('the recent order of this very customer is found; cancelled, another firm and parts not going in are not', list.length === 1 && list[0].orderId === 900 && list[0].qty === 4, JSON.stringify(list));
+      const order = o();
+      const q = await ro.question(order, (en, hi) => hi);
+      check('...the customer is asked, with the part and the order', /AB-183/.test(q) && /order 900/.test(q) && /Phir se order karna hai/.test(q), q);
+      check('...once per cart', (await ro.question(order, (en, hi) => hi)) === null);
+      order.lines[0].qty = 3;
+      check('...a changed cart is asked again', Boolean(await ro.question(order, (en, hi) => hi)));
+      check('an order older than the days looked back is not', (await ro.find(o(), now + 8 * 24 * 3600 * 1000)).length === 0);
+      // Held in the bot, not on the portal yet (founder, 3 Nov).
+      portal.recentOrders = async () => [];
+      const hold183 = { id: 'ORD-183H', status: 'awaitingPayment', heldAt: now - 3600 * 1000, punchedBy: config.salesTeamNumbers[1], chatId: config.salesTeamNumbers[1] + '@cloud', portalCustomer: { name: 'Repeat Motors', buyerId: 183 }, lines: [{ partNo: 'AB-183', qty: 4, available: 4 }] };
+      store.orders().push(hold183);
+      const h183 = await ro.question(o(), (en, hi) => hi, { phone: config.salesTeamNumbers[0], customer: { name: 'Repeat Motors', buyerId: 183 } });
+      check('an order held for payment counts: the next agent is asked, and told it is waiting', /ORD-183H/.test(h183) && /payment pe ruka hai/.test(h183) && /ne lagaya/.test(h183), h183);
+      const hc183 = await ro.question(o(), (en, hi) => hi);
+      check("...a customer is too, with no staff name", /ORD-183H/.test(hc183) && !/ne lagaya/.test(hc183), hc183);
+      check('...and it does not count against itself', (await ro.find(hold183)).length === 0);
+      check('nothing ordered meanwhile: the held order may go in', (await ro.since(hold183)).length === 0);
+      portal.recentOrders = async () => [{ order_id: 950, order_date: ist(now - 600 * 1000), customer_name: 'Repeat Motors', status: 'confirmed', lines: [{ part_no: 'AB-183', quantity: 4 }] }];
+      const m183 = await ro.since(hold183);
+      check('another agent punched it meanwhile: the held order is stopped', m183.length === 1 && m183[0].orderId === 950, JSON.stringify(m183));
+      const sent183 = customer.transport.outbox.length;
+      const so183 = store.orders().indexOf(hold183);
+      await customer.askStaleHeld(hold183, 'Repeat Motors');
+      const said183 = customer.transport.outbox.slice(sent183).map((x) => x.text || '').join(' ');
+      check('...its agent is told which order, and asked to recall it', /order 950/.test(said183) && /recall ORD-183H/.test(said183), said183);
+      portal.recentOrders = async () => [{ order_id: 951, order_date: ist(now - 3 * 3600 * 1000), customer_name: 'Repeat Motors', status: 'confirmed', lines: [{ part_no: 'AB-183', quantity: 4 }] }];
+      check('...an order from before it was held does not stop it', (await ro.since(hold183)).length === 0);
+      store.orders().splice(so183, 1);
+      portal.recentOrders = async () => [
+        { order_id: 900, order_date: ist(now - 2 * 3600 * 1000), customer_name: 'Repeat Motors', status: 'confirmed', do_status: 'confirmed', lines: [{ part_no: 'AB-183', quantity: 4 }] },
+      ];
+      // Our staff: who ordered it.
+      const sales183 = config.salesTeamNumbers[0];
+      const other183 = config.salesTeamNumbers[1];
+      const mk = (id, soNumber, punchedBy) => { const x = { id, soNumber, punchedBy, chatId: punchedBy + '@cloud', status: 'confirmed', lines: [] }; store.orders().push(x); return x; };
+      mk('ORD-183A', '900', other183);
+      const by1 = ro.placedBy({ orderId: 900 }, sales183);
+      const name183 = require('../src/core/staffDirectory').whoIsSync(other183).name;
+      check('another agent: named', by1.name === (name183 || '+91' + String(other183).slice(-10)), JSON.stringify(by1));
+      check('...the same agent: "you"', ro.placedBy({ orderId: 900 }, other183).me === true);
+      mk('ORD-183B', '904', '919811000183');
+      check('...a customer who ordered for themselves: said so', ro.placedBy({ orderId: 904 }, sales183).customer === true);
+      check('...punched elsewhere with no login we know: nobody is named', Object.keys(ro.placedBy({ orderId: 999, userId: 1 }, sales183)).length === 0);
+      const a183 = o();
+      const q183 = await ro.question(a183, (en, hi) => hi, { phone: sales183, customer: { name: 'Repeat Motors' } });
+      check('an agent is told the customer, the part, the order and who, and asked to repeat', /Repeat Motors\* ka order pehle se hai/.test(q183) && /AB-183/.test(q183) && /order 900/.test(q183) && /ne lagaya/.test(q183) && /Order repeat karna hai/.test(q183), q183);
+      for (const id of ['ORD-183A', 'ORD-183B']) { const i = store.orders().findIndex((x) => x.id === id); if (i >= 0) store.orders().splice(i, 1); }
+      portal.recentOrders = async () => { throw new Error('down'); };
+      check('the portal down: no question, the order goes on', (await ro.question(o(), (en) => en)) === null);
+    } finally {
+      portal.recentOrders = was;
+    }
+  }
   // [182] Back in stock, to an agent: the whole part name and whose enquiry it was (founder, 3 Nov).
   console.log('\n[182] back in stock to an agent names the part and the customer');
   {

@@ -541,6 +541,13 @@ const confirmOrder = tool(
       }
     }
 
+    // ORDERED THIS RECENTLY? A customer is asked here, once, before the draft; our staff
+    // in place_order, told who (core/repeatOrder).
+    if (selfOrder && !staffAsk && !cartDraft.agreed(order)) {
+      const again = await require('../../core/repeatOrder').question(order, require('../../core/lang').for(ctxNow.chatId)).catch(() => null);
+      if (again) return JSON.stringify({ placed: false, repeatAsked: true, formSays: again, note: 'NOTHING is punched. Send formSays exactly. Their "haan" -> confirm_order answer "yes" (the draft SO comes next); "nahi" -> confirm_order answer "no".' });
+    }
+
     // Nothing owed and nothing held: the draft SO of this cart first, and the
     // punch only on their "haan" to that same cart.
     if (selfOrder && !cartDraft.agreed(order) && (answer !== 'yes' || !cartDraft.seen(ctxNow.chatId, order))) {

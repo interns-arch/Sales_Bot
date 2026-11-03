@@ -99,6 +99,18 @@ function withoutCost(text, to) {
   return require('./lang').for(to)('Your order is with our team for a final check — you will hear here as soon as it is done.', 'Aapka order hamari team ke paas final check mein hai — hote hi yahin bata denge.');
 }
 
+// Does it speak to one of our people by name ("Dinesh Ji, please confirm")?
+function namesOurPerson(text) {
+  const { names } = known();
+  const alt = [...names.keys()].sort((a, b) => b.length - a.length).map((n) => esc(n).replace(/ /g, '\\s+')).join('|');
+  return new RegExp(`\\b(${alt})\\s+${TITLE}\\b`, 'i').test(String(text || ''));
+}
+
+// WHAT A CUSTOMER NEVER READS (founder's report, 3 Nov): our enquiry numbers (Kalra group:
+// "(INQ-MW0EHS3N-ADV)"), and a word the model put in front of a fixed text (Car Place:
+// "STAY: ⚠️ ... ka order pehle se hai").
+const tidied = (text) => (typeof text !== 'string' ? text : text.replace(/\s*\(INQ-[A-Z0-9-]+\)/g, '').replace(/\s*\bINQ-[A-Z0-9]+(?:-[A-Z0-9]+)*\b/g, '').replace(/^[A-Z]{3,10}:\s*(?=⚠️)/u, ''));
+
 // Who reads it: a chat or number we send to. Ours keep the names.
 function isOurs(to) {
   const id = String(to || '');
@@ -111,6 +123,6 @@ function isOurs(to) {
   return known().numbers.has(ten) || (config.adminNumbers || []).some((p) => digitsOf(p) === ten) || require('./groupCustomer').isStaffNumber(ten);
 }
 
-const forReader = (text, to) => (isOurs(to) ? text : withoutCost(toDepartments(text), to));
+const forReader = (text, to) => (isOurs(to) ? text : withoutCost(tidied(toDepartments(text)), to));
 
-module.exports = { forReader, toDepartments, isOurs, COST_TALK, _reset: () => { built = null; } };
+module.exports = { forReader, toDepartments, namesOurPerson, tidied, isOurs, COST_TALK, _reset: () => { built = null; } };

@@ -146,6 +146,9 @@ async function gstFromDoc(bot, m, reply, t) {
   return NOT_MEDIA;
 }
 
+// Our staff, posting in a group that is one customer's.
+const staffToCustomerGroup = (m) => Boolean(m && m.whapiGroup && require('../core/groupCustomer').get(m.chatId));
+
 async function handleMedia(bot, m, reply, t) {
   // A voice note is transcribed and then treated as what it is: a message
   // the customer spoke instead of typing. Only a note we could NOT read goes
@@ -279,6 +282,12 @@ async function handleMedia(bot, m, reply, t) {
     // "customer's inquiry … needs a person"). The staff member is right here:
     // they are told what the bot found and asked what to do with it.
     const fromStaff = require('../core/staffDirectory').whoIsSync(m.from).staff || require('../core/salesOrder').isSalesPerson(m.from);
+    // In a customer's group it is for the customer: a ledger, a bill (founder's report, 3 Nov,
+    // Anil Trading and Car Shoppe: the group read "isse kya karna hai?").
+    if (fromStaff && staffToCustomerGroup(m)) {
+      store.log(bot.key, `${m.chatId}: pdf "${m.fileName || 'file'}" from staff ${m.from}, no order in it — for the customer, no reply`);
+      return true;
+    }
     if (fromStaff) {
       store.log(bot.key, `pdf "${m.fileName || 'file'}" from staff ${m.from}: no order in it — asked them, nobody else`);
       return reply(
@@ -499,6 +508,12 @@ async function handleMedia(bot, m, reply, t) {
     // told the photo could not be read, and what to send instead.
     const cc = require('../core/customerCreate');
     if (require('../core/salesOrder').isSalesPerson(m.from) || cc.agentName(m.from)) {
+      // No part read off it, in a customer's group: shown to the customer (founder's report, 3 Nov,
+      // Anil Trading: "@customer 58630M68P00" with a photo got "new party create", twice).
+      if (staffToCustomerGroup(m)) {
+        store.log(bot.key, `${m.chatId}: photo from staff ${m.from}, no part read — for the customer, no reply`);
+        return true;
+      }
       // A GST certificate, a bill or a card with a GSTIN on it: the customer is looked up.
       if (!docType || ['invoice', 'card', 'challan'].includes(docType)) {
         const g = await gstFromDoc(bot, m, reply, t);
@@ -567,4 +582,4 @@ async function handleMedia(bot, m, reply, t) {
   return NOT_MEDIA;
 }
 
-module.exports = { handleMedia, readForAgent, NOT_MEDIA, _gstFromDoc: gstFromDoc };
+module.exports = { handleMedia, readForAgent, NOT_MEDIA, _gstFromDoc: gstFromDoc, _staffToCustomerGroup: staffToCustomerGroup };

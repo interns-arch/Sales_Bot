@@ -175,7 +175,9 @@ const checkStockAndPrice = tool(
     // THE PARTS THEY SEARCHED ONE BY ONE, TOGETHER (founder, 3 Nov; core/offeredParts).
     const offered = require('../../core/offeredParts');
     const hasAccount = Boolean(ctx.customer && ctx.customer.buyerId);
-    const allKnown = hasAccount && !family.found && shown.length > 0 && shown.every((l) => l.qtyKnown);
+    // Found in place of the number they wrote: said, and asked, before any cart (core/partOptions).
+    const insteadOf = require('../../core/partOptions').takeInstead(ctx.chatId, shown.map((l) => l.partNo || l.item));
+    const allKnown = hasAccount && !family.found && !insteadOf.length && shown.length > 0 && shown.every((l) => l.qtyKnown);
     // WHAT IS IN STOCK GOES IN THE CART AS THEY SEND IT (founder, 3 Nov: "bot take all the
     // avilable part by adding in cart and showing customer your current available part cart,
     // as he giving one by one part and always saying order punch kardu"). Their "haan" makes
@@ -187,7 +189,11 @@ const checkStockAndPrice = tool(
       const held = new Set(added.doubts.map((d) => offered.lineKey({ partNo: d.partNumber })));
       offered.note(ctx.chatId, shown.filter((l) => !held.has(offered.lineKey(l)) && !cartNow.some((x) => offered.lineKey(x) === offered.lineKey(l))));
     }
-    if (family.found) {
+    if (insteadOf.length) {
+      const said = [...new Set(insteadOf.map((x) => x.asked))].join(', ');
+      showText = t(`You wrote *${said}*. We did not find that number; this is the closest:`, `Aapne *${said}* likha tha. Ye number nahi mila; sabse milta-julta ye hai:`) + '\n\n' + partCard.render(shown, t, { unpriced: '—' }) + '\n' + t('Is this the part you need? (yes / no)', 'Kya yahi part chahiye? (haan / nahi)');
+      extra = { insteadAsked: true, insteadNote: 'The question is already in "show": send "show" as the whole reply. Nothing is in the cart. Their yes: check_stock_and_price on that number with their quantity. Their no: ask for the right number or a photo.' };
+    } else if (family.found) {
       // Which number first: no order or advance order question over parts they may not all want.
       showText = partCard.render(shown, t, { unpriced: '—', numbered: true }) + '\n\n' + require('../../core/partFamily').TEXT.which(t);
       extra = { askWhich: true, whichNote: 'The question is already in "show": send "show" as the whole reply. Their pick: check_stock_and_price on that number alone, then go on as usual. Never put more than one of these numbers in the cart.' };

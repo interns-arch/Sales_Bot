@@ -13221,6 +13221,47 @@ async function main() {
       fam._reset();
     }
   }
+  // [186] Founder's report on 12 groups, 3 Nov.
+  console.log('\n[186] the report on the groups');
+  {
+    const names186 = require('../src/core/teamNames');
+    const gc186 = require('../src/core/groupCustomer');
+    names186._reset();
+    check('an enquiry number is not read by a customer', names186.tidied('approval ke liye gayi hui hai (INQ-MW0EHS3N-ADV). Order number yahin') === 'approval ke liye gayi hui hai. Order number yahin', names186.tidied('approval ke liye gayi hui hai (INQ-MW0EHS3N-ADV). Order number yahin'));
+    check('...nor a word put before a fixed text', names186.tidied('STAY: ⚠️ *X* ka order pehle se hai') === '⚠️ *X* ka order pehle se hai');
+    check('...ordinary words stay', names186.tidied('NOTE: 2 pcs') === 'NOTE: 2 pcs');
+    check('...our own people still read them', names186.forReader('INQ-AB12 ok', '919999492550') === 'INQ-AB12 ok');
+    check('names one of ours', names186.namesOurPerson('Arun Ji request you to please confirm price and availability of all the above items') && !names186.namesOurPerson('Please send number wise'));
+    check('straight after the bot: for the bot', (await gc186.customerForBot('Please send number wise', 'list', '', { justAfterBot: true })) === true && (await gc186.customerForBot('No Leave', 'list', '', { justAfterBot: true })) === true);
+    check('...not an @mention', (await gc186.customerForBot('@214645436579871 please reply', 'x', '', { justAfterBot: true })) === false);
+    // Staff in a customer's group.
+    const media186 = require('../src/pipeline/media');
+    gc186.set('wag-120363000000186000@whapi', { found: true, buyerId: 18600, name: 'Sample 186', phone: '919000018601' }, null, '919000018601');
+    check("a staff file or unread photo in a customer's group is for the customer", media186._staffToCustomerGroup({ whapiGroup: '120363000000186000', chatId: 'wag-120363000000186000@whapi' }) === true && media186._staffToCustomerGroup({ whapiGroup: '120363000000186999', chatId: 'wag-120363000000186999@whapi' }) === false && media186._staffToCustomerGroup({ chatId: '919000018600@cloud' }) === false);
+    // A different part from the one written.
+    const po186 = require('../src/core/partOptions');
+    const commerce186 = require('../src/agent/tools/commerce');
+    const parts186 = require('../src/agent/tools/parts');
+    const portal186 = require('../src/integrations/dealerPortal');
+    const was186 = portal186.searchByName;
+    const chat186 = 'sim-919000018602';
+    portal186.setMockStock([{ part_no: 'GOAL186', name: 'Bumper | Swift', quantity: 5, price: 500, mrp: 600, vendor: 'K' }]);
+    po186.noteInstead(chat186, ['GOAL186'], '17821M55R00');
+    const cfg186 = { configurable: { chatId: chat186, phone: '919000018602', bot: customer, customer: { buyerId: 18602, accountId: 18602, name: 'Sample', found: true } } };
+    const s186 = JSON.parse(await commerce186.checkStockAndPrice.invoke({ partNumbers: ['GOAL186'], quantities: [2] }, cfg186));
+    check('a part in place of the number written: said and asked, nothing in the cart', s186.insteadAsked === true && /17821M55R00/.test(s186.show) && /GOAL186/.test(s186.show) && /Kya yahi part|Is this the part/.test(s186.show) && !orders.findDraft(chat186), JSON.stringify(s186).slice(0, 300));
+    const t186 = JSON.parse(await commerce186.checkStockAndPrice.invoke({ partNumbers: ['GOAL186'], quantities: [2] }, cfg186));
+    check('...asked once: then as usual', !t186.insteadAsked && t186.compiled === true && orders.findDraft(chat186).lines.length === 1, JSON.stringify(t186).slice(0, 300));
+    orders.cancel(orders.findDraft(chat186));
+    try {
+      portal186.searchByName = async () => ({ total: 1, top: [{ partNo: '71731M68P00', name: 'Bumper| Front Side' }] });
+      const f186 = JSON.parse(await parts186.findPart.invoke({ description: 'Bracket 71731M68P00', carUnknown: true }, cfg186));
+      check('a number written and on the portal is that part, whatever word came with it', f186.result === 'found' && f186.parts[0].partNo === '71731M68P00' && /does not fit/.test(f186.nextStep), JSON.stringify(f186).slice(0, 300));
+    } finally {
+      portal186.searchByName = was186;
+    }
+    names186._reset();
+  }
   // [185] Founder, 3 Nov, Shubham Maurya's wipers: several parts fit: all shown, with stock and name.
   console.log('\n[185] every option shown with its stock and name');
   {

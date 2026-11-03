@@ -134,10 +134,17 @@ function addressedToBot(text) {
 // and the group said last; no model: an @mention of someone else is not for
 // the bot, anything else is.
 const MAYBE_FOR_PERSON = (s) => /@\d{6,}/.test(s) || (s.split(/\s+/).length <= 4 && !/\d/.test(s));
-async function customerForBot(text, lastBot, recent = '') {
+// justAfterBot: the bot spoke last, moments ago, and nobody else since (founder's report, 3 Nov,
+// Kalra: "Please send number wise" and "No Leave" were taken for talk to a person). That is an
+// answer to the bot, unless it @mentions someone or names one of our people. Naming one of our
+// people is judged below, however long the message (Car Shoppe: "Dinesh Ji request you to please
+// get the Invoice generated" got the bot's answer every time).
+async function customerForBot(text, lastBot, recent = '', { justAfterBot = false } = {}) {
   const said = String(text || '').trim();
-  if (!said || !MAYBE_FOR_PERSON(said)) return true;
+  const named = require('./teamNames').namesOurPerson(said);
+  if (!said || (!MAYBE_FOR_PERSON(said) && !named)) return true;
   if (addressedToBot(said)) return true;
+  if (justAfterBot && !named && !/@\d{6,}/.test(said)) return true;
   const ai = require('./ai');
   if (ai.modelAvailable() || ai._stubbed()) {
     try {

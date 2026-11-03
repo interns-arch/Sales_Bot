@@ -967,7 +967,9 @@ Order place karun?`);
         // people - an @mention, a nudge, an "ok" or "thanks" to them - gets no reply.
         const lastBot = [...conversation.turns(m.chatId)].reverse().find((x) => x.role === 'us');
         const recent = require('../core/groupContext').block(m.chatId, String(words || ''));
-        if ((!m.hasMedia || (isVoiceNote && m._transcript)) && !(await gc.customerForBot(words, lastBot && lastBot.text, recent))) return quiet(`${m.from} talking to a person in the group, not to the bot`, 'customer');
+        const lastTurn = conversation.turns(m.chatId).slice(-1)[0];
+        const justAfterBot = Boolean(lastTurn && lastTurn.role === 'us' && Date.now() - (lastTurn.at || 0) < 10 * 60 * 1000);
+        if ((!m.hasMedia || (isVoiceNote && m._transcript)) && !(await gc.customerForBot(words, lastBot && lastBot.text, recent, { justAfterBot }))) return quiet(`${m.from} talking to a person in the group, not to the bot`, 'customer');
       }
     }
     if (m.isGroup && !m.groupId && !this.isOperator(m) && !m.whapiGroup) {
@@ -8993,6 +8995,16 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       req.due = left;
       req.status = 'waiting';
       payments.save(req);
+      // THE HELD ORDER WAS BILLED BY HAND MEANWHILE (founder's report, 3 Nov, Sea Hawk: Alam billed
+      // SO 237843 at 2:33 pm; at 4:37 pm the group was told to settle "before the new order", with
+      // the QR). What is due is said, once; there is no new order to hold over them.
+      const heldOrder = req.orderId ? store.orders().find((o) => o.id === req.orderId && o.status === 'awaitingPayment') : null;
+      const billedSince = heldOrder ? await require('../core/repeatOrder').since(heldOrder).catch(() => []) : [];
+      if (billedSince.length) {
+        store.log(this.key, `${req.id}: ${heldOrder.id}'s parts were ordered since it was held — due told, no QR`);
+        await tell(ct(`${decision.amount ? payments.money(decision.amount) + ' received, thank you. ' : ''}${payments.money(left)} is still due on your account.`, `${decision.amount ? payments.money(decision.amount) + ' mil gaya, shukriya. ' : ''}Aapke account pe ${payments.money(left)} abhi baaki hai.`));
+        return reply(t(`The portal still shows ${payments.money(left)} due for ${req.customer}. The customer was told. ${heldOrder.id} is still held, though its parts were ordered since: please close it.`, `Portal pe ${req.customer} ka ${payments.money(left)} due hai. Customer ko bata diya. ${heldOrder.id} abhi bhi ruka hai, par uske parts ka order ho chuka hai: ise band kar dijiye.`));
+      }
       await tell(
         ct(
           `${decision.amount ? payments.money(decision.amount) + ' received, thank you. ' : ''}${payments.money(left)} is still due — please pay it to settle your account before the new order.`,

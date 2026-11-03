@@ -250,7 +250,19 @@ const findPart = tool(
         nextStep: 'This names several different parts. Call find_part once for EACH of these, together in this same turn (a part for several cars: one call per car). Then quote every one that was found, with its price.',
       });
     }
+    // A NUMBER THEY WROTE THAT IS ON THE PORTAL IS THEIR PART, whatever word came with it (founder's
+    // report, 3 Nov, Car Shoppe: "Bracket 71731M68P00" was set aside because the portal calls it a
+    // bumper, and 71732M68P00 was offered). A word that does not fit is said, not decided.
+    const words = String(description || '').trim().split(/[\s,;/()]+/).filter(Boolean);
+    const written = words.filter((w) => require('../../core/partish').isPartNumber(w));
+    const sameNo = (a, b) => String(a || '').toUpperCase().replace(/[^A-Z0-9]/g, '') === String(b || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (written.length === 1 && words.length > 1) {
+      const rows = ((await require('../../integrations/dealerPortal').searchByName(written[0], 3).catch(() => null)) || {}).top || [];
+      const exact = rows.find((r) => sameNo(r.partNo, written[0]));
+      if (exact) return JSON.stringify({ result: 'found', parts: [{ partNo: exact.partNo, name: exact.name, how: 'the number they wrote' }], nextStep: `This is the number they wrote, and it is on the portal as "${String(exact.name || '').slice(0, 80)}". Call check_stock_and_price on it. If what they called it ("${String(description).slice(0, 60)}") does not fit that name, say so in one line and ask if it is their part.` });
+    }
     const res = await hunt.hunt({ chatId: ctx.chatId, phrase: description, vehicle, customer: ctx.customer });
+    if (written.length === 1 && res.candidates.length && !res.candidates.some((c) => sameNo(c.partNo, written[0]))) require('../../core/partOptions').noteInstead(ctx.chatId, res.candidates.map((c) => c.partNo), written[0]);
     const tried =res.rounds.map((r) => `round ${r.round}: ${r.source} — ${r.confidence}`).join('; ');
     const list = res.candidates.map((c) => ({ partNo: c.partNo, name: c.name, how: c.how }));
     // Several parts for one thing asked, or only a near one: theirs to choose (core/partOptions).

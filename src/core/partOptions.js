@@ -96,6 +96,29 @@ function heldText(byAsked, lines, t) {
   return { text, chooseFrom };
 }
 
+// A PART FOUND IN PLACE OF THE NUMBER THEY WROTE (founder's report, 3 Nov, Car Shoppe: "17821M55R00
+// Bracket", not on the portal, was answered with 71821M55R00, a bumper, without a word). Kept for
+// the next stock answer, which says so and asks; asked once.
+const instead = chatState.slot('partOptions.instead', { maxAgeMs: 30 * 60 * 1000 }); // chatId -> { PARTNO: asked }
+function noteInstead(chatId, parts, asked) {
+  if (!chatId || !asked) return;
+  const all = { ...(instead.get(chatId) || {}) };
+  for (const p of parts || []) if (norm(p) && norm(p) !== norm(asked)) all[norm(p)] = String(asked);
+  instead.set(chatId, all);
+}
+function takeInstead(chatId, partNos) {
+  const all = { ...((chatId && instead.get(chatId)) || {}) };
+  const out = [];
+  for (const p of partNos || []) {
+    if (all[norm(p)]) {
+      out.push({ partNo: p, asked: all[norm(p)] });
+      delete all[norm(p)];
+    }
+  }
+  if (out.length) instead.set(chatId, all);
+  return out;
+}
+
 const ASK = (n) => `Kaunsa chahiye? Serial number bhejiye (${Array.from({ length: Math.min(n, 5) }, (_, i) => i + 1).join(n === 2 ? ' ya ' : ', ')}).`;
 
-module.exports = { set, get, clear, pick, ASK, markChoice, markShown, unchosen, heldText };
+module.exports = { noteInstead, takeInstead, set, get, clear, pick, ASK, markChoice, markShown, unchosen, heldText };

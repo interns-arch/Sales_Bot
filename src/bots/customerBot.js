@@ -905,9 +905,14 @@ Order place karun?`);
       // our staff's own groups, a vendor's - hears the bot only when someone
       // calls it ("bot", "@bot"). The groups in WHAPI_GROUP_ID are answered in full.
       const listedGroup = require('../integrations/whapi').listed(m.whapiGroup);
+      // A voice note is judged by what it says, like typed words: read once, here
+      // (kept on the message, so the media path does not pay again).
+      const isVoiceNote = Boolean(m.hasMedia && ['ptt', 'audio'].includes(m.mediaType) && m.mediaBase64);
+      if (isVoiceNote && m._transcript === undefined) m._transcript = (await speech.transcribe(m.mediaBase64, m.mediaMime).catch(() => null)) || null;
+      const words = (isVoiceNote && m._transcript) || m.body;
       const quiet = (why, role) => {
         store.log(this.key, `${m.chatId}: ${why} — no reply`);
-        conversation.record(m.chatId, role, String(m.body || ''), m.profileName || m.from);
+        conversation.record(m.chatId, role, String(words || ''), m.profileName || m.from);
         return true;
       };
       // A REACTION (founder, 2 Nov, Kalra Motors): only a customer's, on what the bot wrote.
@@ -926,12 +931,12 @@ Order place karun?`);
       const staffPhoto = await this.groupPaymentPhoto(m);
       if (staffPhoto === true) return true;
       const partPhoto = staffPhoto === 'part';
-      if (!partPhoto && this.isOperator(m) && !gc.get(m.chatId) && !listedGroup && !salesOrder.activeCustomer(m.chatId) && !gc.addressedToBot(m.body)) return quiet(`staff ${m.from} in a group with no customer, not calling the bot`, 'admin');
+      if (!partPhoto && this.isOperator(m) && !gc.get(m.chatId) && !listedGroup && !salesOrder.activeCustomer(m.chatId) && !gc.addressedToBot(words)) return quiet(`staff ${m.from} in a group with no customer, not calling the bot`, 'admin');
       if (this.isOperator(m)) {
         const lastBot = [...conversation.turns(m.chatId)].reverse().find((x) => x.role === 'us');
-        if (!partPhoto && !(await gc.forBot(m.body, lastBot && lastBot.text, require('../core/groupContext').recentLines(m.chatId, m.body).join(' | ')))) {
+        if (!partPhoto && !(await gc.forBot(words, lastBot && lastBot.text, require('../core/groupContext').recentLines(m.chatId, words).join(' | ')))) {
           store.log(this.key, `${m.chatId}: staff ${m.from} talking in the group, not to the bot — no reply`);
-          conversation.record(m.chatId, 'admin', String(m.body || ''), m.profileName || m.from);
+          conversation.record(m.chatId, 'admin', String(words || ''), m.profileName || m.from);
           return true;
         }
         if (gc.get(m.chatId)) salesOrder.activate(m.chatId, gc.get(m.chatId));
@@ -944,12 +949,12 @@ Order place karun?`);
       }
       if (!this.isOperator(m) && !listedGroup) {
         // Still no customer: a vendor, or someone with no account - not called by name, not answered.
-        if (!gc.get(m.chatId) && !gc.addressedToBot(m.body)) return quiet(`${m.from} in a group with no customer account, not calling the bot`, 'customer');
+        if (!gc.get(m.chatId) && !gc.addressedToBot(words)) return quiet(`${m.from} in a group with no customer account, not calling the bot`, 'customer');
         // FIX 2 (founder, 29 Oct, group review): the customer talking to one of our
         // people - an @mention, a nudge, an "ok" or "thanks" to them - gets no reply.
         const lastBot = [...conversation.turns(m.chatId)].reverse().find((x) => x.role === 'us');
-        const recent = require('../core/groupContext').block(m.chatId, String(m.body || ''));
-        if (!m.hasMedia && !(await gc.customerForBot(m.body, lastBot && lastBot.text, recent))) return quiet(`${m.from} talking to a person in the group, not to the bot`, 'customer');
+        const recent = require('../core/groupContext').block(m.chatId, String(words || ''));
+        if ((!m.hasMedia || (isVoiceNote && m._transcript)) && !(await gc.customerForBot(words, lastBot && lastBot.text, recent))) return quiet(`${m.from} talking to a person in the group, not to the bot`, 'customer');
       }
     }
     if (m.isGroup && !m.groupId && !this.isOperator(m) && !m.whapiGroup) {

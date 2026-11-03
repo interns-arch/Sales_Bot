@@ -204,7 +204,7 @@ const checkStockAndPrice = tool(
       extra = {
         compiled: true,
         addThese,
-        orderNote: 'What is in stock is ALREADY IN THE CART, and "show" lists the cart with the question: send "show" as the whole reply and do not ask it again. Their yes: add_to_order only the parts in addThese, if any (those not in stock: only what is in stock is punched, and the advance order question for the rest follows the punch by itself), then confirm_order, which sends the draft SO for their final yes. A part they do not want: remove_from_order and forget_offered_parts. A plain no: the cart stays; say so in a few words, and that they can have parts taken out or cancel it.',
+        orderNote: 'What is in stock is ALREADY IN THE CART, and "show" lists the cart with the question: send "show" as the whole reply and do not ask it again. Their yes: add_to_order only the parts in addThese, if any (those not in stock: only what is in stock is punched, and the advance order question for the rest follows the punch by itself), then confirm_order, which sends the draft SO for their final yes. "Only what is available" ("jo available hai uska daalo"): a yes to what is in stock, so confirm_order without adding addThese. A part they do not want: remove_from_order and forget_offered_parts. A plain no: the cart stays; say so in a few words, and that they can have parts taken out or cancel it.',
       };
     } else if (short.length && !stocked.length && inq.openInline({ chatId: ctx.chatId, customer: ctx.customer, lines: shown, bot: c.bot, asker: inGroup ? store.normPhone(c.message.from) : null })) {
       showText = inq.inlineText(shown, t);

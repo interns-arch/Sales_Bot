@@ -215,7 +215,7 @@ async function groupName(group) {
 }
 
 // One Whapi webhook body -> the group messages in it the bot should answer:
-// [{ group, text, kind: 'image'|'document'|null, media, sender, senderName, id }].
+// [{ group, text, kind: 'image'|'document'|'ptt'|null, media, sender, senderName, id }].
 // Our own messages (from_me), other groups, 1:1 chats and anything without
 // words or a file are left out.
 function messagesOf(body) {
@@ -243,7 +243,10 @@ function messagesOf(body) {
       if (m.action.target && m.action.emoji) out.push({ group, text: '', kind: null, media: null, sender: String(m.from || ''), senderName: String(m.from_name || ''), id: m.id || null, reaction: { messageId: String(m.action.target), emoji: String(m.action.emoji) } });
       continue;
     }
-    const kind = type === 'image' ? 'image' : type === 'document' ? 'document' : null;
+    // A VOICE NOTE IS HEARD (founder, 3 Nov, Kalra Motors: "only avaialbale order ka daalo" by
+    // voice reached the dashboard's log and never the bot). Read as one in a 1:1 chat is.
+    const isVoice = type === 'voice' || type === 'ptt' || type === 'audio';
+    const kind = type === 'image' ? 'image' : type === 'document' ? 'document' : isVoice ? 'ptt' : null;
     const media = kind ? m[type] || null : null;
     const text = type === 'text' ? String((m.text && m.text.body) || '') : media ? String(media.caption || '') : '';
     if (!kind && !text.trim()) continue;

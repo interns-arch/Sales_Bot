@@ -13184,6 +13184,49 @@ async function main() {
       fam._reset();
     }
   }
+  // [182] Founder, 3 Nov, Kalra Motors: a voice note in a group reaches the bot, by what it says.
+  console.log('\n[182] a voice note in a group is heard');
+  {
+    const whapi182 = require('../src/integrations/whapi');
+    const gc182 = require('../src/core/groupCustomer');
+    const speech182 = require('../src/integrations/speech');
+    const was182 = { g: process.env.WHAPI_GROUP_ID, t: process.env.WHAPI_TOKEN, transcribe: speech182.transcribe, forBot: gc182.customerForBot, staffForBot: gc182.forBot, op: customer.isOperator };
+    const G182 = '120363000000182000';
+    const CHAT182 = `wag-${G182}@whapi`;
+    try {
+      process.env.WHAPI_GROUP_ID = G182;
+      process.env.WHAPI_TOKEN = 'smoke';
+      customer.isOperator = () => false;
+      const got182 = whapi182.messagesOf({ messages: [{ id: 'v1', from_me: false, type: 'voice', chat_id: `${G182}@g.us`, from: '919000018200', from_name: 'POC', voice: { id: 'vv1', link: 'https://s3.whapi.cloud/v.ogg', mime_type: 'audio/ogg; codecs=opus' } }] });
+      check('a voice note is handed over, with its file', got182.length === 1 && got182[0].kind === 'ptt' && got182[0].media.id === 'vv1', JSON.stringify(got182));
+      check('...and is not logged as an extra', whapi182.othersOf({ messages: [{ id: 'v1', from_me: false, type: 'voice', chat_id: `${G182}@g.us`, voice: {} }] }, ['v1']).length === 0);
+      process.env.WHAPI_GROUP_ID = ''; // a group not listed: the customer's talk is judged
+      const audio182 = (id) => ({ from: '919000018200', chatId: CHAT182, chatName: 'Group 182', isGroup: true, whapiGroup: G182, profileName: 'POC', id, contextId: null, body: '', buttonId: null, hasMedia: true, mediaType: 'ptt', mediaBase64: 'AAAA', mediaMime: 'audio/ogg', fileName: '', location: null, sentAt: Date.now() });
+      gc182.set(CHAT182, { found: true, buyerId: 18200, name: 'Sample 182', phone: '919000018201' }, null, '919000018201');
+      let read182 = 0;
+      const asked182 = [];
+      speech182.transcribe = async () => (++read182, 'Ronak ji ko bolo call kare');
+      gc182.customerForBot = async (text) => (asked182.push(text), false);
+      await customer.handleMessage(audio182('v182a'));
+      check('spoken to a person: judged by its words, no reply', asked182[0] === 'Ronak ji ko bolo call kare' && read182 === 1, JSON.stringify(asked182));
+      asked182.length = 0;
+      speech182.transcribe = async () => null;
+      await customer.handleMessage(audio182('v182b'));
+      check('could not be read: not taken for talk to a person', asked182.length === 0, JSON.stringify(asked182));
+      customer.isOperator = () => true;
+      speech182.transcribe = async () => 'Ronak ji ko bolo call kare';
+      gc182.forBot = async (text) => (asked182.push(text), false);
+      await customer.handleMessage(audio182('v182c'));
+      check('our staff: judged by the words too', asked182[0] === 'Ronak ji ko bolo call kare', JSON.stringify(asked182));
+    } finally {
+      process.env.WHAPI_GROUP_ID = was182.g === undefined ? '' : was182.g;
+      process.env.WHAPI_TOKEN = was182.t === undefined ? '' : was182.t;
+      customer.isOperator = was182.op;
+      speech182.transcribe = was182.transcribe;
+      gc182.customerForBot = was182.forBot;
+      gc182.forBot = was182.staffForBot;
+    }
+  }
   // [181] Founder, 3 Nov, Seema Pandey, ORD-1629: a cancel reaches an order waiting for approval.
   console.log('\n[181] cancelling an order that waits');
   {

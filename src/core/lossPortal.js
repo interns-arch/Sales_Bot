@@ -69,24 +69,56 @@ function lossFromRefusal(order, err) {
 }
 
 function linesFor(order, rows, field) {
+  const round2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
   const byPart = new Map((order.lines || []).map((l) => [String(l.partNo || l.item).toUpperCase(), l]));
-  return rows.map((r) => {
+  const parts = new Map();
+  for (const r of rows) {
+    const k = String(r.part_no).toUpperCase();
+    if (!parts.has(k)) parts.set(k, []);
+    parts.get(k).push(r);
+  }
+  // THE WHOLE LINE, ONE PER WAREHOUSE (4 Nov, live, ORD-1657: 4 of 300 were in loss,
+  // on the last lot. Asked about those 4, the portal priced them on its oldest lot,
+  // found no loss, and refused the request every time).
+  return [...parts.values()].flatMap((partRows) => {
+    const r = partRows[0];
     const l = byPart.get(String(r.part_no).toUpperCase()) || {};
     // With GST always: an ex-GST figure is grossed up, never sent as it is.
-    const tax = Number(r.tax_percent) || Number(l.taxPercent) || 18;
-    const ex = Number(r.sale_unit_price_ex_tax) || Number(r.sale_unit_price_net) || 0;
-    const price = r[field] != null ? r[field] : ex ? ex * (1 + tax / 100) : Number(l.rate) || null;
-    return {
+    const priceOf = (x) => {
+      const tax = Number(x.tax_percent) || Number(l.taxPercent) || 18;
+      const ex = Number(x.sale_unit_price_ex_tax) || Number(x.sale_unit_price_net) || 0;
+      return x[field] != null ? x[field] : ex ? ex * (1 + tax / 100) : Number(l.rate) || null;
+    };
+    const raw = l._raw || {};
+    const allocs = (raw.allocations || raw.dealers || []).filter((a) => Number(a.qty) > 0);
+    const vendors = new Map(); // vendor id (0 = not known) -> { qty, price }
+    const at = (id) => {
+      if (!vendors.has(id)) vendors.set(id, { allocated: 0, flagged: 0, price: null });
+      return vendors.get(id);
+    };
+    for (const a of allocs) {
+      const v = at(Number(a.dealer_id) > 0 ? Number(a.dealer_id) : 0);
+      v.allocated += Number(a.qty);
+      if (v.price == null && Number(a.price) > 0) v.price = Number(a.price);
+    }
+    for (const x of partRows) {
+      const v = at(Number(x.vendor_id) > 0 ? Number(x.vendor_id) : 0);
+      v.flagged += Number(x.quantity) || 0;
+      v.price = priceOf(x);
+    }
+    const inStock = Math.min(Number(l.qty) || 0, Number(l.available) || Number(l.qty) || 0);
+    const name = String(r.part_name || l.name || l.partName || r.part_no).split('|')[0].trim().slice(0, 200);
+    return [...vendors.entries()].map(([id, v]) => ({
       part_no: r.part_no,
-      part_name: String(r.part_name || l.name || l.partName || r.part_no).split('|')[0].trim().slice(0, 200),
-      quantity: Number(r.quantity) || Math.min(Number(l.qty) || 0, Number(l.available) || Number(l.qty) || 0) || 1,
-      unit_price: Math.round((Number(price) || 0) * 100) / 100,
+      part_name: name,
+      quantity: Math.max(v.allocated, v.flagged, allocs.length ? 0 : inStock) || 1,
+      unit_price: round2(v.price),
       // The stock the portal priced the loss on: without it the request was
       // checked against another lot and read "no line below the 2% margin"
       // (17 Oct, ORD-1270, vendor 23 Bijwasan).
-      ...(Number(r.vendor_id) > 0 ? { vendor_id: Number(r.vendor_id) } : {}),
+      ...(id > 0 ? { vendor_id: id } : {}),
       ...(Number(l.mrp) > 0 ? { mrp: Number(l.mrp) } : {}),
-    };
+    }));
   });
 }
 

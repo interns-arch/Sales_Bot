@@ -6918,6 +6918,17 @@ async function main() {
               asked76.length = 0;
               portal._setMockCredit({ allowed: false, block_reasons: ['CREDIT_LIMIT_EXCEEDED'], credit_limit: 100000, available_credit_after_pdc: 2000, credit_limit_blocked: true, credit_days: 1 });
               const rh = await lp76.submit(customer, lph, { loss: rl.loss });
+              // 4 Nov, live, ORD-1657: 4 of 300 in loss on the last lot; the whole line goes for approval.
+              {
+                const lf = require('../src/core/lossPortal')._linesFor;
+                const row = { part_no: 'P1', vendor_id: 23, quantity: 4, sale_unit_price_gross: 278.4, sale_unit_price_ex_tax: 235.93, tax_percent: 18, fifo_lot_id: 9 };
+                const one = lf({ lines: [{ partNo: 'P1', qty: 300, available: 300, rate: 278.4, mrp: 320, _raw: { allocations: [{ dealer_id: 23, qty: 113, price: 278.4 }, { dealer_id: 23, qty: 187, price: 278.4 }] } }] }, [row], 'sale_unit_price_gross');
+                check('a part partly in loss: the whole line goes for approval, as one line of its warehouse', one.length === 1 && one[0].quantity === 300 && one[0].vendor_id === 23 && one[0].unit_price === 278.4, JSON.stringify(one));
+                const two = lf({ lines: [{ partNo: 'P1', qty: 8, available: 8, rate: 278.4, _raw: {} }] }, [row, { ...row, quantity: 2, fifo_lot_id: 10 }], 'sale_unit_price_gross');
+                check('...two lots of one part are one line, with no allocations to go by', two.length === 1 && two[0].quantity === 8, JSON.stringify(two));
+                const wh = lf({ lines: [{ partNo: 'P1', qty: 10, available: 10, rate: 278.4, _raw: { allocations: [{ dealer_id: 23, qty: 6, price: 278.4 }, { dealer_id: 5, qty: 4, price: 280 }] } }] }, [{ ...row, quantity: 2 }], 'sale_unit_price_gross');
+                check('...another warehouse keeps its own line and price', wh.length === 2 && wh.find((x) => x.vendor_id === 23).quantity === 6 && wh.find((x) => x.vendor_id === 5).quantity === 4 && wh.find((x) => x.vendor_id === 5).unit_price === 280, JSON.stringify(wh));
+              }
               check('credit control would refuse the punch: the loss request is held, not sent', rh.held === true && rh.sent === false && asked76.length === 0 && /credit control/.test(rh.why) && /credit (limit|free)/i.test(rh.why), JSON.stringify(rh));
               portal._setMockCredit(null);
             }

@@ -106,11 +106,16 @@ async function openRow(row, last, config, { learn = true } = {}) {
     }
     // The account row itself, for the ledger, invoices and orders below.
     found.set(chatId, { ...last, chosen: row, at: Date.now() });
+    // THE CUSTOMER'S OWN GROUP (founder, 4 Nov; live, Khalsa Motors: an agent's "55810m75J30 4 pcs"
+    // posted the account's GST, phone and address in the group, and the part went unanswered).
+    const inTheirGroup = /@whapi|@sensibot|@g\.us/.test(String(chatId)) && Boolean(require('../../core/groupCustomer').get(chatId));
     let card = null;
-    try {
-      card = await salesOrder.customerCard(row, t(chatId), { viewer: (cfgOf(config) || {}).phone });
-    } catch (_) {
-      card = null;
+    if (!inTheirGroup) {
+      try {
+        card = await salesOrder.customerCard(row, t(chatId), { viewer: (cfgOf(config) || {}).phone });
+      } catch (_) {
+        card = null;
+      }
     }
     store.log('staff-tools', `${chatId}: use_customer ${row.id} ${row.name}`);
     return {
@@ -118,7 +123,9 @@ async function openRow(row, last, config, { learn = true } = {}) {
       card,
       ...(setAside ? { otherCartSetAside: `${setAside.customer || 'the previous customer'}'s cart (${setAside.items} item(s)) is kept aside — it comes back when they are chosen again; it is NOT this customer's` } : {}),
       ...(restored ? { cartRestored: `this customer's earlier cart (${restored.items} item(s)) is back — show_cart shows it` } : {}),
-      next: 'the cart and the order are for this customer now; ask what to order',
+      next: inTheirGroup
+        ? "this is the customer's own group: never show their account details here. Carry on with what was just asked; if parts were named, check them now"
+        : 'the cart and the order are for this customer now; ask what to order',
     };
 }
 

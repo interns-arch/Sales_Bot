@@ -67,8 +67,14 @@ async function addInStock({ chatId, shown, config }) {
     .map((l) => ({ partNumber: l.partNo || l.item, qty: Math.max(1, Number(l.qty) || 1) }));
   if (!items.length) return out;
   const { addToOrder } = require('../agent/tools/orders');
-  const auto = { ...config, configurable: { ...((config && config.configurable) || {}), autoCart: true } };
-  const add = async (list) => JSON.parse(await addToOrder.invoke({ items: list }, auto));
+  // No toolCall: with one, LangChain hands back a ToolMessage, not the tool's words (4 Nov, live: "parts
+  // not put in the cart by themselves: [object ToolMessage]").
+  const { toolCall, ...rest } = config || {};
+  const auto = { ...rest, configurable: { ...((config && config.configurable) || {}), autoCart: true } };
+  const add = async (list) => {
+    const out = await addToOrder.invoke({ items: list }, auto);
+    return JSON.parse(typeof out === 'string' ? out : out && out.content);
+  };
   try {
     let r = await add(items);
     if (r.needsAnswer) {

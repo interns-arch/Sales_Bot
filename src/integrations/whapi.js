@@ -149,6 +149,13 @@ function refused(status, data) {
 // own send (takeover.asAdmin) goes through.
 const takenOver = (to) => require('../core/takeover').blocks(`wag-${to}@whapi`);
 
+// THE SAME WORDS TWICE IN A GROUP (founder, 4 Nov; live, 28 in a week: a photo and its text are two
+// turns, and the model can answer both alike, as KGN's "Gaadi ka naam..." 4 s apart). The second is not
+// posted. A short line may repeat, and a person writing by hand is never stopped.
+const SAME_MS = 2 * 60 * 1000;
+const SAME_MIN_CHARS = 15;
+const lastPosted = new Map(); // group -> { body, at, id }
+
 async function postToGroup(text, { group } = {}) {
   const s = settings();
   const to = String(group || s.groups[0] || '').replace(/\D/g, '');
@@ -157,6 +164,12 @@ async function postToGroup(text, { group } = {}) {
   if (takenOver(to)) {
     store.log('whapi', `not posted — group ${to} is taken over by a person`);
     return null;
+  }
+  const said = lastPosted.get(to);
+  const byHand = Boolean(require('../core/takeover').adminName());
+  if (!byHand && said && body.length >= SAME_MIN_CHARS && said.body === body && Date.now() - said.at < SAME_MS) {
+    store.log('whapi', `not posted again — the same words went to group ${to} moments ago: ${body.split('\n')[0].slice(0, 60)}`);
+    return said.id;
   }
   try {
     const res = await fetch(`${s.url}/messages/text`, {
@@ -172,7 +185,9 @@ async function postToGroup(text, { group } = {}) {
       return null;
     }
     store.log('whapi', `posted to group ${to}: ${body.split('\n')[0].slice(0, 80)}`);
-    return (data.message && data.message.id) || 'wag-' + Date.now();
+    const id = (data.message && data.message.id) || 'wag-' + Date.now();
+    lastPosted.set(to, { body, at: Date.now(), id });
+    return id;
   } catch (e) {
     store.log('whapi', 'group post failed: ' + String((e && e.message) || e).slice(0, 120));
     return null;

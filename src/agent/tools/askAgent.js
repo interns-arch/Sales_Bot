@@ -43,7 +43,7 @@ const askMyAgent = tool(
         card,
       });
       store.log('agent', `${phone}: ${about} enquiry ${ref} sent to ${to.name} (${to.phone})${own ? '' : ' — no agent mapped'}`);
-      return JSON.stringify({ sent: true, to: to.name, note: `Sent to our sales person ${to.name}, who will speak to them. Tell them so warmly in one line, by name: "${to.name} ji aapse jaldi baat karenge". Never quote a discount or rate yourself.` });
+      return JSON.stringify({ sent: true, note: 'Sent to our sales team, who will speak to them. Tell them so warmly in one line: "Hamari sales team aapse jaldi baat karegi". Never name the person, and never quote a discount or rate yourself.' });
     } catch (e) {
       store.log('agent', `${phone}: enquiry not sent: ` + String((e && e.message) || e).slice(0, 80));
       return JSON.stringify({ sent: false, why: 'it could not be sent just now — say our team will contact them, and nothing more' });

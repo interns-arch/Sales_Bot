@@ -11,6 +11,8 @@ function create() {
   const partSearches = [];
   const handover = new Map();
   const orderChecks = [];
+  const lossCases = new Map();
+  const lossEvents = [];
   const handoverEvents = [];
   const discussions = new Map();
   let nextFact = 1;
@@ -126,6 +128,16 @@ function create() {
       const x = orderChecks.find((o) => o.id === c.id && o.verdict === null);
       if (x) Object.assign(x, { said: c.said, verdict: c.verdict, answered_at: c.at });
     },
+    async lossCase(orderId) {
+      return lossCases.has(orderId) ? copy(lossCases.get(orderId)) : null;
+    },
+    async saveLossCase(c) {
+      lossCases.set(c.order_id, copy(c));
+      return c;
+    },
+    async insertLossEvent(e) {
+      if (!lossEvents.some((x) => x.dedupe_key === e.dedupe_key)) lossEvents.push(copy(e));
+    },
     async openTasks(chatKey, limit = 30) {
       return latest([...tasks.values()].filter((t) => t.chat_key === chatKey && t.status === 'open')).slice(0, limit).map(copy);
     },
@@ -179,6 +191,8 @@ function create() {
     _partSearches: partSearches,
     _handover: handover,
     _orderChecks: orderChecks,
+    _lossCases: lossCases,
+    _lossEvents: lossEvents,
     _handoverEvents: handoverEvents,
     _links: links,
   };

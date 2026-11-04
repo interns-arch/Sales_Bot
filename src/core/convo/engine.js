@@ -336,6 +336,7 @@ async function store1(row) {
   // MODULE 6: the thread as it was, before this message.
   if (row.dir === 'out') await observeHandover(r, row, null, t);
   if (row.dir === 'out') await require('./orderStatus').onOutgoing(r, row).catch(orderFailed(row));
+  if (row.dir === 'out') await require('./lossApproval').audit(r, row, { ours: isOursChat(row) }).catch(orderFailed(row));
   if (row.dir === 'in' && intelligenceOn()) await judge(r, row, t, before);
   else if (row.dir === 'out' && tasksOn()) {
     await r.ensure().then(() => require('./tasks').link(r, row, t)).catch(taskFailed(row));
@@ -351,6 +352,16 @@ async function observeHandover(r, row, insight, thread) {
       counts.errors++;
       store.log('convo', `${row.chat_key}: no handover record: ${String((e && e.message) || e).slice(0, 120)}`);
     });
+}
+
+// MODULE 8: a chat only our people read: our own group, or one of our own numbers.
+function isOursChat(row) {
+  if (row.chat_type === 'group') return isOwnGroup(row.group_id);
+  try {
+    return Boolean(require('../groupCustomer').isStaffNumber(row.chat_key.slice(2)));
+  } catch (_) {
+    return false;
+  }
 }
 
 // MODULE 7: what the portal says. Written down, read by nothing, and a failure costs only this.
@@ -530,6 +541,27 @@ function orderToolUsed({ chatId, phone = null, orderId = null } = {}) {
   chains.set(chat.chat_key, next);
 }
 
+// MODULE 8: what core/lossPortal really did. Copied now, written later, and never in its way.
+function lossEvent(kind, { order, loss = null, requestNumber = null, why = null } = {}) {
+  if (!enabled() || config.conversationEngine.loss !== 'shadow' || !order || !order.id) return;
+  const pc = order.portalCustomer || {};
+  const job = { orderId: order.id, customer: pc.name || null, chatId: order.chatId || null, requestedBy: order.requestedBy || null, loss: loss ? JSON.parse(JSON.stringify(loss)) : null, requestNumber, why, at: clock() };
+  const key = 'loss|' + order.id;
+  const next = (chains.get(key) || Promise.resolve())
+    .then(async () => {
+      const r = repository();
+      if (r) await require('./lossApproval').observe(r, kind, job);
+    })
+    .catch((e) => {
+      counts.errors++;
+      store.log('convo', `${order.id}: no loss record: ${String((e && e.message) || e).slice(0, 120)}`);
+    })
+    .finally(() => {
+      if (chains.get(key) === next) chains.delete(key);
+    });
+  chains.set(key, next);
+}
+
 const stats = () => ({ mode: mode(), queued, ...counts });
 
 module.exports = {
@@ -537,6 +569,7 @@ module.exports = {
   incoming,
   outgoing,
   orderToolUsed,
+  lossEvent,
   groupMessage,
   context,
   resume,

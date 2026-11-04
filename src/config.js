@@ -283,6 +283,8 @@ const config = {
     handoverHoldMin: Number(process.env.CONVERSATION_HANDOVER_HOLD_MIN) > 0 ? Number(process.env.CONVERSATION_HANDOVER_HOLD_MIN) : 30,
     // Module 7: what the portal says of an order, and of what the bot says of one. off | shadow. Needs Module 2.
     orderStatus: String(process.env.CONVERSATION_ORDER_STATUS || '').toLowerCase() === 'shadow' ? 'shadow' : 'off',
+    // Module 8: the private loss approval, beside what really happens. off | shadow.
+    loss: String(process.env.CONVERSATION_LOSS || '').toLowerCase() === 'shadow' ? 'shadow' : 'off',
     // The model for the intents the rules leave open. Costs credit: off unless asked for.
     intelligenceModel: String(process.env.CONVERSATION_INTELLIGENCE_MODEL || '').toLowerCase() === 'on',
   },

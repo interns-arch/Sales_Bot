@@ -14,6 +14,7 @@ const factOf = (r) => (r ? { ...r, id: Number(r.id), customer_id: num(r.customer
 const partSearchOf = (r) => ({ ...r, id: Number(r.id), customer_id: num(r.customer_id), at: new Date(r.at).getTime(), answered_at: r.answered_at ? new Date(r.answered_at).getTime() : null });
 const handoverOf = (r) => (r ? { ...r, thread_id: num(r.thread_id), since: r.since ? new Date(r.since).getTime() : null, last_at: r.last_at ? new Date(r.last_at).getTime() : null } : null);
 const orderCheckOf = (r) => ({ ...r, id: Number(r.id), customer_id: num(r.customer_id), at: new Date(r.at).getTime(), answered_at: r.answered_at ? new Date(r.answered_at).getTime() : null });
+const lossCaseOf = (r) => (r ? { ...r } : null);
 const messageOf = (r) => (r ? { ...r, customer_id: num(r.customer_id), thread_id: num(r.thread_id), at: new Date(r.at).getTime() } : null);
 
 function create(query) {
@@ -22,6 +23,12 @@ function create(query) {
   let partSearchReady = false;
   let handoverReady = false;
   let orderChecksReady = false;
+  let lossReady = false;
+  const ensureLoss = async () => {
+    if (lossReady) return true;
+    lossReady = Boolean(await query(fs.readFileSync(path.join(__dirname, '../../../migrations/018_loss_approvals.sql'), 'utf8'), undefined, null));
+    return lossReady;
+  };
   const ensureOrderChecks = async () => {
     if (orderChecksReady) return true;
     orderChecksReady = Boolean(await query(fs.readFileSync(path.join(__dirname, '../../../migrations/017_order_checks.sql'), 'utf8'), undefined, null));
@@ -235,6 +242,30 @@ function create(query) {
     },
     async settleOrderCheck(c) {
       await query('UPDATE bot_order_checks SET said = $2, verdict = $3, answered_at = to_timestamp($4 / 1000.0) WHERE id = $1 AND verdict IS NULL', [c.id, c.said, c.verdict, c.at], null);
+    },
+    async lossCase(orderId) {
+      if (!(await ensureLoss())) return null;
+      const res = await query('SELECT * FROM bot_loss_cases WHERE order_id = $1', [orderId], null);
+      return lossCaseOf(rows(res)[0]);
+    },
+    async saveLossCase(c) {
+      if (!(await ensureLoss())) return null;
+      await query(
+        `INSERT INTO bot_loss_cases (order_id, customer, chat_id, signature, state, loss, approval, live, proposed, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,now())
+         ON CONFLICT (order_id) DO UPDATE SET signature = EXCLUDED.signature, state = EXCLUDED.state, loss = EXCLUDED.loss, approval = EXCLUDED.approval, live = EXCLUDED.live, proposed = EXCLUDED.proposed, updated_at = now()`,
+        [c.order_id, c.customer, c.chat_id, c.signature, c.state, JSON.stringify(c.loss || {}), c.approval ? JSON.stringify(c.approval) : null, JSON.stringify(c.live || {}), JSON.stringify(c.proposed || {})],
+        null,
+      );
+      return c;
+    },
+    async insertLossEvent(e) {
+      if (!(await ensureLoss())) return;
+      await query(
+        `INSERT INTO bot_loss_events (dedupe_key, order_id, chat_key, at, event, actor, detail) VALUES ($1,$2,$3,to_timestamp($4 / 1000.0),$5,$6,$7) ON CONFLICT (dedupe_key) DO NOTHING`,
+        [e.dedupe_key, e.order_id || null, e.chat_key || null, e.at, e.event, e.actor || null, JSON.stringify(e.detail || {})],
+        null,
+      );
     },
     async openTasks(chatKey, limit = 30) {
       const res = await query("SELECT * FROM bot_conv_tasks WHERE chat_key = $1 AND status = 'open' ORDER BY last_at DESC, id DESC LIMIT $2", [chatKey, limit], null);

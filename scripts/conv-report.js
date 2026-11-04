@@ -51,6 +51,10 @@ async function main() {
     show('Order questions', await q(`SELECT result, COALESCE(verdict, 'no reply naming a stage') verdict, count(*)::int n FROM bot_order_checks i WHERE kind = 'asked' AND i.at > now() - ($1 || ' hours')::interval GROUP BY 1,2 ORDER BY 3 DESC`));
     show('What the bot said happened, against the portal', await q(`SELECT result said, verdict, count(*)::int n FROM bot_order_checks i WHERE kind = 'claim' AND i.at > now() - ($1 || ' hours')::interval GROUP BY 1,2 ORDER BY 3 DESC`));
   }
+  if ((await q("SELECT to_regclass('bot_loss_events') AS t", []))[0].t) {
+    show('Loss billing, what really happened', await q(`SELECT event, count(*)::int n FROM bot_loss_events i WHERE i.at > now() - ($1 || ' hours')::interval GROUP BY 1 ORDER BY 2 DESC`));
+    show('Loss words in a customer chat (must be 0)', await q(`SELECT count(*)::int n FROM bot_loss_events i WHERE event = 'disclosure' AND i.at > now() - ($1 || ' hours')::interval`));
+  }
   show('Captions read as a confirmation (must be 0)', await q(`SELECT count(*)::int n ${JOIN} WHERE ${since} AND m.is_caption AND i.confirmation IN ('yes','no')`));
   await c.query('ROLLBACK');
   await c.end();

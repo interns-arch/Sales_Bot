@@ -110,3 +110,15 @@ Test: `npm run test:handover`. Report: `scripts/conv-report.js`.
 - A customer sees only their own. A loss approval reads "being processed" to them.
 
 Test: `npm run test:order-status`. Report: `scripts/conv-report.js`.
+
+## Module 8
+
+`CONVERSATION_LOSS=off` (default) or `shadow`. Migration 018; its tables hold cost figures, never for a customer.
+
+- `core/convo/lossApproval.js`: Prateek Sir's approval first, then the portal's, as `decide()`, with no sending. `state` is what this workflow would wait for; `live` is what `core/lossPortal` really did. Today's rule (founder, 10 Oct) is unchanged: a loss goes straight to the portal and he is told. Going live reverses it, and is the founder's decision.
+- Safeguards in `decide()`: no submission without his approval on these exact lines; the approver is the number the message came from; a repeat does nothing; a changed order is asked again.
+- Who sees what: approver cost and loss, agent parts and selling price, customer one neutral line.
+- Four guarded notes in `core/lossPortal` record each real request, approval, rejection and withdrawal. `audit()` records any loss word in a customer's chat, which must be 0.
+- The WhatsApp fallback approval (`approvalKind: 'loss'`) is not observed.
+
+Test: `npm run test:loss`. Report: `scripts/conv-report.js`.

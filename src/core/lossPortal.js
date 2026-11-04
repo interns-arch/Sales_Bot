@@ -27,6 +27,14 @@ const TOO_OLD_MS = 48 * 60 * 60 * 1000;
 let timer = null;
 
 const money = (v) => 'Rs.' + Math.round(Number(v) || 0).toLocaleString('en-IN');
+// Module 8, in shadow: only a note of what happened here. It decides nothing.
+const noteShadow = (kind, data) => {
+  try {
+    require('./convo/engine').lossEvent(kind, data);
+  } catch (_) {
+    /* a record, never a gate */
+  }
+};
 
 // The loss lines the portal named, and a price field from them. Which one the
 // approval route compares against is not documented: the first that is there,
@@ -279,6 +287,7 @@ async function submit(bot, order, opts = {}) {
   delete order.lossAs;
   delete order.lossNoPayload;
   store.save();
+  noteShadow('requested', { order, loss, requestNumber });
   require('./approvalLog').record({ kind: 'order', id: order.id, event: 'requested', by: order.requestedBy || 'bot', customer: pc.name || null, detail: `loss billing — dealer portal approval ${requestNumber || ''}`, amount: loss && loss.total ? Math.round(loss.total) : undefined });
   // 3. Prateek Sir is told; the agent hears where it went.
   const lossBilling = require('./lossBilling');
@@ -399,6 +408,7 @@ async function withdraw(bot, order, by) {
   const pc = order.portalCustomer || {};
   require('./orders').cancel(order);
   order.lossPortal.withdrawn = { at: Date.now(), by: by || null };
+  noteShadow('live_withdrawn', { order });
   store.save();
   store.log('loss', `${order.id}: cancelled by ${by || 'them'} while ${order.lossPortal.requestNumber || 'its request'} is open on the portal`);
   require('./approvalLog').record({ kind: 'order', id: order.id, event: 'cancelled', by: by || 'bot', customer: pc.name || null, detail: 'loss billing request open on the portal' });
@@ -468,6 +478,7 @@ async function poll(bot) {
     if (!st || st.status === 'PENDING') continue;
     const pc = order.portalCustomer || {};
     if (st.status === 'REJECTED') {
+      noteShadow('live_rejected', { order, why: st.why });
       // The whole order goes — the loss part(s) and every part held with them.
       order.status = 'rejected';
       store.save();
@@ -482,6 +493,7 @@ async function poll(bot) {
     // nobody messaged. Whoever wants it orders it afresh.
     if (Date.now() - (order.lossPortal.at || 0) > TOO_OLD_MS) continue;
     if (st.status === 'APPROVED') {
+      noteShadow('live_approved', { order });
       // APPROVED: THE PORTAL CREATES THE ORDER ("Approve & Create Order", from
       // the request's order_payload). The bot finds it — a punch of its own is
       // always taken for a new loss (20 Oct, ORD-1316) — confirms it and tells

@@ -35,6 +35,9 @@ async function main() {
   show('Tasks: what each message was placed as', await q(`SELECT l.decision, count(*)::int n FROM bot_conv_task_links l JOIN bot_conv_messages m ON m.msg_key = l.msg_key JOIN bot_conv_insights i ON i.msg_key = l.msg_key WHERE ${since} GROUP BY 1 ORDER BY n DESC`));
   show('Tasks by kind', await q(`SELECT kind, stage, count(*)::int n FROM bot_conv_tasks i WHERE i.last_at > now() - ($1 || ' hours')::interval GROUP BY 1,2 ORDER BY n DESC LIMIT 15`));
   show('Would ask which task', await q(`SELECT to_char(i.at,'DD Mon HH24:MI') at, right(i.chat_key,6) chat, left(m.text,50) said, jsonb_array_length(l.candidates) could_be ${JOIN} JOIN bot_conv_task_links l ON l.msg_key = i.msg_key WHERE ${since} AND l.decision = 'ask' ORDER BY i.at DESC LIMIT 15`));
+  if ((await q("SELECT to_regclass('bot_customer_memory') AS t", []))[0].t) {
+    show('Memory', await q(`SELECT kind, status, count(*)::int facts, count(DISTINCT customer_id)::int customers, sum(evidence_count)::int mentions FROM bot_customer_memory i WHERE i.last_at > now() - ($1 || ' hours')::interval GROUP BY 1,2 ORDER BY 1,2`));
+  }
   show('Captions read as a confirmation (must be 0)', await q(`SELECT count(*)::int n ${JOIN} WHERE ${since} AND m.is_caption AND i.confirmation IN ('yes','no')`));
   await c.query('ROLLBACK');
   await c.end();

@@ -7,6 +7,11 @@ function create() {
   const tasks = new Map();
   const links = new Map();
   let nextTask = 1;
+  const memory = new Map();
+  const discussions = new Map();
+  let nextFact = 1;
+  const factKey = (f) => [f.customer_id, f.kind, f.key].join('|');
+  const dot = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
   let nextId = 1;
   const copy = (x) => (x ? JSON.parse(JSON.stringify(x)) : null);
   const ordered = (list) => list.slice().sort((a, b) => a.at - b.at || String(a.msg_key).localeCompare(String(b.msg_key)));
@@ -49,6 +54,36 @@ function create() {
     },
     async insertInsight(i) {
       if (!insights.has(i.msg_key)) insights.set(i.msg_key, copy(i));
+    },
+    async rememberFact(f) {
+      const k = factKey(f);
+      const was = memory.get(k);
+      if (!was) {
+        memory.set(k, { id: nextFact++, customer_id: f.customer_id, kind: f.kind, key: f.key, value: copy(f.value) || {}, evidence_count: 1, first_at: f.at, last_at: f.at, sources: [copy(f.source)], status: 'active', corrected_by: null, corrected_at: null, correction_note: null });
+      } else if (was.status === 'active') {
+        was.evidence_count++;
+        was.last_at = Math.max(was.last_at, f.at);
+        was.sources = [...was.sources, copy(f.source)].slice(-(f.sourcesMax || 10));
+      }
+    },
+    async correctFact(f) {
+      const was = memory.get(factKey(f));
+      if (!was) return false;
+      Object.assign(was, { status: 'corrected', corrected_by: f.by, corrected_at: f.at, correction_note: f.note });
+      return true;
+    },
+    async customerFacts(customerId) {
+      return [...memory.values()].filter((x) => x.customer_id === customerId).sort((a, b) => b.last_at - a.last_at).map(copy);
+    },
+    async threadsToIndex(limit, quietBefore) {
+      return [...threads.values()].filter((t) => t.customer_id && t.summary && t.last_at < quietBefore && (!discussions.has(t.id) || discussions.get(t.id).last_at < t.last_at)).slice(0, limit).map(copy);
+    },
+    async saveDiscussion(d) {
+      discussions.set(d.thread_id, copy(d));
+    },
+    async nearDiscussions(customerId, vector, limit) {
+      const v = JSON.parse(vector);
+      return [...discussions.values()].filter((d) => d.customer_id === customerId).map((d) => ({ thread_id: d.thread_id, summary: d.summary, last_at: d.last_at, similarity: dot(v, JSON.parse(d.vector)) })).sort((a, b) => b.similarity - a.similarity).slice(0, limit);
     },
     async openTasks(chatKey, limit = 30) {
       return latest([...tasks.values()].filter((t) => t.chat_key === chatKey && t.status === 'open')).slice(0, limit).map(copy);
@@ -99,6 +134,7 @@ function create() {
     _threads: threads,
     _insights: insights,
     _tasks: tasks,
+    _memory: memory,
     _links: links,
   };
 }

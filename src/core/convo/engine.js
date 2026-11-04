@@ -370,7 +370,12 @@ async function judge(r, row, thread, before) {
     const final = await intel.refineIntent(insight, row);
     await r.insertInsight(final);
     counts.judged++;
-    if (tasksOn()) await require('./tasks').assign(r, row, final, thread, row.chat_type === 'group' && isOwnGroup(row.group_id)).catch(taskFailed(row));
+    if (!tasksOn()) return;
+    const task = await require('./tasks').assign(r, row, final, thread, row.chat_type === 'group' && isOwnGroup(row.group_id)).catch(taskFailed(row));
+    // MODULE 4: only for an account, and never from our own groups.
+    const memory = require('./memory');
+    const own = row.chat_type === 'group' && isOwnGroup(row.group_id);
+    if (memory.enabled() && !own) await memory.learn(r, row, task).catch(taskFailed(row));
   } catch (e) {
     counts.errors++;
     store.log('convo', `${row.chat_key}: not judged: ${String((e && e.message) || e).slice(0, 120)}`);

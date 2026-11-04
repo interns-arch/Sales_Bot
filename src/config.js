@@ -269,6 +269,10 @@ const config = {
     intelligence: String(process.env.CONVERSATION_INTELLIGENCE || '').toLowerCase() === 'shadow' ? 'shadow' : 'off',
     // Module 3: which task each message belongs to, written down and acted on by nothing. off | shadow.
     tasks: String(process.env.CONVERSATION_TASKS || '').toLowerCase() === 'shadow' ? 'shadow' : 'off',
+    // Module 4: what a verified customer has asked for, across days. off | shadow. Needs Module 3.
+    memory: String(process.env.CONVERSATION_MEMORY || '').toLowerCase() === 'shadow' ? 'shadow' : 'off',
+    // Search by meaning: embeds summaries, which costs credit. Off unless asked for.
+    memoryEmbed: String(process.env.CONVERSATION_MEMORY_EMBED || '').toLowerCase() === 'on',
     // The model for the intents the rules leave open. Costs credit: off unless asked for.
     intelligenceModel: String(process.env.CONVERSATION_INTELLIGENCE_MODEL || '').toLowerCase() === 'on',
   },

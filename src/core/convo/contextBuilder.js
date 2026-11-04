@@ -39,6 +39,8 @@ async function build(r, { chatKey, msgKey = null, customerId = null, recent = 15
   const custTasks = custId ? await r.customerTasks(custId, 20) : [];
   const members = await r.memberRoles(chatKey);
   const insights = await r.recentInsights(chatKey, 30);
+  const memory = require('./memory');
+  const remembered = custId && memory.enabled() ? await memory.recall(r, custId, { about: latest && latest.dir === 'in' ? latest.text : null }).catch(() => null) : null;
   const said = (m) => ({ msgId: m.msg_id || m.msg_key, by: m.sender_name || m.sender_phone || (m.dir === 'out' ? 'Bot' : 'Someone'), kind: m.sender_kind, at: m.at, text: m.text });
 
   return {
@@ -63,6 +65,7 @@ async function build(r, { chatKey, msgKey = null, customerId = null, recent = 15
       lastSeen: custThreads.length ? custThreads[0].last_at : null,
       unanswered: custThreads.flatMap((t) => t.unresolved),
       record: ourRecord(chatKey, custId),
+      ...(remembered ? { memory: remembered } : {}),
     },
     tasks: {
       active: active && { ...brief(active), facts: active.facts },
@@ -98,6 +101,8 @@ function asPrompt(c, chars = CHARS) {
     c.group.pendingQuestions.length ? `We asked: ${c.group.pendingQuestions.map((q) => q.text).join(' | ')}` : null,
     c.group.handover ? 'A person has taken this chat over.' : null,
     c.customer && c.customer.name ? `Customer: ${c.customer.name}` : null,
+    c.customer && c.customer.memory && c.customer.memory.frequentVehicles.length ? `Their usual cars: ${c.customer.memory.frequentVehicles.join(', ')}` : null,
+    c.customer && c.customer.memory && c.customer.memory.partsAsked.length ? `Asked before: ${c.customer.memory.partsAsked.slice(0, 8).map((p) => p.key).join(', ')}` : null,
     `Recent:\n${c.group.recent.slice(-8).map(line).join('\n')}`,
   ].filter(Boolean).join('\n');
   return out.length > chars ? out.slice(0, chars) : out;

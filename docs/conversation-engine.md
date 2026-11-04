@@ -62,3 +62,12 @@ The rules have the last word. Words on a photo are never an answer. A yes counts
 - `migrations/013_conversation_tasks.sql`, with its `.down.sql`: two new tables, read by nothing in the bot.
 
 A task's stage is what we said (`draft_said`, `punched_said`), not what the portal holds; that is Module 7. Time closes nothing.
+
+## Module 4
+
+`CONVERSATION_MEMORY=off` (default) or `shadow`. Needs Module 3. `CONVERSATION_MEMORY_EMBED=on` turns on search by meaning; off by default because embedding costs credit.
+
+- `core/convo/memory.js`: cars, parts asked for and parts named, per portal account, each counted with its source messages. `recall()` adds placed orders from the bot's record, `core/behavior`'s preferences, what is unresolved, and past summaries. `correct()` marks a wrong fact, and new mentions do not revive it.
+- `migrations/014_customer_memory.sql`, with its `.down.sql`: two new tables, read by nothing in the bot.
+
+Only a verified account is remembered, never a similar name. Search by meaning stays inside one customer, and with no vector it finds nothing.

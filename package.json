@@ -32,6 +32,7 @@
     "test:conv": "node scripts/test-conversation-engine.js",
     "test:intel": "node scripts/test-message-intelligence.js",
     "test:tasks": "node scripts/test-conversation-tasks.js",
+    "test:memory": "node scripts/test-customer-memory.js",
     "test:discount": "node scripts/test-discount.js",
     "check:portal": "node scripts/check-portal-contracts.js",
     "test:staff": "node scripts/test-staff-agent.js",

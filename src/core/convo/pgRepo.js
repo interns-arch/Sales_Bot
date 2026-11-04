@@ -10,10 +10,18 @@ const THREAD = `id, chat_key, chat_type, customer_id, customer_name, owner_phone
 const num = (v) => (v == null ? null : Number(v));
 const threadOf = (r) => (r ? { ...r, id: Number(r.id), customer_id: num(r.customer_id), started_at: new Date(r.started_at).getTime(), last_at: new Date(r.last_at).getTime() } : null);
 const taskOf = (r) => (r ? { ...r, id: Number(r.id), thread_id: num(r.thread_id), customer_id: num(r.customer_id), created_at: new Date(r.created_at).getTime(), last_at: new Date(r.last_at).getTime() } : null);
+const factOf = (r) => (r ? { ...r, id: Number(r.id), customer_id: num(r.customer_id), first_at: new Date(r.first_at).getTime(), last_at: new Date(r.last_at).getTime(), corrected_at: r.corrected_at ? new Date(r.corrected_at).getTime() : null } : null);
 const messageOf = (r) => (r ? { ...r, customer_id: num(r.customer_id), thread_id: num(r.thread_id), at: new Date(r.at).getTime() } : null);
 
 function create(query) {
   let ready = false;
+  let memoryReady = false;
+  // On its own: a database without pgvector must not cost the modules before it.
+  const ensureMemory = async () => {
+    if (memoryReady) return true;
+    memoryReady = Boolean(await query(fs.readFileSync(path.join(__dirname, '../../../migrations/014_customer_memory.sql'), 'utf8'), undefined, null));
+    return memoryReady;
+  };
   const rows = (res) => (res && res.rows) || [];
   return {
     async ensure() {
@@ -81,6 +89,62 @@ function create(query) {
         [i.msg_key, i.chat_key, i.thread_id, i.at, i.sender_role, i.role_source, i.audience, i.audience_target, i.audience_sure, i.intent, i.intent_sure, i.intent_source, i.attachment, i.continuation, i.confirmation, i.answers_pending, i.answers_msg_id, i.needs_response, JSON.stringify(i.reasons), i.version],
         null,
       );
+    },
+    // A corrected fact takes the mention as evidence of nothing: it stays as it was.
+    async rememberFact(f) {
+      if (!(await ensureMemory())) return;
+      await query(
+        `INSERT INTO bot_customer_memory (customer_id, kind, key, value, first_at, last_at, sources)
+         VALUES ($1,$2,$3,$4,to_timestamp($5 / 1000.0),to_timestamp($5 / 1000.0),$6)
+         ON CONFLICT (customer_id, kind, key) DO UPDATE SET
+           evidence_count = bot_customer_memory.evidence_count + 1,
+           last_at = GREATEST(bot_customer_memory.last_at, EXCLUDED.last_at),
+           sources = (SELECT COALESCE(jsonb_agg(s ORDER BY n), '[]') FROM (SELECT s, n FROM jsonb_array_elements(bot_customer_memory.sources || EXCLUDED.sources) WITH ORDINALITY AS x(s, n) ORDER BY n DESC LIMIT $7) y)
+         WHERE bot_customer_memory.status = 'active'`,
+        [f.customer_id, f.kind, f.key, JSON.stringify(f.value || {}), f.at, JSON.stringify([f.source]), f.sourcesMax || 10],
+        null,
+      );
+    },
+    async correctFact(f) {
+      if (!(await ensureMemory())) return false;
+      const res = await query(
+        `UPDATE bot_customer_memory SET status = 'corrected', corrected_by = $4, corrected_at = to_timestamp($6 / 1000.0), correction_note = $5 WHERE customer_id = $1 AND kind = $2 AND key = $3`,
+        [f.customer_id, f.kind, f.key, f.by, f.note, f.at],
+        null,
+      );
+      return Boolean(res && res.rowCount);
+    },
+    async customerFacts(customerId) {
+      if (!(await ensureMemory())) return [];
+      const res = await query('SELECT * FROM bot_customer_memory WHERE customer_id = $1 ORDER BY last_at DESC LIMIT 200', [customerId], null);
+      return rows(res).map(factOf);
+    },
+    // Quiet long enough to have settled, and new or changed since it was indexed.
+    async threadsToIndex(limit, quietBefore) {
+      if (!(await ensureMemory())) return [];
+      const res = await query(
+        `SELECT t.id, t.customer_id, t.last_at, t.summary FROM bot_conv_threads t LEFT JOIN bot_customer_discussions d ON d.thread_id = t.id
+         WHERE t.customer_id IS NOT NULL AND t.summary <> '' AND t.last_at < to_timestamp($2 / 1000.0) AND (d.thread_id IS NULL OR d.last_at < t.last_at - interval '1 second') ORDER BY t.last_at DESC LIMIT $1`,
+        [limit, quietBefore],
+        null,
+      );
+      return rows(res).map((t) => ({ ...t, id: Number(t.id), customer_id: num(t.customer_id), last_at: new Date(t.last_at).getTime() }));
+    },
+    async saveDiscussion(d) {
+      await query(
+        `INSERT INTO bot_customer_discussions (thread_id, customer_id, last_at, summary, embedding) VALUES ($1,$2,to_timestamp($3 / 1000.0),$4,$5::vector)
+         ON CONFLICT (thread_id) DO UPDATE SET last_at = EXCLUDED.last_at, summary = EXCLUDED.summary, embedding = EXCLUDED.embedding, indexed_at = now()`,
+        [d.thread_id, d.customer_id, d.last_at, d.summary, d.vector],
+        null,
+      );
+    },
+    async nearDiscussions(customerId, vector, limit) {
+      const res = await query(
+        `SELECT thread_id, summary, last_at, 1 - (embedding <=> $2::vector) AS similarity FROM bot_customer_discussions WHERE customer_id = $1 ORDER BY embedding <=> $2::vector LIMIT $3`,
+        [customerId, vector, limit],
+        null,
+      );
+      return rows(res).map((x) => ({ ...x, thread_id: Number(x.thread_id), last_at: new Date(x.last_at).getTime(), similarity: Number(x.similarity) }));
     },
     async openTasks(chatKey, limit = 30) {
       const res = await query("SELECT * FROM bot_conv_tasks WHERE chat_key = $1 AND status = 'open' ORDER BY last_at DESC, id DESC LIMIT $2", [chatKey, limit], null);

@@ -42,6 +42,11 @@ async function main() {
     show('Part search', await q(`SELECT search_case, COALESCE(verdict, 'no reply naming a part') verdict, count(*)::int n FROM bot_part_searches i WHERE i.at > now() - ($1 || ' hours')::interval GROUP BY 1,2 ORDER BY 1,3 DESC`));
     show('Exact parts with other revisions', await q(`SELECT count(*)::int asked, count(*) FILTER (WHERE jsonb_array_length(result->'sameFamily') > 0)::int with_revisions FROM bot_part_searches i WHERE search_case = 'exact_in_stock' AND i.at > now() - ($1 || ' hours')::interval`));
   }
+  if ((await q("SELECT to_regclass('bot_handover_events') AS t", []))[0].t) {
+    show('Handover', await q(`SELECT event, state_from, state_to, count(*)::int n FROM bot_handover_events i WHERE i.at > now() - ($1 || ' hours')::interval GROUP BY 1,2,3 ORDER BY 4 DESC`));
+    show('The bot spoke while a person was on it', await q(`SELECT event, COALESCE(detail->>'ourReference','false') our_reference, count(*)::int n FROM bot_handover_events i WHERE event IN ('bot_spoke_during_handover','bot_answered_handled') AND i.at > now() - ($1 || ' hours')::interval GROUP BY 1,2 ORDER BY 3 DESC`));
+    show('Waiting on a person now', await q(`SELECT state, count(*)::int conversations, sum(jsonb_array_length(pending))::int messages, min(since) oldest FROM bot_handover_states WHERE state <> 'bot' AND jsonb_array_length(pending) > 0 GROUP BY 1`, []));
+  }
   show('Captions read as a confirmation (must be 0)', await q(`SELECT count(*)::int n ${JOIN} WHERE ${since} AND m.is_caption AND i.confirmation IN ('yes','no')`));
   await c.query('ROLLBACK');
   await c.end();

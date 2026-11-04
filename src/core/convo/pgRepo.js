@@ -12,12 +12,19 @@ const threadOf = (r) => (r ? { ...r, id: Number(r.id), customer_id: num(r.custom
 const taskOf = (r) => (r ? { ...r, id: Number(r.id), thread_id: num(r.thread_id), customer_id: num(r.customer_id), created_at: new Date(r.created_at).getTime(), last_at: new Date(r.last_at).getTime() } : null);
 const factOf = (r) => (r ? { ...r, id: Number(r.id), customer_id: num(r.customer_id), first_at: new Date(r.first_at).getTime(), last_at: new Date(r.last_at).getTime(), corrected_at: r.corrected_at ? new Date(r.corrected_at).getTime() : null } : null);
 const partSearchOf = (r) => ({ ...r, id: Number(r.id), customer_id: num(r.customer_id), at: new Date(r.at).getTime(), answered_at: r.answered_at ? new Date(r.answered_at).getTime() : null });
+const handoverOf = (r) => (r ? { ...r, thread_id: num(r.thread_id), since: r.since ? new Date(r.since).getTime() : null, last_at: r.last_at ? new Date(r.last_at).getTime() : null } : null);
 const messageOf = (r) => (r ? { ...r, customer_id: num(r.customer_id), thread_id: num(r.thread_id), at: new Date(r.at).getTime() } : null);
 
 function create(query) {
   let ready = false;
   let memoryReady = false;
   let partSearchReady = false;
+  let handoverReady = false;
+  const ensureHandover = async () => {
+    if (handoverReady) return true;
+    handoverReady = Boolean(await query(fs.readFileSync(path.join(__dirname, '../../../migrations/016_handover.sql'), 'utf8'), undefined, null));
+    return handoverReady;
+  };
   const ensurePartSearch = async () => {
     if (partSearchReady) return true;
     partSearchReady = Boolean(await query(fs.readFileSync(path.join(__dirname, '../../../migrations/015_part_search.sql'), 'utf8'), undefined, null));
@@ -174,6 +181,36 @@ function create(query) {
       if (!(await ensurePartSearch())) return [];
       const res = await query('SELECT * FROM bot_part_searches WHERE chat_key = $1 ORDER BY at DESC LIMIT 50', [chatKey], null);
       return rows(res).map(partSearchOf);
+    },
+    async handoverState(scope) {
+      if (!(await ensureHandover())) return null;
+      const res = await query('SELECT * FROM bot_handover_states WHERE scope_key = $1', [scope], null);
+      return handoverOf(rows(res)[0]);
+    },
+    async handoverStates(chatKey) {
+      if (!(await ensureHandover())) return [];
+      const res = await query('SELECT * FROM bot_handover_states WHERE chat_key = $1', [chatKey], null);
+      return rows(res).map(handoverOf);
+    },
+    async saveHandoverState(s) {
+      if (!(await ensureHandover())) return;
+      await query(
+        `INSERT INTO bot_handover_states (scope_key, chat_key, thread_id, state, person, since, last_at, pending, replied_to, staff_replies, updated_at)
+         VALUES ($1,$2,$3,$4,$5,to_timestamp($6 / 1000.0),to_timestamp($7 / 1000.0),$8,$9,$10,now())
+         ON CONFLICT (scope_key) DO UPDATE SET state = EXCLUDED.state, person = EXCLUDED.person, since = EXCLUDED.since, last_at = EXCLUDED.last_at,
+           pending = EXCLUDED.pending, replied_to = EXCLUDED.replied_to, staff_replies = EXCLUDED.staff_replies, updated_at = now()`,
+        [s.scope_key, s.chat_key, s.thread_id, s.state, s.person, s.since, s.last_at, JSON.stringify(s.pending), JSON.stringify(s.replied_to), JSON.stringify(s.staff_replies)],
+        null,
+      );
+    },
+    async insertHandoverEvent(e) {
+      if (!(await ensureHandover())) return;
+      await query(
+        `INSERT INTO bot_handover_events (scope_key, chat_key, msg_key, at, event, state_from, state_to, detail)
+         VALUES ($1,$2,$3,to_timestamp($4 / 1000.0),$5,$6,$7,$8) ON CONFLICT (msg_key, event) DO NOTHING`,
+        [e.scope_key, e.chat_key, e.msg_key, e.at, e.event, e.state_from, e.state_to, JSON.stringify(e.detail || {})],
+        null,
+      );
     },
     async openTasks(chatKey, limit = 30) {
       const res = await query("SELECT * FROM bot_conv_tasks WHERE chat_key = $1 AND status = 'open' ORDER BY last_at DESC, id DESC LIMIT $2", [chatKey, limit], null);

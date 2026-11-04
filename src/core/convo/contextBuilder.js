@@ -56,6 +56,7 @@ async function build(r, { chatKey, msgKey = null, customerId = null, recent = 15
       pendingQuestions: threads.filter((t) => t.pending_bot).map((t) => ({ ...t.pending_bot, threadId: t.id })),
       unanswered: threads.flatMap((t) => t.unresolved.map((u) => ({ ...u, threadId: t.id }))),
       handover: takenOver(chatKey),
+      handling: await require('./handover').current(r, chatKey).catch(() => []),
     },
     customer: custId && {
       id: custId,
@@ -100,6 +101,7 @@ function asPrompt(c, chars = CHARS) {
     c.tasks.open.length ? `Open tasks: ${c.tasks.open.slice(0, 6).map(task).join('; ')}` : null,
     c.group.pendingQuestions.length ? `We asked: ${c.group.pendingQuestions.map((q) => q.text).join(' | ')}` : null,
     c.group.handover ? 'A person has taken this chat over.' : null,
+    ...(c.group.handling || []).filter((h) => h.state !== 'taken_over').map((h) => `${h.person || 'One of our people'} is handling a conversation here${h.waiting.length ? `; waiting for them: ${h.waiting.map((w) => w.text).join(' | ').slice(0, 200)}` : ''}.`),
     c.customer && c.customer.name ? `Customer: ${c.customer.name}` : null,
     c.customer && c.customer.memory && c.customer.memory.frequentVehicles.length ? `Their usual cars: ${c.customer.memory.frequentVehicles.join(', ')}` : null,
     c.customer && c.customer.memory && c.customer.memory.partsAsked.length ? `Asked before: ${c.customer.memory.partsAsked.slice(0, 8).map((p) => p.key).join(', ')}` : null,

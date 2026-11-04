@@ -85,3 +85,15 @@ Only a verified account is remembered, never a similar name. Search by meaning s
 - Web and vector search cost credit, so shadow names them as the next step and does not run them.
 
 Test: `npm run test:part-search`. Report: `scripts/conv-report.js`.
+
+## Module 6
+
+`CONVERSATION_HANDOVER=off` (default) or `shadow`. Needs Module 2. `CONVERSATION_HANDOVER_HOLD_MIN` (default 30).
+
+- `core/convo/handover.js`: `bot`, `taken_over`, `staff_engaged`, `addressed_person`, per conversation in a group and per chat in a 1:1. Migration 016: the current state, and every change.
+- `core/takeover` still decides live, and is only read here.
+- Records what waits (`pending`), what a person replied to (`replied_to`), their replies, and the plan for when it ends: answer the latest once with all of it, stay silent after a thanks, or read whether the person answered or only promised.
+- The measure: `bot_spoke_during_handover`, and `bot_answered_handled` for a swipe on what a person already replied to. Replies with one of our numbers are marked, because collection passes a takeover on purpose.
+- A message to a named person never runs out. Ending a state closes no job.
+
+Test: `npm run test:handover`. Report: `scripts/conv-report.js`.

@@ -9,6 +9,8 @@ function create() {
   let nextTask = 1;
   const memory = new Map();
   const partSearches = [];
+  const handover = new Map();
+  const handoverEvents = [];
   const discussions = new Map();
   let nextFact = 1;
   const factKey = (f) => [f.customer_id, f.kind, f.key].join('|');
@@ -100,6 +102,18 @@ function create() {
     async partSearches(chatKey) {
       return partSearches.filter((x) => x.chat_key === chatKey).map(copy);
     },
+    async handoverState(scope) {
+      return handover.has(scope) ? copy(handover.get(scope)) : null;
+    },
+    async handoverStates(chatKey) {
+      return [...handover.values()].filter((s) => s.chat_key === chatKey).map(copy);
+    },
+    async saveHandoverState(s) {
+      handover.set(s.scope_key, copy(s));
+    },
+    async insertHandoverEvent(e) {
+      if (!handoverEvents.some((x) => x.msg_key === e.msg_key && x.event === e.event)) handoverEvents.push(copy(e));
+    },
     async openTasks(chatKey, limit = 30) {
       return latest([...tasks.values()].filter((t) => t.chat_key === chatKey && t.status === 'open')).slice(0, limit).map(copy);
     },
@@ -151,6 +165,8 @@ function create() {
     _tasks: tasks,
     _memory: memory,
     _partSearches: partSearches,
+    _handover: handover,
+    _handoverEvents: handoverEvents,
     _links: links,
   };
 }

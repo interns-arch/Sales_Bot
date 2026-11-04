@@ -34,6 +34,7 @@
     "test:tasks": "node scripts/test-conversation-tasks.js",
     "test:memory": "node scripts/test-customer-memory.js",
     "test:part-search": "node scripts/test-part-search.js",
+    "test:handover": "node scripts/test-handover.js",
     "test:discount": "node scripts/test-discount.js",
     "check:portal": "node scripts/check-portal-contracts.js",
     "test:staff": "node scripts/test-staff-agent.js",

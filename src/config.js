@@ -277,6 +277,10 @@ const config = {
     partSearch: String(process.env.CONVERSATION_PART_SEARCH || '').toLowerCase() === 'shadow' ? 'shadow' : 'off',
     // An exact number in stock: 'family' keeps its Maruti revisions beside it (founder, 2 Nov); 'only' shows it alone.
     partExact: String(process.env.CONVERSATION_PART_EXACT || '').toLowerCase() === 'only' ? 'only' : 'family',
+    // Module 6: who is handling each conversation. off | shadow. Needs Module 2.
+    handover: String(process.env.CONVERSATION_HANDOVER || '').toLowerCase() === 'shadow' ? 'shadow' : 'off',
+    // Quiet minutes after a staff reply before the bot would take it back up.
+    handoverHoldMin: Number(process.env.CONVERSATION_HANDOVER_HOLD_MIN) > 0 ? Number(process.env.CONVERSATION_HANDOVER_HOLD_MIN) : 30,
     // The model for the intents the rules leave open. Costs credit: off unless asked for.
     intelligenceModel: String(process.env.CONVERSATION_INTELLIGENCE_MODEL || '').toLowerCase() === 'on',
   },

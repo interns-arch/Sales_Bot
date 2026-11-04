@@ -333,11 +333,23 @@ async function store1(row) {
   await r.setMessageThread(row.msg_key, t.id);
   await r.saveThread(apply(t, row));
   counts.stored++;
+  // MODULE 6: the thread as it was, before this message.
+  if (row.dir === 'out') await observeHandover(r, row, null, t);
   if (row.dir === 'in' && intelligenceOn()) await judge(r, row, t, before);
   else if (row.dir === 'out' && tasksOn()) {
     await r.ensure().then(() => require('./tasks').link(r, row, t)).catch(taskFailed(row));
     await require('./partSearch').compare(r, row).catch(taskFailed(row));
   }
+}
+
+// MODULE 6: who is handling it. Written down, read by nothing, and a failure costs only this.
+async function observeHandover(r, row, insight, thread) {
+  await require('./handover')
+    .observe(r, row, { insight, thread, own: row.chat_type === 'group' && isOwnGroup(row.group_id) })
+    .catch((e) => {
+      counts.errors++;
+      store.log('convo', `${row.chat_key}: no handover record: ${String((e && e.message) || e).slice(0, 120)}`);
+    });
 }
 
 // MODULE 3: which task it belongs to. Needs Module 2's judgement. Written down and read by nothing.
@@ -373,6 +385,7 @@ async function judge(r, row, thread, before) {
     const final = await intel.refineIntent(insight, row);
     await r.insertInsight(final);
     counts.judged++;
+    await observeHandover(r, row, final, thread);
     if (!tasksOn()) return;
     const task = await require('./tasks').assign(r, row, final, thread, row.chat_type === 'group' && isOwnGroup(row.group_id)).catch(taskFailed(row));
     // MODULE 4: only for an account, and never from our own groups.

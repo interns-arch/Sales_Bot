@@ -180,7 +180,8 @@ function rowFromGroupMessage({ group, dir = 'in', kind = 'text', type, text = ''
     sender_kind: dir === 'in' ? senderKind(phone) : admin ? 'admin' : 'bot',
     kind: KINDS[String(type || kind || '').toLowerCase()] || (kind === 'text' ? 'text' : 'document'),
     text: words(text),
-    is_caption: Boolean(words(text) && kind !== 'text'),
+    // Incoming only: a post of ours is not anyone's caption (4 Nov, live: our payment photo was marked).
+    is_caption: Boolean(dir === 'in' && words(text) && kind !== 'text'),
     quoted_id: null,
     mentions: mentionsIn(text),
     delivery: dir === 'out' ? 'sent' : null,
@@ -238,6 +239,9 @@ async function threadFor(r, row) {
 const whoSaid = (row) => row.sender_name || (row.dir === 'out' ? (row.sender_kind === 'admin' ? 'Admin' : 'Bot') : row.sender_phone) || 'Someone';
 const stamp = (ms) => new Date(ms).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
 
+// Our own reference numbers look like part numbers (4 Nov, live: "OK PAY-0DG8" was kept as a part).
+const OUR_REFERENCE = /^(PAY|CHQ|DSC|DSB|ORD|INQ|REQ|CNR|MRP|WA)-/i;
+
 // Part numbers in their words, each kept with the message it came from.
 function partsIn(row) {
   if (row.dir !== 'in' || !row.text) return [];
@@ -245,7 +249,7 @@ function partsIn(row) {
   const found = row.text
     .split(/[\s,;:()]+/)
     .map((w) => w.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, ''))
-    .filter((w) => /[A-Za-z]/.test(w) && /\d/.test(w) && partish.isPartNumber(w))
+    .filter((w) => /[A-Za-z]/.test(w) && /\d/.test(w) && !OUR_REFERENCE.test(w) && partish.isPartNumber(w))
     .map((w) => w.toUpperCase());
   return [...new Set(found)];
 }

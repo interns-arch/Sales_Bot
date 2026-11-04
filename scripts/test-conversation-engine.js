@@ -97,6 +97,8 @@ async function main() {
     check('a reaction points at its message', rows[5].quoted_id === 'X');
     const g = engine._rowFromGroupMessage({ group: GROUP, kind: 'file', type: 'video', text: '', sender: CUST_A, id: 'V1' });
     check('a video that only reaches the log is still a video', g.kind === 'video', g.kind);
+    check("our own photo post is not a caption", engine._rowFromGroupMessage({ group: GROUP, dir: 'out', kind: 'photo', text: '[photo] Payment screenshot', id: 'O9' }).is_caption === false);
+    check("...someone's photo with words, by the same path, is", engine._rowFromGroupMessage({ group: GROUP, dir: 'in', kind: 'photo', text: 'dekho', sender: CUST_A, id: 'I9' }).is_caption === true);
   }
 
   console.log('\n[3] one message, once');
@@ -207,6 +209,11 @@ async function main() {
     await engine.settled();
     const t = [...repo._threads.values()][0];
     check('part numbers, with message and sender', t.parts.length === 2 && t.parts[0].partNo === '16510M65L10' && t.parts[0].msgId === 'P1' && t.parts[0].by === 'Ravi', t.parts);
+    const refs = fresh();
+    engine.incoming(inGroup(CUST_A, 'OK PAY-0DG8 NO CHQ-A1B2 ORD-1629 DSC-JHBT 16510M65L10', { id: 'P2', name: 'Ravi' }));
+    await engine.settled();
+    const kept = [...refs._threads.values()][0].parts.map((p) => p.partNo);
+    check('our own reference numbers are not parts, and a real part beside them is', kept.join() === '16510M65L10', kept);
     check('a part number the bot wrote is not taken as asked for', !engine._rowFromOutgoing({ to: WAG, text: '16510M65L10' }).sender_phone);
   }
 

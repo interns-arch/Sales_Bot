@@ -24,7 +24,9 @@ const plus = (d, n) => {
 const advanceOnly = (cc) => Boolean(cc) && !cc.bypassed && String(cc.credit_policy || '').toUpperCase() === 'ADVANCE_ONLY';
 const noAgent = (cc) => Boolean(cc) && (String(cc.sales_agent_mapping_source || '').toUpperCase() === 'UNMAPPED' || cc.has_active_sales_agent === false);
 
-function explain(cc) {
+// Credit limit, credit days and collection days are not told to an agent or a
+// customer (founder, 4 Nov). terms: true only for what an admin reads.
+function explain(cc, { terms = false } = {}) {
   if (!cc || cc.allowed !== false) return [];
   const out = [];
   const reasons = (cc.block_reasons || []).map(String);
@@ -33,16 +35,16 @@ function explain(cc) {
     for (const p of cc.long_dated_pdcs || []) {
       const by = window && p.reference_date ? plus(p.reference_date, window) : null;
       const today = new Date().toISOString().slice(0, 10);
-      const clears = by && by >= today ? ` A cheque dated by ${day(by)}, or payment of the due, clears it.` : by ? ` The window ended on ${day(by)}, so payment of the due (or a cheque dated today) clears it.` : ' Payment of the due clears it.';
-      out.push(`Cheque ${rs(p.amount)} is dated ${day(p.cheque_date)} — ${p.days_after_reference || '?'} days after the unpaid delivery of ${day(p.reference_date)}, beyond the ${window || '?'}-day collection window.${clears}`);
+      const clears = by && by >= today ? ` A cheque dated by ${day(by)}, or payment of the due, clears it.` : by ? ` Payment of the due (or a cheque dated today) clears it.` : ' Payment of the due clears it.';
+      out.push(terms ? `Cheque ${rs(p.amount)} is dated ${day(p.cheque_date)} — ${p.days_after_reference || '?'} days after the unpaid delivery of ${day(p.reference_date)}, beyond the ${window || '?'}-day collection window.${clears}` : `Cheque ${rs(p.amount)} is dated ${day(p.cheque_date)}, too long after the unpaid delivery of ${day(p.reference_date)}.${clears}`);
     }
-    if (!(cc.long_dated_pdcs || []).length) out.push(`A post-dated cheque is beyond the ${window || '?'}-day collection window. An earlier-dated cheque, or payment of the due, clears it.`);
+    if (!(cc.long_dated_pdcs || []).length) out.push(terms ? `A post-dated cheque is beyond the ${window || '?'}-day collection window. An earlier-dated cheque, or payment of the due, clears it.` : 'A post-dated cheque is dated too far ahead. An earlier-dated cheque, or payment of the due, clears it.');
   }
   if (reasons.some((r) => /CREDIT_LIMIT/.test(r)) || cc.credit_limit_blocked) {
-    out.push(`Over the credit limit: limit ${rs(cc.credit_limit)}, credit free ${rs(cc.available_credit_after_pdc)}. Paying part of the due, or a smaller order, clears it.`);
+    out.push(terms ? `Over the credit limit: limit ${rs(cc.credit_limit)}, credit free ${rs(cc.available_credit_after_pdc)}. Paying part of the due, or a smaller order, clears it.` : `Over the credit free: ${rs(cc.available_credit_after_pdc)} free. Paying part of the due, or a smaller order, clears it.`);
   }
   if (reasons.some((r) => /CREDIT_DAYS|OVERDUE/.test(r)) || cc.credit_days_blocked) {
-    out.push(`Overdue past the credit days: ${rs(cc.uncovered_overdue_amount || cc.collection_overdue_amount)} pending. Payment (or a cheque within the window) clears it.`);
+    out.push(`Overdue: ${rs(cc.uncovered_overdue_amount || cc.collection_overdue_amount)} pending. Payment (or an earlier-dated cheque) clears it.`);
   }
   if (reasons.some((r) => /SINGLE_ORDER/.test(r)) || cc.single_order_blocked) out.push('This one order is bigger than the account allows in a single order. A smaller order clears it.');
   if (reasons.some((r) => /CONFIG/.test(r)) || cc.configuration_blocked) out.push('The account is not set up for credit on the portal (configuration). The accounts team has to fix it.');

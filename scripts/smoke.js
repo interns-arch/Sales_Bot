@@ -3394,7 +3394,7 @@ async function main() {
   check('...with how far each order has come', /allocate|allocated|dispatch|confirm/i.test(st24));
 
   const led24 = await say21(SALES24, 'Kalra Motors ka ledger');
-  check('the ledger shows the balance, PDC and limit', /76,932/.test(led24) && /56,385/.test(led24) && /1,00,000/.test(led24));
+  check('the ledger shows the balance and PDC, not the limit', /76,932/.test(led24) && /56,385/.test(led24) && !/1,00,000|limit/i.test(led24));
   check('...and the bills behind it', led24.indexOf('CT-DL-26-27/3202') >= 0 && /13,920/.test(led24));
 
   const cn24 = await say21(SALES24, 'Kalra Motors ke credit note');
@@ -6918,7 +6918,7 @@ async function main() {
               asked76.length = 0;
               portal._setMockCredit({ allowed: false, block_reasons: ['CREDIT_LIMIT_EXCEEDED'], credit_limit: 100000, available_credit_after_pdc: 2000, credit_limit_blocked: true, credit_days: 1 });
               const rh = await lp76.submit(customer, lph, { loss: rl.loss });
-              check('credit control would refuse the punch: the loss request is held, not sent', rh.held === true && rh.sent === false && asked76.length === 0 && /credit control/.test(rh.why) && /credit limit/i.test(rh.why), JSON.stringify(rh));
+              check('credit control would refuse the punch: the loss request is held, not sent', rh.held === true && rh.sent === false && asked76.length === 0 && /credit control/.test(rh.why) && /credit (limit|free)/i.test(rh.why), JSON.stringify(rh));
               portal._setMockCredit(null);
             }
             orders.confirm = confirmWas76;
@@ -7112,7 +7112,17 @@ async function main() {
                 const card77 = await so77.customerCard({ id: 265, name: 'Kalra Motors', credit_limit: 100000, credit_days: 1 }, (en) => en);
                 const brief77 = await so77.customerBrief({ id: 265, name: 'Kalra Motors', credit_limit: 100000, credit_days: 1 });
                 const led77b = await require('../src/core/customerLookup')._ledgerFor({ id: 265, name: 'Kalra Motors', balance: 0, credit_limit: 100000, credit_days: 1 }, (en) => en).catch((e) => 'ERR ' + e.message);
-                check('the card, the brief and the ledger summary show COLLECTION days, not "1 day(s)"', /Credit limit: ₹1,00,000/.test(card77) && /Collection days: 15/.test(card77) && /Credit ₹1,00,000 \/ collection 15 days/.test(brief77) && /collection 15 days/.test(led77b) && !/1 day\(s\)|\/ 1 day\b/.test(card77 + brief77 + led77b), card77 + ' || ' + brief77 + ' || ' + led77b);
+                // Founder, 4 Nov: credit limit, credit days and collection days not to a customer or an agent.
+                const adminWas77 = config.adminNumbers;
+                config.adminNumbers = ['919800000001'];
+                const admin77 = await so77.customerCard({ id: 265, name: 'Kalra Motors', credit_limit: 100000, credit_days: 1 }, (en) => en, { viewer: '919800000001' });
+                config.adminNumbers = adminWas77;
+                check('the card an agent gets has no credit limit, credit days or collection days', !/Credit limit|Credit days|Collection days|1,00,000/.test(card77), card77);
+                check('...an admin still sees them, as collection days, not "1 day(s)"', /Credit limit: ₹1,00,000/.test(admin77) && /Collection days: 15/.test(admin77) && !/1 day\(s\)/.test(admin77), admin77);
+                check('the approver\'s brief keeps them', /Credit ₹1,00,000 \/ collection 15 days/.test(brief77), brief77);
+                check('the ledger summary has none', !/limit|collection|1,00,000/i.test(led77b), led77b);
+                const why77 = require('../src/core/creditBlock').explain({ allowed: false, block_reasons: ['CREDIT_LIMIT', 'PDC_BEYOND_COLLECTION_WINDOW'], credit_limit: 350000, collection_days: 15, available_credit_after_pdc: 1000, long_dated_pdcs: [{ amount: 500, cheque_date: '2026-12-30', reference_date: '2026-11-01', days_after_reference: 59 }] }).join(' ');
+                check('the reason an order is blocked names no limit or days', !/3,50,000|15-day|59 days|collection window/.test(why77) && /1,000/.test(why77), why77);
                 portal._setMockCredit(null);
                 void mockWas77;
               }
@@ -10322,13 +10332,13 @@ async function main() {
     for (const ask of ['credit days 30 kar do', 'credit period badhao please', '15 din ka credit chahiye']) {
       customer.transport.outbox.length = 0;
       await say(ask);
-      check(`"${ask}" is told credit days are always 1 and cannot be changed`, /hamesha 1|always 1|1 hi fix|fixed at 1/i.test(toAsk()) && /change nahi|cannot be changed|can.t be changed/i.test(toAsk()), toAsk());
+      check(`"${ask}" is told they cannot be changed, with no number`, !/hamesha 1|always 1|1 hi fix|fixed at 1/i.test(toAsk()) && /change nahi|cannot be changed|can.t be changed/i.test(toAsk()), toAsk());
     }
-    check("...and staff hear that they set collection days and the credit limit", /collection days/i.test(toAsk()) && /credit limit/i.test(toAsk()), toAsk());
+    check('...and staff hear what they set when opening an account', /1 (to|se) 30/i.test(toAsk()) && /credit limit/i.test(toAsk()), toAsk());
     customer.transport.outbox.length = 0;
     await say('credit limit 50000 kar do');
     check('a credit LIMIT request is not answered with the credit-days line', !/hamesha 1|always 1|1 hi fix/i.test(toAsk()), toAsk());
-    check('a customer hears it politely, sent to their sales agent', /sales agent|sales team/i.test(ct.answer((en, hi) => hi || en)), ct.answer((en, hi) => hi || en));
+    check('a customer hears it politely, with no figure', /accounts team/i.test(ct.answer((en, hi) => hi || en)) && !/\d/.test(ct.answer((en, hi) => hi || en)), ct.answer((en, hi) => hi || en));
   }
 
   // 7 Oct, Phase 1 of the QA review: safety and reliability.
@@ -10657,7 +10667,7 @@ async function main() {
       customer.transport.outbox.length = 0;
       await customer.transport.injectIncoming({ id: 'wamid.h112', from: ASK, chatId: 'sim-' + ASK, isGroup: false, body: 'Please increase my credit days to 30', mediaType: 'text' });
       const got = customer.transport.outbox.filter((o) => String(o.to).includes(ASK)).map((o) => o.text || '').join('\n');
-      check('...an English question is answered in Hinglish', /hamesha 1|1 hi fix/.test(got) && !/cannot be changed/.test(got), got);
+      check('...an English question is answered in Hinglish', /change nahi ho sakte/.test(got) && !/cannot be changed/.test(got), got);
       // The prompt, built at load, under the default.
       delete require.cache[require.resolve('../src/agent/prompt')];
       const p112 = require('../src/agent/prompt');

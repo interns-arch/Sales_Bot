@@ -320,8 +320,8 @@ function roomText(room, t, due = null) {
   if (!room || room.ok) return '';
   if (room.why === 'limit')
     return t(
-      `This order is ${money(room.orderValue)}, and ${money(Math.max(0, room.available))} of the ${money(room.limit)} credit limit is free — it is ${money(room.excess)} more than the credit left. We are sorry we cannot go ahead with it on credit as it is: kindly pay ${due ? 'the due of ' + money(due) + ', or ' : ''}at least ${money(room.excess)}, and it goes ahead at once.`,
-      `Ye order ${money(room.orderValue)} ka hai, aur ${money(room.limit)} ki credit limit mein ${money(Math.max(0, room.available))} khaali hai — credit se ${money(room.excess)} zyada. Maaf kijiye, aise credit pe aage nahi badha sakte: kripya ${due ? money(due) + ' ka due, ya ' : ''}kam se kam ${money(room.excess)} pay kar dijiye, turant aage badha denge.`,
+      `This order is ${money(room.orderValue)}, and ${money(Math.max(0, room.available))} of credit is free — it is ${money(room.excess)} more than the credit left. We are sorry we cannot go ahead with it on credit as it is: kindly pay ${due ? 'the due of ' + money(due) + ', or ' : ''}at least ${money(room.excess)}, and it goes ahead at once.`,
+      `Ye order ${money(room.orderValue)} ka hai, aur credit mein ${money(Math.max(0, room.available))} khaali hai — credit se ${money(room.excess)} zyada. Maaf kijiye, aise credit pe aage nahi badha sakte: kripya ${due ? money(due) + ' ka due, ya ' : ''}kam se kam ${money(room.excess)} pay kar dijiye, turant aage badha denge.`,
     );
   if (room.why === 'advance')
     return t(
@@ -332,8 +332,8 @@ function roomText(room, t, due = null) {
     return t('The account has no credit days, so orders go ahead once the balance is paid.', 'Account pe credit days nahi hain, isliye balance clear hone par order aage jayega.');
   if (room.why === 'credit days')
     return t(
-      `A bill is unpaid past its ${room.creditDays} credit day(s)${room.overdue ? ' (' + money(room.overdue) + ')' : ''}, so new orders go ahead once it is paid.`,
-      `Ek bill ${room.creditDays} credit din se zyada se pending hai${room.overdue ? ' (' + money(room.overdue) + ')' : ''}, isliye wo clear hone par naya order aage jayega.`,
+      `A bill is overdue${room.overdue ? ' (' + money(room.overdue) + ')' : ''}, so new orders go ahead once it is paid.`,
+      `Ek bill overdue hai${room.overdue ? ' (' + money(room.overdue) + ')' : ''}, isliye wo clear hone par naya order aage jayega.`,
     );
   return '';
 }

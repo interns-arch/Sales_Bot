@@ -294,7 +294,7 @@ const myAccount = tool(
   {
     name: 'my_account',
     description:
-      'THIS customer\'s own account: "balance" (what they owe, credit limit, recent bills), "credit_notes", "billed" (whether recent orders were billed) or "orders". Only ever their own — never another customer\'s. Returns the account system\'s summary as facts; tell them in your own words, every figure exactly as given.',
+      'THIS customer\'s own account: "balance" (what they owe, recent bills), "credit_notes", "billed" (whether recent orders were billed) or "orders". Only ever their own — never another customer\'s. Returns the account system\'s summary as facts; tell them in your own words, every figure exactly as given.',
     schema: z.object({ about: z.enum(['balance', 'credit_notes', 'billed', 'orders']) }),
   },
 );

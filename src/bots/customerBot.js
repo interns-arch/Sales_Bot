@@ -6225,7 +6225,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         st.row = rows[0];
         st.step = 'confirmCustomer';
         discountSetup.save(m.chatId, st);
-        const card = await salesOrder.customerCard(rows[0], t);
+        const card = await salesOrder.customerCard(rows[0], t, { viewer: m.from });
         store.log(this.key, `${m.from}: discount for ${rows[0].name}, named by number in the request`);
         return this.answerDiscount({ ...m, body: 'haan', buttonId: 'DSC_YES' }, 'haan', (x) => reply(card + '\n\n' + x), t);
       }
@@ -6262,7 +6262,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     st.row = row;
     st.step = 'confirmCustomer';
     discountSetup.save(m.chatId, st);
-    const card = await salesOrder.customerCard(row, t);
+    const card = await salesOrder.customerCard(row, t, { viewer: m.from });
     return reply(card + '\n\n' + t('Set up the discount for this customer? (yes / no)', 'Isi customer ka discount setup karein? (haan / nahi)'));
   }
 
@@ -7203,8 +7203,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     collectionDays.close(req.id, 'approved', who);
     approvalLog.record({ kind: 'collectionDays', id: req.id, event: 'approved', by: who, customer: req.customer, detail: `${out.before != null ? out.before : '—'} → ${out.now} days, set on the portal` });
     await tell(
-      `✅ ${who} approved ${req.id}: ${req.customer} now has ${out.now} collection days on the portal (was ${out.before != null ? out.before : '—'}).`,
-      `✅ ${who} ne ${req.id} approve kar diya: ${req.customer} ke collection days ab portal pe ${out.now} hain (pehle ${out.before != null ? out.before : '—'} the).`,
+      `✅ ${who} approved ${req.id}: the change for ${req.customer} is done.`,
+      `✅ ${who} ne ${req.id} approve kar diya: ${req.customer} ka change ho gaya.`,
     );
     await reply(t(`Approved ${req.id}: ${req.customer} is now ${out.now} collection days on the portal.`, `${req.id} approve: ${req.customer} ke collection days ab portal pe ${out.now} hain.`));
     return this.showNextPending(m, t).catch(() => false);

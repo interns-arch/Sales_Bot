@@ -473,7 +473,7 @@ const confirmOrder = tool(
         // QR ever reach a customer).
         return JSON.stringify({
           placed: false,
-          overCreditLimit: { orderValue: rs(r.orderValue), creditLimit: rs(r.limit), creditFree: rs(r.available), overBy: rs(Math.max(0, Number(r.orderValue) - Number(r.available))) },
+          overCreditLimit: { orderValue: rs(r.orderValue), creditFree: rs(r.available), overBy: rs(Math.max(0, Number(r.orderValue) - Number(r.available))) },
           why: 'NOT placed: the order is bigger than the credit this customer has free. Say it humbly with these figures — order value, credit free, how much it is over. They can pay something in advance or make the order smaller; if they cannot but still want it, ask_credit_exception (Prateek Sir decides). Nothing was sent for approval.',
         });
       }
@@ -520,7 +520,6 @@ const confirmOrder = tool(
           paymentDue: true,
           overCreditLimit: true,
           amountDue: 'Rs.' + hold.due,
-          creditLimit: 'Rs.' + r.limit,
           creditFree: 'Rs.' + Math.max(0, r.available),
           orderValue: 'Rs.' + r.orderValue,
           overBy: 'Rs.' + r.excess,
@@ -528,7 +527,7 @@ const confirmOrder = tool(
           paymentRequest: hold.req.id,
           qrSent: hold.qrSent,
           why:
-            'The order is more than the credit still free. Very humbly, in their language: thank them, say the order is ' + ('Rs.' + r.orderValue) + ' and ' + ('Rs.' + Math.max(0, r.available)) + ' of the ' + ('Rs.' + r.limit) + ' limit is free, so it is ' + ('Rs.' + r.excess) + ' over; we are sorry we cannot go ahead on credit as it is — kindly pay the due ' + ('Rs.' + hold.due) + ', or at least ' + ('Rs.' + r.excess) + ', and it goes ahead at once' +
+            'The order is more than the credit still free. Very humbly, in their language: thank them, say the order is ' + ('Rs.' + r.orderValue) + ' and ' + ('Rs.' + Math.max(0, r.available)) + ' of credit is free, so it is ' + ('Rs.' + r.excess) + ' over; we are sorry we cannot go ahead on credit as it is — kindly pay the due ' + ('Rs.' + hold.due) + ', or at least ' + ('Rs.' + r.excess) + ', and it goes ahead at once' +
             (hold.qrSent ? ' (the payment QR has been sent)' : '') +
             '. If they then say they cannot pay but still want the order, call ask_credit_exception with what they said. It is NOT placed.',
         });
@@ -741,7 +740,7 @@ const confirmOrder = tool(
         const rs = (v) => (v == null ? null : 'Rs.' + Math.round(Number(v)).toLocaleString('en-IN'));
         return JSON.stringify({
           placed: false,
-          overCreditLimit: { orderValue: rs(cb.orderValue), creditLimit: rs(cb.limit), creditFree: rs(cb.free), overBy: cb.free != null ? rs(Math.max(0, cb.orderValue - Number(cb.free))) : null, overdue: Number(cb.overdue) > 0 ? rs(cb.overdue) : null, portalReasons: cb.reasons },
+          overCreditLimit: { orderValue: rs(cb.orderValue), creditFree: rs(cb.free), overBy: cb.free != null ? rs(Math.max(0, cb.orderValue - Number(cb.free))) : null, overdue: Number(cb.overdue) > 0 ? rs(cb.overdue) : null, portalReasons: cb.reasons },
           why: 'NOT placed: the Dealer Portal\'s credit control blocks this order for this customer. Say it humbly with these figures — order value, credit free, how much it is over (and any overdue). Ask them to pay the due, or make the order smaller. If they cannot pay but still want it, ask_credit_exception (Prateek Sir decides). Nothing was sent for approval.',
         });
       }

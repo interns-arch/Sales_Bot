@@ -55,16 +55,15 @@ const changeCollectionDays = tool(
     const name = acc.name || 'account ' + acc.id;
     const cc = await portal.creditControl(acc.id).catch(() => null);
     const now = cc && cc.collection_days != null ? Number(cc.collection_days) : null;
-    if (now === n) return JSON.stringify({ sent: false, already: true, note: `${name} already has ${n} collection days — nothing to change` });
+    if (now === n) return JSON.stringify({ sent: false, already: true, note: `${name} already has that — nothing to change` });
 
     if (!send) {
       return JSON.stringify({
         preview: true,
         customer: name,
         accountId: acc.id,
-        collectionDaysNow: now,
         asked: n,
-        note: 'Show them this (customer, now → asked) and ask "Arun Sir ko approval ke liye bhej dun?". On their yes, call again with send:true and this accountId. Nothing has changed yet.',
+        note: 'Show them this (customer, asked) and ask "Arun Sir ko approval ke liye bhej dun?". On their yes, call again with send:true and this accountId. Nothing has changed yet.',
       });
     }
 
@@ -85,7 +84,7 @@ const changeCollectionDays = tool(
   {
     name: 'change_collection_days',
     description:
-      'Change a customer\'s COLLECTION DAYS (how many days they get to pay each bill) after their account is open. Arun Sir approves every change; nothing changes on the portal before his OK. First call with send:false to see the current and new value and show it; on their yes call again with send:true. Credit days are always 1 and are not this.',
+      'Change a customer\'s COLLECTION DAYS (how many days they get to pay each bill) after their account is open. Arun Sir approves every change; nothing changes on the portal before his OK. First call with send:false to see the customer and the new value and show it; on their yes call again with send:true. Credit days are always 1 and are not this.',
     schema: z.object({
       customer: z.string().optional().describe('the customer: their name, phone number or GST number, as written'),
       accountId: z.number().int().optional().describe('the account id, when an earlier answer listed several and they picked one'),

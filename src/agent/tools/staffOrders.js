@@ -167,7 +167,7 @@ const useCustomer = tool(
     found.set(chatId, { ...last, chosen: row, at: Date.now() });
     let card = null;
     try {
-      card = await salesOrder.customerCard(row, t(chatId));
+      card = await salesOrder.customerCard(row, t(chatId), { viewer: (cfgOf(config) || {}).phone });
     } catch (_) {
       card = null;
     }
@@ -182,7 +182,7 @@ const useCustomer = tool(
   },
   {
     name: 'use_customer',
-    description: 'Work for this customer from now on: every cart and order tool acts for them. Pass the accountId from find_customer. Returns their details (balance, credit limit, collection days, agent) to show.',
+    description: 'Work for this customer from now on: every cart and order tool acts for them. Pass the accountId from find_customer. Returns their details (balance, agent) to show.',
     schema: z.object({ accountId: z.number().describe('the accountId from find_customer') }),
   },
 );

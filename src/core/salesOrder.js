@@ -509,7 +509,10 @@ const creditLine = (money, limit, days, sep = ' · ') => `${money(limit)}${days 
 // agent and after that agent say yes"). The portal's account row carries the
 // credit terms and balance; a row that came from the phone lookup is filled
 // in from the name search. The discounts are the ones that apply today.
-async function customerCard(row, t) {
+// CREDIT TERMS ARE FOR ADMINS (founder, 4 Nov: credit limit, credit days and
+// collection days not to the customer or the agent, anywhere). viewer = who reads it.
+async function customerCard(row, t, { viewer = null } = {}) {
+  const admin = Boolean(viewer) && (config.adminNumbers || []).includes(store.normPhone(viewer));
   const portal = require('../integrations/dealerPortal');
   let full = row;
   if (row && row.credit_limit === undefined && row.name) {
@@ -553,12 +556,12 @@ async function customerCard(row, t) {
   })();
   let agentName = agentOf(full);
   if (!agentName) agentName = ((await require('./customerAgent').agentFor(full.id, full.name).catch(() => null)) || {}).name || '';
-  const collection = await collectionDaysOf(full.id, full);
+  const collection = admin ? await collectionDaysOf(full.id, full) : null;
   const creditDays = full.credit_days != null ? full.credit_days : cc && cc.credit_days != null ? cc.credit_days : null;
   const ccLines = (() => {
     if (!cc) return [t('Credit control: could not be checked just now', 'Credit control: abhi check nahi ho paya')];
     if (cc.allowed === false && !cc.bypassed) {
-      const why = require('./creditBlock').explain(cc);
+      const why = require('./creditBlock').explain(cc, { terms: admin });
       const rows = why.length ? why.map((w) => '• ' + w) : ['• ' + (cc.block_reasons || []).join(', ')];
       const cheques = pos && pos.cheques.length ? require('./cheques').chequeLines(pos, t) : [];
       return [t('⚠️ Credit control: BLOCKED — a new order will be refused until it is cleared', '⚠️ Credit control: BLOCKED — naya order portal nahi lega jab tak clear na ho'), ...rows, ...cheques];
@@ -594,8 +597,7 @@ async function customerCard(row, t) {
     'Location: ' + dash(location),
     'Home branch: ' + dash(branch && branch.name),
     'Agent: ' + dash(agentName),
-    'Credit limit: ' + dash(full.credit_limit != null ? money(full.credit_limit) : null),
-    `Credit days: ${dash(creditDays)} · Collection days: ${dash(collection)}`,
+    ...(admin ? ['Credit limit: ' + dash(full.credit_limit != null ? money(full.credit_limit) : null), `Credit days: ${dash(creditDays)} · Collection days: ${dash(collection)}`] : []),
     ...ccLines,
     dueLine,
     'Discount: ' + (discounts.length ? discounts.map((d) => `${d.on} ${d.percent}%${d.validTill ? ' (till ' + d.validTill + ')' : ''}`).join('; ') : 'none'),
@@ -1051,8 +1053,6 @@ async function sendLedgerPdf(bot, m, row, t) {
       gst: full.gst_no || null,
       address: [full.address, full.state_name].filter(Boolean).join(', ') || null,
       portalId: full.id,
-      creditLimit: full.credit_limit != null ? Number(full.credit_limit) : null,
-      collectionDays: await collectionDaysOf(full.id, full),
     });
     const safe = String(full.name || 'customer').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
     // A cheque they gave and Odoo has not posted is not in this ledger; the
@@ -1452,7 +1452,7 @@ function menuText(name, t) {
 const ORDER_Q = (t) => t('Is the order for this customer? (yes / no)', 'Order isi customer ke liye hai? (haan / nahi)');
 // The card, then the menu — or, with parts already sent, the order question.
 async function cardAndAsk(m, row, reply, t, { items = null } = {}) {
-  const card = await customerCard(row, t);
+  const card = await customerCard(row, t, { viewer: m.from });
   if (items && items.length) return reply(card + '\n\n' + ORDER_Q(t));
   const s = sessions.get(m.chatId);
   if (s && s.stage === 'choose') sessions.set(m.chatId, { ...s, menu: true });
@@ -2097,7 +2097,7 @@ async function handle(bot, m, text, reply, t) {
     store.log('sales', m.from + ' asked for an order for ' + what + ': ' + rows.length + ' account(s)');
     if (rows.length === 1) {
       start(m.chatId, rows, items);
-      const card = await customerCard(rows[0], t);
+      const card = await customerCard(rows[0], t, { viewer: m.from });
       return orderFor(bot, m, await choose(m.chatId, 0), reply, t, card);
     }
     start(m.chatId, rows.slice(0, MAX_CANDIDATES), items);
@@ -2729,7 +2729,7 @@ async function handle(bot, m, text, reply, t) {
   start(m.chatId, found.top, req.items || takeItems(m.chatId));
   store.log('sales', m.from + ' asked to order for "' + req.customer + '": ' + found.total + ' match(es)');
   if (found.top.length === 1) {
-    const card = await customerCard(found.top[0], t);
+    const card = await customerCard(found.top[0], t, { viewer: m.from });
     return reply(card + '\n\n' + t('Is the order for this customer? (yes / no)', 'Order isi customer ke liye hai? (haan / nahi)'));
   }
   const listed = found.top.map((r, i) => i + 1 + '. ' + label(r)).join('\n');

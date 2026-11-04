@@ -63,9 +63,13 @@ async function notTheirs(ctx, m) {
     const own = require('../../store').orders().find((o) => String(o.id).toUpperCase() === String(m.botOrderId).toUpperCase());
     return own && ((ctx.chatId && own.chatId === ctx.chatId) || mine(own.portalCustomer && own.portalCustomer.buyerId)) ? null : NOT_THEIRS;
   }
-  if (!known) return NOT_THEIRS;
-  if (!m.portalOrderId) return null;
+  if (!m.portalOrderId) return known ? null : NOT_THEIRS;
   const pair = await require('../../core/orderMap').byPortalId(m.portalOrderId).catch(() => null);
+  // The bot placed it from this very chat: they have seen it already, with or without an account on
+  // this number (4 Nov, live check: 1 of 11 refused, ordered from a number not on any account).
+  const made = pair && require('../../store').orders().find((o) => o.id === pair.botOrderId);
+  if (made && ctx.chatId && made.chatId === ctx.chatId) return null;
+  if (!known) return NOT_THEIRS;
   if (pair && mine(pair.accountId)) return null;
   let o;
   try {

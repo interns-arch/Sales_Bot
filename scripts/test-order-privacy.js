@@ -43,7 +43,7 @@ const STAFF = '919000090003';
 const NOBODY = '919000090009';
 const GROUP = 'wag-120363000000000947@whapi';
 const row = (order_id, name, o = {}) => ({ order_id, customer_name: name, buyer_name: name, buyer_phone: null, status: 'confirmed', do_status: 'confirmed', tracker_status: 'packed', odoo_so_name: String(230000 + order_id), order_date: '2026-11-03T10:00:00', total_amount: '5400.00', lines: [{ part_no: name === OTHER ? 'SECRETPART1' : 'MYPART1', quantity: 2 }], ...o });
-const ROWS = { 100: row(100, MINE), 200: row(200, OTHER), 300: row(300, 'SHARMA  AUTO.'), 400: row(400, 'Renamed Shop', { buyer_phone: PHONE }), 500: row(500, 'Renamed Again') };
+const ROWS = { 700: row(700, OTHER), 100: row(100, MINE), 200: row(200, OTHER), 300: row(300, 'SHARMA  AUTO.'), 400: row(400, 'Renamed Shop', { buyer_phone: PHONE }), 500: row(500, 'Renamed Again') };
 const cfg = (phone, chatId = phone + '@cloud') => ({ configurable: { chatId, thread_id: chatId, phone } });
 let down = false;
 let list = Object.values(ROWS);
@@ -62,7 +62,7 @@ async function main() {
   portal.invoiceStatus = async (id) => ({ invoiced: true, invoice_no: 'CT-' + id });
   portal.recentOrders = async () => list;
   parts.namesOf = async () => new Map();
-  orderMap.byPortalId = async (id) => (String(id) === '500' ? { botOrderId: 'ORD-500', accountId: 77 } : null);
+  orderMap.byPortalId = async (id) => (String(id) === '500' ? { botOrderId: 'ORD-500', accountId: 77 } : String(id) === '700' ? { botOrderId: 'ORD-700', accountId: 88 } : null);
   orderMap.portalIdFor = async (t) => (/^ORD-/.test(t) ? { botOrderId: t, portalOrderId: null } : { botOrderId: null, portalOrderId: t });
   orderMap.openFor = () => [];
   customers.resolve = async (p) => (String(p).endsWith('90001') ? { found: true, name: MINE, buyerId: 77 } : String(p).endsWith('90003') ? { found: true, name: 'Staff', buyerId: 5 } : { found: false });
@@ -72,6 +72,7 @@ async function main() {
     { id: 'ORD-7', status: 'awaitingPayment', lines: [], portalCustomer: { buyerId: 77, name: MINE } },
     { id: 'ORD-8', status: 'awaitingPayment', lines: [], portalCustomer: { buyerId: 88, name: OTHER } },
     { id: 'ORD-9', chatId: NOBODY + '@cloud', status: 'awaitingPayment', lines: [] },
+    { id: 'ORD-700', chatId: NOBODY + '@cloud', status: 'confirmed', soNumber: '700', lines: [], portalCustomer: { buyerId: 88, name: OTHER } },
   ];
   const ask = async (t, input, c) => JSON.parse(await t.invoke(input, c));
 
@@ -96,6 +97,10 @@ async function main() {
     check('no such order: says so, as before', r.found === false && !r.notTheirs, r);
     r = await ask(orderStatus, { orderId: '100' }, cfg(NOBODY));
     check('a number with no account gets no order', r.notTheirs === true, r);
+    r = await ask(orderStatus, { orderId: '700' }, cfg(NOBODY));
+    check('live 4 Nov: placed from this chat, no account on the number: still theirs', r.found === true, r);
+    r = await ask(orderStatus, { orderId: '700' }, cfg(PHONE));
+    check('...and no one else\'s', r.notTheirs === true, r);
     down = true;
     r = await ask(orderStatus, { orderId: '100' }, cfg(PHONE));
     down = false;

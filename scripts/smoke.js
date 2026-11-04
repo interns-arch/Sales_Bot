@@ -9249,6 +9249,30 @@ async function main() {
       config.internalGroups.push(GI);
       const ai93 = require('../src/core/ai');
       const pay93 = require('../src/core/payments');
+      // 4 Nov, live, KGN Radiators: a car's registration card went to the collection group as a payment.
+      {
+        const aiS = require('../src/core/ai');
+        const custS = require('../src/core/customers');
+        const was = { read: aiS.readPaymentPhoto, send: customer.sendPaymentToAccounts, resolve: custS.resolve };
+        const got = [];
+        custS.resolve = async () => ({ found: true, buyerId: 7001, name: 'Shot Motors' });
+        customer.sendPaymentToAccounts = async (m, c, photos, o) => { got.push({ photos: photos.map((p) => p.base64), ocr: o.ocr }); return { sent: 1 }; };
+        const kinds = { P: { kind: 'upi', amount: 4500 }, R: { kind: 'other', amount: null }, X: null };
+        aiS.readPaymentPhoto = async (b) => kinds[b];
+        const shot = (list, caption = 'payment') => customer.paymentScreenshot({ from: '919000000777', chatId: 'sim-919000000777' }, caption, { kind: 'photo', docTypes: ['payment'], lines: [], photos: list.map((b) => ({ base64: b, mime: 'image/jpeg' })) });
+        check('a photo that is not a payment does not go, even with a caption saying payment', (await shot(['R'])) === null && got.length === 0, JSON.stringify(got));
+        await shot(['P']);
+        check('a real payment photo goes, with what was read on it', got.length === 1 && got[0].photos.join() === 'P' && got[0].ocr.amount === 4500, JSON.stringify(got));
+        got.length = 0;
+        await shot(['R', 'P', 'R']);
+        check('...of several together, only the payment goes', got.length === 1 && got[0].photos.join() === 'P', JSON.stringify(got));
+        got.length = 0;
+        await shot(['X']);
+        check('...and one the reader could not read still goes, so no payment is lost', got.length === 1 && got[0].photos.join() === 'X', JSON.stringify(got));
+        aiS.readPaymentPhoto = was.read;
+        customer.sendPaymentToAccounts = was.send;
+        custS.resolve = was.resolve;
+      }
       const was93 = { read: ai93.readPaymentPhoto, parse: ai93.parseOrderImage, send: customer.sendPaymentToAccounts, due: pay93.dueOf };
       const filed93 = [];
       ai93.parseOrderImage = async () => Object.assign([], { docType: 'payment' });

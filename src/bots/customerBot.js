@@ -8249,9 +8249,19 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     // A payment asked for (a reminder, or an order held for one): a photo that is
     // not an order, a bill or a shop is taken as the screenshot.
     if (!payments.isPaymentShot(attachment, caption, Boolean(reminder || payments.forChat(m.chatId)))) return null;
-    require('../core/chatLog').keepMedia(m, 'payment screenshot'); // one of the kinds kept (6 Oct)
-    const photos = attachment.photos && attachment.photos.length ? attachment.photos : m.mediaBase64 ? [{ base64: m.mediaBase64, mime: m.mediaMime || 'image/jpeg' }] : [];
+    const sentPhotos = attachment.photos && attachment.photos.length ? attachment.photos : m.mediaBase64 ? [{ base64: m.mediaBase64, mime: m.mediaMime || 'image/jpeg' }] : [];
+    if (!sentPhotos.length) return null;
+    // ONLY A PHOTO THAT IS A PAYMENT, HERE TOO (founder, 4 Nov; live, KGN Radiators: a
+    // car's registration card sent to order a part went to the collection group as a
+    // payment, because a request was open on the chat). Each photo must read as a
+    // cheque, a UPI or bank app screenshot, or a bank slip, as in a group (31 Oct); the
+    // rest stay out. A photo that could not be read goes as before, so no payment is lost.
+    const reads = await Promise.all(sentPhotos.map((p) => ai.readPaymentPhoto(p.base64, p.mime || 'image/jpeg').catch(() => null)));
+    const isPayment = (o) => Boolean(o) && ['cheque', 'upi', 'bank'].includes(o.kind);
+    const photos = sentPhotos.filter((_, i) => !reads[i] || isPayment(reads[i]));
+    if (photos.length < sentPhotos.length) store.log(this.key, `${m.chatId}: ${sentPhotos.length - photos.length} of ${sentPhotos.length} photo(s) from ${m.from} not a payment — not sent to the collection group`);
     if (!photos.length) return null;
+    require('../core/chatLog').keepMedia(m, 'payment screenshot'); // one of the kinds kept (6 Oct)
     // WHOSE PAYMENT (founder, 30 Oct): in a customer's own group, that
     // customer; in any other group, the customer the message names; else the
     // sender's own account.
@@ -8266,7 +8276,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     // No account on this number: nobody's balance to settle — the agent
     // handles it (a person is asked).
     if (!customer) return null;
-    return this.sendPaymentToAccounts(m, customer, photos, { caption, reminder, by: 'customer (' + store.normPhone(m.from) + ')' });
+    return this.sendPaymentToAccounts(m, customer, photos, { caption, reminder, ocr: reads.find(isPayment) || null, by: 'customer (' + store.normPhone(m.from) + ')' });
   }
 
   // A PAYMENT PHOTO IN ANY GROUP (core/groupPayment; founder, 2 Nov: "collection

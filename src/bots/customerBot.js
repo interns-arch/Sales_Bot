@@ -563,6 +563,8 @@ class CustomerBot {
     require('../core/lossPortal').start(this);
     // A cart waiting for a yes or a no in a group (core/cartNudge).
     require('../core/cartNudge').start(this);
+    // What waited for our person, once they go quiet (core/convo/live: only when switched on).
+    require('../core/convo/live').start(this);
     // A chat taken over for 24 hours goes back to the bot by itself (core/takeover).
     require('../core/takeover').start(this);
     // Orders punched and then cancelled on the portal: marked, and the
@@ -725,6 +727,10 @@ Order place karun?`);
             if (e && e.code === 'LOSS_BILLING_DETECTED') {
               const loss = require('../core/lossPortal').lossFromRefusal(order, e);
               if (loss) order.lossDetail = { lines: loss.lines.map(({ raw, ...x }) => x), total: loss.total };
+              if (loss && bot.lossGoesFirst(order)) {
+                const asked = await bot.requestOrderApproval(order, { loss, refusal: e }).catch(() => 0);
+                if (asked) return pq.say(bot, item, t('Your order goes through one final check now — you get the order number as soon as it is placed.', 'Aapka order ab ek final check se guzar raha hai — place hote hi order number yahin milega.'));
+              }
               const lp = await require('../core/lossPortal').submit(bot, order, { loss, refusal: e }).catch(() => ({ sent: false }));
               if (lp.sent) {
                 const said = bot.lossSaid ? bot.lossSaid(order, t) : null;
@@ -9098,6 +9104,16 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     return !order.requestedBy && !salesOrder.isSalesPerson(placer) && !require('../core/groupCustomer').isStaffNumber(placer);
   }
 
+  // A CUSTOMER'S OWN ORDER BELOW COST GOES TO PRATEEK SIR FIRST (founder, 4 Nov: "when customer punch
+  // there order then firstly it goes to prateek sir about the loss and when he approve on whatsapp then
+  // bot make request on dealer portal"; an agent's order works as it does today, 10 Oct). Our person
+  // working in the customer's group is an agent.
+  lossGoesFirst(order, opts = {}) {
+    if (opts.by || !this.customersOwnOrder(order)) return false;
+    if (String(process.env.LOSS_PORTAL || 'true').toLowerCase() === 'false') return false;
+    return !require('../core/groupCustomer').isStaffNumber(order.punchedBy);
+  }
+
   // HELD FOR A DUE: THEY SEE THEIR CART, AND WHAT HAPPENS NEXT (founder, 4 Nov: "bot ask for money and
   // show his cart that after the amount settle order punch"). Goes with the QR. Never in our agent's chat.
   async tellHeldCart(order, chatId) {
@@ -9346,6 +9362,10 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         if (e && e.code === 'LOSS_BILLING_DETECTED') {
           const loss = require('../core/lossPortal').lossFromRefusal(order, e);
           if (loss) order.lossDetail = { lines: loss.lines.map(({ raw, ...x }) => x), total: loss.total };
+          if (loss && this.lossGoesFirst(order)) {
+            const asked = await this.requestOrderApproval(order, { loss, refusal: e }).catch(() => 0);
+            if (asked) return { en: `Your order ${order.id} goes through one final check now — you get the order number as soon as it is placed.`, hi: `Aapka order ${order.id} ab ek final check se guzar raha hai — place hote hi order number milega.` };
+          }
           const lp = await require('../core/lossPortal').submit(this, order, { loss, refusal: e }).catch(() => ({ sent: false }));
           if (lp.sent) return { en: `Your order ${order.id} goes through one final check now — you get the order number as soon as it is placed.`, hi: `Aapka order ${order.id} ab ek final check se guzar raha hai — place hote hi order number mil jayega.` };
         }
@@ -9432,7 +9452,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     // does not work there comes on to the WhatsApp approval below.
     // Which parts, kept on the order for whoever placed it (lossSaid).
     if (opts.loss) order.lossDetail = { lines: opts.loss.lines.map(({ raw, ...x }) => x), total: opts.loss.total };
-    if (opts.loss && !opts.viaWhatsApp) {
+    if (opts.loss) order.lossFirst = this.lossGoesFirst(order, opts);
+    if (opts.loss && !opts.viaWhatsApp && !order.lossFirst) {
       const lp = await require('../core/lossPortal').submit(this, order, opts).catch((e) => ({ sent: false, why: String((e && e.message) || e).slice(0, 160) }));
       if (lp.placed) {
         order.lossPortalPlaced = true;
@@ -9516,7 +9537,9 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
           left ? `(${left} item(s) not in stock — not included)` : null,
           '',
           `Order ₹${Math.round(total).toLocaleString('en-IN')} incl. GST · total loss *${lossBilling.money(loss.total)}*`,
-          `Reply *OK ${order.id}* to punch it on the Dealer Portal, or *NO ${order.id}* to reject.`,
+          order.lossFirst
+            ? `Reply *OK ${order.id}* and the bot sends the loss request to the Dealer Portal, or *NO ${order.id}* to reject: nothing goes to the portal, and the customer is told sorry.`
+            : `Reply *OK ${order.id}* to punch it on the Dealer Portal, or *NO ${order.id}* to reject.`,
         ]
           .filter((l) => l !== null)
           .join('\n')
@@ -9677,13 +9700,29 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
           }
         }
       } else {
-        await tell(ct(`Your order ${order.id} was not approved. Please call us if you want to talk about it.`, `Aapka order ${order.id} approve nahi hua. Baat karni ho to humein call kijiye.`));
+        // Sorry, and no reason: nothing of the loss reaches a customer (founder, 4 Nov).
+        if (isLoss && order.lossFirst) await tell(ct('We are sorry — your order could not be punched this time. Please call us if you want to talk about it.', 'Maaf kijiye — aapka order is baar punch nahi ho paya. Baat karni ho to humein call kijiye.'));
+        else await tell(ct(`Your order ${order.id} was not approved. Please call us if you want to talk about it.`, `Aapka order ${order.id} approve nahi hua. Baat karni ho to humein call kijiye.`));
       }
       return reply(t(`Rejected ${order.id}. The customer was told.`, `${order.id} reject kar diya. Customer ko bata diya.`));
     }
 
     let res;
-    try {
+    // HIS OK ON A CUSTOMER'S ORDER: the request goes to the Dealer Portal, and the portal's approval
+    // still decides. If the portal sees no loss, it is simply placed and goes on below.
+    if (isLoss && order.lossFirst) {
+      order.lossApprovedBy = who;
+      store.save();
+      approvalLog.record({ kind: 'order', id: order.id, event: 'approved', by: who, customer: (order.portalCustomer && order.portalCustomer.name) || null, detail: 'loss billing, on WhatsApp: to the Dealer Portal' });
+      const lp = await require('../core/lossPortal').submit(this, order, { loss: order.lossDetail || null }).catch((e) => ({ sent: false, why: String((e && e.message) || e).slice(0, 160) }));
+      if (lp.sent) return reply(t(`${order.id}: approved. The request is on the Dealer Portal${lp.requestNumber ? ' (' + lp.requestNumber + ')' : ''}; the order goes in once it is approved there.`, `${order.id}: approve ho gaya. Request Dealer Portal pe chali gayi${lp.requestNumber ? ' (' + lp.requestNumber + ')' : ''}; wahan approve hote hi order punch hoga.`));
+      if (lp.held) return reply(t(`${order.id}: approved, but the request is held — ${lp.why}. Send it again once that is cleared.`, `${order.id}: approve ho gaya, par request ruki hai — ${lp.why}. Clear hone par dobara bhejiye.`));
+      if (lp.placed && lp.res) res = lp.res;
+      else {
+        const why = require('../core/portalWhy').plainWhy(lp.why);
+        return reply(t(`${order.id}: approved, but the Dealer Portal did not take the request: ${why.en || why}. Send *OK ${order.id}* again to retry.`, `${order.id}: approve ho gaya, par Dealer Portal ne request nahi li: ${why.hi || why}. Dobara *OK ${order.id}* bhejiye.`));
+      }
+    } else try {
       res = await orders.confirm(order, { approvedBy: who, ...(isLoss ? { lossApprovedBy: who } : {}) });
     } catch (e) {
       const full = String((e && e.message) || e);

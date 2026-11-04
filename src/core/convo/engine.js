@@ -572,6 +572,7 @@ module.exports = {
   outgoing,
   orderToolUsed,
   lossEvent,
+  _repository: repository,
   groupMessage,
   context,
   resume,

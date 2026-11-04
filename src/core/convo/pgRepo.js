@@ -213,6 +213,11 @@ function create(query) {
       const res = await query('SELECT * FROM bot_handover_states WHERE chat_key = $1', [chatKey], null);
       return rows(res).map(handoverOf);
     },
+    async handoverWaiting(quietBefore) {
+      if (!(await ensureHandover())) return [];
+      const res = await query("SELECT * FROM bot_handover_states WHERE state = 'staff_engaged' AND last_at < to_timestamp($1 / 1000.0) AND jsonb_array_length(pending) > 0 LIMIT 20", [quietBefore], null);
+      return rows(res).map(handoverOf);
+    },
     async saveHandoverState(s) {
       if (!(await ensureHandover())) return;
       await query(

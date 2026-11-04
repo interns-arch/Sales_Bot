@@ -336,7 +336,7 @@ async function handle({ bot, chatId, phone, customer, text, message }) {
   // Their own words, not the notes in front of them.
   freshOnGreeting(chatId, message && typeof message.body === 'string' ? message.body : said);
   // What the bot has been taught (core/learning): the words in this message, the lessons.
-  const learned = await require('../core/learning').promptBlock(said).catch(() => '');
+  const learned = (await require('../core/convo/live').contextBlock(chatId)) + (await require('../core/learning').promptBlock(said).catch(() => ''));
   // A SERIAL NUMBER FROM THE OPTIONS LIST JUST SHOWN (founder, 19 Oct;
   // core/partOptions): read as that part — never as a quantity.
   const own = message && typeof message.body === 'string' ? message.body : said;

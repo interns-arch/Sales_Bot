@@ -140,3 +140,13 @@ Test: `npm run test:doc-links`. Report: `scripts/conv-report.js`.
 - The context now holds what the portal said when last asked, with when (`customer.verifiedOrders`). It is not a substitute for reading it fresh before answering.
 
 Going live is one flag per module, each on results, and none is built to act yet.
+
+## Going live
+
+`CONVERSATION_LIVE` lists what acts; empty means all in shadow. `bash scripts/conv-live.sh status | on <names> | off`. It keeps a backup of `.env` and restarts only the bot. It cannot undo a message or an order.
+
+- `quiet` (Module 6, `core/convo/live.js`): a customer's group message waits while our person is answering that customer, then is answered after the quiet time. Every doubt lets the bot reply.
+- `context` (Modules 3, 4, 7): the model reads a short block about the group. Costs about 500 more tokens a group message.
+- Module 8 for a customer's own order is live without a switch: Prateek Sir on WhatsApp first, then the portal (founder, 4 Nov). `LOSS_PORTAL=false` goes the old way.
+
+Not built yet: one decision per message (Step 9), Module 5 in the live search, Module 9 sending a bill as a reply.

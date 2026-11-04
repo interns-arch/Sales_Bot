@@ -8716,6 +8716,7 @@ async function main() {
       { part_no: 'GOAL-IN', name: 'Brake Pad | Swift | Front', quantity: 10, price: 500, mrp: 600, vendor: 'Northend' },
       { part_no: 'GOAL-FEW', name: 'Oil Seal | Swift', quantity: 2, price: 100, mrp: 150, vendor: 'Northend' },
       { part_no: 'GOAL-OUT', name: 'Side Mirror | Swift | Left', quantity: 0, price: 900, mrp: 1100, vendor: 'Northend' },
+      { part_no: 'GOAL-OUT2', name: 'Side Mirror | Swift | Right', quantity: 0, price: 900, mrp: 1100, vendor: 'Northend' },
     ]);
     const after = async (chat) => {
       await customer.flushAfterReply(chat);
@@ -8745,8 +8746,14 @@ async function main() {
     const OUT = 'sim-919000009354';
     r = await ask(OUT, ['GOAL-OUT'], [2]);
     let sent = await after(OUT);
-    check('not in stock: one short message that says so and offers the advance order', /stock mein nahi|Not in stock/i.test(r.show) && /advance order/i.test(r.show) && /GOAL-OUT/.test(r.show) && r.show.length < 320 && r.advanceAsked === true, r.show);
-    check('...the name, how many and the price are in it', /Side Mirror/.test(r.show) && /× 2/.test(r.show) && /₹/.test(r.show), r.show);
+    check('not in stock: says so in a line, offers the advance order, lists nothing (founder, 4 Nov)', /available nahi hai sir|Not available right now, sir/.test(r.show) && /advance order/i.test(r.show) && !/GOAL-OUT|₹|MRP/.test(r.show) && r.show.length < 200 && r.advanceAsked === true, r.show);
+    {
+      const none4 = async (message) => JSON.parse(await commerce.checkStockAndPrice.invoke({ partNumbers: ['GOAL-OUT', 'GOAL-OUT2'], quantities: [1, 1] }, { configurable: { chatId: 'sim-919000009359', phone: '919000009359', bot: customer, customer: ACC, message } }));
+      const rel = await none4({ from: '919000009359', body: 'side mirror' });
+      check('the part and related ones, none there: only "not available", no list, no booking question', /available nahi hai sir|Not available right now, sir/.test(rel.show) && !/GOAL-OUT|₹|advance/i.test(rel.show) && rel.noneThere === true, rel.show);
+      const typed = await none4({ from: '919000009359', body: 'GOAL-OUT, GOAL-OUT2 chahiye' });
+      check('...a list they wrote themselves is still answered line by line', /GOAL-OUT/.test(typed.show) && !typed.noneThere, typed.show);
+    }
     check('...no second message follows it, and no photo', sent.length === 0, JSON.stringify(sent.map((o) => o.text)));
     check('...their yes can be answered', Boolean(inq.get(OUT)) && inq.get(OUT).lines[0].partNo === 'GOAL-OUT' && inq.get(OUT).lines[0].qty === 2, JSON.stringify(inq.get(OUT)));
 

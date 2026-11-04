@@ -112,6 +112,9 @@ function create() {
     async handoverStates(chatKey) {
       return [...handover.values()].filter((s) => s.chat_key === chatKey).map(copy);
     },
+    async handoverWaiting(quietBefore) {
+      return [...handover.values()].filter((s) => s.state === 'staff_engaged' && s.last_at < quietBefore && s.pending.length).map(copy);
+    },
     async saveHandoverState(s) {
       handover.set(s.scope_key, copy(s));
     },

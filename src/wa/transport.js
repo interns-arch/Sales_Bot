@@ -490,6 +490,13 @@ function watched(transport, botKey) {
               m._collectionOnly = true;
               return fn(m);
             }
+            // OUR PERSON IS ANSWERING THIS CUSTOMER (core/convo/live, only when switched on): held the same way.
+            if (m && m.whapiGroup && (await require('../core/convo/live').holdForPerson(m))) {
+              const gp = require('../core/groupPayment');
+              if (!(m.hasMedia || gp.get(gp.keyOf(m.chatId, m.from)) || gp.mentionsCash(m.body))) return true;
+              m._collectionOnly = true;
+              return fn(m);
+            }
             return fn(m);
           });
       }

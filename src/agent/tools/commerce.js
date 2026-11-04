@@ -189,7 +189,19 @@ const checkStockAndPrice = tool(
       const held = new Set(added.doubts.map((d) => offered.lineKey({ partNo: d.partNumber })));
       offered.note(ctx.chatId, shown.filter((l) => !held.has(offered.lineKey(l)) && !cartNow.some((x) => offered.lineKey(x) === offered.lineKey(l))));
     }
-    if (insteadOf.length) {
+    // THE PART AND ITS RELATED ONES, NONE THERE (founder, 4 Nov: "if customer ask for part exact part and
+    // related part all are not avaialable then bot directly say not available sir don't show list of all
+    // not available"). Not a list they wrote themselves, which they check line by line, and not our staff.
+    const typedIt = (l) => String((c.message && c.message.body) || '').toUpperCase().replace(/[^A-Z0-9]/g, '').includes(String(l.partNo || l.item || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
+    const noneThere = shown.length > 0 && !stocked.length && !before.some(offered.inStock) && shown.filter(typedIt).length < 2 && !require('../../core/groupCustomer').isStaffNumber(ctx.phone);
+    if (noneThere) {
+      const asks = shown.length === 1 && short.length === 1 && inq.openInline({ chatId: ctx.chatId, customer: ctx.customer, lines: shown, bot: c.bot, asker: inGroup ? store.normPhone(c.message.from) : null });
+      const days = require('../../config').onOrderEtaDays;
+      showText = asks
+        ? t(`Not available right now, sir. It can be ordered in advance — about ${days} days. Shall I book it? (yes / no)`, `Abhi available nahi hai sir. Advance order ho sakta hai — lagbhag ${days} din mein aa jayega. Book kar dun? (haan / nahi)`)
+        : t('Not available right now, sir.', 'Abhi available nahi hai sir.');
+      extra = { ...(asks ? { advanceAsked: true } : {}), noneThere: true, noneNote: 'Send "show" as the whole reply: add nothing, list no part numbers or options, and do not offer to look further. Their yes or no to a booking is handled by itself.' };
+    } else if (insteadOf.length) {
       const said = [...new Set(insteadOf.map((x) => x.asked))].join(', ');
       showText = t(`You wrote *${said}*. We did not find that number; this is the closest:`, `Aapne *${said}* likha tha. Ye number nahi mila; sabse milta-julta ye hai:`) + '\n\n' + partCard.render(shown, t, { unpriced: '—' }) + '\n' + t('Is this the part you need? (yes / no)', 'Kya yahi part chahiye? (haan / nahi)');
       extra = { insteadAsked: true, insteadNote: 'The question is already in "show": send "show" as the whole reply. Nothing is in the cart. Their yes: check_stock_and_price on that number with their quantity. Their no: ask for the right number or a photo.' };

@@ -386,7 +386,8 @@ async function main() {
     await out(WAG, '[file] SO 1 - Order 3402 - S.pdf - x', { kind: 'document' });
     check('all off: the messages only', (await repo.chatMessages(GKEY, 9)).length === 4 && !repo._partSearches.length && !repo._orderChecks.length && !repo._docLinks.length && !repo._handover.size && !tasks().length && !repo._memory.size, repo._orderChecks);
     Object.assign(config.conversationEngine, was);
-    for (const [f, src] of allSrc()) {
+    // live.js is the one that acts, and only when switched on: it has its own test (test:live-quiet).
+    for (const [f, src] of allSrc().filter(([name]) => name !== 'live.js')) {
       check(`${f}: no way to send, punch, approve or submit`, !/transport\.|\.send(Text|ToChat|Document|Template)\(|sendToChat|\.confirm\(|confirmSO|cancelOrder|commercialAnalyze|requestLossApproval|advanceOrder\(|handleMessage|createPart|createCustomer|createDiscountRule/.test(src), f);
     }
     const flags = ['memory', 'partSearch', 'handover', 'orderStatus', 'loss', 'docLinks'];

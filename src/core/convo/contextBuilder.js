@@ -3,6 +3,7 @@
 // one message. Focused, not the whole history; each fact keeps who said it and when. Read only: it
 // writes nothing, and asks neither the portal nor a model. What it says of carts and held orders is
 // the bot's own record, marked so: the portal stays the truth for stock, prices and orders (Module 7).
+// What the portal said is only what it said when last asked, with when (Module 10): read it fresh to answer.
 const store = require('../../store');
 
 const CHARS = 2500;
@@ -41,6 +42,7 @@ async function build(r, { chatKey, msgKey = null, customerId = null, recent = 15
   const insights = await r.recentInsights(chatKey, 30);
   const memory = require('./memory');
   const remembered = custId && memory.enabled() ? await memory.recall(r, custId, { about: latest && latest.dir === 'in' ? latest.text : null }).catch(() => null) : null;
+  const checks = custId && require('./orderStatus').enabled() ? await r.recentOrderChecks(chatKey, 3).catch(() => []) : [];
   const said = (m) => ({ msgId: m.msg_id || m.msg_key, by: m.sender_name || m.sender_phone || (m.dir === 'out' ? 'Bot' : 'Someone'), kind: m.sender_kind, at: m.at, text: m.text });
 
   return {
@@ -67,6 +69,7 @@ async function build(r, { chatKey, msgKey = null, customerId = null, recent = 15
       unanswered: custThreads.flatMap((t) => t.unresolved),
       record: ourRecord(chatKey, custId),
       ...(remembered ? { memory: remembered } : {}),
+      verifiedOrders: checks.map((k) => ({ at: k.at, source: 'the portal, when it was asked', orders: k.orders.map((o) => ({ orderNo: o.orderNo, botId: o.botId, type: o.type, stage: o.stage, invoiceNo: o.invoiceNo, payment: o.payment, parts: o.parts })) })),
     },
     tasks: {
       active: active && { ...brief(active), facts: active.facts },
@@ -103,6 +106,7 @@ function asPrompt(c, chars = CHARS) {
     c.group.handover ? 'A person has taken this chat over.' : null,
     ...(c.group.handling || []).filter((h) => h.state !== 'taken_over').map((h) => `${h.person || 'One of our people'} is handling a conversation here${h.waiting.length ? `; waiting for them: ${h.waiting.map((w) => w.text).join(' | ').slice(0, 200)}` : ''}.`),
     c.customer && c.customer.name ? `Customer: ${c.customer.name}` : null,
+    c.customer && c.customer.verifiedOrders && c.customer.verifiedOrders.length ? `Portal, when last asked: ${c.customer.verifiedOrders[0].orders.slice(0, 5).map((o) => `${o.orderNo ? 'Order ' + o.orderNo : o.botId}: ${o.stage}`).join('; ')}` : null,
     c.customer && c.customer.memory && c.customer.memory.frequentVehicles.length ? `Their usual cars: ${c.customer.memory.frequentVehicles.join(', ')}` : null,
     c.customer && c.customer.memory && c.customer.memory.partsAsked.length ? `Asked before: ${c.customer.memory.partsAsked.slice(0, 8).map((p) => p.key).join(', ')}` : null,
     `Recent:\n${c.group.recent.slice(-8).map(line).join('\n')}`,

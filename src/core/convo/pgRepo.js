@@ -242,6 +242,11 @@ function create(query) {
         null,
       );
     },
+    async recentOrderChecks(chatKey, limit = 3) {
+      if (!(await ensureOrderChecks())) return [];
+      const res = await query("SELECT * FROM bot_order_checks WHERE chat_key = $1 AND kind = 'asked' AND result = 'found' ORDER BY at DESC LIMIT $2", [chatKey, limit], null);
+      return rows(res).map(orderCheckOf);
+    },
     async openOrderChecks(chatKey, since) {
       if (!(await ensureOrderChecks())) return [];
       const res = await query("SELECT * FROM bot_order_checks WHERE chat_key = $1 AND kind = 'asked' AND verdict IS NULL AND at >= to_timestamp($2 / 1000.0) ORDER BY at DESC LIMIT 10", [chatKey, since], null);

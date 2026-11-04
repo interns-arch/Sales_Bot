@@ -452,6 +452,9 @@ const recallLists = require('../core/chatState').slot('recall.lists');
 const recallPending = require('../core/chatState').slot('recall.pending');
 // A held order older than this is asked about once paid, not punched (isStaleHeld).
 const HELD_ASK_AFTER_MS = 24 * 60 * 60 * 1000;
+// A customer's own held cart gets a new draft and waits for their yes, so nothing goes in unseen: it
+// may wait longer. Older than this, its agent is asked (founder, 4 Nov).
+const HELD_REDRAFT_MS = 7 * 24 * 60 * 60 * 1000;
 
 // A real part number somewhere in it - letters and digits, or a digits-only
 // Hyundai/Toyota number.
@@ -558,6 +561,8 @@ class CustomerBot {
     require('../core/agentGroups').start();
     // Loss-billing orders waiting on the Dealer Portal's approval (core/lossPortal).
     require('../core/lossPortal').start(this);
+    // A cart waiting for a yes or a no in a group (core/cartNudge).
+    require('../core/cartNudge').start(this);
     // A chat taken over for 24 hours goes back to the bot by itself (core/takeover).
     require('../core/takeover').start(this);
     // Orders punched and then cancelled on the portal: marked, and the
@@ -878,6 +883,8 @@ Order place karun?`);
   }
 
   async handleMessage(m) {
+    // Someone is talking in a group with a cart waiting: the count starts again (core/cartNudge).
+    if (m && m.whapiGroup && !m._resumed) require('../core/cartNudge').touch(m.chatId, m.body);
     // An Approve / Reject in the collection group (integrations/whapi takes
     // only those from it): decided here, by whoever in it tapped or wrote it.
     if (m.collectionGroup) return require('../core/takeover').asCollection(() => this.collectionDecision(m));
@@ -8110,6 +8117,7 @@ Baaki ${payments.money(due.due)} pay hone tak naya order${opts.agent ? ' (' + op
     store.log(this.key, `${order.id} held: ${customer.name} owes ${payments.money(due.due)} (${req.id})`);
     approvalLog.record({ kind: 'payment', id: req.id, event: 'requested', by: 'bot (order ' + order.id + ')', customer: customer.name, phone: req.phone, detail: 'due ' + payments.money(due.due) + ' before ' + order.id, amount: due.due });
     const qrSent = await this.sendPaymentQr(req, due.due);
+    await this.tellHeldCart(order, req.chatId);
     if (opts.alsoCustomer) await this.tellCustomerDue(order, customer, req, due.due);
     this.tellAgentDue(order, customer, due.due, orderValue).catch(() => {});
     return { req, due: due.due, owed: due.owed, chequeAmount: due.chequeAmount || 0, cheques: due.cheques || [], detail: due, qrSent, room };
@@ -9044,7 +9052,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       return reply(t(`Settled — ${req.customer}. ${order.id} is not punched by itself: its agent is asked first.`, `Settle ho gaya — ${req.customer}. ${order.id} apne aap punch nahi hua: pehle agent se poocha hai.`));
     }
     if (order && order.status === 'awaitingPayment') {
-      const went = await this.releaseHeldOrder(order);
+      const went = await this.afterSettled(order);
       next = went;
       // A salesman's order: the agent hears it is moving again.
       if (order.chatId && order.chatId !== custChat) {
@@ -9081,7 +9089,76 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
   // their haan.
   isStaleHeld(order, now = Date.now()) {
     const since = order.heldAt || Date.parse(order.createdAt || order.quotedAt || 0) || now;
-    return now - since > HELD_ASK_AFTER_MS;
+    return now - since > (this.customersOwnOrder(order) ? HELD_REDRAFT_MS : HELD_ASK_AFTER_MS);
+  }
+
+  // Their own: made in the customer's chat or group, not by our agent for them.
+  customersOwnOrder(order) {
+    const placer = String(order.chatId || '').split('@')[0];
+    return !order.requestedBy && !salesOrder.isSalesPerson(placer) && !require('../core/groupCustomer').isStaffNumber(placer);
+  }
+
+  // HELD FOR A DUE: THEY SEE THEIR CART, AND WHAT HAPPENS NEXT (founder, 4 Nov: "bot ask for money and
+  // show his cart that after the amount settle order punch"). Goes with the QR. Never in our agent's chat.
+  async tellHeldCart(order, chatId) {
+    if (!chatId || !this.customersOwnOrder(order)) return;
+    const { shortLine } = require('../core/partCard');
+    const t = lang.for(chatId);
+    const rows = (order.lines || []).filter((l) => l.source !== 'unavailable' && Number(l.available) > 0).map((l) => shortLine(l, t, Math.min(Math.max(1, Number(l.qty) || 1), Math.floor(Number(l.available)))));
+    if (!rows.length) return;
+    const text = [
+      t('🛒 *These items are held in your order:*', '🛒 *Aapke order mein ye item rok rakha hai:*'),
+      ...rows,
+      t('As soon as the amount is settled, I will send your Draft SO. The order is punched on your yes.', 'Amount settle hote hi aapko Draft SO bhejunga. Aapke haan par order punch ho jayega.'),
+    ].join('\n');
+    try {
+      const id = await this.transport.sendToChat(chatId, text);
+      this.recordOutgoing(chatId, id, text);
+    } catch (e) {
+      store.log(this.key, `${order.id}: held cart not shown: ${String((e && e.message) || e).slice(0, 80)}`);
+    }
+  }
+
+  // THE DUE IS SETTLED (founder, 4 Nov: "when his due settle bot again ask for the order with draft so
+  // and wait for customer confirmation"; before: their earlier yes punched it, 2 Nov). A customer's own
+  // cart: today's stock and rate, a new draft, and nothing punched until they say so. Our agent's order
+  // goes on as it did.
+  async afterSettled(order, { by = null } = {}) {
+    if (!this.customersOwnOrder(order)) return this.releaseHeldOrder(order, { by });
+    const chat = order.chatId;
+    // A cart they started since: one cart, with the held parts in it.
+    const newer = orders.findDraft(chat);
+    let cart = order;
+    if (newer && newer.id !== order.id) {
+      const has = (l) => (newer.lines || []).some((x) => String(x.partNo || x.item).toUpperCase() === String(l.partNo || l.item).toUpperCase());
+      newer.lines = [...(newer.lines || []), ...(order.lines || []).filter((l) => !has(l))];
+      order.status = 'cancelled';
+      order.mergedInto = newer.id;
+      cart = newer;
+    } else {
+      order.status = 'draft';
+      order.firstCreatedAt = order.firstCreatedAt || order.createdAt;
+      order.createdAt = new Date().toISOString();
+    }
+    cart.quotedAt = new Date().toISOString();
+    cart.releasedAt = Date.now();
+    cart.releasedBy = by;
+    delete cart.draftAgreed;
+    const pc = cart.portalCustomer || order.portalCustomer || {};
+    const got = await require('../core/availability').resolve(cart.lines.map((l) => ({ item: l.partNo || l.item, qty: l.qty })), pc).catch(() => null);
+    if (got && got.length === cart.lines.length) {
+      cart.lines = cart.lines.map((l, i) => (got[i] && got[i].source !== 'unknown' && got[i].source !== 'unidentified' ? { ...l, ...got[i], qty: l.qty, partNo: l.partNo || got[i].partNo, item: l.item } : l));
+    }
+    store.save();
+    const cartDraft = require('../core/cartDraft');
+    const d = await cartDraft.send(this, chat, cart, { customer: pc });
+    if (d.empty) {
+      const asked = await cartDraft.offerAdvance(this, chat, cart).catch(() => false);
+      return { notPlaced: true, en: asked ? 'The parts in your order are out of stock now.' : 'The parts in your order are out of stock now. Our team will update you.', hi: asked ? 'Aapke order ke parts abhi stock mein nahi hain.' : 'Aapke order ke parts abhi stock mein nahi hain. Hamari team update karegi.' };
+    }
+    if (d.sent) return { redraft: true, en: 'Your Draft SO is above. Please check it: the order is punched on your yes.', hi: 'Aapka Draft SO upar hai. Check kar lijiye, aapke haan par order punch ho jayega.' };
+    const list = d.lines.map((l, i) => `${i + 1}. ${l.partNo} × ${l.qty}`).join('\n');
+    return { redraft: true, en: `${list}\nIs this right? The order is punched on your yes.`, hi: `${list}\nSahi hai? Aapke haan par order punch ho jayega.` };
   }
 
   async askStaleHeld(order, customer) {
@@ -9138,7 +9215,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         await this.askStaleHeld(order, order.portalCustomer.name);
         continue;
       }
-      const went = await this.releaseHeldOrder(order);
+      const went = await this.afterSettled(order);
       released++;
       const custChat = req ? req.chatId : this.customerChatOf(order) || order.chatId;
       const sendTo = async (chat, text) => {

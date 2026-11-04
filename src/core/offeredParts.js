@@ -94,7 +94,7 @@ function text(lines, t, { withLater = true } = {}) {
     ? []
     : lines.map((l) => (!inStock(l) ? shortLine(l, t, qtyOf(l)) : Number(l.available) < qtyOf(l) ? shortLine(l, t, qtyOf(l) - Math.floor(Number(l.available))) : null)).filter(Boolean);
   return [
-    t('🛒 *Your cart — available in stock:*', '🛒 *Aapka cart — stock mein available:*'),
+    t('🛒 *These items are held in your order:*', '🛒 *Aapke order mein ye item rok rakha hai:*'),
     ...ready,
     ...(later.length ? [t('⏳ *Not in stock (advance order):*', '⏳ *Stock mein nahi (advance order):*'), ...later] : []),
     later.length

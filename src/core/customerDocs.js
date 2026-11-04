@@ -22,9 +22,39 @@ const DAY = 24 * 60 * 60 * 1000;
 const sent = chatState.slot('customerDocs.sent', { maxAgeMs: 30 * DAY }); // key -> { at, to: [] }
 const held = chatState.slot('customerDocs.held', { maxAgeMs: 14 * DAY }); // phone (10) -> [{ key, make, label }]
 const nowhere = chatState.slot('customerDocs.nowhere', { maxAgeMs: DAY }); // key -> when nobody was found to send it to
+const told = chatState.slot('customerDocs.told', { maxAgeMs: 30 * DAY }); // key -> when the accounts team heard nobody can be sent it
 
 const ten = (p) => String(p || '').replace(/\D/g, '').slice(-10);
 const fileSafe = (s) => String(s || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+// OUR OWN NUMBERS ARE NOBODY TO SEND TO (founder, 4 Nov; live: the portal gives agent "Seema" the bot's
+// own number on 8 of 117 accounts, WhatsApp refuses a message to itself with (#100), and Priyanka
+// Motors' bill 3287 failed every 15 minutes from 2 Nov, reaching no one).
+function ourOwn(phone) {
+  const mine = Object.values(require('../config').bots || {}).map((b) => ten(b && b.number)).filter((p) => p.length === 10);
+  return mine.includes(ten(phone));
+}
+
+// NOBODY CAN BE SENT IT, AND A PERSON CAN FIX THAT: the accounts team hears once. Only when no copy goes
+// anywhere: `have` is the customer's own number, which the caller is sending to itself.
+async function tellAccounts(bot, doc) {
+  if (told.get(doc.key) || (doc.have || []).some(Boolean)) return;
+  const team = { ...((require('../config').payments || {}).accountants || {}), ...(require('../config').creditNoteAccounts || {}) };
+  const text = `⚠️ ${doc.label || 'A document'}${doc.firm ? ' for ' + doc.firm : ''} could not be sent. There is no customer number on the Dealer Portal, and the agent's number there is our bot's own. Please send it by hand and correct the number.`;
+  let reached = false;
+  for (const p of Object.keys(team)) {
+    if (ourOwn(p)) continue;
+    try {
+      await require('./escalation').ensureWindow(bot.transport, p, 'A document could not be sent — details follow', doc.key).catch(() => {});
+      await bot.transport.sendText(p, text);
+      reached = true;
+    } catch (e) {
+      store.log('customer-docs', `${doc.key}: could not tell ${p}: ${String((e && e.message) || e).slice(0, 80)}`);
+    }
+  }
+  // Not reached: tried again at the next look, six hours on.
+  if (reached) told.set(doc.key, Date.now());
+}
 
 // What goes: { buffer, filename, caption } for a file, { text } for words. null = not made yet.
 //   make: { kind: 'so', orderId, odooSoName, firm } | { kind: 'bill', so, invoiceNo, odoo } | { kind: 'text', text }
@@ -93,14 +123,21 @@ async function share(bot, doc) {
   // noGroup: the caller has tried the group already.
   const group = doc.buyerId && !doc.noGroup ? require('./groupCustomer').groupFor(doc.buyerId) : null;
   let people = null;
+  let onlyOurs = false;
   const peopleOf = async () => {
     if (people) return people;
     const agent = doc.buyerId ? await require('./customerAgent').agentFor(doc.buyerId, doc.firm).catch(() => null) : null;
-    people = [...new Set([doc.customerPhone, agent && agent.phone].map(ten).filter((p) => p.length === 10))];
+    const all = [...new Set([doc.customerPhone, agent && agent.phone].map(ten).filter((p) => p.length === 10))];
+    people = all.filter((p) => !ourOwn(p));
+    if (people.length < all.length) {
+      onlyOurs = !people.length;
+      store.log('customer-docs', `${doc.key}${doc.firm ? ' (' + doc.firm + ')' : ''}: the number on record is our own bot's — not sent to it`);
+    }
     return people;
   };
   if (!group && !(await peopleOf()).length) {
     nowhere.set(doc.key, Date.now());
+    if (onlyOurs) await tellAccounts(bot, doc);
     store.log('customer-docs', `${doc.key}${doc.firm ? ' (' + doc.firm + ')' : ''}: no group, no customer number, no agent on the portal — nothing sent (looked at again in 6 hours)`);
     return [];
   }
@@ -142,4 +179,4 @@ async function deliverHeld(bot, chatId, from) {
   return n;
 }
 
-module.exports = { share, deliverHeld, _sent: sent, _held: held };
+module.exports = { share, deliverHeld, ourOwn, _sent: sent, _held: held, _nowhere: nowhere, _told: told };

@@ -124,6 +124,25 @@ function render(lines, t, o = {}) {
   return list.map((l, i) => row(l, i + 1, t, o)).join('\n');
 }
 
+// SEVERAL PARTS, MADE EASY TO READ (founder, 4 Nov: "first he show part availavle then partial
+// available and then not in stock"). Against the quantity they need. One kind only: no headings.
+function sections(lines, t, o = {}) {
+  const list = (lines || []).filter(Boolean);
+  const need = (l) => Math.max(1, Math.floor(Number(l.qty) || 1));
+  const have = (l) => (l.source === 'unavailable' ? 0 : Math.floor(Number(l.available) || 0));
+  const groups = [
+    [t('✅ *In stock*', '✅ *Stock mein hai*'), list.filter((l) => have(l) >= need(l))],
+    [t('🟡 *Part available*', '🟡 *Thoda stock hai*'), list.filter((l) => have(l) > 0 && have(l) < need(l))],
+    [t('❌ *Not in stock*', '❌ *Stock mein nahi*'), list.filter((l) => have(l) <= 0)],
+  ].filter(([, g]) => g.length);
+  if (list.length < 2 || groups.length < 2) return render([...groups.flatMap(([, g]) => g)], t, o);
+  const asRows = list.length > BLOCKS_UP_TO;
+  let n = 0;
+  return groups
+    .map(([head, g]) => [head, asRows ? g.map((l) => row(l, ++n, t, o)).join('\n') : g.map((l) => block(l, t, o.numbered ? { ...o, n: ++n } : o)).join('\n\n')].join('\n'))
+    .join('\n\n');
+}
+
 // ONE SHORT LINE for a part not in stock: number, how many, name, price.
 function shortLine(line, t, qty) {
   const m = money(line);
@@ -181,4 +200,4 @@ function sheetAfterReply(bot, chatId, lines, caption) {
   return true;
 }
 
-module.exports = { shortLine, vendorCode, placeName, render, row, sheetRows, excel, sheetAfterReply, nameOf, BLOCKS_UP_TO };
+module.exports = { sections, shortLine, vendorCode, placeName, render, row, sheetRows, excel, sheetAfterReply, nameOf, BLOCKS_UP_TO };

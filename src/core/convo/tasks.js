@@ -138,6 +138,10 @@ function place(row, insight, { open, quotedTask, pendingTask, own }) {
     if (['general'].includes(insight.intent) && !pointing && insight.continuation === 'new') return none('nothing to attach it to');
     if (!recent.length) return none('nothing open');
     if (recent.length === 1) return attach(recent[0], 'one task open');
+    // "Honda City projector wala": the car they name, when only one task is on it.
+    const car = carIn(said);
+    const onCar = car ? recent.filter((t) => t.vehicle === car) : [];
+    if (onCar.length === 1) return attach(onCar[0], 'the one task on this car');
     // "Projector wala" straight after a question on one task answers that task.
     if (!pointing && recent[0].asked && recent[0].asked.at >= recent.slice(1).reduce((m, t) => Math.max(m, t.last_at), 0)) return attach(recent[0], 'answers the question just asked on this task');
     if (pointing) return { decision: 'ask', how: 'could be any of the open tasks', candidates: recent };
@@ -165,7 +169,8 @@ function update(task, row) {
   const out = { ...task, last_at: Math.max(task.last_at, row.at), message_count: task.message_count + 1 };
   const by = row.sender_name || (row.dir === 'out' ? (row.sender_kind === 'admin' ? 'Admin' : 'Bot') : row.sender_phone) || 'Someone';
   out.facts = [...task.facts, { text: row.text.slice(0, 200) || `[${row.kind}]`, msgId: row.msg_id || row.msg_key, by, at: row.at }].slice(-FACTS_MAX);
-  if (row.dir === 'in') {
+  // A bank reference on a payment looks like a part number (Module 10; live: Sea Hawk).
+  if (row.dir === 'in' && !['payment', 'approval', 'complaint'].includes(task.kind)) {
     const fresh = partsIn(row.text).filter((p) => !task.parts.includes(p));
     if (fresh.length) out.parts = [...task.parts, ...fresh];
   }

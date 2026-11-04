@@ -619,11 +619,15 @@ function groupedList(lines, chatId, { notFound = [], choose = [], start = 1, hea
   const push = blocks.push.bind(blocks);
   blocks.push = (text) => (kinds.push(kindNow), push(text));
   let kindNow = 'available';
-  if (ok.length) {
+  // In stock first, then part of it, then the rest (founder, 4 Nov).
+  const whole = ok.filter((l) => !l.partial);
+  const part = ok.filter((l) => l.partial);
+  for (const [title, list] of [[t('✅ *Available*', '✅ *Available*'), whole], [t('🟡 *Partially available*', '🟡 *Thoda stock hai*'), part]]) {
+    if (!list.length) continue;
     blocks.push(
-      [t('✅ *Available*', '✅ *Available*')]
+      [title]
         .concat(
-          ok.map((l) => {
+          list.map((l) => {
             const have = Math.max(0, Math.floor(Number(l.available) || 0));
             const want = Math.max(1, Math.floor(Number(l.qty) || 1));
             const bits = [`Qty ${want}`, ...moneyLine(l, t)];

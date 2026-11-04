@@ -122,6 +122,9 @@ function create() {
       if (orderChecks.some((x) => x.msg_key === c.msg_key && x.kind === c.kind)) return;
       orderChecks.push({ id: orderChecks.length + 1, said: null, verdict: null, answered_at: null, ...copy(c) });
     },
+    async recentOrderChecks(chatKey, limit = 3) {
+      return orderChecks.filter((x) => x.chat_key === chatKey && x.kind === 'asked' && x.result === 'found').sort((a, b) => b.at - a.at).slice(0, limit).map(copy);
+    },
     async openOrderChecks(chatKey, since) {
       return orderChecks.filter((x) => x.chat_key === chatKey && x.kind === 'asked' && x.verdict === null && x.at >= since).map(copy);
     },

@@ -300,7 +300,8 @@ function apply(t, row) {
   if (row.dir === 'in' && row.sender_kind === 'customer' && row.kind !== 'reaction' && row.kind !== 'deleted') {
     // What a customer said waits for an answer. Whether it needs one is for a later module.
     out.unresolved = [...t.unresolved, entry].slice(-UNRESOLVED_MAX);
-    out.pending_bot = null; // they have answered, or moved on
+    // They have answered, or moved on. Not a photo or file: words on one are never an answer (Module 10).
+    if (row.kind === 'text' || row.kind === 'voice') out.pending_bot = null;
   } else if (isOurs(row) && delivered) {
     // A reply that was refused answered nobody (3 Nov, live: Meta refused every 1:1 reply for an
     // hour, and the log looked as if they had all gone).

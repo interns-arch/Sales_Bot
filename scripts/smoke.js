@@ -7016,14 +7016,15 @@ async function main() {
 
           check('still owing: the watcher keeps it held', (await customer.checkHeldOrders()) === 0 && due76.status === 'awaitingPayment');
           portal.setMockCustomers([{ id: 7601, name: 'Loss Motors', phone: '9000007601', balance: 0 }, { id: 7602, name: 'Due Motors', phone: '9000007602', balance: 0 }]);
+          const cartDraft76 = () => require('../src/core/cartDraft');
           // Held for two days: paid late, it still goes on (not "quote expired").
           due76.quotedAt = new Date(Date.now() - 2 * 86400000).toISOString();
           agentHold76.status = 'cancelled';
           customer.transport.outbox.length = 0;
           const rel76 = await customer.checkHeldOrders();
           const relMsg76 = toNum76('919000007602');
-          check('paid on the portal: the held order is punched by itself, even two days later', rel76 === 1 && due76.status === 'confirmed' && !!due76.soNumber, JSON.stringify({ rel76, status: due76.status }));
-          check('...and the customer is thanked and given the order number', /payment is received|payment mil gaya/.test(relMsg76) && /order no\./.test(relMsg76), relMsg76);
+          check('paid on the portal, two days later: a new draft, nothing punched until they say yes (founder, 4 Nov)', rel76 === 1 && due76.status === 'draft' && !due76.soNumber && !cartDraft76().agreed(due76), JSON.stringify({ rel76, status: due76.status }));
+          check('...and the customer is thanked and told the draft waits for them', /payment is received|payment mil gaya/.test(relMsg76) && /Draft SO/.test(relMsg76) && !/order no\./.test(relMsg76), relMsg76);
           check('...and the payment request is marked settled', payments.find(due76.paymentId).status === 'settled');
           // 30 Sep, founder: an agent done with one customer says hi to start on
           // another - "context refresh start with no previous context" (Ujjwal's
@@ -8791,7 +8792,7 @@ async function main() {
       const bub3 = require('../src/bots/customerBot')._bubbles;
       const cartOf = (chat) => ((orders.findDraft(chat) || {}).lines || []).map((l) => `${l.partNo}x${l.qty}`).join();
       let a = await ask(C1, ['GOAL-IN'], [3]);
-      check('the first part: in the cart, shown as the cart, asked to punch', cartOf(C1) === 'GOAL-INx3' && /Aapka cart|Your cart/.test(a.show) && /Order punch kar dun|Shall I punch/.test(a.show) && a.addThese.length === 0, a.show);
+      check('the first part: in the cart, shown as the cart, asked to punch', cartOf(C1) === 'GOAL-INx3' && /rok rakha hai|held in your order/.test(a.show) && /Order punch kar dun|Shall I punch/.test(a.show) && a.addThese.length === 0, a.show);
       a = await ask(C1, ['GOAL-FEW'], [2]);
       check('the second: both in the cart, both shown, one question', cartOf(C1) === 'GOAL-INx3,GOAL-FEWx2' && /\*GOAL-IN\* × 3/.test(a.show) && /\*GOAL-FEW\* × 2/.test(a.show) && (a.show.match(/punch/gi) || []).length === 1, a.show);
       check('...one message', bub3(a.show).length === 1, JSON.stringify(bub3(a.show)));
@@ -8865,7 +8866,7 @@ async function main() {
       const pdfs2 = [];
       portal.soPdf = async (id) => (pdfs2.push(String(id)), { name: 'S' + id, buffer: Buffer.from('%PDF') });
       const cust2 = { buyerId: 9360, name: 'Agent Order Motors', raw: { mobile: CUSTN.slice(2) } };
-      const o2 = { id: 'ORD-GOAL4B', chatId: AGENT, status: 'draft', lines: [{ item: 'GOAL-IN', partNo: 'GOAL-IN', requested: 'GOAL-IN', qty: 1, available: 1, source: 'stock', rate: 500, mrp: 600 }], portalCustomer: cust2, createdAt: new Date().toISOString(), quotedAt: Date.now() };
+      const o2 = { id: 'ORD-GOAL4B', chatId: AGENT, requestedBy: 'Agent', status: 'draft', lines: [{ item: 'GOAL-IN', partNo: 'GOAL-IN', requested: 'GOAL-IN', qty: 1, available: 1, source: 'stock', rate: 500, mrp: 600 }], portalCustomer: cust2, createdAt: new Date().toISOString(), quotedAt: Date.now() };
       store.orders().push(o2);
       customer.transport.outbox.length = 0;
       try {
@@ -8938,8 +8939,8 @@ async function main() {
       await customer.decidePayment({ from: ANU, chatId: 'sim-' + ANU, _by: 'Anurag' }, { yes: true, requestId: req.id, amount: null }, async () => true, t);
       await customer.flushAfterReply(DUE);
       const toCust = customer.transport.outbox.filter((x) => String(x.to).includes(PHONE));
-      check('...due nil: the order is punched and they are told its number', o.status === 'confirmed' && Boolean(o.soNumber) && toCust.some((x) => new RegExp(String(o.soNumber)).test(x.text || '')), JSON.stringify({ st: o.status, so: o.soNumber, msgs: toCust.map((x) => String(x.text).slice(0, 90)) }));
-      check('...and the SO PDF is sent to them', pdfs.includes(String(o.soNumber)) && toCust.some((x) => /\.pdf/i.test(String(x.filename || x.text || ''))), JSON.stringify({ pdfs, msgs: toCust.map((x) => [x.filename, String(x.text).slice(0, 60)]) }));
+      check('...due nil: a new draft goes to them, nothing punched (founder, 4 Nov)', o.status === 'draft' && !o.soNumber && toCust.some((x) => /Draft SO/.test(String(x.filename || x.text || ''))), JSON.stringify({ st: o.status, so: o.soNumber, msgs: toCust.map((x) => String(x.text).slice(0, 90)) }));
+      check('...and no SO PDF until they say yes', !pdfs.length, JSON.stringify({ pdfs, msgs: toCust.map((x) => [x.filename, String(x.text).slice(0, 60)]) }));
     } finally {
       pay.dueOf = dueWas;
       pay.creditRoom = roomWas;

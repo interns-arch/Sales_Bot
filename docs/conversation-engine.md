@@ -132,3 +132,11 @@ Test: `npm run test:loss`. Report: `scripts/conv-report.js`.
 - Going live needs: `cloudTransport.sendDocument` to take a reply id, Whapi's `quoted` past its 10 minutes, and a real test of how old a message each will quote.
 
 Test: `npm run test:doc-links`. Report: `scripts/conv-report.js`.
+
+## Module 10
+
+- `npm run test:regression`: every module on together, with the real failures as scenarios.
+- `node -r ./scripts/smoke-all-shadow.js scripts/smoke.js`: the whole simulated bot with every module on. Compare with plain `npm run smoke`: what the bot does must not change.
+- The context now holds what the portal said when last asked, with when (`customer.verifiedOrders`). It is not a substitute for reading it fresh before answering.
+
+Going live is one flag per module, each on results, and none is built to act yet.

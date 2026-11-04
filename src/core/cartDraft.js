@@ -117,6 +117,7 @@ async function send(bot, chatId, order, { customer, by } = {}) {
     store.log('so', `${order.id}: draft SO PDF not sent: ${String((e && e.message) || e).slice(0, 120)}`);
   }
   store.log('so', `${order.id}: bot draft SO sent to ${chatId}${again ? ' (cart changed)' : ''} — nothing punched yet`);
+  require('./cartNudge').arm(chatId, order.id, 'draft');
   return { sent, again, lines, total: lines.reduce((s, l) => s + l.rate * l.qty, 0) };
 }
 

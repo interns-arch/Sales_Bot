@@ -170,7 +170,7 @@ const checkStockAndPrice = tool(
     const short = canBook ? inq.missing(shown) : [];
     const none = (l) => l.source === 'unavailable' || !(Number(l.available) > 0);
     const stocked = shown.filter((l) => !none(l));
-    let showText = shown.length ? partCard.render(shown, t, { unpriced: '—' }) : null;
+    let showText = shown.length ? partCard.sections(shown, t, { unpriced: '—' }) : null;
     let extra = {};
     // THE PARTS THEY SEARCHED ONE BY ONE, TOGETHER (founder, 3 Nov; core/offeredParts).
     const offered = require('../../core/offeredParts');
@@ -205,7 +205,9 @@ const checkStockAndPrice = tool(
       };
     } else if (allKnown && (stocked.length || before.some(offered.inStock))) {
       const all = [...before, ...shown.map((l) => (added.added.has(offered.lineKey(l)) || cartNow.some((x) => offered.lineKey(x) === offered.lineKey(l)) ? { ...l, inCart: true } : l))];
-      showText = (stocked.length ? partCard.render(stocked, t, { unpriced: '—' }) + '\n\n' : '') + offered.text(all, t, { withLater: canBook });
+      showText = (stocked.length ? partCard.sections(canBook ? stocked : shown, t, { unpriced: '—' }) + '\n\n' : '') + offered.text(all, t, { withLater: canBook });
+      // No yes or no and nothing more from them: asked again, by itself (core/cartNudge).
+      if (inGroup) require('../../core/cartNudge').arm(ctx.chatId, (require('../../core/orders').findDraft(ctx.chatId) || {}).id, 'cart');
       const addThese = all.filter((l) => !l.inCart && (canBook || offered.inStock(l))).map((l) => ({ partNumber: l.partNo || l.item, qty: Math.max(1, Number(l.qty) || 1) }));
       extra = {
         compiled: true,
@@ -216,7 +218,7 @@ const checkStockAndPrice = tool(
       showText = inq.inlineText(shown, t);
       extra = { advanceAsked: true, advanceNote: 'The advance order question is already in "show": their yes or no is handled by itself. Send "show" as the whole reply: add nothing, and do not ask it again.' };
     } else if (short.length && stocked.length) {
-      showText = partCard.render(stocked, t, { unpriced: '—' }) + '\n\n' + inq.nudgeText(shown, t);
+      showText = partCard.sections(stocked, t, { unpriced: '—' }) + '\n\n' + inq.nudgeText(shown, t);
       extra = {
         sellInStockFirst: true,
         orderNote: 'Send "show" as the whole reply. If they say yes, put EVERY part in the cart with add_to_order, those not in stock too, each at the quantity they asked: only what is in stock is punched, and the advance order question for the rest follows the punch by itself. Never ask about the advance order yourself.',

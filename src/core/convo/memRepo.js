@@ -10,6 +10,7 @@ function create() {
   const memory = new Map();
   const partSearches = [];
   const handover = new Map();
+  const orderChecks = [];
   const handoverEvents = [];
   const discussions = new Map();
   let nextFact = 1;
@@ -114,6 +115,17 @@ function create() {
     async insertHandoverEvent(e) {
       if (!handoverEvents.some((x) => x.msg_key === e.msg_key && x.event === e.event)) handoverEvents.push(copy(e));
     },
+    async insertOrderCheck(c) {
+      if (orderChecks.some((x) => x.msg_key === c.msg_key && x.kind === c.kind)) return;
+      orderChecks.push({ id: orderChecks.length + 1, said: null, verdict: null, answered_at: null, ...copy(c) });
+    },
+    async openOrderChecks(chatKey, since) {
+      return orderChecks.filter((x) => x.chat_key === chatKey && x.kind === 'asked' && x.verdict === null && x.at >= since).map(copy);
+    },
+    async settleOrderCheck(c) {
+      const x = orderChecks.find((o) => o.id === c.id && o.verdict === null);
+      if (x) Object.assign(x, { said: c.said, verdict: c.verdict, answered_at: c.at });
+    },
     async openTasks(chatKey, limit = 30) {
       return latest([...tasks.values()].filter((t) => t.chat_key === chatKey && t.status === 'open')).slice(0, limit).map(copy);
     },
@@ -166,6 +178,7 @@ function create() {
     _memory: memory,
     _partSearches: partSearches,
     _handover: handover,
+    _orderChecks: orderChecks,
     _handoverEvents: handoverEvents,
     _links: links,
   };

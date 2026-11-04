@@ -47,6 +47,10 @@ async function main() {
     show('The bot spoke while a person was on it', await q(`SELECT event, COALESCE(detail->>'ourReference','false') our_reference, count(*)::int n FROM bot_handover_events i WHERE event IN ('bot_spoke_during_handover','bot_answered_handled') AND i.at > now() - ($1 || ' hours')::interval GROUP BY 1,2 ORDER BY 3 DESC`));
     show('Waiting on a person now', await q(`SELECT state, count(*)::int conversations, sum(jsonb_array_length(pending))::int messages, min(since) oldest FROM bot_handover_states WHERE state <> 'bot' AND jsonb_array_length(pending) > 0 GROUP BY 1`, []));
   }
+  if ((await q("SELECT to_regclass('bot_order_checks') AS t", []))[0].t) {
+    show('Order questions', await q(`SELECT result, COALESCE(verdict, 'no reply naming a stage') verdict, count(*)::int n FROM bot_order_checks i WHERE kind = 'asked' AND i.at > now() - ($1 || ' hours')::interval GROUP BY 1,2 ORDER BY 3 DESC`));
+    show('What the bot said happened, against the portal', await q(`SELECT result said, verdict, count(*)::int n FROM bot_order_checks i WHERE kind = 'claim' AND i.at > now() - ($1 || ' hours')::interval GROUP BY 1,2 ORDER BY 3 DESC`));
+  }
   show('Captions read as a confirmation (must be 0)', await q(`SELECT count(*)::int n ${JOIN} WHERE ${since} AND m.is_caption AND i.confirmation IN ('yes','no')`));
   await c.query('ROLLBACK');
   await c.end();

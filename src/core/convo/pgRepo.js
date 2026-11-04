@@ -13,6 +13,7 @@ const taskOf = (r) => (r ? { ...r, id: Number(r.id), thread_id: num(r.thread_id)
 const factOf = (r) => (r ? { ...r, id: Number(r.id), customer_id: num(r.customer_id), first_at: new Date(r.first_at).getTime(), last_at: new Date(r.last_at).getTime(), corrected_at: r.corrected_at ? new Date(r.corrected_at).getTime() : null } : null);
 const partSearchOf = (r) => ({ ...r, id: Number(r.id), customer_id: num(r.customer_id), at: new Date(r.at).getTime(), answered_at: r.answered_at ? new Date(r.answered_at).getTime() : null });
 const handoverOf = (r) => (r ? { ...r, thread_id: num(r.thread_id), since: r.since ? new Date(r.since).getTime() : null, last_at: r.last_at ? new Date(r.last_at).getTime() : null } : null);
+const orderCheckOf = (r) => ({ ...r, id: Number(r.id), customer_id: num(r.customer_id), at: new Date(r.at).getTime(), answered_at: r.answered_at ? new Date(r.answered_at).getTime() : null });
 const messageOf = (r) => (r ? { ...r, customer_id: num(r.customer_id), thread_id: num(r.thread_id), at: new Date(r.at).getTime() } : null);
 
 function create(query) {
@@ -20,6 +21,12 @@ function create(query) {
   let memoryReady = false;
   let partSearchReady = false;
   let handoverReady = false;
+  let orderChecksReady = false;
+  const ensureOrderChecks = async () => {
+    if (orderChecksReady) return true;
+    orderChecksReady = Boolean(await query(fs.readFileSync(path.join(__dirname, '../../../migrations/017_order_checks.sql'), 'utf8'), undefined, null));
+    return orderChecksReady;
+  };
   const ensureHandover = async () => {
     if (handoverReady) return true;
     handoverReady = Boolean(await query(fs.readFileSync(path.join(__dirname, '../../../migrations/016_handover.sql'), 'utf8'), undefined, null));
@@ -211,6 +218,23 @@ function create(query) {
         [e.scope_key, e.chat_key, e.msg_key, e.at, e.event, e.state_from, e.state_to, JSON.stringify(e.detail || {})],
         null,
       );
+    },
+    async insertOrderCheck(c) {
+      if (!(await ensureOrderChecks())) return;
+      await query(
+        `INSERT INTO bot_order_checks (msg_key, chat_key, customer_id, at, kind, ref, reader, result, orders, proposed, said, verdict, answered_at)
+         VALUES ($1,$2,$3,to_timestamp($4 / 1000.0),$5,$6,$7,$8,$9,$10,$11,$12,to_timestamp($13 / 1000.0)) ON CONFLICT (msg_key, kind) DO NOTHING`,
+        [c.msg_key, c.chat_key, c.customer_id, c.at, c.kind, c.ref, c.reader, c.result, JSON.stringify(c.orders || []), c.proposed, c.said || null, c.verdict || null, c.answered_at || null],
+        null,
+      );
+    },
+    async openOrderChecks(chatKey, since) {
+      if (!(await ensureOrderChecks())) return [];
+      const res = await query("SELECT * FROM bot_order_checks WHERE chat_key = $1 AND kind = 'asked' AND verdict IS NULL AND at >= to_timestamp($2 / 1000.0) ORDER BY at DESC LIMIT 10", [chatKey, since], null);
+      return rows(res).map(orderCheckOf);
+    },
+    async settleOrderCheck(c) {
+      await query('UPDATE bot_order_checks SET said = $2, verdict = $3, answered_at = to_timestamp($4 / 1000.0) WHERE id = $1 AND verdict IS NULL', [c.id, c.said, c.verdict, c.at], null);
     },
     async openTasks(chatKey, limit = 30) {
       const res = await query("SELECT * FROM bot_conv_tasks WHERE chat_key = $1 AND status = 'open' ORDER BY last_at DESC, id DESC LIMIT $2", [chatKey, limit], null);

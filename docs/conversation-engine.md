@@ -97,3 +97,16 @@ Test: `npm run test:part-search`. Report: `scripts/conv-report.js`.
 - A message to a named person never runs out. Ending a state closes no job.
 
 Test: `npm run test:handover`. Report: `scripts/conv-report.js`.
+
+## Module 7
+
+`CONVERSATION_ORDER_STATUS=off` (default) or `shadow`. Needs Module 2.
+
+- `core/convo/orderStatus.js`: when someone asks, what the portal says now (`kind = 'asked'`), and each time the bot says an order was punched, booked or billed, whether the portal agrees (`kind = 'claim'`). Migration 017.
+- Someone asked: the rules, or the live model calling `order_status` or `invoice_status` (one guarded line in `agent/tools/fulfilment.js`; `msg_key` starts `tool|`). The rules alone miss most wordings.
+- GET only: `/orders/{id}`, `/orders/`, track and invoice status. One at a time, 15 seconds at most.
+- One stage for each of cart, draft, advance offered, advance submitted, approval, payment or credit hold, punched, billed, dispatched, delivered, returned, cancelled. Only a portal row is punched; only a bill number is billed.
+- The portal cannot tell a confirmed advance order from a normal one, and its ids for an account are not ours, so ownership goes by exact name.
+- A customer sees only their own. A loss approval reads "being processed" to them.
+
+Test: `npm run test:order-status`. Report: `scripts/conv-report.js`.

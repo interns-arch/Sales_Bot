@@ -335,6 +335,7 @@ async function store1(row) {
   counts.stored++;
   // MODULE 6: the thread as it was, before this message.
   if (row.dir === 'out') await observeHandover(r, row, null, t);
+  if (row.dir === 'out') await require('./orderStatus').onOutgoing(r, row).catch(orderFailed(row));
   if (row.dir === 'in' && intelligenceOn()) await judge(r, row, t, before);
   else if (row.dir === 'out' && tasksOn()) {
     await r.ensure().then(() => require('./tasks').link(r, row, t)).catch(taskFailed(row));
@@ -351,6 +352,12 @@ async function observeHandover(r, row, insight, thread) {
       store.log('convo', `${row.chat_key}: no handover record: ${String((e && e.message) || e).slice(0, 120)}`);
     });
 }
+
+// MODULE 7: what the portal says. Written down, read by nothing, and a failure costs only this.
+const orderFailed = (row) => (e) => {
+  counts.errors++;
+  store.log('convo', `${row.chat_key}: no order check: ${String((e && e.message) || e).slice(0, 120)}`);
+};
 
 // MODULE 3: which task it belongs to. Needs Module 2's judgement. Written down and read by nothing.
 const tasksOn = () => config.conversationEngine.tasks === 'shadow' && config.conversationEngine.intelligence === 'shadow';
@@ -386,6 +393,7 @@ async function judge(r, row, thread, before) {
     await r.insertInsight(final);
     counts.judged++;
     await observeHandover(r, row, final, thread);
+    await require('./orderStatus').onIncoming(r, row, final).catch(orderFailed(row));
     if (!tasksOn()) return;
     const task = await require('./tasks').assign(r, row, final, thread, row.chat_type === 'group' && isOwnGroup(row.group_id)).catch(taskFailed(row));
     // MODULE 4: only for an account, and never from our own groups.
@@ -498,12 +506,37 @@ async function resume({ chatId, phone = null, customerId = null } = {}) {
   };
 }
 
+// MODULE 7: the live model read an order from the portal. Behind that chat's messages, and never in
+// the tool's way: it returns before anything happens.
+function orderToolUsed({ chatId, phone = null, orderId = null } = {}) {
+  if (!enabled() || config.conversationEngine.orderStatus !== 'shadow' || !chatId) return;
+  const chat = chatOf(chatId);
+  const customer = customerOf(chatId, chat, phone);
+  const kind = senderKind(phone, chat);
+  const reader = kind === 'staff' || kind === 'admin' ? 'staff' : 'customer';
+  const job = { chatKey: chat.chat_key, chatId, customerId: customer.id, customerName: customer.name, reader, orderId, at: clock() };
+  const next = (chains.get(chat.chat_key) || Promise.resolve())
+    .then(async () => {
+      const r = repository();
+      if (r) await require('./orderStatus').onTool(r, job);
+    })
+    .catch((e) => {
+      counts.errors++;
+      store.log('convo', `${chat.chat_key}: no order check: ${String((e && e.message) || e).slice(0, 120)}`);
+    })
+    .finally(() => {
+      if (chains.get(chat.chat_key) === next) chains.delete(chat.chat_key);
+    });
+  chains.set(chat.chat_key, next);
+}
+
 const stats = () => ({ mode: mode(), queued, ...counts });
 
 module.exports = {
   enabled,
   incoming,
   outgoing,
+  orderToolUsed,
   groupMessage,
   context,
   resume,

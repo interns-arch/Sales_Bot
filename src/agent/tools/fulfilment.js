@@ -47,16 +47,63 @@ const lookupCustomer = tool(
 // THESE RETURN FACTS, NEVER SENTENCES. The agent reads what the portal said
 // and writes the reply itself, in the customer's language — the same
 // customerLookup calls the template path turns into its own fixed texts.
+// ONLY THEIR OWN ORDER (founder, 4 Nov). Asked by number, these tools read any order on the portal,
+// with its customer, parts and total, so a customer who typed another shop's number could be told it.
+// The signed bill alone checked. Our staff may read any. -> what to answer instead, or null to go on.
+const NOT_THEIRS = JSON.stringify({ found: false, notTheirs: true, note: 'This order number is not on this customer\'s account. Say you could not find it on their account and offer to look up their own orders. Never say whose it is, or anything about it.' });
+async function notTheirs(ctx, m) {
+  const { isStaffNumber } = require('../../core/groupCustomer');
+  if (isStaffNumber(ctx.phone)) return null;
+  const account = require('../context').accountPhone(ctx);
+  const who = await customers.resolve(account).catch(() => null);
+  const known = Boolean(who && who.found);
+  const mine = (id) => known && id != null && Number(id) === Number(who.buyerId);
+  if (m.botOrderId && !m.portalOrderId) {
+    // Not on the portal yet: made in this chat, or for their account. A new customer has no account yet.
+    const own = require('../../store').orders().find((o) => String(o.id).toUpperCase() === String(m.botOrderId).toUpperCase());
+    return own && ((ctx.chatId && own.chatId === ctx.chatId) || mine(own.portalCustomer && own.portalCustomer.buyerId)) ? null : NOT_THEIRS;
+  }
+  if (!known) return NOT_THEIRS;
+  if (!m.portalOrderId) return null;
+  const pair = await require('../../core/orderMap').byPortalId(m.portalOrderId).catch(() => null);
+  if (pair && mine(pair.accountId)) return null;
+  let o;
+  try {
+    o = await require('../../integrations/dealerPortal').order(m.portalOrderId);
+  } catch (e) {
+    if (e && e.status === 404) return null; // no such order: nothing to give away, and the tool says so
+    return JSON.stringify({ error: 'the portal did not answer', askAPerson: true });
+  }
+  if (!o) return null;
+  const { same } = customerLookup._internals;
+  const ten = (v) => String(v || '').replace(/\D/g, '').slice(-10);
+  const phone = ten(o.buyer_phone);
+  if (same(o.customer_name, who.name) || same(o.buyer_name, who.name) || (phone && (phone === ten(account) || phone === ten(ctx.phone)))) return null;
+  return NOT_THEIRS;
+}
+
+// Module 7, in shadow: only a note that the model asked. It decides nothing here.
+const noteOrderTool = (ctx, orderId) => {
+  try {
+    require('../../core/convo/engine').orderToolUsed({ chatId: ctx.chatId, phone: ctx.phone, orderId: orderId || null });
+  } catch (_) {
+    /* a record, never a gate */
+  }
+};
+
 const orderStatus = tool(
   async ({ orderId }, config) => {
     const ctx = contextFrom(config);
     const id = String(orderId || '').trim();
+    noteOrderTool(ctx, id);
     const orderMap = require('../../core/orderMap');
     try {
       if (id) {
         // "ORD-1101" is the bot's own number: its PORTAL order is looked up,
         // never portal order 1101 (somebody else's).
         const m = await orderMap.portalIdFor(id);
+        const refused = await notTheirs(ctx, m);
+        if (refused) return refused;
         if (m.botOrderId && !m.portalOrderId) {
           return JSON.stringify({ botOrderId: m.botOrderId, punched: false, status: m.status, note: 'This order has not been placed on the dealer portal yet (still a cart, held for payment, or waiting for approval) - say so; there is no portal order number yet.' });
         }
@@ -65,7 +112,7 @@ const orderStatus = tool(
       }
       const who = await customers.resolve(require('../context').accountPhone(ctx));
       if (!who || !who.found) return JSON.stringify({ orders: [], why: 'this number has no account, so there are no orders to show' });
-      const list = await customerLookup.orderListFacts(who);
+      const list = await customerLookup.orderListFacts(who, { ownOnly: !require('../../core/groupCustomer').isStaffNumber(ctx.phone) });
       for (const o of (list && list.orders) || []) {
         const pair = await orderMap.byPortalId(o.orderId).catch(() => null);
         o.portalOrderId = o.orderId;
@@ -95,9 +142,13 @@ const orderStatus = tool(
 );
 
 const invoiceStatus = tool(
-  async ({ orderId }) => {
+  async ({ orderId }, config) => {
+    const ctx = contextFrom(config);
+    noteOrderTool(ctx, String(orderId || '').trim());
     try {
       const m = await require('../../core/orderMap').portalIdFor(String(orderId).trim());
+      const refused = await notTheirs(ctx, m);
+      if (refused) return refused;
       if (m.botOrderId && !m.portalOrderId) return JSON.stringify({ botOrderId: m.botOrderId, punched: false, note: 'Not placed on the portal yet, so there is no bill.' });
       return JSON.stringify({ ...(await customerLookup.invoiceFacts(m.portalOrderId)), portalOrderId: m.portalOrderId, botOrderId: m.botOrderId || null });
     } catch (e) {

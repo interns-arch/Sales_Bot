@@ -222,7 +222,7 @@ function where(o, t) {
   }
 }
 
-async function ordersFor(row, t) {
+async function ordersFor(row, t, { ownOnly = false } = {}) {
   const portal = require('../integrations/dealerPortal');
   let rows = [];
   try {
@@ -237,7 +237,7 @@ async function ordersFor(row, t) {
   // buyer_search matches on the name, so keep only the account that was
   // picked: "Kalra" also brings Kalra Car Decor's orders.
   const mine = rows.filter((o) => same(o.customer_name, row.name) || same(o.buyer_name, row.name));
-  const list = [...(mine.length ? mine : rows)].sort((a, b) => String(b.order_date || '').localeCompare(String(a.order_date || ''))).slice(0, 5);
+  const list = [...(mine.length || ownOnly ? mine : rows)].sort((a, b) => String(b.order_date || '').localeCompare(String(a.order_date || ''))).slice(0, 5);
   // NOT ON THE PORTAL YET (founder, 7 Oct): held for payment, waiting for an
   // OK, a cart — nobody remembers ORD-1083, so they are shown here in full.
   const orderMap = require('./orderMap');
@@ -292,7 +292,8 @@ async function ordersPlain(row, t) {
     return t('I cannot see your orders just now — please ask again in a minute.', 'Abhi aapke order nahi dikh rahe — ek minute baad phir poochhiye.');
   }
   const mine = rows.filter((o) => same(o.customer_name, row.name) || same(o.buyer_name, row.name));
-  const list = (mine.length ? mine : rows).slice(0, 3);
+  // What a customer reads: their own or none, never a shop with a similar name (founder, 4 Nov).
+  const list = mine.slice(0, 3);
   const held = require('./orderMap')
     .openFor({ buyerId: row.id || row.buyerId || null, name: row.name })
     .filter((o) => o.status !== 'draft');
@@ -810,7 +811,9 @@ async function partNames(orders) {
   return require('./parts').namesOf(nos).catch(() => new Map());
 }
 
-async function orderListFacts(row) {
+// ownOnly: for a customer. The portal's name search also finds names that hold theirs ("Kalra" brings
+// Kalra Car Decor), so nobody else's order stands in when theirs has none (founder, 4 Nov).
+async function orderListFacts(row, { ownOnly = false } = {}) {
   const portal = require('../integrations/dealerPortal');
   let rows = [];
   try {
@@ -823,7 +826,7 @@ async function orderListFacts(row) {
     return { error: 'the portal did not answer' };
   }
   const mine = rows.filter((o) => same(o.customer_name, row.name) || same(o.buyer_name, row.name));
-  const list = [...(mine.length ? mine : rows)].sort((a, b) => String(b.order_date || '').localeCompare(String(a.order_date || ''))).slice(0, 5);
+  const list = [...(mine.length || ownOnly ? mine : rows)].sort((a, b) => String(b.order_date || '').localeCompare(String(a.order_date || ''))).slice(0, 5);
   const names = await partNames(list);
   return {
     customer: row.name,
@@ -958,7 +961,8 @@ async function billedFor(row, t) {
     return t("I can't open the order list right now.", 'Order list abhi khul nahi rahi.');
   }
   const mine = rows.filter((o) => same(o.customer_name, row.name) || same(o.buyer_name, row.name));
-  const list = [...(mine.length ? mine : rows)].sort((a, b) => String(b.order_date || '').localeCompare(String(a.order_date || ''))).slice(0, 5);
+  // Only ever a customer's own question: their own or none (founder, 4 Nov).
+  const list = [...mine].sort((a, b) => String(b.order_date || '').localeCompare(String(a.order_date || ''))).slice(0, 5);
   if (!list.length) return t('Nothing on your account yet.', 'Aapke naam pe abhi koi order nahi hai.');
   const lines = list.map((o) => {
     const billed = o.invoice_no
@@ -977,6 +981,7 @@ async function answerOwn(phone, intent, t) {
   const row = await ownRow(phone);
   if (!row) return null;
   if (intent === 'billed') return billedFor(row, t);
+  if (intent !== 'ledger' && intent !== 'credit') return ordersFor(row, t, { ownOnly: true });
   return answer(row, intent, t);
 }
 

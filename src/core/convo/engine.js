@@ -334,7 +334,15 @@ async function store1(row) {
   await r.saveThread(apply(t, row));
   counts.stored++;
   if (row.dir === 'in' && intelligenceOn()) await judge(r, row, t, before);
+  else if (row.dir === 'out' && tasksOn()) await r.ensure().then(() => require('./tasks').link(r, row, t)).catch(taskFailed(row));
 }
+
+// MODULE 3: which task it belongs to. Needs Module 2's judgement. Written down and read by nothing.
+const tasksOn = () => config.conversationEngine.tasks === 'shadow' && config.conversationEngine.intelligence === 'shadow';
+const taskFailed = (row) => (e) => {
+  counts.errors++;
+  store.log('convo', `${row.chat_key}: no task: ${String((e && e.message) || e).slice(0, 120)}`);
+};
 
 // MODULE 2: what it would decide. Written down, read by nothing, and a failure costs only this.
 const intelligenceOn = () => config.conversationEngine.intelligence === 'shadow';
@@ -359,8 +367,10 @@ async function judge(r, row, thread, before) {
       takenOver: row.taken_over,
       now: row.at,
     });
-    await r.insertInsight(await intel.refineIntent(insight, row));
+    const final = await intel.refineIntent(insight, row);
+    await r.insertInsight(final);
     counts.judged++;
+    if (tasksOn()) await require('./tasks').assign(r, row, final, thread, row.chat_type === 'group' && isOwnGroup(row.group_id)).catch(taskFailed(row));
   } catch (e) {
     counts.errors++;
     store.log('convo', `${row.chat_key}: not judged: ${String((e && e.message) || e).slice(0, 120)}`);

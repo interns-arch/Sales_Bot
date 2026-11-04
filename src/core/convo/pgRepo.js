@@ -9,6 +9,7 @@ const THREAD = `id, chat_key, chat_type, customer_id, customer_name, owner_phone
 
 const num = (v) => (v == null ? null : Number(v));
 const threadOf = (r) => (r ? { ...r, id: Number(r.id), customer_id: num(r.customer_id), started_at: new Date(r.started_at).getTime(), last_at: new Date(r.last_at).getTime() } : null);
+const taskOf = (r) => (r ? { ...r, id: Number(r.id), thread_id: num(r.thread_id), customer_id: num(r.customer_id), created_at: new Date(r.created_at).getTime(), last_at: new Date(r.last_at).getTime() } : null);
 const messageOf = (r) => (r ? { ...r, customer_id: num(r.customer_id), thread_id: num(r.thread_id), at: new Date(r.at).getTime() } : null);
 
 function create(query) {
@@ -18,7 +19,7 @@ function create(query) {
     async ensure() {
       if (ready) return true;
       const dir = path.join(__dirname, '../../../migrations');
-      const sql = ['011_conversation_engine.sql', '012_message_insights.sql'].map((f) => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n');
+      const sql = ['011_conversation_engine.sql', '012_message_insights.sql', '013_conversation_tasks.sql'].map((f) => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n');
       ready = Boolean(await query(sql, undefined, null));
       return ready;
     },
@@ -80,6 +81,67 @@ function create(query) {
         [i.msg_key, i.chat_key, i.thread_id, i.at, i.sender_role, i.role_source, i.audience, i.audience_target, i.audience_sure, i.intent, i.intent_sure, i.intent_source, i.attachment, i.continuation, i.confirmation, i.answers_pending, i.answers_msg_id, i.needs_response, JSON.stringify(i.reasons), i.version],
         null,
       );
+    },
+    async openTasks(chatKey, limit = 30) {
+      const res = await query("SELECT * FROM bot_conv_tasks WHERE chat_key = $1 AND status = 'open' ORDER BY last_at DESC, id DESC LIMIT $2", [chatKey, limit], null);
+      return rows(res).map(taskOf);
+    },
+    async customerTasks(customerId, limit = 20) {
+      const res = await query('SELECT * FROM bot_conv_tasks WHERE customer_id = $1 ORDER BY last_at DESC, id DESC LIMIT $2', [customerId, limit], null);
+      return rows(res).map(taskOf);
+    },
+    async task(id) {
+      const res = await query('SELECT * FROM bot_conv_tasks WHERE id = $1', [id], null);
+      return taskOf(rows(res)[0]);
+    },
+    async taskOfMessage(chatKey, msgId) {
+      const res = await query(
+        `SELECT t.* FROM bot_conv_messages m JOIN bot_conv_task_links l ON l.msg_key = m.msg_key JOIN bot_conv_tasks t ON t.id = l.task_id WHERE m.chat_key = $1 AND m.msg_id = $2 LIMIT 1`,
+        [chatKey, msgId],
+        null,
+      );
+      return taskOf(rows(res)[0]);
+    },
+    async createTask(t) {
+      const res = await query(
+        `INSERT INTO bot_conv_tasks (chat_key, thread_id, customer_id, owner_phone, kind, subject, noun, vehicle, parts, ref, created_at, last_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,to_timestamp($11 / 1000.0),to_timestamp($11 / 1000.0)) RETURNING *`,
+        [t.chat_key, t.thread_id, t.customer_id, t.owner_phone, t.kind, t.subject, t.noun, t.vehicle, JSON.stringify(t.parts || []), t.ref, t.created_at],
+        null,
+      );
+      return taskOf(rows(res)[0]);
+    },
+    async saveTask(t) {
+      await query(
+        'UPDATE bot_conv_tasks SET parts = $2, stage = $3, order_ref = $4, last_at = to_timestamp($5 / 1000.0), message_count = $6, facts = $7, asked = $8, customer_id = COALESCE(customer_id, $9) WHERE id = $1',
+        [t.id, JSON.stringify(t.parts), t.stage || null, t.order_ref || null, t.last_at, t.message_count, JSON.stringify(t.facts), t.asked ? JSON.stringify(t.asked) : null, t.customer_id],
+        null,
+      );
+    },
+    async insertTaskLink(l) {
+      await query(
+        `INSERT INTO bot_conv_task_links (msg_key, task_id, chat_key, at, decision, how, candidates) VALUES ($1,$2,$3,to_timestamp($4 / 1000.0),$5,$6,$7) ON CONFLICT (msg_key) DO NOTHING`,
+        [l.msg_key, l.task_id, l.chat_key, l.at, l.decision, l.how, JSON.stringify(l.candidates || [])],
+        null,
+      );
+    },
+    async taskLink(msgKey) {
+      const res = await query('SELECT * FROM bot_conv_task_links WHERE msg_key = $1', [msgKey], null);
+      const r = rows(res)[0];
+      return r ? { ...r, task_id: num(r.task_id) } : null;
+    },
+    // Each person's latest role in this chat.
+    async memberRoles(chatKey) {
+      const res = await query(
+        `SELECT DISTINCT ON (m.sender_phone) m.sender_phone AS phone, m.sender_name AS name, i.sender_role AS role FROM bot_conv_messages m JOIN bot_conv_insights i ON i.msg_key = m.msg_key WHERE m.chat_key = $1 AND m.sender_phone IS NOT NULL ORDER BY m.sender_phone, m.at DESC`,
+        [chatKey],
+        null,
+      );
+      return rows(res);
+    },
+    async recentInsights(chatKey, limit = 30) {
+      const res = await query('SELECT * FROM bot_conv_insights WHERE chat_key = $1 ORDER BY at DESC LIMIT $2', [chatKey, limit], null);
+      return rows(res).map((r) => ({ ...r, at: new Date(r.at).getTime() }));
     },
     // Newest `limit`, oldest first.
     async chatMessages(chatKey, limit = 30) {

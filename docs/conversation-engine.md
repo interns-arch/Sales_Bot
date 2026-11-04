@@ -52,3 +52,13 @@ Which conversation, by rule and in this order: what it quotes; in a 1:1 chat, th
 - `scripts/conv-report.js [hours]`: read-only comparison with what the bot did. Run in the bot's container.
 
 The rules have the last word. Words on a photo are never an answer. A yes counts only against an open question of ours, from the person asked. "ok" is never an order confirmation. With no evidence of whom someone means, the audience is "unknown".
+
+## Module 3
+
+`CONVERSATION_TASKS=off` (default) or `shadow`. Needs `CONVERSATION_INTELLIGENCE=shadow`.
+
+- `core/convo/tasks.js`: each enquiry, order, payment, complaint or decision on one of our numbers is a task. A message attaches to one, starts one, is on none, or could be several, in which case the tasks it could be are kept and nothing is guessed.
+- `core/convo/contextBuilder.js`: the group, customer and task contexts for one message, read only, with who said what. Carts and held orders come from the bot's own record and are marked so.
+- `migrations/013_conversation_tasks.sql`, with its `.down.sql`: two new tables, read by nothing in the bot.
+
+A task's stage is what we said (`draft_said`, `punched_said`), not what the portal holds; that is Module 7. Time closes nothing.

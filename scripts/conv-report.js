@@ -32,6 +32,9 @@ async function main() {
   show('Would it answer, against what the bot did', await q(`SELECT needs_response engine, ${REPLIED} bot_replied, count(*)::int n ${JOIN} WHERE ${since} GROUP BY 1,2 ORDER BY 1,2`));
   show('Bot replied, engine would stay silent: possible unnecessary replies', await q(`SELECT to_char(i.at,'DD Mon HH24:MI') at, right(i.chat_key,6) chat, i.sender_role who, left(m.text,50) said, i.reasons->>'response' why ${JOIN} WHERE ${since} AND i.needs_response = 'no' AND ${REPLIED} ORDER BY i.at DESC LIMIT 15`));
   show('Bot silent, engine would answer: possible missed messages', await q(`SELECT to_char(i.at,'DD Mon HH24:MI') at, right(i.chat_key,6) chat, i.sender_role who, left(m.text,50) said, i.intent ${JOIN} WHERE ${since} AND i.needs_response = 'yes' AND NOT ${REPLIED} ORDER BY i.at DESC LIMIT 15`));
+  show('Tasks: what each message was placed as', await q(`SELECT l.decision, count(*)::int n FROM bot_conv_task_links l JOIN bot_conv_messages m ON m.msg_key = l.msg_key JOIN bot_conv_insights i ON i.msg_key = l.msg_key WHERE ${since} GROUP BY 1 ORDER BY n DESC`));
+  show('Tasks by kind', await q(`SELECT kind, stage, count(*)::int n FROM bot_conv_tasks i WHERE i.last_at > now() - ($1 || ' hours')::interval GROUP BY 1,2 ORDER BY n DESC LIMIT 15`));
+  show('Would ask which task', await q(`SELECT to_char(i.at,'DD Mon HH24:MI') at, right(i.chat_key,6) chat, left(m.text,50) said, jsonb_array_length(l.candidates) could_be ${JOIN} JOIN bot_conv_task_links l ON l.msg_key = i.msg_key WHERE ${since} AND l.decision = 'ask' ORDER BY i.at DESC LIMIT 15`));
   show('Captions read as a confirmation (must be 0)', await q(`SELECT count(*)::int n ${JOIN} WHERE ${since} AND m.is_caption AND i.confirmation IN ('yes','no')`));
   await c.query('ROLLBACK');
   await c.end();

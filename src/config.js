@@ -267,6 +267,8 @@ const config = {
     idleHours: Number(process.env.CONVERSATION_IDLE_HOURS) > 0 ? Number(process.env.CONVERSATION_IDLE_HOURS) : 12,
     // Module 2: what it would decide about each message, written down and acted on by nothing. off | shadow.
     intelligence: String(process.env.CONVERSATION_INTELLIGENCE || '').toLowerCase() === 'shadow' ? 'shadow' : 'off',
+    // Module 3: which task each message belongs to, written down and acted on by nothing. off | shadow.
+    tasks: String(process.env.CONVERSATION_TASKS || '').toLowerCase() === 'shadow' ? 'shadow' : 'off',
     // The model for the intents the rules leave open. Costs credit: off unless asked for.
     intelligenceModel: String(process.env.CONVERSATION_INTELLIGENCE_MODEL || '').toLowerCase() === 'on',
   },

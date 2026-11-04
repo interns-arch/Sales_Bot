@@ -42,9 +42,9 @@ const shortRow = (r, i) => ({
 });
 
 // THE NAME THEY TYPED, HOWEVER THEY SPELT IT (founder, 4 Nov; core/customerMatch):
-// always a list to confirm, never a guess chosen for them and never a flat "not
-// found". Another agent's or an unmapped customer's number shows only in part
-// until it is chosen.
+// one account opens at once, several are a list to choose from (founder, 4 Nov: "if
+// only one customer has then show his detail directly"), never a flat "not found".
+// In a list, another agent's or an unmapped customer's number shows only in part.
 const maskPhone = (p) => {
   const d = String(p || '').replace(/\D/g, '').slice(-10);
   return d.length === 10 ? d.slice(0, 2) + 'xxxxxx' + d.slice(-2) : null;
@@ -65,79 +65,20 @@ function confirmText(rows, chatId, from, fullPhones) {
   );
 }
 
-const findCustomer = tool(
-  async ({ phone, gst, name }, config) => {
+async function openRow(row, last, config, { learn = true } = {}) {
     const chatId = chatOf(config);
-    const from = cfgOf(config).phone;
-    let rows = [];
-    if (phone || gst) {
-      const key = phone ? { phone: '91' + store.normPhone(phone).slice(-10) } : { gst: String(gst).trim().toUpperCase() };
-      rows = await salesOrder.findByKey(key).catch(() => []);
-      if (!rows.length) rows = customerMatch.byKey(key);
-    } else if (name) {
-      try {
-        rows = (await customerMatch.find(name, { phone: from })).top || [];
-      } catch (e) {
-        return JSON.stringify({ error: 'the customer list could not be read just now — try again in a minute' });
-      }
-    } else return JSON.stringify({ error: 'give a phone number, a GST number or a name' });
-    rows = (rows || []).slice(0, 8);
-    if (chatId) found.set(chatId, { rows, query: name || null, at: Date.now() });
-    store.log('staff-tools', `${chatId}: find_customer ${phone || gst || name} -> ${rows.length}`);
-    const say = t(chatId);
-    if (!rows.length) {
-      return JSON.stringify({
-        found: 0,
-        show: say(
-          'I could not tell which customer this is. Send their phone number or area, or say "new account".',
-          'Ye kaun sa customer hai, samajh nahi aaya. Customer ka phone number ya area bhejiye, ya "naya account" boliye.',
-        ),
-        showRule: 'Reply by pasting "show" exactly as it is.',
-      });
-    }
-    const fullPhones = Boolean(phone || gst) || require('../../config').adminNumbers.includes(from);
-    const customers = rows.map(shortRow).map((c, i) => (fullPhones || customerMatch.isOwn(rows[i], from) ? c : { ...c, phone: maskPhone(c.phone) }));
-    if (phone || gst) {
-      return JSON.stringify({ found: rows.length, customers, next: rows.length === 1 ? 'confirm this is the customer with use_customer' : 'show the list numbered and ask which one; then use_customer with its accountId' });
-    }
-    return JSON.stringify({
-      found: rows.length,
-      customers,
-      show: confirmText(rows, chatId, from, fullPhones),
-      showRule: 'Reply by pasting "show" exactly as it is — every line, nothing reworded, dropped or added.',
-      next: 'The name may be misspelt, so nothing is chosen yet: wait for their answer. Their number, "haan", or the name of one listed -> use_customer with its accountId. "Nahi", or none of these -> ask for the phone number or the area. Another name, phone or area -> find_customer again.',
-    });
-  },
-  {
-    name: 'find_customer',
-    description:
-      'Find a customer account by the phone number, the GST number or the name the staff member gave. Give ONE of the three. A name may be misspelt: it finds the closest accounts. Returns them to confirm; it chooses none of them.',
-    schema: z.object({
-      phone: z.string().optional().describe('a 10-digit mobile number, as written'),
-      gst: z.string().optional().describe('a 15-character GSTIN'),
-      name: z.string().optional().describe('the shop or customer name as written, with its area if they gave one'),
-    }),
-  },
-);
-
-const useCustomer = tool(
-  async ({ accountId }, config) => {
-    const chatId = chatOf(config);
-    if (!chatId) return JSON.stringify({ error: 'no chat' });
-    const last = found.get(chatId);
-    const row = last && (last.rows || []).find((r) => Number(r.id) === Number(accountId));
-    if (!row) return JSON.stringify({ error: 'that account was not in the last find_customer result — call find_customer first' });
     // The bot's own copy found them: the account itself is read by its id, for its
     // balance and details as they are now (founder, 4 Nov).
     if (row.credit_limit === undefined) {
       const fresh = await require('../../integrations/dealerPortal').account(row.id).catch(() => null);
       if (fresh && Number(fresh.id) === Number(row.id)) Object.assign(row, fresh);
     }
-    customerMatch.remember(last.query, row.id, cfgOf(config).phone);
+    // Only what they picked is learned: one opened by itself may be the wrong one.
+    if (learn) customerMatch.remember(last.query, row.id, cfgOf(config).phone);
     // The same two steps the desk takes when a salesman picks from its list.
     salesOrder.start(chatId, [row], null, 'order');
     const chosen = await salesOrder.choose(chatId, 0);
-    if (!chosen || !chosen.customer) return JSON.stringify({ error: 'the account could not be opened — try again' });
+    if (!chosen || !chosen.customer) return { error: 'the account could not be opened — try again' };
     // ONE CART PER CUSTOMER (14 Oct, live, Shubham: "kalra ka cart" showed
     // Priyanka Motors' parts — the cart is the chat's, so it followed him to
     // the next customer, priced and billed as Priyanka's). Another customer's
@@ -172,13 +113,87 @@ const useCustomer = tool(
       card = null;
     }
     store.log('staff-tools', `${chatId}: use_customer ${row.id} ${row.name}`);
-    return JSON.stringify({
+    return {
       customer: { accountId: chosen.customer.buyerId || Number(row.id), name: chosen.customer.name || row.name },
       card,
       ...(setAside ? { otherCartSetAside: `${setAside.customer || 'the previous customer'}'s cart (${setAside.items} item(s)) is kept aside — it comes back when they are chosen again; it is NOT this customer's` } : {}),
       ...(restored ? { cartRestored: `this customer's earlier cart (${restored.items} item(s)) is back — show_cart shows it` } : {}),
       next: 'the cart and the order are for this customer now; ask what to order',
+    };
+}
+
+const findCustomer = tool(
+  async ({ phone, gst, name }, config) => {
+    const chatId = chatOf(config);
+    const from = cfgOf(config).phone;
+    let rows = [];
+    if (phone || gst) {
+      const key = phone ? { phone: '91' + store.normPhone(phone).slice(-10) } : { gst: String(gst).trim().toUpperCase() };
+      rows = await salesOrder.findByKey(key).catch(() => []);
+      if (!rows.length) rows = customerMatch.byKey(key);
+    } else if (name) {
+      try {
+        rows = (await customerMatch.find(name, { phone: from })).top || [];
+      } catch (e) {
+        return JSON.stringify({ error: 'the customer list could not be read just now — try again in a minute' });
+      }
+    } else return JSON.stringify({ error: 'give a phone number, a GST number or a name' });
+    rows = (rows || []).slice(0, 8);
+    if (chatId) found.set(chatId, { rows, query: name || null, at: Date.now() });
+    store.log('staff-tools', `${chatId}: find_customer ${phone || gst || name} -> ${rows.length}`);
+    const say = t(chatId);
+    if (!rows.length) {
+      return JSON.stringify({
+        found: 0,
+        show: say(
+          'I could not tell which customer this is. Send their phone number or area, or say "new account".',
+          'Ye kaun sa customer hai, samajh nahi aaya. Customer ka phone number ya area bhejiye, ya "naya account" boliye.',
+        ),
+        showRule: 'Reply by pasting "show" exactly as it is.',
+      });
+    }
+    // ONE ACCOUNT: OPEN, WITH ITS DETAILS (founder, 4 Nov; live, Shubham Maurya: "Khalsa
+    // motors" got "Kya ye customer hai?" with only one account to ask about).
+    if (rows.length === 1 && chatId) {
+      const opened = await openRow(rows[0], found.get(chatId), config, { learn: false }).catch(() => null);
+      if (opened && opened.customer) {
+        store.log('staff-tools', `${chatId}: find_customer ${phone || gst || name}: one account, opened`);
+        return JSON.stringify({ found: 1, opened: true, ...opened, next: 'This is the only match and it is open now: paste "card" and ask what to order. If they say it is not this one, ask for the phone number or the area, and find_customer again.' });
+      }
+    }
+    const fullPhones = Boolean(phone || gst) || require('../../config').adminNumbers.includes(from);
+    const customers = rows.map(shortRow).map((c, i) => (fullPhones || customerMatch.isOwn(rows[i], from) ? c : { ...c, phone: maskPhone(c.phone) }));
+    if (phone || gst) {
+      return JSON.stringify({ found: rows.length, customers, next: 'show the list numbered and ask which one; then use_customer with its accountId' });
+    }
+    return JSON.stringify({
+      found: rows.length,
+      customers,
+      show: confirmText(rows, chatId, from, fullPhones),
+      showRule: 'Reply by pasting "show" exactly as it is — every line, nothing reworded, dropped or added.',
+      next: 'The name may be misspelt, so nothing is chosen yet: wait for their answer. Their number, "haan", or the name of one listed -> use_customer with its accountId. "Nahi", or none of these -> ask for the phone number or the area. Another name, phone or area -> find_customer again.',
     });
+  },
+  {
+    name: 'find_customer',
+    description:
+      'Find a customer account by the phone number, the GST number or the name the staff member gave. Give ONE of the three. A name may be misspelt: it finds the closest accounts. One account: it is opened, with its card. Several: a list to choose from, none chosen.',
+    schema: z.object({
+      phone: z.string().optional().describe('a 10-digit mobile number, as written'),
+      gst: z.string().optional().describe('a 15-character GSTIN'),
+      name: z.string().optional().describe('the shop or customer name as written, with its area if they gave one'),
+    }),
+  },
+);
+
+const useCustomer = tool(
+  async ({ accountId }, config) => {
+    const chatId = chatOf(config);
+    if (!chatId) return JSON.stringify({ error: 'no chat' });
+    const last = found.get(chatId);
+    const row = last && (last.rows || []).find((r) => Number(r.id) === Number(accountId));
+    if (!row) return JSON.stringify({ error: 'that account was not in the last find_customer result — call find_customer first' });
+    return JSON.stringify(await openRow(row, last, config));
   },
   {
     name: 'use_customer',

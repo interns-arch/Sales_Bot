@@ -6918,6 +6918,18 @@ async function main() {
               asked76.length = 0;
               portal._setMockCredit({ allowed: false, block_reasons: ['CREDIT_LIMIT_EXCEEDED'], credit_limit: 100000, available_credit_after_pdc: 2000, credit_limit_blocked: true, credit_days: 1 });
               const rh = await lp76.submit(customer, lph, { loss: rl.loss });
+              // 4 Nov: the admins hear why the request did not go, in plain words.
+              {
+                const ft = require('../src/core/lossPortal').failedText;
+                const o1657 = { id: 'ORD-1657', portalCustomer: { name: 'Klik Autotech' } };
+                const said1 = ft(o1657, 4, 'the portal did not take the approval request: Dealer Portal POST /finance/approval-requests -> HTTP 400 {"detail":"No line is below the required 2% FIFO margin."}');
+                check('the last message says why, in plain words, with no code', /Wajah: portal ko request mein loss nahi dikh raha/.test(said1) && !/HTTP|POST|detail|finance|\{/.test(said1) && /place nahi hua/.test(said1), said1);
+                const said2 = ft(o1657, 4, 'Dealer Portal POST /finance/approval-requests -> HTTP 400 {"detail":"Some new refusal."}');
+                check('...a reason it has not met comes in the portal\'s own words', /Some new refusal/.test(said2) && !/HTTP|POST|\{/.test(said2), said2);
+                const said3 = ft(o1657, 4, 'Dealer Portal POST /finance/approval-requests -> HTTP 502 <!DOCTYPE html>');
+                check('...a portal that is down says so', /jawab nahi de raha/.test(said3) && !/DOCTYPE|HTTP/.test(said3), said3);
+                check('...and no reason kept: the message as before', !/Wajah/.test(ft(o1657, 4, null)));
+              }
               // 4 Nov, live, ORD-1657: 4 of 300 in loss on the last lot; the whole line goes for approval.
               {
                 const lf = require('../src/core/lossPortal')._linesFor;

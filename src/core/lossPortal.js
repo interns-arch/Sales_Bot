@@ -167,6 +167,14 @@ function otherLines(order, lossParts) {
   });
 }
 
+// THE LAST WORD TO THE ADMINS, WITH THE REASON (founder, 4 Nov: ORD-1657's message said
+// only "check the portal" and the reason was in the log). In plain words, no codes.
+function failedText(order, tries, why) {
+  const cust = (order.portalCustomer && order.portalCustomer.name) || 'customer';
+  const said = why ? require('./portalWhy').plainWhy(why).hi : null;
+  return `⚠️ *Loss billing — ${order.id}* · ${cust}\nYe loss billing request Dealer Portal pe approval ke liye nahi ja paayi (${tries} baar try kiya).${said ? `\nWajah: ${said}.` : ''}\nOrder place nahi hua hai — kripya portal pe check kijiye.`;
+}
+
 // -> { sent: true, requestNumber } | { placed: true, res } | { sent: false, why }
 async function submit(bot, order, opts = {}) {
   if (String(process.env.LOSS_PORTAL || 'true').toLowerCase() === 'false') return { sent: false, why: 'switched off' };
@@ -622,4 +630,4 @@ function start(bot) {
   if (timer.unref) timer.unref();
 }
 
-module.exports = { submit, poll, start, statusOf, withdraw, lossFromRefusal, _lossLinesOf: lossLinesOf, _linesFor: linesFor };
+module.exports = { failedText, submit, poll, start, statusOf, withdraw, lossFromRefusal, _lossLinesOf: lossLinesOf, _linesFor: linesFor };

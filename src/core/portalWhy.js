@@ -8,6 +8,7 @@
 
 // Known refusals first: what it means and what to do about it.
 const KNOWN = [
+  [/No line is below the required/i, 'the portal sees no loss on the request, though the order shows one', 'portal ko request mein loss nahi dikh raha, jabki order mein dikh raha hai'],
   // Never "no vendor" (founder, 3 Nov: a vendor is not compulsory on the portal; its own
   // screen books the same part without choosing one).
   [/No dealer allocations/i, 'the portal did not allocate these parts', 'portal ne in parts ka allocation nahi banaya'],

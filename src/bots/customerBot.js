@@ -616,6 +616,7 @@ class CustomerBot {
         // THE PORTAL'S REASON, KEPT (24 Oct, live, ORD-1394: three retries
         // refused and nobody could say why).
         store.log('loss', `${order.id}: loss request not taken on try ${item.tries} — ${String(lp.why || 'no reason given').slice(0, 400)}`);
+        item.data.lastWhy = String(lp.why || '').slice(0, 400);
         const again = new Error(lp.why || 'loss request not taken yet');
         again.portalDown = true; // stay queued: tried again on the next round
         throw again;
@@ -629,8 +630,7 @@ class CustomerBot {
           order.status = 'lossFailed';
           store.save();
           const cust = (order.portalCustomer && order.portalCustomer.name) || 'customer';
-          const admin = `⚠️ *Loss billing — ${order.id}* · ${cust}
-Ye loss billing request Dealer Portal pe approval ke liye nahi ja paayi (${item.tries} baar try kiya). Order place nahi hua hai — kripya portal pe check kijiye.`;
+          const admin = require('../core/lossPortal').failedText(order, item.tries, item.data.lastWhy);
           for (const p of [...new Set([...(require('../config').adminNumbers || []), ...Object.keys(require('../core/lossBilling').approvers())])]) await bot.transport.sendText(p, admin).catch(() => null);
           await pq.say(bot, item, `${order.id} (${cust}): ye loss billing request approval ke liye nahi ja paayi. Order place nahi hua hai — admin ko bata diya hai.`, { important: true });
         },

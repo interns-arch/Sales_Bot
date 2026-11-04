@@ -126,6 +126,9 @@ function attachmentMeaning(row, role, fileName) {
 function audienceOf(row, role, { quoted = null, lastInChat = null, justAfterBot = false } = {}) {
   const ours = isOurPeople(role);
   if (row.chat_type === 'individual') return { audience: 'bot', target: null, sure: true, why: 'a chat with the bot' };
+  // A decision on one of our numbers is for the bot, whoever writes it (4 Nov, live: "OK PAY-UKU2"
+  // in the collection group, which the bot rightly answers).
+  if (DECISION.test(String(row.text || '').trim())) return { audience: 'bot', target: null, sure: true, why: 'a decision on one of our reference numbers' };
   try {
     if (require('../groupCustomer').addressedToBot(row.text)) return { audience: 'bot', target: null, sure: true, why: 'called the bot' };
   } catch (_) {

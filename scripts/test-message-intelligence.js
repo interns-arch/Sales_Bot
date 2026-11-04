@@ -138,6 +138,24 @@ async function main() {
     check('calling the bot', a.audience === 'bot' && a.needs_response === 'yes', a);
   }
 
+  console.log('\n[2b] a decision on one of our numbers');
+  {
+    fresh();
+    const inOurs = (from, body) => ({ ...inGroup(from, body), chatId: `wag-${OURS}@whapi`, whapiGroup: OURS });
+    let a = await say(inOurs(UNKNOWN, 'OK PAY-UKU2'));
+    a = [...repo._insights.values()].pop();
+    check('"OK PAY-UKU2" in our own group: for the bot, and it answers', a.audience === 'bot' && a.audience_sure && a.intent === 'instruction' && a.needs_response === 'yes', a);
+    await say(inOurs(UNKNOWN, 'NO CHQ-12AB bounced'));
+    a = [...repo._insights.values()].pop();
+    check('...a refusal too', a.audience === 'bot' && a.needs_response === 'yes', a);
+    await say(inOurs(UNKNOWN, 'OK sir payment aa gaya'));
+    a = [...repo._insights.values()].pop();
+    check('...not "OK" with no number: that stays their talk', a.audience !== 'bot' && a.needs_response === 'no', a);
+    await say(inOurs(UNKNOWN, 'PAY-UKU2 ka kya hua'));
+    a = [...repo._insights.values()].pop();
+    check('...nor a question about a number', a.audience !== 'bot', a);
+  }
+
   console.log('\n[3] captions and confirmations');
   {
     fresh();

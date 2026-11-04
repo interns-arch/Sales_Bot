@@ -232,4 +232,4 @@ async function link(r, row, thread) {
   return record(r, row, { decision: 'none', how: named.length > 1 ? 'names parts of several tasks' : 'no one task' }, thread);
 }
 
-module.exports = { assign, link, place, update, partsIn, nounIn, carIn };
+module.exports = { assign, link, place, update, partsIn, nounIn, carIn, OUR_REF };

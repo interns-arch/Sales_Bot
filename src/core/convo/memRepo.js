@@ -8,6 +8,7 @@ function create() {
   const links = new Map();
   let nextTask = 1;
   const memory = new Map();
+  const partSearches = [];
   const discussions = new Map();
   let nextFact = 1;
   const factKey = (f) => [f.customer_id, f.kind, f.key].join('|');
@@ -85,6 +86,20 @@ function create() {
       const v = JSON.parse(vector);
       return [...discussions.values()].filter((d) => d.customer_id === customerId).map((d) => ({ thread_id: d.thread_id, summary: d.summary, last_at: d.last_at, similarity: dot(v, JSON.parse(d.vector)) })).sort((a, b) => b.similarity - a.similarity).slice(0, limit);
     },
+    async insertPartSearch(s) {
+      if (partSearches.some((x) => x.msg_key === s.msg_key && x.asked === s.asked)) return;
+      partSearches.push({ id: partSearches.length + 1, ...copy(s), bot_shown: null, verdict: null, answered_at: null });
+    },
+    async openPartSearches(chatKey, since) {
+      return partSearches.filter((x) => x.chat_key === chatKey && x.verdict === null && x.at >= since).map(copy);
+    },
+    async settlePartSearch(s) {
+      const x = partSearches.find((p) => p.id === s.id && p.verdict === null);
+      if (x) Object.assign(x, { bot_shown: copy(s.shown), verdict: s.verdict, answered_at: s.at });
+    },
+    async partSearches(chatKey) {
+      return partSearches.filter((x) => x.chat_key === chatKey).map(copy);
+    },
     async openTasks(chatKey, limit = 30) {
       return latest([...tasks.values()].filter((t) => t.chat_key === chatKey && t.status === 'open')).slice(0, limit).map(copy);
     },
@@ -135,6 +150,7 @@ function create() {
     _insights: insights,
     _tasks: tasks,
     _memory: memory,
+    _partSearches: partSearches,
     _links: links,
   };
 }

@@ -334,7 +334,10 @@ async function store1(row) {
   await r.saveThread(apply(t, row));
   counts.stored++;
   if (row.dir === 'in' && intelligenceOn()) await judge(r, row, t, before);
-  else if (row.dir === 'out' && tasksOn()) await r.ensure().then(() => require('./tasks').link(r, row, t)).catch(taskFailed(row));
+  else if (row.dir === 'out' && tasksOn()) {
+    await r.ensure().then(() => require('./tasks').link(r, row, t)).catch(taskFailed(row));
+    await require('./partSearch').compare(r, row).catch(taskFailed(row));
+  }
 }
 
 // MODULE 3: which task it belongs to. Needs Module 2's judgement. Written down and read by nothing.
@@ -376,6 +379,8 @@ async function judge(r, row, thread, before) {
     const memory = require('./memory');
     const own = row.chat_type === 'group' && isOwnGroup(row.group_id);
     if (memory.enabled() && !own) await memory.learn(r, row, task).catch(taskFailed(row));
+    // MODULE 5: the same rules in every chat. A failure costs only this record.
+    await require('./partSearch').learn(r, row, final, task).catch(taskFailed(row));
   } catch (e) {
     counts.errors++;
     store.log('convo', `${row.chat_key}: not judged: ${String((e && e.message) || e).slice(0, 120)}`);

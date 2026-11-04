@@ -273,6 +273,10 @@ const config = {
     memory: String(process.env.CONVERSATION_MEMORY || '').toLowerCase() === 'shadow' ? 'shadow' : 'off',
     // Search by meaning: embeds summaries, which costs credit. Off unless asked for.
     memoryEmbed: String(process.env.CONVERSATION_MEMORY_EMBED || '').toLowerCase() === 'on',
+    // Module 5: what the part search rules would show. off | shadow. Needs Module 3.
+    partSearch: String(process.env.CONVERSATION_PART_SEARCH || '').toLowerCase() === 'shadow' ? 'shadow' : 'off',
+    // An exact number in stock: 'family' keeps its Maruti revisions beside it (founder, 2 Nov); 'only' shows it alone.
+    partExact: String(process.env.CONVERSATION_PART_EXACT || '').toLowerCase() === 'only' ? 'only' : 'family',
     // The model for the intents the rules leave open. Costs credit: off unless asked for.
     intelligenceModel: String(process.env.CONVERSATION_INTELLIGENCE_MODEL || '').toLowerCase() === 'on',
   },

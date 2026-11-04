@@ -38,6 +38,10 @@ async function main() {
   if ((await q("SELECT to_regclass('bot_customer_memory') AS t", []))[0].t) {
     show('Memory', await q(`SELECT kind, status, count(*)::int facts, count(DISTINCT customer_id)::int customers, sum(evidence_count)::int mentions FROM bot_customer_memory i WHERE i.last_at > now() - ($1 || ' hours')::interval GROUP BY 1,2 ORDER BY 1,2`));
   }
+  if ((await q("SELECT to_regclass('bot_part_searches') AS t", []))[0].t) {
+    show('Part search', await q(`SELECT search_case, COALESCE(verdict, 'no reply naming a part') verdict, count(*)::int n FROM bot_part_searches i WHERE i.at > now() - ($1 || ' hours')::interval GROUP BY 1,2 ORDER BY 1,3 DESC`));
+    show('Exact parts with other revisions', await q(`SELECT count(*)::int asked, count(*) FILTER (WHERE jsonb_array_length(result->'sameFamily') > 0)::int with_revisions FROM bot_part_searches i WHERE search_case = 'exact_in_stock' AND i.at > now() - ($1 || ' hours')::interval`));
+  }
   show('Captions read as a confirmation (must be 0)', await q(`SELECT count(*)::int n ${JOIN} WHERE ${since} AND m.is_caption AND i.confirmation IN ('yes','no')`));
   await c.query('ROLLBACK');
   await c.end();

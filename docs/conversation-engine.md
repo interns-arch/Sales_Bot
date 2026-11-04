@@ -30,7 +30,7 @@ The bot is Node.js. The modules are built in Node, on what is already there.
 | 9 SO and invoice | `core/customerDocs`, `core/orderUpdates`, `whapi.replyTo` | Whapi quotes only for 10 minutes today; Cloud API replies do not quote yet |
 | 10 Regression | `scripts/smoke.js` and the 12-group report | |
 
-Module 5 Case A says show only the exact part. The bot's Maruti twin rule (`core/partFamily`, founder, 2 Nov) shows every revision of a number. One has to give way; to decide before Module 5.
+Module 5 Case A says show only the exact part. The bot's Maruti twin rule (`core/partFamily`, founder, 2 Nov) shows every revision of a number. One has to give way. Module 5 keeps the 2 Nov rule by default (`CONVERSATION_PART_EXACT=family`) and records how often it matters, until the founder decides.
 
 ## Module 1
 
@@ -71,3 +71,17 @@ A task's stage is what we said (`draft_said`, `punched_said`), not what the port
 - `migrations/014_customer_memory.sql`, with its `.down.sql`: two new tables, read by nothing in the bot.
 
 Only a verified account is remembered, never a similar name. Search by meaning stays inside one customer, and with no vector it finds nothing.
+
+## Module 5
+
+`CONVERSATION_PART_SEARCH=off` (default) or `shadow`. Needs Module 3. `CONVERSATION_PART_EXACT=family` (default) or `only`.
+
+- `core/convo/partSearch.js`: for each part asked, what the rules would show, in `bot_part_searches`, and how the bot's next reply naming a part compares (`verdict`). Migration 015.
+- Uses only the portal's `GET /search`, one at a time, 10 seconds at most. It never calls the price check, which adds a row to the portal's enquiry log on every call. Tried live on 4 Nov: the log did not change.
+- From that search: a row with no stock is out of stock; no row is a number that does not exist; an error is `unverified`, never "not found".
+- The search is sorted by stock, so it reads 200 rows: the exact row can sit behind others.
+- An alternative is another Maruti revision (`core/partFamily`). The same name on the same car is `related`, with `fitClaimed: false`. The catalogue holds no compatibility data, so nothing more can be claimed.
+- Its price is not the customer's, so a proposed reply carries none. Before going live, prices must come from the price check at the moment of the answer.
+- Web and vector search cost credit, so shadow names them as the next step and does not run them.
+
+Test: `npm run test:part-search`. Report: `scripts/conv-report.js`.

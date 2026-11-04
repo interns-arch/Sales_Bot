@@ -11,11 +11,18 @@ const num = (v) => (v == null ? null : Number(v));
 const threadOf = (r) => (r ? { ...r, id: Number(r.id), customer_id: num(r.customer_id), started_at: new Date(r.started_at).getTime(), last_at: new Date(r.last_at).getTime() } : null);
 const taskOf = (r) => (r ? { ...r, id: Number(r.id), thread_id: num(r.thread_id), customer_id: num(r.customer_id), created_at: new Date(r.created_at).getTime(), last_at: new Date(r.last_at).getTime() } : null);
 const factOf = (r) => (r ? { ...r, id: Number(r.id), customer_id: num(r.customer_id), first_at: new Date(r.first_at).getTime(), last_at: new Date(r.last_at).getTime(), corrected_at: r.corrected_at ? new Date(r.corrected_at).getTime() : null } : null);
+const partSearchOf = (r) => ({ ...r, id: Number(r.id), customer_id: num(r.customer_id), at: new Date(r.at).getTime(), answered_at: r.answered_at ? new Date(r.answered_at).getTime() : null });
 const messageOf = (r) => (r ? { ...r, customer_id: num(r.customer_id), thread_id: num(r.thread_id), at: new Date(r.at).getTime() } : null);
 
 function create(query) {
   let ready = false;
   let memoryReady = false;
+  let partSearchReady = false;
+  const ensurePartSearch = async () => {
+    if (partSearchReady) return true;
+    partSearchReady = Boolean(await query(fs.readFileSync(path.join(__dirname, '../../../migrations/015_part_search.sql'), 'utf8'), undefined, null));
+    return partSearchReady;
+  };
   // On its own: a database without pgvector must not cost the modules before it.
   const ensureMemory = async () => {
     if (memoryReady) return true;
@@ -145,6 +152,28 @@ function create(query) {
         null,
       );
       return rows(res).map((x) => ({ ...x, thread_id: Number(x.thread_id), last_at: new Date(x.last_at).getTime(), similarity: Number(x.similarity) }));
+    },
+    async insertPartSearch(s) {
+      if (!(await ensurePartSearch())) return;
+      await query(
+        `INSERT INTO bot_part_searches (msg_key, chat_key, customer_id, at, sender, asked, search_case, result, proposed, exact_policy)
+         VALUES ($1,$2,$3,to_timestamp($4 / 1000.0),$5,$6,$7,$8,$9,$10) ON CONFLICT (msg_key, asked) DO NOTHING`,
+        [s.msg_key, s.chat_key, s.customer_id, s.at, s.sender, s.asked, s.search_case, JSON.stringify(s.result || {}), s.proposed, s.exact_policy],
+        null,
+      );
+    },
+    async openPartSearches(chatKey, since) {
+      if (!(await ensurePartSearch())) return [];
+      const res = await query('SELECT * FROM bot_part_searches WHERE chat_key = $1 AND verdict IS NULL AND at >= to_timestamp($2 / 1000.0) ORDER BY at DESC LIMIT 20', [chatKey, since], null);
+      return rows(res).map(partSearchOf);
+    },
+    async settlePartSearch(s) {
+      await query('UPDATE bot_part_searches SET bot_shown = $2, verdict = $3, answered_at = to_timestamp($4 / 1000.0) WHERE id = $1 AND verdict IS NULL', [s.id, JSON.stringify(s.shown), s.verdict, s.at], null);
+    },
+    async partSearches(chatKey) {
+      if (!(await ensurePartSearch())) return [];
+      const res = await query('SELECT * FROM bot_part_searches WHERE chat_key = $1 ORDER BY at DESC LIMIT 50', [chatKey], null);
+      return rows(res).map(partSearchOf);
     },
     async openTasks(chatKey, limit = 30) {
       const res = await query("SELECT * FROM bot_conv_tasks WHERE chat_key = $1 AND status = 'open' ORDER BY last_at DESC, id DESC LIMIT $2", [chatKey, limit], null);

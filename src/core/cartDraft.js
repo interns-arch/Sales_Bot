@@ -108,7 +108,9 @@ async function send(bot, chatId, order, { customer, by } = {}) {
     if (tr && typeof tr.sendDocument === 'function') {
       const who = String((customer && customer.name) || pc.name || '').replace(/[\\/:*?"<>|]+/g, ' ').trim();
       const title = `Draft SO - ${who}${again ? ' (naya)' : ''}`;
-      await tr.sendDocument(chatId, buf, title + '.pdf', 'application/pdf', title);
+      // The question goes ON the PDF: a restart cannot leave one without the other
+      // (4 Nov, live, ORD-1661: the PDF went, the question never did).
+      await tr.sendDocument(chatId, buf, title + '.pdf', 'application/pdf', `${title}\n\n${TEXT.draft(again)}`);
       sent = true;
     }
   } catch (e) {
@@ -214,6 +216,8 @@ const TEXT = {
     again
       ? '📝 Naya draft SO — abhi punch nahi hua. Sahi hai? (haan / nahi)'
       : '📝 Draft SO bhej diya — abhi order punch nahi hua.\nCheck kar lijiye. Sahi hai? (haan / nahi)',
+  // Said after the PDF, whose caption already asks.
+  draftAbove: 'Draft SO upar bheja hai 👆',
   whatToChange: 'Theek hai — kya badalna hai?\n(jaise: "2 hata do", "16 inch 20 pcs", ya naya part number)',
   changeOrCancel: 'Aur kuch badalna hai, ya poora cart cancel kar dun?\n(badlo / cancel)',
   empty: 'Is cart mein abhi koi part stock mein confirm nahi hai, isliye draft SO nahi bana. Stock check ho jaane ke baad "cart dikhao" bolein, phir order karein.',

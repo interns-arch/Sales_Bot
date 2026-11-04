@@ -439,7 +439,7 @@ async function main() {
   markAsked('sim-' + REV);
   customer.transport.outbox.length = 0;
   await dm(customer, REV, 'yes');
-  check('the yes brings the draft SO of the cart, nothing punched', /Draft SO bhej diya/.test(sent(customer)) && !!orders.findDraft('sim-' + REV), sent(customer));
+  check('the yes brings the draft SO of the cart, nothing punched', /Draft SO bhej diya|Draft SO upar bheja/.test(sent(customer)) && !!orders.findDraft('sim-' + REV), sent(customer));
   check('...as the bot draft PDF', docs6.length === 1 && /^Draft SO /.test(docs6[0]), docs6.join());
   customer.transport.outbox.length = 0;
   await dm(customer, REV, 'nahi');
@@ -3223,7 +3223,7 @@ async function main() {
   // the yes brings it, the haan punches and confirms, the confirmed SO follows.
   require('../src/core/cartDraft')._testSkip = false;
   const draft21 = await say21(SALES21, 'haan');
-  check('the yes brings the DRAFT SO document first, nothing punched', docs21.length === 1 && /^Draft SO /.test(docs21[0].name) && /Kalra Motors/.test(docs21[0].name) && /Sahi hai/.test(draft21), draft21);
+  check('the yes brings the DRAFT SO document first, nothing punched', docs21.length === 1 && /^Draft SO /.test(docs21[0].name) && /Kalra Motors/.test(docs21[0].name) && /Draft SO upar bheja/.test(draft21), draft21);
   const punch21a = await say21(SALES21, 'haan');
   check('punching on: the SO is punched for the customer picked', /punch/i.test(punch21a) && /Kalra Motors/.test(punch21a));
   check('...in the salesman message, not the customer one with its cross-sell', !/Ye bhi lag sakta|You may also need/i.test(punch21a));
@@ -3812,6 +3812,32 @@ async function main() {
   seen34.done('customer', 'wamid.P0-1');
   check('once handled it is on disk', Boolean(store.load().seenMessages['customer:wamid.P0-1']));
   check('...and a later copy is dropped', seen34.begin('customer', 'wamid.P0-1') === false);
+
+  // 4 Nov, live, ORD-1661: a deploy cut off "hnn" just after the draft SO went; the relay
+  // offered it again 32 seconds later, and it punched the order.
+  {
+    const { CloudTransport: CT34 } = require('../src/wa/cloudTransport');
+    const ct34 = new CT34('customer', 'test');
+    const said34 = [];
+    let ran34 = 0;
+    ct34.sendText = async (c, x) => { said34.push([c, x]); return 'id'; };
+    ct34.handlers = [async () => { ran34++; return true; }];
+    const hook34 = (id, extra = {}) => ({ entry: [{ changes: [{ value: { contacts: [{ wa_id: '919000000034', profile: { name: 'T' } }], messages: [{ id, from: '919000000034', timestamp: '1', type: 'text', text: { body: 'hnn' }, ...extra }] } }] }] });
+    check('a message begun is on record as begun', seen34.claim('customer', 'wamid.CUT1') === 'new' && Boolean(store.load().startedMessages['customer:wamid.CUT1']));
+    seen34._restart();
+    await ct34.handleWebhook(hook34('wamid.CUT1'));
+    check('after a restart the same message is not run again', ran34 === 0, String(ran34));
+    check('...they are asked to send it again, with its words', said34.length === 1 && said34[0][0] === '919000000034@cloud' && /"hnn"/.test(said34[0][1]) && /dobara|send it again/.test(said34[0][1]) && !/restart|server|deploy/i.test(said34[0][1]), JSON.stringify(said34));
+    await ct34.handleWebhook(hook34('wamid.CUT1'));
+    check('...once only: another copy says nothing and runs nothing', ran34 === 0 && said34.length === 1 && !store.load().startedMessages['customer:wamid.CUT1'], JSON.stringify(said34));
+    await ct34.handleWebhook(hook34('wamid.CUT2'));
+    check('a new message runs as ever, and leaves nothing marked begun', ran34 === 1 && !store.load().startedMessages['customer:wamid.CUT2'] && Boolean(store.load().seenMessages['customer:wamid.CUT2']));
+    seen34.claim('customer', 'wamid.CUT3');
+    seen34._restart();
+    said34.length = 0;
+    await ct34.handleWebhook(hook34('wamid.CUT3', { group_id: 'G1' }));
+    check('in a group, a cut-off message is not run and nobody is messaged', ran34 === 1 && said34.length === 0, JSON.stringify(said34));
+  }
 
   console.log('\n[34b] the relay lends messages until they are acknowledged');
   process.env.RELAY_LEASE_MS = '60';
@@ -11608,20 +11634,22 @@ async function main() {
       check('add_to_order puts it in the cart, priced for that customer', d136 && d136.lines.length === 1 && d136.lines[0].qty === 16 && d136.portalCustomer && Number(d136.portalCustomer.buyerId) === 1361, JSON.stringify(a).slice(0, 200));
       let docs136 = 0;
       const sdWas136 = customer.transport.sendDocument;
-      customer.transport.sendDocument = async () => { docs136++; return 'doc'; };
+      let caption136 = '';
+      customer.transport.sendDocument = async (c, b, n, m, cap) => { docs136++; caption136 = cap || ''; return 'doc'; };
       const confSoWas136 = portal.confirmSO;
       let confSo136 = [];
       portal.confirmSO = async (id) => { confSo136.push(id); return { ok: true }; };
       require('../src/core/cartDraft')._testSkip = false;
       const dr = await call(byName('place_order'), {});
-      check('place_order first sends the draft SO PDF — nothing punched', dr.placed === false && dr.draftSent === true && docs136 === 1 && d136.status !== 'confirmed' && String(dr.formSays).includes('Sahi hai? (haan / nahi)'), JSON.stringify(dr));
+      check('place_order first sends the draft SO PDF — nothing punched', dr.placed === false && dr.draftSent === true && docs136 === 1 && d136.status !== 'confirmed' && /Draft SO upar bheja/.test(dr.formSays), JSON.stringify(dr));
+      check('...the question goes ON the PDF, so a restart cannot part them', caption136.includes('Sahi hai? (haan / nahi)') && !/Sahi hai/.test(dr.formSays), caption136);
       const n1 = await call(byName('place_order'), { answer: 'no' });
       check('...the first nahi asks what to change', n1.placed === false && /kya badalna hai/.test(n1.formSays), JSON.stringify(n1));
       const n2 = await call(byName('place_order'), { answer: 'no' });
       check('...a second nahi offers badlo / cancel', String(n2.formSays).includes('badlo / cancel'), JSON.stringify(n2));
       d136.lines[0].qty = 15;
       const blind = await call(byName('place_order'), { answer: 'yes' });
-      check('...haan to a cart changed since the draft sends a new draft, punches nothing', blind.placed === false && docs136 === 2 && /Naya draft/.test(blind.formSays), JSON.stringify(blind));
+      check('...haan to a cart changed since the draft sends a new draft, punches nothing', blind.placed === false && docs136 === 2 && /Naya draft/.test(caption136), JSON.stringify(blind));
       d136.lines[0].qty = 16;
       await call(byName('place_order'), {});
       const p = await call(byName('place_order'), { answer: 'yes' });

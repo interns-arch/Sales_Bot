@@ -512,6 +512,21 @@ class CloudTransport {
     }
   }
 
+  // A message a restart stopped half way: in a chat, they are asked to send it again.
+  async _cutOff(msg) {
+    if (msg.group_id || msg.group || (msg.context && msg.context.group_id)) return;
+    const chatId = store.normPhone(msg.from) + '@cloud';
+    const words = msg.text && msg.text.body ? String(msg.text.body).replace(/\s+/g, ' ').trim().slice(0, 60) : '';
+    const t = require('../core/lang').for(chatId);
+    await this.sendText(
+      chatId,
+      t(
+        `Your message${words ? ` "${words}"` : ''} stopped half way on our side. Please check the last message from us and send it again.`,
+        `Aapka message${words ? ` "${words}"` : ''} hamari taraf beech mein ruk gaya tha. Hamara pichhla message dekh kar kripya dobara bhej dijiye.`,
+      ),
+    );
+  }
+
   async handleWebhook(body) {
     this.state = 'connected (webhook live)';
     for (const entry of body.entry || []) {
@@ -576,10 +591,11 @@ class CloudTransport {
           // The same message, twice. Meta retries a webhook it believes was
           // not acknowledged, so this is not a rare case - and a repeat used
           // to double the cart, or punch the order again (core/seen).
-          // Claimed now, recorded as seen only once it has been handled (the
-          // finally below): a restart half way through must not turn the
-          // relay's second offer into a "duplicate".
-          if (!seen.begin(this.botKey, msg.id)) continue;
+          // One a restart cut off is not run again: it may be a "haan" whose work is
+          // half done (core/seen). They are asked to send it again.
+          const claimed = seen.claim(this.botKey, msg.id);
+          if (claimed === 'cut') await this._cutOff(msg).catch(() => {});
+          if (claimed !== 'new') continue;
           try {
             // GROUP DETECTION. The exact field Meta uses for inbound group
             // messages is not documented in what we have, so check every

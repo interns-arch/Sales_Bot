@@ -65,4 +65,7 @@ function forget(phone) {
   cache.delete(store.normPhone(phone));
 }
 
-module.exports = { resolve, forget };
+// What is already known of this number: never a portal call.
+const known = (phone) => cached(store.normPhone(phone)) || null;
+
+module.exports = { resolve, forget, known };

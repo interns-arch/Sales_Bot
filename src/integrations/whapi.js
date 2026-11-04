@@ -284,7 +284,7 @@ function othersOf(body, handled) {
             : kind === 'text' ? (type ? `[${type}]` : '')
               : caption || (type === 'video' ? '[video]' : type === 'sticker' ? '[sticker]' : '');
     if (!text && kind === 'text') continue;
-    out.push({ group, dir: m.from_me ? 'out' : 'in', kind, text, sender: String(m.from || ''), senderName: String(m.from_name || ''), id: m.id || null });
+    out.push({ group, dir: m.from_me ? 'out' : 'in', kind, type, text, sender: String(m.from || ''), senderName: String(m.from_name || ''), id: m.id || null });
   }
   return out;
 }
@@ -406,4 +406,4 @@ async function sendDirect(phone, text) {
 // A group named in WHAPI_GROUP_ID (the test groups): answered in full, as before.
 const listed = (group) => settings().groups.includes(String(group || '').replace(/\D/g, ''));
 
-module.exports = { onRefused, enabled, answers, listed, keyOk, groupOf, postToGroup, reply, fetchMedia, messagesOf, othersOf, start, ensureBaseline, createGroup, inviteLink, sendDirect, sendFile, sendButtons, groupName, replyTo, _settings: settings };
+module.exports = { quotedFor, onRefused, enabled, answers, listed, keyOk, groupOf, postToGroup, reply, fetchMedia, messagesOf, othersOf, start, ensureBaseline, createGroup, inviteLink, sendDirect, sendFile, sendButtons, groupName, replyTo, _settings: settings };

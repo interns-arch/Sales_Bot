@@ -257,9 +257,19 @@ function kindOf(m) {
   return 'text';
 }
 
+// The conversation engine (core/convo) hears every message too. Never in the log's way.
+function toEngine(fn) {
+  try {
+    fn(require('./convo/engine'));
+  } catch (_) {
+    /* the log is what matters here */
+  }
+}
+
 // A message the bot received.
 function incoming(bot, m) {
   if (!m) return;
+  toEngine((engine) => engine.incoming(m));
   write({
     at: new Date().toISOString(),
     bot,
@@ -314,6 +324,11 @@ function keepMedia(m, label) {
 // A message the bot sent. `to` is a chat id or a number, as the transports use.
 // `extra.admin`: typed by a person at the shop during a human takeover (core/takeover).
 function outgoing(bot, to, text, kind, wamid, media, extra) {
+  toEngine((engine) => {
+    const whapi = require('../integrations/whapi');
+    const g = whapi.groupOf(to);
+    engine.outgoing({ to, text, kind, wamid, admin: extra && extra.admin, notDelivered: extra && extra.notDelivered, quotedId: g ? whapi.quotedFor(g) : null });
+  });
   write({
     at: new Date().toISOString(),
     bot,
@@ -341,9 +356,10 @@ function outgoing(bot, to, text, kind, wamid, media, extra) {
 // collection group, a new group's greeting). Same chat as the bot's own
 // messages in that group ("wag-<id>@whapi").
 const groupIds = new Set(); // Whapi sends some messages twice: logged once
-function groupMessage({ group, dir = 'in', kind = 'text', text = '', sender = '', senderName = '', id, admin } = {}) {
+function groupMessage({ group, dir = 'in', kind = 'text', type, text = '', sender = '', senderName = '', id, admin } = {}) {
   const g = digits(group);
   if (!g) return;
+  toEngine((engine) => engine.groupMessage({ group: g, dir, kind, type, text, sender, senderName, id, admin }));
   if (id) {
     if (groupIds.has(String(id))) return;
     groupIds.add(String(id));

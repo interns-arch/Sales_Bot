@@ -260,6 +260,13 @@ const config = {
     burstMaxMs: parseInt(process.env.WEBHOOK_BURST_MAX_MS || '6000', 10),
   },
 
+  // THE GLOBAL CONVERSATION ENGINE (core/convo; founder, 3 Nov). off | shadow | on. It only
+  // stores messages for now; nothing the bot says or does reads it.
+  conversationEngine: {
+    mode: ['shadow', 'on'].includes(String(process.env.CONVERSATION_ENGINE || '').toLowerCase()) ? String(process.env.CONVERSATION_ENGINE).toLowerCase() : 'off',
+    idleHours: Number(process.env.CONVERSATION_IDLE_HOURS) > 0 ? Number(process.env.CONVERSATION_IDLE_HOURS) : 12,
+  },
+
   // THE PYTHON PORT, IN SHADOW (founder, 25 Oct: "user msg is send to both code
   // and send to customer by JS code for now"). BOT_MIGRATION_MODE:
   //   js_only (default) - nothing leaves this bot

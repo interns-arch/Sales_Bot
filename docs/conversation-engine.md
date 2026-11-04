@@ -1,0 +1,44 @@
+# Global Conversation Engine: audit and Module 1
+
+The bot is Node.js. The modules are built in Node, on what is already there.
+
+## What already exists
+
+| Need | Already in the bot | Gap Module 1 fills |
+|---|---|---|
+| Capture every message | `core/chatLog`, called from `wa/transport` (both directions) and `integrations/whapi` `othersOf` (voice, video and the rest). Written to `chats.jsonl` and `bot_chat_messages` | No customer, quoted message or conversation; a video logged as "file" |
+| 1:1 or group | `whapiGroup`, `sensibotGroup`, `isGroup`, the `wag-` and `sbg-` chat ids | One key for a group, whichever path it came by |
+| Duplicates | `core/seen` (24 hours, handling only), `chatLog.groupIds` | Stored once, for good, by a unique key |
+| Quoted message | `m.contextId`, `quotable` (last 40 per chat, in memory), `whapi.quotedFor` | Kept permanently, both directions |
+| Short-term memory | `core/conversation` (20 turns, summary, 3 days), `core/groupContext` (15 lines, 24 hours), LangGraph checkpoints | Conversations inside a group; anything older than days |
+| Who a customer is | `groupCustomer.get`, `customers.resolve`, `salesOrder.activeCustomer`, `pocBook` | Stored on each message |
+| Staff or customer | `groupCustomer.isStaffNumber`, `staffDirectory`, `salesAgents` | Module 2 reads the full role; Module 1 keeps staff or customer |
+| Shadow running | `pipeline/shadow` (model beside the bot, to a file), `wa/pyMirror` | Own flag, own tables |
+| Takeover, orders, loss, documents | `core/takeover`, `core/orders`, `core/lossPortal`, `core/customerDocs`, `core/orderUpdates` | Later modules build on these |
+
+## How the modules map onto this
+
+| Module | Builds on | Note from the audit |
+|---|---|---|
+| 2 Message Intelligence | `is_caption`, `quoted_id`, `mentions`, `customerForBot`, `forBot`, `replyReader` | Caption rule is already live for the advance order questions (`captionOnly`) |
+| 3 Context and tasks | `core/convo`, `offeredParts`, `partOptions`, carts | Conversations here are by person and quote. Tasks are finer |
+| 4 Customer memory | `core/behavior`, `bot_customer_events`, `kb/embeddings`, pgvector | Key memory on `customer_id` |
+| 5 Part search | `partHunt`, `partFamily`, `availability`, `partOptions` | Conflicts with today's rule: see below |
+| 6 Handover | `core/takeover`, group checks | Already holds and resumes; needs staff replies in context |
+| 7 Order tracking | `core/orderMap`, `customerLookup`, portal `order()` | |
+| 8 Loss billing | `core/lossPortal`, `core/lossBilling`, `core/advanceNo` | **Changes a founder rule:** on 10 Oct loss billing went straight to the portal, with Prateek Sir only informed. Module 8 puts his approval first |
+| 9 SO and invoice | `core/customerDocs`, `core/orderUpdates`, `whapi.replyTo` | Whapi quotes only for 10 minutes today; Cloud API replies do not quote yet |
+| 10 Regression | `scripts/smoke.js` and the 12-group report | |
+
+Module 5 Case A says show only the exact part. The bot's Maruti twin rule (`core/partFamily`, founder, 2 Nov) shows every revision of a number. One has to give way; to decide before Module 5.
+
+## Module 1
+
+`CONVERSATION_ENGINE=off` (default), `shadow` or `on`. `CONVERSATION_IDLE_HOURS` (default 12).
+
+- `core/convo/engine.js`: reads each message, stores it, places it in a conversation, keeps the summary, parts and what is unanswered. Read back with `context()` and `resume()`.
+- `core/convo/pgRepo.js`: the store. `core/convo/memRepo.js`: the same in memory, for tests.
+- `migrations/011_conversation_engine.sql`, with its `.down.sql`: two new tables, nothing existing touched.
+- `core/chatLog` hands every message over, inside a `try`, and work runs later on a queue per chat.
+
+Which conversation, by rule and in this order: what it quotes; in a 1:1 chat, the current one for that customer; in a group, that person's own; our staff with no quote go to whoever is waiting, else their own, else what was active in the last 30 minutes. A new one starts after the idle hours or on a bare "hi". Old ones are not closed.

@@ -56,7 +56,7 @@ function fromRows(rows) {
     if (g.agent) mapped++;
     // Where it is, for the best-agent suggestion (core/agentAssign).
     const pin = (String(r.address || '').match(/\b([1-9]\d{5})\b/) || [])[1] || null;
-    const e = { id: r.id, name: r.name || null, phone: r.mobile || r.phone || null, odoo: r.odoo_partner_id || null, ...g, pin, city: r.city || null, state: r.state_name || null };
+    const e = { id: r.id, name: r.name || null, phone: r.mobile || r.phone || null, odoo: r.odoo_partner_id || null, ...g, pin, city: r.city || null, state: r.state_name || null, addr: r.address || null, gst: r.gst_no || null };
     byAccount[r.id] = e;
     if (r.odoo_partner_id) byPartner[r.odoo_partner_id] = e;
   }

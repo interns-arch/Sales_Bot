@@ -31,17 +31,23 @@ const changeCollectionDays = tool(
       const q = String(customer || '').trim();
       if (!q) return JSON.stringify({ sent: false, error: 'which customer? give their name, phone or GST number' });
       let rows = [];
+      let guessed = false;
       try {
         const digits = q.replace(/\D/g, '');
         if (digits.length >= 10 && digits.length <= 12) rows = await salesOrder.findByKey({ phone: '91' + digits.slice(-10) });
         else if (/^\d{2}[A-Z]{5}\d{4}[A-Z][0-9A-Z]Z[0-9A-Z]$/i.test(q)) rows = await salesOrder.findByKey({ gst: q.toUpperCase() });
-        else rows = (await salesOrder.findCustomers(q)).top || [];
+        else {
+          // A misspelt name is never acted on: the agent says which one (core/customerMatch).
+          const r = await require('../../core/customerMatch').find(q, { phone: cfg && cfg.configurable && cfg.configurable.phone });
+          rows = r.top || [];
+          guessed = !r.exact;
+        }
       } catch (e) {
         return JSON.stringify({ sent: false, error: 'the customer list could not be read just now — try again in a minute' });
       }
       rows = (rows || []).slice(0, 8);
       if (!rows.length) return JSON.stringify({ sent: false, error: 'no account matches "' + q + '" — ask for another spelling, the phone or the GST number' });
-      if (rows.length > 1) {
+      if (rows.length > 1 || guessed) {
         return JSON.stringify({ sent: false, choose: rows.map((r) => ({ accountId: r.id, name: r.name, phone: r.mobile || r.phone || null })), note: 'several accounts match: show them numbered, ask which one, then call again with its accountId' });
       }
       acc = rows[0];

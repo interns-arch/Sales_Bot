@@ -920,11 +920,12 @@ const coreWords = (s) => {
 };
 async function findCustomersFuzzy(phrase, seen0 = []) {
   const typed = coreWords(phrase).filter((w) => w.length >= 3);
-  if (!typed.length || typed.join('').length < 4) return { total: 0, top: [] };
+  if (!typed.length) return { total: 0, top: [] };
   const portal = require('../integrations/dealerPortal');
   const first = typed[0];
   const queries = [];
-  const ask = (q) => { if (q && q.length >= 4 && !queries.includes(q)) queries.push(q); };
+  // A short name is asked whole: "Max" of "Max automobiles" (4 Nov, live, Mukesh Bhagat).
+  const ask = (q) => { if (q && (q.length >= 4 || q === first) && !queries.includes(q)) queries.push(q); };
   // The first letters of the first word ("guru" for "gurukripa" and for
   // "guru kripa"), and the first word with one letter taken out: "kalara" ->
   // ... "kalra" -> Kalra Motors. Never a two-letter prefix.
@@ -2759,6 +2760,9 @@ function askToOpen(m, what, key, t) {
 }
 
 module.exports = {
+  _words: words,
+  _editDistance: editDistance,
+  _isGenericWord: isGenericWord,
   activate,
   orderAsked,
   customerCard,

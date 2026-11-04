@@ -35,6 +35,7 @@
     "test:memory": "node scripts/test-customer-memory.js",
     "test:part-search": "node scripts/test-part-search.js",
     "test:handover": "node scripts/test-handover.js",
+    "test:doc-links": "node scripts/test-doc-links.js",
     "test:loss": "node scripts/test-loss-approval.js",
     "test:order-privacy": "node scripts/test-order-privacy.js",
     "test:order-status": "node scripts/test-order-status.js",

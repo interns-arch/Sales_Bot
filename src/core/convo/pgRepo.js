@@ -15,6 +15,7 @@ const partSearchOf = (r) => ({ ...r, id: Number(r.id), customer_id: num(r.custom
 const handoverOf = (r) => (r ? { ...r, thread_id: num(r.thread_id), since: r.since ? new Date(r.since).getTime() : null, last_at: r.last_at ? new Date(r.last_at).getTime() : null } : null);
 const orderCheckOf = (r) => ({ ...r, id: Number(r.id), customer_id: num(r.customer_id), at: new Date(r.at).getTime(), answered_at: r.answered_at ? new Date(r.answered_at).getTime() : null });
 const lossCaseOf = (r) => (r ? { ...r } : null);
+const docLinkOf = (r) => ({ ...r, id: Number(r.id), at: new Date(r.at).getTime() });
 const messageOf = (r) => (r ? { ...r, customer_id: num(r.customer_id), thread_id: num(r.thread_id), at: new Date(r.at).getTime() } : null);
 
 function create(query) {
@@ -24,6 +25,12 @@ function create(query) {
   let handoverReady = false;
   let orderChecksReady = false;
   let lossReady = false;
+  let docLinksReady = false;
+  const ensureDocLinks = async () => {
+    if (docLinksReady) return true;
+    docLinksReady = Boolean(await query(fs.readFileSync(path.join(__dirname, '../../../migrations/019_doc_links.sql'), 'utf8'), undefined, null));
+    return docLinksReady;
+  };
   const ensureLoss = async () => {
     if (lossReady) return true;
     lossReady = Boolean(await query(fs.readFileSync(path.join(__dirname, '../../../migrations/018_loss_approvals.sql'), 'utf8'), undefined, null));
@@ -266,6 +273,26 @@ function create(query) {
         [e.dedupe_key, e.order_id || null, e.chat_key || null, e.at, e.event, e.actor || null, JSON.stringify(e.detail || {})],
         null,
       );
+    },
+    async insertDocLink(d) {
+      if (!(await ensureDocLinks())) return null;
+      await query(
+        `INSERT INTO bot_doc_links (msg_key, chat_key, message_id, doc_type, order_id, so_name, invoice_no, delivery, at, verdict, plan)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,to_timestamp($9 / 1000.0),$10,$11) ON CONFLICT (msg_key) DO NOTHING`,
+        [d.msg_key, d.chat_key, d.message_id, d.doc_type, d.order_id, d.so_name, d.invoice_no, d.delivery, d.at, d.verdict, d.plan ? JSON.stringify(d.plan) : null],
+        null,
+      );
+      return d;
+    },
+    async docLinksFor(chatKey) {
+      if (!(await ensureDocLinks())) return [];
+      const res = await query('SELECT * FROM bot_doc_links WHERE chat_key = $1 ORDER BY at DESC LIMIT 300', [chatKey], null);
+      return rows(res).map(docLinkOf);
+    },
+    async docElsewhere(orderId, chatKey) {
+      if (!(await ensureDocLinks())) return false;
+      const res = await query("SELECT 1 FROM bot_doc_links WHERE order_id = $1 AND chat_key <> $2 AND doc_type <> 'bill' LIMIT 1", [orderId, chatKey], null);
+      return rows(res).length > 0;
     },
     async openTasks(chatKey, limit = 30) {
       const res = await query("SELECT * FROM bot_conv_tasks WHERE chat_key = $1 AND status = 'open' ORDER BY last_at DESC, id DESC LIMIT $2", [chatKey, limit], null);

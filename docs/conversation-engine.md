@@ -122,3 +122,13 @@ Test: `npm run test:order-status`. Report: `scripts/conv-report.js`.
 - The WhatsApp fallback approval (`approvalKind: 'loss'`) is not observed.
 
 Test: `npm run test:loss`. Report: `scripts/conv-report.js`.
+
+## Module 9
+
+`CONVERSATION_DOC_LINKS=off` (default) or `shadow`. Migration 019.
+
+- `core/convo/docLinks.js`: each SO, advance order and bill PDF the bot sent, with its message id, chat and delivery, read from what already reaches the engine. No live send changes.
+- A bill matches only by the order number in the bot's own file name, in the same chat; a split order's bill finds its parent from the portal. Otherwise it gets the fallback, which names the order.
+- Going live needs: `cloudTransport.sendDocument` to take a reply id, Whapi's `quoted` past its 10 minutes, and a real test of how old a message each will quote.
+
+Test: `npm run test:doc-links`. Report: `scripts/conv-report.js`.

@@ -337,6 +337,7 @@ async function store1(row) {
   if (row.dir === 'out') await observeHandover(r, row, null, t);
   if (row.dir === 'out') await require('./orderStatus').onOutgoing(r, row).catch(orderFailed(row));
   if (row.dir === 'out') await require('./lossApproval').audit(r, row, { ours: isOursChat(row) }).catch(orderFailed(row));
+  if (row.dir === 'out') await require('./docLinks').onOutgoing(r, row).catch(orderFailed(row));
   if (row.dir === 'in' && intelligenceOn()) await judge(r, row, t, before);
   else if (row.dir === 'out' && tasksOn()) {
     await r.ensure().then(() => require('./tasks').link(r, row, t)).catch(taskFailed(row));

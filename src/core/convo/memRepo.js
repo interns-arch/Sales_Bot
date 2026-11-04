@@ -11,6 +11,7 @@ function create() {
   const partSearches = [];
   const handover = new Map();
   const orderChecks = [];
+  const docLinks = [];
   const lossCases = new Map();
   const lossEvents = [];
   const handoverEvents = [];
@@ -138,6 +139,16 @@ function create() {
     async insertLossEvent(e) {
       if (!lossEvents.some((x) => x.dedupe_key === e.dedupe_key)) lossEvents.push(copy(e));
     },
+    async insertDocLink(d) {
+      if (!docLinks.some((x) => x.msg_key === d.msg_key)) docLinks.push(copy(d));
+      return d;
+    },
+    async docLinksFor(chatKey) {
+      return docLinks.filter((x) => x.chat_key === chatKey).map(copy);
+    },
+    async docElsewhere(orderId, chatKey) {
+      return docLinks.some((x) => x.order_id === orderId && x.chat_key !== chatKey && x.doc_type !== 'bill');
+    },
     async openTasks(chatKey, limit = 30) {
       return latest([...tasks.values()].filter((t) => t.chat_key === chatKey && t.status === 'open')).slice(0, limit).map(copy);
     },
@@ -192,6 +203,7 @@ function create() {
     _handover: handover,
     _orderChecks: orderChecks,
     _lossCases: lossCases,
+    _docLinks: docLinks,
     _lossEvents: lossEvents,
     _handoverEvents: handoverEvents,
     _links: links,

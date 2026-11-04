@@ -55,6 +55,10 @@ async function main() {
     show('Loss billing, what really happened', await q(`SELECT event, count(*)::int n FROM bot_loss_events i WHERE i.at > now() - ($1 || ' hours')::interval GROUP BY 1 ORDER BY 2 DESC`));
     show('Loss words in a customer chat (must be 0)', await q(`SELECT count(*)::int n FROM bot_loss_events i WHERE event = 'disclosure' AND i.at > now() - ($1 || ' hours')::interval`));
   }
+  if ((await q("SELECT to_regclass('bot_doc_links') AS t", []))[0].t) {
+    show('SO and bill PDFs', await q(`SELECT doc_type, COALESCE(verdict, '-') verdict, count(*)::int n, count(message_id)::int with_id FROM bot_doc_links i WHERE i.at > now() - ($1 || ' hours')::interval GROUP BY 1,2 ORDER BY 1,3 DESC`));
+    show('Why a bill would not reply', await q(`SELECT plan->>'why' why, count(*)::int n FROM bot_doc_links i WHERE verdict IN ('fallback','duplicate') AND i.at > now() - ($1 || ' hours')::interval GROUP BY 1 ORDER BY 2 DESC`));
+  }
   show('Captions read as a confirmation (must be 0)', await q(`SELECT count(*)::int n ${JOIN} WHERE ${since} AND m.is_caption AND i.confirmation IN ('yes','no')`));
   await c.query('ROLLBACK');
   await c.end();

@@ -231,16 +231,49 @@ const showCart = forChosen(cart.showCart);
 // customer's cart. Only his yes (forThisCustomer) adds them.
 const STALE_MS = 2 * 60 * 60 * 1000;
 const baseAdd = forChosen(cart.addToOrder);
+function chosenLongAgo(chatId) {
+  const picked = found.get(chatId);
+  const chosenAt = picked && picked.chosen ? Number(picked.at) || 0 : 0;
+  const draft = orders.findDraft(chatId);
+  const touchedAt = draft && draft.lines.length ? Date.parse(draft.quotedAt || draft.createdAt) || 0 : 0;
+  return Date.now() - Math.max(chosenAt, touchedAt) > STALE_MS;
+}
+
+// A LIST GOES THROUGH take_list, WHATEVER TOOL THE AGENT REACHED FOR (founder, 4 Nov; live,
+// Bhupendra: 8 lines taken line by line, the horn known but never added, and the reply said
+// Prateek Sir had it). add_to_order and ask_a_person hand such a message back once, to be sent
+// with the agent's own reading of each line; a second try starts the list from the message
+// itself. null: not a list, carry on.
+const listTurns = new Map(); // chatId -> { id, refusedAt, started }
+const SAME_STEP_MS = 1500; // calls made together are one attempt
+async function listFirst(config) {
+  const c = cfgOf(config);
+  const m = c.message;
+  if (!m || m._followUp || !c.chatId || !listJob.readsAsList(m.body)) return null;
+  if (!salesOrder.activeCustomer(c.chatId) || chosenLongAgo(c.chatId)) return null;
+  if (require('../../core/agentPick').get(c.chatId)) return null; // their answer to a numbered question
+  const id = m.id || m.body;
+  let turn = listTurns.get(c.chatId);
+  if (!turn || turn.id !== id) {
+    turn = { id };
+    listTurns.set(c.chatId, turn);
+  }
+  if (turn.started) return JSON.stringify({ done: false, listStarted: true, note: 'This list is already being checked. Tell them so in ONE short line, nothing about any part.' });
+  if (!turn.refusedAt || Date.now() - turn.refusedAt < SAME_STEP_MS) {
+    turn.refusedAt = turn.refusedAt || Date.now();
+    store.log('staff-tools', `${c.chatId}: a list came to a line-by-line tool — sent to take_list`);
+    return JSON.stringify({ done: false, useTakeList: true, note: 'NOTHING was done: this message is a list. Call take_list now, once, with every part line: a number exactly as written (never one they did not write), an item in words with its brand and size in full, e.g. "Cartrend wiper blade 16 inch". Leave out lines that are no part.' });
+  }
+  store.log('staff-tools', `${c.chatId}: list started by code, from the message`);
+  return takeList.invoke({ items: [] }, config);
+}
+
 const addToOrder = tool(
   async (input, config) => {
     const c = cfgOf(config);
     const customer = c.chatId ? salesOrder.activeCustomer(c.chatId) : null;
     if (customer && !input.forThisCustomer) {
-      const picked = found.get(c.chatId);
-      const chosenAt = picked && picked.chosen ? Number(picked.at) || 0 : 0;
-      const draft = orders.findDraft(c.chatId);
-      const touchedAt = draft && draft.lines.length ? Date.parse(draft.quotedAt || draft.createdAt) || 0 : 0;
-      if (Date.now() - Math.max(chosenAt, touchedAt) > STALE_MS) {
+      if (chosenLongAgo(c.chatId)) {
         const shown = JSON.parse(await partDetails.invoke({ items: (input.items || []).map((i) => ({ partNumber: i.partNumber, qty: i.qty })) }, config));
         store.log('staff-tools', `${c.chatId}: ${customer.name} was chosen long ago — parts shown, asked before adding`);
         return JSON.stringify({
@@ -252,6 +285,8 @@ const addToOrder = tool(
         });
       }
     }
+    const asList = await listFirst(config);
+    if (asList) return asList;
     const { forThisCustomer, ...rest } = input || {};
     // SEVERAL PARTS FOUND FOR ONE THING: THEY CHOOSE, NOT THE BOT (founder,
     // 31 Oct, Shubham Singh's horn / Motul / Abro — core/partOptions). Such a
@@ -336,6 +371,7 @@ const takeList = tool(
     if (!list.items.length) return JSON.stringify({ error: 'no items given' });
     const r = listJob.start(c.bot, { chatId: c.chatId, phone: c.phone, customer, list: list.items, received: list.received, unreadable: list.unreadable, asker: `${(require('../../config').creation.team || {})[store.normPhone(c.phone)] || 'Sales team'} for ${customer.name || 'the customer'}` });
     if (r.error) return JSON.stringify(r);
+    if (c.message) listTurns.set(c.chatId, { id: c.message.id || c.message.body, started: true });
     const n = r.lines;
     return JSON.stringify({
       started: true,
@@ -1321,4 +1357,4 @@ const customerGroupTool = tool(
 const TOOLS = [customerGroupTool, oneByOne,findCustomer, useCustomer, takeList, partDetails, rightNumber, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, sendDraftSo, useSimilar, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, discountSetupTool, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
 
 // request_discount stays for its checks (scripts/smoke); agents get discount_setup.
-module.exports = { TOOLS, _retired: [requestDiscount], findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };
+module.exports = { TOOLS, listFirst, _retired: [requestDiscount], findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };

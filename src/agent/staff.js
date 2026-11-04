@@ -120,6 +120,10 @@ const askPrateek = tool(
     const c = (cfg && cfg.configurable) || {};
     const bot = c.bot;
     if (!bot) return JSON.stringify({ asked: false, why: 'no way to reach a person from here' });
+    if (!fromList) {
+      const asList = await require('./tools/staffOrders').listFirst(cfg);
+      if (asList) return asList;
+    }
     // ONE ITEM OR A WHOLE LIST (founder, 13 Oct: "if bot didn't able to search
     // ask prateek sir for part no. and then learn that part no. for future" —
     // a list's 12 wiper sizes each had two taught parts, and one ask per call
@@ -197,7 +201,8 @@ const askPrateek = tool(
     if (list.length > 1 && askedIds.length) await escalation.askGroup(bot, askedIds, { who: `${name}${chosen && chosen.name ? ' for ' + chosen.name : ''}` }).catch((e) => store.log('staff-agent', 'grouped question not sent: ' + String((e && e.message) || e).slice(0, 80)));
     return JSON.stringify({
       asked: asked.length,
-      ...(known.length ? { alreadyKnown: known, knownNote: 'These were learned before — use these part numbers now, nobody was asked.' } : {}),
+      askedItems: asked,
+      ...(known.length ? { alreadyKnown: known, knownNote: 'These were learned before and Prateek Sir was NOT asked about them: add_to_order them now. Never say they went to him; only askedItems did.' } : {}),
       note: asked.length
         ? 'Tell them in one line that Prateek Sir is confirming ' + (asked.length > 1 ? `these ${asked.length} items` : 'the exact part') + ' — his answers come back to this chat and you carry on then (add them to the cart). Do not pick yourself, do not list options to them.'
         : 'Nobody needed asking.',

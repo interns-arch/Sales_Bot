@@ -258,6 +258,12 @@ async function ourSources(phrase, vehicle) {
   // is the part, not every blade that merely fits most of the words.
   if (everyWord.length === 1) return one(everyWord[0].partNo, everyWord[0].name, 'portal catalogue, every word asked');
   if (everyWord.length > 1) return many(everyWord, 'portal catalogue, every word asked');
+  // ONE WORD THE PORTAL TAKES THE WRONG WAY HIDES THE PART (founder, 4 Nov; live, Bhupendra:
+  // "8000 perfomax motul 5w30 3.5L" found only the 0W20, while "8000 motul 5w30 3.5L" finds the
+  // exact oil). Asked again without each word in turn; a row must still carry EVERY word they
+  // said. Shown to choose from, never taken as the part: an old code can carry them too.
+  const shorter = await everyWordWithOneLeftOut(phrase);
+  if (shorter.length) return many(shorter, 'portal catalogue, every word asked (shorter search)');
   const fittingRows = rows.filter((r) => fits(phrase, r));
   if (fittingRows.length) return many(fittingRows, 'portal catalogue');
   // IN THE CATALOGUE'S WORDS (core/partWords): "dikki ka shocker" is "back
@@ -284,6 +290,16 @@ async function ourSources(phrase, vehicle) {
   const typedNo = typedNumberIn(phrase);
   const nearNo = (c) => !typedNo || distance(normNo(c.partNo), normNo(typedNo)) <= closeEdits(typedNo);
   return { confidence: 'none', candidates: [], close: near.filter((c) => namesTheProduct(phrase, c) && nearNo(c)).slice(0, OPTIONS_MAX) };
+}
+
+async function everyWordWithOneLeftOut(phrase) {
+  const availability = require('./availability');
+  const words = String(phrase || '').trim().split(/\s+/).filter(Boolean);
+  if (words.length < 3 || words.length > 7) return [];
+  const answers = await Promise.all(words.map((_, i) => availability.byName(words.filter((__, k) => k !== i).join(' ')).catch(() => null)));
+  const rows = new Map();
+  for (const a of answers) for (const r of (a && a.top) || []) if (r.partNo && carriesEveryWord(phrase, r) && !rows.has(r.partNo)) rows.set(r.partNo, r);
+  return [...rows.values()];
 }
 
 // Does the row carry EVERY word that names something — sizes and grades

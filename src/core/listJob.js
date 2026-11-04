@@ -414,10 +414,34 @@ function readList(body, modelItems) {
   const text = String(body || '');
   if (text.split(/\n/).filter((l) => l.trim()).length >= 3) {
     const parsed = require('./listParse').parseList(text);
+    const understood = modelsWording(text, parsed, modelItems);
+    if (understood) return { items: understood, received: understood.length, unreadable: parsed.unreadable };
     if (parsed.items.length >= 2) return { items: parsed.items.map((x) => ({ text: x.text, qty: x.qty })), received: parsed.received, unreadable: parsed.unreadable };
   }
   const items = (modelItems || []).map((x) => ({ text: String((x && x.text) || '').trim(), qty: Math.max(1, Math.floor(Number(x && x.qty)) || 1) })).filter((x) => x.text);
   return { items, received: null, unreadable: [] };
+}
+
+// THE AGENT'S WORDING, ON A LIST SHORT ENOUGH TO COPY WHOLE (founder, 4 Nov; live, Bhupendra:
+// "2 set 16 no cartrend wiper" searched as written finds an old code with no stock, while
+// "Cartrend wiper blade 16 inch" is the part taught to us; and "Panwar Motor ka ye order punch
+// hona hai" under the list is no part). Used only when every line with a quantity is there
+// and every part number in it was really written; otherwise the message itself, as before.
+const MODEL_WORDING_MAX = 30;
+function modelsWording(text, parsed, modelItems) {
+  const items = (modelItems || []).map((x) => ({ text: String((x && x.text) || '').trim(), qty: Math.max(1, Math.floor(Number(x && x.qty)) || 1) })).filter((x) => x.text);
+  if (!items.length || parsed.items.length > MODEL_WORDING_MAX) return null;
+  if (items.length > parsed.items.length || items.length < parsed.items.filter((x) => !x.qtyMissing).length) return null;
+  const written = text.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const invented = items.some((x) => looksLikeNumber(x.text) && !written.includes(x.text.toUpperCase().replace(/[^A-Z0-9]/g, '')));
+  return invented ? null : items;
+}
+
+// Three lines or more, each read as a part: a list, whichever tool the agent reached for.
+function readsAsList(body) {
+  const text = String(body || '');
+  if (text.split(/\n/).filter((l) => l.trim()).length < 3) return false;
+  return require('./listParse').parseList(text).items.length >= 3;
 }
 
 // -> { started, lines } | { error }
@@ -528,4 +552,4 @@ async function overdue(bot) {
   return n;
 }
 
-module.exports = { readList, start, finish, resume, overdue, fullList, excelOf, looksLikeNumber, _jobs: jobs, _run: run , _similarByLastDigits: similarByLastDigits, toPrateek };
+module.exports = { readsAsList, readList, start, finish, resume, overdue, fullList, excelOf, looksLikeNumber, _jobs: jobs, _run: run , _similarByLastDigits: similarByLastDigits, toPrateek };

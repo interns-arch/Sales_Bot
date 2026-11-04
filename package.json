@@ -29,6 +29,7 @@
     "test:gst": "node scripts/test-gst.js",
     "test:watext": "node scripts/test-watext.js",
     "test:conv": "node scripts/test-conversation-engine.js",
+    "test:intel": "node scripts/test-message-intelligence.js",
     "test:discount": "node scripts/test-discount.js",
     "check:portal": "node scripts/check-portal-contracts.js",
     "test:staff": "node scripts/test-staff-agent.js",

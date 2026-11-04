@@ -3,6 +3,7 @@
 function create() {
   const messages = new Map();
   const threads = new Map();
+  const insights = new Map();
   let nextId = 1;
   const copy = (x) => (x ? JSON.parse(JSON.stringify(x)) : null);
   const ordered = (list) => list.slice().sort((a, b) => a.at - b.at || String(a.msg_key).localeCompare(String(b.msg_key)));
@@ -40,6 +41,12 @@ function create() {
     async saveThread(t) {
       threads.set(t.id, copy(t));
     },
+    async messageById(chatKey, msgId) {
+      return copy([...messages.values()].find((m) => m.chat_key === chatKey && m.msg_id === msgId));
+    },
+    async insertInsight(i) {
+      if (!insights.has(i.msg_key)) insights.set(i.msg_key, copy(i));
+    },
     async chatMessages(chatKey, limit = 30) {
       return ordered([...messages.values()].filter((m) => m.chat_key === chatKey)).slice(-limit).map(copy);
     },
@@ -48,6 +55,7 @@ function create() {
     },
     _messages: messages,
     _threads: threads,
+    _insights: insights,
   };
 }
 

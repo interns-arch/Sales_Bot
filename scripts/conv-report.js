@@ -1,0 +1,43 @@
+#!/usr/bin/env node
+'use strict';
+// WHAT THE MESSAGE ENGINE WOULD DO, AGAINST WHAT THE BOT DID. Read only: the session is set read-only,
+// so Postgres itself refuses any write. Run on the server, inside the bot's container:
+//   node scripts/conv-report.js [hours, default 24]
+//
+// "Replied" means a message of ours in the same chat within 3 minutes, or one quoting it. This is
+// agreement between two systems, not accuracy: only a person reading the cases can say who is right.
+require('dotenv').config();
+const { Client } = require('pg');
+const config = require('../src/config');
+
+async function main() {
+  const hours = Number(process.argv[2]) > 0 ? Number(process.argv[2]) : 24;
+  const c = new Client({ connectionString: config.kb.databaseUrl, ssl: config.kb.ssl ? { rejectUnauthorized: false } : undefined });
+  await c.connect();
+  await c.query('BEGIN READ ONLY');
+  const q = async (sql, p = [hours]) => (await c.query(sql, p)).rows;
+  const since = "i.at > now() - ($1 || ' hours')::interval";
+  const REPLIED = `EXISTS (SELECT 1 FROM bot_conv_messages o WHERE o.chat_key = i.chat_key AND o.dir = 'out' AND o.sender_kind = 'bot' AND ((o.at > i.at AND o.at < i.at + interval '3 minutes') OR o.quoted_id = m.msg_id))`;
+  const JOIN = 'FROM bot_conv_insights i JOIN bot_conv_messages m ON m.msg_key = i.msg_key';
+
+  const show = (name, rows) => {
+    console.log('\n' + name);
+    console.table(rows);
+  };
+  console.log(`Last ${hours} hours`);
+  show('Sender role', await q(`SELECT sender_role, count(*)::int n FROM bot_conv_insights i WHERE ${since} GROUP BY 1 ORDER BY n DESC`));
+  show('Audience', await q(`SELECT audience, audience_sure sure, count(*)::int n FROM bot_conv_insights i WHERE ${since} GROUP BY 1,2 ORDER BY n DESC`));
+  show('Intent', await q(`SELECT intent, intent_sure sure, intent_source src, count(*)::int n FROM bot_conv_insights i WHERE ${since} GROUP BY 1,2,3 ORDER BY n DESC`));
+  show('Confirmations', await q(`SELECT confirmation, answers_pending, count(*)::int n FROM bot_conv_insights i WHERE ${since} AND confirmation IS NOT NULL GROUP BY 1,2 ORDER BY n DESC`));
+  show('Would it answer, against what the bot did', await q(`SELECT needs_response engine, ${REPLIED} bot_replied, count(*)::int n ${JOIN} WHERE ${since} GROUP BY 1,2 ORDER BY 1,2`));
+  show('Bot replied, engine would stay silent: possible unnecessary replies', await q(`SELECT to_char(i.at,'DD Mon HH24:MI') at, right(i.chat_key,6) chat, i.sender_role who, left(m.text,50) said, i.reasons->>'response' why ${JOIN} WHERE ${since} AND i.needs_response = 'no' AND ${REPLIED} ORDER BY i.at DESC LIMIT 15`));
+  show('Bot silent, engine would answer: possible missed messages', await q(`SELECT to_char(i.at,'DD Mon HH24:MI') at, right(i.chat_key,6) chat, i.sender_role who, left(m.text,50) said, i.intent ${JOIN} WHERE ${since} AND i.needs_response = 'yes' AND NOT ${REPLIED} ORDER BY i.at DESC LIMIT 15`));
+  show('Captions read as a confirmation (must be 0)', await q(`SELECT count(*)::int n ${JOIN} WHERE ${since} AND m.is_caption AND i.confirmation IN ('yes','no')`));
+  await c.query('ROLLBACK');
+  await c.end();
+}
+
+main().then(() => process.exit(0)).catch((e) => {
+  console.error('Report failed:', e.message);
+  process.exit(1);
+});

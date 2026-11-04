@@ -34,7 +34,7 @@ let clock = () => Date.now();
 const chains = new Map(); // chat key -> the last job
 const seen = new Set(); // keys already taken: Whapi hands many over twice, seconds apart
 let queued = 0;
-const counts = { stored: 0, duplicates: 0, dropped: 0, errors: 0 };
+const counts = { stored: 0, judged: 0, duplicates: 0, dropped: 0, errors: 0 };
 
 const mode = () => config.conversationEngine.mode;
 const enabled = () => mode() === 'shadow' || mode() === 'on';
@@ -84,13 +84,22 @@ function keyOf(row) {
   return crypto.createHash('sha1').update([row.chat_key, row.dir, row.sender_phone, row.text, Math.floor(row.at / 10000)].join('|')).digest('hex');
 }
 
-function senderKind(phone) {
+// In one of our own groups nobody is a customer, whether or not they are on a list (4 Nov, live: the
+// collection group's approvers were stored as customers, and "waiting").
+function senderKind(phone, chat) {
   try {
-    return require('../groupCustomer').isStaffNumber(phone) ? 'staff' : 'customer';
+    const gc = require('../groupCustomer');
+    if (chat && chat.chat_type === 'group' && isOwnGroup(chat.group_id)) return 'staff';
+    return gc.isStaffNumber(phone) ? 'staff' : 'customer';
   } catch (_) {
     return 'customer';
   }
 }
+
+const isOwnGroup = (g) => {
+  const gc = require('../groupCustomer');
+  return gc.isInternal(`wag-${g}@whapi`) || g === String((config.payments || {}).collectionGroup || '');
+};
 
 // The account this chat is about, from what is already known here: never a portal call.
 function customerOf(chatId, chat, phone) {
@@ -105,6 +114,22 @@ function customerOf(chatId, chat, phone) {
     return hit && hit.found && hit.buyerId ? { id: Number(hit.buyerId), name: hit.name || null } : { id: null, name: null };
   } catch (_) {
     return { id: null, name: null };
+  }
+}
+
+function groupAccountPhone(chat) {
+  try {
+    const c = require('../groupCustomer').get(`wag-${chat.group_id}@whapi`);
+    return (c && c.phone) || null;
+  } catch (_) {
+    return null;
+  }
+}
+function isTakenOver(chatId) {
+  try {
+    return Boolean(require('../takeover').blocks(String(chatId || '')));
+  } catch (_) {
+    return false;
   }
 }
 
@@ -124,7 +149,7 @@ function rowFromIncoming(m) {
     dir: 'in',
     sender_phone: phone || null,
     sender_name: words(m.profileName) || null,
-    sender_kind: senderKind(phone),
+    sender_kind: senderKind(phone, chat),
     kind,
     text,
     // The words on a photo or file are about that photo or file, and a later module must know.
@@ -134,6 +159,9 @@ function rowFromIncoming(m) {
     delivery: null,
   };
   row.msg_key = keyOf(row);
+  row.file_name = m.fileName || null;
+  row.account_phone = chat.chat_type === 'group' ? groupAccountPhone(chat) : null;
+  row.taken_over = isTakenOver(m.chatId);
   return row;
 }
 
@@ -177,7 +205,7 @@ function rowFromGroupMessage({ group, dir = 'in', kind = 'text', type, text = ''
     dir,
     sender_phone: dir === 'in' ? phone || null : null,
     sender_name: words(dir === 'in' ? senderName : admin) || null,
-    sender_kind: dir === 'in' ? senderKind(phone) : admin ? 'admin' : 'bot',
+    sender_kind: dir === 'in' ? senderKind(phone, { chat_type: 'group', group_id: g }) : admin ? 'admin' : 'bot',
     kind: KINDS[String(type || kind || '').toLowerCase()] || (kind === 'text' ? 'text' : 'document'),
     text: words(text),
     // Incoming only: a post of ours is not anyone's caption (4 Nov, live: our payment photo was marked).
@@ -299,11 +327,44 @@ async function store1(row) {
     counts.duplicates++;
     return;
   }
+  const before = row.dir === 'in' && intelligenceOn() ? await r.chatMessages(row.chat_key, 2).catch(() => []) : [];
   const t = await threadFor(r, row);
   if (!t) return;
   await r.setMessageThread(row.msg_key, t.id);
   await r.saveThread(apply(t, row));
   counts.stored++;
+  if (row.dir === 'in' && intelligenceOn()) await judge(r, row, t, before);
+}
+
+// MODULE 2: what it would decide. Written down, read by nothing, and a failure costs only this.
+const intelligenceOn = () => config.conversationEngine.intelligence === 'shadow';
+async function judge(r, row, thread, before) {
+  try {
+    const intel = require('./intelligence');
+    const quoted = row.quoted_id ? await r.messageById(row.chat_key, row.quoted_id) : null;
+    // `before` was read ahead of this message, but a retry may hold it: never itself.
+    const lastInChat = before.filter((m) => m.msg_key !== row.msg_key).pop() || null;
+    const others = row.chat_type === 'group' ? await r.recentThreads(row.chat_key, 5) : [];
+    const asked = others.find((t) => t.id !== thread.id && t.pending_bot && row.at - t.pending_bot.at < 60 * 60 * 1000);
+    const insight = intel.analyse(row, {
+      otherPending: asked ? asked.pending_bot : null,
+      quoted,
+      lastInChat,
+      thread,
+      threadIsNew: thread.message_count === 0,
+      fileName: row.file_name,
+      customerPhone: row.account_phone,
+      groupLinked: Boolean(row.customer_id),
+      internalGroup: row.chat_type === 'group' && isOwnGroup(row.group_id),
+      takenOver: row.taken_over,
+      now: row.at,
+    });
+    await r.insertInsight(await intel.refineIntent(insight, row));
+    counts.judged++;
+  } catch (e) {
+    counts.errors++;
+    store.log('convo', `${row.chat_key}: not judged: ${String((e && e.message) || e).slice(0, 120)}`);
+  }
 }
 
 // One chat's messages in the order they came, and never in a reply's way.

@@ -265,6 +265,10 @@ const config = {
   conversationEngine: {
     mode: ['shadow', 'on'].includes(String(process.env.CONVERSATION_ENGINE || '').toLowerCase()) ? String(process.env.CONVERSATION_ENGINE).toLowerCase() : 'off',
     idleHours: Number(process.env.CONVERSATION_IDLE_HOURS) > 0 ? Number(process.env.CONVERSATION_IDLE_HOURS) : 12,
+    // Module 2: what it would decide about each message, written down and acted on by nothing. off | shadow.
+    intelligence: String(process.env.CONVERSATION_INTELLIGENCE || '').toLowerCase() === 'shadow' ? 'shadow' : 'off',
+    // The model for the intents the rules leave open. Costs credit: off unless asked for.
+    intelligenceModel: String(process.env.CONVERSATION_INTELLIGENCE_MODEL || '').toLowerCase() === 'on',
   },
 
   // THE PYTHON PORT, IN SHADOW (founder, 25 Oct: "user msg is send to both code

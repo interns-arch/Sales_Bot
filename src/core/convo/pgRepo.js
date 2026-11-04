@@ -17,7 +17,8 @@ function create(query) {
   return {
     async ensure() {
       if (ready) return true;
-      const sql = fs.readFileSync(path.join(__dirname, '../../../migrations/011_conversation_engine.sql'), 'utf8');
+      const dir = path.join(__dirname, '../../../migrations');
+      const sql = ['011_conversation_engine.sql', '012_message_insights.sql'].map((f) => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n');
       ready = Boolean(await query(sql, undefined, null));
       return ready;
     },
@@ -64,6 +65,19 @@ function create(query) {
       await query(
         `UPDATE bot_conv_threads SET customer_id = $2, customer_name = $3, last_at = to_timestamp($4 / 1000.0), message_count = $5, summary = $6, parts = $7, unresolved = $8, pending_bot = $9, participants = $10 WHERE id = $1`,
         [t.id, t.customer_id, t.customer_name, t.last_at, t.message_count, t.summary, JSON.stringify(t.parts), JSON.stringify(t.unresolved), t.pending_bot ? JSON.stringify(t.pending_bot) : null, JSON.stringify(t.participants)],
+        null,
+      );
+    },
+    async messageById(chatKey, msgId) {
+      const res = await query('SELECT * FROM bot_conv_messages WHERE chat_key = $1 AND msg_id = $2 LIMIT 1', [chatKey, msgId], null);
+      return messageOf(rows(res)[0]);
+    },
+    async insertInsight(i) {
+      await query(
+        `INSERT INTO bot_conv_insights (msg_key, chat_key, thread_id, at, sender_role, role_source, audience, audience_target, audience_sure, intent, intent_sure, intent_source, attachment, continuation, confirmation, answers_pending, answers_msg_id, needs_response, reasons, version)
+         VALUES ($1,$2,$3,to_timestamp($4 / 1000.0),$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+         ON CONFLICT (msg_key) DO NOTHING`,
+        [i.msg_key, i.chat_key, i.thread_id, i.at, i.sender_role, i.role_source, i.audience, i.audience_target, i.audience_sure, i.intent, i.intent_sure, i.intent_source, i.attachment, i.continuation, i.confirmation, i.answers_pending, i.answers_msg_id, i.needs_response, JSON.stringify(i.reasons), i.version],
         null,
       );
     },

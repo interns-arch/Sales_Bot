@@ -42,3 +42,13 @@ Module 5 Case A says show only the exact part. The bot's Maruti twin rule (`core
 - `core/chatLog` hands every message over, inside a `try`, and work runs later on a queue per chat.
 
 Which conversation, by rule and in this order: what it quotes; in a 1:1 chat, the current one for that customer; in a group, that person's own; our staff with no quote go to whoever is waiting, else their own, else what was active in the last 30 minutes. A new one starts after the idle hours or on a bare "hi". Old ones are not closed.
+
+## Module 2
+
+`CONVERSATION_INTELLIGENCE=off` (default) or `shadow`. `CONVERSATION_INTELLIGENCE_MODEL=on` lets the model name an intent the rules left open; off by default because it costs credit.
+
+- `core/convo/intelligence.js`: sender role, audience, intent, attachment meaning, new or going on, answer to our question, whether it needs a reply. Each with its reason.
+- `migrations/012_message_insights.sql`, with its `.down.sql`: one new table, read by nothing in the bot.
+- `scripts/conv-report.js [hours]`: read-only comparison with what the bot did. Run in the bot's container.
+
+The rules have the last word. Words on a photo are never an answer. A yes counts only against an open question of ours, from the person asked. "ok" is never an order confirmation. With no evidence of whom someone means, the audience is "unknown".

@@ -10992,27 +10992,45 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
 
     // What goes under a grouped list (its not-found and choose groups are in
     // the list itself), and what goes anywhere else (both said in full).
-    // Lines with several matches are asked one by one after the list
+    // Lines with options are asked one by one after the list
     // (core/choiceQueue): the first question goes under it, and the rest
     // follow each answer; the final draft after the last (founder, 8 Oct).
     let firstQuestion = '';
-    // PRATEEK SIR CHOOSES (founder, 10 Oct: "if bot not able to decide which
-    // part ... send to prateek sir ... with number button ... if bot not able
-    // find any part this part request also goes to prateek sir"; asked who
-    // picks: "Prateek only"). Every line with several matches — and every
-    // line with none — goes to him as a question with its options to tap. His
-    // answer is checked on the portal, put in this chat's cart, said here, and
-    // learned (escalation.resolveWithAnswer: the alias and the vector store).
-    const unsure = listChoices.map((c) => ({ asked: c.asked, qty: c.qty, options: c.top, reason: 'AMBIGUOUS' }));
-    for (const r of nfRows) unsure.push({ asked: r.asked, qty: (notFound.find((l) => (l.requested || l.partNo || l.item) === r.asked) || {}).qty || 1, options: (r.near || []).map((n) => (typeof n === 'string' ? { partNo: n.split(/\s/)[0], name: null } : { partNo: n.partNo, name: n.name || null })).filter((o) => o.partNo), reason: 'NOT_IN_CATALOGUE' });
+    // THE ONE WHO ASKED CHOOSES (founder, 4 Nov: "when agent or customer send photo,
+    // msg, voice note and when bot find the part then send to agent/customer to choose
+    // not send to prateek sir"; live, Mukesh Bhagat's "clutch wire 68P" held his whole
+    // order three minutes). What the bot found goes to them, with its stock, one line at
+    // a time. Only a line with nothing found goes to Prateek Sir (10 Oct), his answer is
+    // learned, and the order waits for him only when nothing else is waiting on them.
+    const nearOf = (r) => (r.near || []).map((n) => (typeof n === 'string' ? { partNo: n.split(/\s/)[0], name: null } : { partNo: n.partNo, name: n.name || null })).filter((o) => o.partNo);
+    const qtyOf = (r) => (notFound.find((l) => (l.requested || l.partNo || l.item) === r.asked) || {}).qty || 1;
+    const choosable = [...listChoices, ...nfRows.filter((r) => nearOf(r).length).map((r) => ({ asked: r.asked, qty: qtyOf(r), top: nearOf(r), near: true }))];
+    const unsure = nfRows.filter((r) => !nearOf(r).length).map((r) => ({ asked: r.asked, qty: qtyOf(r), options: [], reason: 'NOT_IN_CATALOGUE' }));
+    if (choosable.length) {
+      const held = salesOrder.isSalesPerson(m.from) && !salesOrder.activeCustomer(m.chatId) && !(config.inquiryOnlyNumbers || []).includes(store.normPhone(m.from));
+      const mode = this.inquiryOnly(m.from, m.chatId) ? (held ? 'held' : 'inquiry') : 'draft';
+      choiceQueue.start(m.chatId, await choiceQueue.withStock(choosable, ctx || null), { mode, ctx: ctx || null, showCount: this.isOperator(m) });
+      firstQuestion = choiceQueue.question(m.chatId) || '';
+      store.log(this.key, `${choosable.length} line(s) with options go to ${m.from} to choose: ${choosable.map((x) => x.asked).join(', ').slice(0, 120)}`);
+      // A line now being asked about is not also "not on the portal".
+      const left = nfRows.filter((r) => !nearOf(r).length);
+      if (left.length !== nfRows.length) {
+        const nfNow = left.length ? availability.groupedList([], m.chatId, { notFound: left, header: false }).text : '';
+        askText = nfText ? askText.replace(nfText, () => nfNow).trim() : askText;
+        nfText = nfNow;
+        nfRows = left;
+      }
+    }
     // The second run, once he has answered everything (core/partBatch), asks nobody.
     if (unsure.length && !opts.fromBatch) {
       // THE WHOLE ORDER WAITS FOR HIM (founder, 10 Oct: "untill sir not reply
       // bot don't send available stock"): nothing of it is said or carted
       // until every question is answered; then it is run again as one.
-      const batchId = require('../core/partBatch').open(m, requestedLines, heading, opts);
+      const waits = !choosable.length;
+      const batchId = waits ? require('../core/partBatch').open(m, requestedLines, heading, opts) : undefined;
       const inquiry = this.inquiryOnly(m.from, m.chatId) && !(salesOrder.isSalesPerson(m.from) && !salesOrder.activeCustomer(m.chatId));
       const sent = [];
+      const askedIds = [];
       for (const u of unsure) {
         const asked = await escalation
           .create(this, {
@@ -11022,7 +11040,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
             kind: inquiry ? 'inquiry' : 'order',
             reason: u.reason,
             partNo: u.reason === 'NOT_IN_CATALOGUE' ? u.asked : null,
-            options: u.options,
+            ...(u.options.length ? { options: u.options } : {}),
             customerPhone: m.from,
             customerName: m.profileName || null,
             context: (m.body || '').slice(0, 400),
@@ -11035,19 +11053,19 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
             return null;
           });
         if (typeof asked === 'number') {
-          require('../core/partBatch').add(batchId, asked, u.asked);
+          askedIds.push(asked);
+          if (waits) require('../core/partBatch').add(batchId, asked, u.asked);
           sent.push(`${u.asked}${u.qty > 1 ? ' x' + u.qty : ''}`);
         }
       }
-      require('../core/partBatch').drop(batchId);
+      if (waits) require('../core/partBatch').drop(batchId);
       // Every question of this order in ONE message to Prateek Sir (13 Oct,
       // live: 26 questions in 35 seconds from one list, none answered).
       if (unsure.length > 1) {
-        const ids = Object.keys((require('../core/partBatch').get(batchId) || {}).waiting || {}).map(Number).filter(Boolean);
-        if (ids.length) await escalation.askGroup(this, ids, { who: (ctx && ctx.name) || m.profileName || null }).catch((e) => store.log(this.key, 'grouped question not sent: ' + String((e && e.message) || e).slice(0, 80)));
+        if (askedIds.length) await escalation.askGroup(this, askedIds, { who: (ctx && ctx.name) || m.profileName || null }).catch((e) => store.log(this.key, 'grouped question not sent: ' + String((e && e.message) || e).slice(0, 80)));
       }
-      if (sent.length) {
-        store.log(this.key, `${sent.length} line(s) sent to Prateek Sir to choose: ${sent.join(', ').slice(0, 160)}`);
+      if (sent.length) store.log(this.key, `${sent.length} line(s) sent to Prateek Sir to choose: ${sent.join(', ').slice(0, 160)}`);
+      if (sent.length && waits) {
         return reply(
           t(
             `❓ ${sent.length === 1 ? 'This part needs' : 'These ' + sent.length + ' parts need'} Prateek Sir's confirmation:\n${sent.map((x) => '• ' + x).join('\n')}\n\nAs soon as he confirms, the whole order is checked on the portal and you get the full result — in stock, on order (ETA) and not available.`,

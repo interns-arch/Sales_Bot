@@ -5126,8 +5126,9 @@ async function main() {
     portal.searchByName = searchWas49;
   });
   check('admin: an unknown part is not sent to the helper', !team46());
-  check('admin: ...the reply says it is not on the portal and offers the closest part', /nahi mila|not on the portal/i.test(unk49) && /71751M69R005PK/.test(unk49));
-  check('admin: ...with the closest part\'s stock for the quantity asked (5 asked, 4 there)', /71751M69R005PK \((only|sirf) 4 available\)/.test(unk49));
+  check('admin: ...the reply says the exact number was not found and offers the closest part', /nahi mila|not found/i.test(unk49) && /71751M69R005PK/.test(unk49));
+  check('admin: ...with the closest part\'s stock (5 asked, 4 there)', /71751M69R005PK[^\n]*(Stock mein|In stock) \(4\)/.test(unk49));
+  require('../src/core/choiceQueue').clear(C49);
   { const d = orders.findDraft(C49); if (d) orders.cancel(d); }
   config.adminNumbers.splice(config.adminNumbers.indexOf(A49), 1);
   reset37();
@@ -10930,15 +10931,14 @@ async function main() {
       const out = sent(customer);
       check('"73M90-Clutch" is looked for as the piece 73M90 with "Clutch"', asked.includes('piece:73M90 Clutch'), JSON.stringify(asked));
       check('"83402M69R00" goes to the full part search', asked.includes('hunt:83402M69R00'), JSON.stringify(asked));
-      // Founder, 12 Oct: options go to Prateek Sir however short the list,
-      // and the whole order waits for him (10 Oct) — the clutch line is
-      // answered with the rest once he picks.
-      check('...the clutch line is never "nahi mila"; the order waits for Prateek Sir', !/73M90-Clutch - portal pe nahi mila/.test(out) && /Prateek Sir/.test(out), out);
+      // Founder, 4 Nov: what the bot found goes to the one who asked, not to Prateek Sir.
+      check('...the clutch line is never "nahi mila"; they are asked, not Prateek Sir', !/73M90-Clutch - portal pe nahi mila/.test(out) && !/Prateek Sir/.test(out) && /Kaunsa part|Which one/.test(out), out);
       check('...and the close numbers for 83402M69R00 are offered to choose from', /83402M69R10/.test(out) && /43402M69R00/.test(out), out);
     } finally {
       ph120.hunt = huntWas;
       ph120.completeNumber = completeWas;
       portal.setMockStock([]);
+      require('../src/core/choiceQueue').clear('sim-919000001201');
     }
   }
   // Founder, 8 Oct: "reply msg of bot always in format" — the grouped list.
@@ -10982,7 +10982,7 @@ async function main() {
   }
   // Founder, 8 Oct: "in multiple part available bot ask agent/customer which
   // one one by one and then give final draft of available part cart".
-  console.log('\n[123] lines the bot cannot decide go to Prateek Sir with buttons; his pick is carted and learned');
+  console.log('\n[123] what the bot found goes to the one who asked, with its stock; nothing found goes to Prateek Sir');
   {
     const ph123 = require('../src/core/partHunt');
     const cq = require('../src/core/choiceQueue');
@@ -11008,24 +11008,27 @@ async function main() {
       return sent(customer);
     };
     try {
-      // Founder, 10 Oct: a line the bot cannot decide goes to Prateek Sir with
-      // its options to tap — "Prateek only" — and his pick is carted and learned.
-      // Founder, 13 Oct: two or more unclear lines of one order go to him in
-      // ONE message (26 questions in 35 seconds had flooded him), answered in
-      // one reply — "1b 2 no"; the order waits for all of it.
+      // Founder, 4 Nov: what the bot found goes to the one who asked, with its stock,
+      // one line at a time; only a line with nothing found goes to Prateek Sir.
+      const toPrateek = () => customer.transport.outbox.filter((o) => o.to === store.normPhone(config.escalationNumber) || o.to === config.escalationNumber);
       const a = await say('12911M74L00 8\n76G-Disc Rotor 2\n12620M86J20 1');
-      check('the list says the unclear lines went to Prateek Sir', /Prateek Sir/.test(a) && /76G-Disc Rotor x2/.test(a) && /12620M86J20/.test(a), a);
-      const toHim = customer.transport.outbox.filter((o) => o.to === store.normPhone(config.escalationNumber) || o.to === config.escalationNumber);
-      const grouped = toHim.filter((o) => /parts to confirm/.test(o.text || ''));
-      check('...as ONE message to him with both lines and their options', grouped.length === 1 && /76G-Disc Rotor/.test(grouped[0].text) && /12620M86J20/.test(grouped[0].text) && /a\) 55311M76G31/.test(grouped[0].text) && /b\) 55311M76G21/.test(grouped[0].text) && !toHim.some((o) => o.choices), JSON.stringify(toHim.map((o) => (o.text || '').slice(0, 60))));
-      customer.transport.outbox.length = 0;
-      await customer.transport.injectIncoming({ from: config.escalationNumber, chatId: 'sim-' + config.escalationNumber, isGroup: false, body: '1b 2 no', mediaType: 'chat' });
-      const result = customer.transport.outbox.filter((o) => o.to === 'sim-' + P || o.to === P).map((o) => o.text || '').join('\n');
+      check('the one who asked is asked, not Prateek Sir', /76G-Disc Rotor x2/.test(a) && /55311M76G31/.test(a) && /55311M76G21/.test(a) && !toPrateek().length && !/Prateek Sir/.test(a), a);
+      check('...each option with its stock', /Stock mein|In stock/.test(a), a);
+      const b1 = await say('2');
+      check('their answer goes on to the next line', /12620M86J20/.test(b1) && /12620M86J30/.test(b1), b1);
+      check('...what is in stock comes first', b1.indexOf('12620M86J30') < b1.indexOf('12620M86J10') && /12620M86J10[^\n]*(Stock mein nahi|Not available)/.test(b1), b1);
+      const c1 = await say('1');
       const d = orders.findDraft('sim-' + P);
-      check('his one reply "1b 2 no" brings the whole order, searched again: his pick in the cart', d && d.lines.some((l) => l.partNo === '55311M76G21') && d.lines.some((l) => l.partNo === '12911M74L00'), JSON.stringify(d && d.lines.map((l) => l.partNo)));
-      check('...said in their chat with what he said is not available', /55311M76G21/.test(result) && /Not available|Available nahi/.test(result) && /12620M86J20/.test(result), result);
-      check('...and is learned for next time', knowledge.lookupAlias('76G-Disc Rotor') === '55311M76G21');
-      check('the one-by-one queue is not used any more', !cq.get('sim-' + P));
+      check('the last answer brings the final draft, with what they picked', d && d.lines.some((l) => l.partNo === '12620M86J30') && d.lines.some((l) => /^55311M76G/.test(l.partNo)) && d.lines.some((l) => l.partNo === '12911M74L00') && /Final draft/.test(c1), JSON.stringify(d && d.lines.map((l) => l.partNo)) + c1);
+      check('...and nobody else was asked', !toPrateek().length);
+      check('the queue is finished', !cq.get('sim-' + P));
+      orders.clearDraft && orders.clearDraft('sim-' + P);
+      customer.transport.outbox.length = 0;
+      ph123.hunt = async () => ({ status: 'nothing', candidates: [], rounds: [] });
+      await dm(customer, P, 'ZZQ99X77 1');
+      const nothing = sent(customer);
+      check('a line with nothing found still goes to Prateek Sir', toPrateek().some((o) => /ZZQ99X77/.test(o.text || '')), nothing);
+      ph123.hunt = huntWas;
       check('"sab 1st" takes the first option for all the rest', (cq.start('x123', [{ asked: 'a', top: [{ partNo: 'A1' }, { partNo: 'A2' }] }, { asked: 'b', top: [{ partNo: 'B1' }] }]), cq.settle('x123', cq.read('x123', 'sab 1st')).map((p) => p.partNo).join(',') === 'A1,B1'));
     } finally {
       ph123.hunt = huntWas;

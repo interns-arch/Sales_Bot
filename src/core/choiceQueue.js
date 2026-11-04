@@ -18,11 +18,29 @@ const slot = chatState.slot('choiceQueue', { maxAgeMs: TTL_MS }); // chatId -> {
 // items: [{ asked, qty, top: [{ partNo, name }] }]
 // mode: 'draft' (into the cart), 'held' (a salesman with no customer yet),
 // 'inquiry' (an enquiry-only number: answered, never carted).
-function start(chatId, items, { mode = 'draft', ctx = null } = {}) {
+function start(chatId, items, { mode = 'draft', ctx = null, showCount = false } = {}) {
   const list = (items || []).filter((c) => c && c.top && c.top.length);
   if (!chatId || !list.length) return null;
-  slot.set(chatId, { at: Date.now(), idx: 0, items: list.map((c) => ({ asked: c.asked, qty: Number(c.qty) || 1, top: c.top.slice(0, 6).map((o) => ({ partNo: o.partNo, name: o.name || null })) })), mode, ctx, picked: [] });
+  slot.set(chatId, { at: Date.now(), idx: 0, items: list.map((c) => ({ asked: c.asked, qty: Number(c.qty) || 1, ...(c.near ? { near: true } : {}), top: c.top.slice(0, 6).map((o) => ({ partNo: o.partNo, name: o.name || null, ...(o.stock === undefined ? {} : { stock: o.stock }) })) })), mode, ctx, showCount, picked: [] });
   return slot.get(chatId);
+}
+// Each option's stock, what is here first (founder, 3 Nov: "it show all option
+// with there stock + part name"). The options as they were if it cannot be read.
+// `available` stops at the quantity asked, so a large one reads what is really there.
+const HOW_MANY_HERE = 9999;
+async function withStock(items, ctx) {
+  const key = (p) => String(p || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const parts = [...new Set((items || []).flatMap((c) => (c.top || []).map((o) => o.partNo)).filter(Boolean))];
+  if (!parts.length) return items;
+  const read = await require('./availability')
+    .resolve(parts.map((p) => ({ item: p, qty: HOW_MANY_HERE, requested: p })), ctx)
+    .catch(() => null);
+  if (!read) return items;
+  const stock = new Map(read.map((l) => [key(l.partNo || l.item), Math.floor(Number(l.available) || 0)]));
+  return items.map((c) => ({
+    ...c,
+    top: c.top.map((o) => ({ ...o, stock: stock.get(key(o.partNo)) })).sort((a, b) => (b.stock > 0) - (a.stock > 0)),
+  }));
 }
 function get(chatId) {
   const q = slot.get(chatId);
@@ -47,11 +65,16 @@ function question(chatId) {
   if (!q) return null;
   const t = lang.for(chatId);
   const c = q.items[q.idx];
-  const opts = c.top.map((o, i) => `${i + 1}. *${o.partNo}*${o.name ? ' — ' + cleanName(o.name) : ''}`).join('\n');
+  const stockOf = (o) => {
+    if (o.stock === undefined) return '';
+    if (!(o.stock > 0)) return ' — ' + t('❌ Not available', '❌ Stock mein nahi');
+    return ' — ' + t('✅ In stock', '✅ Stock mein') + (q.showCount ? ` (${o.stock})` : '');
+  };
+  const opts = c.top.map((o, i) => `${i + 1}. *${o.partNo}*${o.name ? ' — ' + cleanName(o.name) : ''}${stockOf(o)}`).join('\n');
   const more = q.items.length - q.idx - 1;
   return [
     `❓ *${q.idx + 1}/${q.items.length} — ${c.asked}${c.qty ? ' x' + c.qty : ''}*`,
-    t('Which one? Send its number:', 'Kaunsa part? Number bhejiye:'),
+    c.near ? t('This exact number was not found. The closest, send its number:', 'Ye exact number nahi mila. Milta-julta, number bhejiye:') : t('Which one? Send its number:', 'Kaunsa part? Number bhejiye:'),
     opts,
     t(
       `_(skip = not needed${more ? ' · "all 1st" = the first option for the rest' : ''})_`,
@@ -109,4 +132,4 @@ function finished(chatId) {
   return q && q.idx >= q.items.length ? q : null;
 }
 
-module.exports = { start, get, clear, question, read, settle, finished, TTL_MS };
+module.exports = { withStock, start, get, clear, question, read, settle, finished, TTL_MS };

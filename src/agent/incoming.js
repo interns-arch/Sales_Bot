@@ -29,6 +29,10 @@ function clip(t, n = 160) {
   return s.length > n ? s.slice(0, n) + '…' : s;
 }
 
+// The message they swiped on, whole (3 Nov, live, Kalra: at 160 characters only the first part
+// of a two-part cart was seen, so "Already arranged" on it took that part out).
+const QUOTE_CHARS = 2000;
+
 // A message that carries no text but still says something.
 function isEvent(m) {
   return Boolean(
@@ -53,6 +57,17 @@ function envelope(m, { text, quoted, attachment } = {}) {
   const update = m && m.from && !m.isGroup ? require('../core/notifyContext').noteFor(m.from) : null;
   if (update) notes.push(update);
 
+  // WHO IS SPEAKING IN A GROUP (founder, 28 Oct, "Test whapi 2": "Mera naam
+  // kya hai" got "aapka naam mujhe nahi pata"). The group is one customer's
+  // account; the writer is named so they can be answered as themselves.
+  if (m.whapiGroup) {
+    const g = require('../core/groupCustomer').get(String(m.chatId || '').replace(/~\d+$/, ''));
+    notes.push(
+      `[In the WhatsApp group${m.chatName && m.chatName !== 'WhatsApp group' ? ' "' + clip(m.chatName, 60) + '"' : ''}: written by ${m.profileName ? clip(m.profileName, 40) + ' ' : ''}(+${String(m.from || '').replace(/\D/g, '')}).` +
+        (g ? ` This group is the account "${clip(g.name, 60)}" — parts, cart, orders and ledger are for that account, whoever in the group asks.]` : ' No account is linked to this group yet.]'),
+    );
+  }
+
   if (m.forwarded) {
     notes.push(
       m.forwarded === 'frequently'
@@ -68,7 +83,7 @@ function envelope(m, { text, quoted, attachment } = {}) {
     const q = which(quoted, m.contextId);
     notes.push(
       q
-        ? `[Swipe-reply to ${whose(q)} earlier message: "${clip(q.text)}"]`
+        ? `[Swipe-reply to ${whose(q)} earlier message: "${clip(q.text, QUOTE_CHARS)}"]`
         : '[Swipe-reply to an older message we no longer have on record]',
     );
   }
@@ -180,9 +195,16 @@ function catchUp(chatId, before) {
   const seen = (agentSeen.get(chatId) || {}).at || 0;
   const turns = conversation.turns(chatId).filter((t) => t.at > seen && (!before || t.at < before));
   if (!turns.length) return '';
+  // A PERSON AT THE SHOP ANSWERED SOME OF IT (core/takeover, founder, 28 Oct):
+  // their lines are what the customer was told, by us — taken as said, never
+  // asked again. Facts in them (price, stock, a date) are checked with the
+  // tools before they are repeated.
+  const admin = turns.some((t) => t.role === 'admin');
   return (
-    "[Earlier in this chat, answered by the shop's order desk before this message reached you:\n" +
-    turns.map((t) => `${t.role === 'customer' ? 'Customer' : 'Us'}: ${clip(t.text, 300)}`).join('\n') +
+    (admin
+      ? "[Earlier in this chat, before this message reached you. A person at our shop (\"Admin\") took this chat over for a while and replied by hand — the customer saw those lines as our replies. Carry on from them: never ask again what the customer already told, keep what the admin promised, and check any price, stock or date with the tools before you repeat it:\n"
+      : "[Earlier in this chat, answered by the shop's order desk before this message reached you:\n") +
+    turns.map((t) => `${t.role === 'customer' ? 'Customer' : t.role === 'admin' ? 'Admin' + (t.by ? ' (' + t.by + ')' : '') : 'Us'}: ${clip(t.text, 300)}`).join('\n') +
     ']'
   );
 }

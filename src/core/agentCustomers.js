@@ -86,12 +86,15 @@ function countsFor(agents) {
     return { counts: null, at: null, total: null, loading: true };
   }
   const counts = {};
+  // Archived accounts are nobody's customers (founder, 28 Oct).
+  const listed = require('./agentMap').listed;
+  const rows = c.rows.filter(([id]) => listed(id) !== false);
   for (const a of agents || []) {
     const login = low(a.username);
     const name = low(a.name);
     const phone = ten(a.phone);
     let n = 0;
-    for (const [, l, display, legacy, groupPhone] of c.rows) {
+    for (const [, l, display, legacy, groupPhone] of rows) {
       if ((login && l === login) || (name && (display === name || legacy === name)) || (phone && groupPhone === phone)) n++;
     }
     counts[a.phone] = n;

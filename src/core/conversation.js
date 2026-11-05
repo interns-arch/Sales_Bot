@@ -40,7 +40,7 @@ function bank() {
   return s.conversations;
 }
 
-const label = (x) => `${x.role === 'customer' ? 'Customer' : 'Us'}: ${x.text}`;
+const label = (x) => `${x.role === 'customer' ? 'Customer' : x.role === 'admin' ? 'Admin' + (x.by ? ' (' + x.by + ')' : '') + ' — a person at our shop' : 'Us'}: ${x.text}`;
 const when = (ms) => new Date(ms).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 // The plain fold, when there is no model: who said what, shortened, newest last.
@@ -97,12 +97,13 @@ function thread(chatId) {
   return t;
 }
 
-function record(chatId, role, text) {
+// `by`: who typed it, for a person at the shop answering by hand (core/takeover).
+function record(chatId, role, text, by) {
   if (!chatId || !text) return;
   const t = thread(chatId);
   const line = String(text).replace(/\s+/g, ' ').trim().slice(0, TURN_CHARS);
   if (!line) return;
-  t.turns.push({ role, text: line, at: Date.now() });
+  t.turns.push({ role, text: line, at: Date.now(), ...(by ? { by: String(by).slice(0, 40) } : {}) });
   if (t.turns.length > MAX) {
     t.pending = (t.pending || []).concat(t.turns.splice(0, t.turns.length - MAX));
     if (t.pending.length >= FOLD_BATCH) fold(chatId).catch(() => {});

@@ -33,6 +33,7 @@ function linesOf(order) {
       .map((l) => ({
         partNo: l.partNo || l.item,
         name: l.partName || l.name || l.item || '',
+        brand: l.brand || null,
         qty: inStock(l),
         mrp: Number(l.mrp) || null,
         discountPercent: Number(l.discountPercent) || 0,
@@ -51,7 +52,25 @@ function hashOf(order) {
 }
 
 const get = (chatId) => slot.get(chatId) || null;
-const clear = (chatId) => slot.delete(chatId);
+
+// A DRAFT THEY AGREED IS AGREED (founder, 2 Nov: "when order punch on hold due to
+// credit block and dealer portal down, it ask again for confirmation with customer
+// draft so"). Their "haan" is kept on the order: the punch held on credit, or waiting
+// for the portal, comes back to the same cart with no second draft, though a "hi", a
+// queue or a restart cleared the chat's own record. The same cart means what the draft
+// showed: stock or a rate that really moved gets a new draft, as ever. For a day: older
+// than that, today's stock and rate are shown first (customerBot isStaleHeld).
+const AGREED_MS = 24 * 60 * 60 * 1000;
+function agree(order) {
+  order.draftAgreed = { cart: hashOf(order), at: Date.now() };
+  store.save();
+}
+const agreed = (order, now = Date.now()) => Boolean(order && order.draftAgreed && order.draftAgreed.cart === hashOf(order) && now - order.draftAgreed.at < AGREED_MS);
+const clear = (chatId) => {
+  slot.delete(chatId);
+  // Ordered or cancelled: what was offered is done with too.
+  require('./offeredParts').forget(chatId);
+};
 
 // Was this exact cart shown as a draft in this chat?
 function seen(chatId, order) {
@@ -89,13 +108,16 @@ async function send(bot, chatId, order, { customer, by } = {}) {
     if (tr && typeof tr.sendDocument === 'function') {
       const who = String((customer && customer.name) || pc.name || '').replace(/[\\/:*?"<>|]+/g, ' ').trim();
       const title = `Draft SO - ${who}${again ? ' (naya)' : ''}`;
-      await tr.sendDocument(chatId, buf, title + '.pdf', 'application/pdf', title);
+      // The question goes ON the PDF: a restart cannot leave one without the other
+      // (4 Nov, live, ORD-1661: the PDF went, the question never did).
+      await tr.sendDocument(chatId, buf, title + '.pdf', 'application/pdf', `${title}\n\n${TEXT.draft(again)}`);
       sent = true;
     }
   } catch (e) {
     store.log('so', `${order.id}: draft SO PDF not sent: ${String((e && e.message) || e).slice(0, 120)}`);
   }
   store.log('so', `${order.id}: bot draft SO sent to ${chatId}${again ? ' (cart changed)' : ''} — nothing punched yet`);
+  require('./cartNudge').arm(chatId, order.id, 'draft');
   return { sent, again, lines, total: lines.reduce((s, l) => s + l.rate * l.qty, 0) };
 }
 
@@ -105,6 +127,8 @@ function no(chatId) {
   if (!s) return null;
   s.round = (s.round || 0) + 1;
   slot.set(chatId, s);
+  const order = store.orders().find((o) => o.id === s.orderId);
+  if (order) delete order.draftAgreed;
   return s.round;
 }
 
@@ -188,10 +212,13 @@ async function ratesCheck(bot, ids, agreed, { who, order }) {
 }
 
 const TEXT = {
+  reactionAsk: (emoji) => `Aapne ${emoji} react kiya hai — order place kar du? (haan / ${emoji})`,
   draft: (again) =>
     again
       ? '📝 Naya draft SO — abhi punch nahi hua. Sahi hai? (haan / nahi)'
       : '📝 Draft SO bhej diya — abhi order punch nahi hua.\nCheck kar lijiye. Sahi hai? (haan / nahi)',
+  // Said after the PDF, whose caption already asks.
+  draftAbove: 'Draft SO upar bheja hai 👆',
   whatToChange: 'Theek hai — kya badalna hai?\n(jaise: "2 hata do", "16 inch 20 pcs", ya naya part number)',
   changeOrCancel: 'Aur kuch badalna hai, ya poora cart cancel kar dun?\n(badlo / cancel)',
   empty: 'Is cart mein abhi koi part stock mein confirm nahi hai, isliye draft SO nahi bana. Stock check ho jaane ke baad "cart dikhao" bolein, phir order karein.',
@@ -199,4 +226,38 @@ const TEXT = {
   cancelledCustomer: '❌ Cart cancel kar diya — koi order punch nahi hua. Kuch aur chahiye to part number bhejiye.',
 };
 
-module.exports = { labelOf, send, seen, shown, get, clear, no, afterPunch, hashOf, linesOf, TEXT };
+// NOTHING IN STOCK, SO NO DRAFT — BUT AN ADVANCE ORDER (founder, 28 Oct, live,
+// Shubham Maurya: "ujjwal test 1", both parts "comes in about 7 days"; "order
+// punch kardo" and "advance order punch kardo" each got "no part in stock
+// confirmed", and there was no way to book them). The "advance order?" question
+// is asked for every part at once — the same one asked after a punch for what
+// was short (bot.offerEta); their "haan" books it on the portal.
+// -> true when the question was asked (the cart is then closed as offered).
+async function offerAdvance(bot, chatId, order) {
+  if (!bot || typeof bot.offerEta !== 'function' || !order || !(order.lines || []).length) return false;
+  const asked = await bot.offerEta(order, { skipped: order.lines, short: [] }, null, { afterReply: true }).catch(() => null);
+  if (!asked || !asked.consentAsked) return false;
+  order.status = 'eta-offered';
+  clear(chatId);
+  store.save();
+  store.log('so', `${order.id}: nothing in stock — no draft SO; advance order asked for ${(asked.lines || order.lines).length} part(s)`);
+  return true;
+}
+TEXT.advanceAsked = 'Is cart ka koi part abhi stock mein nahi hai, isliye SO nahi bana — advance order ka sawaal neeche bhej raha hoon.';
+
+// A REACTION IS ASKED BACK ONCE (founder, 2 Nov, Kalra Motors: "again ask to customer that you
+// reacted on order place kardo msg with thumbs up, can i punch the order; if customer say haan
+// or react with positive emoji bot punch order"). -> the question, or null when it may go on:
+// no reaction, or already asked for this same cart in the last half hour.
+function askAfterReaction(order, message, now = Date.now()) {
+  const emoji = message && message.reaction && message.reaction.emoji;
+  if (!emoji) return null;
+  const cart = order.lines.map((l) => `${l.partNo || l.item}x${l.qty}`).join(',');
+  const asked = order.reactionAsked;
+  if (asked && asked.cart === cart && now - asked.at < 30 * 60 * 1000) return null;
+  order.reactionAsked = { cart, at: now };
+  store.save();
+  return TEXT.reactionAsk(emoji);
+}
+
+module.exports = { agree, agreed, askAfterReaction, labelOf, send, seen, shown, get, clear, no, afterPunch, hashOf, linesOf, offerAdvance, TEXT };

@@ -63,7 +63,8 @@ function findDraft(chatId) {
     // Remember what was dropped so the customer can be TOLD. Closing their
     // cart silently means they look for it later, find it empty, and think we
     // lost their order — the same worry the bot exists to remove.
-    lastExpired.set(chatId, { id: d.id, items: d.lines.length, hours: Math.round(totalMs / 3600000), at: Date.now() });
+    // Parts they only searched, never said to order: nothing of theirs is lost.
+    if (!d.fromSearch) lastExpired.set(chatId, { id: d.id, items: d.lines.length, hours: Math.round(totalMs / 3600000), at: Date.now() });
     return null;
   }
   lastExpired.delete(chatId);
@@ -231,6 +232,7 @@ function recordPlaced(order) {
 
 function cancel(order) {
   order.status = 'cancelled';
+  if (order.chatId) require('./offeredParts').forget(order.chatId);
   store.save();
 }
 
@@ -399,6 +401,17 @@ async function punch(order, opts = {}) {
     order.lines.map((l) => ({ item: l.partNo || l.item, qty: l.qty })),
     order.portalCustomer || null
   );
+  // THE PORTAL DID NOT ANSWER THE STOCK CHECK (26 Oct, live, Surender / S K
+  // Auto Parts, ORD-1424: analyze failed with a 502 at his "haan", the part
+  // came back unchecked, and he was told it was out of stock). Not "no
+  // stock": the cart is kept as it was and the punch goes back as a portal
+  // failure, so it waits in the queue and is placed when the portal answers.
+  if (fresh.some((f, i) => f && f.source === 'unknown' && order.lines[i] && order.lines[i].source !== 'unknown')) {
+    store.log('orders', `${order.id} confirm: the portal did not answer the stock check — cart kept, nothing punched`);
+    const err = new Error('the Dealer Portal did not answer the stock check');
+    err.portalDown = true;
+    throw err;
+  }
   const before = order.lines.map((l) => l.available || 0);
   order.lines = fresh.map((f, i) => {
     const was = order.lines[i];

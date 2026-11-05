@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { AnimatePresence, motion, animate, useMotionValue, useTransform } from 'framer-motion';
 import {
   UserPlus, ShoppingCart, Percent, Wallet, ReceiptText, Tag, CalendarClock, MessageCircleQuestion, Landmark, FileBarChart,
-  Search, Download, ChevronRight, RefreshCw, AlertTriangle, KeyRound, Phone, Trash2, Plus, Loader2, X, Users, Pencil, Trophy, Inbox,
+  Search, Download, ChevronRight, RefreshCw, AlertTriangle, KeyRound, Phone, Trash2, Plus, Loader2, X, Users, Pencil, Trophy, Inbox, TrendingDown, BarChart3,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -11,13 +11,16 @@ import { Input, Select } from '@/components/ui/input';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Skeleton } from '@/components/ui/table';
 import { cn, when, rs, ymd, store, fmtPhone } from '@/lib/utils';
-import { DATE_BY, PRESETS, TABS, blankRange, bounds, byDay, rangeLabel, rowsOf, summaryOf, Dash } from '@/lib/dashboard.jsx';
+import { setSuperAdmin, DATE_BY, PRESETS, TABS, blankRange, bounds, byDay, rangeLabel, rowsOf, summaryOf, Dash } from '@/lib/dashboard.jsx';
 import { downloadOne, downloadAll } from '@/lib/excel';
 
 const PAGE = 100;
 const saveKey = (k) => { try { k ? localStorage.setItem('dashKey', k) : localStorage.removeItem('dashKey'); } catch { /* ignore */ } };
 
 // ---------------------------------------------------------------- data
+// What the dashboard last showed: back on it from another screen, it shows at once.
+let lastData = null;
+let lastBody = '';
 function useDashboard() {
   // Kept as plain text under "dashKey", as the old page kept it.
   const [key, setKey] = useState(() => {
@@ -29,11 +32,13 @@ function useDashboard() {
     }
     try { return localStorage.getItem('dashKey') || ''; } catch { return ''; }
   });
-  const [data, setData] = useState(null);
-  const [state, setState] = useState('loading'); // loading | ready | login | error
+  const [data, setDataNow] = useState(lastData);
+  const setData = useCallback((v) => setDataNow((d) => (lastData = typeof v === 'function' ? v(d) : v)), []);
+  const [state, setState] = useState(lastData ? 'ready' : 'loading'); // loading | ready | login | error
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const last = useRef('');
+  const last = useRef(lastBody);
+  const moreSoon = useRef(false);
 
   const load = useCallback(async (k = key) => {
     setBusy(true);
@@ -42,16 +47,24 @@ function useDashboard() {
       if (r.status === 401) {
         saveKey('');
         setState('login');
-        setError(k ? 'Wrong key.' : '');
+        setError(k ? 'Wrong password.' : '');
         return;
       }
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'HTTP ' + r.status);
       const text = await r.text();
+      // An older copy, answered at once while a fresh one is built: read again shortly.
+      if (Number(r.headers.get('x-data-age')) > 20 && !moreSoon.current) {
+        moreSoon.current = true;
+        setTimeout(() => load(k), 6000);
+      } else if (Number(r.headers.get('x-data-age')) <= 20) moreSoon.current = false;
       // THE SAME DATA DRAWS NOTHING: the minute's refresh only touches the
       // screen when something changed — nobody loses their place.
       const body = text.replace(/"at":"[^"]*"/, '');
+      setSuperAdmin(JSON.parse(text).superAdmin);
       if (body !== last.current) {
         last.current = body;
+        lastBody = body;
+        dispatchEvent(new Event('role-changed'));
         setData(JSON.parse(text));
       } else setData((d) => (d ? { ...d, at: JSON.parse(text).at } : JSON.parse(text)));
       setState('ready');
@@ -123,8 +136,8 @@ function KeyLogin({ onSubmit, error }) {
       <motion.div initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} className="w-full max-w-sm">
         <Card className="p-6">
           <div className="mb-4 grid h-10 w-10 place-items-center rounded-lg bg-muted"><KeyRound className="h-5 w-5" /></div>
-          <div className="text-lg font-semibold">Dashboard key</div>
-          <p className="mt-1 text-sm text-muted-foreground">Enter the dashboard key (DASHBOARD_KEY on the server).</p>
+          <div className="text-lg font-semibold">Sign in</div>
+          <p className="mt-1 text-sm text-muted-foreground">Enter your admin or super admin password.</p>
           <form
             className="mt-4 space-y-3"
             onSubmit={(e) => {
@@ -132,7 +145,7 @@ function KeyLogin({ onSubmit, error }) {
               if (k.trim()) onSubmit(k.trim());
             }}
           >
-            <Input type="password" autoFocus placeholder="Key" value={k} onChange={(e) => setK(e.target.value)} />
+            <Input type="password" autoFocus placeholder="Password" value={k} onChange={(e) => setK(e.target.value)} />
             <Button className="w-full" type="submit">Open dashboard</Button>
             {error ? <div className="text-sm text-bad">{error}</div> : null}
           </form>
@@ -270,12 +283,14 @@ export default function Dashboard() {
     ['orders', ShoppingCart, 'Orders placed', s.orders.placed, <>{rs(s.orders.value)} · {s.orders.waiting} waiting · {s.orders.rejected} rejected{s.orders.refused ? <> · <span className="text-bad">{s.orders.refused} refused</span></> : null}{s.orders.cancelled ? <> · <span className="text-bad">{s.orders.cancelled} cancelled</span></> : null}</>],
     ['discounts', Percent, 'Discounts approved', s.discounts.approved, <>{s.discounts.waiting} waiting · {s.discounts.rejected} rejected</>],
     ['payments', Wallet, 'Payments settled', s.payments.settled, <>{s.payments.open} open</>],
+    ['cash', Wallet, 'Cash collected (₹)', s.cash.total, <>{s.cash.notes} notes · {s.cash.waiting} waiting</>],
     ['creditNotes', ReceiptText, 'Credit notes issued', s.creditNotes.issued, <>{s.creditNotes.waiting} waiting · {s.creditNotes.rejected} rejected</>],
     ['mrp', Tag, 'MRP fixed', s.mrp.fixed, <>{s.mrp.correct} already correct · {s.mrp.open ? <span className="text-wait">{s.mrp.open} open</span> : '0 open'}</>],
     ['advance', CalendarClock, 'Advance orders booked', s.advance.booked, <>{s.advance.waiting} waiting · {s.advance.declined} declined{s.advance.noVendor ? <> · <span className="text-bad">{s.advance.noVendor} no vendor</span></> : null}{s.advance.refused ? <> · <span className="text-bad">{s.advance.refused} refused by portal</span></> : null}</>],
     ['experts', MessageCircleQuestion, 'Expert questions answered', s.experts.answered, <>{s.experts.waiting} waiting{s.experts.unanswered ? <> · <span className="text-bad">{s.experts.unanswered} never answered</span></> : null}</>],
     ['cheques', Landmark, 'Cheques — order punched', s.cheques.punched, <>{s.cheques.entered} entered · {s.cheques.withAccounts} with accounts</>],
     ['enquiries', Inbox, 'Enquiries', s.enquiries.total, <>{s.enquiries.responded} agent responded · {s.enquiries.noResponse ? <span className="text-bad">{s.enquiries.noResponse} no response</span> : '0 no response'} · {s.enquiries.noAgent} no agent mapped · {s.enquiries.converted} became order / account</>],
+    ['loss', TrendingDown, 'Loss billing requests', s.loss.total, <><span className="text-bad">{rs(s.loss.loss)} loss</span> · {s.loss.approved} approved ({rs(s.loss.approvedLoss)}) · {s.loss.waiting} waiting · {s.loss.rejected} rejected</>],
     ['reports', FileBarChart, 'Reports sent', s.reports.sent, <>{s.reports.missed ? <span className="text-bad">{s.reports.missed} not delivered</span> : '0 not delivered'} · {s.reports.waiting} waiting</>],
   ];
   const down = Object.entries(data.sources || {}).filter(([, v]) => v !== 'ok');
@@ -320,6 +335,22 @@ export default function Dashboard() {
         ))}
       </div>
 
+      {/* SUPER ADMIN (founder, 30 Oct: "this super admin feature not showing when I open
+          with 654321"): a normal sign-in that is still active never asks for a key, so the
+          switch is here; and when on, it says so and where the buttons are. */}
+      {data && data.superAdmin ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
+          <Badge variant="wait">Super Admin</Badge>
+          <span>Open a row that is <b>waiting for approval</b> (Customers or Discounts) to <b>edit</b> it or <b>send the approval again</b>.</span>
+        </div>
+      ) : (
+        <div className="flex justify-end">
+          <button type="button" className="text-xs text-muted-foreground underline-offset-2 hover:underline" onClick={() => { const k = window.prompt('Super Admin key'); if (k) signIn(k.trim()); }}>
+            Super Admin sign-in
+          </button>
+        </div>
+      )}
+
       <Tabs value={tab} onValueChange={pick}>
         <div className="-mx-4 overflow-x-auto px-4 scroll-thin sm:mx-0 sm:px-0">
           <TabsList className="flex-nowrap sm:flex-wrap">
@@ -332,6 +363,7 @@ export default function Dashboard() {
             <TabsTrigger value="poc"><Phone className="h-3.5 w-3.5" />POC numbers</TabsTrigger>
             <TabsTrigger value="agents"><Users className="h-3.5 w-3.5" />Sales agents</TabsTrigger>
             <TabsTrigger value="board"><Trophy className="h-3.5 w-3.5" />Agent leaderboard</TabsTrigger>
+            <TabsTrigger value="stats"><BarChart3 className="h-3.5 w-3.5" />Stats</TabsTrigger>
           </TabsList>
         </div>
       </Tabs>
@@ -344,6 +376,8 @@ export default function Dashboard() {
             <Agents dashKey={key} />
           ) : tab === 'board' ? (
             <AgentBoard dashKey={key} />
+          ) : tab === 'stats' ? (
+            <OrderStats orders={data.orders || []} />
           ) : (
             <Card className="overflow-hidden">
               {/* toolbar */}
@@ -462,6 +496,17 @@ export default function Dashboard() {
                   ) : (
                     <div className="text-sm text-muted-foreground">Nothing on these dates{DATE_BY[tab].length > 1 && r.by === 'decidedAt' ? ' (counted by the day it was decided)' : ''}.</div>
                   )}
+                </div>
+              ) : null}
+
+              {/* Cash collected: each agent's total on these dates (rejected left out). */}
+              {tab === 'cash' && list.length ? (
+                <div className="flex flex-wrap gap-2 border-b px-4 py-3 text-sm">
+                  {Object.entries(list.filter((x) => x.status !== 'rejected').reduce((all, x) => ({ ...all, [x.agent || '—']: (all[x.agent || '—'] || 0) + (Number(x.amount) || 0) }), {}))
+                    .sort((a, b) => b[1] - a[1])
+                    .map(([who, total]) => (
+                      <span key={who} className="rounded-md border px-2.5 py-1"><span className="text-muted-foreground">{who}</span> <b className="tabular-nums">{rs(total)}</b></span>
+                    ))}
                 </div>
               ) : null}
 
@@ -1002,3 +1047,132 @@ function AgentBoard({ dashKey }) {
 }
 
 export { Dash };
+
+// WHO PLACES THE ORDERS (founder, 26 Oct: "a stats tab of how much order placed
+// by customer and how much it done by agent"). Placed orders only, from the
+// same list as the Orders tab: "customer" when the customer ordered on the
+// bot, else the agent (or admin) who placed it.
+function OrderStats({ orders }) {
+  const [days, setDays] = useState(30);
+  const since = days ? Date.now() - days * 86400000 : 0;
+  const rows = orders.filter((o) => o.status === 'placed' && (!since || Date.parse(o.at) >= since));
+  const byCustomer = (o) => o.placedBy === 'customer';
+  const who = (o) => String(o.placedBy || '').replace(/\s*\(agent\)\s*$/, '');
+  const sum = (list) => ({ n: list.length, amount: list.reduce((t, o) => t + (Number(o.amount) || 0), 0) });
+  const cust = sum(rows.filter(byCustomer));
+  const agent = sum(rows.filter((o) => !byCustomer(o)));
+  const all = cust.n + agent.n;
+  const pct = (n) => (all ? Math.round((n / all) * 100) : 0);
+  const agents = Object.values(
+    rows.filter((o) => !byCustomer(o)).reduce((m, o) => {
+      const k = who(o) || 'unknown';
+      m[k] = m[k] || { name: k, n: 0, amount: 0 };
+      m[k].n += 1;
+      m[k].amount += Number(o.amount) || 0;
+      return m;
+    }, {}),
+  ).sort((a, b) => b.n - a.n || b.amount - a.amount);
+  // Per customer (founder, 26 Oct): how many orders each customer got, and
+  // how many of them they placed themselves vs an agent placed for them.
+  const [custQ, setCustQ] = useState('');
+  const customers = Object.values(
+    rows.reduce((m, o) => {
+      const k = o.customer || 'unknown';
+      m[k] = m[k] || { name: k, n: 0, self: 0, byAgent: 0, amount: 0 };
+      m[k].n += 1;
+      m[k][byCustomer(o) ? 'self' : 'byAgent'] += 1;
+      m[k].amount += Number(o.amount) || 0;
+      return m;
+    }, {}),
+  )
+    .filter((c) => !custQ || c.name.toLowerCase().includes(custQ.toLowerCase()))
+    .sort((a, b) => b.n - a.n || b.amount - a.amount);
+  const daily = Object.entries(
+    rows.reduce((m, o) => {
+      const d = o.at ? ymd(new Date(o.at)) : 'unknown';
+      m[d] = m[d] || { c: 0, a: 0 };
+      m[d][byCustomer(o) ? 'c' : 'a'] += 1;
+      return m;
+    }, {}),
+  ).sort((a, b) => b[0].localeCompare(a[0]));
+
+  return (
+    <Card className="overflow-hidden">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b p-4">
+        <div>
+          <div className="font-semibold">Orders: customer vs agent</div>
+          <div className="mt-1 text-sm text-muted-foreground">Placed orders only — who placed each one on the bot.</div>
+        </div>
+        <Select value={days} onChange={(e) => setDays(Number(e.target.value))}>
+          <option value={1}>Last 24 hours</option>
+          <option value={7}>Last 7 days</option>
+          <option value={30}>Last 30 days</option>
+          <option value={90}>Last 90 days</option>
+          <option value={0}>All time</option>
+        </Select>
+      </div>
+      {!all ? (
+        <div className="p-10 text-center text-sm text-muted-foreground">No placed orders in this period.</div>
+      ) : (
+        <div className="space-y-5 p-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {[['By customers', cust, 'bg-ok'], ['By agents', agent, 'bg-primary']].map(([title, v, dot]) => (
+              <div key={title} className="rounded-lg border p-4">
+                <div className="flex items-center gap-2 text-sm text-muted-foreground"><span className={cn('h-2.5 w-2.5 rounded-full', dot)} />{title}</div>
+                <div className="mt-1 text-3xl font-semibold tabular-nums">{v.n}<span className="ml-2 text-base font-normal text-muted-foreground">{pct(v.n)}%</span></div>
+                <div className="text-sm text-muted-foreground tabular-nums">{rs(Math.round(v.amount))}</div>
+              </div>
+            ))}
+          </div>
+          <div className="flex h-3 overflow-hidden rounded-full bg-muted" title={`Customers ${pct(cust.n)}% · Agents ${pct(agent.n)}%`}>
+            <div className="bg-ok" style={{ width: pct(cust.n) + '%' }} />
+            <div className="bg-primary" style={{ width: pct(agent.n) + '%' }} />
+          </div>
+          <div>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-sm font-medium">Orders by customer <span className="font-normal text-muted-foreground">({customers.length})</span></div>
+              <div className="relative w-full max-w-[260px]">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                <Input className="pl-9" placeholder="Search customer…" value={custQ} onChange={(e) => setCustQ(e.target.value)} />
+              </div>
+            </div>
+            <div className="max-h-[420px] overflow-auto scroll-thin">
+              <table className="w-full text-sm">
+                <thead className="sticky top-0 bg-card"><tr className="border-b text-left text-muted-foreground"><th className="py-1.5 font-normal">Customer</th><th className="py-1.5 text-right font-normal">Orders</th><th className="py-1.5 text-right font-normal">By customer</th><th className="py-1.5 text-right font-normal">By agent</th><th className="py-1.5 text-right font-normal">Value</th></tr></thead>
+                <tbody>
+                  {customers.length ? customers.map((c) => (
+                    <tr key={c.name} className="border-b last:border-0"><td className="py-1.5">{c.name}</td><td className="py-1.5 text-right tabular-nums">{c.n}</td><td className="py-1.5 text-right tabular-nums">{c.self}</td><td className="py-1.5 text-right tabular-nums">{c.byAgent}</td><td className="py-1.5 text-right tabular-nums">{rs(Math.round(c.amount))}</td></tr>
+                  )) : <tr><td colSpan={5} className="py-3 text-muted-foreground">No customer found.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+            <div>
+              <div className="mb-2 text-sm font-medium">Orders by agent</div>
+              <table className="w-full text-sm">
+                <thead><tr className="border-b text-left text-muted-foreground"><th className="py-1.5 font-normal">Agent</th><th className="py-1.5 text-right font-normal">Orders</th><th className="py-1.5 text-right font-normal">Value</th></tr></thead>
+                <tbody>
+                  {agents.length ? agents.map((a) => (
+                    <tr key={a.name} className="border-b last:border-0"><td className="py-1.5">{a.name}</td><td className="py-1.5 text-right tabular-nums">{a.n}</td><td className="py-1.5 text-right tabular-nums">{rs(Math.round(a.amount))}</td></tr>
+                  )) : <tr><td colSpan={3} className="py-3 text-muted-foreground">No agent orders in this period.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+            <div>
+              <div className="mb-2 text-sm font-medium">By day</div>
+              <table className="w-full text-sm">
+                <thead><tr className="border-b text-left text-muted-foreground"><th className="py-1.5 font-normal">Date</th><th className="py-1.5 text-right font-normal">Customers</th><th className="py-1.5 text-right font-normal">Agents</th></tr></thead>
+                <tbody>
+                  {daily.slice(0, 31).map(([d, v]) => (
+                    <tr key={d} className="border-b last:border-0"><td className="py-1.5 tabular-nums">{d}</td><td className="py-1.5 text-right tabular-nums">{v.c}</td><td className="py-1.5 text-right tabular-nums">{v.a}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+    </Card>
+  );
+}

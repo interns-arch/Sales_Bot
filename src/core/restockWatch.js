@@ -58,16 +58,39 @@ function waiting(now = Date.now()) {
     .map(([k, q]) => ({ key: k, q }));
 }
 
+// FOR AN AGENT: THE WHOLE NAME, AND WHICH CUSTOMER (founder, 3 Nov: "when bot send
+// this to agent write the full part name also customer name he search for"). The
+// customer they were on when they asked; an enquiry from before this was kept has
+// only the orders of that chat to go by, the one with this part nearest the time.
+const fullName = (n) => String(n || '').split('|').map((x) => x.trim()).filter((x) => x && !x.startsWith('#')).join(' | ');
+function customerOf(q) {
+  if (q.forCustomer) return q.forCustomer;
+  const at = Date.parse(q.at);
+  const near = (store.orders ? store.orders() : [])
+    .filter((o) => o && o.chatId === q.chatId && o.portalCustomer && o.portalCustomer.name && (o.lines || []).some((l) => norm(l.partNo || l.item) === norm(q.partNo)) && Math.abs(Date.parse(o.createdAt || 0) - at) < DAY)
+    .sort((a, b) => Math.abs(Date.parse(a.createdAt) - at) - Math.abs(Date.parse(b.createdAt) - at));
+  return near[0] ? near[0].portalCustomer.name : null;
+}
+const isAgent = (q) => {
+  try {
+    return require('./salesOrder').isSalesPerson(q.customer || String(q.chatId).split('@')[0]);
+  } catch (_) {
+    return false;
+  }
+};
+
 // What they read. A customer is told their quantity is there, or how many
 // are; a number we hold beyond what they asked for is not theirs to know.
-function message(q, have, t) {
+function message(q, have, t, forAgent = null) {
   const want = Math.max(1, Number(q.qty) || 1);
   const before = Math.max(0, Number(q.available) || 0);
   const enough = have >= want;
-  const name = q.item && norm(q.item) !== norm(q.partNo) ? ` (${String(q.item).slice(0, 60)})` : '';
+  const full = forAgent && fullName(forAgent.partName || q.partName);
+  const name = full && norm(full) !== norm(q.partNo) ? ` — ${full}` : q.item && norm(q.item) !== norm(q.partNo) ? ` (${String(q.item).slice(0, 60)})` : '';
+  const who = forAgent && forAgent.customer;
   return t(
-    `Namaste 🙏\n\nOn ${when(q.at)} you asked about *${q.partNo}*${name} — ${want} piece(s). At that time ${before ? `we had only ${before}` : 'it was not in stock'}.\n\nIt has come in: ${enough ? `all ${want} piece(s) you wanted are available now` : `${have} piece(s) are available now`}. Shall I bill it for you? (yes / no)`,
-    `Namaste ji 🙏\n\nAapne ${when(q.at)} ko *${q.partNo}*${name} — ${want} piece ki enquiry ki thi. Us samay ${before ? `sirf ${before} piece the` : 'ye stock mein nahi tha'}.\n\nAb aa gaya hai: ${enough ? `aapke saare ${want} piece stock mein hain` : `${have} piece stock mein hain`}. Bill kar doon? (haan / nahi)`,
+    `Namaste 🙏\n\nOn ${when(q.at)} you asked${who ? ` for *${who}*` : ''} about *${q.partNo}*${name} — ${want} piece(s). At that time ${before ? `we had only ${before}` : 'it was not in stock'}.\n\nIt has come in: ${enough ? `all ${want} piece(s) you wanted are available now` : `${have} piece(s) are available now`}. Shall I bill it for you? (yes / no)`,
+    `Namaste ji 🙏\n\nAapne ${when(q.at)} ko${who ? ` *${who}* ke liye` : ''} *${q.partNo}*${name} — ${want} piece ki enquiry ki thi. Us samay ${before ? `sirf ${before} piece the` : 'ye stock mein nahi tha'}.\n\nAb aa gaya hai: ${enough ? `aapke saare ${want} piece stock mein hain` : `${have} piece stock mein hain`}. Bill kar doon? (haan / nahi)`,
   );
 }
 
@@ -77,9 +100,12 @@ function listMessage(items, t) {
   const shown = items.slice(0, 15);
   const line = (x) => {
     const want = Math.max(1, Number(x.q.qty) || 1);
+    const full = x.forAgent && fullName(x.forAgent.partName || x.q.partName);
+    const name = full && norm(full) !== norm(x.q.partNo) ? ` — ${full}` : '';
+    const who = x.forAgent && x.forAgent.customer;
     return t(
-      `• *${x.q.partNo}* — asked ${want} on ${when(x.q.at)}: ${x.have >= want ? 'all available now' : x.have + ' available now'}`,
-      `• *${x.q.partNo}* — ${when(x.q.at)} ko ${want} pooche the: ${x.have >= want ? 'saare stock mein' : x.have + ' stock mein'}`,
+      `• *${x.q.partNo}*${name}${who ? ` — for *${who}*` : ''} — asked ${want} on ${when(x.q.at)}: ${x.have >= want ? 'all available now' : x.have + ' available now'}`,
+      `• *${x.q.partNo}*${name}${who ? ` — *${who}* ke liye` : ''} — ${when(x.q.at)} ko ${want} pooche the: ${x.have >= want ? 'saare stock mein' : x.have + ' stock mein'}`,
     );
   };
   return t(
@@ -108,6 +134,7 @@ async function run(bot, { now = Date.now(), dryRun = false, resolve = null } = {
   const parts = [...new Set(list.map((x) => norm(x.q.partNo)))];
   const ask = resolve || ((lines) => require('./availability').resolve(lines, null));
   const stock = new Map();
+  const names = new Map();
   for (let i = 0; i < parts.length; i += 150) {
     const chunk = parts.slice(i, i + 150);
     let lines = [];
@@ -119,7 +146,10 @@ async function run(bot, { now = Date.now(), dryRun = false, resolve = null } = {
       break;
     }
     lines.forEach((l, j) => {
-      if (l && l.source !== 'unidentified' && l.source !== 'unknown') stock.set(chunk[j], Math.max(0, Math.floor(Number(l.available) || 0)));
+      if (l && l.source !== 'unidentified' && l.source !== 'unknown') {
+        stock.set(chunk[j], Math.max(0, Math.floor(Number(l.available) || 0)));
+        if (l.partName || l.name) names.set(chunk[j], l.partName || l.name);
+      }
     });
   }
 
@@ -129,7 +159,7 @@ async function run(bot, { now = Date.now(), dryRun = false, resolve = null } = {
     const have = stock.get(norm(x.q.partNo));
     if (!have || have <= (Number(x.q.available) || 0)) continue; // nothing more than when they asked
     if (!byChat.has(x.q.chatId)) byChat.set(x.q.chatId, []);
-    byChat.get(x.q.chatId).push({ ...x, have });
+    byChat.get(x.q.chatId).push({ ...x, have, ...(isAgent(x.q) ? { forAgent: { partName: names.get(norm(x.q.partNo)) || null, customer: customerOf(x.q) } } : {}) });
   }
 
   const escalation = require('./escalation');
@@ -138,7 +168,7 @@ async function run(bot, { now = Date.now(), dryRun = false, resolve = null } = {
   for (const [chatId, items] of byChat) {
     if (done.length >= MAX_PER_RUN) break;
     const t = lang.for(chatId);
-    const text = items.length === 1 ? message(items[0].q, items[0].have, t) : listMessage(items, t);
+    const text = items.length === 1 ? message(items[0].q, items[0].have, t, items[0].forAgent) : listMessage(items, t);
     if (dryRun) {
       done.push({ chatId, parts: items.map((x) => x.q.partNo), text });
       continue;

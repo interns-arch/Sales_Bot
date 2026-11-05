@@ -11,7 +11,10 @@ const HEAD = {
   odooPartner: 'Odoo partner', note: 'Note', placedBy: 'Placed by', portalOrder: 'Portal order', lines: 'Parts', amount: 'Amount (Rs)',
   paymentHold: 'Payment hold', asked: 'Asked', result: 'Result', createdBy: 'Created by', due: 'Due (Rs)', detail: 'Detail',
   checkedBy: 'Checked by', received: 'Received',
+  via: 'Sent via', request: 'Approval request', sellValue: 'Selling incl. GST (Rs)', costValue: 'Our cost (Rs)', lossTotal: 'Loss (Rs)',
 };
+// Shown on screen as a table; the sheet has the same parts in "Parts".
+const SKIP = new Set(['partRows']);
 const DATES = new Set(['requestedAt', 'decidedAt', 'at']);
 const MONEY = new Set(['amount', 'due', 'received']);
 const EMPTY = {
@@ -19,6 +22,7 @@ const EMPTY = {
   orders: ['id', 'at', 'status', 'customer', 'placedBy', 'approvedBy', 'rejectedBy', 'portalOrder', 'lines', 'amount'],
   discounts: ['id', 'requestedAt', 'decidedAt', 'status', 'customer', 'asked', 'result', 'createdBy', 'approvedBy', 'rejectedBy'],
   payments: ['id', 'at', 'customer', 'due', 'detail', 'status', 'checkedBy', 'received'],
+  cash: ['id', 'at', 'agent', 'agentPhone', 'customer', 'accountId', 'amount', 'status', 'decidedBy', 'note'],
   creditNotes: ['id', 'requestedAt', 'issuedAt', 'status', 'customer', 'via', 'request', 'reason', 'amount', 'bill', 'requestedBy', 'sentTo', 'decidedBy', 'why', 'issuedBy', 'cnNumber', 'steps'],
   mrp: ['id', 'requestedAt', 'decidedAt', 'status', 'part', 'reportedBy', 'said', 'oldMrp', 'newMrp', 'change', 'remark', 'closedBy', 'mrpReadAt'],
   advance: ['id', 'at', 'decidedAt', 'status', 'customer', 'offeredBy', 'offer', 'result'],
@@ -26,10 +30,12 @@ const EMPTY = {
   enquiries: ['id', 'requestedAt', 'status', 'customer', 'phone', 'account', 'about', 'words', 'agent', 'sentTo', 'sentToPhone', 'passedBy', 'deliveredAt', 'readAt', 'acceptedBy', 'acceptedAt', 'askedAt', 'response', 'responseBy', 'decidedAt', 'note', 'customerWrote', 'customerWroteAt', 'after'],
   reports: ['at', 'report', 'day', 'to', 'phone', 'status', 'detail', 'note'],
   cheques: ['id', 'at', 'status', 'customer', 'phone', 'agent', 'dueAtSend', 'amount', 'cheque', 'enteredBy', 'enteredAt', 'dueAfter', 'orders', 'punchedBy', 'punchedAt', 'result', 'steps'],
+  loss: ['id', 'at', 'decidedAt', 'status', 'customer', 'customerId', 'placedBy', 'via', 'request', 'approvedBy', 'rejectedBy', 'portalOrder', 'lines', 'sellValue', 'costValue', 'lossTotal'],
 };
 const flat = (r) => {
   const o = {};
   for (const [k, v] of Object.entries(r)) {
+    if (SKIP.has(k)) continue;
     if (v && typeof v === 'object' && !Array.isArray(v)) for (const [k2, v2] of Object.entries(v)) o[k + '.' + k2] = v2;
     else o[k] = v;
   }

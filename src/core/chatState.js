@@ -52,13 +52,18 @@ function janitor(name, root) {
   swept.add(root);
   lastJanitor.set(name, now);
   let dropped = 0;
+  const keys = [];
   for (const k of Object.keys(root)) {
     const at = ageOf(root[k]);
     if (at !== null && now - at > (maxAge.get(name) || MAX_AGE_MS)) {
       delete root[k];
       dropped++;
+      keys.push(k);
     }
   }
+  // The Python port replays this sweep from the recording (its timing lives in
+  // memory here); nothing happens unless BOT_MIGRATION_MODE=shadow (wa/pyTrace).
+  if (dropped) require('../wa/pyTrace').noteJanitor(name, keys);
   if (dropped) {
     store.save();
     store.log('chatState', name + ': ' + dropped + ' stale chat(s) dropped');

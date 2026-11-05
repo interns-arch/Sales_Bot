@@ -1,0 +1,270 @@
+'use strict';
+// A PAYMENT PHOTO IN A GROUP, AND WHOSE IT IS (founder, 31 Oct; 2 Nov: "bot
+// don't ask to confirm customer bot take all the info agent give and send that
+// msg in collection group", in every group, taken over or not).
+//
+// The photo goes at once, with what the sender wrote:
+//   * a customer's group, or a customer's own number: that customer;
+//   * words that fit one customer: that customer;
+//   * words that fit several, or none: the words themselves, and whoever checks
+//     it in the collection group decides.
+// NOTHING IS ASKED (founder, 2 Nov: "don't ask the agent ... send in collection group
+// with which agent shared it, their phone number and what they wrote; if bot found the
+// correct customer mapped under that agent send his info also, or say connect with the
+// agent"). A photo with no words waits a moment for the words that often follow it
+// (live: 26 seconds, Jyoti Lubricants), then goes whatever came.
+// A NAME THAT IS NOT CLEAR IS CONFIRMED (founder, 2 Nov: "if agent gives an incomplete name,
+// if bot finds it or has multiple related customers, ask the agent to confirm which
+// customer's payment this is"). Their answer sends it; no answer in ten minutes, it goes
+// as they wrote it.
+// Held in memory for two hours (the photo is too big for state.json), and in a file of its
+// own so a restart does not lose a payment.
+const WAIT_MS = 2 * 60 * 60 * 1000;
+// The agent's words count as the answer this long after the photo or the
+// bot's last question — unless they swipe-reply to it, which always counts.
+const ANSWER_MS = 30 * 60 * 1000;
+// How long a photo with no words waits for them.
+const timing = { wordsMs: 60 * 1000, confirmMs: 10 * 60 * 1000 };
+
+const held = new Map(); // group chat id -> { photoId, from, at, askedAt, photo, caption, ocr, earlier }
+const sent = new Map(); // the photo's hash -> when it was taken up
+const SENT_KEEP_MS = 24 * 60 * 60 * 1000;
+const hashOf = (base64) => require('crypto').createHash('sha1').update(String(base64)).digest('hex');
+
+// Is this the first time this exact photo is seen? Marked at once: a copy may be a moment behind it.
+function firstTime(base64, now = Date.now()) {
+  for (const [k, at] of sent) if (now - at > SENT_KEEP_MS) sent.delete(k);
+  const k = hashOf(base64);
+  if (sent.has(k)) return false;
+  sent.set(k, now);
+  return true;
+}
+// It did not reach the collection group: the same photo may be sent again.
+const forget = (base64) => sent.delete(hashOf(base64));
+
+const heldFile = () => require('path').join(require('../config').dataDir, 'group-payments-held.json');
+function persist() {
+  try {
+    const fs = require('fs');
+    if (!held.size) return void fs.rmSync(heldFile(), { force: true });
+    fs.writeFileSync(heldFile(), JSON.stringify([...held.entries()]));
+  } catch (_) {
+    /* in memory still */
+  }
+}
+// After a restart: what was waiting, handed back once, for the bot to send.
+function takeSaved() {
+  try {
+    const fs = require('fs');
+    const rows = JSON.parse(fs.readFileSync(heldFile(), 'utf8'));
+    fs.rmSync(heldFile(), { force: true });
+    return rows.map(([key, h]) => ({ key, h }));
+  } catch (_) {
+    return [];
+  }
+}
+// Each person's photos wait apart: two agents in one group do not answer for each other.
+const keyOf = (chatId, from) => chatId + '~' + String(from || '').replace(/\D/g, '').slice(-10);
+
+function get(chatId) {
+  const h = held.get(chatId);
+  if (h && Date.now() - h.at > WAIT_MS) {
+    held.delete(chatId);
+    return null;
+  }
+  return h || null;
+}
+function hold(chatId, rec) {
+  const was = get(chatId);
+  held.set(chatId, { askedAt: Date.now(), ...rec, earlier: was ? [...(was.earlier || []), was] : [], at: Date.now() });
+  persist();
+  return held.get(chatId);
+}
+const drop = (chatId) => {
+  const gone = held.delete(chatId);
+  persist();
+  return gone;
+};
+
+// Is this message the agent's answer about the held photo? A swipe-reply to
+// the photo (or to the bot's question on it) always is; otherwise only the
+// same person, soon after, in a few words.
+function isAnswer(h, m, ourIds = []) {
+  if (!h || m.hasMedia) return false;
+  const text = String(m.body || '').trim();
+  if (!text) return false;
+  if (m.contextId && (m.contextId === h.photoId || ourIds.includes(m.contextId))) return true;
+  const same = String(m.from || '').replace(/\D/g, '').slice(-10) === String(h.from || '').replace(/\D/g, '').slice(-10);
+  return same && Date.now() - (h.askedAt || h.at) < ANSWER_MS;
+}
+
+// THE CUSTOMER THEIR WORDS NAME, AMONG THOSE MAPPED TO THIS AGENT on the portal. Only
+// one that fits is theirs: none, or several, and nobody is guessed.
+const NOISE = new Set(['m', 's', 'ms', 'pvt', 'private', 'ltd', 'limited', 'and', 'the', 'co', 'company']);
+const wordsOf = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').split(' ').filter((w) => w && !NOISE.has(w));
+function customerOfAgent(words, phone, staffName) {
+  return matchForAgent(words, phone, staffName).exact;
+}
+// -> { exact: the one customer their whole name fits, options: others it could be }.
+function matchForAgent(words, phone, staffName) {
+  const said = wordsOf(words);
+  if (!said.length) return { exact: null, options: [] };
+  const map = require('./agentMap').load();
+  const all = Object.values((map && map.byAccount) || {});
+  const ten = String(phone || '').replace(/\D/g, '').slice(-10);
+  let mine = ten.length === 10 ? all.filter((x) => String(x.agentPhone || '').slice(-10) === ten) : [];
+  if (!mine.length) {
+    const first = wordsOf(staffName)[0];
+    mine = first ? all.filter((x) => wordsOf(x.agent)[0] === first) : [];
+  }
+  const whole = mine.filter((x) => {
+    const n = wordsOf(x.name);
+    return n.length && n.every((w) => said.includes(w));
+  });
+  const big = said.filter((w) => w.length >= 3);
+  const inName = (x, w) => wordsOf(x.name).some((n) => n.startsWith(w));
+  const part = big.length ? mine.filter((x) => !whole.includes(x) && big.every((w) => inName(x, w))) : [];
+  if (whole.length === 1 && !part.length) return { exact: whole[0], options: [] };
+  let options = [...whole, ...part];
+  // Not all their words fit anyone: those with their first word in the name are related.
+  if (!options.length && big[0] && big[0].length >= 4) options = mine.filter((x) => inName(x, big[0]));
+  return { exact: null, options: options.slice(0, 5) };
+}
+// CLOSE NAMES, when nothing fits as written (live, 2 Nov: "R.S.M Battery & Inverter ( Paschim
+// vihar)" is #8227 R.S.M. BATTERY & INVERTOR, and went as "customer not confirmed"). The spelling
+// may differ and a place may be added; the name's first word must be there, and most of the
+// name. These are only offered: the agent chooses. -> at most 5 of rows.
+function editDistance(a, b) {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length];
+}
+function nearWord(a, b) {
+  if (a === b) return true;
+  if (Math.min(a.length, b.length) < 5) return false;
+  return a.startsWith(b) || b.startsWith(a) || editDistance(a, b) <= (Math.max(a.length, b.length) >= 8 ? 2 : 1);
+}
+function closeNames(words, rows) {
+  const said = wordsOf(words);
+  const seen = new Set();
+  return (rows || [])
+    .map((x) => {
+      const name = wordsOf(x.name);
+      return { x, name, fit: name.filter((w) => said.some((s) => nearWord(w, s))).length };
+    })
+    .filter(({ name, fit }) => name.length && fit >= 2 && fit / name.length >= 0.6 && said.some((s) => nearWord(name[0], s)))
+    .sort((a, b) => b.fit / b.name.length - a.fit / a.name.length || b.fit - a.fit)
+    .filter(({ x }) => !seen.has(Number(x.id)) && seen.add(Number(x.id)))
+    .slice(0, 5)
+    .map(({ x }) => x);
+}
+// THE SAME CUSTOMER, WRITTEN TWO WAYS ("R.S.M Battery & Inverter" and "... ( Paschim vihar)").
+const sameName = (a, b) => closeNames(a, [{ id: 1, name: b }]).length > 0 || closeNames(b, [{ id: 1, name: a }]).length > 0;
+// A POSITIVE REACTION on our question counts as their haan (live, 2 Nov: Ashok's 👍 on "kya ye
+// R.S.M. BATTERY & INVERTOR ka hai?" was not read, and it went as "customer not confirmed").
+const YES_REACTIONS = new Set(['👍', '❤️', '❤', '👌', '✅', '🙏', '🔥', '💯']);
+const isYesReaction = (emoji) => YES_REACTIONS.has(String(emoji || '').replace(/[\u{1F3FB}-\u{1F3FF}]/gu, ''));
+
+// The word to ask the portal's account search with: their first that says something.
+const searchWord = (words) => wordsOf(words).find((w) => w.length >= 3) || '';
+
+// CASH AN AGENT SAYS THEY COLLECTED (founder, 2 Nov: "bot also work on cash amount"; live:
+// "R.S.M Battery & Inverter ( Paschim vihar) Rs 6357 Cash Received" got no reply). Read by
+// the model, only when the word is there. -> { amount, customer, date } or null.
+const mentionsCash = (text) => /(^|[^a-z])(cash|nakad|nagad)([^a-z]|$)|नकद|कैश/i.test(String(text || ''));
+async function readCashNote(text) {
+  const ai = require('./ai');
+  if (!ai.modelAvailable() && !ai._stubbed()) return null;
+  try {
+    const r = await ai._model(
+      'A sales agent of a car-parts shop wrote this in a WhatsApp group. Return ONLY JSON {"received": true|false, "amount": <rupees as a number, or null>, "customer": <the customer\'s name or mobile number exactly as written, or null>, "date": <YYYY-MM-DD only if a date is written, or null>}. received is true ONLY when they say cash HAS BEEN collected or received from a customer. It is false for a question, for cash that is still to come ("cash lena hai", "kal cash denge"), for a cash discount, or for a product or an order. The amount is the cash, not a rate or a part price.',
+      JSON.stringify({ message: String(text || '').slice(0, 500) }),
+      { timeoutMs: 8000 },
+    );
+    if (!r || r.received !== true || !(Number(r.amount) > 0)) return null;
+    return { amount: Number(r.amount), customer: r.customer ? String(r.customer).trim() : null, date: /^\d{4}-\d{2}-\d{2}$/.test(String(r.date || '')) ? r.date : null };
+  } catch (_) {
+    return null;
+  }
+}
+
+// "Is it this customer?", or which of these.
+const confirmText = (ocr, options) => {
+  const what = photoLine(ocr) ? ' (' + photoLine(ocr) + ')' : '';
+  // WITH WHO THEY ARE (founder, 2 Nov: "ask about customer to select with his basic info like
+  // phone number, address, agent"): names alone do not tell "Sai Car Accessories" apart.
+  const about = (o) => {
+    const ten = String(o.phone || '').replace(/\.0+$/, '').replace(/\D/g, '').slice(-10);
+    const place = String(o.address || '').replace(/\s+/g, ' ').trim().slice(0, 70);
+    return [ten.length === 10 ? '📞 +91 ' + ten : null, place ? '📍 ' + place : null, o.agent ? '👤 Agent: ' + o.agent : '👤 Agent: koi nahi'].filter(Boolean).join('\n   ');
+  };
+  if (ocr && ocr.kind === 'cash') {
+    if (options.length === 1) return `💵 ${photoLine(ocr)}: kya ye *${options[0].name}* ka hai?\n   ${about(options[0])}\n(haan / nahi)`;
+    return `💵 ${photoLine(ocr)}: kis customer ka hai?\n${options.map((o, i) => `${i + 1}. *${o.name}*\n   ${about(o)}`).join('\n')}\nNumber bhejiye.`;
+  }
+  if (options.length === 1) return `🧾 Payment photo${what}: kya ye *${options[0].name}* ka hai?\n   ${about(options[0])}\n(haan / nahi)`;
+  return `🧾 Payment photo${what}: kis customer ka hai?\n${options.map((o, i) => `${i + 1}. *${o.name}*\n   ${about(o)}`).join('\n')}\nNumber bhejiye.`;
+};
+
+const YES = /^(haan|han|ha|haa|hn|yes|y|ok|okay|ji|haan\s*ji|sahi|sahi\s*hai|correct|theek|thik)\b/i;
+const NO = /^(nahi|nhi|nai|no|n|galat|wrong|ye\s*nahi|dusra)\b/i;
+const CANCEL = /^(cancel|chhodo|chodo|rehne\s*do|stop)\b/i;
+
+const rs = (n) => 'Rs ' + Number(n).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+const phoneOf = (p) => {
+  const ten = String(p || '').replace(/\D/g, '').slice(-10);
+  return ten.length === 10 ? '+91 ' + ten : null;
+};
+
+// What the photo says, in one line ("UPI Rs 5,000 · UTR 4123…").
+function photoLine(ocr) {
+  if (!ocr) return null;
+  const kind = { cheque: 'Cheque', upi: 'UPI', bank: 'Bank transfer', cash: 'Cash' }[ocr.kind] || 'Payment';
+  return [kind + (ocr.amount != null ? ' ' + rs(ocr.amount) : ''), ocr.number ? (ocr.kind === 'cheque' ? 'cheque no. ' : 'ref ') + ocr.number : null, ocr.bank].filter(Boolean).join(' · ');
+}
+
+// A SHORT REPLY TO "WHICH CUSTOMER?": A NAME, OR ASKING BACK? (founder, 3 Nov, Future Force:
+// Nirmal's "Q" means "kyu", and it was searched as a name: "here Q means why so bot
+// understand this".) Read by the model, with what the words were taught to mean (core/learning).
+// -> 'customer' | 'asking' | 'other'. No model: only what is long enough to be a name.
+async function readAnswer(text, h) {
+  const said = String(text || '').trim();
+  const fallback = said.replace(/\s/g, '').length < 3 ? 'other' : 'customer';
+  const ai = require('./ai');
+  if (!ai.modelAvailable() && !ai._stubbed()) return fallback;
+  try {
+    const r = await ai._model(
+      'A car-parts shop\'s bot asked a sales agent in a WhatsApp group which customer a payment belongs to. The agent replied. Return ONLY JSON {"kind":"customer"|"asking"|"other"}. customer: the reply names a customer or gives their number. asking: the agent is asking back, why they are being asked or what this is ("kyu", "why", "?"). other: anything else, such as talk to someone else. Agents write Hinglish and short forms; "learned" says what some of their words mean.',
+      JSON.stringify({ reply: said.slice(0, 200), learned: require('./learning').wordsIn(said), botAsked: confirmText(h && h.ocr, (h && h.options) || []).slice(0, 300) }),
+      { timeoutMs: 8000 },
+    );
+    if (r && ['customer', 'asking', 'other'].includes(r.kind)) return r.kind;
+  } catch (_) {
+    /* below */
+  }
+  return fallback;
+}
+
+// Why they were asked, and the question again.
+const whyText = (h) => {
+  const options = (h && h.options) || [];
+  const why = `Ye ${h && h.ocr && h.ocr.kind === 'cash' ? 'cash' : 'payment'} collection group ko jayega, aur sahi customer ke account mein chadhna chahiye, isliye poochh raha hoon.`;
+  return options.length ? `${why}\n\n${confirmText(h.ocr, options)}` : `${why} Customer ka naam ya mobile number bhejiye.`;
+};
+
+const askText = (ocr) => `🧾 Payment photo mil gayi${photoLine(ocr) ? ' (' + photoLine(ocr) + ')' : ''}. Ye kis customer ka hai? Customer ka naam ya mobile number bhejiye.`;
+const sentText = (customer, info, ocr, reqId) =>
+  [
+    customer.accountId ? `✅ *${customer.name}* (account ${customer.accountId}) ka payment collection group ko bhej diya — ${reqId}.` : customer.unnamed ? `✅ Payment collection group ko bhej diya — ${reqId}.` : `✅ Payment collection group ko bhej diya — ${reqId}. Customer: "${customer.name}" (aapke likhe hue naam se).`,
+    info && info.due != null ? `Due on portal: ${rs(info.due)}` : null,
+    photoLine(ocr) ? (ocr.kind === 'cash' ? photoLine(ocr) : `Photo: ${photoLine(ocr)}`) : null,
+  ]
+    .filter(Boolean)
+    .join('\n');
+const receivedText = () => '✅ Payment ka screenshot mil gaya. Accounts team check karke confirm kar degi — shukriya!';
+
+module.exports = { readAnswer, whyText, sameName, isYesReaction, closeNames, searchWord, mentionsCash, readCashNote, takeSaved, persist, keyOf, matchForAgent, confirmText, timing, customerOfAgent, get, hold, drop, firstTime, forget, isAnswer, askText, sentText, receivedText, photoLine, YES, NO, CANCEL, ANSWER_MS };

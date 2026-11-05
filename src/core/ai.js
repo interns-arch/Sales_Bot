@@ -1078,13 +1078,68 @@ async function readShopPhoto(base64, mediaType) {
   }
 }
 
+// THE AMOUNT ON A PAYMENT PHOTO (founder, 31 Oct: "if in check also bot know
+// the amount by ocr"): a cheque, a UPI / bank app screenshot, a deposit slip.
+// What the accounts team approves is put beside the photo; nothing is decided
+// on it. -> { kind, amount, number, bank, date } or null.
+const PAYMENT_PHOTO_PROMPT =
+  'This image should be proof of a payment to us: a cheque, a UPI or bank app screenshot, or a bank deposit / NEFT / RTGS slip. ' +
+  'Read it and return ONLY JSON: {"kind":"cheque"|"upi"|"bank"|"other","amount":number|null,"number":string|null,"bank":string|null,"date":"YYYY-MM-DD"|null}. ' +
+  'amount: the amount paid in rupees — on a cheque the amount in figures, checked against the amount in words (if they disagree, the words). ' +
+  'number: the cheque number, or the UTR / transaction / reference number. bank: the bank or app. ' +
+  'Copy only what you can actually see; null for anything you cannot read. Never guess an amount.';
+
+async function readPaymentPhoto(base64, mediaType) {
+  const g = config.gemini;
+  const photoKind = 'payment photo';
+  if (!g.apiKey || !base64) return null;
+  try {
+    const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(g.visionModel) + ':generateContent';
+    const RETRY_ON = new Set([500, 502, 503, 504]);
+    let res = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt) await new Promise((r) => setTimeout(r, 1000 * attempt));
+      res = await fetch(url + '?key=' + encodeURIComponent(g.apiKey), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contents: [{ parts: [{ text: PAYMENT_PHOTO_PROMPT }, { inline_data: { mime_type: mediaType || 'image/jpeg', data: base64 } }] }] }),
+        signal: AbortSignal.timeout(g.timeoutMs),
+      });
+      if (res.ok || !RETRY_ON.has(res.status)) break;
+    }
+    if (!res || !res.ok) {
+      require('./llmUsage').record({ feature: photoKind, model: g.visionModel, ok: false });
+      throw new Error('HTTP ' + (res && res.status));
+    }
+    const data = await res.json();
+    require('./llmUsage').record({ feature: photoKind, model: g.visionModel, ...require('./llmUsage').fromGemini(data) });
+    const text = (((data.candidates || [])[0] || {}).content?.parts || []).map((p) => p.text || '').join('');
+    const json = text.match(/\{[\s\S]*\}/);
+    if (!json) throw new Error('no JSON in the reply');
+    const r = JSON.parse(json[0]);
+    const amount = Number(String(r.amount == null ? '' : r.amount).replace(/[^\d.]/g, ''));
+    const out = {
+      kind: ['cheque', 'upi', 'bank'].includes(String(r.kind)) ? String(r.kind) : 'other',
+      amount: amount > 0 ? Math.round(amount * 100) / 100 : null,
+      number: String(r.number || '').trim().slice(0, 40) || null,
+      bank: String(r.bank || '').trim().slice(0, 40) || null,
+      date: /^\d{4}-\d{2}-\d{2}$/.test(String(r.date || '')) ? String(r.date) : null,
+    };
+    store.log('ai', `payment photo: ${out.kind} ${out.amount == null ? 'amount not read' : 'Rs ' + out.amount}${out.number ? ' no. ' + out.number : ''}`);
+    return out;
+  } catch (e) {
+    store.log('ai', 'payment photo read failed: ' + String((e && e.message) || e).slice(0, 120));
+    return null;
+  }
+}
+
 module.exports = {
   stripNoPrefix,
   normalizeOrderText,
   // What the gate chain decided is noted for the shadow log (pipeline/shadow).
   // The result is returned untouched.
   parseCustomerMessage: (...args) => parseCustomerMessage(...args).then((r) => require('../pipeline/shadow').noteGate(r)),
-  parseVendorStock, parseOrderImage, parseLinesBlock, readShopPhoto, readGstPhoto, matchCatalog, CONFIRM_RE, partNumberIn,
+  parseVendorStock, parseOrderImage, parseLinesBlock, readShopPhoto, readGstPhoto, readPaymentPhoto, matchCatalog, CONFIRM_RE, partNumberIn,
   // why the last photo could not be read - written into the chat as a note
   imageNote,
   // exported for tests

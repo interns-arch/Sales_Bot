@@ -27,4 +27,16 @@ function translatorFor(chatId) {
   return require('../core/lang').for(chatId);
 }
 
-module.exports = { contextFrom, translatorFor };
+// THE NUMBER WHOSE ACCOUNT THIS IS. In a 1:1 chat, the writer's own; in a
+// group linked to a customer (core/groupCustomer), that customer's — whoever
+// in the group asks for the ledger, orders or "who am I".
+function accountPhone(ctx) {
+  const chat = String((ctx && ctx.chatId) || '');
+  if (/@whapi|@sensibot|@g\.us/.test(chat)) {
+    const g = require('../core/groupCustomer').get(chat.replace(/~\d+$/, ''));
+    if (g && g.phone) return g.phone;
+  }
+  return ctx && ctx.phone;
+}
+
+module.exports = { contextFrom, translatorFor, accountPhone };

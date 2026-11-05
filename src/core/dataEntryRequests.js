@@ -267,11 +267,33 @@ function droppedFields(fields) {
 const BRANCH_BIJWASAN = 23;
 const BRANCH_MANSAROVAR = 1078;
 
-// Rajasthan, however the mail spells it. State first, then city, then the
-// address — the mail has a State field, but it is sometimes "-".
-const RAJASTHAN_STATE = /\braj(asthan)?\b/i;
+// THE BRANCH IS DECIDED BY THE STATE AND CITY ONLY (founder, 28 Oct: M/S FIVE
+// STAR ENTERPRISES, "RAJ NAGAR II, Palam Colony, Delhi", was set to
+// Mansarovar — the bare word "raj" in a Delhi address was read as Rajasthan).
+// The state comes from the state field, else the GSTIN's state code (08 is
+// Rajasthan), else the PIN (30xxxx–34xxxx is Rajasthan); then the city field;
+// then the state's own name written out in the address. Never a word that
+// merely starts like it.
+const RAJASTHAN_STATE = /\brajasthan\b|^rj$/i;
 const RAJASTHAN_CITY =
   /\b(jaipur|jodhpur|udaipur|kota|ajmer|bikaner|alwar|sikar|bhilwara|bharatpur|pali|sriganganagar|chittorgarh|mansarovar|sanganer)\b/i;
+// GSTIN state codes -> the state (the first two characters of every GSTIN).
+const GST_STATES = {
+  '01': 'Jammu and Kashmir', '02': 'Himachal Pradesh', '03': 'Punjab', '04': 'Chandigarh', '05': 'Uttarakhand', '06': 'Haryana', '07': 'Delhi', '08': 'Rajasthan',
+  '09': 'Uttar Pradesh', '10': 'Bihar', '11': 'Sikkim', '12': 'Arunachal Pradesh', '13': 'Nagaland', '14': 'Manipur', '15': 'Mizoram', '16': 'Tripura', '17': 'Meghalaya',
+  '18': 'Assam', '19': 'West Bengal', '20': 'Jharkhand', '21': 'Odisha', '22': 'Chhattisgarh', '23': 'Madhya Pradesh', '24': 'Gujarat', '26': 'Dadra and Nagar Haveli and Daman and Diu',
+  '27': 'Maharashtra', '29': 'Karnataka', '30': 'Goa', '31': 'Lakshadweep', '32': 'Kerala', '33': 'Tamil Nadu', '34': 'Puducherry', '35': 'Andaman and Nicobar Islands',
+  '36': 'Telangana', '37': 'Andhra Pradesh', '38': 'Ladakh',
+};
+function stateFromGst(gstin) {
+  const g = String(gstin || '').replace(/\s/g, '');
+  return /^\d{2}[A-Z]/i.test(g) ? GST_STATES[g.slice(0, 2)] || null : null;
+}
+// The state a PIN code belongs to — only Rajasthan is told apart here.
+function stateFromPin(pin) {
+  const p = String(pin || '').replace(/\s/g, '');
+  return /^3[0-4]\d{4}$/.test(p) ? 'Rajasthan' : /^[1-9]\d{5}$/.test(p) ? 'another state' : null;
+}
 
 // 23 -> "Bijwasan", 1078 -> "Mansarovar": for the summary, the card, the report.
 function branchName(id) {
@@ -279,16 +301,14 @@ function branchName(id) {
 }
 
 function branchFor(fields) {
-  const state = clean(fields.state);
-  const city = clean(fields.city);
   const address = clean(fields.address);
-  // The State field is the most reliable when it is filled in at all.
-  if (state && RAJASTHAN_STATE.test(state)) return BRANCH_MANSAROVAR;
-  if (city && (RAJASTHAN_CITY.test(city) || RAJASTHAN_STATE.test(city))) return BRANCH_MANSAROVAR;
-  // Last resort: the address line, which usually carries the city and state
-  // even when the separate fields are blank.
-  if (address && (RAJASTHAN_STATE.test(address) || RAJASTHAN_CITY.test(address))) return BRANCH_MANSAROVAR;
-  return BRANCH_BIJWASAN;
+  const pinInAddress = (address.match(/\b(\d{3})\s?(\d{3})\b/) || []).slice(1).join('');
+  const state = clean(fields.state) || stateFromGst(fields.gstNo || fields.gst) || stateFromPin(fields.pin || pinInAddress) || '';
+  if (state) return RAJASTHAN_STATE.test(state.trim()) ? BRANCH_MANSAROVAR : BRANCH_BIJWASAN;
+  const city = clean(fields.city);
+  if (city) return RAJASTHAN_CITY.test(city) ? BRANCH_MANSAROVAR : BRANCH_BIJWASAN;
+  // Nothing says the state: only the state's own name written out counts.
+  return /\brajasthan\b/i.test(address) ? BRANCH_MANSAROVAR : BRANCH_BIJWASAN;
 }
 
 // Role on the portal. Founder, 12 Sep: BOTH a customer and a vendor account
@@ -331,6 +351,18 @@ function usernameCandidates(fields) {
   return [...new Set(out)];
 }
 
+// THE WHOLE ADDRESS IN THE PORTAL'S ADDRESS FIELD (founder, 28 Oct: "in
+// dealer portal full adress are not storing"). The account page shows only
+// that field; city, state and PIN sit in fields of their own, so FIVE STAR
+// read "RZ F 334, RAJ NAGAR II, PALAM COLONY" with no Delhi and no PIN. The
+// address goes with them on the end — each once, never repeated.
+function fullAddress(fields) {
+  const base = clean(fields.address).replace(/[\s,]+$/, '');
+  const has = (v) => base.toLowerCase().replace(/\s+/g, '').includes(String(v).toLowerCase().replace(/\s+/g, ''));
+  const tail = [fields.city, fields.state, fields.pin].map(clean).filter((v) => v && !has(v));
+  return [base, ...tail].filter(Boolean).join(', ').slice(0, 1000);
+}
+
 function isBoth(fields) {
   return BOTH_RE.test([fields.businessType, fields.category, fields.remarks].filter(Boolean).join(' | '));
 }
@@ -346,6 +378,7 @@ function buildAccount(fields, year) {
   }
   return {
     ...fields,
+    ...(fields.address ? { address: fullAddress(fields) } : {}),
     username: usernameFor(fields),
     password: passwordFor(fields),
     // Worked out here rather than in the portal client, so the reasoning
@@ -367,6 +400,7 @@ module.exports = {
   buildAccount,
   readPairs,
   branchFor,
+  stateFromGst,
   branchName,
   userTypeFor,
   isBoth,

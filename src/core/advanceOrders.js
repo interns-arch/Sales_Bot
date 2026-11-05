@@ -68,7 +68,7 @@ function notPunched(order, res) {
     const line = (order.lines || []).find((x) => String(x.partNo || x.item) === partNo) || {};
     const cur = byPart.get(partNo);
     if (cur) cur.qty += qty;
-    else byPart.set(partNo, { partNo, item: l.item || line.item || partNo, qty, price: l.price != null ? l.price : line.rate != null ? line.rate : line.price != null ? line.price : null, mrp: l.mrp || line.mrp || null });
+    else byPart.set(partNo, { partNo, item: l.item || line.item || partNo, partName: l.partName || line.partName || line.name || null, qty, price: l.price != null ? l.price : line.rate != null ? line.rate : line.price != null ? line.price : null, mrp: l.mrp || line.mrp || null });
   };
   for (const l of (res && res.skipped) || []) {
     if (l.source === 'unidentified' || l.source === 'unknown') continue; // not a known part: nothing to book
@@ -139,6 +139,8 @@ async function offer(bot, { order, res, soNumber, to, customerName, agentChat = 
   const phone = String(to).split('@')[0];
   if (/^\d{10,15}$/.test(phone)) await escalation.ensureWindow(bot.transport, phone, `Parts on order for ${o.customerName || 'you'} — ETA ${pretty(etaDate)}`, soNumber || order.id).catch(() => {});
   const text = offerText(o, t);
+  // The draft first, then the question its "haan" answers (founder, 29 Oct).
+  await sendPdf(bot, to, { ref: order.id, customer: o.customerName, by: agentName, lines: eta, etaDate, draft: true });
   const id = await bot.transport.sendToChat(to, text);
   if (bot.recordOutgoing) bot.recordOutgoing(to, id, text);
   offers.set(to, o);
@@ -208,11 +210,37 @@ function decline(chatId) {
   return o;
 }
 
+// The order number as told: the portal's, with Odoo's SO when known (30 Oct).
+function soLabel(so) {
+  const name = so ? require('../integrations/dealerPortal').soNameOf(so) : null;
+  return name && String(name) !== String(so) ? `${so} · SO ${name}` : String(so || '');
+}
 const bookedText = (o, so, t) =>
   t(
-    `✅ Booked in advance — order no. ${so}.\n${o.lines.map((l) => `• ${l.partNo} × ${l.qty}`).join('\n')}\n\nExpected by *${pretty(o.etaDate)}*. We will send them as soon as they arrive. Thank you!`,
-    `✅ Advance mein book ho gaya — order no. ${so}.\n${o.lines.map((l) => `• ${l.partNo} × ${l.qty}`).join('\n')}\n\n*${pretty(o.etaDate)}* tak aane ki ummeed hai. Aate hi aapko bhej denge. Shukriya!`,
+    `✅ Booked in advance — order no. ${soLabel(so)}.\n${o.lines.map((l) => `• ${l.partNo} × ${l.qty}`).join('\n')}\n\nExpected by *${pretty(o.etaDate)}*. We will send them as soon as they arrive. Thank you!`,
+    `✅ Advance mein book ho gaya — order no. ${soLabel(so)}.\n${o.lines.map((l) => `• ${l.partNo} × ${l.qty}`).join('\n')}\n\n*${pretty(o.etaDate)}* tak aane ki ummeed hai. Aate hi aapko bhej denge. Shukriya!`,
   );
+
+// THE ADVANCE ORDER AS A PDF, to whoever is told it is booked (founder,
+// 29 Oct). Best effort: the booking stands without it. -> true when sent.
+// draft: the same parts BEFORE booking, sent with the "advance order?"
+// question (founder, 29 Oct: "make draft of advance order before punching").
+async function sendPdf(bot, chatId, { orderNo, ref, customer, by, lines, etaDate, draft = false } = {}) {
+  const tr = bot && bot.transport;
+  if (!tr || typeof tr.sendDocument !== 'function' || !chatId || !(lines || []).length) return false;
+  try {
+    if (orderNo && !draft) await require('../integrations/dealerPortal').odooSoOf(orderNo).catch(() => null);
+    const buf = await require('./pdf').advanceOrderPdf({ orderNo: orderNo ? soLabel(orderNo) : orderNo, ref, customer, by, lines, etaDate, draft });
+    const title = [draft ? 'Draft Advance Order' : 'Advance Order', orderNo, customer].filter(Boolean).join(' - ').replace(/[\\/:*?"<>|]+/g, ' ');
+    await tr.sendDocument(chatId, buf, title + '.pdf', 'application/pdf', title);
+    store.log('advance', `${ref || orderNo}: ${draft ? 'draft ' : ''}advance order PDF sent to ${chatId}`);
+    if (orderNo && !draft) require('./advanceNo').noteBooked(chatId, { orderNo, lines, customer });
+    return true;
+  } catch (e) {
+    store.log('advance', `${ref || orderNo}: advance order PDF not sent to ${chatId}: ` + String((e && e.message) || e).slice(0, 100));
+    return false;
+  }
+}
 
 // THE PORTAL'S REFUSALS BEFORE THEY WERE RECORDED (16 Oct): read once from the
 // "⚠️ Advance order for … the portal refused it" messages the Sales Heads got,
@@ -249,4 +277,4 @@ function backfillRefusals() {
   return n;
 }
 
-module.exports = { offer, pending, readReply, accept, decline, notPunched, withEta, offerText, bookedText, pretty, backfillRefusals, YES, NO, _offers: offers };
+module.exports = { soLabel, offer, pending, readReply, accept, decline, notPunched, withEta, offerText, bookedText, sendPdf, pretty, backfillRefusals, YES, NO, _offers: offers };

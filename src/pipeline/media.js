@@ -110,7 +110,8 @@ async function readForAgent(bot, m) {
     // A photo sent while an account form is open is the shop photograph the
     // form asked for, not an order: it goes to the form, unread.
     if (require('../core/customerCreate').pending(m.chatId)) return { text: caption, attachment: { kind: 'photo', forForm: true } };
-    const lines = (await ai.parseOrderImage(m.mediaBase64, m.mediaMime)) || [];
+    // Read once: a staff group's photo was already read to sort it (customerBot.groupPaymentPhoto).
+    const lines = m._photoLines || (await ai.parseOrderImage(m.mediaBase64, m.mediaMime)) || [];
     // What the photo IS, when it is not an order — "payment" for a UPI
     // screenshot, a receipt or a cheque (customerBot.paymentScreenshot).
     return { text: caption, attachment: { kind: 'photo', lines, docType: lines.docType || null, note: lines.length ? null : ai.imageNote() } };
@@ -144,6 +145,9 @@ async function gstFromDoc(bot, m, reply, t) {
   m.hasMedia = false;
   return NOT_MEDIA;
 }
+
+// Our staff, posting in a group that is one customer's.
+const staffToCustomerGroup = (m) => Boolean(m && m.whapiGroup && require('../core/groupCustomer').get(m.chatId));
 
 async function handleMedia(bot, m, reply, t) {
   // A voice note is transcribed and then treated as what it is: a message
@@ -273,6 +277,26 @@ async function handleMedia(bot, m, reply, t) {
     // Nothing orderable in it — almost always our own invoice or sales order
     // coming back at us. A person decides what that means.
     store.log(bot.key, `pdf "${m.fileName || 'file'}": nothing orderable`);
+    // OUR OWN STAFF ARE NOT ASKED ABOUT (founder, 29 Oct: Shubham Singh's
+    // "Odoo_SO_237681.pdf" — our own SO — went to Prateek Sir as Question #540,
+    // "customer's inquiry … needs a person"). The staff member is right here:
+    // they are told what the bot found and asked what to do with it.
+    const fromStaff = require('../core/staffDirectory').whoIsSync(m.from).staff || require('../core/salesOrder').isSalesPerson(m.from);
+    // In a customer's group it is for the customer: a ledger, a bill (founder's report, 3 Nov,
+    // Anil Trading and Car Shoppe: the group read "isse kya karna hai?").
+    if (fromStaff && staffToCustomerGroup(m)) {
+      store.log(bot.key, `${m.chatId}: pdf "${m.fileName || 'file'}" from staff ${m.from}, no order in it — for the customer, no reply`);
+      return true;
+    }
+    if (fromStaff) {
+      store.log(bot.key, `pdf "${m.fileName || 'file'}" from staff ${m.from}: no order in it — asked them, nobody else`);
+      return reply(
+        t(
+          `I got ${m.fileName || 'the PDF'}, but there is no new order in it — it looks like one of our own SOs or bills. What should I do with it? (e.g. send it to a customer, or the part numbers to order)`,
+          `${m.fileName || 'PDF'} mil gaya, par isme koi naya order nahi hai — ye hamara apna SO/bill lagta hai. Isse kya karna hai? (jaise kisi customer ko bhejna, ya order ke part number)`,
+        ),
+      );
+    }
     const asked = await escalation.create(bot, {
       chatId: m.chatId,
       customerPhone: m.from,
@@ -345,7 +369,7 @@ async function handleMedia(bot, m, reply, t) {
   if (m.mediaBase64 && /^image\//.test(m.mediaMime || '')) {
     const caption = (m.body || '').trim();
     const capQty = ai.captionQty(caption); // "2pc" / "3pise" / "2pise ye hi ji"
-    let lines = await ai.parseOrderImage(m.mediaBase64, m.mediaMime);
+    let lines = m._photoLines || (await ai.parseOrderImage(m.mediaBase64, m.mediaMime));
 
     // The customer wrote the part number themselves, under the picture:
     //   "Rear shoker Swift 2025 model 2pise no 41800m75t00"
@@ -484,6 +508,12 @@ async function handleMedia(bot, m, reply, t) {
     // told the photo could not be read, and what to send instead.
     const cc = require('../core/customerCreate');
     if (require('../core/salesOrder').isSalesPerson(m.from) || cc.agentName(m.from)) {
+      // No part read off it, in a customer's group: shown to the customer (founder's report, 3 Nov,
+      // Anil Trading: "@customer 58630M68P00" with a photo got "new party create", twice).
+      if (staffToCustomerGroup(m)) {
+        store.log(bot.key, `${m.chatId}: photo from staff ${m.from}, no part read — for the customer, no reply`);
+        return true;
+      }
       // A GST certificate, a bill or a card with a GSTIN on it: the customer is looked up.
       if (!docType || ['invoice', 'card', 'challan'].includes(docType)) {
         const g = await gstFromDoc(bot, m, reply, t);
@@ -552,4 +582,4 @@ async function handleMedia(bot, m, reply, t) {
   return NOT_MEDIA;
 }
 
-module.exports = { handleMedia, readForAgent, NOT_MEDIA, _gstFromDoc: gstFromDoc };
+module.exports = { handleMedia, readForAgent, NOT_MEDIA, _gstFromDoc: gstFromDoc, _staffToCustomerGroup: staffToCustomerGroup };

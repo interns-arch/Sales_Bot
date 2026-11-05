@@ -26,6 +26,7 @@ const cart = require('./orders');
 
 // What find_customer last showed this chat: use_customer picks from it.
 const found = chatState.slot('staffTools.found');
+const customerMatch = require('../../core/customerMatch');
 
 const cfgOf = (config) => (config && config.configurable) || {};
 const chatOf = (config) => cfgOf(config).chatId || null;
@@ -40,47 +41,44 @@ const shortRow = (r, i) => ({
   place: r.state_name || null,
 });
 
-const findCustomer = tool(
-  async ({ phone, gst, name }, config) => {
-    const chatId = chatOf(config);
-    let rows = [];
-    try {
-      if (phone) rows = await salesOrder.findByKey({ phone: '91' + store.normPhone(phone).slice(-10) });
-      else if (gst) rows = await salesOrder.findByKey({ gst: String(gst).trim().toUpperCase() });
-      else if (name) rows = (await salesOrder.findCustomers(name)).top || [];
-      else return JSON.stringify({ error: 'give a phone number, a GST number or a name' });
-    } catch (e) {
-      return JSON.stringify({ error: 'the customer list could not be read just now — try again in a minute' });
-    }
-    rows = (rows || []).slice(0, 8);
-    if (chatId) found.set(chatId, { rows, at: Date.now() });
-    store.log('staff-tools', `${chatId}: find_customer ${phone || gst || name} -> ${rows.length}`);
-    if (!rows.length) return JSON.stringify({ found: 0, note: 'no account matches — ask for another spelling, the phone number or the GST number; or offer to open a new account' });
-    return JSON.stringify({ found: rows.length, customers: rows.map(shortRow), next: rows.length === 1 ? 'confirm this is the customer with use_customer' : 'show the list numbered and ask which one; then use_customer with its accountId' });
-  },
-  {
-    name: 'find_customer',
-    description:
-      'Find a customer account on the dealer portal by the phone number, the GST number or the name the staff member gave. Give ONE of the three. Returns the matching accounts; it chooses none of them.',
-    schema: z.object({
-      phone: z.string().optional().describe('a 10-digit mobile number, as written'),
-      gst: z.string().optional().describe('a 15-character GSTIN'),
-      name: z.string().optional().describe('the shop or customer name, as written'),
-    }),
-  },
-);
+// THE NAME THEY TYPED, HOWEVER THEY SPELT IT (founder, 4 Nov; core/customerMatch):
+// one account opens at once, several are a list to choose from (founder, 4 Nov: "if
+// only one customer has then show his detail directly"), never a flat "not found".
+// In a list, another agent's or an unmapped customer's number shows only in part.
+const maskPhone = (p) => {
+  const d = String(p || '').replace(/\D/g, '').slice(-10);
+  return d.length === 10 ? d.slice(0, 2) + 'xxxxxx' + d.slice(-2) : null;
+};
+function confirmText(rows, chatId, from, fullPhones) {
+  const say = t(chatId);
+  const line = (r) => {
+    const phone = r.phone || r.mobile;
+    const shown = fullPhones || customerMatch.isOwn(r, from) ? phone : maskPhone(phone);
+    const place = r.city || r.city_name || r.state_name || r.state;
+    return [`*${r.name}*`, place, shown].filter(Boolean).join(', ');
+  };
+  if (rows.length === 1) return say(`Is this the customer?\n${line(rows[0])}\n\n(yes / no)`, `Kya ye customer hai?\n${line(rows[0])}\n\n(haan / nahi)`);
+  const list = rows.map((r, i) => `${i + 1}. ${line(r)}`).join('\n');
+  return say(
+    `Which one is it?\n${list}\n\nSend the number. If it is none of these, send the customer's phone number or area, or say "new account".`,
+    `Inme se kaun sa hai?\n${list}\n\nNumber bhejiye. Inme nahi hai to customer ka phone number ya area bhejiye, ya "naya account" boliye.`,
+  );
+}
 
-const useCustomer = tool(
-  async ({ accountId }, config) => {
+async function openRow(row, last, config, { learn = true } = {}) {
     const chatId = chatOf(config);
-    if (!chatId) return JSON.stringify({ error: 'no chat' });
-    const last = found.get(chatId);
-    const row = last && (last.rows || []).find((r) => Number(r.id) === Number(accountId));
-    if (!row) return JSON.stringify({ error: 'that account was not in the last find_customer result — call find_customer first' });
+    // The bot's own copy found them: the account itself is read by its id, for its
+    // balance and details as they are now (founder, 4 Nov).
+    if (row.credit_limit === undefined) {
+      const fresh = await require('../../integrations/dealerPortal').account(row.id).catch(() => null);
+      if (fresh && Number(fresh.id) === Number(row.id)) Object.assign(row, fresh);
+    }
+    // Only what they picked is learned: one opened by itself may be the wrong one.
+    if (learn) customerMatch.remember(last.query, row.id, cfgOf(config).phone);
     // The same two steps the desk takes when a salesman picks from its list.
     salesOrder.start(chatId, [row], null, 'order');
     const chosen = await salesOrder.choose(chatId, 0);
-    if (!chosen || !chosen.customer) return JSON.stringify({ error: 'the account could not be opened — try again' });
+    if (!chosen || !chosen.customer) return { error: 'the account could not be opened — try again' };
     // ONE CART PER CUSTOMER (14 Oct, live, Shubham: "kalra ka cart" showed
     // Priyanka Motors' parts — the cart is the chat's, so it followed him to
     // the next customer, priced and billed as Priyanka's). Another customer's
@@ -108,24 +106,105 @@ const useCustomer = tool(
     }
     // The account row itself, for the ledger, invoices and orders below.
     found.set(chatId, { ...last, chosen: row, at: Date.now() });
+    // THE CUSTOMER'S OWN GROUP (founder, 4 Nov; live, Khalsa Motors: an agent's "55810m75J30 4 pcs"
+    // posted the account's GST, phone and address in the group, and the part went unanswered).
+    const inTheirGroup = /@whapi|@sensibot|@g\.us/.test(String(chatId)) && Boolean(require('../../core/groupCustomer').get(chatId));
     let card = null;
-    try {
-      card = await salesOrder.customerCard(row, t(chatId));
-    } catch (_) {
-      card = null;
+    if (!inTheirGroup) {
+      try {
+        card = await salesOrder.customerCard(row, t(chatId), { viewer: (cfgOf(config) || {}).phone });
+      } catch (_) {
+        card = null;
+      }
     }
     store.log('staff-tools', `${chatId}: use_customer ${row.id} ${row.name}`);
-    return JSON.stringify({
+    return {
       customer: { accountId: chosen.customer.buyerId || Number(row.id), name: chosen.customer.name || row.name },
       card,
       ...(setAside ? { otherCartSetAside: `${setAside.customer || 'the previous customer'}'s cart (${setAside.items} item(s)) is kept aside — it comes back when they are chosen again; it is NOT this customer's` } : {}),
       ...(restored ? { cartRestored: `this customer's earlier cart (${restored.items} item(s)) is back — show_cart shows it` } : {}),
-      next: 'the cart and the order are for this customer now; ask what to order',
+      next: inTheirGroup
+        ? "this is the customer's own group: never show their account details here. Carry on with what was just asked; if parts were named, check them now"
+        : 'the cart and the order are for this customer now; ask what to order',
+    };
+}
+
+const findCustomer = tool(
+  async ({ phone, gst, name }, config) => {
+    const chatId = chatOf(config);
+    const from = cfgOf(config).phone;
+    let rows = [];
+    if (phone || gst) {
+      const key = phone ? { phone: '91' + store.normPhone(phone).slice(-10) } : { gst: String(gst).trim().toUpperCase() };
+      rows = await salesOrder.findByKey(key).catch(() => []);
+      if (!rows.length) rows = customerMatch.byKey(key);
+    } else if (name) {
+      try {
+        rows = (await customerMatch.find(name, { phone: from })).top || [];
+      } catch (e) {
+        return JSON.stringify({ error: 'the customer list could not be read just now — try again in a minute' });
+      }
+    } else return JSON.stringify({ error: 'give a phone number, a GST number or a name' });
+    rows = (rows || []).slice(0, 8);
+    if (chatId) found.set(chatId, { rows, query: name || null, at: Date.now() });
+    store.log('staff-tools', `${chatId}: find_customer ${phone || gst || name} -> ${rows.length}`);
+    const say = t(chatId);
+    if (!rows.length) {
+      return JSON.stringify({
+        found: 0,
+        show: say(
+          'I could not tell which customer this is. Send their phone number or area, or say "new account".',
+          'Ye kaun sa customer hai, samajh nahi aaya. Customer ka phone number ya area bhejiye, ya "naya account" boliye.',
+        ),
+        showRule: 'Reply by pasting "show" exactly as it is.',
+      });
+    }
+    // ONE ACCOUNT: OPEN, WITH ITS DETAILS (founder, 4 Nov; live, Shubham Maurya: "Khalsa
+    // motors" got "Kya ye customer hai?" with only one account to ask about).
+    if (rows.length === 1 && chatId) {
+      const opened = await openRow(rows[0], found.get(chatId), config, { learn: false }).catch(() => null);
+      if (opened && opened.customer) {
+        store.log('staff-tools', `${chatId}: find_customer ${phone || gst || name}: one account, opened`);
+        return JSON.stringify({ found: 1, opened: true, ...opened, next: 'This is the only match and it is open now: paste "card" and ask what to order. If they say it is not this one, ask for the phone number or the area, and find_customer again.' });
+      }
+    }
+    const fullPhones = Boolean(phone || gst) || require('../../config').adminNumbers.includes(from);
+    const customers = rows.map(shortRow).map((c, i) => (fullPhones || customerMatch.isOwn(rows[i], from) ? c : { ...c, phone: maskPhone(c.phone) }));
+    if (phone || gst) {
+      return JSON.stringify({ found: rows.length, customers, next: 'show the list numbered and ask which one; then use_customer with its accountId' });
+    }
+    return JSON.stringify({
+      found: rows.length,
+      customers,
+      show: confirmText(rows, chatId, from, fullPhones),
+      showRule: 'Reply by pasting "show" exactly as it is — every line, nothing reworded, dropped or added.',
+      next: 'The name may be misspelt, so nothing is chosen yet: wait for their answer. Their number, "haan", or the name of one listed -> use_customer with its accountId. "Nahi", or none of these -> ask for the phone number or the area. Another name, phone or area -> find_customer again.',
     });
   },
   {
+    name: 'find_customer',
+    description:
+      'Find a customer account by the phone number, the GST number or the name the staff member gave. Give ONE of the three. A name may be misspelt: it finds the closest accounts. One account: it is opened, with its card. Several: a list to choose from, none chosen.',
+    schema: z.object({
+      phone: z.string().optional().describe('a 10-digit mobile number, as written'),
+      gst: z.string().optional().describe('a 15-character GSTIN'),
+      name: z.string().optional().describe('the shop or customer name as written, with its area if they gave one'),
+    }),
+  },
+);
+
+const useCustomer = tool(
+  async ({ accountId }, config) => {
+    const chatId = chatOf(config);
+    if (!chatId) return JSON.stringify({ error: 'no chat' });
+    const last = found.get(chatId);
+    const row = last && (last.rows || []).find((r) => Number(r.id) === Number(accountId));
+    if (!row) return JSON.stringify({ error: 'that account was not in the last find_customer result — call find_customer first' });
+    return JSON.stringify(await openRow(row, last, config));
+  },
+  {
     name: 'use_customer',
-    description: 'Work for this customer from now on: every cart and order tool acts for them. Pass the accountId from find_customer. Returns their details (balance, credit limit, collection days, agent) to show.',
+    description: 'Work for this customer from now on: every cart and order tool acts for them. Pass the accountId from find_customer. Returns their details (balance, agent) to show.',
     schema: z.object({ accountId: z.number().describe('the accountId from find_customer') }),
   },
 );
@@ -152,16 +231,49 @@ const showCart = forChosen(cart.showCart);
 // customer's cart. Only his yes (forThisCustomer) adds them.
 const STALE_MS = 2 * 60 * 60 * 1000;
 const baseAdd = forChosen(cart.addToOrder);
+function chosenLongAgo(chatId) {
+  const picked = found.get(chatId);
+  const chosenAt = picked && picked.chosen ? Number(picked.at) || 0 : 0;
+  const draft = orders.findDraft(chatId);
+  const touchedAt = draft && draft.lines.length ? Date.parse(draft.quotedAt || draft.createdAt) || 0 : 0;
+  return Date.now() - Math.max(chosenAt, touchedAt) > STALE_MS;
+}
+
+// A LIST GOES THROUGH take_list, WHATEVER TOOL THE AGENT REACHED FOR (founder, 4 Nov; live,
+// Bhupendra: 8 lines taken line by line, the horn known but never added, and the reply said
+// Prateek Sir had it). add_to_order and ask_a_person hand such a message back once, to be sent
+// with the agent's own reading of each line; a second try starts the list from the message
+// itself. null: not a list, carry on.
+const listTurns = new Map(); // chatId -> { id, refusedAt, started }
+const SAME_STEP_MS = 1500; // calls made together are one attempt
+async function listFirst(config) {
+  const c = cfgOf(config);
+  const m = c.message;
+  if (!m || m._followUp || !c.chatId || !listJob.readsAsList(m.body)) return null;
+  if (!salesOrder.activeCustomer(c.chatId) || chosenLongAgo(c.chatId)) return null;
+  if (require('../../core/agentPick').get(c.chatId)) return null; // their answer to a numbered question
+  const id = m.id || m.body;
+  let turn = listTurns.get(c.chatId);
+  if (!turn || turn.id !== id) {
+    turn = { id };
+    listTurns.set(c.chatId, turn);
+  }
+  if (turn.started) return JSON.stringify({ done: false, listStarted: true, note: 'This list is already being checked. Tell them so in ONE short line, nothing about any part.' });
+  if (!turn.refusedAt || Date.now() - turn.refusedAt < SAME_STEP_MS) {
+    turn.refusedAt = turn.refusedAt || Date.now();
+    store.log('staff-tools', `${c.chatId}: a list came to a line-by-line tool — sent to take_list`);
+    return JSON.stringify({ done: false, useTakeList: true, note: 'NOTHING was done: this message is a list. Call take_list now, once, with every part line: a number exactly as written (never one they did not write), an item in words with its brand and size in full, e.g. "Cartrend wiper blade 16 inch". Leave out lines that are no part.' });
+  }
+  store.log('staff-tools', `${c.chatId}: list started by code, from the message`);
+  return takeList.invoke({ items: [] }, config);
+}
+
 const addToOrder = tool(
   async (input, config) => {
     const c = cfgOf(config);
     const customer = c.chatId ? salesOrder.activeCustomer(c.chatId) : null;
     if (customer && !input.forThisCustomer) {
-      const picked = found.get(c.chatId);
-      const chosenAt = picked && picked.chosen ? Number(picked.at) || 0 : 0;
-      const draft = orders.findDraft(c.chatId);
-      const touchedAt = draft && draft.lines.length ? Date.parse(draft.quotedAt || draft.createdAt) || 0 : 0;
-      if (Date.now() - Math.max(chosenAt, touchedAt) > STALE_MS) {
+      if (chosenLongAgo(c.chatId)) {
         const shown = JSON.parse(await partDetails.invoke({ items: (input.items || []).map((i) => ({ partNumber: i.partNumber, qty: i.qty })) }, config));
         store.log('staff-tools', `${c.chatId}: ${customer.name} was chosen long ago — parts shown, asked before adding`);
         return JSON.stringify({
@@ -173,7 +285,56 @@ const addToOrder = tool(
         });
       }
     }
+    const asList = await listFirst(config);
+    if (asList) return asList;
     const { forThisCustomer, ...rest } = input || {};
+    // SEVERAL PARTS FOUND FOR ONE THING: THEY CHOOSE, NOT THE BOT (founder,
+    // 31 Oct, Shubham Singh's horn / Motul / Abro — core/partOptions). Such a
+    // part goes in only once the options were shown in an earlier reply, or
+    // when they wrote its number themselves; the rest of the call goes ahead.
+    const m = c.message || {};
+    const since = Number(m.receivedAt) || Number(m.sentAt) || Date.now();
+    const held = require('../../core/partOptions').unchosen(c.chatId, (rest.items || []).map((i) => i.partNumber), m.body, since);
+    if (held.length) {
+      const heldNos = new Set(held.map((h) => h.partNo));
+      const go = (rest.items || []).filter((i) => !heldNos.has(i.partNumber));
+      const byAsked = new Map();
+      for (const h of held) byAsked.set(h.asked, h.parts);
+      store.log('staff-tools', `${c.chatId}: add_to_order held back ${held.map((h) => h.partNo).join(', ')} — several parts were found for it, not yet shown`);
+      const added = go.length ? JSON.parse(await baseAdd.invoke({ ...rest, items: go }, config)) : { added: false };
+      // The options themselves, in this answer: their names and stock (core/partOptions).
+      const partOptions = require('../../core/partOptions');
+      const allParts = [...new Set([...byAsked.values()].flat())];
+      const read = await require('../../core/availability').resolve(allParts.map((p) => ({ item: p, qty: 1 })), { ...customer, packVariants: true }).catch(() => null);
+      const home185 = Number((customer && customer.branchId) || require('../../config').dealerPortal.sourceBranchDealerId) || null;
+      await Promise.all(
+        (read || []).map(async (l) => {
+          const res = await require('../../integrations/dealerPortal').searchByName(l.partNo || l.item, 3).catch(() => null);
+          const row = ((res && res.top) || []).find((r) => String(r.partNo).toUpperCase() === String(l.partNo || l.item).toUpperCase());
+          if (!row) return;
+          const dealers = row.dealers || [];
+          l.stockTotal = dealers.filter((d) => Number(d.dealerId) === home185).reduce((s, d) => s + (Number(d.qty) || 0), 0);
+          l.otherBranches = dealers.filter((d) => Number(d.dealerId) !== home185 && Number(d.qty) > 0).map((d) => ({ name: require('../../core/partCard').placeName(d.name), qty: Number(d.qty), tatDays: null }));
+        }),
+      );
+      const options = read ? partOptions.heldText([...byAsked], read, require('../../core/lang').for(c.chatId)) : null;
+      if (options) partOptions.markShown(c.chatId, allParts);
+      const wantedQty = new Map(held.map((h) => [h.asked, ((rest.items || []).find((i) => i.partNumber === h.partNo) || {}).qty]));
+      return JSON.stringify({
+        ...added,
+        notAdded: [...byAsked].map(([asked, parts]) => ({ asked, options: parts })),
+        ...(options
+          ? {
+              show: [added.show, options.text].filter(Boolean).join('\n\n'),
+              showRule: 'Reply by pasting "show" exactly as it is — every line, nothing reworded, dropped or added.',
+              chooseFrom: options.chooseFrom.map((x) => ({ ...x, qty: wantedQty.get(x.asked) || null })),
+              notAddedStep: 'These are NOT in the cart. Their answer ("1a 2b") -> add_to_order those parts, each at its qty. "Available wala" / "jo stock mein hai": for each line with exactly one option inStock, add that one; for a line with several in stock, ask which, and for a line with none in stock, say so. Never pick otherwise.',
+            }
+          : {
+              notAddedStep: `NOT added: ${[...byAsked.keys()].map((a) => `"${a}"`).join(', ')} — the search found several parts (or only a near one) for ${byAsked.size === 1 ? 'it' : 'each'}. For each, part_details with its options and options: true, and paste its numbered list; they choose by serial number. Never pick one for them.`,
+            }),
+      });
+    }
     return baseAdd.invoke(rest, config);
   },
   {
@@ -210,6 +371,7 @@ const takeList = tool(
     if (!list.items.length) return JSON.stringify({ error: 'no items given' });
     const r = listJob.start(c.bot, { chatId: c.chatId, phone: c.phone, customer, list: list.items, received: list.received, unreadable: list.unreadable, asker: `${(require('../../config').creation.team || {})[store.normPhone(c.phone)] || 'Sales team'} for ${customer.name || 'the customer'}` });
     if (r.error) return JSON.stringify(r);
+    if (c.message) listTurns.set(c.chatId, { id: c.message.id || c.message.body, started: true });
     const n = r.lines;
     return JSON.stringify({
       started: true,
@@ -304,6 +466,20 @@ const partDetails = tool(
       store.log('staff-tools', `${c.chatId}: part_details failed: ` + String((e && e.message) || e).slice(0, 80));
       return JSON.stringify({ error: 'the dealer portal did not answer — say you are checking and try again shortly' });
     }
+    // THE SAME PART UNDER ITS OTHER NUMBERS (core/partFamily): all of them, numbered
+    // when one thing was asked. Not on their pick from such a list.
+    const askedCount = wanted.length;
+    const family = !picked && options !== true
+      ? await require('../../core/partFamily').expand({ chatId: c.chatId, asked: wanted.map((w) => w.item), lines, ctx: customer || {}, qtyOf: (i) => wanted[i].qty })
+      : { add: [], replace: new Map(), found: false };
+    for (const [i, r] of family.replace) {
+      wanted[i] = { ...wanted[i], item: r.item };
+      lines[i] = r.line;
+    }
+    for (const a of family.add) {
+      wanted.push({ item: a.item, qty: a.qty, qtyGiven: false });
+      lines.push(a.line);
+    }
     // NO QUANTITY SAID: THE WHOLE STOCK (founder, 15 Oct: "if the customer or
     // agent search for any part number and has not mentioned any quantity
     // then in stock details show total available stock in next step you will
@@ -328,11 +504,18 @@ const partDetails = tool(
     );
     const partCard = require('../../core/partCard');
     const known = lines.filter((l) => l && l.source !== 'unidentified' && l.source !== 'unknown');
+    // WHAT IS SHOWN HERE HAS BEEN SHOWN, however many (31 Oct, live, Rahul
+    // Sinha: "Masking tape abro" found 10 parts, part_details showed all ten
+    // and the Excel, he wrote "1 dedo" then "300" — and add_to_order held
+    // M6124X2050300 back nine times as "not yet shown": only a list of five
+    // or fewer was ever marked shown).
+    partOptions.markShown(c.chatId, known.map((l) => l.partNo || l.item));
     // SEVERAL OPTIONS FOR ONE THING ASKED (a search's matches, or one number
     // with its pack variants): numbered, and "which one?" before any quantity.
-    const isOptions = !picked && known.length >= 2 && known.length <= partCard.BLOCKS_UP_TO && (options === true || wanted.length === 1);
+    const isOptions = !picked && known.length >= 2 && known.length <= partCard.BLOCKS_UP_TO && (options === true || askedCount === 1);
     if (isOptions) {
       partOptions.set(c.chatId, known.map((l) => l.partNo || l.item));
+      partOptions.markShown(c.chatId, known.map((l) => l.partNo || l.item));
       store.log('staff-tools', `${c.chatId}: part_details — ${known.length} options shown, asking which one`);
       return JSON.stringify({
         show: partCard.render(known, require('../../core/lang').for(c.chatId), { staff: true, numbered: true }),
@@ -348,8 +531,9 @@ const partDetails = tool(
     store.log('staff-tools', `${c.chatId}: part_details ${wanted.length} part(s) for ${customer ? customer.name : 'no customer yet'}`);
     return JSON.stringify({
       show: (picked ? '✅ ' : '') + partCard.render(known, require('../../core/lang').for(c.chatId), { staff: true }),
+      ...(family.found ? { sameParts: 'Some of these are one part under different numbers (they differ only after the last letter). Ask in one line which number they want for it; put only that one in the cart.' } : {}),
       showRule: 'Reply by pasting "show" exactly as it is — every line, nothing reworded, dropped or added.',
-      ...(notFound.length ? { notFound, notFoundNote: 'Not on the portal as typed: search them with find_parts (the usual way — taught answers, similar numbers, then Prateek Sir); say so in one line after "show".' } : {}),
+      ...(notFound.length ? { notFound, notFoundNote: 'Not on the portal as typed: search EVERY one of them with find_parts in this same turn (taught answers, similar numbers, the web and Boodmo, then Prateek Sir) and show what it finds after "show". A line still not settled is "note kar liya — confirm karke batata hoon", never "not found".' } : {}),
       ...(askQty ? { askQuantity: 'They did not say how many: the stock shown is the whole count. End with ONE line asking how many pieces ("Kitne piece chahiye?"); add nothing until they say. Then add_to_order with that quantity (or part_details again with it, with no customer chosen).' } : {}),
       ...(customer
         ? { customer: customer.name, note: 'Priced for this customer. To order them: add_to_order.' }
@@ -519,6 +703,10 @@ const placeOrder = tool(
     if (!customer) return JSON.stringify({ placed: false, error: 'no customer is chosen yet — find_customer, then use_customer' });
     const order = orders.findDraft(c.chatId);
     if (!order || !order.lines.length) return JSON.stringify({ placed: false, error: 'the cart is empty' });
+    if (answer !== 'no' && answer !== 'cancel') {
+      const ask = cartDraft.askAfterReaction(order, c.message);
+      if (ask) return JSON.stringify({ placed: false, asked: true, formSays: ask, note: 'Nothing done: they only reacted, so they are asked once. Say formSays exactly. Their "haan" or a positive reaction next → call this again, the same way.' });
+    }
     // DRAFT SO FIRST, PUNCHED ONLY ON "HAAN" (founder, 17 Oct; core/cartDraft).
     if (answer === 'cancel') {
       orders.cancel(order);
@@ -538,22 +726,30 @@ const placeOrder = tool(
         return JSON.stringify({ placed: false, portalNotAnswering: r.still, formSays: orders.WAIT_TEXT(r.still), note: 'Nothing was punched and no draft was made. Send formSays (in their language if they do not write Hinglish); the full cart comes to this chat by itself once the portal answers.' });
       }
     }
-    if (answer !== 'yes' || !cartDraft.seen(c.chatId, order)) {
+    // THIS CUSTOMER HAS IT ON ORDER ALREADY: who ordered it, and repeat or not (core/repeatOrder).
+    if (!cartDraft.agreed(order)) {
+      const again = await require('../../core/repeatOrder').question(order, require('../../core/lang').for(c.chatId), { phone: c.phone, customer }).catch(() => null);
+      if (again) return JSON.stringify({ placed: false, repeatAsked: true, formSays: again, note: 'NOTHING is punched. Send formSays exactly. Their "haan" -> place_order answer "yes" (the draft SO comes next); "nahi" -> place_order answer "no".' });
+    }
+    if (!cartDraft.agreed(order) && (answer !== 'yes' || !cartDraft.seen(c.chatId, order))) {
       const by = (require('../../core/staffDirectory').whoIsSync(c.phone) || {}).name || null;
       const d = await cartDraft.send(c.bot, c.chatId, order, { customer, by });
+      if (d.empty && (await cartDraft.offerAdvance(c.bot, c.chatId, order)))
+        return JSON.stringify({ placed: false, draftSent: false, advanceAsked: true, formSays: cartDraft.TEXT.advanceAsked, note: 'No part of this cart is in stock, so no SO. The "advance order?" question for all of them goes as its own message right after your reply. Send formSays exactly; add nothing about the parts.' });
       if (d.empty) return JSON.stringify({ placed: false, draftSent: false, formSays: cartDraft.TEXT.empty, note: 'Nothing in this cart is confirmed in stock: no draft SO was made. Send formSays exactly.' });
       return JSON.stringify({
         placed: false,
         draftSent: d.sent,
         draftLines: d.lines.length,
-        formSays: d.sent ? cartDraft.TEXT.draft(d.again) : d.lines.map((l, i) => `${i + 1}. ${l.partNo} × ${l.qty}`).join('\n') + '\n\n' + cartDraft.TEXT.draft(d.again),
+        formSays: d.sent ? cartDraft.TEXT.draftAbove : d.lines.map((l, i) => `${i + 1}. ${l.partNo} × ${l.qty}`).join('\n') + '\n\n' + cartDraft.TEXT.draft(d.again),
         note: 'NOTHING is punched yet — this is only the draft. Send formSays exactly. Their "haan" → place_order answer "yes" (punches and confirms); "nahi" → place_order answer "no"; "cancel" → answer "cancel".',
       });
     }
+    cartDraft.agree(order);
     const out = JSON.parse(await cart.confirmOrder.invoke({}, { configurable: { ...c, customer, staffPlace: true } }));
     if (out.placed) cartDraft.clear(c.chatId);
-    // The parts it could not punch go to the purchase bot for an ETA, as on
-    // every other way an order is placed (core/etaAsk).
+    // The parts it could not punch are offered as an advance order on the
+    // portal, as on every other way an order is placed.
     const bot = c.bot;
     // PUNCHED AND CONFIRMED IN ONE STEP (founder, 17 Oct): the draft was
     // already seen and agreed before this punch (core/cartDraft), so the SO is
@@ -574,16 +770,13 @@ const placeOrder = tool(
         // ASKED SEPARATELY, AFTER THIS REPLY (founder, 13 Oct: "for ETA order
         // ask agent/customer sepratly for approval. and this problem never
         // come again" — ORD-1182: the ETA question went out before "order
-        // placed", and the reply said the part had been sent to the purchase
-        // bot when only the question had gone). The question is queued and
-        // sent right after the agent's reply; nothing goes to the purchase
-        // bot until they say haan.
+        // placed"). The question is queued and sent right after the agent's
+        // reply; nothing is booked until they say haan.
         const asked = await bot.offerEta(order, res, out.orderNumber || null, { afterReply: true }).catch(() => null);
-        if (asked && asked.viaPurchase) out.etaAskedOfPurchase = { ref: require('../../core/etaAsk').ref(asked.ask), parts: asked.ask.lines.length, note: 'the purchase bot was asked when these come; its answer comes to this chat' };
-        else if (asked && asked.consentAsked) {
+        if (asked && asked.consentAsked) {
           out.etaQuestionFollows = {
             parts: asked.lines.map((l) => `${l.partNo || l.item} x${l.qty}`),
-            note: 'NOTHING has been sent to the purchase bot or any vendor. Right after your reply, a SEPARATE message asks them whether to get these on ETA (haan / nahi). In your reply say only that these parts (or pieces) were not in stock and that a separate ETA question follows for their yes or no — never that anything was sent, ordered or asked for them.',
+            note: 'NOTHING has been booked yet. Right after your reply, a SEPARATE message asks them whether to get these on ETA (haan / nahi). In your reply say only that these parts (or pieces) were not in stock and that a separate ETA question follows for their yes or no — never that anything was sent, ordered or asked for them.',
           };
         }
       }
@@ -625,7 +818,7 @@ const sendLedger = tool(
     const ok = await salesOrder.sendLedgerPdf(bot, msgOf(config), row, t(chatOf(config))).catch(() => false);
     return JSON.stringify(ok ? { sent: true, file: 'ledger PDF of ' + row.name } : { sent: false, why: 'the ledger could not be made — the account may not be linked to Odoo, or Odoo did not answer' });
   },
-  { name: 'send_ledger', description: 'Send the chosen customer\'s ledger (account statement, khata, hisab) as a PDF into this chat. Say it was sent only when this returns sent:true.', schema: z.object({}) },
+  { name: 'send_ledger', description: 'Send the chosen customer\'s ledger (account statement, khata, hisab) as a PDF into this chat — ONLY when the message you are answering asks for it in words (ledger, khata, hisab, statement). A customer\'s name alone ("car place") is NOT a ledger request: choose them (find_customer / use_customer) and show their details, nothing more. Say it was sent only when this returns sent:true.', schema: z.object({}) },
 );
 
 const listInvoices = tool(
@@ -906,6 +1099,7 @@ const newAccount = tool(
     const open = customerCreate.pending(chatId);
     if (action === 'start') {
       if (open) return JSON.stringify({ alreadyInProgress: true, note: 'a form is already open — use answer with what they say' });
+      if (customerCreate.inGroup(chatId)) return JSON.stringify({ started: false, refused: 'group', say: customerCreate.GROUP_REFUSAL(facts), note: 'No account is opened in a group. Send "say" as it is; open no form.' });
       const first = customerCreate.start(chatId, c.phone, facts, { forSomeoneElse: true });
       store.log('staff-tools', `${chatId}: new_account start`);
       return JSON.stringify({ started: true, nextQuestion: first });
@@ -1082,7 +1276,85 @@ const oneByOne = tool(
   },
 );
 
-const TOOLS = [oneByOne, findCustomer, useCustomer, takeList, partDetails, rightNumber, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, sendDraftSo, useSimilar, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, discountSetupTool, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
+// A WHATSAPP GROUP FOR AN EXISTING CUSTOMER, ON AN ADMIN'S WORD (founder, 31
+// Oct: "only admin can make group and by saying customer number iska group
+// bna do and bot check that customer information on dealer portal and then
+// send msg of like templete it create like customer name X cartrend and when
+// admin say ok then create group"). Only ADMIN_NUMBERS. The number is looked
+// up on the Dealer Portal; the admin is shown what will be made; his own "ok"
+// in a later message makes it — the same group a new account gets
+// (core/customerGroup): the customer, the staff, their portal agent, the
+// greeting and the invite links. A customer with a group gets no second one.
+const groupAsks = chatState.slot('staffTools.groupAsk', { maxAgeMs: 60 * 60 * 1000 }); // chatId -> { accountId, name, phone, askedOn, at }
+const ten10 = (p) => String(p || '').replace(/\D/g, '').slice(-10);
+const customerGroupTool = tool(
+  async ({ customerNumber, confirm }, config) => {
+    const c = cfgOf(config);
+    const chatId = chatOf(config);
+    const m = c.message || {};
+    const me = ten10(c.phone || m.from);
+    if (!require('../../config').adminNumbers.some((a) => ten10(a) === me)) {
+      store.log('staff-tools', `${chatId}: customer group asked by a non-admin — refused`);
+      return JSON.stringify({ made: false, why: 'only an admin can have a customer group made', say: 'Group sirf admin banwa sakte hain.' });
+    }
+    const turn = String(m.id || '').split(':desk')[0];
+    const cg = require('../../core/customerGroup');
+    const asked = groupAsks.get(chatId);
+
+    if (confirm) {
+      // HIS OWN OK, to the preview put in an earlier message.
+      const shown = asked && asked.askedOn && asked.askedOn !== turn;
+      const own = shown && m.body ? await require('../../core/replyReader').readReply({ question: `Make the WhatsApp group "${cg.nameFor(asked.name)}"?`, reply: String(m.body), options: { yes: 'ok, make the group', no: 'do not make it' }, phone: me }).catch(() => null) : null;
+      if (!own || own.answer !== 'yes') {
+        if (own && own.answer === 'no') groupAsks.delete(chatId);
+        store.log('staff-tools', `${chatId}: customer group ${asked ? 'for ' + asked.name : ''} — not made, ${shown ? 'his words are not an ok' : 'nothing shown to him yet'}`);
+        return JSON.stringify({ made: false, nextStep: own && own.answer === 'no' ? 'He said no: nothing is made. Say so in one line.' : asked ? `NOT made. Paste the preview again and wait for HIS own "ok".` : 'NOT made. Ask for the customer\'s 10-digit number first.' });
+      }
+      groupAsks.delete(chatId);
+      const answers = { phone: asked.phone, createdByPhone: '91' + me };
+      const g = await cg.create(c.bot || null, { accountId: asked.accountId, firm: asked.name, answers, branchId: asked.branchId || null }).catch((e) => ({ failed: String((e && e.message) || e).slice(0, 120) }));
+      store.log('staff-tools', `${chatId}: customer group for ${asked.name} (account ${asked.accountId}) on the admin's ok — ${g.groupId ? 'made ' + g.groupId : g.skipped || g.failed}`);
+      if (!g.groupId) return JSON.stringify({ made: false, why: g.skipped === 'already has a group' ? 'it already has a group' : 'the group could not be made just now — it can be made by hand', say: g.skipped === 'already has a group' ? `${asked.name} ka group pehle se hai.` : `${cg.nameFor(asked.name)} abhi nahi ban paya — haath se bana dijiye.` });
+      return JSON.stringify({ made: true, say: `👥 *${g.name}* ban gaya — invite link ${(g.sentTo || []).length} logon ko bhej diya.${(g.failed || []).length ? ' (' + g.failed.length + ' ko nahi gaya)' : ''}${g.link ? '\n' + g.link : ''}`, sayRule: 'Paste "say" exactly.' });
+    }
+
+    // THE CUSTOMER, BY THE NUMBER HE GAVE — read from the Dealer Portal.
+    const num = ten10(customerNumber);
+    if (num.length !== 10) return JSON.stringify({ made: false, nextStep: 'Ask him for the customer\'s 10-digit mobile number.' });
+    const cust = await require('../../core/customers').resolve('91' + num).catch(() => null);
+    if (!cust || cust.found === null) return JSON.stringify({ made: false, say: 'Dealer Portal abhi jawab nahi de raha — thodi der baad dobara bhejiye.' });
+    if (!cust.found) return JSON.stringify({ made: false, say: `+91 ${num} ka koi account Dealer Portal pe nahi mila.` });
+    const name = cust.name || ('Account ' + cust.buyerId);
+    const existing = require('../../core/groupCustomer').groupFor(cust.buyerId) || ((store.load().customerGroups || {})[cust.buyerId] || {}).groupId;
+    if (existing) return JSON.stringify({ made: false, say: `${name} ka WhatsApp group pehle se hai — dusra nahi banega.` });
+    const agent = await require('../../core/customerAgent').agentFor(cust.buyerId, name).catch(() => null);
+    const members = cg.membersFor({ phone: '91' + num, createdByPhone: '91' + me, agentPhone: agent && agent.phone });
+    groupAsks.set(chatId, { accountId: Number(cust.buyerId), name, phone: '91' + num, branchId: cust.branchId || null, askedOn: turn, at: Date.now() });
+    store.log('staff-tools', `${chatId}: customer group for ${name} (account ${cust.buyerId}, +91${num}) — shown to the admin, waiting for his ok`);
+    const show = [
+      '👥 *Naya WhatsApp group*',
+      '',
+      `*Group:* ${cg.nameFor(name)}`,
+      `*Customer:* ${name} (account ${cust.buyerId})`,
+      `*Number:* +91 ${num}`,
+      `*Agent:* ${agent ? agent.name || '+' + agent.phone : 'portal pe nahi — aap add honge'}`,
+      `*Members:* ${members.length}`,
+      '',
+      'Bana dun? *OK* likhiye.',
+    ].join('\n');
+    return JSON.stringify({ made: false, show, showRule: 'Paste "show" exactly as it is and nothing else. Only after HIS own reply says ok/haan, call create_customer_group with confirm: true.' });
+  },
+  {
+    name: 'create_customer_group',
+    description: 'ADMINS ONLY. Make the WhatsApp group "<Customer> X Cartrends" for an existing customer when an admin gives the customer\'s number and asks ("9868332898 iska group bana do"). First call with customerNumber: it is looked up on the Dealer Portal and a preview comes back to paste. Call again with confirm: true only after the admin\'s own reply says ok. A customer who already has a group gets no second one.',
+    schema: z.object({
+      customerNumber: z.string().optional().describe('the customer\'s 10-digit mobile number, as the admin gave it'),
+      confirm: z.boolean().optional().describe('true only after the admin said ok to the preview'),
+    }),
+  },
+);
+
+const TOOLS = [customerGroupTool, oneByOne,findCustomer, useCustomer, takeList, partDetails, rightNumber, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, sendDraftSo, useSimilar, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, discountSetupTool, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
 
 // request_discount stays for its checks (scripts/smoke); agents get discount_setup.
-module.exports = { TOOLS, _retired: [requestDiscount], findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };
+module.exports = { TOOLS, listFirst, _retired: [requestDiscount], findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };

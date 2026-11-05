@@ -56,6 +56,15 @@ function write() {
   fs.renameSync(file() + '.tmp', file());
 }
 
+// One of ours now or before: on the .env list, or on the dashboard, removed or not.
+// (Live, 2 Nov: Amit Kumar, removed on the dashboard, still works from his number, which
+// is also the portal's "Amit (Sample)" account.)
+function everAgent(phone) {
+  const t = ten(phone);
+  if (t.length !== 10) return false;
+  return Boolean(read()[t]) || snapshot().sales.some((p) => ten(p) === t);
+}
+
 // The .env lists with the dashboard's changes laid over, into the live config.
 function apply() {
   applied = true;
@@ -173,4 +182,4 @@ function load() {
   if (n) store.log('agents', `sales agents: ${n} change(s) from the dashboard applied over .env`);
 }
 
-module.exports = { load, list, save, remove, _reset: () => { base = null; kept = null; applied = false; } };
+module.exports = { everAgent, load, list, save, remove, _reset: () => { base = null; kept = null; applied = false; } };

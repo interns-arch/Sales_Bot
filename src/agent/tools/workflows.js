@@ -183,6 +183,7 @@ const accountForm = tool(
           note: 'this number already has an account. Tell them so; they can order on it. An account for someone else is not opened on this chat.',
         });
       }
+      if (customerCreate.inGroup(chatId)) return JSON.stringify({ started: false, refused: 'group', say: customerCreate.GROUP_REFUSAL(facts), note: 'No account is opened in a group. Send "say" as it is; open no form.' });
       const first = customerCreate.start(chatId, ctx.phone, facts, { forSomeoneElse: false });
       return JSON.stringify({ started: true, nextQuestion: first });
     }
@@ -281,7 +282,7 @@ const myAccount = tool(
     const intent = about === 'credit_notes' ? 'credit' : about === 'billed' ? 'billed' : about === 'orders' ? 'status' : 'ledger';
     let said = null;
     try {
-      said = await lookup.answerOwn(ctx.phone, intent, facts);
+      said = await lookup.answerOwn(require('../context').accountPhone(ctx), intent, facts);
     } catch (e) {
       return JSON.stringify({ error: 'the account could not be opened right now' });
     }
@@ -293,7 +294,7 @@ const myAccount = tool(
   {
     name: 'my_account',
     description:
-      'THIS customer\'s own account: "balance" (what they owe, credit limit, recent bills), "credit_notes", "billed" (whether recent orders were billed) or "orders". Only ever their own — never another customer\'s. Returns the account system\'s summary as facts; tell them in your own words, every figure exactly as given.',
+      'THIS customer\'s own account: "balance" (what they owe, recent bills), "credit_notes", "billed" (whether recent orders were billed) or "orders". Only ever their own — never another customer\'s. Returns the account system\'s summary as facts; tell them in your own words, every figure exactly as given.',
     schema: z.object({ about: z.enum(['balance', 'credit_notes', 'billed', 'orders']) }),
   },
 );

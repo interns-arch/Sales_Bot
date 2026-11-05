@@ -175,7 +175,10 @@ const askAPerson = tool(
     if (reason === 'ambiguous') {
       const h = require('../../core/partHunt').last(ctx.chatId);
       const given = (options || []).filter((o) => o && o.partNo);
-      choices = (given.length ? given : (h && h.status === 'options' && h.candidates) || []).map((o) => ({ partNo: String(o.partNo).trim(), name: o.name || null }));
+      // The search's options for these words come first, so every chat asking
+      // the same thing puts the same choices to him (30 Oct).
+      const found = require('../../core/partHunt').optionsFor(ctx.chatId, what);
+      choices = (found.length >= 2 ? found : given.length ? given : (h && h.status === 'options' && h.candidates) || []).map((o) => ({ partNo: String(o.partNo).trim(), name: o.name || null }));
       choices = choices.filter((o, i) => o.partNo && choices.findIndex((x) => x.partNo === o.partNo) === i).slice(0, 10);
       if (choices.length < 2) {
         return JSON.stringify({ asked: false, refused: 'no_options', why: 'Give the parts you could not choose between in "options" (two or more) — or, with one part, check it with check_stock_and_price.' });
@@ -318,7 +321,7 @@ const askAPerson = tool(
       'Write the customer\'s message yourself in tellCustomer — it is sent the moment this pauses, because you are not running while it waits, so it is ALL they get until he answers. ' +
       'When the same message asked for other parts too, check those FIRST (check_stock_and_price) and put their answer in tellCustomer: every part, in stock or not, then the one you are asking about, named — never only a holding line. Never guess at the part you are asking about.',
     schema: z.object({
-      item: z.string().describe('what the customer asked for, in their own words — this is what the specialist will read'),
+      item: z.string().describe('what the customer asked for, in their own words — this is what the specialist will read. Several items not found in one message: ALL of them here, in one question (e.g. "Mahindra Ultra 6L, 7L; Gulf X10 7L") — it pauses the chat, so a second question is never sent'),
       qty: z.number().int().optional().describe('how many they want, if they said'),
       reason: z
         .enum(['ambiguous', 'not_in_catalogue', 'no_part_number', 'business_question', 'voice_note'])
@@ -342,7 +345,7 @@ const askAPerson = tool(
         .string()
         .optional()
         .describe(
-          'ALWAYS give this: what the customer gets NOW, in THEIR language and your own voice. If they asked for other parts in the same message, it is your full answer for those (each part: in stock / not in stock and when, with the price the tools gave) followed by the part you are checking, BY NAME and number — e.g. "…aur 29938434 (TVS rear brake shoe) hamare portal pe nahi mila — senior se confirm karke batata hoon." For a single part, one short line naming it. No promise of a time, no guess at that part, no price for it.',
+          'ALWAYS give this: what the customer gets NOW, in THEIR language and your own voice. If they asked for other parts in the same message, it is your full answer for those (each part: in stock / not in stock and when, with the price the tools gave) followed by the part you are checking, BY NAME and number — e.g. "…aur 29938434 (TVS rear brake shoe) note kar liya hai ji — confirm karke batata hoon." For a single part, one short line naming it. Never say where you looked or that it was not found (no "portal / catalogue / website pe nahi mila") — it is noted, and being confirmed. No promise of a time, no guess at that part, no price for it.',
         ),
     }),
   },

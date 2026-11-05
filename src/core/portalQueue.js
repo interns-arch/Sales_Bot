@@ -40,6 +40,11 @@ const BACKOFF_MIN = [1, 2, 4, 8, 15, 30];
 const GIVE_UP_MS = 3 * 24 * 60 * 60 * 1000;
 const UP_FAILS = 3;
 const handlers = new Map(); // kind -> async (bot, item) => void (throws err.portalDown to stay queued)
+// kind -> { lastTryAfterMs, giveUp(bot, item) }: after the three refusals, one
+// more try that much later, then giveUp tells whoever is concerned in its own
+// words (lossSubmit, founder 24 Oct: "after 3 retries ... resend after 5 min
+// again, still fail then show one msg in plain").
+const kindOpts = new Map();
 let timer = null;
 let running = false;
 const health = { up: true, since: Date.now(), checkedAt: 0 };
@@ -70,7 +75,10 @@ function drop(key) {
   store.save();
 }
 
-const register = (kind, fn) => handlers.set(kind, fn);
+const register = (kind, fn, opts) => {
+  handlers.set(kind, fn);
+  if (opts) kindOpts.set(kind, opts);
+};
 const isDown = (e) => Boolean(e && e.portalDown);
 
 // Is the portal answering? A read nobody waits on.
@@ -131,9 +139,18 @@ async function runOnce(bot, { force = false } = {}) {
             store.log('portal-queue', `${item.key}: the portal is up but would not take it (${item.upFails}/${UP_FAILS}) — next try in ${backoffMs(item.tries) / 60000} min`);
             continue; // the rest still go
           }
+          const ko = kindOpts.get(item.kind) || {};
+          if (ko.lastTryAfterMs && !item.lastTry && !old) {
+            item.lastTry = true;
+            item.nextAt = Date.now() + ko.lastTryAfterMs;
+            store.save();
+            store.log('portal-queue', `${item.key}: refused ${item.upFails} times — one last try in ${Math.round(ko.lastTryAfterMs / 60000)} min`);
+            continue;
+          }
           drop(item.key);
-          store.log('portal-queue', `${item.key}: ${old ? 'not through in three days' : 'the portal is up but will not take it'} — admins told, cleared from the queue`);
-          await tellRefused(bot, item, old);
+          store.log('portal-queue', `${item.key}: ${old ? 'not through in three days' : 'the portal is up but will not take it'} — ${ko.giveUp ? 'told in plain words' : 'admins told'}, cleared from the queue`);
+          if (ko.giveUp) await ko.giveUp(bot, item).catch((e2) => store.log('portal-queue', `${item.key}: could not tell: ` + String((e2 && e2.message) || e2).slice(0, 100)));
+          else await tellRefused(bot, item, old);
           continue;
         }
         drop(item.key);

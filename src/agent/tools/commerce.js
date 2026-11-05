@@ -71,7 +71,8 @@ const checkStockAndPrice = tool(
     // about one to three parts: a twenty-line order list is answered as a
     // list, not as twenty photographs. Capped at 12 seconds — a slow store
     // never holds up the price.
-    const known = [...new Set(lines.map((l, i) => (l && l.source !== 'unidentified' && l.source !== 'unknown' ? l.partNo || wanted[i] : null)).filter(Boolean))];
+    // A part not in stock gets no photo: its answer is one short message.
+    const known = [...new Set(lines.map((l, i) => (l && l.source !== 'unidentified' && l.source !== 'unknown' && l.source !== 'unavailable' && Number(l.available) > 0 ? l.partNo || wanted[i] : null)).filter(Boolean))];
     let photos = null;
     if (require('./web').autoPhotos() && known.length >= 1 && known.length <= 3) {
       photos = await Promise.race([
@@ -91,44 +92,51 @@ const checkStockAndPrice = tool(
     } catch (e) {
       store.log('agent', 'enquiry not recorded: ' + String((e && e.message) || e).slice(0, 80));
     }
-    let purchaseAskFollows = null;
-    // NOT IN STOCK, ONLY ASKED ABOUT (founder, 13 Oct: "for inquiry also send
-    // to purchase bot"): after the answer they are asked whether to check
-    // the missing parts with purchase (core/etaInquiry). Not for a group.
-    try {
-      const c = (config && config.configurable) || {};
-      const inGroup = Boolean(c.message && c.message.groupId);
-      if (!inGroup && c.bot && ctx.customer) {
-        const q = require('../../core/etaInquiry').offer(c.bot, { chatId: ctx.chatId, customer: ctx.customer, lines: lines.map((l, i) => (l ? { ...l, qty: qtyAt(i) } : l)) });
-        if (q) purchaseAskFollows = q.lines.map((l) => l.partNo);
-      }
-    } catch (e) {
-      store.log('agent', 'purchase question not offered: ' + String((e && e.message) || e).slice(0, 80));
+    // THE SAME PART UNDER ITS OTHER NUMBERS (core/partFamily): all of them, and they
+    // choose. Kept apart from the enquiries above: they did not ask for these.
+    const family = await require('../../core/partFamily').expand({ chatId: ctx.chatId, asked: wanted, lines, ctx: ctx.customer, qtyOf: qtyAt });
+    const qtyBefore = wanted.map((_, i) => qtyAt(i));
+    for (const [i, r] of family.replace) {
+      wanted[i] = r.item;
+      lines[i] = r.line;
     }
+    for (const a of family.add) {
+      wanted.push(a.item);
+      lines.push(a.line);
+      qtyBefore.push(a.qty);
+    }
+    if (family.found && quantities) quantities = qtyBefore;
 
     // A PART NUMBER THE PORTAL DOES NOT HAVE EXACTLY IS SEARCHED ON THE WEB
     // (founder, 6 Oct: "agent search web search if part no. exactly not
     // match") — here, at once, not left to the model remembering find_part.
     // The hunt (core/partHunt) takes the number to the web — what part it is,
     // Boodmo, the number that replaced it — and only numbers the portal then
-    // confirms come back as found. Three numbers at most, 40 seconds at most.
+    // confirms come back as found.
+    // EVERY ONE OF THEM (founder, 31 Oct: "no matter how much part list are
+    // big bot always search each and every part"): it was the first three.
+    // Four at a time; a search still running at 90 seconds goes on by itself
+    // (the hunt keeps its answer for everyone) and that line is noted.
     const searched = new Map();
     const hunt = require('../../core/partHunt');
-    const stuck = lines
-      .map((l, i) => (l && l.source === 'unidentified' && hunt.isNumberQuery(wanted[i]) ? i : -1))
-      .filter((i) => i >= 0)
-      .slice(0, 3);
+    const stuck = lines.map((l, i) => (l && l.source === 'unidentified' && hunt.isNumberQuery(wanted[i]) ? i : -1)).filter((i) => i >= 0);
     if (stuck.length) {
-      const runs = stuck.map((i) =>
-        hunt
-          .hunt({ chatId: ctx.chatId, phrase: wanted[i], customer: ctx.customer })
-          .then((h) => searched.set(i, h))
-          .catch(() => null),
-      );
-      await Promise.race([Promise.all(runs), new Promise((r) => setTimeout(r, 40000))]);
+      let next = 0;
+      const worker = async () => {
+        while (next < stuck.length) {
+          const i = stuck[next++];
+          await hunt
+            .hunt({ chatId: ctx.chatId, phrase: wanted[i], customer: ctx.customer })
+            .then((h) => searched.set(i, h))
+            .catch(() => null);
+        }
+      };
+      await Promise.race([Promise.all(Array.from({ length: Math.min(4, stuck.length) }, worker)), new Promise((r) => setTimeout(r, 90000))]);
     }
+    const stillSearching = new Set(stuck.filter((i) => !searched.has(i)));
     const searchFacts = (i) => {
       const h = searched.get(i);
+      if (!h && stillSearching.has(i)) return { searchedNote: 'Still being searched (the web and Boodmo). Say "note kar liya hai ji — confirm karke batata hoon" for this part, naming it; never "not found".' };
       if (!h) return {};
       const parts = (h.candidates || []).map((c) => ({ partNo: c.partNo, name: c.name, how: c.how }));
       const searchedNote =
@@ -140,31 +148,117 @@ const checkStockAndPrice = tool(
               : 'Not in our catalogue as they typed it; the closest is ' + ((parts[0] && parts[0].partNo) || 'the part below') + '. Call check_stock_and_price on it and ask them if it is their part — never assume it.'
             : h.status === 'not_carried'
               ? 'We were told before that we do not carry this — tell them so, politely.'
-              : 'Searched our catalogue and the web: nothing confirmed. Ask them to check the number (a photo of the label helps); if they are sure, ask_a_person — pass webCandidates.';
+              : 'Searched our catalogue, the web and Boodmo: nothing confirmed. Never say it was not found or where you looked: "note kar liya hai ji — confirm karke batata hoon", naming it, and a photo of the label helps; ask_a_person — pass webCandidates.';
       return { searched: { result: h.status, parts, webCandidates: h.webCandidates || [], rounds: (h.rounds || []).map((r) => `${r.source}: ${r.confidence}`).join('; ') }, searchedNote };
     };
 
     // THE PARTS AS THEY ARE SHOWN, EVERY TIME (founder, 14 Oct: part number,
     // name, MRP, discount, stock — mandatory; core/partCard). Only the parts
     // the portal knows; the rest are answered from their own facts.
-    const shown = lines.map((l, i) => (l && l.source !== 'unidentified' && l.source !== 'unknown' ? { ...l, qty: qtyAt(i) } : null)).filter(Boolean);
+    const shown = lines.map((l, i) => (l && l.source !== 'unidentified' && l.source !== 'unknown' ? { ...l, qty: qtyAt(i), qtyKnown: given(i) } : null)).filter(Boolean);
     const partCard = require('../../core/partCard');
     const c = (config && config.configurable) || {};
     if (shown.length > partCard.BLOCKS_UP_TO) partCard.sheetAfterReply(c.bot, ctx.chatId, shown, `${shown.length} parts`);
+    // NOT IN STOCK (founder, 2 Nov): nothing there -> one short message with the
+    // advance order question in it. Some there -> what is there in full, what is
+    // not in a short list, and the nudge to order; the advance order question
+    // comes after the punch. Only for an account, which an advance order needs.
+    const inq = require('../../core/etaInquiry');
+    const t = require('../../core/lang').for(ctx.chatId);
+    const canBook = Boolean(c.bot && ctx.customer && ctx.customer.buyerId && !(c.message && c.message.groupId) && require('../../config').advanceAskFirst);
+    const inGroup = Boolean(c.message && (c.message.isGroup || c.message.whapiGroup));
+    const short = canBook ? inq.missing(shown) : [];
+    const none = (l) => l.source === 'unavailable' || !(Number(l.available) > 0);
+    const stocked = shown.filter((l) => !none(l));
+    let showText = shown.length ? partCard.sections(shown, t, { unpriced: '—' }) : null;
+    let extra = {};
+    // THE PARTS THEY SEARCHED ONE BY ONE, TOGETHER (founder, 3 Nov; core/offeredParts).
+    const offered = require('../../core/offeredParts');
+    const hasAccount = Boolean(ctx.customer && ctx.customer.buyerId);
+    // Found in place of the number they wrote: said, and asked, before any cart (core/partOptions).
+    const insteadOf = require('../../core/partOptions').takeInstead(ctx.chatId, shown.map((l) => l.partNo || l.item));
+    const allKnown = hasAccount && !family.found && !insteadOf.length && shown.length > 0 && shown.every((l) => l.qtyKnown);
+    // WHAT IS IN STOCK GOES IN THE CART AS THEY SEND IT (founder, 3 Nov: "bot take all the
+    // avilable part by adding in cart and showing customer your current available part cart,
+    // as he giving one by one part and always saying order punch kardu"). Their "haan" makes
+    // the draft SO, and the punch still waits for their yes to that (cartDraft).
+    const added = allKnown ? await offered.addInStock({ chatId: ctx.chatId, shown, config }) : { doubts: [], added: new Set() };
+    const cartNow = allKnown ? (require('../../core/orders').findDraft(ctx.chatId) || {}).lines || [] : [];
+    const before = allKnown ? offered.earlier(ctx.chatId, shown, cartNow) : [];
+    if (allKnown) {
+      const held = new Set(added.doubts.map((d) => offered.lineKey({ partNo: d.partNumber })));
+      offered.note(ctx.chatId, shown.filter((l) => !held.has(offered.lineKey(l)) && !cartNow.some((x) => offered.lineKey(x) === offered.lineKey(l))));
+    }
+    // THE PART AND ITS RELATED ONES, NONE THERE (founder, 4 Nov: "if customer ask for part exact part and
+    // related part all are not avaialable then bot directly say not available sir don't show list of all
+    // not available"). Not a list they wrote themselves, which they check line by line, and not our staff.
+    const typedIt = (l) => String((c.message && c.message.body) || '').toUpperCase().replace(/[^A-Z0-9]/g, '').includes(String(l.partNo || l.item || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
+    const noneThere = shown.length > 0 && !stocked.length && !before.some(offered.inStock) && shown.filter(typedIt).length < 2 && !require('../../core/groupCustomer').isStaffNumber(ctx.phone);
+    if (noneThere) {
+      const asks = shown.length === 1 && short.length === 1 && inq.openInline({ chatId: ctx.chatId, customer: ctx.customer, lines: shown, bot: c.bot, asker: inGroup ? store.normPhone(c.message.from) : null });
+      const days = require('../../config').onOrderEtaDays;
+      showText = asks
+        ? t(`Not available right now, sir. It can be ordered in advance — about ${days} days. Shall I book it? (yes / no)`, `Abhi available nahi hai sir. Advance order ho sakta hai — lagbhag ${days} din mein aa jayega. Book kar dun? (haan / nahi)`)
+        : t('Not available right now, sir.', 'Abhi available nahi hai sir.');
+      extra = { ...(asks ? { advanceAsked: true } : {}), noneThere: true, noneNote: 'Send "show" as the whole reply: add nothing, list no part numbers or options, and do not offer to look further. Their yes or no to a booking is handled by itself.' };
+    } else if (insteadOf.length) {
+      const said = [...new Set(insteadOf.map((x) => x.asked))].join(', ');
+      showText = t(`You wrote *${said}*. We did not find that number; this is the closest:`, `Aapne *${said}* likha tha. Ye number nahi mila; sabse milta-julta ye hai:`) + '\n\n' + partCard.render(shown, t, { unpriced: '—' }) + '\n' + t('Is this the part you need? (yes / no)', 'Kya yahi part chahiye? (haan / nahi)');
+      extra = { insteadAsked: true, insteadNote: 'The question is already in "show": send "show" as the whole reply. Nothing is in the cart. Their yes: check_stock_and_price on that number with their quantity. Their no: ask for the right number or a photo.' };
+    } else if (family.found) {
+      // Which number first: no order or advance order question over parts they may not all want.
+      showText = partCard.render(shown, t, { unpriced: '—', numbered: true }) + '\n\n' + require('../../core/partFamily').TEXT.which(t);
+      extra = { askWhich: true, whichNote: 'The question is already in "show": send "show" as the whole reply. Their pick: check_stock_and_price on that number alone, then go on as usual. Never put more than one of these numbers in the cart.' };
+    } else if (added.doubts.length) {
+      extra = {
+        needsAnswer: true,
+        doubts: added.doubts,
+        doubtNote: 'After "show", ask these question(s) in one short line, giving the readings to choose from, and nothing else: no order question yet. These parts are NOT in the cart until they answer: then add_to_order with what they meant, with confirmed: true.',
+      };
+    } else if (allKnown && (stocked.length || before.some(offered.inStock))) {
+      const all = [...before, ...shown.map((l) => (added.added.has(offered.lineKey(l)) || cartNow.some((x) => offered.lineKey(x) === offered.lineKey(l)) ? { ...l, inCart: true } : l))];
+      showText = (stocked.length ? partCard.sections(canBook ? stocked : shown, t, { unpriced: '—' }) + '\n\n' : '') + offered.text(all, t, { withLater: canBook });
+      // No yes or no and nothing more from them: asked again, by itself (core/cartNudge).
+      if (inGroup) require('../../core/cartNudge').arm(ctx.chatId, (require('../../core/orders').findDraft(ctx.chatId) || {}).id, 'cart');
+      const addThese = all.filter((l) => !l.inCart && (canBook || offered.inStock(l))).map((l) => ({ partNumber: l.partNo || l.item, qty: Math.max(1, Number(l.qty) || 1) }));
+      extra = {
+        compiled: true,
+        addThese,
+        orderNote: 'What is in stock is ALREADY IN THE CART, and "show" lists the cart with the question: send "show" as the whole reply and do not ask it again. Their yes: add_to_order only the parts in addThese, if any (those not in stock: only what is in stock is punched, and the advance order question for the rest follows the punch by itself), then confirm_order, which sends the draft SO for their final yes. "Only what is available" ("jo available hai uska daalo"): a yes to what is in stock, so confirm_order without adding addThese. A part they do not want: remove_from_order and forget_offered_parts. A plain no: the cart stays; say so in a few words, and that they can have parts taken out or cancel it.',
+      };
+    } else if (short.length && !stocked.length && inq.openInline({ chatId: ctx.chatId, customer: ctx.customer, lines: shown, bot: c.bot, asker: inGroup ? store.normPhone(c.message.from) : null })) {
+      showText = inq.inlineText(shown, t);
+      extra = { advanceAsked: true, advanceNote: 'The advance order question is already in "show": their yes or no is handled by itself. Send "show" as the whole reply: add nothing, and do not ask it again.' };
+    } else if (short.length && stocked.length) {
+      showText = partCard.sections(stocked, t, { unpriced: '—' }) + '\n\n' + inq.nudgeText(shown, t);
+      extra = {
+        sellInStockFirst: true,
+        orderNote: 'Send "show" as the whole reply. If they say yes, put EVERY part in the cart with add_to_order, those not in stock too, each at the quantity they asked: only what is in stock is punched, and the advance order question for the rest follows the punch by itself. Never ask about the advance order yourself.',
+      };
+    } else if (shown.some((l) => !l.qtyKnown)) {
+      extra = { askQuantity: true, quantityNote: 'After "show", ask in one short line how many pieces they need; with their number, check_stock_and_price again with quantities.' };
+    } else if (ctx.customer && ctx.customer.buyerId && shown.length === lines.length && stocked.length === shown.length && !short.length) {
+      // ALL THERE: ASKED TO ORDER, IN THE ANSWER (founder, 2 Nov: "bot not ask for to punch order
+      // in group of available part"; live, Kalra Motors 10:00: two parts in stock, no question at
+      // 10:00, the same question at 09:50: it was left to the model).
+      showText += '\n' + t('Shall I place the order? (yes / no)', 'Order place kar dun? (haan / nahi)');
+      extra = { orderAsked: true, orderNote: 'The question to order is already in "show": send "show" as the whole reply and do not ask it again. Their yes: add_to_order each part at its quantity, then confirm_order.' };
+    }
     return JSON.stringify({
-      ...(shown.length ? { show: partCard.render(shown, require('../../core/lang').for(ctx.chatId), { unpriced: '—' }), showRule: 'Answer by pasting "show" exactly as it is — every line, nothing reworded, dropped or added. Parts not in "show" (not recognised, being confirmed) get a line of their own after it.' } : {}),
+      ...extra,
+      ...(shown.length ? { show: showText, showRule: 'Answer by pasting "show" exactly as it is — every line, nothing reworded, dropped or added. Parts not in "show" (not recognised, being confirmed) get a line of their own after it.' } : {}),
       parts: lines.map((l, i) => ({ ...partFacts(l, { asked: wanted[i], qty: qtyAt(i), qtyGiven: given(i) }), ...searchFacts(i) })),
       yourDiscounts: await discountsOf(ctx.customer),
       ...(photos && photos.shown && photos.shown.length
         ? { productPhotosSent: photos.shown, photoNote: 'The product photo(s) for these parts are already in the chat, captioned with the part number. Do not mention them, and do not call shopify_image for these parts.' }
         : {}),
-      ...(purchaseAskFollows ? { purchaseQuestionFollows: purchaseAskFollows, purchaseNote: 'A separate message after your reply asks them whether to check these with purchase (haan / nahi). Do not ask it yourself, and do not promise an ETA beyond the usual days.' } : {}),
     });
   },
   {
     name: 'check_stock_and_price',
     description:
       'Ask the dealer portal whether we have these parts and what they cost. ALWAYS call this once you have a part number — the customer should get the price without having to ask for it. ' +
+      'For an account with the quantity known, what is in stock also goes into the cart here: never add it again. ' +
       'Takes exact part numbers only, never a description; get the number from lookup_known_part, search_catalogue_index or search_portal_catalogue first. Several numbers in one call is cheaper than one call each. ' +
       'Returns FACTS per part; you write the reply. The "price" field is already correct for THIS customer and is the only money you may state — quote it exactly as given. If it is null, say nothing about price. Never calculate, discount, total or convert a price yourself. ' +
       STATUS_HELP,
@@ -175,6 +269,18 @@ const checkStockAndPrice = tool(
         .optional()
         .describe('how many pieces they need of each part, in the same order as partNumbers — give it whenever they have said, so "in_stock" means THEIR quantity is there'),
     }),
+  },
+);
+
+const forgetOfferedParts = tool(
+  async ({ partNumbers }, config) => {
+    require('../../core/offeredParts').forget(contextFrom(config).chatId, partNumbers || []);
+    return JSON.stringify({ forgotten: true });
+  },
+  {
+    name: 'forget_offered_parts',
+    description: 'They said no to the parts brought together to order, or do not want one of them: it is left out of the list next time. Name the parts, or none for all of them.',
+    schema: z.object({ partNumbers: z.array(z.string()).optional().describe('the parts they do not want; leave out for all of them') }),
   },
 );
 
@@ -199,4 +305,4 @@ const myDiscounts = tool(
   },
 );
 
-module.exports = { checkStockAndPrice, myDiscounts, STATUS_HELP, discountsOf };
+module.exports = { forgetOfferedParts, checkStockAndPrice, myDiscounts, STATUS_HELP, discountsOf };

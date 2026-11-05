@@ -189,8 +189,11 @@ async function resolve(lines, ctx) {
   // A PART NUMBER WITH A SPACE IN IT ("CT001 GREEN", 8 Oct, live, Bhupendra):
   // the number reader cut it to "CT001", which is 35 other parts. A line that
   // IS a catalogue number, written with or without its space, is used whole.
+  // And the other way round (founder, 28 Oct, Surender's pvc tape.csv:
+  // "PVA30480GREEN" is the portal's "PV A30 480 GREEN" — searched as typed,
+  // the portal found nothing): every line with a digit in it is looked up.
   const whole = await require('./parts')
-    .exactNumbers((lines || []).map((l) => l && l.item).filter((x) => /[\s-]/.test(String(x || '').trim())))
+    .exactNumbers((lines || []).map((l) => l && l.item).filter((x) => /\d/.test(String(x || ''))))
     .catch(() => null);
   // Last guard before the portal. A blank part number is rejected with a 422
   // that takes the whole batch down with it, so a single bad line from any
@@ -616,11 +619,15 @@ function groupedList(lines, chatId, { notFound = [], choose = [], start = 1, hea
   const push = blocks.push.bind(blocks);
   blocks.push = (text) => (kinds.push(kindNow), push(text));
   let kindNow = 'available';
-  if (ok.length) {
+  // In stock first, then part of it, then the rest (founder, 4 Nov).
+  const whole = ok.filter((l) => !l.partial);
+  const part = ok.filter((l) => l.partial);
+  for (const [title, list] of [[t('✅ *Available*', '✅ *Available*'), whole], [t('🟡 *Partially available*', '🟡 *Thoda stock hai*'), part]]) {
+    if (!list.length) continue;
     blocks.push(
-      [t('✅ *Available*', '✅ *Available*')]
+      [title]
         .concat(
-          ok.map((l) => {
+          list.map((l) => {
             const have = Math.max(0, Math.floor(Number(l.available) || 0));
             const want = Math.max(1, Math.floor(Number(l.qty) || 1));
             const bits = [`Qty ${want}`, ...moneyLine(l, t)];

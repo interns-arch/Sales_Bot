@@ -56,7 +56,7 @@ function fromRows(rows) {
     if (g.agent) mapped++;
     // Where it is, for the best-agent suggestion (core/agentAssign).
     const pin = (String(r.address || '').match(/\b([1-9]\d{5})\b/) || [])[1] || null;
-    const e = { id: r.id, name: r.name || null, phone: r.mobile || r.phone || null, odoo: r.odoo_partner_id || null, ...g, pin, city: r.city || null, state: r.state_name || null };
+    const e = { id: r.id, name: r.name || null, phone: r.mobile || r.phone || null, odoo: r.odoo_partner_id || null, ...g, pin, city: r.city || null, state: r.state_name || null, addr: r.address || null, gst: r.gst_no || null };
     byAccount[r.id] = e;
     if (r.odoo_partner_id) byPartner[r.odoo_partner_id] = e;
   }
@@ -137,4 +137,20 @@ function note(accountId, agentName, phone, opts = {}) {
   }
 }
 
-module.exports = { parseGroup, fromRows, ensure, load, forPartner, forAccount, listed, note, _reset: () => { loaded = null; } };
+// Is this number an agent's, as the portal's own agent groups name them
+// ("Agent Jagdish- 8700390286")? Kept as a set per read of the map.
+let agentNumbers = null;
+function isAgentNumber(phone) {
+  const t = String(phone || '').replace(/\D/g, '').slice(-10);
+  if (t.length !== 10) return false;
+  const m = load();
+  if (!m || !m.byAccount) return false;
+  if (!agentNumbers || agentNumbers.map !== m) {
+    const set = new Set();
+    for (const a of Object.values(m.byAccount)) if (a && a.agentPhone) set.add(String(a.agentPhone).slice(-10));
+    agentNumbers = { map: m, set };
+  }
+  return agentNumbers.set.has(t);
+}
+
+module.exports = { isAgentNumber, parseGroup, fromRows, ensure, load, forPartner, forAccount, listed, note, _reset: () => { loaded = null; } };

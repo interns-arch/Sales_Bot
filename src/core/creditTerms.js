@@ -27,12 +27,12 @@ function isCreditDaysAsk(text) {
 function answer(t, { staff = false } = {}) {
   return staff
     ? t(
-        'Credit days are always 1 for every customer — it cannot be changed or updated, for anyone. What you set as the agent is the customer\'s collection days (how many days to pay each bill, 1 to 30) and the credit limit.',
-        'Credit days har customer ke liye hamesha 1 hi rehte hain — ye change nahi ho sakta, update bhi nahi, kisi ke liye bhi. Agent sirf customer ke collection days (har bill kitne din mein pay karna hai, 1 se 30) aur credit limit set karta hai.',
+        'Credit days cannot be changed or updated, for anyone. What you set as the agent, when opening an account, is how many days the customer has to pay each bill (1 to 30) and the credit limit.',
+        'Credit days change nahi ho sakte, update bhi nahi, kisi ke liye bhi. Agent sirf account kholte waqt set karta hai ki har bill kitne din mein pay karna hai (1 se 30) aur credit limit.',
       )
     : t(
-        'Credit days are fixed at 1 for every account and cannot be changed. Your payment time on each bill (collection days) and your credit limit are set by our sales team — your sales agent can help with those.',
-        'Credit days har account ke liye 1 hi fix hain, ye change nahi ho sakte. Har bill ka payment time (collection days) aur credit limit hamari sales team set karti hai — uske liye aapke sales agent se baat kar lijiye.',
+        'Credit terms are set by our accounts team and cannot be changed from here.',
+        'Credit terms hamari accounts team set karti hai, yahan se change nahi ho sakte.',
       );
 }
 

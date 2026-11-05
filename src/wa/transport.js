@@ -451,6 +451,12 @@ const OUT_KINDS = {
   sendImage: 'photo',
   sendAudio: 'voice',
   sendDocument: 'file',
+  // Buttons, lists and templates too (founder, 31 Oct: the dashboard's chat
+  // log was missing every message the bot sent with buttons).
+  sendChoices: 'text',
+  sendMedia: 'photo',
+  sendTemplate: 'text',
+  sendDocumentTemplate: 'file',
 };
 
 function watched(transport, botKey) {
@@ -472,17 +478,68 @@ function watched(transport, botKey) {
               logged.add(m);
               chatLog.incoming(botKey, m);
             }
+            // A CHAT A PERSON HAS TAKEN OVER (core/takeover): kept and held,
+            // and no handler answers it.
+            if (require('../core/takeover').holdIncoming(m)) {
+              // ...but a group's payment work goes on (customerBot handleMessage,
+              // founder, 2 Nov), and the collection group's decisions are decided.
+              if (m.collectionGroup) return fn(m);
+              // A cash note too (founder, 2 Nov, CarTrends Sales Order), and this agent's answer about their photo.
+              const gp = require('../core/groupPayment');
+              if (!m.whapiGroup || !(m.hasMedia || gp.get(gp.keyOf(m.chatId, m.from)) || gp.mentionsCash(m.body))) return true;
+              m._collectionOnly = true;
+              return fn(m);
+            }
+            // OUR PERSON IS ANSWERING THIS CUSTOMER (core/convo/live, only when switched on): held the same way.
+            if (m && m.whapiGroup && ((await require('../core/convo/live').holdForPerson(m)) || (await require('../core/convo/live').holdForDecision(m)))) {
+              const gp = require('../core/groupPayment');
+              if (!(m.hasMedia || gp.get(gp.keyOf(m.chatId, m.from)) || gp.mentionsCash(m.body))) return true;
+              m._collectionOnly = true;
+              return fn(m);
+            }
             return fn(m);
           });
       }
-      // A wrapper put on the transport (agent/staff's file tap) that calls the
-      // logged original itself: logging it again wrote every file twice (30 Sep).
-      if (v._innerLogged) return v;
-      if (OUT_KINDS[prop]) {
-        return async (...args) => {
-          const sent = await v.apply(t, args);
+      // NOTHING AUTOMATIC REACHES A CHAT A PERSON HAS TAKEN OVER (core/takeover):
+      // replies, queued notices, retries, templates, files — every send* but
+      // the typing dot. Only the admin's own send (takeover.asAdmin) passes.
+      // A send that went through is noted: what was pending before it is
+      // answered.
+      if (/^send/.test(String(prop)) && prop !== 'sendTyping') {
+        const takeover = require('../core/takeover');
+        const inner = v._innerLogged ? v : null;
+        const call = async (...args) => {
+          if (takeover.blocks(args[0])) {
+            store.log(botKey, `not sent — ${takeover.key(args[0])} is taken over by a person: ${String(prop)} ${String(typeof args[1] === 'string' ? args[1] : '').slice(0, 80).replace(/\n/g, ' | ')}`);
+            return null;
+          }
+          // THE BOT'S OWN "PUNCHED" (core/convo/live, only when switched on): the words checked, then sent.
+          if ((prop === 'sendText' || prop === 'sendToChat') && typeof args[1] === 'string') args[1] = await require('../core/convo/live').checkClaim(args[0], args[1]);
+          // A wrapper put on the transport (agent/staff's file tap) calls the
+          // logged original itself: logging it again wrote every file twice (30 Sep).
+          const sent = await (inner ? inner.apply(recv, args) : logSend(args));
+          takeover.noteOutgoing(args[0]);
+          return sent;
+        };
+        const logSend = async (args) => {
+          if (!OUT_KINDS[prop]) {
+            const out = v.apply(t, args);
+            if (out && typeof out.then === 'function' && require('./pyTrace').on()) out.then((sent) => require('./pyTrace').noteSend(prop, args, sent), () => {});
+            else if (require('./pyTrace').on()) require('./pyTrace').noteSend(prop, args, out);
+            return out;
+          }
+          const bodyOf = (components) =>
+            ((components || []).find((c) => c && c.type === 'body') || { parameters: [] }).parameters.map((x) => x && x.text).filter(Boolean).join(' | ');
           const text =
-            prop === 'sendDocument'
+            prop === 'sendChoices'
+              ? [args[1], ...(args[2] || []).slice(0, 10).map((c, i) => `[${i + 1}. ${c && c.title}]`)].filter(Boolean).join('\n')
+              : prop === 'sendMedia'
+                ? (args[4] === 'audio' ? '[voice note]' : '[photo] ' + (args[3] || ''))
+                : prop === 'sendTemplate'
+                  ? `[template ${args[1]}] ` + bodyOf(args[3])
+                  : prop === 'sendDocumentTemplate'
+                    ? `[template ${args[1]}] [file] ${args[4] || ''}` + (args[5] && args[5].length ? ' - ' + args[5].join(' | ') : '')
+                    : prop === 'sendDocument'
               ? '[file] ' + (args[2] || '') + (args[4] ? ' - ' + args[4] : '')
               : prop === 'sendImage'
                 ? '[photo] ' + (args[3] || '')
@@ -492,11 +549,37 @@ function watched(transport, botKey) {
           const media =
             prop === 'sendDocument'
               ? { buffer: args[1], mime: args[3] }
-              : prop === 'sendImage' || prop === 'sendAudio'
+              : prop === 'sendImage' || prop === 'sendAudio' || prop === 'sendMedia'
                 ? { buffer: args[1], mime: args[2] }
                 : null;
-          chatLog.outgoing(botKey, args[0], text, OUT_KINDS[prop], sent, media);
+          const kind = prop === 'sendMedia' && args[4] === 'audio' ? 'voice' : OUT_KINDS[prop];
+          // A SEND THAT DID NOT GO is logged as one (31 Oct: two days of group
+          // replies the group service refused showed on the dashboard as
+          // sent). A Cloud API refusal throws; a group post (Whapi, SensiBot)
+          // that was refused comes back with no message id.
+          let sent;
+          try {
+            sent = await v.apply(t, args);
+          } catch (e) {
+            chatLog.outgoing(botKey, args[0], text, kind, null, media, { admin: takeover.adminName(), notDelivered: String((e && e.message) || e).slice(0, 160) });
+            throw e;
+          }
+          const groupChat = /^(wag|sbg)-|@whapi|@sensibot/.test(String(args[0] || ''));
+          chatLog.outgoing(botKey, args[0], text, kind, sent, media, { admin: takeover.adminName(), ...(groupChat && !sent ? { notDelivered: 'the group service refused it' } : {}) });
+          if (OUT_KINDS[prop] === 'text') require('./pyMirror').outbound(botKey, args[0], args[1], sent);
+          require('./pyTrace').noteSend(prop, args, sent);
           return sent;
+        };
+        return call;
+      }
+      // Every other send (choices, templates, typing, media) is noted for the
+      // Python port's replay too; nothing else about it changes.
+      if (/^send/.test(String(prop)) && require('./pyTrace').on()) {
+        return (...args) => {
+          const out = v.apply(t, args);
+          if (out && typeof out.then === 'function') out.then((sent) => require('./pyTrace').noteSend(prop, args, sent), () => {});
+          else require('./pyTrace').noteSend(prop, args, out);
+          return out; // exactly what the method returns
         };
       }
       return v.bind(t);

@@ -80,6 +80,12 @@ async function main() {
   // Agent-wise customer counts for the dashboard's Sales agents tab, from the
   // portal's agent mapping — read in the background, then every 6 hours.
   require('./core/agentCustomers').start();
+  // A handover a restart cut off is not run again by itself (core/takeover).
+  require('./core/takeover').onBoot();
+  // Group links that came only from staff picking a customer (core/groupCustomer).
+  require('./core/groupCustomer').dropStaffLinks();
+  // Whapi groups: the ones already joined, read once (integrations/whapi).
+  require('./integrations/whapi').start();
 
   // Our website's product photos (integrations/siteCatalog): read from
   // cartrends.in's sitemaps when the copy is missing or a week old, then
@@ -162,6 +168,9 @@ async function main() {
     .ping()
     .then((p) => store.log('boot', 'LLM cost helper: ' + (p && p.ok ? 'LiteLLM ' + (p.litellm || 'not installed — fallback prices') : 'not answering')))
     .catch(() => {});
+
+  // The chat log's file, copied into Postgres as it grows (core/chatLog).
+  require('./core/chatLog').startSync();
 
   store.log('boot', 'ready. Console: http://localhost:' + config.consolePort);
 }

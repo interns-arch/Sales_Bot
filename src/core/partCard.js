@@ -32,7 +32,15 @@ function nameOf(line) {
   return raw.slice(0, 90);
 }
 
-function stockSay(line) {
+function stockSay(line, t) {
+  // A CUSTOMER'S ANSWER, AGAINST WHAT THEY NEED (founder, 2 Nov: "bot give full
+  // info with quantity customer needed and is dealer portal has that much").
+  // Their number, never how many we hold. No number said: only whether it is there.
+  if (t && line.qtyKnown !== undefined) {
+    const need = Math.max(1, Math.floor(Number(line.qty) || 1));
+    const s = require('../agent/tools/partFacts').stockOf(line, need);
+    if (s.status === 'in_stock') return line.qtyKnown ? t(`✅ ${need} pcs available`, `✅ ${need} pcs available hain`) : t('✅ In stock', '✅ Stock mein hai');
+  }
   // No quantity said (agents): the whole count at the home branch.
   if (line.qtyMissing && line.stockTotal != null) {
     const eta = require('../config').onOrderEtaDays;
@@ -59,7 +67,10 @@ const placeName = (name) => (OWN_WAREHOUSE.test(String(name || '')) ? name : ven
 
 function elsewhere(line, t) {
   const qty = Math.max(1, Math.floor(Number(line.qty) || 1));
-  if (!line.qtyMissing && (Number(line.available) || 0) >= qty) return null;
+  // Only when the home branch is short: no quantity asked → only when it has
+  // none (founder, 24 Oct, Shubham Maurya: 64 at home and still "Dusri branch").
+  const home = Number(line.available) || 0;
+  if (line.qtyMissing ? home > 0 : home >= qty) return null;
   const at = (line.otherBranches || []).filter((b) => b && b.qty > 0);
   if (!at.length) return null;
   return at.map((b) => `${placeName(b.name)} ${b.qty}${b.tatDays != null ? ' (' + t(b.tatDays + ' day' + (b.tatDays === 1 ? '' : 's'), b.tatDays + ' din') + ')' : ''}`).join(', ');
@@ -86,7 +97,8 @@ function block(line, t, o = {}) {
   const qty = Math.max(1, Math.floor(Number(line.qty) || 1));
   const m = money(line);
   const pc = qty > 1 ? '/pc' : '';
-  const rows = [`${o.n ? o.n + '.' : '•'} *${line.partNo || line.item}*`, `  Name: ${nameOf(line) || '—'}`, `  MRP: ${m.mrp ? rupees(m.mrp) + pc : '—'}`, `  Discount: ${discountText(m, t, o)}${m.priced ? pc : ''}`, `  Stock: ${stockSay(line)}`];
+  const rows = [`${o.n ? o.n + '.' : '•'} *${line.partNo || line.item}*`, `  Name: ${nameOf(line) || '—'}`, ...(line.brand ? [`  Brand: ${line.brand}`] : []), `  MRP: ${m.mrp ? rupees(m.mrp) + pc : '—'}`, `  Discount: ${discountText(m, t, o)}${m.priced ? pc : ''}`, `  Stock: ${stockSay(line, t)}`];
+  if (line.qtyKnown) rows.splice(rows.length - 1, 0, `  ${t('You need', 'Aapko chahiye')}: ${qty} pcs`);
   const other = o.staff ? elsewhere(line, t) : null;
   if (other) rows.push(`  📍 ${t('Other branch', 'Dusri branch mein')}: ${other}`);
   const each = m.priced ? m.rate : m.mrp;
@@ -97,7 +109,7 @@ function block(line, t, o = {}) {
 function row(line, i, t, o = {}) {
   const qty = Math.max(1, Math.floor(Number(line.qty) || 1));
   const m = money(line);
-  const bits = [`${i}. *${line.partNo || line.item}*`, nameOf(line) || '—', `MRP ${m.mrp ? rupees(m.mrp) : '—'}`, discountText(m, t, { ...o, short: true }), `Qty ${line.qtyMissing ? '?' : qty}`, stockSay(line)];
+  const bits = [`${i}. *${line.partNo || line.item}*`, nameOf(line) || '—', ...(line.brand ? [line.brand] : []), `MRP ${m.mrp ? rupees(m.mrp) : '—'}`, discountText(m, t, { ...o, short: true }), `Qty ${line.qtyMissing || line.qtyKnown === false ? '?' : qty}`, stockSay(line, t)];
   const other = o.staff ? elsewhere(line, t) : null;
   if (other) bits.push(`📍 ${t('other branch', 'dusri branch')}: ${other}`);
   return bits.join(' · ');
@@ -112,6 +124,33 @@ function render(lines, t, o = {}) {
   return list.map((l, i) => row(l, i + 1, t, o)).join('\n');
 }
 
+// SEVERAL PARTS, MADE EASY TO READ (founder, 4 Nov: "first he show part availavle then partial
+// available and then not in stock"). Against the quantity they need. One kind only: no headings.
+function sections(lines, t, o = {}) {
+  const list = (lines || []).filter(Boolean);
+  const need = (l) => Math.max(1, Math.floor(Number(l.qty) || 1));
+  const have = (l) => (l.source === 'unavailable' ? 0 : Math.floor(Number(l.available) || 0));
+  const groups = [
+    [t('✅ *In stock*', '✅ *Stock mein hai*'), list.filter((l) => have(l) >= need(l))],
+    [t('🟡 *Part available*', '🟡 *Thoda stock hai*'), list.filter((l) => have(l) > 0 && have(l) < need(l))],
+    [t('❌ *Not in stock*', '❌ *Stock mein nahi*'), list.filter((l) => have(l) <= 0)],
+  ].filter(([, g]) => g.length);
+  if (list.length < 2 || groups.length < 2) return render([...groups.flatMap(([, g]) => g)], t, o);
+  const asRows = list.length > BLOCKS_UP_TO;
+  let n = 0;
+  return groups
+    .map(([head, g]) => [head, asRows ? g.map((l) => row(l, ++n, t, o)).join('\n') : g.map((l) => block(l, t, o.numbered ? { ...o, n: ++n } : o)).join('\n\n')].join('\n'))
+    .join('\n\n');
+}
+
+// ONE SHORT LINE for a part not in stock: number, how many, name, price.
+function shortLine(line, t, qty) {
+  const m = money(line);
+  const each = m.priced ? m.rate : m.mrp;
+  const name = nameOf(line);
+  return [`• *${line.partNo || line.item}*${qty > 1 ? ' × ' + qty : ''}`, name, each ? rupees(each) + (qty > 1 ? '/pc' : '') : null].filter(Boolean).join(' — ');
+}
+
 // The same parts as spreadsheet rows, for the Excel sent with a long list.
 function sheetRows(lines) {
   return (lines || []).filter(Boolean).map((l, i) => {
@@ -122,6 +161,7 @@ function sheetRows(lines) {
       '#': i + 1,
       'Part No': l.partNo || l.item,
       Name: nameOf(l) || '',
+      Brand: l.brand || '',
       MRP: m.mrp || '',
       'Discount %': m.priced ? m.pct : 'on choosing the customer',
       Rate: m.priced ? m.rate : '',
@@ -136,7 +176,7 @@ function sheetRows(lines) {
 function excel(lines) {
   const XLSX = require('xlsx');
   const ws = XLSX.utils.json_to_sheet(sheetRows(lines));
-  ws['!cols'] = [{ wch: 4 }, { wch: 22 }, { wch: 46 }, { wch: 10 }, { wch: 14 }, { wch: 10 }, { wch: 6 }, { wch: 10 }, { wch: 36 }];
+  ws['!cols'] = [{ wch: 4 }, { wch: 22 }, { wch: 46 }, { wch: 16 }, { wch: 10 }, { wch: 14 }, { wch: 10 }, { wch: 6 }, { wch: 10 }, { wch: 36 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Parts');
   return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
@@ -160,4 +200,4 @@ function sheetAfterReply(bot, chatId, lines, caption) {
   return true;
 }
 
-module.exports = { vendorCode, placeName, render, row, sheetRows, excel, sheetAfterReply, nameOf, BLOCKS_UP_TO };
+module.exports = { sections, shortLine, vendorCode, placeName, render, row, sheetRows, excel, sheetAfterReply, nameOf, BLOCKS_UP_TO };

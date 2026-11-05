@@ -34,6 +34,22 @@ const BACKOFF_MS = [0, 1000, 2000];
 const FRESH_MS = 30 * 60 * 1000;
 
 const hunts = chatState.slot('partHunt'); // chatId -> { at, phrase, status, candidates, rounds, webCandidates }
+// EVERY HUNT OF THE CHAT BY WHAT WAS ASKED, not only the last one (30 Oct,
+// live: Dinesh and Shubham Maurya both sent "48800m74L00 | 48800m69R00"; the
+// same hunt found the same close numbers, but only Shubham's confirm list
+// carried them — the model left them out of Dinesh's ask_a_person call).
+const byPhrase = chatState.slot('partHuntByPhrase'); // chatId -> { PHRASE: { at, status, candidates } }
+// ONE ANSWER FOR EVERYONE (founder, 30 Oct: "make it consistent for everyone
+// parts check"). A part searched in one chat gives every other chat the same
+// result for a while — the web answers differently from one call to the next,
+// so two people asking the same thing could be shown different parts. Keyed
+// by what was asked and the car; a lesson from our team since then wins.
+const shared = chatState.slot('partHuntShared'); // PHRASE|CAR -> { at, status, candidates, rounds, webCandidates }
+const SHARED_MS = 6 * 60 * 60 * 1000;
+// EVERY RELATED PART IS SHOWN (founder, 31 Oct: "bot show all the related
+// part it found on dealer portal") — up to ten, a WhatsApp list's limit; it
+// was five.
+const OPTIONS_MAX = 10;
 
 // ---------------------------------------------------------------- round 1
 
@@ -149,13 +165,13 @@ async function numberSources(phrase) {
   for (const r of rows) if (r.partNo && lookalike.same(r.partNo, want) && !alike.some((a) => normNo(a.partNo) === normNo(r.partNo))) alike.push({ partNo: r.partNo, name: r.name || null, how: `the same number with look-alike characters read differently (${lookalike.swaps(want, r.partNo)})` });
   for (const n of near) if (n.lookalike && !alike.some((a) => normNo(a.partNo) === normNo(n.partNo))) alike.push({ partNo: n.partNo, name: n.name, how: n.how });
   if (alike.length === 1) return { confidence: 'high', candidates: alike };
-  if (alike.length > 1) return { confidence: 'medium', candidates: alike.slice(0, 5) };
+  if (alike.length > 1) return { confidence: 'medium', candidates: alike.slice(0, OPTIONS_MAX) };
   const close = rows
     .filter((r) => r.partNo && Math.abs(normNo(r.partNo).length - want.length) <= 2 && distance(normNo(r.partNo), want) <= closeEdits(want))
     .map((r) => ({ partNo: r.partNo, name: r.name || null, how: 'a close part number on the portal' }));
   for (const n of near) if (!n.lookalike && !close.some((c) => normNo(c.partNo) === normNo(n.partNo))) close.push(n);
   close.sort((a, b) => distance(normNo(a.partNo), want) - distance(normNo(b.partNo), want));
-  return { confidence: 'none', candidates: [], close: close.slice(0, 5) };
+  return { confidence: 'none', candidates: [], close: close.slice(0, OPTIONS_MAX) };
 }
 
 // -> { confidence: 'high'|'medium'|'none'|'not_carried', candidates: [{ partNo, name, how }] }
@@ -165,7 +181,7 @@ async function ourSources(phrase, vehicle) {
   const availability = require('./availability');
   const partsIndex = require('./parts');
   const one = (partNo, name, how) => ({ confidence: 'high', candidates: [{ partNo, name: name || null, how }] });
-  const many = (rows, how) => ({ confidence: 'medium', candidates: rows.slice(0, 5).map((r) => ({ partNo: r.partNo || r.part_no, name: r.name || null, how })) });
+  const many = (rows, how) => ({ confidence: 'medium', candidates: rows.slice(0, OPTIONS_MAX).map((r) => ({ partNo: r.partNo || r.part_no, name: r.name || null, how })) });
 
   // SEVERAL PRODUCTS BY THE SAME NAME ARE ALL SHOWN (10 Oct, live, Shubham:
   // "Ec star 0w20" was answered with one oil, out of stock — the catalogue
@@ -176,7 +192,7 @@ async function ourSources(phrase, vehicle) {
     const rows = rowsIn || ((await availability.byName(phrase).catch(() => null)) || {}).top || [];
     const others = rows.filter((r) => r.partNo && normNo(r.partNo) !== normNo(first.partNo) && carriesEveryWord(phrase, r));
     if (!others.length) return { confidence: 'high', candidates: [first] };
-    return { confidence: 'medium', candidates: [first, ...others.map((r) => ({ partNo: r.partNo, name: r.name || null, how: 'the same product name in our catalogue' }))].slice(0, 6) };
+    return { confidence: 'medium', candidates: [first, ...others.map((r) => ({ partNo: r.partNo, name: r.name || null, how: 'the same product name in our catalogue' }))].slice(0, OPTIONS_MAX) };
   };
 
   const alias = knowledge.lookupAlias(phrase);
@@ -230,7 +246,7 @@ async function ourSources(phrase, vehicle) {
     if (hit && (hit.candidates || []).length) {
       const fitting = hit.candidates.filter((r) => fits(phrase, r));
       if (fitting.length) return many(fitting, 'catalogue index');
-      close.push(...hit.candidates.slice(0, 5).map((r) => ({ partNo: r.partNo || r.part_no, name: r.name || null, how: 'catalogue index, a near match' })));
+      close.push(...hit.candidates.slice(0, OPTIONS_MAX).map((r) => ({ partNo: r.partNo || r.part_no, name: r.name || null, how: 'catalogue index, a near match' })));
     }
   }
 
@@ -242,6 +258,12 @@ async function ourSources(phrase, vehicle) {
   // is the part, not every blade that merely fits most of the words.
   if (everyWord.length === 1) return one(everyWord[0].partNo, everyWord[0].name, 'portal catalogue, every word asked');
   if (everyWord.length > 1) return many(everyWord, 'portal catalogue, every word asked');
+  // ONE WORD THE PORTAL TAKES THE WRONG WAY HIDES THE PART (founder, 4 Nov; live, Bhupendra:
+  // "8000 perfomax motul 5w30 3.5L" found only the 0W20, while "8000 motul 5w30 3.5L" finds the
+  // exact oil). Asked again without each word in turn; a row must still carry EVERY word they
+  // said. Shown to choose from, never taken as the part: an old code can carry them too.
+  const shorter = await everyWordWithOneLeftOut(phrase);
+  if (shorter.length) return many(shorter, 'portal catalogue, every word asked (shorter search)');
   const fittingRows = rows.filter((r) => fits(phrase, r));
   if (fittingRows.length) return many(fittingRows, 'portal catalogue');
   // IN THE CATALOGUE'S WORDS (core/partWords): "dikki ka shocker" is "back
@@ -254,7 +276,7 @@ async function ourSources(phrase, vehicle) {
     const fit2 = rows2.filter((r) => fits(phrase, r) || fits(theirs, r));
     if (fit2.length) return many(fit2, 'portal catalogue, in its own words');
   }
-  for (const r of rows.slice(0, 5)) if (!close.some((c) => c.partNo === r.partNo)) close.push({ partNo: r.partNo, name: r.name || null, how: 'portal catalogue, a near match' });
+  for (const r of rows.slice(0, OPTIONS_MAX)) if (!close.some((c) => c.partNo === r.partNo)) close.push({ partNo: r.partNo, name: r.name || null, how: 'portal catalogue, a near match' });
   // A MODEL CODE THEY GAVE IS NOT OPTIONAL (8 Oct, live: "Disc plate 66r"
   // was offered Toyota and VW plates). A near match must carry it.
   const code = require('./partWords').modelCodeIn(phrase);
@@ -267,7 +289,17 @@ async function ourSources(phrase, vehicle) {
   // a near match is near THAT number too, not just another bumper skin.
   const typedNo = typedNumberIn(phrase);
   const nearNo = (c) => !typedNo || distance(normNo(c.partNo), normNo(typedNo)) <= closeEdits(typedNo);
-  return { confidence: 'none', candidates: [], close: near.filter((c) => namesTheProduct(phrase, c) && nearNo(c)).slice(0, 5) };
+  return { confidence: 'none', candidates: [], close: near.filter((c) => namesTheProduct(phrase, c) && nearNo(c)).slice(0, OPTIONS_MAX) };
+}
+
+async function everyWordWithOneLeftOut(phrase) {
+  const availability = require('./availability');
+  const words = String(phrase || '').trim().split(/\s+/).filter(Boolean);
+  if (words.length < 3 || words.length > 7) return [];
+  const answers = await Promise.all(words.map((_, i) => availability.byName(words.filter((__, k) => k !== i).join(' ')).catch(() => null)));
+  const rows = new Map();
+  for (const a of answers) for (const r of (a && a.top) || []) if (r.partNo && carriesEveryWord(phrase, r) && !rows.has(r.partNo)) rows.set(r.partNo, r);
+  return [...rows.values()];
 }
 
 // Does the row carry EVERY word that names something — sizes and grades
@@ -355,6 +387,41 @@ function fits(asked, row) {
     return words.synonymsOf(w).some((s) => have.some((h) => h === s || (h.length >= 4 && s.length >= 4 && h.slice(0, 4) === s.slice(0, 4))) || (s.length >= 4 && joined.includes(s.replace(/\s+/g, ''))));
   });
   return hit.length / theirs.length >= 0.6;
+}
+
+// RELATED PARTS ON THE PORTAL, THE LAST STEP BEFORE "NOTHING" (founder, 31
+// Oct: "never show not found on dealer portal or nothing related match
+// found"). The words that name the product, without the car, the brand or
+// the size — and once more in the catalogue's own words — and every row that
+// names that product is shown to choose from. Nothing that names a product
+// ("car part"): still nothing, and a person is asked.
+// THE CAR FIRST, and never another maker's part (31 Oct, live: "dzire side
+// mirror bracket" — the portal has mirror brackets only for Hyundai cars, and
+// ten of them filled the list before the Dzire's own mirrors were looked at).
+async function relatedOnPortal(phrase, vehicle) {
+  const mine = productWords(phrase);
+  if (!mine.length) return [];
+  const availability = require('./availability');
+  const words = require('./partWords');
+  const makerOf = require('../agent/tools/web')._internals.makerOf;
+  const wanted = makerOf(phrase) || makerOf(vehicle || '');
+  // The car's model as they wrote it ("dzire"), else its maker.
+  const carWords = String(phrase + ' ' + (vehicle || '')).toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2 && makerOf(w));
+  const car = carWords.find((w) => !/^(maruti|suzuki|hyundai|tata|mahindra|kia|toyota|honda|renault|ford|volkswagen|skoda|nissan)$/.test(w)) || carWords[0] || '';
+  const plain = [mine.join(' '), words.inCatalogueWords(mine.join(' ')), ...(mine.length > 1 ? [mine.slice(0, 2).join(' ')] : [])];
+  const withCar = car ? [car + ' ' + mine.join(' '), ...mine.map((w) => car + ' ' + w)] : [];
+  const asks = [...new Set([...withCar, ...plain].map((q) => String(q || '').trim()).filter(Boolean))];
+  const out = [];
+  for (const q of asks) {
+    const r = await availability.byName(q).catch(() => null);
+    for (const row of (r && r.top) || []) {
+      if (!row.partNo || out.some((x) => normNo(x.partNo) === normNo(row.partNo))) continue;
+      if (otherMaker(wanted, row)) continue;
+      if (namesTheProduct(phrase, row)) out.push({ partNo: row.partNo, name: row.name || null, how: 'a related part on the portal' });
+    }
+    if (out.length >= OPTIONS_MAX) break;
+  }
+  return out.slice(0, OPTIONS_MAX);
 }
 
 // ---------------------------------------------------------------- the web
@@ -508,7 +575,7 @@ async function completeNumber({ text, vehicle, customer, webSearch = undefined, 
   }
   // 3. Several in our catalogue with that name: they choose.
   if (fit.length > 6) {
-    const ok = await onPortal(fit.slice(0, 6).map((r) => ({ partNo: r.partNo, name: r.name, how: `a catalogue number containing ${f.fragment}` })));
+    const ok = await onPortal(fit.slice(0, OPTIONS_MAX).map((r) => ({ partNo: r.partNo, name: r.name, how: `a catalogue number containing ${f.fragment}` })));
     if (ok.length) return { status: 'options', candidates: ok, rounds, webCandidates: [...new Set(leads)].slice(0, 6) };
   }
   store.log('hunt', `"${String(text).slice(0, 40)}": piece ${f.fragment} — no full number found`);
@@ -518,7 +585,37 @@ async function completeNumber({ text, vehicle, customer, webSearch = undefined, 
 // ---------------------------------------------------------------- the hunt
 
 // -> { status: 'found'|'options'|'not_carried'|'nothing'|'unverified', candidates, rounds, webCandidates }
-async function hunt({ chatId, phrase, vehicle, customer, ours = ourSources, webSearch = undefined, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+// THE SAME SEARCH AT THE SAME TIME IS DONE ONCE (founder, 31 Oct: "someone
+// else try to search about the same part bot not search for two time of same
+// part it search for one time and give answer to everyone"). A second chat
+// asking what is being searched right now waits for that search, then takes
+// its answer from the shared memory above, in a moment. The price and the
+// stock are never part of this: each chat's lines still go to the portal for
+// its own account (availability.resolve).
+const huntsRunning = new Map(); // PHRASE|CAR -> the search on its way
+async function hunt(opts = {}) {
+  // Only the real sources are shared — a test's own stubs are its own.
+  if (opts.ours || opts.webSearch !== undefined) return huntOnce(opts);
+  const asked = require('./partish').packNumber(opts.phrase) || String(opts.phrase || '').trim();
+  let vehicle = opts.vehicle;
+  if (!vehicle && opts.chatId) {
+    const car = require('./vehicle').get(opts.chatId);
+    if (car) vehicle = [require('../integrations/vahan').searchWords(car) || [car.maker, car.model].filter(Boolean).join(' '), car.year, car.fuel].filter(Boolean).join(' ');
+  }
+  const key = normNo(asked) + '|' + normNo(vehicle || '');
+  if (!normNo(asked)) return huntOnce(opts);
+  const running = huntsRunning.get(key);
+  if (running) {
+    store.log('hunt', `${opts.chatId || '-'} "${asked.slice(0, 50)}": already being searched for another chat — waiting for that answer`);
+    await running.catch(() => null);
+    return huntOnce(opts);
+  }
+  const p = huntOnce(opts).finally(() => huntsRunning.delete(key));
+  huntsRunning.set(key, p);
+  return p;
+}
+
+async function huntOnce({ chatId, phrase, vehicle, customer, ours = ourSources, webSearch = undefined, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   // "71751M67P00 - SPK" is a part number with its 5-pack, not words (partish.packNumber).
   const asked = require('./partish').packNumber(phrase) || String(phrase || '').trim();
   // THE CAR THIS CHAT IS ABOUT, when the search was not told one: from the
@@ -536,6 +633,8 @@ async function hunt({ chatId, phrase, vehicle, customer, ours = ourSources, webS
   const errorsBefore = require('./availability').nameSearchErrors();
   const makerOf = require('../agent/tools/web')._internals.makerOf;
   const wantedMaker = makerOf(asked) || makerOf(vehicle || '');
+  const sharedKey = normNo(asked) + '|' + normNo(vehicle || '');
+  let fromShared = false;
   const finish = (status, candidates = []) => {
     // OPTIONS FOR ANOTHER MAKER'S CAR ARE NOT OPTIONS (a number they typed
     // themselves is theirs, whatever its name says — only options are cut).
@@ -561,15 +660,64 @@ async function hunt({ chatId, phrase, vehicle, customer, ours = ourSources, webS
       if (!kept.length) status = 'nothing';
       else if (status === 'found' && kept.length > 1 && !/taught/.test(String(kept[0].how || ''))) status = 'options';
     }
+    // ANOTHER CAR, OR THE OTHER SIDE (Module 5, `parts` in CONVERSATION_LIVE). Off, it is only logged, to
+    // be read before it goes live. A number they wrote, or a taught answer, is theirs.
+    if ((status === 'options' || status === 'found') && candidates.length && !isNumberQuery(asked) && !typedNumberIn(asked)) {
+      const partSearch = require('./convo/partSearch');
+      const wrong = candidates.filter((c) => !/taught|answered before/.test(String(c.how || '')) && partSearch.conflictsWithAsk(`${asked} ${vehicle || ''}`, c));
+      if (wrong.length) {
+        const on = require('./convo/live').isLive('parts');
+        store.log('hunt', `"${asked.slice(0, 40)}": ${wrong.length} of ${candidates.length} for another car or side ${on ? 'dropped' : 'would be dropped'}: ${wrong.slice(0, 3).map((c) => c.partNo).join(', ')}`);
+        if (on) {
+          candidates = candidates.filter((c) => !wrong.includes(c));
+          if (!candidates.length) status = 'nothing';
+        }
+      }
+    }
     // NOTHING FOUND WHILE THE PORTAL WAS FAILING is not "we don't have it":
     // the search could not be checked (search repair, 9 Oct).
     if (status === 'nothing' && require('./availability').nameSearchErrors() > errorsBefore) status = 'unverified';
     const result = { status, candidates, rounds, webCandidates: [...new Set(leads)].slice(0, 6) };
-    if (chatId) hunts.set(chatId, { at: Date.now(), phrase: asked, ...result });
+    // Kept for everyone — not a search the portal or the web could not finish.
+    const failed = rounds.some((r) => r.confidence === 'error');
+    if (!fromShared && ours === ourSources && webSearch === undefined && normNo(asked) && !failed && status !== 'unverified') shared.set(sharedKey, { at: Date.now(), status, candidates, rounds, webCandidates: result.webCandidates });
+    if (chatId) {
+      hunts.set(chatId, { at: Date.now(), phrase: asked, ...result });
+      const fresh = Object.entries(byPhrase.get(chatId) || {}).filter(([, v]) => Date.now() - (v.at || 0) < FRESH_MS);
+      byPhrase.set(chatId, Object.fromEntries([...fresh, [normNo(asked), { at: Date.now(), status, candidates: candidates.map((c) => ({ partNo: c.partNo, name: c.name || null })) }]].slice(-20)));
+    }
     store.log('hunt', `${chatId || '-'} "${asked.slice(0, 50)}": ${rounds.map((r) => `R${r.round} ${r.source} ${r.confidence}`).join(' → ')} => ${status}${candidates.length ? ' ' + candidates.map((c) => c.partNo).join(', ') : ''}`);
     return result;
   };
   if (!asked) return finish('nothing');
+  const relatedOrNothing = async () => {
+    // A part number they typed is not "related" to another product's rows.
+    if (isNumberQuery(asked)) return finish('nothing');
+    const t = Date.now();
+    const rel = await relatedOnPortal(asked, vehicle).catch(() => []);
+    rounds.push({ round: rounds.length + 1, source: 'related parts on the portal', confidence: rel.length ? 'medium' : 'none', found: rel.length, ms: Date.now() - t });
+    return rel.length ? finish('options', rel) : finish('nothing');
+  };
+  // Options that the car's maker, the model code or the number written all
+  // ruled out (31 Oct, live: "dzire side mirror bracket" had one option, for
+  // another maker, and ended as "nothing"): the related parts are tried.
+  const optionsOr = async (cands) => {
+    const r = finish('options', cands);
+    return r.status === 'nothing' ? relatedOrNothing() : r;
+  };
+
+  // The same search done in the last hours, in any chat: the same answer.
+  const before = ours === ourSources && webSearch === undefined ? shared.get(sharedKey) : null;
+  if (before && Date.now() - (before.at || 0) < SHARED_MS) {
+    const knowledge = require('./knowledge');
+    if (!knowledge.lookupAlias(asked) && !knowledge.notCarried(asked)) {
+      fromShared = true;
+      rounds.push(...(before.rounds || []));
+      leads.push(...(before.webCandidates || []));
+      store.log('hunt', `"${asked.slice(0, 50)}": searched before ${Math.round((Date.now() - before.at) / 60000)} min ago — the same answer`);
+      return finish(before.status, before.candidates || []);
+    }
+  }
 
   const search = webSearch === undefined ? defaultWebSearch() : webSearch;
   // A PIECE OF A NUMBER WITH THE PART'S NAME ("C7000 ARM"): the whole number
@@ -601,7 +749,10 @@ async function hunt({ chatId, phrase, vehicle, customer, ours = ourSources, webS
       if (r.confidence === 'error') continue;
       leads.push(...r.leads);
       if (r.confidence === 'high') return r.confirmed;
-      if (r.confidence === 'none') break;
+      // BOODMO IS ALWAYS ASKED (founder, 31 Oct: "bot websearch the part and
+      // also use website of boodmo"): an open-web round with no leads ends
+      // the search only once the Boodmo round has been tried.
+      if (r.confidence === 'none' && !/boodmo/i.test(queries[qi + 1] || '')) break;
     }
     return null;
   };
@@ -648,8 +799,9 @@ async function hunt({ chatId, phrase, vehicle, customer, ours = ourSources, webS
     rounds.push({ round: rounds.length + 1, source: 'our catalogue', confidence: r1b.confidence, found: r1b.candidates.length, ms: Date.now() - t1 });
     if (r1b.confidence === 'not_carried') return finish('not_carried');
     if (r1b.confidence === 'high') return finish('found', r1b.candidates);
-    if (r1b.confidence === 'medium') return finish('options', r1b.candidates);
-    return (r1b.close || []).length ? finish('options', r1b.close) : finish('nothing');
+    if (r1b.confidence === 'medium') return optionsOr(r1b.candidates);
+    if ((r1b.close || []).length) return optionsOr(r1b.close);
+    return relatedOrNothing();
   }
 
   // Round 1 — ours.
@@ -663,7 +815,7 @@ async function hunt({ chatId, phrase, vehicle, customer, ours = ourSources, webS
   // A part number that was not ours exactly: the portal's near numbers are
   // the fallback when the web has nothing better.
   const close = r1.close || [];
-  const fallback = () => (close.length ? finish('options', close) : finish('nothing'));
+  const fallback = () => (close.length ? optionsOr(close) : relatedOrNothing());
 
   // We could not understand it ourselves: the web is enabled.
   if (!search) {
@@ -680,6 +832,13 @@ async function hunt({ chatId, phrase, vehicle, customer, ours = ourSources, webS
 function note(chatId, { phrase, status, candidates = [], webCandidates = [], how = 'photo' }) {
   if (!chatId) return;
   hunts.set(chatId, { at: Date.now(), phrase: String(phrase || ''), status, candidates, rounds: [{ round: 1, source: how, confidence: status }], webCandidates });
+}
+
+// The options this chat's hunt found for these words -> [{ partNo, name }].
+function optionsFor(chatId, phrase) {
+  const h = chatId && phrase ? (byPhrase.get(chatId) || {})[normNo(phrase)] : null;
+  if (!h || Date.now() - (h.at || 0) >= FRESH_MS || (h.status !== 'options' && h.status !== 'found')) return [];
+  return h.candidates || [];
 }
 
 function last(chatId) {
@@ -730,4 +889,4 @@ function mayEscalate(chatId) {
   };
 }
 
-module.exports = { hunt, completeNumber, fragmentIn, note, last, mayEscalate, isNumberQuery, codeSizeOf, MAX_ROUNDS, BACKOFF_MS, _ourSources: ourSources, _REJECTED: REJECTED, _namesTheProduct: namesTheProduct, _carriesEveryWord: carriesEveryWord, _otherMaker: otherMaker };
+module.exports = { OPTIONS_MAX, _relatedOnPortal: relatedOnPortal, hunt, completeNumber, fragmentIn, note, last, optionsFor, mayEscalate, isNumberQuery, codeSizeOf, MAX_ROUNDS, BACKOFF_MS, _ourSources: ourSources, _REJECTED: REJECTED, _namesTheProduct: namesTheProduct, _carriesEveryWord: carriesEveryWord, _otherMaker: otherMaker };

@@ -261,15 +261,16 @@ async function login(as = 'sales') {
     s.expiresAt = Infinity; // permanent tokens do not expire
     return s.token;
   }
-  const res = await fetch(dp.baseUrl + dp.loginPath, {
+  require('../wa/pyTrace').noteMemory('portal.login', as, credSource(user, pass));
+  const res = await require('../wa/pyTrace').withStep('login', () => fetch(dp.baseUrl + dp.loginPath, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...cfHeaders() },
     // NO device_id ON PURPOSE. Sending one makes the portal reject the
     // login with 409 SESSION_ALREADY_ACTIVE whenever that user is signed in
     // anywhere else. Omitting it logs in cleanly and does not disturb them.
     body: JSON.stringify({ username: user, password: pass }),
     signal: AbortSignal.timeout(dp.timeoutMs),
-  });
+  }));
   if (!res.ok) throw new Error(`Dealer Portal login failed (${as}): HTTP ` + res.status);
   const auth = readAuth(await res.json());
   s.token = auth.token;
@@ -295,7 +296,7 @@ function scheduleRefresh(as, lifetimeMs) {
   const s = sessionFor(as);
   if (s.refreshTimer) clearTimeout(s.refreshTimer);
   const delay = Math.max(0, lifetimeMs - REFRESH_BEFORE_MS);
-  s.refreshTimer = setTimeout(() => refreshSession(as), delay);
+  s.refreshTimer = setTimeout(() => require('../wa/pyTrace').withStep('timer', () => refreshSession(as)), delay);
   // Don't keep the process alive just for a token timer.
   if (s.refreshTimer.unref) s.refreshTimer.unref();
 }
@@ -318,12 +319,12 @@ async function renewWithRefreshToken(as) {
   const s = sessionFor(as);
   if (!s.refresh) return false;
   try {
-    const res = await fetch(dp.baseUrl + dp.refreshPath, {
+    const res = await require('../wa/pyTrace').withStep('refresh', () => fetch(dp.baseUrl + dp.refreshPath, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...cfHeaders() },
       body: JSON.stringify({ refresh_token: s.refresh }),
       signal: AbortSignal.timeout(dp.timeoutMs),
-    });
+    }));
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const auth = readAuth(await res.json());
     if (!auth.token) throw new Error('no access_token in the refresh reply');
@@ -369,7 +370,10 @@ async function refreshSession(as) {
 // second renewal would be spending one the first had already used.
 function ensureToken(as) {
   const s = sessionFor(as);
-  const { fixed } = s.creds();
+  const { user, fixed } = s.creds();
+  // The session as it stands, for the Python port (wa/pyTrace; no values).
+  const trace = require('../wa/pyTrace');
+  trace.noteMemory('portal.session', as, { ...sessionShape(s), fixed: Boolean(fixed), user: Boolean(user), renewing: Boolean(s.renewing) });
   if (fixed) {
     s.token = fixed;
     s.expiresAt = Infinity;
@@ -384,12 +388,93 @@ function ensureToken(as) {
       return login(as);
     })().finally(() => {
       s.renewing = null;
+      // What the renewal left, for Python to compare with its own (feature 4 review #1).
+      trace.noteMemory('portal.session.after', as, sessionShape(s));
     });
+    return s.renewing;
   }
-  return s.renewing;
+  // Another caller's renewal: how it ended is what this one gets (review #8).
+  return s.renewing.then(
+    (v) => {
+      trace.noteMemory('portal.session.waited', as, { ok: true });
+      return v;
+    },
+    (e) => {
+      trace.noteMemory('portal.session.waited', as, { ok: false, message: String((e && e.message) || e) });
+      throw e;
+    }
+  );
+}
+
+// A session for the recording: whether it holds a token and a refresh token, until
+// when, and the clock it was read at - never the values.
+function sessionShape(s) {
+  const e = s.expiresAt;
+  return { token: Boolean(s.token), refresh: Boolean(s.refresh), expiresAt: Number.isFinite(e) ? e : e === Infinity ? 'Infinity' : null, now: Date.now() };
+}
+
+// Which settings a login's name and password come from (review #2): Python checks
+// it logs in as the same identity. Names of settings, never their values.
+function credSource(user, pass) {
+  const from = (v, keys) => keys.filter((k) => v && dp[k] === v);
+  // ("nameFrom" / "wordFrom": a key called pass… would be blanked by the recorder)
+  return { nameFrom: from(user, ['username', 'adminUsername', 'approverUsername']), wordFrom: from(pass, ['password', 'adminPassword', 'approverPassword']) };
+}
+
+// CLOUDFLARE ACCESS IN FRONT OF THE PORTAL (portal team, 29 Oct): every
+// request carries the service token — DEALER_PORTAL_CF_CLIENT_ID and
+// DEALER_PORTAL_CF_CLIENT_SECRET, set in the server's .env only — beside the
+// portal's own JWT; neither replaces the other. Never logged (wa/pyTrace
+// records no header and scrubs every secret value from the environment).
+function cfHeaders() {
+  const id = dp.cfClientId;
+  const secret = dp.cfClientSecret;
+  return id && secret ? { 'CF-Access-Client-Id': id, 'CF-Access-Client-Secret': secret } : {};
+}
+// A refusal from Cloudflare Access, not from the portal: its own login page
+// or a 403 with no JSON. Not retried (portal team's rule) — named plainly.
+function cfRefused(res, text) {
+  return (res.status === 401 || res.status === 403) && (/cloudflare|cf-access|access denied/i.test(String(text || '')) || /text\/html/i.test(String(res.headers.get('content-type') || '')));
+}
+
+// PRICES REUSED FOR 5 MINUTES (31 Oct, live: 96 pricing calls timed out at
+// 13:06-13:10 IST — after a restart the waiting messages came in together and
+// every message re-priced its whole cart: a 35-line cart five times in a
+// minute). The same lines for the same account within 5 minutes get the
+// answer already in hand, and the same call already on its way is shared, not
+// sent again. Only analyze / commercial-analyze; never a write.
+const PRICE_REUSE_MS = 5 * 60 * 1000;
+const priceInFlight = new Map();
+const PRICING_MAX = Math.max(1, parseInt(process.env.PORTAL_PRICING_MAX_CONCURRENT || '4', 10) || 4);
+function isPricing(method, urlPath) {
+  return method === 'POST' && /\/(?:PUSH_ORDER\/)?(?:commercial-)?analyze\b/i.test(String(urlPath));
 }
 
 async function api(method, urlPath, body, retry = true, as = 'sales', timeoutMs = 0) {
+  if (!isPricing(method, urlPath)) return apiCall(method, urlPath, body, retry, as, timeoutMs);
+  const ck = as + '|' + cacheKey(method, urlPath, body);
+  const hit = responseCache.get(ck);
+  // Each caller gets its own copy: the rows are written on afterwards (the
+  // discount rules go onto them), and the kept answer must stay as it came.
+  if (hit && Date.now() - hit.at < PRICE_REUSE_MS) return structuredClone(hit.data);
+  if (priceInFlight.has(ck)) return structuredClone(await priceInFlight.get(ck));
+  // A FEW AT A TIME (founder, 31 Oct: "what happen when multiple people(50-100
+  // people) try to search large list of part … can bot handle at once?"). Eight
+  // 35-line lists at 13:06 IST put every pricing call on the portal at once
+  // and all of them timed out. Now at most PORTAL_PRICING_MAX_CONCURRENT go
+  // (default 4); the rest wait their turn in arrival order, and a call's own
+  // timeout only starts once it goes.
+  const limiter = require('../core/limiter');
+  const queued = limiter.stats('portal-pricing').waiting;
+  if (queued && queued % 10 === 0) store.log('portal', `pricing: ${queued} call(s) waiting their turn`);
+  const p = limiter
+    .run('portal-pricing', PRICING_MAX, () => apiCall(method, urlPath, body, retry, as, timeoutMs))
+    .finally(() => priceInFlight.delete(ck));
+  priceInFlight.set(ck, p);
+  return structuredClone(await p);
+}
+
+async function apiCall(method, urlPath, body, retry = true, as = 'sales', timeoutMs = 0) {
   const s = sessionFor(as);
 
   // ---- Safety-net expiry check ----
@@ -412,19 +497,21 @@ async function api(method, urlPath, body, retry = true, as = 'sales', timeoutMs 
   try {
     // A full URL is used as it is: a few portal routes sit outside /api/v1
     // (GET /api/orders/track/{id}).
-    res = await fetch(/^https?:\/\//.test(urlPath) ? urlPath : dp.baseUrl + urlPath, {
+    res = await require('../wa/pyTrace').withStep('api', () => fetch(/^https?:\/\//.test(urlPath) ? urlPath : dp.baseUrl + urlPath, {
       method,
       headers: {
+        ...cfHeaders(),
         'Content-Type': 'application/json',
         Authorization: 'Bearer ' + s.token,
       },
       body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(timeoutMs || dp.timeoutMs),
-    });
+    }));
   } catch (fetchErr) {
     measure(false, /abort|timeout/i.test(String(fetchErr && fetchErr.message)) ? 'timeout' : 'network');
     // Network error during a token refresh window — serve from cache if warm.
     const cached = ck ? cacheGet(ck) : undefined;
+    if (ck) require('../wa/pyTrace').noteMemory('portal.cache', ck, cached);
     if (cached !== undefined) {
       store.log('portal', `api ${method} ${urlPath} fetch failed, serving from cache: ${String(fetchErr.message || fetchErr).slice(0, 100)}`);
       return cached;
@@ -437,13 +524,14 @@ async function api(method, urlPath, body, retry = true, as = 'sales', timeoutMs 
 
   // A 401 is usually this identity's session being evicted by another login,
   // not a bad password — so re-login once before giving up.
-  if (res.status === 401 && retry && !s.creds().fixed && s.creds().user) {
+  // Not when Cloudflare Access is the one refusing (its HTML page): never retried.
+  if (res.status === 401 && retry && !/text\/html/i.test(String(res.headers.get('content-type') || '')) && !s.creds().fixed && s.creds().user) {
     // The clock said the token was still good and the portal disagreed, so
     // do not trust the refresh token either — start clean with a login.
     s.token = null;
     s.refresh = null;
     s.expiresAt = 0;
-    return api(method, urlPath, body, false, as, timeoutMs);
+    return apiCall(method, urlPath, body, false, as, timeoutMs);
   }
   measure(res.ok, res.status);
   if (!res.ok) {
@@ -452,6 +540,13 @@ async function api(method, urlPath, body, retry = true, as = 'sales', timeoutMs 
     try { parsed = JSON.parse(text); } catch {}
     // A gateway's error page (502/503/504) is the portal being down, not an
     // answer: it is never carried in the message (core/safeText).
+    if (cfRefused(res, text)) {
+      const err = new Error(`Dealer Portal ${method} ${urlPath} -> HTTP ${res.status}: refused by Cloudflare Access — the CF service token (DEALER_PORTAL_CF_CLIENT_ID / _SECRET) is missing, wrong or revoked`);
+      err.status = res.status;
+      err.cfAccess = true;
+      store.log('portal', err.message);
+      throw err;
+    }
     const page = /^\s*</.test(text);
     const err = new Error(`Dealer Portal ${method} ${urlPath} -> HTTP ${res.status} ${page ? '(portal down)' : text.slice(0, 200)}`);
     err.status = res.status;
@@ -477,10 +572,11 @@ async function apiPdf(urlPath, retry = true, as = 'sales') {
   // Safety-net expiry check (same as api()).
   await ensureToken(as);
   const res = await fetch(dp.baseUrl + urlPath, {
-    headers: { Authorization: 'Bearer ' + s.token },
+    headers: { Authorization: 'Bearer ' + s.token, ...cfHeaders() },
     signal: AbortSignal.timeout(Math.max(dp.timeoutMs, 60000)),
   });
-  if (res.status === 401 && retry && !s.creds().fixed && s.creds().user) {
+  // Not when Cloudflare Access is the one refusing (its HTML page): never retried.
+  if (res.status === 401 && retry && !/text\/html/i.test(String(res.headers.get('content-type') || '')) && !s.creds().fixed && s.creds().user) {
     s.token = null;
     s.refresh = null;
     s.expiresAt = 0;
@@ -628,13 +724,48 @@ function partBody(fields) {
   };
 }
 
-function buildAnalyzeRequest(lines, ctx) {
+// ARCHIVED ACCOUNTS ARE SHOWN TO NO ONE (founder, 28 Oct: "customer who
+// archived on dealer portal not show to anyone"). The account searches return
+// them unmarked; the portal's customer list leaves them out (core/agentMap
+// listed). Every search drops them here, so no caller can offer one.
+function liveAccounts(rows) {
+  const agentMap = require('../core/agentMap');
+  const keep = (rows || []).filter((r) => agentMap.listed(r && r.id) !== false);
+  if (keep.length < (rows || []).length) store.log('portal', `archived / inactive accounts left out: ${(rows || []).filter((r) => !keep.includes(r)).map((r) => r.id + ' ' + r.name).join(', ').slice(0, 200)}`);
+  return keep;
+}
+
+// THE PORTAL WANTS A CUSTOMER NAME ON EVERY STOCK AND PRICE CHECK (live, from 4 Nov 20:54 IST: both calls
+// answered 422 "customer_name is required", every line read as "checking", and no order could be made).
+// The customer's own name; with none (a number with no account, a salesman with no customer chosen) the name
+// of the account being priced against. Read once per account: an account's name need not be asked every line.
+const accountNames = new Map();
+async function nameForCheck(ctx) {
+  const own = ctx && (ctx.name || ctx.customerName || ctx.customer_name);
+  if (own) return String(own);
+  const id = Number((ctx && (ctx.accountId || ctx.buyerId)) || dp.listPriceAccountId) || 0;
+  if (!id) return 'Cartrends';
+  if (accountNames.has(id)) return accountNames.get(id);
+  let name = null;
+  try {
+    const a = await module.exports.account(id);
+    name = a && (a.name || a.customer_name || a.dealer_name);
+  } catch (e) {
+    store.log('portal', `account ${id} name not read: ${String((e && e.message) || e).slice(0, 100)}`);
+  }
+  if (!name) return 'Cartrends';
+  accountNames.set(id, String(name));
+  return String(name);
+}
+
+function buildAnalyzeRequest(lines, ctx, customerName = null) {
   const body = {
     items: lines.map((l) => ({
       part_no: portalPartNo(l.partNo || l.item),
       quantity: Number(l.qty) || 1,
     })),
   };
+  if (customerName) body.customer_name = customerName;
   // Scope availability to the CUSTOMER's own home branch. Verified live:
   // sending source_branch_dealer_id=23 resolves to "BIJWASAN WAREHOUSE".
   const branch = (ctx && ctx.branchId) || dp.sourceBranchDealerId;
@@ -1153,6 +1284,7 @@ function buildConfirmRequest(order) {
 // had in fact been created: the customer was told "our system did not accept
 // it" for an order that exists in the portal. Guessing a field name here is the
 // most expensive kind of guess, so the documented path is tried first.
+const soNames = new Map(); // portal order id -> Odoo SO number (odooSoOf)
 function readConfirmResponse(data) {
   const primary = data.primary_order || data.unallocated_order || null;
   const soNumber =
@@ -1869,7 +2001,7 @@ module.exports = {
       if (e && (e.status === 404 || /abort|timeout/i.test(String(e.message || e.name || '')))) return [];
       throw e;
     }
-    return Array.isArray(data) ? data : (data && (data.items || data.data || data.results)) || [];
+    return liveAccounts(Array.isArray(data) ? data : (data && (data.items || data.data || data.results)) || []);
   },
 
   // The portal's credit control for one account: credit_days, collection_days,
@@ -1906,6 +2038,15 @@ module.exports = {
   },
   // The order exactly as a punch sends it (confirm), for a loss request's order_payload.
   async confirmPayload(order) {
+    // AN ADVANCE ORDER below cost (customerBot.advanceLoss): the advance
+    // booking itself goes with the request, every line (none is in stock).
+    if (order && order.advance) {
+      const body = advanceBody(advanceOf(order));
+      if (isMock()) return { mock: true, lines: body.lines.length };
+      const on = await punchIdentity(order);
+      if (on.userId) body.user_id = on.userId;
+      return body;
+    }
     // IN STOCK ONLY, as a punch itself (core/orders confirm). 22 Oct, live,
     // ORD-1354 NOIDA BODY PARTS: the payload carried all 33 lines, 24 with no
     // stock, and "Approve & Create Order" made Order 2784 an advance order.
@@ -1994,7 +2135,7 @@ module.exports = {
     form.append('file', new Blob([csv], { type: 'text/csv' }), 'home-branch-' + accountId + '.csv');
     const res = await fetch(dp.baseUrl + '/account/update/customer-branch-mapping/upload', {
       method: 'POST',
-      headers: { Authorization: 'Bearer ' + sessions.admin.token },
+      headers: { Authorization: 'Bearer ' + sessions.admin.token, ...cfHeaders() },
       body: form,
     });
     const text = await res.text().catch(() => '');
@@ -2050,7 +2191,7 @@ module.exports = {
     }
     const rows = Array.isArray(data) ? data : (data && (data.items || data.data || data.results)) || [];
     // The portal's filter is a "contains"; only the account with this number.
-    return rows.filter((r) => [r.phone, r.mobile].some((p) => String(p || '').replace(/\D/g, '').slice(-10) === ten));
+    return liveAccounts(rows.filter((r) => [r.phone, r.mobile].some((p) => String(p || '').replace(/\D/g, '').slice(-10) === ten)));
   },
 
   // "Confirm SO": the step after the punch. The punch creates the SO with
@@ -2109,11 +2250,15 @@ module.exports = {
   // only true flag single_order_blocked: one order (633 / SO 235954) was
   // already open and the account credit term is 1 day. Money and house rule
   // are different things to say to a customer, so they are read, not guessed.
-  async creditControl(accountId) {
+  // orderAmount: the order it is asked for. Without one the portal judges an
+  // order of Rs 0, and an advance-only account reads "allowed" (2 Nov, live:
+  // Vinod Automobile Reg's card said clear, every real order was refused).
+  async creditControl(accountId, orderAmount = 0) {
     const id = String(accountId == null ? '' : accountId).replace(/[^0-9]/g, '');
     if (!id) return null;
     if (isMock()) return mockCredit;
-    const data = await api('GET', '/accounts/' + id + '/credit-control');
+    const amount = Number(orderAmount) > 0 ? '?current_order_amount=' + Math.round(Number(orderAmount) * 100) / 100 : '';
+    const data = await api('GET', '/accounts/' + id + '/credit-control' + amount);
     return (data && data.data) || data || null;
   },
   // CHEQUES (founder, 29 Sep): a cheque the customer gave is on the portal
@@ -2181,11 +2326,11 @@ module.exports = {
   async punchedAlready(order, sinceMs) {
     const name = order && order.portalCustomer && order.portalCustomer.name;
     if (!name) return null;
-    const want = (order.lines || [])
-      .filter((l) => Math.min(Number(l.qty) || 0, Number(l.available) || 0) > 0)
-      .map((l) => norm(l.partNo || l.item))
-      .sort()
-      .join('|');
+    // ONE PART MAY BE SEVERAL LINES ON THE PORTAL'S ORDER, one per stock lot (3 Nov, live,
+    // ORD-1608: order 3299 held 55850M69R01 as 5 + 11, so the order made on approval
+    // was "not found", and the approvers were told to create it again). Parts, not lines.
+    const partsOf = (list) => [...new Set(list)].sort().join('|');
+    const want = partsOf((order.lines || []).filter((l) => Math.min(Number(l.qty) || 0, Number(l.available) || 0) > 0).map((l) => norm(l.partNo || l.item)));
     if (!want) return null;
     // The list is not newest-first (20 Oct: order 2653 came only within 40).
     const rows = await this.recentOrders(name, { limit: 50 });
@@ -2193,9 +2338,8 @@ module.exports = {
     // of them is not this one).
     const hit = rows.find((r) => {
       const at = Date.parse(String(r.order_date || '').replace(/(\.\d{3})\d*$/, '$1') + '+05:30'); // the portal's times are IST, with no zone
-      if (!(at >= sinceMs - 2 * 60 * 1000)) return false;
-      const got = (r.lines || []).map((l) => norm(l.part_no)).sort().join('|');
-      return got === want;
+      if (!(at >= sinceMs - 2 * 60 * 1000) || /cancel/i.test(`${r.status} ${r.do_status}`)) return false;
+      return partsOf((r.lines || []).map((l) => norm(l.part_no))) === want;
     });
     return hit ? String(hit.order_id) : null;
   },
@@ -2203,13 +2347,15 @@ module.exports = {
   // The bill for one order, as the portal own PDF. The warehouse endpoint
   // serves the confirmed invoice; before it is billed there is a draft one.
   // Verified 12 Sep on order 486: 97 KB of application/pdf. null = no bill.
-  async invoicePdf(orderId) {
+  // confirmedOnly: the final bill alone, never the draft — what is sent to a
+  // customer by itself once the bill is made (core/orderUpdates).
+  async invoicePdf(orderId, { confirmedOnly = false } = {}) {
     const id = String(orderId == null ? '' : orderId).replace(/[^0-9]/g, '');
     if (!id) return null;
     if (isMock()) {
       return id === '999' ? null : Buffer.from('%PDF-1.4' + String.fromCharCode(10) + '% mock bill ' + id + String.fromCharCode(10), 'latin1');
     }
-    for (const path of ['/warehouse/orders/' + id + '/confirmed-invoice', '/warehouse/orders/' + id + '/draft-invoice']) {
+    for (const path of ['/warehouse/orders/' + id + '/confirmed-invoice', ...(confirmedOnly ? [] : ['/warehouse/orders/' + id + '/draft-invoice'])]) {
       try {
         return await apiPdf(path);
       } catch (e) {
@@ -2289,7 +2435,7 @@ module.exports = {
     if (!d) return { found: false, status: (mine[0] && (mine[0].tracker_status || mine[0].status)) || null };
     await ensureToken('sales');
     const res = await fetch(dp.baseUrl + `/warehouse/orders/${d.order_id}/pod/${d.pod_id}`, {
-      headers: { Authorization: 'Bearer ' + sessionFor('sales').token },
+      headers: { Authorization: 'Bearer ' + sessionFor('sales').token, ...cfHeaders() },
       signal: AbortSignal.timeout(Math.max(dp.timeoutMs, 60000)),
     });
     if (!res.ok) throw new Error(`Dealer Portal GET /warehouse/orders/${d.order_id}/pod/${d.pod_id} -> HTTP ${res.status}`);
@@ -2451,6 +2597,7 @@ module.exports = {
     // ledgers for them exactly as for the main number.
     await require('../core/pocBook').ready().catch(() => false);
     const poc = require('../core/pocBook').accountFor(mobile);
+    require('../wa/pyTrace').noteMemory('pocBook.account', String(mobile), poc || undefined);
     if (poc) {
       const main = poc.phone ? await module.exports.lookupCustomer(poc.phone).catch(() => null) : null;
       const contact = (poc.numbers || []).find((n) => n.phone === require('../core/pocBook').normMobile(mobile)) || {};
@@ -2463,6 +2610,15 @@ module.exports = {
     }
     try {
       const data = await api('GET', `/users/customer/mobile?mobileno=${encodeURIComponent(mobile)}`);
+      // AN ARCHIVED ACCOUNT IS NOBODY'S (founder, 28 Oct): the live account on
+      // the same number when there is one, else not on the portal.
+      const id = data.selected_buyer_id ?? data.dealer_portal_customer_id ?? null;
+      if (id != null && require('../core/agentMap').listed(id) === false) {
+        const live = (await module.exports.searchAccountsByMobile(mobile).catch(() => []))[0];
+        store.log('portal', `customer ${mobile}: account ${id} is archived / inactive — ${live ? 'live account ' + live.id + ' used' : 'treated as not on the portal'}`);
+        if (!live) return { found: false, archived: true };
+        return { found: true, buyerId: Number(live.id), branchId: null, name: live.name || '', gstNo: live.gst_no || null, odooSynced: live.odoo_partner_id != null, canAnalyze: true, canConfirm: true, raw: live };
+      }
       return {
         found: true,
         buyerId: data.selected_buyer_id ?? data.dealer_portal_customer_id ?? null,
@@ -2500,7 +2656,9 @@ module.exports = {
     if (mob.length !== 10) return null;
     if (isMock()) return mockUsers.get(mob) || null;
     const hit = userCache.get(mob);
-    if (hit && Date.now() - hit.at < USER_TTL_MS) return hit.value;
+    const fresh = hit && Date.now() - hit.at < USER_TTL_MS;
+    require('../wa/pyTrace').noteMemory('portal.userCache', mob, fresh ? hit.value : undefined);
+    if (fresh) return hit.value;
     let value = null;
     try {
       const data = await api('GET', '/PUSH_ORDER/order-for-user?mobile=' + encodeURIComponent(mob));
@@ -2555,6 +2713,7 @@ module.exports = {
       items: lines.map((l) => ({ part_no: portalPartNo(l.partNo || l.item), quantity: Number(l.qty) || 1 })),
     };
     if (branch) body.source_branch_dealer_id = Number(branch);
+    body.customer_name = await nameForCheck(ctx);
 
     const data = await api('POST', '/PUSH_ORDER/commercial-analyze', body);
     const rows = Array.isArray(data) ? data : (data && (data.items || data.data || data.results)) || [];
@@ -2573,6 +2732,10 @@ module.exports = {
       if (!byPart.has(k)) byPart.set(k, []);
       byPart.get(k).push(r);
     }
+    // The catalogue's brand for a row the portal sent without one — shown
+    // only: the row itself is left as it came (a brand discount rule reads it).
+    const noBrand = rows.filter((r) => !r.brand && r.part_no).map((r) => r.part_no);
+    const brands = noBrand.length ? await require('../core/parts').brandsOf(noBrand).catch(() => new Map()) : new Map();
 
     return lines.map((line) => {
       const queue = byPart.get(norm(line.partNo || line.item));
@@ -2623,6 +2786,9 @@ module.exports = {
       out.taxPercent = numOrNull(row.tax_percent);
       out.hsn = row.hsn_code || null;
       out.partName = row.part_name || null;
+      // THE BRAND (founder, 31 Oct: "show brand name also in draft so and when
+      // part search result come"); the catalogue's when the portal sends none.
+      out.brand = row.brand || brands.get(norm(row.part_no)) || null;
       out.portalStatus = row.status || null;
       out.shortfall = numOrNull(row.shortfall);
       // Stock at OTHER branches, kept aside: never punched, and shown to our
@@ -2675,11 +2841,12 @@ module.exports = {
     const out = new Array(lines.length).fill(null);
     const slots = lines.map((line, slot) => ({ slot, line, partNo: portalPartNo(line.partNo || line.item) }));
 
+    const customerName = await nameForCheck(ctx);
     // one call for a set of slots; assigns results, or throws with the list of
     // part numbers the portal refused
     const askFor = async (group) => {
       const batch = group.map((p) => ({ ...p.line, partNo: p.partNo }));
-      const data = await api('POST', dp.analyzePath, buildAnalyzeRequest(batch, ctx));
+      const data = await api('POST', dp.analyzePath, buildAnalyzeRequest(batch, ctx, customerName));
       const resolved = readAnalyzeResponse(data, batch, (ctx && ctx.branchId) || dp.sourceBranchDealerId || null);
       group.forEach((p, k) => {
         out[p.slot] = resolved[k];
@@ -2695,6 +2862,8 @@ module.exports = {
       rejected = invalidPartsFrom(e);
       if (!rejected.length) {
         store.log('portal', 'analyze failed: ' + String(e.message || e).slice(0, 160));
+        // Refused is not down: it will not come right by asking again, and a person must know.
+        if (/HTTP 4\d\d/.test(String(e.message || e))) require('../core/convo/live').portalRefused();
         return lines.map((l) => failed(l, 'unknown'));
       }
     }
@@ -2804,7 +2973,10 @@ module.exports = {
   // commercial-analyze itself returns for such a part.
   //   adv = { id, ctx: portalCustomer, lines: [{ partNo, item, qty, price }], etaDate, actorUserId, punchedBy }
   async advanceOrder(adv) {
-    const body = advanceBody(adv);
+    const ctx = adv.ctx || {};
+    // The credit terms the portal's own screen sends with it.
+    const cc = !isMock() && ctx.buyerId ? await this.creditControl(ctx.buyerId).catch(() => null) : null;
+    const body = advanceBody(adv, advanceTerms(cc));
     if (isMock()) {
       const soNumber = 'ADV-' + store.nextSeq('so');
       mockAdvance.push(body);
@@ -2814,11 +2986,40 @@ module.exports = {
     // On the agent's own login too, when the booking came from his number.
     const on = await punchIdentity(adv);
     if (on.userId) body.user_id = on.userId;
-    const data = await api('POST', dp.confirmPath, body, true, on.as, dp.punchTimeoutMs || 300000);
+    // ?mode=price, as the portal's own advance-order screen sends it (founder,
+    // 28 Oct): without it confirm refuses a part no branch holds ("No dealer
+    // allocations received"); with it the portal picks the vendor itself.
+    const data = await postAdvance((b) => api('POST', dp.confirmPath + '?mode=price', b, true, on.as, dp.punchTimeoutMs || 300000), body);
     const result = readConfirmResponse(data);
     store.log('portal', `advance order placed: ${result.soNumber} (unallocated ${result.unallocatedOrderId || '-'})`);
+    // AND CONFIRMED, as the screen does next (founder, 3 Nov: its Confirm SO call, on order
+    // 3333). Left unconfirmed, 3080 and 3174 were still "Unallocated, pending" days later.
+    await this.confirmSO(result.unallocatedOrderId || result.soNumber, adv).catch((e) => store.log('portal', `advance order ${result.soNumber}: not confirmed: ${String((e && e.message) || e).slice(0, 120)}`));
+    // THE REAL SO (founder, 30 Oct: "when advance order punch on dealer portal
+    // then bot give real so of advance order"): Odoo's SO number, read back
+    // from the order when the confirm answer did not carry it (3080 -> 237677).
+    const no = result.unallocatedOrderId || result.soNumber;
+    if (result.odooSoName) soNames.set(String(no), String(result.odooSoName));
+    else result.odooSoName = await this.odooSoOf(no, 3);
     return result;
   },
+  // Odoo's SO number of a portal order, kept once read; `tries` reads, 4 s
+  // apart, while Odoo has not made it yet. -> '237677' or null.
+  async odooSoOf(orderId, tries = 1) {
+    const k = String(orderId || '');
+    if (!k) return null;
+    if (soNames.has(k)) return soNames.get(k);
+    for (let i = 0; i < tries; i++) {
+      if (i) await new Promise((r) => setTimeout(r, 4000));
+      const o = await this.order(k).catch(() => null);
+      if (o && o.odoo_so_name) {
+        soNames.set(k, String(o.odoo_so_name));
+        return soNames.get(k);
+      }
+    }
+    return null;
+  },
+  soNameOf: (orderId) => soNames.get(String(orderId || '')) || null,
   // BEFORE AN ADVANCE ORDER: has this customer had these parts punched in the
   // last 45 days? (POST /purchase-orders/advance_order_analysis — the portal's
   // own check, on the root SO lines.) -> [{ partNo, orders: [{ orderId, qty,
@@ -2844,11 +3045,59 @@ module.exports = {
       return [];
     }
   },
-  _advanceBody: (adv) => advanceBody(adv),
+  _advanceBody: (adv, terms) => advanceBody(adv, terms),
+  _advanceTerms: (cc, now) => advanceTerms(cc, now),
+  _postAdvance: (post, body) => postAdvance(post, body),
+  // An advance order kept as its own order (customerBot.advanceLoss), as advanceOrder() takes it.
+  advanceOf: (order, lines) => advanceOf(order, lines),
   _mockAdvance: () => mockAdvance,
 };
 
-function advanceBody(adv) {
+// An advance order kept as an order of its own (customerBot.advanceLoss), as
+// advanceOrder() takes it. `lines` replaces the order's (the parts left to book).
+function advanceOf(order, lines) {
+  const a = order.advance || {};
+  return {
+    id: a.of || order.id,
+    ctx: order.portalCustomer || {},
+    lines: (lines || order.lines || []).map((l) => ({ partNo: l.partNo || l.item, partName: l.partName, qty: l.qty, price: l.price != null ? l.price : l.rate, tatDays: l.tatDays, etaDate: l.etaDate })),
+    etaDate: a.etaDate || null,
+    actorUserId: order.actorUserId || null,
+    punchedBy: order.punchedBy || null,
+    remarks: a.remarks || undefined,
+  };
+}
+
+// THE DATES THE PORTAL'S ADVANCE ORDER SCREEN SENDS, from today in India: due after the
+// credit days, collected after the collection days (order 3333, 3 Nov: 12 and 15 days).
+function advanceTerms(cc, now = Date.now()) {
+  if (!cc) return {};
+  const day = (n) => new Date(now + 5.5 * 3600000 + n * 86400000).toISOString().slice(0, 10);
+  const credit = Number(cc.credit_days);
+  const collect = Number(cc.collection_days);
+  return {
+    ...(credit >= 0 && cc.credit_days != null ? { credit_days: credit, due_date: day(credit) } : {}),
+    ...(collect >= 0 && cc.collection_days != null ? { collection_date: day(collect) } : {}),
+  };
+}
+
+// THE PART WITH NO VENDOR FOR THE BOT, BOOKED BY THE SCREEN (founder, 3 Nov, M/S Car Place:
+// 71711M50S105PK refused as "No dealer allocations received" at 10:56, punched by Shubham on
+// the portal as order 3333). Refused like that nothing is made, so it is sent again in the
+// screen's own words only: no branch, price or days of ours; the portal prices it itself.
+async function postAdvance(post, body) {
+  try {
+    return await post(body);
+  } catch (e) {
+    if (!/No dealer allocations/i.test(String((e && e.message) || e))) throw e;
+    const { external_order_reference, source_branch_dealer_id, actor_user_id, ...plain } = body;
+    plain.lines = body.lines.map(({ price, tat_days, ...l }) => l);
+    store.log('portal', `${external_order_reference || 'advance order'}: no vendor picked; sent again as the portal's screen sends it`);
+    return post(plain);
+  }
+}
+
+function advanceBody(adv, terms = {}) {
   const ctx = adv.ctx || {};
   // Each line's TAT: the days the purchase bot gave for it, else from its own
   // date, else the order's.
@@ -2858,6 +3107,9 @@ function advanceBody(adv) {
     user_id: dp.userId,
     ...(ctx.buyerId ? { selected_buyer_id: Number(ctx.buyerId) } : {}),
     external_order_reference: `${adv.id}-ADV`,
+    source_quotation_id: null,
+    order_type: 'advance_order',
+    ...terms,
     include_unallocated: true,
     allow_empty_dealers: true,
     client_source: 'whatsapp-bot',

@@ -107,6 +107,14 @@ const config = {
   // Numbers added to EVERY customer group the bot creates (dealer, customer
   // care, monitoring...). The customer's own number is added on top.
   groupDefaultMembers: list(process.env.GROUP_DEFAULT_MEMBERS).map(digits).filter(Boolean),
+  // NEVER PUT IN A GROUP the bot makes, whatever list names them (founder,
+  // 29 Oct: "bot never add prateek sir (+91 99994 92550) in any group").
+  neverInGroups: list(process.env.NEVER_IN_GROUPS || '919999492550').map(digits).filter(Boolean),
+  // The same check every group-making call uses (last 10 digits compared).
+  notBarredFromGroups: (p) => {
+    const ten = String(p || '').replace(/\D/g, '').slice(-10);
+    return Boolean(ten) && !list(process.env.NEVER_IN_GROUPS || '919999492550').map(digits).some((n) => n.slice(-10) === ten);
+  },
   groupSubjectPrefix: (process.env.GROUP_SUBJECT_PREFIX || 'Cartrends').trim(),
   // GROUPS_ANSWER_ALL=true: answer customers in ANY group the bot's number is
   // in - one it was added to, not only one it created. Off by default: an
@@ -119,6 +127,11 @@ const config = {
   // (core/advanceOrders), and tell whoever placed it. OFF for now (founder,
   // 29 Sep).
   etaOffers: String(process.env.ETA_OFFERS || '').toLowerCase() === 'true',
+  // The parts an order could not punch: whoever placed it is asked "advance
+  // order?" and their yes books it on the dealer portal (core/etaConsent).
+  // On unless ADVANCE_ASK_FIRST=false, which goes back to the ETA offer above.
+  // Nothing goes to ProcureHub either way (founder, 31 Oct).
+  advanceAskFirst: String(process.env.ADVANCE_ASK_FIRST || '').toLowerCase() !== 'false',
   internalWarehouseName: process.env.INTERNAL_WAREHOUSE_NAME || 'Bijwasan',
 
   stockBroadcastTimes: times(process.env.STOCK_BROADCAST_TIMES, ['09:30', '16:00']),
@@ -130,6 +143,9 @@ const config = {
   dealerPortal: {
     baseUrl: (process.env.DEALER_PORTAL_BASE_URL || '').trim().replace(/\/$/, ''),
     username: (process.env.DEALER_PORTAL_USERNAME || '').trim(),
+    // Cloudflare Access service token in front of the portal (29 Oct). Both or neither.
+    cfClientId: (process.env.DEALER_PORTAL_CF_CLIENT_ID || '').trim(),
+    cfClientSecret: (process.env.DEALER_PORTAL_CF_CLIENT_SECRET || '').trim(),
     password: (process.env.DEALER_PORTAL_PASSWORD || '').trim(),
     // Permanent / refresh token. When set, no interactive login is performed.
     token: (process.env.DEALER_PORTAL_TOKEN || '').trim(),
@@ -244,6 +260,61 @@ const config = {
     burstMaxMs: parseInt(process.env.WEBHOOK_BURST_MAX_MS || '6000', 10),
   },
 
+  // THE GLOBAL CONVERSATION ENGINE (core/convo; founder, 3 Nov). off | shadow | on. It only
+  // stores messages for now; nothing the bot says or does reads it.
+  conversationEngine: {
+    mode: ['shadow', 'on'].includes(String(process.env.CONVERSATION_ENGINE || '').toLowerCase()) ? String(process.env.CONVERSATION_ENGINE).toLowerCase() : 'off',
+    idleHours: Number(process.env.CONVERSATION_IDLE_HOURS) > 0 ? Number(process.env.CONVERSATION_IDLE_HOURS) : 12,
+    // Module 2: what it would decide about each message, written down and acted on by nothing. off | shadow.
+    intelligence: String(process.env.CONVERSATION_INTELLIGENCE || '').toLowerCase() === 'shadow' ? 'shadow' : 'off',
+    // Module 3: which task each message belongs to, written down and acted on by nothing. off | shadow.
+    tasks: String(process.env.CONVERSATION_TASKS || '').toLowerCase() === 'shadow' ? 'shadow' : 'off',
+    // Module 4: what a verified customer has asked for, across days. off | shadow. Needs Module 3.
+    memory: String(process.env.CONVERSATION_MEMORY || '').toLowerCase() === 'shadow' ? 'shadow' : 'off',
+    // Search by meaning: embeds summaries, which costs credit. Off unless asked for.
+    memoryEmbed: String(process.env.CONVERSATION_MEMORY_EMBED || '').toLowerCase() === 'on',
+    // Module 5: what the part search rules would show. off | shadow. Needs Module 3.
+    partSearch: String(process.env.CONVERSATION_PART_SEARCH || '').toLowerCase() === 'shadow' ? 'shadow' : 'off',
+    // An exact number in stock: 'family' keeps its Maruti revisions beside it (founder, 2 Nov); 'only' shows it alone.
+    partExact: String(process.env.CONVERSATION_PART_EXACT || '').toLowerCase() === 'only' ? 'only' : 'family',
+    // Step 9: one decision per message, beside what the bot did. off | shadow. Needs Modules 2 and 6.
+    decisions: String(process.env.CONVERSATION_DECISIONS || '').toLowerCase() === 'shadow' ? 'shadow' : 'off',
+    // Module 6: who is handling each conversation. off | shadow. Needs Module 2.
+    handover: String(process.env.CONVERSATION_HANDOVER || '').toLowerCase() === 'shadow' ? 'shadow' : 'off',
+    // Quiet minutes after a staff reply before the bot would take it back up.
+    handoverHoldMin: Number(process.env.CONVERSATION_HANDOVER_HOLD_MIN) > 0 ? Number(process.env.CONVERSATION_HANDOVER_HOLD_MIN) : 30,
+    // Module 7: what the portal says of an order, and of what the bot says of one. off | shadow. Needs Module 2.
+    orderStatus: String(process.env.CONVERSATION_ORDER_STATUS || '').toLowerCase() === 'shadow' ? 'shadow' : 'off',
+    // Module 8: the private loss approval, beside what really happens. off | shadow.
+    loss: String(process.env.CONVERSATION_LOSS || '').toLowerCase() === 'shadow' ? 'shadow' : 'off',
+    // Module 9: each SO and bill PDF, and how a bill would reply to its SO. off | shadow.
+    docLinks: String(process.env.CONVERSATION_DOC_LINKS || '').toLowerCase() === 'shadow' ? 'shadow' : 'off',
+    // The model for the intents the rules leave open. Costs credit: off unless asked for.
+    intelligenceModel: String(process.env.CONVERSATION_INTELLIGENCE_MODEL || '').toLowerCase() === 'on',
+  },
+
+  // THE PYTHON PORT, IN SHADOW (founder, 25 Oct: "user msg is send to both code
+  // and send to customer by JS code for now"). BOT_MIGRATION_MODE:
+  //   js_only (default) - nothing leaves this bot
+  //   shadow            - every inbound message and every text we send is
+  //                       copied to the Python bot, which checks its own
+  //                       reading against ours. JS alone answers and acts.
+  // Any other value is refused at boot and treated as js_only: later stages
+  // (Python answering) do not exist yet and are never switched on by accident.
+  migration: {
+    mode: (process.env.BOT_MIGRATION_MODE || 'js_only').trim(),
+  },
+  pyMirror: {
+    url: (process.env.PY_MIRROR_URL || '').trim().replace(/\/$/, ''),
+    secret: (process.env.PY_MIRROR_SECRET || '').trim(),
+    timeoutMs: parseInt(process.env.PY_MIRROR_TIMEOUT_MS || '2000', 10),
+    // Copies waiting for a Python that is restarting: at most this many, for at
+    // most this long, tried at most this often. Past any of these, dropped.
+    queueMax: parseInt(process.env.PY_MIRROR_QUEUE_MAX || '500', 10),
+    maxAgeMs: parseInt(process.env.PY_MIRROR_MAX_AGE_MIN || '15', 10) * 60 * 1000,
+    maxAttempts: parseInt(process.env.PY_MIRROR_MAX_ATTEMPTS || '6', 10),
+  },
+
   adminNumbers: list(process.env.ADMIN_NUMBERS).map(digits).filter(Boolean),
 
   // Who hears about a Data Entry request that could NOT be completed. Kept
@@ -326,8 +397,16 @@ const config = {
     .split(',')
     .map((s) => s.trim())
     .filter((s) => /^\d{1,2}:\d{2}$/.test(s)),
+  // OUR OWN GROUPS (founder, 2 Nov: "CarTrends Sales Order is a group of internal
+  // members, but customer payment images come here too"): never one customer's group;
+  // a payment photo there is for the customer written with it. Comma-separated ids.
+  internalGroups: String(process.env.INTERNAL_GROUP_IDS ?? '120363426275074403').split(',').map((g) => g.replace(/\D/g, '')).filter(Boolean),
   // The dashboard (/dashboard): its data is shown only with this key. Unset = off.
   dashboardKey: (process.env.DASHBOARD_KEY || '').trim(),
+  // SUPER ADMIN (founder, 30 Oct): signing in to the dashboard with THIS key also
+  // opens the super-admin features (editing a customer request before it is
+  // approved). Unset = nobody is super admin.
+  superAdminKey: (process.env.SUPER_ADMIN_KEY || '').trim(),
   // ANOTHER APP ASKS US TO MESSAGE A CUSTOMER (founder, 10 Oct): it calls
   // POST /api/notify/customer with the customer's number, and the bot sends
   // them this approved WhatsApp template. Its own key — never the dashboard's.
@@ -428,10 +507,17 @@ const config = {
   payments: {
     // "919971194578:Anurag" — who confirms a payment arrived.
     accountants: nameMap(process.env.ACCOUNTANT_NUMBERS || '919971194578:Anurag'),
+    // THE COLLECTION GROUP (founder, 30 Oct): every payment photo — a UPI
+    // screenshot, a cheque, a phone showing the payment — goes there with the
+    // customer's details, and no longer to the accountants one by one. The
+    // Whapi group number is a member. "" sends them to the accountants as before.
+    collectionGroup: String(process.env.COLLECTION_GROUP_ID ?? '120363429330854010').replace(/\D/g, ''),
     // The QR: built for the exact amount from a UPI id, or a fixed image.
     upiId: (process.env.PAYMENT_UPI_ID || '').trim(),
     upiName: (process.env.PAYMENT_UPI_NAME || 'Cartrends').trim(),
     qrImage: (process.env.PAYMENT_QR_IMAGE || '').trim(),
+    // The cheque-leaf photo with our account number and IFSC, sent with the QR (founder, 3 Nov).
+    bankImage: (process.env.PAYMENT_BANK_IMAGE ?? 'payment-bank.jpg').trim(),
     // Below this, a balance counts as settled.
     settledBelow: Number(process.env.PAYMENT_SETTLED_BELOW || 1),
     // ORDER ON CREDIT WHILE THERE IS ROOM (founder, 7 Oct): an amount due does

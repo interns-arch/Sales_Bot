@@ -34,7 +34,20 @@ function sameSecret(a, b) {
   const y = Buffer.from(String(b || ''));
   return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y);
 }
-const keyOk = (k) => Boolean(config.dashboardKey) && sameSecret(k, config.dashboardKey);
+const superKeyOk = (k) => Boolean(config.superAdminKey) && sameSecret(k, config.superAdminKey);
+const keyOk = (k) => (Boolean(config.dashboardKey) && sameSecret(k, config.dashboardKey)) || superKeyOk(k);
+const SUPER_COOKIE = 'cf_super';
+const superToken = () => crypto.createHmac('sha256', config.superAdminKey).update('console-super-v1').digest('hex');
+function cookieNamed(req, name) {
+  const hit = String(req.headers.cookie || '').split(/;\s*/).find((c) => c.startsWith(name + '='));
+  return hit ? decodeURIComponent(hit.slice(name.length + 1)) : '';
+}
+// THE PASSWORD DECIDES THE ROLE (founder, 2 Nov: "when I enter admin login admin
+// dashboard opens, when I enter super admin login super admin dashboard opens").
+// A valid key on this request says which; else the cookie the last sign-in left.
+const cookieIsSuper = (req) => Boolean(config.superAdminKey) && sameSecret(cookieNamed(req, SUPER_COOKIE), superToken());
+const isSuper = (req, key = req.get('x-dashboard-key')) => (key && keyOk(key) ? superKeyOk(key) : cookieIsSuper(req));
+const requireSuper = (req, res, next) => (isSuper(req) ? next() : res.status(403).json({ ok: false, why: 'Super Admin only — sign in to the dashboard with the super-admin key' }));
 function cookieOf(req) {
   const hit = String(req.headers.cookie || '').split(/;\s*/).find((c) => c.startsWith(COOKIE + '='));
   return hit ? decodeURIComponent(hit.slice(COOKIE.length + 1)) : '';
@@ -50,8 +63,11 @@ function visitor(req) {
   return (req.socket && req.socket.remoteAddress) || '?';
 }
 const overHttps = (req) => String(req.headers['x-forwarded-proto'] || '').includes('https') || /"scheme":"https"/.test(String(req.headers['cf-visitor'] || ''));
-function signIn(res, req) {
-  res.setHeader('Set-Cookie', `${COOKIE}=${sessionToken()}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_S}${req && overHttps(req) ? '; Secure' : ''}`);
+function signIn(res, req, key) {
+  const tail = `; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_S}${req && overHttps(req) ? '; Secure' : ''}`;
+  // The super-admin key also opens the dashboard; its own cookie carries the role.
+  // The admin password takes a Super Admin's cookie away.
+  res.setHeader('Set-Cookie', [`${COOKIE}=${sessionToken()}${tail}`, superKeyOk(key) ? `${SUPER_COOKIE}=${superToken()}${tail}` : `${SUPER_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`]);
 }
 // Wrong keys, per visitor: ten in fifteen minutes and that visitor waits.
 const misses = new Map();
@@ -85,9 +101,10 @@ form{max-width:380px;margin:12vh auto;background:var(--panel);border:1px solid v
 h1{font-size:18px;margin:0 0 6px}p{color:var(--muted);margin:0 0 14px}
 input{width:100%;box-sizing:border-box;padding:9px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);font:inherit}
 button{margin-top:12px;padding:9px 16px;border:0;border-radius:8px;background:var(--accent);color:#fff;font:inherit;cursor:pointer}.err{color:var(--bad);margin-top:10px}</style></head>
-<body><form method="post" action="/login"><h1>Cartrends Console</h1><p>Enter the dashboard key (DASHBOARD_KEY on the server).</p>
-<input type="password" name="key" autofocus autocomplete="current-password" placeholder="key"><input type="hidden" name="next" value="${esc(next)}">
-<button type="submit">Open</button>${msg ? `<div class="err">${esc(msg)}</div>` : ''}</form></body></html>`;
+<body><form method="post" action="/login"><h1>Cartrends Console</h1><p>Enter your admin or super admin password.</p>
+<input type="password" name="key" autofocus autocomplete="current-password" placeholder="Password"><input type="hidden" name="next" value="${esc(next)}">
+<button type="submit">Open</button>${msg ? `<div class="err">${esc(msg)}</div>` : ''}</form>
+<script>try{localStorage.removeItem('dashKey')}catch(e){}</script></body></html>`;
 }
 const safeNext = (n) => (typeof n === 'string' && /^\/(?!\/)[^\s]*$/.test(n) ? n : '/dashboard');
 
@@ -96,24 +113,27 @@ function mountGate(app) {
   app.get('/login', (req, res) => res.type('html').send(loginPage('', safeNext(req.query.next))));
   app.post('/login', (req, res) => {
     const next = safeNext(req.body && req.body.next);
-    if (tooMany(req)) return res.status(429).type('html').send(loginPage('Too many wrong keys — wait 15 minutes.', next));
+    if (tooMany(req)) return res.status(429).type('html').send(loginPage('Too many wrong passwords — wait 15 minutes.', next));
     if (!keyOk(req.body && req.body.key)) {
       missed(req);
-      return res.status(401).type('html').send(loginPage(config.dashboardKey ? 'Wrong key.' : 'DASHBOARD_KEY is not set on the server.', next));
+      return res.status(401).type('html').send(loginPage(config.dashboardKey ? 'Wrong password.' : 'DASHBOARD_KEY is not set on the server.', next));
     }
-    signIn(res, req);
+    signIn(res, req, req.body && req.body.key);
     res.redirect(303, next);
   });
   app.get('/logout', (req, res) => {
-    res.setHeader('Set-Cookie', `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`);
+    res.setHeader('Set-Cookie', [`${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`, `${SUPER_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`]);
     res.redirect(303, '/login');
   });
   app.use((req, res, next) => {
     if (OPEN_PATHS.has(req.path) || isAppAsset(req.path)) return next();
-    if (signedIn(req)) return next();
     const k = req.get('x-dashboard-key');
+    if (signedIn(req)) {
+      if (k && keyOk(k) && superKeyOk(k) !== cookieIsSuper(req)) signIn(res, req, k);
+      return next();
+    }
     if (k && !tooMany(req) && keyOk(k)) {
-      signIn(res, req);
+      signIn(res, req, k);
       return next();
     }
     if (k) missed(req);
@@ -317,10 +337,19 @@ function mountDashboard(app) {
       }
       // The same key opens the console: the dashboard's "Console" link
       // needs no second sign-in.
-      signIn(res, req);
+      signIn(res, req, key);
+    } else if (keyOk(key) && superKeyOk(key) !== cookieIsSuper(req)) {
+      // Signed in as one role, this key is the other: the console sends no key,
+      // so the role has to be on a cookie.
+      signIn(res, req, key);
     }
     try {
-      res.json(await require('../core/dashboardData').buildLive());
+      // AT ONCE (founder, 2 Nov: "make dashboard and console open fast"): the last
+      // result now, a fresh one in the background (dashboardData.liveCached). The role
+      // is this visitor's, so it goes on here, not in what is kept.
+      const c = await require('../core/dashboardData').liveCached();
+      res.set('X-Data-Age', String(Math.round((Date.now() - c.at) / 1000)));
+      res.type('application/json').send(c.text.slice(0, -1) + ',"superAdmin":' + Boolean(isSuper(req, key)) + '}');
     } catch (e) {
       res.status(500).json({ error: String((e && e.message) || e) });
     }
@@ -375,17 +404,9 @@ function mountNotify(app, bots) {
       // THE BOT TAKES IT FROM HERE AS A CUSTOMER CHAT: what was sent, and the
       // order context the app gave, are kept against the number — their reply
       // reaches the agent with it (core/notifyContext) — and the message is in
-      // the chat log like any other the bot sent.
+      // the chat log like any other the bot sent (the transport writes it).
       const said = params.length ? `[${n.template}] ` + params.map((v) => String(v == null ? '' : v)).join(' · ') : `[${n.template}]`;
       const notifyContext = require('../core/notifyContext');
-      const log = (text, id) => {
-        try {
-          require('../core/chatLog').outgoing('customer', to, text, 'text', id || null);
-        } catch (_) {
-          /* the log is a record, never a gate */
-        }
-      };
-      log(said, messageId);
       // THEN THE BOT SAYS WHO IT IS, in one line (founder, 12 Oct). Only
       // inside their 24-hour window does a plain text reach them — outside it
       // WhatsApp drops it without a word — so then their first reply from the
@@ -397,7 +418,7 @@ function mountNotify(app, bots) {
           try {
             const intro = notifyContext.introText(body.name);
             await new Promise((r) => setTimeout(r, 1200)); // after the template, not beside it
-            log(intro, await transport.sendText(to, intro));
+            await transport.sendText(to, intro);
             introduced = 'sent';
           } catch (e) {
             store.log('notify', `intro to ${to} not sent: ` + String((e && e.message) || e).slice(0, 120));
@@ -437,6 +458,12 @@ function startDashboard(bots) {
 function start(bots) {
   startDashboard(bots);
   const app = express();
+  // Smaller on the wire (the page's script 456 KB, the dashboard's data 732 KB,
+  // the chat list 157 KB every 3 seconds).
+  app.use(require('compression')({ threshold: 1024 }));
+  // Ready before anyone opens the dashboard, also just after a restart.
+  const warm = setTimeout(() => require('../core/dashboardData').liveCached().catch(() => null), 15000);
+  if (warm.unref) warm.unref();
   // The RAW body is kept: a re-serialised object hashes differently, so the
   // Meta signature can only be checked against the bytes that arrived.
   app.use(express.json({ limit: '15mb', verify: (req, res, buf) => { req.rawBody = buf; } }));
@@ -445,6 +472,10 @@ function start(bots) {
   // Everything below needs the dashboard key (mountGate) - the static pages
   // included, so the gate goes in before them.
   mountGate(app);
+  // Before the static folder below, which answers these with "ask me every time".
+  app.use('/app/assets', express.static(path.join(APP_DIR, 'assets'), { immutable: true, maxAge: '365d', fallthrough: false }));
+  // Who is signed in, for the top of the page.
+  app.get('/api/me', (req, res) => res.json({ role: isSuper(req) ? 'super' : 'admin' }));
   // The React console at / (signed in); the old one stays at /classic.
   app.get(['/', '/console'], (req, res, next) => (hasApp() ? res.sendFile(APP_INDEX) : next()));
   app.get('/classic', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
@@ -486,6 +517,8 @@ function start(bots) {
       portalEnabled: portal.enabled(),
       extraBots: config.enableExtraBots,
       tz: config.tz,
+      // Copies to the Python port in shadow: delivered, retried, dropped (wa/pyMirror).
+      pyMirror: require('../wa/pyMirror').status(),
     });
   });
 
@@ -614,6 +647,34 @@ function start(bots) {
       res.status(500).json({ ok: false, error: e.message });
     }
   });
+  // ONE request sent again (dashboard button): { id: 'WA-…'|'DSC-…'|'DSB-…'|'CLD-…', to?: approver's number }.
+  // SUPER ADMIN ONLY (signed in with SUPER_ADMIN_KEY): a customer request's details
+  // before it is approved — read, then changed; the approval goes out again with
+  // the edited info at its end (customerCreate.editedText).
+  app.get('/api/approvals/customer/:id', requireSuper, (req, res) => {
+    const r = require('../core/customerCreate').editableOf(req.params.id);
+    if (!r) return res.status(404).json({ ok: false, why: String(req.params.id) + ' is not waiting for approval' });
+    res.json({ ok: true, ...r });
+  });
+  app.post('/api/approvals/edit-customer', requireSuper, async (req, res) => {
+    try {
+      const id = String((req.body && req.body.id) || '').toUpperCase();
+      if (!/^WA-/.test(id)) return res.status(400).json({ ok: false, why: 'only a new-customer request (WA-…) can be edited' });
+      const done = require('../core/customerCreate').editFields(id, req.body && req.body.changes, 'Super Admin (dashboard)');
+      if (!done.ok) return res.status(400).json({ ok: false, why: done.error });
+      const sent = await bots.customer.resendOne(id, req.body && req.body.to);
+      res.json({ ok: true, changed: done.changed, resent: sent });
+    } catch (e) {
+      res.status(500).json({ ok: false, why: String((e && e.message) || e).slice(0, 200) });
+    }
+  });
+  app.post('/api/approvals/resend-one', requireSuper, async (req, res) => {
+    try {
+      res.json(await bots.customer.resendOne(req.body && req.body.id, req.body && req.body.to));
+    } catch (e) {
+      res.status(500).json({ ok: false, why: String((e && e.message) || e).slice(0, 200) });
+    }
+  });
   app.post('/api/approvals/resend', async (req, res) => {
     try {
       const to = (req.body && req.body.to) || Object.keys((config.creation && config.creation.discountApprovers) || {})[0];
@@ -621,6 +682,12 @@ function start(bots) {
     } catch (e) {
       res.status(500).json({ ok: false, error: e.message });
     }
+  });
+  // A TEST POST TO THE SENSIBOT GROUP (integrations/sensibot): { text }.
+  app.post('/api/group/test', express.json({ limit: '4kb' }), async (req, res) => {
+    const sb = require('../integrations/sensibot');
+    if (!sb.enabled()) return res.status(503).json({ ok: false, error: 'SENSIBOT_API_TOKEN / SENSIBOT_WA_NUMBER / SENSIBOT_GROUP_ID not all set' });
+    res.json({ ok: await sb.postToGroup(String((req.body && req.body.text) || 'Test from the Cartrends bot')) });
   });
   // A LOSS-BILLING ORDER SENT TO THE DEALER PORTAL AGAIN (17 Oct, ORD-1270:
   // it went to Prateek Sir on WhatsApp before loss requests reached the
@@ -721,18 +788,147 @@ function start(bots) {
     const hit = store.customers().find((c) => store.normPhone(c.phone) === p);
     return (hit && hit.name) || '';
   };
-  app.get('/api/chats', (req, res) => {
-    const rows = chatLog.chats({ limit: Number(req.query.limit) || 200 });
-    res.json({ chats: rows.map((c) => ({ ...c, role: roleOf(c.phone), name: ((config.creation && config.creation.team) || {})[store.normPhone(c.phone)] || c.name || knownName(c.phone) })) });
+  const takeover = () => require('../core/takeover');
+  const groupKinds = new Map(); // chat key -> { at, value }
+  // EVERY CHAT THERE HAS EVER BEEN (founder, 31 Oct: "complete history of
+  // chat from day one of all customer/agent") — core/chatLog's Postgres copy.
+  app.get('/api/chats', async (req, res) => {
+    const rows = await chatLog.historyChats({ limit: Number(req.query.limit) || 5000 }).catch(() => chatLog.chats({ limit: 1000 }));
+    const held = new Map(takeover().list().map((x) => [x.chat, x]));
+    // CUSTOMER GROUPS (founder, 29 Oct: "add category … of group where all
+    // staff and customer has"): a group linked to a customer's account, or one
+    // where both our staff and someone else have written.
+    const staffOf = (p) => require('../core/staffDirectory').whoIsSync(p).staff;
+    const groupKindOf = async (c) => {
+      const link = require('../core/groupCustomer').get(c.chatId);
+      if (link && link.name) return { groupKind: 'customer', groupCustomer: link.name };
+      // Read from the history once in 5 minutes: 55 groups were read at every
+      // refresh, every 3 seconds.
+      const known = groupKinds.get(c.key);
+      if (known && Date.now() - known.at < 5 * 60 * 1000) return known.value;
+      const senders = (await chatLog.historyMessages(c.chatId, { limit: 80 }).catch(() => [])).filter((x) => x.dir === 'in' && x.phone);
+      const staff = senders.some((x) => staffOf(x.phone));
+      const others = senders.some((x) => !staffOf(x.phone));
+      const value = { groupKind: staff && others ? 'customer' : staff ? 'staff' : 'other', groupCustomer: null };
+      groupKinds.set(c.key, { at: Date.now(), value });
+      return value;
+    };
+    const kinds = new Map(await Promise.all(rows.filter((c) => c.group).map(async (c) => [c.key, await groupKindOf(c)])));
+    res.json({
+      chats: rows.map((c) => {
+        const tk = held.get(takeover().key(c.chatId || c.phone));
+        if (c.group) {
+          const g = kinds.get(c.key);
+          return { ...c, ...g, role: g.groupKind === 'customer' ? 'customer group' : 'group', name: c.name && c.name !== 'WhatsApp group' ? c.name : 'WhatsApp group ' + String(c.chatId || '').replace(/\D/g, '').slice(-6), ...(tk ? { takeover: tk.on, pending: tk.pending.length } : {}) };
+        }
+        return { ...c, role: roleOf(c.phone), name: ((config.creation && config.creation.team) || {})[store.normPhone(c.phone)] || c.name || knownName(c.phone), ...(tk ? { takeover: tk.on, pending: tk.pending.length } : {}) };
+      }),
+    });
   });
-  app.get('/api/chats/:id', (req, res) => {
+  app.get('/api/chats/:id', async (req, res) => {
     const id = req.params.id;
+    const all = await chatLog.historyMessages(id, { limit: Number(req.query.limit) || 5000 }).catch(() => chatLog.messages(id, { limit: 400 }));
     res.json({
       id,
       role: roleOf(id),
       name: knownName(id),
-      messages: chatLog.messages(id, { limit: Number(req.query.limit) || 400 }),
+      // In a group: who wrote each message, as on WhatsApp — their name, and
+      // whether they are our staff or the customer.
+      messages: all.map((e) => (e.group && e.dir === 'in' ? { ...e, senderRole: roleOf(e.phone), senderName: e.sender || knownName(e.phone) || '' } : e)),
+      takeover: takeover().view(id),
+      superAdmin: isSuper(req),
     });
+  });
+
+  // HUMAN TAKEOVER (core/takeover, founder, 28 Oct). ON: the bot says nothing
+  // to this chat and the admin replies from here. OFF: the bot answers the
+  // latest customer message once, if it still needs an answer. `version` is
+  // the state the page last showed — a toggle made on an older view (another
+  // admin moved it since) is refused with 409 and the state as it is now.
+  const adminOf = (req) => String((req.body && req.body.by) || '').trim().slice(0, 40);
+  app.post('/api/chats/:id/takeover', express.json({ limit: '4kb' }), async (req, res) => {
+    const by = adminOf(req);
+    if (!by) return res.status(400).json({ ok: false, error: 'your name is needed — it is shown on the chat and in the audit' });
+    const on = Boolean(req.body && req.body.on);
+    // A GROUP IS THE SUPER ADMIN'S (founder, 2 Nov): 24 hours or permanent, chosen each time.
+    const group = takeover().isGroup(req.params.id);
+    if (group && !isSuper(req)) return res.status(403).json({ ok: false, error: 'Only the Super Admin controls AI takeover on a group', state: takeover().view(req.params.id) });
+    const duration = String((req.body && req.body.duration) || '');
+    if (group && on && !['24h', 'permanent'].includes(duration)) return res.status(400).json({ ok: false, error: 'choose 24 hours or permanent', state: takeover().view(req.params.id) });
+    const until = group && on ? (duration === '24h' ? Date.now() + 24 * 60 * 60 * 1000 : null) : undefined;
+    try {
+      const r = on ? takeover().set(req.params.id, true, { by, version: req.body.version, until }) : await takeover().handBack(bots.customer, req.params.id, { by, version: req.body.version });
+      res.status(r.conflict ? 409 : r.ok ? 200 : 400).json(r);
+    } catch (e) {
+      res.status(500).json({ ok: false, error: String((e && e.message) || e).slice(0, 160), state: takeover().view(req.params.id) });
+    }
+  });
+  // THE ADMIN STARTS A CHAT (founder, 28 Oct: "admin can … initiate a msg to new
+  // customer who never send msg … its by default in human hand but after that
+  // admin can give takeover to ai bot"). The chat is taken over first, so the
+  // bot says nothing on its own; the admin hands it back when they want.
+  // WhatsApp lets a business write first only with an approved template: a
+  // number that wrote to us in the last 24 hours gets the plain text, any
+  // other gets the order_update template carrying the admin's words.
+  app.post('/api/chats/start', express.json({ limit: '16kb' }), async (req, res) => {
+    const by = adminOf(req);
+    const text = String((req.body && req.body.text) || '').trim();
+    const digits = String((req.body && req.body.phone) || '').replace(/\D/g, '');
+    const ten = digits.slice(-10);
+    if (!by) return res.status(400).json({ sent: false, error: 'your name is needed' });
+    if (!/^[6-9]\d{9}$/.test(ten) || (digits.length > 10 && !/^(91|091|0)?[6-9]\d{9}$/.test(digits))) return res.status(400).json({ sent: false, error: 'an Indian mobile number, 10 digits' });
+    if (!text) return res.status(400).json({ sent: false, error: 'write the first message' });
+    const phone = '91' + ten;
+    const transport = bots.customer && bots.customer.transport;
+    if (!transport) return res.status(503).json({ sent: false, error: 'the WhatsApp line is not running' });
+    takeover().set(phone, true, { by });
+    const chatId = phone + '@cloud';
+    const lastIn = chatLog.messages(phone, { limit: 400 }).filter((e) => e.dir === 'in').pop();
+    const open = lastIn && Date.now() - new Date(lastIn.at).getTime() < 23.5 * 60 * 60 * 1000;
+    try {
+      let id;
+      if (open) id = await takeover().asAdmin(by, () => transport.sendToChat(chatId, text));
+      else {
+        if (typeof transport.sendTemplate !== 'function') throw new Error('templates need the Cloud API line');
+        // order_update: {{1}} a heading, {{2}} the words — one line, as Meta wants a parameter.
+        const components = [{ type: 'body', parameters: [{ type: 'text', text: 'Cartrends' }, { type: 'text', text: text.replace(/\s*\n+\s*/g, ' · ').replace(/\s{4,}/g, ' ').slice(0, 900) }] }];
+        id = await takeover().asAdmin(by, () => transport.sendTemplate(phone, 'order_update', 'en', components));
+      }
+      require('../core/conversation').record(chatId, 'admin', text, by);
+      store.log('takeover', `${phone}: ${by} started the chat (${open ? 'text' : 'template'}) — ${text.slice(0, 80).replace(/\n/g, ' | ')}`);
+      res.json({ sent: true, key: phone, as: open ? 'text' : 'template', id: id || null, state: takeover().view(phone) });
+    } catch (e) {
+      const why = String((e && e.message) || e);
+      store.log('takeover', `${phone}: ${by}'s first message NOT sent — ${why.slice(0, 160)}`);
+      res.status(502).json({ sent: false, key: phone, error: /131042|payment|billing/i.test(why) ? 'WhatsApp refused the template — the Meta account has a billing problem (131042). Fix billing in WhatsApp Manager.' : 'Not sent: ' + why.replace(/^CloudAPI:\s*/, '').slice(0, 160), state: takeover().view(phone) });
+    }
+  });
+
+  // THE ADMIN'S OWN REPLY, through the bot's WhatsApp number. Only while the
+  // chat is taken over — otherwise the bot is answering it too. Logged as the
+  // admin's, kept in the bot's memory of the conversation, and it answers what
+  // was pending only when WhatsApp took it.
+  app.post('/api/chats/:id/send', express.json({ limit: '16kb' }), async (req, res) => {
+    const by = adminOf(req);
+    const text = String((req.body && req.body.text) || '').trim();
+    if (!by) return res.status(400).json({ sent: false, error: 'your name is needed' });
+    if (!text) return res.status(400).json({ sent: false, error: 'nothing to send' });
+    if (takeover().isGroup(req.params.id) && !isSuper(req)) return res.status(403).json({ sent: false, error: 'Only the Super Admin replies by hand in a group' });
+    if (!takeover().active(req.params.id)) return res.status(409).json({ sent: false, error: 'turn Human Takeover on first — the bot is answering this chat', state: takeover().view(req.params.id) });
+    const transport = bots.customer && bots.customer.transport;
+    if (!transport) return res.status(503).json({ sent: false, error: 'the WhatsApp line is not running' });
+    const chatId = String(req.params.id).includes('@') ? req.params.id : takeover().key(req.params.id) + '@cloud';
+    try {
+      const id = await takeover().asAdmin(by, () => transport.sendToChat(chatId, text));
+      require('../core/conversation').record(chatId, 'admin', text, by);
+      store.log('takeover', `${takeover().key(chatId)}: ${by} replied by hand — ${text.slice(0, 80).replace(/\n/g, ' | ')}`);
+      res.json({ sent: true, id: id || null, state: takeover().view(req.params.id) });
+    } catch (e) {
+      // Not sent: nothing pending is marked answered.
+      const why = String((e && e.message) || e);
+      store.log('takeover', `${takeover().key(chatId)}: ${by}'s reply NOT sent — ${why.slice(0, 160)}`);
+      res.status(502).json({ sent: false, error: /131047|24 ?hour|re-engagement/i.test(why) ? 'Not delivered — more than 24 hours since the customer last wrote; WhatsApp allows only a template now.' : 'Not sent: ' + why.replace(/^CloudAPI:\s*/, '').slice(0, 160), state: takeover().view(req.params.id) });
+    }
   });
 
   // A CUSTOMER'S OBSERVED HABITS (core/behavior): the profile counted from

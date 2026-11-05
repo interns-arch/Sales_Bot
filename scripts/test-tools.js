@@ -67,6 +67,7 @@ const CALLS = [
   ['signed_bill', {}],
   ['check_shortages', {}],
   ['payment_done', { whatTheySaid: 'payment kar diya' }],
+  ['send_payment_qr', {}],
   ['eta_offer', { action: 'show' }],
   ['add_to_order', { items: [{ partNumber: 'BP-1001', qty: 1 }] }],
   ['cancel_order', {}],

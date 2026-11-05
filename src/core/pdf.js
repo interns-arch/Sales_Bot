@@ -28,6 +28,19 @@ function toBuffer(doc) {
 
 // A table that wraps its cells and breaks onto new pages, repeating the
 // header. cols: [{ label, width, align }]; rows: arrays of strings.
+// THE PART'S FULL NAME, AS THE DEALER PORTAL HAS IT (founder, 30 Oct: "when bot
+// send draft of sales order or advance order it has incomplete part name"): every
+// part of "Engine Mounting | Front Left Side | Swift 3rd Gen … | Petrol / Diesel |
+// #11620M55R01" but the blank ones and the "#part no." the next column shows.
+function fullName(name, partNo) {
+  const pn = String(partNo || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return String(name || '')
+    .split('|')
+    .map((x) => x.trim())
+    .filter((x) => x && !x.startsWith('#') && x.toUpperCase().replace(/[^A-Z0-9]/g, '') !== pn)
+    .join(' | ');
+}
+
 function table(doc, cols, rows, { fontSize = 8, header = true } = {}) {
   const x0 = doc.page.margins.left;
   const bottom = () => doc.page.height - doc.page.margins.bottom - 20;
@@ -73,7 +86,7 @@ function heading(doc, title, sub) {
 }
 
 // A customer's ledger. s = odoo.statement(); c = { name, phone, gst, address,
-// portalId, creditLimit, collectionDays }.
+// portalId }. No credit terms: a ledger is forwarded to customers (founder, 4 Nov).
 async function ledgerPdf(s, c = {}) {
   const doc = new PDFDocument({ size: 'A4', margin: 36, info: { Title: `Ledger — ${c.name || s.name}` } });
   heading(doc, 'CUSTOMER LEDGER', `${dmy(s.from)} to ${dmy(s.to)}`);
@@ -83,7 +96,6 @@ async function ledgerPdf(s, c = {}) {
     c.phone ? 'Phone: ' + c.phone : null,
     c.gst ? 'GSTIN: ' + c.gst : null,
     c.portalId ? 'Account id: ' + c.portalId : null,
-    c.creditLimit != null ? `Credit: ${rs(c.creditLimit)}${c.collectionDays ? ' / collection ' + c.collectionDays + ' days' : ''}` : null,
   ].filter(Boolean);
   if (who.length) doc.text(who.join('   ·   '));
   if (c.address) doc.text(c.address);
@@ -114,7 +126,7 @@ async function ledgerPdf(s, c = {}) {
 // THE BOT'S OWN DRAFT SO, made from the cart BEFORE anything is punched
 // (founder, 17 Oct: draft first, the order is punched only on "haan").
 // d = { customer: { name, phone, gst, address }, by, round, lines: [{ partNo,
-// name, qty, mrp, discountPercent, rate, taxPercent }], notInStock: [{ partNo, qty }] }
+// name, brand, qty, mrp, discountPercent, rate, taxPercent }], notInStock: [{ partNo, qty }] }
 // `rate` is per piece incl. GST, as the cart shows it.
 async function draftSoPdf(d = {}) {
   const c = d.customer || {};
@@ -128,13 +140,14 @@ async function draftSoPdf(d = {}) {
   doc.moveDown(0.5);
   const cols = [
     { label: '#', width: 22 },
-    { label: 'Part no.', width: 95 },
-    { label: 'Description', width: 150 },
-    { label: 'Qty', width: 35, align: 'right' },
-    { label: 'MRP', width: 60, align: 'right' },
-    { label: 'Disc %', width: 40, align: 'right' },
-    { label: 'Rate (incl. GST)', width: 60, align: 'right' },
-    { label: 'Amount', width: 61, align: 'right' },
+    { label: 'Part no.', width: 84 },
+    { label: 'Description', width: 108 },
+    { label: 'Brand', width: 70 },
+    { label: 'Qty', width: 26, align: 'right' },
+    { label: 'MRP', width: 56, align: 'right' },
+    { label: 'Disc %', width: 34, align: 'right' },
+    { label: 'Rate (incl. GST)', width: 56, align: 'right' },
+    { label: 'Amount', width: 66, align: 'right' },
   ];
   let total = 0;
   let qty = 0;
@@ -142,9 +155,9 @@ async function draftSoPdf(d = {}) {
     const amt = (Number(l.rate) || 0) * (Number(l.qty) || 0);
     total += amt;
     qty += Number(l.qty) || 0;
-    return [i + 1, l.partNo || '', String(l.name || '').split('|').slice(0, 3).join(' ').trim(), l.qty, l.mrp ? rs(l.mrp) : '', l.discountPercent ? Number(l.discountPercent) + '%' : '', l.rate ? rs(l.rate) : '', rs(amt)];
+    return [i + 1, l.partNo || '', fullName(l.name, l.partNo), l.brand || '', l.qty, l.mrp ? rs(l.mrp) : '', l.discountPercent ? Number(l.discountPercent) + '%' : '', l.rate ? rs(l.rate) : '', rs(amt)];
   });
-  rows.push(Object.assign(['', '', 'Total', qty, '', '', '', rs(total)], { bold: true }));
+  rows.push(Object.assign(['', '', 'Total', '', qty, '', '', '', rs(total)], { bold: true }));
   table(doc, cols, rows);
   if ((d.notInStock || []).length) {
     doc.moveDown(0.6);
@@ -153,6 +166,47 @@ async function draftSoPdf(d = {}) {
   }
   doc.moveDown(1);
   doc.font('Helvetica').fontSize(7).fillColor('#666').text('This is a draft made from the cart. Nothing is booked yet: the order is placed on the Dealer Portal only after it is confirmed on WhatsApp. Rates include GST; the final bill may round them.');
+  return toBuffer(doc);
+}
+
+// THE ADVANCE ORDER, AS PUNCHED (founder, 29 Oct: "when advance order punch i
+// need a pdf of item advance order punched"). d = { orderNo, ref, customer,
+// by, etaDate, lines: [{ partNo, item, qty, price, mrp, etaDate }] } —
+// price per piece incl. GST as the cart had it. d.draft: the same, before it
+// is booked — sent with the "advance order?" question (founder, 29 Oct).
+async function advanceOrderPdf(d = {}) {
+  const doc = new PDFDocument({ size: 'A4', margin: 36, info: { Title: `${d.draft ? 'Draft ' : ''}Advance Order ${d.orderNo || ''} — ${d.customer || ''}` } });
+  const now = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
+  heading(doc, d.draft ? 'DRAFT ADVANCE ORDER' : 'ADVANCE ORDER', d.draft ? `Not booked yet — for checking only · ${now}` : `Punched on the Dealer Portal · ${now}`);
+  doc.font('Helvetica-Bold').fontSize(10).text(d.customer || 'Customer');
+  doc.font('Helvetica').fontSize(9);
+  const who = [d.orderNo ? 'Portal order no.: ' + d.orderNo : null, d.ref ? 'Our ref: ' + d.ref : null, d.by ? 'Order by: ' + d.by : null].filter(Boolean);
+  if (who.length) doc.text(who.join('   ·   '));
+  if (d.etaDate) doc.text('Expected by: ' + dmy(d.etaDate));
+  doc.moveDown(0.5);
+  const cols = [
+    { label: '#', width: 22 },
+    { label: 'Part no.', width: 100 },
+    { label: 'Description', width: 165 },
+    { label: 'Qty', width: 35, align: 'right' },
+    { label: 'Rate (incl. GST)', width: 70, align: 'right' },
+    { label: 'Amount', width: 65, align: 'right' },
+    { label: 'ETA', width: 66 },
+  ];
+  let total = 0;
+  let qty = 0;
+  const rows = (d.lines || []).map((l, i) => {
+    const rate = Number(l.price) || null;
+    const amt = (rate || 0) * (Number(l.qty) || 0);
+    total += amt;
+    qty += Number(l.qty) || 0;
+    const name = fullName(l.partName || l.name || (l.item && l.item !== l.partNo ? l.item : ''), l.partNo);
+    return [i + 1, l.partNo || '', name, l.qty, rate ? rs(rate) : '', rate ? rs(amt) : '', l.etaDate ? dmy(l.etaDate) : ''];
+  });
+  rows.push(Object.assign(['', '', 'Total', qty, '', total ? rs(total) : '', ''], { bold: true }));
+  table(doc, cols, rows);
+  doc.moveDown(1);
+  doc.font('Helvetica').fontSize(7).fillColor('#666').text(d.draft ? 'A draft made from the parts not in stock. Nothing is booked yet: the advance order is punched on the Dealer Portal only after it is confirmed on WhatsApp. The ETA is expected, not promised. Rates include GST; the final bill may round them.' : 'These parts are not in stock: they are booked in advance and sent when they arrive. The ETA is expected, not promised. Rates include GST; the final bill may round them.');
   return toBuffer(doc);
 }
 
@@ -298,4 +352,4 @@ async function reportPdf(r) {
   return toBuffer(doc);
 }
 
-module.exports = { ledgerPdf, reportPdf, outstandingPdf, draftSoPdf, rs };
+module.exports = { fullName, ledgerPdf, reportPdf, outstandingPdf, draftSoPdf, advanceOrderPdf, rs };

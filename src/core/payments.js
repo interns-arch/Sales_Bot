@@ -95,14 +95,22 @@ function forChat(chatId) {
   for (const r of requests.values()) if (r.chatId === chatId && r.status !== 'settled') return r;
   return null;
 }
+// The open request holding an order for this account, whoever's chat it was opened in: a
+// payment from any chat clears it (live, 2 Nov: an agent's order, the customer pays).
+function forBuyer(buyerId) {
+  for (const r of requests.values()) if (r.orderId && Number(r.buyerId) === Number(buyerId) && r.status !== 'settled') return r;
+  return null;
+}
 const find = (id) => requests.get(String(id || '').toUpperCase()) || null;
 function save(req) {
   req.at = req.at || Date.now();
   requests.set(req.id, req);
   return req;
 }
-function open({ chatId, phone, customer, buyerId, due, orderId }) {
-  const was = forChat(chatId);
+// `fresh`: a request of its own even if one is open on this chat (a staff
+// group carries many customers' payments).
+function open({ chatId, phone, customer, buyerId, due, orderId, fresh = false }) {
+  const was = fresh ? null : forChat(chatId);
   if (was) {
     Object.assign(was, { due, orderId: orderId || was.orderId, customer: customer || was.customer, buyerId: buyerId || was.buyerId });
     return save(was);
@@ -118,7 +126,7 @@ async function qr(amount, note) {
     const url =
       'upi://pay?pa=' + encodeURIComponent(p.upiId) +
       '&pn=' + encodeURIComponent(p.upiName || 'Cartrends') +
-      '&am=' + encodeURIComponent(round2(amount).toFixed(2)) +
+      (amount > 0 ? '&am=' + encodeURIComponent(round2(amount).toFixed(2)) : '') +
       '&cu=INR' +
       (note ? '&tn=' + encodeURIComponent(String(note).slice(0, 60)) : '');
     const buffer = await require('qrcode').toBuffer(url, { type: 'png', width: 512, margin: 2 });
@@ -139,6 +147,20 @@ async function qr(amount, note) {
 }
 
 // What the accountant reads.
+// The photo of our bank details. -> { buffer, mime } or null when there is none.
+function bankPhoto() {
+  const name = config.payments.bankImage;
+  if (!name) return null;
+  try {
+    const path = require('path');
+    const file = path.isAbsolute(name) ? name : path.join(config.sharedDir, name);
+    return { buffer: require('fs').readFileSync(file), mime: /.png$/i.test(file) ? 'image/png' : 'image/jpeg' };
+  } catch (e) {
+    store.log('payments', 'bank details photo not readable: ' + String((e && e.message) || e).slice(0, 80));
+    return null;
+  }
+}
+
 function accountantText(req, claim) {
   return [
     `*Payment check* — ${req.id}`,
@@ -160,22 +182,57 @@ function accountantText(req, claim) {
 // shot send to anurag with customer summary"). What the accountant reads
 // under the screenshot. `s`: { accountId, agent, reminder, detail (dueOf),
 // screenshots }.
+// What the photo says (ai.readPaymentPhoto), for the people who check it. -> a line, or null.
+// WHAT STAYS AFTER THIS PAYMENT (founder, 2 Nov, PAY-3ITS: "Due: Rs.0" beside a cheque of
+// Rs.70,150: "after amount is settle then your account has this much of amount remain").
+// d: dueOf(). A cheque the due already counts is not taken off twice. Below 0: more than was due.
+function leftAfter(d, amount, ocr) {
+  if (!d || d.due == null || !(Number(amount) > 0)) return null;
+  const counted = (d.cheques || []).some((c) => (ocr && ocr.number && String(c.number) === String(ocr.number)) || Math.abs(Number(c.amount) - Number(amount)) < 1);
+  return round2(counted ? d.due : d.due - Number(amount));
+}
+function afterWords(left) {
+  if (left === null || left === undefined) return '';
+  if (left >= 1) return `Iske baad ${money(left)} baaki rahega`;
+  return left > -1 ? 'Iske baad kuch baaki nahi' : `Iske baad ${money(-left)} extra account mein rahega`;
+}
+function dueLine(d, ocr) {
+  const en = (a) => a;
+  const left = leftAfter(d, ocr && ocr.amount, ocr);
+  if (left === null) return breakdown(d, en);
+  const check = 'please check it is the right customer';
+  if (left <= -1 && d.due < 1 && !d.chequeAmount) return `⚠️ The portal shows nothing due on this account. After this payment *${money(-left)}* stays extra on it — ${check}`;
+  return breakdown(d, en) + '\n' + (left >= 1 ? `After this payment: *${money(left)}* stays due` : left > -1 ? 'After this payment: nothing stays due' : `After this payment: *${money(-left)}* stays extra on the account — ${check}`);
+}
+
+function ocrLine(o) {
+  if (!o) return null;
+  if (o.kind === 'cash') return `Cash collected: *${money(o.amount)}*${o.date ? ' · ' + o.date : ''}`;
+  const kind = { cheque: 'Cheque', upi: 'UPI', bank: 'Bank transfer' }[o.kind] || 'Payment';
+  return `Read from the photo: ${kind} ${o.amount != null ? '*' + money(o.amount) + '*' : '(amount not readable)'}${o.number ? ' · no. ' + o.number : ''}${o.bank ? ' · ' + o.bank : ''}${o.date ? ' · ' + o.date : ''}`;
+}
+
 function screenshotText(req, s = {}) {
   const en = (a) => a;
   const r = s.reminder;
   const when = (d) => new Date(d + 'T00:00:00Z').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' });
   return [
-    `💸 *Payment screenshot* — ${req.id}${s.screenshots > 1 ? ` (${s.screenshots} photos)` : ''}`,
-    `Customer: *${req.customer}*${req.phone ? ` (+${String(req.phone).replace(/^\+/, '')})` : ''}${req.buyerId ? ' · account ' + req.buyerId : ''}`,
+    s.cash ? `💵 *Cash collected* — ${req.id}` : `💸 *Payment screenshot* — ${req.id}${s.screenshots > 1 ? ` (${s.screenshots} photos)` : ''}`,
+    s.sentBy ? `Sent by agent: *${s.sentBy}*` : null,
+    s.sentBy ? (req.claim ? `Agent wrote: "${String(req.claim).slice(0, 200)}"` : 'Agent wrote nothing with it') : null,
+    s.connectAgent && !req.claim ? 'Customer: not named' : `Customer: *${req.customer}*${req.phone ? ` (+${String(req.phone).replace(/^\+/, '')})` : ''}${req.buyerId ? ' · account ' + req.buyerId : ''}`,
+    !req.buyerId ? (s.connectAgent ? '⚠️ Customer not confirmed — please connect with the agent for the customer details' : 'As the agent wrote it — not matched to one customer on the portal') : null,
+    s.alike && s.alike.length ? `Could be: ${s.alike.map((o) => o.name).join(' · ')}` : null,
     s.agent ? `Customer's agent (portal): ${s.agent}` : null,
     r ? `Reminder sent ${new Date(r.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}: ${money(r.dueAmount)} for ${(r.invoices || []).join(', ')} — due ${when(r.collectDate)}` : null,
-    s.detail ? breakdown(s.detail, en) : 'Due on the portal: could not be read just now',
+    s.detail ? dueLine(s.detail, req.ocr) : req.buyerId ? 'Due on the portal: could not be read just now' : null,
     s.detail && s.detail.owed > s.detail.due + 1 && !s.detail.chequeAmount ? `Total open balance: ${money(s.detail.owed)}` : null,
     req.orderId ? `Held order: ${req.orderId} (goes for approval once this is settled)` : null,
-    req.claim ? `Customer wrote: "${String(req.claim).slice(0, 200)}"` : null,
+    req.claim && !s.sentBy ? `Customer wrote: "${String(req.claim).slice(0, 200)}"` : null,
+    ocrLine(req.ocr),
     '',
-    'Check the account, record what came in on the portal, then reply:',
-    `*OK ${req.id} <amount received>* — e.g. OK ${req.id} ${Math.round((r && r.dueAmount) || req.due || 0)}`,
+    'Check the account, then tap *Approve* or *Reject* below — anyone in this group can. Or reply:',
+    `*OK ${req.id} <amount received>* — e.g. OK ${req.id} ${Math.round((req.ocr && req.ocr.amount) || (r && r.dueAmount) || req.due || 0)}`,
     `*NO ${req.id}* — nothing has come in`,
   ]
     .filter((l) => l !== null)
@@ -230,7 +287,7 @@ function readDecision(text) {
 //    | null when it cannot be read (then the order is held, as before).
 async function creditRoom(customer, orderValue) {
   if (!config.payments.creditRoom || !customer || !customer.buyerId) return null;
-  const cc = await require('../integrations/dealerPortal').creditControl(customer.buyerId).catch(() => null);
+  const cc = await require('../integrations/dealerPortal').creditControl(customer.buyerId, orderValue).catch(() => null);
   if (!cc) return null;
   const n = (v) => (v == null || v === '' ? null : Number(v));
   const limit = n(cc.credit_limit);
@@ -239,9 +296,19 @@ async function creditRoom(customer, orderValue) {
   const overdue = n(cc.uncovered_overdue_amount) || 0;
   const overdueBills = (cc.overdue_invoices || []).length;
   const value = round2(orderValue || 0);
+  // ADVANCE-ONLY (core/creditBlock): the free credit is not theirs to use. What
+  // the advance does not cover, the portal refuses.
+  const block = require('./creditBlock');
+  if (value > 0 && block.advanceOnly(cc) && (cc.advance_payment_blocked === true || n(cc.advance_shortfall) > 0))
+    return { ok: false, why: 'advance', limit, available, creditDays, orderValue: value, shortfall: n(cc.advance_shortfall), noAgent: block.noAgent(cc) };
   if (!(limit > 0) || available == null) return { ok: false, why: 'no limit', limit, available, creditDays };
   if (!(creditDays > 0)) return { ok: false, why: 'no credit days', limit, available, creditDays };
-  if (overdue > 0 || cc.credit_days_blocked === true) return { ok: false, why: 'credit days', limit, available, creditDays, overdue, overdueBills };
+  // PAISE ARE NOT A DUE (founder, 29 Oct, live, ORD-1506 NOIDA BODY PARTS:
+  // Rs 0.34 "overdue" held the order while the portal said allowed). Overdue
+  // counts above the portal's own tolerance (balance_tolerance, Rs 10 today),
+  // as the portal counts it.
+  const tolerance = n(cc.balance_tolerance) != null ? n(cc.balance_tolerance) : 10;
+  if (overdue > tolerance || cc.credit_days_blocked === true) return { ok: false, why: 'credit days', limit, available, creditDays, overdue, overdueBills };
   if (cc.credit_limit_blocked === true || value > available)
     return { ok: false, why: 'limit', limit, available, creditDays, orderValue: value, excess: round2(value - Math.max(0, available)) };
   return { ok: true, limit, available, creditDays, orderValue: value, left: round2(available - value) };
@@ -253,17 +320,22 @@ function roomText(room, t, due = null) {
   if (!room || room.ok) return '';
   if (room.why === 'limit')
     return t(
-      `This order is ${money(room.orderValue)}, and ${money(Math.max(0, room.available))} of the ${money(room.limit)} credit limit is free — it is ${money(room.excess)} more than the credit left. We are sorry we cannot go ahead with it on credit as it is: kindly pay ${due ? 'the due of ' + money(due) + ', or ' : ''}at least ${money(room.excess)}, and it goes ahead at once.`,
-      `Ye order ${money(room.orderValue)} ka hai, aur ${money(room.limit)} ki credit limit mein ${money(Math.max(0, room.available))} khaali hai — credit se ${money(room.excess)} zyada. Maaf kijiye, aise credit pe aage nahi badha sakte: kripya ${due ? money(due) + ' ka due, ya ' : ''}kam se kam ${money(room.excess)} pay kar dijiye, turant aage badha denge.`,
+      `This order is ${money(room.orderValue)}, and ${money(Math.max(0, room.available))} of credit is free — it is ${money(room.excess)} more than the credit left. We are sorry we cannot go ahead with it on credit as it is: kindly pay ${due ? 'the due of ' + money(due) + ', or ' : ''}at least ${money(room.excess)}, and it goes ahead at once.`,
+      `Ye order ${money(room.orderValue)} ka hai, aur credit mein ${money(Math.max(0, room.available))} khaali hai — credit se ${money(room.excess)} zyada. Maaf kijiye, aise credit pe aage nahi badha sakte: kripya ${due ? money(due) + ' ka due, ya ' : ''}kam se kam ${money(room.excess)} pay kar dijiye, turant aage badha denge.`,
+    );
+  if (room.why === 'advance')
+    return t(
+      `Advance-only account${room.noAgent ? ' — no sales agent is mapped on the portal' : ''}: this order needs ${money(room.shortfall)} more advance, so the portal will refuse it${room.noAgent ? ' until the Super Admin maps the agent, even after the due is paid' : ''}.`,
+      `Advance-only account${room.noAgent ? ' — portal pe koi sales agent mapped nahi hai' : ''}: is order ke liye ${money(room.shortfall)} aur advance chahiye, isliye portal ise nahi lega${room.noAgent ? ' jab tak Super Admin agent map na kare, due pay hone ke baad bhi' : ''}.`,
     );
   if (room.why === 'no credit days')
     return t('The account has no credit days, so orders go ahead once the balance is paid.', 'Account pe credit days nahi hain, isliye balance clear hone par order aage jayega.');
   if (room.why === 'credit days')
     return t(
-      `A bill is unpaid past its ${room.creditDays} credit day(s)${room.overdue ? ' (' + money(room.overdue) + ')' : ''}, so new orders go ahead once it is paid.`,
-      `Ek bill ${room.creditDays} credit din se zyada se pending hai${room.overdue ? ' (' + money(room.overdue) + ')' : ''}, isliye wo clear hone par naya order aage jayega.`,
+      `A bill is overdue${room.overdue ? ' (' + money(room.overdue) + ')' : ''}, so new orders go ahead once it is paid.`,
+      `Ek bill overdue hai${room.overdue ? ' (' + money(room.overdue) + ')' : ''}, isliye wo clear hone par naya order aage jayega.`,
     );
   return '';
 }
 
-module.exports = { creditRoom, roomText, dueOf, settled, breakdown, open, forChat, find, save, qr, accountantText, screenshotText, isPaymentShot, readDecision, isAccountant, accountantName, money, requests };
+module.exports = { leftAfter, afterWords, forBuyer, creditRoom, roomText, dueOf, settled, breakdown, open, forChat, find, save, qr, bankPhoto, accountantText, screenshotText, ocrLine, isPaymentShot, readDecision, isAccountant, accountantName, money, requests };

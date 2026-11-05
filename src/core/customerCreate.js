@@ -81,6 +81,33 @@ function forgetLapsed(chatId) {
 const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z][Z][0-9A-Z]$/i;
 const PAN_RE = /^[A-Z]{5}[0-9]{4}[A-Z]$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+// THE EMAIL, CHECKED AS THE PORTAL CHECKS IT (founder, 30 Oct: "add check of
+// email when customer giving the email and bot also suggest the error and how
+// to fix in short" — CARIGARI AUTOMOBILE's "carigariautomobil.@gmail.com",
+// a dot before the @, passed our check and was refused by the portal at the
+// create). -> null when fine, else one short line: what is wrong and the fix.
+const MAIL_TYPOS = { 'gmial.com': 'gmail.com', 'gamil.com': 'gmail.com', 'gmai.com': 'gmail.com', 'gmail.co': 'gmail.com', 'gmail.con': 'gmail.com', 'gnail.com': 'gmail.com', 'gmaill.com': 'gmail.com', 'yahooo.com': 'yahoo.com', 'yaho.com': 'yahoo.com', 'yahoo.co': 'yahoo.com', 'hotmial.com': 'hotmail.com', 'outlok.com': 'outlook.com' };
+function emailProblem(v) {
+  const e = String(v || '').trim();
+  const again = ' Sahi email dobara bhejiye.';
+  if (!e) return 'Email likha nahi.' + again;
+  if (/\s/.test(e)) return 'Email theek nahi — space hai, hata dijiye (jaise: naam@gmail.com).';
+  const at = e.split('@');
+  if (at.length < 2) return 'Email theek nahi — @ nahi hai, jaise: naam@gmail.com.';
+  if (at.length > 2) return 'Email mein @ ek hi baar aata hai.' + again;
+  const [local, domain] = at;
+  if (!local) return '@ se pehle naam chahiye — jaise: naam@gmail.com.';
+  if (/^\.|\.$/.test(local)) return `@ se pehle ya shuru mein dot (.) nahi lag sakta — "${local.replace(/^\.+|\.+$/g, '')}@${domain}" try kijiye.`;
+  if (/\.\./.test(local)) return `Do dot (..) saath nahi hote — "${local.replace(/\.{2,}/g, '.')}@${domain}" try kijiye.`;
+  if (!/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+$/.test(local)) return 'Email ke naam mein sirf letter, number aur . _ - + chalte hain.' + again;
+  if (!domain || !domain.includes('.')) return `@ ke baad domain chahiye, jaise ${local}@gmail.com.`;
+  if (/^\.|\.$|\.\./.test(domain) || /^-|-$/.test(domain)) return `@ ke baad ka hissa theek nahi (${domain}) — jaise gmail.com.`;
+  if (!/^[A-Za-z0-9.-]+$/.test(domain)) return 'Email ke domain mein sirf letter, number aur - chalta hai.' + again;
+  const fix = MAIL_TYPOS[domain.toLowerCase()];
+  if (fix) return `"${domain}" galat lag raha hai — "${local}@${fix}" to nahi?`;
+  if (!/^[A-Za-z]{2,}$/.test(domain.split('.').pop())) return `Email ka ant (${domain.split('.').pop()}) theek nahi — jaise .com ya .in.`;
+  return null;
+}
 const PIN_RE = /^[1-9][0-9]{5}$/;
 
 const SKIP = /^(skip|nahi|nhi|no|na|-|n\/a|none|baad mein|later)$/i;
@@ -256,6 +283,8 @@ const FIELDS = [
   {
     key: 'panNo',
     req: false,
+    // No GST, no PAN question (founder, 24 Oct).
+    when: (form) => form.gstWaived !== true,
     // Asked only if the GSTIN somehow did not supply it. Characters 3-12 of
     // any GSTIN ARE the PAN, by construction, so a verified GSTIN answers
     // this question and the customer never sees it.
@@ -269,7 +298,7 @@ const FIELDS = [
     // an account opened without one has no way to be billed.
     req: true,
     ask: ['Email address?', 'Email address? (invoice isi par jayega)'],
-    check: (v) => (EMAIL_RE.test(v) ? null : 'Email theek nahi lag raha. Dobara bhejiye.'),
+    check: (v) => emailProblem(v) || (EMAIL_RE.test(v) ? null : 'Email theek nahi lag raha. Dobara bhejiye.'),
     clean: (v) => v.trim().toLowerCase(),
   },
   {
@@ -569,7 +598,20 @@ function fieldAt(i) {
 // is being typed from: a sales agent standing at a counter, or a customer
 // who already has an account registering someone they know. The first
 // question then becomes whose number it is.
+// NO NEW CUSTOMER IN A GROUP (founder, 28 Oct: "in group no one can create a
+// new customer"). A group is one customer already; an account is opened in a
+// one-to-one chat with the bot's number.
+const inGroup = (chatId) => /@g\.us|@whapi|@sensibot|~\d+$/.test(String(chatId || ''));
+const GROUP_REFUSAL = (t) =>
+  t(
+    'A new customer account is not opened in a group. Please open it in a one-to-one chat with this number.',
+    'Group mein naya customer account nahi banta. Bot ke number par alag (1:1) chat mein account bana dijiye.',
+  );
 function start(chatId, phone, t, opts) {
+  if (inGroup(chatId)) {
+    store.log('create', `${chatId}: account form refused — a group (${store.normPhone(phone) || 'someone'} asked)`);
+    return GROUP_REFUSAL(typeof t === 'function' ? t : (en) => en);
+  }
   sweep();
   forgetLapsed(chatId); // a fresh form replaces whatever ran out of time here
   const filler = store.normPhone(phone);
@@ -1043,6 +1085,10 @@ async function answer(chatId, m, text, t) {
   }
   form.answers[field.key] = field.clean ? field.clean(said) : said;
 
+  // A FULL ADDRESS ANSWERS CITY, STATE AND PIN (founder, 24 Oct: "when agent
+  // give full shop address then bot take all the data ... dont ask again").
+  if (field.key === 'address') await addressParts(form, said);
+
   // THE GSTIN FILLS THE FORM IN. Five questions answered by one.
   if (field.type === 'gst') return fillFromGst(form, form.answers.gstNo, t);
 
@@ -1053,6 +1099,34 @@ async function answer(chatId, m, text, t) {
     if (taken) return taken;
   }
   return advance(form, t);
+}
+
+// What the address itself says of the city, state and PIN — read by the
+// model, only what is written there, never a guess. Each one found is not
+// asked; whatever it does not say is asked as before.
+async function addressParts(form, text) {
+  const a = form.answers;
+  if (a.city !== undefined && a.state !== undefined && a.pin !== undefined) return;
+  const ai = require('./ai');
+  if (!ai.modelAvailable() && !ai._stubbed()) return;
+  let r = null;
+  try {
+    r = await ai._model(
+      'From an Indian shop address, return ONLY JSON {"city": string|null, "state": string|null, "pin": string|null}. Each value exactly as it is written in the address (a state may be written short, e.g. "UP" -> "Uttar Pradesh"); null when the address does not say it. Never guess a value the address does not contain.',
+      JSON.stringify({ address: String(text || '').slice(0, 500) }),
+      { timeoutMs: 8000 },
+    );
+  } catch (e) {
+    store.log('create', `${form.chatId}: address not read for city/state/PIN — asked instead: ` + String((e && e.message) || e).slice(0, 80));
+    return;
+  }
+  const ok = (v) => typeof v === 'string' && v.trim() && v.trim().length <= 60;
+  const took = [];
+  if (a.city === undefined && r && ok(r.city)) (a.city = r.city.trim()), took.push('city');
+  if (a.state === undefined && r && ok(r.state)) (a.state = r.state.trim()), took.push('state');
+  const pin = r && r.pin != null ? String(r.pin).replace(/\s/g, '') : '';
+  if (a.pin === undefined && PIN_RE.test(pin) && String(text).replace(/\s/g, '').includes(pin)) (a.pin = pin), took.push('PIN');
+  if (took.length) store.log('create', `${form.chatId}: ${took.join(', ')} taken from the address — not asked`);
 }
 
 // How many GSTINs a customer may try before this stops being a typo and
@@ -1095,8 +1169,8 @@ function withoutGst(form, why, t) {
   const who = noGstApprover(form, t);
   const lead =
     why === 'no-gst'
-      ? t(`Noted — no GST. Let us fill the rest of the form; when it is complete it goes to ${who} for approval, marked "no GST".`, `Theek hai — GST nahi hai. Baaki form bhar lete hain; poora hone par ${who} ko approval ke liye jayega, "bina GST" likh ke.`)
-      : t(`That GST number could not be verified, so we carry on without it; the form goes to ${who} for approval, marked "no GST".`, `Ye GST number verify nahi ho paya, isliye bina GST ke aage badhte hain; form ${who} ko approval ke liye jayega, "bina GST" likh ke.`);
+      ? t(`Noted — no GST, so the account is made without it. Let us fill the rest of the form; when it is complete it goes to ${who} for approval.`, `Theek hai — GST nahi hai, account bina GST ke banega. Baaki form bhar lete hain; poora hone par ${who} ko approval ke liye jayega.`)
+      : t(`That GST number could not be verified, so the account is made without GST; once the form is complete it goes to ${who} for approval.`, `Ye GST number verify nahi ho paya, isliye account bina GST ke banega; form poora hone par ${who} ko approval ke liye jayega.`);
   const next = advance(form, t);
   return { ...next, reply: next.reply ? lead + '\n\n' + next.reply : lead };
 }
@@ -1353,9 +1427,15 @@ async function fillFromGst(form, gstin, t) {
   a.name = firm.name;
   a.legalName = firm.legalName;
   a.address = firm.address;
-  a.city = firm.city;
-  a.state = firm.state;
-  a.pin = firm.pin;
+  a.city = firm.city || undefined;
+  a.state = firm.state || undefined;
+  a.pin = firm.pin || undefined;
+  // THE REGISTER LEFT THE STATE OR CITY OUT (founder, 28 Oct: M/S FIVE STAR
+  // ENTERPRISES had neither, and its home branch was then guessed from "RAJ
+  // NAGAR" in a Delhi address). The state is the GSTIN's own state code; the
+  // rest is read from the whole address — the home branch is set from these.
+  if (!a.state) a.state = require('./dataEntryRequests').stateFromGst(a.gstNo) || undefined;
+  if (a.address && (!a.city || !a.state || !a.pin)) await addressParts(form, a.address);
   // Characters 3-12 of a GSTIN ARE the PAN. Reading it off a verified
   // GSTIN is not a guess, and it removes a question.
   const pan = a.gstNo.slice(2, 12).toUpperCase();
@@ -1386,21 +1466,38 @@ async function fillFromGst(form, gstin, t) {
 }
 
 // What the agent sees before the account goes for approval (founder, 16 Oct).
+// ONE LABELLED LINE PER DETAIL (founder, 24 Oct, Dinesh Pal Singh: the
+// packed "Bina gst · 918000929772 / GST — · retailer" lines read as a mess,
+// and the city was written twice — once in his address, once after it).
 function summaryText(form, t) {
   const a = form.answers;
   const money = (v) => 'Rs.' + Number(v || 0).toLocaleString('en-IN');
+  const phone = (v) => {
+    const d = String(v || '').replace(/\D/g, '').slice(-10);
+    return d.length === 10 ? `+91 ${d.slice(0, 5)} ${d.slice(5)}` : String(v || '—');
+  };
+  const has = (whole, part) => Boolean(part) && String(whole || '').toLowerCase().includes(String(part).toLowerCase());
+  const addr = [a.address, has(a.address, a.city) ? null : a.city, has(a.address, a.state) ? null : a.state].filter(Boolean).join(', ') + (a.pin && !has(a.address, a.pin) ? ' ' + a.pin : '');
+  const cap = (v) => (v ? String(v).charAt(0).toUpperCase() + String(v).slice(1) : v);
+  const bank = a.bankDetails ? (typeof a.bankDetails === 'object' ? [a.bankDetails.account, a.bankDetails.ifsc, a.bankDetails.bank].filter(Boolean).join(' · ') : a.bankDetails) : null;
+  const row = (en, hi, v) => (v ? `*${t(en, hi)}:* ${v}` : null);
   const lines = [
-    `${a.name || '?'} · ${a.phone || '?'}`,
-    `GST ${a.gstNo || '—'}${a.businessType ? ' · ' + a.businessType : ''}`,
-    `${a.contactPerson || '—'}${a.contactPhone ? ' (' + a.contactPhone + ')' : ''} · ${a.email || '—'}`,
-    `${a.address || ''}${a.city ? ', ' + a.city : ''}${a.state ? ', ' + a.state : ''}${a.pin ? ' ' + a.pin : ''}`,
-    `photo ${a.shopPhoto || form._photo ? '✅' : '—'} location ${a.lat !== undefined ? '✅' : '—'}`,
-    a.creditLimit ? `Credit ${money(a.creditLimit)} · ${a.collectionDays} din` : null,
-    a.dob ? `DOB ${a.dob}` : null,
-    a.bankDetails ? `Bank: ${typeof a.bankDetails === 'object' ? [a.bankDetails.account, a.bankDetails.ifsc, a.bankDetails.bank].filter(Boolean).join(' · ') : a.bankDetails}` : null,
-    a.remarks && a.remarks !== 'skip' ? `Remarks: ${a.remarks}` : null,
+    row('Firm', 'Firm', a.name || '—'),
+    row('Mobile', 'Mobile', phone(a.phone)),
+    row('GST', 'GST', a.gstNo || t('none (account without GST)', 'nahi hai (bina GST account)')),
+    row('Business type', 'Business type', cap(a.businessType)),
+    row('Contact person', 'Contact person', a.contactPerson ? a.contactPerson + (a.contactPhone ? ' · ' + phone(a.contactPhone) : '') : null),
+    row('Email', 'Email', a.email),
+    row('PAN', 'PAN', a.panNo),
+    row('Address', 'Address', addr),
+    `*${t('Shop photo', 'Shop photo')}:* ${a.shopPhoto || form._photo ? '✅' : '—'}   *${t('Location', 'Location')}:* ${a.lat !== undefined ? '✅' : '—'}`,
+    row('Credit limit', 'Credit limit', a.creditLimit ? money(a.creditLimit) : null),
+    row('Collection days', 'Collection days', a.creditLimit && a.collectionDays ? t(`${a.collectionDays} days`, `${a.collectionDays} din`) : null),
+    row('Owner DOB', 'Owner DOB', a.dob),
+    row('Bank', 'Bank', bank),
+    row('Remarks', 'Remarks', a.remarks && String(a.remarks).trim().toLowerCase() !== 'skip' ? a.remarks : null),
   ].filter(Boolean);
-  return t('📋 All the details:\n', '📋 Sab details:\n') + lines.join('\n') + '\n\n' + t('Send it for approval? (yes / no)', 'Approval ke liye bhej dun? (haan / nahi)');
+  return t('📋 *New customer — all the details*\n\n', '📋 *Naye customer ki details*\n\n') + lines.join('\n') + '\n\n' + t('Send it for approval? (yes / no)', 'Approval ke liye bhej dun? (haan / nahi)');
 }
 
 // Which detail the agent wants to change at the summary, as the form names it.
@@ -1671,6 +1768,7 @@ function summary(form, t) {
       'Already has an account? Swipe-reply to this message with "already hai".',
       'Account pehle se hai? Is message pe swipe karke "already hai" likh dijiye.',
     ),
+    editedText(form),
   ]
     .filter((l) => l !== null)
     .join('\n');
@@ -1753,6 +1851,95 @@ function amend(requestId, patch) {
   req.answers = { ...req.answers, ...(patch || {}) };
   awaiting.set(id, req);
   return req;
+}
+
+// A REQUEST'S DETAILS CHANGED BY THE SUPER ADMIN, before it is approved
+// (founder, 30 Oct: "before customer creation approval get approved I can edit
+// the customer information and then it resends the approval msg ... it shows
+// the edited info, not in bold, at the end"). Identity fields — the mobile,
+// GSTIN and PAN — are not here: they were checked, and a change is a new request.
+const EDITABLE = {
+  name: 'Firm',
+  businessType: 'Business type',
+  contactPerson: 'Contact',
+  contactPhone: 'Contact phone',
+  email: 'Email',
+  address: 'Address',
+  city: 'City',
+  state: 'State',
+  pin: 'PIN',
+  creditLimit: 'Credit limit',
+  collectionDays: 'Collection days',
+  bannerText: 'Board reads',
+  remarks: 'Remarks',
+};
+// -> { fields: [{ key, label, value }], edits: [...] } | null when it is not waiting.
+function editableOf(requestId) {
+  const form = parked(requestId);
+  if (!form || !form.answers || form.answers.kind === 'gst-review') return null;
+  return {
+    id: String(requestId).toUpperCase(),
+    fields: Object.entries(EDITABLE).map(([key, label]) => ({ key, label, value: form.answers[key] == null ? '' : String(form.answers[key]) })),
+    edits: Object.values(form.edits || {}),
+  };
+}
+// changes: { key: newValue }. Each value is checked as the form checks it.
+// -> { ok: true, changed: [{ key, label, from, to }] } | { ok: false, error }.
+function editFields(requestId, changes, by) {
+  const id = String(requestId || '').toUpperCase();
+  const form = parked(id);
+  if (!form || !form.answers) return { ok: false, error: `${id} is not waiting for approval` };
+  const next = {};
+  for (const [key, raw] of Object.entries(changes || {})) {
+    if (!EDITABLE[key]) return { ok: false, error: `${key} cannot be edited here` };
+    let v = String(raw == null ? '' : raw).trim();
+    if (v === String(form.answers[key] == null ? '' : form.answers[key])) continue;
+    const field = FIELDS.find((f) => f.key === key);
+    if (v === '') {
+      if (field && field.req) return { ok: false, error: `${EDITABLE[key]} cannot be empty` };
+      next[key] = undefined;
+      continue;
+    }
+    if (key === 'pin' && !/^\d{6}$/.test(v)) return { ok: false, error: 'PIN must be 6 digits' };
+    if (key === 'contactPhone') {
+      const d = v.replace(/\D/g, '').slice(-10);
+      if (!/^[6-9]\d{9}$/.test(d)) return { ok: false, error: 'Contact phone must be a 10-digit mobile number' };
+      v = '91' + d;
+    }
+    if (key === 'creditLimit' || key === 'collectionDays') {
+      const n = Number(v.replace(/[, ]/g, ''));
+      if (!Number.isFinite(n) || n < 0) return { ok: false, error: `${EDITABLE[key]} must be a number` };
+      next[key] = n;
+      continue;
+    }
+    if (field && field.check) {
+      const problem = field.check(v);
+      if (problem) return { ok: false, error: `${EDITABLE[key]}: ${problem}` };
+    }
+    next[key] = field && field.clean ? field.clean(v) : v;
+  }
+  const changed = [];
+  form.edits = form.edits || {};
+  for (const [key, to] of Object.entries(next)) {
+    const from = form.answers[key];
+    const first = form.edits[key] ? form.edits[key].from : from;
+    changed.push({ key, label: EDITABLE[key], from: from == null ? '' : String(from), to: to == null ? '' : String(to) });
+    if (String(first == null ? '' : first) === String(to == null ? '' : to)) delete form.edits[key];
+    else form.edits[key] = { key, label: EDITABLE[key], from: first == null ? '' : String(first), to: to == null ? '' : String(to), at: new Date().toISOString(), by: by || null };
+    if (to === undefined) delete form.answers[key];
+    else form.answers[key] = to;
+  }
+  if (!changed.length) return { ok: false, error: 'nothing changed' };
+  awaiting.set(id, form);
+  store.log('create', `${id}: edited by ${by || 'the super admin'} — ${changed.map((c) => `${c.label}: "${c.from}" -> "${c.to}"`).join('; ').slice(0, 300)}`);
+  return { ok: true, changed };
+}
+// What was edited, for the end of the approver's message — plain text, not bold.
+function editedText(form) {
+  const e = Object.values((form && form.edits) || {});
+  if (!e.length) return null;
+  const at = new Date(Math.max(...e.map((x) => Date.parse(x.at) || 0))).toLocaleString('en-IN', { timeZone: config.tz || 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true });
+  return ['', `✏️ Edited info (changed on the dashboard, ${at}):`, ...e.map((x) => `${x.label}: ${x.from || '—'} → ${x.to || '—'}`)].join('\n');
 }
 
 function parked(requestId) {
@@ -1847,6 +2034,16 @@ function saysAlreadyExists(text) {
 }
 
 module.exports = {
+  editableOf,
+  editFields,
+  editedText,
+  EDITABLE,
+  emailProblem,
+  inGroup,
+  GROUP_REFUSAL,
+  _summaryText: summaryText,
+  _addressParts: addressParts,
+  _FIELDS: FIELDS,
   amend,
   noteResent,
   unparkOthersFor,

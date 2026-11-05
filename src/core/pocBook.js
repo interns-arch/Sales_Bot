@@ -148,7 +148,10 @@ async function reload() {
 
 // Loaded once before the first use; refreshed every two minutes.
 async function ready() {
-  if (rows && Date.now() - loadedAt < REFRESH_MS) return true;
+  const fresh = Boolean(rows && Date.now() - loadedAt < REFRESH_MS);
+  // Whether this read is from memory or reloads, for the Python port (wa/pyTrace).
+  require('../wa/pyTrace').noteMemory('pocBook.ready', '', { fresh });
+  if (fresh) return true;
   if (!loading) {
     loading = reload()
       .catch((e) => {

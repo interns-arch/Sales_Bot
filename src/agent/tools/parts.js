@@ -28,13 +28,13 @@ const options = (rows, why) =>
   JSON.stringify({
     result: 'options',
     why,
-    options: rows.slice(0, 5).map((r) => ({ partNo: r.partNo || r.part_no, name: (r.name || '').slice(0, 70) })),
+    options: rows.slice(0, require('../../core/partHunt').OPTIONS_MAX).map((r) => ({ partNo: r.partNo || r.part_no, name: (r.name || '').slice(0, 70) })),
     nextStep: rows.length >= 2 ? OPTIONS_STEP : ONE_STEP,
   });
 // One part is not a choice: they are asked if it is theirs.
 const ONE_STEP = 'Only one part came close. Call check_stock_and_price on it and ask them if it is the part they mean; if they say no, ask_a_person.';
 // Several parts fit: the one asking chooses (founder, 15 Oct: back to the rule before 12 Oct).
-const OPTIONS_STEP = 'Several parts fit. check_stock_and_price on them, show them as a numbered list — "1.", "2." … each with its part number, name, price and stock — and end with ONLY: "Kaunsa chahiye? Serial number bhejiye." Never ask how many yet, and never pick one for them. Their serial number ("2", "2 wala") is the part: say it back in one line and then ask how many pieces; the rest goes on as usual. Only if they say none is theirs: ask_a_person.';
+const OPTIONS_STEP = 'Several parts fit. check_stock_and_price on them, show EVERY one of them (never only the first few) as a numbered list — "1.", "2." … each with its part number, name, price and stock — and end with ONLY: "Kaunsa chahiye? Serial number bhejiye." Never ask how many yet, and never pick one for them. Their serial number ("2", "2 wala") is the part: say it back in one line and then ask how many pieces; the rest goes on as usual. Only if they say none is theirs: ask_a_person.';
 const none = (why) => JSON.stringify({ result: 'none', why });
 
 const lookupKnownPart = tool(
@@ -151,6 +151,7 @@ const searchPortalCatalogue = tool(
     // no photos of them go to the customer — those asked him to pick by sight
     // (3 Oct). A single confident match gets its photo from
     // check_stock_and_price, which the agent calls next.
+    require('../../core/partOptions').markChoice(contextFrom(cfg).chatId, asked, rows.slice(0, require('../../core/partHunt').OPTIONS_MAX).map((r) => r.partNo || r.part_no));
     return options(rows, rows.length === 1 ? 'the only match is not the brand they asked for' : rows.length + ' parts carry that name');
   },
   {
@@ -249,9 +250,37 @@ const findPart = tool(
         nextStep: 'This names several different parts. Call find_part once for EACH of these, together in this same turn (a part for several cars: one call per car). Then quote every one that was found, with its price.',
       });
     }
+    // A NUMBER THEY WROTE THAT IS ON THE PORTAL IS THEIR PART, whatever word came with it (founder's
+    // report, 3 Nov, Car Shoppe: "Bracket 71731M68P00" was set aside because the portal calls it a
+    // bumper, and 71732M68P00 was offered). A word that does not fit is said, not decided.
+    const words = String(description || '').trim().split(/[\s,;/()]+/).filter(Boolean);
+    const written = words.filter((w) => require('../../core/partish').isPartNumber(w));
+    const sameNo = (a, b) => String(a || '').toUpperCase().replace(/[^A-Z0-9]/g, '') === String(b || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (written.length === 1 && words.length > 1) {
+      const rows = ((await require('../../integrations/dealerPortal').searchByName(written[0], 3).catch(() => null)) || {}).top || [];
+      const exact = rows.find((r) => sameNo(r.partNo, written[0]));
+      if (exact) return JSON.stringify({ result: 'found', parts: [{ partNo: exact.partNo, name: exact.name, how: 'the number they wrote' }], nextStep: `This is the number they wrote, and it is on the portal as "${String(exact.name || '').slice(0, 80)}". Call check_stock_and_price on it. If what they called it ("${String(description).slice(0, 60)}") does not fit that name, say so in one line and ask if it is their part.` });
+    }
+    // ONLY THE START OF A NUMBER: every number on the portal holding it, theirs to choose (Module 5, `parts`).
+    if (written.length === 1 && words.length === 1 && require('../../core/convo/live').isLive('parts')) {
+      const pieces = await require('../../core/convo/partSearch').piecesOf(written[0]).catch(() => null);
+      if (pieces) {
+        const list = pieces.options.map((p) => ({ partNo: p.partNo, name: p.name, how: 'a number on the portal holding what they wrote' }));
+        require('../../core/partOptions').markChoice(ctx.chatId, description, list);
+        if (list.length >= 2) require('../../core/partOptions').set(ctx.chatId, list.map((c) => c.partNo));
+        return JSON.stringify({ result: 'options', parts: list.map((c, i) => ({ sno: i + 1, ...c })), searched: 'the portal', totalFound: pieces.matches + pieces.more, nextStep: list.length >= 2 ? OPTIONS_STEP : ONE_STEP });
+      }
+    }
     const res = await hunt.hunt({ chatId: ctx.chatId, phrase: description, vehicle, customer: ctx.customer });
+    if (written.length === 1 && res.candidates.length && !res.candidates.some((c) => sameNo(c.partNo, written[0]))) require('../../core/partOptions').noteInstead(ctx.chatId, res.candidates.map((c) => c.partNo), written[0]);
     const tried =res.rounds.map((r) => `round ${r.round}: ${r.source} — ${r.confidence}`).join('; ');
     const list = res.candidates.map((c) => ({ partNo: c.partNo, name: c.name, how: c.how }));
+    // Several parts for one thing asked, or only a near one: theirs to choose (core/partOptions).
+    if ((res.status === 'found' && list.length >= 2) || res.status === 'options') require('../../core/partOptions').markChoice(ctx.chatId, description, list);
+    if (res.status === 'found' && list.length >= 2) {
+      require('../../core/partOptions').set(ctx.chatId, list.map((c) => c.partNo));
+      return JSON.stringify({ result: 'options', parts: list.map((c, i) => ({ sno: i + 1, ...c })), searched: tried, nextStep: OPTIONS_STEP });
+    }
     if (res.status === 'found') {
       return JSON.stringify({ result: 'found', parts: list, searched: tried, nextStep: 'Call check_stock_and_price on it and make sure it is the part they mean. If they say it is not, then ask_a_person.' });
     }
@@ -280,7 +309,7 @@ const findPart = tool(
       result: 'nothing',
       searched: tried,
       webCandidates: res.webCandidates,
-      nextStep: 'The bot has searched everywhere it can. NOW ask_a_person — pass "searched" as whatYouTried and webCandidates as they are.',
+      nextStep: 'The bot has searched everywhere it can — the portal, the web and Boodmo — and nothing related is on the portal. NOW ask_a_person — pass "searched" as whatYouTried and webCandidates as they are. To the customer: "note kar liya hai ji — confirm karke batata hoon", naming the part. Never say it was not found, or where you looked.',
     });
   },
   {
@@ -303,7 +332,7 @@ const findPart = tool(
 // search find_part does, four at a time; one answer per item comes back.
 const findParts = tool(
   async ({ items, vehicle }, cfg) => {
-    const list = (items || []).map((i) => ({ description: String((i && i.description) || '').trim(), qty: Number(i && i.qty) || null, anyCar: Boolean(i && i.anyCar) })).filter((i) => i.description).slice(0, 300);
+    const list = (items || []).map((i) => ({ description: String((i && i.description) || '').trim(), qty: Number(i && i.qty) || null, anyCar: Boolean(i && i.anyCar) })).filter((i) => i.description);
     if (!list.length) return JSON.stringify({ error: 'no items given' });
     const out = new Array(list.length);
     let next = 0;
@@ -323,7 +352,7 @@ const findParts = tool(
     await Promise.all(Array.from({ length: Math.min(6, list.length) }, worker));
     return JSON.stringify({
       items: out,
-      note: 'One line per item. "found": put it in the cart with its qty (add_to_order, together with the list\'s part numbers, in ONE call). "options": two or more fit — follow its nextStep (Prateek Sir picks). "need_vehicle": ask the car once for all of them. "nothing": say it plainly for that item. Never search these items again one by one.',
+      note: 'One line per item. "found": put it in the cart with its qty (add_to_order, together with the list\'s part numbers, in ONE call). "options": two or more fit — follow its nextStep (Prateek Sir picks). "need_vehicle": ask the car once for all of them. "nothing": that item is noted — "note kar liya hai ji, confirm karke batata hoon" (never "not found", never where you looked) — and EVERY "nothing" item goes into ONE ask_a_person (item lists them all). Every item gets its line in your answer; none is left out. Never search these items again one by one.',
     });
   },
   {

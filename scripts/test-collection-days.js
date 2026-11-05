@@ -53,7 +53,7 @@ const CustomerBot = require('../src/bots/customerBot');
   const cfg = { configurable: { bot, chatId: '916204992523@cloud', phone: '916204992523' } };
 
   let r = JSON.parse(await changeCollectionDays.invoke({ accountId: 462, days: 30 }, cfg));
-  check('send:false shows the customer, now and asked — nothing filed', r.preview && r.customer === 'Priyanka Motors' && r.collectionDaysNow === 15 && r.asked === 30 && !collectionDays.open().length, r);
+  check('send:false shows the customer and what was asked, not the days now — nothing filed', r.preview && r.customer === 'Priyanka Motors' && r.collectionDaysNow === undefined && r.asked === 30 && !collectionDays.open().length, r);
   check('more than 30 days is refused', JSON.parse(await changeCollectionDays.invoke({ accountId: 462, days: 45 }, cfg)).error);
   check('the same days as now: nothing to change', JSON.parse(await changeCollectionDays.invoke({ accountId: 462, days: 15 }, cfg)).already);
 
@@ -75,7 +75,7 @@ const CustomerBot = require('../src/bots/customerBot');
   const t = (en) => en;
   await CustomerBot.prototype.decideCollectionDays.call(self, { from: '919773900582', chatId: '919773900582@cloud' }, { yes: true, requestId: id }, async (x) => replies.push(x), t);
   check('his OK writes it to the portal', days === 30 && collectionDays.find(id).status === 'approved', { days, status: collectionDays.find(id).status });
-  check('...and the agent is told it is done', toAgent.some((x) => x.c === '916204992523@cloud' && /30 collection days|ab portal pe 30/.test(x.text)), toAgent);
+  check('...and the agent is told it is done', toAgent.some((x) => x.c === '916204992523@cloud' && /change ho gaya|is done/.test(x.text) && !/\b15\b/.test(x.text)), toAgent);
 
   // Someone else cannot decide.
   days = 15;

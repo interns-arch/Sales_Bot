@@ -135,7 +135,16 @@ function payments(events) {
     const claim = list.find((e) => e.event === 'claimed');
     const settled = list.find((e) => e.event === 'settled');
     const last = list[list.length - 1];
+    // Who decided it in the collection group, what the photo read, and what is
+    // still due after it (founder, 31 Oct).
+    const decided = [...list].reverse().find((e) => e.event === 'approved' || e.event === 'rejected');
+    const read = [...list].reverse().find((e) => e.ocrAmount != null);
     out.push({
+      photoAmount: read ? read.ocrAmount : null,
+      decision: decided ? decided.event : null,
+      decidedBy: decided ? decided.by || null : null,
+      decidedAt: decided ? decided.at : null,
+      dueAfter: decided && decided.dueAfter != null ? decided.dueAfter : null,
       id: list[0].id,
       at: req.at || list[0].at,
       customer: req.customer || last.customer || null,
@@ -225,10 +234,13 @@ function cheques(events) {
     const entered = list.find((e) => e.event === 'PDC entered');
     const punched = list.filter((e) => e.event === 'order punched');
     const kept = list.find((e) => e.event === 'order not punched');
+    const decided = [...list].reverse().find((e) => e.event === 'approved' || e.event === 'rejected');
     let status = 'with accounts';
-    if (punched.length) status = 'order punched';
+    if (decided && decided.event === 'rejected') status = 'rejected';
+    else if (punched.length) status = 'order punched';
     else if (kept) status = 'order kept';
     else if (entered) status = entered.dueAfter != null && entered.dueAfter >= 1 ? 'entered, still due' : (entered.held || []).length ? 'entered, waiting for confirm' : 'entered';
+    else if (decided) status = 'approved, PDC to enter';
     const steps = list.map((e) => ({ at: e.at, step: e.event, who: e.by || null, note: e.event === 'PDC entered' ? [e.amount ? 'Rs.' + Number(e.amount).toLocaleString('en-IN') : null, e.detail, e.dueAfter != null ? 'due after: Rs.' + Number(e.dueAfter).toLocaleString('en-IN') : null].filter(Boolean).join(' · ') : e.detail || null }));
     out.push({
       id: list[0].id,
@@ -238,6 +250,11 @@ function cheques(events) {
       phone: sent.phone || null,
       agent: sent.by || null,
       dueAtSend: sent.due != null ? sent.due : null,
+      photoAmount: sent.ocrAmount != null ? sent.ocrAmount : null,
+      photoNumber: sent.ocrNumber || null,
+      decision: decided ? decided.event : null,
+      decidedBy: decided ? decided.by || null : null,
+      decidedAt: decided ? decided.at : null,
       amount: entered ? entered.amount || null : null,
       cheque: entered ? entered.detail || null : null,
       enteredBy: entered ? entered.by || null : null,
@@ -338,6 +355,36 @@ function enquiries(events, customers = [], orderRows = []) {
   return out.sort((a, b) => String(b.requestedAt).localeCompare(String(a.requestedAt)));
 }
 
+// CASH AGENTS COLLECTED (founder, 2 Nov: "section in dashboard about cash collected by agent:
+// under agent name, cash amount, customer name, date they received"). One row per note; its
+// state is the PAY- request's.
+function cashCollected(events) {
+  const payments = require('./payments');
+  // A note marked as the same cash as another (event "duplicate") is not counted.
+  const twice = new Set(events.filter((e) => e.kind === 'cash' && e.event === 'duplicate').map((e) => e.id));
+  return events
+    .filter((e) => e.kind === 'cash' && e.event === 'collected' && !twice.has(e.id))
+    .map((e) => {
+      const req = payments.find(e.id) || {};
+      const d = req.decided || null;
+      return {
+        id: e.id,
+        at: e.date ? e.date + 'T12:00:00.000Z' : e.at,
+        notedAt: e.at,
+        agent: e.by || null,
+        agentPhone: e.agentPhone || null,
+        customer: e.customer || null,
+        accountId: e.accountId || null,
+        amount: Number(e.amount) || 0,
+        note: e.detail || null,
+        status: d ? (d.yes ? 'approved' : 'rejected') : 'waiting for accounts',
+        decidedBy: d ? d.by : null,
+        decidedAt: d && d.at ? new Date(d.at).toISOString() : null,
+      };
+    })
+    .sort((a, b) => String(b.at).localeCompare(String(a.at)));
+}
+
 function advanceOrders(events) {
   const out = [];
   for (const [, list] of grouped(events.filter((e) => e.kind === 'advance'))) {
@@ -353,12 +400,28 @@ function advanceOrders(events) {
     const answered = list.find((e) => e.event === 'purchase answered');
     const cancelled = list.find((e) => e.event === 'purchase cancelled');
     const failed = [...list].reverse().find((e) => e.event === 'booking failed');
-    const end = booked || declined || noVendor || cancelled || failed || null;
+    // BELOW COST: sent for loss billing approval as its own order "<ORD>-ADV"
+    // (founder, 29 Oct: ORD-1497 showed "waiting for customer" beside "below
+    // cost — ORD-1497-ADV sent for loss billing approval"). Its state is that
+    // order's: waiting for the approval, booked once placed, or rejected.
+    const lossEv = [...list].reverse().find((e) => e.event === 'loss billing');
+    const advId = lossEv ? (String(lossEv.detail || '').match(/ORD-[A-Z0-9]+-ADV/) || [])[0] : null;
+    const advOrder = advId ? (store.orders() || []).find((o) => o.id === advId) : null;
+    const lossState = !lossEv
+      ? null
+      : advOrder && (advOrder.soNumber || advOrder.status === 'confirmed')
+        ? 'booked'
+        : advOrder && advOrder.status === 'rejected'
+          ? 'loss rejected'
+          : 'waiting for loss approval';
+    const end = booked || declined || noVendor || cancelled || (lossState && lossState !== 'waiting for loss approval' ? lossEv : null) || failed || null;
     const status = booked
       ? 'booked'
       : declined
         ? 'declined'
-        : failed
+        : lossState
+          ? lossState
+          : failed
           ? 'refused by portal'
           : noVendor
             ? 'no vendor'
@@ -370,15 +433,23 @@ function advanceOrders(events) {
                   ? 'waiting for purchase'
                   : 'waiting for customer';
     const first = list.find((e) => e.event === 'offered' || e.event === 'asked purchase') || list[0];
+    // THE PORTAL ORDER, for its SO PDF (founder, 30 Oct: "advance order SO pdf also
+    // downloadable like normal order"): read from "advance order 3080, ETA …", or
+    // the -ADV order placed after its loss approval.
+    const portalOrder =
+      (booked && (String(booked.detail || '').match(/advance order\s+(\d+)/i) || [])[1]) ||
+      (lossState === 'booked' && advOrder ? String(advOrder.soNumber || (advOrder.lossPortal && advOrder.lossPortal.lossOrder) || '').split(/[,\s]+/).filter((x) => /^\d+$/.test(x)).join(' / ') : '') ||
+      null;
     out.push({
       id: list[0].id,
+      portalOrder,
       at: first.at || list[0].at,
       decidedAt: end ? end.at : null,
       status,
       customer: last.customer || offered.customer || null,
       offeredBy: first.by || null,
       offer: first.detail || null,
-      result: end ? end.detail || null : answered ? answered.detail || null : null,
+      result: lossState === 'booked' && advOrder ? `booked as order ${advOrder.soNumber || (advOrder.lossPortal && advOrder.lossPortal.lossOrder) || ''} after loss approval`.replace(/\s+/g, ' ') : end ? end.detail || null : answered ? answered.detail || null : null,
     });
   }
   return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
@@ -458,10 +529,81 @@ function reports(events) {
   return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
 }
 
+// Who placed an order, as recorded when it was asked for; the number's role
+// today only when nothing was recorded (7355374975 was a customer's number on
+// 25 Sep and is an agent's now).
+function placedByOf(o, log) {
+  const req = (log || []).find((e) => e.event === 'requested');
+  const agent = req ? (/sales team/i.test(req.by || '') ? String(req.by).replace(/\s*\(sales team\)\s*$/, '') : null) : whoIs(phoneOf(o.chatId));
+  return agent ? (/^Admin /.test(agent) ? agent : agent + ' (agent)') : 'customer';
+}
+
+// LOSS BILLING (founder, 24 Oct: "which customer order goes for loss billing
+// request and by agent and part no. with price and how much loss it get").
+// Every order the loss check stopped, with the parts that sell below cost.
+// The cost is shown: the dashboard is behind the management key, never the
+// sales chat (lossBilling.agentRows keeps it from agents).
+function lossBillingRows(events, archived = []) {
+  const logByOrder = grouped(events.filter((e) => e.kind === 'order'));
+  const live = store.orders();
+  const ids = new Set(live.map((o) => o.id));
+  const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+  const out = [];
+  for (const o of [...live, ...(archived || []).filter((a) => !ids.has(a.id))]) {
+    const d = o.lossDetail;
+    if (!d || !Array.isArray(d.lines) || !d.lines.length) continue;
+    const lp = o.lossPortal || null;
+    const pc = o.portalCustomer || (typeof o.customer === 'object' ? o.customer : null) || {};
+    const placedOrder = (lp && lp.lossOrder) || (o.placed || []).map((p) => p.soNumber).filter(Boolean).join(' / ') || o.soNumber || null;
+    const status = o.lossPortalPlaced
+      ? 'placed — portal saw no loss'
+      : o.portalCancelled
+        ? 'cancelled on portal'
+        : o.status === 'rejected'
+          ? 'rejected'
+          : o.status === 'confirmed' || placedOrder
+            ? 'approved — order placed'
+            : ['lossPortal', 'lossQueued', 'approval'].includes(o.status)
+              ? 'waiting for approval'
+              : 'not placed';
+    const parts = d.lines.map((x) => ({
+      partNo: x.partNo,
+      qty: Number(x.qty) || 1,
+      discount: Number(x.discount) || 0,
+      sell: r2(x.sell),
+      sellEx: r2(x.sellEx),
+      cost: r2(x.cost),
+      lossUnit: r2(x.lossUnit),
+      loss: r2(x.loss),
+      underMarginOnly: !(Number(x.loss) > 0),
+    }));
+    out.push({
+      id: o.id,
+      at: (lp && lp.at ? new Date(lp.at).toISOString() : null) || o.approvalAskedAt || o.confirmedAt || o.createdAt || null,
+      decidedAt: lp && lp.approvedAt ? new Date(lp.approvedAt).toISOString() : o.approvedAt || o.rejectedAt || null,
+      status,
+      customer: pc.name || (typeof o.customer === 'string' && !/@/.test(o.customer) ? o.customer : null),
+      customerId: pc.buyerId || null,
+      placedBy: placedByOf(o, logByOrder.get('order:' + o.id)),
+      via: lp ? 'Dealer Portal' : 'WhatsApp approval',
+      request: (lp && lp.requestNumber) || null,
+      approvedBy: o.approvedBy || null,
+      rejectedBy: o.rejectedBy || null,
+      portalOrder: placedOrder,
+      partRows: parts,
+      lines: parts.map((x) => `${x.partNo} x${x.qty} @ Rs ${x.sell} (cost ${x.cost}) loss ${x.loss}`).join('; '),
+      sellValue: r2(parts.reduce((s, x) => s + x.sell * x.qty, 0)),
+      costValue: r2(parts.reduce((s, x) => s + x.cost * x.qty, 0)),
+      lossTotal: r2(d.total),
+    });
+  }
+  return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+}
+
 function orders(events, archived = []) {
   const logByOrder = grouped(events.filter((e) => e.kind === 'order'));
   const status = (o) =>
-    ({ confirmed: 'placed', approval: 'waiting for approval', lossPortal: 'waiting for approval', lossQueued: 'waiting for approval', awaitingPayment: 'waiting for payment', rejected: 'rejected' })[o.status] || null;
+    ({ confirmed: 'placed', approval: 'waiting for approval', lossPortal: 'waiting for approval', lossQueued: 'waiting for approval', lossFailed: 'not placed — request could not go', awaitingPayment: 'waiting for payment', queued: 'waiting for portal', rejected: 'rejected' })[o.status] || null;
   const out = [];
   // Live orders and the closed ones moved to the archive (core/orderArchive).
   const live = store.orders();
@@ -474,18 +616,8 @@ function orders(events, archived = []) {
     const st = status(o) || (refusedHere ? 'refused by portal' : null);
     if (!st) continue; // drafts and carts nobody confirmed
     const log = logByOrder.get('order:' + o.id) || [];
-    const req = log.find((e) => e.event === 'requested');
     const failed = [...log].reverse().find((e) => e.event === 'failed') || (refusedHere ? { detail: o.punchRefused.why, at: o.punchRefused.at } : null);
     const pc = o.portalCustomer || (typeof o.customer === 'object' ? o.customer : null) || {};
-    const chatPhone = phoneOf(o.chatId);
-    // Who placed it, as recorded when it was asked for; the number's role
-    // today only when nothing was recorded (7355374975 was a customer's
-    // number on 25 Sep and is an agent's now).
-    const agent = req
-      ? /sales team/i.test(req.by || '')
-        ? String(req.by).replace(/\s*\(sales team\)\s*$/, '')
-        : null
-      : whoIs(chatPhone);
     const punched = (o.lines || []).filter((l) => l.source !== 'unidentified' && l.source !== 'unknown' && l.source !== 'unavailable' && (Number(l.available) || 0) > 0);
     const amount = punched.reduce((s, l) => s + (Number(l.rate) || Number(l.mrp) || 0) * Math.min(Number(l.qty) || 0, Number(l.available) || 0), 0);
     out.push({
@@ -496,7 +628,7 @@ function orders(events, archived = []) {
       cancelledAt: o.portalCancelled ? o.portalCancelled.at : null,
       customer: pc.name || (typeof o.customer === 'string' && !/@/.test(o.customer) ? o.customer : null),
       customerId: pc.buyerId || null,
-      placedBy: agent ? (/^Admin /.test(agent) ? agent : agent + ' (agent)') : 'customer',
+      placedBy: placedByOf(o, log),
       // Orders placed before the approval step existed (placing was on).
       approvedBy: o.approvedBy || (st === 'placed' ? 'placed directly (no approval step)' : null),
       rejectedBy: o.rejectedBy || null,
@@ -755,6 +887,45 @@ async function buildLive() {
   return out;
 }
 
+// THE DASHBOARD OPENS AT ONCE (founder, 2 Nov: "make dashboard and console open
+// fast"; 30 Oct: the first read after a restart took over five minutes). The last
+// result is answered straight away, also after a restart (kept on disk), and a
+// fresh one is built behind it when it is over 30 seconds old. Only one build runs.
+const FRESH_MS = 30 * 1000;
+const cacheFile = () => require('path').join(require('../config').dataDir, 'dashboard-cache.json');
+let kept = null; // { text, at }
+let building = null;
+function rebuild() {
+  if (building) return building;
+  building = buildLive()
+    .then((out) => {
+      kept = { text: JSON.stringify(out), at: Date.now() };
+      const fs = require('fs');
+      const tmp = cacheFile() + '.tmp';
+      fs.promises.writeFile(tmp, kept.text).then(() => fs.promises.rename(tmp, cacheFile())).catch(() => null);
+      return kept;
+    })
+    .finally(() => {
+      building = null;
+    });
+  return building;
+}
+async function liveCached() {
+  if (!kept) {
+    const fs = require('fs');
+    try {
+      const st = await fs.promises.stat(cacheFile());
+      kept = { text: await fs.promises.readFile(cacheFile(), 'utf8'), at: st.mtimeMs };
+      JSON.parse(kept.text);
+    } catch (_) {
+      kept = null;
+    }
+  }
+  if (!kept) return rebuild();
+  if (Date.now() - kept.at > FRESH_MS) rebuild().catch((e) => store.log('dashboard', 'refresh failed: ' + String((e && e.message) || e).slice(0, 120)));
+  return kept;
+}
+
 function build(archived = []) {
   const events = approvalLog.between('2000-01-01', '2100-01-01');
   const c = customers(events);
@@ -768,6 +939,7 @@ function build(archived = []) {
   const rp = reports(events);
   const cq = cheques(events);
   const enq = enquiries(events, c, o);
+  const loss = lossBillingRows(events, archived);
   const count = (list, s) => list.filter((x) => x.status === s).length;
   return {
     at: new Date().toISOString(),
@@ -776,7 +948,7 @@ function build(archived = []) {
       orders: {
         total: o.length,
         placed: count(o, 'placed'),
-        waiting: count(o, 'waiting for approval') + count(o, 'waiting for payment'),
+        waiting: count(o, 'waiting for approval') + count(o, 'waiting for payment') + count(o, 'waiting for portal'),
         rejected: count(o, 'rejected'),
         refused: count(o, 'refused by portal'),
         cancelled: count(o, 'cancelled on portal'),
@@ -786,7 +958,7 @@ function build(archived = []) {
       payments: { total: p.length, settled: count(p, 'settled'), open: p.length - count(p, 'settled') },
       creditNotes: { total: cn.length, issued: count(cn, 'issued'), waiting: count(cn, 'waiting for approval') + count(cn, 'approved, waiting for accounts') + count(cn, 'waiting for accounts'), rejected: count(cn, 'rejected') },
       mrp: { total: mrp.length, fixed: count(mrp, 'fixed'), correct: count(mrp, 'already correct'), open: count(mrp, 'open') },
-      advance: { total: adv.length, booked: count(adv, 'booked'), waiting: count(adv, 'waiting for customer') + count(adv, 'waiting for purchase') + count(adv, 'waiting for agent'), declined: count(adv, 'declined'), noVendor: count(adv, 'no vendor'), refused: count(adv, 'refused by portal') },
+      advance: { total: adv.length, booked: count(adv, 'booked'), waiting: count(adv, 'waiting for customer') + count(adv, 'waiting for purchase') + count(adv, 'waiting for agent') + count(adv, 'waiting for loss approval'), declined: count(adv, 'declined'), noVendor: count(adv, 'no vendor'), refused: count(adv, 'refused by portal') },
       experts: { total: ex.length, answered: count(ex, 'answered'), waiting: ex.length - count(ex, 'answered') - count(ex, 'never answered'), unanswered: count(ex, 'never answered') },
       cheques: { total: cq.length, punched: count(cq, 'order punched'), entered: cq.filter((x) => /^entered/.test(x.status) || x.status === 'order kept').length, withAccounts: count(cq, 'with accounts') },
       enquiries: { total: enq.length, noAgent: enq.filter((x) => !x.agentMapped).length, responded: enq.filter((x) => x.response).length, noResponse: enq.filter((x) => !x.response && x.status !== 'closed — converted').length, converted: count(enq, 'closed — converted') },
@@ -796,6 +968,7 @@ function build(archived = []) {
     orders: o,
     discounts: d,
     payments: p,
+    cash: cashCollected(events),
     creditNotes: cn,
     mrp,
     advance: adv,
@@ -803,7 +976,8 @@ function build(archived = []) {
     reports: rp,
     cheques: cq,
     enquiries: enq,
+    loss,
   };
 }
 
-module.exports = { build, buildLive };
+module.exports = { liveCached, build, buildLive };

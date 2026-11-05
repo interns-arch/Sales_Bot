@@ -12,8 +12,12 @@ const HEARD_GROUPS = new Set();
 const config = require('../config');
 const store = require('../store');
 const seen = require('../core/seen');
+const pyMirror = require('./pyMirror');
+const pyTrace = require('./pyTrace');
 // Every outgoing word passes through this: no backend code reaches a person (core/safeText).
 const { clean } = require('../core/safeText');
+// And a customer never reads our people's names: their department (core/teamNames).
+const forReader = (text, to) => require('../core/teamNames').forReader(text, to);
 
 const GRAPH = 'https://graph.facebook.com/v23.0';
 
@@ -148,7 +152,13 @@ class CloudTransport {
   // answers by REPLYING to our question rather than typing "E7 <part>", and the
   // only thing tying that reply to the question is this id.
   async sendText(number, text) {
-    text = clean(text);
+    text = forReader(clean(text), number);
+    // A SensiBot group chat (integrations/sensibot): posted there instead.
+    // A Whapi group chat (integrations/whapi) — before SensiBot, which knows the same group ids.
+    const wag = require('../integrations/whapi').groupOf(number);
+    if (wag) return require('../integrations/whapi').reply(wag, text);
+    const sbg = require('../integrations/sensibot').groupOf(number);
+    if (sbg) return require('../integrations/sensibot').reply(sbg, text);
     const to = store.normPhone(number);
     // WhatsApp refuses a text over 4096 characters; a 30-part analysis is
     // more. It goes as several messages, cut between lines. The id returned is
@@ -188,7 +198,13 @@ class CloudTransport {
   // buttons; four to ten go as a list (one "Choose" button opening the rows).
   // choices: [{ id, title, description? }] — the id comes back as the body.
   async sendChoices(number, text, choices, { button = 'Choose' } = {}) {
-    text = clean(text);
+    text = forReader(clean(text), number);
+    // A SensiBot group chat (integrations/sensibot): posted there instead.
+    // A Whapi group chat (integrations/whapi) — before SensiBot, which knows the same group ids.
+    const wag = require('../integrations/whapi').groupOf(number);
+    if (wag) return require('../integrations/whapi').reply(wag, [text, ...(choices || []).slice(0, 10).map((c, i) => `${i + 1}. ${c.title}`)].join('\n'));
+    const sbg = require('../integrations/sensibot').groupOf(number);
+    if (sbg) return require('../integrations/sensibot').reply(sbg, [text, ...(choices || []).slice(0, 10).map((c, i) => `${i + 1}. ${c.title}`)].join('\n'));
     const to = store.normPhone(number);
     const list = (choices || []).slice(0, 10);
     if (!list.length) return this.sendText(to, text);
@@ -244,8 +260,18 @@ class CloudTransport {
   // message referencing it. A 71-line order does not belong in a chat bubble —
   // the customer sent a spreadsheet and can only check our answer against
   // theirs in the same form.
-  async sendDocument(chatId, buffer, filename, mime, caption) {
-    caption = clean(caption);
+  // opts.replyTo: the message this file answers, a bill under its SO (core/convo/live, `billreply`).
+  async sendDocument(chatId, buffer, filename, mime, caption, opts = {}) {
+    caption = forReader(clean(caption), chatId);
+    const replyTo = (opts && opts.replyTo) || null;
+    // A SensiBot group chat (integrations/sensibot): posted there instead.
+    // A Whapi group chat (integrations/whapi) — before SensiBot, which knows the same group ids.
+    // THE FILE ITSELF, in a Whapi group (founder, 28 Oct: "in group bot send
+    // all the pdf image which he sending … in one o one msg").
+    const wag = require('../integrations/whapi').groupOf(chatId);
+    if (wag) return require('../integrations/whapi').sendFile(wag, buffer, mime, filename, caption, 'document', replyTo ? { quoted: replyTo } : {});
+    const sbg = require('../integrations/sensibot').groupOf(chatId);
+    if (sbg) return require('../integrations/sensibot').reply(sbg, caption || null);
     const to = String(chatId || '').split('@')[0];
     const form = new FormData();
     form.append('messaging_product', 'whatsapp');
@@ -262,13 +288,26 @@ class CloudTransport {
       throw new Error('CloudAPI media upload: ' + ((upData.error && upData.error.message) || 'HTTP ' + up.status));
     }
 
-    await this._post(`${config.cloud.phoneNumberId}/messages`, {
+    const doc = {
       messaging_product: 'whatsapp',
       to,
       type: 'document',
       document: { id: upData.id, filename, ...(caption ? { caption } : {}) },
-    });
+    };
+    let data;
+    try {
+      data = await this._post(`${config.cloud.phoneNumberId}/messages`, replyTo ? { ...doc, context: { message_id: replyTo } } : doc);
+    } catch (e) {
+      // Too old to quote, or gone: the file itself still goes.
+      if (!replyTo) throw e;
+      store.log(this.botKey, `file not sent as a reply, sent plain: ${String((e && e.message) || e).slice(0, 120)}`);
+      data = await this._post(`${config.cloud.phoneNumberId}/messages`, doc);
+    }
     store.log(this.botKey, `send -> ${to} [cloud]: 📄 ${filename} (${buffer.length} bytes)`);
+    // The message id, as sendMedia gives (31 Oct, live: nothing came back, so
+    // core/customerDocs took a delivered bill as refused and sent Rahul Sinha
+    // Mangla Motors' bill every 15 minutes — 29 times).
+    return (data && data.messages && data.messages[0] && data.messages[0].id) || true;
   }
 
   // Send a PICTURE. Same two steps as a document. The helper cannot say what
@@ -286,7 +325,13 @@ class CloudTransport {
   }
 
   async sendMedia(chatId, buffer, mime, caption, kind) {
-    caption = clean(caption);
+    caption = forReader(clean(caption), chatId);
+    // A SensiBot group chat (integrations/sensibot): posted there instead.
+    // A Whapi group chat (integrations/whapi) — before SensiBot, which knows the same group ids.
+    const wag = require('../integrations/whapi').groupOf(chatId);
+    if (wag) return require('../integrations/whapi').sendFile(wag, buffer, mime, null, caption, kind || 'image');
+    const sbg = require('../integrations/sensibot').groupOf(chatId);
+    if (sbg) return require('../integrations/sensibot').reply(sbg, caption || null);
     const to = String(chatId || '').split('@')[0];
     const type = kind || 'image';
     const name = type === 'audio' ? 'voice.ogg' : 'photo.jpg';
@@ -341,7 +386,13 @@ class CloudTransport {
 
   // chatId may be a 1:1 number or a group id — route accordingly.
   async sendToChat(chatId, text) {
-    text = clean(text);
+    text = forReader(clean(text), chatId);
+    // A SensiBot group chat (integrations/sensibot): posted there instead.
+    // A Whapi group chat (integrations/whapi) — before SensiBot, which knows the same group ids.
+    const wag = require('../integrations/whapi').groupOf(chatId);
+    if (wag) return require('../integrations/whapi').reply(wag, text);
+    const sbg = require('../integrations/sensibot').groupOf(chatId);
+    if (sbg) return require('../integrations/sensibot').reply(sbg, text);
     const id = String(chatId || '');
     const groups = require('../core/groups');
     // ...or one a group message came from (GROUPS_ANSWER_ALL answers groups
@@ -361,7 +412,8 @@ class CloudTransport {
       subject: String(subject).slice(0, 100),
       join_approval_mode: joinApprovalMode || 'auto_approve',
     };
-    const people = (participants || []).map((p) => store.normPhone(p)).filter(Boolean);
+    // Whoever must never be in a group is left out here too (config.neverInGroups).
+    const people = (participants || []).map((p) => store.normPhone(p)).filter(Boolean).filter(config.notBarredFromGroups);
     if (people.length) body.participants = people.map((user) => ({ user }));
 
     const data = await this._post(`${config.cloud.phoneNumberId}/groups`, body);
@@ -396,6 +448,24 @@ class CloudTransport {
   }
 
   // template send — business-initiated messages (24h window ke bahar) ke liye
+  // A TEMPLATE WITH A FILE ON TOP (founder, 29 Oct: "send invoice too" — a
+  // customer silent for over 24 hours can be sent only a template, and only a
+  // template with a DOCUMENT header carries a file). The PDF is uploaded as
+  // for sendDocument, then named in the header.
+  async sendDocumentTemplate(number, templateName, langCode, buffer, filename, bodyTexts) {
+    const form = new FormData();
+    form.append('messaging_product', 'whatsapp');
+    form.append('type', 'application/pdf');
+    form.append('file', new Blob([buffer], { type: 'application/pdf' }), filename);
+    const up = await fetch(`${GRAPH}/${config.cloud.phoneNumberId}/media`, { method: 'POST', headers: { Authorization: 'Bearer ' + config.cloud.token }, body: form });
+    const upData = await up.json().catch(() => ({}));
+    if (!up.ok || !upData.id) throw new Error('CloudAPI media upload: ' + ((upData.error && upData.error.message) || 'HTTP ' + up.status));
+    return this.sendTemplate(number, templateName, langCode, [
+      { type: 'header', parameters: [{ type: 'document', document: { id: upData.id, filename } }] },
+      ...(bodyTexts && bodyTexts.length ? [{ type: 'body', parameters: bodyTexts.map((t) => ({ type: 'text', text: String(t).slice(0, 900) })) }] : []),
+    ]);
+  }
+
   async sendTemplate(number, templateName, langCode, components) {
     const to = store.normPhone(number);
     const data = await this._post(`${config.cloud.phoneNumberId}/messages`, {
@@ -451,6 +521,21 @@ class CloudTransport {
     for (const fn of this.handlers) {
       if ((await fn(m)) === true) break;
     }
+  }
+
+  // A message a restart stopped half way: in a chat, they are asked to send it again.
+  async _cutOff(msg) {
+    if (msg.group_id || msg.group || (msg.context && msg.context.group_id)) return;
+    const chatId = store.normPhone(msg.from) + '@cloud';
+    const words = msg.text && msg.text.body ? String(msg.text.body).replace(/\s+/g, ' ').trim().slice(0, 60) : '';
+    const t = require('../core/lang').for(chatId);
+    await this.sendText(
+      chatId,
+      t(
+        `Your message${words ? ` "${words}"` : ''} stopped half way on our side. Please check the last message from us and send it again.`,
+        `Aapka message${words ? ` "${words}"` : ''} hamari taraf beech mein ruk gaya tha. Hamara pichhla message dekh kar kripya dobara bhej dijiye.`,
+      ),
+    );
   }
 
   async handleWebhook(body) {
@@ -517,10 +602,11 @@ class CloudTransport {
           // The same message, twice. Meta retries a webhook it believes was
           // not acknowledged, so this is not a rare case - and a repeat used
           // to double the cart, or punch the order again (core/seen).
-          // Claimed now, recorded as seen only once it has been handled (the
-          // finally below): a restart half way through must not turn the
-          // relay's second offer into a "duplicate".
-          if (!seen.begin(this.botKey, msg.id)) continue;
+          // One a restart cut off is not run again: it may be a "haan" whose work is
+          // half done (core/seen). They are asked to send it again.
+          const claimed = seen.claim(this.botKey, msg.id);
+          if (claimed === 'cut') await this._cutOff(msg).catch(() => {});
+          if (claimed !== 'new') continue;
           try {
             // GROUP DETECTION. The exact field Meta uses for inbound group
             // messages is not documented in what we have, so check every
@@ -610,6 +696,8 @@ class CloudTransport {
             if (!isGroup && /group/i.test(JSON.stringify(msg))) {
               store.log(this.botKey, 'UNRECOGNISED GROUP PAYLOAD (raw): ' + JSON.stringify(msg).slice(0, 700));
             }
+            // A copy for the Python port in shadow; never waited on (wa/pyMirror).
+            pyMirror.inbound(this.botKey, msg, value, m);
             // Voice notes were never downloaded, so there was nothing to
             // pass on to a person — the customer just got "I cannot listen to
             // voice messages". Eleven of those in seventeen days on one chat.
@@ -640,9 +728,12 @@ class CloudTransport {
               }
             }
             store.log(this.botKey, `recv <- ${m.from} [cloud]: ${(m.body || '(' + m.mediaType + ')').slice(0, 100).replace(/\n/g, ' | ')}`);
-            for (const fn of this.handlers) {
-              if ((await fn(m)) === true) break;
-            }
+            // In shadow, the whole run is recorded for the Python port to replay (wa/pyTrace).
+            await pyTrace.run(this.botKey, msg, m, async () => {
+              for (const fn of this.handlers) {
+                if ((await fn(m)) === true) break;
+              }
+            });
           } catch (e) {
             store.log(this.botKey, 'cloud webhook handler error: ' + String((e && e.message) || e).slice(0, 200));
             // NEVER SILENCE (QA review, 7 Oct): the message used to be marked

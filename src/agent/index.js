@@ -53,6 +53,7 @@ const TOOLS = [
   web.identifyPartFromPhoto,
   web.shopifyImage,
   commerce.checkStockAndPrice,
+  commerce.forgetOfferedParts,
   commerce.myDiscounts,
   cart.showCart,
   cart.addToOrder,
@@ -60,6 +61,7 @@ const TOOLS = [
   cart.removeFromOrder,
   cart.confirmOrder,
   cart.paymentDone,
+  cart.sendPaymentQr,
   cart.cancelOrder,
   knowledge.answerBusinessQuestion,
   knowledge.answerGeneralChat,
@@ -198,6 +200,7 @@ function freshOnGreeting(chatId, text) {
     return false;
   }
   sessions.set(chatId, { n: (s.n || 0) + 1, paused: false, at: Date.now() });
+  require('../core/offeredParts').forget(chatId);
   store.log('agent', `${chatId} said hi — fresh conversation (session ${(s.n || 0) + 1})`);
   return true;
 }
@@ -273,6 +276,36 @@ const STAGE_HI = {
   'returned by the customer': 'wapas aaya',
   'waiting to be confirmed': 'confirm hona baaki',
 };
+// A group chat (Whapi, SensiBot, WhatsApp): answers there may take minutes.
+const GROUP_CHAT = (id) => /@whapi|@sensibot|@g\.us/.test(String(id || ''));
+
+// What this turn's tools themselves said to send: the parts or cart text
+// (agent/staff shownByTools), else a formSays / say line. -> text | null.
+function factsReply(messages) {
+  let start = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if ((messages[i].getType ? messages[i].getType() : '') === 'human' && !isRepairNote(messages[i])) {
+      start = i;
+      break;
+    }
+  }
+  const turn = messages.slice(start);
+  const shown = require('./staff').shownByTools(turn);
+  if (shown) return shown;
+  for (let i = turn.length - 1; i >= 0; i--) {
+    const x = turn[i];
+    if ((x.getType ? x.getType() : '') !== 'tool') continue;
+    try {
+      const o = JSON.parse(typeof x.content === 'string' ? x.content : JSON.stringify(x.content || ''));
+      if (o && typeof o.say === 'string' && o.say.trim()) return o.say;
+      if (o && typeof o.formSays === 'string' && o.formSays.trim()) return o.formSays;
+    } catch (_) {
+      /* not JSON: not a line to send */
+    }
+  }
+  return null;
+}
+
 function statusFromFacts(messages, chatId) {
   let facts = null;
   for (let i = messages.length - 1; i >= 0 && !facts; i--) {
@@ -303,7 +336,7 @@ async function handle({ bot, chatId, phone, customer, text, message }) {
   // Their own words, not the notes in front of them.
   freshOnGreeting(chatId, message && typeof message.body === 'string' ? message.body : said);
   // What the bot has been taught (core/learning): the words in this message, the lessons.
-  const learned = await require('../core/learning').promptBlock(said).catch(() => '');
+  const learned = (await require('../core/convo/live').contextBlock(chatId)) + require('../core/convo/live').askPersonRule() + (await require('../core/learning').promptBlock(said).catch(() => ''));
   // A SERIAL NUMBER FROM THE OPTIONS LIST JUST SHOWN (founder, 19 Oct;
   // core/partOptions): read as that part — never as a quantity.
   const own = message && typeof message.body === 'string' ? message.body : said;
@@ -313,7 +346,9 @@ async function handle({ bot, chatId, phone, customer, text, message }) {
     require('../core/partOptions').clear(chatId);
     pickNote = `[Their "${own.trim()}" is the serial number from the options list just shown: part ${picked}. It is NOT a quantity. check_stock_and_price on ${picked}, say it back in one line, and ask how many pieces.]\n`;
   }
-  return await run({ bot, chatId, phone, customer, message }, { messages: [{ role: 'user', content: learned + pickNote + said }] }, 'turn');
+  // IN A GROUP, THE GROUP'S CONVERSATION SO FAR (core/groupContext; founder, 29 Oct).
+  const group = require('../core/groupContext').block(chatId, own);
+  return await run({ bot, chatId, phone, customer, message }, { messages: [{ role: 'user', content: group + learned + pickNote + said }] }, 'turn');
 }
 
 // THE SPECIALIST HAS ANSWERED.
@@ -444,7 +479,7 @@ async function run(who, input, what, opts = {}) {
       reply: null,
       paused: true,
       escalationId: stop.escalationId || null,
-      holding: stop.tellCustomer || null,
+      holding: notedNotMissing(stop.tellCustomer) || null,
     };
   }
 
@@ -469,9 +504,15 @@ async function run(who, input, what, opts = {}) {
     metric('guard:' + bad.kind);
     store.log('agent', `${who.chatId} reply NOT sent — ${bad.log}: "${reply.slice(0, 100)}"`);
     require('./lessons').record(bad.kind, who.chatId, reply, bad.lesson);
-    if (config.agent.repair && !opts.repaired) {
+    // IN A GROUP, CORRECT OVER QUICK (founder, 28 Oct, "Test whapi 2" report:
+    // "send all response very fact full even it take 2-3 min"): up to three
+    // checked rewrites inside a three-minute budget; one, as before, elsewhere.
+    const tries = opts.repairs || 0;
+    const firstAt = opts.firstAt || started;
+    const maxTries = GROUP_CHAT(who.chatId) ? 3 : 1;
+    if (config.agent.repair && tries < maxTries && Date.now() - firstAt < 170000) {
       const note = `${REPAIR_MARK} your last reply was NOT sent to the customer, because ${bad.fix}. Write the reply to them again, correctly — they have not seen the one that was stopped. Do not mention this note.]`;
-      const again = await run(who, { messages: [{ role: 'user', content: note }] }, what + ' (rewrite)', { repaired: true });
+      const again = await run(who, { messages: [{ role: 'user', content: note }] }, what + ' (rewrite)', { repaired: true, repairs: tries + 1, firstAt });
       store.log('agent', `${who.chatId} rewrite after ${bad.kind}: ${again.handled ? (again.paused ? 'paused for the specialist' : 'sent') : 'failed again — fallback answers'}`);
       // AN ORDER STATUS IS ALWAYS ANSWERED (founder, 23 Oct: "bot must reply of
       // order status" — M/S BHAVNA SPARE PARTS' "kab tak aayega maal?" went to
@@ -484,14 +525,33 @@ async function run(who, input, what, opts = {}) {
           return { handled: true, reply: plain, paused: false };
         }
       }
+      // NEVER THE GENERIC LINE WHEN THE TOOLS HAVE THE ANSWER (founder, 28 Oct):
+      // the cart or parts exactly as the tool built them, or the line the tool
+      // said to send — checked facts, nothing added.
+      if (!again.handled && tries === 0) {
+        const own = factsReply(messages);
+        if (own) {
+          store.log('agent', `${who.chatId} answered with the tools' own words after the stopped replies`);
+          return { handled: true, reply: own, paused: false };
+        }
+      }
       return again;
     }
     return { handled: false, reply: null, paused: false };
   }
 
+  // SILENCE, LOOKED AT ONCE MORE (founder, 5 Nov; live, 3 Nov: "we need person to answer, not bot" got
+  // nothing from anyone). Only real words, and the model decides again: no new reading of the words here.
+  if (!opts.silenceChecked && secondLookAtSilence(reply, who)) {
+    store.log('agent', `${who.chatId} chose to send nothing: looking once more`);
+    metric('silence_checked');
+    const again = await run(who, { messages: [{ role: 'user', content: SILENCE_NOTE }] }, what + ' (second look)', { repaired: true, repairs: opts.repairs || 0, firstAt: opts.firstAt || started, silenceChecked: true });
+    return again;
+  }
+
   // "(no reply)": the model decided there is nothing to say — a reaction taken
   // back, a sticker after the deal. Handled, and nothing is sent.
-  if (/^\(?\s*no reply\s*\)?\.?$/i.test(reply)) {
+  if (/^[\s*_~(]*no reply[\s*_~).]*$/i.test(reply)) {
     metric('silent');
     return { handled: true, reply: null, paused: false };
   }
@@ -499,9 +559,21 @@ async function run(who, input, what, opts = {}) {
   return { handled: true, reply: reply || null, paused: false };
 }
 
+const NO_REPLY = /^[\s*_~(]*no reply[\s*_~).]*$/i;
+// Their own words only: not a thanks, not a sticker or a reaction as we describe them, not a follow-up of ours.
+function secondLookAtSilence(reply, who) {
+  if (reply && !NO_REPLY.test(reply)) return false;
+  const m = who && who.message;
+  const said = String((m && typeof m === 'object' ? m.body : m) || '').trim();
+  if (!said || said.startsWith('[')) return false;
+  if (!require('../core/convo/live').isLive('askperson')) return false;
+  return !require('../core/takeover')._ackByList(said);
+}
+
 // The note a rewrite starts with. It is not the customer speaking: the turn
 // it belongs to began with their last real message (see thisTurnStart).
 const REPAIR_MARK = '[Check before sending:';
+const SILENCE_NOTE = `${REPAIR_MARK} you chose to send nothing to this message. If they asked for a person, said nobody is answering, or asked the shop for something you cannot do yourself: call ask_my_agent now, then tell them in one short line that the team has it. If you can answer it yourself with your tools, answer it. A message meant for one of our people by name, talk between their own people, or a plain thanks: reply exactly (no reply).]`;
 const isRepairNote = (m) => (m.getType ? m.getType() : '') === 'human' && textOf(m).startsWith(REPAIR_MARK);
 
 // THE REPLY CHECK. For the customers the model decides for (core/agentic),
@@ -556,6 +628,13 @@ function firstViolation(reply, messages, chatId) {
   // 15 Oct, live, ENDLESS CAR-CREATION: "abhi ke liye portal par MRP hi show
   // ho raha hai" — our systems are never named to a customer (founder: "why
   // you are using word portal").
+  // 31 Oct, Orix group: "hamare portal aur catalogue par nahi mila" — a part
+  // we could not find is noted and confirmed, never "not found there".
+  if (NOT_FOUND_WHERE.test(String(reply || '')))
+    return { kind: 'not_found_where', log: 'it tells a customer where a part was not found', lesson: 'a part not found is noted, never "not found"', fix: 'it tells the customer the part was not found in our portal / catalogue / website. Never say where you looked or that it was not there — say it is noted: "<part> note kar liya hai ji — confirm karke batata hoon"' };
+  // 3 Nov, Kalra Motor group: "kuch parts ke rates cost se thode kam pad rahe hain".
+  if (require('../core/teamNames').COST_TALK.test(String(reply || '')))
+    return { kind: 'cost_talk', log: 'it tells a customer about our cost or the loss', lesson: 'our cost and loss billing are never told to a customer', fix: 'it tells the customer about our cost or loss billing. A customer never hears this — say only that the team is doing a final check and the order number comes here: "hamari team final check kar rahi hai, order number yahin aayega"' };
   if (BACKEND_WORDS.test(String(reply || '')))
     return { kind: 'backend_word', log: 'it names our internal systems to a customer', lesson: 'portal / Odoo / server are never named to a customer', fix: 'it names our internal systems (portal, dealer portal, Odoo, server, backend, API, database). A customer never hears these — say what it means for them instead: "aapke account pe", "hamare stock mein", "MRP rate", "hamari team"' };
   // 1 Oct: "(Request ID: ACQ-84920)" — no such request, no such shape.
@@ -565,6 +644,15 @@ function firstViolation(reply, messages, chatId) {
   return null;
 }
 
+// "hamare portal aur catalogue par nahi mila", "website pe nahi mila".
+const NOT_FOUND_WHERE =
+  /(?:hamare\s+|hamari\s+|our\s+)?(?:(?:dealer\s*)?portal|catalog(?:ue)?|website|system|stock\s*list)(?:\s*(?:aur|ya|and|or|,)\s*(?:(?:dealer\s*)?portal|catalog(?:ue)?|website|system|stock\s*list))*\s*(?:par|pe|pr|me|mein|main|mai|on|in)?\s*(?:bhi\s+)?(?:nahi|nahin|nhi|not)\s*(?:mila|mile|mil\s*raha|hai|found|available)/i;
+// The holding line goes out unchecked (the model is paused), so the words are
+// changed here instead: "X hamare portal pe nahi mila" -> "X note kar liya hai".
+function notedNotMissing(text) {
+  if (!text) return text;
+  return String(text).replace(new RegExp(NOT_FOUND_WHERE.source, 'gi'), 'note kar liya hai');
+}
 const BACKEND_WORDS = /\b(?:dealer\s*)?portal\b|\bodoo\b|\bbackend\b|\bserver\b|\bdatabase\b|\bAPI\b/i;
 
 // "approval ke liye bhej diya", "request Sales Head ke paas chali gayi",
@@ -737,4 +825,4 @@ function textOf(msg) {
 
 const isGreetingOnly = (text) => GREETING_ONLY.test(String(text || ''));
 
-module.exports = { _statusFromFacts: statusFromFacts, handle, resume, followUp, warmUp, enabled, isGreetingOnly, lastFailure: () => lastFailure, noteFailure, noteSuccess: () => { lastFailure = null; }, modelDown, TOOLS, _toolIndex: toolIndex, _threadOf: threadOf, _freshOnGreeting: freshOnGreeting, _markPaused: markPaused, _sessions: sessions, _build: build, _inventedMoney: inventedMoney, _claimsSentForApproval: claimsSentForApproval, _approvalThisTurn: approvalThisTurn, _inventedIds: inventedIds, _claimsAccountPending: claimsAccountPending, _claimsAccountCreated: claimsAccountCreated, _claimsHandoff: claimsHandoff, _claimsOrderPlaced: claimsOrderPlaced, _orderPlacedInContext: orderPlacedInContext, _firstViolation: firstViolation, _checkReply: checkReply, _run: run, REPAIR_MARK, _setAgentForTests: (a) => { agent = a; builtWith = a ? memory.currentCheckpointer() : null; } };
+module.exports = { _secondLookAtSilence: secondLookAtSilence, _statusFromFacts: statusFromFacts, handle, resume, followUp, warmUp, enabled, isGreetingOnly, lastFailure: () => lastFailure, noteFailure, noteSuccess: () => { lastFailure = null; }, modelDown, TOOLS, _toolIndex: toolIndex, _threadOf: threadOf, _freshOnGreeting: freshOnGreeting, _markPaused: markPaused, _sessions: sessions, _build: build, _inventedMoney: inventedMoney, _claimsSentForApproval: claimsSentForApproval, _approvalThisTurn: approvalThisTurn, _inventedIds: inventedIds, _claimsAccountPending: claimsAccountPending, _claimsAccountCreated: claimsAccountCreated, _claimsHandoff: claimsHandoff, _claimsOrderPlaced: claimsOrderPlaced, _orderPlacedInContext: orderPlacedInContext, _firstViolation: firstViolation, _notedNotMissing: notedNotMissing, _checkReply: checkReply, _run: run, REPAIR_MARK, _setAgentForTests: (a) => { agent = a; builtWith = a ? memory.currentCheckpointer() : null; } };

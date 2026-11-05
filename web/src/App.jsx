@@ -1,10 +1,14 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { LayoutDashboard, MessagesSquare, LogOut, Moon, Sun, Monitor, Cpu, ShoppingCart } from 'lucide-react';
 import { cn, store } from '@/lib/utils';
-import Dashboard from '@/pages/Dashboard.jsx';
-import Console from '@/pages/Console.jsx';
-import LlmUsage from '@/pages/LlmUsage.jsx';
+// Each screen's code loads when it opens, and the others right after, while idle.
+const loadDashboard = () => import('@/pages/Dashboard.jsx');
+const loadConsole = () => import('@/pages/Console.jsx');
+const loadLlm = () => import('@/pages/LlmUsage.jsx');
+const Dashboard = lazy(loadDashboard);
+const Console = lazy(loadConsole);
+const LlmUsage = lazy(loadLlm);
 
 // One app, two screens: /dashboard (the team's numbers, key-protected) and the
 // console at / (chats and bot tools, behind the sign-in). The server sends the
@@ -36,13 +40,35 @@ export default function App() {
     addEventListener('popstate', onPop);
     return () => removeEventListener('popstate', onPop);
   }, []);
-  // The console needs the sign-in cookie; the dashboard can open with its key
-  // alone, so moving to the console from it is a full load through the gate.
+  useEffect(() => {
+    const later = window.requestIdleCallback || ((fn) => setTimeout(fn, 1500));
+    later(() => [loadDashboard, loadConsole, loadLlm].forEach((f) => f().catch(() => null)));
+  }, []);
+  // WHO IS SIGNED IN (founder, 2 Nov): the password decides, the page says which.
+  const [role, setRole] = useState(null);
+  useEffect(() => {
+    const read = () => {
+      let key = '';
+      try { key = localStorage.getItem('dashKey') || ''; } catch { /* no storage */ }
+      fetch('/api/me', { credentials: 'same-origin', headers: key ? { 'x-dashboard-key': key } : {} })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => setRole(j ? j.role : null))
+        .catch(() => null);
+    };
+    read();
+    addEventListener('role-changed', read);
+    const t = setInterval(read, 60000);
+    return () => {
+      removeEventListener('role-changed', read);
+      clearInterval(t);
+    };
+  }, []);
+  // A sign-in always leaves the cookie the console needs (a console read without
+  // one goes to /login), so no screen change reloads the page.
   const go = (to) => {
     if (to === 'purchase') return void window.open(PURCHASE_BOT_URL, '_blank', 'noopener');
     if (to === screen) return;
-    if (to === 'console') return void (location.href = '/');
-    history.pushState(null, '', to === 'llm' ? '/dashboard/llm' : '/dashboard');
+    history.pushState(null, '', to === 'llm' ? '/dashboard/llm' : to === 'console' ? '/' : '/dashboard');
     setScreen(to);
   };
   const ThemeIcon = mode === 'dark' ? Moon : mode === 'light' ? Sun : Monitor;
@@ -88,13 +114,18 @@ export default function App() {
             >
               <ThemeIcon className="h-4 w-4" />
             </button>
+            {role ? (
+              <span className={cn('rounded-full px-2.5 py-1 text-xs font-semibold', role === 'super' ? 'bg-wait-bg text-wait' : 'bg-muted text-muted-foreground')}>
+                {role === 'super' ? 'Super Admin' : 'Admin'}
+              </span>
+            ) : null}
             <a href="/logout" title="Sign out" className="grid h-9 w-9 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground">
               <LogOut className="h-4 w-4" />
             </a>
           </div>
         </div>
       </header>
-      <main className="flex-1">{screen === 'dashboard' ? <Dashboard /> : screen === 'llm' ? <LlmUsage /> : <Console />}</main>
+      <main className="flex-1"><Suspense fallback={<div className="p-8 text-center text-sm text-muted-foreground">Opening…</div>}>{screen === 'dashboard' ? <Dashboard /> : screen === 'llm' ? <LlmUsage /> : <Console />}</Suspense></main>
     </div>
   );
 }

@@ -162,4 +162,6 @@ Built, off until named in `CONVERSATION_LIVE`:
 
 - `promises` (`core/convo/promises`): the bot said it would confirm and come back. After 12 minutes with nothing sent, the model looks again with its tools. After 15 more, the team gets an enquiry (9am to 9pm). Our own groups and numbers are left out.
 
+- `optioncard` (`core/optionCard`): when a search finds several parts, the bot sends the numbered list itself, in stock first, each with its MRP, rate and stock. A portal that cannot answer sends nothing here, and the model goes on as before.
+
 `node scripts/replay-decisions.js` runs the decisions over the chat log, with no model and nothing written or sent.

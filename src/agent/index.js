@@ -542,7 +542,9 @@ async function run(who, input, what, opts = {}) {
 
   // SILENCE, LOOKED AT ONCE MORE (founder, 5 Nov; live, 3 Nov: "we need person to answer, not bot" got
   // nothing from anyone). Only real words, and the model decides again: no new reading of the words here.
-  if (!opts.silenceChecked && secondLookAtSilence(reply, who)) {
+  // The bot itself just sent them something this turn (core/optionCard): the silence is right.
+  const alreadySent = messages.some((m) => (m.getType ? m.getType() : '') === 'tool' && String(m.content || '').includes('"optionsAlreadySent":true'));
+  if (!opts.silenceChecked && !alreadySent && secondLookAtSilence(reply, who)) {
     store.log('agent', `${who.chatId} chose to send nothing: looking once more`);
     metric('silence_checked');
     const again = await run(who, { messages: [{ role: 'user', content: SILENCE_NOTE }] }, what + ' (second look)', { repaired: true, repairs: opts.repairs || 0, firstAt: opts.firstAt || started, silenceChecked: true });

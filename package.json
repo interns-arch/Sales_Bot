@@ -41,6 +41,7 @@
     "test:promises": "node scripts/test-promises.js",
     "test:placed-by": "node scripts/test-placed-by.js",
     "test:payment-confirm": "node scripts/test-payment-confirm.js",
+    "test:option-card": "node scripts/test-option-card.js",
     "test:loss-first": "node scripts/test-loss-first.js",
     "test:group-bugs": "node scripts/test-group-bugs.js",
     "test:cart-nudge": "node scripts/test-cart-nudge.js",

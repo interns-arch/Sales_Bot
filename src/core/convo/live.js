@@ -28,6 +28,8 @@
 //   promises the bot said it would confirm and come back: if nothing has gone to them, it looks again, and
 //           then the team is told (core/convo/promises).
 //
+//   optioncard several parts fit: the bot sends the list itself, with stock and MRP (core/optionCard).
+//
 //   remind  a takeover with a customer waiting and nobody replying: the admins are told (core/takeover).
 //
 //   askperson the model chose to send nothing: it looks once more, and a request for a person or an

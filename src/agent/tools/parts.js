@@ -279,6 +279,20 @@ const findPart = tool(
     const list = res.candidates.map((c) => ({ partNo: c.partNo, name: c.name, how: c.how }));
     // Several parts for one thing asked, or only a near one: theirs to choose (core/partOptions).
     if ((res.status === 'found' && list.length >= 2) || res.status === 'options') require('../../core/partOptions').markChoice(ctx.chatId, description, list);
+    // SEVERAL PARTS: THE BOT SENDS THE LIST ITSELF, WITH STOCK AND MRP (core/optionCard, `optioncard`).
+    if ((res.status === 'found' || res.status === 'options') && list.length >= 2) {
+      const staffChat = require('../../core/groupCustomer').isStaffNumber(ctx.phone);
+      const buyer = staffChat ? require('../../core/salesOrder').activeCustomer(ctx.chatId) : ctx.customer;
+      const sent = await require('../../core/optionCard')
+        .send({ bot: cfg && cfg.configurable && cfg.configurable.bot, chatId: ctx.chatId, parts: list, customer: buyer, staff: staffChat, asked: String(description || '').trim().slice(0, 60) })
+        .catch((e) => {
+          store.log('option-card', `${ctx.chatId}: not sent: ${String((e && e.message) || e).slice(0, 100)}`);
+          return null;
+        });
+      if (sent) {
+        return JSON.stringify({ result: 'options', optionsAlreadySent: true, parts: sent.parts, searched: tried, nextStep: 'The list has ALREADY been sent to them by the bot, numbered, with stock and MRP. Do not write it again and do not add to it: reply exactly (no reply). Their serial number ("2", "2 wala") is the part: say it back in one line and then ask how many pieces.' });
+      }
+    }
     if (res.status === 'found' && list.length >= 2) {
       require('../../core/partOptions').set(ctx.chatId, list.map((c) => c.partNo));
       return JSON.stringify({ result: 'options', parts: list.map((c, i) => ({ sno: i + 1, ...c })), searched: tried, nextStep: OPTIONS_STEP });

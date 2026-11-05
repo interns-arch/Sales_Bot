@@ -1,0 +1,86 @@
+'use strict';
+// SEVERAL PARTS FIT: THE LIST ALWAYS SAYS STOCK AND MRP (founder, 5 Nov: "i already told you to tell stock and mrp
+// of duplicate and similar part"; live, Shubham's "cartrend horn": two bare numbers, one with 637 in stock and one
+// with none, and nothing to tell them apart. In 48 hours 48 of 109 staff lists had neither). It was an instruction
+// to the model, which could skip it, so it is built here and sent by the bot. `optioncard` in CONVERSATION_LIVE.
+//
+// In stock first, then none, and the serial numbers follow that order. The full card of core/partCard: number, name,
+// MRP, their rate once a customer is chosen, stock. Our people see the whole count; a customer sees whether it is
+// there. Duplicates are not merged: both show, and stock says which.
+//
+// A portal that cannot answer a line sends nothing here: the model goes on as before, and "no stock" is never said
+// for a part nobody could check. The stock and rate check adds an enquiry row on the portal, as it does for any
+// price the bot reads. The count comes from the plain search, which adds none.
+const store = require('../store');
+
+const on = () => require('./convo/live').isLive('optioncard');
+const stockOf = (l) => (l.source === 'unavailable' ? 0 : Number(l.stockTotal != null ? l.stockTotal : l.available) || 0);
+
+// -> { text, parts: [{ sno, partNo, name, inStock }] }, or null if it cannot say for every one.
+async function build({ parts, customer = null, staff = false, asked = '', t = (en) => en, deps = {} }) {
+  const availability = deps.availability || require('./availability');
+  const portal = deps.portal || require('../integrations/dealerPortal');
+  const partCard = require('./partCard');
+  const wanted = [...new Set((parts || []).map((p) => String((p && p.partNo) || p || '').trim()).filter(Boolean))];
+  if (wanted.length < 2) return null;
+  let lines;
+  try {
+    lines = await availability.resolve(wanted.map((item) => ({ item, qty: 1 })), { ...(customer || {}), packVariants: false });
+  } catch (e) {
+    store.log('option-card', `not built, the portal did not answer: ${String((e && e.message) || e).slice(0, 100)}`);
+    return null;
+  }
+  if (!lines || lines.length !== wanted.length || lines.some((l) => !l || l.source === 'unknown')) return null;
+  const known = lines.filter((l) => l.source !== 'unidentified');
+  if (known.length < 2) return null;
+  // No quantity is said yet: our people are shown the whole count at the home branch, and where else it is.
+  if (staff) {
+    const home = Number((customer && customer.branchId) || require('../config').dealerPortal.sourceBranchDealerId) || null;
+    await Promise.all(
+      known.map(async (l) => {
+        const no = l.partNo || l.item;
+        const res = await portal.searchByName(no, 3).catch(() => null);
+        const row = ((res && res.top) || []).find((r) => String(r.partNo).toUpperCase() === String(no).toUpperCase());
+        if (!row) return;
+        const dealers = row.dealers || [];
+        l.stockTotal = dealers.length ? dealers.filter((d) => Number(d.dealerId) === home).reduce((s, d) => s + (Number(d.qty) || 0), 0) : Number(row.available) || 0;
+        l.otherBranches = dealers.filter((d) => Number(d.dealerId) !== home && Number(d.qty) > 0).map((d) => ({ name: partCard.placeName(d.name), qty: Number(d.qty), tatDays: d.tatDays == null ? null : d.tatDays }));
+        l.qtyMissing = true;
+      }),
+    );
+  }
+  const sorted = known.map((l, i) => ({ l, i })).sort((a, b) => Number(stockOf(b.l) > 0) - Number(stockOf(a.l) > 0) || stockOf(b.l) - stockOf(a.l) || a.i - b.i).map((x) => x.l);
+  const inStock = sorted.filter((l) => stockOf(l) > 0);
+  const none = sorted.filter((l) => stockOf(l) <= 0);
+  const numbered = { staff, numbered: true };
+  let n = 0;
+  const card = (list) => list.map((l) => (sorted.length > partCard.BLOCKS_UP_TO ? partCard.row(l, ++n, t, numbered) : partCard.render([l], t, numbered).replace(/^1\./, `${++n}.`))).join(sorted.length > partCard.BLOCKS_UP_TO ? '\n' : '\n\n');
+  const body = [
+    inStock.length && none.length ? t('✅ *In stock*', '✅ *Stock mein hai*') : null,
+    inStock.length ? card(inStock) : null,
+    inStock.length && none.length ? t('❌ *Not in stock*', '❌ *Stock mein nahi*') : null,
+    none.length ? card(none) : null,
+  ].filter(Boolean);
+  const head = asked ? t(`🔎 *${asked}*: more than one part fits`, `🔎 *${asked}* ke liye ye mile`) : t('🔎 More than one part fits', '🔎 Ek se zyada part mile');
+  const text = [head, ...body, require('./partOptions').ASK(sorted.length)].join('\n\n');
+  return { text, parts: sorted.map((l, i) => ({ sno: i + 1, partNo: l.partNo || l.item, name: partCard.nameOf(l) || null, inStock: stockOf(l) > 0 })) };
+}
+
+// Built, sent, and the serial numbers kept. -> what the model is told, or null: it goes on as before.
+async function send({ bot, chatId, parts, customer = null, staff = false, asked = '', deps = {} }) {
+  if (!on() || !bot || !bot.transport || !chatId) return null;
+  const partOptions = require('./partOptions');
+  const t = deps.t || require('./lang').for(chatId);
+  const built = await build({ parts, customer, staff, asked, t, deps });
+  if (!built) return null;
+  const id = await bot.transport.sendToChat(chatId, built.text);
+  if (!id) return null;
+  if (typeof bot.recordOutgoing === 'function') bot.recordOutgoing(chatId, id, built.text);
+  const numbers = built.parts.map((p) => p.partNo);
+  partOptions.set(chatId, numbers);
+  partOptions.markShown(chatId, numbers);
+  store.log('option-card', `${chatId}: ${built.parts.length} options sent with stock and MRP for "${String(asked).slice(0, 50)}"`);
+  return built;
+}
+
+module.exports = { on, build, send };

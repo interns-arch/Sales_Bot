@@ -183,4 +183,20 @@ function packNumber(text) {
   return base + '5PK';
 }
 
-module.exports = { packNumber, classify, isPartNumber, partNumber, isNameQuery, isQuestion, isVehicle, isCarWord, isMaker, isPositionWord, isFiller, isYear, joined };
+// The same inside a longer line (5 Nov, live, Kalra Motors: "84702M69R00-5PK MIRROR ASSY OUT REAR VIEW LH" was not
+// read as the pack, the portal's search does not take the dash, and another mirror was shown). The first one to
+// three words that make a pack number. It only says what to look up: the portal decides whether it exists.
+function packNumberIn(text) {
+  const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+  for (let i = 0; i < words.length; i++) {
+    // It starts at a word with a digit: "mirror 84702M69R00-5PK" is not one number.
+    if (!/\d/.test(words[i])) continue;
+    for (let n = 1; n <= 3 && i + n <= words.length; n++) {
+      const pack = packNumber(words.slice(i, i + n).join(' '));
+      if (pack) return pack;
+    }
+  }
+  return null;
+}
+
+module.exports = { packNumberIn, packNumber, classify, isPartNumber, partNumber, isNameQuery, isQuestion, isVehicle, isCarWord, isMaker, isPositionWord, isFiller, isYear, joined };

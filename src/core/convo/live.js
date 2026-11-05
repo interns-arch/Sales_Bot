@@ -25,6 +25,9 @@
 //   waiting a customer's message read as for a person: if nobody has answered after the same quiet time
 //           and the model says they are still waiting on the shop, the bot answers it (founder, 5 Nov).
 //
+//   promises the bot said it would confirm and come back: if nothing has gone to them, it looks again, and
+//           then the team is told (core/convo/promises).
+//
 //   remind  a takeover with a customer waiting and nobody replying: the admins are told (core/takeover).
 //
 //   askperson the model chose to send nothing: it looks once more, and a request for a person or an
@@ -378,6 +381,7 @@ function start(bot) {
   timer = setInterval(() => {
     resumeQuiet(bot).catch(failed);
     resumeHeld(bot).catch(failed);
+    require('./promises').tick(bot).catch(failed);
   }, MIN);
   if (timer.unref) timer.unref();
 }

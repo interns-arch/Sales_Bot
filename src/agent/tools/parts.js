@@ -256,9 +256,11 @@ const findPart = tool(
     const words = String(description || '').trim().split(/[\s,;/()]+/).filter(Boolean);
     const written = words.filter((w) => require('../../core/partish').isPartNumber(w));
     const sameNo = (a, b) => String(a || '').toUpperCase().replace(/[^A-Z0-9]/g, '') === String(b || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-    if (written.length === 1 && words.length > 1) {
-      const rows = ((await require('../../integrations/dealerPortal').searchByName(written[0], 3).catch(() => null)) || {}).top || [];
-      const exact = rows.find((r) => sameNo(r.partNo, written[0]));
+    const packed = require('../../core/partish').packNumberIn(description);
+    if ((written.length === 1 && words.length > 1) || (packed && words.length > 1)) {
+      const asNumber = packed || written[0];
+      const rows = ((await require('../../integrations/dealerPortal').searchByName(asNumber, 3).catch(() => null)) || {}).top || [];
+      const exact = rows.find((r) => sameNo(r.partNo, asNumber));
       if (exact) return JSON.stringify({ result: 'found', parts: [{ partNo: exact.partNo, name: exact.name, how: 'the number they wrote' }], nextStep: `This is the number they wrote, and it is on the portal as "${String(exact.name || '').slice(0, 80)}". Call check_stock_and_price on it. If what they called it ("${String(description).slice(0, 60)}") does not fit that name, say so in one line and ask if it is their part.` });
     }
     // ONLY THE START OF A NUMBER: every number on the portal holding it, theirs to choose (Module 5, `parts`).

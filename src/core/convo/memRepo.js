@@ -13,6 +13,7 @@ function create() {
   const orderChecks = [];
   const docLinks = [];
   const decisions = new Map();
+  const promises = [];
   const held = [];
   const lossCases = new Map();
   const lossEvents = [];
@@ -147,6 +148,26 @@ function create() {
     async insertLossEvent(e) {
       if (!lossEvents.some((x) => x.dedupe_key === e.dedupe_key)) lossEvents.push(copy(e));
     },
+    async insertPromise(p) {
+      if (!promises.some((x) => x.msg_key === p.msg_key)) promises.push(copy({ ...p, id: promises.length + 1, attempts: 0, done_at: null, outcome: null }));
+      return p;
+    },
+    async openPromise(chatKey) {
+      const hit = promises.find((x) => x.chat_key === chatKey && x.done_at == null);
+      return hit ? copy(hit) : null;
+    },
+    async promisesDue(now) {
+      return promises.filter((x) => x.done_at == null && x.next_at <= now).map(copy);
+    },
+    async bumpPromise(id, attempts, nextAt) {
+      const p = promises.find((x) => x.id === id);
+      if (p) Object.assign(p, { attempts, next_at: nextAt });
+    },
+    async finishPromise(id, outcome, at) {
+      const p = promises.find((x) => x.id === id);
+      if (p && p.done_at == null) Object.assign(p, { done_at: at, outcome });
+    },
+    _promises: () => promises.map(copy),
     async insertDecision(d) {
       if (!decisions.has(d.msg_key)) decisions.set(d.msg_key, copy({ ...d, bot_spoke_at: null }));
       return d;

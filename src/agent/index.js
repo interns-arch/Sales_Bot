@@ -336,7 +336,7 @@ async function handle({ bot, chatId, phone, customer, text, message }) {
   // Their own words, not the notes in front of them.
   freshOnGreeting(chatId, message && typeof message.body === 'string' ? message.body : said);
   // What the bot has been taught (core/learning): the words in this message, the lessons.
-  const learned = (await require('../core/convo/live').contextBlock(chatId)) + (await require('../core/learning').promptBlock(said).catch(() => ''));
+  const learned = (await require('../core/convo/live').contextBlock(chatId)) + require('../core/convo/live').askPersonRule() + (await require('../core/learning').promptBlock(said).catch(() => ''));
   // A SERIAL NUMBER FROM THE OPTIONS LIST JUST SHOWN (founder, 19 Oct;
   // core/partOptions): read as that part — never as a quantity.
   const own = message && typeof message.body === 'string' ? message.body : said;
@@ -540,6 +540,15 @@ async function run(who, input, what, opts = {}) {
     return { handled: false, reply: null, paused: false };
   }
 
+  // SILENCE, LOOKED AT ONCE MORE (founder, 5 Nov; live, 3 Nov: "we need person to answer, not bot" got
+  // nothing from anyone). Only real words, and the model decides again: no new reading of the words here.
+  if (!opts.silenceChecked && secondLookAtSilence(reply, who)) {
+    store.log('agent', `${who.chatId} chose to send nothing: looking once more`);
+    metric('silence_checked');
+    const again = await run(who, { messages: [{ role: 'user', content: SILENCE_NOTE }] }, what + ' (second look)', { repaired: true, repairs: opts.repairs || 0, firstAt: opts.firstAt || started, silenceChecked: true });
+    return again;
+  }
+
   // "(no reply)": the model decided there is nothing to say — a reaction taken
   // back, a sticker after the deal. Handled, and nothing is sent.
   if (/^[\s*_~(]*no reply[\s*_~).]*$/i.test(reply)) {
@@ -550,9 +559,21 @@ async function run(who, input, what, opts = {}) {
   return { handled: true, reply: reply || null, paused: false };
 }
 
+const NO_REPLY = /^[\s*_~(]*no reply[\s*_~).]*$/i;
+// Their own words only: not a thanks, not a sticker or a reaction as we describe them, not a follow-up of ours.
+function secondLookAtSilence(reply, who) {
+  if (reply && !NO_REPLY.test(reply)) return false;
+  const m = who && who.message;
+  const said = String((m && typeof m === 'object' ? m.body : m) || '').trim();
+  if (!said || said.startsWith('[')) return false;
+  if (!require('../core/convo/live').isLive('askperson')) return false;
+  return !require('../core/takeover')._ackByList(said);
+}
+
 // The note a rewrite starts with. It is not the customer speaking: the turn
 // it belongs to began with their last real message (see thisTurnStart).
 const REPAIR_MARK = '[Check before sending:';
+const SILENCE_NOTE = `${REPAIR_MARK} you chose to send nothing to this message. If they asked for a person, said nobody is answering, or asked the shop for something you cannot do yourself: call ask_my_agent now, then tell them in one short line that the team has it. If you can answer it yourself with your tools, answer it. A message meant for one of our people by name, talk between their own people, or a plain thanks: reply exactly (no reply).]`;
 const isRepairNote = (m) => (m.getType ? m.getType() : '') === 'human' && textOf(m).startsWith(REPAIR_MARK);
 
 // THE REPLY CHECK. For the customers the model decides for (core/agentic),
@@ -804,4 +825,4 @@ function textOf(msg) {
 
 const isGreetingOnly = (text) => GREETING_ONLY.test(String(text || ''));
 
-module.exports = { _statusFromFacts: statusFromFacts, handle, resume, followUp, warmUp, enabled, isGreetingOnly, lastFailure: () => lastFailure, noteFailure, noteSuccess: () => { lastFailure = null; }, modelDown, TOOLS, _toolIndex: toolIndex, _threadOf: threadOf, _freshOnGreeting: freshOnGreeting, _markPaused: markPaused, _sessions: sessions, _build: build, _inventedMoney: inventedMoney, _claimsSentForApproval: claimsSentForApproval, _approvalThisTurn: approvalThisTurn, _inventedIds: inventedIds, _claimsAccountPending: claimsAccountPending, _claimsAccountCreated: claimsAccountCreated, _claimsHandoff: claimsHandoff, _claimsOrderPlaced: claimsOrderPlaced, _orderPlacedInContext: orderPlacedInContext, _firstViolation: firstViolation, _notedNotMissing: notedNotMissing, _checkReply: checkReply, _run: run, REPAIR_MARK, _setAgentForTests: (a) => { agent = a; builtWith = a ? memory.currentCheckpointer() : null; } };
+module.exports = { _secondLookAtSilence: secondLookAtSilence, _statusFromFacts: statusFromFacts, handle, resume, followUp, warmUp, enabled, isGreetingOnly, lastFailure: () => lastFailure, noteFailure, noteSuccess: () => { lastFailure = null; }, modelDown, TOOLS, _toolIndex: toolIndex, _threadOf: threadOf, _freshOnGreeting: freshOnGreeting, _markPaused: markPaused, _sessions: sessions, _build: build, _inventedMoney: inventedMoney, _claimsSentForApproval: claimsSentForApproval, _approvalThisTurn: approvalThisTurn, _inventedIds: inventedIds, _claimsAccountPending: claimsAccountPending, _claimsAccountCreated: claimsAccountCreated, _claimsHandoff: claimsHandoff, _claimsOrderPlaced: claimsOrderPlaced, _orderPlacedInContext: orderPlacedInContext, _firstViolation: firstViolation, _notedNotMissing: notedNotMissing, _checkReply: checkReply, _run: run, REPAIR_MARK, _setAgentForTests: (a) => { agent = a; builtWith = a ? memory.currentCheckpointer() : null; } };

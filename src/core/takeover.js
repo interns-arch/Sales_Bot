@@ -372,10 +372,73 @@ async function tick(bot, now = Date.now()) {
   }
   return n;
 }
+// A TAKEOVER SOMEONE FORGOT (founder, 5 Nov; live: J B Distributors' order lists waited 67 hours). The admins
+// are told who is waiting. Nothing is handed back: that stays a person's choice. `remind` in CONVERSATION_LIVE.
+const REMIND_AFTER_MS = 30 * 60 * 1000;
+const REMIND_EVERY_MS = 6 * 60 * 60 * 1000;
+const nameOfChat = (k) => {
+  try {
+    const c = isGroup(k) ? require('./groupCustomer').get(k) : (require('./customers').known(k) || {});
+    if (c && c.name) return c.name;
+  } catch (_) {
+    /* the number does */
+  }
+  return isGroup(k) ? `group ${String(k).split('@')[0].replace(/\D/g, '').slice(-5)}` : k;
+};
+// Typing on the group's phone clears nothing here, so the chat itself is read: our person spoke after them?
+async function ourPersonSpokeSince(k, at, repo) {
+  try {
+    if (!repo) return false;
+    const engine = require('./convo/engine');
+    const recent = await Promise.race([repo.chatMessages(engine._chatOf(k).chat_key, 30), new Promise((res) => setTimeout(() => res(null), 1500))]);
+    return Boolean(recent && recent.some((x) => x.at > at && (x.dir === 'out' ? x.sender_kind === 'admin' && x.delivery !== 'failed' : x.sender_kind === 'staff' || x.sender_kind === 'admin')));
+  } catch (_) {
+    return false;
+  }
+}
+async function remindForgotten(bot, { now = Date.now(), repo = undefined } = {}) {
+  if (!require('./convo/live').isLive('remind')) return 0;
+  const hour = Number(new Date(now + 5.5 * 60 * 60 * 1000).toISOString().slice(11, 13));
+  if (hour < 9 || hour >= 21) return 0;
+  const r = repo !== undefined ? repo : require('./convo/engine')._repository ? require('./convo/engine')._repository() : null;
+  const due = [];
+  for (const [k, c] of Object.entries(root().chats)) {
+    const pending = (c && c.on && c.pending) || [];
+    if (!pending.length) continue;
+    const newest = pending[pending.length - 1];
+    if (now - pending[0].at < REMIND_AFTER_MS || ackByList(newest.text)) continue;
+    if (c.remindedAt && c.remindedAt >= pending[0].at && now - c.remindedAt < REMIND_EVERY_MS) continue;
+    if (await ourPersonSpokeSince(k, newest.at, r)) continue;
+    due.push({ k, c, pending, newest });
+  }
+  if (!due.length) return 0;
+  const lines = due.map(({ k, c, pending, newest }) => `• ${nameOfChat(k)}: ${pending.length} message${pending.length > 1 ? 's' : ''}, ${Math.max(1, Math.round((now - pending[0].at) / (60 * 60 * 1000)))} ghante se${c.by ? ` (${c.by} ne li hai)` : ''} — "${String(newest.text).slice(0, 60)}"`);
+  const text = ['⏰ Ye chats kisi ne bot se le rakhi hain, aur customer jawab ka wait kar rahe hain:', ...lines, '', 'Jawab de dijiye, ya bot ko wapas de dijiye.'].join('\n');
+  const config = require('../config');
+  let told = 0;
+  for (const n of config.adminNumbers || []) {
+    try {
+      await require('./escalation').ensureWindow(bot.transport, n, 'Bot alert — details follow');
+      await bot.transport.sendText(n, text);
+      told++;
+    } catch (e) {
+      store.log('takeover', `reminder to ${n} failed: ${String((e && e.message) || e).slice(0, 80)}`);
+    }
+  }
+  if (!told) return 0;
+  for (const { c } of due) c.remindedAt = now;
+  store.save();
+  store.log('takeover', `reminded the admins of ${due.length} chat(s) with a customer waiting`);
+  return due.length;
+}
+
 let tickTimer = null;
 function start(bot) {
   if (tickTimer) return;
-  tickTimer = setInterval(() => tick(bot).catch(() => {}), 60 * 1000);
+  tickTimer = setInterval(() => {
+    tick(bot).catch(() => {});
+    remindForgotten(bot).catch((e) => store.log('takeover', `reminder failed: ${String((e && e.message) || e).slice(0, 100)}`));
+  }, 60 * 1000);
   if (tickTimer.unref) tickTimer.unref();
 }
 
@@ -409,4 +472,4 @@ function list() {
     .map(([k]) => ({ chat: k, ...view(k) }));
 }
 
-module.exports = { tick, start, isGroup, key, active, blocks, asAdmin, asCollection, unhold, adminName, holdIncoming, noteOutgoing, set, handBack, isAckOnly, onBoot, view, list, _ackByList: ackByList, _reset: () => (lastIn.clear(), lastOutAt.clear(), media.clear(), (store.load().takeover = {})) };
+module.exports = { remindForgotten, tick, start, isGroup, key, active, blocks, asAdmin, asCollection, unhold, adminName, holdIncoming, noteOutgoing, set, handBack, isAckOnly, onBoot, view, list, _ackByList: ackByList, _reset: () => (lastIn.clear(), lastOutAt.clear(), media.clear(), (store.load().takeover = {})) };

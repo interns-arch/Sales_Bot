@@ -735,13 +735,37 @@ function liveAccounts(rows) {
   return keep;
 }
 
-function buildAnalyzeRequest(lines, ctx) {
+// THE PORTAL WANTS A CUSTOMER NAME ON EVERY STOCK AND PRICE CHECK (live, from 4 Nov 20:54 IST: both calls
+// answered 422 "customer_name is required", every line read as "checking", and no order could be made).
+// The customer's own name; with none (a number with no account, a salesman with no customer chosen) the name
+// of the account being priced against. Read once per account: an account's name need not be asked every line.
+const accountNames = new Map();
+async function nameForCheck(ctx) {
+  const own = ctx && (ctx.name || ctx.customerName || ctx.customer_name);
+  if (own) return String(own);
+  const id = Number((ctx && (ctx.accountId || ctx.buyerId)) || dp.listPriceAccountId) || 0;
+  if (!id) return 'Cartrends';
+  if (accountNames.has(id)) return accountNames.get(id);
+  let name = null;
+  try {
+    const a = await module.exports.account(id);
+    name = a && (a.name || a.customer_name || a.dealer_name);
+  } catch (e) {
+    store.log('portal', `account ${id} name not read: ${String((e && e.message) || e).slice(0, 100)}`);
+  }
+  if (!name) return 'Cartrends';
+  accountNames.set(id, String(name));
+  return String(name);
+}
+
+function buildAnalyzeRequest(lines, ctx, customerName = null) {
   const body = {
     items: lines.map((l) => ({
       part_no: portalPartNo(l.partNo || l.item),
       quantity: Number(l.qty) || 1,
     })),
   };
+  if (customerName) body.customer_name = customerName;
   // Scope availability to the CUSTOMER's own home branch. Verified live:
   // sending source_branch_dealer_id=23 resolves to "BIJWASAN WAREHOUSE".
   const branch = (ctx && ctx.branchId) || dp.sourceBranchDealerId;
@@ -2689,6 +2713,7 @@ module.exports = {
       items: lines.map((l) => ({ part_no: portalPartNo(l.partNo || l.item), quantity: Number(l.qty) || 1 })),
     };
     if (branch) body.source_branch_dealer_id = Number(branch);
+    body.customer_name = await nameForCheck(ctx);
 
     const data = await api('POST', '/PUSH_ORDER/commercial-analyze', body);
     const rows = Array.isArray(data) ? data : (data && (data.items || data.data || data.results)) || [];
@@ -2816,11 +2841,12 @@ module.exports = {
     const out = new Array(lines.length).fill(null);
     const slots = lines.map((line, slot) => ({ slot, line, partNo: portalPartNo(line.partNo || line.item) }));
 
+    const customerName = await nameForCheck(ctx);
     // one call for a set of slots; assigns results, or throws with the list of
     // part numbers the portal refused
     const askFor = async (group) => {
       const batch = group.map((p) => ({ ...p.line, partNo: p.partNo }));
-      const data = await api('POST', dp.analyzePath, buildAnalyzeRequest(batch, ctx));
+      const data = await api('POST', dp.analyzePath, buildAnalyzeRequest(batch, ctx, customerName));
       const resolved = readAnalyzeResponse(data, batch, (ctx && ctx.branchId) || dp.sourceBranchDealerId || null);
       group.forEach((p, k) => {
         out[p.slot] = resolved[k];
@@ -2836,6 +2862,8 @@ module.exports = {
       rejected = invalidPartsFrom(e);
       if (!rejected.length) {
         store.log('portal', 'analyze failed: ' + String(e.message || e).slice(0, 160));
+        // Refused is not down: it will not come right by asking again, and a person must know.
+        if (/HTTP 4\d\d/.test(String(e.message || e))) require('../core/convo/live').portalRefused();
         return lines.map((l) => failed(l, 'unknown'));
       }
     }

@@ -376,6 +376,122 @@ async function main() {
     process.env.CONVERSATION_LIVE = '';
   }
 
+  console.log('\n[8] What nobody took up');
+  {
+    process.env.CONVERSATION_LIVE = 'waiting';
+    const cfgw = require('../src/config');
+    const realHoldW = cfgw.conversationEngine.handoverHoldMin;
+    cfgw.conversationEngine.handoverHoldMin = 30;
+    const repo = memRepo.create();
+    const seen = [];
+    const bot = { handleMessage: async (x) => seen.push(x) };
+    const m = (o = {}) => ({ id: 'W' + Math.random(), from: CUST, chatId: WAG, isGroup: true, whapiGroup: GROUP, profileName: 'Ravi', body: 'Sir maal kab doge', ...o });
+    const put = (x) => repo.insertMessage({ chat_key: 'g:' + GROUP, chat_type: 'group', text: '', kind: 'text', ...x });
+    check('kept', (await live.holdForLater(m({ id: 'W1' }), 'Sir maal kab doge', { repo, now: NOW })) === true);
+    check('a thanks is not kept', (await live.holdForLater(m({ id: 'W2' }), 'ok thanks', { repo, now: NOW })) === false);
+    check('our own person is not kept', await (async () => { const f = gc.isStaffNumber; gc.isStaffNumber = () => true; const r = await live.holdForLater(m({ id: 'W3' }), 'kal bhejenge', { repo, now: NOW }); gc.isStaffNumber = f; return r === false; })());
+    check('a group with no account is not kept', (await live.holdForLater(m({ id: 'W4', chatId: 'wag-120363000000000111@whapi', whapiGroup: '120363000000000111' }), 'rate?', { repo, now: NOW })) === false);
+    check('a failing store: nothing, and no throw', (await live.holdForLater(m({ id: 'W5' }), 'rate?', { repo: { holdMessage: async () => { throw new Error('x'); } }, now: NOW })) === false);
+    const later = NOW + 31 * MIN;
+    check('before the quiet time: nothing', (await live.resumeHeld(bot, { repo, now: NOW + 5 * MIN, ask: async () => true })) === 0 && !seen.length);
+    check('still waiting: the bot answers, past the gate', (await live.resumeHeld(bot, { repo, now: later, ask: async () => true })) === 1 && seen[0]._resumed === true && seen[0].body === 'Sir maal kab doge', seen);
+    const t2 = later + MIN;
+    await live.holdForLater(m({ id: 'W6', body: 'On the way' }), 'On the way', { repo, now: t2 });
+    check('not waiting on us: nothing sent', (await live.resumeHeld(bot, { repo, now: t2 + 31 * MIN, ask: async () => false })) === 0 && seen.length === 1);
+    const t3 = t2 + 40 * MIN;
+    await live.holdForLater(m({ id: 'W7', body: 'Invoices awaited' }), 'Invoices awaited', { repo, now: t3 });
+    check('no word from the model: stays quiet, as the bot read it', (await live.resumeHeld(bot, { repo, now: t3 + 31 * MIN, ask: async () => null })) === 0 && seen.length === 1);
+    const t4 = t3 + 40 * MIN;
+    await live.holdForLater(m({ id: 'W8', body: 'Bill bhejo' }), 'Bill bhejo', { repo, now: t4 });
+    await put({ msg_key: 'st', msg_id: 'ST', dir: 'in', sender_phone: AGENT, sender_kind: 'staff', text: 'bhej rahe hain', at: t4 + MIN });
+    check('our person answered: nothing', (await live.resumeHeld(bot, { repo, now: t4 + 31 * MIN, ask: async () => true })) === 0 && seen.length === 1);
+    const t5 = t4 + 40 * MIN;
+    await live.holdForLater(m({ id: 'W9', body: 'Rate batao' }), 'Rate batao', { repo, now: t5 });
+    await put({ msg_key: 'bo', msg_id: 'BO', dir: 'out', sender_kind: 'bot', text: 'Sunil ji stock hai', at: t5 + MIN });
+    check("the bot speaking to someone else does not close it", (await live.resumeHeld(bot, { repo, now: t5 + 31 * MIN, ask: async () => true })) === 1 && seen.length === 2, seen.length);
+    const t6 = t5 + 40 * MIN;
+    await live.holdForLater(m({ id: 'W10', body: 'Rate batao' }), 'Rate batao', { repo, now: t6 });
+    await put({ msg_key: 'th', msg_id: 'TH', dir: 'in', sender_phone: CUST, sender_kind: 'customer', text: 'Swift bumper', at: t6 + MIN });
+    await put({ msg_key: 'bo2', msg_id: 'BO2', dir: 'out', sender_kind: 'bot', text: 'Swift bumper hai', at: t6 + 2 * MIN });
+    check('the bot answering them since closes it', (await live.resumeHeld(bot, { repo, now: t6 + 31 * MIN, ask: async () => true })) === 0 && seen.length === 2);
+    process.env.CONVERSATION_LIVE = '';
+    check('switched off: nothing kept', (await live.holdForLater(m({ id: 'W11' }), 'rate?', { repo, now: NOW })) === false);
+    check('switched off: nothing resumed', (await live.resumeHeld(bot, { repo, now: t6 + 90 * MIN, ask: async () => true })) === 0);
+    cfgw.conversationEngine.handoverHoldMin = realHoldW;
+    const fakeAi = (out) => ({ modelAvailable: () => true, _stubbed: () => false, _model: async () => out });
+    check('the model says waiting', (await live.stillWaiting('kab', '', fakeAi({ waiting: true }))) === true);
+    check('the model says not', (await live.stillWaiting('yes', '', fakeAi({ waiting: false }))) === false);
+    check('no model: no word', (await live.stillWaiting('kab', '', { modelAvailable: () => false, _stubbed: () => false })) === null);
+    check('a strange answer: no word', (await live.stillWaiting('kab', '', fakeAi({ x: 1 }))) === null);
+  }
+
+  console.log('\n[9] A takeover someone forgot');
+  {
+    const cfgr = require('../src/config');
+    const admins = cfgr.adminNumbers;
+    cfgr.adminNumbers = ['919000096009'];
+    const esc = require('../src/core/escalation');
+    const win = esc.ensureWindow;
+    esc.ensureWindow = async () => true;
+    const sentR = [];
+    const bot = { transport: { sendText: async (n, t) => sentR.push([n, t]) } };
+    const noon = Date.parse('2026-11-05T06:30:00Z');
+    const G2 = 'wag-120363000000000555@whapi';
+    gc.set(G2, { name: 'Forgot Motors', buyerId: 9002, phone: CUST }, null, CUST);
+    takeover.set(G2, true, { by: 'hii' });
+    takeover.holdIncoming({ id: 'P1', from: CUST, chatId: G2, body: 'Door visor creta 12 set' });
+    const state = () => require('../src/store').load().takeover.chats[takeover.key(G2)];
+    const at = state().pending[0].at;
+    const when = (ms) => Math.max(noon, at) + ms;
+    const go = (now, repo = null) => takeover.remindForgotten(bot, { now, repo });
+    check('switched off: nothing', (await go(when(40 * MIN))) === 0 && !sentR.length);
+    process.env.CONVERSATION_LIVE = 'remind';
+    state().pending[0].at = noon - 40 * MIN;
+    check('after 30 minutes the admins are told', (await go(noon)) === 1 && sentR.length === 1, sentR);
+    check('...with the name, how many, and what was said', /Forgot Motors/.test(sentR[0][1]) && /1 message/.test(sentR[0][1]) && /Door visor/.test(sentR[0][1]), sentR[0][1]);
+    check('...and no backend words', !/HTTP|JSON|error|until|pending|http:/i.test(sentR[0][1]), sentR[0][1]);
+    check('not again within 6 hours', (await go(noon + 60 * MIN)) === 0 && sentR.length === 1);
+    check('again after 6 hours', (await go(noon + 361 * MIN)) === 1 && sentR.length === 2);
+    check('not at night', (await go(Date.parse('2026-11-05T17:00:00Z'))) === 0);
+    const r1 = memRepo.create();
+    await r1.insertMessage({ msg_key: 'ph', msg_id: 'PH', chat_key: 'g:120363000000000555', chat_type: 'group', dir: 'out', sender_kind: 'admin', kind: 'text', text: 'Ji sir', at: noon - 10 * MIN });
+    state().remindedAt = null;
+    check('our person typed on the phone: nothing', (await go(noon, r1)) === 0);
+    const c0 = state().pending;
+    state().pending = [{ id: 'P2', at: noon - 40 * MIN, text: 'ok thanks' }];
+    state().remindedAt = null;
+    check('only a thanks: nothing', (await go(noon)) === 0);
+    state().pending = c0;
+    check('still taken over: nothing handed back', takeover.active(G2));
+    cfgr.adminNumbers = [];
+    state().remindedAt = null;
+    check('nobody to tell: not marked as told', (await go(noon)) === 0 && state().remindedAt == null);
+    takeover.set(G2, false, { by: 'test' });
+    cfgr.adminNumbers = admins;
+    esc.ensureWindow = win;
+    process.env.CONVERSATION_LIVE = '';
+  }
+
+  console.log('\n[10] Silence looked at once more');
+  {
+    const a = require('../src/agent');
+    const look = a._secondLookAtSilence;
+    const who = (message) => ({ chatId: WAG, message });
+    check('switched off: no second look', !look('(no reply)', who('we need person to answer, not bot')));
+    check('switched off: no rule for the model', live.askPersonRule() === '');
+    process.env.CONVERSATION_LIVE = 'askperson';
+    check('switched on: the rule names ask_my_agent', /ask_my_agent/.test(live.askPersonRule()));
+    check('real words, silence: a second look', look('(no reply)', who('we need person to answer, not bot')));
+    check('...as the bot really passes them', look('(no reply)', who({ body: 'we need person to answer, not bot' })));
+    check('...a photo with no words: none', !look('(no reply)', who({ body: '', hasMedia: true })));
+    check('real words, an empty reply: a second look', look('', who('Sir maal kab doge')));
+    check('a real reply: none', !look('Haan sir', who('we need person to answer, not bot')));
+    check('a thanks: none', !look('(no reply)', who('ok thanks')));
+    check('a sticker as we describe it: none', !look('(no reply)', who('[Sent a sticker]')));
+    check('a follow-up of ours, no words of theirs: none', !look('(no reply)', { chatId: WAG }));
+    process.env.CONVERSATION_LIVE = '';
+  }
+
   console.log(`\n${failures ? '❌ ' + failures + ' failed' : '✅ all passed'}, ${passes} passed`);
   process.exit(failures ? 1 : 0);
 }

@@ -37,6 +37,7 @@
     "test:handover": "node scripts/test-handover.js",
     "test:live-quiet": "node scripts/test-live-quiet.js",
     "test:live-rest": "node scripts/test-live-rest.js",
+    "test:portal-name": "node scripts/test-portal-name.js",
     "test:loss-first": "node scripts/test-loss-first.js",
     "test:group-bugs": "node scripts/test-group-bugs.js",
     "test:cart-nudge": "node scripts/test-cart-nudge.js",

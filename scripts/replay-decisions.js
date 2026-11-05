@@ -81,7 +81,14 @@ async function main() {
       examples[key].push({ role: d.sender_role, why: d.why, text: m ? String(m.text || '').slice(0, 70) : null, kind: m ? m.kind : null });
     }
   }
-  const out = { days, messages: rows.length, groupsLinkedDecisions: linked.length, allDecisions: decisions.length, byAction, table, examples };
+  // Customers the rules would answer, and the bot did not within ANSWER_MS: to read in the live log.
+  const quiet = linked
+    .filter((d) => ['customer', 'unknown'].includes(d.sender_role) && ['reply', 'search', 'ask', 'escalate'].includes(d.action) && !(d.bot_spoke_at != null && d.bot_spoke_at - d.at <= ANSWER_MS))
+    .map((d) => {
+      const m = texts.get(d.msg_key) || {};
+      return { chat: d.chat_key, at: d.at, action: d.action, who: m.sender_name || null, phone: m.sender_phone || null, kind: m.kind || null, text: String(m.text || '').slice(0, 120), why: d.why };
+    });
+  const out = { quiet, days, messages: rows.length, groupsLinkedDecisions: linked.length, allDecisions: decisions.length, byAction, table, examples };
   console.log(JSON.stringify(out, null, 1));
   process.exit(0);
 }

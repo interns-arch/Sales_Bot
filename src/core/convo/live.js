@@ -22,6 +22,14 @@
 //
 //   billreply Module 9: a bill goes as a reply to its SO in that chat, by order number only.
 //
+//   waiting a customer's message read as for a person: if nobody has answered after the same quiet time
+//           and the model says they are still waiting on the shop, the bot answers it (founder, 5 Nov).
+//
+//   remind  a takeover with a customer waiting and nobody replying: the admins are told (core/takeover).
+//
+//   askperson the model chose to send nothing: it looks once more, and a request for a person or an
+//           unanswered ask goes to the team and is answered (agent/index).
+//
 // EVERY DOUBT LETS THE BOT REPLY: a slow store, an error, no record. Silence is only for what is known:
 // our person replied to this very customer, moments ago. A payment photo still goes on (as in a takeover),
 // and a customer calling the bot or swiping on its message is answered at once.
@@ -161,10 +169,55 @@ async function holdForDecision(m, { repo = null, now = Date.now() } = {}) {
   }
 }
 
-// Nobody answered in the quiet time: the bot does, all of one person's together. A reply since, from
-// anyone of ours, closes it. A taken-over group stays with the person, and is looked at again.
-async function resumeHeld(bot, { repo = null, now = Date.now() } = {}) {
-  if (!isLive('decide')) return 0;
+// READ AS FOR A PERSON (customerBot's own reading, which stands). The bot stays quiet as it does; this only
+// keeps the words, so that nobody taking it up is noticed. Never throws, and changes nothing if it fails.
+async function holdForLater(m, words, { repo = null, now = Date.now() } = {}) {
+  try {
+    const text = String(words || '').trim();
+    if (!isLive('waiting') || !m || m._resumed || !m.id || !text) return false;
+    const group = m.whapiGroup ? String(m.whapiGroup).replace(/\D/g, '') : groupOf(m.chatId);
+    if (!group) return false;
+    const gc = require('../groupCustomer');
+    if (gc.isInternal(m.chatId) || !gc.get(m.chatId) || gc.isStaffNumber(m.from)) return false;
+    if (require('../takeover')._ackByList(text)) return false;
+    const r = repo || defaults().repo;
+    if (!r || !r.holdMessage) return false;
+    return Boolean(await within(r.holdMessage({ msg_id: String(m.id), chat_key: 'g:' + group, group_id: group, phone: String(m.from || ''), name: m.profileName || null, body: text, why: WHY_FOR_PERSON, at: now })));
+  } catch (e) {
+    store.log('convo-live', `not kept: ${String((e && e.message) || e).slice(0, 100)}`);
+    return false;
+  }
+}
+const WHY_FOR_PERSON = 'read as for a person';
+
+// Half an hour on, are they still waiting on the shop? "On the way" and "yes" are not. -> true, false, or
+// null when the model cannot say.
+async function stillWaiting(words, lines, ai = require('../ai')) {
+  if (!ai.modelAvailable() && !ai._stubbed()) return null;
+  try {
+    const r = await ai._model(
+      'A customer of a car-parts shop wrote this in a WhatsApp group, in Hinglish, and nobody from the shop has answered for half an hour. Is the customer waiting for an answer or an action from the shop: a question, a rate, stock, an order, a bill, material, or a complaint? Talk with their own people, "on the way", "yes", an empty nudge with nothing asked before it, is not. Return ONLY JSON {"waiting": true|false}.',
+      JSON.stringify({ customerWrote: String(words).slice(0, 500), groupJustBefore: String(lines || '').slice(0, 800) }),
+      { timeoutMs: 8000 },
+    );
+    return r && typeof r.waiting === 'boolean' ? r.waiting : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+// A REQUEST FOR A PERSON GOES TO THEIR AGENT (founder, 5 Nov; tried on the real model: the prompt's rule of 3 Nov
+// was passed over, "we need person to answer, not bot" got a chatty reply and nobody was asked). Put in front of
+// their words, where the model reads it each turn. A rule for the model, not a reading of their words here.
+const askPersonRule = () => (isLive('askperson') ? '[If this customer asks to speak to a person, says they do not want the bot, or says nobody is answering them: call ask_my_agent now, with what they want if you know it, then tell them in one short line that the team has it and will reply. Do not ask them first what they need.]\n' : '');
+
+const tenOf = (v) => String(v || '').replace(/\D/g, '').slice(-10);
+
+// Nobody answered in the quiet time: the bot does, all of one person's together. Our person speaking since
+// closes it, as does the bot answering a later message of theirs: the bot's reply to someone else does not.
+// A taken-over group stays with the person, and is looked at again.
+async function resumeHeld(bot, { repo = null, now = Date.now(), ask = stillWaiting } = {}) {
+  if (!isLive('decide') && !isLive('waiting')) return 0;
   const r = repo || defaults().repo;
   if (!r || !r.heldWaiting) return 0;
   const takeover = require('../takeover');
@@ -183,7 +236,11 @@ async function resumeHeld(bot, { repo = null, now = Date.now() } = {}) {
       for (const h of list) await r.finishHeld(h.id, outcome, now);
     };
     const recent = await r.chatMessages(first.chat_key, 30);
-    const answered = recent.some((x) => x.at > first.at && (x.dir === 'out' ? x.delivery !== 'failed' : x.sender_kind === 'staff' || x.sender_kind === 'admin'));
+    const since = recent.filter((x) => x.at > first.at);
+    const person = since.some((x) => (x.dir === 'out' ? x.sender_kind === 'admin' && x.delivery !== 'failed' : x.sender_kind === 'staff' || x.sender_kind === 'admin'));
+    const theirLater = since.find((x) => x.dir === 'in' && tenOf(x.sender_phone) === tenOf(first.phone));
+    const botOnIt = Boolean(theirLater) && since.some((x) => x.dir === 'out' && x.sender_kind === 'bot' && x.delivery !== 'failed' && x.at > theirLater.at);
+    const answered = person || botOnIt;
     if (answered) {
       await finish('answered by us');
       continue;
@@ -195,6 +252,14 @@ async function resumeHeld(bot, { repo = null, now = Date.now() } = {}) {
     }
     if (words.every((w) => takeover._ackByList(w))) {
       await finish('only thanks or ok');
+      continue;
+    }
+    const joined = [...new Set(words)].join('\n');
+    const forPerson = list.every((h) => h.why === WHY_FOR_PERSON);
+    const verdict = await ask(joined, recent.slice(-8).map((x) => `${x.sender_name || x.dir}: ${String(x.text || '').slice(0, 80)}`).join(' | '));
+    // No word from the model: a swipe is answered, as it was. What the bot already read as for a person stays so.
+    if (verdict === false || (verdict === null && forPerson)) {
+      await finish('not waiting on us');
       continue;
     }
     await finish('answered by the bot');
@@ -281,6 +346,31 @@ async function billReply(chatId, orderId, { repo = null, parentOf = null } = {})
   }
 }
 
+// THE PORTAL REFUSES THE STOCK AND PRICE CHECK (4 Nov: 14 hours of it, and nobody knew, because each customer
+// only heard "checking"). Not behind a switch: it only tells the admins. Three refusals in 15 minutes, then
+// at most every 6 hours.
+const REFUSED_SPAN_MS = 15 * MIN;
+const REFUSED_EVERY_MS = 6 * 60 * MIN;
+let refusals = [];
+let refusedToldAt = 0;
+async function portalRefused({ now = Date.now(), bot = botRef } = {}) {
+  try {
+    refusals = [...refusals.filter((t) => now - t < REFUSED_SPAN_MS), now];
+    if (refusals.length < 3 || now - refusedToldAt < REFUSED_EVERY_MS || !bot || !bot.transport) return false;
+    refusedToldAt = now;
+    store.log('convo-live', 'the portal keeps refusing stock and price checks: admins told');
+    const text = '⚠️ Dealer Portal stock aur rate check mana kar raha hai. Customers ko rate nahi mil rahe aur order nahi ban rahe. Portal team se abhi check karwa lijiye.';
+    for (const n of config.adminNumbers || []) {
+      await require('../escalation').ensureWindow(bot.transport, n, 'Bot alert — details follow');
+      await bot.transport.sendText(n, text);
+    }
+    return true;
+  } catch (e) {
+    store.log('convo-live', `admins not told of the refusals: ${String((e && e.message) || e).slice(0, 100)}`);
+    return false;
+  }
+}
+
 function start(bot) {
   if (timer) return;
   botRef = bot;
@@ -292,4 +382,4 @@ function start(bot) {
   if (timer.unref) timer.unref();
 }
 
-module.exports = { isLive, liveList, holdForPerson, resumeQuiet, contextBlock, holdForDecision, resumeHeld, checkClaim, billReply, start };
+module.exports = { isLive, liveList, holdForPerson, resumeQuiet, contextBlock, holdForDecision, holdForLater, stillWaiting, askPersonRule, portalRefused, resumeHeld, checkClaim, billReply, start };

@@ -156,4 +156,8 @@ Built, off until named in `CONVERSATION_LIVE`:
 - `parts` (Module 5): options for another car or the other side are dropped (logged as "would be dropped" while off), and the start of a number shows every number holding it. Maruti revisions stay.
 - `billreply` (Module 9): a bill goes as a reply to its SO in that chat, by order number. Refused as a reply, it goes plain. A template cannot be a reply.
 
+- `waiting`: a customer's message read as for a person is kept; after the quiet time, if nobody answered and the model says they still wait on the shop, the bot answers.
+- `remind` (`core/takeover`): a takeover with a customer waiting over 30 minutes and nobody replying: the admins are told, every 6 hours, 9am to 9pm. Nothing is handed back.
+- `askperson` (`agent/index`): the model reads the rule that a request for a person goes to their agent (`ask_my_agent`) each turn, and when it chooses silence on real words it looks once more.
+
 `node scripts/replay-decisions.js` runs the decisions over the chat log, with no model and nothing written or sent.

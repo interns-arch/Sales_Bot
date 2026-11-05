@@ -982,7 +982,11 @@ Order place karun?`);
         const recent = require('../core/groupContext').block(m.chatId, String(words || ''));
         const lastTurn = conversation.turns(m.chatId).slice(-1)[0];
         const justAfterBot = Boolean(lastTurn && lastTurn.role === 'us' && Date.now() - (lastTurn.at || 0) < 10 * 60 * 1000);
-        if ((!m.hasMedia || (isVoiceNote && m._transcript)) && !(await gc.customerForBot(words, lastBot && lastBot.text, recent, { justAfterBot }))) return quiet(`${m.from} talking to a person in the group, not to the bot`, 'customer');
+        // Read as for a person. If nobody takes it up, the bot looks again after the quiet time (core/convo/live, `waiting`).
+        if (!m._resumed && (!m.hasMedia || (isVoiceNote && m._transcript)) && !(await gc.customerForBot(words, lastBot && lastBot.text, recent, { justAfterBot }))) {
+          await require('../core/convo/live').holdForLater(m, words);
+          return quiet(`${m.from} talking to a person in the group, not to the bot`, 'customer');
+        }
       }
     }
     if (m.isGroup && !m.groupId && !this.isOperator(m) && !m.whapiGroup) {

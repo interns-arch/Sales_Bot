@@ -288,7 +288,7 @@ async function submit(bot, order, opts = {}) {
   delete order.lossNoPayload;
   store.save();
   noteShadow('requested', { order, loss, requestNumber });
-  require('./approvalLog').record({ kind: 'order', id: order.id, event: 'requested', by: order.requestedBy || 'bot', customer: pc.name || null, detail: `loss billing — dealer portal approval ${requestNumber || ''}`, amount: loss && loss.total ? Math.round(loss.total) : undefined });
+  require('./approvalLog').record({ kind: 'order', id: order.id, event: 'requested', by: order.requestedBy ? order.requestedBy + ' (sales team)' : 'bot', customer: pc.name || null, detail: `loss billing — dealer portal approval ${requestNumber || ''}`, amount: loss && loss.total ? Math.round(loss.total) : undefined });
   // 3. Prateek Sir is told; the agent hears where it went.
   const lossBilling = require('./lossBilling');
   const lossRows = loss ? lossBilling.lossRows(loss) : rows.map((r) => `• ${r.part_no} × ${r.quantity}`);

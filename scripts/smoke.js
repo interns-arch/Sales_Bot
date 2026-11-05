@@ -9298,7 +9298,10 @@ async function main() {
         await customer.handleMessage(pic93(STAFF93, 'jyoti-cheque'));
         check('a cheque photo there is read, and nobody is asked whose it is', filed93.length === 0 && !/kis customer ka/i.test(customer.transport.outbox.map((x) => x.text || '').join(' ')), customer.transport.outbox.map((x) => x.text).join(' | '));
         await customer.handleMessage(msg93(STAFF93, 'Jyoti Lubricants ( Moti Nagar)'));
-        check('...the name in the next message files it, once, for the collection group', filed93.length === 1 && /Jyoti Lubricants/.test(filed93[0].c.name) && !filed93[0].c.buyerId, JSON.stringify(filed93.map((f) => f.c)));
+        // Founder, 5 Nov: anywhere but a customer's own group or number the bot always asks, and it waits.
+        check('...the name in the next message is asked about, on the photo, and nothing goes', filed93.length === 0 && /kis customer ka|kya ye/i.test(customer.transport.outbox.map((x) => x.text || '').join(' ')), JSON.stringify(filed93.map((f) => f.c)));
+        await customer.handleMessage(msg93(STAFF93, 'Jyoti Lubricants ( Moti Nagar)'));
+        check('...their answer files it, once, for the collection group', filed93.length === 1 && /Jyoti Lubricants/.test(filed93[0].c.name) && !filed93[0].c.buyerId, JSON.stringify(filed93.map((f) => f.c)));
         const DIN93 = '919000009370';
         const res93 = require('../src/core/customers').resolve;
         require('../src/core/customers').resolve = async (p) => (String(p).includes('9000009370') ? { found: true, buyerId: 8456, name: 'Mohsin Quality Motors', phone: DIN93 } : res93(p));
@@ -9308,12 +9311,17 @@ async function main() {
           await customer.handleMessage(pic93(DIN93, 'someone-else-cheque'));
           check('...a sender whose number is also an account: the photo is not filed under that account', !filed93.some((f) => f.c.buyerId === 8456) && gc93.get(chatI) === null, JSON.stringify(filed93.map((f) => f.c)));
           await customer.handleMessage(msg93(DIN93, 'Delta Motors'));
-          // No words at all: it goes by itself, for the collection group to ask the agent.
+          await customer.handleMessage(msg93(DIN93, 'Delta Motors'));
+          // No words at all: it waits a moment for them, and then it is asked about.
+          customer.transport.outbox.length = 0;
           await customer.handleMessage(pic93(STAFF93, 'no-words-cheque'));
           const held93 = require('../src/core/groupPayment').get(require('../src/core/groupPayment').keyOf(chatI, STAFF93));
           check('a photo with no words waits a moment, nothing asked', Boolean(held93) && filed93.length === 2 && !/kis customer ka/i.test(customer.transport.outbox.map((x) => x.text || '').join(' ')));
-          await customer.flushGroupPayment(msg93(STAFF93, ''), async () => true);
-          check('...then goes anyway, marked to connect with the agent', filed93.length === 3 && filed93[2].opts.connectAgent === true && filed93[2].c.buyerId == null, JSON.stringify(filed93[2] && filed93[2].opts));
+          const asked93 = [];
+          await customer.flushGroupPayment(msg93(STAFF93, ''), async (t) => (asked93.push(t), true));
+          check('...then is asked about, and does not go', filed93.length === 2 && /kis customer ka/i.test(asked93.join(' ')), JSON.stringify(asked93));
+          await customer.handleMessage(msg93(STAFF93, 'Some Shop Nobody Knows'));
+          check('...their answer sends it, marked to connect with the agent', filed93.length === 3 && filed93[2].opts.connectAgent === true && filed93[2].c.buyerId == null, JSON.stringify(filed93[2] && filed93[2].opts));
           // What the collection group reads.
           const rd = require('../src/core/payments').screenshotText({ id: 'PAY-X', customer: 'Customer not named', claim: null, buyerId: null }, { sentBy: 'Ashok Kumar (+919217030422)', connectAgent: true });
           check('...the collection group reads the agent, their number, and to connect with them', /Sent by agent: \*Ashok Kumar \(\+919217030422\)\*/.test(rd) && /Agent wrote nothing/.test(rd) && /Customer: not named/.test(rd) && /connect with the agent/.test(rd), rd);
@@ -13844,10 +13852,14 @@ async function main() {
       check('...and the words they wrote go with it', /Sharma Auto/.test(filed178[0].opts.caption) && /collection group ko bhej diya/.test(said178()), said178());
       customer.transport.outbox.length = 0;
       await customer.handleMessage(photo178('ph178b', 'Gupta Motors 178 payment 5000'));
-      check('the name in the caption: sent at once for that account, with no question', filed178.length === 3 && filed178[2].c.buyerId === 1783 && filed178[2].opts.fresh === true && !/Sahi customer hai/.test(said178()) && /Gupta Motors.*collection group ko bhej diya/.test(said178()) && /Due on portal: Rs 1,200/.test(said178()), said178());
+      check('the name in the caption: asked to confirm, on the photo, and nothing goes', filed178.length === 2 && /kya ye \*Gupta Motors/.test(said178()), said178());
+      await customer.handleMessage(mk178('haan'));
+      check('...their yes sends it, for that account', filed178.length === 3 && filed178[2].c.buyerId === 1783 && filed178[2].opts.fresh === true && !/Sahi customer hai/.test(said178()) && /Gupta Motors.*collection group ko bhej diya/.test(said178()) && /Due on portal: Rs 1,200/.test(said178()), said178());
       customer.transport.outbox.length = 0;
       await customer.handleMessage(photo178('ph178b2', 'Nobody Known 178 payment'));
-      check('...a name the portal does not know: the words go anyway', filed178.length === 4 && !filed178[3].c.buyerId && filed178[3].c.name === 'Nobody Known', said178());
+      check('...a name the portal does not know: asked whose, and nothing goes', filed178.length === 3 && /kis customer ka hai/i.test(said178()), said178());
+      await customer.handleMessage(mk178('Nobody Known'));
+      check('...a person saying so: the words go as they wrote them', filed178.length === 4 && !filed178[3].c.buyerId && filed178[3].c.name === 'Nobody Known', said178());
       customer.transport.outbox.length = 0;
       await customer.handleMessage(photo178('ph178b3', 'Gupta Motors 178 payment', Buffer.from('ph178b').toString('base64')));
       check('the same photo twice: sent once, and no reply', filed178.length === 4 && customer.transport.outbox.length === 0, said178());
@@ -13857,7 +13869,9 @@ async function main() {
       take178.set(chat178, true, { by: 'test' });
       customer.transport.outbox.length = 0;
       await customer.transport.injectIncoming(photo178('ph178t', 'Gupta Motors 178 payment'));
-      check('taken over: the payment is still sent, and answered on the photo', filed178.length === 5 && filed178[4].c.buyerId === 1783 && /collection group ko bhej diya/.test(said178()), said178());
+      check('taken over: the payment is still asked about, on the photo, and nothing goes', filed178.length === 4 && /kya ye \*Gupta Motors/.test(said178()), said178());
+      await customer.transport.injectIncoming(mk178('haan'));
+      check('...their yes goes through the takeover, and it is sent', filed178.length === 5 && filed178[4].c.buyerId === 1783 && /collection group ko bhej diya/.test(said178()), said178());
       check('...and it is not left for the handover', !(take178.view(chat178).pending || []).some((p) => /Gupta Motors/.test(p.text || '')), JSON.stringify(take178.view(chat178)).slice(0, 300));
       customer.transport.outbox.length = 0;
       await customer.transport.injectIncoming(mk178('Bot rate batao BP-1001'));

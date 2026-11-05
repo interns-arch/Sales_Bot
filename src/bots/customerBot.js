@@ -617,6 +617,7 @@ class CustomerBot {
           order.status = 'lossCreditHold';
           order.creditBlocked = { at: Date.now(), reasons: [], orderValue: null };
           store.save();
+          require('../core/fyi').creditBlocked(bot.transport, { orderId: order.id, customerName: order.portalCustomer && order.portalCustomer.name, buyerId: order.portalCustomer && order.portalCustomer.buyerId });
           if (order.chatId) await pq.say(bot, item, `${order.id}: loss billing request roka hai — ${String(lp.why || '').replace(/^credit control:\s*/, 'customer ka credit control: ')}. Ye clear hone ke baad order dobara confirm kijiye.`);
           return;
         }
@@ -4001,6 +4002,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     for (const r of creditNotes.recipients(req)) {
       if (await this.sendCreditNoteMsg(req, r.phone, creditNotes.requestText(req, r.role), true, req.hasVoice)) reached++;
     }
+    require('../core/fyi').copy(this.transport, 'Credit note request', creditNotes.requestText(req, 'accounts'), { except: creditNotes.recipients(req).map((r) => r.phone) });
     // The recording is kept only while somebody still has to be sent it.
     if (!(req.pendingMsgs || []).some((x) => x.withVoice)) req.voice = null;
     creditNotes.put(req);
@@ -4316,6 +4318,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     if (!rec.pendingTo.length) rec.photo = null;
     chq.put(rec);
     const names = cg ? 'the collection group' : Object.values(config.payments.accountants || {}).join(', ') || 'accounts';
+    require('../core/fyi').copy(this.transport, 'Cheque', text, { photo });
     store.log(this.key, `${rec.id}: cheque for ${customer.name} sent to ${names} (${sure} surely)`);
     return reply(
       t(
@@ -8072,6 +8075,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       approvalLog.record({ kind: 'payment', id: 'CREDIT-' + order.id, event: 'on credit', by: 'bot', customer: customer.name, detail: `due ${payments.money(due.due)}; order ${payments.money(room.orderValue)}; free ${payments.money(room.available)} of ${payments.money(room.limit)}; left ${payments.money(room.left)}`, amount: room.orderValue });
       return null;
     }
+    if (room) require('../core/fyi').creditBlocked(this.transport, { orderId: order.id, customerName: customer.name, buyerId: customer.buyerId, orderValue: room.orderValue });
     if (room) store.log(this.key, `${order.id}: held on credit — ${room.why}${room.why === 'limit' ? ' (order ' + payments.money(room.orderValue) + ', free ' + payments.money(room.available) + ' of ' + payments.money(room.limit) + ')' : room.why === 'credit days' ? ' (' + payments.money(room.overdue || 0) + ' overdue, ' + (room.overdueBills || 0) + ' bill(s))' : ''}`);
     const custChat = opts.customerPhone ? store.normPhone(opts.customerPhone) + '@cloud' : null;
     if (custChat) {
@@ -8751,6 +8755,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         store.log(this.key, `${req.id}: could not reach accountant ${acc}: ${String((e && e.message) || e).slice(0, 80)}`);
       }
     }
+    require('../core/fyi').copy(this.transport, 'Payment', text, { photo: photos[0] });
     store.log(this.key, `${req.id}: payment screenshot from ${customer.name} (${m.from}) — sent to ${sent} accountant(s)${reminder ? ', after the reminder for ' + reminder.collectDate : ''}`);
     approvalLog.record({ kind: 'payment', id: req.id, event: 'claimed', by: by || 'customer (' + store.normPhone(m.from) + ')', customer: customer.name, detail: 'payment screenshot' + (req.claim ? ': ' + req.claim.slice(0, 100) : ''), amount: req.due });
     return { sent: sent > 0, req };
@@ -9484,6 +9489,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
           orderValue: Math.round(total),
         };
         store.save();
+        require('../core/fyi').creditBlocked(this.transport, { orderId: order.id, customerName: pc.name, buyerId: pc.buyerId, orderValue: Math.round(total) });
         store.log(this.key, `${order.id}: credit control blocks it on the portal (${(order.creditBlocked.reasons || []).join(', ') || 'credit'}) — no loss approval asked; the agent is told`);
         return 0;
       }
@@ -9512,6 +9518,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         await escalation.ensureWindow(this.transport, p, 'Loss billing — details follow', order.id).catch(() => {});
         await this.transport.sendText(p, lossInfo).catch(() => null);
       }
+      require('../core/fyi').copy(this.transport, 'Loss billing', lossInfo);
       if (order.chatId) {
         const at = lang.for(order.chatId);
         const msg = at(
@@ -9568,6 +9575,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     order.approvalAskedAt = new Date().toISOString();
     store.save();
     const sent = await this.toApprovers(text, { ref: order.id, requesterChat: opts.by ? order.chatId : null }, loss ? Object.keys(lossBilling.approvers()) : null);
+    if (loss && sent) require('../core/fyi').copy(this.transport, 'Loss billing', text);
     if (!sent) {
       order.status = was;
       store.save();
@@ -9757,6 +9765,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       // blocked order confirmation" — a credit limit or overdue bills. That
       // is for the Sales Head to clear on the portal, so it is named as such.
       if (/credit control/i.test(full)) {
+        require('../core/fyi').creditBlocked(this.transport, { orderId: order.id, customerName: order.portalCustomer && order.portalCustomer.name, buyerId: order.portalCustomer && order.portalCustomer.buyerId });
         const cc = (full.match(/"credit_control":\s*(\{[\s\S]*?\})\s*\}/) || [])[1] || '';
         const reason = (cc.match(/"(?:reason|message)":\s*"([^"]+)"/) || [])[1] || '';
         return reply(

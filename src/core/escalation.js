@@ -842,6 +842,7 @@ async function create(
       e.wamid = await sender.sendText(to, msg);
     }
     store.log('escalate', `E${id} sent to ${to} for "${item}" (${e.kind})`);
+    require('./fyi').copy(sender, 'Enquiry', [msg, ...e.options.map((o, i) => `${i + 1}. ${o.partNo}${o.name ? ' — ' + String(o.name).split('|')[0].trim() : ''}`)].join('\n'), { photo: e.photo, audio: e.audio, except: [to] });
     track(e, 'asked', { to: store.normPhone(to), detail: e.transcript || e.docName || null });
     persist(); // now with the message id a swipe-reply will quote
 
@@ -1548,6 +1549,7 @@ async function askGroup(customerBot, ids, { who = null, showWho = false } = {}) 
     `*Reply in one message:* number + letter for each — e.g. *1b 2a 3 no* — or the part no. (*2 16510M65L10*). Lines you skip stay open.`;
   await ensureWindow(sender, to);
   const wamid = await sender.sendText(to, text);
+  require('./fyi').copy(sender, 'Enquiry', text.split('\n\n*Reply in one message:*')[0], { except: [to] });
   const g = { ids: es.map((e) => e.id), at: Date.now(), to: store.normPhone(to) };
   if (wamid) groups.set("msg:" + wamid, g);
   groups.set("last:" + store.normPhone(to), g);

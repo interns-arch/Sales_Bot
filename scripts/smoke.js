@@ -5,6 +5,7 @@
 // Hermetic: force SIMULATION + mock portal no matter what the real .env says.
 process.env.CUSTOMER_BOT_NUMBER = '';
 process.env.ENABLE_EXTRA_BOTS = 'false';
+process.env.FYI_NUMBERS = ''; // copies have their own test (scripts/test-fyi.js)
 process.env.CUSTOMER_TRANSPORT = 'linked'; // never the live Cloud API
 process.env.GREETING_NUDGE_SEC = '3'; // 75s live; the suite cannot wait that long
 process.env.CONFIRM_NUDGE_SEC = '5'; // 40s live

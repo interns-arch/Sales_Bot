@@ -423,6 +423,9 @@ const config = {
   // ka intezar, phir customer ko fallback reply. Helper ka jawab PERMANENTLY
   // seekha jaata hai (core/knowledge.js) — wahi sawal dobara nahi poocha jaata.
   escalationNumber: digits(process.env.ESCALATION_NUMBER || '919999492550'),
+  // Copied on enquiries, loss billing, credit notes, payment and cheque photos and credit-control
+  // blocks, for information only (core/fyi; founder, 5 Nov: Anik Sir). "" copies nobody.
+  fyiNumbers: String(process.env.FYI_NUMBERS ?? '919873261929').split(',').map((p) => digits(p)).filter(Boolean),
   // Voice notes go to their OWN person. Nothing else about escalation
   // changes: part questions, documents, rates and everything else still go
   // to escalationNumber exactly as before.

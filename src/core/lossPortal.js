@@ -311,6 +311,7 @@ async function submit(bot, order, opts = {}) {
       store.log('loss', `${order.id}: could not tell ${p}: ${String((e && e.message) || e).slice(0, 80)}`);
     }
   }
+  require('./fyi').copy(bot.transport, 'Loss billing', note);
   start(bot);
   // The parts not in stock are asked about as an advance order, now — not
   // after the approval (founder, 30 Oct; customerBot.askRestOnEta).
@@ -402,6 +403,7 @@ async function toApprovers(bot, order, text) {
       store.log('loss', `${order.id}: could not tell ${p}: ${String((e && e.message) || e).slice(0, 80)}`);
     }
   }
+  require('./fyi').copy(bot.transport, 'Loss billing', text);
 }
 
 async function withdraw(bot, order, by) {
@@ -579,7 +581,9 @@ async function poll(bot) {
               store.save();
               const why = require('./portalWhy').plainWhy(e).en;
               const lb = require('./lossBilling');
-              for (const p of Object.keys(lb.approvers())) await bot.transport.sendText(p, `⚠️ ${order.id} (${pc.name || ''}) — loss part approved and placed (order ${made}), but the other ${parts.rest.length} part(s) could not be punched yet: ${why}. The bot keeps trying.`).catch(() => {});
+              const partly = `⚠️ ${order.id} (${pc.name || ''}) — loss part approved and placed (order ${made}), but the other ${parts.rest.length} part(s) could not be punched yet: ${why}. The bot keeps trying.`;
+              for (const p of Object.keys(lb.approvers())) await bot.transport.sendText(p, partly).catch(() => {});
+              require('./fyi').copy(bot.transport, 'Loss billing', partly);
             }
             continue;
           }
@@ -627,7 +631,9 @@ async function poll(bot) {
         order.lossPortal.toldStuck = true;
         store.save();
         const lb = require('./lossBilling');
-        for (const p of Object.keys(lb.approvers())) await bot.transport.sendText(p, `⚠️ ${order.id} (${pc.name || ''}) — loss billing is approved on the portal (${order.lossPortal.requestNumber}), but no order was created from it. Please create the order on the Dealer Portal.`).catch(() => {});
+        const noOrder = `⚠️ ${order.id} (${pc.name || ''}) — loss billing is approved on the portal (${order.lossPortal.requestNumber}), but no order was created from it. Please create the order on the Dealer Portal.`;
+        for (const p of Object.keys(lb.approvers())) await bot.transport.sendText(p, noOrder).catch(() => {});
+        require('./fyi').copy(bot.transport, 'Loss billing', noOrder);
         await tell(bot, order.chatId, `${order.id} (${pc.name || ''}): loss billing is approved on the Dealer Portal, but the order is not created there yet — Prateek Sir has been told.`, `${order.id} (${pc.name || ''}): Dealer Portal pe loss billing approve ho gaya, par order abhi wahan bana nahi — Prateek Sir ko bata diya hai.`, null);
       }
       continue;

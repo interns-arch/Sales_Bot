@@ -2841,7 +2841,10 @@ module.exports = {
     const out = new Array(lines.length).fill(null);
     const slots = lines.map((line, slot) => ({ slot, line, partNo: portalPartNo(line.partNo || line.item) }));
 
-    const customerName = await nameForCheck(ctx);
+    // The plain check names no account, so the portal takes it as the login's own: only that name matches (5 Nov,
+    // live, 13:14: a customer's name, when the priced check timed out, was answered 409 "customer_name does not
+    // match the resolved customer"). It says only what is in stock, and no rate comes from it.
+    const customerName = await nameForCheck(null);
     // one call for a set of slots; assigns results, or throws with the list of
     // part numbers the portal refused
     const askFor = async (group) => {

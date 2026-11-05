@@ -26,6 +26,25 @@ const titleCase = (s) =>
     .toLowerCase()
     .replace(/\b[a-z]/g, (c) => c.toUpperCase());
 
+// OUR OWN NUMBER IS NOBODY'S (founder, 5 Nov: "why bot send so much template to bot number itself?"; live: the
+// portal gives agent Seema the bot's number on 122 accounts, WhatsApp refuses a message to itself, and Alok Auto's
+// "Pls call" reached no one). The agent is found by name on our own sales team; if not there, there is no number.
+function ourOwn(phone) {
+  const t = String(phone || '').replace(/\D/g, '').slice(-10);
+  const mine = Object.values(require('../config').bots || {}).map((b) => String((b && b.number) || '').replace(/\D/g, '').slice(-10));
+  return t.length === 10 && mine.includes(t);
+}
+function teamNumberOf(name) {
+  const want = String(name || '').trim().split(/\s+/)[0].toLowerCase();
+  if (!want) return null;
+  const staff = require('./staffDirectory');
+  for (const p of require('../config').salesTeamNumbers || []) {
+    const who = staff.whoIsSync(p);
+    if (who && who.name && String(who.name).trim().split(/\s+/)[0].toLowerCase() === want && !ourOwn(p)) return '91' + String(p).replace(/\D/g, '').slice(-10);
+  }
+  return null;
+}
+
 // "Agent Jagdish- 8700390286" -> { agent: 'Jagdish', agentPhone: '918700390286' }
 // "Agent Rahul Sinha- 8210045690" -> { agent: 'Rahul Sinha', … }
 // "Sundry Debtors", "B2B ACCOUNTS" -> no agent; the group is kept to say why.
@@ -35,7 +54,9 @@ function parseGroup(g) {
   const m = s.match(/^agent\s+(.+?)\s*[-–:]?\s*(\+?\d[\d\s]{8,15})\s*$/i) || s.match(/^agent\s+(.+)$/i);
   if (m) {
     const digits = String(m[2] || '').replace(/\D/g, '').slice(-10);
-    return { agent: titleCase(m[1].replace(/[-–:]+$/, '')), agentPhone: digits.length === 10 ? '91' + digits : null, group: s };
+    const agent = titleCase(m[1].replace(/[-–:]+$/, ''));
+    const agentPhone = digits.length === 10 ? '91' + digits : null;
+    return { agent, agentPhone: ourOwn(agentPhone) ? teamNumberOf(agent) : agentPhone, group: s };
   }
   return { agent: null, agentPhone: null, group: s };
 }
@@ -76,6 +97,10 @@ function load() {
   if (loaded) return loaded;
   try {
     loaded = JSON.parse(fs.readFileSync(file(), 'utf8'));
+    // A map saved before this rule.
+    for (const e of [...Object.values(loaded.byAccount || {}), ...Object.values(loaded.byPartner || {})]) {
+      if (e && ourOwn(e.agentPhone)) e.agentPhone = teamNumberOf(e.agent);
+    }
   } catch (_) {
     loaded = null;
   }
@@ -153,4 +178,4 @@ function isAgentNumber(phone) {
   return agentNumbers.set.has(t);
 }
 
-module.exports = { isAgentNumber, parseGroup, fromRows, ensure, load, forPartner, forAccount, listed, note, _reset: () => { loaded = null; } };
+module.exports = { ourOwn, isAgentNumber, parseGroup, fromRows, ensure, load, forPartner, forAccount, listed, note, _reset: () => { loaded = null; } };

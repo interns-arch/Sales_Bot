@@ -15,6 +15,18 @@ const HOUR_MS = 60 * 60 * 1000;
 
 const firstWord = (s) => String(s || '').trim().split(/[\s_]+/)[0].toLowerCase();
 
+// One of our sales team, by first name.
+async function teamMember(want) {
+  if (!want) return null;
+  const staff = require('./staffDirectory');
+  const ourOwn = require('./agentMap').ourOwn;
+  for (const p of config.salesTeamNumbers || []) {
+    const who = await staff.whoIs(p).catch(() => staff.whoIsSync(p));
+    if (who && who.name && firstWord(who.name) === want && !ourOwn(p)) return { name: who.name, phone: store.normPhone(p) };
+  }
+  return null;
+}
+
 async function agentFor(accountId, customerName) {
   const id = Number(accountId);
   if (!id) return null;
@@ -29,18 +41,16 @@ async function agentFor(accountId, customerName) {
     const group = String((map && map.GroupName) || (acct && acct.group_name) || '');
     const g = group.match(/Agent\s*([A-Za-z .]+?)\s*-\s*\+?(\d[\d ]{9,})/i);
     if (g) value = { name: g[1].trim(), phone: '91' + g[2].replace(/\D/g, '').slice(-10) };
+    // The portal gives the bot's own number (core/agentMap): the same person on our own sales team, by name.
+    if (value && require('./agentMap').ourOwn(value.phone)) {
+      const named = value.name;
+      value = await teamMember(firstWord(named));
+      store.log('agent', `account ${id}: the portal gives ${named} our own bot's number — ${value ? 'using their number on our sales team' : 'not on our sales team, so nobody by that name'}`);
+    }
     if (!value) {
       const login = (map && (map.AgentDisplayName || map.Agent)) || (acct && acct.achead2name) || '';
       const want = firstWord(staff._nameFromUsername ? staff._nameFromUsername(login) || login : login);
-      if (want) {
-        for (const p of config.salesTeamNumbers || []) {
-          const who = await staff.whoIs(p).catch(() => staff.whoIsSync(p));
-          if (who && who.name && firstWord(who.name) === want) {
-            value = { name: who.name, phone: store.normPhone(p) };
-            break;
-          }
-        }
-      }
+      value = await teamMember(want);
     }
   } catch (e) {
     store.log('agent', `agent of account ${id} not found: ` + String((e && e.message) || e).slice(0, 80));

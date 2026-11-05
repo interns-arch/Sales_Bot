@@ -25,13 +25,23 @@ function file() {
   return path.join(config.sharedDir, 'chats.jsonl');
 }
 
-// The picture the customer actually sent. Without it the console shows an
-// empty bubble and nobody can tell WHICH photo the bot could not read.
-// Capped: the newest 300 files and 150 MB, oldest deleted first - the root
-// disk on this host sits at 88%.
-const MEDIA_KEEP = 300;
-const MEDIA_MAX_BYTES = 150 * 1024 * 1024;
+// EVERY PHOTO, VOICE NOTE AND FILE, IN AND OUT (founder, 5 Nov: "in dashboard make all media
+// show"; before that only a few kinds were kept, and the newest 300 files). Capped at 8 GB,
+// oldest deleted first: about 400 MB a week, with 20 GB free on this host.
+const MEDIA_MAX_BYTES = 8 * 1024 * 1024 * 1024;
+const PRUNE_EVERY_MS = 60 * 60 * 1000;
+let lastPrune = 0;
 const EXT = {
+  'image/gif': 'gif',
+  'audio/aac': 'aac',
+  'audio/amr': 'amr',
+  'video/mp4': 'mp4',
+  'video/3gpp': '3gp',
+  'text/csv': 'csv',
+  'application/vnd.ms-excel': 'xls',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+  'application/msword': 'doc',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
   'image/jpeg': 'jpg',
   'image/jpg': 'jpg',
   'image/png': 'png',
@@ -53,7 +63,7 @@ function prune(dir) {
     .map((f) => ({ f, size: fs.statSync(path.join(dir, f)).size }));
   let total = sized.reduce((s, x) => s + x.size, 0);
   let i = 0;
-  while (i < sized.length && (sized.length - i > MEDIA_KEEP || total > MEDIA_MAX_BYTES)) {
+  while (i < sized.length && total > MEDIA_MAX_BYTES) {
     try {
       fs.unlinkSync(path.join(dir, sized[i].f));
       total -= sized[i].size;
@@ -70,7 +80,10 @@ function keep(buffer, mime) {
     const ext = EXT[String(mime || "").toLowerCase().split(";")[0]] || "bin";
     const name = new Date().toISOString().replace(/[:.]/g, "-") + "-" + Math.random().toString(36).slice(2, 8) + "." + ext;
     fs.writeFileSync(path.join(dir, name), buffer);
-    prune(dir);
+    if (Date.now() - lastPrune > PRUNE_EVERY_MS) {
+      lastPrune = Date.now();
+      prune(dir);
+    }
     return name;
   } catch (e) {
     return null;
@@ -282,12 +295,9 @@ function incoming(bot, m) {
     // "as it is in whatsapp chat with who send which msg").
     ...(m.isGroup || m.whapiGroup ? { sender: clean(m.profileName || '') || undefined } : {}),
     kind: kindOf(m),
-    // NOT KEPT BY DEFAULT (founder, 6 Oct: "store only customer shop photo,
-    // chaque photo, payment screenshot, credit note voice note and there
-    // location. dont store there ladger, invoice, order list, voice note of
-    // order"). A message that is one of those is kept by the handler that
-    // recognises it (keepMedia below), and joined back to this line.
-    media: null,
+    // Kept, whatever it is (founder, 5 Nov; until then only the kinds of 6 Oct). A handler that
+    // recognises it still labels it (keepMedia below).
+    media: keptOnArrival(m),
     mime: m.mediaMime || undefined,
     id: m.id || undefined,
     text: clean(m.body),
@@ -297,13 +307,22 @@ function incoming(bot, m) {
 // ONE OF THE KINDS WORTH KEEPING, recognised by its handler: the shop photo
 // the account form took, a cheque photo, a payment screenshot, a credit note
 // voice note. `label` names it ("shop photo", "cheque", …). Kept once.
-const keptIds = new Set();
+const keptIds = new Map(); // message id -> its file
+const labelled = new Set();
+function rememberKept(id, name) {
+  keptIds.set(id, name);
+  if (keptIds.size > 5000) keptIds.delete(keptIds.keys().next().value);
+}
 function keepMedia(m, label) {
   if (!m || !m.mediaBase64) return null;
-  if (m.id && keptIds.has(m.id)) return null;
-  const name = keep(Buffer.from(m.mediaBase64, 'base64'), m.mediaMime);
+  if (m.id && labelled.has(m.id)) return null;
+  const name = (m.id && keptIds.get(m.id)) || keep(Buffer.from(m.mediaBase64, 'base64'), m.mediaMime);
   if (!name) return null;
-  if (m.id) keptIds.add(m.id);
+  if (m.id) {
+    rememberKept(m.id, name);
+    labelled.add(m.id);
+    if (labelled.size > 5000) labelled.delete(labelled.values().next().value);
+  }
   write({
     at: new Date().toISOString(),
     bot: 'customer',
@@ -318,6 +337,13 @@ function keepMedia(m, label) {
     ref: m.id || undefined,
     text: '',
   });
+  return name;
+}
+
+function keptOnArrival(m) {
+  if (!m || !m.mediaBase64) return null;
+  const name = keep(Buffer.from(m.mediaBase64, 'base64'), m.mediaMime);
+  if (name && m.id) rememberKept(m.id, name);
   return name;
 }
 
@@ -337,10 +363,8 @@ function outgoing(bot, to, text, kind, wamid, media, extra) {
     phone: digits(to),
     group: String(to || '').indexOf('@g.us') >= 0,
     kind: kind || 'text',
-    // What the bot sends (ledgers, invoices, QR codes, product photos, the
-    // photos it forwards) is not kept: the originals worth keeping are kept
-    // when they come in (keepMedia).
-    media: null,
+    // What the bot sends too (founder, 5 Nov). Not one that was refused: it never went.
+    media: media && media.buffer && !(extra && extra.notDelivered) ? keep(Buffer.isBuffer(media.buffer) ? media.buffer : Buffer.from(String(media.buffer), 'base64'), media.mime) : null,
     mime: (media && media.mime) || undefined,
     // Refused by WhatsApp or the group service: marked, so the dashboard never shows it as sent.
     text: extra && extra.notDelivered ? '⚠️ NOT DELIVERED — ' + clean(text) : clean(text),
@@ -374,6 +398,7 @@ function groupMessage({ group, dir = 'in', kind = 'text', type, text = '', sende
     group: true,
     ...(dir === 'in' ? { sender: clean(senderName) || undefined } : {}),
     kind,
+    ...(type ? { type: String(type) } : {}),
     media: null,
     id: dir === 'in' && id ? String(id) : undefined,
     wamid: dir === 'out' && id && typeof id === 'string' ? id : undefined,

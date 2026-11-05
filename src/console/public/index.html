@@ -337,7 +337,7 @@ async function openChat(id, keep) {
         // A note is not a message: it is the bot saying why, e.g. why a photo
         // gave nothing. It sits between the bubbles, in the middle.
         if (m.dir === 'note') return `<div class="note">${esc(m.text || '')} · ${when(m.at)}</div>`;
-        const src = m.media ? '/api/media/' + encodeURIComponent(m.media) : '';
+        const src = m.mediaUrl || '';
         const shown = !src
           ? ''
           : m.kind === 'photo'

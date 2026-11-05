@@ -9902,7 +9902,7 @@ async function main() {
     }
   }
 
-  // Founder, 7 Oct: keep only the shop photo, cheque photo, payment screenshot
+  // Founder, 5 Nov: every file shows on the dashboard. Until then (7 Oct): only the shop photo, cheque photo, payment screenshot
   // and credit-note voice note — not ledgers, invoices, order lists, order voice notes.
   console.log('\n[110] only the kinds worth keeping are stored on disk');
   {
@@ -9914,12 +9914,12 @@ async function main() {
     const order = { id: 'wamid.k110a', from: '919811001100', chatId: 'sim-919811001100', mediaBase64: JPG, mediaMime: 'image/jpeg', mediaType: 'image', body: 'order list' };
     cl.incoming('customer', order);
     cl.outgoing('customer', '919811001100', '[file] ledger.pdf', 'file', 'wamid.k110b', { buffer: Buffer.from('%PDF-1.4'), mime: 'application/pdf' });
-    check('an order-list photo coming in and a ledger PDF going out are not stored', count() === before, String(count() - before));
+    check('an order-list photo coming in and a ledger PDF going out are stored', count() === before + 2, String(count() - before));
     const shop = { id: 'wamid.k110c', from: '919811001100', chatId: 'sim-919811001100', mediaBase64: JPG, mediaMime: 'image/jpeg', mediaType: 'image', body: '' };
     cl.incoming('customer', shop);
     cl.keepMedia(shop, 'shop photo');
     cl.keepMedia(shop, 'shop photo');
-    check('a shop photo is stored, once', count() === before + 1, String(count() - before));
+    check('a shop photo is stored, once', count() === before + 3, String(count() - before));
     const msgs = cl.messages('919811001100');
     const row = msgs.find((e) => e.id === 'wamid.k110c');
     check('...and shown on the message it came with, labelled', row && row.media && row.keptFor === 'shop photo' && !msgs.some((e) => e.keptFor && e.ref === 'wamid.k110c' && e !== row), JSON.stringify(row));

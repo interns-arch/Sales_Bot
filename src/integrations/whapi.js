@@ -211,6 +211,56 @@ async function fetchMedia(media) {
   return { base64: buf.toString('base64'), mime, fileName: media.filename || media.file_name || '' };
 }
 
+// A MESSAGE'S FILE, BY THE MESSAGE'S ID (founder, 5 Nov: the dashboard shows every group photo,
+// voice note and file, older ones too). -> { url, headers, mime, fileName } | null
+async function messageMedia(id) {
+  const s = settings();
+  if (!s.token || !id) return null;
+  const r = await fetch(`${s.url}/messages/${encodeURIComponent(id)}`, { headers: { Authorization: 'Bearer ' + s.token }, signal: AbortSignal.timeout(15000) });
+  if (!r.ok) return null;
+  const j = await r.json().catch(() => ({}));
+  const media = j && j[j.type];
+  if (!media || typeof media !== 'object') return null;
+  const link = /^https:\/\//.test(String(media.link || '')) ? media.link : null;
+  if (!link && !media.id) return null;
+  const url = link || `${s.url}/media/${encodeURIComponent(media.id)}`;
+  return { url, headers: link ? {} : { Authorization: 'Bearer ' + s.token }, mime: String(media.mime_type || '').split(';')[0], fileName: String(media.filename || media.file_name || '') };
+}
+
+// WHO A MENTION IS (founder, 5 Nov: "show his name not random id"). WhatsApp writes "@" and an
+// id that is not a phone number; Whapi knows whose it is. Kept 30 days; not found, asked again
+// after a day. -> a name, or ''. Only for the dashboard: nothing sent to anyone uses it.
+const mentionNames = require('../core/chatState').slot('whapi.mentionNames', { maxAgeMs: 30 * 24 * 60 * 60 * 1000 });
+const looksLikePhone = (d) => d.length >= 10 && d.length <= 13;
+async function personName(id) {
+  const d = String(id || '').replace(/\D/g, '');
+  if (!d) return '';
+  const hit = mentionNames.get(d);
+  if (hit && (hit.name || Date.now() - (hit.at || 0) < 24 * 60 * 60 * 1000)) return hit.name || '';
+  const s = settings();
+  if (!s.token) return '';
+  const ask = async (who) => {
+    const r = await fetch(`${s.url}/contacts/${encodeURIComponent(who)}`, { headers: { Authorization: 'Bearer ' + s.token }, signal: AbortSignal.timeout(8000) });
+    return r.ok ? r.json().catch(() => null) : null;
+  };
+  try {
+    const j = (await ask(d + '@lid')) || (looksLikePhone(d) ? await ask(d) : null);
+    const name = String((j && (j.name || j.pushname)) || '').trim();
+    mentionNames.set(d, { name, at: Date.now() });
+    return name;
+  } catch (_) {
+    return ''; // the service did not answer: asked again next time
+  }
+}
+// "@150027972378634 please check" -> "@Shubham please check"
+async function namesInText(text) {
+  const said = String(text || '');
+  const ids = [...new Set((said.match(/@\d{10,}/g) || []).map((x) => x.slice(1)))];
+  if (!ids.length) return said;
+  const names = new Map(await Promise.all(ids.map(async (d) => [d, await personName(d).catch(() => '')])));
+  return said.replace(/@(\d{10,})/g, (_, d) => '@' + (names.get(d) || (looksLikePhone(d) ? '+' + d : 'Group member')));
+}
+
 // A group's own name, as WhatsApp shows it (for the dashboard), read once a day.
 const names = new Map();
 async function groupName(group) {
@@ -426,4 +476,4 @@ async function sendDirect(phone, text) {
 // A group named in WHAPI_GROUP_ID (the test groups): answered in full, as before.
 const listed = (group) => settings().groups.includes(String(group || '').replace(/\D/g, ''));
 
-module.exports = { quotedFor, onRefused, enabled, answers, listed, keyOk, groupOf, postToGroup, reply, fetchMedia, messagesOf, othersOf, start, ensureBaseline, createGroup, inviteLink, sendDirect, sendFile, sendButtons, groupName, replyTo, _settings: settings };
+module.exports = { messageMedia, personName, namesInText, quotedFor, onRefused, enabled, answers, listed, keyOk, groupOf, postToGroup, reply, fetchMedia, messagesOf, othersOf, start, ensureBaseline, createGroup, inviteLink, sendDirect, sendFile, sendButtons, groupName, replyTo, _settings: settings };

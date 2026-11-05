@@ -43,6 +43,7 @@
     "test:payment-confirm": "node scripts/test-payment-confirm.js",
     "test:option-card": "node scripts/test-option-card.js",
     "test:own-number": "node scripts/test-own-number.js",
+    "test:list-so-far": "node scripts/test-list-so-far.js",
     "test:loss-first": "node scripts/test-loss-first.js",
     "test:group-bugs": "node scripts/test-group-bugs.js",
     "test:cart-nudge": "node scripts/test-cart-nudge.js",

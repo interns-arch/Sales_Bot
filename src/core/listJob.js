@@ -60,7 +60,7 @@ function cartLines(chatId) {
   return ((order && order.lines) || []).filter((l) => l.source !== 'unidentified' && l.source !== 'unknown');
 }
 
-function fullList(chatId, customer, { withPrateek = [], notAvailable = [], unreadable = [], received = null, title = 'Complete list' } = {}) {
+function fullList(chatId, customer, { withPrateek = [], theirAnswer = false, notAvailable = [], unreadable = [], received = null, title = 'Complete list' } = {}) {
   const lines = cartLines(chatId);
   const eta = config.onOrderEtaDays;
   const have = (l) => Math.max(0, Number(l.available) || 0);
@@ -70,21 +70,21 @@ function fullList(chatId, customer, { withPrateek = [], notAvailable = [], unrea
   const summary = [
     received ? `${received} line${received === 1 ? '' : 's'} received` : null,
     `${lines.length} in the cart (✅ ${inStock} in stock · 🟡 ${partial} partial · ❌ ${none} not available, ~${eta} days)`,
-    withPrateek.length ? `⏳ ${withPrateek.length} with Prateek Sir` : null,
+    withPrateek.length ? (theirAnswer ? `⏳ ${withPrateek.length} waiting for your answer` : `⏳ ${withPrateek.length} with Prateek Sir`) : null,
     notAvailable.length ? `❌ ${notAvailable.length} not available (Prateek Sir)` : null,
     unreadable.length ? `⚠️ ${unreadable.length} line${unreadable.length === 1 ? '' : 's'} not readable` : null,
   ].filter(Boolean).join('\n');
   const out = [`📋 *${title}* — ${customer && customer.name ? customer.name : 'cart'}`, summary, ''];
   lines.forEach((l, i) => out.push(listLine(l, i + 1)));
   if (notAvailable.length) out.push('', '❌ *Not available (Prateek Sir):*', ...notAvailable.map((x) => `• ${x}`));
-  if (withPrateek.length) out.push('', '⏳ *Prateek Sir is confirming these* — the final list comes here once he answers:', ...withPrateek.map((x) => `• ${x}`));
+  if (withPrateek.length) out.push('', theirAnswer ? '⏳ *Aapka jawab baaki hai* — upar ke sawaal ka jawab dijiye, poori list uske baad aayegi:' : '⏳ *Prateek Sir is confirming these* — the final list comes here once he answers:', ...withPrateek.map((x) => `• ${x}`));
   if (unreadable.length) out.push('', '⚠️ *Could not read these lines* — please send them again:', ...unreadable.map((x) => `• ${x}`));
   out.push('', 'Order place kar dun? (haan / kuch badalna hai)');
   return out.join('\n');
 }
 
 // The list as an Excel file (phase 4) — easy to forward, print or check.
-function excelOf(chatId, customer, { withPrateek = [], notAvailable = [], unreadable = [] } = {}) {
+function excelOf(chatId, customer, { withPrateek = [], theirAnswer = false, notAvailable = [], unreadable = [] } = {}) {
   const XLSX = require('xlsx');
   const eta = config.onOrderEtaDays;
   const rows = [['#', 'Part No', 'Part Name', 'Qty', 'In stock now', 'Status', 'ETA (days)', 'Price', 'MRP', 'Discount %']];
@@ -93,7 +93,7 @@ function excelOf(chatId, customer, { withPrateek = [], notAvailable = [], unread
     const have = Math.max(0, Number(l.available) || 0);
     rows.push([i + 1, l.partNo || l.item, nameOf(l), q, Math.min(have, q), have >= q ? 'In stock' : have > 0 ? 'Partially available' : 'Not available', have >= q ? '' : eta, Number(l.rate) || '', Number(l.mrp) || '', Number(l.discountPercent) || '']);
   });
-  for (const x of withPrateek) rows.push(['', x, '', '', '', 'With Prateek Sir', '', '', '', '']);
+  for (const x of withPrateek) rows.push(['', x, '', '', '', theirAnswer ? 'Waiting for your answer' : 'With Prateek Sir', '', '', '', '']);
   for (const x of notAvailable) rows.push(['', x, '', '', '', 'Not available (Prateek Sir)', '', '', '', '']);
   for (const x of unreadable) rows.push(['', x, '', '', '', 'Could not read', '', '', '', '']);
   const ws = XLSX.utils.aoa_to_sheet(rows);
@@ -539,14 +539,39 @@ function resume(bot) {
 // open parts marked as still with him, so nobody waits blind; his answers
 // still bring the complete list after.
 const OVERDUE_MS = 4 * 60 * 60 * 1000;
+
+// THE LIST'S OWN CUSTOMER IS NO LONGER THE ONE IN HAND (founder, 5 Nov; live, Roshan: "why bot give random file and
+// text": the Himalaya cart had been parked for four hours when "List so far" came with "0 in the cart" and an Excel
+// of one line). The list stays open; it is only not reported. Its cart is read from the chat's current draft, so
+// anything else would report another customer's cart, or none.
+function sameCustomer(order, c) {
+  const a = order && order.customer;
+  if (!a || typeof a !== 'object' || !c) return true; // not known: as before
+  if (a.buyerId && c.buyerId) return Number(a.buyerId) === Number(c.buyerId);
+  return !a.name || !c.name || String(a.name).trim().toLowerCase() === String(c.name).trim().toLowerCase();
+}
+function movedOn(job) {
+  const draft = orders.findDraft(job.chatId);
+  if (draft) return !sameCustomer(draft, job.customer);
+  return store.orders().some((o) => o.chatId === job.chatId && o.status !== 'cancelled' && sameCustomer(o, job.customer) && (o.status === 'parked' || Date.parse(o.createdAt) >= (job.startedAt || 0)));
+}
+
 async function overdue(bot) {
   let n = 0;
   for (const [, job] of [...jobs.entries()]) {
     if (!job || job.step !== 'waiting' || job.lateSent || Date.now() - (job.waitingSince || job.startedAt || 0) < OVERDUE_MS) continue;
     job.lateSent = Date.now();
     jobs.set(job.chatId, job);
+    if (movedOn(job)) {
+      store.log('list', `${job.chatId}: list so far not sent — ${(job.customer && job.customer.name) || 'that customer'} is no longer in hand; the list stays open`);
+      continue;
+    }
     const items = (job.withPrateek || []).map((x) => `${x}${(job.qty || {})[x] > 1 ? ' ×' + job.qty[x] : ''}`);
-    await sendList(bot, job, { withPrateek: items, unreadable: job.unreadable || [], received: job.received || job.list.length, title: 'List so far' }).catch(() => {});
+    // An agent's own question still open: Prateek Sir has not been asked, the agent has (5 Nov, live: "Prateek Sir is
+    // confirming" for a part only Roshan was asked about). Their "pata nahi" closes it and goes on to him.
+    const agentPick = require('./agentPick');
+    const theirAnswer = Boolean(agentPick.isAgentChat(job.phone) && agentPick.get(job.chatId));
+    await sendList(bot, job, { withPrateek: items, theirAnswer, unreadable: job.unreadable || [], received: job.received || job.list.length, title: 'List so far' }).catch(() => {});
     n++;
   }
   return n;

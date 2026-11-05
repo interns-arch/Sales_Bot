@@ -20,6 +20,7 @@ const { clean } = require('../core/safeText');
 const forReader = (text, to) => require('../core/teamNames').forReader(text, to);
 
 const GRAPH = 'https://graph.facebook.com/v23.0';
+const FILE_RETRY_MS = 2000;
 
 // The parts of an inbound message that are not plain text, as Meta documents
 // them (developers.facebook.com, "messages webhook reference", read 24 Sep).
@@ -146,6 +147,20 @@ class CloudTransport {
       throw new Error('CloudAPI: ' + err);
     }
     return data;
+  }
+
+  // A FILE GOES AGAIN, ONCE, ON META'S GENERAL ERROR (founder, 5 Nov; live, 19:41: "(#131000) Something went wrong" on
+  // the SO of order 3485, so neither the agent nor the customer's group got it). Every other refusal means what it says.
+  async _postFile(body) {
+    const path = `${config.cloud.phoneNumberId}/messages`;
+    try {
+      return await this._post(path, body);
+    } catch (e) {
+      if (!/\(#131000\)/.test(String((e && e.message) || e))) throw e;
+      store.log(this.botKey, `file to ${body.to} failed on Meta's general error, trying once more`);
+      await new Promise((r) => setTimeout(r, FILE_RETRY_MS));
+      return this._post(path, body);
+    }
   }
 
   // Returns the WhatsApp message id. The escalation flow needs it: the helper
@@ -296,12 +311,12 @@ class CloudTransport {
     };
     let data;
     try {
-      data = await this._post(`${config.cloud.phoneNumberId}/messages`, replyTo ? { ...doc, context: { message_id: replyTo } } : doc);
+      data = await this._postFile(replyTo ? { ...doc, context: { message_id: replyTo } } : doc);
     } catch (e) {
       // Too old to quote, or gone: the file itself still goes.
       if (!replyTo) throw e;
       store.log(this.botKey, `file not sent as a reply, sent plain: ${String((e && e.message) || e).slice(0, 120)}`);
-      data = await this._post(`${config.cloud.phoneNumberId}/messages`, doc);
+      data = await this._postFile(doc);
     }
     store.log(this.botKey, `send -> ${to} [cloud]: 📄 ${filename} (${buffer.length} bytes)`);
     // The message id, as sendMedia gives (31 Oct, live: nothing came back, so
@@ -352,7 +367,7 @@ class CloudTransport {
 
     const payload = { messaging_product: 'whatsapp', to, type };
     payload[type] = { id: upData.id, ...(caption && type !== 'audio' ? { caption } : {}) };
-    const data = await this._post(`${config.cloud.phoneNumberId}/messages`, payload);
+    const data = await this._postFile(payload);
     store.log(this.botKey, `send -> ${to} [cloud]: ${type === 'audio' ? '🎤 voice' : '📷 photo'} (${buffer.length} bytes)`);
     return (data && data.messages && data.messages[0] && data.messages[0].id) || null;
   }

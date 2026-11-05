@@ -107,6 +107,27 @@ const READ = [
   r = JSON.parse(await askPrateek.invoke({ items: [{ item: 'x wiper' }, { item: 'horn cartrend' }], toPrateek: true }, cfg('m8', 'x wiper\nhorn cartrend')));
   check('a part already known is named as NOT with Prateek Sir, and to be added', r.askedItems.join() === 'x wiper' && r.alreadyKnown[0].partNo === 'CTHNKAM889WP' && /NOT asked/.test(r.knownNote), r);
 
+  // ---- a customer's long list (5 Nov, live, AUTOPRTZ LLP)
+  {
+    const CUST = '917207711505@cloud';
+    const long15 = "FRONT BUMPER - 86511-CC000\nFRONT BUMPER BRACKET  R/H - 86551-CC000\nFRONT BUMPER BRACKET  L/H - 86552-CC000 \nFRONT LOWER BUMPER - 86512-CC000 \nFRONT BUMPER CLIDING R/H - 87712-CC000 \nFOG LAMP COVER R/H - 86562-CC010 \nHEAD LIGHT ASSEMBLY R/H - 92102-CC000 \nHEAD LIGHT BRACKET R/H - 92154-CC000\nBONNET ASSEMBLY - 66400-CC010 \nBONNET HINGS R/H - 66910-CC000\nBONNET HINGS L/H - 66920-CC000 \nFENDER R/H  - 66321-CC050 \nREAR DOOR R/H - 77004-CC110 \nREAR DOOR CLIDING R/H - 87732-CC020 \nREAR FENDER LINING R/H - 86822-CC000";
+    const wf = require('../src/agent/tools/workflows');
+    started.length = 0;
+    const cc = (id, body, extra = {}) => ({ configurable: { bot, chatId: CUST, phone: '917207711505', customer: { buyerId: 8612, name: 'AUTOPRTZ LLP', branchId: 23 }, message: { id, body, ...extra } } });
+    const { checkStockAndPrice } = require('../src/agent/tools/commerce');
+    let c1 = JSON.parse(await checkStockAndPrice.invoke({ partNumbers: ['X'], quantities: [1] }, cc('c1', long15)));
+    check("check_stock_and_price on a customer's long list does nothing and sends it to take_list", c1.useTakeList === true && !started.length, c1);
+    c1 = JSON.parse(await wf.takeList.invoke({ items: [] }, cc('c1', long15)));
+    check('take_list reads every number from the message, the words beside them left out', c1.started === true && started[0].list.length === 15 && started[0].list[0].text === '86511-CC000' && started[0].list[14].text === '86822-CC000' && started[0].list.every((x) => x.qty === 1), started[0]);
+    c1 = JSON.parse(await checkStockAndPrice.invoke({ partNumbers: ['X'], quantities: [1] }, cc('c1', long15)));
+    check('...a later call on that message touches nothing', c1.listStarted === true && started.length === 1, c1);
+    check('nine lines are not a long list for a customer', (await wf.customerListFirst(cc('c2', Array.from({ length: 9 }, (_, i) => `8651${i}-CC000`).join('\n')))) === null);
+    so.isSalesPerson = (p) => String(p) === '917303100510';
+    check('...nor is a list from our staff', (await wf.customerListFirst({ configurable: { ...cc('c3', long15).configurable, phone: '917303100510', customer: { buyerId: 1 } } })) === null);
+    check('...nor one with no account', (await wf.customerListFirst({ configurable: { ...cc('c4', long15).configurable, customer: null } })) === null);
+    check('...nor their answer to a question that came back', (await wf.customerListFirst(cc('c5', long15, { _followUp: true }))) === null);
+  }
+
   // ---- the search: what the portal really answered on 4 Nov
   const availability = require('../src/core/availability');
   const OIL = { partNo: '5W30 3.5LTR MOTUL', name: 'PERFOMAX 5W30 8000 3.5 LTR | KWID/TRIBER/DUSTER | #5W30 3.5LTR MOTUL', available: 0 };

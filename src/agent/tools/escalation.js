@@ -111,6 +111,8 @@ function customerOnlyRefusal(text) {
 
 const askAPerson = tool(
   async ({ item, qty, reason, options, whatYouTried, webCandidates, tellCustomer }, config) => {
+    const asList = await require('./workflows').customerListFirst(config);
+    if (asList) return asList;
     const ctx = contextFrom(config);
     const bot = (config && config.configurable && config.configurable.bot) || null;
     if (!bot) return JSON.stringify({ asked: false, why: 'no way to reach a person from here' });

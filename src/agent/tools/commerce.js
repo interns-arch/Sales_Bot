@@ -38,6 +38,8 @@ const STATUS_HELP =
 
 const checkStockAndPrice = tool(
   async ({ partNumbers, quantities }, config) => {
+    const asList = await require('./workflows').customerListFirst(config);
+    if (asList) return asList;
     const ctx = contextFrom(config);
     const wanted = (partNumbers || []).map((p) => String(p || '').trim()).filter(Boolean);
     if (!wanted.length) return JSON.stringify({ error: 'no part numbers were given' });
@@ -192,7 +194,10 @@ const checkStockAndPrice = tool(
     // THE PART AND ITS RELATED ONES, NONE THERE (founder, 4 Nov: "if customer ask for part exact part and
     // related part all are not avaialable then bot directly say not available sir don't show list of all
     // not available"). Not a list they wrote themselves, which they check line by line, and not our staff.
-    const typedIt = (l) => String((c.message && c.message.body) || '').toUpperCase().replace(/[^A-Z0-9]/g, '').includes(String(l.partNo || l.item || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
+    // ...or wrote a little earlier (founder, 5 Nov; live, AUTOPRTZ LLP's voice note, "the rate of the
+    // part numbers in this", was answered "not available" for the 12 numbers they had typed).
+    const theirWords = [c.message && c.message.body, ...require('../../core/conversation').turns(ctx.chatId).filter((x) => x.role === 'customer').slice(-6).map((x) => x.text)].join(' ').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const typedIt = (l) => theirWords.includes(String(l.partNo || l.item || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
     const noneThere = shown.length > 0 && !stocked.length && !before.some(offered.inStock) && shown.filter(typedIt).length < 2 && !require('../../core/groupCustomer').isStaffNumber(ctx.phone);
     if (noneThere) {
       const asks = shown.length === 1 && short.length === 1 && inq.openInline({ chatId: ctx.chatId, customer: ctx.customer, lines: shown, bot: c.bot, asker: inGroup ? store.normPhone(c.message.from) : null });

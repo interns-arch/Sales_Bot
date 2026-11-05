@@ -150,6 +150,8 @@ async function doubtsAbout(wanted, resolved) {
 
 const addToOrder = tool(
   async ({ items, confirmed }, config) => {
+    const asList = await require('./workflows').customerListFirst(config);
+    if (asList) return asList;
     const ctx = contextFrom(config);
     const wanted = (items || []).filter((i) => i && String(i.partNumber || '').trim());
     if (!wanted.length) return JSON.stringify({ error: 'no part numbers were given' });

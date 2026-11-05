@@ -438,10 +438,10 @@ function modelsWording(text, parsed, modelItems) {
 }
 
 // Three lines or more, each read as a part: a list, whichever tool the agent reached for.
-function readsAsList(body) {
+function readsAsList(body, least = 3) {
   const text = String(body || '');
-  if (text.split(/\n/).filter((l) => l.trim()).length < 3) return false;
-  return require('./listParse').parseList(text).items.length >= 3;
+  if (text.split(/\n/).filter((l) => l.trim()).length < least) return false;
+  return require('./listParse').parseList(text).items.length >= least;
 }
 
 // -> { started, lines } | { error }

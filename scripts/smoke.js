@@ -13407,7 +13407,8 @@ async function main() {
       const cfg185 = (body) => ({ configurable: { chatId: chat185, phone: '919000018500', bot: customer, message: { body, receivedAt: Date.now() } } });
       const a185 = JSON.parse(await add185.invoke({ items: [{ partNumber: 'SERVO185', qty: 8 }, { partNumber: 'CTWIPER24INCH', qty: 2 }], forThisCustomer: true }, cfg185('Ecstar 8pcs cartrend wiper 24inch 2pcs')));
       const cart185 = orders.findDraft(chat185);
-      check('add_to_order: the clear part goes in; the choice is shown in the same answer', cart185 && cart185.lines.length === 1 && /SERVO185/.test(a185.show) && /CTWIPER24INCH/.test(a185.show) && /CTWBSI26P-24INCH/.test(a185.show) && /Stock mein \(\d+\)|In stock \(\d+\)/.test(a185.show) && /1a/.test(a185.show) && a185.chooseFrom[0].qty === 2 && a185.chooseFrom[0].options[0].partNo === 'CTWBSI26P-24INCH', JSON.stringify(a185).slice(0, 500));
+      const said185 = (customer.transport.outbox || []).filter((x) => x.to === chat185 || x.chatId === chat185).map((x) => x.text || '').join(' | ') || (customer.transport.outbox || []).map((x) => x.text || '').join(' | ');
+      check('add_to_order: the clear part goes in; the bot sends the choice itself', cart185 && cart185.lines.length === 1 && /SERVO185/.test(a185.show) && a185.optionsAlreadySent === true && /CTWIPER24INCH/.test(said185) && /CTWBSI26P-24INCH/.test(said185) && /Stock mein \(\d+\)|In stock \(\d+\)/.test(a185.show) && /1a/.test(a185.show) && a185.chooseFrom[0].qty === 2 && a185.chooseFrom[0].options[0].partNo === 'CTWBSI26P-24INCH', JSON.stringify(a185).slice(0, 500));
       await new Promise((r) => setTimeout(r, 5));
       const b185 = JSON.parse(await add185.invoke({ items: [{ partNumber: 'CTWBSI26P-24INCH', qty: 2 }], forThisCustomer: true }, cfg185('1a')));
       check('...their pick then goes in', b185.addedToCart === true && orders.findDraft(chat185).lines.length === 2, JSON.stringify(b185).slice(0, 300));

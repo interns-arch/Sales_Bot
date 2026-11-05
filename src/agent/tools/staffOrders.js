@@ -268,6 +268,8 @@ async function listFirst(config) {
   return takeList.invoke({ items: [] }, config);
 }
 
+const heldAsked = chatState.slot('staffTools.heldAsked', { maxAgeMs: 60 * 60 * 1000 }); // chatId -> { id, items, at }
+const HELD_NOTE = 'The bot has ALREADY sent them the options for these parts. Do not list them, do not call add_to_order for them again. Say in ONE short line what was added, if anything, and that they choose from that message.';
 const addToOrder = tool(
   async (input, config) => {
     const c = cfgOf(config);
@@ -300,6 +302,15 @@ const addToOrder = tool(
       const go = (rest.items || []).filter((i) => !heldNos.has(i.partNumber));
       const byAsked = new Map();
       for (const h of held) byAsked.set(h.asked, h.parts);
+      // ASKED ONCE A MESSAGE, BY THE BOT ITSELF (founder, 5 Nov; live, Ronak: told to show the options,
+      // the agent tried to add the part three times, 15 seconds each, until the turn timed out and
+      // Ronak got "Samajh nahi paya"). They have the question: nothing more to do for these parts.
+      const messageId = m.id || m.body;
+      const asked = heldAsked.get(c.chatId);
+      if (asked && asked.id === messageId && [...byAsked.keys()].every((a) => asked.items.includes(a))) {
+        const addedNow = go.length ? JSON.parse(await baseAdd.invoke({ ...rest, items: go }, config)) : { added: false };
+        return JSON.stringify({ ...addedNow, notAdded: [...byAsked.keys()], optionsAlreadySent: true, note: HELD_NOTE });
+      }
       store.log('staff-tools', `${c.chatId}: add_to_order held back ${held.map((h) => h.partNo).join(', ')} — several parts were found for it, not yet shown`);
       const added = go.length ? JSON.parse(await baseAdd.invoke({ ...rest, items: go }, config)) : { added: false };
       // The options themselves, in this answer: their names and stock (core/partOptions).
@@ -319,11 +330,29 @@ const addToOrder = tool(
       );
       const options = read ? partOptions.heldText([...byAsked], read, require('../../core/lang').for(c.chatId)) : null;
       if (options) partOptions.markShown(c.chatId, allParts);
+      let sentByBot = false;
+      if (options && c.bot && c.bot.transport) {
+        try {
+          const id = await c.bot.transport.sendToChat(c.chatId, options.text);
+          if (c.bot.recordOutgoing) c.bot.recordOutgoing(c.chatId, id, options.text);
+          sentByBot = true;
+          heldAsked.set(c.chatId, { id: messageId, items: [...byAsked.keys()], at: Date.now() });
+        } catch (e) {
+          store.log('staff-tools', `${c.chatId}: options not sent — ` + String((e && e.message) || e).slice(0, 80));
+        }
+      }
       const wantedQty = new Map(held.map((h) => [h.asked, ((rest.items || []).find((i) => i.partNumber === h.partNo) || {}).qty]));
       return JSON.stringify({
         ...added,
         notAdded: [...byAsked].map(([asked, parts]) => ({ asked, options: parts })),
-        ...(options
+        ...(sentByBot
+          ? {
+              optionsAlreadySent: true,
+              note: HELD_NOTE,
+              chooseFrom: options.chooseFrom.map((x) => ({ ...x, qty: wantedQty.get(x.asked) || null })),
+              notAddedStep: 'Their answer ("1a 2b") -> add_to_order those parts, each at its qty.',
+            }
+          : options
           ? {
               show: [added.show, options.text].filter(Boolean).join('\n\n'),
               showRule: 'Reply by pasting "show" exactly as it is — every line, nothing reworded, dropped or added.',
@@ -1357,4 +1386,4 @@ const customerGroupTool = tool(
 const TOOLS = [customerGroupTool, oneByOne,findCustomer, useCustomer, takeList, partDetails, rightNumber, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, sendDraftSo, useSimilar, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, discountSetupTool, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
 
 // request_discount stays for its checks (scripts/smoke); agents get discount_setup.
-module.exports = { TOOLS, listFirst, _retired: [requestDiscount], findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };
+module.exports = { TOOLS, listFirst, heldAskedFor: (chatId, id) => { const h = heldAsked.get(chatId); return Boolean(h && h.id === id); }, _retired: [requestDiscount], findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };

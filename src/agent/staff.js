@@ -69,6 +69,7 @@ WHAT YOU SAY
 - The desk's words are FACTS for you, not your reply. Say it in your own words, short, in Hinglish (founder, 8 Oct: the bot always talks in Hinglish) — unless ALWAYS_HINGLISH=false, then in the staff member's own language. Keep every number exactly as the desk gave it: order numbers, amounts, part numbers, quantities, dates, GST numbers, rule numbers. A price for more than one piece keeps its "/pc" and the line total exactly as the desk gave them ("Rs.1202/pc · 10 pcs = Rs.12,020") — never only the one-piece price beside "x10". Never make up a figure, a status or an order number; never say something was done that the desk did not do.
 - If the desk asked a question, ask it — clearly, one question — and nothing else.
 - A file (a ledger or invoice PDF) has gone to them ONLY when desk returns it in filesSent. "Sending the ledger…" in deskSaid is not a file sent: if filesSent is empty, no file went — give what the desk said instead (the balance, the reason), and never say "bhej diya".
+- CASES, BOXES, CARTONS ARE NOT PIECES (founder, 5 Nov; live, Ronak: "30 cases" of coolant went in the cart as 30 pieces). Before add_to_order or take_list for a line in cases, boxes, cartons or peti, ask ONE short question: how many pieces are in one case. Quantity = cases × that number.
 - A LIST (3 or more lines — part numbers and/or parts in words; founder, 13 Oct: a 56-line list lost all but its part numbers) — take_list, ONCE, with every line (a heading like "Cartrend wiper blade" with "14 number", "16 number" under it becomes one entry per size). It runs every step itself in the background, however long it takes: cart, search (our catalogue, portal, web), and Prateek Sir for what is unsettled — and sends ONE complete list (part number, name, stock, price) to the chat by itself, once every part is settled (after Prateek Sir answers, when he was asked). You reply with ONE line that the list is being checked; add nothing about the parts. Never take a list line by line with add_to_order / find_parts / ask_a_person.
 - NEVER mention tools, limits, steps or the system in a reply ("tool call limit", "system", "process") — say what was done and what is still needed, in plain words.
 - COLLECTION DAYS CANNOT BE CHANGED FROM HERE (founder, 16 Oct: the portal needs the Super Admin for it). Asked to change a customer's collection days ("Priyanka Motors ke collection days 30 kar do"), say warmly and politely, by name, that collection days cannot be changed by the bot right now — it needs the Super Admin's approval — and that they can speak to the Super Admin; offer to help with anything else. Never say it is requested, sent or changed. Credit days are not this; the credit limit is not changed here.
@@ -595,6 +596,8 @@ async function handleTurn(bot, m) {
   } catch (e) {
     store.log('staff-agent', `${m.from} failed after ${c.run.calls} desk call(s): ` + String((e && e.message) || e).slice(0, 140));
     require('./index').noteFailure(String((e && e.message) || e));
+    const said = afterStoppedTurn(m, started, e);
+    if (said) return { handled: true, reply: said, deskCalls: c.run.calls, deskSaid: c.run.said };
     return { handled: false, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
   }
   require('./index').noteSuccess();
@@ -725,6 +728,24 @@ async function handleTurn(bot, m) {
   return { handled: Boolean(reply), reply: reply || null, deskCalls: c.run.calls, deskSaid: c.run.said };
 }
 
+// A TURN THAT RAN OUT OF TIME SAYS WHAT IS TRUE (founder, 5 Nov; live, Ronak: the cart had the
+// coolant, the oil's options were held, and the desk said "Samajh nahi paya"). What this turn put
+// in the cart, and that the options went; with neither, an honest line. null: not a timeout.
+function afterStoppedTurn(m, started, err) {
+  if (!/abort|time.?out/i.test(String((err && err.message) || err))) return null;
+  const staffOrders = require('./tools/staffOrders');
+  const customer = require('../core/salesOrder').activeCustomer(m.chatId);
+  const draft = require('../core/orders').findDraft(m.chatId);
+  const touched = Boolean(draft && draft.lines && draft.lines.length) && (Date.parse(draft.quotedAt || draft.createdAt) || 0) >= started;
+  const optionsSent = staffOrders.heldAskedFor(m.chatId, m.id || m.body);
+  const t = require('../core/lang').for(m.chatId);
+  const parts = [];
+  if (touched && customer) parts.push(require('../core/listJob').fullList(m.chatId, customer, { title: 'Cart' }));
+  if (optionsSent) parts.push(t('For the other parts, please choose from the options above.', 'Baaki parts ke liye upar bheje options mein se chun lijiye.'));
+  if (parts.length) return parts.join('\n\n');
+  return t('Sir, this could not be finished just now. Please send it once more.', 'Sir, ye abhi poora nahi ho paya. Ek baar dobara bhej dijiye.');
+}
+
 // The desk's own words this turn, saying an account is open: "account ban gaya",
 // "New customer created", a portal username handed back. Anything else - and
 // silence most of all - means no account was opened.
@@ -769,4 +790,4 @@ function inventedFigure(reply, deskSaid, asked) {
   return null;
 }
 
-module.exports = { enabled, takes, handle, fresh, threadOf, followUp, shownByTools, _askPrateek: askPrateek, _tapFiles: tapFiles, STAFF_SYSTEM, _desk: desk, _orderToolsFor: orderToolsFor, _build: build, _inventedFigure: inventedFigure, _pickFromList: pickFromList, _claimsFileSent: claimsFileSent, _claimsSentToPurchase: claimsSentToPurchase, _deskOpenedAnAccount: deskOpenedAnAccount, _sinceLastTurn: sinceLastTurn, _noteTurn: noteTurn };
+module.exports = { _afterStoppedTurn: afterStoppedTurn, enabled, takes, handle, fresh, threadOf, followUp, shownByTools, _askPrateek: askPrateek, _tapFiles: tapFiles, STAFF_SYSTEM, _desk: desk, _orderToolsFor: orderToolsFor, _build: build, _inventedFigure: inventedFigure, _pickFromList: pickFromList, _claimsFileSent: claimsFileSent, _claimsSentToPurchase: claimsSentToPurchase, _deskOpenedAnAccount: deskOpenedAnAccount, _sinceLastTurn: sinceLastTurn, _noteTurn: noteTurn };

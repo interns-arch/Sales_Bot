@@ -16,7 +16,10 @@ const FACTS_MAX = 30;
 const RECENT_MS = 12 * 60 * 60 * 1000;
 const ALBUM_MS = 3 * 60 * 1000;
 const OUR_REF = /\b(PAY|CHQ|DSC|DSB|CNR|MRP|REQ|WA)-[A-Z0-9-]+\b/i;
-const NOT_PART = /^(PAY|CHQ|DSC|DSB|ORD|INQ|REQ|CNR|MRP|WA)-/i;
+const NOT_PART = /^(PAY|CHQ|DSC|DSB|ORD|INQ|ENQ|REQ|CNR|MRP|WA)-/i;
+// A quantity with no space is no part number (4 Nov, live: "12PCS", "LTR-2" were searched).
+const QUANTITY = /^(\d+-?(pcs?|pise|nos?|sets?|ltrs?|peti)|(pcs?|nos?|sets?|ltrs?)-?\d+)$/i;
+const notAPart = (w) => NOT_PART.test(w) || QUANTITY.test(w);
 const POINTS_BACK = /\b(ye|yeh|yahi|wahi|woh|wo|iska|iski|iske|isko|isi|uska|uski|uske|usko|same|this|that)\b(\s+(wala|wali|one|part|hi))?/i;
 const ORDER_WORDS = /\b(book|punch|order|bill|bhej|de\s*do|lga|laga|kar\s*do|dgye)\b/i;
 
@@ -34,7 +37,7 @@ function partsIn(text) {
   const out = String(text || '')
     .split(/[\s,;:()]+/)
     .map((w) => w.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, ''))
-    .filter((w) => /[A-Za-z]/.test(w) && /\d/.test(w) && !NOT_PART.test(w) && partish.isPartNumber(w))
+    .filter((w) => /[A-Za-z]/.test(w) && /\d/.test(w) && !notAPart(w) && partish.isPartNumber(w))
     .map((w) => w.toUpperCase());
   return [...new Set(out)];
 }
@@ -131,7 +134,7 @@ function place(row, insight, { open, quotedTask, pendingTask, own }) {
 
   if (insight.needs_response === 'no' && insight.sender_role === 'customer' && !recent.length) return none('not for us, nothing open');
   const short = said.split(/\s+/).length <= 6;
-  const pointing = POINTS_BACK.test(said) || (insight.intent === 'order' && ORDER_WORDS.test(said)) || insight.intent === 'cancellation' || insight.intent === 'availability' || insight.intent === 'quotation';
+  const pointing = POINTS_BACK.test(said) || (insight.intent === 'order' && ORDER_WORDS.test(said)) || insight.intent === 'order_status' || insight.intent === 'cancellation' || insight.intent === 'availability' || insight.intent === 'quotation';
 
   // 8. Pointing back or a short word about something: only if it can be only one.
   if (pointing || short) {
@@ -237,4 +240,4 @@ async function link(r, row, thread) {
   return record(r, row, { decision: 'none', how: named.length > 1 ? 'names parts of several tasks' : 'no one task' }, thread);
 }
 
-module.exports = { assign, link, place, update, partsIn, nounIn, carIn, OUR_REF, STAGE_WORDS };
+module.exports = { notAPart, assign, link, place, update, partsIn, nounIn, carIn, OUR_REF, STAGE_WORDS };

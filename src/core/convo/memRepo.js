@@ -12,6 +12,8 @@ function create() {
   const handover = new Map();
   const orderChecks = [];
   const docLinks = [];
+  const decisions = new Map();
+  const held = [];
   const lossCases = new Map();
   const lossEvents = [];
   const handoverEvents = [];
@@ -145,6 +147,33 @@ function create() {
     async insertLossEvent(e) {
       if (!lossEvents.some((x) => x.dedupe_key === e.dedupe_key)) lossEvents.push(copy(e));
     },
+    async insertDecision(d) {
+      if (!decisions.has(d.msg_key)) decisions.set(d.msg_key, copy({ ...d, bot_spoke_at: null }));
+      return d;
+    },
+    async settleDecisions(chatKey, since, at) {
+      let n = 0;
+      for (const d of decisions.values()) {
+        if (d.chat_key === chatKey && d.bot_spoke_at == null && d.at >= since && d.at <= at) {
+          d.bot_spoke_at = at;
+          n++;
+        }
+      }
+      return n;
+    },
+    async holdMessage(h) {
+      if (!held.some((x) => x.msg_id === h.msg_id)) held.push(copy({ ...h, id: held.length + 1, done_at: null, outcome: null }));
+      return true;
+    },
+    async heldWaiting(before) {
+      return held.filter((h) => h.done_at == null && h.at < before).map(copy);
+    },
+    async finishHeld(id, outcome, at) {
+      const h = held.find((x) => x.id === id);
+      if (h && h.done_at == null) Object.assign(h, { done_at: at, outcome });
+    },
+    _decisions: () => [...decisions.values()].map(copy),
+    _held: () => held.map(copy),
     async insertDocLink(d) {
       if (!docLinks.some((x) => x.msg_key === d.msg_key)) docLinks.push(copy(d));
       return d;

@@ -9,7 +9,7 @@
 // The model (CONVERSATION_INTELLIGENCE_MODEL=on, off by default: it costs credit) may only name the
 // intent the rules left open; it cannot change a role, an audience or a confirmation.
 const config = require('../../config');
-const VERSION = 1;
+const VERSION = 2;
 
 const digits = (v) => String(v == null ? '' : v).replace(/\D/g, '');
 const ten = (v) => digits(v).slice(-10);
@@ -39,6 +39,10 @@ function senderRole(row, { customerPhone = null, groupLinked = false, internalGr
 }
 const isOurPeople = (role) => ['admin', 'sales_head', 'agent', 'accounts', 'staff'].includes(role);
 
+// WhatsApp's own notices, as the chat log writes them ("[action]", "[call]"): nobody said anything.
+const isNotice = (text) => /^\[[a-z_ ]+\]$/i.test(String(text || '').trim());
+const FILE_KINDS = ['image', 'document', 'video'];
+
 // ------------------------------------------------------------- what kind of message
 
 const HELLO = /^(hi+|hii+|hello|helo|hey|namaste|namaskar|gm|good\s*morning|jai\s*\w+|ॐ.*)[\s!.]*$/i;
@@ -62,7 +66,7 @@ function hasPartNumber(text) {
     return String(text || '')
       .split(/[\s,;:()]+/)
       .map((w) => w.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, ''))
-      .some((w) => /[A-Za-z]/.test(w) && /\d/.test(w) && !/^(PAY|CHQ|DSC|DSB|ORD|INQ|REQ|CNR|MRP|WA)-/i.test(w) && partish.isPartNumber(w));
+      .some((w) => /[A-Za-z]/.test(w) && /\d/.test(w) && !require('./tasks').notAPart(w) && partish.isPartNumber(w));
   } catch (_) {
     return false;
   }
@@ -77,9 +81,19 @@ function taughtMeaning(text) {
   }
 }
 
+// An order or a bill they ask about: the bot's own reading of that, no new one here (Module 7).
+function asksAboutOrder(said) {
+  try {
+    return Boolean(require('./orderStatus').askedIn(said, 'customer'));
+  } catch (_) {
+    return false;
+  }
+}
+
 // -> { intent, sure }. "sure" is false when a model might read it better.
 function intentOf(row) {
   const said = String(row.text || '').trim();
+  if (isNotice(said)) return { intent: 'general', sure: true };
   const text = (row.is_caption ? said : said + ' ' + taughtMeaning(said)).trim();
   if (row.kind === 'reaction' || row.kind === 'deleted') return { intent: 'general', sure: true };
   if (!text) return { intent: 'general', sure: false };
@@ -87,6 +101,7 @@ function intentOf(row) {
   if (WANTS_PERSON.test(text)) return { intent: 'complaint', sure: false };
   if (!row.is_caption && (YES_WORD.test(said) || NO_WORD.test(said))) return { intent: 'confirmation', sure: true };
   if (CANCEL.test(text)) return { intent: 'cancellation', sure: false };
+  if (!row.is_caption && asksAboutOrder(said)) return { intent: 'order_status', sure: false };
   if (PAYMENT.test(text)) return { intent: 'payment', sure: false };
   if (COMPLAINT.test(text)) return { intent: 'complaint', sure: false };
   if (hasPartNumber(said)) return { intent: AVAILABILITY.test(text) ? 'availability' : PRICE.test(text) ? 'quotation' : 'part_search', sure: true };
@@ -194,13 +209,19 @@ function continuationOf(row, thread, threadIsNew, intent) {
 // ------------------------------------------------------------- does it need a reply
 
 // -> { value: yes | no | clarify, why }
-function responseOf({ row, role, audience, intent, confirmation, takenOver }) {
+function responseOf({ row, role, audience, intent, confirmation, takenOver, attachment = null }) {
   if (takenOver) return { value: 'no', why: 'a person has taken this chat over' };
   if (row.kind === 'reaction' || row.kind === 'deleted') return { value: 'no', why: 'a reaction or a deletion' };
+  if (isNotice(row.text)) return { value: 'no', why: 'a notice from WhatsApp, nobody said anything' };
   if (audience.audience === 'employee' || audience.audience === 'person') return { value: 'no', why: `for someone else: ${audience.why}` };
+  // Our person's payment or cash note is the bot's to take to the collection group (31 Oct). Any other
+  // file of theirs needs no reply (live: a staff ledger PDF got one).
+  if (isOurPeople(role) && audience.audience !== 'bot' && row.dir === 'in' && (['payment', 'cheque'].includes(attachment) || require('../groupPayment').mentionsCash(row.text))) return { value: 'yes', why: 'our person sent a payment or a cash note: the bot takes it to the collection group' };
   if (isOurPeople(role) && audience.audience !== 'bot') return { value: 'no', why: 'our staff, not speaking to the bot: kept as context only' };
   if (audience.audience === 'customer') return { value: 'no', why: 'our staff speaking to the customer' };
   if (confirmation.value === 'ambiguous') return { value: 'clarify', why: confirmation.why };
+  // A customer's photo or file is read even straight after our staff: it may be a payment or a part.
+  if (row.dir === 'in' && FILE_KINDS.includes(row.kind)) return { value: 'yes', why: 'a photo or file for the bot to read' };
   if (audience.audience === 'unknown') return { value: 'no', why: `not known to be for the bot: ${audience.why}` };
   if (ACK.test(String(row.text || '').trim()) && !confirmation.answersPending) return { value: 'no', why: 'an acknowledgement with nothing open' };
   if (row.dir === 'in' && row.kind !== 'text' && !row.text) return { value: 'yes', why: 'an attachment for the bot to read' };
@@ -220,7 +241,8 @@ function analyse(row, seen = {}) {
   const confirmation = confirmationOf(row, pending, thread, r.role, otherPending);
   const { intent, sure } = intentOf(row);
   const finalIntent = intent === 'confirmation' && !confirmation.answersPending ? 'general' : intent;
-  const response = responseOf({ row, role: r.role, audience, intent: finalIntent, confirmation, takenOver });
+  const attachment = attachmentMeaning(row, r.role, fileName);
+  const response = responseOf({ row, role: r.role, audience, intent: finalIntent, confirmation, takenOver, attachment });
   return {
     msg_key: row.msg_key,
     chat_key: row.chat_key,
@@ -234,7 +256,7 @@ function analyse(row, seen = {}) {
     intent: finalIntent,
     intent_sure: sure && finalIntent === intent,
     intent_source: 'rules',
-    attachment: attachmentMeaning(row, r.role, fileName),
+    attachment,
     continuation: continuationOf(row, thread, threadIsNew, finalIntent),
     confirmation: confirmation.value,
     answers_pending: confirmation.answersPending,
@@ -246,7 +268,7 @@ function analyse(row, seen = {}) {
 }
 
 // The model may only name an intent the rules could not. Off unless switched on.
-const INTENTS = ['part_search', 'availability', 'quotation', 'order', 'payment', 'complaint', 'cancellation', 'instruction', 'general'];
+const INTENTS = ['part_search', 'availability', 'quotation', 'order', 'order_status', 'payment', 'complaint', 'cancellation', 'instruction', 'general'];
 async function refineIntent(insight, row, ai = require('../ai')) {
   if (!config.conversationEngine.intelligenceModel || insight.intent_sure || !row.text) return insight;
   if (!ai.modelAvailable() && !ai._stubbed()) return insight;

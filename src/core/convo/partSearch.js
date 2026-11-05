@@ -55,6 +55,44 @@ const defaults = () => {
   };
 };
 
+// THE SEARCH'S ANSWER AGAINST WHAT WAS ASKED (founder's list, "wrong-car options"): a row naming another
+// car, or the opposite side, is another part. A row naming neither is no conflict: the catalogue may
+// simply not say. Words of the row and of the search only: nothing here reads a customer's message.
+const OPPOSITE = [
+  [['lh', 'left'], ['rh', 'right']],
+  [['front', 'fr', 'frt'], ['rear', 'rr']],
+];
+const tokens = (v) => String(v || '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+function conflictsWithAsk(asked, candidate) {
+  const partish = require('../partish');
+  const theirs = tokens(asked);
+  const name = tokens(candidate && candidate.name);
+  if (!theirs.length || !name.length) return null;
+  const carsIn = (list) => list.filter((w) => !/^\d+$/.test(w) && partish.isCarWord(w) && !partish.isMaker(w));
+  const wanted = carsIn(theirs);
+  const named = carsIn(name);
+  if (wanted.length && named.length && !wanted.some((w) => named.includes(w))) return `names ${named[0]}, not ${wanted[0]}`;
+  for (const [a, b] of OPPOSITE) {
+    const has = (list, set) => list.some((w) => set.includes(w));
+    if (has(theirs, a) && !has(theirs, b) && has(name, b) && !has(name, a)) return 'the other side';
+    if (has(theirs, b) && !has(theirs, a) && has(name, a) && !has(name, b)) return 'the other side';
+  }
+  return null;
+}
+
+// A NUMBER THAT IS ONLY THE START OF ONE (4 Nov, live: "SIL-ZS-GP-CLEAR260" got an enquiry while the portal
+// has SIL-ZS-GP-CLEAR260-24). -> { matches, more, options } or null. The plain search: no enquiry row.
+async function piecesOf(asked, deps = null) {
+  const use = deps || defaults();
+  const res = await use.search(asked, ROWS);
+  if (!res || res.error) return null;
+  const want = norm(asked);
+  const rows = res.top || [];
+  if (!want || rows.some((r) => norm(r.partNo) === want)) return null;
+  const holding = rows.filter((r) => norm(r.partNo).includes(want));
+  return holding.length ? { matches: holding.length, more: Math.max(0, Number(res.total || 0) - rows.length), options: holding.slice(0, SHOW).map(row) } : null;
+}
+
 const row = (r) => ({ partNo: r.partNo, name: r.name || null, stock: r.available == null ? null : Number(r.available), listPrice: r.price == null ? null : r.price });
 
 // Other revisions, with stock when the portal gave it; null is unknown, not none.
@@ -147,8 +185,9 @@ function proposedText(s) {
 
 // -> what was asked in this message. A number comes before any words around it.
 function askedIn(text) {
-  const { partsIn, OUR_REF } = require('./tasks');
-  const said = require('../ai')._internals.joinSpacedPartNumbers(String(text || '').replace(new RegExp(OUR_REF.source, 'gi'), ' '));
+  const { partsIn, OUR_REF, notAPart } = require('./tasks');
+  const words = String(text || '').replace(new RegExp(OUR_REF.source, 'gi'), ' ').split(/\s+/).filter((w) => !notAPart(w.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '')));
+  const said = require('../ai')._internals.joinSpacedPartNumbers(words.join(' '));
   const numbers = partsIn(said);
   if (numbers.length) return { numbers };
   const piece = require('../partHunt').fragmentIn(said);
@@ -161,6 +200,8 @@ async function learn(r, msg, insight, task, { deps = null, exactPolicy = policy(
   if (task && NOT_FOR_TASKS.includes(task.kind)) return [];
   const { numbers } = askedIn(msg.text);
   if (!numbers.length && msg.is_caption) return [];
+  // No number and no part named: not a search ("list n catlog", "MRP pe sale karna h", 4 Nov).
+  if (!numbers.length && !require('./tasks').nounIn(msg.text) && !require('./tasks').carIn(msg.text)) return [];
   const use = deps || defaults();
   const found = [];
   if (numbers.length) for (const n of numbers.slice(0, MAX_ASKED)) found.push(await lookupNumber(n, use, exactPolicy));
@@ -217,4 +258,4 @@ async function compare(r, msg) {
   return n;
 }
 
-module.exports = { enabled, learn, compare, lookupNumber, lookupWords, proposedText, verdictOf, askedIn, ROWS };
+module.exports = { enabled, learn, compare, lookupNumber, lookupWords, proposedText, verdictOf, askedIn, conflictsWithAsk, piecesOf, ROWS };

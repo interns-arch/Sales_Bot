@@ -268,7 +268,7 @@ const whoSaid = (row) => row.sender_name || (row.dir === 'out' ? (row.sender_kin
 const stamp = (ms) => new Date(ms).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
 
 // Our own reference numbers look like part numbers (4 Nov, live: "OK PAY-0DG8" was kept as a part).
-const OUR_REFERENCE = /^(PAY|CHQ|DSC|DSB|ORD|INQ|REQ|CNR|MRP|WA)-/i;
+const OUR_REFERENCE = /^(PAY|CHQ|DSC|DSB|ORD|INQ|ENQ|REQ|CNR|MRP|WA)-/i;
 
 // Part numbers in their words, each kept with the message it came from.
 function partsIn(row) {
@@ -339,6 +339,7 @@ async function store1(row) {
   if (row.dir === 'out') await require('./orderStatus').onOutgoing(r, row).catch(orderFailed(row));
   if (row.dir === 'out') await require('./lossApproval').audit(r, row, { ours: isOursChat(row) }).catch(orderFailed(row));
   if (row.dir === 'out') await require('./docLinks').onOutgoing(r, row).catch(orderFailed(row));
+  if (row.dir === 'out') await require('./decision').settle(r, row).catch(orderFailed(row));
   if (row.dir === 'in' && intelligenceOn()) await judge(r, row, t, before);
   else if (row.dir === 'out' && tasksOn()) {
     await r.ensure().then(() => require('./tasks').link(r, row, t)).catch(taskFailed(row));
@@ -406,6 +407,8 @@ async function judge(r, row, thread, before) {
     await r.insertInsight(final);
     counts.judged++;
     await observeHandover(r, row, final, thread);
+    // STEP 9: one decision per message, after Module 6 has seen it. A failure costs only this.
+    await require('./decision').record(r, row, final, thread).catch(orderFailed(row));
     await require('./orderStatus').onIncoming(r, row, final).catch(orderFailed(row));
     if (!tasksOn()) return;
     const task = await require('./tasks').assign(r, row, final, thread, row.chat_type === 'group' && isOwnGroup(row.group_id)).catch(taskFailed(row));

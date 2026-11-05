@@ -334,7 +334,7 @@ async function inviteLink(group) {
 }
 // A FILE TO THE GROUP — the PDF, the photo, the voice note itself, not just its
 // caption. Sent inline as a data URL. -> the message id, or null; never throws.
-async function sendFile(group, buffer, mime, filename, caption, kind = 'document') {
+async function sendFile(group, buffer, mime, filename, caption, kind = 'document', opts = {}) {
   const s = settings();
   const to = String(group || '').replace(/\D/g, '');
   if (takenOver(to)) {
@@ -347,7 +347,10 @@ async function sendFile(group, buffer, mime, filename, caption, kind = 'document
   const name = filename ? `;name=${encodeURIComponent(String(filename))}` : '';
   const body = { to: to + '@g.us', media: `data:${m}${name};base64,${Buffer.from(buffer).toString('base64')}` };
   if (caption && type !== 'audio') body.caption = String(caption).slice(0, 1000);
-  if (quotedFor(to)) body.quoted = quotedFor(to);
+  // opts.quoted: the message this file answers, however old. Whapi may refuse an old one: then plain.
+  const quoted = opts.plain ? null : opts.quoted || quotedFor(to);
+  if (quoted) body.quoted = quoted;
+  const plainAgain = () => sendFile(group, buffer, mime, filename, caption, kind, { plain: true });
   if (type === 'document' && filename) body.filename = String(filename);
   try {
     const res = await fetch(`${s.url}/messages/${type}`, {
@@ -359,6 +362,7 @@ async function sendFile(group, buffer, mime, filename, caption, kind = 'document
     const data = await res.json().catch(() => ({}));
     if (!res.ok || data.sent === false) {
       store.log('whapi', `${type} to group ${to} refused (HTTP ${res.status}): ${JSON.stringify(data).slice(0, 200)}`);
+      if (opts.quoted) return plainAgain();
       refused(res.status, data);
       return caption ? reply(group, caption) : null; // the words at least
     }
@@ -366,6 +370,7 @@ async function sendFile(group, buffer, mime, filename, caption, kind = 'document
     return (data.message && data.message.id) || 'wag-' + Date.now();
   } catch (e) {
     store.log('whapi', `${type} to group ${to} failed: ` + String((e && e.message) || e).slice(0, 120));
+    if (opts.quoted) return plainAgain();
     return caption ? reply(group, caption) : null;
   }
 }

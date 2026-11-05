@@ -660,6 +660,20 @@ async function huntOnce({ chatId, phrase, vehicle, customer, ours = ourSources, 
       if (!kept.length) status = 'nothing';
       else if (status === 'found' && kept.length > 1 && !/taught/.test(String(kept[0].how || ''))) status = 'options';
     }
+    // ANOTHER CAR, OR THE OTHER SIDE (Module 5, `parts` in CONVERSATION_LIVE). Off, it is only logged, to
+    // be read before it goes live. A number they wrote, or a taught answer, is theirs.
+    if ((status === 'options' || status === 'found') && candidates.length && !isNumberQuery(asked) && !typedNumberIn(asked)) {
+      const partSearch = require('./convo/partSearch');
+      const wrong = candidates.filter((c) => !/taught|answered before/.test(String(c.how || '')) && partSearch.conflictsWithAsk(`${asked} ${vehicle || ''}`, c));
+      if (wrong.length) {
+        const on = require('./convo/live').isLive('parts');
+        store.log('hunt', `"${asked.slice(0, 40)}": ${wrong.length} of ${candidates.length} for another car or side ${on ? 'dropped' : 'would be dropped'}: ${wrong.slice(0, 3).map((c) => c.partNo).join(', ')}`);
+        if (on) {
+          candidates = candidates.filter((c) => !wrong.includes(c));
+          if (!candidates.length) status = 'nothing';
+        }
+      }
+    }
     // NOTHING FOUND WHILE THE PORTAL WAS FAILING is not "we don't have it":
     // the search could not be checked (search repair, 9 Oct).
     if (status === 'nothing' && require('./availability').nameSearchErrors() > errorsBefore) status = 'unverified';

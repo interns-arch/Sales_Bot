@@ -84,7 +84,8 @@ async function sendBill(bot, m, orderId, reply, t) {
   }
   const clean = (s) => String(s || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
   const file = ('Bill ' + (clean(billNo) || orderId) + (who ? ' - ' + clean(who) : '')).slice(0, 70) + '.pdf';
-  await tr.sendDocument(m.chatId, pdf, file, 'application/pdf', (who ? who + ' · ' : '') + 'order ' + orderId + (billNo ? ' · ' + billNo : ''));
+  const replyOpts = await require('./convo/live').billReply(m.chatId, orderId);
+  await tr.sendDocument(m.chatId, pdf, file, 'application/pdf', (who ? who + ' · ' : '') + 'order ' + orderId + (billNo ? ' · ' + billNo : ''), ...(replyOpts ? [replyOpts] : []));
   store.log('sales', 'bill for order ' + orderId + ' sent to ' + m.from);
   return true;
 }

@@ -149,4 +149,11 @@ Going live is one flag per module, each on results, and none is built to act yet
 - `context` (Modules 3, 4, 7): the model reads a short block about the group. Costs about 500 more tokens a group message.
 - Module 8 for a customer's own order is live without a switch: Prateek Sir on WhatsApp first, then the portal (founder, 4 Nov). `LOSS_PORTAL=false` goes the old way.
 
-Not built yet: one decision per message (Step 9), Module 5 in the live search, Module 9 sending a bill as a reply.
+Built, off until named in `CONVERSATION_LIVE`:
+
+- `decide` (Step 9, `core/convo/decision.js`): each message gets reply, search, ask, act, escalate or silent, written beside what the bot did (`CONVERSATION_DECISIONS=shadow`, table `bot_conv_decisions`). Live it only keeps the bot silent where a customer swiped on our person's message; after the quiet time with no answer, the bot answers (`bot_conv_held`).
+- `claims` (Module 7): the bot's own "punched" is checked with the portal; known wrong, the customer hears it is being confirmed and the admins are told.
+- `parts` (Module 5): options for another car or the other side are dropped (logged as "would be dropped" while off), and the start of a number shows every number holding it. Maruti revisions stay.
+- `billreply` (Module 9): a bill goes as a reply to its SO in that chat, by order number. Refused as a reply, it goes plain. A template cannot be a reply.
+
+`node scripts/replay-decisions.js` runs the decisions over the chat log, with no model and nothing written or sent.

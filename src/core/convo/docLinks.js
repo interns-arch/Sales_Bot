@@ -82,4 +82,4 @@ async function onOutgoing(r, row, { deps = null } = {}) {
   return r.insertDocLink({ ...base, verdict, plan });
 }
 
-module.exports = { enabled, onOutgoing, parseDoc, planFor, REPLY_TEXT };
+module.exports = { enabled, onOutgoing, parseDoc, planFor, target, REPLY_TEXT };

@@ -277,6 +277,8 @@ const config = {
     partSearch: String(process.env.CONVERSATION_PART_SEARCH || '').toLowerCase() === 'shadow' ? 'shadow' : 'off',
     // An exact number in stock: 'family' keeps its Maruti revisions beside it (founder, 2 Nov); 'only' shows it alone.
     partExact: String(process.env.CONVERSATION_PART_EXACT || '').toLowerCase() === 'only' ? 'only' : 'family',
+    // Step 9: one decision per message, beside what the bot did. off | shadow. Needs Modules 2 and 6.
+    decisions: String(process.env.CONVERSATION_DECISIONS || '').toLowerCase() === 'shadow' ? 'shadow' : 'off',
     // Module 6: who is handling each conversation. off | shadow. Needs Module 2.
     handover: String(process.env.CONVERSATION_HANDOVER || '').toLowerCase() === 'shadow' ? 'shadow' : 'off',
     // Quiet minutes after a staff reply before the bot would take it back up.

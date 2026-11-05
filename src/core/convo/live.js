@@ -9,6 +9,19 @@
 //           what the portal last said of their orders (Modules 3, 4 and 7). More words each turn, so
 //           more Gemini credit: about 500 tokens a group message.
 //
+//   decide  Step 9: a customer who swiped on our person's message waits for that person. If nobody has
+//           answered after the same quiet time, the bot answers. Every other decision is only written
+//           down: the bot's own reading of the message goes on as it does (groupCustomer).
+//
+//   claims  Module 7: the bot's own "order punched" is checked with the portal first. If the portal
+//           says there is no such order or it is cancelled, the customer is told it is being confirmed
+//           and the admins are told. A "punched" naming no order needs a real one in this chat.
+//
+//   parts   Module 5: search options for another car or the other side are dropped, and only the start
+//           of a number shows every number holding it. Maruti revisions stay beside an exact part.
+//
+//   billreply Module 9: a bill goes as a reply to its SO in that chat, by order number only.
+//
 // EVERY DOUBT LETS THE BOT REPLY: a slow store, an error, no record. Silence is only for what is known:
 // our person replied to this very customer, moments ago. A payment photo still goes on (as in a takeover),
 // and a customer calling the bot or swiping on its message is answered at once.
@@ -117,10 +130,166 @@ async function contextBlock(chatId, { repo = null } = {}) {
   }
 }
 
+// STEP 9: SWIPED ON OUR PERSON'S MESSAGE. Kept in the database first: a restart must not lose it, and what
+// cannot be kept is not held. -> true when it waits. Never throws.
+async function holdForDecision(m, { repo = null, now = Date.now() } = {}) {
+  try {
+    if (!isLive('decide') || !m || m._resumed || !m.contextId || !m.id) return false;
+    const group = m.whapiGroup ? String(m.whapiGroup).replace(/\D/g, '') : groupOf(m.chatId);
+    if (!group) return false;
+    const gc = require('../groupCustomer');
+    if (gc.isInternal(m.chatId) || !gc.get(m.chatId) || gc.isStaffNumber(m.from) || gc.addressedToBot(m.body)) return false;
+    const r = repo || defaults().repo;
+    if (!r || !r.holdMessage) return false;
+    const chatKey = 'g:' + group;
+    const q = await within(r.messageById(chatKey, String(m.contextId)));
+    if (!q) return false;
+    const ourPerson = q.dir === 'out' ? q.sender_kind === 'admin' : q.sender_kind === 'staff' || q.sender_kind === 'admin';
+    if (!ourPerson) return false;
+    const kept = await within(r.holdMessage({ msg_id: String(m.id), chat_key: chatKey, group_id: group, phone: String(m.from || ''), name: m.profileName || null, body: String(m.body || ''), why: `swiped on ${q.sender_name || 'our person'}'s message`, at: now }));
+    if (!kept) return false;
+    store.log('convo-live', `${m.chatId}: waits for ${q.sender_name || 'our person'}, whose message they swiped on`);
+    try {
+      require('../conversation').record(m.chatId, 'customer', String(m.body || ''), m.profileName || m.from);
+    } catch (_) {
+      /* memory is a help */
+    }
+    return true;
+  } catch (e) {
+    store.log('convo-live', `not held, an error: ${String((e && e.message) || e).slice(0, 100)}`);
+    return false;
+  }
+}
+
+// Nobody answered in the quiet time: the bot does, all of one person's together. A reply since, from
+// anyone of ours, closes it. A taken-over group stays with the person, and is looked at again.
+async function resumeHeld(bot, { repo = null, now = Date.now() } = {}) {
+  if (!isLive('decide')) return 0;
+  const r = repo || defaults().repo;
+  if (!r || !r.heldWaiting) return 0;
+  const takeover = require('../takeover');
+  const waiting = await r.heldWaiting(now - holdMs());
+  const byPerson = new Map();
+  for (const h of waiting) {
+    const k = `${h.group_id}|${h.phone}`;
+    byPerson.set(k, [...(byPerson.get(k) || []), h]);
+  }
+  let done = 0;
+  for (const list of byPerson.values()) {
+    const first = list[0];
+    const chatId = `wag-${first.group_id}@whapi`;
+    if (takeover.active(chatId)) continue;
+    const finish = async (outcome) => {
+      for (const h of list) await r.finishHeld(h.id, outcome, now);
+    };
+    const recent = await r.chatMessages(first.chat_key, 30);
+    const answered = recent.some((x) => x.at > first.at && (x.dir === 'out' ? x.delivery !== 'failed' : x.sender_kind === 'staff' || x.sender_kind === 'admin'));
+    if (answered) {
+      await finish('answered by us');
+      continue;
+    }
+    const words = list.map((h) => String(h.body || '').trim()).filter(Boolean);
+    if (!words.length) {
+      await finish('a file only, left with our person');
+      continue;
+    }
+    if (words.every((w) => takeover._ackByList(w))) {
+      await finish('only thanks or ok');
+      continue;
+    }
+    await finish('answered by the bot');
+    const last = list[list.length - 1];
+    await bot.handleMessage({ id: `held-${now}-${first.group_id}`, from: last.phone || '', chatId, isGroup: true, whapiGroup: first.group_id, profileName: last.name, body: [...new Set(words)].join('\n'), hasMedia: false, type: 'text', mediaType: 'text', _resumed: true });
+    store.log('convo-live', `${chatId}: nobody answered, ${words.length} waiting message(s) answered by the bot`);
+    done++;
+  }
+  return done;
+}
+
+// MODULE 7: THE BOT SAYS IT WAS PUNCHED. -> the words to send: the same, unless known to be wrong. The
+// portal is asked only when the words make the claim. Nothing is ever held back on a doubt.
+const CLAIM_MS = 4000;
+const CLAIM_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
+const REAL_PUNCH = /order punch aur confirm|\border\s+\d{3,}\s*[·-]\s*so\b/i;
+const NOT_CONFIRMED = 'Order abhi confirm kar rahe hain sir, confirm hote hi batate hain.';
+let botRef = null;
+
+// Our own warning quotes the words it stopped: it must not be stopped in its turn.
+const CLAIM_ALERT = '⚠️ Bot ne order punch likha tha';
+async function tellAdminsOfClaim(chatId, words, why) {
+  if (!botRef || !botRef.transport) return;
+  const text = `${CLAIM_ALERT}, par portal par sahi nahi mila (${why}). Customer ko ye nahi gaya, use "confirm karke batate hain" gaya. Is chat ka order dekh lijiye: ${String(chatId).split('@')[0]}\n\n${String(words).slice(0, 200)}`;
+  for (const n of config.adminNumbers || []) {
+    try {
+      await require('../escalation').ensureWindow(botRef.transport, n, 'Bot alert — details follow');
+      await botRef.transport.sendText(n, text);
+    } catch (e) {
+      store.log('convo-live', `admin not told of a blocked claim: ${String((e && e.message) || e).slice(0, 80)}`);
+    }
+  }
+}
+
+async function checkClaim(chatId, text, { repo = null, deps = null, tell = tellAdminsOfClaim, now = Date.now() } = {}) {
+  try {
+    if (!isLive('claims') || typeof text !== 'string' || text.startsWith(CLAIM_ALERT)) return text;
+    const os = require('./orderStatus');
+    const claim = os.punchedClaim(text);
+    if (!claim) return text;
+    let why = null;
+    if (claim.orderNo) {
+      const verdict = await Promise.race([os.punchedOnPortal(claim.orderNo, { deps }), new Promise((res) => setTimeout(() => res('not_checked'), CLAIM_MS))]);
+      if (verdict === 'not_on_portal') why = `order ${claim.orderNo} is not there`;
+      if (verdict === 'said_but_cancelled') why = `order ${claim.orderNo} is cancelled`;
+    } else {
+      const r = repo || defaults().repo;
+      const key = require('./engine')._chatOf(chatId).chat_key;
+      const recent = r ? await within(r.chatMessages(key, 50)) : null;
+      if (recent && !recent.some((x) => x.dir === 'out' && x.sender_kind === 'bot' && x.delivery !== 'failed' && now - x.at <= CLAIM_LOOKBACK_MS && REAL_PUNCH.test(String(x.text || '')))) why = 'no order punched in this chat in 7 days';
+    }
+    if (!why) return text;
+    store.log('convo-live', `${chatId}: "punched" stopped, ${why}: ${text.slice(0, 120)}`);
+    Promise.resolve(tell(chatId, text, why)).catch(() => {});
+    return NOT_CONFIRMED;
+  } catch (e) {
+    store.log('convo-live', `claim not checked: ${String((e && e.message) || e).slice(0, 100)}`);
+    return text;
+  }
+}
+
+// MODULE 9: A BILL UNDER ITS SO. -> { replyTo } or null. By order number only, in this chat only. An id we
+// made up for a send with no answer ("wag-...") is no message to reply to. A split order's bill finds its
+// parent's SO from the portal, as in shadow.
+async function billReply(chatId, orderId, { repo = null, parentOf = null } = {}) {
+  try {
+    if (!isLive('billreply') || !orderId) return null;
+    const r = repo || defaults().repo;
+    if (!r || !r.docLinksFor) return null;
+    const docs = await within(r.docLinksFor(require('./engine')._chatOf(chatId).chat_key));
+    if (!docs) return null;
+    const { target } = require('./docLinks');
+    const usable = docs.filter((d) => d.message_id && !/^wag-/.test(String(d.message_id)));
+    let so = target(usable, orderId);
+    if (!so) {
+      const portal = require('../../integrations/dealerPortal');
+      const parent = await within((parentOf ? parentOf(orderId) : portal.enabled() ? portal.order(orderId).then((o) => o && o.parent_order_id) : Promise.resolve(null)).catch(() => null));
+      if (parent) so = target(usable, parent);
+    }
+    return so ? { replyTo: so.message_id } : null;
+  } catch (e) {
+    store.log('convo-live', `bill not linked: ${String((e && e.message) || e).slice(0, 100)}`);
+    return null;
+  }
+}
+
 function start(bot) {
   if (timer) return;
-  timer = setInterval(() => resumeQuiet(bot).catch((e) => store.log('convo-live', `resume failed: ${String((e && e.message) || e).slice(0, 100)}`)), MIN);
+  botRef = bot;
+  const failed = (e) => store.log('convo-live', `resume failed: ${String((e && e.message) || e).slice(0, 100)}`);
+  timer = setInterval(() => {
+    resumeQuiet(bot).catch(failed);
+    resumeHeld(bot).catch(failed);
+  }, MIN);
   if (timer.unref) timer.unref();
 }
 
-module.exports = { isLive, liveList, holdForPerson, resumeQuiet, contextBlock, start };
+module.exports = { isLive, liveList, holdForPerson, resumeQuiet, contextBlock, holdForDecision, resumeHeld, checkClaim, billReply, start };

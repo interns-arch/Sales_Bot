@@ -323,4 +323,19 @@ async function onOutgoing(r, row, { deps = null } = {}) {
   await r.insertOrderCheck({ msg_key: row.msg_key, chat_key: row.chat_key, customer_id: row.customer_id || null, at: row.at, kind: 'claim', ref: no, reader: 'bot', result: claim, orders: res.orders, proposed: null, said: text.slice(0, 200), verdict: res.verdict, answered_at: row.at });
 }
 
-module.exports = { enabled, onIncoming, onOutgoing, onTool, read, askedIn, proposedText, stageFromPortal, stageFromBot, cardFromPortal, checkClaim, saidStage };
+// "PUNCHED", IN THE BOT'S OWN WORDS. -> { orderNo } or null. Only the plain statement that it was done:
+// a status list ("Order 3320 · SO 237842 (bill...)") or "abhi order punch nahi hua" is not one.
+function punchedClaim(text) {
+  const t = String(text || '');
+  if (!/\bpunch(ed)?\b[^.\n]{0,40}\b(ho gaya|ho gya|kar diya|kar dia|done|confirm)|\border\s+punched\b/i.test(t) || /\b(nahi|nhi|not|na)\b[^.\n]{0,15}\b(hua|punch)/i.test(t) || /\bpunch\b[^.\n]{0,15}\b(nahi|nhi)\b/i.test(t) || /\?\s*(\(.*\))?\s*$/.test(t)) return null;
+  return { orderNo: orderNoIn(t) };
+}
+
+// The portal, for a live check. -> 'portal_agrees' | 'not_on_portal' | 'said_but_cancelled' | 'not_checked'.
+async function punchedOnPortal(orderNo, { deps = null } = {}) {
+  const use = deps || defaults();
+  if (use.available && !use.available()) return 'not_checked';
+  return (await checkClaim('punched', orderNo, use)).verdict;
+}
+
+module.exports = { enabled, onIncoming, onOutgoing, onTool, read, askedIn, proposedText, stageFromPortal, stageFromBot, cardFromPortal, checkClaim, saidStage, punchedClaim, punchedOnPortal };

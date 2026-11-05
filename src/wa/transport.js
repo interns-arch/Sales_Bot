@@ -491,7 +491,7 @@ function watched(transport, botKey) {
               return fn(m);
             }
             // OUR PERSON IS ANSWERING THIS CUSTOMER (core/convo/live, only when switched on): held the same way.
-            if (m && m.whapiGroup && (await require('../core/convo/live').holdForPerson(m))) {
+            if (m && m.whapiGroup && ((await require('../core/convo/live').holdForPerson(m)) || (await require('../core/convo/live').holdForDecision(m)))) {
               const gp = require('../core/groupPayment');
               if (!(m.hasMedia || gp.get(gp.keyOf(m.chatId, m.from)) || gp.mentionsCash(m.body))) return true;
               m._collectionOnly = true;
@@ -513,6 +513,8 @@ function watched(transport, botKey) {
             store.log(botKey, `not sent — ${takeover.key(args[0])} is taken over by a person: ${String(prop)} ${String(typeof args[1] === 'string' ? args[1] : '').slice(0, 80).replace(/\n/g, ' | ')}`);
             return null;
           }
+          // THE BOT'S OWN "PUNCHED" (core/convo/live, only when switched on): the words checked, then sent.
+          if ((prop === 'sendText' || prop === 'sendToChat') && typeof args[1] === 'string') args[1] = await require('../core/convo/live').checkClaim(args[0], args[1]);
           // A wrapper put on the transport (agent/staff's file tap) calls the
           // logged original itself: logging it again wrote every file twice (30 Sep).
           const sent = await (inner ? inner.apply(recv, args) : logSend(args));

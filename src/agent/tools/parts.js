@@ -261,6 +261,16 @@ const findPart = tool(
       const exact = rows.find((r) => sameNo(r.partNo, written[0]));
       if (exact) return JSON.stringify({ result: 'found', parts: [{ partNo: exact.partNo, name: exact.name, how: 'the number they wrote' }], nextStep: `This is the number they wrote, and it is on the portal as "${String(exact.name || '').slice(0, 80)}". Call check_stock_and_price on it. If what they called it ("${String(description).slice(0, 60)}") does not fit that name, say so in one line and ask if it is their part.` });
     }
+    // ONLY THE START OF A NUMBER: every number on the portal holding it, theirs to choose (Module 5, `parts`).
+    if (written.length === 1 && words.length === 1 && require('../../core/convo/live').isLive('parts')) {
+      const pieces = await require('../../core/convo/partSearch').piecesOf(written[0]).catch(() => null);
+      if (pieces) {
+        const list = pieces.options.map((p) => ({ partNo: p.partNo, name: p.name, how: 'a number on the portal holding what they wrote' }));
+        require('../../core/partOptions').markChoice(ctx.chatId, description, list);
+        if (list.length >= 2) require('../../core/partOptions').set(ctx.chatId, list.map((c) => c.partNo));
+        return JSON.stringify({ result: 'options', parts: list.map((c, i) => ({ sno: i + 1, ...c })), searched: 'the portal', totalFound: pieces.matches + pieces.more, nextStep: list.length >= 2 ? OPTIONS_STEP : ONE_STEP });
+      }
+    }
     const res = await hunt.hunt({ chatId: ctx.chatId, phrase: description, vehicle, customer: ctx.customer });
     if (written.length === 1 && res.candidates.length && !res.candidates.some((c) => sameNo(c.partNo, written[0]))) require('../../core/partOptions').noteInstead(ctx.chatId, res.candidates.map((c) => c.partNo), written[0]);
     const tried =res.rounds.map((r) => `round ${r.round}: ${r.source} — ${r.confidence}`).join('; ');

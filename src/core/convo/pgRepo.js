@@ -26,6 +26,12 @@ function create(query) {
   let orderChecksReady = false;
   let lossReady = false;
   let docLinksReady = false;
+  let decisionsReady = false;
+  const ensureDecisions = async () => {
+    if (decisionsReady) return true;
+    decisionsReady = Boolean(await query(fs.readFileSync(path.join(__dirname, '../../../migrations/020_decisions.sql'), 'utf8'), [], null));
+    return decisionsReady;
+  };
   const ensureDocLinks = async () => {
     if (docLinksReady) return true;
     docLinksReady = Boolean(await query(fs.readFileSync(path.join(__dirname, '../../../migrations/019_doc_links.sql'), 'utf8'), undefined, null));
@@ -283,6 +289,41 @@ function create(query) {
         [e.dedupe_key, e.order_id || null, e.chat_key || null, e.at, e.event, e.actor || null, JSON.stringify(e.detail || {})],
         null,
       );
+    },
+    async insertDecision(d) {
+      if (!(await ensureDecisions())) return null;
+      await query(
+        `INSERT INTO bot_conv_decisions (msg_key, chat_key, thread_id, at, sender_role, action, sure, why, facts)
+         VALUES ($1,$2,$3,to_timestamp($4 / 1000.0),$5,$6,$7,$8,$9) ON CONFLICT (msg_key) DO NOTHING`,
+        [d.msg_key, d.chat_key, d.thread_id, d.at, d.sender_role, d.action, d.sure, d.why, JSON.stringify(d.facts || {})],
+        null,
+      );
+      return d;
+    },
+    async settleDecisions(chatKey, since, at) {
+      if (!(await ensureDecisions())) return 0;
+      const res = await query('UPDATE bot_conv_decisions SET bot_spoke_at = to_timestamp($3 / 1000.0) WHERE chat_key = $1 AND bot_spoke_at IS NULL AND at >= to_timestamp($2 / 1000.0) AND at <= to_timestamp($3 / 1000.0)', [chatKey, since, at], null);
+      return res ? res.rowCount || 0 : 0;
+    },
+    // -> true only once it is safely written: a message that could not be kept is not held.
+    async holdMessage(h) {
+      if (!(await ensureDecisions())) return false;
+      const res = await query(
+        `INSERT INTO bot_conv_held (msg_id, chat_key, group_id, phone, name, body, why, at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,to_timestamp($8 / 1000.0)) ON CONFLICT (msg_id) DO NOTHING`,
+        [h.msg_id, h.chat_key, h.group_id, h.phone, h.name, h.body, h.why, h.at],
+        null,
+      );
+      return Boolean(res);
+    },
+    async heldWaiting(before) {
+      if (!(await ensureDecisions())) return [];
+      const res = await query('SELECT * FROM bot_conv_held WHERE done_at IS NULL AND at < to_timestamp($1 / 1000.0) ORDER BY at LIMIT 200', [before], null);
+      return rows(res).map((h) => ({ ...h, id: Number(h.id), at: new Date(h.at).getTime() }));
+    },
+    async finishHeld(id, outcome, at) {
+      if (!(await ensureDecisions())) return;
+      await query('UPDATE bot_conv_held SET done_at = to_timestamp($3 / 1000.0), outcome = $2 WHERE id = $1 AND done_at IS NULL', [id, outcome, at], null);
     },
     async insertDocLink(d) {
       if (!(await ensureDocLinks())) return null;

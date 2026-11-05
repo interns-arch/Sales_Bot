@@ -71,7 +71,7 @@ async function contentOf(make) {
     const pdf = await portal.invoicePdf(make.so, { confirmedOnly: true }).catch(() => null);
     if (!pdf) return null;
     const title = fileSafe(['Bill', make.invoiceNo, '- Order', make.so].filter(Boolean).join(' '));
-    return { buffer: pdf, filename: title + '.pdf', caption: `🧾 Aapka bill ${make.invoiceNo || ''} — Order ${make.so}${make.odoo ? ' · SO ' + make.odoo : ''}`.replace(/\s+/g, ' ') };
+    return { billOrder: make.so, buffer: pdf, filename: title + '.pdf', caption: `🧾 Aapka bill ${make.invoiceNo || ''} — Order ${make.so}${make.odoo ? ' · SO ' + make.odoo : ''}`.replace(/\s+/g, ' ') };
   }
   return null;
 }
@@ -79,7 +79,8 @@ async function contentOf(make) {
 // -> the message id, or null.
 async function put(bot, chatId, c) {
   if (c.text) return bot.transport.sendToChat ? bot.transport.sendToChat(chatId, c.text) : bot.transport.sendText(chatId, c.text);
-  return bot.transport.sendDocument(chatId, c.buffer, c.filename, 'application/pdf', c.caption);
+  const opts = c.billOrder ? await require('./convo/live').billReply(chatId, c.billOrder) : null;
+  return opts ? bot.transport.sendDocument(chatId, c.buffer, c.filename, 'application/pdf', c.caption, opts) : bot.transport.sendDocument(chatId, c.buffer, c.filename, 'application/pdf', c.caption);
 }
 
 // One person, 1:1. Inside their 24-hour window: now. Outside it: the

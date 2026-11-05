@@ -260,14 +260,16 @@ class CloudTransport {
   // message referencing it. A 71-line order does not belong in a chat bubble —
   // the customer sent a spreadsheet and can only check our answer against
   // theirs in the same form.
-  async sendDocument(chatId, buffer, filename, mime, caption) {
+  // opts.replyTo: the message this file answers, a bill under its SO (core/convo/live, `billreply`).
+  async sendDocument(chatId, buffer, filename, mime, caption, opts = {}) {
     caption = forReader(clean(caption), chatId);
+    const replyTo = (opts && opts.replyTo) || null;
     // A SensiBot group chat (integrations/sensibot): posted there instead.
     // A Whapi group chat (integrations/whapi) — before SensiBot, which knows the same group ids.
     // THE FILE ITSELF, in a Whapi group (founder, 28 Oct: "in group bot send
     // all the pdf image which he sending … in one o one msg").
     const wag = require('../integrations/whapi').groupOf(chatId);
-    if (wag) return require('../integrations/whapi').sendFile(wag, buffer, mime, filename, caption, 'document');
+    if (wag) return require('../integrations/whapi').sendFile(wag, buffer, mime, filename, caption, 'document', replyTo ? { quoted: replyTo } : {});
     const sbg = require('../integrations/sensibot').groupOf(chatId);
     if (sbg) return require('../integrations/sensibot').reply(sbg, caption || null);
     const to = String(chatId || '').split('@')[0];
@@ -286,12 +288,21 @@ class CloudTransport {
       throw new Error('CloudAPI media upload: ' + ((upData.error && upData.error.message) || 'HTTP ' + up.status));
     }
 
-    const data = await this._post(`${config.cloud.phoneNumberId}/messages`, {
+    const doc = {
       messaging_product: 'whatsapp',
       to,
       type: 'document',
       document: { id: upData.id, filename, ...(caption ? { caption } : {}) },
-    });
+    };
+    let data;
+    try {
+      data = await this._post(`${config.cloud.phoneNumberId}/messages`, replyTo ? { ...doc, context: { message_id: replyTo } } : doc);
+    } catch (e) {
+      // Too old to quote, or gone: the file itself still goes.
+      if (!replyTo) throw e;
+      store.log(this.botKey, `file not sent as a reply, sent plain: ${String((e && e.message) || e).slice(0, 120)}`);
+      data = await this._post(`${config.cloud.phoneNumberId}/messages`, doc);
+    }
     store.log(this.botKey, `send -> ${to} [cloud]: 📄 ${filename} (${buffer.length} bytes)`);
     // The message id, as sendMedia gives (31 Oct, live: nothing came back, so
     // core/customerDocs took a delivered bill as refused and sent Rahul Sinha

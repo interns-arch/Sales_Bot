@@ -8663,7 +8663,10 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       if (!h.adminTold && now - first >= gp.timing.tellAdminsMs) {
         h.adminTold = true;
         gp.persist();
-        const name = (require('../core/groupCustomer').get(chatId) || {}).name || `group ${chatId.split('@')[0].replace(/\D/g, '').slice(-5)}`;
+        // The group's own name, as on WhatsApp (founder, 5 Nov: it said "group 94856").
+        const whapiNow = require('../integrations/whapi');
+        const groupNow = whapiNow.groupOf(chatId);
+        const name = (groupNow && (await whapiNow.groupName(groupNow).catch(() => ''))) || (require('../core/groupCustomer').get(chatId) || {}).name || 'WhatsApp group';
         const line = gp.photoLine(h.ocr);
         const text = `⚠️ Payment photo${line ? ' (' + line + ')' : ''} 3 ghante se confirm nahi hui, isliye collection group ko nahi gayi.\n${name} — bheji: ${this.chequeWho(h.from)}\nUs group mein customer confirm karwa dijiye.`;
         for (const a of config.adminNumbers || []) {

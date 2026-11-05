@@ -256,7 +256,9 @@ async function main() {
     check('after 30: asked again', (await b.tickGroupPayments(NOON + 31 * MIN)) === 1 && b.sent.length === 1 && /nahi gayi/.test(b.sent[0]) && /kis customer ka hai/.test(b.sent[0]), b.sent);
     check('...and a swipe on that counts', (gp.get(key).ourIds || []).length === 1);
     check('...once', (await b.tickGroupPayments(NOON + 100 * MIN)) === 0 && b.sent.length === 1);
+    require('../src/integrations/whapi').groupName = async () => 'CARTRENDS TEST GROUP';
     check('after 3 hours: the admins are told', (await b.tickGroupPayments(NOON + 181 * MIN)) === 1 && b.admins.length === 1, b.admins);
+    check("...with the group's own name, never a number", /CARTRENDS TEST GROUP/.test(b.admins[0]) && !/group \d/.test(b.admins[0]), b.admins[0]);
     check('...in plain words, with the sender and the amount', /Amit Kumar/.test(b.admins[0]) && /2,400/.test(b.admins[0]) && !/HTTP|JSON|error/i.test(b.admins[0]), b.admins[0]);
     check('...once', (await b.tickGroupPayments(NOON + 400 * MIN)) === 0 && b.admins.length === 1);
     check('never sent by itself', b.filed.length === 0 && Boolean(gp.get(key)));

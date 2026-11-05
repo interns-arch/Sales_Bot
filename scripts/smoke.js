@@ -8742,7 +8742,7 @@ async function main() {
     r = await ask('sim-919000009352', ['GOAL-IN']);
     check('...no quantity said: in stock, no count, how many is asked, nothing in the cart', /Stock mein hai|In stock/.test(r.show) && !/pcs available|\(1\)/.test(r.show) && r.askQuantity === true && !r.compiled && !orders.findDraft('sim-919000009352'), r.show);
     r = await ask('sim-919000009353', ['GOAL-FEW'], [5]);
-    check('...short of what they need: how many now, and the rest', /2 of 5/.test(r.show) || /5 mein se 2/.test(r.show), r.show);
+    check('...more asked than there is: only what there is (founder, 5 Nov)', /2 pcs available/.test(r.show) && !/2 of 5|5 mein se 2/.test(r.show), r.show);
 
     const OUT = 'sim-919000009354';
     r = await ask(OUT, ['GOAL-OUT'], [2]);
@@ -13146,6 +13146,24 @@ async function main() {
       if (envG177 === undefined) delete process.env.WHAPI_GROUP_ID;
       else process.env.WHAPI_GROUP_ID = envG177;
     }
+    // 5 Nov, live, Tata Mahindra group: staff's next line just after the bot answered is read, not dropped.
+    {
+      const ai5n = require('../src/core/ai');
+      const conv5n = require('../src/core/conversation');
+      const g5n = '120363999000000178';
+      const asked5n = [];
+      ai5n._setModel(async (sys, user) => (asked5n.push(user), { forBot: false }));
+      const mk5n = (body) => ({ from: config.salesTeamNumbers[0], chatId: `wag-${g5n}@whapi`, chatName: 'Tata', isGroup: true, whapiGroup: g5n, profileName: 'Fixture', id: 'w5n-' + Math.random(), contextId: null, body, buttonId: null, hasMedia: false, mediaType: 'chat', mediaBase64: null });
+      try {
+        await customer.handleMessage(mk5n('thanks team'));
+        check('a staff note with no bot answer before it is not even read', asked5n.length === 0, String(asked5n.length));
+        conv5n.record(`wag-${g5n}@whapi`, 'us', 'Order karna hai to ye kis customer ke liye hai?');
+        await customer.handleMessage(mk5n('6 pcs'));
+        check("...staff's next line after a bot answer goes to the model to read", asked5n.length === 1 && /6 pcs/.test(asked5n[0]), String(asked5n.length));
+      } finally {
+        ai5n._setModel(null);
+      }
+    }
     const bub177 = require('../src/bots/customerBot')._bubbles('• *P001809* — Motul CNG\n\nYahi add kar dun cart mein, sir?');
     check('...(1:1 chats still get two bubbles; groups get the reply as one message)', bub177.length === 2);
   }
@@ -13303,6 +13321,31 @@ async function main() {
       for (const id of ['ORD-181A', 'ORD-181B']) { const i = store.orders().findIndex((o) => o.id === id); if (i >= 0) store.orders().splice(i, 1); }
     }
   }
+  // 5 Nov, live, Vinod Automobile: a plain no to the cart question empties the cart, in code.
+  console.log('\n[no] a no to the whole cart');
+  {
+    const cn = require('../src/core/cartNo');
+    const conv = require('../src/core/conversation');
+    const chat = 'sim-919000018900';
+    const mk = (body) => ({ from: '919000018900', chatId: chat, chatName: '', isGroup: false, profileName: 'Fixture', id: 'cn-' + Math.random(), contextId: null, body, buttonId: null, hasMedia: false, mediaType: 'chat', mediaBase64: null });
+    check('a plain no, in the ways it is written', ['Nahi', 'no', 'No, leave', 'nahi chahiye sir'.replace(' chahiye', ''), 'rehne do', 'cancel kar'.replace(' kar', ''), 'nhi ji'].every((x) => cn.isPlainNo(x)));
+    check('...and not what says more', ['nahi 2 pcs', 'no the second one', 'haan', 'do', 'ji', 'nahi ye 41800M67L02 do', 'leave the horn only'].every((x) => !cn.isPlainNo(x)));
+    const draft = orders.getOrCreateDraft(chat, null);
+    orders.addLines(draft, [{ item: 'CN1', partNo: 'CN1', qty: 1, available: 1, source: 'portal', price: 10 }]);
+    conv.record(chat, 'us', '• *CN1*\nOrder punch kar dun? (haan / nahi)');
+    customer.transport.outbox.length = 0;
+    await customer.handleMessage(mk('No, leave'));
+    check('a no just after the cart question empties the cart, and says so', draft.status === 'cancelled' && /Cart cancel kar diya/.test(customer.transport.outbox.map((x) => x.text).join(' ')), JSON.stringify([draft.status, customer.transport.outbox.map((x) => x.text)]).slice(0, 400));
+    const later = 'sim-919000018901';
+    const draft2 = orders.getOrCreateDraft(later, null);
+    orders.addLines(draft2, [{ item: 'CN2', partNo: 'CN2', qty: 1, available: 1, source: 'portal', price: 10 }]);
+    conv.record(later, 'us', 'Kuch aur chahiye?');
+    check('...not when the bot asked something else', cn.read(later, 'nahi') === null && draft2.status !== 'cancelled');
+    conv.record(later, 'us', 'Order place kar dun? (haan / nahi)');
+    require('../src/core/cartDraft')._seenForTest && 0;
+    check('...and a part-number answer is left to the model', cn.read(later, 'nahi 2 pcs') === null && draft2.status !== 'cancelled');
+    orders.cancel(draft2);
+  }
   // [180] One Maruti part under several numbers: all of them are answered (founder, 2 Nov).
   console.log('\n[180] the same part under other numbers');
   {
@@ -13325,7 +13368,7 @@ async function main() {
       const b180 = await fam.expand({ chatId: 'c180', asked: ['33400M68P20'], lines: [{ partNo: '33400M68P20', source: 'portal', available: 3 }], ctx: {} });
       check('...their pick, checked again, does not bring the question back', !b180.found && !b180.add.length);
       const c180 = await fam.expand({ chatId: 'c180b', asked: ['33400M68P22'], lines: [{ item: '33400M68P22', source: 'unidentified' }], ctx: {} });
-      check('a number the portal does not know gives its place to its family', c180.found && c180.replace.get(0) && /33400M68P2[01]/.test(c180.replace.get(0).item) && c180.add.length === 1, JSON.stringify([...c180.replace]));
+      check('a number the portal does not know keeps its place, with its family in stock beside it', c180.found && !c180.replace.size && c180.add.length === 2 && c180.instead[0].asked === '33400M68P22', JSON.stringify([...c180.replace]));
       avail180.resolve = async (ls) => ls.map((l) => ({ item: l.item, source: 'unidentified' }));
       const d180 = await fam.expand({ chatId: 'c180c', asked: ['33400M68P21'], lines: [{ partNo: '33400M68P21', source: 'portal' }], ctx: {} });
       check('a twin the portal does not know is not offered', !d180.found && !d180.add.length);

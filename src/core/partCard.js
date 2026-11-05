@@ -39,7 +39,10 @@ function stockSay(line, t) {
   if (t && line.qtyKnown !== undefined) {
     const need = Math.max(1, Math.floor(Number(line.qty) || 1));
     const s = require('../agent/tools/partFacts').stockOf(line, need);
+    // Founder, 5 Nov: no number said, how many there are; more asked than there are, only what there is.
+    if (s.status === 'in_stock' && !line.qtyKnown && Number(line.stockTotal) > 0) return t(`✅ ${line.stockTotal} pcs available`, `✅ ${line.stockTotal} pcs available hain`);
     if (s.status === 'in_stock') return line.qtyKnown ? t(`✅ ${need} pcs available`, `✅ ${need} pcs available hain`) : t('✅ In stock', '✅ Stock mein hai');
+    if (s.status === 'partially_available') return t(`✅ ${s.canSupplyNow} pcs available`, `✅ ${s.canSupplyNow} pcs available hain`);
   }
   // No quantity said (agents): the whole count at the home branch.
   if (line.qtyMissing && line.stockTotal != null) {
@@ -98,11 +101,15 @@ function block(line, t, o = {}) {
   const m = money(line);
   const pc = qty > 1 ? '/pc' : '';
   const rows = [`${o.n ? o.n + '.' : '•'} *${line.partNo || line.item}*`, `  Name: ${nameOf(line) || '—'}`, ...(line.brand ? [`  Brand: ${line.brand}`] : []), `  MRP: ${m.mrp ? rupees(m.mrp) + pc : '—'}`, `  Discount: ${discountText(m, t, o)}${m.priced ? pc : ''}`, `  Stock: ${stockSay(line, t)}`];
-  if (line.qtyKnown) rows.splice(rows.length - 1, 0, `  ${t('You need', 'Aapko chahiye')}: ${qty} pcs`);
+  // More asked than there is: only what there is, and its total (founder, 5 Nov).
+  const have = Math.floor(Number(line.available) || 0);
+  const short = Boolean(line.qtyKnown) && have > 0 && have < qty;
+  const billed = short ? have : qty;
+  if (line.qtyKnown && !short) rows.splice(rows.length - 1, 0, `  ${t('You need', 'Aapko chahiye')}: ${qty} pcs`);
   const other = o.staff ? elsewhere(line, t) : null;
   if (other) rows.push(`  📍 ${t('Other branch', 'Dusri branch mein')}: ${other}`);
   const each = m.priced ? m.rate : m.mrp;
-  if (qty > 1 && each && !line.qtyMissing) rows.push(`  Qty ${qty} = ${rupees(each * qty)}`);
+  if (billed > 1 && each && !line.qtyMissing) rows.push(`  Qty ${billed} = ${rupees(each * billed)}`);
   return rows.join('\n');
 }
 

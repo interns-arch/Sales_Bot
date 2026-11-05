@@ -555,12 +555,13 @@ const partDetails = tool(
     }
     // Chosen by serial number: how many is always the next question.
     const askQty = Boolean(picked) || lines.some((l) => l && l.qtyMissing);
-    const notFound = lines.map((l, i) => (!l || l.source === 'unidentified' ? wanted[i].item : null)).filter(Boolean);
+    const hasOthers = new Set((family.instead || []).map((x) => String(x.asked).toUpperCase().replace(/[^A-Z0-9]/g, '')));
+    const notFound = lines.map((l, i) => (!l || l.source === 'unidentified' ? wanted[i].item : null)).filter((x) => x && !hasOthers.has(String(x).toUpperCase().replace(/[^A-Z0-9]/g, '')));
     if (known.length > partCard.BLOCKS_UP_TO) partCard.sheetAfterReply(c.bot, c.chatId, known, `${known.length} parts`);
     store.log('staff-tools', `${c.chatId}: part_details ${wanted.length} part(s) for ${customer ? customer.name : 'no customer yet'}`);
     return JSON.stringify({
       show: (picked ? '✅ ' : '') + partCard.render(known, require('../../core/lang').for(c.chatId), { staff: true }),
-      ...(family.found ? { sameParts: 'Some of these are one part under different numbers (they differ only after the last letter). Ask in one line which number they want for it; put only that one in the cart.' } : {}),
+      ...(family.found ? { sameParts: 'The number asked for is not available; the same item is available with another vendor code (shown). Say so in one line and ask if they want it; put only that one in the cart.' } : {}),
       showRule: 'Reply by pasting "show" exactly as it is — every line, nothing reworded, dropped or added.',
       ...(notFound.length ? { notFound, notFoundNote: 'Not on the portal as typed: search EVERY one of them with find_parts in this same turn (taught answers, similar numbers, the web and Boodmo, then Prateek Sir) and show what it finds after "show". A line still not settled is "note kar liya — confirm karke batata hoon", never "not found".' } : {}),
       ...(askQty ? { askQuantity: 'They did not say how many: the stock shown is the whole count. End with ONE line asking how many pieces ("Kitne piece chahiye?"); add nothing until they say. Then add_to_order with that quantity (or part_details again with it, with no customer chosen).' } : {}),

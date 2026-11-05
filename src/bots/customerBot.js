@@ -956,7 +956,11 @@ Order place karun?`);
       const staffPhoto = await this.groupPaymentPhoto(m);
       if (staffPhoto === true) return true;
       const partPhoto = staffPhoto === 'part';
-      if (!partPhoto && this.isOperator(m) && !gc.get(m.chatId) && !listedGroup && !salesOrder.activeCustomer(m.chatId) && !gc.addressedToBot(words)) return quiet(`staff ${m.from} in a group with no customer, not calling the bot`, 'admin');
+      // Staff's next line just after the bot answered may be for it (founder, 5 Nov; live, Tata Mahindra
+      // group: a photo, then "6 pcs", got no reply). The model reads it below, as in any group.
+      const lastSaid = conversation.turns(m.chatId).slice(-1)[0];
+      const afterBot = Boolean(lastSaid && lastSaid.role === 'us' && Date.now() - (lastSaid.at || 0) < 10 * 60 * 1000);
+      if (!partPhoto && !afterBot && this.isOperator(m) && !gc.get(m.chatId) && !listedGroup && !salesOrder.activeCustomer(m.chatId) && !gc.addressedToBot(words)) return quiet(`staff ${m.from} in a group with no customer, not calling the bot`, 'admin');
       if (this.isOperator(m)) {
         const lastBot = [...conversation.turns(m.chatId)].reverse().find((x) => x.role === 'us');
         if (!partPhoto && !(await gc.forBot(words, lastBot && lastBot.text, require('../core/groupContext').recentLines(m.chatId, words).join(' | ')))) {
@@ -1160,6 +1164,12 @@ Order place karun?`);
     if (!viaAgent && (await this.answerEtaInquiry(m, reply, t))) return true;
     // Their no to an advance order on its way (a group's was read before the group's checks).
     if (!viaAgent && !m.isGroup && !this.isOperator(m) && !m.hasMedia && (await require('../core/advanceNo').read(this, m, m.body))) return true;
+
+    // A plain no to "Order punch kar dun?": the cart is emptied here, not left to the model (core/cartNo).
+    if (!viaAgent && !m.hasMedia) {
+      const emptied = require('../core/cartNo').read(m.chatId, m.body);
+      if (emptied) return reply(emptied);
+    }
 
     // A WRONG MRP (founder, 3 Oct): reported by a customer or our own sales
     // team, sent to the MRP team to check and fix, and closed by their

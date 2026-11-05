@@ -148,6 +148,8 @@ async function doubtsAbout(wanted, resolved) {
   return out;
 }
 
+const addedFor = require('../../core/chatState').slot('cart.addedFor', { maxAgeMs: 60 * 60 * 1000 }); // chatId -> { PART: message }
+const repeatAsked = require('../../core/chatState').slot('cart.repeatAsked', { maxAgeMs: 24 * 60 * 60 * 1000 }); // chatId -> { PART: message that asked }
 const addToOrder = tool(
   async ({ items, confirmed }, config) => {
     const asList = await require('./workflows').customerListFirst(config);
@@ -188,23 +190,50 @@ const addToOrder = tool(
       return JSON.stringify({ error: 'the dealer portal did not answer, nothing was added', askAPerson: true });
     }
 
-    // Nothing is added while a quantity can be read two ways — unless they
-    // have just answered that very question (confirmed).
-    if (!confirmed) {
-      const doubts = await doubtsAbout(wanted, resolved).catch(() => []);
-      // A PART ALREADY IN THE CART, ASKED FOR AGAIN (founder, 29 Oct, live,
-      // ORD-1481, MUKUNDSIDDHI: "Motul CNg 50 pcs" at 07:33, the same message
-      // again at 09:21 — 50 more were added, 100 punched, the portal refused
-      // it on the advance). More, or the same order said again? They say.
-      const key = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-      const inCart = (draftFor(ctx, false) || {}).lines || [];
+    // ONE MESSAGE ADDS A PART ONCE (founder, 5 Nov; live, Vinod Automobile, ORD-1667: "41800M67L02 3pcs"
+    // was put in by the stock check and again by the agent, with confirmed, so 3 became 6 and the order
+    // was punched at 4). In the cart from this very message at this quantity: nothing to do. "confirmed"
+    // on a part already in the cart counts only when they were asked, in an earlier message. Calls from
+    // the bot's own runs carry no message and are not touched.
+    const key = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const said = ((config && config.configurable) || {}).message || null;
+    const saidId = said ? said.id || said.body || null : null;
+    const inCart = (draftFor(ctx, false) || {}).lines || [];
+    const lineFor = (i, n) => {
+      const r = resolved[n] || {};
+      return inCart.find((l) => [key(l.partNo), key(l.item)].some((k) => k && (k === key(r.partNo) || k === key(i.partNumber))));
+    };
+    if (saidId) {
+      const fromThis = addedFor.get(ctx.chatId) || {};
+      const fresh = [];
       wanted.forEach((i, n) => {
-        const r = resolved[n] || {};
-        const have = inCart.find((l) => [key(l.partNo), key(l.item)].some((k) => k && (k === key(r.partNo) || k === key(i.partNumber))));
-        if (!have || doubts.some((d) => d.partNumber === i.partNumber)) return;
+        const have = lineFor(i, n);
+        if (have && fromThis[key(i.partNumber)] === saidId && Number(have.qty) === Number(i.qty)) return;
+        fresh.push(n);
+      });
+      if (!fresh.length) {
+        store.log('agent', `${ctx.phone}: ${wanted.map((i) => i.partNumber).join(', ')} already in the cart from this message — not added twice`);
+        return JSON.stringify({ added: wanted.map((i) => ({ partNumber: String(i.partNumber).trim(), qty: Number(i.qty) })), addedToCart: true, alreadyInCart: true, ...JSON.parse(cartState(draftFor(ctx, false))) });
+      }
+      if (fresh.length < wanted.length) {
+        const keepW = fresh.map((n) => wanted[n]);
+        const keepR = fresh.map((n) => resolved[n]);
+        wanted.splice(0, wanted.length, ...keepW);
+        resolved = keepR;
+      }
+    }
+    // A PART ALREADY IN THE CART, ASKED FOR AGAIN (founder, 29 Oct, live,
+    // ORD-1481, MUKUNDSIDDHI: "Motul CNg 50 pcs" at 07:33, the same message
+    // again at 09:21 — 50 more were added, 100 punched, the portal refused
+    // it on the advance). More, or the same order said again? They say.
+    const repeats = () => {
+      const out = [];
+      wanted.forEach((i, n) => {
+        const have = lineFor(i, n);
+        if (!have) return;
         const had = Number(have.qty) || 0;
         const more = Number(i.qty) || 0;
-        doubts.push({
+        out.push({
           partNumber: i.partNumber,
           qty: more,
           why: `already ${had} in the cart`,
@@ -212,7 +241,22 @@ const addToOrder = tool(
           readings: [`add ${more} more — total ${had + more}: add_to_order with confirmed: true`, `the same order said again — keep ${more} in all: change_quantity to ${more}`],
         });
       });
+      return out;
+    };
+    const askedBefore = repeatAsked.get(ctx.chatId) || {};
+    const unasked = saidId && confirmed ? repeats().filter((d) => !askedBefore[key(d.partNumber)] || askedBefore[key(d.partNumber)] === saidId) : [];
+
+    // Nothing is added while a quantity can be read two ways — unless they
+    // have just answered that very question (confirmed).
+    if (!confirmed || unasked.length) {
+      const doubts = confirmed ? unasked : await doubtsAbout(wanted, resolved).catch(() => []);
+      if (!confirmed) for (const d of repeats()) if (!doubts.some((x) => x.partNumber === d.partNumber)) doubts.push(d);
       if (doubts.length) {
+        if (saidId) {
+          const asked = { ...askedBefore };
+          for (const d of doubts) asked[key(d.partNumber)] = asked[key(d.partNumber)] || saidId;
+          repeatAsked.set(ctx.chatId, asked);
+        }
         store.log('agent', `${ctx.phone}: not added yet — ${doubts.map((d) => `${d.partNumber} x${d.qty} (${d.why})`).join(', ')}: asking`);
         return JSON.stringify({
           added: false,
@@ -233,6 +277,7 @@ const addToOrder = tool(
     if (!auto) delete order.fromSearch;
     else if (!hadCart) order.fromSearch = true;
     orders.addLines(order, resolved);
+    if (saidId) addedFor.set(ctx.chatId, { ...(addedFor.get(ctx.chatId) || {}), ...Object.fromEntries(wanted.map((i) => [key(i.partNumber), saidId])) });
     // Parts already in the cart the portal had not answered for: asked again too.
     await orders.recheckUnchecked(order, ctx.customer).catch(() => null);
     try {

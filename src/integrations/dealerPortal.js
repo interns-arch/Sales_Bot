@@ -1237,9 +1237,10 @@ function buildConfirmRequest(order) {
     user_id: order.punchUserId || dp.userId,
     // WHO the order is for — the customer resolved from their WhatsApp number
     ...(ctx && ctx.buyerId ? { selected_buyer_id: ctx.buyerId } : {}),
-    // The customer's OWN order number when their file carried one, so their
-    // bill comes back under the number they track the goods by.
-    external_order_reference: order.customerRef ? `${order.id}/${order.customerRef}` : order.id,
+    // BLANK, AS AN ORDER PUNCHED BY HAND (founder, 6 Nov: "send order punch request with blank
+    // external_order_reference so that when he give so pdf it has dealer portal order id"). With our
+    // ORD-… here the SO PDF carried that instead of the portal's own order number.
+    external_order_reference: '',
     // Every line names its part and the quantity being punched. 14 Sep, live,
     // SO 687: on-order lines went as `{"allocations":[]}` with no part number.
     // Founder, same day: "punch avl item ka hi hoga abhi" - core/orders sends
@@ -3109,7 +3110,10 @@ function advanceBody(adv, terms = {}) {
   const body = {
     user_id: dp.userId,
     ...(ctx.buyerId ? { selected_buyer_id: Number(ctx.buyerId) } : {}),
-    external_order_reference: `${adv.id}-ADV`,
+    // BLANK, AS AN ORDER PUNCHED BY HAND (founder, 6 Nov: "send order punch request with blank
+    // external_order_reference so that when he give so pdf it has dealer portal order id"). With our
+    // ORD-… here the SO PDF carried that instead of the portal's own order number.
+    external_order_reference: '',
     source_quotation_id: null,
     order_type: 'advance_order',
     ...terms,

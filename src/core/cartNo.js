@@ -7,6 +7,11 @@
 const store = require('../store');
 
 const ASKS_TO_PLACE = /order (punch|place) kar dun|shall i (punch|place) the order|order punch kar dun/i;
+// A NO TO "ORDER REPEAT KARNA HAI?" IS A CANCEL (founder, 6 Nov: "in this case nahi means cancel the
+// order it not means change in order"; live, Bhupendra for Ashish Motor, ORD-1706: "Nahi" to the repeat
+// of order 3529 got "kya badalna hai?" and the cart stayed). Asked before any draft SO, so a draft SO
+// left from earlier does not turn it into "what to change".
+const ASKS_REPEAT = /order repeat karna hai|phir se order karna hai|repeat the order\?|do you want to order (it|them) again/i;
 const QUESTION_MS = 24 * 60 * 60 * 1000;
 const NO_WORDS = new Set(['no', 'nope', 'nahi', 'nahii', 'nhi', 'nahin', 'nai', 'na', 'leave', 'cancel', 'chhodo', 'chodo', 'chhod', 'chod', 'do', 'dijiye', 'rehne', 'rahne', 'mat', 'karo', 'it', 'ji', 'sir', 'bhai', 'abhi', 'thanks', 'thank', 'you']);
 const SAYS_NO = new Set(['no', 'nope', 'nahi', 'nahii', 'nhi', 'nahin', 'nai', 'na', 'leave', 'cancel', 'chhodo', 'chodo', 'chhod', 'chod', 'rehne', 'rahne', 'mat']);
@@ -18,29 +23,35 @@ function isPlainNo(text) {
   return words.every((w) => NO_WORDS.has(w)) && words.some((w) => SAYS_NO.has(w));
 }
 
-// Did the bot's last words, in this chat, ask to place the cart? Nothing of ours since.
-function askedToPlace(chatId, now = Date.now()) {
+// Did the bot's last words, in this chat, ask to place the cart, or whether to repeat an order?
+// Nothing of ours since. -> 'place' | 'repeat' | false
+function lastAsk(chatId, now = Date.now()) {
   const turns = require('./conversation').turns(chatId);
   for (let i = turns.length - 1; i >= 0; i--) {
     const t = turns[i];
     if (t.role === 'customer' || t.role === 'admin') continue;
-    return t.role === 'us' && ASKS_TO_PLACE.test(String(t.text || '')) && now - (t.at || 0) < QUESTION_MS;
+    if (t.role !== 'us' || !(now - (t.at || 0) < QUESTION_MS)) return false;
+    const said = String(t.text || '');
+    return ASKS_REPEAT.test(said) ? 'repeat' : ASKS_TO_PLACE.test(said) ? 'place' : false;
   }
   return false;
 }
+const askedToPlace = (chatId, now) => lastAsk(chatId, now) === 'place';
 
 // -> the words to say when the cart was emptied, else null.
 function read(chatId, text) {
-  if (!chatId || !isPlainNo(text) || !askedToPlace(chatId)) return null;
+  if (!chatId || !isPlainNo(text)) return null;
+  const asked = lastAsk(chatId);
+  if (!asked) return null;
   const cartDraft = require('./cartDraft');
-  if (cartDraft.get(chatId)) return null;
+  if (asked === 'place' && cartDraft.get(chatId)) return null;
   const orders = require('./orders');
   const order = orders.findDraft(chatId);
   if (!order || !(order.lines || []).length) return null;
   orders.cancel(order);
   cartDraft.clear(chatId);
-  store.log('customer', `${chatId}: ${order.id} — a no to the whole cart, emptied: "${String(text).slice(0, 40)}"`);
+  store.log('customer', `${chatId}: ${order.id} — a no to ${asked === 'repeat' ? 'repeating the order' : 'the whole cart'}, emptied: "${String(text).slice(0, 40)}"`);
   return require('./salesOrder').activeCustomer(chatId) ? cartDraft.TEXT.cancelled : cartDraft.TEXT.cancelledCustomer;
 }
 
-module.exports = { read, isPlainNo, askedToPlace };
+module.exports = { read, isPlainNo, askedToPlace, lastAsk };

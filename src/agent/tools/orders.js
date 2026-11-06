@@ -598,7 +598,7 @@ const confirmOrder = tool(
     // in place_order, told who (core/repeatOrder).
     if (selfOrder && !staffAsk && !cartDraft.agreed(order)) {
       const again = await require('../../core/repeatOrder').question(order, require('../../core/lang').for(ctxNow.chatId)).catch(() => null);
-      if (again) return JSON.stringify({ placed: false, repeatAsked: true, formSays: again, note: 'NOTHING is punched. Send formSays exactly. Their "haan" -> confirm_order answer "yes" (the draft SO comes next); "nahi" -> confirm_order answer "no".' });
+      if (again) return JSON.stringify({ placed: false, repeatAsked: true, formSays: again, note: 'NOTHING is punched. Send formSays exactly. Their "haan" -> confirm_order answer "yes" (the draft SO comes next); "nahi" is a cancel (founder, 6 Nov) -> confirm_order answer "cancel"; a change they name instead -> make it in the cart.' });
     }
 
     // Nothing owed and nothing held: the draft SO of this cart first, and the

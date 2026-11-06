@@ -762,7 +762,7 @@ const placeOrder = tool(
     // THIS CUSTOMER HAS IT ON ORDER ALREADY: who ordered it, and repeat or not (core/repeatOrder).
     if (!cartDraft.agreed(order)) {
       const again = await require('../../core/repeatOrder').question(order, require('../../core/lang').for(c.chatId), { phone: c.phone, customer }).catch(() => null);
-      if (again) return JSON.stringify({ placed: false, repeatAsked: true, formSays: again, note: 'NOTHING is punched. Send formSays exactly. Their "haan" -> place_order answer "yes" (the draft SO comes next); "nahi" -> place_order answer "no".' });
+      if (again) return JSON.stringify({ placed: false, repeatAsked: true, formSays: again, note: 'NOTHING is punched. Send formSays exactly. Their "haan" -> place_order answer "yes" (the draft SO comes next); "nahi" is a cancel (founder, 6 Nov) -> place_order answer "cancel"; a change they name instead -> make it in the cart.' });
     }
     if (!cartDraft.agreed(order) && (answer !== 'yes' || !cartDraft.seen(c.chatId, order))) {
       const by = (require('../../core/staffDirectory').whoIsSync(c.phone) || {}).name || null;

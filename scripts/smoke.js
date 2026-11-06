@@ -13345,6 +13345,23 @@ async function main() {
     require('../src/core/cartDraft')._seenForTest && 0;
     check('...and a part-number answer is left to the model', cn.read(later, 'nahi 2 pcs') === null && draft2.status !== 'cancelled');
     orders.cancel(draft2);
+    // 6 Nov, live, Bhupendra for Ashish Motor: "Nahi" to "Order repeat karna hai?" got "kya badalna hai?".
+    const rp = 'sim-919000018902';
+    const draft3 = orders.getOrCreateDraft(rp, null);
+    orders.addLines(draft3, [{ item: 'CN3', partNo: 'CN3', qty: 4, available: 4, source: 'portal', price: 10 }]);
+    require('../src/core/cartDraft').clear(rp);
+    conv.record(rp, 'us', '⚠️ *Ashish Motor* ka order pehle se hai:\n• *CN3* × 4 — order 3529, 6 Nov — Bhupendra ne lagaya\n\nOrder repeat karna hai? (haan / nahi)');
+    const said3 = cn.read(rp, 'Nahi');
+    check('a no to "Order repeat karna hai?" cancels the cart, not "kya badalna hai?"', draft3.status === 'cancelled' && /Cart cancel kar diya/.test(String(said3)) && !/badalna/.test(String(said3)), JSON.stringify([draft3.status, said3]));
+    const draft4 = orders.getOrCreateDraft(rp, null);
+    orders.addLines(draft4, [{ item: 'CN4', partNo: 'CN4', qty: 1, available: 1, source: 'portal', price: 10 }]);
+    conv.record(rp, 'us', '⚠️ Ye part aapne abhi haal mein order kiya hai:\n• *CN4* × 1 — order 3530, 6 Nov\n\nPhir se order karna hai? (haan / nahi)');
+    check('...the customer\'s own repeat question too', cn.read(rp, 'no') !== null && draft4.status === 'cancelled');
+    const draft5 = orders.getOrCreateDraft(rp, null);
+    orders.addLines(draft5, [{ item: 'CN5', partNo: 'CN5', qty: 1, available: 1, source: 'portal', price: 10 }]);
+    conv.record(rp, 'us', 'Order repeat karna hai? (haan / nahi)');
+    check('...but "nahi 2 pcs" is still left to the model', cn.read(rp, 'nahi 2 pcs') === null && draft5.status !== 'cancelled');
+    orders.cancel(draft5);
   }
   // [180] One Maruti part under several numbers: all of them are answered (founder, 2 Nov).
   console.log('\n[180] the same part under other numbers');

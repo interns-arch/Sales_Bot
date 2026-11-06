@@ -66,7 +66,9 @@ function vendorCode(name) {
   const words = String(name || '').toUpperCase().replace(/[^A-Z0-9 ]+/g, ' ').split(/\s+/).filter((w) => w && !SKIP_WORDS.has(w));
   return 'CT_' + (words.map((w) => w[0]).join('') || 'V');
 }
-const placeName = (name) => (OWN_WAREHOUSE.test(String(name || '')) ? name : vendorCode(name));
+// A name already made a code is left as it is (founder, 6 Nov; live, Ronak: the tools made "CT_CM" and the card
+// made it again, "CT_CC").
+const placeName = (name) => (OWN_WAREHOUSE.test(String(name || '')) || /^CT_[A-Z0-9]+$/.test(String(name || '').trim()) ? name : vendorCode(name));
 
 function elsewhere(line, t) {
   const qty = Math.max(1, Math.floor(Number(line.qty) || 1));
@@ -77,6 +79,19 @@ function elsewhere(line, t) {
   const at = (line.otherBranches || []).filter((b) => b && b.qty > 0);
   if (!at.length) return null;
   return at.map((b) => `${placeName(b.name)} ${b.qty}${b.tatDays != null ? ' (' + t(b.tatDays + ' day' + (b.tatDays === 1 ? '' : 's'), b.tatDays + ' din') + ')' : ''}`).join(', ');
+}
+
+// NONE AT HOME, SOME ELSEWHERE: one line that says so (founder, 6 Nov; live, Ronak, 33400M68P21: "❌ Not available"
+// above "Dusri branch mein: 5" read as none anywhere). The rest still has its wait.
+function stockLine(line, t, o) {
+  const other = o.staff ? elsewhere(line, t) : null;
+  const home = Number(line.available) || 0;
+  if (!other || home > 0) return { stock: stockSay(line, t), other };
+  const need = Math.max(1, Math.floor(Number(line.qty) || 1));
+  const there = (line.otherBranches || []).reduce((n, b) => n + (b && b.qty > 0 ? Number(b.qty) : 0), 0);
+  const eta = require('../config').onOrderEtaDays;
+  const rest = !line.qtyMissing && there < need ? t(` · the other ${need - there} in about ${eta} days`, ` · baaki ${need - there} lagbhag ${eta} din mein`) : '';
+  return { stock: t(`❌ Not at the home branch · 📍 Other branch: ${other}${rest}`, `❌ Apni branch mein nahi · 📍 Dusri branch mein: ${other}${rest}`), other: null };
 }
 
 // What one part costs THIS customer, in parts: { mrp, pct, rate, priced }.
@@ -100,13 +115,14 @@ function block(line, t, o = {}) {
   const qty = Math.max(1, Math.floor(Number(line.qty) || 1));
   const m = money(line);
   const pc = qty > 1 ? '/pc' : '';
-  const rows = [`${o.n ? o.n + '.' : '•'} *${line.partNo || line.item}*`, `  Name: ${nameOf(line) || '—'}`, ...(line.brand ? [`  Brand: ${line.brand}`] : []), `  MRP: ${m.mrp ? rupees(m.mrp) + pc : '—'}`, `  Discount: ${discountText(m, t, o)}${m.priced ? pc : ''}`, `  Stock: ${stockSay(line, t)}`];
+  const where = stockLine(line, t, o);
+  const rows = [`${o.n ? o.n + '.' : '•'} *${line.partNo || line.item}*`, `  Name: ${nameOf(line) || '—'}`, ...(line.brand ? [`  Brand: ${line.brand}`] : []), `  MRP: ${m.mrp ? rupees(m.mrp) + pc : '—'}`, `  Discount: ${discountText(m, t, o)}${m.priced ? pc : ''}`, `  Stock: ${where.stock}`];
   // More asked than there is: only what there is, and its total (founder, 5 Nov).
   const have = Math.floor(Number(line.available) || 0);
   const short = Boolean(line.qtyKnown) && have > 0 && have < qty;
   const billed = short ? have : qty;
   if (line.qtyKnown && !short) rows.splice(rows.length - 1, 0, `  ${t('You need', 'Aapko chahiye')}: ${qty} pcs`);
-  const other = o.staff ? elsewhere(line, t) : null;
+  const other = where.other;
   if (other) rows.push(`  📍 ${t('Other branch', 'Dusri branch mein')}: ${other}`);
   const each = m.priced ? m.rate : m.mrp;
   if (billed > 1 && each && !line.qtyMissing) rows.push(`  Qty ${billed} = ${rupees(each * billed)}`);
@@ -116,8 +132,8 @@ function block(line, t, o = {}) {
 function row(line, i, t, o = {}) {
   const qty = Math.max(1, Math.floor(Number(line.qty) || 1));
   const m = money(line);
-  const bits = [`${i}. *${line.partNo || line.item}*`, nameOf(line) || '—', ...(line.brand ? [line.brand] : []), `MRP ${m.mrp ? rupees(m.mrp) : '—'}`, discountText(m, t, { ...o, short: true }), `Qty ${line.qtyMissing || line.qtyKnown === false ? '?' : qty}`, stockSay(line, t)];
-  const other = o.staff ? elsewhere(line, t) : null;
+  const bits = [`${i}. *${line.partNo || line.item}*`, nameOf(line) || '—', ...(line.brand ? [line.brand] : []), `MRP ${m.mrp ? rupees(m.mrp) : '—'}`, discountText(m, t, { ...o, short: true }), `Qty ${line.qtyMissing || line.qtyKnown === false ? '?' : qty}`, stockLine(line, t, o).stock];
+  const other = stockLine(line, t, o).other;
   if (other) bits.push(`📍 ${t('other branch', 'dusri branch')}: ${other}`);
   return bits.join(' · ');
 }

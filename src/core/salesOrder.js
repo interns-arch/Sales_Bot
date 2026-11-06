@@ -473,6 +473,9 @@ function place(row) {
   return pl || String(row.state_name || '').replace(/\(IN\)/i, '').trim();
 }
 function agentOf(row) {
+  // The portal's Agent column first (founder, 6 Nov; core/agentMap loginAgent).
+  const byLogin = require('./agentMap').loginAgent(row && row.achead2name);
+  if (byLogin) return byLogin.agent;
   const m = String(row.group_name || '').match(/Agent\s*([A-Za-z .]+?)\s*-/i);
   return m ? m[1].trim() : '';
 }

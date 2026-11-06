@@ -12245,6 +12245,25 @@ async function main() {
     check('...the bot finds that agent for the customer while the portal has none', ((await require('../src/core/customerAgent').agentFor(14406, 'Unmapped Shop')) || {}).phone === B.phone);
     check('...and it stands after the next read of the portal list', map144.fromRows([{ id: 14406, name: 'Unmapped Shop', group_name: null, address: 'Najafgarh 110043' }]).byAccount[14406].agent === B.name);
     check('...only one of the bot\'s own agents can be chosen', (await aa144.assign({ accountId: 14406, agentPhone: '919999999999' })).ok === false);
+    // 6 Nov, live, Ashish Motor: Agent column "bhupendra_sales", group "Agent Hajra- 9217030422" (Ashok's
+    // number); the card said Hajra and the SO went to Ashok. The Agent column comes first.
+    const login144 = (x) => x.name.split(/\s+/)[0].toLowerCase() + '_sales';
+    const m144 = map144.fromRows([
+      { id: 14407, name: 'Two Agents', group_name: g(A), achead2name: login144(B) },
+      { id: 14408, name: 'Login Nobody', group_name: g(A), achead2name: 'zzqx_sales' },
+    ]).byAccount;
+    check('the portal\'s Agent column, not its group, is the customer\'s agent', m144[14407].agentPhone === B.phone && m144[14407].agent === B.name, JSON.stringify(m144[14407]));
+    check('...a login nobody on our team has: the group, as before', m144[14408].agentPhone === A.phone, JSON.stringify(m144[14408]));
+    const portal144 = require('../src/integrations/dealerPortal');
+    const savedMap144 = portal144.agentMappingOf;
+    portal144.agentMappingOf = async (id) => ({ id, GroupName: g(A), Agent: login144(B), AgentDisplayName: login144(B).replace(/_sales$/, '') });
+    const ca144 = require('../src/core/customerAgent');
+    ca144._forget(14409);
+    check('...and the SO, the payment follow-ups and the rest go to that agent', ((await ca144.agentFor(14409, 'Two Agents')) || {}).phone === B.phone);
+    portal144.agentMappingOf = async (id) => ({ id, GroupName: g(A), Agent: 'zzqx_sales', AgentDisplayName: 'zzqx' });
+    ca144._forget(14410);
+    check('...with no such person on our team, the group\'s', ((await ca144.agentFor(14410, 'Login Nobody')) || {}).phone === A.phone);
+    portal144.agentMappingOf = savedMap144;
     require('fs').rmSync(require('path').join(config.dataDir, 'agent-map.json'), { force: true });
     map144._reset();
   }

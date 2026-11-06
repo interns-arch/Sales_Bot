@@ -45,6 +45,23 @@ function teamNumberOf(name) {
   return null;
 }
 
+// THE AGENT COLUMN FIRST (founder, 6 Nov: "in dealer portal ashish motor has agent bhupendra but in chat it
+// show hajra and bot send so to agent ashok why?" — chose "Use the Agent column"). The portal's Agent is the
+// login on the account (achead2name, "bhupendra_sales"); its group, "Agent Hajra- 9217030422", is an older
+// label and its number was Ashok's. The login is matched by name on our own sales team; the group only when
+// there is no login, or the login is nobody on our team.
+// "bhupendra_sales" -> { agent: 'Bhupendra', agentPhone: his number on our sales team }, or null.
+function loginAgent(login) {
+  const raw = String(login || '').trim();
+  if (!raw || raw.toLowerCase() === 'null') return null;
+  const staff = require('./staffDirectory');
+  const name = (staff._nameFromUsername ? staff._nameFromUsername(raw) : null) || raw;
+  const phone = teamNumberOf(name);
+  if (!phone) return null;
+  const who = staff.whoIsSync(phone);
+  return { agent: (who && who.name) || titleCase(name.split(/\s+/)[0]), agentPhone: phone };
+}
+
 // "Agent Jagdish- 8700390286" -> { agent: 'Jagdish', agentPhone: '918700390286' }
 // "Agent Rahul Sinha- 8210045690" -> { agent: 'Rahul Sinha', … }
 // "Sundry Debtors", "B2B ACCOUNTS" -> no agent; the group is kept to say why.
@@ -69,6 +86,8 @@ function fromRows(rows) {
   for (const r of rows || []) {
     if (!r || !r.id) continue;
     let g = parseGroup(r.group_name);
+    const byLogin = loginAgent(r.achead2name || r.Agent);
+    if (byLogin) g = { ...byLogin, group: g.group, fromLogin: true };
     // An agent set on the dashboard while the portal has none (core/agentAssign).
     if (!g.agent) {
       const pick = require('./agentAssign').chosen(r.id);
@@ -178,4 +197,4 @@ function isAgentNumber(phone) {
   return agentNumbers.set.has(t);
 }
 
-module.exports = { ourOwn, isAgentNumber, parseGroup, fromRows, ensure, load, forPartner, forAccount, listed, note, _reset: () => { loaded = null; } };
+module.exports = { ourOwn, isAgentNumber, parseGroup, loginAgent, fromRows, ensure, load, forPartner, forAccount, listed, note, _reset: () => { loaded = null; } };

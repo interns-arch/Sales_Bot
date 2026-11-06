@@ -37,14 +37,14 @@ function check(name, ok, detail) {
 const CHAT = '919000098001@cloud';
 const order = (x = {}) => ({ id: 'ORD-9001', chatId: CHAT, status: 'draft', portalCustomer: { name: 'Test Motors', buyerId: 9001 }, lines: [{ partNo: 'X1', qty: 6, available: 6, rate: 1143 }], ...x });
 const bot = () => {
-  const b = { sent: [], transport: { sendToChat: async (c, x) => (b.sent.push([c, x]), 'id'), sendText: async (c, x) => (b.sent.push([c, x]), 'id') } };
+  const b = { sent: [], files: [], transport: { sendToChat: async (c, x) => (b.sent.push([c, x]), 'id'), sendText: async (c, x) => (b.sent.push([c, x]), 'id'), sendDocument: async (c, buf, name) => (b.files.push([c, name]), 'id') } };
   return b;
 };
 const setOrders = (...os) => {
   store.orders().length = 0;
   store.orders().push(...os);
 };
-const portal = (made = null) => ({ punchedAlready: async () => made });
+const portal = (made = null, so = { name: '238001', buffer: Buffer.from('%PDF') }) => ({ punchedAlready: async () => made, soPdf: async () => so });
 
 async function main() {
   console.log('[1] Broke, or said no?');
@@ -70,6 +70,12 @@ async function main() {
   b = bot();
   await pa.run(b, item, { portal: portal('3600') });
   check('the portal made it after all: told its number, not asked', b.sent.length === 1 && /pehle hi ban gaya tha — Order 3600/.test(b.sent[0][1]) && !pa.waiting(CHAT), b.sent);
+  check('...and its SO PDF, to them only', b.files.length === 1 && b.files[0][0] === CHAT && b.files[0][1] === 'SO 238001 - Order 3600 - Test Motors.pdf', b.files);
+  check('...marked, so a later start does not tell them again', store.orders()[0].punchAskedAt > 0 && store.orders()[0].madeAs === '3600');
+  b = bot();
+  setOrders(order());
+  await pa.run(b, item, { portal: portal('3600', null) });
+  check('no SO printed yet: the words alone', b.sent.length === 1 && b.files.length === 0, { sent: b.sent.length, files: b.files });
   b = bot();
   setOrders(order({ status: 'confirmed' }));
   await pa.run(b, item, { portal: portal(null) });

@@ -2866,7 +2866,7 @@ module.exports = {
       if (!rejected.length) {
         store.log('portal', 'analyze failed: ' + String(e.message || e).slice(0, 160));
         // Refused is not down: it will not come right by asking again, and a person must know.
-        if (/HTTP 4\d\d/.test(String(e.message || e))) require('../core/convo/live').portalRefused();
+        if (/HTTP 4\d\d/.test(String(e.message || e))) require('../core/convo/live').portalRefused({ error: e, parts: slots.map((p) => p.partNo) });
         return lines.map((l) => failed(l, 'unknown'));
       }
     }

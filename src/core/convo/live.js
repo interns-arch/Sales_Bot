@@ -354,21 +354,52 @@ async function billReply(chatId, orderId, { repo = null, parentOf = null } = {})
 // THE PORTAL REFUSES THE STOCK AND PRICE CHECK (4 Nov: 14 hours of it, and nobody knew, because each customer
 // only heard "checking"). Not behind a switch: it only tells the admins. Three refusals in 15 minutes, then
 // at most every 6 hours.
+// PRECISE, NOT THE WHOLE PORTAL (founder, 6 Nov: "bot send prcise msg to admin not like this blamming all dealer
+// portal"; live, 10:57: one part, CT005000, had no MRP on the portal, and the admins read that the portal refused
+// every check). A refusal that names a part is about that part: told at once, once per part in 6 hours, and it is not
+// counted below. Any other: three in 15 minutes, with the portal's reason in plain words and the parts asked.
 const REFUSED_SPAN_MS = 15 * MIN;
 const REFUSED_EVERY_MS = 6 * 60 * MIN;
 let refusals = [];
 let refusedToldAt = 0;
-async function portalRefused({ now = Date.now(), bot = botRef } = {}) {
+const partToldAt = new Map();
+function partFault(full) {
+  const mrp = full.match(/MRP missing or invalid[^"]*?part_no=([A-Za-z0-9][A-Za-z0-9\-\/.]*)/i);
+  if (mrp) {
+    const part = mrp[1].replace(/[.]+$/, '');
+    return { part, key: 'mrp:' + part.toUpperCase(), why: 'no MRP', text: `⚠️ Part *${part}* ka MRP Dealer Portal par nahi hai, isliye sirf is part ka rate aur stock check nahi ho raha. Portal team se is part ka MRP daalwa dijiye.` };
+  }
+  return null;
+}
+async function tellAdminsOfPortal(bot, text) {
+  for (const n of config.adminNumbers || []) {
+    await require('../escalation').ensureWindow(bot.transport, n, 'Bot alert — details follow');
+    await bot.transport.sendText(n, text);
+  }
+}
+async function portalRefused({ now = Date.now(), bot = botRef, error = null, parts = [] } = {}) {
   try {
+    const full = String((error && error.message) || error || '');
+    const fault = partFault(full);
+    if (fault) {
+      if (now - (partToldAt.get(fault.key) || 0) < REFUSED_EVERY_MS || !bot || !bot.transport) return false;
+      partToldAt.set(fault.key, now);
+      store.log('convo-live', `the portal refuses part ${fault.part} (${fault.why}): admins told`);
+      await tellAdminsOfPortal(bot, fault.text);
+      return true;
+    }
     refusals = [...refusals.filter((t) => now - t < REFUSED_SPAN_MS), now];
     if (refusals.length < 3 || now - refusedToldAt < REFUSED_EVERY_MS || !bot || !bot.transport) return false;
     refusedToldAt = now;
     store.log('convo-live', 'the portal keeps refusing stock and price checks: admins told');
-    const text = '⚠️ Dealer Portal stock aur rate check mana kar raha hai. Customers ko rate nahi mil rahe aur order nahi ban rahe. Portal team se abhi check karwa lijiye.';
-    for (const n of config.adminNumbers || []) {
-      await require('../escalation').ensureWindow(bot.transport, n, 'Bot alert — details follow');
-      await bot.transport.sendText(n, text);
-    }
+    const why = require('../portalWhy').portalWhy(full).hi;
+    const asked = [...new Set((parts || []).map((p) => String(p || '').trim()).filter(Boolean))];
+    const text =
+      `⚠️ Dealer Portal ne 15 minute mein ${refusals.length} baar stock aur rate check mana kiya.` +
+      (/error diya/.test(why) ? '' : ` Wajah: ${why}.`) +
+      (asked.length ? ` Aakhri baar ye part${asked.length > 1 ? 's' : ''} the: ${asked.slice(0, 5).join(', ')}${asked.length > 5 ? ` aur ${asked.length - 5} aur` : ''}.` : '') +
+      ' Portal team ko yahi bata dijiye.';
+    await tellAdminsOfPortal(bot, text);
     return true;
   } catch (e) {
     store.log('convo-live', `admins not told of the refusals: ${String((e && e.message) || e).slice(0, 100)}`);

@@ -3396,7 +3396,7 @@ async function main() {
 
   const led24 = await say21(SALES24, 'Kalra Motors ka ledger');
   check('the ledger shows the balance and PDC, not the limit', /76,932/.test(led24) && /56,385/.test(led24) && !/1,00,000|limit/i.test(led24));
-  check('...and the bills behind it', led24.indexOf('CT-DL-26-27/3202') >= 0 && /13,920/.test(led24));
+  check('...but never the bills behind it, and it says the ledger is not shared (founder, 6 Nov)', led24.indexOf('CT-DL-26-27/3202') < 0 && /not shared|share nahi hota/.test(led24), led24);
 
   const cn24 = await say21(SALES24, 'Kalra Motors ke credit note');
   check('credit notes are listed with what is left on them', cn24.indexOf('CN-CT-26-27/704') >= 0 && /1,047/.test(cn24));
@@ -11704,7 +11704,7 @@ async function main() {
 
       // Slice 2: the chosen customer's documents, by their own tools.
       const noLedger = await call(byName('send_ledger'), {});
-      check('send_ledger with no ledger to send says so — never "sent"', noLedger.sent === false && noLedger.why, JSON.stringify(noLedger));
+      check('send_ledger never sends one, and says it is not shared (founder, 6 Nov)', noLedger.sent === false && noLedger.notShared === true, JSON.stringify(noLedger));
       const ledWas136 = so136.sendLedgerPdf;
       let ledgerFor136 = null;
       so136.sendLedgerPdf = async (bot, m, row) => {
@@ -11713,7 +11713,7 @@ async function main() {
       };
       try {
         const led = await call(byName('send_ledger'), {});
-        check('send_ledger sends the chosen customer\'s ledger into the salesman\'s chat', led.sent === true && ledgerFor136 && ledgerFor136.chat === chat136 && ledgerFor136.account === 1361, JSON.stringify(ledgerFor136));
+        check('send_ledger sends no ledger, to anyone (founder, 6 Nov)', led.sent === false && led.notShared === true && !ledgerFor136, JSON.stringify([led, ledgerFor136]));
       } finally {
         so136.sendLedgerPdf = ledWas136;
       }

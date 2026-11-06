@@ -354,7 +354,9 @@ async function ledgerFor(row, t) {
   const out = [row.name + ' - ' + head.join(' · ')];
   if (withCheques) out.push(t('Cheques received, not in the ledger yet:', 'Cheque mil gaye, ledger mein abhi nahi:'), ...require('./cheques').chequeLines(pos, t));
 
-  if (odoo.enabled() && row.odoo_partner_id) {
+  // THE BALANCE, NOT THE LEDGER (founder, 6 Nov: "bot never show customer ledger"): the bill-by-bill list
+  // is not shown to anyone. What is owed, and the cheques counted in it, stay.
+  if (require('./salesOrder').LEDGER_SHARED && odoo.enabled() && row.odoo_partner_id) {
     try {
       const l = await odoo.ledger(row.odoo_partner_id, { limit: 5 });
       if (l && l.documents.length) {

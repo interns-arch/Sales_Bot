@@ -845,6 +845,11 @@ const sendLedger = tool(
     if (!row) return NOT_CHOSEN;
     const bot = cfgOf(config).bot;
     if (!bot) return JSON.stringify({ sent: false, why: 'files cannot be sent from here' });
+    // Never sent (founder, 6 Nov): the balance only, and that the ledger is not shared.
+    if (!salesOrder.LEDGER_SHARED) {
+      const balance = await require('../../core/customerLookup').answer(row, 'ledger', t(chatOf(config))).catch(() => null);
+      return JSON.stringify({ sent: false, notShared: true, balance, say: 'The ledger is never shared by the bot (founder, 6 Nov). Say so in one line, and give the balance from "balance" if they want it. Never say it will be sent, or that it failed.' });
+    }
     const ok = await salesOrder.sendLedgerPdf(bot, msgOf(config), row, t(chatOf(config))).catch(() => false);
     return JSON.stringify(ok ? { sent: true, file: 'ledger PDF of ' + row.name } : { sent: false, why: 'the ledger could not be made — the account may not be linked to Odoo, or Odoo did not answer' });
   },

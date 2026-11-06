@@ -307,7 +307,10 @@ const addToOrder = tool(
       // Ronak got "Samajh nahi paya"). They have the question: nothing more to do for these parts.
       const messageId = m.id || m.body;
       const asked = heldAsked.get(c.chatId);
-      if (asked && asked.id === messageId && [...byAsked.keys()].every((a) => asked.items.includes(a))) {
+      // Or the option card already sent them, for this same message (founder, 6 Nov; live, Krishna Kumar: the
+      // same ten oils came twice, 16 seconds apart).
+      const cardSent = held.every((h) => h.shownAt && h.shownAt >= since);
+      if (cardSent || (asked && asked.id === messageId && [...byAsked.keys()].every((a) => asked.items.includes(a)))) {
         const addedNow = go.length ? JSON.parse(await baseAdd.invoke({ ...rest, items: go }, config)) : { added: false };
         return JSON.stringify({ ...addedNow, notAdded: [...byAsked.keys()], optionsAlreadySent: true, note: HELD_NOTE });
       }

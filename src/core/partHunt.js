@@ -679,6 +679,16 @@ async function huntOnce({ chatId, phrase, vehicle, customer, ours = ourSources, 
       if (!kept.length) status = 'nothing';
       else if (status === 'found' && kept.length > 1 && !/taught/.test(String(kept[0].how || ''))) status = 'options';
     }
+    // THE PACK SIZE THEY NAMED (founder, 6 Nov; live, Krishna Kumar: "Cartrends 5w30 3.5l" got ten oils from 1 L
+    // to 210 L): that size only, or, with none of it, the nearest smaller and bigger (core/packSize).
+    if ((status === 'options' || status === 'found') && candidates.length > 1) {
+      const sized = require('./packSize').bySize(asked, candidates);
+      if (sized.items.length !== candidates.length) {
+        store.log('hunt', `"${asked.slice(0, 40)}": ${candidates.length - sized.items.length} option(s) of another pack size dropped (${sized.exact ? 'that size kept' : 'nearest sizes kept'})`);
+        candidates = sized.items;
+        if (candidates.length === 1 && sized.exact) status = 'found';
+      }
+    }
     // ANOTHER CAR, OR THE OTHER SIDE (Module 5, `parts` in CONVERSATION_LIVE). Off, it is only logged, to
     // be read before it goes live. A number they wrote, or a taught answer, is theirs.
     if ((status === 'options' || status === 'found') && candidates.length && !isNumberQuery(asked) && !typedNumberIn(asked)) {

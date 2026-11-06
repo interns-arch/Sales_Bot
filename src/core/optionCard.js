@@ -31,7 +31,10 @@ async function build({ parts, customer = null, staff = false, asked = '', t = (e
     return null;
   }
   if (!lines || lines.length !== wanted.length || lines.some((l) => !l || l.source === 'unknown')) return null;
-  const known = lines.filter((l) => l.source !== 'unidentified');
+  let known = lines.filter((l) => l.source !== 'unidentified');
+  // The pack size they named, or the nearest two when we have none of it (core/packSize).
+  const sized = require('./packSize').bySize(asked, known, (l) => [partCard.nameOf(l), l.partNo || l.item].filter(Boolean).join(' '));
+  known = sized.items;
   if (known.length < 2) return null;
   // No quantity is said yet: our people are shown the whole count at the home branch, and where else it is.
   if (staff) {
@@ -62,7 +65,9 @@ async function build({ parts, customer = null, staff = false, asked = '', t = (e
     none.length ? card(none) : null,
   ].filter(Boolean);
   const head = asked ? t(`🔎 *${asked}*: more than one part fits`, `🔎 *${asked}* ke liye ye mile`) : t('🔎 More than one part fits', '🔎 Ek se zyada part mile');
-  const text = [head, ...body, require('./partOptions').ASK(sorted.length)].join('\n\n');
+  const size = sized.exact === false ? require('./packSize').say(sized.size) : null;
+  const noSize = size ? t(`We have no ${size} pack. The nearest sizes:`, `${size} ka pack nahi hai. Sabse paas ke size:`) : null;
+  const text = [head, ...(noSize ? [noSize] : []), ...body, require('./partOptions').ASK(sorted.length)].join('\n\n');
   return { text, parts: sorted.map((l, i) => ({ sno: i + 1, partNo: l.partNo || l.item, name: partCard.nameOf(l) || null, inStock: stockOf(l) > 0 })) };
 }
 

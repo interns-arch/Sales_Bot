@@ -58,7 +58,7 @@ function unchosen(chatId, partNos, said, since) {
   return (partNos || [])
     .map((p) => ({ p, c: all[norm(p)] }))
     .filter(({ p, c }) => c && !(c.shownAt && c.shownAt < since) && !(norm(p) && words.includes(norm(p))))
-    .map(({ p, c }) => ({ partNo: p, asked: c.asked, parts: c.parts }));
+    .map(({ p, c }) => ({ partNo: p, asked: c.asked, parts: c.parts, shownAt: c.shownAt || 0 }));
 }
 
 // EVERY CHOICE LEFT, WRITTEN OUT WITH ITS NAME AND STOCK (founder, 3 Nov: "when bot get similar

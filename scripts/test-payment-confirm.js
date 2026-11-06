@@ -180,6 +180,24 @@ async function main() {
     reset();
   }
 
+  console.log('\n[1c] A list out, and words that fit none of it (6 Nov, live, PAY-K5KU)');
+  {
+    const b = fakeBot();
+    reset();
+    const key = gp.keyOf(CHAT, SENDER);
+    gp.hold(key, { from: SENDER, photo: null, caption: 'Choudhary Motors ( Dlf ) Cash 2000 Rs Received', ocr: { kind: 'cash', amount: 2000 }, cash: true, once: 'k5ku' });
+    await b.flushGroupPayment(msg(SENDER, ''), say(b), 'Chaudhary Motors ( Dlf )');
+    check('two accounts by that name: asked which', b.filed.length === 0 && gp.get(key).options.length === 2 && /kis customer ka hai/.test(b.sent[0]), b.sent);
+    const m1 = msg(SENDER, 'Plz send also tshirt/ Pan/ Pad/ Key Ring with this Order');
+    const r1 = await b.groupPaymentPhoto(m1);
+    check('their next line, about the order: nothing goes to the collection group', b.filed.length === 0 && Boolean(gp.get(key)), b.filed);
+    check('...the line is left to be read as any other', r1 === false && !m1._paymentHandled, { r1, handled: m1._paymentHandled });
+    check('...and the question still waits', gp.get(key).options.length === 2);
+    await b.groupPaymentPhoto(msg(SENDER, '1'));
+    check('their "1" sends it, for that customer', b.filed.length === 1 && b.filed[0].who.name === 'Chaudhary Motors', b.filed);
+    reset();
+  }
+
   console.log('\n[2] Who may answer');
   const answer = async (from, body, o = {}, options = OPTIONS) => {
     const b = fakeBot();

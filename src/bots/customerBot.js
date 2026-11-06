@@ -8489,7 +8489,11 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       gp.drop(held);
       return true;
     }
-    await this.flushGroupPayment(m, say, text, held);
+    // Words that name no customer are no answer: the payment keeps waiting, and the message is read as any other.
+    if (!(await this.flushGroupPayment(m, say, text, held))) {
+      m._paymentHandled = false;
+      return false;
+    }
     return true;
   }
 
@@ -8592,6 +8596,15 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     // A question already out and these words answer it: a person has said whose. Otherwise a photo is asked about,
     // whatever its words say; only a cash note with a clear name goes as it is.
     const answering = h.options !== undefined;
+    // ASKED, AND THESE WORDS NAME NO CUSTOMER (founder, 6 Nov: "why bot send to collection group without
+    // confirmation"; live, PAY-K5KU: Rs 2,000 cash for Choudhary Motors, two accounts by that name, and the agent's
+    // next line, "Plz send also tshirt/ Pan/ Pad/ Key Ring with this Order", went as the customer). With a list out,
+    // words that fit none of it are no answer: nothing goes, and the question stands (asked again after 30 minutes,
+    // the admins told after 3 hours). Asked only "whose?", with no list, a name they write goes as before.
+    if (answering && (h.options || []).length && !(found && (found.c || (found.options && found.options.length)))) {
+      store.log(this.key, `${m.chatId}: "${text.slice(0, 60)}" names no customer — the payment still waits for an answer`);
+      return false;
+    }
     const options = found && found.options ? found.options : !answering && !h.cash ? (found && found.c ? await this.payerDetails([found.c]) : []) : null;
     // Written down before the question goes: a restart in between must not send it.
     if (options) {

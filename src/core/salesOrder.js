@@ -1041,7 +1041,7 @@ const LEDGER_NOT_SHARED = (t) => t('The ledger is not shared here.', 'Ledger yah
 // Every account answer here: a ledger asked for says first that it is not shared, then gives the balance.
 async function answerFor(row, intent, t) {
   const said = await lookup.answer(row, intent, t);
-  return intent === 'ledger' && !LEDGER_SHARED ? LEDGER_NOT_SHARED(t) + '\n' + said : said;
+  return said; // a ledger asked for is answered in core/customerLookup: one line, no figures
 }
 async function sendLedgerPdf(bot, m, row, t) {
   if (!LEDGER_SHARED) {

@@ -990,6 +990,9 @@ async function answerOwn(phone, intent, t) {
 
 // row = the portal account row the desk picked.
 async function answer(row, intent, t) {
+  // NOT THE BALANCE EITHER (founder, 6 Nov: "not even send blance stats also just say sorry we can't provide
+  // for now"): a ledger, balance or outstanding asked for gets one line, to anyone.
+  if (intent === 'ledger' && !require('./salesOrder').LEDGER_SHARED) return t("Sorry, we can't provide the ledger of " + row.name + ' right now.', 'Sorry ji, abhi ' + row.name + ' ka ledger provide nahi kar sakte.');
   if (intent === 'ledger') return ledgerFor(row, t);
   if (intent === 'credit') return creditNotesFor(row, t);
   return ordersFor(row, t);

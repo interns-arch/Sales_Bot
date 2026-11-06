@@ -3395,8 +3395,8 @@ async function main() {
   check('...with how far each order has come', /allocate|allocated|dispatch|confirm/i.test(st24));
 
   const led24 = await say21(SALES24, 'Kalra Motors ka ledger');
-  check('the ledger shows the balance and PDC, not the limit', /76,932/.test(led24) && /56,385/.test(led24) && !/1,00,000|limit/i.test(led24));
-  check('...but never the bills behind it, and it says the ledger is not shared (founder, 6 Nov)', led24.indexOf('CT-DL-26-27/3202') < 0 && /not shared|share nahi hota/.test(led24), led24);
+  check('a ledger asked for: one line, sorry, no figures (founder, 6 Nov)', /abhi ledger provide nahi kar sakte|can.t provide the ledger/.test(led24) && !/76,932|56,385|1,00,000|limit/i.test(led24), led24);
+  check('...and never the bills behind it', led24.indexOf('CT-DL-26-27/3202') < 0);
 
   const cn24 = await say21(SALES24, 'Kalra Motors ke credit note');
   check('credit notes are listed with what is left on them', cn24.indexOf('CN-CT-26-27/704') >= 0 && /1,047/.test(cn24));
@@ -3404,7 +3404,7 @@ async function main() {
   const amb24 = await say21(SALES24, 'Kalra ka ledger');
   check('two Kalras: it asks which one, the same way as for an order', /Kaunsa wala|Which one/i.test(amb24) && amb24.indexOf('1. Kalra') >= 0);
   const pick24 = await say21(SALES24, '1');
-  check('...and the answer follows the pick', /76,932/.test(pick24));
+  check('...and the answer follows the pick', /Kalra Motors ka ledger|ledger of Kalra Motors/.test(pick24) && !/76,932/.test(pick24));
   check('...the picker is closed afterwards', !salesOrder21.activeCustomer('sim-' + SALES24));
 
   odoo24.enabled = realOdoo24.enabled;
@@ -4427,17 +4427,17 @@ async function main() {
   };
   const list40 = await said40('Give me pending of anuj');
   check('"pending of anuj" lists the four', /Which one\?|Kaunsa wala\?/.test(list40) && /Anuj Kumar Ph-3/.test(list40));
-  check('"1." answers for the first', /^Anuj - /m.test(await said40('1.')));
+  check('"1." answers for the first', /abhi Anuj ka ledger|ledger of Anuj right/.test(await said40('1.')));
   const two40 = await said40('2');
-  check('"2" right after is the second customer on the same list', /^anuj - /m.test(two40));
+  check('"2" right after is the second customer on the same list', /abhi anuj ka ledger|ledger of anuj right/.test(two40));
   check('...and never a quantity of the part discussed earlier', qtyOf37('16510M65L10', C40) === 0 && !/16510M65L10 x2/.test(two40));
-  check('a swiped "3." is the third', /^ANUJ GOSAIN - /m.test(await said40('3.', { contextId: 'wamid.list40' })));
-  check('"Pending for anuj (Haryana)" - the list\'s own label - is that customer', /^anuj - /m.test(await said40('Pending for anuj (Haryana)')));
-  check('"Pending of Anuj Kumar Ph-3 (HARYANA, Haryana)" is that customer', /^Anuj Kumar Ph-3 - /m.test(await said40('Pending of Anuj Kumar Ph-3 (HARYANA, Haryana)')));
+  check('a swiped "3." is the third', /abhi ANUJ GOSAIN ka ledger|ledger of ANUJ GOSAIN right/.test(await said40('3.', { contextId: 'wamid.list40' })));
+  check('"Pending for anuj (Haryana)" - the list\'s own label - is that customer', /abhi anuj ka ledger|ledger of anuj right/.test(await said40('Pending for anuj (Haryana)')));
+  check('"Pending of Anuj Kumar Ph-3 (HARYANA, Haryana)" is that customer', /abhi Anuj Kumar Ph-3 ka ledger|ledger of Anuj Kumar Ph-3 right/.test(await said40('Pending of Anuj Kumar Ph-3 (HARYANA, Haryana)')));
   check('...and nothing went into a cart along the way', qtyOf37('16510M65L10', C40) === 0);
   sales33._resetDirectory();
   const fresh40 = await said40('Pending of Anuj Kumar Ph-3 (HARYANA, Haryana)');
-  check('with no list open, a name with a number and a place in brackets is still found', /^Anuj Kumar Ph-3 - /m.test(fresh40) && !/No customer called/.test(fresh40));
+  check('with no list open, a name with a number and a place in brackets is still found', /abhi Anuj Kumar Ph-3 ka ledger|ledger of Anuj Kumar Ph-3 right/.test(fresh40) && !/No customer called/.test(fresh40));
 
   // 13 Sep, live, admin chat 10:40-10:47 UTC (chats.jsonl):
   //   "26300-02752 40 pcs" -> "checking" and later "exact part number bhejiye";
@@ -4636,7 +4636,7 @@ async function main() {
   await said43(S43, '1.');
   await said43(S43, '16510M65L10 5');
   const re43 = await said43(S43, '3.', { contextId: list43 && list43.id });
-  check('a "3." swiped onto that older list picks the third customer on it', Boolean(list43) && /^ANUJ GOSAIN - /m.test(re43));
+  check('a "3." swiped onto that older list picks the third customer on it', Boolean(list43) && /abhi ANUJ GOSAIN ka ledger|ledger of ANUJ GOSAIN right/.test(re43));
 
   // "Kaunsi gaadi?" is answered by a car, not by "1." or a cancel.
   const clarify43 = require('../src/core/clarify');
@@ -7104,7 +7104,7 @@ async function main() {
               const pick77 = await say77('ledger');
               check('"ledger" with a "which one?" list open asks which one again - nobody\'s ledger is sent', /Which one|Kaunsa wala/i.test(pick77) && !/— ledger|Old Motors/.test(pick77), pick77);
               const picked77 = await say77('1');
-              check('...and the pick then gets that customer\'s ledger', /Kalra Motors - owes|Kalra Motors.*ledger/i.test(picked77) && !/Old Motors|Which one/i.test(picked77), picked77);
+              check('...and the pick then gets that customer\'s ledger', /Kalra Motors ka ledger|ledger of Kalra Motors/i.test(picked77) && !/Old Motors|Which one/i.test(picked77), picked77);
               cs77.slot('sales.session').delete(C77);
               cs77.slot('sales.session').delete(C77);
               cs77.slot('sales.lookedUp').delete(C77);

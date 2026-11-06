@@ -682,6 +682,8 @@ const confirmOrder = tool(
             if (botB && botB.transport) await botB.transport.sendText(p, noteB).catch(() => null);
           }
         }
+        order.portalBrokeAt = Date.now();
+        store.save();
         require('../../core/punchAsk').note(order, ctxNow.chatId);
         return JSON.stringify({
           placed: false,

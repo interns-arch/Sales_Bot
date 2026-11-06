@@ -86,6 +86,27 @@ async function main() {
   }
   check('the portal down again while checking: it stays in the queue', threw && threw.portalDown === true);
 
+  console.log('\n[3b] On start');
+  pq.list().length = 0;
+  setOrders(order({ id: 'ORD-1694' }), order({ id: 'ORD-9002', portalBrokeAt: Date.now() - 60000 }), order({ id: 'ORD-9003', portalBrokeAt: Date.now(), punchAskedAt: Date.now() }), order({ id: 'ORD-9004' }));
+  pa.register(pq);
+  const keys = pq.list().map((x) => x.key).sort();
+  check('ORD-1694 (from before this) and a broken one not yet asked: queued', JSON.stringify(keys) === JSON.stringify(['ask:ORD-1694', 'ask:ORD-9002']), keys);
+  check('...ORD-1694 from when it broke, 12:09', pq.list().find((x) => x.key === 'ask:ORD-1694').data.failedAt === Date.parse('2026-11-06T06:39:20Z'));
+  b = bot();
+  await pa.run(b, pq.list().find((x) => x.key === 'ask:ORD-1694'), { portal: portal(null) });
+  check('...asked once, and not again on the next start', b.sent.length === 1 && store.orders().find((o) => o.id === 'ORD-1694').punchAskedAt > 0, b.sent);
+  pq.list().length = 0;
+  pa.register(pq);
+  check('...the next start leaves it', !pq.list().some((x) => x.key === 'ask:ORD-1694'), pq.list().map((x) => x.key));
+  pq.list().length = 0;
+  pa.done(CHAT);
+
+  console.log('\n[3c] Reading "haan" and "nahi"');
+  check('"haan", "Haan ji", "ha", "ok", "yes", "kar do": yes', ['haan', 'Haan ji', 'ha', 'ok', 'yes', 'kar do', 'haanji'].every((x) => pa.answerOf(x) === 'yes'));
+  check('"nahi", "nhi", "Nahin", "no", "abhi nahi", "cancel": no', ['nahi', 'nhi', 'Nahin', 'no', 'abhi nahi', 'cancel'].every((x) => pa.answerOf(x) === 'no'));
+  check('anything else: not this answer', [' CT004 6 pcs', 'baljeet motors', 'hi'].every((x) => pa.answerOf(x) === null), ['hi'].map(pa.answerOf));
+
   console.log('\n[4] Their answer');
   const fake = () => {
     const f = Object.create(proto);

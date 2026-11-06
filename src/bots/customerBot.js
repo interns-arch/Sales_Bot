@@ -1167,6 +1167,18 @@ Order place karun?`);
     // Their no to an advance order on its way (a group's was read before the group's checks).
     if (!viaAgent && !m.isGroup && !this.isOperator(m) && !m.hasMedia && (await require('../core/advanceNo').read(this, m, m.body))) return true;
 
+    // THE PORTAL WORKS AGAIN, AND THEY WERE ASKED (core/punchAsk): "haan" punches that order, "nahi" keeps it. Read
+    // before a cart "no" and before an old draft SO's review, which would take the same words for their own question.
+    if (!viaAgent && !m.hasMedia) {
+      const pa = require('../core/punchAsk').waiting(m.chatId);
+      const said = pa ? require('../core/punchAsk').answerOf(m.body) : null;
+      if (said === 'yes') return this.punchAsked(m, pa.orderId, reply, t);
+      if (said === 'no') {
+        require('../core/punchAsk').done(m.chatId);
+        return reply(t(`Okay — ${pa.orderId} stays saved, not punched.`, `Theek hai — ${pa.orderId} save rahega, punch nahi kiya.`));
+      }
+    }
+
     // A plain no to "Order punch kar dun?": the cart is emptied here, not left to the model (core/cartNo).
     if (!viaAgent && !m.hasMedia) {
       const emptied = require('../core/cartNo').read(m.chatId, m.body);
@@ -1328,15 +1340,6 @@ Order place karun?`);
       }
       const rc = said.match(RECALL_ASK);
       if (rc) return this.handleRecall(m, rc[1], reply, t);
-      // THE PORTAL WORKS AGAIN, AND THEY WERE ASKED (core/punchAsk): "haan" punches that order, "nahi" keeps it.
-      const pa = require('../core/punchAsk').waiting(m.chatId);
-      if (pa) {
-        if (RECALL_YES.test(said)) return this.punchAsked(m, pa.orderId, reply, t);
-        if (RECALL_NO.test(said)) {
-          require('../core/punchAsk').done(m.chatId);
-          return reply(t(`Okay — ${pa.orderId} stays saved, not punched.`, `Theek hai — ${pa.orderId} save rahega, punch nahi kiya.`));
-        }
-      }
       const pend = recallPending.get(m.chatId);
       if (pend && Date.now() - pend.at < 30 * 60 * 1000) {
         if (RECALL_YES.test(said)) return this.punchRecalled(m, pend.orderId, reply, t);
@@ -9466,6 +9469,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       /* the number will do */
     }
     store.log(this.key, `${m.from}: "haan" to punch ${order.id} after the portal came back — punching`);
+    // The draft SO it was agreed on is done with: a later "haan" is not for it.
+    require('../core/soReview').clear(m.chatId);
     const words = await this.releaseHeldOrder(order, { by: who });
     return reply(words ? `${order.id}: ${t(words.en, words.hi)}` : t(`${order.id} could not be placed just now — it is saved.`, `${order.id} abhi place nahi ho paya — save hai.`));
   }

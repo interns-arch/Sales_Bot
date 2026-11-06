@@ -48,6 +48,8 @@ async function run(bot, item, { portal = require('../integrations/dealerPortal')
     return;
   }
   pending.set(item.chatId, { orderId: order.id, at: now });
+  order.punchAskedAt = now;
+  store.save();
   const value = valueOf(order);
   const parts = (order.lines || []).length;
   store.log('punch-ask', `${order.id}: the portal answers again — asking ${item.chatId} whether to punch it`);
@@ -58,8 +60,19 @@ async function run(bot, item, { portal = require('../integrations/dealerPortal')
   );
 }
 
+// ON START: an order the portal broke on that was never asked about is asked about (a restart, or an order from
+// before this was live). Asked once: `punchAskedAt` on the order.
+// From before this was live (founder, 6 Nov: "resend the punch notification to krishna"): ORD-1694, Baljeet
+// Motors, HTTP 500 at 12:09 IST.
+const BEFORE_THIS = { 'ORD-1694': Date.parse('2026-11-06T06:39:20Z') };
 function register(pq = require('./portalQueue')) {
   pq.register(KIND, (bot, item) => run(bot, item));
+  for (const o of store.orders()) {
+    const brokeAt = o.portalBrokeAt || BEFORE_THIS[o.id];
+    if (!brokeAt || o.status !== 'draft' || o.punchAskedAt || !o.chatId) continue;
+    if (Date.now() - brokeAt > 3 * 24 * 60 * 60 * 1000) continue;
+    if (pq.add({ kind: KIND, key: 'ask:' + o.id, chatId: o.chatId, label: o.id, data: { orderId: o.id, failedAt: brokeAt } })) store.log('punch-ask', `${o.id}: the portal broke on it and nobody was asked — asked once the portal answers`);
+  }
 }
 
 function waiting(chatId, now = Date.now()) {
@@ -68,4 +81,9 @@ function waiting(chatId, now = Date.now()) {
 }
 const done = (chatId) => pending.delete(chatId);
 
-module.exports = { KIND, portalBroke, note, run, register, waiting, done, _pending: pending };
+// Their answer, as the recall question reads it: 'yes' | 'no' | null (anything else is not this answer).
+const YES = /^\s*(haan|han|ha|haa|haanji|yes|y|ok|okay|ji|punch|confirm|kar\s*do|kardo|laga\s*do|lagado)\b/i;
+const NO = /^\s*(nahi|nhi|nahin|nai|no|n|cancel|ruko|abhi\s+nahi)\b/i;
+const answerOf = (text) => (NO.test(String(text || '')) ? 'no' : YES.test(String(text || '')) ? 'yes' : null);
+
+module.exports = { KIND, portalBroke, note, run, register, waiting, done, answerOf, _pending: pending };

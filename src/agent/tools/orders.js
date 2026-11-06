@@ -665,6 +665,33 @@ const confirmOrder = tool(
         if (told) return JSON.stringify({ placed: false, queued: true, orderId: order.id, alreadyTold: true, note: 'They have ALREADY been sent the message that the order is saved and will be placed by itself, with its number (or the reason it could not be) to follow here. Say nothing more about this order: reply exactly (no reply). Do not place it again.' });
         return JSON.stringify({ placed: false, queued: true, orderId: order.id, why: 'The Dealer Portal is not answering right now. The order is saved and will be placed by itself as soon as the portal is back — the order number comes in this chat then. Say exactly that in one or two lines; never mention an error, a code or a server. Do not place it again.' });
       }
+      // THE PORTAL BROKE ON IT (founder, 6 Nov; live, ORD-1694: HTTP 500 "Internal Server Error", told to Krishna as
+      // it was, and nobody came back to it). A 5xx is the portal failing, not saying no: the cart is kept, the admins
+      // told once in plain words, and once the portal answers the chat is asked whether to punch it (core/punchAsk).
+      if (require('../../core/punchAsk').portalBroke(e)) {
+        const cfgB = (config && config.configurable) || {};
+        const botB = cfgB.bot;
+        const askerB = cfgB.phone || ctxNow.phone || null;
+        const staffB = askerB ? require('../../core/salesOrder').isSalesPerson(askerB) : false;
+        const pcB = order.portalCustomer || {};
+        const keyB = order.id + '|broke';
+        if (!refusalsTold.has(keyB)) {
+          refusalsTold.add(keyB);
+          const noteB = `⚠️ *${order.id}* — ${pcB.name || 'customer'}${pcB.buyerId ? ' (account ' + pcB.buyerId + ')' : ''}${askerB ? ', by +' + askerB : ''}\nDealer Portal punch karte waqt fail ho gaya (portal ki taraf se kharabi, refusal nahi). Order punch nahi hua, cart save hai. Portal theek hote hi agent se poocha jayega.`;
+          for (const p of require('../../config').adminNumbers || []) {
+            if (botB && botB.transport) await botB.transport.sendText(p, noteB).catch(() => null);
+          }
+        }
+        require('../../core/punchAsk').note(order, ctxNow.chatId);
+        return JSON.stringify({
+          placed: false,
+          orderKept: true,
+          portalNotWorking: true,
+          why: staffB
+            ? 'NOT placed: the Dealer Portal is not working right now — it failed on this order, it did not refuse it. The cart is kept. Say in one or two plain lines: the portal is not working this minute, the order is saved, and as soon as the portal works they will be asked here whether to punch it. NEVER give the portal\'s words, an error, or a code.'
+            : 'The order is not placed yet: our system is having a problem this minute. The cart is kept, and as soon as it works they will be asked here whether to place it. Say that warmly in one or two lines. NEVER give an error or a code.',
+        });
+      }
       // THE PORTAL'S OWN REASON, SAID AS IT IS (13 Oct, live: Friends Motors
       // "Customer dealer mapping is ambiguous", Acko "no Odoo state" — the
       // agents heard "technical dikkat" and "Prateek Sir ko bhej raha hoon",

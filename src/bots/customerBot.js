@@ -815,6 +815,8 @@ Order place karun?`);
       for (const o of store.orders().filter((x) => x.status === 'lossQueued')) {
         if (!pq.list().some((x) => x.key === 'loss:' + o.id)) pq.add({ kind: 'lossSubmit', key: 'loss:' + o.id, chatId: o.chatId || null, label: o.id, data: { orderId: o.id } });
       }
+      // A punch the portal broke on: asked again once it works (core/punchAsk).
+      require('../core/punchAsk').register(pq);
       pq.start(this);
       // Dispatched and delivered, told to the customer by itself (core/orderUpdates).
       require('../core/orderUpdates').start(this);
@@ -1326,6 +1328,15 @@ Order place karun?`);
       }
       const rc = said.match(RECALL_ASK);
       if (rc) return this.handleRecall(m, rc[1], reply, t);
+      // THE PORTAL WORKS AGAIN, AND THEY WERE ASKED (core/punchAsk): "haan" punches that order, "nahi" keeps it.
+      const pa = require('../core/punchAsk').waiting(m.chatId);
+      if (pa) {
+        if (RECALL_YES.test(said)) return this.punchAsked(m, pa.orderId, reply, t);
+        if (RECALL_NO.test(said)) {
+          require('../core/punchAsk').done(m.chatId);
+          return reply(t(`Okay — ${pa.orderId} stays saved, not punched.`, `Theek hai — ${pa.orderId} save rahega, punch nahi kiya.`));
+        }
+      }
       const pend = recallPending.get(m.chatId);
       if (pend && Date.now() - pend.at < 30 * 60 * 1000) {
         if (RECALL_YES.test(said)) return this.punchRecalled(m, pend.orderId, reply, t);
@@ -9441,6 +9452,22 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         `✅ ${h.customer} ka balance clear hai. ${order.id} aaj ke stock aur rate ke saath:\n${order.lines.map(lineOf).join('\n')}\n\nPunch karun? (haan / nahi)`,
       ),
     );
+  }
+
+  // Their "haan" after the portal came back (core/punchAsk): that order, as it was agreed.
+  async punchAsked(m, orderId, reply, t) {
+    require('../core/punchAsk').done(m.chatId);
+    const order = store.orders().find((o) => o.id === orderId);
+    if (!order || order.status !== 'draft') return reply(t(`${orderId} is no longer waiting to be punched.`, `${orderId} ab punch ke liye ruka nahi hai.`));
+    let who = m.from;
+    try {
+      who = require('../core/staffDirectory').whoIsSync(m.from).name || m.from;
+    } catch (_) {
+      /* the number will do */
+    }
+    store.log(this.key, `${m.from}: "haan" to punch ${order.id} after the portal came back — punching`);
+    const words = await this.releaseHeldOrder(order, { by: who });
+    return reply(words ? `${order.id}: ${t(words.en, words.hi)}` : t(`${order.id} could not be placed just now — it is saved.`, `${order.id} abhi place nahi ho paya — save hai.`));
   }
 
   async punchRecalled(m, orderId, reply, t) {

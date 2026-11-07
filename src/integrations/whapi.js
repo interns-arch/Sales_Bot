@@ -263,18 +263,24 @@ async function namesInText(text) {
 
 // A group's own name, as WhatsApp shows it (for the dashboard), read once a day.
 const names = new Map();
+// Not found or not read: not asked again for 10 minutes (the dashboard refreshes every few seconds).
+const missed = new Map();
 async function groupName(group) {
   const g = String(group || '').replace(/\D/g, '');
+  if (!g) return '';
   const hit = names.get(g);
   if (hit && Date.now() - hit.at < 24 * 60 * 60 * 1000) return hit.name;
+  if (!hit && Date.now() - (missed.get(g) || 0) < 10 * 60 * 1000) return '';
   const s = settings();
   try {
     const r = await fetch(`${s.url}/groups/${g}@g.us`, { headers: { Authorization: 'Bearer ' + s.token }, signal: AbortSignal.timeout(10000) });
     const j = await r.json().catch(() => ({}));
     const name = String(j.name || j.subject || '').trim();
     if (name) names.set(g, { name, at: Date.now() });
+    else missed.set(g, Date.now());
     return name || (hit && hit.name) || '';
   } catch (_) {
+    missed.set(g, Date.now());
     return (hit && hit.name) || '';
   }
 }

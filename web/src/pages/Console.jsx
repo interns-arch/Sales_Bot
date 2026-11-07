@@ -286,7 +286,8 @@ function Thread({ id, chat, live, onBack }) {
         <div className="min-w-0 flex-1">
           <div className="truncate font-medium">{name}</div>
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <span>{fmtPhone(chat ? chat.phone : id)}</span>
+            {/* A group has no phone: its id is not a number to show (founder, 7 Nov). */}
+            {(chat && chat.group) || /^wag-|@g\.us$/.test(String(id)) ? null : <span>{fmtPhone(chat ? chat.phone : id)}</span>}
             {role ? <Badge variant={roleVariant(role)} className="px-1.5 py-0 text-[10px]">{role}</Badge> : null}
           </div>
         </div>

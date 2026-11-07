@@ -860,6 +860,9 @@ function start(bots) {
       return value;
     };
     const kinds = new Map(await Promise.all(rows.filter((c) => c.group).map(async (c) => [c.key, await groupKindOf(c)])));
+    // A GROUP WITH NO NAME SAVED (founder, 7 Nov: "WhatsApp group 333535 / +91 34373 33535 — why his group
+    // name look like this?"; Paulco Motors X Cartrends, where only the bot had written): its name from Whapi.
+    await Promise.all(rows.filter((c) => c.group && (!c.name || c.name === 'WhatsApp group')).map(async (c) => { c.name = (await groupTitle(c.chatId)) || c.name; }));
     await Promise.all(rows.filter((c) => c.group && c.last).map(async (c) => { c.last = await whapiNames().namesInText(c.last); }));
     res.json({
       chats: rows.map((c) => {
@@ -872,13 +875,19 @@ function start(bots) {
       }),
     });
   });
+  // A Whapi group's own name, as WhatsApp shows it; '' when not a Whapi group or not known.
+  async function groupTitle(chatId) {
+    const m = String(chatId || '').match(/^wag-(\d+)@whapi$/);
+    if (!m) return '';
+    return await whapiNames().groupName(m[1]).catch(() => '');
+  }
   app.get('/api/chats/:id', async (req, res) => {
     const id = req.params.id;
     const all = await chatLog.historyMessages(id, { limit: Number(req.query.limit) || 5000 }).catch(() => chatLog.messages(id, { limit: 400 }));
     res.json({
       id,
       role: roleOf(id),
-      name: knownName(id),
+      name: (() => { const k = knownName(id); return k && k !== 'WhatsApp group' ? k : null; })() || (await groupTitle(id)) || knownName(id),
       // In a group: who wrote each message, as on WhatsApp — their name, and
       // whether they are our staff or the customer.
       messages: await forThread(all.map((e) => (e.group && e.dir === 'in' ? { ...e, senderRole: roleOf(e.phone), senderName: e.sender || knownName(e.phone) || '' } : e))),

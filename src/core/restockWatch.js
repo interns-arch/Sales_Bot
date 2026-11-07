@@ -25,13 +25,13 @@ const when = (iso) => new Date(iso).toLocaleDateString('en-IN', { day: 'numeric'
 
 // The enquiries worth a "it has come": short or not in stock, recent, the
 // latest per chat and part, not told yet, not ordered since.
-function waiting(now = Date.now()) {
+function waiting(now = Date.now(), days = LOOK_BACK_DAYS) {
   const all = (store.load().inquiries || []).filter(
     (q) =>
       q &&
       q.chatId &&
       q.partNo &&
-      now - Date.parse(q.at) < LOOK_BACK_DAYS * DAY &&
+      now - Date.parse(q.at) < days * DAY &&
       (q.outcome === 'na' || q.outcome === 'partial' || Number(q.available) < Number(q.qty)),
   );
   const latest = new Map();
@@ -126,9 +126,13 @@ function relayNumbers() {
     .map((p) => store.normPhone(p));
 }
 
-async function run(bot, { now = Date.now(), dryRun = false, resolve = null } = {}) {
+// A customer's GROUP hears it at nine, with the morning's greeting, for the last 7 days (core/morningFollowup;
+// founder, 7 Nov). `only` picks the enquiries a run is for, `days` how far back, `lead(chatId)` the greeting.
+const isGroup = (chatId) => /@whapi|@sensibot|@g\.us|^wag-|^sbg-/.test(String(chatId || ''));
+
+async function run(bot, { now = Date.now(), dryRun = false, resolve = null, only = null, days = LOOK_BACK_DAYS, lead = null } = {}) {
   const relays = relayNumbers();
-  const list = waiting(now).filter(({ q }) => !relays.includes(store.normPhone(q.customer || String(q.chatId).split('@')[0])));
+  const list = waiting(now, days).filter(({ q }) => !relays.includes(store.normPhone(q.customer || String(q.chatId).split('@')[0])) && (!only || only(q)));
   if (!list.length) return { checked: 0, told: [] };
   // EVERY waiting part is asked about, 150 to a call.
   const parts = [...new Set(list.map((x) => norm(x.q.partNo)))];
@@ -168,7 +172,8 @@ async function run(bot, { now = Date.now(), dryRun = false, resolve = null } = {
   for (const [chatId, items] of byChat) {
     if (done.length >= MAX_PER_RUN) break;
     const t = lang.for(chatId);
-    const text = items.length === 1 ? message(items[0].q, items[0].have, t, items[0].forAgent) : listMessage(items, t);
+    let text = items.length === 1 ? message(items[0].q, items[0].have, t, items[0].forAgent) : listMessage(items, t);
+    if (lead) text = text.replace(/^Namaste(?: ji)? 🙏/, lead(chatId));
     if (dryRun) {
       done.push({ chatId, parts: items.map((x) => x.q.partNo), text });
       continue;
@@ -178,7 +183,8 @@ async function run(bot, { now = Date.now(), dryRun = false, resolve = null } = {
       const phone = q.customer || store.normPhone(String(chatId).split('@')[0]);
       // Outside their 24-hour window only a template gets through: its one
       // line carries the news on its own.
-      if (phone) await escalation.ensureWindow(bot.transport, phone, `${items.length === 1 ? q.partNo + ' is' : items.length + ' parts are'} back in stock — details follow`, q.partNo);
+      // A group has no such window (Whapi).
+      if (phone && !isGroup(chatId)) await escalation.ensureWindow(bot.transport, phone, `${items.length === 1 ? q.partNo + ' is' : items.length + ' parts are'} back in stock — details follow`, q.partNo);
       const id = await bot.transport.sendToChat(chatId, text);
       if (bot.recordOutgoing) bot.recordOutgoing(chatId, id, text);
       for (const x of items) told.set(x.key, { at: Date.now(), inquiry: x.q.id, have: x.have });
@@ -192,4 +198,4 @@ async function run(bot, { now = Date.now(), dryRun = false, resolve = null } = {
   return { checked: parts.length, told: done };
 }
 
-module.exports = { run, waiting, message, listMessage, told };
+module.exports = { run, waiting, message, listMessage, told, isGroup };

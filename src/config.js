@@ -393,6 +393,9 @@ const config = {
   // 6 pm: each agent's order updates of the day (core/orderUpdates).
   orderSummaryTime: (process.env.ORDER_SUMMARY_TIME || '18:00').trim(),
   // Back-in-stock alerts (core/restockWatch): when, each day. RESTOCK_TIMES=off turns them off.
+  // 9 am: each customer group's morning — its own greeting, parts asked in the last 7 days that have come in, and the
+  // last ask on an earlier day's cart (core/morningFollowup). MORNING_FOLLOWUP_TIME=off turns it off.
+  morningFollowupTime: (process.env.MORNING_FOLLOWUP_TIME || '09:00').trim(),
   restockTimes: String(process.env.RESTOCK_TIMES || '11:00,17:00')
     .split(',')
     .map((s) => s.trim())

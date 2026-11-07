@@ -76,8 +76,14 @@ function start({ bots, admin }) {
   // and has come in since — they are told (core/restockWatch).
   if (bots && bots.customer) {
     for (const hhmm of config.restockTimes || []) {
-      if (/^\d{1,2}:\d{2}$/.test(hhmm)) schedule(hhmm, () => require('./restockWatch').run(bots.customer), 'back-in-stock alerts');
+      // Groups hear it at nine instead, below.
+      if (/^\d{1,2}:\d{2}$/.test(hhmm)) schedule(hhmm, () => require('./restockWatch').run(bots.customer, { only: (q) => !require('./restockWatch').isGroup(q.chatId) }), 'back-in-stock alerts');
     }
+  }
+
+  // 9 am: each customer group's morning (core/morningFollowup; founder, 7 Nov).
+  if (bots && bots.customer && /^\d{1,2}:\d{2}$/.test(config.morningFollowupTime)) {
+    schedule(config.morningFollowupTime, () => require('./morningFollowup').run(bots.customer), 'group morning follow-up');
   }
 
   if (!config.enableExtraBots) return;

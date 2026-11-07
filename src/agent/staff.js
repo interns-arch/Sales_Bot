@@ -623,6 +623,16 @@ async function handleTurn(bot, m) {
     store.log('staff-agent', `${m.from}: cart changed, their next message is waiting — this cart not sent`);
     return { handled: true, silent: true, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
   }
+  // THE BOT ALREADY SENT THEM THE PARTS THIS TURN (core/optionCard), with stock and MRP and its question: nothing of
+  // the model's goes after it (founder, 7 Nov; live, Shubham Maurya: the drum card, then "Prateek Sir se confirm
+  // karwa rahe hain" — nobody had been asked).
+  if (reply && toolMsgs.some((x) => String(typeof x.content === 'string' ? x.content : JSON.stringify(x.content || '')).includes('"optionsAlreadySent":true'))) {
+    store.log('staff-agent', `${m.from}: the parts card went this turn — the model's words after it not sent: "${reply.slice(0, 80)}"`);
+    return { handled: true, silent: true, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
+  }
+  // OUR PEOPLE'S NAMES, NOT EVEN TO OUR OWN PEOPLE (founder, 7 Nov: "bot never take any team memebr name"; the same
+  // rule as a customer's, core/teamNames): "Prateek Sir se confirm" reads "Management se confirm".
+  if (reply) reply = require('../core/teamNames').toDepartments(reply);
   // THE AI REPLY CHECK ON EVERY STAFF REPLY (founder, 9 Oct: "AI checks
   // replies"; 13 Oct: "agent only reply 100% confirm reply, never say false
   // thing" — after "collection days 30 set ho gaye" was written three times

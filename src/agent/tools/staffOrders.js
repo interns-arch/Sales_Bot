@@ -149,6 +149,23 @@ const findCustomer = tool(
     if (chatId) found.set(chatId, { rows, query: name || null, at: Date.now() });
     store.log('staff-tools', `${chatId}: find_customer ${phone || gst || name} -> ${rows.length}`);
     const say = t(chatId);
+    // A PART NUMBER IS NOT A CUSTOMER (founder, 7 Nov: "check shubham maurya todays msg log"; live, Shubham:
+    // "P001034" six times, each searched as a customer — "ye kaun sa customer hai" — while the portal had it
+    // as a part). No customer by that name and the portal has that exact part number: it is said so, and
+    // the agent checks it as a part. The portal's answer decides, not the look of the words.
+    if (!rows.length && name && !/\s/.test(String(name).trim())) {
+      const want = String(name).toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const hit = want.length >= 4 ? await require('../../integrations/dealerPortal').searchByName(String(name).trim(), 5).then((r) => ((r && r.top) || []).find((p) => String(p.partNo || '').toUpperCase().replace(/[^A-Z0-9]/g, '') === want), () => null) : null;
+      if (hit) {
+        store.log('staff-tools', `${chatId}: find_customer ${name}: no customer, but a part number on the portal — checked as a part`);
+        return JSON.stringify({
+          found: 0,
+          isPartNumber: true,
+          part: { partNo: hit.partNo, name: hit.name || null },
+          next: `"${name}" is a PART NUMBER on the portal (${hit.partNo}${hit.name ? ' — ' + hit.name : ''}), not a customer. Do not search customers for it again. Check it as a part now with your part tools, for the customer that is open; if no customer is open, check it and ask which customer it is for.`,
+        });
+      }
+    }
     if (!rows.length) {
       return JSON.stringify({
         found: 0,

@@ -11664,6 +11664,16 @@ async function main() {
       check('several accounts: a list to choose from, none opened', f2.found === 2 && !f2.opened && /Inme se kaun sa|Which one/.test(f2.show || ''), JSON.stringify(f2).slice(0, 300));
       await call(byName('use_customer'), { accountId: 1361 });
       check('...what they pick from the list is learned', learned136 === 1);
+      // 7 Nov, live, Shubham Maurya: "P001034" searched as a customer six times; the portal had it as a part.
+      match136.find = async () => ({ top: [], exact: false });
+      const portal136 = require('../src/integrations/dealerPortal');
+      const searchWas136 = portal136.searchByName;
+      portal136.searchByName = async (q) => ({ total: 1, top: String(q).toUpperCase() === 'P001034' ? [{ partNo: 'P001034', name: 'Horn Set', available: 5 }] : [] });
+      const p136 = await call(byName('find_customer'), { name: 'P001034' });
+      check('a part number is not a customer: the agent is told it is a part, with no "which customer?"', p136.found === 0 && p136.isPartNumber === true && p136.part.partNo === 'P001034' && !p136.show && /PART NUMBER/.test(p136.next || ''), JSON.stringify(p136));
+      const n136 = await call(byName('find_customer'), { name: 'Zqxw' });
+      check('...a name the portal has no part for: "which customer?" as before', n136.found === 0 && !n136.isPartNumber && /samajh nahi aaya|could not tell/.test(n136.show || ''), JSON.stringify(n136));
+      portal136.searchByName = searchWas136;
       match136.find = findWas136;
       match136.remember = rememberWas136;
       await call(byName('find_customer'), { name: 'Tool Motors' });

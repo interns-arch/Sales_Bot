@@ -596,6 +596,21 @@ const confirmOrder = tool(
 
     // ORDERED THIS RECENTLY? A customer is asked here, once, before the draft; our staff
     // in place_order, told who (core/repeatOrder).
+    // ALREADY ORDERED: OUT OF THE CART, and they are told where it is (founder, 7 Nov; core/repeatOrder.dropRepeats).
+    if (selfOrder && !staffAsk && !cartDraft.agreed(order)) {
+      const gone = await require('../../core/repeatOrder').dropRepeats(order, ctxNow.chatId, require('../../core/lang').for(ctxNow.chatId)).catch(() => null);
+      if (gone && bot && bot.transport && ctxNow.chatId) {
+        const id = await bot.transport.sendToChat(ctxNow.chatId, gone.text).catch(() => null);
+        if (bot.recordOutgoing) bot.recordOutgoing(ctxNow.chatId, id, gone.text);
+      }
+      if (gone && gone.empty) {
+        order.status = 'cancelled';
+        order.cancelledWhy = 'every part already in a recent order';
+        store.save();
+        cartDraft.clear(ctxNow.chatId);
+        return JSON.stringify({ placed: false, cartEmpty: true, alreadySaid: true, note: 'Every part of the cart is already in one of their recent orders, so the cart is closed and NOTHING is punched. They have ALREADY been told, by a message sent just now: say nothing more about it.' });
+      }
+    }
     if (selfOrder && !staffAsk && !cartDraft.agreed(order)) {
       const again = await require('../../core/repeatOrder').question(order, require('../../core/lang').for(ctxNow.chatId)).catch(() => null);
       if (again) return JSON.stringify({ placed: false, repeatAsked: true, formSays: again, note: 'NOTHING is punched. Send formSays exactly. Their "haan" -> confirm_order answer "yes" (the draft SO comes next); "nahi" is a cancel (founder, 6 Nov) -> confirm_order answer "cancel"; a change they name instead -> make it in the cart.' });

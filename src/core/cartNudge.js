@@ -73,6 +73,26 @@ async function tick(bot, now = Date.now()) {
     }
     if (takeover.active(chatId)) continue;
     if (now - row.from < dueAfter(row.step)) continue;
+    // ALREADY ORDERED SINCE (founder, 7 Nov; live, Orix: ORD-1711 nudged about 24 cans that Alam had punched as SO
+    // 237996): out of the cart, they are told, and with nothing left the nudges stop (core/repeatOrder).
+    const gone = await require('./repeatOrder').dropRepeats(order, chatId, require('./lang').for(chatId), now).catch(() => null);
+    if (gone) {
+      try {
+        const id = await bot.transport.sendToChat(chatId, gone.text);
+        if (bot.recordOutgoing) bot.recordOutgoing(chatId, id, gone.text);
+      } catch (_) {
+        /* the cart is right either way */
+      }
+      if (gone.empty) {
+        order.status = 'cancelled';
+        order.cancelledWhy = 'every part already in a recent order';
+        store.save();
+        require('./cartDraft').clear(chatId);
+        slot.delete(chatId);
+        store.log('cart-nudge', `${order.id}: every part already ordered — cart closed, no more nudges`);
+        continue;
+      }
+    }
     // Held back overnight: the next one still waits its 12 hours.
     if (row.step >= STEPS.length && row.lastAt && now - row.lastAt < REPEAT) continue;
     const hour = hourIn(now);

@@ -49,6 +49,7 @@
     "test:other-branch": "node scripts/test-other-branch.js",
     "test:pack-size": "node scripts/test-pack-size.js",
     "test:punch-ask": "node scripts/test-punch-ask.js",
+    "test:repeat-drop": "node scripts/test-repeat-drop.js",
     "test:loss-first": "node scripts/test-loss-first.js",
     "test:group-bugs": "node scripts/test-group-bugs.js",
     "test:cart-nudge": "node scripts/test-cart-nudge.js",

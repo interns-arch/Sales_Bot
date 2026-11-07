@@ -2871,6 +2871,18 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         // draft is what punches and confirms it.
         // ORDERED THIS RECENTLY? A customer is asked; our staff are told who (core/repeatOrder).
         const onCustomer = salesOrder.activeCustomer(m.chatId);
+        // A customer's own cart: what is already in a recent order is taken out, and they are told (core/repeatOrder).
+        if (!cartDraft.agreed(order) && !onCustomer && !this.isOperator(m)) {
+          const gone = await require('../core/repeatOrder').dropRepeats(order, m.chatId, t).catch(() => null);
+          if (gone) await reply(gone.text);
+          if (gone && gone.empty) {
+            order.status = 'cancelled';
+            order.cancelledWhy = 'every part already in a recent order';
+            store.save();
+            cartDraft.clear(m.chatId);
+            return true;
+          }
+        }
         if (!cartDraft.agreed(order) && (onCustomer || !this.isOperator(m))) {
           const again = await require('../core/repeatOrder').question(order, t, onCustomer ? { phone: m.from, customer: onCustomer } : null).catch(() => null);
           if (again) return reply(again);

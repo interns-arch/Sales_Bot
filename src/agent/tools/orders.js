@@ -200,10 +200,20 @@ const addToOrder = tool(
       });
     }
 
+    // ALREADY IN THE CART (founder, 7 Nov; test chat, M6124X2050300: 1 piece from a photo, then "2 peti" — the cart
+    // said 601 and "600 of 601 in stock", the portal having been asked about 600 only). A quantity in boxes is the
+    // whole quantity: it replaces what is there. And the stock is checked for what the line will hold, not only for
+    // what is added: the portal confirms no more than it is asked about.
+    const pkey = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const cartBefore = (draftFor(ctx, false) || {}).lines || [];
+    const already = (i) => cartBefore.find((l) => [pkey(l.partNo), pkey(l.item)].some((k) => k && k === pkey(i.partNumber)));
+    for (const i of wanted) if (Number(i.boxes) > 0 && already(i)) i._replace = true;
+    const checkQty = (i) => (Number(i.qty) || 1) + (!i._replace && already(i) ? Number(already(i).qty) || 0 : 0);
+
     let resolved = [];
     try {
       resolved = await availability.resolve(
-        wanted.map((i) => ({ item: String(i.partNumber).trim(), qty: Number(i.qty) || 1 })),
+        wanted.map((i) => ({ item: String(i.partNumber).trim(), qty: checkQty(i) })),
         // Our agents get the portal's pack numbers ("…5PK") matched by themselves (core/availability).
         ctx.phone && require('../../core/salesOrder').isSalesPerson(ctx.phone) ? { ...ctx.customer, packVariants: true } : ctx.customer,
       );
@@ -211,6 +221,8 @@ const addToOrder = tool(
       store.log('agent', 'add to cart failed at the portal: ' + String((e && e.message) || e).slice(0, 80));
       return JSON.stringify({ error: 'the dealer portal did not answer, nothing was added', askAPerson: true });
     }
+    // Checked at the line's new total; what is added is still what they asked.
+    resolved = resolved.map((r, n) => (r && wanted[n] ? { ...r, qty: Number(wanted[n].qty) || 1 } : r));
 
     // ONE MESSAGE ADDS A PART ONCE (founder, 5 Nov; live, Vinod Automobile, ORD-1667: "41800M67L02 3pcs"
     // was put in by the stock check and again by the agent, with confirmed, so 3 became 6 and the order
@@ -252,7 +264,7 @@ const addToOrder = tool(
       const out = [];
       wanted.forEach((i, n) => {
         const have = lineFor(i, n);
-        if (!have) return;
+        if (!have || i._replace) return;
         const had = Number(have.qty) || 0;
         const more = Number(i.qty) || 0;
         out.push({
@@ -272,7 +284,19 @@ const addToOrder = tool(
     // have just answered that very question (confirmed).
     if (!confirmed || unasked.length) {
       const doubts = confirmed ? unasked : await doubtsAbout(wanted, resolved).catch(() => []);
-      if (!confirmed) for (const d of repeats()) if (!doubts.some((x) => x.partNumber === d.partNumber)) doubts.push(d);
+      // One question for one part: "already 1 in the cart" goes WITH "600 — is that right?", not instead of it (7 Nov:
+      // it was dropped, the "ha" to 600 was taken as "add 600 more", and the cart held 601).
+      if (!confirmed) {
+        for (const d of repeats()) {
+          const same = doubts.find((x) => x.partNumber === d.partNumber);
+          if (!same) doubts.push(d);
+          else {
+            same.ask = `${same.ask} ${d.ask}`;
+            same.readings = [...(same.readings || []), ...d.readings];
+            same.why = `${same.why}, ${d.why}`;
+          }
+        }
+      }
       if (doubts.length) {
         if (saidId) {
           const asked = { ...askedBefore };
@@ -298,7 +322,10 @@ const addToOrder = tool(
     if (!order) return JSON.stringify({ error: 'no conversation to attach a cart to' });
     if (!auto) delete order.fromSearch;
     else if (!hadCart) order.fromSearch = true;
-    orders.addLines(order, resolved);
+    orders.addLines(order, resolved.filter((r, n) => !(wanted[n] && wanted[n]._replace)));
+    const replaced = resolved.filter((r, n) => wanted[n] && wanted[n]._replace);
+    if (replaced.length) orders.addLines(order, replaced, { replace: true });
+    for (const b of boxed) if (wanted.some((i) => i._replace && pkey(i.partNumber) === pkey(b.partNumber))) b.replacedWhatWasInCart = true;
     if (saidId) addedFor.set(ctx.chatId, { ...(addedFor.get(ctx.chatId) || {}), ...Object.fromEntries(wanted.map((i) => [key(i.partNumber), saidId])) });
     // Parts already in the cart the portal had not answered for: asked again too.
     await orders.recheckUnchecked(order, ctx.customer).catch(() => null);

@@ -62,5 +62,43 @@ orders.addLines(order, [{ partNo: '33400M68P21', item: '33400M68P21', qty: 3, un
 check('size not known: stays 3 box', order.lines[1].qty === 3 && order.lines[1].unit === 'box', order.lines[1]);
 check('to pieces, for add_to_order', JSON.stringify(packs.toPieces(3, 'CT003529')) === JSON.stringify({ qty: 1500, pcs: 500, boxes: 3 }) && packs.toPieces(3, '33400M68P21') === null);
 
-console.log(`\n${failures ? failures + ' failed' : 'all passed'}, ${passes} passed`);
-process.exit(failures ? 1 : 0);
+async function cart() {
+  console.log('\n[4] Already in the cart, then "2 peti" (test chat, 7 Nov: the cart said 601, "600 of 601 in stock")');
+  const availability = require('../src/core/availability');
+  const asked = [];
+  // The portal confirms no more than it is asked about.
+  availability.resolve = async (ls) => ls.map((l) => (asked.push(l.qty), { item: l.item, partNo: l.item, qty: l.qty, available: Math.min(l.qty, 7800), source: 'portal', mrp: 23.25, rate: 23.25, name: 'MASKING TAPE' }));
+  orders.recheckUnchecked = async () => ({ still: 0 });
+  const { addToOrder } = require('../src/agent/tools/orders');
+  const customer = { buyerId: 8366, name: 'Customer Testing', branchId: 23 };
+  const cfg = (chatId, id) => ({ configurable: { chatId, phone: '919000088001', customer, message: { id, body: 'x' } } });
+  const add = async (chatId, input, id) => JSON.parse(await addToOrder.invoke(input, cfg(chatId, id)));
+  const line = (chatId) => orders.findDraft(chatId).lines.find((l) => l.partNo === 'M6124X2050300');
+  const A = 'sim-pack-a';
+  await add(A, { items: [{ partNumber: 'M6124X2050300', qty: 1 }] }, 'a1');
+  let r = await add(A, { items: [{ partNumber: 'M6124X2050300', qty: 2, boxes: 2 }] }, 'a2');
+  if (r.needsAnswer) r = await add(A, { items: [{ partNumber: 'M6124X2050300', qty: 2, boxes: 2 }], confirmed: true }, 'a3');
+  check('"2 peti" is the whole quantity: 600, not 601', line(A).qty === 600, { r, line: line(A) });
+  check('...and in stock, not "partly"', !line(A).partial && line(A).available >= 600, line(A));
+  check('...the tool says it replaced what was there', (r.boxesAsPieces || [])[0] && r.boxesAsPieces[0].replacedWhatWasInCart === true, r);
+
+  console.log('\n[5] More pieces on top: stock checked for the new total');
+  const B = 'sim-pack-b';
+  await add(B, { items: [{ partNumber: 'M6124X2050300', qty: 5 }] }, 'b1');
+  asked.length = 0;
+  r = await add(B, { items: [{ partNumber: 'M6124X2050300', qty: 600 }] }, 'b2');
+  check('one question for "600" AND "already 5 in the cart"', r.needsAnswer && r.doubts.length === 1 && /pehle se cart mein 5/.test(r.doubts[0].question) && /600/.test(r.doubts[0].question), r);
+  r = await add(B, { items: [{ partNumber: 'M6124X2050300', qty: 600 }], confirmed: true }, 'b3');
+  check('they said add: 605, checked at 605', line(B).qty === 605 && asked.includes(605), { qty: line(B).qty, asked });
+  check('...in stock, not "600 of 605"', !line(B).partial && line(B).available === 605, line(B));
+}
+
+cart()
+  .then(() => {
+    console.log(`\n${failures ? failures + ' failed' : 'all passed'}, ${passes} passed`);
+    process.exit(failures ? 1 : 0);
+  })
+  .catch((e) => {
+    console.error(e);
+    process.exit(1);
+  });

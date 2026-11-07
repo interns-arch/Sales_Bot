@@ -18,6 +18,8 @@ const pyTrace = require('./pyTrace');
 const { clean } = require('../core/safeText');
 // And a customer never reads our people's names: their department (core/teamNames).
 const forReader = (text, to) => require('../core/teamNames').forReader(text, to);
+// "Namaste" once a day to a chat, then the words as a person says them (core/greetOnce).
+const greetOnce = (text, to) => require('../core/greetOnce').once(text, to);
 
 const GRAPH = 'https://graph.facebook.com/v23.0';
 const FILE_RETRY_MS = 2000;
@@ -167,7 +169,7 @@ class CloudTransport {
   // answers by REPLYING to our question rather than typing "E7 <part>", and the
   // only thing tying that reply to the question is this id.
   async sendText(number, text) {
-    text = forReader(clean(text), number);
+    text = greetOnce(forReader(clean(text), number), number);
     // A SensiBot group chat (integrations/sensibot): posted there instead.
     // A Whapi group chat (integrations/whapi) — before SensiBot, which knows the same group ids.
     const wag = require('../integrations/whapi').groupOf(number);
@@ -213,7 +215,7 @@ class CloudTransport {
   // buttons; four to ten go as a list (one "Choose" button opening the rows).
   // choices: [{ id, title, description? }] — the id comes back as the body.
   async sendChoices(number, text, choices, { button = 'Choose' } = {}) {
-    text = forReader(clean(text), number);
+    text = greetOnce(forReader(clean(text), number), number);
     // A SensiBot group chat (integrations/sensibot): posted there instead.
     // A Whapi group chat (integrations/whapi) — before SensiBot, which knows the same group ids.
     const wag = require('../integrations/whapi').groupOf(number);
@@ -401,7 +403,7 @@ class CloudTransport {
 
   // chatId may be a 1:1 number or a group id — route accordingly.
   async sendToChat(chatId, text) {
-    text = forReader(clean(text), chatId);
+    text = greetOnce(forReader(clean(text), chatId), chatId);
     // A SensiBot group chat (integrations/sensibot): posted there instead.
     // A Whapi group chat (integrations/whapi) — before SensiBot, which knows the same group ids.
     const wag = require('../integrations/whapi').groupOf(chatId);

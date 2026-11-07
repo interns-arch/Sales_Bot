@@ -8762,7 +8762,18 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       if (!others.length) return { c: row(mine.exact) };
       return { options: await this.payerDetails([row(mine.exact), ...others.map((o) => ({ ...o, found: true }))].slice(0, 5)) };
     }
-    if (mine.options.length) return { options: await this.payerDetails(mine.options.map(row)) };
+    // THE NAME AS THEY WROTE IT, ON THE PORTAL, BEFORE THEIR OWN CUSTOMERS THAT ONLY SHARE A WORD (founder, 7 Nov:
+    // "when nirmal send collection payment with name shiv govind motors ... why bot not show him about customer";
+    // live, Jaipur group: "Shiv govind motor" is account 8172 on the portal, not mapped to Nirmal, and he got
+    // five of his own "Shiv …" customers instead, none of them it). Asked about by itself, when none of theirs
+    // has every word; first in the list when some do.
+    if (mine.options.length) {
+      const said = String(words || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').split(' ').filter((w) => w.length >= 3);
+      const fitsAll = (x) => said.length && said.every((w) => String(x.name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').split(' ').some((n) => n.startsWith(w)));
+      const theirsToo = exact && mine.options.some((x) => Number(x.id) === Number(exact.accountId));
+      if (exact && !theirsToo && !mine.options.some(fitsAll)) return { options: await this.payerDetails([{ ...exact, found: true }]) };
+      return { options: await this.payerDetails([...(exact && !theirsToo ? [{ ...exact, found: true }] : []), ...mine.options.map(row)].slice(0, 5)) };
+    }
     if (exact) return { options: await this.payerDetails([{ ...exact, found: true }]) };
     if (r && r.options && r.options.length) return { options: await this.payerDetails(r.options.map((o) => ({ ...o, found: true }))) };
     // Nothing fits as written: close names on the portal, for the agent to choose.

@@ -86,7 +86,9 @@ function fromRows(rows) {
   for (const r of rows || []) {
     if (!r || !r.id) continue;
     let g = parseGroup(r.group_name);
-    const byLogin = loginAgent(r.achead2name || r.Agent);
+    // The customer list has no Agent column: the portal's agent mapping has it (core/agentCustomers; 7 Nov,
+    // Jaipur group: Shiv govind motor, 8172, is Nirmal's there with no group, and his payment found nobody).
+    const byLogin = loginAgent(r.achead2name || r.Agent || loginOfAccount(r.id));
     if (byLogin) g = { ...byLogin, group: g.group, fromLogin: true };
     // An agent set on the dashboard while the portal has none (core/agentAssign).
     if (!g.agent) {
@@ -112,13 +114,29 @@ function fromRows(rows) {
   return loaded;
 }
 
+const loginOfAccount = (id) => {
+  try {
+    return require('./agentCustomers').loginOf(id);
+  } catch (_) {
+    return '';
+  }
+};
 function load() {
   if (loaded) return loaded;
   try {
     loaded = JSON.parse(fs.readFileSync(file(), 'utf8'));
     // A map saved before this rule.
+    const seen = new Map();
+    const byLoginOf = (login) => {
+      if (!seen.has(login)) seen.set(login, loginAgent(login));
+      return seen.get(login);
+    };
     for (const e of [...Object.values(loaded.byAccount || {}), ...Object.values(loaded.byPartner || {})]) {
       if (e && ourOwn(e.agentPhone)) e.agentPhone = teamNumberOf(e.agent);
+      // The Agent column first (founder, 6 Nov), for a map saved without it.
+      const login = e && !e.fromLogin && !e.fromDashboard ? loginOfAccount(e.id) : '';
+      const bl = login ? byLoginOf(login) : null;
+      if (bl) Object.assign(e, bl, { fromLogin: true });
     }
   } catch (_) {
     loaded = null;

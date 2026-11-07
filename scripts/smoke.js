@@ -9000,6 +9000,15 @@ async function main() {
       customer.resolveCreditNoteCustomer = async () => ({ customer: { name: 'Sai-Car Accessories', accountId: 4763, found: true } });
       const oneOf = await customer.findPayerForAgent('Sai car accessories', '919711539878');
       check('...the same account everywhere: it goes at once', oneOf.c && oneOf.c.accountId === 4763, JSON.stringify(oneOf));
+      // 7 Nov, live, Jaipur group: "Shiv govind motor" (8172, not Nirmal's) got five of Nirmal's own "Shiv …" customers.
+      am.load = () => ({ byAccount: { 11: { id: 11, name: 'Shiv Kripa Automobiles', agentPhone: '919588536736' }, 12: { id: 12, name: 'Shiv Sanitary & Tiles', agentPhone: '919588536736' } } });
+      customer.resolveCreditNoteCustomer = async () => ({ customer: { name: 'Shiv govind motor', accountId: 8172, found: true } });
+      const shiv = await customer.findPayerForAgent('Shiv govind motor', '919588536736');
+      check('the name as written, on the portal, is asked about — not their customers that only share "Shiv"', !shiv.c && shiv.options && shiv.options.length === 1 && shiv.options[0].accountId === 8172, JSON.stringify(shiv));
+      am.load = () => ({ byAccount: { 11: { id: 11, name: 'Shiv Govind Motors Works', agentPhone: '919588536736' } } });
+      const shiv2 = await customer.findPayerForAgent('Shiv govind motor', '919588536736');
+      check('...one of theirs has every word too: both, the portal\'s first', shiv2.options && shiv2.options.length === 2 && shiv2.options[0].accountId === 8172 && shiv2.options[1].accountId === 11, JSON.stringify(shiv2));
+      am.load = () => ({ byAccount: { 4763: row } });
       // Live, 2 Nov: #8227 R.S.M. BATTERY & INVERTOR, written differently, under another agent.
       {
         const rows = [
@@ -12274,6 +12283,13 @@ async function main() {
     ca144._forget(14410);
     check('...with no such person on our team, the group\'s', ((await ca144.agentFor(14410, 'Login Nobody')) || {}).phone === A.phone);
     portal144.agentMappingOf = savedMap144;
+    // 7 Nov, live, Jaipur group: the customer list has no Agent column; Shiv govind motor (8172) had no group,
+    // so the map gave nobody, while the portal's mapping says nirmal_sales.
+    const ac144 = require('../src/core/agentCustomers');
+    ac144._set({ at: Date.now(), total: 1, rows: [[14411, login144(B), '', login144(B), '', 'assigned_user_id']] });
+    const m144b = map144.fromRows([{ id: 14411, name: 'Shiv govind motor', group_name: null }]).byAccount;
+    check('...an account with no group: the Agent column from the portal\'s mapping', m144b[14411].agentPhone === B.phone && m144b[14411].agent === B.name, JSON.stringify(m144b[14411]));
+    ac144._set(null);
     require('fs').rmSync(require('path').join(config.dataDir, 'agent-map.json'), { force: true });
     map144._reset();
   }

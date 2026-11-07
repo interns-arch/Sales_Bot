@@ -157,6 +157,28 @@ const addToOrder = tool(
     const ctx = contextFrom(config);
     const wanted = (items || []).filter((i) => i && String(i.partNumber || '').trim());
     if (!wanted.length) return JSON.stringify({ error: 'no part numbers were given' });
+    // BOXES, CASES, PETI INTO PIECES (founder, 7 Nov: "if customer say 1 box/case/peti bot know how much pcs it has
+    // inside"): from the pack-size list (core/packs). A box size we do not know is asked, never guessed.
+    const boxed = [];
+    const boxUnknown = [];
+    for (const i of wanted) {
+      if (!(Number(i.boxes) > 0)) continue;
+      const p = require('../../core/packs').toPieces(i.boxes, i.partNumber);
+      if (!p) {
+        boxUnknown.push(i);
+        continue;
+      }
+      i.qty = p.qty;
+      boxed.push({ partNumber: String(i.partNumber).trim(), boxes: p.boxes, piecesPerBox: p.pcs, qty: p.qty });
+    }
+    if (boxUnknown.length) {
+      return JSON.stringify({
+        added: false,
+        needsAnswer: true,
+        boxSizeUnknown: boxUnknown.map((i) => ({ partNumber: String(i.partNumber).trim(), boxes: Number(i.boxes) })),
+        note: 'NOTHING was added: how many pieces one box of this part holds is not known. Ask them ONE short question: how many pieces are in one box (peti). Then call again with qty = boxes × that number, without boxes.',
+      });
+    }
     // Gemini will not carry a minimum in the schema, so the floor lives here
     // — where the other guards live anyway. A zero or a minus quantity is a
     // misread, not an instruction to remove the line.
@@ -295,7 +317,7 @@ const addToOrder = tool(
     // refused twice by the reply check — the tool showed the cart but never
     // said it had added anything — and the customer got a generic line).
     const state = JSON.parse(cartState(order));
-    return JSON.stringify({ added: wanted.map((i) => ({ partNumber: String(i.partNumber).trim(), qty: Number(i.qty) })), addedToCart: true, ...state });
+    return JSON.stringify({ added: wanted.map((i) => ({ partNumber: String(i.partNumber).trim(), qty: Number(i.qty) })), ...(boxed.length ? { boxesAsPieces: boxed } : {}), addedToCart: true, ...state });
   },
   {
     name: 'add_to_order',
@@ -306,8 +328,8 @@ const addToOrder = tool(
       'Never split a part number to make a quantity: "0w20_1824" is a part number, not 0w20 x1824.',
     schema: z.object({
       items: z
-        .array(z.object({ partNumber: z.string(), qty: z.number().int() }))
-        .describe('the parts to add, e.g. [{"partNumber":"CTWBSI26P-16 Inch","qty":10}]'),
+        .array(z.object({ partNumber: z.string(), qty: z.number().int(), boxes: z.number().int().optional().describe('ONLY when they asked in boxes, cases, cartons or peti: how many boxes. The bot turns it into pieces from the part\'s box size (qty is then ignored).') }))
+        .describe('the parts to add, e.g. [{"partNumber":"CTWBSI26P-16 Inch","qty":10}]; "2 peti CT003529" is [{"partNumber":"CT003529","qty":2,"boxes":2}]'),
       confirmed: z.boolean().optional().describe('true ONLY when they have just answered the needsAnswer question and the quantities stand as given'),
     }),
   },

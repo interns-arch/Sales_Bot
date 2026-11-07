@@ -98,7 +98,12 @@ function addLines(order, resolvedLines, { replace = false } = {}) {
   // Anything the customer was asked about is now out of date: the ask was
   // about the old list, and a later "ok" must not punch a changed one.
   order.confirmAskedAt = null;
-  for (const line of resolvedLines) {
+  for (let line of resolvedLines) {
+    // A LINE IN BOXES whose box size we know is that many pieces (core/packs; founder, 7 Nov). Unknown: a box stays a box.
+    if (line && line.unit === 'box') {
+      const p = require('./packs').toPieces(line.qty, line.partNo || line.item);
+      if (p) line = { ...line, qty: p.qty, unit: 'pcs', boxes: p.boxes, piecesPerBox: p.pcs };
+    }
     // A row that came from the customer's own file identifies ITSELF (`key`),
     // so two identical rows stay two rows and ORDER 272's quantity can never
     // overwrite ORDER 179's. Only typed items merge by name, which is what a

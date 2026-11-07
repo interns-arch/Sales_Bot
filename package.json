@@ -52,6 +52,7 @@
     "test:repeat-drop": "node scripts/test-repeat-drop.js",
     "test:one-option": "node scripts/test-one-option.js",
     "test:greet-once": "node scripts/test-greet-once.js",
+    "test:pack-box": "node scripts/test-pack-box.js",
     "test:loss-first": "node scripts/test-loss-first.js",
     "test:group-bugs": "node scripts/test-group-bugs.js",
     "test:cart-nudge": "node scripts/test-cart-nudge.js",

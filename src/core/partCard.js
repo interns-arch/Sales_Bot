@@ -126,6 +126,9 @@ function block(line, t, o = {}) {
   if (other) rows.push(`  📍 ${t('Other branch', 'Dusri branch mein')}: ${other}`);
   const each = m.priced ? m.rate : m.mrp;
   if (billed > 1 && each && !line.qtyMissing) rows.push(`  Qty ${billed} = ${rupees(each * billed)}`);
+  // HOW MANY IN ONE BOX, when we know it (core/packs; founder, 7 Nov). None known: nothing said.
+  const box = require('./packs').boxLine(line, t, each);
+  if (box) rows.push(`  ${box}`);
   return rows.join('\n');
 }
 
@@ -135,6 +138,8 @@ function row(line, i, t, o = {}) {
   const bits = [`${i}. *${line.partNo || line.item}*`, nameOf(line) || '—', ...(line.brand ? [line.brand] : []), `MRP ${m.mrp ? rupees(m.mrp) : '—'}`, discountText(m, t, { ...o, short: true }), `Qty ${line.qtyMissing || line.qtyKnown === false ? '?' : qty}`, stockLine(line, t, o).stock];
   const other = stockLine(line, t, o).other;
   if (other) bits.push(`📍 ${t('other branch', 'dusri branch')}: ${other}`);
+  const pcs = require('./packs').pcsOf(line.partNo || line.item);
+  if (pcs) bits.push(`📦 1 box = ${pcs} pcs`);
   return bits.join(' · ');
 }
 

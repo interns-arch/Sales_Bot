@@ -62,6 +62,8 @@ function partFacts(line, { asked, qty, qtyGiven } = {}) {
     qtyAsked: qtyGiven === false ? null : q,
     ...stockOf(line, q),
     ...moneyOf(line),
+    // Pieces in one box, when the pack-size list has it (core/packs; founder, 7 Nov).
+    ...(require('../../core/packs').pcsOf(line.partNo || line.item) ? { piecesPerBox: require('../../core/packs').pcsOf(line.partNo || line.item) } : {}),
   };
 }
 

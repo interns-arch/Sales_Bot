@@ -8402,6 +8402,14 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       // screenshot or a bank slip. A caption saying "payment" is not enough —
       // the agent is told the photo is not one; any other photo gets nothing.
       const ocr = await ai.readPaymentPhoto(m.mediaBase64, m.mediaMime || 'image/jpeg').catch(() => null);
+      // A QR code to pay (founder, 7 Nov; Suresh Kumar's group, PAY-35QV): nothing was paid. From our staff,
+      // nothing is said; from a customer, the chat goes on as usual.
+      if (ocr && ocr.kind === 'qr') {
+        store.log(this.key, `${m.chatId}: photo from ${m.from} is a QR code to pay, not a payment — not sent`);
+        if (!staff) return false;
+        heard();
+        return true;
+      }
       if (!(ocr && ['cheque', 'upi', 'bank'].includes(ocr.kind))) {
         if (!saysPaid || !staff || own) return false;
         heard();

@@ -13929,6 +13929,12 @@ async function main() {
     const said178 = () => customer.transport.outbox.map((x) => x.text || '').join(' | ');
     try {
       customer.transport.outbox.length = 0;
+      // 7 Nov, live, Suresh Kumar's group: staff Amit's QR code went as Suresh's payment (PAY-35QV).
+      kind178 = 'qr';
+      await customer.handleMessage(photo178('ph178qr', '', Buffer.from('a QR code to pay').toString('base64')));
+      check('a QR code to pay is not a payment: nothing to the collection group, nothing said', !filed178.length && customer.transport.outbox.length === 0, said178());
+      kind178 = 'upi';
+      customer.transport.outbox.length = 0;
       await customer.handleMessage(photo178('ph178a'));
       check('no word about whose it is: nobody is asked, it waits a moment for their words', !/kis customer ka/i.test(said178()) && customer.transport.outbox.length === 0 && !filed178.length, said178());
       await customer.handleMessage(photo178('ph178a2'));

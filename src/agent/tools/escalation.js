@@ -166,6 +166,24 @@ const askAPerson = tool(
     // bot's own search (find_part / identify_part_from_photo) found nothing,
     // or found something the customer has since said is not theirs. Business
     // questions and voice notes are not part searches and go as before.
+    // THEY HAVE JUST BEEN SHOWN THE PARTS (founder, 7 Nov; live, Anik Sir: "200 ltr drum motul" — the near parts went
+    // to Prateek Sir as options and Anik Sir got only "Prateek Sir ko bhej diya"). The card the bot sent a moment ago
+    // with stock and MRP is theirs to answer first; a person is asked once they say none of it is the part.
+    {
+      const shown = require('../../core/partOptions').get(ctx.chatId);
+      let answeredSince = false;
+      try {
+        answeredSince = require('../../core/conversation')
+          .turns(ctx.chatId)
+          .some((t) => (t.role === 'customer' || t.role === 'admin') && (t.at || 0) > (shown ? shown.at : 0) + 2000);
+      } catch (_) {
+        answeredSince = false;
+      }
+      if (shown && Date.now() - shown.at < 10 * 60 * 1000 && !answeredSince) {
+        store.log('agent', `${ctx.chatId}: ask_a_person held back — the parts were just sent to them with stock and MRP`);
+        return JSON.stringify({ asked: false, refused: 'options_shown', why: 'They have JUST been sent the closest parts, with stock and MRP, by the bot. Nothing more to say: reply exactly (no reply). Wait for their answer; a person is asked only if they say none of it is the part.' });
+      }
+    }
     let hunted = null;
     // SEVERAL PARTS FIT AND THE BOT CANNOT TELL WHICH (founder, 12 Oct: "if
     // bot not sure about which part is correct and want to give option then

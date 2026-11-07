@@ -12,7 +12,8 @@ const shown = chatState.slot('partOptions.shown', { maxAgeMs: 6 * 60 * 60 * 1000
 
 function set(chatId, parts) {
   const list = (parts || []).map((p) => String(p || '').trim()).filter(Boolean);
-  if (!chatId || list.length < 2) return;
+  // One part too: the bot's own card for the one close part, "1" is it (core/optionCard).
+  if (!chatId || list.length < 1) return;
   shown.set(chatId, { parts: list, at: Date.now() });
 }
 

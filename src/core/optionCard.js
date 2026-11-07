@@ -22,7 +22,9 @@ async function build({ parts, customer = null, staff = false, asked = '', t = (e
   const portal = deps.portal || require('../integrations/dealerPortal');
   const partCard = require('./partCard');
   const wanted = [...new Set((parts || []).map((p) => String((p && p.partNo) || p || '').trim()).filter(Boolean))];
-  if (wanted.length < 2) return null;
+  // ONE CLOSE PART TOO (founder, 7 Nov; live, Shubham Maurya: "motul 200 ltr drum" got CT003372, a 210 L drum, as a
+  // bare line with no stock or MRP): the same card, and "is this the one?".
+  if (wanted.length < 1) return null;
   let lines;
   try {
     lines = await availability.resolve(wanted.map((item) => ({ item, qty: 1 })), { ...(customer || {}), packVariants: false });
@@ -35,7 +37,7 @@ async function build({ parts, customer = null, staff = false, asked = '', t = (e
   // The pack size they named, or the nearest two when we have none of it (core/packSize).
   const sized = require('./packSize').bySize(asked, known, (l) => [partCard.nameOf(l), l.partNo || l.item].filter(Boolean).join(' '));
   known = sized.items;
-  if (known.length < 2) return null;
+  if (known.length < 1) return null;
   // No quantity is said yet: our people are shown the whole count at the home branch, and where else it is.
   if (staff) {
     const home = Number((customer && customer.branchId) || require('../config').dealerPortal.sourceBranchDealerId) || null;
@@ -64,10 +66,14 @@ async function build({ parts, customer = null, staff = false, asked = '', t = (e
     inStock.length && none.length ? t('❌ *Not in stock*', '❌ *Stock mein nahi*') : null,
     none.length ? card(none) : null,
   ].filter(Boolean);
-  const head = asked ? t(`🔎 *${asked}*: more than one part fits`, `🔎 *${asked}* ke liye ye mile`) : t('🔎 More than one part fits', '🔎 Ek se zyada part mile');
+  const single = known.length === 1;
+  const head = single
+    ? asked ? t(`🔎 *${asked}*: the closest part we have`, `🔎 *${asked}* ke liye ye mila`) : t('🔎 The closest part we have', '🔎 Ye part mila')
+    : asked ? t(`🔎 *${asked}*: more than one part fits`, `🔎 *${asked}* ke liye ye mile`) : t('🔎 More than one part fits', '🔎 Ek se zyada part mile');
   const size = sized.exact === false ? require('./packSize').say(sized.size) : null;
   const noSize = size ? t(`We have no ${size} pack. The nearest sizes:`, `${size} ka pack nahi hai. Sabse paas ke size:`) : null;
-  const text = [head, ...(noSize ? [noSize] : []), ...body, require('./partOptions').ASK(sorted.length)].join('\n\n');
+  const ask = single ? t('Is this the one? (yes / no)', 'Yehi chahiye? (haan / nahi)') : require('./partOptions').ASK(sorted.length);
+  const text = [head, ...(noSize ? [noSize] : []), ...body, ask].join('\n\n');
   return { text, parts: sorted.map((l, i) => ({ sno: i + 1, partNo: l.partNo || l.item, name: partCard.nameOf(l) || null, inStock: stockOf(l) > 0 })) };
 }
 

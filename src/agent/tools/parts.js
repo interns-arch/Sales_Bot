@@ -280,7 +280,8 @@ const findPart = tool(
     // Several parts for one thing asked, or only a near one: theirs to choose (core/partOptions).
     if ((res.status === 'found' && list.length >= 2) || res.status === 'options') require('../../core/partOptions').markChoice(ctx.chatId, description, list);
     // SEVERAL PARTS: THE BOT SENDS THE LIST ITSELF, WITH STOCK AND MRP (core/optionCard, `optioncard`).
-    if ((res.status === 'found' || res.status === 'options') && list.length >= 2) {
+    // One close part (not the exact one) too: the same card, with stock and MRP (founder, 7 Nov).
+    if (((res.status === 'found' || res.status === 'options') && list.length >= 2) || (res.status === 'options' && list.length === 1)) {
       const staffChat = require('../../core/groupCustomer').isStaffNumber(ctx.phone);
       const buyer = staffChat ? require('../../core/salesOrder').activeCustomer(ctx.chatId) : ctx.customer;
       const sent = await require('../../core/optionCard')
@@ -289,6 +290,9 @@ const findPart = tool(
           store.log('option-card', `${ctx.chatId}: not sent: ${String((e && e.message) || e).slice(0, 100)}`);
           return null;
         });
+      if (sent && sent.parts.length === 1) {
+        return JSON.stringify({ result: 'options', optionsAlreadySent: true, parts: sent.parts, searched: tried, nextStep: 'The closest part has ALREADY been sent to them by the bot, with its stock and MRP, asking if it is the one. Do not write it again: reply exactly (no reply). Do NOT search again and do NOT ask a person now. Their "haan" / "1" is that part: ask how many pieces. Only if they say it is not the part, ask_a_person.' });
+      }
       if (sent) {
         return JSON.stringify({ result: 'options', optionsAlreadySent: true, parts: sent.parts, searched: tried, nextStep: 'The list has ALREADY been sent to them by the bot, numbered, with stock and MRP. Do not write it again and do not add to it: reply exactly (no reply). Their serial number ("2", "2 wala") is the part: say it back in one line and then ask how many pieces.' });
       }

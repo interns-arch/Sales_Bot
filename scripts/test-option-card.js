@@ -87,12 +87,15 @@ async function main() {
     check('the portal down: nothing sent, the model goes on', (await card.send({ bot: b, chatId: 'sim-3', parts: PARTS, deps: deps(failing) })) === null && !b.sent.length);
     const partly = { availability: { resolve: async (ls) => ls.map((l, i) => ({ ...ROWS[l.item], source: i ? 'unknown' : 'portal' })) } };
     check('one line unanswered: never "no stock" for it, nothing sent', (await card.send({ bot: b, chatId: 'sim-3', parts: PARTS, deps: deps(partly) })) === null && !b.sent.length);
-    check('one part only: not a list', (await card.send({ bot: b, chatId: 'sim-3', parts: [PARTS[0]], deps: deps() })) === null);
+    // 7 Nov (founder): one close part gets the card too, with "Yehi chahiye?" (scripts/test-one-option.js).
+    const one = await card.send({ bot: b, chatId: 'sim-3', parts: [PARTS[0]], deps: deps() });
+    check('one part only: its card, asking if it is the one', one && one.parts.length === 1 && /Yehi chahiye/.test(b.sent[b.sent.length - 1]), b.sent[b.sent.length - 1]);
     const dup = await card.send({ bot: b, chatId: 'sim-3', parts: [{ partNo: 'CTHNKAM889WP' }, { partNo: 'CTHNKAM889WP' }], deps: deps() });
-    check('the same number twice: not a list', dup === null);
+    check('the same number twice: one card, not a list of two', dup && dup.parts.length === 1, dup);
     const blocked = { transport: { sendToChat: async () => null } };
     check('a send that did not go (a takeover): the model is not told it went', (await card.send({ bot: blocked, chatId: 'sim-3', parts: PARTS, deps: deps() })) === null);
     process.env.CONVERSATION_LIVE = '';
+    b.sent.length = 0;
     check('switched off: nothing', (await card.send({ bot: b, chatId: 'sim-3', parts: PARTS, deps: deps() })) === null && !b.sent.length);
     process.env.CONVERSATION_LIVE = 'optioncard';
   }

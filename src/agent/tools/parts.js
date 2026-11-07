@@ -281,7 +281,10 @@ const findPart = tool(
     if ((res.status === 'found' && list.length >= 2) || res.status === 'options') require('../../core/partOptions').markChoice(ctx.chatId, description, list);
     // SEVERAL PARTS: THE BOT SENDS THE LIST ITSELF, WITH STOCK AND MRP (core/optionCard, `optioncard`).
     // One close part (not the exact one) too: the same card, with stock and MRP (founder, 7 Nov).
-    if (((res.status === 'found' || res.status === 'options') && list.length >= 2) || (res.status === 'options' && list.length === 1)) {
+    // A LIST's search sends no card of its own: the list's one question carries the options (core/listJob; founder,
+    // 7 Nov: Ronak's list got a card, a confirm question and the list for the same three numbers).
+    const noCards = Boolean(cfg && cfg.configurable && cfg.configurable.noCards);
+    if (!noCards && (((res.status === 'found' || res.status === 'options') && list.length >= 2) || (res.status === 'options' && list.length === 1))) {
       const staffChat = require('../../core/groupCustomer').isStaffNumber(ctx.phone);
       const buyer = staffChat ? require('../../core/salesOrder').activeCustomer(ctx.chatId) : ctx.customer;
       const sent = await require('../../core/optionCard')

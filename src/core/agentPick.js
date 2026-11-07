@@ -37,18 +37,31 @@ function isAgentChat(phone) {
 
 const get = (chatId) => picks.get(chatId) || null;
 
+// Stock and MRP of an option, when the list looked them up (core/listJob).
+const stockOf = (o, t) =>
+  o.available == null ? '' : ` · ${o.mrp ? 'MRP ₹' + Math.round(o.mrp).toLocaleString('en-IN') + ' · ' : ''}${o.available > 0 ? t(`✅ ${o.available} available`, `✅ ${o.available} available`) : t('❌ not in stock', '❌ stock nahi')}`;
+const optLine = (o, k, t) => `   ${LETTERS[k]}) ${o.partNo}${o.name ? ' — ' + clean(o.name) : ''}${stockOf(o, t)}`;
+// The heading of one line, as for a single part (founder, 7 Nov): a number not on the portal is said to be so.
+function head(it, i, t) {
+  const qty = it.qty > 1 ? ' ×' + it.qty : '';
+  if (it.notOnPortal && (it.options || []).length) return `*${i + 1}.* ${t(`You wrote *${it.item}*${qty}. We did not find that number; the closest:`, `Aapne *${it.item}*${qty} likha tha. Ye number nahi mila; sabse milta-julta:`)}`;
+  if (it.notOnPortal) return `*${i + 1}.* *${it.item}*${qty} – Not Available`;
+  return `*${i + 1}.* "${it.item}"${qty}`;
+}
+
 function text(rec, t) {
   // A customer's own list: they choose; plain words, no names of our people.
   if (rec.forCustomer) {
     const rows = rec.items
-      .map((it, i) => `*${i + 1}.* "${it.item}"${it.qty > 1 ? ' ×' + it.qty : ''}\n` + (it.options || []).map((o, k) => `   ${LETTERS[k]}) ${o.partNo}${o.name ? ' — ' + clean(o.name) : ''}`).join('\n'))
+      .map((it, i) => `${head(it, i, t)}\n` + (it.options || []).map((o, k) => optLine(o, k, t)).join('\n'))
       .join('\n\n');
     return `❓ *Inme se kaunsa chahiye, bata dijiye:*\n\n${rows}\n\nJawab aise bhejiye: *1a 2b* — *no* = nahi chahiye`;
   }
   const body = rec.items
     .map((it, i) => {
-      const opts = (it.options || []).map((o, k) => `   ${LETTERS[k]}) ${o.partNo}${o.name ? ' — ' + clean(o.name) : ''}`).join('\n');
-      return `*${i + 1}.* "${it.item}"${it.qty > 1 ? ' ×' + it.qty : ''}\n${opts || t('   (nothing close found — type the part no.)', '   (kuch close nahi mila — part no. likhiye)')}`;
+      const opts = (it.options || []).map((o, k) => optLine(o, k, t)).join('\n');
+      const none = it.notOnPortal ? t('   (the number is not on the portal, nothing of the same kind either — type the right part no., or *no*)', '   (ye number portal par nahi hai, isi tarah ka part bhi nahi mila — sahi part no. likhiye, ya *no*)') : t('   (nothing close found — type the part no.)', '   (kuch close nahi mila — part no. likhiye)');
+      return `${head(it, i, t)}\n${opts || none}`;
     })
     .join('\n\n');
   return t(
@@ -62,7 +75,7 @@ async function ask(bot, { chatId, phone, customer, items, source = 'agent', aske
   if (!bot || !bot.transport || !chatId || !items || !items.length) return null;
   const rec = {
     id: 'AP-' + Date.now().toString(36).toUpperCase(),
-    items: items.slice(0, 20).map((it) => ({ item: String(it.item), qty: Math.max(1, Number(it.qty) || 1), options: (it.options || []).filter((o, i, all) => o && o.partNo && all.findIndex((y) => y.partNo === o.partNo) === i).slice(0, 10) })),
+    items: items.slice(0, 20).map((it) => ({ item: String(it.item), qty: Math.max(1, Number(it.qty) || 1), ...(it.notOnPortal ? { notOnPortal: true } : {}), options: (it.options || []).filter((o, i, all) => o && o.partNo && all.findIndex((y) => y.partNo === o.partNo) === i).slice(0, 10) })),
     answers: {},
     source,
     forCustomer: Boolean(forCustomer),

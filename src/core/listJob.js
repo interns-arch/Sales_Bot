@@ -126,6 +126,33 @@ async function similarByLastDigits(asked) {
   return { partNo: best.partNo, name: best.name, available: best.available, variants };
 }
 
+// THE SAME KIND OF PART (founder, 7 Nov; live, Ronak, Kalra Motors: "54420M76M00", not on the portal, was offered a
+// bonnet hinge, 57420M76M00). A number like Maruti's starts with five digits that say what the part is, the first
+// three its group (544.. the brake cables, 574.. the bonnet hinges): only near numbers of that group are offered,
+// those with all five the same first. Nothing of that kind: none.
+function sameKind(asked, opts) {
+  const norm = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const head = /^(\d{5})[A-Z]/.exec(norm(asked));
+  if (!head) return opts || [];
+  const group = (opts || []).filter((o) => norm(o.partNo).startsWith(head[1].slice(0, 3)));
+  return [...group.filter((o) => norm(o.partNo).startsWith(head[1])), ...group.filter((o) => !norm(o.partNo).startsWith(head[1]))];
+}
+
+// The options with their stock and MRP, as the single part's card shows them.
+async function withStock(opts, customer) {
+  if (!(opts || []).length) return opts || [];
+  try {
+    const lines = await require('./availability').resolve(opts.map((o) => ({ item: o.partNo, qty: 1 })), customer || null);
+    return opts.map((o, i) => {
+      const l = lines[i] || {};
+      if (l.source === 'unidentified' || l.source === 'unknown') return o;
+      return { ...o, name: o.name || l.partName || l.name || undefined, available: Math.max(0, Math.floor(Number(l.available) || 0)), ...(Number(l.mrp) > 0 ? { mrp: Number(l.mrp) } : {}) };
+    });
+  } catch (_) {
+    return opts;
+  }
+}
+
 async function say(bot, chatId, text) {
   const id = await bot.transport.sendToChat(chatId, text);
   if (bot.recordOutgoing) bot.recordOutgoing(chatId, id, text);
@@ -164,8 +191,10 @@ async function askPrateek(bot, job, unsettled) {
   // for lists too): where several parts fit, THE CUSTOMER chooses, in one
   // numbered message; only parts not found at all go to Prateek Sir — and to
   // the customer's agent, or Ronak when none is mapped.
-  const several = unsettled.filter((u) => (u.options || []).length >= 2);
-  const notFound = unsettled.filter((u) => (u.options || []).length < 2);
+  // A number not on the portal with one close part of its kind: that one is theirs to say yes to, as for a single part.
+  const choose = (u) => (u.options || []).length >= 2 || (u.notOnPortal && (u.options || []).length === 1);
+  const several = unsettled.filter(choose);
+  const notFound = unsettled.filter((u) => !choose(u));
   const pending = new Set(job.pendingParts || []);
   let picked = [];
   if (several.length) {
@@ -291,12 +320,14 @@ async function run(bot, job) {
   if (job.step === 'words') {
     const found = [];
     const unsettled = [];
+    // ONE QUESTION FOR THE LIST, not a card per line as well (founder, 7 Nov).
+    const quiet = { configurable: { ...cfg.configurable, noCards: true } };
     if (words.length) {
-      const fp = JSON.parse(await require('../agent/tools/parts').findParts.invoke({ items: words.map((x) => ({ description: x.text, qty: x.qty, anyCar: true })) }, cfg));
+      const fp = JSON.parse(await require('../agent/tools/parts').findParts.invoke({ items: words.map((x) => ({ description: x.text, qty: x.qty, anyCar: true })) }, quiet));
       for (const it of fp.items || []) {
         const parts = it.parts || [];
         if (it.result === 'found' && parts[0]) found.push({ partNumber: parts[0].partNo, qty: Number(it.qty) || 1, asked: it.asked });
-        else unsettled.push({ item: it.asked, qty: Number(it.qty) || 1, options: it.result === 'options' ? parts.map((p) => ({ partNo: p.partNo, name: p.name || undefined })) : [] });
+        else unsettled.push({ item: it.asked, qty: Number(it.qty) || 1, options: await withStock(it.result === 'options' ? parts.map((p) => ({ partNo: p.partNo, name: p.name || undefined })) : [], job.customer) });
       }
     }
     if (found.length) await cart().addToOrder.invoke({ items: found.map((f) => ({ partNumber: f.partNumber, qty: f.qty })), confirmed: true }, cfg).catch(() => null);
@@ -327,13 +358,18 @@ async function run(bot, job) {
     // search each and every part"): the web, Boodmo and the number that
     // replaced it, then the portal's close numbers — before anyone is asked.
     if (toHunt.length) {
-      const fp = JSON.parse(await require('../agent/tools/parts').findParts.invoke({ items: toHunt.map((x) => ({ description: x.description, qty: x.qty, anyCar: true })) }, cfg).catch(() => '{}'));
-      toHunt.forEach((x, k) => {
+      const fp = JSON.parse(await require('../agent/tools/parts').findParts.invoke({ items: toHunt.map((x) => ({ description: x.description, qty: x.qty, anyCar: true })) }, quiet).catch(() => '{}'));
+      for (let k = 0; k < toHunt.length; k++) {
+        const x = toHunt[k];
         const it = (fp.items || [])[k] || {};
         const parts = it.parts || [];
         if (it.result === 'found' && parts[0]) learnedNow.push({ partNumber: parts[0].partNo, qty: x.qty });
-        else unsettled.push({ item: x.description, qty: x.qty, options: it.result === 'options' ? parts.map((p) => ({ partNo: p.partNo, name: p.name || undefined })) : [] });
-      });
+        else {
+          // THE NUMBER THEY WROTE IS NOT ON THE PORTAL: said so, and only the same kind of part as the closest.
+          const near = sameKind(x.description, it.result === 'options' ? parts.map((p) => ({ partNo: p.partNo, name: p.name || undefined })) : []);
+          unsettled.push({ item: x.description, qty: x.qty, notOnPortal: true, options: await withStock(near, job.customer) });
+        }
+      }
     }
     job.similar = similar;
     if (unknown.length && order) {
@@ -577,4 +613,5 @@ async function overdue(bot) {
   return n;
 }
 
-module.exports = { readsAsList, readList, start, finish, resume, overdue, fullList, excelOf, looksLikeNumber, _jobs: jobs, _run: run , _similarByLastDigits: similarByLastDigits, toPrateek };
+module.exports = {
+  _sameKind: sameKind, readsAsList, readList, start, finish, resume, overdue, fullList, excelOf, looksLikeNumber, _jobs: jobs, _run: run , _similarByLastDigits: similarByLastDigits, toPrateek };

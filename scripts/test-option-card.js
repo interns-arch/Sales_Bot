@@ -108,7 +108,7 @@ async function main() {
     const r = await card.send({ bot: b, chatId: 'sim-4', parts: many, staff: false, deps: deps({ availability }) });
     const text = b.sent[0] || '';
     check('every part, a line each, stock and MRP on each', many.every((p) => text.includes(p)) && (text.match(/MRP ₹/g) || []).length === 7, text);
-    check('numbered straight through, in stock first', /\n1\. \*CT001\*/.test(text) && /\n4\. \*CT000\*/.test(text) && r.parts[3].partNo === 'CT000', text);
+    check('numbered straight through, in stock first', /\n\*1\. CT001\*/.test(text) && /\n\*4\. CT000\*/.test(text) && r.parts[3].partNo === 'CT000', text);
   }
 
   console.log('\n[5] Through find_part');

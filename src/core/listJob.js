@@ -75,7 +75,8 @@ function fullList(chatId, customer, { withPrateek = [], theirAnswer = false, not
     unreadable.length ? `⚠️ ${unreadable.length} line${unreadable.length === 1 ? '' : 's'} not readable` : null,
   ].filter(Boolean).join('\n');
   const out = [`📋 *${title}* — ${customer && customer.name ? customer.name : 'cart'}`, summary, ''];
-  lines.forEach((l, i) => out.push(listLine(l, i + 1)));
+  // A card a part, a blank line between (core/partCard.row; founder, 7 Nov).
+  lines.forEach((l, i) => out.push(...(i ? [''] : []), listLine(l, i + 1)));
   if (notAvailable.length) out.push('', '❌ *Not available (Prateek Sir):*', ...notAvailable.map((x) => `• ${x}`));
   if (withPrateek.length) out.push('', theirAnswer ? '⏳ *Aapka jawab baaki hai* — upar ke sawaal ka jawab dijiye, poori list uske baad aayegi:' : '⏳ *Prateek Sir is confirming these* — the final list comes here once he answers:', ...withPrateek.map((x) => `• ${x}`));
   if (unreadable.length) out.push('', '⚠️ *Could not read these lines* — please send them again:', ...unreadable.map((x) => `• ${x}`));

@@ -626,7 +626,9 @@ async function handleTurn(bot, m) {
   // THE BOT ALREADY SENT THEM THE PARTS THIS TURN (core/optionCard), with stock and MRP and its question: nothing of
   // the model's goes after it (founder, 7 Nov; live, Shubham Maurya: the drum card, then "Prateek Sir se confirm
   // karwa rahe hain" — nobody had been asked).
-  if (reply && toolMsgs.some((x) => String(typeof x.content === 'string' ? x.content : JSON.stringify(x.content || '')).includes('"optionsAlreadySent":true'))) {
+  // ...unless the cart changed this turn: then the reply is the cart, and it goes (founder, 7 Nov; live, NK Jain, Durga
+  // Car Accessories: after the card, "🛒 DURGA CAR ACCESSORIES ka cart" was held back and only the Excel went).
+  if (reply && !cartChanged && toolMsgs.some((x) => String(typeof x.content === 'string' ? x.content : JSON.stringify(x.content || '')).includes('"optionsAlreadySent":true'))) {
     store.log('staff-agent', `${m.from}: the parts card went this turn — the model's words after it not sent: "${reply.slice(0, 80)}"`);
     return { handled: true, silent: true, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
   }

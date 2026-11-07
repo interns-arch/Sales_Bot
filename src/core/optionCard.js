@@ -59,7 +59,7 @@ async function build({ parts, customer = null, staff = false, asked = '', t = (e
   const none = sorted.filter((l) => stockOf(l) <= 0);
   const numbered = { staff, numbered: true };
   let n = 0;
-  const card = (list) => list.map((l) => (sorted.length > partCard.BLOCKS_UP_TO ? partCard.row(l, ++n, t, numbered) : partCard.render([l], t, numbered).replace(/^1\./, `${++n}.`))).join(sorted.length > partCard.BLOCKS_UP_TO ? '\n' : '\n\n');
+  const card = (list) => list.map((l) => (sorted.length > partCard.BLOCKS_UP_TO ? partCard.row(l, ++n, t, numbered) : partCard.render([l], t, numbered).replace(/^1\./, `${++n}.`))).join('\n\n');
   const body = [
     inStock.length && none.length ? t('✅ *In stock*', '✅ *Stock mein hai*') : null,
     inStock.length ? card(inStock) : null,

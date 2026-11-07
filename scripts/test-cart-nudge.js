@@ -162,7 +162,7 @@ async function main() {
     check('each part under its own', at('S1') < at('Thoda stock') && at('S2') < at('Thoda stock') && at('P1') > at('Thoda stock') && at('P1') < at('Stock mein nahi') && at('N1') > at('Stock mein nahi') && at('N2') > at('Stock mein nahi'), s);
     const many = [...lines, line('S3', 1, 1), line('S4', 1, 1)];
     s = partCard.sections(many, t, { unpriced: '—' });
-    check('more than 5: a line each, numbered through', /1\. \*S1\*/.test(s) && /7\. \*N2\*/.test(s) && at('Stock mein hai') >= 0, s);
+    check('more than 5: a line each, numbered through', /\*1\. S1\*/.test(s) && /\*7\. N2\*/.test(s) && at('Stock mein hai') >= 0, s);
     s = partCard.sections([line('S1', 1, 3), line('S2', 1, 3)], t);
     check('all one kind: no headings, as before', !/Stock mein hai\*|Thoda stock/.test(s) && /S1/.test(s), s);
     check('one part: as before', partCard.sections([line('S1', 1, 3)], t) === partCard.render([line('S1', 1, 3)], t));

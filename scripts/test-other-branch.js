@@ -49,14 +49,14 @@ check('in English', /Not at the home branch · 📍 Other branch: CT_CM 5 \(3 da
 
 console.log('\n[3] What stays as it was');
 card = pc.render([coil({ available: 3, qtyKnown: true, source: 'portal', portalStatus: 'Partially Available' })], hi, { staff: true });
-check('some at home: its count, and the other branch on its own line', /Stock: ✅ 3 pcs available/.test(card) && /\n  📍 Dusri branch mein: CT_CM 5/.test(card), card);
+check('some at home: its count, and the other branch on its own line', /Stock: 🟡 10 mein se 3 pcs available/.test(card) && /\n  📍 Dusri branch mein: CT_CM 5/.test(card), card);
 card = pc.render([coil()], hi, {});
 check('a customer is never told about other branches', !/Dusri branch|CT_CM/.test(card), card);
 card = pc.render([coil({ otherBranches: [] })], hi, { staff: true });
 check('nowhere at all: not available, as before', /Not available/i.test(card) && !/Dusri/.test(card), card);
 const many = Array.from({ length: 6 }, (_, i) => coil({ partNo: 'X90' + i }));
 const list = pc.render(many, hi, { staff: true });
-check('a long list, row by row: the same words', list.split('\n').every((l) => /Apni branch mein nahi · 📍 Dusri branch mein: CT_CM 5/.test(l) && (l.match(/Dusri branch/g) || []).length === 1), list);
+check('a long list, row by row: the same words', list.split('\n\n').every((l) => /Apni branch mein nahi · 📍 Dusri branch mein: CT_CM 5/.test(l) && (l.match(/Dusri branch/g) || []).length === 1), list);
 
 console.log(`\n${failures ? failures + ' failed' : 'all passed'}, ${passes} passed`);
 process.exit(failures ? 1 : 0);

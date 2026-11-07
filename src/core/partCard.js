@@ -42,7 +42,8 @@ function stockSay(line, t) {
     // Founder, 5 Nov: no number said, how many there are; more asked than there are, only what there is.
     if (s.status === 'in_stock' && !line.qtyKnown && Number(line.stockTotal) > 0) return t(`✅ ${line.stockTotal} pcs available`, `✅ ${line.stockTotal} pcs available hain`);
     if (s.status === 'in_stock') return line.qtyKnown ? t(`✅ ${need} pcs available`, `✅ ${need} pcs available hain`) : t('✅ In stock', '✅ Stock mein hai');
-    if (s.status === 'partially_available') return t(`✅ ${s.canSupplyNow} pcs available`, `✅ ${s.canSupplyNow} pcs available hain`);
+    // Less than they need reads as less (founder, 7 Nov: a list easy to read): "🟡 5 mein se 3".
+    if (s.status === 'partially_available') return t(`🟡 ${s.canSupplyNow} of ${need} pcs available`, `🟡 ${need} mein se ${s.canSupplyNow} pcs available hain`);
   }
   // No quantity said (agents): the whole count at the home branch.
   if (line.qtyMissing && line.stockTotal != null) {
@@ -132,15 +133,36 @@ function block(line, t, o = {}) {
   return rows.join('\n');
 }
 
+// The name in short, its pieces apart: "Clutch Cable| | Maruti Swift 2nd Gen | Petrol" -> "Clutch Cable · Maruti
+// Swift 2nd Gen · Petrol".
+function shortName(line) {
+  const n = nameOf(line);
+  if (!n) return null;
+  const s = n.split('|').map((x) => x.trim()).filter((x) => x && !x.startsWith('#')).join(' · ');
+  return s.length > 80 ? s.slice(0, 78).replace(/\s+\S*$/, '').replace(/[\s·/]+$/, '') + '…' : s;
+}
+
+// A LONG LIST, EASY TO READ (founder, 7 Nov: "i want to make long list result come very clean card which is very to
+// easy to read about part detail"; it was one run-on line a part). A small card a part, a blank line between:
+//   *1. 22400M83K02* × 3
+//      Clutch Plate · Ritz / Swift / Swift Dzire · MARUTI
+//      MRP ₹1,190 · 12% → ₹1,047/pc · Total ₹3,141
+//      ✅ 3 pcs available hain
 function row(line, i, t, o = {}) {
   const qty = Math.max(1, Math.floor(Number(line.qty) || 1));
+  const qtyUnknown = Boolean(line.qtyMissing || line.qtyKnown === false);
   const m = money(line);
-  const bits = [`${i}. *${line.partNo || line.item}*`, nameOf(line) || '—', ...(line.brand ? [line.brand] : []), `MRP ${m.mrp ? rupees(m.mrp) : '—'}`, discountText(m, t, { ...o, short: true }), `Qty ${line.qtyMissing || line.qtyKnown === false ? '?' : qty}`, stockLine(line, t, o).stock];
-  const other = stockLine(line, t, o).other;
-  if (other) bits.push(`📍 ${t('other branch', 'dusri branch')}: ${other}`);
+  const name = [shortName(line), line.brand && !new RegExp(`\\b${String(line.brand).replace(/[^A-Za-z0-9 ]/g, '')}\\b`, 'i').test(shortName(line) || '') ? line.brand : null].filter(Boolean).join(' · ');
+  const each = m.priced ? m.rate : m.mrp;
+  const pc = !qtyUnknown && qty > 1 ? '/pc' : '';
+  const disc = !m.priced && o.unpriced === '—' ? null : discountText(m, t, { ...o, short: true }) + (m.priced ? pc : '');
+  const price = [`MRP ${m.mrp ? rupees(m.mrp) + pc : '—'}`, ...(disc ? [disc] : []), ...(!qtyUnknown && qty > 1 && each ? [`Total ${rupees(each * qty)}`] : [])].join(' · ');
+  const where = stockLine(line, t, o);
+  const rows = [`*${i}. ${line.partNo || line.item}*${qtyUnknown ? '' : ' × ' + qty}`, ...(name ? [`   ${name}`] : []), `   ${price}`, `   ${where.stock}`];
+  if (where.other) rows.push(`   📍 ${t('Other branch', 'Dusri branch')}: ${where.other}`);
   const pcs = require('./packs').pcsOf(line.partNo || line.item);
-  if (pcs) bits.push(`📦 1 box = ${pcs} pcs`);
-  return bits.join(' · ');
+  if (pcs) rows.push(`   📦 1 box = ${pcs} pcs`);
+  return rows.join('\n');
 }
 
 // -> the text to send, as it is. `unpriced`: the discount words when the
@@ -149,7 +171,7 @@ function render(lines, t, o = {}) {
   const list = (lines || []).filter(Boolean);
   if (!list.length) return '';
   if (list.length <= BLOCKS_UP_TO) return list.map((l, i) => block(l, t, o.numbered ? { ...o, n: i + 1 } : o)).join('\n\n');
-  return list.map((l, i) => row(l, i + 1, t, o)).join('\n');
+  return list.map((l, i) => row(l, i + 1, t, o)).join('\n\n');
 }
 
 // SEVERAL PARTS, MADE EASY TO READ (founder, 4 Nov: "first he show part availavle then partial
@@ -167,7 +189,7 @@ function sections(lines, t, o = {}) {
   const asRows = list.length > BLOCKS_UP_TO;
   let n = 0;
   return groups
-    .map(([head, g]) => [head, asRows ? g.map((l) => row(l, ++n, t, o)).join('\n') : g.map((l) => block(l, t, o.numbered ? { ...o, n: ++n } : o)).join('\n\n')].join('\n'))
+    .map(([head, g]) => [head, asRows ? g.map((l) => row(l, ++n, t, o)).join('\n\n') : g.map((l) => block(l, t, o.numbered ? { ...o, n: ++n } : o)).join('\n\n')].join('\n\n'))
     .join('\n\n');
 }
 

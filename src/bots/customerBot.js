@@ -552,6 +552,8 @@ class CustomerBot {
     if (askedPayments.unref) askedPayments.unref();
     // An approval WhatsApp would not deliver is reported (core/deliveryWatch).
     if (this.transport.onDeliveryFailed) this.transport.onDeliveryFailed((info) => deliveryWatch.onFailed(this, info));
+    // A text to our people refused for the 24 hours goes again inside a template (core/windowResend; founder, 10 Nov).
+    if (this.transport.onDeliveryFailed) this.transport.onDeliveryFailed((info) => require('../core/windowResend').onFailed(this, info));
     // ...and when the refusal comes after they have already written (their 24 hours open again), it goes now: the
     // "Hi" came first and found nothing to send (founder, 10 Nov; live, Prateek Sir: "Hi" at 12:51:06, the refusal
     // of ORD-1733-ADV at 12:51:20).

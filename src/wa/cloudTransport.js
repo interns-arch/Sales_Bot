@@ -190,6 +190,8 @@ class CloudTransport {
       });
       store.log(this.botKey, `send -> ${to} [cloud]: ${piece.slice(0, 120).replace(/\n/g, ' | ')}`);
       id = (data && data.messages && data.messages[0] && data.messages[0].id) || id;
+      // Kept, so a refusal for the 24 hours can go again in a template (core/windowResend).
+      require('../core/windowResend').note(data && data.messages && data.messages[0] && data.messages[0].id, to, piece);
     }
     return id;
   }
@@ -239,7 +241,9 @@ class CloudTransport {
           };
     const data = await this._post(`${config.cloud.phoneNumberId}/messages`, { messaging_product: 'whatsapp', to, type: 'interactive', interactive });
     store.log(this.botKey, `send -> ${to} [cloud]: [choices ${list.map((c) => c.title).join('/')}] ${body.text.slice(0, 80).replace(/\n/g, ' | ')}`);
-    return (data && data.messages && data.messages[0] && data.messages[0].id) || null;
+    const sentId = (data && data.messages && data.messages[0] && data.messages[0].id) || null;
+    require('../core/windowResend').note(sentId, to, body.text);
+    return sentId;
   }
 
   // titles: [yes, no] for the two buttons, when 'Approve' / 'Reject' is not

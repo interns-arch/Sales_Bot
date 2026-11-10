@@ -56,6 +56,7 @@
     "test:morning": "node scripts/test-morning-followup.js",
     "test:list-unknown": "node scripts/test-list-unknown-number.js",
     "test:list-card": "node scripts/test-list-card.js",
+    "test:window-resend": "node scripts/test-window-resend.js",
     "test:portal-refused": "node scripts/test-portal-refused-plain.js",
     "test:approval-resend": "node scripts/test-approval-resend.js",
     "test:card-form": "node scripts/test-card-form.js",

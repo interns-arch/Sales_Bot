@@ -237,6 +237,30 @@ async function modelPicks(typed, close30) {
   return got.ids.map((id) => close30.find((x) => Number(x.row.id) === Number(id))).filter(Boolean);
 }
 
+// TWO ACCOUNTS, ONE NUMBER: THE ONE LINKED TO ODOO (founder, 10 Nov; live, Goel Auto Spares: account 182, the old
+// one the portal refuses to bill ("dealer mapping is ambiguous", ORD-1737), and 6923, the one the portal's own order
+// screen shows, both on 9350108021 — the agent was asked to choose, and picked 182). Where accounts share a phone
+// and some carry an Odoo partner, only those are offered; accounts with different numbers are untouched.
+const odooOf = (r) => Number((r && (r.odoo_partner_id || r.odooPartnerId || (r.raw && r.raw.odoo_partner_id))) || 0);
+const tenOf = (r) => String((r && (r.phone || r.mobile || (r.raw && (r.raw.phone || r.raw.mobile)))) || '').replace(/\D/g, '').slice(-10);
+function oneOfTwins(rows) {
+  const byPhone = new Map();
+  for (const r of rows) {
+    const p = tenOf(r);
+    if (p.length === 10) byPhone.set(p, [...(byPhone.get(p) || []), r]);
+  }
+  const drop = new Set();
+  for (const [p, same] of byPhone) {
+    if (same.length < 2 || !same.some((r) => odooOf(r) > 0)) continue;
+    for (const r of same) {
+      if (odooOf(r) > 0) continue;
+      drop.add(r);
+      store.log('sales', `customer search: account ${r.id} (${r.name}) left out — ${p} is also account ${same.filter((x) => odooOf(x) > 0).map((x) => x.id).join(', ')}, the one linked to Odoo`);
+    }
+  }
+  return drop.size ? rows.filter((r) => !drop.has(r)) : rows;
+}
+
 async function find(name, { phone } = {}) {
   const typed = await inEnglishLetters(String(name || '').trim());
   // The portal beside the list: an account opened after the list was read.
@@ -256,7 +280,7 @@ async function find(name, { phone } = {}) {
   shown = shown.slice(0, SHOW);
   // Their own customers first.
   const own = shown.filter((x) => isOwn(x.row, phone));
-  const top = [...own, ...shown.filter((x) => !own.includes(x))].map((x) => x.row);
+  const top = oneOfTwins([...own, ...shown.filter((x) => !own.includes(x))].map((x) => x.row));
   return { top, exact: exact.length > 0, hidden: live.hidden || [] };
 }
 
@@ -269,4 +293,4 @@ function byKey({ phone, gst } = {}) {
     .filter((r) => (t.length === 10 && ten(r.phone) === t) || (g && String(r.gst || '').toUpperCase() === g));
 }
 
-module.exports = { find, rank, remember, byKey, isOwn, _reset: () => { index = null; picks = null; } };
+module.exports = { find, rank, remember, byKey, isOwn, _oneOfTwins: oneOfTwins, _reset: () => { index = null; picks = null; } };

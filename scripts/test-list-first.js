@@ -193,6 +193,13 @@ const READ = [
     availabilityW.resolve = wasW.resolve;
   }
 
+  // ---- 5 Nov, live, Car Shoppe: what they just wrote is at the end of a long group message
+  {
+    const v = require('../src/agent/verifier');
+    const said = v._lastOf('earlier group talk '.repeat(300) + '16510M65L10 10pcs Oil Filter');
+    check('the reply check sees what they just wrote, after long group talk', /16510M65L10 10pcs Oil Filter$/.test(said) && said.length <= 3000, said.slice(-60));
+  }
+
   // ---- the search: what the portal really answered on 4 Nov
   const availability = require('../src/core/availability');
   const OIL = { partNo: '5W30 3.5LTR MOTUL', name: 'PERFOMAX 5W30 8000 3.5 LTR | KWID/TRIBER/DUSTER | #5W30 3.5LTR MOTUL', available: 0 };

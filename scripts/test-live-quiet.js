@@ -86,6 +86,9 @@ async function main() {
     check('another customer in the group: the bot answers', (await held(msg(CUST2, 'Baleno mirror?'))) === false);
     check('our person: never held', (await held(msg(AGENT, '71711M68P00 2 pc'))) === false);
     check('calling the bot: answered', (await held(msg(CUST, 'bot rate batao'))) === false);
+    check('a part number: answered, not held (5 Nov, Car Shoppe)', (await held(msg(CUST, '71731M68P00.  02pcs\nBracket'))) === false);
+    check('...on any line of it', (await held(msg(CUST, 'Request you to please confirm\n16510M65L10.    10pcs\nOil Filter'))) === false);
+    check('...an invoice request still waits for our person', (await held(msg(CUST, 'Request you to please generate invoice of all the available items'))) === true);
     now += 31 * MIN;
     check('after the quiet time: the bot answers', (await held(msg(CUST, 'hello?'))) === false);
   }

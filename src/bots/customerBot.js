@@ -552,8 +552,6 @@ class CustomerBot {
     if (askedPayments.unref) askedPayments.unref();
     // An approval WhatsApp would not deliver is reported (core/deliveryWatch).
     if (this.transport.onDeliveryFailed) this.transport.onDeliveryFailed((info) => deliveryWatch.onFailed(this, info));
-    // A text to our people refused for the 24 hours goes again inside a template (core/windowResend; founder, 10 Nov).
-    if (this.transport.onDeliveryFailed) this.transport.onDeliveryFailed((info) => require('../core/windowResend').onFailed(this, info));
     // ...and when the refusal comes after they have already written (their 24 hours open again), it goes now: the
     // "Hi" came first and found nothing to send (founder, 10 Nov; live, Prateek Sir: "Hi" at 12:51:06, the refusal
     // of ORD-1733-ADV at 12:51:20).
@@ -564,6 +562,8 @@ class CustomerBot {
         setTimeout(() => this.resendUndelivered({ from: p, chatId: p + '@cloud' }).catch(() => 0), 2000);
       });
     }
+    // A text to our people refused for the 24 hours goes again inside a template (core/windowResend; founder, 10 Nov).
+    if (this.transport.onDeliveryFailed) this.transport.onDeliveryFailed((info) => require('../core/windowResend').onFailed(this, info));
     // CUSTOMER ENQUIRIES, followed to the end (core/enquiries): WhatsApp's
     // delivered / read ticks, the two-hour check, the next-day reminder.
     if (this.transport.onStatus) this.transport.onStatus((s) => require('../core/enquiries').onStatus(s));
@@ -1172,13 +1172,17 @@ Order place karun?`);
     // spoke to the customer — tapped, swiped onto it, ENQ-… named, or under
     // the question we asked last.
     if (!viaAgent && !m.isGroup && (await require('../core/enquiries').agentReply(this, m, reply, { lastOurs: lastOursId(m.chatId) }))) return true;
-    if (await this.answerEtaOffer(m, reply, t)) return true;
+    // A MESSAGE THAT WAITED FOR OUR PERSON IS NOT A YES (founder, 6 Nov; live, Samrat Motors, order 3501:
+    // "Okk, Tbhi kh rha hu" — agreeing with our team to wait — was replayed 30 minutes later and read as a
+    // yes to the bot's advance order question of 09:52). No question of ours is answered by it here.
+    const late = Boolean(m._resumed);
+    if (!late && (await this.answerEtaOffer(m, reply, t))) return true;
     // Their yes/no to "ETA order?" (core/etaConsent).
-    if (!viaAgent && (await this.answerEtaConsent(m, reply, t))) return true;
+    if (!viaAgent && !late && (await this.answerEtaConsent(m, reply, t))) return true;
     // A sales agent's picks for the parts the bot could not confirm (core/agentPick).
-    if (!viaAgent && (await this.answerAgentPick(m, reply, t))) return true;
+    if (!viaAgent && !late && (await this.answerAgentPick(m, reply, t))) return true;
     // Their yes/no to "purchase se pata karun?" after an inquiry (core/etaInquiry).
-    if (!viaAgent && (await this.answerEtaInquiry(m, reply, t))) return true;
+    if (!viaAgent && !late && (await this.answerEtaInquiry(m, reply, t))) return true;
     // Their no to an advance order on its way (a group's was read before the group's checks).
     if (!viaAgent && !m.isGroup && !this.isOperator(m) && !m.hasMedia && (await require('../core/advanceNo').read(this, m, m.body))) return true;
 
@@ -10581,6 +10585,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
   // the question; anything that is not a yes or a no goes on as usual and
   // the question stands. A yes books the advance order on the portal.
   async answerEtaConsent(m, reply, t) {
+    if (m && m._resumed) return false; // a message that waited for our person answers no question of ours
     if (m.isGroup) return false;
     const ec = require('../core/etaConsent');
     const rec = ec.get(m.chatId);
@@ -10629,6 +10634,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
   // single question shows the cart. Anything that is not an answer list goes
   // on as usual and the question stands.
   async answerAgentPick(m, reply, t) {
+    if (m && m._resumed) return false; // a message that waited for our person answers no question of ours
     if (m.isGroup) return false;
     const agentPick = require('../core/agentPick');
     if (!agentPick.get(m.chatId)) return false;
@@ -10696,6 +10702,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
   // (core/etaInquiry): a yes books it on the dealer portal; anything that is
   // not a yes or a no goes on as usual and the question stands.
   async answerEtaInquiry(m, reply, t) {
+    if (m && m._resumed) return false; // a message that waited for our person answers no question of ours
     const ei = require('../core/etaInquiry');
     const rec = ei.get(m.chatId);
     if (!rec || captionOnly(m)) return false;
@@ -10731,6 +10738,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
   // otherwise goes to the agent, which calls eta_offer itself. true when it
   // was one.
   async answerEtaOffer(m, reply, t) {
+    if (m && m._resumed) return false; // a message that waited for our person answers no question of ours
     const o = advanceOrders.pending(m.chatId);
     if (!o || captionOnly(m)) return false;
     if (!this.isOperator(m) && agent.enabled()) return false;

@@ -57,6 +57,11 @@ const SYSTEM = [
   'Return ONLY JSON: {"ok":true} or {"ok":false,"problem":"<the unsupported claim, in a few words>"}.',
 ].join('\n');
 
+// THE END OF WHAT THEY WROTE (founder, 5 Nov; live, Car Shoppe): in a group the agent's message starts
+// with the talk so far and ends with what they just wrote, so the first 1,500 characters left that
+// out, and "16510M65L10 was not asked" stopped the right answer. A long list from one person still fits.
+const lastOf = (theyWrote) => String(theyWrote || '').slice(-3000);
+
 // -> { ok: true } | { ok: false, problem } | null (could not check: use the patterns).
 async function check(reply, { theyWrote = '', toolResults = [] } = {}) {
   const text = String(reply || '').trim();
@@ -65,7 +70,7 @@ async function check(reply, { theyWrote = '', toolResults = [] } = {}) {
   if (!ai.modelAvailable() && !ai._stubbed()) return null;
   const facts = [...(toolResults || []).map((x) => String(x || '').slice(0, 9000)).slice(-15), businessFacts()];
   try {
-    const r = await ai._model(SYSTEM, JSON.stringify({ theyWrote: String(theyWrote || '').slice(0, 1500), toolResults: facts, reply: text }), { timeoutMs: 10000 });
+    const r = await ai._model(SYSTEM, JSON.stringify({ theyWrote: lastOf(theyWrote), toolResults: facts, reply: text }), { timeoutMs: 10000 });
     if (r && typeof r.ok === 'boolean') return r.ok ? { ok: true } : { ok: false, problem: String(r.problem || 'it says something the tools did not').slice(0, 240) };
   } catch (e) {
     store.log('verifier', 'reply check failed — the patterns check it instead: ' + String((e && e.message) || e).slice(0, 100));
@@ -88,7 +93,7 @@ async function rewrite(stopped, why, { theyWrote = '', toolResults = [] } = {}) 
   const ai = require('../core/ai');
   if (!ai.modelAvailable() && !ai._stubbed()) return null;
   try {
-    const r = await ai._model(REWRITE, JSON.stringify({ theyWrote: String(theyWrote || '').slice(0, 1500), toolResults: [...(toolResults || []).map((x) => String(x || '').slice(0, 9000)).slice(-15), businessFacts()], stopped: String(stopped || ''), why: String(why || '') }), { timeoutMs: 15000 });
+    const r = await ai._model(REWRITE, JSON.stringify({ theyWrote: lastOf(theyWrote), toolResults: [...(toolResults || []).map((x) => String(x || '').slice(0, 9000)).slice(-15), businessFacts()], stopped: String(stopped || ''), why: String(why || '') }), { timeoutMs: 15000 });
     const text = r && typeof r.reply === 'string' ? r.reply.trim() : '';
     return text || null;
   } catch (e) {
@@ -97,4 +102,4 @@ async function rewrite(stopped, why, { theyWrote = '', toolResults = [] } = {}) 
   }
 }
 
-module.exports = { check, rewrite, earlier, SYSTEM };
+module.exports = { _lastOf: lastOf, check, rewrite, earlier, SYSTEM };

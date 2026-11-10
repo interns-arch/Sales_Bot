@@ -30,6 +30,10 @@ function offerFacts(o) {
 
 const etaOffer = tool(
   async ({ action }, config) => {
+    // A message that waited for our person books nothing (founder, 6 Nov; Samrat Motors, order 3501).
+    if (config && config.configurable && config.configurable.message && config.configurable.message._resumed && action === 'accept') {
+      return JSON.stringify({ booked: false, waitedMessage: true, note: 'Nothing was booked: this message waited for our person and is answered late. Ask them once, plainly, whether to book the advance order.' });
+    }
     const ctx = contextFrom(config);
     const bot = config && config.configurable && config.configurable.bot;
     const o = ctx.chatId ? advanceOrders.pending(ctx.chatId) : null;

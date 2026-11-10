@@ -13685,6 +13685,15 @@ async function main() {
       check('...nor a no', r === false && Boolean(inq182.get(GRP)));
       r = await customer.answerEtaInquiry({ isGroup: true, from: RAJU, chatId: GRP, body: 'haan' }, rep, en);
       check('...their typed haan still books it', r === true && booked === 1, JSON.stringify(said));
+      // 6 Nov, live, Samrat Motors, order 3501: "Okk" that waited for our person, replayed later.
+      open();
+      r = await customer.answerEtaInquiry({ isGroup: true, from: RAJU, chatId: GRP, body: 'Okk', _resumed: true }, rep, en);
+      check('a message that waited for our person is no yes: nothing booked, the question stands', r === false && booked === 1 && Boolean(inq182.get(GRP)));
+      const late182 = { configurable: { chatId: GRP, phone: RAJU, customer: ACC, message: { id: 'L1', body: 'Okk', _resumed: true } } };
+      const eta182 = JSON.parse(await require('../src/agent/tools/advance').etaOffer.invoke({ action: 'accept' }, late182));
+      const conf182 = JSON.parse(await require('../src/agent/tools/orders').confirmOrder.invoke({}, late182));
+      check('...and the agent can neither book nor place from it', eta182.booked === false && eta182.waitedMessage === true && conf182.placed === false && conf182.waitedMessage === true, JSON.stringify([eta182, conf182]));
+      inq182.close(GRP);
       check('...and below cost, the customer hears only of a final check', /final check/.test(said[0]) && !names182.COST_TALK.test(said[0]), said[0]);
       const STAFF = (config.salesTeamNumbers || [])[0];
       said.length = 0;

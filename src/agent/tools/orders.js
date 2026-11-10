@@ -500,6 +500,10 @@ async function customerStuck(bot, order, ctxNow, blockedBecause = []) {
 
 const confirmOrder = tool(
   async (input, config) => {
+    // A message that waited for our person punches nothing (founder, 6 Nov; Samrat Motors, order 3501).
+    if (config && config.configurable && config.configurable.message && config.configurable.message._resumed) {
+      return JSON.stringify({ placed: false, waitedMessage: true, note: 'Nothing was done: this message waited for our person and is answered late. Ask them once, plainly, whether to place the order.' });
+    }
     const order = draftFor(contextFrom(config), false);
     if (!order || !order.lines.length) return NO_CART;
     // A CUSTOMER'S OWN ORDER: DRAFT SO FIRST, PUNCHED ONLY ON "HAAN" (founder,

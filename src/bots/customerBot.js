@@ -129,6 +129,9 @@ const FRESH_SLOTS = [
 // "notice:<request>|<phone>" -> { text, at } until delivered; then
 // { done: true } so it is never queued twice (customerBot.deliverQueuedNotices).
 const noticeTexts = require('../core/chatState').slot('notice.texts');
+// AN ORDER / LOSS APPROVAL AS IT WAS SENT, kept for three days, so one WhatsApp would not deliver goes again when the
+// approver writes (founder, 10 Nov; live, Car Place, ORD-1733-ADV). "ref|phone" -> { text, at }
+const approvalTexts = require('../core/chatState').slot('approval.texts', { maxAgeMs: 3 * 24 * 60 * 60 * 1000 });
 // approver phone -> the day (IST) his still-open requests were last sent again (resendPendingNextDay)
 const dailyResend = require('../core/chatState').slot('approvals.dailyResend', { maxAgeMs: 3 * 24 * 60 * 60 * 1000 });
 
@@ -549,6 +552,16 @@ class CustomerBot {
     if (askedPayments.unref) askedPayments.unref();
     // An approval WhatsApp would not deliver is reported (core/deliveryWatch).
     if (this.transport.onDeliveryFailed) this.transport.onDeliveryFailed((info) => deliveryWatch.onFailed(this, info));
+    // ...and when the refusal comes after they have already written (their 24 hours open again), it goes now: the
+    // "Hi" came first and found nothing to send (founder, 10 Nov; live, Prateek Sir: "Hi" at 12:51:06, the refusal
+    // of ORD-1733-ADV at 12:51:20).
+    if (this.transport.onDeliveryFailed) {
+      this.transport.onDeliveryFailed((info) => {
+        if (Number(info && info.code) !== 131047 || !escalation.windowOpen(info.to)) return;
+        const p = store.normPhone(info.to);
+        setTimeout(() => this.resendUndelivered({ from: p, chatId: p + '@cloud' }).catch(() => 0), 2000);
+      });
+    }
     // CUSTOMER ENQUIRIES, followed to the end (core/enquiries): WhatsApp's
     // delivered / read ticks, the two-hour check, the next-day reminder.
     if (this.transport.onStatus) this.transport.onStatus((s) => require('../core/enquiries').onStatus(s));
@@ -6222,6 +6235,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         await escalation.ensureWindow(this.transport, phone, 'Discount approval coming — details follow');
         const id = track && track.ref ? await this.sendForApproval(phone, text, track.ref) : await this.transport.sendText(phone, text);
         if (track) deliveryWatch.track(id, { ...track, to: phone });
+        if (track && track.ref) approvalTexts.set(track.ref + '|' + store.normPhone(phone), { text, at: Date.now() });
         // A swipe-reply onto it names this request (customerCreate.requestForMessage).
         if (track && track.ref) customerCreate.noteSummary(id, track.ref);
         sent++;
@@ -7716,11 +7730,33 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   // waited because Arun Sir had not written for a day.
   async resendUndelivered(m) {
     const p = store.normPhone(m.from);
-    if (!p || !(customerCreate.isApprover(p) || this.discountApproverNumbers().includes(p))) return 0;
+    if (!p || !(customerCreate.isApprover(p) || this.discountApproverNumbers().includes(p) || lossBilling.isApprover(p))) return 0;
     const t = lang.for(m.chatId);
     let sent = 0;
     for (const u of deliveryWatch.allUndelivered()) {
       if (!Object.keys(u.to || {}).includes(p) || String(u.ref).startsWith('notice:')) continue;
+      // AN ORDER OR LOSS-BILLING APPROVAL that never reached him (founder, 10 Nov; live, Car Place: ORD-1733-ADV to
+      // Prateek Sir was refused for the 24 hours, he wrote "Hi" a minute later and was shown something else).
+      // Sent again as it went, while the order still waits for it.
+      if (/^ORD-/i.test(u.ref)) {
+        const order = store.orders().find((o) => o.id === u.ref);
+        const kept = approvalTexts.get(u.ref + '|' + p);
+        if (!order || order.status !== 'approval' || !kept || !kept.text) {
+          deliveryWatch.delivered(u.ref, p);
+          continue;
+        }
+        try {
+          const id = await this.sendForApproval(p, t('Waiting for you (it could not be delivered earlier):\n\n', 'Aapke liye ruka hua tha (pehle pahunch nahi paya tha):\n\n') + kept.text, u.ref);
+          deliveryWatch.track(id, { ref: u.ref, to: p });
+          customerCreate.noteSummary(id, u.ref);
+          deliveryWatch.delivered(u.ref, p);
+          sent++;
+          store.log(this.key, `${u.ref}: sent again to ${p} — it had not reached them`);
+        } catch (e) {
+          store.log(this.key, `${u.ref}: could not send again to ${p}: ` + String((e && e.message) || e).slice(0, 80));
+        }
+        continue;
+      }
       // A DISCOUNT REQUEST that never reached him (30 Sep: Arun Sir approves them).
       if (/^CLD-/i.test(u.ref)) {
         const creq = collectionDays.find(u.ref);

@@ -56,6 +56,7 @@
     "test:morning": "node scripts/test-morning-followup.js",
     "test:list-unknown": "node scripts/test-list-unknown-number.js",
     "test:list-card": "node scripts/test-list-card.js",
+    "test:portal-refused": "node scripts/test-portal-refused-plain.js",
     "test:loss-first": "node scripts/test-loss-first.js",
     "test:group-bugs": "node scripts/test-group-bugs.js",
     "test:cart-nudge": "node scripts/test-cart-nudge.js",

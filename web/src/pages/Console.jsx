@@ -286,7 +286,8 @@ function Thread({ id, chat, live, onBack }) {
         <div className="min-w-0 flex-1">
           <div className="truncate font-medium">{name}</div>
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <span>{fmtPhone(chat ? chat.phone : id)}</span>
+            {/* A group has no phone: its id is not a number to show (founder, 7 Nov). */}
+            {(chat && chat.group) || /^wag-|@g\.us$/.test(String(id)) ? null : <span>{fmtPhone(chat ? chat.phone : id)}</span>}
             {role ? <Badge variant={roleVariant(role)} className="px-1.5 py-0 text-[10px]">{role}</Badge> : null}
           </div>
         </div>
@@ -615,7 +616,8 @@ function Bubble({ m }) {
       </motion.div>
     );
   const out = m.dir === 'out';
-  const src = m.media ? '/api/media/' + encodeURIComponent(m.media) : '';
+  const src = m.mediaUrl || '';
+  const isVideo = m.kind === 'file' && (m.type === 'video' || /^video\//.test(String(m.mime || '')));
   return (
     <motion.div
       layout="position"
@@ -635,8 +637,12 @@ function Bubble({ m }) {
           <a href={src} target="_blank" rel="noreferrer"><img src={src} loading="lazy" alt="" className="mb-1.5 max-h-72 rounded-lg" /></a>
         ) : src && m.kind === 'voice' ? (
           <audio controls preload="none" src={src} className="mb-1.5 w-60 max-w-full" />
+        ) : src && isVideo ? (
+          <video controls preload="none" src={src} className="mb-1.5 max-h-72 max-w-full rounded-lg" />
         ) : src ? (
           <a href={src} target="_blank" rel="noreferrer" className="mb-1.5 flex items-center gap-2 rounded-lg border bg-background/60 px-3 py-2 text-xs hover:bg-background"><FileText className="h-4 w-4" />Open the file</a>
+        ) : ['photo', 'voice', 'file'].includes(m.kind) ? (
+          <div className="mb-1.5 rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground">File not saved — it came before all files were kept</div>
         ) : null}
         {m.text ? <div className="whitespace-pre-wrap break-words">{m.text}</div> : null}
         <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-muted-foreground">

@@ -70,6 +70,8 @@ function statusOf(src) {
 // ----------------------------------------------------------- order lists
 const resolveOrderList = tool(
   async ({ items }, config) => {
+    const asList = await customerListFirst(config);
+    if (asList) return asList;
     const ctx = contextFrom(config);
     const want = (items || [])
       .map((i) => ({ part: String((i && i.part) || '').trim(), qty: Math.max(1, Math.floor(Number(i && i.qty)) || 1), qtyGiven: Number(i && i.qty) > 0 }))
@@ -304,6 +306,38 @@ const myAccount = tool(
 // code, part numbers in batches, named items searched, Prateek Sir asked once,
 // the complete list sent by itself (an Excel copy for a big one), then the
 // final list once he answers. Saved step by step; a restart picks it up.
+// A CUSTOMER'S LONG LIST GOES THROUGH take_list, WHATEVER TOOL THE AGENT REACHED FOR (founder,
+// 5 Nov; live, AUTOPRTZ LLP's 15 lines: searched one by one, the 3 numbers not found were left
+// out of the answer, and what they wrote beside each part was refused as invented). The same
+// rule as the sales team (agent/tools/staffOrders listFirst): handed back once, then started
+// from the message itself. null: not such a list, carry on.
+const LONG_LIST_LINES = 10;
+const customerListTurns = new Map(); // chatId -> { id, refusedAt, started }
+const SAME_STEP_MS = 1500; // calls made together are one attempt
+async function customerListFirst(config) {
+  const message = config && config.configurable && config.configurable.message;
+  if (!message || message._followUp) return null;
+  const ctx = contextFrom(config);
+  if (!ctx.chatId || !(ctx.customer && ctx.customer.buyerId)) return null;
+  if (!require('../../core/listJob').readsAsList(message.body, LONG_LIST_LINES)) return null;
+  const agentPick = require('../../core/agentPick');
+  if (agentPick.isAgentChat(ctx.phone) || require('../../core/groupCustomer').isStaffNumber(ctx.phone) || agentPick.get(ctx.chatId)) return null;
+  const id = message.id || message.body;
+  let turn = customerListTurns.get(ctx.chatId);
+  if (!turn || turn.id !== id) {
+    turn = { id };
+    customerListTurns.set(ctx.chatId, turn);
+  }
+  if (turn.started) return JSON.stringify({ done: false, listStarted: true, note: 'This list is already being checked. Tell them so in ONE short line, nothing about any part.' });
+  if (!turn.refusedAt || Date.now() - turn.refusedAt < SAME_STEP_MS) {
+    turn.refusedAt = turn.refusedAt || Date.now();
+    store.log('agent', `${ctx.chatId}: a long list came to a line-by-line tool — sent to take_list`);
+    return JSON.stringify({ done: false, useTakeList: true, note: 'NOTHING was done: this message is a long list. Call take_list now, once, with every part line: a number exactly as written, an item in words with its brand and size. Leave out lines that are no part.' });
+  }
+  store.log('agent', `${ctx.chatId}: long list started by code, from the message`);
+  return takeList.invoke({ items: [] }, config);
+}
+
 const takeList = tool(
   async ({ items }, config) => {
     const ctx = contextFrom(config);
@@ -314,6 +348,7 @@ const takeList = tool(
     if (!list.items.length) return JSON.stringify({ error: 'no items given' });
     const r = require('../../core/listJob').start(bot, { chatId: ctx.chatId, phone: ctx.phone, customer: ctx.customer, list: list.items, received: list.received, unreadable: list.unreadable, asker: ctx.customer.name || null });
     if (r.error) return JSON.stringify(r);
+    if (message) customerListTurns.set(ctx.chatId, { id: message.id || message.body, started: true });
     return JSON.stringify({
       started: true,
       lines: r.lines,
@@ -330,4 +365,4 @@ const takeList = tool(
   },
 );
 
-module.exports = { takeList, resolveOrderList, accountForm, lookupVehicle, myAccount };
+module.exports = { customerListFirst, takeList, resolveOrderList, accountForm, lookupVehicle, myAccount };

@@ -6,6 +6,10 @@
 // its own row with its own stock, so a question about one is answered with all of
 // them, and they choose. 4,769 such families in the catalogue on 2 Nov.
 //
+// THE EXACT NUMBER FIRST (founder, 5 Nov; this replaces "all of them, and they choose"): in stock, only
+// that number is answered, with no other. Not in stock, the family's numbers that ARE in stock are shown
+// beside it with their real count. None in stock: only that number, not available.
+//
 // Once per family in a chat, for half an hour: their pick, or the quantity after it,
 // is checked again and must not bring the question back.
 const norm = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -37,15 +41,30 @@ async function twinsOf(partNo) {
 
 const isKnown = (l) => Boolean(l) && l.source !== 'unidentified' && l.source !== 'unknown';
 
-// `asked`: the numbers as written, `lines`: what the portal answered for them, in
-// order. -> { add: [{ item, qty, line }], replace: Map(index -> { item, line }), found }
-// A number the portal does not know gives its place to the first of its family.
+// The count at their home branch, read from the stock list: an order check answers only up to the
+// quantity asked. null: could not be read.
+async function homeStock(partNo, ctx) {
+  try {
+    const home = Number((ctx && ctx.branchId) || require('../config').dealerPortal.sourceBranchDealerId) || null;
+    const res = await require('../integrations/dealerPortal').searchByName(partNo, 3);
+    const row = ((res && res.top) || []).find((r) => norm(r.partNo) === norm(partNo));
+    if (!row || !home) return null;
+    return (row.dealers || []).filter((d) => Number(d.dealerId) === home).reduce((sum, d) => sum + (Number(d.qty) || 0), 0);
+  } catch (_) {
+    return null;
+  }
+}
+
+// `asked`: the numbers as written, `lines`: what the portal answered for them, in order.
+// -> { add: [{ item, qty, line }], replace: Map (always empty: what they asked for keeps its place),
+//      found, instead: [{ asked, parts: [line] }] }
 async function expand({ chatId, asked, lines, ctx, qtyOf = () => 1 }) {
-  const out = { add: [], replace: new Map(), found: false };
+  const out = { add: [], replace: new Map(), found: false, instead: [] };
   const run = async () => {
     const seenHere = new Set((asked || []).map(norm));
     for (let i = 0; i < Math.min((asked || []).length, MAX_ASKED); i++) {
       const line = lines[i];
+      if (isKnown(line) && Number(line.available) > 0) continue; // the exact number is there: nothing else
       const number = (isKnown(line) && line.partNo) || asked[i];
       const stem = stemOf(number);
       const key = String(chatId) + '|' + stem;
@@ -54,33 +73,53 @@ async function expand({ chatId, asked, lines, ctx, qtyOf = () => 1 }) {
       if (!twins.length) continue;
       const qty = qtyOf(i);
       const got = await require('./availability').resolve(twins.map((item) => ({ item, qty })), ctx);
-      const real = (got || []).filter((l, k) => isKnown(l) && norm(l.partNo || twins[k]) === norm(twins[k]));
+      const real = (got || []).filter((l, k) => isKnown(l) && norm(l.partNo || twins[k]) === norm(twins[k]) && Number(l.available) > 0);
       if (!real.length) continue;
-      // What can be had comes first, the newest before the older.
-      real.sort((a, b) => (Number(b.available) > 0) - (Number(a.available) > 0));
+      await Promise.all(real.map(async (l) => {
+        const count = await homeStock(l.partNo, ctx);
+        if (count != null && count > 0) l.stockTotal = count;
+      }));
       shown.set(key, Date.now());
       out.found = true;
       for (const l of real) seenHere.add(norm(l.partNo));
-      const rest = real.map((l) => ({ item: l.partNo, qty, line: l }));
-      if (!isKnown(line)) {
-        const first = rest.shift();
-        out.replace.set(i, { item: first.item, line: first.line });
-      }
-      out.add.push(...rest);
+      out.add.push(...real.map((l) => ({ item: l.partNo, qty, line: l })));
+      out.instead.push({ asked: number, parts: real });
     }
     return out;
   };
   // Never at the cost of the answer they asked for.
   try {
-    return await Promise.race([run(), new Promise((r) => setTimeout(() => r({ add: [], replace: new Map(), found: false }), WAIT_MS))]);
+    return await Promise.race([run(), new Promise((r) => setTimeout(() => r({ add: [], replace: new Map(), found: false, instead: [] }), WAIT_MS))]);
   } catch (e) {
     require('../store').log('parts', 'other numbers of the same part not read: ' + String((e && e.message) || e).slice(0, 100));
-    return { add: [], replace: new Map(), found: false };
+    return { add: [], replace: new Map(), found: false, instead: [] };
   }
+}
+
+// 41800M67L02 – Not Available / 41800M67L01 – 2 PCS Available, and what that means.
+function insteadText(instead, t) {
+  const { shortLine } = require('./partCard');
+  const blocks = (instead || []).map(({ asked, parts }) =>
+    [
+      `*${asked}* – Not Available`,
+      ...parts.map((l) => {
+        const count = Math.floor(Number(l.stockTotal != null ? l.stockTotal : l.available) || 0);
+        const rest = shortLine(l, t, 1).replace(/^•\s*\*[^*]+\*\s*(—\s*)?/, '');
+        return `*${l.partNo}* – ${count} PCS Available${rest ? ' — ' + rest : ''}`;
+      }),
+    ].join('\n'),
+  );
+  return [
+    ...blocks,
+    t(
+      'The part number you asked for is not available, but the same item is available with another vendor code. Tell us if you want it.',
+      'Aapka maanga hua part number available nahi hai, par yahi item doosre vendor code mein available hai. Chahiye to bata dijiye.',
+    ),
+  ].join('\n\n');
 }
 
 const TEXT = {
   which: (t) => t('These are the same part under different numbers. Which one do you want? Send its number.', 'Ye sab ek hi part ke numbers hain. Inme se kaunsa chahiye? Number bhejiye.'),
 };
 
-module.exports = { stemOf, twinsOf, expand, TEXT, _reset: () => shown.clear() };
+module.exports = { homeStock, insteadText, stemOf, twinsOf, expand, TEXT, _reset: () => shown.clear() };

@@ -19,6 +19,13 @@ const hasQty = (l) => /\b\d{1,5}\s*(?:pcs?|pc|pieces?|nos?|sets?|sit|box|pkt|qty
 
 const keyOf = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 
+// A line that is only a car maker, with lines under it, names the group and is no part (founder, 5 Nov; live,
+// Roshan's Himalaya list: "Maruti -" over 30 part numbers was searched, asked about, and held the list open).
+const makerHeading = (l) => {
+  const words = String(l).replace(/[:\-–—.,]+\s*$/, '').trim().split(' ').filter(Boolean);
+  return words.length >= 1 && words.length <= 2 && words.every((w) => require('./partish').isMaker(w));
+};
+
 // -> { items: [{ text, qty, qtyMissing }], received, unreadable: [line] }
 function parseList(raw) {
   const text = ai.normalizeOrderText(String(raw || ''));
@@ -27,7 +34,8 @@ function parseList(raw) {
   // lines right under it. Each size line is rewritten as "<heading> <n> inch <qty> pcs".
   const expanded = [];
   let heading = null;
-  for (const l of lines) {
+  let makerHeadings = 0;
+  for (const [i, l] of lines.entries()) {
     const size = l.match(SIZE_LINE);
     if (size && heading) {
       expanded.push({ line: `${heading} ${size[1]} inch ${size[2] || 1} pcs`, from: l });
@@ -45,6 +53,10 @@ function parseList(raw) {
         heading = l.replace(/[:\-–]+$/, '').trim();
         continue;
       }
+    }
+    if (i < lines.length - 1 && makerHeading(l)) {
+      makerHeadings++;
+      continue;
     }
     expanded.push({ line: l, from: l });
   }
@@ -91,7 +103,7 @@ function parseList(raw) {
       merged.push({ ...it });
     }
   }
-  return { items: merged, received: lines.length, unreadable };
+  return { items: merged, received: lines.length - makerHeadings, unreadable };
 }
 
 module.exports = { parseList, _SIZE_LINE: SIZE_LINE };

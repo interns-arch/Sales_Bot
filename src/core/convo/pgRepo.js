@@ -26,6 +26,13 @@ function create(query) {
   let orderChecksReady = false;
   let lossReady = false;
   let docLinksReady = false;
+  let promisesReady = false;
+  const ensurePromises = async () => {
+    if (promisesReady) return true;
+    promisesReady = Boolean(await query(fs.readFileSync(path.join(__dirname, '../../../migrations/021_promises.sql'), 'utf8'), [], null));
+    return promisesReady;
+  };
+  const promiseOf = (p) => ({ ...p, id: Number(p.id), at: new Date(p.at).getTime(), next_at: new Date(p.next_at).getTime() });
   let decisionsReady = false;
   const ensureDecisions = async () => {
     if (decisionsReady) return true;
@@ -289,6 +296,30 @@ function create(query) {
         [e.dedupe_key, e.order_id || null, e.chat_key || null, e.at, e.event, e.actor || null, JSON.stringify(e.detail || {})],
         null,
       );
+    },
+    async insertPromise(p) {
+      if (!(await ensurePromises())) return null;
+      await query('INSERT INTO bot_conv_promises (msg_key, chat_key, text, at, next_at) VALUES ($1,$2,$3,to_timestamp($4 / 1000.0),to_timestamp($5 / 1000.0)) ON CONFLICT (msg_key) DO NOTHING', [p.msg_key, p.chat_key, p.text, p.at, p.next_at], null);
+      return p;
+    },
+    async openPromise(chatKey) {
+      if (!(await ensurePromises())) return null;
+      const res = await query('SELECT * FROM bot_conv_promises WHERE chat_key = $1 AND done_at IS NULL LIMIT 1', [chatKey], null);
+      const row = rows(res)[0];
+      return row ? promiseOf(row) : null;
+    },
+    async promisesDue(now) {
+      if (!(await ensurePromises())) return [];
+      const res = await query('SELECT * FROM bot_conv_promises WHERE done_at IS NULL AND next_at <= to_timestamp($1 / 1000.0) ORDER BY next_at LIMIT 50', [now], null);
+      return rows(res).map(promiseOf);
+    },
+    async bumpPromise(id, attempts, nextAt) {
+      if (!(await ensurePromises())) return;
+      await query('UPDATE bot_conv_promises SET attempts = $2, next_at = to_timestamp($3 / 1000.0) WHERE id = $1', [id, attempts, nextAt], null);
+    },
+    async finishPromise(id, outcome, at) {
+      if (!(await ensurePromises())) return;
+      await query('UPDATE bot_conv_promises SET done_at = to_timestamp($3 / 1000.0), outcome = $2 WHERE id = $1 AND done_at IS NULL', [id, outcome, at], null);
     },
     async insertDecision(d) {
       if (!(await ensureDecisions())) return null;

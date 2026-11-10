@@ -486,14 +486,14 @@ function watched(transport, botKey) {
               if (m.collectionGroup) return fn(m);
               // A cash note too (founder, 2 Nov, CarTrends Sales Order), and this agent's answer about their photo.
               const gp = require('../core/groupPayment');
-              if (!m.whapiGroup || !(m.hasMedia || gp.get(gp.keyOf(m.chatId, m.from)) || gp.mentionsCash(m.body))) return true;
+              if (!m.whapiGroup || !(m.hasMedia || gp.get(gp.keyOf(m.chatId, m.from)) || gp.askedIn(m.chatId).length || gp.mentionsCash(m.body))) return true;
               m._collectionOnly = true;
               return fn(m);
             }
             // OUR PERSON IS ANSWERING THIS CUSTOMER (core/convo/live, only when switched on): held the same way.
             if (m && m.whapiGroup && ((await require('../core/convo/live').holdForPerson(m)) || (await require('../core/convo/live').holdForDecision(m)))) {
               const gp = require('../core/groupPayment');
-              if (!(m.hasMedia || gp.get(gp.keyOf(m.chatId, m.from)) || gp.mentionsCash(m.body))) return true;
+              if (!(m.hasMedia || gp.get(gp.keyOf(m.chatId, m.from)) || gp.askedIn(m.chatId).length || gp.mentionsCash(m.body))) return true;
               m._collectionOnly = true;
               return fn(m);
             }

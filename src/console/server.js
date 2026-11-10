@@ -792,6 +792,52 @@ function start(bots) {
   const groupKinds = new Map(); // chat key -> { at, value }
   // EVERY CHAT THERE HAS EVER BEEN (founder, 31 Oct: "complete history of
   // chat from day one of all customer/agent") — core/chatLog's Postgres copy.
+  // WHAT THE THREAD SHOWS (founder, 5 Nov): where each message's file is — our copy, else, in a
+  // group, the group service's copy — and names in place of the ids in mentions.
+  const whapiNames = () => require('../integrations/whapi');
+  const forThread = async (rows) => {
+    let onDisk = null;
+    if (rows.some((e) => e.media)) {
+      try {
+        onDisk = new Set(require('fs').readdirSync(path.join(config.sharedDir, 'media')));
+      } catch (_) {
+        onDisk = new Set();
+      }
+    }
+    return Promise.all(
+      rows.map(async (e) => {
+        const groupChat = /@whapi$/.test(String(e.chatId || ''));
+        const hasFile = ['photo', 'voice', 'file'].includes(e.kind);
+        const groupId = e.id || e.wamid || e.ref;
+        const mediaUrl = e.media && onDisk.has(e.media) ? '/api/media/' + encodeURIComponent(e.media) : hasFile && groupChat && groupId ? '/api/chat-media/' + encodeURIComponent(groupId) : null;
+        const text = e.group || groupChat ? await whapiNames().namesInText(e.text) : e.text;
+        return { ...e, text, mediaUrl };
+      }),
+    );
+  };
+  // A group's photo, voice note or file, from the group service. Only what a browser can show
+  // safely opens in the page; anything else downloads.
+  app.get('/api/chat-media/:id', async (req, res) => {
+    const id = String(req.params.id || '');
+    if (!/^[A-Za-z0-9._-]+$/.test(id)) return res.sendStatus(400);
+    try {
+      const f = await whapiNames().messageMedia(id);
+      if (!f) return res.sendStatus(404);
+      const r = await fetch(f.url, { headers: f.headers, signal: AbortSignal.timeout(120000) });
+      if (!r.ok || !r.body) return res.sendStatus(404);
+      const mime = f.mime || String(r.headers.get('content-type') || 'application/octet-stream').split(';')[0];
+      const inPage = /^(image\/(jpeg|png|webp|gif)|audio\/|video\/|application\/pdf$)/i.test(mime);
+      res.setHeader('Content-Type', inPage ? mime : 'application/octet-stream');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'private, max-age=86400');
+      const name = f.fileName.replace(/[^\w. ()-]+/g, '_').slice(0, 120);
+      res.setHeader('Content-Disposition', (inPage ? 'inline' : 'attachment') + (name ? `; filename="${name}"` : ''));
+      require('stream').Readable.fromWeb(r.body).on('error', () => res.destroy()).pipe(res);
+    } catch (_) {
+      if (!res.headersSent) res.sendStatus(404);
+    }
+  });
+
   app.get('/api/chats', async (req, res) => {
     const rows = await chatLog.historyChats({ limit: Number(req.query.limit) || 5000 }).catch(() => chatLog.chats({ limit: 1000 }));
     const held = new Map(takeover().list().map((x) => [x.chat, x]));
@@ -814,6 +860,10 @@ function start(bots) {
       return value;
     };
     const kinds = new Map(await Promise.all(rows.filter((c) => c.group).map(async (c) => [c.key, await groupKindOf(c)])));
+    // A GROUP WITH NO NAME SAVED (founder, 7 Nov: "WhatsApp group 333535 / +91 34373 33535 — why his group
+    // name look like this?"; Paulco Motors X Cartrends, where only the bot had written): its name from Whapi.
+    await Promise.all(rows.filter((c) => c.group && (!c.name || c.name === 'WhatsApp group')).map(async (c) => { c.name = (await groupTitle(c.chatId)) || c.name; }));
+    await Promise.all(rows.filter((c) => c.group && c.last).map(async (c) => { c.last = await whapiNames().namesInText(c.last); }));
     res.json({
       chats: rows.map((c) => {
         const tk = held.get(takeover().key(c.chatId || c.phone));
@@ -825,16 +875,22 @@ function start(bots) {
       }),
     });
   });
+  // A Whapi group's own name, as WhatsApp shows it; '' when not a Whapi group or not known.
+  async function groupTitle(chatId) {
+    const m = String(chatId || '').match(/^wag-(\d+)@whapi$/);
+    if (!m) return '';
+    return await whapiNames().groupName(m[1]).catch(() => '');
+  }
   app.get('/api/chats/:id', async (req, res) => {
     const id = req.params.id;
     const all = await chatLog.historyMessages(id, { limit: Number(req.query.limit) || 5000 }).catch(() => chatLog.messages(id, { limit: 400 }));
     res.json({
       id,
       role: roleOf(id),
-      name: knownName(id),
+      name: (() => { const k = knownName(id); return k && k !== 'WhatsApp group' ? k : null; })() || (await groupTitle(id)) || knownName(id),
       // In a group: who wrote each message, as on WhatsApp — their name, and
       // whether they are our staff or the customer.
-      messages: all.map((e) => (e.group && e.dir === 'in' ? { ...e, senderRole: roleOf(e.phone), senderName: e.sender || knownName(e.phone) || '' } : e)),
+      messages: await forThread(all.map((e) => (e.group && e.dir === 'in' ? { ...e, senderRole: roleOf(e.phone), senderName: e.sender || knownName(e.phone) || '' } : e))),
       takeover: takeover().view(id),
       superAdmin: isSuper(req),
     });

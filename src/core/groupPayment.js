@@ -3,20 +3,20 @@
 // don't ask to confirm customer bot take all the info agent give and send that
 // msg in collection group", in every group, taken over or not).
 //
-// The photo goes at once, with what the sender wrote:
-//   * a customer's group, or a customer's own number: that customer;
-//   * words that fit one customer: that customer;
-//   * words that fit several, or none: the words themselves, and whoever checks
-//     it in the collection group decides.
-// NOTHING IS ASKED (founder, 2 Nov: "don't ask the agent ... send in collection group
-// with which agent shared it, their phone number and what they wrote; if bot found the
-// correct customer mapped under that agent send his info also, or say connect with the
-// agent"). A photo with no words waits a moment for the words that often follow it
-// (live: 26 seconds, Jyoti Lubricants), then goes whatever came.
-// A NAME THAT IS NOT CLEAR IS CONFIRMED (founder, 2 Nov: "if agent gives an incomplete name,
-// if bot finds it or has multiple related customers, ask the agent to confirm which
-// customer's payment this is"). Their answer sends it; no answer in ten minutes, it goes
-// as they wrote it.
+// FROM A CUSTOMER'S GROUP, OR A CUSTOMER'S OWN NUMBER: STRAIGHT TO THE COLLECTION GROUP, for that customer.
+//
+// ANYWHERE ELSE THE BOT ALWAYS ASKS, IN THAT GROUP, AS A REPLY ON THE PHOTO, AND IT DOES NOT GO UNTIL SOMEONE
+// CONFIRMS (founder, 5 Nov: "bot always ask about the customer in same group by reply on that image or msg if
+// agent or member not confirm then bot not send in collection group"; this replaces 2 Nov's "nothing is asked";
+// live, Amit's Rs 2,400: asked at 11:55:01, in the collection group a second later, "yes" at 11:55:48).
+//   * words that fit one customer: "kya ye X ka hai? (haan / nahi)"
+//   * words that fit several: the list, with who each one is
+//   * no words, or nothing fits: "kis customer ka hai?"
+// A photo with no words waits a moment for the words that often follow it (live: 26 seconds, Jyoti
+// Lubricants), then is asked about. "Nahi" keeps it, and asks whose. The sender or any of our people may answer.
+// Nobody answers: asked again after 30 minutes, the admins told after 3 hours, and it stays until someone does.
+// It is never sent by itself, and a restart keeps it. An agent's cash note is words, not a photo: as before,
+// asked about only when the name is not clear.
 // Held in memory for two hours (the photo is too big for state.json), and in a file of its
 // own so a restart does not lose a payment.
 const WAIT_MS = 2 * 60 * 60 * 1000;
@@ -24,7 +24,7 @@ const WAIT_MS = 2 * 60 * 60 * 1000;
 // bot's last question — unless they swipe-reply to it, which always counts.
 const ANSWER_MS = 30 * 60 * 1000;
 // How long a photo with no words waits for them.
-const timing = { wordsMs: 60 * 1000, confirmMs: 10 * 60 * 1000 };
+const timing = { wordsMs: 60 * 1000, askAgainMs: 30 * 60 * 1000, tellAdminsMs: 3 * 60 * 60 * 1000 };
 
 const held = new Map(); // group chat id -> { photoId, from, at, askedAt, photo, caption, ocr, earlier }
 const sent = new Map(); // the photo's hash -> when it was taken up
@@ -52,23 +52,53 @@ function persist() {
     /* in memory still */
   }
 }
-// After a restart: what was waiting, handed back once, for the bot to send.
-function takeSaved() {
+// After a restart: what was waiting, back in memory at once. Read when the bot starts, not 30 seconds
+// later (live: a photo that came in those seconds was taken for one from before the restart, and sent).
+function loadSaved() {
   try {
-    const fs = require('fs');
-    const rows = JSON.parse(fs.readFileSync(heldFile(), 'utf8'));
-    fs.rmSync(heldFile(), { force: true });
-    return rows.map(([key, h]) => ({ key, h }));
+    const rows = JSON.parse(require('fs').readFileSync(heldFile(), 'utf8'));
+    const out = [];
+    for (const [key, h] of rows) {
+      if (held.has(key)) continue;
+      held.set(key, h);
+      out.push({ key, h });
+    }
+    return out;
   } catch (_) {
     return [];
   }
+}
+// Every photo in this chat waiting for an answer about whose it is.
+const askedIn = (chatId) => [...held.entries()].filter(([k, h]) => k.startsWith(chatId + '~') && h.options).map(([key, h]) => ({ key, h }));
+const allAsked = () => [...held.entries()].filter(([, h]) => h.options).map(([key, h]) => ({ key, h }));
+// ANOTHER OF OUR PEOPLE ANSWERING. A swipe says which photo; with no swipe, only if there is just one.
+function askedFor({ chatId, from, contextId = null }) {
+  const me = String(from || '').replace(/\D/g, '').slice(-10);
+  const others = askedIn(chatId).filter(({ h }) => String(h.from || '').replace(/\D/g, '').slice(-10) !== me);
+  if (contextId) {
+    const hit = others.find(({ h }) => h.photoId === contextId || (h.ourIds || []).includes(String(contextId)));
+    if (hit) return { ...hit, swipe: true };
+  }
+  return others.length === 1 ? { ...others[0], swipe: false } : null;
+}
+// With no swipe a word is only an answer if it says which: the number, or a name that fits one. A plain
+// "ok" from someone in the group may be about anything, and must not send a payment.
+function pickOption(text, h) {
+  const t = String(text || '').trim();
+  const options = (h && h.options) || [];
+  if (!t) return null;
+  if (/^\d{1,2}$/.test(t)) return options[Number(t) - 1] || null;
+  if (t.length < 3 || YES.test(t) || NO.test(t) || CANCEL.test(t)) return null;
+  const fits = options.filter((o) => sameName(t, o.name));
+  return fits.length === 1 ? fits[0] : null;
 }
 // Each person's photos wait apart: two agents in one group do not answer for each other.
 const keyOf = (chatId, from) => chatId + '~' + String(from || '').replace(/\D/g, '').slice(-10);
 
 function get(chatId) {
   const h = held.get(chatId);
-  if (h && Date.now() - h.at > WAIT_MS) {
+  // What was asked about does not run out: it is someone's money, waiting for an answer.
+  if (h && !h.options && Date.now() - h.at > WAIT_MS) {
     held.delete(chatId);
     return null;
   }
@@ -256,6 +286,8 @@ const whyText = (h) => {
   return options.length ? `${why}\n\n${confirmText(h.ocr, options)}` : `${why} Customer ka naam ya mobile number bhejiye.`;
 };
 
+// What is asked about this one, whichever way it stands.
+const questionFor = (h) => ((h.options || []).length ? confirmText(h.ocr, h.options) : askText(h.ocr));
 const askText = (ocr) => `🧾 Payment photo mil gayi${photoLine(ocr) ? ' (' + photoLine(ocr) + ')' : ''}. Ye kis customer ka hai? Customer ka naam ya mobile number bhejiye.`;
 const sentText = (customer, info, ocr, reqId) =>
   [
@@ -267,4 +299,4 @@ const sentText = (customer, info, ocr, reqId) =>
     .join('\n');
 const receivedText = () => '✅ Payment ka screenshot mil gaya. Accounts team check karke confirm kar degi — shukriya!';
 
-module.exports = { readAnswer, whyText, sameName, isYesReaction, closeNames, searchWord, mentionsCash, readCashNote, takeSaved, persist, keyOf, matchForAgent, confirmText, timing, customerOfAgent, get, hold, drop, firstTime, forget, isAnswer, askText, sentText, receivedText, photoLine, YES, NO, CANCEL, ANSWER_MS };
+module.exports = { readAnswer, whyText, sameName, isYesReaction, closeNames, searchWord, mentionsCash, readCashNote, loadSaved, askedIn, allAsked, askedFor, pickOption, questionFor, askText, persist, keyOf, matchForAgent, confirmText, timing, customerOfAgent, get, hold, drop, firstTime, forget, isAnswer, askText, sentText, receivedText, photoLine, YES, NO, CANCEL, ANSWER_MS };

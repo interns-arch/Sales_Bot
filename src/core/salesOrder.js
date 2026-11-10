@@ -473,6 +473,9 @@ function place(row) {
   return pl || String(row.state_name || '').replace(/\(IN\)/i, '').trim();
 }
 function agentOf(row) {
+  // The portal's Agent column first (founder, 6 Nov; core/agentMap loginAgent).
+  const byLogin = require('./agentMap').loginAgent(row && row.achead2name);
+  if (byLogin) return byLogin.agent;
   const m = String(row.group_name || '').match(/Agent\s*([A-Za-z .]+?)\s*-/i);
   return m ? m[1].trim() : '';
 }
@@ -1033,7 +1036,21 @@ function inr(v) {
 // THE CUSTOMER'S LEDGER AS A PDF (founder, 25 Sep): every posted entry on
 // their account in Odoo for the last 90 days, the opening and closing
 // balance, sent as a document into the agent's chat. -> true when it went.
+// THE LEDGER IS NEVER SENT (founder, 6 Nov: "from now stop sending ledger to everyone who asking for or by
+// any other ways bot never show customer ledger"). Nothing is made or sent, to anyone; the code below is
+// kept for the day it is asked for again.
+const LEDGER_SHARED = false;
+const LEDGER_NOT_SHARED = (t) => t('The ledger is not shared here.', 'Ledger yahan share nahi hota.');
+// Every account answer here: a ledger asked for says first that it is not shared, then gives the balance.
+async function answerFor(row, intent, t) {
+  const said = await lookup.answer(row, intent, t);
+  return said; // a ledger asked for is answered in core/customerLookup: one line, no figures
+}
 async function sendLedgerPdf(bot, m, row, t) {
+  if (!LEDGER_SHARED) {
+    store.log('sales', `${(m && m.from) || '?'} asked for the ledger of ${(row && row.name) || '?'} — not sent: ledgers are not shared`);
+    return false;
+  }
   const portal = require('../integrations/dealerPortal');
   const odoo = require('../integrations/odoo');
   let full = row;
@@ -1269,8 +1286,7 @@ async function deliverFor(bot, m, row, intent, reply, t) {
   // before a PDF that then could not be made told them one was on its way.
   if (await sendLedgerPdf(bot, m, row, t)) return true;
   return reply(
-    t('The ledger PDF of ' + row.name + ' could not be made right now — here is the summary:\n', row.name + ' ka ledger PDF abhi nahi ban paya — summary ye hai:\n') +
-      (await lookup.answer(row, 'ledger', t).catch(() => t('The ledger could not be read right now.', 'Ledger abhi nahi mil paya.'))),
+    (await answerFor(row, 'ledger', t).catch(() => t('The balance could not be read right now.', 'Balance abhi nahi mil paya.'))),
   );
 }
 
@@ -1279,12 +1295,12 @@ async function answerAbout(bot, m, row, about, reply, t) {
   store.log('sales', m.from + ' asked about ' + row.name + ' (' + about.intent + (about.part ? ' ' + about.part : '') + ')');
   rememberLookedUp(m.chatId, row);
   if (about.intent === 'ledger') {
-    await reply(await lookup.answer(row, about.intent, t));
+    await reply((await answerFor(row, about.intent, t)));
     await sendLedgerPdf(bot, m, row, t);
     return true;
   }
   if (about.intent === 'credit' || about.intent === 'status') {
-    return reply(await lookup.answer(row, about.intent, t));
+    return reply(await answerFor(row, about.intent, t));
   }
   const ctx = await enrich(ctxFor(row), row);
   discussingMap.set(m.chatId, { ctx, at: Date.now() });
@@ -2211,7 +2227,7 @@ async function handle(bot, m, text, reply, t) {
         if (about) return about.many ? answerAboutMany(bot, m, row, about, reply, t) : answerAbout(bot, m, row, about, reply, t);
         store.log('sales', m.from + ' asked about ' + row.name + ' (' + s.intent + ')');
         rememberLookedUp(m.chatId, row);
-        await reply(await lookup.answer(row, s.intent, t));
+        await reply((await answerFor(row, s.intent, t)));
         if (s.intent === 'ledger') await sendLedgerPdf(bot, m, row, t);
         return true;
       }
@@ -2263,7 +2279,7 @@ async function handle(bot, m, text, reply, t) {
             : answerAbout(bot, m, row, { ...entry.about, customer: row.name }, reply, t);
         }
         rememberLookedUp(m.chatId, row);
-        return reply(await lookup.answer(row, entry.intent, t));
+        return reply(await answerFor(row, entry.intent, t));
       }
     }
   }
@@ -2287,7 +2303,7 @@ async function handle(bot, m, text, reply, t) {
           : answerAbout(bot, m, row, { ...ll.about, customer: row.name }, reply, t);
       }
       rememberLookedUp(m.chatId, row);
-      return reply(await lookup.answer(row, ll.intent, t));
+      return reply(await answerFor(row, ll.intent, t));
     }
     lastLists.delete(m.chatId);
   }
@@ -2623,7 +2639,7 @@ async function handle(bot, m, text, reply, t) {
     }
     if (match.top.length === 1) {
       store.log('sales', m.from + ' asked about ' + match.top[0].name + ' (' + about.intent + ')');
-      return reply(await lookup.answer(match.top[0], about.intent, t));
+      return reply(await answerFor(match.top[0], about.intent, t));
     }
     start(m.chatId, match.top, null, about.intent);
     const rows = match.top.map((r, i) => i + 1 + '. ' + label(r)).join('\n');
@@ -2800,6 +2816,7 @@ module.exports = {
   handle,
   // The staff assistant's own tools (agent/tools/staffOrders) send these.
   sendLedgerPdf,
+  LEDGER_SHARED,
   sendInvoicePdf,
   withOdooPartner,
   _resetDirectory,

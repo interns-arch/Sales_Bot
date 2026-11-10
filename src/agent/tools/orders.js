@@ -148,11 +148,37 @@ async function doubtsAbout(wanted, resolved) {
   return out;
 }
 
+const addedFor = require('../../core/chatState').slot('cart.addedFor', { maxAgeMs: 60 * 60 * 1000 }); // chatId -> { PART: message }
+const repeatAsked = require('../../core/chatState').slot('cart.repeatAsked', { maxAgeMs: 24 * 60 * 60 * 1000 }); // chatId -> { PART: message that asked }
 const addToOrder = tool(
   async ({ items, confirmed }, config) => {
+    const asList = await require('./workflows').customerListFirst(config);
+    if (asList) return asList;
     const ctx = contextFrom(config);
     const wanted = (items || []).filter((i) => i && String(i.partNumber || '').trim());
     if (!wanted.length) return JSON.stringify({ error: 'no part numbers were given' });
+    // BOXES, CASES, PETI INTO PIECES (founder, 7 Nov: "if customer say 1 box/case/peti bot know how much pcs it has
+    // inside"): from the pack-size list (core/packs). A box size we do not know is asked, never guessed.
+    const boxed = [];
+    const boxUnknown = [];
+    for (const i of wanted) {
+      if (!(Number(i.boxes) > 0)) continue;
+      const p = require('../../core/packs').toPieces(i.boxes, i.partNumber);
+      if (!p) {
+        boxUnknown.push(i);
+        continue;
+      }
+      i.qty = p.qty;
+      boxed.push({ partNumber: String(i.partNumber).trim(), boxes: p.boxes, piecesPerBox: p.pcs, qty: p.qty });
+    }
+    if (boxUnknown.length) {
+      return JSON.stringify({
+        added: false,
+        needsAnswer: true,
+        boxSizeUnknown: boxUnknown.map((i) => ({ partNumber: String(i.partNumber).trim(), boxes: Number(i.boxes) })),
+        note: 'NOTHING was added: how many pieces one box of this part holds is not known. Ask them ONE short question: how many pieces are in one box (peti). Then call again with qty = boxes × that number, without boxes.',
+      });
+    }
     // Gemini will not carry a minimum in the schema, so the floor lives here
     // — where the other guards live anyway. A zero or a minus quantity is a
     // misread, not an instruction to remove the line.
@@ -174,10 +200,20 @@ const addToOrder = tool(
       });
     }
 
+    // ALREADY IN THE CART (founder, 7 Nov; test chat, M6124X2050300: 1 piece from a photo, then "2 peti" — the cart
+    // said 601 and "600 of 601 in stock", the portal having been asked about 600 only). A quantity in boxes is the
+    // whole quantity: it replaces what is there. And the stock is checked for what the line will hold, not only for
+    // what is added: the portal confirms no more than it is asked about.
+    const pkey = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const cartBefore = (draftFor(ctx, false) || {}).lines || [];
+    const already = (i) => cartBefore.find((l) => [pkey(l.partNo), pkey(l.item)].some((k) => k && k === pkey(i.partNumber)));
+    for (const i of wanted) if (Number(i.boxes) > 0 && already(i)) i._replace = true;
+    const checkQty = (i) => (Number(i.qty) || 1) + (!i._replace && already(i) ? Number(already(i).qty) || 0 : 0);
+
     let resolved = [];
     try {
       resolved = await availability.resolve(
-        wanted.map((i) => ({ item: String(i.partNumber).trim(), qty: Number(i.qty) || 1 })),
+        wanted.map((i) => ({ item: String(i.partNumber).trim(), qty: checkQty(i) })),
         // Our agents get the portal's pack numbers ("…5PK") matched by themselves (core/availability).
         ctx.phone && require('../../core/salesOrder').isSalesPerson(ctx.phone) ? { ...ctx.customer, packVariants: true } : ctx.customer,
       );
@@ -185,24 +221,53 @@ const addToOrder = tool(
       store.log('agent', 'add to cart failed at the portal: ' + String((e && e.message) || e).slice(0, 80));
       return JSON.stringify({ error: 'the dealer portal did not answer, nothing was added', askAPerson: true });
     }
+    // Checked at the line's new total; what is added is still what they asked.
+    resolved = resolved.map((r, n) => (r && wanted[n] ? { ...r, qty: Number(wanted[n].qty) || 1 } : r));
 
-    // Nothing is added while a quantity can be read two ways — unless they
-    // have just answered that very question (confirmed).
-    if (!confirmed) {
-      const doubts = await doubtsAbout(wanted, resolved).catch(() => []);
-      // A PART ALREADY IN THE CART, ASKED FOR AGAIN (founder, 29 Oct, live,
-      // ORD-1481, MUKUNDSIDDHI: "Motul CNg 50 pcs" at 07:33, the same message
-      // again at 09:21 — 50 more were added, 100 punched, the portal refused
-      // it on the advance). More, or the same order said again? They say.
-      const key = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-      const inCart = (draftFor(ctx, false) || {}).lines || [];
+    // ONE MESSAGE ADDS A PART ONCE (founder, 5 Nov; live, Vinod Automobile, ORD-1667: "41800M67L02 3pcs"
+    // was put in by the stock check and again by the agent, with confirmed, so 3 became 6 and the order
+    // was punched at 4). In the cart from this very message at this quantity: nothing to do. "confirmed"
+    // on a part already in the cart counts only when they were asked, in an earlier message. Calls from
+    // the bot's own runs carry no message and are not touched.
+    const key = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const said = ((config && config.configurable) || {}).message || null;
+    const saidId = said ? said.id || said.body || null : null;
+    const inCart = (draftFor(ctx, false) || {}).lines || [];
+    const lineFor = (i, n) => {
+      const r = resolved[n] || {};
+      return inCart.find((l) => [key(l.partNo), key(l.item)].some((k) => k && (k === key(r.partNo) || k === key(i.partNumber))));
+    };
+    if (saidId) {
+      const fromThis = addedFor.get(ctx.chatId) || {};
+      const fresh = [];
       wanted.forEach((i, n) => {
-        const r = resolved[n] || {};
-        const have = inCart.find((l) => [key(l.partNo), key(l.item)].some((k) => k && (k === key(r.partNo) || k === key(i.partNumber))));
-        if (!have || doubts.some((d) => d.partNumber === i.partNumber)) return;
+        const have = lineFor(i, n);
+        if (have && fromThis[key(i.partNumber)] === saidId && Number(have.qty) === Number(i.qty)) return;
+        fresh.push(n);
+      });
+      if (!fresh.length) {
+        store.log('agent', `${ctx.phone}: ${wanted.map((i) => i.partNumber).join(', ')} already in the cart from this message — not added twice`);
+        return JSON.stringify({ added: wanted.map((i) => ({ partNumber: String(i.partNumber).trim(), qty: Number(i.qty) })), addedToCart: true, alreadyInCart: true, ...JSON.parse(cartState(draftFor(ctx, false))) });
+      }
+      if (fresh.length < wanted.length) {
+        const keepW = fresh.map((n) => wanted[n]);
+        const keepR = fresh.map((n) => resolved[n]);
+        wanted.splice(0, wanted.length, ...keepW);
+        resolved = keepR;
+      }
+    }
+    // A PART ALREADY IN THE CART, ASKED FOR AGAIN (founder, 29 Oct, live,
+    // ORD-1481, MUKUNDSIDDHI: "Motul CNg 50 pcs" at 07:33, the same message
+    // again at 09:21 — 50 more were added, 100 punched, the portal refused
+    // it on the advance). More, or the same order said again? They say.
+    const repeats = () => {
+      const out = [];
+      wanted.forEach((i, n) => {
+        const have = lineFor(i, n);
+        if (!have || i._replace) return;
         const had = Number(have.qty) || 0;
         const more = Number(i.qty) || 0;
-        doubts.push({
+        out.push({
           partNumber: i.partNumber,
           qty: more,
           why: `already ${had} in the cart`,
@@ -210,7 +275,34 @@ const addToOrder = tool(
           readings: [`add ${more} more — total ${had + more}: add_to_order with confirmed: true`, `the same order said again — keep ${more} in all: change_quantity to ${more}`],
         });
       });
+      return out;
+    };
+    const askedBefore = repeatAsked.get(ctx.chatId) || {};
+    const unasked = saidId && confirmed ? repeats().filter((d) => !askedBefore[key(d.partNumber)] || askedBefore[key(d.partNumber)] === saidId) : [];
+
+    // Nothing is added while a quantity can be read two ways — unless they
+    // have just answered that very question (confirmed).
+    if (!confirmed || unasked.length) {
+      const doubts = confirmed ? unasked : await doubtsAbout(wanted, resolved).catch(() => []);
+      // One question for one part: "already 1 in the cart" goes WITH "600 — is that right?", not instead of it (7 Nov:
+      // it was dropped, the "ha" to 600 was taken as "add 600 more", and the cart held 601).
+      if (!confirmed) {
+        for (const d of repeats()) {
+          const same = doubts.find((x) => x.partNumber === d.partNumber);
+          if (!same) doubts.push(d);
+          else {
+            same.ask = `${same.ask} ${d.ask}`;
+            same.readings = [...(same.readings || []), ...d.readings];
+            same.why = `${same.why}, ${d.why}`;
+          }
+        }
+      }
       if (doubts.length) {
+        if (saidId) {
+          const asked = { ...askedBefore };
+          for (const d of doubts) asked[key(d.partNumber)] = asked[key(d.partNumber)] || saidId;
+          repeatAsked.set(ctx.chatId, asked);
+        }
         store.log('agent', `${ctx.phone}: not added yet — ${doubts.map((d) => `${d.partNumber} x${d.qty} (${d.why})`).join(', ')}: asking`);
         return JSON.stringify({
           added: false,
@@ -230,7 +322,11 @@ const addToOrder = tool(
     if (!order) return JSON.stringify({ error: 'no conversation to attach a cart to' });
     if (!auto) delete order.fromSearch;
     else if (!hadCart) order.fromSearch = true;
-    orders.addLines(order, resolved);
+    orders.addLines(order, resolved.filter((r, n) => !(wanted[n] && wanted[n]._replace)));
+    const replaced = resolved.filter((r, n) => wanted[n] && wanted[n]._replace);
+    if (replaced.length) orders.addLines(order, replaced, { replace: true });
+    for (const b of boxed) if (wanted.some((i) => i._replace && pkey(i.partNumber) === pkey(b.partNumber))) b.replacedWhatWasInCart = true;
+    if (saidId) addedFor.set(ctx.chatId, { ...(addedFor.get(ctx.chatId) || {}), ...Object.fromEntries(wanted.map((i) => [key(i.partNumber), saidId])) });
     // Parts already in the cart the portal had not answered for: asked again too.
     await orders.recheckUnchecked(order, ctx.customer).catch(() => null);
     try {
@@ -248,7 +344,7 @@ const addToOrder = tool(
     // refused twice by the reply check — the tool showed the cart but never
     // said it had added anything — and the customer got a generic line).
     const state = JSON.parse(cartState(order));
-    return JSON.stringify({ added: wanted.map((i) => ({ partNumber: String(i.partNumber).trim(), qty: Number(i.qty) })), addedToCart: true, ...state });
+    return JSON.stringify({ added: wanted.map((i) => ({ partNumber: String(i.partNumber).trim(), qty: Number(i.qty) })), ...(boxed.length ? { boxesAsPieces: boxed } : {}), addedToCart: true, ...state });
   },
   {
     name: 'add_to_order',
@@ -259,8 +355,8 @@ const addToOrder = tool(
       'Never split a part number to make a quantity: "0w20_1824" is a part number, not 0w20 x1824.',
     schema: z.object({
       items: z
-        .array(z.object({ partNumber: z.string(), qty: z.number().int() }))
-        .describe('the parts to add, e.g. [{"partNumber":"CTWBSI26P-16 Inch","qty":10}]'),
+        .array(z.object({ partNumber: z.string(), qty: z.number().int(), boxes: z.number().int().optional().describe('ONLY when they asked in boxes, cases, cartons or peti: how many boxes. The bot turns it into pieces from the part\'s box size (qty is then ignored).') }))
+        .describe('the parts to add, e.g. [{"partNumber":"CTWBSI26P-16 Inch","qty":10}]; "2 peti CT003529" is [{"partNumber":"CT003529","qty":2,"boxes":2}]'),
       confirmed: z.boolean().optional().describe('true ONLY when they have just answered the needsAnswer question and the quantities stand as given'),
     }),
   },
@@ -549,9 +645,24 @@ const confirmOrder = tool(
 
     // ORDERED THIS RECENTLY? A customer is asked here, once, before the draft; our staff
     // in place_order, told who (core/repeatOrder).
+    // ALREADY ORDERED: OUT OF THE CART, and they are told where it is (founder, 7 Nov; core/repeatOrder.dropRepeats).
+    if (selfOrder && !staffAsk && !cartDraft.agreed(order)) {
+      const gone = await require('../../core/repeatOrder').dropRepeats(order, ctxNow.chatId, require('../../core/lang').for(ctxNow.chatId)).catch(() => null);
+      if (gone && bot && bot.transport && ctxNow.chatId) {
+        const id = await bot.transport.sendToChat(ctxNow.chatId, gone.text).catch(() => null);
+        if (bot.recordOutgoing) bot.recordOutgoing(ctxNow.chatId, id, gone.text);
+      }
+      if (gone && gone.empty) {
+        order.status = 'cancelled';
+        order.cancelledWhy = 'every part already in a recent order';
+        store.save();
+        cartDraft.clear(ctxNow.chatId);
+        return JSON.stringify({ placed: false, cartEmpty: true, alreadySaid: true, note: 'Every part of the cart is already in one of their recent orders, so the cart is closed and NOTHING is punched. They have ALREADY been told, by a message sent just now: say nothing more about it.' });
+      }
+    }
     if (selfOrder && !staffAsk && !cartDraft.agreed(order)) {
       const again = await require('../../core/repeatOrder').question(order, require('../../core/lang').for(ctxNow.chatId)).catch(() => null);
-      if (again) return JSON.stringify({ placed: false, repeatAsked: true, formSays: again, note: 'NOTHING is punched. Send formSays exactly. Their "haan" -> confirm_order answer "yes" (the draft SO comes next); "nahi" -> confirm_order answer "no".' });
+      if (again) return JSON.stringify({ placed: false, repeatAsked: true, formSays: again, note: 'NOTHING is punched. Send formSays exactly. Their "haan" -> confirm_order answer "yes" (the draft SO comes next); "nahi" is a cancel (founder, 6 Nov) -> confirm_order answer "cancel"; a change they name instead -> make it in the cart.' });
     }
 
     // Nothing owed and nothing held: the draft SO of this cart first, and the
@@ -617,6 +728,35 @@ const confirmOrder = tool(
         const told = bot && bot.transport && ctxNow.chatId ? await pq.say(bot, { ...item, important: true }, saved).catch(() => false) : false;
         if (told) return JSON.stringify({ placed: false, queued: true, orderId: order.id, alreadyTold: true, note: 'They have ALREADY been sent the message that the order is saved and will be placed by itself, with its number (or the reason it could not be) to follow here. Say nothing more about this order: reply exactly (no reply). Do not place it again.' });
         return JSON.stringify({ placed: false, queued: true, orderId: order.id, why: 'The Dealer Portal is not answering right now. The order is saved and will be placed by itself as soon as the portal is back — the order number comes in this chat then. Say exactly that in one or two lines; never mention an error, a code or a server. Do not place it again.' });
+      }
+      // THE PORTAL BROKE ON IT (founder, 6 Nov; live, ORD-1694: HTTP 500 "Internal Server Error", told to Krishna as
+      // it was, and nobody came back to it). A 5xx is the portal failing, not saying no: the cart is kept, the admins
+      // told once in plain words, and once the portal answers the chat is asked whether to punch it (core/punchAsk).
+      if (require('../../core/punchAsk').portalBroke(e)) {
+        const cfgB = (config && config.configurable) || {};
+        const botB = cfgB.bot;
+        const askerB = cfgB.phone || ctxNow.phone || null;
+        const staffB = askerB ? require('../../core/salesOrder').isSalesPerson(askerB) : false;
+        const pcB = order.portalCustomer || {};
+        const keyB = order.id + '|broke';
+        if (!refusalsTold.has(keyB)) {
+          refusalsTold.add(keyB);
+          const noteB = `⚠️ *${order.id}* — ${pcB.name || 'customer'}${pcB.buyerId ? ' (account ' + pcB.buyerId + ')' : ''}${askerB ? ', by +' + askerB : ''}\nDealer Portal punch karte waqt fail ho gaya (portal ki taraf se kharabi, refusal nahi). Order punch nahi hua, cart save hai. Portal theek hote hi agent se poocha jayega.`;
+          for (const p of require('../../config').adminNumbers || []) {
+            if (botB && botB.transport) await botB.transport.sendText(p, noteB).catch(() => null);
+          }
+        }
+        order.portalBrokeAt = Date.now();
+        store.save();
+        require('../../core/punchAsk').note(order, ctxNow.chatId);
+        return JSON.stringify({
+          placed: false,
+          orderKept: true,
+          portalNotWorking: true,
+          why: staffB
+            ? 'NOT placed: the Dealer Portal is not working right now — it failed on this order, it did not refuse it. The cart is kept. Say in one or two plain lines: the portal is not working this minute, the order is saved, and as soon as the portal works they will be asked here whether to punch it. NEVER give the portal\'s words, an error, or a code.'
+            : 'The order is not placed yet: our system is having a problem this minute. The cart is kept, and as soon as it works they will be asked here whether to place it. Say that warmly in one or two lines. NEVER give an error or a code.',
+        });
       }
       // THE PORTAL'S OWN REASON, SAID AS IT IS (13 Oct, live: Friends Motors
       // "Customer dealer mapping is ambiguous", Acko "no Odoo state" — the

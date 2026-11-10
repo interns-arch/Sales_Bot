@@ -149,6 +149,23 @@ const findCustomer = tool(
     if (chatId) found.set(chatId, { rows, query: name || null, at: Date.now() });
     store.log('staff-tools', `${chatId}: find_customer ${phone || gst || name} -> ${rows.length}`);
     const say = t(chatId);
+    // A PART NUMBER IS NOT A CUSTOMER (founder, 7 Nov: "check shubham maurya todays msg log"; live, Shubham:
+    // "P001034" six times, each searched as a customer — "ye kaun sa customer hai" — while the portal had it
+    // as a part). No customer by that name and the portal has that exact part number: it is said so, and
+    // the agent checks it as a part. The portal's answer decides, not the look of the words.
+    if (!rows.length && name && !/\s/.test(String(name).trim())) {
+      const want = String(name).toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const hit = want.length >= 4 ? await require('../../integrations/dealerPortal').searchByName(String(name).trim(), 5).then((r) => ((r && r.top) || []).find((p) => String(p.partNo || '').toUpperCase().replace(/[^A-Z0-9]/g, '') === want), () => null) : null;
+      if (hit) {
+        store.log('staff-tools', `${chatId}: find_customer ${name}: no customer, but a part number on the portal — checked as a part`);
+        return JSON.stringify({
+          found: 0,
+          isPartNumber: true,
+          part: { partNo: hit.partNo, name: hit.name || null },
+          next: `"${name}" is a PART NUMBER on the portal (${hit.partNo}${hit.name ? ' — ' + hit.name : ''}), not a customer. Do not search customers for it again. Check it as a part now with your part tools, for the customer that is open; if no customer is open, check it and ask which customer it is for.`,
+        });
+      }
+    }
     if (!rows.length) {
       return JSON.stringify({
         found: 0,
@@ -268,6 +285,8 @@ async function listFirst(config) {
   return takeList.invoke({ items: [] }, config);
 }
 
+const heldAsked = chatState.slot('staffTools.heldAsked', { maxAgeMs: 60 * 60 * 1000 }); // chatId -> { id, items, at }
+const HELD_NOTE = 'The bot has ALREADY sent them the options for these parts. Do not list them, do not call add_to_order for them again. Say in ONE short line what was added, if anything, and that they choose from that message.';
 const addToOrder = tool(
   async (input, config) => {
     const c = cfgOf(config);
@@ -300,6 +319,18 @@ const addToOrder = tool(
       const go = (rest.items || []).filter((i) => !heldNos.has(i.partNumber));
       const byAsked = new Map();
       for (const h of held) byAsked.set(h.asked, h.parts);
+      // ASKED ONCE A MESSAGE, BY THE BOT ITSELF (founder, 5 Nov; live, Ronak: told to show the options,
+      // the agent tried to add the part three times, 15 seconds each, until the turn timed out and
+      // Ronak got "Samajh nahi paya"). They have the question: nothing more to do for these parts.
+      const messageId = m.id || m.body;
+      const asked = heldAsked.get(c.chatId);
+      // Or the option card already sent them, for this same message (founder, 6 Nov; live, Krishna Kumar: the
+      // same ten oils came twice, 16 seconds apart).
+      const cardSent = held.every((h) => h.shownAt && h.shownAt >= since);
+      if (cardSent || (asked && asked.id === messageId && [...byAsked.keys()].every((a) => asked.items.includes(a)))) {
+        const addedNow = go.length ? JSON.parse(await baseAdd.invoke({ ...rest, items: go }, config)) : { added: false };
+        return JSON.stringify({ ...addedNow, notAdded: [...byAsked.keys()], optionsAlreadySent: true, note: HELD_NOTE });
+      }
       store.log('staff-tools', `${c.chatId}: add_to_order held back ${held.map((h) => h.partNo).join(', ')} — several parts were found for it, not yet shown`);
       const added = go.length ? JSON.parse(await baseAdd.invoke({ ...rest, items: go }, config)) : { added: false };
       // The options themselves, in this answer: their names and stock (core/partOptions).
@@ -319,11 +350,29 @@ const addToOrder = tool(
       );
       const options = read ? partOptions.heldText([...byAsked], read, require('../../core/lang').for(c.chatId)) : null;
       if (options) partOptions.markShown(c.chatId, allParts);
+      let sentByBot = false;
+      if (options && c.bot && c.bot.transport) {
+        try {
+          const id = await c.bot.transport.sendToChat(c.chatId, options.text);
+          if (c.bot.recordOutgoing) c.bot.recordOutgoing(c.chatId, id, options.text);
+          sentByBot = true;
+          heldAsked.set(c.chatId, { id: messageId, items: [...byAsked.keys()], at: Date.now() });
+        } catch (e) {
+          store.log('staff-tools', `${c.chatId}: options not sent — ` + String((e && e.message) || e).slice(0, 80));
+        }
+      }
       const wantedQty = new Map(held.map((h) => [h.asked, ((rest.items || []).find((i) => i.partNumber === h.partNo) || {}).qty]));
       return JSON.stringify({
         ...added,
         notAdded: [...byAsked].map(([asked, parts]) => ({ asked, options: parts })),
-        ...(options
+        ...(sentByBot
+          ? {
+              optionsAlreadySent: true,
+              note: HELD_NOTE,
+              chooseFrom: options.chooseFrom.map((x) => ({ ...x, qty: wantedQty.get(x.asked) || null })),
+              notAddedStep: 'Their answer ("1a 2b") -> add_to_order those parts, each at its qty.',
+            }
+          : options
           ? {
               show: [added.show, options.text].filter(Boolean).join('\n\n'),
               showRule: 'Reply by pasting "show" exactly as it is — every line, nothing reworded, dropped or added.',
@@ -526,12 +575,13 @@ const partDetails = tool(
     }
     // Chosen by serial number: how many is always the next question.
     const askQty = Boolean(picked) || lines.some((l) => l && l.qtyMissing);
-    const notFound = lines.map((l, i) => (!l || l.source === 'unidentified' ? wanted[i].item : null)).filter(Boolean);
+    const hasOthers = new Set((family.instead || []).map((x) => String(x.asked).toUpperCase().replace(/[^A-Z0-9]/g, '')));
+    const notFound = lines.map((l, i) => (!l || l.source === 'unidentified' ? wanted[i].item : null)).filter((x) => x && !hasOthers.has(String(x).toUpperCase().replace(/[^A-Z0-9]/g, '')));
     if (known.length > partCard.BLOCKS_UP_TO) partCard.sheetAfterReply(c.bot, c.chatId, known, `${known.length} parts`);
     store.log('staff-tools', `${c.chatId}: part_details ${wanted.length} part(s) for ${customer ? customer.name : 'no customer yet'}`);
     return JSON.stringify({
       show: (picked ? '✅ ' : '') + partCard.render(known, require('../../core/lang').for(c.chatId), { staff: true }),
-      ...(family.found ? { sameParts: 'Some of these are one part under different numbers (they differ only after the last letter). Ask in one line which number they want for it; put only that one in the cart.' } : {}),
+      ...(family.found ? { sameParts: 'The number asked for is not available; the same item is available with another vendor code (shown). Say so in one line and ask if they want it; put only that one in the cart.' } : {}),
       showRule: 'Reply by pasting "show" exactly as it is — every line, nothing reworded, dropped or added.',
       ...(notFound.length ? { notFound, notFoundNote: 'Not on the portal as typed: search EVERY one of them with find_parts in this same turn (taught answers, similar numbers, the web and Boodmo, then Prateek Sir) and show what it finds after "show". A line still not settled is "note kar liya — confirm karke batata hoon", never "not found".' } : {}),
       ...(askQty ? { askQuantity: 'They did not say how many: the stock shown is the whole count. End with ONE line asking how many pieces ("Kitne piece chahiye?"); add nothing until they say. Then add_to_order with that quantity (or part_details again with it, with no customer chosen).' } : {}),
@@ -729,7 +779,7 @@ const placeOrder = tool(
     // THIS CUSTOMER HAS IT ON ORDER ALREADY: who ordered it, and repeat or not (core/repeatOrder).
     if (!cartDraft.agreed(order)) {
       const again = await require('../../core/repeatOrder').question(order, require('../../core/lang').for(c.chatId), { phone: c.phone, customer }).catch(() => null);
-      if (again) return JSON.stringify({ placed: false, repeatAsked: true, formSays: again, note: 'NOTHING is punched. Send formSays exactly. Their "haan" -> place_order answer "yes" (the draft SO comes next); "nahi" -> place_order answer "no".' });
+      if (again) return JSON.stringify({ placed: false, repeatAsked: true, formSays: again, note: 'NOTHING is punched. Send formSays exactly. Their "haan" -> place_order answer "yes" (the draft SO comes next); "nahi" is a cancel (founder, 6 Nov) -> place_order answer "cancel"; a change they name instead -> make it in the cart.' });
     }
     if (!cartDraft.agreed(order) && (answer !== 'yes' || !cartDraft.seen(c.chatId, order))) {
       const by = (require('../../core/staffDirectory').whoIsSync(c.phone) || {}).name || null;
@@ -815,6 +865,11 @@ const sendLedger = tool(
     if (!row) return NOT_CHOSEN;
     const bot = cfgOf(config).bot;
     if (!bot) return JSON.stringify({ sent: false, why: 'files cannot be sent from here' });
+    // Never sent (founder, 6 Nov): the balance only, and that the ledger is not shared.
+    if (!salesOrder.LEDGER_SHARED) {
+      const said = await require('../../core/customerLookup').answer(row, 'ledger', t(chatOf(config))).catch(() => null);
+      return JSON.stringify({ sent: false, notShared: true, say: said, note: 'Send "say" as the whole reply (founder, 6 Nov): no balance, no due, no cheque, no figure of the account. Never say it will be sent.' });
+    }
     const ok = await salesOrder.sendLedgerPdf(bot, msgOf(config), row, t(chatOf(config))).catch(() => false);
     return JSON.stringify(ok ? { sent: true, file: 'ledger PDF of ' + row.name } : { sent: false, why: 'the ledger could not be made — the account may not be linked to Odoo, or Odoo did not answer' });
   },
@@ -1357,4 +1412,4 @@ const customerGroupTool = tool(
 const TOOLS = [customerGroupTool, oneByOne,findCustomer, useCustomer, takeList, partDetails, rightNumber, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, sendDraftSo, useSimilar, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, discountSetupTool, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
 
 // request_discount stays for its checks (scripts/smoke); agents get discount_setup.
-module.exports = { TOOLS, listFirst, _retired: [requestDiscount], findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };
+module.exports = { TOOLS, listFirst, heldAskedFor: (chatId, id) => { const h = heldAsked.get(chatId); return Boolean(h && h.id === id); }, _retired: [requestDiscount], findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };

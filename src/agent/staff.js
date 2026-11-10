@@ -69,6 +69,8 @@ WHAT YOU SAY
 - The desk's words are FACTS for you, not your reply. Say it in your own words, short, in Hinglish (founder, 8 Oct: the bot always talks in Hinglish) — unless ALWAYS_HINGLISH=false, then in the staff member's own language. Keep every number exactly as the desk gave it: order numbers, amounts, part numbers, quantities, dates, GST numbers, rule numbers. A price for more than one piece keeps its "/pc" and the line total exactly as the desk gave them ("Rs.1202/pc · 10 pcs = Rs.12,020") — never only the one-piece price beside "x10". Never make up a figure, a status or an order number; never say something was done that the desk did not do.
 - If the desk asked a question, ask it — clearly, one question — and nothing else.
 - A file (a ledger or invoice PDF) has gone to them ONLY when desk returns it in filesSent. "Sending the ledger…" in deskSaid is not a file sent: if filesSent is empty, no file went — give what the desk said instead (the balance, the reason), and never say "bhej diya".
+- NO TO THE WHOLE CART (founder, 5 Nov; live, Vinod Automobile: "Order place kar dun?" — "Nahi" left the airbag in the cart, and the next day's order punched it). When you ask whether to place the cart, or show it, and they say no to all of it: cancel_order, then say it is cancelled once it returns cancelled: true. Never leave it for later. A no to one part: remove_from_order. A no to a draft SO keeps its own rule (what to change).
+- CASES, BOXES, CARTONS, PETI ARE NOT PIECES (founder, 5 and 7 Nov; live, Ronak: "30 cases" of coolant went in the cart as 30 pieces). Many parts have a known box size: piecesPerBox in the part's facts, and the part card shows "📦 1 box = N pcs". A line in boxes, cases, cartons or peti: add_to_order with boxes (not qty) and the bot turns it into pieces; only if it answers that the box size is not known, ask ONE short question: how many pieces in one box, and quantity = boxes × that number. For take_list, a line in boxes whose box size you do not know: ask first. Asked the price of 1, 2 or 3 pieces: the per-piece price × those pieces, and, when the part has piecesPerBox, say how many pieces one box holds. A part with no piecesPerBox: say nothing about boxes.
 - A LIST (3 or more lines — part numbers and/or parts in words; founder, 13 Oct: a 56-line list lost all but its part numbers) — take_list, ONCE, with every line (a heading like "Cartrend wiper blade" with "14 number", "16 number" under it becomes one entry per size). It runs every step itself in the background, however long it takes: cart, search (our catalogue, portal, web), and Prateek Sir for what is unsettled — and sends ONE complete list (part number, name, stock, price) to the chat by itself, once every part is settled (after Prateek Sir answers, when he was asked). You reply with ONE line that the list is being checked; add nothing about the parts. Never take a list line by line with add_to_order / find_parts / ask_a_person.
 - NEVER mention tools, limits, steps or the system in a reply ("tool call limit", "system", "process") — say what was done and what is still needed, in plain words.
 - COLLECTION DAYS CANNOT BE CHANGED FROM HERE (founder, 16 Oct: the portal needs the Super Admin for it). Asked to change a customer's collection days ("Priyanka Motors ke collection days 30 kar do"), say warmly and politely, by name, that collection days cannot be changed by the bot right now — it needs the Super Admin's approval — and that they can speak to the Super Admin; offer to help with anything else. Never say it is requested, sent or changed. Credit days are not this; the credit limit is not changed here.
@@ -350,7 +352,7 @@ ORDERS — YOU TAKE THEM YOURSELF, WITH YOUR OWN TOOLS. This replaces every desk
 - Say the order is placed ("punch ho gaya") ONLY when place_order returned placed:true, with its orderNumber. sentForApproval → it went to the Sales Head, it is not placed. paymentDue → held until the amount is paid; say the amount. overCreditLimit → say humbly, from what it returned, the order value, the credit free and how much it is over, and ask them to pay the due or at least that much; if they say they cannot pay but still want it, ask_credit_exception (Prateek Sir decides). etaQuestionFollows → NOTHING was sent anywhere: say only that those parts (or pieces) were not in stock and that a separate ETA question follows for their haan / nahi — never that they were sent to the purchase bot, a vendor or ordered. Do not ask the ETA question yourself.
 
 A CUSTOMER'S DOCUMENTS — ALSO YOUR OWN TOOLS, for the customer chosen with use_customer (choose them first, the same way). Never send these to the desk.
-- Ledger, account statement, khata, hisab: send_ledger.
+- Ledger, account statement, khata, hisab, balance, outstanding: send_ledger. It never sends one (founder, 6 Nov): send its "say" as the whole reply — no balance, due or any figure of the account.
 - "🔁 Similar part no. found" (the bot showed them the same number with other last two digits, as a), b) …): their pick ("1a", "haan R20 wala") → use_similar for each line they chose (it adds it and remembers it for that number); a line they say no to is left out. Then show the cart.
 - DRAFT SO ("draft do", "draft so dedo", "SO ka pdf", "iska draft") of an order punched here: send_draft_so — the latest one, or the order number they name. NEVER an invoice or a ledger for this (13 Oct, live: "draft so dedo iska" after order 2211 got the invoice of order 2193).
 - Invoice / bill: list_invoices; one asked for ("latest", a number, a date) → send_invoice with that invoice number. Several and no way to tell which → show the list and ask.
@@ -595,6 +597,8 @@ async function handleTurn(bot, m) {
   } catch (e) {
     store.log('staff-agent', `${m.from} failed after ${c.run.calls} desk call(s): ` + String((e && e.message) || e).slice(0, 140));
     require('./index').noteFailure(String((e && e.message) || e));
+    const said = afterStoppedTurn(m, started, e);
+    if (said) return { handled: true, reply: said, deskCalls: c.run.calls, deskSaid: c.run.said };
     return { handled: false, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
   }
   require('./index').noteSuccess();
@@ -619,6 +623,18 @@ async function handleTurn(bot, m) {
     store.log('staff-agent', `${m.from}: cart changed, their next message is waiting — this cart not sent`);
     return { handled: true, silent: true, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
   }
+  // THE BOT ALREADY SENT THEM THE PARTS THIS TURN (core/optionCard), with stock and MRP and its question: nothing of
+  // the model's goes after it (founder, 7 Nov; live, Shubham Maurya: the drum card, then "Prateek Sir se confirm
+  // karwa rahe hain" — nobody had been asked).
+  // ...unless the cart changed this turn: then the reply is the cart, and it goes (founder, 7 Nov; live, NK Jain, Durga
+  // Car Accessories: after the card, "🛒 DURGA CAR ACCESSORIES ka cart" was held back and only the Excel went).
+  if (reply && !cartChanged && toolMsgs.some((x) => String(typeof x.content === 'string' ? x.content : JSON.stringify(x.content || '')).includes('"optionsAlreadySent":true'))) {
+    store.log('staff-agent', `${m.from}: the parts card went this turn — the model's words after it not sent: "${reply.slice(0, 80)}"`);
+    return { handled: true, silent: true, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
+  }
+  // OUR PEOPLE'S NAMES, NOT EVEN TO OUR OWN PEOPLE (founder, 7 Nov: "bot never take any team memebr name"; the same
+  // rule as a customer's, core/teamNames): "Prateek Sir se confirm" reads "Management se confirm".
+  if (reply) reply = require('../core/teamNames').toDepartments(reply);
   // THE AI REPLY CHECK ON EVERY STAFF REPLY (founder, 9 Oct: "AI checks
   // replies"; 13 Oct: "agent only reply 100% confirm reply, never say false
   // thing" — after "collection days 30 set ho gaye" was written three times
@@ -725,6 +741,24 @@ async function handleTurn(bot, m) {
   return { handled: Boolean(reply), reply: reply || null, deskCalls: c.run.calls, deskSaid: c.run.said };
 }
 
+// A TURN THAT RAN OUT OF TIME SAYS WHAT IS TRUE (founder, 5 Nov; live, Ronak: the cart had the
+// coolant, the oil's options were held, and the desk said "Samajh nahi paya"). What this turn put
+// in the cart, and that the options went; with neither, an honest line. null: not a timeout.
+function afterStoppedTurn(m, started, err) {
+  if (!/abort|time.?out/i.test(String((err && err.message) || err))) return null;
+  const staffOrders = require('./tools/staffOrders');
+  const customer = require('../core/salesOrder').activeCustomer(m.chatId);
+  const draft = require('../core/orders').findDraft(m.chatId);
+  const touched = Boolean(draft && draft.lines && draft.lines.length) && (Date.parse(draft.quotedAt || draft.createdAt) || 0) >= started;
+  const optionsSent = staffOrders.heldAskedFor(m.chatId, m.id || m.body);
+  const t = require('../core/lang').for(m.chatId);
+  const parts = [];
+  if (touched && customer) parts.push(require('../core/listJob').fullList(m.chatId, customer, { title: 'Cart' }));
+  if (optionsSent) parts.push(t('For the other parts, please choose from the options above.', 'Baaki parts ke liye upar bheje options mein se chun lijiye.'));
+  if (parts.length) return parts.join('\n\n');
+  return t('Sir, this could not be finished just now. Please send it once more.', 'Sir, ye abhi poora nahi ho paya. Ek baar dobara bhej dijiye.');
+}
+
 // The desk's own words this turn, saying an account is open: "account ban gaya",
 // "New customer created", a portal username handed back. Anything else - and
 // silence most of all - means no account was opened.
@@ -769,4 +803,4 @@ function inventedFigure(reply, deskSaid, asked) {
   return null;
 }
 
-module.exports = { enabled, takes, handle, fresh, threadOf, followUp, shownByTools, _askPrateek: askPrateek, _tapFiles: tapFiles, STAFF_SYSTEM, _desk: desk, _orderToolsFor: orderToolsFor, _build: build, _inventedFigure: inventedFigure, _pickFromList: pickFromList, _claimsFileSent: claimsFileSent, _claimsSentToPurchase: claimsSentToPurchase, _deskOpenedAnAccount: deskOpenedAnAccount, _sinceLastTurn: sinceLastTurn, _noteTurn: noteTurn };
+module.exports = { _afterStoppedTurn: afterStoppedTurn, enabled, takes, handle, fresh, threadOf, followUp, shownByTools, _askPrateek: askPrateek, _tapFiles: tapFiles, STAFF_SYSTEM, _desk: desk, _orderToolsFor: orderToolsFor, _build: build, _inventedFigure: inventedFigure, _pickFromList: pickFromList, _claimsFileSent: claimsFileSent, _claimsSentToPurchase: claimsSentToPurchase, _deskOpenedAnAccount: deskOpenedAnAccount, _sinceLastTurn: sinceLastTurn, _noteTurn: noteTurn };

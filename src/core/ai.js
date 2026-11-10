@@ -1084,7 +1084,10 @@ async function readShopPhoto(base64, mediaType) {
 // on it. -> { kind, amount, number, bank, date } or null.
 const PAYMENT_PHOTO_PROMPT =
   'This image should be proof of a payment to us: a cheque, a UPI or bank app screenshot, or a bank deposit / NEFT / RTGS slip. ' +
-  'Read it and return ONLY JSON: {"kind":"cheque"|"upi"|"bank"|"other","amount":number|null,"number":string|null,"bank":string|null,"date":"YYYY-MM-DD"|null}. ' +
+  // A QR CODE IS A REQUEST TO PAY, NOT A PAYMENT (founder, 7 Nov; live, Suresh Kumar's group: staff Amit
+  // posted our QR code and it went to the collection group as Suresh's UPI payment, PAY-35QV).
+  'A QR code to scan for paying (a UPI / Paytm / PhonePe / bank QR, a "scan to pay" card), with no payment done on it, is "qr", never "upi". ' +
+  'Read it and return ONLY JSON: {"kind":"cheque"|"upi"|"bank"|"qr"|"other","amount":number|null,"number":string|null,"bank":string|null,"date":"YYYY-MM-DD"|null}. ' +
   'amount: the amount paid in rupees — on a cheque the amount in figures, checked against the amount in words (if they disagree, the words). ' +
   'number: the cheque number, or the UTR / transaction / reference number. bank: the bank or app. ' +
   'Copy only what you can actually see; null for anything you cannot read. Never guess an amount.';
@@ -1119,7 +1122,7 @@ async function readPaymentPhoto(base64, mediaType) {
     const r = JSON.parse(json[0]);
     const amount = Number(String(r.amount == null ? '' : r.amount).replace(/[^\d.]/g, ''));
     const out = {
-      kind: ['cheque', 'upi', 'bank'].includes(String(r.kind)) ? String(r.kind) : 'other',
+      kind: ['cheque', 'upi', 'bank', 'qr'].includes(String(r.kind)) ? String(r.kind) : 'other',
       amount: amount > 0 ? Math.round(amount * 100) / 100 : null,
       number: String(r.number || '').trim().slice(0, 40) || null,
       bank: String(r.bank || '').trim().slice(0, 40) || null,

@@ -5,6 +5,7 @@
 // Hermetic: force SIMULATION + mock portal no matter what the real .env says.
 process.env.CUSTOMER_BOT_NUMBER = '';
 process.env.ENABLE_EXTRA_BOTS = 'false';
+process.env.FYI_NUMBERS = ''; // copies have their own test (scripts/test-fyi.js)
 process.env.CUSTOMER_TRANSPORT = 'linked'; // never the live Cloud API
 process.env.GREETING_NUDGE_SEC = '3'; // 75s live; the suite cannot wait that long
 process.env.CONFIRM_NUDGE_SEC = '5'; // 40s live
@@ -3394,8 +3395,8 @@ async function main() {
   check('...with how far each order has come', /allocate|allocated|dispatch|confirm/i.test(st24));
 
   const led24 = await say21(SALES24, 'Kalra Motors ka ledger');
-  check('the ledger shows the balance and PDC, not the limit', /76,932/.test(led24) && /56,385/.test(led24) && !/1,00,000|limit/i.test(led24));
-  check('...and the bills behind it', led24.indexOf('CT-DL-26-27/3202') >= 0 && /13,920/.test(led24));
+  check('a ledger asked for: one line, sorry, no figures (founder, 6 Nov)', /abhi ledger provide nahi kar sakte|can.t provide the ledger/.test(led24) && !/76,932|56,385|1,00,000|limit/i.test(led24), led24);
+  check('...and never the bills behind it', led24.indexOf('CT-DL-26-27/3202') < 0);
 
   const cn24 = await say21(SALES24, 'Kalra Motors ke credit note');
   check('credit notes are listed with what is left on them', cn24.indexOf('CN-CT-26-27/704') >= 0 && /1,047/.test(cn24));
@@ -3403,7 +3404,7 @@ async function main() {
   const amb24 = await say21(SALES24, 'Kalra ka ledger');
   check('two Kalras: it asks which one, the same way as for an order', /Kaunsa wala|Which one/i.test(amb24) && amb24.indexOf('1. Kalra') >= 0);
   const pick24 = await say21(SALES24, '1');
-  check('...and the answer follows the pick', /76,932/.test(pick24));
+  check('...and the answer follows the pick', /Kalra Motors ka ledger|ledger of Kalra Motors/.test(pick24) && !/76,932/.test(pick24));
   check('...the picker is closed afterwards', !salesOrder21.activeCustomer('sim-' + SALES24));
 
   odoo24.enabled = realOdoo24.enabled;
@@ -4426,17 +4427,17 @@ async function main() {
   };
   const list40 = await said40('Give me pending of anuj');
   check('"pending of anuj" lists the four', /Which one\?|Kaunsa wala\?/.test(list40) && /Anuj Kumar Ph-3/.test(list40));
-  check('"1." answers for the first', /^Anuj - /m.test(await said40('1.')));
+  check('"1." answers for the first', /abhi Anuj ka ledger|ledger of Anuj right/.test(await said40('1.')));
   const two40 = await said40('2');
-  check('"2" right after is the second customer on the same list', /^anuj - /m.test(two40));
+  check('"2" right after is the second customer on the same list', /abhi anuj ka ledger|ledger of anuj right/.test(two40));
   check('...and never a quantity of the part discussed earlier', qtyOf37('16510M65L10', C40) === 0 && !/16510M65L10 x2/.test(two40));
-  check('a swiped "3." is the third', /^ANUJ GOSAIN - /m.test(await said40('3.', { contextId: 'wamid.list40' })));
-  check('"Pending for anuj (Haryana)" - the list\'s own label - is that customer', /^anuj - /m.test(await said40('Pending for anuj (Haryana)')));
-  check('"Pending of Anuj Kumar Ph-3 (HARYANA, Haryana)" is that customer', /^Anuj Kumar Ph-3 - /m.test(await said40('Pending of Anuj Kumar Ph-3 (HARYANA, Haryana)')));
+  check('a swiped "3." is the third', /abhi ANUJ GOSAIN ka ledger|ledger of ANUJ GOSAIN right/.test(await said40('3.', { contextId: 'wamid.list40' })));
+  check('"Pending for anuj (Haryana)" - the list\'s own label - is that customer', /abhi anuj ka ledger|ledger of anuj right/.test(await said40('Pending for anuj (Haryana)')));
+  check('"Pending of Anuj Kumar Ph-3 (HARYANA, Haryana)" is that customer', /abhi Anuj Kumar Ph-3 ka ledger|ledger of Anuj Kumar Ph-3 right/.test(await said40('Pending of Anuj Kumar Ph-3 (HARYANA, Haryana)')));
   check('...and nothing went into a cart along the way', qtyOf37('16510M65L10', C40) === 0);
   sales33._resetDirectory();
   const fresh40 = await said40('Pending of Anuj Kumar Ph-3 (HARYANA, Haryana)');
-  check('with no list open, a name with a number and a place in brackets is still found', /^Anuj Kumar Ph-3 - /m.test(fresh40) && !/No customer called/.test(fresh40));
+  check('with no list open, a name with a number and a place in brackets is still found', /abhi Anuj Kumar Ph-3 ka ledger|ledger of Anuj Kumar Ph-3 right/.test(fresh40) && !/No customer called/.test(fresh40));
 
   // 13 Sep, live, admin chat 10:40-10:47 UTC (chats.jsonl):
   //   "26300-02752 40 pcs" -> "checking" and later "exact part number bhejiye";
@@ -4635,7 +4636,7 @@ async function main() {
   await said43(S43, '1.');
   await said43(S43, '16510M65L10 5');
   const re43 = await said43(S43, '3.', { contextId: list43 && list43.id });
-  check('a "3." swiped onto that older list picks the third customer on it', Boolean(list43) && /^ANUJ GOSAIN - /m.test(re43));
+  check('a "3." swiped onto that older list picks the third customer on it', Boolean(list43) && /abhi ANUJ GOSAIN ka ledger|ledger of ANUJ GOSAIN right/.test(re43));
 
   // "Kaunsi gaadi?" is answered by a car, not by "1." or a cancel.
   const clarify43 = require('../src/core/clarify');
@@ -7103,7 +7104,7 @@ async function main() {
               const pick77 = await say77('ledger');
               check('"ledger" with a "which one?" list open asks which one again - nobody\'s ledger is sent', /Which one|Kaunsa wala/i.test(pick77) && !/— ledger|Old Motors/.test(pick77), pick77);
               const picked77 = await say77('1');
-              check('...and the pick then gets that customer\'s ledger', /Kalra Motors - owes|Kalra Motors.*ledger/i.test(picked77) && !/Old Motors|Which one/i.test(picked77), picked77);
+              check('...and the pick then gets that customer\'s ledger', /Kalra Motors ka ledger|ledger of Kalra Motors/i.test(picked77) && !/Old Motors|Which one/i.test(picked77), picked77);
               cs77.slot('sales.session').delete(C77);
               cs77.slot('sales.session').delete(C77);
               cs77.slot('sales.lookedUp').delete(C77);
@@ -8741,7 +8742,7 @@ async function main() {
     r = await ask('sim-919000009352', ['GOAL-IN']);
     check('...no quantity said: in stock, no count, how many is asked, nothing in the cart', /Stock mein hai|In stock/.test(r.show) && !/pcs available|\(1\)/.test(r.show) && r.askQuantity === true && !r.compiled && !orders.findDraft('sim-919000009352'), r.show);
     r = await ask('sim-919000009353', ['GOAL-FEW'], [5]);
-    check('...short of what they need: how many now, and the rest', /2 of 5/.test(r.show) || /5 mein se 2/.test(r.show), r.show);
+    check('...more asked than there is: only what there is (founder, 5 Nov)', /2 pcs available/.test(r.show) && !/2 of 5|5 mein se 2/.test(r.show), r.show);
 
     const OUT = 'sim-919000009354';
     r = await ask(OUT, ['GOAL-OUT'], [2]);
@@ -8999,6 +9000,15 @@ async function main() {
       customer.resolveCreditNoteCustomer = async () => ({ customer: { name: 'Sai-Car Accessories', accountId: 4763, found: true } });
       const oneOf = await customer.findPayerForAgent('Sai car accessories', '919711539878');
       check('...the same account everywhere: it goes at once', oneOf.c && oneOf.c.accountId === 4763, JSON.stringify(oneOf));
+      // 7 Nov, live, Jaipur group: "Shiv govind motor" (8172, not Nirmal's) got five of Nirmal's own "Shiv …" customers.
+      am.load = () => ({ byAccount: { 11: { id: 11, name: 'Shiv Kripa Automobiles', agentPhone: '919588536736' }, 12: { id: 12, name: 'Shiv Sanitary & Tiles', agentPhone: '919588536736' } } });
+      customer.resolveCreditNoteCustomer = async () => ({ customer: { name: 'Shiv govind motor', accountId: 8172, found: true } });
+      const shiv = await customer.findPayerForAgent('Shiv govind motor', '919588536736');
+      check('the name as written, on the portal, is asked about — not their customers that only share "Shiv"', !shiv.c && shiv.options && shiv.options.length === 1 && shiv.options[0].accountId === 8172, JSON.stringify(shiv));
+      am.load = () => ({ byAccount: { 11: { id: 11, name: 'Shiv Govind Motors Works', agentPhone: '919588536736' } } });
+      const shiv2 = await customer.findPayerForAgent('Shiv govind motor', '919588536736');
+      check('...one of theirs has every word too: both, the portal\'s first', shiv2.options && shiv2.options.length === 2 && shiv2.options[0].accountId === 8172 && shiv2.options[1].accountId === 11, JSON.stringify(shiv2));
+      am.load = () => ({ byAccount: { 4763: row } });
       // Live, 2 Nov: #8227 R.S.M. BATTERY & INVERTOR, written differently, under another agent.
       {
         const rows = [
@@ -9297,7 +9307,10 @@ async function main() {
         await customer.handleMessage(pic93(STAFF93, 'jyoti-cheque'));
         check('a cheque photo there is read, and nobody is asked whose it is', filed93.length === 0 && !/kis customer ka/i.test(customer.transport.outbox.map((x) => x.text || '').join(' ')), customer.transport.outbox.map((x) => x.text).join(' | '));
         await customer.handleMessage(msg93(STAFF93, 'Jyoti Lubricants ( Moti Nagar)'));
-        check('...the name in the next message files it, once, for the collection group', filed93.length === 1 && /Jyoti Lubricants/.test(filed93[0].c.name) && !filed93[0].c.buyerId, JSON.stringify(filed93.map((f) => f.c)));
+        // Founder, 5 Nov: anywhere but a customer's own group or number the bot always asks, and it waits.
+        check('...the name in the next message is asked about, on the photo, and nothing goes', filed93.length === 0 && /kis customer ka|kya ye/i.test(customer.transport.outbox.map((x) => x.text || '').join(' ')), JSON.stringify(filed93.map((f) => f.c)));
+        await customer.handleMessage(msg93(STAFF93, 'Jyoti Lubricants ( Moti Nagar)'));
+        check('...their answer files it, once, for the collection group', filed93.length === 1 && /Jyoti Lubricants/.test(filed93[0].c.name) && !filed93[0].c.buyerId, JSON.stringify(filed93.map((f) => f.c)));
         const DIN93 = '919000009370';
         const res93 = require('../src/core/customers').resolve;
         require('../src/core/customers').resolve = async (p) => (String(p).includes('9000009370') ? { found: true, buyerId: 8456, name: 'Mohsin Quality Motors', phone: DIN93 } : res93(p));
@@ -9307,12 +9320,17 @@ async function main() {
           await customer.handleMessage(pic93(DIN93, 'someone-else-cheque'));
           check('...a sender whose number is also an account: the photo is not filed under that account', !filed93.some((f) => f.c.buyerId === 8456) && gc93.get(chatI) === null, JSON.stringify(filed93.map((f) => f.c)));
           await customer.handleMessage(msg93(DIN93, 'Delta Motors'));
-          // No words at all: it goes by itself, for the collection group to ask the agent.
+          await customer.handleMessage(msg93(DIN93, 'Delta Motors'));
+          // No words at all: it waits a moment for them, and then it is asked about.
+          customer.transport.outbox.length = 0;
           await customer.handleMessage(pic93(STAFF93, 'no-words-cheque'));
           const held93 = require('../src/core/groupPayment').get(require('../src/core/groupPayment').keyOf(chatI, STAFF93));
           check('a photo with no words waits a moment, nothing asked', Boolean(held93) && filed93.length === 2 && !/kis customer ka/i.test(customer.transport.outbox.map((x) => x.text || '').join(' ')));
-          await customer.flushGroupPayment(msg93(STAFF93, ''), async () => true);
-          check('...then goes anyway, marked to connect with the agent', filed93.length === 3 && filed93[2].opts.connectAgent === true && filed93[2].c.buyerId == null, JSON.stringify(filed93[2] && filed93[2].opts));
+          const asked93 = [];
+          await customer.flushGroupPayment(msg93(STAFF93, ''), async (t) => (asked93.push(t), true));
+          check('...then is asked about, and does not go', filed93.length === 2 && /kis customer ka/i.test(asked93.join(' ')), JSON.stringify(asked93));
+          await customer.handleMessage(msg93(STAFF93, 'Some Shop Nobody Knows'));
+          check('...their answer sends it, marked to connect with the agent', filed93.length === 3 && filed93[2].opts.connectAgent === true && filed93[2].c.buyerId == null, JSON.stringify(filed93[2] && filed93[2].opts));
           // What the collection group reads.
           const rd = require('../src/core/payments').screenshotText({ id: 'PAY-X', customer: 'Customer not named', claim: null, buyerId: null }, { sentBy: 'Ashok Kumar (+919217030422)', connectAgent: true });
           check('...the collection group reads the agent, their number, and to connect with them', /Sent by agent: \*Ashok Kumar \(\+919217030422\)\*/.test(rd) && /Agent wrote nothing/.test(rd) && /Customer: not named/.test(rd) && /connect with the agent/.test(rd), rd);
@@ -9902,7 +9920,7 @@ async function main() {
     }
   }
 
-  // Founder, 7 Oct: keep only the shop photo, cheque photo, payment screenshot
+  // Founder, 5 Nov: every file shows on the dashboard. Until then (7 Oct): only the shop photo, cheque photo, payment screenshot
   // and credit-note voice note — not ledgers, invoices, order lists, order voice notes.
   console.log('\n[110] only the kinds worth keeping are stored on disk');
   {
@@ -9914,12 +9932,12 @@ async function main() {
     const order = { id: 'wamid.k110a', from: '919811001100', chatId: 'sim-919811001100', mediaBase64: JPG, mediaMime: 'image/jpeg', mediaType: 'image', body: 'order list' };
     cl.incoming('customer', order);
     cl.outgoing('customer', '919811001100', '[file] ledger.pdf', 'file', 'wamid.k110b', { buffer: Buffer.from('%PDF-1.4'), mime: 'application/pdf' });
-    check('an order-list photo coming in and a ledger PDF going out are not stored', count() === before, String(count() - before));
+    check('an order-list photo coming in and a ledger PDF going out are stored', count() === before + 2, String(count() - before));
     const shop = { id: 'wamid.k110c', from: '919811001100', chatId: 'sim-919811001100', mediaBase64: JPG, mediaMime: 'image/jpeg', mediaType: 'image', body: '' };
     cl.incoming('customer', shop);
     cl.keepMedia(shop, 'shop photo');
     cl.keepMedia(shop, 'shop photo');
-    check('a shop photo is stored, once', count() === before + 1, String(count() - before));
+    check('a shop photo is stored, once', count() === before + 3, String(count() - before));
     const msgs = cl.messages('919811001100');
     const row = msgs.find((e) => e.id === 'wamid.k110c');
     check('...and shown on the message it came with, labelled', row && row.media && row.keptFor === 'shop photo' && !msgs.some((e) => e.keptFor && e.ref === 'wamid.k110c' && e !== row), JSON.stringify(row));
@@ -11655,6 +11673,16 @@ async function main() {
       check('several accounts: a list to choose from, none opened', f2.found === 2 && !f2.opened && /Inme se kaun sa|Which one/.test(f2.show || ''), JSON.stringify(f2).slice(0, 300));
       await call(byName('use_customer'), { accountId: 1361 });
       check('...what they pick from the list is learned', learned136 === 1);
+      // 7 Nov, live, Shubham Maurya: "P001034" searched as a customer six times; the portal had it as a part.
+      match136.find = async () => ({ top: [], exact: false });
+      const portal136 = require('../src/integrations/dealerPortal');
+      const searchWas136 = portal136.searchByName;
+      portal136.searchByName = async (q) => ({ total: 1, top: String(q).toUpperCase() === 'P001034' ? [{ partNo: 'P001034', name: 'Horn Set', available: 5 }] : [] });
+      const p136 = await call(byName('find_customer'), { name: 'P001034' });
+      check('a part number is not a customer: the agent is told it is a part, with no "which customer?"', p136.found === 0 && p136.isPartNumber === true && p136.part.partNo === 'P001034' && !p136.show && /PART NUMBER/.test(p136.next || ''), JSON.stringify(p136));
+      const n136 = await call(byName('find_customer'), { name: 'Zqxw' });
+      check('...a name the portal has no part for: "which customer?" as before', n136.found === 0 && !n136.isPartNumber && /samajh nahi aaya|could not tell/.test(n136.show || ''), JSON.stringify(n136));
+      portal136.searchByName = searchWas136;
       match136.find = findWas136;
       match136.remember = rememberWas136;
       await call(byName('find_customer'), { name: 'Tool Motors' });
@@ -11695,7 +11723,7 @@ async function main() {
 
       // Slice 2: the chosen customer's documents, by their own tools.
       const noLedger = await call(byName('send_ledger'), {});
-      check('send_ledger with no ledger to send says so — never "sent"', noLedger.sent === false && noLedger.why, JSON.stringify(noLedger));
+      check('send_ledger never sends one, and says it is not shared (founder, 6 Nov)', noLedger.sent === false && noLedger.notShared === true, JSON.stringify(noLedger));
       const ledWas136 = so136.sendLedgerPdf;
       let ledgerFor136 = null;
       so136.sendLedgerPdf = async (bot, m, row) => {
@@ -11704,7 +11732,7 @@ async function main() {
       };
       try {
         const led = await call(byName('send_ledger'), {});
-        check('send_ledger sends the chosen customer\'s ledger into the salesman\'s chat', led.sent === true && ledgerFor136 && ledgerFor136.chat === chat136 && ledgerFor136.account === 1361, JSON.stringify(ledgerFor136));
+        check('send_ledger sends no ledger, to anyone (founder, 6 Nov)', led.sent === false && led.notShared === true && !ledgerFor136, JSON.stringify([led, ledgerFor136]));
       } finally {
         so136.sendLedgerPdf = ledWas136;
       }
@@ -12236,6 +12264,32 @@ async function main() {
     check('...the bot finds that agent for the customer while the portal has none', ((await require('../src/core/customerAgent').agentFor(14406, 'Unmapped Shop')) || {}).phone === B.phone);
     check('...and it stands after the next read of the portal list', map144.fromRows([{ id: 14406, name: 'Unmapped Shop', group_name: null, address: 'Najafgarh 110043' }]).byAccount[14406].agent === B.name);
     check('...only one of the bot\'s own agents can be chosen', (await aa144.assign({ accountId: 14406, agentPhone: '919999999999' })).ok === false);
+    // 6 Nov, live, Ashish Motor: Agent column "bhupendra_sales", group "Agent Hajra- 9217030422" (Ashok's
+    // number); the card said Hajra and the SO went to Ashok. The Agent column comes first.
+    const login144 = (x) => x.name.split(/\s+/)[0].toLowerCase() + '_sales';
+    const m144 = map144.fromRows([
+      { id: 14407, name: 'Two Agents', group_name: g(A), achead2name: login144(B) },
+      { id: 14408, name: 'Login Nobody', group_name: g(A), achead2name: 'zzqx_sales' },
+    ]).byAccount;
+    check('the portal\'s Agent column, not its group, is the customer\'s agent', m144[14407].agentPhone === B.phone && m144[14407].agent === B.name, JSON.stringify(m144[14407]));
+    check('...a login nobody on our team has: the group, as before', m144[14408].agentPhone === A.phone, JSON.stringify(m144[14408]));
+    const portal144 = require('../src/integrations/dealerPortal');
+    const savedMap144 = portal144.agentMappingOf;
+    portal144.agentMappingOf = async (id) => ({ id, GroupName: g(A), Agent: login144(B), AgentDisplayName: login144(B).replace(/_sales$/, '') });
+    const ca144 = require('../src/core/customerAgent');
+    ca144._forget(14409);
+    check('...and the SO, the payment follow-ups and the rest go to that agent', ((await ca144.agentFor(14409, 'Two Agents')) || {}).phone === B.phone);
+    portal144.agentMappingOf = async (id) => ({ id, GroupName: g(A), Agent: 'zzqx_sales', AgentDisplayName: 'zzqx' });
+    ca144._forget(14410);
+    check('...with no such person on our team, the group\'s', ((await ca144.agentFor(14410, 'Login Nobody')) || {}).phone === A.phone);
+    portal144.agentMappingOf = savedMap144;
+    // 7 Nov, live, Jaipur group: the customer list has no Agent column; Shiv govind motor (8172) had no group,
+    // so the map gave nobody, while the portal's mapping says nirmal_sales.
+    const ac144 = require('../src/core/agentCustomers');
+    ac144._set({ at: Date.now(), total: 1, rows: [[14411, login144(B), '', login144(B), '', 'assigned_user_id']] });
+    const m144b = map144.fromRows([{ id: 14411, name: 'Shiv govind motor', group_name: null }]).byAccount;
+    check('...an account with no group: the Agent column from the portal\'s mapping', m144b[14411].agentPhone === B.phone && m144b[14411].agent === B.name, JSON.stringify(m144b[14411]));
+    ac144._set(null);
     require('fs').rmSync(require('path').join(config.dataDir, 'agent-map.json'), { force: true });
     map144._reset();
   }
@@ -13137,6 +13191,24 @@ async function main() {
       if (envG177 === undefined) delete process.env.WHAPI_GROUP_ID;
       else process.env.WHAPI_GROUP_ID = envG177;
     }
+    // 5 Nov, live, Tata Mahindra group: staff's next line just after the bot answered is read, not dropped.
+    {
+      const ai5n = require('../src/core/ai');
+      const conv5n = require('../src/core/conversation');
+      const g5n = '120363999000000178';
+      const asked5n = [];
+      ai5n._setModel(async (sys, user) => (asked5n.push(user), { forBot: false }));
+      const mk5n = (body) => ({ from: config.salesTeamNumbers[0], chatId: `wag-${g5n}@whapi`, chatName: 'Tata', isGroup: true, whapiGroup: g5n, profileName: 'Fixture', id: 'w5n-' + Math.random(), contextId: null, body, buttonId: null, hasMedia: false, mediaType: 'chat', mediaBase64: null });
+      try {
+        await customer.handleMessage(mk5n('thanks team'));
+        check('a staff note with no bot answer before it is not even read', asked5n.length === 0, String(asked5n.length));
+        conv5n.record(`wag-${g5n}@whapi`, 'us', 'Order karna hai to ye kis customer ke liye hai?');
+        await customer.handleMessage(mk5n('6 pcs'));
+        check("...staff's next line after a bot answer goes to the model to read", asked5n.length === 1 && /6 pcs/.test(asked5n[0]), String(asked5n.length));
+      } finally {
+        ai5n._setModel(null);
+      }
+    }
     const bub177 = require('../src/bots/customerBot')._bubbles('• *P001809* — Motul CNG\n\nYahi add kar dun cart mein, sir?');
     check('...(1:1 chats still get two bubbles; groups get the reply as one message)', bub177.length === 2);
   }
@@ -13294,6 +13366,48 @@ async function main() {
       for (const id of ['ORD-181A', 'ORD-181B']) { const i = store.orders().findIndex((o) => o.id === id); if (i >= 0) store.orders().splice(i, 1); }
     }
   }
+  // 5 Nov, live, Vinod Automobile: a plain no to the cart question empties the cart, in code.
+  console.log('\n[no] a no to the whole cart');
+  {
+    const cn = require('../src/core/cartNo');
+    const conv = require('../src/core/conversation');
+    const chat = 'sim-919000018900';
+    const mk = (body) => ({ from: '919000018900', chatId: chat, chatName: '', isGroup: false, profileName: 'Fixture', id: 'cn-' + Math.random(), contextId: null, body, buttonId: null, hasMedia: false, mediaType: 'chat', mediaBase64: null });
+    check('a plain no, in the ways it is written', ['Nahi', 'no', 'No, leave', 'nahi chahiye sir'.replace(' chahiye', ''), 'rehne do', 'cancel kar'.replace(' kar', ''), 'nhi ji'].every((x) => cn.isPlainNo(x)));
+    check('...and not what says more', ['nahi 2 pcs', 'no the second one', 'haan', 'do', 'ji', 'nahi ye 41800M67L02 do', 'leave the horn only'].every((x) => !cn.isPlainNo(x)));
+    const draft = orders.getOrCreateDraft(chat, null);
+    orders.addLines(draft, [{ item: 'CN1', partNo: 'CN1', qty: 1, available: 1, source: 'portal', price: 10 }]);
+    conv.record(chat, 'us', '• *CN1*\nOrder punch kar dun? (haan / nahi)');
+    customer.transport.outbox.length = 0;
+    await customer.handleMessage(mk('No, leave'));
+    check('a no just after the cart question empties the cart, and says so', draft.status === 'cancelled' && /Cart cancel kar diya/.test(customer.transport.outbox.map((x) => x.text).join(' ')), JSON.stringify([draft.status, customer.transport.outbox.map((x) => x.text)]).slice(0, 400));
+    const later = 'sim-919000018901';
+    const draft2 = orders.getOrCreateDraft(later, null);
+    orders.addLines(draft2, [{ item: 'CN2', partNo: 'CN2', qty: 1, available: 1, source: 'portal', price: 10 }]);
+    conv.record(later, 'us', 'Kuch aur chahiye?');
+    check('...not when the bot asked something else', cn.read(later, 'nahi') === null && draft2.status !== 'cancelled');
+    conv.record(later, 'us', 'Order place kar dun? (haan / nahi)');
+    require('../src/core/cartDraft')._seenForTest && 0;
+    check('...and a part-number answer is left to the model', cn.read(later, 'nahi 2 pcs') === null && draft2.status !== 'cancelled');
+    orders.cancel(draft2);
+    // 6 Nov, live, Bhupendra for Ashish Motor: "Nahi" to "Order repeat karna hai?" got "kya badalna hai?".
+    const rp = 'sim-919000018902';
+    const draft3 = orders.getOrCreateDraft(rp, null);
+    orders.addLines(draft3, [{ item: 'CN3', partNo: 'CN3', qty: 4, available: 4, source: 'portal', price: 10 }]);
+    require('../src/core/cartDraft').clear(rp);
+    conv.record(rp, 'us', '⚠️ *Ashish Motor* ka order pehle se hai:\n• *CN3* × 4 — order 3529, 6 Nov — Bhupendra ne lagaya\n\nOrder repeat karna hai? (haan / nahi)');
+    const said3 = cn.read(rp, 'Nahi');
+    check('a no to "Order repeat karna hai?" cancels the cart, not "kya badalna hai?"', draft3.status === 'cancelled' && /Cart cancel kar diya/.test(String(said3)) && !/badalna/.test(String(said3)), JSON.stringify([draft3.status, said3]));
+    const draft4 = orders.getOrCreateDraft(rp, null);
+    orders.addLines(draft4, [{ item: 'CN4', partNo: 'CN4', qty: 1, available: 1, source: 'portal', price: 10 }]);
+    conv.record(rp, 'us', '⚠️ Ye part aapne abhi haal mein order kiya hai:\n• *CN4* × 1 — order 3530, 6 Nov\n\nPhir se order karna hai? (haan / nahi)');
+    check('...the customer\'s own repeat question too', cn.read(rp, 'no') !== null && draft4.status === 'cancelled');
+    const draft5 = orders.getOrCreateDraft(rp, null);
+    orders.addLines(draft5, [{ item: 'CN5', partNo: 'CN5', qty: 1, available: 1, source: 'portal', price: 10 }]);
+    conv.record(rp, 'us', 'Order repeat karna hai? (haan / nahi)');
+    check('...but "nahi 2 pcs" is still left to the model', cn.read(rp, 'nahi 2 pcs') === null && draft5.status !== 'cancelled');
+    orders.cancel(draft5);
+  }
   // [180] One Maruti part under several numbers: all of them are answered (founder, 2 Nov).
   console.log('\n[180] the same part under other numbers');
   {
@@ -13316,7 +13430,7 @@ async function main() {
       const b180 = await fam.expand({ chatId: 'c180', asked: ['33400M68P20'], lines: [{ partNo: '33400M68P20', source: 'portal', available: 3 }], ctx: {} });
       check('...their pick, checked again, does not bring the question back', !b180.found && !b180.add.length);
       const c180 = await fam.expand({ chatId: 'c180b', asked: ['33400M68P22'], lines: [{ item: '33400M68P22', source: 'unidentified' }], ctx: {} });
-      check('a number the portal does not know gives its place to its family', c180.found && c180.replace.get(0) && /33400M68P2[01]/.test(c180.replace.get(0).item) && c180.add.length === 1, JSON.stringify([...c180.replace]));
+      check('a number the portal does not know keeps its place, with its family in stock beside it', c180.found && !c180.replace.size && c180.add.length === 2 && c180.instead[0].asked === '33400M68P22', JSON.stringify([...c180.replace]));
       avail180.resolve = async (ls) => ls.map((l) => ({ item: l.item, source: 'unidentified' }));
       const d180 = await fam.expand({ chatId: 'c180c', asked: ['33400M68P21'], lines: [{ partNo: '33400M68P21', source: 'portal' }], ctx: {} });
       check('a twin the portal does not know is not offered', !d180.found && !d180.add.length);
@@ -13406,7 +13520,8 @@ async function main() {
       const cfg185 = (body) => ({ configurable: { chatId: chat185, phone: '919000018500', bot: customer, message: { body, receivedAt: Date.now() } } });
       const a185 = JSON.parse(await add185.invoke({ items: [{ partNumber: 'SERVO185', qty: 8 }, { partNumber: 'CTWIPER24INCH', qty: 2 }], forThisCustomer: true }, cfg185('Ecstar 8pcs cartrend wiper 24inch 2pcs')));
       const cart185 = orders.findDraft(chat185);
-      check('add_to_order: the clear part goes in; the choice is shown in the same answer', cart185 && cart185.lines.length === 1 && /SERVO185/.test(a185.show) && /CTWIPER24INCH/.test(a185.show) && /CTWBSI26P-24INCH/.test(a185.show) && /Stock mein \(\d+\)|In stock \(\d+\)/.test(a185.show) && /1a/.test(a185.show) && a185.chooseFrom[0].qty === 2 && a185.chooseFrom[0].options[0].partNo === 'CTWBSI26P-24INCH', JSON.stringify(a185).slice(0, 500));
+      const said185 = (customer.transport.outbox || []).filter((x) => x.to === chat185 || x.chatId === chat185).map((x) => x.text || '').join(' | ') || (customer.transport.outbox || []).map((x) => x.text || '').join(' | ');
+      check('add_to_order: the clear part goes in; the bot sends the choice itself', cart185 && cart185.lines.length === 1 && /SERVO185/.test(a185.show) && a185.optionsAlreadySent === true && /CTWIPER24INCH/.test(said185) && /CTWBSI26P-24INCH/.test(said185) && /Stock mein \(\d+\)|In stock \(\d+\)/.test(said185) && /1a/.test(said185) && a185.chooseFrom[0].qty === 2 && a185.chooseFrom[0].options[0].partNo === 'CTWBSI26P-24INCH', JSON.stringify(a185).slice(0, 400) + ' SAID ' + said185.slice(-300));
       await new Promise((r) => setTimeout(r, 5));
       const b185 = JSON.parse(await add185.invoke({ items: [{ partNumber: 'CTWBSI26P-24INCH', qty: 2 }], forThisCustomer: true }, cfg185('1a')));
       check('...their pick then goes in', b185.addedToCart === true && orders.findDraft(chat185).lines.length === 2, JSON.stringify(b185).slice(0, 300));
@@ -13830,6 +13945,12 @@ async function main() {
     const said178 = () => customer.transport.outbox.map((x) => x.text || '').join(' | ');
     try {
       customer.transport.outbox.length = 0;
+      // 7 Nov, live, Suresh Kumar's group: staff Amit's QR code went as Suresh's payment (PAY-35QV).
+      kind178 = 'qr';
+      await customer.handleMessage(photo178('ph178qr', '', Buffer.from('a QR code to pay').toString('base64')));
+      check('a QR code to pay is not a payment: nothing to the collection group, nothing said', !filed178.length && customer.transport.outbox.length === 0, said178());
+      kind178 = 'upi';
+      customer.transport.outbox.length = 0;
       await customer.handleMessage(photo178('ph178a'));
       check('no word about whose it is: nobody is asked, it waits a moment for their words', !/kis customer ka/i.test(said178()) && customer.transport.outbox.length === 0 && !filed178.length, said178());
       await customer.handleMessage(photo178('ph178a2'));
@@ -13842,10 +13963,14 @@ async function main() {
       check('...and the words they wrote go with it', /Sharma Auto/.test(filed178[0].opts.caption) && /collection group ko bhej diya/.test(said178()), said178());
       customer.transport.outbox.length = 0;
       await customer.handleMessage(photo178('ph178b', 'Gupta Motors 178 payment 5000'));
-      check('the name in the caption: sent at once for that account, with no question', filed178.length === 3 && filed178[2].c.buyerId === 1783 && filed178[2].opts.fresh === true && !/Sahi customer hai/.test(said178()) && /Gupta Motors.*collection group ko bhej diya/.test(said178()) && /Due on portal: Rs 1,200/.test(said178()), said178());
+      check('the name in the caption: asked to confirm, on the photo, and nothing goes', filed178.length === 2 && /kya ye \*Gupta Motors/.test(said178()), said178());
+      await customer.handleMessage(mk178('haan'));
+      check('...their yes sends it, for that account', filed178.length === 3 && filed178[2].c.buyerId === 1783 && filed178[2].opts.fresh === true && !/Sahi customer hai/.test(said178()) && /Gupta Motors.*collection group ko bhej diya/.test(said178()) && /Due on portal: Rs 1,200/.test(said178()), said178());
       customer.transport.outbox.length = 0;
       await customer.handleMessage(photo178('ph178b2', 'Nobody Known 178 payment'));
-      check('...a name the portal does not know: the words go anyway', filed178.length === 4 && !filed178[3].c.buyerId && filed178[3].c.name === 'Nobody Known', said178());
+      check('...a name the portal does not know: asked whose, and nothing goes', filed178.length === 3 && /kis customer ka hai/i.test(said178()), said178());
+      await customer.handleMessage(mk178('Nobody Known'));
+      check('...a person saying so: the words go as they wrote them', filed178.length === 4 && !filed178[3].c.buyerId && filed178[3].c.name === 'Nobody Known', said178());
       customer.transport.outbox.length = 0;
       await customer.handleMessage(photo178('ph178b3', 'Gupta Motors 178 payment', Buffer.from('ph178b').toString('base64')));
       check('the same photo twice: sent once, and no reply', filed178.length === 4 && customer.transport.outbox.length === 0, said178());
@@ -13855,7 +13980,9 @@ async function main() {
       take178.set(chat178, true, { by: 'test' });
       customer.transport.outbox.length = 0;
       await customer.transport.injectIncoming(photo178('ph178t', 'Gupta Motors 178 payment'));
-      check('taken over: the payment is still sent, and answered on the photo', filed178.length === 5 && filed178[4].c.buyerId === 1783 && /collection group ko bhej diya/.test(said178()), said178());
+      check('taken over: the payment is still asked about, on the photo, and nothing goes', filed178.length === 4 && /kya ye \*Gupta Motors/.test(said178()), said178());
+      await customer.transport.injectIncoming(mk178('haan'));
+      check('...their yes goes through the takeover, and it is sent', filed178.length === 5 && filed178[4].c.buyerId === 1783 && /collection group ko bhej diya/.test(said178()), said178());
       check('...and it is not left for the handover', !(take178.view(chat178).pending || []).some((p) => /Gupta Motors/.test(p.text || '')), JSON.stringify(take178.view(chat178)).slice(0, 300));
       customer.transport.outbox.length = 0;
       await customer.transport.injectIncoming(mk178('Bot rate batao BP-1001'));

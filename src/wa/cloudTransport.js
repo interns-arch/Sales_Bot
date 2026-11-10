@@ -18,8 +18,11 @@ const pyTrace = require('./pyTrace');
 const { clean } = require('../core/safeText');
 // And a customer never reads our people's names: their department (core/teamNames).
 const forReader = (text, to) => require('../core/teamNames').forReader(text, to);
+// "Namaste" once a day to a chat, then the words as a person says them (core/greetOnce).
+const greetOnce = (text, to) => require('../core/greetOnce').once(text, to);
 
 const GRAPH = 'https://graph.facebook.com/v23.0';
+const FILE_RETRY_MS = 2000;
 
 // The parts of an inbound message that are not plain text, as Meta documents
 // them (developers.facebook.com, "messages webhook reference", read 24 Sep).
@@ -148,11 +151,25 @@ class CloudTransport {
     return data;
   }
 
+  // A FILE GOES AGAIN, ONCE, ON META'S GENERAL ERROR (founder, 5 Nov; live, 19:41: "(#131000) Something went wrong" on
+  // the SO of order 3485, so neither the agent nor the customer's group got it). Every other refusal means what it says.
+  async _postFile(body) {
+    const path = `${config.cloud.phoneNumberId}/messages`;
+    try {
+      return await this._post(path, body);
+    } catch (e) {
+      if (!/\(#131000\)/.test(String((e && e.message) || e))) throw e;
+      store.log(this.botKey, `file to ${body.to} failed on Meta's general error, trying once more`);
+      await new Promise((r) => setTimeout(r, FILE_RETRY_MS));
+      return this._post(path, body);
+    }
+  }
+
   // Returns the WhatsApp message id. The escalation flow needs it: the helper
   // answers by REPLYING to our question rather than typing "E7 <part>", and the
   // only thing tying that reply to the question is this id.
   async sendText(number, text) {
-    text = forReader(clean(text), number);
+    text = greetOnce(forReader(clean(text), number), number);
     // A SensiBot group chat (integrations/sensibot): posted there instead.
     // A Whapi group chat (integrations/whapi) — before SensiBot, which knows the same group ids.
     const wag = require('../integrations/whapi').groupOf(number);
@@ -198,7 +215,7 @@ class CloudTransport {
   // buttons; four to ten go as a list (one "Choose" button opening the rows).
   // choices: [{ id, title, description? }] — the id comes back as the body.
   async sendChoices(number, text, choices, { button = 'Choose' } = {}) {
-    text = forReader(clean(text), number);
+    text = greetOnce(forReader(clean(text), number), number);
     // A SensiBot group chat (integrations/sensibot): posted there instead.
     // A Whapi group chat (integrations/whapi) — before SensiBot, which knows the same group ids.
     const wag = require('../integrations/whapi').groupOf(number);
@@ -296,12 +313,12 @@ class CloudTransport {
     };
     let data;
     try {
-      data = await this._post(`${config.cloud.phoneNumberId}/messages`, replyTo ? { ...doc, context: { message_id: replyTo } } : doc);
+      data = await this._postFile(replyTo ? { ...doc, context: { message_id: replyTo } } : doc);
     } catch (e) {
       // Too old to quote, or gone: the file itself still goes.
       if (!replyTo) throw e;
       store.log(this.botKey, `file not sent as a reply, sent plain: ${String((e && e.message) || e).slice(0, 120)}`);
-      data = await this._post(`${config.cloud.phoneNumberId}/messages`, doc);
+      data = await this._postFile(doc);
     }
     store.log(this.botKey, `send -> ${to} [cloud]: 📄 ${filename} (${buffer.length} bytes)`);
     // The message id, as sendMedia gives (31 Oct, live: nothing came back, so
@@ -352,7 +369,7 @@ class CloudTransport {
 
     const payload = { messaging_product: 'whatsapp', to, type };
     payload[type] = { id: upData.id, ...(caption && type !== 'audio' ? { caption } : {}) };
-    const data = await this._post(`${config.cloud.phoneNumberId}/messages`, payload);
+    const data = await this._postFile(payload);
     store.log(this.botKey, `send -> ${to} [cloud]: ${type === 'audio' ? '🎤 voice' : '📷 photo'} (${buffer.length} bytes)`);
     return (data && data.messages && data.messages[0] && data.messages[0].id) || null;
   }
@@ -386,7 +403,7 @@ class CloudTransport {
 
   // chatId may be a 1:1 number or a group id — route accordingly.
   async sendToChat(chatId, text) {
-    text = forReader(clean(text), chatId);
+    text = greetOnce(forReader(clean(text), chatId), chatId);
     // A SensiBot group chat (integrations/sensibot): posted there instead.
     // A Whapi group chat (integrations/whapi) — before SensiBot, which knows the same group ids.
     const wag = require('../integrations/whapi').groupOf(chatId);

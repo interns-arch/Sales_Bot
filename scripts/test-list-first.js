@@ -107,6 +107,92 @@ const READ = [
   r = JSON.parse(await askPrateek.invoke({ items: [{ item: 'x wiper' }, { item: 'horn cartrend' }], toPrateek: true }, cfg('m8', 'x wiper\nhorn cartrend')));
   check('a part already known is named as NOT with Prateek Sir, and to be added', r.askedItems.join() === 'x wiper' && r.alreadyKnown[0].partNo === 'CTHNKAM889WP' && /NOT asked/.test(r.knownNote), r);
 
+  // ---- a customer's long list (5 Nov, live, AUTOPRTZ LLP)
+  {
+    const CUST = '917207711505@cloud';
+    const long15 = "FRONT BUMPER - 86511-CC000\nFRONT BUMPER BRACKET  R/H - 86551-CC000\nFRONT BUMPER BRACKET  L/H - 86552-CC000 \nFRONT LOWER BUMPER - 86512-CC000 \nFRONT BUMPER CLIDING R/H - 87712-CC000 \nFOG LAMP COVER R/H - 86562-CC010 \nHEAD LIGHT ASSEMBLY R/H - 92102-CC000 \nHEAD LIGHT BRACKET R/H - 92154-CC000\nBONNET ASSEMBLY - 66400-CC010 \nBONNET HINGS R/H - 66910-CC000\nBONNET HINGS L/H - 66920-CC000 \nFENDER R/H  - 66321-CC050 \nREAR DOOR R/H - 77004-CC110 \nREAR DOOR CLIDING R/H - 87732-CC020 \nREAR FENDER LINING R/H - 86822-CC000";
+    const wf = require('../src/agent/tools/workflows');
+    started.length = 0;
+    const cc = (id, body, extra = {}) => ({ configurable: { bot, chatId: CUST, phone: '917207711505', customer: { buyerId: 8612, name: 'AUTOPRTZ LLP', branchId: 23 }, message: { id, body, ...extra } } });
+    const { checkStockAndPrice } = require('../src/agent/tools/commerce');
+    let c1 = JSON.parse(await checkStockAndPrice.invoke({ partNumbers: ['X'], quantities: [1] }, cc('c1', long15)));
+    check("check_stock_and_price on a customer's long list does nothing and sends it to take_list", c1.useTakeList === true && !started.length, c1);
+    c1 = JSON.parse(await wf.takeList.invoke({ items: [] }, cc('c1', long15)));
+    check('take_list reads every number from the message, the words beside them left out', c1.started === true && started[0].list.length === 15 && started[0].list[0].text === '86511-CC000' && started[0].list[14].text === '86822-CC000' && started[0].list.every((x) => x.qty === 1), started[0]);
+    c1 = JSON.parse(await checkStockAndPrice.invoke({ partNumbers: ['X'], quantities: [1] }, cc('c1', long15)));
+    check('...a later call on that message touches nothing', c1.listStarted === true && started.length === 1, c1);
+    check('nine lines are not a long list for a customer', (await wf.customerListFirst(cc('c2', Array.from({ length: 9 }, (_, i) => `8651${i}-CC000`).join('\n')))) === null);
+    so.isSalesPerson = (p) => String(p) === '917303100510';
+    check('...nor is a list from our staff', (await wf.customerListFirst({ configurable: { ...cc('c3', long15).configurable, phone: '917303100510', customer: { buyerId: 1 } } })) === null);
+    check('...nor one with no account', (await wf.customerListFirst({ configurable: { ...cc('c4', long15).configurable, customer: null } })) === null);
+    check('...nor their answer to a question that came back', (await wf.customerListFirst(cc('c5', long15, { _followUp: true }))) === null);
+  }
+
+  // ---- 5 Nov, live, Ronak for Maa Motors
+  {
+    const CHAT2 = '919217030415@cloud';
+    so.isSalesPerson = () => true;
+    so.activeCustomer = () => ({ buyerId: 8043, name: 'Maa motors' });
+    const options = require('../src/core/partOptions');
+    const availabilityR = require('../src/core/availability');
+    const dealer = require('../src/integrations/dealerPortal');
+    const wasR = { resolve: availabilityR.resolve, search: dealer.searchByName };
+    let reads = 0;
+    availabilityR.resolve = async (lines) => (reads++, lines.map((l) => ({ partNo: l.item, item: l.item, name: 'Oil ' + l.item, available: 0, source: 'unavailable' })));
+    dealer.searchByName = async () => ({ top: [] });
+    const out = [];
+    const botR = { transport: { sendToChat: async (c, t) => (out.push(t), 'id') }, recordOutgoing: () => {} };
+    staffOrders._found.set(CHAT2, { chosen: true, at: Date.now(), rows: [] });
+    options.markChoice(CHAT2, 'Cartrend semi synthetic 5W30 3.5 ltr', [{ partNo: 'CTEO5W30SS3500ML' }, { partNo: 'CT5W30SS5L' }]);
+    const cfgR = { configurable: { bot: botR, chatId: CHAT2, phone: '919217030415', message: { id: 'r1', body: '30 cases coolant\n2 cases oil', receivedAt: Date.now() } } };
+    const before = cartCalls.length;
+    let h = JSON.parse(await staffOrders.addToOrder.invoke({ items: [{ partNumber: 'CTEO5W30SS3500ML', qty: 2 }, { partNumber: 'GOOD1', qty: 3 }] }, cfgR));
+    check('a held part: the bot sends the options itself', out.length === 1 && /CTEO5W30SS3500ML/.test(out[0]) && /CT5W30SS5L/.test(out[0]) && h.optionsAlreadySent === true, h);
+    check('...the part with no choice to make still goes in', cartCalls.length === before + 1 && cartCalls[before].items.map((i) => i.partNumber).join() === 'GOOD1', cartCalls[before]);
+    const r0 = reads;
+    h = JSON.parse(await staffOrders.addToOrder.invoke({ items: [{ partNumber: 'CTEO5W30SS3500ML', qty: 2 }] }, cfgR));
+    check('...trying again on that message sends nothing and reads nothing', out.length === 1 && reads === r0 && h.optionsAlreadySent === true && /do not call add_to_order/.test(h.note), h);
+    availabilityR.resolve = wasR.resolve;
+    dealer.searchByName = wasR.search;
+
+    const staff = require('../src/agent/staff');
+    const ordersR = require('../src/core/orders');
+    const wasDraft = ordersR.findDraft;
+    const started = Date.now() - 1000;
+    ordersR.findDraft = () => ({ id: 'ORD-1', chatId: CHAT2, lines: [{ partNo: 'GOOD1', item: 'GOOD1', qty: 3, available: 5 }], createdAt: new Date().toISOString() });
+    const late = new Error('The operation was aborted due to timeout');
+    const said = staff._afterStoppedTurn({ chatId: CHAT2, id: 'r1', body: 'x' }, started, late);
+    check('a turn that timed out shows the cart and points to the options', /GOOD1/.test(said) && /(upar|above)/.test(said) && !/Samajh nahi/.test(said), said);
+    ordersR.findDraft = () => null;
+    const blank = staff._afterStoppedTurn({ chatId: '919000000111@cloud', id: 'n', body: 'x' }, Date.now(), late);
+    check('...with nothing done, it says so and asks to send again', /(dobara|once more)/.test(blank) && !/abort|timeout/i.test(blank), blank);
+    check('...another failure goes on to the desk as before', staff._afterStoppedTurn({ chatId: CHAT2, id: 'r1' }, started, new Error('model down')) === null);
+    ordersR.findDraft = wasDraft;
+    so.activeCustomer = () => ({ buyerId: 3978, name: 'Panwar Motor' });
+
+    // The brand they named beats a web result
+    const availabilityW = require('../src/core/availability');
+    const wasW = { resolve: availabilityW.resolve, byName: availabilityW.byName };
+    availabilityW.resolve = async () => [{ partNo: 'GMUNZZCL010', name: 'Coolant| Green 1 Ltr | All Cars | All Variants', brand: 'GOMECHANIC', source: 'portal', available: 56 }];
+    const webText = 'GMUNZZCL010 confidence 95';
+    const huntW = require('../src/core/partHunt');
+    const internals = require('../src/agent/tools/web')._internals;
+    const wasScored = internals.scoredNumbers;
+    internals.scoredNumbers = () => [{ partNo: 'GMUNZZCL010', confidence: 95 }];
+    const named = await huntW._webRound('q', async () => webText, null, 'Cartrend green coolant 1 ltr');
+    check('a web result of another brand is not the part when they named Cartrends', named.confirmed.length === 0, named);
+    availabilityW.resolve = async () => [{ partNo: 'CTCOOLANTGREEN1L', name: 'COOLANT GREEN| CARTRENDS | NEW', source: 'portal', available: 0 }];
+    internals.scoredNumbers = () => [{ partNo: 'CTCOOLANTGREEN1L', confidence: 95 }];
+    const ours = await huntW._webRound('q', async () => webText, null, 'Cartrend green coolant 1 ltr');
+    check('...ours still is', ours.confirmed.length === 1, ours);
+    availabilityW.resolve = async () => [{ partNo: 'GMUNZZCL010', name: 'Coolant| Green 1 Ltr | All Cars', brand: 'GOMECHANIC', source: 'portal', available: 56 }];
+    internals.scoredNumbers = () => [{ partNo: 'GMUNZZCL010', confidence: 95 }];
+    const noBrand = await huntW._webRound('q', async () => webText, null, 'green coolant 1 ltr');
+    check('...and with no brand named, nothing changes', noBrand.confirmed.length === 1, noBrand);
+    internals.scoredNumbers = wasScored;
+    availabilityW.resolve = wasW.resolve;
+  }
+
   // ---- the search: what the portal really answered on 4 Nov
   const availability = require('../src/core/availability');
   const OIL = { partNo: '5W30 3.5LTR MOTUL', name: 'PERFOMAX 5W30 8000 3.5 LTR | KWID/TRIBER/DUSTER | #5W30 3.5LTR MOTUL', available: 0 };

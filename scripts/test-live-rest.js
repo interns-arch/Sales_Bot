@@ -453,6 +453,31 @@ async function main() {
     check('not again within 6 hours', (await go(noon + 60 * MIN)) === 0 && sentR.length === 1);
     check('again after 6 hours', (await go(noon + 361 * MIN)) === 1 && sentR.length === 2);
     check('not at night', (await go(Date.parse('2026-11-05T17:00:00Z'))) === 0);
+    {
+      // Founder, 5 Nov, live: staff talk reported as customers, and repeated in a busy group.
+      const was = state().pending;
+      const remindedWas = state().remindedAt;
+      const staffNo = '919000096777';
+      const isStaff = gc.isStaffNumber;
+      gc.isStaffNumber = (n) => String(n) === staffNo;
+      const staffMsg = (id, at) => ({ id, at, text: 'dekh lo', m: { from: staffNo } });
+      state().remindedAt = null;
+      state().pending = [staffMsg('S1', noon - 40 * MIN), staffMsg('S2', noon - 39 * MIN)];
+      const before = sentR.length;
+      check('only our own people talking: no reminder', (await go(noon)) === 0 && sentR.length === before);
+      state().pending = [staffMsg('S1', noon - 50 * MIN), { id: 'C1', at: noon - 40 * MIN, text: 'Door visor creta', m: { from: CUST } }, staffMsg('S2', noon - 39 * MIN)];
+      check('a customer among them: told, counting only the customer', (await go(noon)) === 1 && /: 1 message,/.test(sentR[sentR.length - 1][1]), sentR[sentR.length - 1]);
+      const told = sentR.length;
+      state().pending = [{ id: 'C2', at: noon + 60 * MIN, text: 'aur ye bhi', m: { from: CUST } }];
+      check('a busy group, the oldest message changed: not again within 6 hours', (await go(noon + 120 * MIN)) === 0 && sentR.length === told);
+      state().handled = { at: noon + 130 * MIN };
+      state().pending = [{ id: 'C3', at: noon + 135 * MIN, text: 'ek aur', m: { from: CUST } }];
+      check('a person answered, then a new wait: its own clock', (await go(noon + 170 * MIN)) === 1 && sentR.length === told + 1, sentR.length);
+      delete state().handled;
+      gc.isStaffNumber = isStaff;
+      state().pending = was;
+      state().remindedAt = remindedWas;
+    }
     const r1 = memRepo.create();
     await r1.insertMessage({ msg_key: 'ph', msg_id: 'PH', chat_key: 'g:120363000000000555', chat_type: 'group', dir: 'out', sender_kind: 'admin', kind: 'text', text: 'Ji sir', at: noon - 10 * MIN });
     state().remindedAt = null;

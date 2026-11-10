@@ -36,6 +36,8 @@ global.fetch = async (url, init) => {
     calls.push({ u, body });
     // The portal as it is now: no name, no answer.
     if (!body || !body.customer_name) return json({ detail: 'customer_name is required for order analysis' }, 422);
+    // The plain check has no account in it: the portal resolves the login's own, and only that name matches.
+    if (!/commercial-analyze/.test(u) && body.customer_name !== 'Fallback Account Pvt Ltd') return json({ detail: 'customer_name does not match the resolved customer' }, 409);
     const items = body.items || [];
     if (/commercial-analyze/.test(u)) return json(items.map((i) => ({ part_no: i.part_no, status: 'Available', mrp: 100, price: 90, requested_qty: i.quantity, shortfall: 0, allocations: [{ dealer_id: 23, qty: i.quantity, price: 90, mrp: 100 }] })));
     return json({ status: 'READY', can_push_order: true, blocking_errors: [], lines: items.map((i) => ({ part_no: i.part_no, requested_qty: i.quantity, shortfall: 0, allocations: [{ dealer_id: 23, qty: i.quantity }] })) });
@@ -62,8 +64,9 @@ async function main() {
   await portal.commercialAnalyze([line], { accountId: 9001, name: 'Kalra Motors' });
   check("a customer's own name", last().body.customer_name === 'Kalra Motors', last());
   check('...on the priced check', /commercial-analyze/.test(last().u) && last().body.account_id === 9001);
-  await portal.analyze([line], { name: 'Kalra Motors' });
-  check('...and on the plain check', last().body.customer_name === 'Kalra Motors' && !/commercial/.test(last().u), last());
+  const plain = await portal.analyze([line], { name: 'Kalra Motors', buyerId: 9001 });
+  check("the plain check: the login's own account, which the portal matches", last().body.customer_name === 'Fallback Account Pvt Ltd' && !/commercial/.test(last().u), last());
+  check('...and it answers, for a chosen customer too', plain[0].source !== 'unknown' && plain[0].available === 2, plain[0]);
   await portal.commercialAnalyze([line], { accountId: 3822 });
   check("no customer: the fallback account's own name", last().body.customer_name === 'Fallback Account Pvt Ltd', last());
   const readsBefore = accountReads;
@@ -74,6 +77,14 @@ async function main() {
   console.log('\n[2] What a person gets');
   const named = await availability.resolve([line], { accountId: 9001, buyerId: 9001, name: 'Kalra Motors' });
   check('a chosen customer: a real answer, not "checking"', named[0].source !== 'unknown' && named[0].available === 2, named[0]);
+  // The priced check timing out, as at 13:14 on 5 Nov: the plain check still answers.
+  const realCommercial = portal.commercialAnalyze;
+  portal.commercialAnalyze = async () => {
+    throw new Error('The operation was aborted due to timeout');
+  };
+  const slow = await availability.resolve([line], { accountId: 9001, buyerId: 9001, name: 'Kalra Motors' });
+  portal.commercialAnalyze = realCommercial;
+  check('the priced check times out: stock still comes back, not "checking"', slow[0].source !== 'unknown' && slow[0].available === 2, slow[0]);
   const noCustomer = await availability.resolve([line], null);
   check('a salesman with no customer: a real answer too', noCustomer[0].source !== 'unknown' && noCustomer[0].available === 2, noCustomer[0]);
   check("...never that account's own rate as theirs", !noCustomer[0].pricedForCustomer, noCustomer[0]);

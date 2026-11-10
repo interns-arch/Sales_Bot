@@ -532,10 +532,27 @@ function reports(events) {
 // Who placed an order, as recorded when it was asked for; the number's role
 // today only when nothing was recorded (7355374975 was a customer's number on
 // 25 Sep and is an agent's now).
+//
+// A LOSS ORDER WROTE ONLY A NAME, OR "bot" (founder, 5 Nov: Seema's Klik Autotech order, and 28 of 184 orders in
+// 30 days, showed "customer"). So: what was recorded as the sales team or the customer stands; else the agent
+// the order itself names; else the staff number it was punched from or came from; only then the customer.
 function placedByOf(o, log) {
   const req = (log || []).find((e) => e.event === 'requested');
-  const agent = req ? (/sales team/i.test(req.by || '') ? String(req.by).replace(/\s*\(sales team\)\s*$/, '') : null) : whoIs(phoneOf(o.chatId));
-  return agent ? (/^Admin /.test(agent) ? agent : agent + ' (agent)') : 'customer';
+  const by = String((req && req.by) || '').trim();
+  const label = (agent) => (/^Admin /.test(agent) ? agent : agent + ' (agent)');
+  if (/sales team/i.test(by)) return label(by.replace(/\s*\(sales team\)\s*$/, ''));
+  if (/^customer\b/i.test(by)) return 'customer';
+  const named = o.requestedBy || (by && !/^bot\b/i.test(by) ? by : null);
+  if (named) return label(named);
+  const staff = staffNameOf(o.punchedBy) || staffNameOf(phoneOf(o.chatId));
+  return staff ? label(staff) : 'customer';
+}
+// The name of one of our people by number, as whoIs says, or from the staff list. Null for anyone else.
+function staffNameOf(phone) {
+  const known = whoIs(phone);
+  if (known) return known;
+  const who = phone ? require('./staffDirectory').whoIsSync(phone) : null;
+  return who && who.staff ? who.name || 'Sales team ' + who.phone : null;
 }
 
 // LOSS BILLING (founder, 24 Oct: "which customer order goes for loss billing
@@ -980,4 +997,4 @@ function build(archived = []) {
   };
 }
 
-module.exports = { liveCached, build, buildLive };
+module.exports = { liveCached, build, buildLive, _placedByOf: placedByOf };

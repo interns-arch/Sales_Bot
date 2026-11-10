@@ -439,6 +439,14 @@ function defaultWebSearch() {
 // scoredNumbers). Only a number at or above config.parts.webMinConfidence
 // (90) is taken to the portal; the rest are leads for a person, never shown
 // to the customer as their part.
+const flat = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+const namesOurBrand = (asked) => ['cartrend', 'cartend'].some((b) => flat(asked).includes(b));
+const isOurBrand = (c) => {
+  const said = flat(c.brand);
+  if (said) return said.startsWith('cartrend');
+  return flat(c.name).includes('cartrend') || /^CT/i.test(String(c.partNo || ''));
+};
+
 async function webRound(query, webSearch, customer, asked = null) {
   const { stripFigures, scoredNumbers } = require('../agent/tools/web')._internals;
   const min = require('../config').parts.webMinConfidence;
@@ -465,6 +473,7 @@ async function webRound(query, webSearch, customer, asked = null) {
     lines = [];
   }
   const portalName = (l) => l.partName || l.name || (l._raw && (l._raw.part_name || l._raw.name)) || l.desc || null;
+  const portalBrand = (l) => l.brand || (l._raw && l._raw.brand) || null;
   const confirmed = lines
     .map((l, i) =>
       l && l.source !== 'unidentified' && l.source !== 'unknown'
@@ -472,6 +481,16 @@ async function webRound(query, webSearch, customer, asked = null) {
         : null,
     )
     .filter(Boolean)
+    // OUR OWN BRAND, WHEN THEY NAMED IT (founder, 5 Nov; live, Ronak: "Cartrend green coolant 1 ltr"
+    // became GoMechanic's GMUNZZCL010, while CTCOOLANTGREEN1L is on the portal). A number of
+    // another brand stays a lead, and the catalogue is asked next.
+    .filter((c, i) => {
+      if (!asked || !namesOurBrand(asked)) return true;
+      const line = lines.find((l) => l && (l.partNo || '') === c.partNo) || lines[i] || {};
+      const ours = isOurBrand({ ...c, brand: portalBrand(line) });
+      if (!ours) store.log('hunt', `web ${c.partNo}: not a Cartrends part, and "${String(asked).slice(0, 40)}" names Cartrends — kept as a lead`);
+      return ours;
+    })
     // THE SAME PART BY NAME (founder, 8 Oct: "if it find the same part with
     // name match and score 90+ then show"): for a part asked by name, the
     // portal's name for the web's number has to be that part — in the
@@ -659,6 +678,16 @@ async function huntOnce({ chatId, phrase, vehicle, customer, ours = ourSources, 
       candidates = kept;
       if (!kept.length) status = 'nothing';
       else if (status === 'found' && kept.length > 1 && !/taught/.test(String(kept[0].how || ''))) status = 'options';
+    }
+    // THE PACK SIZE THEY NAMED (founder, 6 Nov; live, Krishna Kumar: "Cartrends 5w30 3.5l" got ten oils from 1 L
+    // to 210 L): that size only, or, with none of it, the nearest smaller and bigger (core/packSize).
+    if ((status === 'options' || status === 'found') && candidates.length > 1) {
+      const sized = require('./packSize').bySize(asked, candidates);
+      if (sized.items.length !== candidates.length) {
+        store.log('hunt', `"${asked.slice(0, 40)}": ${candidates.length - sized.items.length} option(s) of another pack size dropped (${sized.exact ? 'that size kept' : 'nearest sizes kept'})`);
+        candidates = sized.items;
+        if (candidates.length === 1 && sized.exact) status = 'found';
+      }
     }
     // ANOTHER CAR, OR THE OTHER SIDE (Module 5, `parts` in CONVERSATION_LIVE). Off, it is only logged, to
     // be read before it goes live. A number they wrote, or a taught answer, is theirs.
@@ -889,4 +918,4 @@ function mayEscalate(chatId) {
   };
 }
 
-module.exports = { OPTIONS_MAX, _relatedOnPortal: relatedOnPortal, hunt, completeNumber, fragmentIn, note, last, optionsFor, mayEscalate, isNumberQuery, codeSizeOf, MAX_ROUNDS, BACKOFF_MS, _ourSources: ourSources, _REJECTED: REJECTED, _namesTheProduct: namesTheProduct, _carriesEveryWord: carriesEveryWord, _otherMaker: otherMaker };
+module.exports = { _webRound: webRound, OPTIONS_MAX, _relatedOnPortal: relatedOnPortal, hunt, completeNumber, fragmentIn, note, last, optionsFor, mayEscalate, isNumberQuery, codeSizeOf, MAX_ROUNDS, BACKOFF_MS, _ourSources: ourSources, _REJECTED: REJECTED, _namesTheProduct: namesTheProduct, _carriesEveryWord: carriesEveryWord, _otherMaker: otherMaker };

@@ -540,9 +540,13 @@ class CustomerBot {
     // pipeline/shadow watches beside the handler when AI_SHADOW=true, and
     // otherwise just calls it. It never changes what the handler returns.
     this.transport.onMessage((m) => require('../pipeline/shadow').around(this, m, () => this.handleMessage(m)));
-    // Payment photos waiting when the bot restarted go now (core/groupPayment).
-    const saved = setTimeout(() => this.sendSavedGroupPayments().catch(() => null), 30000);
+    // Payment photos waiting when the bot restarted (core/groupPayment): back in memory now, before any
+    // new message, and those nobody was asked about go shortly.
+    const waitingPayments = require('../core/groupPayment').loadSaved();
+    const saved = setTimeout(() => this.sendSavedGroupPayments(waitingPayments).catch(() => null), 30000);
     if (saved.unref) saved.unref();
+    const askedPayments = setInterval(() => this.tickGroupPayments().catch((e) => store.log(this.key, `payment reminder failed: ${String((e && e.message) || e).slice(0, 100)}`)), 60 * 1000);
+    if (askedPayments.unref) askedPayments.unref();
     // An approval WhatsApp would not deliver is reported (core/deliveryWatch).
     if (this.transport.onDeliveryFailed) this.transport.onDeliveryFailed((info) => deliveryWatch.onFailed(this, info));
     // CUSTOMER ENQUIRIES, followed to the end (core/enquiries): WhatsApp's
@@ -617,6 +621,7 @@ class CustomerBot {
           order.status = 'lossCreditHold';
           order.creditBlocked = { at: Date.now(), reasons: [], orderValue: null };
           store.save();
+          require('../core/fyi').creditBlocked(bot.transport, { orderId: order.id, customerName: order.portalCustomer && order.portalCustomer.name, buyerId: order.portalCustomer && order.portalCustomer.buyerId });
           if (order.chatId) await pq.say(bot, item, `${order.id}: loss billing request roka hai — ${String(lp.why || '').replace(/^credit control:\s*/, 'customer ka credit control: ')}. Ye clear hone ke baad order dobara confirm kijiye.`);
           return;
         }
@@ -810,6 +815,8 @@ Order place karun?`);
       for (const o of store.orders().filter((x) => x.status === 'lossQueued')) {
         if (!pq.list().some((x) => x.key === 'loss:' + o.id)) pq.add({ kind: 'lossSubmit', key: 'loss:' + o.id, chatId: o.chatId || null, label: o.id, data: { orderId: o.id } });
       }
+      // A punch the portal broke on: asked again once it works (core/punchAsk).
+      require('../core/punchAsk').register(pq);
       pq.start(this);
       // Dispatched and delivered, told to the customer by itself (core/orderUpdates).
       require('../core/orderUpdates').start(this);
@@ -951,7 +958,11 @@ Order place karun?`);
       const staffPhoto = await this.groupPaymentPhoto(m);
       if (staffPhoto === true) return true;
       const partPhoto = staffPhoto === 'part';
-      if (!partPhoto && this.isOperator(m) && !gc.get(m.chatId) && !listedGroup && !salesOrder.activeCustomer(m.chatId) && !gc.addressedToBot(words)) return quiet(`staff ${m.from} in a group with no customer, not calling the bot`, 'admin');
+      // Staff's next line just after the bot answered may be for it (founder, 5 Nov; live, Tata Mahindra
+      // group: a photo, then "6 pcs", got no reply). The model reads it below, as in any group.
+      const lastSaid = conversation.turns(m.chatId).slice(-1)[0];
+      const afterBot = Boolean(lastSaid && lastSaid.role === 'us' && Date.now() - (lastSaid.at || 0) < 10 * 60 * 1000);
+      if (!partPhoto && !afterBot && this.isOperator(m) && !gc.get(m.chatId) && !listedGroup && !salesOrder.activeCustomer(m.chatId) && !gc.addressedToBot(words)) return quiet(`staff ${m.from} in a group with no customer, not calling the bot`, 'admin');
       if (this.isOperator(m)) {
         const lastBot = [...conversation.turns(m.chatId)].reverse().find((x) => x.role === 'us');
         if (!partPhoto && !(await gc.forBot(words, lastBot && lastBot.text, require('../core/groupContext').recentLines(m.chatId, words).join(' | ')))) {
@@ -1155,6 +1166,24 @@ Order place karun?`);
     if (!viaAgent && (await this.answerEtaInquiry(m, reply, t))) return true;
     // Their no to an advance order on its way (a group's was read before the group's checks).
     if (!viaAgent && !m.isGroup && !this.isOperator(m) && !m.hasMedia && (await require('../core/advanceNo').read(this, m, m.body))) return true;
+
+    // THE PORTAL WORKS AGAIN, AND THEY WERE ASKED (core/punchAsk): "haan" punches that order, "nahi" keeps it. Read
+    // before a cart "no" and before an old draft SO's review, which would take the same words for their own question.
+    if (!viaAgent && !m.hasMedia) {
+      const pa = require('../core/punchAsk').waiting(m.chatId);
+      const said = pa ? require('../core/punchAsk').answerOf(m.body) : null;
+      if (said === 'yes') return this.punchAsked(m, pa.orderId, reply, t);
+      if (said === 'no') {
+        require('../core/punchAsk').done(m.chatId);
+        return reply(t(`Okay — ${pa.orderId} stays saved, not punched.`, `Theek hai — ${pa.orderId} save rahega, punch nahi kiya.`));
+      }
+    }
+
+    // A plain no to "Order punch kar dun?": the cart is emptied here, not left to the model (core/cartNo).
+    if (!viaAgent && !m.hasMedia) {
+      const emptied = require('../core/cartNo').read(m.chatId, m.body);
+      if (emptied) return reply(emptied);
+    }
 
     // A WRONG MRP (founder, 3 Oct): reported by a customer or our own sales
     // team, sent to the MRP team to check and fix, and closed by their
@@ -2842,6 +2871,18 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         // draft is what punches and confirms it.
         // ORDERED THIS RECENTLY? A customer is asked; our staff are told who (core/repeatOrder).
         const onCustomer = salesOrder.activeCustomer(m.chatId);
+        // A customer's own cart: what is already in a recent order is taken out, and they are told (core/repeatOrder).
+        if (!cartDraft.agreed(order) && !onCustomer && !this.isOperator(m)) {
+          const gone = await require('../core/repeatOrder').dropRepeats(order, m.chatId, t).catch(() => null);
+          if (gone) await reply(gone.text);
+          if (gone && gone.empty) {
+            order.status = 'cancelled';
+            order.cancelledWhy = 'every part already in a recent order';
+            store.save();
+            cartDraft.clear(m.chatId);
+            return true;
+          }
+        }
         if (!cartDraft.agreed(order) && (onCustomer || !this.isOperator(m))) {
           const again = await require('../core/repeatOrder').question(order, t, onCustomer ? { phone: m.from, customer: onCustomer } : null).catch(() => null);
           if (again) return reply(again);
@@ -4001,6 +4042,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     for (const r of creditNotes.recipients(req)) {
       if (await this.sendCreditNoteMsg(req, r.phone, creditNotes.requestText(req, r.role), true, req.hasVoice)) reached++;
     }
+    require('../core/fyi').copy(this.transport, 'Credit note request', creditNotes.requestText(req, 'accounts'), { except: creditNotes.recipients(req).map((r) => r.phone) });
     // The recording is kept only while somebody still has to be sent it.
     if (!(req.pendingMsgs || []).some((x) => x.withVoice)) req.voice = null;
     creditNotes.put(req);
@@ -4316,6 +4358,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     if (!rec.pendingTo.length) rec.photo = null;
     chq.put(rec);
     const names = cg ? 'the collection group' : Object.values(config.payments.accountants || {}).join(', ') || 'accounts';
+    require('../core/fyi').copy(this.transport, 'Cheque', text, { photo });
     store.log(this.key, `${rec.id}: cheque for ${customer.name} sent to ${names} (${sure} surely)`);
     return reply(
       t(
@@ -8072,6 +8115,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       approvalLog.record({ kind: 'payment', id: 'CREDIT-' + order.id, event: 'on credit', by: 'bot', customer: customer.name, detail: `due ${payments.money(due.due)}; order ${payments.money(room.orderValue)}; free ${payments.money(room.available)} of ${payments.money(room.limit)}; left ${payments.money(room.left)}`, amount: room.orderValue });
       return null;
     }
+    if (room) require('../core/fyi').creditBlocked(this.transport, { orderId: order.id, customerName: customer.name, buyerId: customer.buyerId, orderValue: room.orderValue });
     if (room) store.log(this.key, `${order.id}: held on credit — ${room.why}${room.why === 'limit' ? ' (order ' + payments.money(room.orderValue) + ', free ' + payments.money(room.available) + ' of ' + payments.money(room.limit) + ')' : room.why === 'credit days' ? ' (' + payments.money(room.overdue || 0) + ' overdue, ' + (room.overdueBills || 0) + ' bill(s))' : ''}`);
     const custChat = opts.customerPhone ? store.normPhone(opts.customerPhone) + '@cloud' : null;
     if (custChat) {
@@ -8324,11 +8368,19 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     };
     // Their 👍 on "kya ye ... ka hai?": as if they wrote haan. Any other reaction is not for here.
     if (m.reaction) {
-      const asked = gp.get(gp.keyOf(m.chatId, m.from));
+      let reactedKey = gp.keyOf(m.chatId, m.from);
+      let asked = gp.get(reactedKey);
+      if ((!asked || !asked.options) && staff) {
+        const theirs = gp.askedFor({ chatId: m.chatId, from: m.from, contextId: String(m.reaction.messageId) });
+        if (theirs && theirs.swipe) {
+          asked = theirs.h;
+          reactedKey = theirs.key;
+        }
+      }
       if (!asked || !asked.options || asked.options.length !== 1 || !(asked.ourIds || []).includes(String(m.reaction.messageId)) || !gp.isYesReaction(m.reaction.emoji)) return false;
       m._paymentHandled = true;
       store.log(this.key, `${m.chatId}: ${m.from} reacted ${m.reaction.emoji} on the question: ${asked.options[0].name}`);
-      await this.sendHeldGroupPayment(m, say, asked.options[0]);
+      await this.sendHeldGroupPayment(m, say, asked.options[0], reactedKey);
       return true;
     }
     const heard = () => conversation.record(m.chatId, staff ? 'admin' : 'customer', String(m.body || (m.hasMedia ? '[photo]' : '')), m.profileName || m.from);
@@ -8362,6 +8414,14 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       // screenshot or a bank slip. A caption saying "payment" is not enough —
       // the agent is told the photo is not one; any other photo gets nothing.
       const ocr = await ai.readPaymentPhoto(m.mediaBase64, m.mediaMime || 'image/jpeg').catch(() => null);
+      // A QR code to pay (founder, 7 Nov; Suresh Kumar's group, PAY-35QV): nothing was paid. From our staff,
+      // nothing is said; from a customer, the chat goes on as usual.
+      if (ocr && ocr.kind === 'qr') {
+        store.log(this.key, `${m.chatId}: photo from ${m.from} is a QR code to pay, not a payment — not sent`);
+        if (!staff) return false;
+        heard();
+        return true;
+      }
       if (!(ocr && ['cheque', 'upi', 'bank'].includes(ocr.kind))) {
         if (!saysPaid || !staff || own) return false;
         heard();
@@ -8401,19 +8461,42 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       this.armGroupPayment(m, say, gp.timing.wordsMs);
       return true;
     }
-    const held = gp.keyOf(m.chatId, m.from);
-    const h = gp.get(held);
-    if (!h || !gp.isAnswer(h, m, h.ourIds || [])) return staff ? this.groupCashNote(m, own, say, heard) : false;
+    let held = gp.keyOf(m.chatId, m.from);
+    let h = gp.get(held);
     const text = String(m.body || '').trim();
+    if (!h || !gp.isAnswer(h, m, h.ourIds || [])) {
+      // ASKED AND STILL WAITING (founder, 5 Nov): the sender later on, or any of our people.
+      const asked = h && h.options ? { key: held, h, swipe: false } : staff && !m.hasMedia ? gp.askedFor(m) : null;
+      const choice = asked && !m.hasMedia ? gp.pickOption(text, asked.h) : null;
+      if (choice) {
+        heard();
+        m._paymentHandled = true;
+        store.log(this.key, `${m.chatId}: ${m.from} confirmed the payment photo from ${asked.h.from}: ${choice.name}`);
+        return this.sendHeldGroupPayment(m, say, choice, asked.key);
+      }
+      if (!asked || !asked.swipe) return staff ? this.groupCashNote(m, own, say, heard) : false;
+      held = asked.key;
+      h = asked.h;
+    }
     // THEIR ANSWER TO "WHICH CUSTOMER?"
     if (h.options) {
       const n = /^\d{1,2}$/.test(text) ? h.options[Number(text) - 1] : null;
       const yes = h.options.length === 1 && gp.YES.test(text) ? h.options[0] : null;
       const no = gp.NO.test(text) && text.split(/\s+/).length <= 3;
+      // "Nahi": not this one, and still not sent. A cash note goes as they wrote it, as before.
+      if (no && !n && !yes && !h.cash) {
+        heard();
+        m._paymentHandled = true;
+        h.options = [];
+        h.askedAt = Date.now();
+        gp.persist();
+        await say(gp.askText(h.ocr), h.photoId);
+        return true;
+      }
       if (n || yes || no) {
         heard();
         m._paymentHandled = true;
-        return this.sendHeldGroupPayment(m, say, n || yes || null);
+        return this.sendHeldGroupPayment(m, say, n || yes || null, held);
       }
       if ((gp.YES.test(text)) && text.split(/\s+/).length <= 3) return false;
     }
@@ -8431,7 +8514,6 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       h.askedAt = Date.now();
       gp.persist();
       await say(gp.whyText(h), h.photoId);
-      if (h.options) this.armGroupPayment(m, say, gp.timing.confirmMs, true);
       return true;
     }
     heard();
@@ -8441,7 +8523,11 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       gp.drop(held);
       return true;
     }
-    await this.flushGroupPayment(m, say, text);
+    // Words that name no customer are no answer: the payment keeps waiting, and the message is read as any other.
+    if (!(await this.flushGroupPayment(m, say, text, held))) {
+      m._paymentHandled = false;
+      return false;
+    }
     return true;
   }
 
@@ -8532,24 +8618,36 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
   }
 
   // The photos waiting in this group go now, with these words or none.
-  async flushGroupPayment(m, say, words = '') {
+  async flushGroupPayment(m, say, words = '', key = require('../core/groupPayment').keyOf(m.chatId, m.from)) {
     const gp = require('../core/groupPayment');
-    const key = gp.keyOf(m.chatId, m.from);
     const h = gp.get(key);
     if (this._groupPayTimers) clearTimeout(this._groupPayTimers.get(key));
     if (!h) return false;
     const text = String(words || '').trim();
     const gcx = require('../core/groupCustomer');
     const agent = this.isOperator(m) || gcx.isInternal(m.chatId) || gcx.isStaffNumber(m.from);
-    const found = text && agent ? await this.findPayerForAgent(text, m.from) : null;
-    // Not clear: the agent confirms; it waits, and goes as written if they do not.
-    if (found && found.options) {
-      h.options = found.options;
+    const found = text && (agent || !h.cash) ? await this.findPayerForAgent(text, m.from) : null;
+    // A question already out and these words answer it: a person has said whose. Otherwise a photo is asked about,
+    // whatever its words say; only a cash note with a clear name goes as it is.
+    const answering = h.options !== undefined;
+    // ASKED, AND THESE WORDS NAME NO CUSTOMER (founder, 6 Nov: "why bot send to collection group without
+    // confirmation"; live, PAY-K5KU: Rs 2,000 cash for Choudhary Motors, two accounts by that name, and the agent's
+    // next line, "Plz send also tshirt/ Pan/ Pad/ Key Ring with this Order", went as the customer). With a list out,
+    // words that fit none of it are no answer: nothing goes, and the question stands (asked again after 30 minutes,
+    // the admins told after 3 hours). Asked only "whose?", with no list, a name they write goes as before.
+    if (answering && (h.options || []).length && !(found && (found.c || (found.options && found.options.length)))) {
+      store.log(this.key, `${m.chatId}: "${text.slice(0, 60)}" names no customer — the payment still waits for an answer`);
+      return false;
+    }
+    const options = found && found.options ? found.options : !answering && !h.cash ? (found && found.c ? await this.payerDetails([found.c]) : []) : null;
+    // Written down before the question goes: a restart in between must not send it.
+    if (options) {
+      h.options = options;
       h.words = text;
       h.askedAt = Date.now();
+      h.firstAskedAt = h.firstAskedAt || h.askedAt;
       gp.persist();
-      await say(gp.confirmText(h.ocr, found.options), h.photoId);
-      this.armGroupPayment(m, say, gp.timing.confirmMs, true);
+      await say(gp.questionFor(h), h.photoId);
       return true;
     }
     gp.drop(key);
@@ -8558,9 +8656,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
   }
 
   // What was waiting for their answer goes: for this customer, or as they wrote it.
-  async sendHeldGroupPayment(m, say, chosen = null) {
+  async sendHeldGroupPayment(m, say, chosen = null, key = require('../core/groupPayment').keyOf(m.chatId, m.from)) {
     const gp = require('../core/groupPayment');
-    const key = gp.keyOf(m.chatId, m.from);
     const h = gp.get(key);
     if (this._groupPayTimers) clearTimeout(this._groupPayTimers.get(key));
     if (!h) return false;
@@ -8570,22 +8667,90 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     return true;
   }
 
-  armGroupPayment(m, say, ms, asWritten = false) {
+  // A photo with no words yet: a moment for the words, then it goes. Nobody was asked about it.
+  armGroupPayment(m, say, ms) {
     const gp = require('../core/groupPayment');
     const key = gp.keyOf(m.chatId, m.from);
     this._groupPayTimers = this._groupPayTimers || new Map();
     clearTimeout(this._groupPayTimers.get(key));
-    const go = () => (asWritten ? this.sendHeldGroupPayment(m, say) : this.flushGroupPayment(m, say));
+    const go = () => this.flushGroupPayment(m, say);
     const later = setTimeout(() => go().catch((e) => store.log(this.key, `${m.chatId}: group payment not sent: ` + String((e && e.message) || e).slice(0, 100))), ms);
     if (later.unref) later.unref();
     this._groupPayTimers.set(key, later);
   }
 
-  // Waiting when the bot restarted: nothing is lost, it goes as written.
-  async sendSavedGroupPayments() {
+  // NOBODY HAS ANSWERED ABOUT A PAYMENT PHOTO (founder, 5 Nov). Asked again once, the admins told once, in
+  // working hours. Nothing here ever sends the photo: it waits for someone to say whose it is.
+  async tickGroupPayments(now = Date.now()) {
     const gp = require('../core/groupPayment');
-    for (const { key, h } of gp.takeSaved()) {
+    const hour = Number(new Date(now + 5.5 * 60 * 60 * 1000).toISOString().slice(11, 13));
+    if (hour < 9 || hour >= 21) return 0;
+    let n = 0;
+    for (const { key, h } of gp.allAsked()) {
       const chatId = key.split('~')[0];
+      const first = h.firstAskedAt || h.askedAt || h.at;
+      if (!h.askedAgain && now - (h.askedAt || first) >= gp.timing.askAgainMs) {
+        h.askedAgain = true;
+        h.askedAt = now;
+        gp.persist();
+        const whapi = require('../integrations/whapi');
+        const group = whapi.groupOf(chatId);
+        const text = `⏰ Ye payment abhi collection group ko nahi gayi — pehle confirm kijiye.\n\n${gp.questionFor(h)}`;
+        const id = await require('../core/takeover').asCollection(async () => {
+          if (group && h.photoId) whapi.replyTo(group, h.photoId);
+          return this.transport.sendToChat(chatId, text);
+        });
+        if (id) {
+          h.ourIds = [...(h.ourIds || []), String(id)].slice(-5);
+          gp.persist();
+        }
+        store.log(this.key, `${chatId}: payment photo from ${h.from} still not confirmed: asked again`);
+        n++;
+      }
+      if (!h.adminTold && now - first >= gp.timing.tellAdminsMs) {
+        h.adminTold = true;
+        gp.persist();
+        // The group's own name, as on WhatsApp (founder, 5 Nov: it said "group 94856").
+        const whapiNow = require('../integrations/whapi');
+        const groupNow = whapiNow.groupOf(chatId);
+        const name = (groupNow && (await whapiNow.groupName(groupNow).catch(() => ''))) || (require('../core/groupCustomer').get(chatId) || {}).name || 'WhatsApp group';
+        const line = gp.photoLine(h.ocr);
+        const text = `⚠️ Payment photo${line ? ' (' + line + ')' : ''} 3 ghante se confirm nahi hui, isliye collection group ko nahi gayi.\n${name} — bheji: ${this.chequeWho(h.from)}\nUs group mein customer confirm karwa dijiye.`;
+        for (const a of config.adminNumbers || []) {
+          try {
+            await escalation.ensureWindow(this.transport, a, 'Bot alert — details follow');
+            await this.transport.sendText(a, text);
+          } catch (e) {
+            store.log(this.key, `payment reminder to ${a} failed: ${String((e && e.message) || e).slice(0, 80)}`);
+          }
+        }
+        store.log(this.key, `${chatId}: payment photo from ${h.from} not confirmed in 3 hours: admins told`);
+        n++;
+      }
+    }
+    return n;
+  }
+
+  // Waiting when the bot restarted, not asked about yet: a photo is asked about now, and a cash note goes as
+  // written. What someone was asked about stays, and so does anything taken up since the restart.
+  async sendSavedGroupPayments(rows = []) {
+    const gp = require('../core/groupPayment');
+    for (const { key, h } of rows) {
+      if (gp.get(key) !== h || h.options) continue;
+      const chatId = key.split('~')[0];
+      if (!h.cash) {
+        const whapi = require('../integrations/whapi');
+        const group = whapi.groupOf(chatId);
+        const m = { chatId, from: h.from, whapiGroup: group, isGroup: true, id: h.photoId };
+        const say = async (text, photoId) => {
+          if (group && photoId) whapi.replyTo(group, photoId);
+          return this.transport.sendToChat(chatId, text);
+        };
+        store.log(this.key, `${chatId}: payment photo from ${h.from} was waiting at the restart — asked about`);
+        await require('../core/takeover').asCollection(() => this.flushGroupPayment(m, say, String(h.words || ''), key));
+        continue;
+      }
+      gp.drop(key);
       const m = { chatId, from: h.from, whapiGroup: require('../integrations/whapi').groupOf(chatId), isGroup: true, id: h.photoId };
       const say = async (text) => this.transport.sendToChat(chatId, text);
       store.log(this.key, `${chatId}: payment photo from ${h.from} was waiting at the restart — sent as written`);
@@ -8609,7 +8774,18 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       if (!others.length) return { c: row(mine.exact) };
       return { options: await this.payerDetails([row(mine.exact), ...others.map((o) => ({ ...o, found: true }))].slice(0, 5)) };
     }
-    if (mine.options.length) return { options: await this.payerDetails(mine.options.map(row)) };
+    // THE NAME AS THEY WROTE IT, ON THE PORTAL, BEFORE THEIR OWN CUSTOMERS THAT ONLY SHARE A WORD (founder, 7 Nov:
+    // "when nirmal send collection payment with name shiv govind motors ... why bot not show him about customer";
+    // live, Jaipur group: "Shiv govind motor" is account 8172 on the portal, not mapped to Nirmal, and he got
+    // five of his own "Shiv …" customers instead, none of them it). Asked about by itself, when none of theirs
+    // has every word; first in the list when some do.
+    if (mine.options.length) {
+      const said = String(words || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').split(' ').filter((w) => w.length >= 3);
+      const fitsAll = (x) => said.length && said.every((w) => String(x.name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').split(' ').some((n) => n.startsWith(w)));
+      const theirsToo = exact && mine.options.some((x) => Number(x.id) === Number(exact.accountId));
+      if (exact && !theirsToo && !mine.options.some(fitsAll)) return { options: await this.payerDetails([{ ...exact, found: true }]) };
+      return { options: await this.payerDetails([...(exact && !theirsToo ? [{ ...exact, found: true }] : []), ...mine.options.map(row)].slice(0, 5)) };
+    }
     if (exact) return { options: await this.payerDetails([{ ...exact, found: true }]) };
     if (r && r.options && r.options.length) return { options: await this.payerDetails(r.options.map((o) => ({ ...o, found: true }))) };
     // Nothing fits as written: close names on the portal, for the agent to choose.
@@ -8751,6 +8927,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         store.log(this.key, `${req.id}: could not reach accountant ${acc}: ${String((e && e.message) || e).slice(0, 80)}`);
       }
     }
+    require('../core/fyi').copy(this.transport, 'Payment', text, { photo: photos[0] });
     store.log(this.key, `${req.id}: payment screenshot from ${customer.name} (${m.from}) — sent to ${sent} accountant(s)${reminder ? ', after the reminder for ' + reminder.collectDate : ''}`);
     approvalLog.record({ kind: 'payment', id: req.id, event: 'claimed', by: by || 'customer (' + store.normPhone(m.from) + ')', customer: customer.name, detail: 'payment screenshot' + (req.claim ? ': ' + req.claim.slice(0, 100) : ''), amount: req.due });
     return { sent: sent > 0, req };
@@ -9311,6 +9488,24 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     );
   }
 
+  // Their "haan" after the portal came back (core/punchAsk): that order, as it was agreed.
+  async punchAsked(m, orderId, reply, t) {
+    require('../core/punchAsk').done(m.chatId);
+    const order = store.orders().find((o) => o.id === orderId);
+    if (!order || order.status !== 'draft') return reply(t(`${orderId} is no longer waiting to be punched.`, `${orderId} ab punch ke liye ruka nahi hai.`));
+    let who = m.from;
+    try {
+      who = require('../core/staffDirectory').whoIsSync(m.from).name || m.from;
+    } catch (_) {
+      /* the number will do */
+    }
+    store.log(this.key, `${m.from}: "haan" to punch ${order.id} after the portal came back — punching`);
+    // The draft SO it was agreed on is done with: a later "haan" is not for it.
+    require('../core/soReview').clear(m.chatId);
+    const words = await this.releaseHeldOrder(order, { by: who });
+    return reply(words ? `${order.id}: ${t(words.en, words.hi)}` : t(`${order.id} could not be placed just now — it is saved.`, `${order.id} abhi place nahi ho paya — save hai.`));
+  }
+
   async punchRecalled(m, orderId, reply, t) {
     recallPending.delete(m.chatId);
     const order = store.orders().find((o) => o.id === orderId);
@@ -9484,6 +9679,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
           orderValue: Math.round(total),
         };
         store.save();
+        require('../core/fyi').creditBlocked(this.transport, { orderId: order.id, customerName: pc.name, buyerId: pc.buyerId, orderValue: Math.round(total) });
         store.log(this.key, `${order.id}: credit control blocks it on the portal (${(order.creditBlocked.reasons || []).join(', ') || 'credit'}) — no loss approval asked; the agent is told`);
         return 0;
       }
@@ -9512,6 +9708,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         await escalation.ensureWindow(this.transport, p, 'Loss billing — details follow', order.id).catch(() => {});
         await this.transport.sendText(p, lossInfo).catch(() => null);
       }
+      require('../core/fyi').copy(this.transport, 'Loss billing', lossInfo);
       if (order.chatId) {
         const at = lang.for(order.chatId);
         const msg = at(
@@ -9568,6 +9765,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     order.approvalAskedAt = new Date().toISOString();
     store.save();
     const sent = await this.toApprovers(text, { ref: order.id, requesterChat: opts.by ? order.chatId : null }, loss ? Object.keys(lossBilling.approvers()) : null);
+    if (loss && sent) require('../core/fyi').copy(this.transport, 'Loss billing', text);
     if (!sent) {
       order.status = was;
       store.save();
@@ -9757,6 +9955,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       // blocked order confirmation" — a credit limit or overdue bills. That
       // is for the Sales Head to clear on the portal, so it is named as such.
       if (/credit control/i.test(full)) {
+        require('../core/fyi').creditBlocked(this.transport, { orderId: order.id, customerName: order.portalCustomer && order.portalCustomer.name, buyerId: order.portalCustomer && order.portalCustomer.buyerId });
         const cc = (full.match(/"credit_control":\s*(\{[\s\S]*?\})\s*\}/) || [])[1] || '';
         const reason = (cc.match(/"(?:reason|message)":\s*"([^"]+)"/) || [])[1] || '';
         return reply(

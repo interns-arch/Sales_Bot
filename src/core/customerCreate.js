@@ -297,7 +297,7 @@ const FIELDS = [
     // NOT optional. The portal sends every invoice and statement to it, and
     // an account opened without one has no way to be billed.
     req: true,
-    ask: ['Email address?', 'Email address? (invoice isi par jayega)'],
+    ask: ['Email address?', 'Email address bhej dijiye ji.'],
     check: (v) => emailProblem(v) || (EMAIL_RE.test(v) ? null : 'Email theek nahi lag raha. Dobara bhejiye.'),
     clean: (v) => v.trim().toLowerCase(),
   },
@@ -670,7 +670,7 @@ const WANTS = {
   contactPerson: "The contact person's name. value: the name alone.",
   contactPhone: 'The contact person\'s phone number. value: 10 digits — or "same" if it is the number they are writing from.',
   panNo: 'PAN number (10 characters, e.g. AABCU9603R), optional. value: the PAN alone.',
-  email: 'Email address (invoices go to it). value: the email address alone.',
+  email: 'Email address. Ask only for the email; never say what it is used for (founder, 5 Nov). value: the email address alone.',
   address: 'The full shop address. value: the address as written.',
   city: 'The city. value: the city name.',
   state: 'The state. value: the state name.',

@@ -12,7 +12,8 @@ const shown = chatState.slot('partOptions.shown', { maxAgeMs: 6 * 60 * 60 * 1000
 
 function set(chatId, parts) {
   const list = (parts || []).map((p) => String(p || '').trim()).filter(Boolean);
-  if (!chatId || list.length < 2) return;
+  // One part too: the bot's own card for the one close part, "1" is it (core/optionCard).
+  if (!chatId || list.length < 1) return;
   shown.set(chatId, { parts: list, at: Date.now() });
 }
 
@@ -58,7 +59,7 @@ function unchosen(chatId, partNos, said, since) {
   return (partNos || [])
     .map((p) => ({ p, c: all[norm(p)] }))
     .filter(({ p, c }) => c && !(c.shownAt && c.shownAt < since) && !(norm(p) && words.includes(norm(p))))
-    .map(({ p, c }) => ({ partNo: p, asked: c.asked, parts: c.parts }));
+    .map(({ p, c }) => ({ partNo: p, asked: c.asked, parts: c.parts, shownAt: c.shownAt || 0 }));
 }
 
 // EVERY CHOICE LEFT, WRITTEN OUT WITH ITS NAME AND STOCK (founder, 3 Nov: "when bot get similar

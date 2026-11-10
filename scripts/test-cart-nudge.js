@@ -73,10 +73,10 @@ async function main() {
     await nudge.tick(bot, DAY + 720 * MIN);
     check('at 12 hours (10 pm is past the hours: waits)', sends.length === 3, sends.length);
     await nudge.tick(bot, DAY + 24 * 60 * MIN);
-    check('...and goes at the next morning look', sends.length === 4, sends.length);
+    // The next day is the 9 am run's: the greeting and "Kal aapne … enquiry kiya tha" (founder, 7 Nov; core/morningFollowup).
+    check('...the next day is left to the morning greeting', sends.length === 3 && Boolean(nudge.get(G)), sends.length);
     await nudge.tick(bot, DAY + 25 * 60 * MIN);
-    check('after 12 hours, every 12 hours and no more often', sends.length === 4, sends.length);
-    check('a cart still being asked about does not run out', Date.parse(o.createdAt) === DAY + 24 * 60 * MIN && o.firstCreatedAt, o.createdAt);
+    check('...and not nudged on that day either', sends.length === 3, sends.length);
     await nudge.tick(bot, DAY + 8 * 24 * 60 * MIN);
     check('stops after 7 days, and the cart is untouched', nudge.get(G) === null && o.status === 'draft', nudge.get(G));
     nudge.drop(G);
@@ -162,7 +162,7 @@ async function main() {
     check('each part under its own', at('S1') < at('Thoda stock') && at('S2') < at('Thoda stock') && at('P1') > at('Thoda stock') && at('P1') < at('Stock mein nahi') && at('N1') > at('Stock mein nahi') && at('N2') > at('Stock mein nahi'), s);
     const many = [...lines, line('S3', 1, 1), line('S4', 1, 1)];
     s = partCard.sections(many, t, { unpriced: '—' });
-    check('more than 5: a line each, numbered through', /1\. \*S1\*/.test(s) && /7\. \*N2\*/.test(s) && at('Stock mein hai') >= 0, s);
+    check('more than 5: a line each, numbered through', /\*1\. S1\*/.test(s) && /\*7\. N2\*/.test(s) && at('Stock mein hai') >= 0, s);
     s = partCard.sections([line('S1', 1, 3), line('S2', 1, 3)], t);
     check('all one kind: no headings, as before', !/Stock mein hai\*|Thoda stock/.test(s) && /S1/.test(s), s);
     check('one part: as before', partCard.sections([line('S1', 1, 3)], t) === partCard.render([line('S1', 1, 3)], t));

@@ -26,6 +26,42 @@ const titleCase = (s) =>
     .toLowerCase()
     .replace(/\b[a-z]/g, (c) => c.toUpperCase());
 
+// OUR OWN NUMBER IS NOBODY'S (founder, 5 Nov: "why bot send so much template to bot number itself?"; live: the
+// portal gives agent Seema the bot's number on 122 accounts, WhatsApp refuses a message to itself, and Alok Auto's
+// "Pls call" reached no one). The agent is found by name on our own sales team; if not there, there is no number.
+function ourOwn(phone) {
+  const t = String(phone || '').replace(/\D/g, '').slice(-10);
+  const mine = Object.values(require('../config').bots || {}).map((b) => String((b && b.number) || '').replace(/\D/g, '').slice(-10));
+  return t.length === 10 && mine.includes(t);
+}
+function teamNumberOf(name) {
+  const want = String(name || '').trim().split(/\s+/)[0].toLowerCase();
+  if (!want) return null;
+  const staff = require('./staffDirectory');
+  for (const p of require('../config').salesTeamNumbers || []) {
+    const who = staff.whoIsSync(p);
+    if (who && who.name && String(who.name).trim().split(/\s+/)[0].toLowerCase() === want && !ourOwn(p)) return '91' + String(p).replace(/\D/g, '').slice(-10);
+  }
+  return null;
+}
+
+// THE AGENT COLUMN FIRST (founder, 6 Nov: "in dealer portal ashish motor has agent bhupendra but in chat it
+// show hajra and bot send so to agent ashok why?" — chose "Use the Agent column"). The portal's Agent is the
+// login on the account (achead2name, "bhupendra_sales"); its group, "Agent Hajra- 9217030422", is an older
+// label and its number was Ashok's. The login is matched by name on our own sales team; the group only when
+// there is no login, or the login is nobody on our team.
+// "bhupendra_sales" -> { agent: 'Bhupendra', agentPhone: his number on our sales team }, or null.
+function loginAgent(login) {
+  const raw = String(login || '').trim();
+  if (!raw || raw.toLowerCase() === 'null') return null;
+  const staff = require('./staffDirectory');
+  const name = (staff._nameFromUsername ? staff._nameFromUsername(raw) : null) || raw;
+  const phone = teamNumberOf(name);
+  if (!phone) return null;
+  const who = staff.whoIsSync(phone);
+  return { agent: (who && who.name) || titleCase(name.split(/\s+/)[0]), agentPhone: phone };
+}
+
 // "Agent Jagdish- 8700390286" -> { agent: 'Jagdish', agentPhone: '918700390286' }
 // "Agent Rahul Sinha- 8210045690" -> { agent: 'Rahul Sinha', … }
 // "Sundry Debtors", "B2B ACCOUNTS" -> no agent; the group is kept to say why.
@@ -35,7 +71,9 @@ function parseGroup(g) {
   const m = s.match(/^agent\s+(.+?)\s*[-–:]?\s*(\+?\d[\d\s]{8,15})\s*$/i) || s.match(/^agent\s+(.+)$/i);
   if (m) {
     const digits = String(m[2] || '').replace(/\D/g, '').slice(-10);
-    return { agent: titleCase(m[1].replace(/[-–:]+$/, '')), agentPhone: digits.length === 10 ? '91' + digits : null, group: s };
+    const agent = titleCase(m[1].replace(/[-–:]+$/, ''));
+    const agentPhone = digits.length === 10 ? '91' + digits : null;
+    return { agent, agentPhone: ourOwn(agentPhone) ? teamNumberOf(agent) : agentPhone, group: s };
   }
   return { agent: null, agentPhone: null, group: s };
 }
@@ -48,6 +86,10 @@ function fromRows(rows) {
   for (const r of rows || []) {
     if (!r || !r.id) continue;
     let g = parseGroup(r.group_name);
+    // The customer list has no Agent column: the portal's agent mapping has it (core/agentCustomers; 7 Nov,
+    // Jaipur group: Shiv govind motor, 8172, is Nirmal's there with no group, and his payment found nobody).
+    const byLogin = loginAgent(r.achead2name || r.Agent || loginOfAccount(r.id));
+    if (byLogin) g = { ...byLogin, group: g.group, fromLogin: true };
     // An agent set on the dashboard while the portal has none (core/agentAssign).
     if (!g.agent) {
       const pick = require('./agentAssign').chosen(r.id);
@@ -72,10 +114,30 @@ function fromRows(rows) {
   return loaded;
 }
 
+const loginOfAccount = (id) => {
+  try {
+    return require('./agentCustomers').loginOf(id);
+  } catch (_) {
+    return '';
+  }
+};
 function load() {
   if (loaded) return loaded;
   try {
     loaded = JSON.parse(fs.readFileSync(file(), 'utf8'));
+    // A map saved before this rule.
+    const seen = new Map();
+    const byLoginOf = (login) => {
+      if (!seen.has(login)) seen.set(login, loginAgent(login));
+      return seen.get(login);
+    };
+    for (const e of [...Object.values(loaded.byAccount || {}), ...Object.values(loaded.byPartner || {})]) {
+      if (e && ourOwn(e.agentPhone)) e.agentPhone = teamNumberOf(e.agent);
+      // The Agent column first (founder, 6 Nov), for a map saved without it.
+      const login = e && !e.fromLogin && !e.fromDashboard ? loginOfAccount(e.id) : '';
+      const bl = login ? byLoginOf(login) : null;
+      if (bl) Object.assign(e, bl, { fromLogin: true });
+    }
   } catch (_) {
     loaded = null;
   }
@@ -153,4 +215,4 @@ function isAgentNumber(phone) {
   return agentNumbers.set.has(t);
 }
 
-module.exports = { isAgentNumber, parseGroup, fromRows, ensure, load, forPartner, forAccount, listed, note, _reset: () => { loaded = null; } };
+module.exports = { ourOwn, isAgentNumber, parseGroup, loginAgent, fromRows, ensure, load, forPartner, forAccount, listed, note, _reset: () => { loaded = null; } };

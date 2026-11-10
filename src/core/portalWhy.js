@@ -11,6 +11,7 @@ const KNOWN = [
   [/No line is below the required/i, 'the portal sees no loss on the request, though the order shows one', 'portal ko request mein loss nahi dikh raha, jabki order mein dikh raha hai'],
   // Never "no vendor" (founder, 3 Nov: a vendor is not compulsory on the portal; its own
   // screen books the same part without choosing one).
+  [/MRP missing or invalid/i, 'a part has no MRP on the portal', 'portal par ek part ka MRP nahi hai'],
   [/No dealer allocations/i, 'the portal did not allocate these parts', 'portal ne in parts ka allocation nahi banaya'],
   [/LOSS_BILLING|Loss Billing/i, 'the price is below our cost (loss billing) — it needs the loss approval on the portal', 'rate hamari cost se kam hai (loss billing) — portal pe loss approval chahiye'],
   [/dealer mapping is ambiguous/i, "this customer's account is linked twice on the portal — the portal team has to fix the mapping", 'is customer ka account portal pe do baar juda hai — portal team ko mapping theek karni hogi'],

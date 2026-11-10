@@ -38,6 +38,8 @@ const STATUS_HELP =
 
 const checkStockAndPrice = tool(
   async ({ partNumbers, quantities }, config) => {
+    const asList = await require('./workflows').customerListFirst(config);
+    if (asList) return asList;
     const ctx = contextFrom(config);
     const wanted = (partNumbers || []).map((p) => String(p || '').trim()).filter(Boolean);
     if (!wanted.length) return JSON.stringify({ error: 'no part numbers were given' });
@@ -119,7 +121,9 @@ const checkStockAndPrice = tool(
     // (the hunt keeps its answer for everyone) and that line is noted.
     const searched = new Map();
     const hunt = require('../../core/partHunt');
-    const stuck = lines.map((l, i) => (l && l.source === 'unidentified' && hunt.isNumberQuery(wanted[i]) ? i : -1)).filter((i) => i >= 0);
+    const familyKey = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const haveInstead = new Set((family.instead || []).map((x) => familyKey(x.asked)));
+    const stuck = lines.map((l, i) => (l && l.source === 'unidentified' && hunt.isNumberQuery(wanted[i]) && !haveInstead.has(familyKey(wanted[i])) ? i : -1)).filter((i) => i >= 0);
     if (stuck.length) {
       let next = 0;
       const worker = async () => {
@@ -156,6 +160,14 @@ const checkStockAndPrice = tool(
     // name, MRP, discount, stock — mandatory; core/partCard). Only the parts
     // the portal knows; the rest are answered from their own facts.
     const shown = lines.map((l, i) => (l && l.source !== 'unidentified' && l.source !== 'unknown' ? { ...l, qty: qtyAt(i), qtyKnown: given(i) } : null)).filter(Boolean);
+    // NO NUMBER SAID: HOW MANY THERE ARE (founder, 5 Nov). The order check only answers for one piece.
+    if (shown.length <= 3) {
+      await Promise.all(shown.map(async (l) => {
+        if (l.qtyKnown || !(Number(l.available) > 0) || l.stockTotal != null) return;
+        const count = await require('../../core/partFamily').homeStock(l.partNo || l.item, ctx.customer);
+        if (count != null && count > 0) l.stockTotal = count;
+      }));
+    }
     const partCard = require('../../core/partCard');
     const c = (config && config.configurable) || {};
     if (shown.length > partCard.BLOCKS_UP_TO) partCard.sheetAfterReply(c.bot, ctx.chatId, shown, `${shown.length} parts`);
@@ -192,7 +204,10 @@ const checkStockAndPrice = tool(
     // THE PART AND ITS RELATED ONES, NONE THERE (founder, 4 Nov: "if customer ask for part exact part and
     // related part all are not avaialable then bot directly say not available sir don't show list of all
     // not available"). Not a list they wrote themselves, which they check line by line, and not our staff.
-    const typedIt = (l) => String((c.message && c.message.body) || '').toUpperCase().replace(/[^A-Z0-9]/g, '').includes(String(l.partNo || l.item || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
+    // ...or wrote a little earlier (founder, 5 Nov; live, AUTOPRTZ LLP's voice note, "the rate of the
+    // part numbers in this", was answered "not available" for the 12 numbers they had typed).
+    const theirWords = [c.message && c.message.body, ...require('../../core/conversation').turns(ctx.chatId).filter((x) => x.role === 'customer').slice(-6).map((x) => x.text)].join(' ').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const typedIt = (l) => theirWords.includes(String(l.partNo || l.item || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
     const noneThere = shown.length > 0 && !stocked.length && !before.some(offered.inStock) && shown.filter(typedIt).length < 2 && !require('../../core/groupCustomer').isStaffNumber(ctx.phone);
     if (noneThere) {
       const asks = shown.length === 1 && short.length === 1 && inq.openInline({ chatId: ctx.chatId, customer: ctx.customer, lines: shown, bot: c.bot, asker: inGroup ? store.normPhone(c.message.from) : null });
@@ -200,14 +215,20 @@ const checkStockAndPrice = tool(
       showText = asks
         ? t(`Not available right now, sir. It can be ordered in advance — about ${days} days. Shall I book it? (yes / no)`, `Abhi available nahi hai sir. Advance order ho sakta hai — lagbhag ${days} din mein aa jayega. Book kar dun? (haan / nahi)`)
         : t('Not available right now, sir.', 'Abhi available nahi hai sir.');
+      // The number they asked for, named (founder, 5 Nov).
+      const namedNo = shown.filter(typedIt).map((l) => `*${l.partNo || l.item}* – Not Available`);
+      if (namedNo.length) showText = namedNo.join('\n') + '\n' + showText;
       extra = { ...(asks ? { advanceAsked: true } : {}), noneThere: true, noneNote: 'Send "show" as the whole reply: add nothing, list no part numbers or options, and do not offer to look further. Their yes or no to a booking is handled by itself.' };
     } else if (insteadOf.length) {
       const said = [...new Set(insteadOf.map((x) => x.asked))].join(', ');
       showText = t(`You wrote *${said}*. We did not find that number; this is the closest:`, `Aapne *${said}* likha tha. Ye number nahi mila; sabse milta-julta ye hai:`) + '\n\n' + partCard.render(shown, t, { unpriced: '—' }) + '\n' + t('Is this the part you need? (yes / no)', 'Kya yahi part chahiye? (haan / nahi)');
       extra = { insteadAsked: true, insteadNote: 'The question is already in "show": send "show" as the whole reply. Nothing is in the cart. Their yes: check_stock_and_price on that number with their quantity. Their no: ask for the right number or a photo.' };
     } else if (family.found) {
-      // Which number first: no order or advance order question over parts they may not all want.
-      showText = partCard.render(shown, t, { unpriced: '—', numbered: true }) + '\n\n' + require('../../core/partFamily').TEXT.which(t);
+      // THE NUMBER THEY ASKED FOR, NOT THERE, AND THE SAME ITEM UNDER ANOTHER VENDOR CODE (founder, 5 Nov).
+      // No order or advance order question yet: it may not be the one they want.
+      const inBlock = new Set((family.instead || []).flatMap((x) => [x.asked, ...x.parts.map((l) => l.partNo)]).map(familyKey));
+      const others = shown.filter((l) => !inBlock.has(familyKey(l.partNo || l.item)));
+      showText = [others.length ? partCard.render(others, t, { unpriced: '—' }) : null, require('../../core/partFamily').insteadText(family.instead, t)].filter(Boolean).join('\n\n');
       extra = { askWhich: true, whichNote: 'The question is already in "show": send "show" as the whole reply. Their pick: check_stock_and_price on that number alone, then go on as usual. Never put more than one of these numbers in the cart.' };
     } else if (added.doubts.length) {
       extra = {

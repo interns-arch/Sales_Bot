@@ -1,0 +1,892 @@
+{
+"21349C3P00": {
+"name": "POWERTRON | 5W30 | SN (4X3 L)",
+"partNo": "21349C3P00",
+"pcs": 4
+},
+"21349C4P00": {
+"name": "POWERTRON 5W30 SN (4X3.5 L) | VEEDOL",
+"partNo": "21349C4P00",
+"pcs": 4
+},
+"21349X7P00": {
+"name": "POWERTRON 5W30 4.5L | VEEDOL",
+"partNo": "21349X7P00",
+"pcs": 4
+},
+"21358C6P00": {
+"name": "MAX SHIELD DEF (AUS32) (4X5 L)",
+"partNo": "21358C6P00",
+"pcs": 4
+},
+"21402H9P00": {
+"name": "TAKEOFF 4T ECO 10W 9OOML | VEEDOL",
+"partNo": "21402H9P00",
+"pcs": 20
+},
+"21403H9P00": {
+"name": "TAKEOFF 4T ECO 20W  900ML | VEEDOL",
+"partNo": "21403H9P00",
+"pcs": 20
+},
+"21403P9P00": {
+"name": "TAKEOFF 4T ECO 20W 1L | VEEDOL",
+"partNo": "21403P9P00",
+"pcs": 20
+},
+"21406C3P00": {
+"name": "Turbostar 20W50 (4X3 L) | Veedol | Passenger Car Motor Oils",
+"partNo": "21406C3P00",
+"pcs": 4
+},
+"21406C4P00": {
+"name": "Turbostar 20W50 (4X3.5 L) | Veedol | Passenger Car Motor Oils",
+"partNo": "21406C4P00",
+"pcs": 4
+},
+"21797C4P00": {
+"name": "SYNTHGLIDE 8BETA 0W20 3.5L | VEEDOL",
+"partNo": "21797C4P00",
+"pcs": 4
+},
+"21799C4P00": {
+"name": "SYNTHGLIDE 8DELTA 5W30 SQ GF-7A(4X3.5L) | VEEDOL",
+"partNo": "21799C4P00",
+"pcs": 4
+},
+"21938D5P00": {
+"name": "TAKEOFF 4T RE 15W50 | VEEDOL",
+"partNo": "21938D5P00",
+"pcs": 6
+},
+"21939H9P00": {
+"name": "TAKE-OFF 4T PRO 20W-40 SN/MA2(20X900 ML) | MCO",
+"partNo": "21939H9P00",
+"pcs": 20
+},
+"21939P9P00": {
+"name": "TAKE-OFF 4T PRO 20W-40 SN/MA2(20X1 L) | MCO",
+"partNo": "21939P9P00",
+"pcs": 20
+},
+"21940H9P00": {
+"name": "TAKE OFF 4T PRO 10W30 900ML | VEEDOL",
+"partNo": "21940H9P00",
+"pcs": 20
+},
+"21940P9P00": {
+"name": "TAKEOFF 4T PRO 10W 1L | VEEDOL",
+"partNo": "21940P9P00",
+"pcs": 20
+},
+"21941H8P00": {
+"name": "Scooter Engine Oil Take-off 4s Pro Scooter 10w30SN(20x0.8L)#21941H8P00",
+"partNo": "21941H8P00",
+"pcs": 20
+},
+"2194213P00": {
+"name": "TAKE OFF 4T PRO | 20W-50 |SN/MA2 (16X1.2 L)",
+"partNo": "2194213P00",
+"pcs": 16
+},
+"21943D5P00": {
+"name": "TAKE OFF 4T RE PRO | 15W50 | SN/MA2(6X2.5 L)",
+"partNo": "21943D5P00",
+"pcs": 6
+},
+"21946H2P00": {
+"name": "TAKEOFF 4S PREM SCOOTER 5W30SP 0.6L | VEEDOL",
+"partNo": "21946H2P00",
+"pcs": 10
+},
+"21951L3P00": {
+"name": "SWIFTPOWER 7APLHA 10W 50 #21951L3P00",
+"partNo": "21951L3P00",
+"pcs": 8
+},
+"21953L6P00": {
+"name": "SWIFT POWER 7GAMA | 20W50 | SP/MA2 (6X1.7L)",
+"partNo": "21953L6P00",
+"pcs": 6
+},
+"21954L3P00": {
+"name": "SWIFTPOWER 7DELTA 10W 40 | VEEDOL",
+"partNo": "21954L3P00",
+"pcs": 8
+},
+"21956L3P00": {
+"name": "SWIFTPOWER 7PI 10W 30 1L | VEEDOL",
+"partNo": "21956L3P00",
+"pcs": 8
+},
+"26102P1P00": {
+"name": "A P GREASE 3 (60X100 GMS) Pouch",
+"partNo": "26102P1P00",
+"pcs": 60
+},
+"5W3035LITRE": {
+"name": "Car Engine Oil|  | 5w30 3.5 Ltrs Pack  | All Variants",
+"partNo": "5w30 3.5 LITRE",
+"pcs": 4
+},
+"5W30MOTUL35L": {
+"name": "Car Engine Oil | 4100 Ecomile 5W30 3.5 Ltrs Pack  | All Cars  | All Variants",
+"partNo": "5W30 MOTUL 3.5L",
+"pcs": 4
+},
+"5W4035LTRMOTUL": {
+"name": "PERFOMAX | KWID/TRIBER/DUSTER | 5W40 8000 | 3.5 LTR",
+"partNo": "5W403.5LTR MOTUL",
+"pcs": 4
+},
+"61131B8P00": {
+"name": "GUNK M506 WINDSHIELD | VEEDOL",
+"partNo": "61131B8P00",
+"pcs": 100
+},
+"61147B7P00": {
+"name": "G M815NC THRL BDYINTK 12X100ML | VEEDOL",
+"partNo": "61147B7P00",
+"pcs": 12
+},
+"61154DUP00": {
+"name": "Gunk Petrol Additive (36 X 250 ml)T",
+"partNo": "61154DUP00",
+"pcs": 36
+},
+"61155DUP00": {
+"name": "GUNK ENGINE FLUSH (36x250 ML)T | VEEDOL",
+"partNo": "61155DUP00",
+"pcs": 36
+},
+"61157B9P00": {
+"name": "Gunk Veedol Petrol Additive (25x4x50ml)T",
+"partNo": "61157B9P00",
+"pcs": 100
+},
+"61158B9P00": {
+"name": "Gunk Veedol Oil Treatment (25x4x50 ml)T",
+"partNo": "61158B9P00",
+"pcs": 100
+},
+"61159B9P00": {
+"name": "Gunk Veedol Engine Flush (25x4x50 ml)T",
+"partNo": "61159B9P00",
+"pcs": 100
+},
+"77LUB2702": {
+"name": "Bike Engine Oil| Xmile 20w40 Sn 1Ltr Pack | All Bikes | All Variants",
+"partNo": "77LUB2702",
+"pcs": 20
+},
+"77LUB27701": {
+"name": "Bike Engine Oil | 20w40 BikePro Plus Sn 900 Ml | All Bikes | All Variants",
+"partNo": "77lub27701",
+"pcs": 20
+},
+"77LUB27705": {
+"name": "Scooter Engine Oil| 10w30 0.8 Ltrs Pack Xmile | All Scooters | All Variants",
+"partNo": "77lub27705",
+"pcs": 20
+},
+"77LUB27741": {
+"name": "Bike Engine Oil | 20w40 Bikepro Plus 4t 1Ltr Pack | All Bikes | All Variants",
+"partNo": "77LUB27741",
+"pcs": 20
+},
+"77LUB27742": {
+"name": "Bike Engine Oil | 0.9 Ltrs Pack | All Bikes | All Variants",
+"partNo": "77LUB27742",
+"pcs": 20
+},
+"77LUB27745": {
+"name": "Bike Engine Oil | 0.8 Ltrs Pack  | All Bikes | All Variants",
+"partNo": "77LUB27745",
+"pcs": 20
+},
+"77LUB67709": {
+"name": "Car Gear Oil| 80w90 2.5 Ltrs Pack  | All Cars  | All Variants",
+"partNo": "77LUB67709",
+"pcs": 6
+},
+"77LUB87702": {
+"name": "Coolant| Green | All Cars | All Variants",
+"partNo": "77LUB87702",
+"pcs": 20
+},
+"8000PERFOMAX0W20": {
+"name": "PERFOMAX 0W20 8000 | KWID/TRIBER/DUSTER",
+"partNo": "8000 Perfomax 0W20",
+"pcs": 4
+},
+"8906105000223": {
+"name": "MAGSOL THROTTLE PLATE AND INTAKE CLEANER | SCORPIO/XUV700/THAR/BOLERO | WITH 100ML",
+"partNo": "8906105000223",
+"pcs": 12
+},
+"8906105000230": {
+"name": "MAGSOL THROTTLE BODY CLEANER | SCORPIO/XUV700/THAR/BOLERO",
+"partNo": "8906105000230",
+"pcs": 12
+},
+"8906105000261": {
+"name": "CHAIN CLEANER | SWIFT/DZIRE/BALENO/ERTIGA | 100ML",
+"partNo": "8906105000261",
+"pcs": 12
+},
+"8906105000285": {
+"name": "MAGSOL ADHESIVE CHAIN LUBRICANT | SCORPIO/XUV700/THAR/BOLERO",
+"partNo": "8906105000285",
+"pcs": 96
+},
+"8906105000292": {
+"name": "ADHESIVE CHAIN LUBRICANT SPRAY | SWIFT/DZIRE/BALENO/ERTIGA | 500ML",
+"partNo": "8906105000292",
+"pcs": 6
+},
+"8906105000308": {
+"name": "MAGSOL AC DISINFECTANT SPRAY | SCORPIO/XUV700/THAR/BOLERO",
+"partNo": "8906105000308",
+"pcs": 96
+},
+"8906105000407": {
+"name": "ENGINE OIL FLUSH | SWIFT/DZIRE/BALENO/ERTIGA | 50ML",
+"partNo": "8906105000407",
+"pcs": 96
+},
+"8906105000414": {
+"name": "ENGINE OIL ADDITIVE | SWIFT/DZIRE/BALENO/ERTIGA | 50ML",
+"partNo": "8906105000414",
+"pcs": 96
+},
+"8906105000452": {
+"name": "MAGSOL BATTERY GREASE | SCORPIO/XUV700/THAR/BOLERO | WITH 5 GMS TUBE",
+"partNo": "8906105000452",
+"pcs": 100
+},
+"8906105000582": {
+"name": "FOUR WHEEL DIESEL AND PETROL FUEL TREATMENT | SWIFT/DZIRE/BALENO/ERTIGA| 150 ML",
+"partNo": "8906105000582",
+"pcs": 96
+},
+"8906105000599": {
+"name": "MAGSOL 4W RADIATOR FLUSH | SCORPIO/XUV700/THAR/BOLERO | WITH 250ML TIN PACK",
+"partNo": "8906105000599",
+"pcs": 48
+},
+"8906105000780": {
+"name": "RAT REPELLENT | FORTUNER/INNOVA/ETIOS/YARIS | 100ML",
+"partNo": "8906105000780",
+"pcs": 96
+},
+"8906105000797": {
+"name": "ADHESIVE CHAIN LUBRICANT SPRAY | SWIFT/DZIRE/BALENO/ERTIGA | 150ML",
+"partNo": "8906105000797",
+"pcs": 96
+},
+"8906105000841": {
+"name": "MAGSOL RUST OFF | SCORPIO/XUV700/THAR/BOLERO | WITH 50ML AEROSOL PACK",
+"partNo": "8906105000841",
+"pcs": 25
+},
+"8906105001046": {
+"name": "MAGSOL RAT REPELLENT | SCORPIO/XUV700/THAR/BOLERO | WITH 200ML AEROSOL PACK",
+"partNo": "8906105001046",
+"pcs": 48
+},
+"8906105002210": {
+"name": "MAGSOL NEW INSTA POLISH | SCORPIO/XUV700/THAR/BOLERO",
+"partNo": "8906105002210",
+"pcs": 120
+},
+"8906105002258": {
+"name": "MAGSOL SPRAY N SHINE | SCORPIO/XUV700/THAR/BOLERO | WITH 100 ML",
+"partNo": "8906105002258",
+"pcs": 96
+},
+"8906105002319": {
+"name": "ELECTRIC CONTACT CLEANER | SWIFT/DZIRE/BALENO/ERTIGA | 150ML",
+"partNo": "8906105002319",
+"pcs": 48
+},
+"8906105002432": {
+"name": "CALIPER GREASE POUCH | SWIFT/DZIRE/BALENO/ERTIGA | 2.50GM",
+"partNo": "8906105002432",
+"pcs": 1000
+},
+"8906105002647": {
+"name": "HEADLIGHT RESTORER | SWIFT/BALENO/ALTO/WAGONR | PREMIUM 50GM",
+"partNo": "8906105002647",
+"pcs": 96
+},
+"8906105002746": {
+"name": "DIESEL PARTICULATE FILTER (DPF) CLEANER | SWIFT/DZIRE/ERTIGA | PREMIUM 300 ML",
+"partNo": "8906105002746",
+"pcs": 24
+},
+"8906105002784": {
+"name": "MAGSOL VINYL AND LEATHER POLISH | SCORPIO/XUV700/THAR/BOLERO | WITH 130GM",
+"partNo": "8906105002784",
+"pcs": 50
+},
+"8906105003439": {
+"name": "MAGSOL HEADLIGHT RESTORER PREMIUM | SCORPIO/XUV700/THAR/BOLERO | WITH 20 GMS",
+"partNo": "8906105003439",
+"pcs": 25
+},
+"AUTOCOOLMOTUL1LTR": {
+"name": "COOLANT PREMIUM 1 LTR | PUNCH/ALTROZ/SAFARI/HARRIER",
+"partNo": "AUTO COOL MOTUL1 LTR",
+"pcs": 20
+},
+"CT001BLUE": {
+"name": "Coolant | Blue 1 Ltr | All Cars | All Variants",
+"partNo": "CT001 BLUE",
+"pcs": 20
+},
+"CT001GREEN": {
+"name": "Coolant | Green 1 Ltr  | All Cars | All Variants",
+"partNo": "CT001 GREEN",
+"pcs": 20
+},
+"CT001PINK": {
+"name": "Coolant | Pink 1 Ltr  | All Cars | All Variants",
+"partNo": "CT001 PINK",
+"pcs": 20
+},
+"CT001RED": {
+"name": "Coolant | Red 1 Ltr | All Cars | All Variants",
+"partNo": "CT001 RED",
+"pcs": 20
+},
+"CT001YELLOW": {
+"name": "Coolant | Yellow 1 Ltr | All Cars | All Variants",
+"partNo": "CT001 YELLOW",
+"pcs": 20
+},
+"CT002": {
+"name": "Throttle Body Cleaner | 150 Ml | All Cars | All Variants",
+"partNo": "CT002",
+"pcs": 24
+},
+"CT002THROTTLEBODY500ML": {
+"name": "Throttle Body Cleaner | 500 Ml | All Cars | All Variants",
+"partNo": "CT002 THROTTLE BODY 500ML",
+"pcs": 25
+},
+"CT003268": {
+"name": "Chain Cleaner| 150 Ml | All Bikes | All Variants",
+"partNo": "CT003268",
+"pcs": 24
+},
+"CT003349": {
+"name": "Car Engine Oil | 5w30 3 Ltrs Pack  | All Cars | All Variants",
+"partNo": "CT003349",
+"pcs": 6
+},
+"CT003350": {
+"name": "Car Engine Oil | 5w40 3.5 Ltrs Pack | All Cars | All Variants",
+"partNo": "CT003350",
+"pcs": 6
+},
+"CT003351": {
+"name": "Car Engine Oil | 0w20 3.5 Ltrs | All Cars | All Variants",
+"partNo": "CT003351",
+"pcs": 6
+},
+"CT003352": {
+"name": "Car Engine Oil | 0w16 3.5 Ltrs Pack  | All Cars | All Variants",
+"partNo": "CT003352",
+"pcs": 6
+},
+"CT003354": {
+"name": "Car Gear Oil | 80w90 2.5 Ltrs Pack  | All Cars | All Variants",
+"partNo": "CT003354",
+"pcs": 6
+},
+"CT003355BRAKEOIL": {
+"name": "Brake Oil | Dot 4 250 Ml | All Cars | All Variants",
+"partNo": "CT003355 Brake Oil",
+"pcs": 40
+},
+"CT003358": {
+"name": "Sealant | White 280 Ml | All Cars | All Variants",
+"partNo": "CT003358",
+"pcs": 24
+},
+"CT003369": {
+"name": "THROTTLE BODY CLEANER | SCORPIO/XUV700/THAR/BOLERO | 12X400ML",
+"partNo": "CT003369",
+"pcs": 12
+},
+"CT003388": {
+"name": "DASHBOARD AND CAR SHINE | WITH 12X500 ML",
+"partNo": "CT003388",
+"pcs": 12
+},
+"CT003390": {
+"name": "ATF | TQ 1 Ltr | All Cars | All Variants",
+"partNo": "CT003390",
+"pcs": 20
+},
+"CT003391": {
+"name": "Car Engine Oil | 15w40 3.5 Ltrs Pack  | All Cars | All Variants",
+"partNo": "CT003391",
+"pcs": 6
+},
+"CT003392": {
+"name": "Car Engine Oil | 15w40 5 ltrs Pack  | All Cars | All Variants",
+"partNo": "CT003392",
+"pcs": 4
+},
+"CT003393": {
+"name": "Car Engine Oil | 15w40 4 Ltrs Pack  | All Cars | All Variants",
+"partNo": "CT003393",
+"pcs": 4
+},
+"CT003528": {
+"name": "DIESEL FUEL ADDITIVE | TIAGO/TIGOR/NEXON/ALTROZ | WITH 120 NOS X 50 ML",
+"partNo": "CT003528",
+"pcs": 120
+},
+"CT003529": {
+"name": "MILEX PETROL FUEL ADDITIVE 500X5ML SR 8228 | All cars | Petrol",
+"partNo": "CT003529",
+"pcs": 500
+},
+"CT003530": {
+"name": "PETROL FUEL ADDITIVE | KWID/TRIBER/DUSTER | 120 NOS X 40ML",
+"partNo": "CT003530",
+"pcs": 120
+},
+"CT003711": {
+"name": "Rust Off | 500 Ml | All Cars | All Variants",
+"partNo": "CT003711",
+"pcs": 25
+},
+"CT003858": {
+"name": "MILEX PETROL FUEL ADDITIVE 200ML | SWIFT/HYUNDAII20/CITY/NEXON/INNOVA | 200 ML",
+"partNo": "CT003858",
+"pcs": 36
+},
+"CT003859": {
+"name": "MILEX DIESEL FUEL ADDITIVE 200 ML | SWIFT/HYUNDAII20/CITY/NEXON/INNOVA | 200 ML",
+"partNo": "CT003859",
+"pcs": 36
+},
+"CT003865": {
+"name": "MILEX DIESEL FUEL ADDITIVE | CITY/CIVIC | 10ML",
+"partNo": "CT003865",
+"pcs": 300
+},
+"CT0045W3035LTR": {
+"name": "Car Engine Oil | 5w30 3.5 Ltrs Pack | All Cars | All Variants",
+"partNo": "CT004 5W30 3.5LTR",
+"pcs": 6
+},
+"CT005": {
+"name": "Grease | Red 500 gms | All Cars | All Variants",
+"partNo": "CT005",
+"pcs": 24
+},
+"CT00CS250": {
+"name": "EDGE Euro Car 0W-20 | 3.5L",
+"partNo": "CT00CS250",
+"pcs": 4
+},
+"CT00CS269": {
+"name": "MAGNATEC 5W-30 | 3.5L",
+"partNo": "CT00CS269",
+"pcs": 4
+},
+"CT00CS275": {
+"name": "MAGNATEC SUV 5W-30 | 3.5L",
+"partNo": "CT00CS275",
+"pcs": 4
+},
+"CT00CS291": {
+"name": "GTX 5W-30 | 3.5L",
+"partNo": "CT00CS291",
+"pcs": 4
+},
+"CT00MOT02": {
+"name": "PREMIUM MICROFIBER CLOTH (30 X 1 EA)",
+"partNo": "CT00MOT02",
+"pcs": 30
+},
+"CTX40500ML": {
+"name": "Rust Off| 500 Ml | All Cars | All Variants",
+"partNo": "CTX40500ML",
+"pcs": 25
+},
+"DSLCLEARNER200ML": {
+"name": "DIESEL SYSTEM CLEANER | PUNCH/ALTROZ/SAFARI/HARRIER | WITH 12X200ML",
+"partNo": "DSL CLEARNER 200ML",
+"pcs": 12
+},
+"EC554CG": {
+"name": "Coolant| Green | All Cars | All Variants ABRO BRAND",
+"partNo": "EC554CG",
+"pcs": 15
+},
+"FFL8071906PMP2P": {
+"name": "M-SEAL PTFE TAPE | SCORPIO/XUV700/THAR/BOLERO | 12 MM",
+"partNo": "FFL8071906PMP2P",
+"pcs": 100
+},
+"GMUMZZLB010": {
+"name": "Car Engine Oil | 20w50 Eco Mileage 3 Ltr Pack | All Cars  | All Variants",
+"partNo": "GMUMZZLB010",
+"pcs": 6
+},
+"GMUNHDWP012": {
+"name": "Wiper Blade | 12 Inches | All Cars | All Variants",
+"partNo": "GMUNHDWP012",
+"pcs": 10
+},
+"GMUNHDWP013": {
+"name": "Wiper Blade | 13 Inches | All Cars | All Variants",
+"partNo": "GMUNHDWP013",
+"pcs": 10
+},
+"GMUNHDWP014": {
+"name": "Wiper Blade | 14 Inches | All Cars | All Variants",
+"partNo": "GMUNHDWP014",
+"pcs": 10
+},
+"GMUNHDWP018": {
+"name": "Wiper Blade | 18 Inches | All Cars | All Variants",
+"partNo": "GMUNHDWP018",
+"pcs": 10
+},
+"GMUNHDWP019": {
+"name": "Wiper Blade | 19 Inches | All Cars | All Variants",
+"partNo": "GMUNHDWP019",
+"pcs": 10
+},
+"GMUNHDWP020": {
+"name": "Wiper Blade | 20 Inches | All Cars | All Variants",
+"partNo": "GMUNHDWP020",
+"pcs": 10
+},
+"GMUNHDWP021": {
+"name": "Wiper Blade| 21 Inches | All Cars | All Variants",
+"partNo": "GMUNHDWP021",
+"pcs": 10
+},
+"GMUNHDWP024": {
+"name": "Wiper Blade| 24 Inches | All Cars | All Variants",
+"partNo": "GMUNHDWP024",
+"pcs": 10
+},
+"GMUNHDWP026": {
+"name": "Wiper Blade| 26 Inches | All Cars | All Variants",
+"partNo": "GMUNHDWP026",
+"pcs": 10
+},
+"GMUNZZCL013": {
+"name": "Coolant| Red Smartcool 1 ltr  | All Cars  | All Variants",
+"partNo": "GMUNZZCL013",
+"pcs": 15
+},
+"GMUNZZLB009": {
+"name": "Bike Engine Oil | 20w50 Eco Mileage 1Ltr Pack | All Bikes | All Variants",
+"partNo": "GMUNZZLB009",
+"pcs": 20
+},
+"GMUNZZLB051": {
+"name": "Car Engine Oil | 5w30 SL Grade 1Ltr Pack | All Cars  | All Variants",
+"partNo": "GMUNZZLB051",
+"pcs": 20
+},
+"GMUNZZLB058": {
+"name": "Car Gear Oil | 75w90 2.5 Ltr Pack GL4 | All Cars | All Variants",
+"partNo": "GMUNZZLB058",
+"pcs": 6
+},
+"IC509": {
+"name": "Injector Cleaner | Fuel | Petrol",
+"partNo": "IC-509",
+"pcs": 12
+},
+"IDMIFD55W3035": {
+"name": "Car Engine Oil | 5w30 3.5 Ltr IFD5 | All Cars | All Variants",
+"partNo": "IDMIFD55W3035",
+"pcs": 4
+},
+"IDMSEMISYNTH5W303": {
+"name": "Car Engine Oil | 5w30 3 Ltr Mainte Master | All Cars | All Variants",
+"partNo": "IDMSEMISYNTH5W303",
+"pcs": 4
+},
+"IDMSEMISYNTH5W3035": {
+"name": "Car Engine Oil | 5w30 3.5 Ltr Mainte Master | All Cars | All Variants",
+"partNo": "IDMSEMISYNTH5W3035",
+"pcs": 4
+},
+"M3124X2050300": {
+"name": "Tape | Masking 24*20-50-300",
+"partNo": "M31-24X20-50-300",
+"pcs": 300
+},
+"M3124X2548288": {
+"name": "Tape | Masking 24*25-48-288",
+"partNo": "M31-24X25-48-288",
+"pcs": 288
+},
+"M3124X3042252": {
+"name": "Tape | Masking 24*30-42-252",
+"partNo": "M31-24X30-42-252",
+"pcs": 252
+},
+"M6124X2050300": {
+"name": "MASKING TAPE | 24MM X 20MTR",
+"partNo": "M6124X2050300",
+"pcs": 300
+},
+"MF390300ML32": {
+"name": "MOTOR FLUSH | 300ML",
+"partNo": "MF390300ML32",
+"pcs": 32
+},
+"MOTULKEEPCLEANER": {
+"name": "KEEP CLEANER | SWIFT/I20/CITY/SCORPIO",
+"partNo": "MOTUL KEEP CLEANER",
+"pcs": 12
+},
+"MULTICVTF": {
+"name": "CVT OIL | PUNCH/ALTROZ/SAFARI/HARRIER | WITH MULTI CVTF",
+"partNo": "MULTI CVTF",
+"pcs": 12
+},
+"OT511300ML32": {
+"name": "Oil Treatment | 300 Ml",
+"partNo": "OT511300ML32",
+"pcs": 32
+},
+"OT511B50ML72TIN": {
+"name": "Oil Treatment | 50 Ml",
+"partNo": "OT511B50ML72TIN",
+"pcs": 480
+},
+"P000917": {
+"name": "EZ LUBE | PUNCH/ALTROZ/SAFARI/HARRIER | WITH 12X400ML",
+"partNo": "P000917",
+"pcs": 12
+},
+"P000922": {
+"name": "C1-C2 CHAIN MAINTENANCE KIT - (10 X 300 ML)#P000922",
+"partNo": "P000922",
+"pcs": 10
+},
+"P001027": {
+"name": "BRAKE CLEAN | PUNCH/ALTROZ/SAFARI/HARRIER | WITH 12X400 ML",
+"partNo": "P001027",
+"pcs": 12
+},
+"P001034": {
+"name": "PERFOMAX 5W30 8000 3.5 LTR | KWID/TRIBER/DUSTER",
+"partNo": "P001034",
+"pcs": 4
+},
+"P001042": {
+"name": "SUV 5W30 8000 1 LTR | SCORPIO/XUV700/THAR/BOLERO",
+"partNo": "P001042",
+"pcs": 20
+},
+"P001043": {
+"name": "ECOMILE 5W30 4100 5 LTR | PUNCH/ALTROZ/SAFARI/HARRIER",
+"partNo": "P001043",
+"pcs": 4
+},
+"P001046": {
+"name": "ECOMILE 5W30 4100 3L | PUNCH/ALTROZ/SAFARI/HARRIER",
+"partNo": "P001046",
+"pcs": 6
+},
+"P001052": {
+"name": "ECOMILE 10W40 4100 3.5L | PUNCH/ALTROZ/SAFARI/HARRIER",
+"partNo": "P001052",
+"pcs": 4
+},
+"P001054": {
+"name": "4000 PROTEC | 15W40 | (4 X 5 LTR)",
+"partNo": "P001054",
+"pcs": 4
+},
+"P001060": {
+"name": "4000 PROTEC 10W30 | 3LTR",
+"partNo": "P001060",
+"pcs": 6
+},
+"P001061": {
+"name": "PROTEC 10W30 4000 3.5L | SWIFT/BALENO/ALTO/VITARABREZZA",
+"partNo": "P001061",
+"pcs": 4
+},
+"P001165": {
+"name": "LEATHER CLEAN & SHINE (48 X 100 ML) | UNIVERSAL",
+"partNo": "P001165",
+"pcs": 48
+},
+"P001171": {
+"name": "EZ LUBE | PUNCH/ALTROZ/SAFARI/HARRIER | WITH 36X75ML",
+"partNo": "P001171",
+"pcs": 36
+},
+"P001331": {
+"name": "ELECTRICAL CONTACT CLEANER | PUNCH/ALTROZ/SAFARI/HARRIER | WITH 12X400 ML",
+"partNo": "P001331",
+"pcs": 12
+},
+"P001432": {
+"name": "X-CLEAN GEN2 5W40 8100 1 LTR | SCORPIO/XUV700/THAR/BOLERO",
+"partNo": "P001432",
+"pcs": 12
+},
+"P001542": {
+"name": "X-CLEAN GEN2 5W40 8100 4 LTR | SCORPIO/XUV700/THAR/BOLERO",
+"partNo": "P001542",
+"pcs": 4
+},
+"P001809": {
+"name": "Cng Expert | 20W50 | Motul | 10 X 1 LTR",
+"partNo": "P001809",
+"pcs": 10
+},
+"PETROLCLEANER": {
+"name": "PETROL SYSTEM CLEANER 12X200ML | KWID/TRIBER/DUSTER",
+"partNo": "PETROL CLEANER",
+"pcs": 12
+},
+"PUFAB750ML12": {
+"name": "PU FOAM INSULATION SEALANT | ABRO",
+"partNo": "PUFAB750ML12",
+"pcs": 12
+},
+"PVA30480GREEN": {
+"name": "Tape | Green Pvc Tape",
+"partNo": "PV A30 480 GREEN",
+"pcs": 480
+},
+"PVCAB3015X6480BLACK": {
+"name": "PVC INSULATION TAPE | 17MM * 15MTR | BLACK",
+"partNo": "PVCAB3015X6480BLACK",
+"pcs": 480
+},
+"PVCAB3017X6480BLACK": {
+"name": "PVC INSULATION TAPE | 17MM * 6MTR | BLACK",
+"partNo": "PVCAB3017X6480BLACK",
+"pcs": 480
+},
+"PVCAB3017X6480BLUE": {
+"name": "PVC INSULATION TAPE | 17MM * 6MTR | BLUE",
+"partNo": "PVCAB3017X6480BLUE",
+"pcs": 480
+},
+"PVCAB3017X6480RED": {
+"name": "PVC INSULATION TAPE | 17MM * 6MTR | RED",
+"partNo": "PVCAB3017X6480RED",
+"pcs": 480
+},
+"PVCAB3017X6480WHITE": {
+"name": "PVC INSULATION TAPE | 17MM * 6MTR | WHITE",
+"partNo": "PVCAB3017X6480WHITE",
+"pcs": 480
+},
+"PVCAB3017X6480YELLOW": {
+"name": "PVC INSULATION TAPE | 17MM * 6MTR | YELLOW",
+"partNo": "PVCAB3017X6480YELLOW",
+"pcs": 480
+},
+"RF505": {
+"name": "Radiator Flush | 354 Ml | All Cars | All Variants",
+"partNo": "RF-505",
+"pcs": 12
+},
+"RF505354ML12": {
+"name": "Radiator Flush | 354 Ml",
+"partNo": "RF505354ML12",
+"pcs": 12
+},
+"SERVOECSTAR0W16": {
+"name": "Car Engine Oil | 0W16 3.5L Pack | All Cars | All Variants",
+"partNo": "SERVOECSTAR0W16",
+"pcs": 4
+},
+"SERVOECSTAR0W20": {
+"name": "Car Engine Oil | 0w20 3.5 Ltrs Pack | All Cars | All Variants",
+"partNo": "SERVO ECSTAR 0W20",
+"pcs": 4
+},
+"SERVOECSTAR0W201824": {
+"name": "Car Engine Oil | 0w20 3.5 Ltrs Pack | All Cars | All Variants",
+"partNo": "SERVO ECSTAR 0W20_1824",
+"pcs": 4
+},
+"SILABACYWHITE280": {
+"name": "Sealant | 280 ML White | All Cars | All Variants",
+"partNo": "SIL-AB-ACYWHITE-280",
+"pcs": 24
+},
+"SILZSGPCLEAR260": {
+"name": "GENERAL PURPOSE PAINTABLE SEALANT ADHESIVE CLEAR #SIL-ZS-GP-CLEAR260-24",
+"partNo": "SIL-ZS-GP-CLEAR260",
+"pcs": 24
+},
+"SP143GOLDENBROWN": {
+"name": "SPRAY PAINT | GOLDEN BROWN | 1 CRTNS/12 PCS EACH",
+"partNo": "SP143GOLDENBROWN",
+"pcs": 12
+},
+"SP219SHIFENGBLUE": {
+"name": "SPRAY PAINT | SHIFENG BLUE - 219 | 1 CRTNS/12 PCS EACH",
+"partNo": "SP219SHIFENGBLUE",
+"pcs": 12
+},
+"SP28301COPPER": {
+"name": "SPRAY PAINT (COPPER ABRO)",
+"partNo": "SP28301COPPER",
+"pcs": 12
+},
+"SP36SILVER": {
+"name": "SPRAY PAINT | SILVER - 36 | 4 CRTNS/12 PCS EACH",
+"partNo": "SP36SILVER",
+"pcs": 12
+},
+"SP37FRESHGREEN": {
+"name": "SPRAY PAINT | FRESH GREEN - 37 | 3 CRTNS/12 PCS EACH",
+"partNo": "SP37FRESHGREEN",
+"pcs": 12
+},
+"SP39GLOSSBLACK": {
+"name": "SPRAY PAINT | GLOSS BLACK - 39 | 25 CRTNS/12 PCS EACH",
+"partNo": "SP39GLOSSBLACK",
+"pcs": 12
+},
+"SP40GLOSSWHITE": {
+"name": "SPRAY PAINT | WITH GLOSS WHITE",
+"partNo": "SP40GLOSSWHITE",
+"pcs": 12
+},
+"SPOFFWHITE": {
+"name": "Spray Paint | Off White | All Cars | All Variants",
+"partNo": "SP OFF WHITE",
+"pcs": 12
+},
+"SPRAYPAINTWHITE": {
+"name": "Spray Paint | White | All Cars | All Variants",
+"partNo": "SPRAY PAINT WHITE",
+"pcs": 12
+},
+"WPTZ50X572": {
+"name": "WATER PROOF BUTYL TAPE 50 MM X 5 MTR",
+"partNo": "WPTZ50X572",
+"pcs": 72
+},
+"ZGHB0810X760PPGREY": {
+"name": "GHB TAPE 0.8MM X 10MM X 7 MTR POLY PACK GREY",
+"partNo": "ZGHB0810X760PPGREY",
+"pcs": 60
+}
+}

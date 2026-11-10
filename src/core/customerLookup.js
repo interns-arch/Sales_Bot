@@ -354,7 +354,9 @@ async function ledgerFor(row, t) {
   const out = [row.name + ' - ' + head.join(' · ')];
   if (withCheques) out.push(t('Cheques received, not in the ledger yet:', 'Cheque mil gaye, ledger mein abhi nahi:'), ...require('./cheques').chequeLines(pos, t));
 
-  if (odoo.enabled() && row.odoo_partner_id) {
+  // THE BALANCE, NOT THE LEDGER (founder, 6 Nov: "bot never show customer ledger"): the bill-by-bill list
+  // is not shown to anyone. What is owed, and the cheques counted in it, stay.
+  if (require('./salesOrder').LEDGER_SHARED && odoo.enabled() && row.odoo_partner_id) {
     try {
       const l = await odoo.ledger(row.odoo_partner_id, { limit: 5 });
       if (l && l.documents.length) {
@@ -988,6 +990,9 @@ async function answerOwn(phone, intent, t) {
 
 // row = the portal account row the desk picked.
 async function answer(row, intent, t) {
+  // NOT THE BALANCE EITHER (founder, 6 Nov: "not even send blance stats also just say sorry we can't provide
+  // for now"): a ledger, balance or outstanding asked for gets one line, to anyone.
+  if (intent === 'ledger' && !require('./salesOrder').LEDGER_SHARED) return t("Sorry, we can't provide the ledger of " + row.name + ' right now.', 'Sorry ji, abhi ' + row.name + ' ka ledger provide nahi kar sakte.');
   if (intent === 'ledger') return ledgerFor(row, t);
   if (intent === 'credit') return creditNotesFor(row, t);
   return ordersFor(row, t);

@@ -60,7 +60,7 @@ function cartLines(chatId) {
   return ((order && order.lines) || []).filter((l) => l.source !== 'unidentified' && l.source !== 'unknown');
 }
 
-function fullList(chatId, customer, { withPrateek = [], notAvailable = [], unreadable = [], received = null, title = 'Complete list' } = {}) {
+function fullList(chatId, customer, { withPrateek = [], theirAnswer = false, notAvailable = [], unreadable = [], received = null, title = 'Complete list' } = {}) {
   const lines = cartLines(chatId);
   const eta = config.onOrderEtaDays;
   const have = (l) => Math.max(0, Number(l.available) || 0);
@@ -70,21 +70,22 @@ function fullList(chatId, customer, { withPrateek = [], notAvailable = [], unrea
   const summary = [
     received ? `${received} line${received === 1 ? '' : 's'} received` : null,
     `${lines.length} in the cart (✅ ${inStock} in stock · 🟡 ${partial} partial · ❌ ${none} not available, ~${eta} days)`,
-    withPrateek.length ? `⏳ ${withPrateek.length} with Prateek Sir` : null,
+    withPrateek.length ? (theirAnswer ? `⏳ ${withPrateek.length} waiting for your answer` : `⏳ ${withPrateek.length} with Prateek Sir`) : null,
     notAvailable.length ? `❌ ${notAvailable.length} not available (Prateek Sir)` : null,
     unreadable.length ? `⚠️ ${unreadable.length} line${unreadable.length === 1 ? '' : 's'} not readable` : null,
   ].filter(Boolean).join('\n');
   const out = [`📋 *${title}* — ${customer && customer.name ? customer.name : 'cart'}`, summary, ''];
-  lines.forEach((l, i) => out.push(listLine(l, i + 1)));
+  // A card a part, a blank line between (core/partCard.row; founder, 7 Nov).
+  lines.forEach((l, i) => out.push(...(i ? [''] : []), listLine(l, i + 1)));
   if (notAvailable.length) out.push('', '❌ *Not available (Prateek Sir):*', ...notAvailable.map((x) => `• ${x}`));
-  if (withPrateek.length) out.push('', '⏳ *Prateek Sir is confirming these* — the final list comes here once he answers:', ...withPrateek.map((x) => `• ${x}`));
+  if (withPrateek.length) out.push('', theirAnswer ? '⏳ *Aapka jawab baaki hai* — upar ke sawaal ka jawab dijiye, poori list uske baad aayegi:' : '⏳ *Prateek Sir is confirming these* — the final list comes here once he answers:', ...withPrateek.map((x) => `• ${x}`));
   if (unreadable.length) out.push('', '⚠️ *Could not read these lines* — please send them again:', ...unreadable.map((x) => `• ${x}`));
   out.push('', 'Order place kar dun? (haan / kuch badalna hai)');
   return out.join('\n');
 }
 
 // The list as an Excel file (phase 4) — easy to forward, print or check.
-function excelOf(chatId, customer, { withPrateek = [], notAvailable = [], unreadable = [] } = {}) {
+function excelOf(chatId, customer, { withPrateek = [], theirAnswer = false, notAvailable = [], unreadable = [] } = {}) {
   const XLSX = require('xlsx');
   const eta = config.onOrderEtaDays;
   const rows = [['#', 'Part No', 'Part Name', 'Qty', 'In stock now', 'Status', 'ETA (days)', 'Price', 'MRP', 'Discount %']];
@@ -93,7 +94,7 @@ function excelOf(chatId, customer, { withPrateek = [], notAvailable = [], unread
     const have = Math.max(0, Number(l.available) || 0);
     rows.push([i + 1, l.partNo || l.item, nameOf(l), q, Math.min(have, q), have >= q ? 'In stock' : have > 0 ? 'Partially available' : 'Not available', have >= q ? '' : eta, Number(l.rate) || '', Number(l.mrp) || '', Number(l.discountPercent) || '']);
   });
-  for (const x of withPrateek) rows.push(['', x, '', '', '', 'With Prateek Sir', '', '', '', '']);
+  for (const x of withPrateek) rows.push(['', x, '', '', '', theirAnswer ? 'Waiting for your answer' : 'With Prateek Sir', '', '', '', '']);
   for (const x of notAvailable) rows.push(['', x, '', '', '', 'Not available (Prateek Sir)', '', '', '', '']);
   for (const x of unreadable) rows.push(['', x, '', '', '', 'Could not read', '', '', '', '']);
   const ws = XLSX.utils.aoa_to_sheet(rows);
@@ -124,6 +125,33 @@ async function similarByLastDigits(asked) {
     .sort((a, b) => (b.available > 0) - (a.available > 0) || b.available - a.available);
   const best = variants[0];
   return { partNo: best.partNo, name: best.name, available: best.available, variants };
+}
+
+// THE SAME KIND OF PART (founder, 7 Nov; live, Ronak, Kalra Motors: "54420M76M00", not on the portal, was offered a
+// bonnet hinge, 57420M76M00). A number like Maruti's starts with five digits that say what the part is, the first
+// three its group (544.. the brake cables, 574.. the bonnet hinges): only near numbers of that group are offered,
+// those with all five the same first. Nothing of that kind: none.
+function sameKind(asked, opts) {
+  const norm = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const head = /^(\d{5})[A-Z]/.exec(norm(asked));
+  if (!head) return opts || [];
+  const group = (opts || []).filter((o) => norm(o.partNo).startsWith(head[1].slice(0, 3)));
+  return [...group.filter((o) => norm(o.partNo).startsWith(head[1])), ...group.filter((o) => !norm(o.partNo).startsWith(head[1]))];
+}
+
+// The options with their stock and MRP, as the single part's card shows them.
+async function withStock(opts, customer) {
+  if (!(opts || []).length) return opts || [];
+  try {
+    const lines = await require('./availability').resolve(opts.map((o) => ({ item: o.partNo, qty: 1 })), customer || null);
+    return opts.map((o, i) => {
+      const l = lines[i] || {};
+      if (l.source === 'unidentified' || l.source === 'unknown') return o;
+      return { ...o, name: o.name || l.partName || l.name || undefined, available: Math.max(0, Math.floor(Number(l.available) || 0)), ...(Number(l.mrp) > 0 ? { mrp: Number(l.mrp) } : {}) };
+    });
+  } catch (_) {
+    return opts;
+  }
 }
 
 async function say(bot, chatId, text) {
@@ -164,8 +192,10 @@ async function askPrateek(bot, job, unsettled) {
   // for lists too): where several parts fit, THE CUSTOMER chooses, in one
   // numbered message; only parts not found at all go to Prateek Sir — and to
   // the customer's agent, or Ronak when none is mapped.
-  const several = unsettled.filter((u) => (u.options || []).length >= 2);
-  const notFound = unsettled.filter((u) => (u.options || []).length < 2);
+  // A number not on the portal with one close part of its kind: that one is theirs to say yes to, as for a single part.
+  const choose = (u) => (u.options || []).length >= 2 || (u.notOnPortal && (u.options || []).length === 1);
+  const several = unsettled.filter(choose);
+  const notFound = unsettled.filter((u) => !choose(u));
   const pending = new Set(job.pendingParts || []);
   let picked = [];
   if (several.length) {
@@ -291,12 +321,14 @@ async function run(bot, job) {
   if (job.step === 'words') {
     const found = [];
     const unsettled = [];
+    // ONE QUESTION FOR THE LIST, not a card per line as well (founder, 7 Nov).
+    const quiet = { configurable: { ...cfg.configurable, noCards: true } };
     if (words.length) {
-      const fp = JSON.parse(await require('../agent/tools/parts').findParts.invoke({ items: words.map((x) => ({ description: x.text, qty: x.qty, anyCar: true })) }, cfg));
+      const fp = JSON.parse(await require('../agent/tools/parts').findParts.invoke({ items: words.map((x) => ({ description: x.text, qty: x.qty, anyCar: true })) }, quiet));
       for (const it of fp.items || []) {
         const parts = it.parts || [];
         if (it.result === 'found' && parts[0]) found.push({ partNumber: parts[0].partNo, qty: Number(it.qty) || 1, asked: it.asked });
-        else unsettled.push({ item: it.asked, qty: Number(it.qty) || 1, options: it.result === 'options' ? parts.map((p) => ({ partNo: p.partNo, name: p.name || undefined })) : [] });
+        else unsettled.push({ item: it.asked, qty: Number(it.qty) || 1, options: await withStock(it.result === 'options' ? parts.map((p) => ({ partNo: p.partNo, name: p.name || undefined })) : [], job.customer) });
       }
     }
     if (found.length) await cart().addToOrder.invoke({ items: found.map((f) => ({ partNumber: f.partNumber, qty: f.qty })), confirmed: true }, cfg).catch(() => null);
@@ -327,13 +359,18 @@ async function run(bot, job) {
     // search each and every part"): the web, Boodmo and the number that
     // replaced it, then the portal's close numbers — before anyone is asked.
     if (toHunt.length) {
-      const fp = JSON.parse(await require('../agent/tools/parts').findParts.invoke({ items: toHunt.map((x) => ({ description: x.description, qty: x.qty, anyCar: true })) }, cfg).catch(() => '{}'));
-      toHunt.forEach((x, k) => {
+      const fp = JSON.parse(await require('../agent/tools/parts').findParts.invoke({ items: toHunt.map((x) => ({ description: x.description, qty: x.qty, anyCar: true })) }, quiet).catch(() => '{}'));
+      for (let k = 0; k < toHunt.length; k++) {
+        const x = toHunt[k];
         const it = (fp.items || [])[k] || {};
         const parts = it.parts || [];
         if (it.result === 'found' && parts[0]) learnedNow.push({ partNumber: parts[0].partNo, qty: x.qty });
-        else unsettled.push({ item: x.description, qty: x.qty, options: it.result === 'options' ? parts.map((p) => ({ partNo: p.partNo, name: p.name || undefined })) : [] });
-      });
+        else {
+          // THE NUMBER THEY WROTE IS NOT ON THE PORTAL: said so, and only the same kind of part as the closest.
+          const near = sameKind(x.description, it.result === 'options' ? parts.map((p) => ({ partNo: p.partNo, name: p.name || undefined })) : []);
+          unsettled.push({ item: x.description, qty: x.qty, notOnPortal: true, options: await withStock(near, job.customer) });
+        }
+      }
     }
     job.similar = similar;
     if (unknown.length && order) {
@@ -438,10 +475,10 @@ function modelsWording(text, parsed, modelItems) {
 }
 
 // Three lines or more, each read as a part: a list, whichever tool the agent reached for.
-function readsAsList(body) {
+function readsAsList(body, least = 3) {
   const text = String(body || '');
-  if (text.split(/\n/).filter((l) => l.trim()).length < 3) return false;
-  return require('./listParse').parseList(text).items.length >= 3;
+  if (text.split(/\n/).filter((l) => l.trim()).length < least) return false;
+  return require('./listParse').parseList(text).items.length >= least;
 }
 
 // -> { started, lines } | { error }
@@ -539,17 +576,43 @@ function resume(bot) {
 // open parts marked as still with him, so nobody waits blind; his answers
 // still bring the complete list after.
 const OVERDUE_MS = 4 * 60 * 60 * 1000;
+
+// THE LIST'S OWN CUSTOMER IS NO LONGER THE ONE IN HAND (founder, 5 Nov; live, Roshan: "why bot give random file and
+// text": the Himalaya cart had been parked for four hours when "List so far" came with "0 in the cart" and an Excel
+// of one line). The list stays open; it is only not reported. Its cart is read from the chat's current draft, so
+// anything else would report another customer's cart, or none.
+function sameCustomer(order, c) {
+  const a = order && order.customer;
+  if (!a || typeof a !== 'object' || !c) return true; // not known: as before
+  if (a.buyerId && c.buyerId) return Number(a.buyerId) === Number(c.buyerId);
+  return !a.name || !c.name || String(a.name).trim().toLowerCase() === String(c.name).trim().toLowerCase();
+}
+function movedOn(job) {
+  const draft = orders.findDraft(job.chatId);
+  if (draft) return !sameCustomer(draft, job.customer);
+  return store.orders().some((o) => o.chatId === job.chatId && o.status !== 'cancelled' && sameCustomer(o, job.customer) && (o.status === 'parked' || Date.parse(o.createdAt) >= (job.startedAt || 0)));
+}
+
 async function overdue(bot) {
   let n = 0;
   for (const [, job] of [...jobs.entries()]) {
     if (!job || job.step !== 'waiting' || job.lateSent || Date.now() - (job.waitingSince || job.startedAt || 0) < OVERDUE_MS) continue;
     job.lateSent = Date.now();
     jobs.set(job.chatId, job);
+    if (movedOn(job)) {
+      store.log('list', `${job.chatId}: list so far not sent — ${(job.customer && job.customer.name) || 'that customer'} is no longer in hand; the list stays open`);
+      continue;
+    }
     const items = (job.withPrateek || []).map((x) => `${x}${(job.qty || {})[x] > 1 ? ' ×' + job.qty[x] : ''}`);
-    await sendList(bot, job, { withPrateek: items, unreadable: job.unreadable || [], received: job.received || job.list.length, title: 'List so far' }).catch(() => {});
+    // An agent's own question still open: Prateek Sir has not been asked, the agent has (5 Nov, live: "Prateek Sir is
+    // confirming" for a part only Roshan was asked about). Their "pata nahi" closes it and goes on to him.
+    const agentPick = require('./agentPick');
+    const theirAnswer = Boolean(agentPick.isAgentChat(job.phone) && agentPick.get(job.chatId));
+    await sendList(bot, job, { withPrateek: items, theirAnswer, unreadable: job.unreadable || [], received: job.received || job.list.length, title: 'List so far' }).catch(() => {});
     n++;
   }
   return n;
 }
 
-module.exports = { readsAsList, readList, start, finish, resume, overdue, fullList, excelOf, looksLikeNumber, _jobs: jobs, _run: run , _similarByLastDigits: similarByLastDigits, toPrateek };
+module.exports = {
+  _sameKind: sameKind, readsAsList, readList, start, finish, resume, overdue, fullList, excelOf, looksLikeNumber, _jobs: jobs, _run: run , _similarByLastDigits: similarByLastDigits, toPrateek };

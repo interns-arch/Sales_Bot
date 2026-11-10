@@ -102,4 +102,17 @@ function countsFor(agents) {
   return { counts, at: new Date(c.at).toISOString(), total: c.total, loading: Boolean(loading) };
 }
 
-module.exports = { start, refresh, countsFor, _set: (c) => { cache = c; } };
+// THE PORTAL'S AGENT COLUMN FOR ONE ACCOUNT ("nirmal_sales"), from the mapping read above; '' when none.
+// The customer list the agent map is built from has no such column (7 Nov: 0 of 7,851 rows).
+function loginOf(id) {
+  const c = read();
+  if (!c || !c.rows) return '';
+  if (!c._byId || c._byId.n !== c.rows.length) {
+    const m = new Map();
+    for (const r of c.rows) m.set(Number(r[0]), r[1] || r[3] || '');
+    Object.defineProperty(c, '_byId', { value: { n: c.rows.length, m }, enumerable: false, configurable: true });
+  }
+  return c._byId.m.get(Number(id)) || '';
+}
+
+module.exports = { start, refresh, countsFor, loginOf, _set: (c) => { cache = c; } };

@@ -122,4 +122,34 @@ async function since(order, now = Date.now()) {
   return (await find(order, now)).filter((x) => !x.held && x.at > from && !own.includes(String(x.orderId)));
 }
 
-module.exports = { HELD, find, since, text, agentText, placedBy, question };
+// ALREADY ORDERED: OUT OF THE CART (founder, 7 Nov: "if part is already ordered then bot don't show in cart remove
+// that part in cart"; live, Orix: Alam had punched Rakesh's 3 boxes of 5W30 as SO 237996, and the bot still drafted
+// ORD-1711 for the same 24 cans and kept nudging about it). A customer's cart only: a part in one of their recent
+// orders is taken out and they are told where it is; with nothing left the cart is closed. Added again after they
+// were told, it stays: they want it twice. Our staff are still asked (question, above). -> null, or
+// { removed: [...], text, empty }
+const told = require('./chatState').slot('repeatOrder.removed', { maxAgeMs: 24 * 60 * 60 * 1000 }); // chatId -> { PART: at }
+async function dropRepeats(order, chatId, t, now = Date.now()) {
+  if (!order || !(order.lines || []).length) return null;
+  const before = (chatId && told.get(chatId)) || {};
+  // On the portal only: a cart still held on a payment is not an order yet.
+  const list = (await find(order, now)).filter((x) => !x.held && !before[norm(x.partNo)]);
+  if (!list.length) return null;
+  const gone = new Set(list.map((x) => norm(x.partNo)));
+  order.lines = (order.lines || []).filter((l) => !gone.has(norm(l.partNo || l.item)));
+  const empty = !order.lines.length;
+  if (chatId) told.set(chatId, { ...before, ...Object.fromEntries([...gone].map((k) => [k, now])) });
+  require('../store').save();
+  require('../store').log('orders', `${order.id}: ${list.length} part(s) already in a recent order taken out of the cart — ${list.map((x) => x.partNo + ' in ' + x.orderId).slice(0, 5).join(', ')}${empty ? '; nothing left' : ''}`);
+  const rows = list.slice(0, 10).map((x) => `• *${x.partNo}*${x.qty ? ' × ' + x.qty : ''} — ${t('order', 'order')} ${x.orderId}, ${when(x.at)}${x.held ? t(' (being processed)', ' (process mein hai)') : ''}`);
+  const one = list.length === 1;
+  const text = [
+    t(`ℹ️ ${one ? 'This part is' : 'These parts are'} already in your order, so ${one ? 'it is' : 'they are'} out of the cart:`, `ℹ️ ${one ? 'Ye part aapke order mein pehle se hai' : 'Ye parts aapke order mein pehle se hain'}, isliye cart se hata ${one ? 'diya' : 'diye'}:`),
+    ...rows,
+    '',
+    empty ? t('Nothing is left in the cart. If you want it again, just say so.', 'Cart mein ab kuch nahi bacha. Dobara chahiye to bata dijiye.') : t('If you want it again, just say so.', 'Dobara chahiye to bata dijiye.'),
+  ].join('\n');
+  return { removed: list, text, empty };
+}
+
+module.exports = { HELD, find, since, text, agentText, placedBy, question, dropRepeats };

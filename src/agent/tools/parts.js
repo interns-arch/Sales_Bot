@@ -256,9 +256,11 @@ const findPart = tool(
     const words = String(description || '').trim().split(/[\s,;/()]+/).filter(Boolean);
     const written = words.filter((w) => require('../../core/partish').isPartNumber(w));
     const sameNo = (a, b) => String(a || '').toUpperCase().replace(/[^A-Z0-9]/g, '') === String(b || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-    if (written.length === 1 && words.length > 1) {
-      const rows = ((await require('../../integrations/dealerPortal').searchByName(written[0], 3).catch(() => null)) || {}).top || [];
-      const exact = rows.find((r) => sameNo(r.partNo, written[0]));
+    const packed = require('../../core/partish').packNumberIn(description);
+    if ((written.length === 1 && words.length > 1) || (packed && words.length > 1)) {
+      const asNumber = packed || written[0];
+      const rows = ((await require('../../integrations/dealerPortal').searchByName(asNumber, 3).catch(() => null)) || {}).top || [];
+      const exact = rows.find((r) => sameNo(r.partNo, asNumber));
       if (exact) return JSON.stringify({ result: 'found', parts: [{ partNo: exact.partNo, name: exact.name, how: 'the number they wrote' }], nextStep: `This is the number they wrote, and it is on the portal as "${String(exact.name || '').slice(0, 80)}". Call check_stock_and_price on it. If what they called it ("${String(description).slice(0, 60)}") does not fit that name, say so in one line and ask if it is their part.` });
     }
     // ONLY THE START OF A NUMBER: every number on the portal holding it, theirs to choose (Module 5, `parts`).
@@ -277,6 +279,27 @@ const findPart = tool(
     const list = res.candidates.map((c) => ({ partNo: c.partNo, name: c.name, how: c.how }));
     // Several parts for one thing asked, or only a near one: theirs to choose (core/partOptions).
     if ((res.status === 'found' && list.length >= 2) || res.status === 'options') require('../../core/partOptions').markChoice(ctx.chatId, description, list);
+    // SEVERAL PARTS: THE BOT SENDS THE LIST ITSELF, WITH STOCK AND MRP (core/optionCard, `optioncard`).
+    // One close part (not the exact one) too: the same card, with stock and MRP (founder, 7 Nov).
+    // A LIST's search sends no card of its own: the list's one question carries the options (core/listJob; founder,
+    // 7 Nov: Ronak's list got a card, a confirm question and the list for the same three numbers).
+    const noCards = Boolean(cfg && cfg.configurable && cfg.configurable.noCards);
+    if (!noCards && (((res.status === 'found' || res.status === 'options') && list.length >= 2) || (res.status === 'options' && list.length === 1))) {
+      const staffChat = require('../../core/groupCustomer').isStaffNumber(ctx.phone);
+      const buyer = staffChat ? require('../../core/salesOrder').activeCustomer(ctx.chatId) : ctx.customer;
+      const sent = await require('../../core/optionCard')
+        .send({ bot: cfg && cfg.configurable && cfg.configurable.bot, chatId: ctx.chatId, parts: list, customer: buyer, staff: staffChat, asked: String(description || '').trim().slice(0, 60) })
+        .catch((e) => {
+          store.log('option-card', `${ctx.chatId}: not sent: ${String((e && e.message) || e).slice(0, 100)}`);
+          return null;
+        });
+      if (sent && sent.parts.length === 1) {
+        return JSON.stringify({ result: 'options', optionsAlreadySent: true, parts: sent.parts, searched: tried, nextStep: 'The closest part has ALREADY been sent to them by the bot, with its stock and MRP, asking if it is the one. Do not write it again: reply exactly (no reply). Do NOT search again and do NOT ask a person now. Their "haan" / "1" is that part: ask how many pieces. Only if they say it is not the part, ask_a_person.' });
+      }
+      if (sent) {
+        return JSON.stringify({ result: 'options', optionsAlreadySent: true, parts: sent.parts, searched: tried, nextStep: 'The list has ALREADY been sent to them by the bot, numbered, with stock and MRP. Do not write it again and do not add to it: reply exactly (no reply). Their serial number ("2", "2 wala") is the part: say it back in one line and then ask how many pieces.' });
+      }
+    }
     if (res.status === 'found' && list.length >= 2) {
       require('../../core/partOptions').set(ctx.chatId, list.map((c) => c.partNo));
       return JSON.stringify({ result: 'options', parts: list.map((c, i) => ({ sno: i + 1, ...c })), searched: tried, nextStep: OPTIONS_STEP });

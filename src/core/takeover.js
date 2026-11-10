@@ -402,17 +402,22 @@ async function remindForgotten(bot, { now = Date.now(), repo = undefined } = {})
   if (hour < 9 || hour >= 21) return 0;
   const r = repo !== undefined ? repo : require('./convo/engine')._repository ? require('./convo/engine')._repository() : null;
   const due = [];
+  const gc = require('./groupCustomer');
   for (const [k, c] of Object.entries(root().chats)) {
-    const pending = (c && c.on && c.pending) || [];
-    if (!pending.length) continue;
+    // Only a customer can be waiting (5 Nov, live: our people's talk in their own groups was reported as customers).
+    const pending = ((c && c.on && c.pending) || []).filter((p) => !(p.m && p.m.from && gc.isStaffNumber(p.m.from)));
+    if (!pending.length || gc.isInternal(k)) continue;
     const newest = pending[pending.length - 1];
     if (now - pending[0].at < REMIND_AFTER_MS || ackByList(newest.text)) continue;
-    if (c.remindedAt && c.remindedAt >= pending[0].at && now - c.remindedAt < REMIND_EVERY_MS) continue;
+    // At most every 6 hours (5 Nov, live: in a busy group the oldest message kept changing, and it repeated within
+    // 90 minutes). Once a person has answered, a new wait starts its own clock.
+    const answeredSince = c.handled && c.remindedAt && c.handled.at > c.remindedAt;
+    if (c.remindedAt && now - c.remindedAt < REMIND_EVERY_MS && !answeredSince) continue;
     if (await ourPersonSpokeSince(k, newest.at, r)) continue;
     due.push({ k, c, pending, newest });
   }
   if (!due.length) return 0;
-  const lines = due.map(({ k, c, pending, newest }) => `• ${nameOfChat(k)}: ${pending.length} message${pending.length > 1 ? 's' : ''}, ${Math.max(1, Math.round((now - pending[0].at) / (60 * 60 * 1000)))} ghante se${c.by ? ` (${c.by} ne li hai)` : ''} — "${String(newest.text).slice(0, 60)}"`);
+  const lines = due.map(({ k, c, pending, newest }) => `• ${nameOfChat(k)}: ${pending.length}${pending.length >= MAX_PENDING ? '+' : ''} message${pending.length > 1 ? 's' : ''}, ${Math.max(1, Math.round((now - pending[0].at) / (60 * 60 * 1000)))} ghante se${c.by ? ` (${c.by} ne li hai)` : ''} — "${String(newest.text).slice(0, 60)}"`);
   const text = ['⏰ Ye chats kisi ne bot se le rakhi hain, aur customer jawab ka wait kar rahe hain:', ...lines, '', 'Jawab de dijiye, ya bot ko wapas de dijiye.'].join('\n');
   const config = require('../config');
   let told = 0;

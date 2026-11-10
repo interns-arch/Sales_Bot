@@ -15,6 +15,18 @@ const HOUR_MS = 60 * 60 * 1000;
 
 const firstWord = (s) => String(s || '').trim().split(/[\s_]+/)[0].toLowerCase();
 
+// One of our sales team, by first name.
+async function teamMember(want) {
+  if (!want) return null;
+  const staff = require('./staffDirectory');
+  const ourOwn = require('./agentMap').ourOwn;
+  for (const p of config.salesTeamNumbers || []) {
+    const who = await staff.whoIs(p).catch(() => staff.whoIsSync(p));
+    if (who && who.name && firstWord(who.name) === want && !ourOwn(p)) return { name: who.name, phone: store.normPhone(p) };
+  }
+  return null;
+}
+
 async function agentFor(accountId, customerName) {
   const id = Number(accountId);
   if (!id) return null;
@@ -25,22 +37,23 @@ async function agentFor(accountId, customerName) {
   let value = null;
   try {
     const map = await portal.agentMappingOf(id, customerName).catch(() => null);
-    const acct = map && map.GroupName ? null : await portal.account(id).catch(() => null);
+    const mapLogin = map && (map.AgentDisplayName || map.Agent);
+    const acct = mapLogin && map.GroupName ? null : await portal.account(id).catch(() => null);
+    // THE AGENT COLUMN FIRST (founder, 6 Nov: "in dealer portal ashish motor has agent bhupendra but in chat it
+    // show hajra and bot send so to agent ashok why?" — chose "Use the Agent column"). The portal's Agent is the
+    // login on the account (achead2name, "bhupendra_sales"); its group, "Agent Hajra- 9217030422", is an older
+    // label and its number was Ashok's. The login is matched by name on our own sales team; the group only when
+    // there is no login, or the login is nobody on our team.
+        const login = mapLogin || (acct && acct.achead2name) || '';
+    if (login) value = await teamMember(firstWord(staff._nameFromUsername ? staff._nameFromUsername(login) || login : login));
     const group = String((map && map.GroupName) || (acct && acct.group_name) || '');
-    const g = group.match(/Agent\s*([A-Za-z .]+?)\s*-\s*\+?(\d[\d ]{9,})/i);
+    const g = value ? null : group.match(/Agent\s*([A-Za-z .]+?)\s*-\s*\+?(\d[\d ]{9,})/i);
     if (g) value = { name: g[1].trim(), phone: '91' + g[2].replace(/\D/g, '').slice(-10) };
-    if (!value) {
-      const login = (map && (map.AgentDisplayName || map.Agent)) || (acct && acct.achead2name) || '';
-      const want = firstWord(staff._nameFromUsername ? staff._nameFromUsername(login) || login : login);
-      if (want) {
-        for (const p of config.salesTeamNumbers || []) {
-          const who = await staff.whoIs(p).catch(() => staff.whoIsSync(p));
-          if (who && who.name && firstWord(who.name) === want) {
-            value = { name: who.name, phone: store.normPhone(p) };
-            break;
-          }
-        }
-      }
+    // The portal gives the bot's own number (core/agentMap): the same person on our own sales team, by name.
+    if (value && require('./agentMap').ourOwn(value.phone)) {
+      const named = value.name;
+      value = await teamMember(firstWord(named));
+      store.log('agent', `account ${id}: the portal gives ${named} our own bot's number — ${value ? 'using their number on our sales team' : 'not on our sales team, so nobody by that name'}`);
     }
   } catch (e) {
     store.log('agent', `agent of account ${id} not found: ` + String((e && e.message) || e).slice(0, 80));

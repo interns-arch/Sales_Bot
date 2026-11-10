@@ -986,6 +986,44 @@ const GST_PHOTO_PROMPT =
   'Copy only the characters you can actually see. Do NOT correct, complete or invent any character, and do NOT guess one you cannot read. ' +
   'Return ONLY JSON: {"gstin":"07AABCU9603R1ZM"} or {"gstin":null} if there is no GSTIN in the image.';
 
+// A VISITING CARD OR A SHOP BOARD, READ FOR THE ACCOUNT FORM (founder, 10 Nov: "if customer/agent send visting card/
+// shop board bot extract all data which is required to fill the form"). Only what is printed; nothing guessed.
+const CARD_PHOTO_PROMPT =
+  'You are reading a photograph sent while opening a customer account at an Indian car-parts dealership. ' +
+  'It may be a visiting card, a shop signboard / banner, a letterhead or bill, or something else. ' +
+  'Copy ONLY what is printed and readable; never guess, complete or correct a character. Leave out anything not shown. ' +
+  'Return ONLY JSON: {"kind":"visiting_card"|"shop_board"|"letterhead_or_bill"|"other","firmName":"","contactPerson":"","mobiles":["9876543210"],"email":"","address":"","city":"","state":"","pin":"","gstin":""}. ' +
+  'firmName: the shop or firm name. contactPerson: a person\'s name printed on it (owner / proprietor). mobiles: Indian mobile numbers, 10 digits each, without +91. ' +
+  'address: the street / market / area line(s) without city, state and PIN. pin: 6 digits. gstin: 15 characters, only if printed. ' +
+  'A photo of car parts, a vehicle, a screen or a person is "other" with every field empty.';
+
+async function readContactCard(base64, mediaType) {
+  const g = config.gemini;
+  if (!g.apiKey || !base64) return null;
+  try {
+    const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(g.visionModel) + ':generateContent';
+    const res = await fetch(url + '?key=' + encodeURIComponent(g.apiKey), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contents: [{ parts: [{ text: CARD_PHOTO_PROMPT }, { inline_data: { mime_type: mediaType || 'image/jpeg', data: base64 } }] }] }),
+      signal: AbortSignal.timeout(g.timeoutMs),
+    });
+    if (!res.ok) {
+      require('./llmUsage').record({ feature: 'card photo', model: g.visionModel, ok: false });
+      throw new Error('HTTP ' + res.status);
+    }
+    const data = await res.json();
+    require('./llmUsage').record({ feature: 'card photo', model: g.visionModel, ...require('./llmUsage').fromGemini(data) });
+    const text = (((data.candidates || [])[0] || {}).content?.parts || []).map((p) => p.text || '').join('');
+    const json = text.match(/\{[\s\S]*\}/);
+    if (!json) throw new Error('no JSON in the reply');
+    return JSON.parse(json[0]);
+  } catch (e) {
+    store.log('ai', 'card photo read failed: ' + String((e && e.message) || e).slice(0, 100));
+    return null;
+  }
+}
+
 async function readGstPhoto(base64, mediaType) {
   const g = config.gemini;
   const photoKind = 'GST photo';
@@ -1142,7 +1180,7 @@ module.exports = {
   // What the gate chain decided is noted for the shadow log (pipeline/shadow).
   // The result is returned untouched.
   parseCustomerMessage: (...args) => parseCustomerMessage(...args).then((r) => require('../pipeline/shadow').noteGate(r)),
-  parseVendorStock, parseOrderImage, parseLinesBlock, readShopPhoto, readGstPhoto, readPaymentPhoto, matchCatalog, CONFIRM_RE, partNumberIn,
+  parseVendorStock, parseOrderImage, parseLinesBlock, readShopPhoto, readGstPhoto, readContactCard, readPaymentPhoto, matchCatalog, CONFIRM_RE, partNumberIn,
   // why the last photo could not be read - written into the chat as a note
   imageNote,
   // exported for tests

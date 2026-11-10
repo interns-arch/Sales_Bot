@@ -1677,13 +1677,16 @@ Order place karun?`);
       const before = customerCreate.takeLoosePhotos(m.chatId);
       if (before.length && customerCreate.pending(m.chatId)) {
         let shop = false;
+        let fromCard = null;
         for (const ph of before) {
           const early = await customerCreate.takeEarlyShopPhoto(m.chatId, { mediaBase64: ph.b64, mediaMime: ph.mime }).catch(() => null);
           if (early && !early.already) shop = true;
           else customerCreate.keepExtraPhoto(m.chatId, { mediaBase64: ph.b64, mediaMime: ph.mime });
+          // A VISITING CARD OR SHOP BOARD fills the form (founder, 10 Nov), and its details are asked to be confirmed.
+          if (!fromCard) fromCard = await customerCreate.cardFromPhoto(m.chatId, { mediaBase64: ph.b64, mediaMime: ph.mime }, t).catch(() => null);
         }
         store.log(this.key, `${m.from}: ${before.length} photo(s) sent before the form taken into it${shop ? ' (shop photo among them)' : ''}`);
-        opened = t(`(The ${before.length} photo(s) you sent are with this form${shop ? ' — the shop photo is done' : ''}.)\n\n`, `(Aapki bheji ${before.length} photo form ke saath rakh li${shop ? ' — shop ki photo ho gayi' : ''}.)\n\n`) + opened0;
+        opened = t(`(The ${before.length} photo(s) you sent are with this form${shop ? ' — the shop photo is done' : ''}.)\n\n`, `(Aapki bheji ${before.length} photo form ke saath rakh li${shop ? ' — shop ki photo ho gayi' : ''}.)\n\n`) + (fromCard && fromCard.reply ? fromCard.reply : opened0);
       }
       // THE NUMBER IN THE REQUEST (founder, 28 Sep): "customer bana do
       // 9812345678" is that customer's account - their number is the form's

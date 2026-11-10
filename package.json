@@ -61,6 +61,7 @@
     "test:approval-resend": "node scripts/test-approval-resend.js",
     "test:card-form": "node scripts/test-card-form.js",
     "test:customer-twins": "node scripts/test-customer-twins.js",
+    "test:adv-decision": "node scripts/test-adv-decision.js",
     "test:loss-first": "node scripts/test-loss-first.js",
     "test:group-bugs": "node scripts/test-group-bugs.js",
     "test:cart-nudge": "node scripts/test-cart-nudge.js",

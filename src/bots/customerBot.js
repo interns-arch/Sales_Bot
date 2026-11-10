@@ -129,6 +129,9 @@ const FRESH_SLOTS = [
 // "notice:<request>|<phone>" -> { text, at } until delivered; then
 // { done: true } so it is never queued twice (customerBot.deliverQueuedNotices).
 const noticeTexts = require('../core/chatState').slot('notice.texts');
+// AN ORDER / LOSS APPROVAL AS IT WAS SENT, kept for three days, so one WhatsApp would not deliver goes again when the
+// approver writes (founder, 10 Nov; live, Car Place, ORD-1733-ADV). "ref|phone" -> { text, at }
+const approvalTexts = require('../core/chatState').slot('approval.texts', { maxAgeMs: 3 * 24 * 60 * 60 * 1000 });
 // approver phone -> the day (IST) his still-open requests were last sent again (resendPendingNextDay)
 const dailyResend = require('../core/chatState').slot('approvals.dailyResend', { maxAgeMs: 3 * 24 * 60 * 60 * 1000 });
 
@@ -549,6 +552,18 @@ class CustomerBot {
     if (askedPayments.unref) askedPayments.unref();
     // An approval WhatsApp would not deliver is reported (core/deliveryWatch).
     if (this.transport.onDeliveryFailed) this.transport.onDeliveryFailed((info) => deliveryWatch.onFailed(this, info));
+    // ...and when the refusal comes after they have already written (their 24 hours open again), it goes now: the
+    // "Hi" came first and found nothing to send (founder, 10 Nov; live, Prateek Sir: "Hi" at 12:51:06, the refusal
+    // of ORD-1733-ADV at 12:51:20).
+    if (this.transport.onDeliveryFailed) {
+      this.transport.onDeliveryFailed((info) => {
+        if (Number(info && info.code) !== 131047 || !escalation.windowOpen(info.to)) return;
+        const p = store.normPhone(info.to);
+        setTimeout(() => this.resendUndelivered({ from: p, chatId: p + '@cloud' }).catch(() => 0), 2000);
+      });
+    }
+    // A text to our people refused for the 24 hours goes again inside a template (core/windowResend; founder, 10 Nov).
+    if (this.transport.onDeliveryFailed) this.transport.onDeliveryFailed((info) => require('../core/windowResend').onFailed(this, info));
     // CUSTOMER ENQUIRIES, followed to the end (core/enquiries): WhatsApp's
     // delivered / read ticks, the two-hour check, the next-day reminder.
     if (this.transport.onStatus) this.transport.onStatus((s) => require('../core/enquiries').onStatus(s));
@@ -1157,13 +1172,17 @@ Order place karun?`);
     // spoke to the customer — tapped, swiped onto it, ENQ-… named, or under
     // the question we asked last.
     if (!viaAgent && !m.isGroup && (await require('../core/enquiries').agentReply(this, m, reply, { lastOurs: lastOursId(m.chatId) }))) return true;
-    if (await this.answerEtaOffer(m, reply, t)) return true;
+    // A MESSAGE THAT WAITED FOR OUR PERSON IS NOT A YES (founder, 6 Nov; live, Samrat Motors, order 3501:
+    // "Okk, Tbhi kh rha hu" — agreeing with our team to wait — was replayed 30 minutes later and read as a
+    // yes to the bot's advance order question of 09:52). No question of ours is answered by it here.
+    const late = Boolean(m._resumed);
+    if (!late && (await this.answerEtaOffer(m, reply, t))) return true;
     // Their yes/no to "ETA order?" (core/etaConsent).
-    if (!viaAgent && (await this.answerEtaConsent(m, reply, t))) return true;
+    if (!viaAgent && !late && (await this.answerEtaConsent(m, reply, t))) return true;
     // A sales agent's picks for the parts the bot could not confirm (core/agentPick).
-    if (!viaAgent && (await this.answerAgentPick(m, reply, t))) return true;
+    if (!viaAgent && !late && (await this.answerAgentPick(m, reply, t))) return true;
     // Their yes/no to "purchase se pata karun?" after an inquiry (core/etaInquiry).
-    if (!viaAgent && (await this.answerEtaInquiry(m, reply, t))) return true;
+    if (!viaAgent && !late && (await this.answerEtaInquiry(m, reply, t))) return true;
     // Their no to an advance order on its way (a group's was read before the group's checks).
     if (!viaAgent && !m.isGroup && !this.isOperator(m) && !m.hasMedia && (await require('../core/advanceNo').read(this, m, m.body))) return true;
 
@@ -1664,13 +1683,16 @@ Order place karun?`);
       const before = customerCreate.takeLoosePhotos(m.chatId);
       if (before.length && customerCreate.pending(m.chatId)) {
         let shop = false;
+        let fromCard = null;
         for (const ph of before) {
           const early = await customerCreate.takeEarlyShopPhoto(m.chatId, { mediaBase64: ph.b64, mediaMime: ph.mime }).catch(() => null);
           if (early && !early.already) shop = true;
           else customerCreate.keepExtraPhoto(m.chatId, { mediaBase64: ph.b64, mediaMime: ph.mime });
+          // A VISITING CARD OR SHOP BOARD fills the form (founder, 10 Nov), and its details are asked to be confirmed.
+          if (!fromCard) fromCard = await customerCreate.cardFromPhoto(m.chatId, { mediaBase64: ph.b64, mediaMime: ph.mime }, t).catch(() => null);
         }
         store.log(this.key, `${m.from}: ${before.length} photo(s) sent before the form taken into it${shop ? ' (shop photo among them)' : ''}`);
-        opened = t(`(The ${before.length} photo(s) you sent are with this form${shop ? ' — the shop photo is done' : ''}.)\n\n`, `(Aapki bheji ${before.length} photo form ke saath rakh li${shop ? ' — shop ki photo ho gayi' : ''}.)\n\n`) + opened0;
+        opened = t(`(The ${before.length} photo(s) you sent are with this form${shop ? ' — the shop photo is done' : ''}.)\n\n`, `(Aapki bheji ${before.length} photo form ke saath rakh li${shop ? ' — shop ki photo ho gayi' : ''}.)\n\n`) + (fromCard && fromCard.reply ? fromCard.reply : opened0);
       }
       // THE NUMBER IN THE REQUEST (founder, 28 Sep): "customer bana do
       // 9812345678" is that customer's account - their number is the form's
@@ -6222,6 +6244,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         await escalation.ensureWindow(this.transport, phone, 'Discount approval coming — details follow');
         const id = track && track.ref ? await this.sendForApproval(phone, text, track.ref) : await this.transport.sendText(phone, text);
         if (track) deliveryWatch.track(id, { ...track, to: phone });
+        if (track && track.ref) approvalTexts.set(track.ref + '|' + store.normPhone(phone), { text, at: Date.now() });
         // A swipe-reply onto it names this request (customerCreate.requestForMessage).
         if (track && track.ref) customerCreate.noteSummary(id, track.ref);
         sent++;
@@ -7716,11 +7739,33 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   // waited because Arun Sir had not written for a day.
   async resendUndelivered(m) {
     const p = store.normPhone(m.from);
-    if (!p || !(customerCreate.isApprover(p) || this.discountApproverNumbers().includes(p))) return 0;
+    if (!p || !(customerCreate.isApprover(p) || this.discountApproverNumbers().includes(p) || lossBilling.isApprover(p))) return 0;
     const t = lang.for(m.chatId);
     let sent = 0;
     for (const u of deliveryWatch.allUndelivered()) {
       if (!Object.keys(u.to || {}).includes(p) || String(u.ref).startsWith('notice:')) continue;
+      // AN ORDER OR LOSS-BILLING APPROVAL that never reached him (founder, 10 Nov; live, Car Place: ORD-1733-ADV to
+      // Prateek Sir was refused for the 24 hours, he wrote "Hi" a minute later and was shown something else).
+      // Sent again as it went, while the order still waits for it.
+      if (/^ORD-/i.test(u.ref)) {
+        const order = store.orders().find((o) => o.id === u.ref);
+        const kept = approvalTexts.get(u.ref + '|' + p);
+        if (!order || order.status !== 'approval' || !kept || !kept.text) {
+          deliveryWatch.delivered(u.ref, p);
+          continue;
+        }
+        try {
+          const id = await this.sendForApproval(p, t('Waiting for you (it could not be delivered earlier):\n\n', 'Aapke liye ruka hua tha (pehle pahunch nahi paya tha):\n\n') + kept.text, u.ref);
+          deliveryWatch.track(id, { ref: u.ref, to: p });
+          customerCreate.noteSummary(id, u.ref);
+          deliveryWatch.delivered(u.ref, p);
+          sent++;
+          store.log(this.key, `${u.ref}: sent again to ${p} — it had not reached them`);
+        } catch (e) {
+          store.log(this.key, `${u.ref}: could not send again to ${p}: ` + String((e && e.message) || e).slice(0, 80));
+        }
+        continue;
+      }
       // A DISCOUNT REQUEST that never reached him (30 Sep: Arun Sir approves them).
       if (/^CLD-/i.test(u.ref)) {
         const creq = collectionDays.find(u.ref);
@@ -10540,6 +10585,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
   // the question; anything that is not a yes or a no goes on as usual and
   // the question stands. A yes books the advance order on the portal.
   async answerEtaConsent(m, reply, t) {
+    if (m && m._resumed) return false; // a message that waited for our person answers no question of ours
     if (m.isGroup) return false;
     const ec = require('../core/etaConsent');
     const rec = ec.get(m.chatId);
@@ -10588,6 +10634,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
   // single question shows the cart. Anything that is not an answer list goes
   // on as usual and the question stands.
   async answerAgentPick(m, reply, t) {
+    if (m && m._resumed) return false; // a message that waited for our person answers no question of ours
     if (m.isGroup) return false;
     const agentPick = require('../core/agentPick');
     if (!agentPick.get(m.chatId)) return false;
@@ -10655,6 +10702,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
   // (core/etaInquiry): a yes books it on the dealer portal; anything that is
   // not a yes or a no goes on as usual and the question stands.
   async answerEtaInquiry(m, reply, t) {
+    if (m && m._resumed) return false; // a message that waited for our person answers no question of ours
     const ei = require('../core/etaInquiry');
     const rec = ei.get(m.chatId);
     if (!rec || captionOnly(m)) return false;
@@ -10690,6 +10738,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
   // otherwise goes to the agent, which calls eta_offer itself. true when it
   // was one.
   async answerEtaOffer(m, reply, t) {
+    if (m && m._resumed) return false; // a message that waited for our person answers no question of ours
     const o = advanceOrders.pending(m.chatId);
     if (!o || captionOnly(m)) return false;
     if (!this.isOperator(m) && agent.enabled()) return false;

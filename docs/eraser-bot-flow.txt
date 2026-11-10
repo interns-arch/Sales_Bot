@@ -1,0 +1,271 @@
+// Cartrends AutoFlow – detailed LLD flow
+// Paste into Eraser: New diagram > Flow Chart > Diagram as code
+title Cartrends AutoFlow - WhatsApp B2B Bot - Detailed Flow and Tech Stack
+direction right
+colorMode bold
+styleMode shadow
+
+// ---------- USERS ----------
+Users [color: green] {
+  Customer chat [icon: user]
+  Customer group [icon: users]
+  Sales agent [icon: user-check]
+  Warehouse and Finance staff [icon: briefcase]
+  Founder Console user [icon: monitor]
+}
+
+// ---------- CHANNELS ----------
+WhatsApp Channels [color: teal] {
+  Meta WhatsApp Cloud API [icon: whatsapp]
+  Whapi Groups API [icon: whatsapp]
+  SensiBot [icon: message-circle]
+}
+
+// ---------- RELAY ----------
+Render Relay [color: teal, icon: server] {
+  relay server.js Express webhook [icon: nodejs]
+  Lease queue pull and ack [icon: inbox]
+}
+
+// ---------- EC2 SERVER ----------
+AWS EC2 Docker node 22 slim [color: blue, icon: aws-ec2] {
+
+  Boot index.js [icon: power]
+
+  Transport layer src wa [color: lightblue] {
+    relayPoller.js lease pull [icon: download]
+    signature.js HMAC verify [icon: lock]
+    cloudTransport.js send and receive [icon: send]
+    whapi.js group messages [icon: users]
+    greetOnce and teamNames filter [icon: filter]
+    safeText clean no backend text [icon: shield]
+  }
+
+  Pipeline src pipeline [color: lightblue] {
+    route.js who is it [icon: git-branch]
+    media.js photo pdf voice [icon: image]
+    OCR tesseract.js [icon: eye]
+    speech.js voice to text [icon: mic]
+    understand.js [icon: search]
+  }
+
+  Bots src bots [color: blue] {
+    customerBot.js [icon: message-square]
+    purchaseBot.js [icon: shopping-cart]
+    warehouseBot.js [icon: package]
+    financeBot.js [icon: dollar-sign]
+    helpdeskBot.js [icon: help-circle]
+    escalation.js claim replies [icon: alert-triangle]
+  }
+
+  AI Agent src agent LangChain LangGraph [color: purple] {
+    agent index.js graph loop [icon: cpu]
+    prompt.js and context.js [icon: file-text]
+    memory.js LangGraph checkpoint [icon: database]
+    lessons.js learned rules [icon: book]
+    staff.js staff agent [icon: user-check]
+    verifier.js check before send [icon: check-circle]
+  }
+
+  Agent tools [color: purple] {
+    parts and partFacts [icon: search]
+    orders and staffOrders [icon: shopping-bag]
+    advance orders [icon: fast-forward]
+    commerce and fulfilment [icon: truck]
+    customerChecks and creditException [icon: credit-card]
+    collectionDays and beat [icon: calendar]
+    staffApprovals and escalation [icon: thumbs-up]
+    knowledge and learning [icon: book-open]
+    askAgent and web [icon: globe]
+  }
+
+  Core services src core [color: indigo] {
+    Parts partSearch partCard optionCard packSize [icon: tool]
+    Cart cartDraft cartNo listJob take_list [icon: shopping-cart]
+    Orders orders salesOrder orderUpdates deliveryWatch [icon: clipboard]
+    Customers customerLookup customerMatch agentMap agentCustomers [icon: users]
+    Money payments groupPayment cheques creditTerms collectionReminders [icon: dollar-sign]
+    Conversation convo engine live memory handover chatState [icon: message-circle]
+    Notify fyi escalation notifyContext [icon: bell]
+  }
+
+  Schedulers node-cron [color: orange] {
+    Morning followup 9 AM [icon: sunrise]
+    Payment reminders 10 AM [icon: clock]
+    Restock watch 11 and 17 [icon: refresh-cw]
+    Cart nudges [icon: bell]
+    Daily approval and outstanding reports [icon: file]
+    Agent mapping refresh 6 hours [icon: repeat]
+  }
+
+  Learning KB src core kb [color: purple] {
+    embeddings.js Gemini embeddings [icon: layers]
+    retrieval.js [icon: search]
+    learner.js and validator.js [icon: award]
+  }
+
+  Console src console Express [color: gray] {
+    server.js REST API [icon: nodejs]
+    React Vite Tailwind web UI [icon: react]
+  }
+
+  Documents [color: gray] {
+    pdfkit PDF [icon: file]
+    xlsx Excel [icon: grid]
+    qrcode [icon: square]
+  }
+}
+
+// ---------- AI ----------
+Google Gemini 3.5 Flash Lite [color: purple, icon: google]
+
+// ---------- EXTERNAL ----------
+External systems [color: orange] {
+  Vagmine Dealer Portal API Cloudflare Access [icon: cloud]
+  Odoo ERP [icon: database]
+  ProcureHub purchase bot API [icon: shopping-cart]
+  GST and Vahan lookup [icon: search]
+  Shopify and site catalog [icon: shopping-bag]
+  Mailbox imapflow [icon: mail]
+  IVR [icon: phone]
+}
+
+// ---------- STORAGE ----------
+Storage [color: gray] {
+  data volume state.json [icon: hard-drive]
+  Daily logs jsonl [icon: file-text]
+  agent-map and sales-agents json [icon: file]
+  Media files 8 GB cap [icon: image]
+  Postgres pgvector KB and checkpoints [icon: postgres]
+  Shared chats.jsonl [icon: archive]
+}
+
+// ---------- DEPLOY ----------
+Deploy [color: gray] {
+  deploy-ec2.sh versioned image [icon: upload-cloud]
+  rollback-ec2.sh previous image [icon: rotate-ccw]
+}
+
+// =============== FLOW ===============
+
+// Incoming
+Customer chat > Meta WhatsApp Cloud API: types or sends photo
+Sales agent > Meta WhatsApp Cloud API
+Warehouse and Finance staff > Meta WhatsApp Cloud API
+Customer group > Whapi Groups API
+Customer group > SensiBot
+Meta WhatsApp Cloud API > relay server.js Express webhook: webhook
+relay server.js Express webhook > Lease queue pull and ack
+Lease queue pull and ack > relayPoller.js lease pull: 1 pull
+relayPoller.js lease pull > signature.js HMAC verify: 2 verify
+signature.js HMAC verify > cloudTransport.js send and receive
+Whapi Groups API > whapi.js group messages
+
+// Pipeline
+cloudTransport.js send and receive > route.js who is it: 3
+whapi.js group messages > route.js who is it
+route.js who is it > media.js photo pdf voice: has media
+media.js photo pdf voice > OCR tesseract.js
+media.js photo pdf voice > speech.js voice to text
+OCR tesseract.js > understand.js
+speech.js voice to text > understand.js
+route.js who is it > understand.js: text
+
+// Routing to bots
+understand.js > customerBot.js: customer or group
+understand.js > purchaseBot.js: purchase
+understand.js > warehouseBot.js: warehouse staff
+understand.js > financeBot.js: payments
+understand.js > helpdeskBot.js: help
+escalation.js claim replies > customerBot.js
+
+// Agent
+customerBot.js > agent index.js graph loop: 4
+agent index.js graph loop > staff.js staff agent: staff message
+agent index.js graph loop > prompt.js and context.js
+prompt.js and context.js > memory.js LangGraph checkpoint
+prompt.js and context.js > lessons.js learned rules
+prompt.js and context.js > retrieval.js: KB facts
+agent index.js graph loop <> Google Gemini 3.5 Flash Lite: 5 think and pick tool
+
+// Tools
+agent index.js graph loop > parts and partFacts: 6
+agent index.js graph loop > orders and staffOrders
+agent index.js graph loop > advance orders
+agent index.js graph loop > commerce and fulfilment
+agent index.js graph loop > customerChecks and creditException
+agent index.js graph loop > collectionDays and beat
+agent index.js graph loop > staffApprovals and escalation
+agent index.js graph loop > knowledge and learning
+agent index.js graph loop > askAgent and web
+
+// Tools to core
+parts and partFacts > Parts partSearch partCard optionCard packSize
+orders and staffOrders > Cart cartDraft cartNo listJob take_list
+Cart cartDraft cartNo listJob take_list > Orders orders salesOrder orderUpdates deliveryWatch
+customerChecks and creditException > Customers customerLookup customerMatch agentMap agentCustomers
+collectionDays and beat > Money payments groupPayment cheques creditTerms collectionReminders
+staffApprovals and escalation > Notify fyi escalation notifyContext
+knowledge and learning > learner.js and validator.js
+financeBot.js > Money payments groupPayment cheques creditTerms collectionReminders
+customerBot.js > Money payments groupPayment cheques creditTerms collectionReminders: payment photo
+customerBot.js > Conversation convo engine live memory handover chatState
+
+// Core to external
+Parts partSearch partCard optionCard packSize > Vagmine Dealer Portal API Cloudflare Access: 7 analyze price and stock
+Orders orders salesOrder orderUpdates deliveryWatch > Vagmine Dealer Portal API Cloudflare Access: 8 commercial-analyze then confirm
+Orders orders salesOrder orderUpdates deliveryWatch > Odoo ERP: 9 confirm-do and SO PDF
+advance orders > ProcureHub purchase bot API
+Customers customerLookup customerMatch agentMap agentCustomers > Vagmine Dealer Portal API Cloudflare Access: customers and agent mapping
+Money payments groupPayment cheques creditTerms collectionReminders > Vagmine Dealer Portal API Cloudflare Access: credit control
+customerChecks and creditException > GST and Vahan lookup
+askAgent and web > Shopify and site catalog
+financeBot.js > Mailbox imapflow
+helpdeskBot.js > IVR
+
+// Reply out
+Orders orders salesOrder orderUpdates deliveryWatch > pdfkit PDF
+agent index.js graph loop > verifier.js check before send: 10 draft reply
+verifier.js check before send > safeText clean no backend text: 11
+safeText clean no backend text > greetOnce and teamNames filter
+greetOnce and teamNames filter > cloudTransport.js send and receive: 12 send
+cloudTransport.js send and receive > Meta WhatsApp Cloud API: reply
+whapi.js group messages > Whapi Groups API: group reply
+Notify fyi escalation notifyContext > cloudTransport.js send and receive: staff and management copies
+
+// Learning
+embeddings.js Gemini embeddings > Google Gemini 3.5 Flash Lite
+learner.js and validator.js > embeddings.js Gemini embeddings
+embeddings.js Gemini embeddings > Postgres pgvector KB and checkpoints
+retrieval.js > Postgres pgvector KB and checkpoints
+memory.js LangGraph checkpoint > Postgres pgvector KB and checkpoints
+
+// Storage
+Conversation convo engine live memory handover chatState > data volume state.json
+cloudTransport.js send and receive > Daily logs jsonl
+Customers customerLookup customerMatch agentMap agentCustomers > agent-map and sales-agents json
+media.js photo pdf voice > Media files 8 GB cap
+cloudTransport.js send and receive > Shared chats.jsonl
+
+// Schedulers
+Boot index.js > Schedulers node-cron: start
+Boot index.js > relayPoller.js lease pull: start
+Boot index.js > server.js REST API: start
+Morning followup 9 AM > whapi.js group messages
+Restock watch 11 and 17 > Vagmine Dealer Portal API Cloudflare Access
+Restock watch 11 and 17 > cloudTransport.js send and receive
+Payment reminders 10 AM > cloudTransport.js send and receive
+Cart nudges > cloudTransport.js send and receive
+Daily approval and outstanding reports > xlsx Excel
+Agent mapping refresh 6 hours > Customers customerLookup customerMatch agentMap agentCustomers
+
+// Console
+Founder Console user > React Vite Tailwind web UI
+React Vite Tailwind web UI > server.js REST API
+server.js REST API > Shared chats.jsonl
+server.js REST API > data volume state.json
+server.js REST API > Postgres pgvector KB and checkpoints
+
+// Deploy
+deploy-ec2.sh versioned image > Boot index.js: new container
+rollback-ec2.sh previous image > Boot index.js

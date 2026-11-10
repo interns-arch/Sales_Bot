@@ -72,6 +72,9 @@ async function holdForPerson(m, { repo = null, now = Date.now() } = {}) {
     const gc = require('../groupCustomer');
     if (gc.isInternal(m.chatId) || !gc.get(m.chatId) || gc.isStaffNumber(m.from)) return false;
     if (gc.addressedToBot(m.body)) return false;
+    // A PART NUMBER IS NOT HELD (founder, 5 Nov; live, Car Shoppe: "71731M68P00. 02pcs" waited for our
+    // person, whose next line, about something else, counted as the answer, and it was never searched).
+    if (String(m.body || '').split('\n').some((line) => require('../partish').partNumber(line))) return false;
     const r = repo || defaults().repo;
     if (!r) return false;
     const list = await within(r.handoverStates('g:' + group));

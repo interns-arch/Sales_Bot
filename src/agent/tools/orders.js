@@ -500,6 +500,10 @@ async function customerStuck(bot, order, ctxNow, blockedBecause = []) {
 
 const confirmOrder = tool(
   async (input, config) => {
+    // A message that waited for our person punches nothing (founder, 6 Nov; Samrat Motors, order 3501).
+    if (config && config.configurable && config.configurable.message && config.configurable.message._resumed) {
+      return JSON.stringify({ placed: false, waitedMessage: true, note: 'Nothing was done: this message waited for our person and is answered late. Ask them once, plainly, whether to place the order.' });
+    }
     const order = draftFor(contextFrom(config), false);
     if (!order || !order.lines.length) return NO_CART;
     // A CUSTOMER'S OWN ORDER: DRAFT SO FIRST, PUNCHED ONLY ON "HAAN" (founder,
@@ -805,14 +809,20 @@ const confirmOrder = tool(
       // CREDIT CONTROL: the portal's own reason, in plain words (core/creditBlock;
       // 13 Oct, live: ORD-1220 — a cheque dated past the collection window).
       const blockedBecause = /credit control/i.test(said) ? await require('../../core/creditBlock').why((order.portalCustomer || {}).buyerId, (order.lines || []).reduce((s, l) => s + (Number(l.rate) || Number(l.price) || 0) * Math.min(Number(l.qty) || 0, Number(l.available) || Number(l.qty) || 0), 0)) : [];
+      // THE PORTAL'S REFUSAL IN PLAIN WORDS, to our staff and to the admins alike (founder, 10 Nov; live, Rahul Sinha,
+      // Goel Auto Spares, ORD-1737: "Customer dealer mapping is ambiguous for account_id=182, odoo_partner_id=1651.
+      // Correct the active dealer mapping and retry." went to him as it came). The portal's words stay in the log.
+      const plain = require('../../core/portalWhy').portalWhy(said);
+      store.log('agent', `${order.id}: the portal refused it — ${said.slice(0, 200)}`);
       const key = order.id + '|' + said.slice(0, 80);
+      let adminsTold = refusalsTold.has(key);
       if (!refusalsTold.has(key)) {
         refusalsTold.add(key);
         const bot = cfgC.bot;
         const pcN = order.portalCustomer || {};
-        const note = `⚠️ *Portal refused ${order.id}* — ${pcN.name || 'customer'}${pcN.buyerId ? ' (account ' + pcN.buyerId + ')' : ''}${asker ? ', by +' + asker : ''}\nPortal said: "${said}"${blockedBecause.length ? '\nWhy: ' + blockedBecause.join('\nWhy: ') : ''}\nNothing was placed. Fix it on the portal; the order is kept — the agent can confirm it again after.`;
+        const note = `⚠️ *Portal ne order ${order.id} nahi liya* — ${pcN.name || 'customer'}${pcN.buyerId ? ' (account ' + pcN.buyerId + ')' : ''}${asker ? ', by +' + asker : ''}\nKyun: ${plain.hi}${blockedBecause.length ? '\nWhy: ' + blockedBecause.join('\nWhy: ') : ''}\nOrder punch nahi hua. Portal par theek karwa dijiye; cart rakha hua hai — agent theek hone ke baad dobara confirm kar sakta hai.`;
         for (const p of require('../../config').adminNumbers || []) {
-          if (bot && bot.transport) await bot.transport.sendText(p, note).catch(() => null);
+          if (bot && bot.transport && (await bot.transport.sendText(p, note).catch(() => null))) adminsTold = true;
         }
       }
       // A customer's own order: the due and its QR if credit control stopped it,
@@ -824,13 +834,15 @@ const confirmOrder = tool(
       return JSON.stringify({
         placed: false,
         portalRefused: true,
-        portalSaid: said,
+        reason: plain.hi,
+        reasonEnglish: plain.en,
+        adminsTold,
         ...(blockedBecause.length ? { blockedBecause } : {}),
         orderKept: true,
         why: staff && blockedBecause.length
           ? 'NOT placed: the Dealer Portal\'s credit control blocks this customer. Tell them WHY in plain words from blockedBecause (amounts and dates as given) and what clears it — e.g. payment of the due, or an earlier-dated cheque. The cart is kept, so they confirm again once it is cleared; if the customer cannot clear it but needs the order, ask_credit_exception (Prateek Sir decides). Never call it a technical issue.'
           : staff
-          ? 'The dealer portal refused the order and placed nothing. Tell them in plain words what the portal said (portalSaid) and what it means — e.g. "the account has two dealer records", "the customer has no state in Odoo", "credit control is blocking it" — that the admins have been told and the cart is kept, so they can confirm again once it is fixed. Never call it a technical issue, never say someone is checking.'
+          ? `The dealer portal refused the order and placed nothing. Tell them why in exactly these plain words: "${plain.hi}" (in English: "${plain.en}") — never the portal's own words, codes, ids or English error. Then that ${adminsTold ? 'the admins have been told and ' : ''}the cart is kept, so they can confirm again once it is fixed. Never call it a technical issue, never say someone is checking.`
           : 'The order could not be placed this minute because something on the customer\'s account needs our team; our team has been told and the cart is kept. Say that warmly in one or two lines, without the portal\'s words. It is NOT placed.',
       });
     }

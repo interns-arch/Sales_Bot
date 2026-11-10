@@ -591,6 +591,110 @@ function fieldAt(i) {
   return FIELDS[i] || null;
 }
 
+// A VISITING CARD OR SHOP BOARD FILLS THE FORM (founder, 10 Nov: "if customer/agent send visting card/ shop board bot
+// extract all data which is required to fill the form"). Only empty answers are filled, never what the GST register
+// gave, and each value passes the field's own check. -> { filled: { key: value }, gstin } — the GSTIN is not taken
+// from it: it goes through the GST register like a typed one.
+const MOBILE_RE = /^[6-9][0-9]{9}$/;
+function fromCard(form, card) {
+  const a = form.answers;
+  const filled = {};
+  if (!card || typeof card !== 'object') return { filled, gstin: null };
+  const s = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
+  const put = (key, value) => {
+    if (!value || a[key] !== undefined || (form.fromGst || []).includes(key)) return;
+    const field = FIELDS.find((f) => f.key === key);
+    const v = field && field.clean ? field.clean(value) : value;
+    if (field && field.check && field.check(String(v))) return;
+    a[key] = v;
+    filled[key] = v;
+  };
+  put('name', s(card.firmName, 120));
+  put('contactPerson', s(card.contactPerson, 80));
+  const mobile = (Array.isArray(card.mobiles) ? card.mobiles : [card.mobiles]).map((x) => String(x || '').replace(/\D/g, '').slice(-10)).find((x) => MOBILE_RE.test(x));
+  if (mobile) put('contactPhone', mobile);
+  const email = s(card.email, 120).toLowerCase();
+  if (EMAIL_RE.test(email) && !emailProblem(email)) put('email', email);
+  put('address', s(card.address, 300));
+  put('city', s(card.city, 60));
+  put('state', s(card.state, 60));
+  const pin = String(card.pin || '').replace(/\D/g, '');
+  if (PIN_RE.test(pin)) put('pin', pin);
+  const gstin = String(card.gstin || '').replace(/[\s-]/g, '').toUpperCase();
+  return { filled, gstin: /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]$/.test(gstin) ? gstin : null };
+}
+const CARD_LABEL = { name: 'Firm', contactPerson: 'Contact person', contactPhone: 'Phone', email: 'Email', address: 'Address', city: 'City', state: 'State', pin: 'PIN' };
+function cardShown(filled, kind, t) {
+  const what = kind === 'shop_board' ? t('the shop board', 'shop board') : t('the card', 'card');
+  return [t(`📇 From ${what} I have taken:`, `📇 ${what} se ye details li hain:`), ...Object.entries(filled).map(([k, v]) => `• ${CARD_LABEL[k] || k}: ${v}`), '', t('Is this right? (yes / no)', 'Sahi hai? (haan / nahi)')].join('\n');
+}
+// A photo at any step but the shop photo and the location: read as a card. -> the step's reply, or null to leave it.
+async function answerCardPhoto(form, m, t) {
+  if (!m || !m.mediaBase64 || !/^image\//.test(m.mediaMime || 'image/jpeg')) return null;
+  const card = await require('./ai').readContactCard(m.mediaBase64, m.mediaMime).catch(() => null);
+  if (!card || card.kind === 'other') return null;
+  const { filled, gstin } = fromCard(form, card);
+  const field = fieldAt(form.idx);
+  // Its GSTIN goes through the register, as typed, at the GST step; what else it held stays filled.
+  if (gstin && field && field.type === 'gst' && form.answers.gstNo === undefined) {
+    store.log('create', `${form.chatId}: ${card.kind} — GSTIN ${gstin} and ${Object.keys(filled).length} detail(s) read`);
+    const r = await fillFromGst(form, gstin, t);
+    if (r && Object.keys(filled).length && r.reply) r.reply = cardShown(filled, card.kind, t).split('\n').slice(0, -2).join('\n') + '\n\n' + r.reply;
+    return r;
+  }
+  if (!Object.keys(filled).length) return null;
+  // ALREADY OUR CUSTOMER? The card's mobile, asked of the portal like a typed number (founder, 10 Nov: "what if agent/
+  // customer give card of existing customer card then can bot verify"). Our agent is told whose it is and the form
+  // closes, as for the customer's own number; a customer is not told whose (the number is only left out).
+  // (The portal has no lookup by email, so an email is not checked here or anywhere.)
+  let dupNote = '';
+  const mob = filled.contactPhone ? '91' + String(filled.contactPhone).slice(-10) : null;
+  if (mob && mob !== String(form.answers.phone || '')) {
+    let r = null;
+    try {
+      r = await require('../integrations/dealerPortal').findDuplicate({ phone: mob });
+    } catch (_) {
+      r = null;
+    }
+    if (r && r.dup === true) {
+      store.log('create', `${form.chatId}: the ${card.kind}'s number ${mob} is already on the portal${r.name ? ' (' + r.name + ')' : ''}`);
+      if (form.byName) {
+        open.delete(form.chatId);
+        return {
+          reply: t(
+            `${r.name || 'This customer'} is already our customer — the number on the card (${mob.slice(-10)}) is on their account. No new account needed; the new-account form is closed.`,
+            `${r.name || 'Ye customer'} pehle se hamara customer hai — card ka number (${mob.slice(-10)}) unke account pe hai. Naya account nahi banega, new account form band kar diya.`,
+          ),
+          done: false,
+          closed: true,
+          existing: { phone: mob, name: r.name || null },
+          form,
+        };
+      }
+      delete form.answers.contactPhone;
+      delete filled.contactPhone;
+      dupNote = t('\n(The phone number on the card is already registered with another account, so it is not taken.)', '\n(Card ka phone number pehle se kisi account pe registered hai, isliye nahi liya.)');
+      if (!Object.keys(filled).length) return { reply: dupNote.trim(), done: false, form };
+    }
+  }
+  form.cardCheck = { filled, kind: card.kind };
+  open.set(form.chatId, form);
+  store.log('create', `${form.chatId}: ${card.kind} read — filled ${Object.keys(filled).join(', ')}`);
+  return { reply: cardShown(filled, card.kind, t).replace(/\n\n(?=Sahi hai\?|Is this right\?)/, dupNote + '\n\n'), done: false, form };
+}
+// "Sahi hai?" after a card: yes keeps them; no takes them out again and they are asked one by one.
+function answerCardCheck(form, said, t) {
+  const yes = /^(haan|han|ha+|hn|yes|y|ok|okay|sahi|sahi hai|theek|thik|ji|ji haan|correct|done)\b/i.test(said);
+  const no = /^(nahi|nhi|na|no|n|galat|wrong|nai)\b/i.test(said);
+  if (!yes && !no) return { reply: t('Are the details from the card right? (yes / no)', 'Card wali details sahi hain? (haan / nahi)'), done: false, form };
+  const { filled } = form.cardCheck;
+  delete form.cardCheck;
+  if (no) for (const k of Object.keys(filled)) delete form.answers[k];
+  store.log('create', `${form.chatId}: card details ${yes ? 'confirmed' : 'refused — asked one by one'}`);
+  form.idx = Math.max(-1, form.idx - 1);
+  return advance(form, t);
+}
+
 // Start the form. `by` is whoever is filling it in — a salesman on the
 // customer's behalf, or the customer themselves.
 //
@@ -709,6 +813,15 @@ async function answer(chatId, m, text, t) {
 
   let said = String(text || '').trim();
   form.at = Date.now();
+
+  // THE CARD'S DETAILS, CONFIRMED (founder, 10 Nov).
+  if (form.cardCheck && said && !(m && (m.mediaBase64 || m.location))) return answerCardCheck(form, said, t);
+  // A VISITING CARD OR SHOP BOARD at any step but the shop photo and the location (founder, 10 Nov). A GST
+  // certificate keeps its own reader below; anything that is not a card or board is left as before.
+  if (!form.preGst && field.type !== 'photo' && field.type !== 'location' && m && m.mediaBase64 && /^image\//.test(m.mediaMime || 'image/jpeg')) {
+    const viaCard = await answerCardPhoto(form, m, t);
+    if (viaCard) return viaCard;
+  }
 
   // NO GST: THE BASICS ASKED BEFORE THE APPROVAL (founder, 7 Oct) — firm
   // name, then address. Read as typed; anything that is not text is passed on.
@@ -2033,7 +2146,15 @@ function saysAlreadyExists(text) {
   );
 }
 
+// A card or board sent before the form opened, read into it now. -> the step's reply, or null.
+async function cardFromPhoto(chatId, m, t) {
+  const form = pending(chatId);
+  return form ? answerCardPhoto(form, m, t) : null;
+}
+
 module.exports = {
+  cardFromPhoto,
+  _fromCard: fromCard,
   editableOf,
   editFields,
   editedText,

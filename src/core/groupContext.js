@@ -56,12 +56,42 @@ function recentLines(chatId, current = '') {
   return rows.slice(-LAST).map((r) => `${hhmm(r.at)} ${whoWrote(r)}: ${String(r.text).replace(/\s+/g, ' ').trim().slice(0, 260)}`);
 }
 
+// THE LONGER CONVERSATION, FOR THE AGENT (founder, 6 Nov: "bot must store group msg context in long term
+// and understand whole conversation"). Every message is kept for good (core/chatLog, bot_chat_messages);
+// the agent now reads the last LONG_LAST of the past LONG_DAYS from there, everyone's, the bot's and our
+// staff's, not 15 of the last day. The file's last day when the database cannot be read.
+const LONG_LAST = 40;
+const LONG_DAYS = 7;
+async function longLines(chatId, current = '') {
+  if (!isGroupChat(chatId)) return [];
+  let rows = [];
+  try {
+    rows = await require('./chatLog').historyMessages(groupIdOf(chatId), { limit: 200 });
+  } catch (_) {
+    return recentLines(chatId, current);
+  }
+  const since = Date.now() - LONG_DAYS * 24 * 60 * 60 * 1000;
+  rows = (rows || []).filter((r) => r && r.dir !== 'note' && new Date(r.at).getTime() >= since && String(r.text || '').trim());
+  const cur = String(current || '').trim();
+  if (rows.length && rows[rows.length - 1].dir === 'in' && cur && String(rows[rows.length - 1].text || '').trim() === cur) rows = rows.slice(0, -1);
+  if (!rows.length) return recentLines(chatId, current);
+  const day = (iso) => new Date(iso).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' });
+  return rows.slice(-LONG_LAST).map((r) => `${day(r.at)} ${hhmm(r.at)} ${whoWrote(r)}: ${String(r.text).replace(/\s+/g, ' ').trim().slice(0, 300)}`);
+}
+async function longBlock(chatId, current = '') {
+  const lines = await longLines(chatId, current).catch(() => recentLines(chatId, current));
+  return lines.length ? wrap(lines) : '';
+}
+
 // -> the block to put before the message in hand, or '' when there is nothing
 // earlier in the group (or it is not a group). `current` is the message in hand,
 // left out of the list.
 function block(chatId, current = '') {
   const lines = recentLines(chatId, current);
   if (!lines.length) return '';
+  return wrap(lines);
+}
+function wrap(lines) {
   return (
     '[THE GROUP CONVERSATION SO FAR — the last messages in this WhatsApp group, oldest first, everyone\'s and yours:\n' +
     lines.join('\n') +
@@ -70,4 +100,4 @@ function block(chatId, current = '') {
   );
 }
 
-module.exports = { block, recentLines, isGroupChat };
+module.exports = { block, longBlock, recentLines, isGroupChat, _longLines: longLines };

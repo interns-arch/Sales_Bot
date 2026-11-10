@@ -1,0 +1,3701 @@
+{
+  "info": {
+    "name": "Cartrends AutoFlow — external APIs",
+    "_postman_id": "6b1f2c1e-4d6a-4c55-9a59-2f3e7c0a1001",
+    "description": "Every external API the Cartrends AutoFlow WhatsApp bot calls. Full reference: docs/api/README.md.\n\n1. Fill the collection variables (username, password, adminUsername, adminPassword ...). Nothing secret is stored in this file.\n2. Run \"0. Login\" first — it saves {{token}}. Run \"0b. Login (admin)\" for {{adminToken}}.\n3. Folders 1-8 are reads (safe). The \"⚠️ WRITES\" folder changes live data: test data only.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "https://vagmine.vagminetech.com/api/v1",
+      "type": "string"
+    },
+    {
+      "key": "host",
+      "value": "https://vagmine.vagminetech.com",
+      "type": "string"
+    },
+    {
+      "key": "username",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "password",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "refreshToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "adminUsername",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "adminPassword",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "adminToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "agentUsername",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "agentPassword",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "agentToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "approverUsername",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "approverPassword",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "approverToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "procureHubUrl",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "procureHubApiKey",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "gstApiUrl",
+      "value": "https://gstinapi.in/v1/gstin",
+      "type": "string"
+    },
+    {
+      "key": "gstApiKey",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "vahanUrl",
+      "value": "https://api.cashfree.com/verification/vehicle-rc",
+      "type": "string"
+    },
+    {
+      "key": "vahanClientId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "vahanClientSecret",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "odooUrl",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "odooDb",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "odooUsername",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "odooApiKey",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "shopifyStore",
+      "value": "your-store.myshopify.com",
+      "type": "string"
+    },
+    {
+      "key": "shopifyClientId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "shopifyClientSecret",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "shopifyToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "siteUrl",
+      "value": "https://cartrends.in",
+      "type": "string"
+    },
+    {
+      "key": "geminiApiKey",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "gmailClientId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "gmailClientSecret",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "gmailRefreshToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "gmailAccessToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "waToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "waPhoneNumberId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "waWabaId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "waVerifyToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "graphVersion",
+      "value": "v23.0",
+      "type": "string"
+    },
+    {
+      "key": "relayUrl",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "relaySecret",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "twilioSid",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "twilioAuthToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "twilioFrom",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "0. Login",
+      "item": [
+        {
+          "name": "0. Login (sales — the shared bot login)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "description": "login() in src/integrations/dealerPortal.js. Run this FIRST: the test script saves access_token into {{token}}, which every other portal request uses. The bot sends NO device_id on purpose (with one, the portal answers 409 SESSION_ALREADY_ACTIVE when the same user is signed in elsewhere). Token lives about 8 hours (expires_in 28800).",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{username}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('token', pm.response.json().access_token);",
+                  "// the portal may also nest it under data (readAuth() in dealerPortal.js)",
+                  "const j = pm.response.json();",
+                  "const d = j.data || {};",
+                  "if (!j.access_token && d.access_token) pm.collectionVariables.set('token', d.access_token);",
+                  "const r = j.refresh_token || d.refresh_token; if (r) pm.collectionVariables.set('refreshToken', r);",
+                  "pm.test('token saved', () => pm.expect(pm.collectionVariables.get('token')).to.be.a('string').and.not.empty);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "0b. Login (admin)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "description": "The bot's admin login (sessions.admin). Saves {{adminToken}}; requests marked 'admin login' use it.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{adminUsername}}\",\n  \"password\": \"{{adminPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "const d = j.data || {};",
+                  "pm.collectionVariables.set('adminToken', j.access_token || d.access_token);",
+                  "const r = j.refresh_token || d.refresh_token; if (r) pm.collectionVariables.set('refreshToken', r);",
+                  "pm.test('adminToken saved', () => pm.expect(pm.collectionVariables.get('adminToken')).to.be.a('string').and.not.empty);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "0c. Login (an agent's own login)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "description": "punchAs() / punchIdentity(): an agent listed in DEALER_PORTAL_STAFF_LOGINS has his orders punched, confirmed and cancelled on HIS login. Saves {{agentToken}}. Use a TEST agent login only.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{agentUsername}}\",\n  \"password\": \"{{agentPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "const d = j.data || {};",
+                  "pm.collectionVariables.set('agentToken', j.access_token || d.access_token);",
+                  "const r = j.refresh_token || d.refresh_token; if (r) pm.collectionVariables.set('refreshToken', r);",
+                  "pm.test('agentToken saved', () => pm.expect(pm.collectionVariables.get('agentToken')).to.be.a('string').and.not.empty);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "0d. Login (approver — Super Admin)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "description": "sessions.approver: only a Super Admin may review (approve/reject) a discount rule. Saves {{approverToken}}.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{approverUsername}}\",\n  \"password\": \"{{approverPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "const d = j.data || {};",
+                  "pm.collectionVariables.set('approverToken', j.access_token || d.access_token);",
+                  "const r = j.refresh_token || d.refresh_token; if (r) pm.collectionVariables.set('refreshToken', r);",
+                  "pm.test('approverToken saved', () => pm.expect(pm.collectionVariables.get('approverToken')).to.be.a('string').and.not.empty);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refresh token",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/refresh-token",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "refresh-token"
+              ]
+            },
+            "description": "renewWithRefreshToken(). NO Authorization header (sending one answers 401). The refresh token ROTATES: the reply carries a new one and the old one dies when used. The bot renews 5 minutes before expiry.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refresh_token\": \"{{refreshToken}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "const d = j.data || {};",
+                  "pm.collectionVariables.set('token', j.access_token || d.access_token);",
+                  "const r = j.refresh_token || d.refresh_token; if (r) pm.collectionVariables.set('refreshToken', r);",
+                  "pm.test('token saved', () => pm.expect(pm.collectionVariables.get('token')).to.be.a('string').and.not.empty);"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "1. Stock & prices",
+      "item": [
+        {
+          "name": "Search parts by name",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/search?q=brake pad",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "search"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "brake pad"
+                }
+              ]
+            },
+            "description": "searchByName() — customer asks for a part by NAME (\"brake pad scorpio front\"). Read: results[].partNo, partName, dealers[].sellerId / sellerName / quantity / price."
+          }
+        },
+        {
+          "name": "Analyze (stock check)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/PUSH_ORDER/analyze",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "PUSH_ORDER",
+                "analyze"
+              ]
+            },
+            "description": "analyze() — stock check by part number when the customer is not known on the portal. READ-ONLY (POST, but nothing is saved). Read: lines[].part_no, requested_qty, shortfall, allocations[].dealer_id / qty / is_interbranch_transfer. No price comes back. An unknown part returns 400 error_code INVALID_PART_NO with details[].part_no.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"part_no\": \"16510M65L10\",\n      \"quantity\": 2\n    }\n  ],\n  \"source_branch_dealer_id\": 23\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Commercial analyze (stock + customer price)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/PUSH_ORDER/commercial-analyze",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "PUSH_ORDER",
+                "commercial-analyze"
+              ]
+            },
+            "description": "commercialAnalyze() — \"kya rate hai\", quotes and the cart for a known customer. READ-ONLY. Read per row: part_no, status (Available / Partially Available / Not Available / Invalid Part No), mrp, price, discount_percent, tax_percent, hsn_code, part_name, brand, shortfall, requested_qty, allocations[] (dealer_id, dealer_name, qty, price, mrp, tat_days, is_interbranch_transfer). base_price in an allocation is OUR purchase cost - never shown to a customer.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"account_id\": 1234,\n  \"source_branch_dealer_id\": 23,\n  \"items\": [\n    {\n      \"part_no\": \"16510M65L10\",\n      \"quantity\": 5\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Orders",
+      "item": [
+        {
+          "name": "Order by id",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/orders/:order_id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "orders",
+                ":order_id"
+              ],
+              "variable": [
+                {
+                  "key": "order_id",
+                  "value": "1001"
+                }
+              ]
+            },
+            "description": "order() / soPdf() — bill number, customer name, odoo_so_name, do_status, lines."
+          }
+        },
+        {
+          "name": "Recent orders of a customer",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/orders/?order_status=all&limit=8&buyer_search=Test Motors",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "orders"
+              ],
+              "query": [
+                {
+                  "key": "order_status",
+                  "value": "all"
+                },
+                {
+                  "key": "limit",
+                  "value": "8"
+                },
+                {
+                  "key": "buyer_search",
+                  "value": "Test Motors"
+                }
+              ]
+            },
+            "description": "recentOrders() — \"mera order kahan hai\" / \"Test Motors ka order kab aayega\"; also punchedAlready() before a retried punch. Read: order_id, order_date (IST, no zone), customer_name, status, do_status, odoo_so_name, lines[].part_no."
+          }
+        },
+        {
+          "name": "Track order (live tracker)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{host}}/api/orders/track/:order_id",
+              "host": [
+                "{{host}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "track",
+                ":order_id"
+              ],
+              "variable": [
+                {
+                  "key": "order_id",
+                  "value": "1001"
+                }
+              ]
+            },
+            "description": "trackOrder() — order status (delivered, dispatched, out for delivery, packed, picking, cancelled) and the 30-minute order-update watcher. NOTE: this route is OUTSIDE /api/v1. Read: tracker_status, delivery_mode, transporter, rider_name, orders[], lines[]."
+          }
+        },
+        {
+          "name": "Warehouse dispatches",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/warehouse/dispatches?seller_id=23",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "warehouse",
+                "dispatches"
+              ],
+              "query": [
+                {
+                  "key": "seller_id",
+                  "value": "23"
+                }
+              ]
+            },
+            "description": "dispatchFor() / podFor() — transporter, dispatched_at, invoice_no, pod_id, pod_uploaded_at, tracker_status. The bot filters by order_id itself."
+          }
+        },
+        {
+          "name": "Signed bill (POD) file",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/warehouse/orders/:order_id/pod/:pod_id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "warehouse",
+                "orders",
+                ":order_id",
+                "pod",
+                ":pod_id"
+              ],
+              "variable": [
+                {
+                  "key": "order_id",
+                  "value": "1001"
+                },
+                {
+                  "key": "pod_id",
+                  "value": "501"
+                }
+              ]
+            },
+            "description": "podFor() — the customer's signed bill after delivery. Returns a PDF or an image, not JSON."
+          }
+        },
+        {
+          "name": "Invoice status",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/warehouse/orders/:order_id/invoice-status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "warehouse",
+                "orders",
+                ":order_id",
+                "invoice-status"
+              ],
+              "variable": [
+                {
+                  "key": "order_id",
+                  "value": "1001"
+                }
+              ]
+            },
+            "description": "invoiceStatus() — \"bill bana?\". Read: invoice_no, invoice_status, odoo_invoice_state."
+          }
+        },
+        {
+          "name": "Bill PDF (confirmed invoice)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/warehouse/orders/:order_id/confirmed-invoice",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "warehouse",
+                "orders",
+                ":order_id",
+                "confirmed-invoice"
+              ],
+              "variable": [
+                {
+                  "key": "order_id",
+                  "value": "1001"
+                }
+              ]
+            },
+            "description": "invoicePdf() — tried first. Returns application/pdf."
+          }
+        },
+        {
+          "name": "Bill PDF (draft invoice)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/warehouse/orders/:order_id/draft-invoice",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "warehouse",
+                "orders",
+                ":order_id",
+                "draft-invoice"
+              ],
+              "variable": [
+                {
+                  "key": "order_id",
+                  "value": "1001"
+                }
+              ]
+            },
+            "description": "invoicePdf() — tried when there is no confirmed invoice yet. Returns application/pdf."
+          }
+        },
+        {
+          "name": "Delivery challan PDF",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/warehouse/orders/:order_id/challan",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "warehouse",
+                "orders",
+                ":order_id",
+                "challan"
+              ],
+              "variable": [
+                {
+                  "key": "order_id",
+                  "value": "1001"
+                }
+              ]
+            },
+            "description": "challanPdf() — the delivery challan. Returns application/pdf."
+          }
+        },
+        {
+          "name": "ERP SO PDF (from Odoo, through the portal)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/odoo/documents/so/pdf?odoo_ref=S00398",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "odoo",
+                "documents",
+                "so",
+                "pdf"
+              ],
+              "query": [
+                {
+                  "key": "odoo_ref",
+                  "value": "S00398"
+                }
+              ]
+            },
+            "description": "soPdf() — the draft SO PDF sent after a punch / Confirm SO. odoo_ref is the Odoo SO NAME (from order.odoo_so_name). The bot checks the PDF carries that name, because a bare number is read as an Odoo id and can return another customer's SO."
+          }
+        },
+        {
+          "name": "Portal user for a mobile",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/PUSH_ORDER/order-for-user?mobile=9000000000",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "PUSH_ORDER",
+                "order-for-user"
+              ],
+              "query": [
+                {
+                  "key": "mobile",
+                  "value": "9000000000"
+                }
+              ]
+            },
+            "description": "userForMobile() — which portal user an agent's mobile belongs to, so orders carry actor_user_id. Read: order_for_user_id, username, dealer_id, dealer_name. 404 = no user has that mobile (normal)."
+          }
+        },
+        {
+          "name": "Advance-order check (same parts in last 45 days)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/purchase-orders/advance_order_analysis",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "purchase-orders",
+                "advance_order_analysis"
+              ]
+            },
+            "description": "advanceOrderAnalysis() — READ-ONLY check before an advance order. Read: matches[] where requires_action, with part_no and orders[] (order_id, ordered_quantity, days_since_order, order_status / delivery_status, is_delivered).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"selected_buyer_id\": 1234,\n  \"parts\": [\n    {\n      \"part_no\": \"16510M65L10\",\n      \"part_name\": \"Oil filter\",\n      \"quantity\": 2\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Customers & accounts",
+      "item": [
+        {
+          "name": "Customer by mobile",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/users/customer/mobile?mobileno=9000000000",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "customer",
+                "mobile"
+              ],
+              "query": [
+                {
+                  "key": "mobileno",
+                  "value": "9000000000"
+                }
+              ]
+            },
+            "description": "lookupCustomer() — who is writing on WhatsApp (every message from an unknown chat); also findDuplicate() in the new-account form. Read: selected_buyer_id (or dealer_portal_customer_id), home_branch_dealer_id, name, gst_no, odoo_sync_status, can_call_analyze, can_call_confirm. 404 = not a customer yet."
+          }
+        },
+        {
+          "name": "Search accounts by name",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/accounts/search?customer_name=Test Motors",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accounts",
+                "search"
+              ],
+              "query": [
+                {
+                  "key": "customer_name",
+                  "value": "Test Motors"
+                }
+              ]
+            },
+            "description": "searchAccounts() — an agent orders \"for Test Motors\"; also beat route, collection reminders, agent groups. Read: id (the buyer id), name, address, state_name, group_name (the agent), phone, mobile. Bot gives up after 4 s; 404 = nobody by that name."
+          }
+        },
+        {
+          "name": "Search accounts by mobile",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/accounts/search?customer_mobile=9000000000",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accounts",
+                "search"
+              ],
+              "query": [
+                {
+                  "key": "customer_mobile",
+                  "value": "9000000000"
+                }
+              ]
+            },
+            "description": "searchAccountsByMobile() — an agent names the customer by phone. The portal filter is \"contains\"; the bot keeps only exact 10-digit matches."
+          }
+        },
+        {
+          "name": "Account (admin)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/accounts/:account_id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accounts",
+                ":account_id"
+              ],
+              "variable": [
+                {
+                  "key": "account_id",
+                  "value": "1234"
+                }
+              ]
+            },
+            "description": "account() / accountPhone() / dealerIdForAccount() — the customer profile, its phone, and its odoo_partner_id (used to find the DEALER id that discount rules use).",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Credit control",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/accounts/:account_id/credit-control",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accounts",
+                ":account_id",
+                "credit-control"
+              ],
+              "variable": [
+                {
+                  "key": "account_id",
+                  "value": "1234"
+                }
+              ]
+            },
+            "description": "creditControl() — why an order is blocked, collection days, payment reminders. Read: allowed, block_reasons, credit_limit, credit_days, collection_days, net_receivable_amount, uncovered_overdue_amount, undispatched_invoiced_amount, available_credit_after_pdc, bypassed. NOTE: dealerPortal.js defines creditControl twice; the second (sales login) is the one in use."
+          }
+        },
+        {
+          "name": "PDC balance (admin)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/accounts/pdc-balance?account_id=1234",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accounts",
+                "pdc-balance"
+              ],
+              "query": [
+                {
+                  "key": "account_id",
+                  "value": "1234"
+                }
+              ]
+            },
+            "description": "pdcBalance() — what the account owes, with cheques received and not yet in Odoo (pdc_amount). Sales login gets 403.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Customer's cheques (admin)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/account-transactions/pdc-management?customer_id=1234&limit=50&sort_by=posted_date&sort_dir=desc",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "account-transactions",
+                "pdc-management"
+              ],
+              "query": [
+                {
+                  "key": "customer_id",
+                  "value": "1234"
+                },
+                {
+                  "key": "limit",
+                  "value": "50"
+                },
+                {
+                  "key": "sort_by",
+                  "value": "posted_date"
+                },
+                {
+                  "key": "sort_dir",
+                  "value": "desc"
+                }
+              ]
+            },
+            "description": "pdcCheques() — cheque number, amount, dates, status. Read: items[] (acc_id, pdc_number, pdc_amount, status ...).",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "All cheques by status (admin)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/account-transactions/pdc-management?limit=200&sort_by=posted_date&sort_dir=desc&status=bounced",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "account-transactions",
+                "pdc-management"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "200"
+                },
+                {
+                  "key": "sort_by",
+                  "value": "posted_date"
+                },
+                {
+                  "key": "sort_dir",
+                  "value": "desc"
+                },
+                {
+                  "key": "status",
+                  "value": "bounced"
+                }
+              ]
+            },
+            "description": "pdcChequeList() — the cheque watcher looks for bounces.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "One cheque (admin)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/account-transactions/pdc/:txn_id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "account-transactions",
+                "pdc",
+                ":txn_id"
+              ],
+              "variable": [
+                {
+                  "key": "txn_id",
+                  "value": "7001"
+                }
+              ]
+            },
+            "description": "pdcCheque() — one cheque in full, with its Odoo payment. (Defined; no caller outside dealerPortal.js today.)",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "All customers (slow, ~85 s, 3 MB)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/users/customers/list",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "customers",
+                "list"
+              ]
+            },
+            "description": "gstIndex.refresh() — run in the background every 6 hours to know which GSTINs are already on the portal, and the agent of each customer (group_name). Read: gst_no, name, group_name. Timeout 180 s."
+          }
+        },
+        {
+          "name": "Agent mapping (one customer, admin)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/account/update/customer-agent-mapping?limit=25&q=Test Motors",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "account",
+                "update",
+                "customer-agent-mapping"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "25"
+                },
+                {
+                  "key": "q",
+                  "value": "Test Motors"
+                }
+              ]
+            },
+            "description": "agentMappingOf() — whose customer this is. Read: items[] (id, Name, GroupName, AcHead2Name).",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Agent mapping page (admin)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/account/update/customer-agent-mapping?limit=100&offset=0&q=",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "account",
+                "update",
+                "customer-agent-mapping"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "100"
+                },
+                {
+                  "key": "offset",
+                  "value": "0"
+                },
+                {
+                  "key": "q",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "agentMappingPage() — agent-wise customer counts. Read: total, items[]. 100 per page is the portal cap.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Branch mapping (admin)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/account/update/customer-branch-mapping?limit=25&q=Test Motors",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "account",
+                "update",
+                "customer-branch-mapping"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "25"
+                },
+                {
+                  "key": "q",
+                  "value": "Test Motors"
+                }
+              ]
+            },
+            "description": "homeBranchOf() — the customer's home branch (Bijwasan 23 / Mansarovar 1078). Read: items[] (AccountId, HomeBranchDealerId, HomeBranchDealerName).",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Dealers (admin)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/dealers/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "dealers"
+              ]
+            },
+            "description": "dealersByPartner() — account -> dealer link for discount rules (by odoo_partner_id). Read: dealer_id, dealer_name, odoo_partner_id, is_active, dealer_contact, dealer_address.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Dealer by id (admin)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/dealers/:dealer_id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "dealers",
+                ":dealer_id"
+              ],
+              "variable": [
+                {
+                  "key": "dealer_id",
+                  "value": "5678"
+                }
+              ]
+            },
+            "description": "assertRuleDealer() — a discount rule is refused unless this dealer's odoo_partner_id is the customer's.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Sales agent options (admin)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/users/customer/sales-agent-options",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "customer",
+                "sales-agent-options"
+              ]
+            },
+            "description": "salesAgentOptions() — the valid sales-representative logins for a new account (read every 6 h, ~60 s). Read: username / login of each row (or plain strings).",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Discounts",
+      "item": [
+        {
+          "name": "List discount rules (admin)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/discount-rules/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "discount-rules"
+              ]
+            },
+            "description": "listDiscountRules() — the customer's discount on every quote and at punch (read fresh at punch), the dashboard, the discount watcher. Read: rule_id, rule_type, dealer_id, part_no, brand, discount_value, discount_mode, approval_status, valid_from, valid_to, min_qty, max_qty, is_active, rule_name.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Loss billing",
+      "item": [
+        {
+          "name": "List approval requests",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/finance/approval-requests/?limit=100",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "finance",
+                "approval-requests"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "100"
+                }
+              ]
+            },
+            "description": "lossApprovalStatus() / lossRequestFor() — has the loss-billing request been approved? Read: request_number / request_id / id, status / approval_status, remarks, rejection_reason."
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Parts & catalogue",
+      "item": [
+        {
+          "name": "Brands",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/parts/brands?q=cartrend&limit=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "parts",
+                "brands"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "cartrend"
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "listBrands() — write a brand the way the portal does before a brand discount rule is made."
+          }
+        },
+        {
+          "name": "Part status",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/masterpurchase/part-status/:part_no",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "masterpurchase",
+                "part-status",
+                ":part_no"
+              ],
+              "variable": [
+                {
+                  "key": "part_no",
+                  "value": "16510M65L10"
+                }
+              ]
+            },
+            "description": "partStatus() — one part's purchase orders, sales orders and stock balance (desk lookup; part approvals)."
+          }
+        },
+        {
+          "name": "ETA mapping",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/eta-mapping?partNo=16510M65L10&limit=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "eta-mapping"
+              ],
+              "query": [
+                {
+                  "key": "partNo",
+                  "value": "16510M65L10"
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "etaMapping() — when an out-of-stock part is expected (advance orders). Read: partNo, voucher_no, status, mappedEta, eta, grnDate."
+          }
+        },
+        {
+          "name": "Out of stock (shortages)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/out-of-stock/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "out-of-stock"
+              ]
+            },
+            "description": "shortages() — the shortage list (desk lookup). Read: part_no, customer_name, requested_qty, shortfall, status."
+          }
+        },
+        {
+          "name": "Incoming shipments",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/warehouse/incoming-shipments?seller_id=23",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "warehouse",
+                "incoming-shipments"
+              ],
+              "query": [
+                {
+                  "key": "seller_id",
+                  "value": "23"
+                }
+              ]
+            },
+            "description": "incomingShipments() — goods on the way in: po_no, supplier, eta, item_count, status."
+          }
+        }
+      ]
+    },
+    {
+      "name": "7. Users",
+      "item": [
+        {
+          "name": "All users (admin)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/users/?limit=5000",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "5000"
+                }
+              ]
+            },
+            "description": "allUsers() — read every 6 h: an agent's own user id (by username) and staff user by mobile, so an order goes on his user; also usernameTaken() for a new account. Read: user_id, username, user_type, phone, status.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "8. Other services (reads)",
+      "item": [
+        {
+          "name": "ProcureHub (purchase bot)",
+          "item": [
+            {
+              "name": "Get advance order",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "X-Api-Key",
+                    "value": "{{procureHubApiKey}}"
+                  }
+                ],
+                "url": {
+                  "raw": "{{procureHubUrl}}/api/advance-orders/:id",
+                  "host": [
+                    "{{procureHubUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "advance-orders",
+                    ":id"
+                  ],
+                  "variable": [
+                    {
+                      "key": "id",
+                      "value": "42"
+                    }
+                  ]
+                },
+                "description": "getAdvanceOrder() — polled by core/etaAsk for the vendors' answers. Read: status (asking|quoted|no_vendor|confirmed|cancelled), lines[] (id, part_number, qty, status, available_qty, eta_date, tat_days).",
+                "auth": {
+                  "type": "noauth"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "GST lookup (gstinapi.in)",
+          "item": [
+            {
+              "name": "GSTIN -> firm (costs 1 credit)",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "x-api-key",
+                    "value": "{{gstApiKey}}"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{gstApiUrl}}/07AAAAA0000A1Z5",
+                  "host": [
+                    "{{gstApiUrl}}"
+                  ],
+                  "path": [
+                    "07AAAAA0000A1Z5"
+                  ]
+                },
+                "description": "gst.lookup() — fills the new-account form from a GSTIN. METERED: each real lookup spends a paid credit (a GSTIN that does not exist is not charged). Read: data.gstin, trade_name, legal_name, status, taxpayer_type, business_constitution, address, city, state_code, pincode, registration_date; credits_remaining.",
+                "auth": {
+                  "type": "noauth"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "Vahan (vehicle by registration, via Cashfree)",
+          "item": [
+            {
+              "name": "Vehicle RC (paid lookup)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "x-client-id",
+                    "value": "{{vahanClientId}}"
+                  },
+                  {
+                    "key": "x-client-secret",
+                    "value": "{{vahanClientSecret}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{vahanUrl}}",
+                  "host": [
+                    "{{vahanUrl}}"
+                  ],
+                  "path": []
+                },
+                "description": "vahan.lookup() — number plate -> maker, model, variant, fuel, year so a customer can ask for a part without its number. Paid per call; answers 403 ip_validation_failed unless the caller's IP is whitelisted at Cashfree. The bot keeps only the car fields, never the owner's data.",
+                "auth": {
+                  "type": "noauth"
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"vehicle_number\": \"DL01AB1234\",\n  \"verification_id\": \"ct-test-1\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "Odoo (ERP, JSON-RPC)",
+          "item": [
+            {
+              "name": "Authenticate",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{odooUrl}}/jsonrpc",
+                  "host": [
+                    "{{odooUrl}}"
+                  ],
+                  "path": [
+                    "jsonrpc"
+                  ]
+                },
+                "description": "odoo login() — returns the uid in result. {{odooUrl}} is the ORIGIN (no /odoo path).",
+                "auth": {
+                  "type": "noauth"
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"method\": \"call\",\n  \"params\": {\n    \"service\": \"common\",\n    \"method\": \"authenticate\",\n    \"args\": [\n      \"{{odooDb}}\",\n      \"{{odooUsername}}\",\n      \"{{odooApiKey}}\",\n      {}\n    ]\n  },\n  \"id\": 1\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Ledger: open invoices (search_read)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{odooUrl}}/jsonrpc",
+                  "host": [
+                    "{{odooUrl}}"
+                  ],
+                  "path": [
+                    "jsonrpc"
+                  ]
+                },
+                "description": "odoo.ledger() / invoices() / creditNotes() / statement() — the documents behind a customer's balance. Replace 2 with the uid from Authenticate and 4321 with a TEST partner id.",
+                "auth": {
+                  "type": "noauth"
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"method\": \"call\",\n  \"params\": {\n    \"service\": \"object\",\n    \"method\": \"execute_kw\",\n    \"args\": [\n      \"{{odooDb}}\",\n      2,\n      \"{{odooApiKey}}\",\n      \"account.move\",\n      \"search_read\",\n      [\n        [\n          [\n            \"partner_id\",\n            \"=\",\n            4321\n          ],\n          [\n            \"state\",\n            \"=\",\n            \"posted\"\n          ]\n        ]\n      ],\n      {\n        \"fields\": [\n          \"name\",\n          \"move_type\",\n          \"invoice_date\",\n          \"invoice_date_due\",\n          \"amount_total\",\n          \"amount_residual\",\n          \"payment_state\"\n        ],\n        \"limit\": 6\n      }\n    ]\n  },\n  \"id\": 2\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "Shopify / website (product photos)",
+          "item": [
+            {
+              "name": "Mint Admin API token",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "https://{{shopifyStore}}/admin/oauth/access_token",
+                  "host": [
+                    "{{shopifyStore}}"
+                  ],
+                  "path": [
+                    "admin",
+                    "oauth",
+                    "access_token"
+                  ],
+                  "protocol": "https"
+                },
+                "description": "shopify.mintToken() — a new 24-hour token for every photo lookup. Read: access_token.",
+                "auth": {
+                  "type": "noauth"
+                },
+                "body": {
+                  "mode": "urlencoded",
+                  "urlencoded": [
+                    {
+                      "key": "grant_type",
+                      "value": "client_credentials"
+                    },
+                    {
+                      "key": "client_id",
+                      "value": "{{shopifyClientId}}"
+                    },
+                    {
+                      "key": "client_secret",
+                      "value": "{{shopifyClientSecret}}"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "name": "Find product by SKU (GraphQL)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "X-Shopify-Access-Token",
+                    "value": "{{shopifyToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "https://{{shopifyStore}}/admin/api/2025-07/graphql.json",
+                  "host": [
+                    "{{shopifyStore}}"
+                  ],
+                  "path": [
+                    "admin",
+                    "api",
+                    "2025-07",
+                    "graphql.json"
+                  ],
+                  "protocol": "https"
+                },
+                "description": "shopify.images() / findProduct() — the website photo of a part. Read-only (read_products scope). The exact query the bot uses is BY_SKU / BY_TEXT in src/integrations/shopify.js; this is a trimmed equivalent.",
+                "auth": {
+                  "type": "noauth"
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"query\": \"query($q: String!) { productVariants(first: 5, query: $q) { nodes { sku product { title images(first: 3) { nodes { url altText } } } } } }\",\n  \"variables\": {\n    \"q\": \"sku:16510M65L10\"\n  }\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "Website sitemap index",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{siteUrl}}/sitemap.xml",
+                  "host": [
+                    "{{siteUrl}}"
+                  ],
+                  "path": [
+                    "sitemap.xml"
+                  ]
+                },
+                "description": "siteCatalog — weekly catalogue refresh when no Shopify app token is set: sitemap.xml -> sitemap_products_*.xml -> product photos and \"#PARTNO\" titles.",
+                "auth": {
+                  "type": "noauth"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "Google Gemini (AI) — costs prepaid credit",
+          "item": [
+            {
+              "name": "generateContent (text / photo reading, agent, voice)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "x-goog-api-key",
+                    "value": "{{geminiApiKey}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+                  "host": [
+                    "generativelanguage",
+                    "googleapis",
+                    "com"
+                  ],
+                  "path": [
+                    "v1beta",
+                    "models",
+                    "gemini-3.5-flash-lite:generateContent"
+                  ],
+                  "protocol": "https"
+                },
+                "description": "core/ai.js geminiJson() (message understanding, order photos, GST photo, shop photo), the agent, integrations/speech.js (voice notes), agent/tools/web.js (Google search grounding). One model is pinned: gemini-3.5-flash-lite (config.js). EVERY CALL SPENDS PREPAID CREDIT — ask before running.",
+                "auth": {
+                  "type": "noauth"
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"contents\": [\n    {\n      \"role\": \"user\",\n      \"parts\": [\n        {\n          \"text\": \"Reply with the word OK.\"\n        }\n      ]\n    }\n  ],\n  \"generationConfig\": {\n    \"temperature\": 0,\n    \"maxOutputTokens\": 16\n  }\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "embedContent (knowledge base)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "x-goog-api-key",
+                    "value": "{{geminiApiKey}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent",
+                  "host": [
+                    "generativelanguage",
+                    "googleapis",
+                    "com"
+                  ],
+                  "path": [
+                    "v1beta",
+                    "models",
+                    "gemini-embedding-001:embedContent"
+                  ],
+                  "protocol": "https"
+                },
+                "description": "core/kb/embeddings.js — vectors for the self-learning knowledge base (also :batchEmbedContents). Spends credit.",
+                "auth": {
+                  "type": "noauth"
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"content\": {\n    \"parts\": [\n      {\n        \"text\": \"oil filter swift\"\n      }\n    ]\n  }\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "Gmail (Data Entry mailbox, read-only)",
+          "item": [
+            {
+              "name": "Access token from refresh token",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "https://oauth2.googleapis.com/token",
+                  "host": [
+                    "oauth2",
+                    "googleapis",
+                    "com"
+                  ],
+                  "path": [
+                    "token"
+                  ],
+                  "protocol": "https"
+                },
+                "description": "mailbox.accessToken() — a 1-hour access token (scope gmail.readonly).",
+                "auth": {
+                  "type": "noauth"
+                },
+                "body": {
+                  "mode": "urlencoded",
+                  "urlencoded": [
+                    {
+                      "key": "client_id",
+                      "value": "{{gmailClientId}}"
+                    },
+                    {
+                      "key": "client_secret",
+                      "value": "{{gmailClientSecret}}"
+                    },
+                    {
+                      "key": "refresh_token",
+                      "value": "{{gmailRefreshToken}}"
+                    },
+                    {
+                      "key": "grant_type",
+                      "value": "refresh_token"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "name": "List Data Entry mails",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=20&q=subject:\"[Data Entry]\"",
+                  "host": [
+                    "gmail",
+                    "googleapis",
+                    "com"
+                  ],
+                  "path": [
+                    "gmail",
+                    "v1",
+                    "users",
+                    "me",
+                    "messages"
+                  ],
+                  "protocol": "https",
+                  "query": [
+                    {
+                      "key": "maxResults",
+                      "value": "20"
+                    },
+                    {
+                      "key": "q",
+                      "value": "subject:\"[Data Entry]\""
+                    }
+                  ]
+                },
+                "description": "mailbox.fetchRequests() — then GET /messages/{id}?format=full for each. Read-only.",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{gmailAccessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "WhatsApp Cloud API (reads)",
+          "item": [
+            {
+              "name": "Media URL by id",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "https://graph.facebook.com/{{graphVersion}}/:media_id",
+                  "host": [
+                    "graph",
+                    "facebook",
+                    "com"
+                  ],
+                  "path": [
+                    "{{graphVersion}}",
+                    ":media_id"
+                  ],
+                  "protocol": "https",
+                  "variable": [
+                    {
+                      "key": "media_id",
+                      "value": "1234567890"
+                    }
+                  ]
+                },
+                "description": "_downloadMedia() step 1 — a customer's photo / voice note / PDF. Read: url, mime_type. Step 2 is a GET of that url with the same Bearer token.",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{waToken}}",
+                      "type": "string"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "name": "List groups",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "https://graph.facebook.com/{{graphVersion}}/{{waPhoneNumberId}}/groups",
+                  "host": [
+                    "graph",
+                    "facebook",
+                    "com"
+                  ],
+                  "path": [
+                    "{{graphVersion}}",
+                    "{{waPhoneNumberId}}",
+                    "groups"
+                  ],
+                  "protocol": "https"
+                },
+                "description": "listGroups() — the groups the bot number is in.",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{waToken}}",
+                      "type": "string"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "Webhook relay (Render)",
+          "item": [
+            {
+              "name": "Meta verify handshake",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{relayUrl}}/webhook/wa?hub.mode=subscribe&hub.verify_token={{waVerifyToken}}&hub.challenge=12345",
+                  "host": [
+                    "{{relayUrl}}"
+                  ],
+                  "path": [
+                    "webhook",
+                    "wa"
+                  ],
+                  "query": [
+                    {
+                      "key": "hub.mode",
+                      "value": "subscribe"
+                    },
+                    {
+                      "key": "hub.verify_token",
+                      "value": "{{waVerifyToken}}"
+                    },
+                    {
+                      "key": "hub.challenge",
+                      "value": "12345"
+                    }
+                  ]
+                },
+                "description": "relay/server.js — Meta calls this once when the webhook is set up; answers the hub.challenge if the verify token matches, else 403.",
+                "auth": {
+                  "type": "noauth"
+                }
+              }
+            },
+            {
+              "name": "Health",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{relayUrl}}/",
+                  "host": [
+                    "{{relayUrl}}"
+                  ],
+                  "path": []
+                },
+                "description": "relay/server.js — \"cartrends-relay ok | queued: N\".",
+                "auth": {
+                  "type": "noauth"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "⚠️ WRITES — change live data",
+      "description": "Every request in here changes live data, sends a real message, places a real call or spends money. Run them ONLY against test data (a test customer, a test order, your own phone number). Never on a real customer.",
+      "item": [
+        {
+          "name": "Orders",
+          "item": [
+            {
+              "name": "⚠️ Punch order (confirm)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/purchase-orders/confirm",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "purchase-orders",
+                    "confirm"
+                  ]
+                },
+                "description": "⚠️ WRITE — this changes LIVE data on the real system. Test only on test data (a test customer / test order), never on a real customer.\n\nconfirm() — PUNCHES A REAL SALES ORDER (and an Odoo SO). Sent on the sales login, or on the agent's own login ({{agentToken}}) when the order came from his number. Each line echoes the commercial-analyze row, home-branch allocations only, with the discount in both spellings. Read back: primary_order.order_id (the order number), unallocated_order.order_id, primary_order.lines[] (part_no, final_quantity / quantity, item_discount_per), odoo_sync_status, odoo_so_name. Bot timeout 300 s.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"user_id\": 1838,\n  \"selected_buyer_id\": 1234,\n  \"external_order_reference\": \"ORD-TEST-1\",\n  \"source_branch_dealer_id\": 23,\n  \"actor_user_id\": 1208,\n  \"client_source\": \"whatsapp-bot\",\n  \"lines\": [\n    {\n      \"part_no\": \"16510M65L10\",\n      \"requested_qty\": 2,\n      \"shortfall\": 0,\n      \"status\": \"Available\",\n      \"mrp\": 105,\n      \"price\": 92.4,\n      \"discount_percent\": 12,\n      \"item_discount_per\": 12,\n      \"discounted_unit_price\": 92.4,\n      \"discount_rule_id\": 3855,\n      \"dealers\": [\n        {\n          \"dealer_id\": 23,\n          \"dealer_name\": \"BIJWASAN WAREHOUSE\",\n          \"qty\": 2,\n          \"mrp\": 105,\n          \"price\": 92.4,\n          \"discount_percent\": 12,\n          \"item_discount_per\": 12,\n          \"tat_days\": 1\n        }\n      ]\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "⚠️ Advance order (unallocated)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/purchase-orders/confirm",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "purchase-orders",
+                    "confirm"
+                  ]
+                },
+                "description": "⚠️ WRITE — this changes LIVE data on the real system. Test only on test data (a test customer / test order), never on a real customer.\n\nadvanceOrder() — BOOKS A REAL ADVANCE ORDER for parts with no stock, after the customer accepts the ETA. Same route as the punch.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"user_id\": 1838,\n  \"selected_buyer_id\": 1234,\n  \"external_order_reference\": \"ORD-TEST-1-ADV\",\n  \"include_unallocated\": true,\n  \"allow_empty_dealers\": true,\n  \"client_source\": \"whatsapp-bot\",\n  \"remarks\": \"Advance order - customer accepted ETA 2026-10-27 on WhatsApp (ORD-TEST-1)\",\n  \"source_branch_dealer_id\": 23,\n  \"lines\": [\n    {\n      \"part_no\": \"16510M65L10\",\n      \"part_name\": \"Oil filter\",\n      \"requested_qty\": 2,\n      \"status\": \"Not Available\",\n      \"shortfall\": 2,\n      \"dealers\": [],\n      \"price\": 92.4,\n      \"tat_days\": 7\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "⚠️ Confirm SO (confirm-do)",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/orders/:order_id/confirm-do",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    ":order_id",
+                    "confirm-do"
+                  ],
+                  "variable": [
+                    {
+                      "key": "order_id",
+                      "value": "1001"
+                    }
+                  ]
+                },
+                "description": "⚠️ WRITE — this changes LIVE data on the real system. Test only on test data (a test customer / test order), never on a real customer.\n\nconfirmSO() — moves the punched order's do_status from pending to confirmed, which starts warehouse allocation. Must be on the SAME login that punched it (else 403 \"You cannot update this order\"). No body."
+              }
+            },
+            {
+              "name": "⚠️ Cancel order (DELETE)",
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/orders/:order_id",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "orders",
+                    ":order_id"
+                  ],
+                  "variable": [
+                    {
+                      "key": "order_id",
+                      "value": "1001"
+                    }
+                  ]
+                },
+                "description": "⚠️ WRITE — this changes LIVE data on the real system. Test only on test data (a test customer / test order), never on a real customer.\n\ncancelOrder() — the customer turned the draft SO down, or core/soReview removes a line (cancel + punch the rest again). Same login that punched it. PUT /orders/{id} is NOT used: it answers 200 and changes nothing."
+              }
+            }
+          ]
+        },
+        {
+          "name": "Customers & accounts",
+          "item": [
+            {
+              "name": "⚠️ Create customer (direct)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/users/customer/create",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "users",
+                    "customer",
+                    "create"
+                  ]
+                },
+                "description": "⚠️ WRITE — this changes LIVE data on the real system. Test only on test data (a test customer / test order), never on a real customer.\n\ncreateCustomer() — CREATES A REAL CUSTOMER ACCOUNT, login user, dealer mapping and Odoo partner, from the approved WhatsApp account form or Data Entry mail. Read back: account_id (or id / dealer_id). The portal refuses a mobile or GSTIN it already holds; \"Jammu & Kashmir\" and \"New Delhi\" as state fail (bot sends \"Jammu and Kashmir\", \"Delhi\").",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{adminToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Test Motors\",\n  \"phone\": \"9000000000\",\n  \"username\": \"test_motors_1\",\n  \"password\": \"<choose-a-test-password>\",\n  \"email\": \"test@example.com\",\n  \"gst_no\": \"07AAAAA0000A1Z5\",\n  \"address\": \"Shop 1, Test Market, New Delhi\",\n  \"credit_days\": 1,\n  \"credit_limit\": 100000,\n  \"collection_days\": 15,\n  \"dealer_category\": \"B\",\n  \"home_branch_dealer_id\": 23,\n  \"user_type\": \"customer\",\n  \"sales_representative_name\": \"test_sales\",\n  \"primary_contact_person\": \"Test Person\",\n  \"business_type\": \"Retailer\",\n  \"city\": \"New Delhi\",\n  \"state_name\": \"Delhi\",\n  \"pin_code\": \"110001\",\n  \"pan_no\": \"AAAAA0000A\",\n  \"destination_latitude\": 28.6139,\n  \"destination_longitude\": 77.209,\n  \"remarks\": \"Contact phone: 9000000001\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "⚠️ Customer creation request (approval queue)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/finance/approval-requests/customer-creation",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "finance",
+                    "approval-requests",
+                    "customer-creation"
+                  ]
+                },
+                "description": "⚠️ WRITE — this changes LIVE data on the real system. Test only on test data (a test customer / test order), never on a real customer.\n\ncreateCustomer(fields, { asApprovalRequest: true }) — queues the account for approval on the portal instead. Read back: request_number. Uses dealer_type (not business_type).",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{adminToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Test Motors\",\n  \"phone\": \"9000000000\",\n  \"email\": \"test@example.com\",\n  \"gst_no\": \"07AAAAA0000A1Z5\",\n  \"address\": \"Shop 1, Test Market, New Delhi\",\n  \"username\": \"test_motors_1\",\n  \"password\": \"<choose-a-test-password>\",\n  \"credit_days\": 1,\n  \"credit_limit\": 100000,\n  \"dealer_category\": \"B\",\n  \"dealer_type\": \"Retailer\",\n  \"home_branch_dealer_id\": 23,\n  \"also_add_as_vendor\": false\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "⚠️ Update customer",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/users/customer/:account_id/update",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "users",
+                    "customer",
+                    ":account_id",
+                    "update"
+                  ],
+                  "variable": [
+                    {
+                      "key": "account_id",
+                      "value": "1234"
+                    }
+                  ]
+                },
+                "description": "⚠️ WRITE — this changes LIVE data on the real system. Test only on test data (a test customer / test order), never on a real customer.\n\nupdateCustomer() — changes only the fields sent, and syncs to Odoo. credit_days is always forced to 1. (Defined; no caller outside dealerPortal.js today.)",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{adminToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"phone\": \"9000000000\",\n  \"email\": \"test@example.com\",\n  \"address\": \"Shop 2, Test Market, New Delhi\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "⚠️ Set collection days (credit terms)",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/accounts/credit-limit/customers/:account_id",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "accounts",
+                    "credit-limit",
+                    "customers",
+                    ":account_id"
+                  ],
+                  "variable": [
+                    {
+                      "key": "account_id",
+                      "value": "1234"
+                    }
+                  ]
+                },
+                "description": "⚠️ WRITE — this changes LIVE data on the real system. Test only on test data (a test customer / test order), never on a real customer.\n\nsetCollectionDays() — after Arun Sir's OK. The current credit_limit is read first from credit-control and sent back unchanged; credit_days is always 1. Read back through credit-control.",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{adminToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"credit_limit\": 100000,\n  \"credit_days\": 1,\n  \"collection_days\": 15\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "⚠️ Set agent group",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/account/update/customer-agent-mapping/:account_id",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "account",
+                    "update",
+                    "customer-agent-mapping",
+                    ":account_id"
+                  ],
+                  "variable": [
+                    {
+                      "key": "account_id",
+                      "value": "1234"
+                    }
+                  ]
+                },
+                "description": "⚠️ WRITE — this changes LIVE data on the real system. Test only on test data (a test customer / test order), never on a real customer.\n\nsetAgentGroup() — puts a new account under its agent (the group the agent-wise reports read).",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{adminToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"agent_name\": \"Test Agent\",\n  \"group_name\": \"Agent Test Agent- 9000000000\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "⚠️ Set home branch (CSV upload)",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/account/update/customer-branch-mapping/upload",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "account",
+                    "update",
+                    "customer-branch-mapping",
+                    "upload"
+                  ]
+                },
+                "description": "⚠️ WRITE — this changes LIVE data on the real system. Test only on test data (a test customer / test order), never on a real customer.\n\nsetHomeBranch() — multipart upload of a one-row CSV. Read back through the branch-mapping GET.",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{adminToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "body": {
+                  "mode": "formdata",
+                  "formdata": [
+                    {
+                      "key": "file",
+                      "type": "file",
+                      "src": "",
+                      "description": "CSV: AccountId,CustomerName,HomeBranchDealerId,HomeBranchDealerName then one row, e.g. 1234,\"Test Motors\",23,\"BIJWASAN WAREHOUSE\""
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "Discounts",
+          "item": [
+            {
+              "name": "⚠️ Create discount rule",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/discount-rules/",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "discount-rules"
+                  ]
+                },
+                "description": "⚠️ WRITE — this changes LIVE data on the real system. Test only on test data (a test customer / test order), never on a real customer.\n\ncreateDiscountRule() — new account's discount set up by the agent who opened it. Sent on the agent's own login when the bot holds it (so the portal names him as requester), else / on 401-403 on the admin login. Refused by the bot unless rule_metadata.odoo_partner_id matches the dealer.",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{adminToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"rule_type\": \"brand\",\n  \"brand\": \"CARTRENDS\",\n  \"dealer_id\": 5678,\n  \"discount_mode\": \"percent\",\n  \"discount_value\": 12,\n  \"is_active\": true,\n  \"valid_from\": \"2026-10-20\",\n  \"valid_to\": \"2027-03-31\",\n  \"priority\": 10,\n  \"rule_name\": \"Test Motors - CARTRENDS 12%\",\n  \"rule_metadata\": {\n    \"odoo_partner_id\": 4321,\n    \"account_id\": 1234\n  }\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "⚠️ Update discount rule",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/discount-rules/:rule_id",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "discount-rules",
+                    ":rule_id"
+                  ],
+                  "variable": [
+                    {
+                      "key": "rule_id",
+                      "value": "3855"
+                    }
+                  ]
+                },
+                "description": "⚠️ WRITE — this changes LIVE data on the real system. Test only on test data (a test customer / test order), never on a real customer.\n\nupdateDiscountRule() — only the fields sent change. ANY change sends the rule back to PENDING (even a REJECTED one); only a Super Admin can review it.",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{adminToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"discount_value\": 10\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "⚠️ Review (approve / reject) discount rule",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/discount-rules/:rule_id/review?action=approve",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "discount-rules",
+                    ":rule_id",
+                    "review"
+                  ],
+                  "query": [
+                    {
+                      "key": "action",
+                      "value": "approve"
+                    }
+                  ],
+                  "variable": [
+                    {
+                      "key": "rule_id",
+                      "value": "3855"
+                    }
+                  ]
+                },
+                "description": "⚠️ WRITE — this changes LIVE data on the real system. Test only on test data (a test customer / test order), never on a real customer.\n\nreviewDiscountRule() / approveDiscountRule() — puts a PENDING rule live. Super Admin only (403 \"Only Super Admins can review requests\" otherwise). The spec does not list action values, so the bot tries approve, APPROVE, APPROVED (reject, REJECT, REJECTED). No body. (No caller outside dealerPortal.js today.)",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{approverToken}}",
+                      "type": "string"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "Loss billing",
+          "item": [
+            {
+              "name": "⚠️ Raise loss-billing approval request",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/finance/approval-requests",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "finance",
+                    "approval-requests"
+                  ]
+                },
+                "description": "⚠️ WRITE — this changes LIVE data on the real system. Test only on test data (a test customer / test order), never on a real customer.\n\nrequestLossApproval() — after a punch is refused with LOSS_BILLING_DETECTED. Sales login (admin is refused). dealer_id is the customer ACCOUNT id. Read back: request_number, status.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"dealer_id\": 1234,\n  \"user_id\": 1838,\n  \"reason\": \"Loss Billing detected\",\n  \"remarks\": \"Loss billing on ORD-TEST-1\",\n  \"lines\": [\n    {\n      \"part_no\": \"16510M65L10\",\n      \"part_name\": \"Oil filter\",\n      \"quantity\": 2,\n      \"unit_price\": 80\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "Parts & vendors",
+          "item": [
+            {
+              "name": "⚠️ Create part",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/parts/create-part",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "parts",
+                    "create-part"
+                  ]
+                },
+                "description": "⚠️ WRITE — this changes LIVE data on the real system. Test only on test data (a test customer / test order), never on a real customer.\n\ncreatePart() — approved Inventory Creation request (core/partApprovals). part_name and attribute_desc carry the same house-style name.",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{adminToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"part_no\": \"TEST-PART-001\",\n  \"part_name\": \"Bumper | Front | Test Car\",\n  \"brand\": \"CARTRENDS\",\n  \"attribute_desc\": \"Bumper | Front | Test Car\",\n  \"attribute_quantity\": \"1\",\n  \"attribute_country_origin\": \"India\",\n  \"hsn_code\": \"87081090\",\n  \"gst_percent\": 28,\n  \"mrp\": 1500\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "⚠️ Create vendor",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/users/vendor/create",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "users",
+                    "vendor",
+                    "create"
+                  ]
+                },
+                "description": "⚠️ WRITE — this changes LIVE data on the real system. Test only on test data (a test customer / test order), never on a real customer.\n\ncreateVendor() — vendor account + login + Odoo. (Defined; no caller outside dealerPortal.js today.)",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{adminToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"vendor_name\": \"Test Vendor\",\n  \"phone\": \"9000000002\",\n  \"username\": \"test_vendor_1\",\n  \"password\": \"<choose-a-test-password>\",\n  \"email\": \"vendor@example.com\",\n  \"gst_no\": \"07AAAAA0000A1Z5\",\n  \"address\": \"Test Industrial Area, Delhi\",\n  \"credit_days\": 30,\n  \"credit_limit\": 0,\n  \"user_type\": \"vendor\",\n  \"also_add_as_customer\": false\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "ProcureHub (purchase bot)",
+          "item": [
+            {
+              "name": "⚠️ Create advance order (asks vendors on WhatsApp)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "X-Api-Key",
+                    "value": "{{procureHubApiKey}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{procureHubUrl}}/api/advance-orders",
+                  "host": [
+                    "{{procureHubUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "advance-orders"
+                  ]
+                },
+                "description": "⚠️ WRITE — this changes LIVE data on the real system. Test only on test data (a test customer / test order), never on a real customer.\n\ncreateAdvanceOrder() (core/etaAsk) — ProcureHub messages REAL vendors on WhatsApp from +91 92170 30414. The same external_ref twice returns the first order. Read back: id.",
+                "auth": {
+                  "type": "noauth"
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"external_ref\": \"ORD-TEST-1-ADV\",\n  \"source\": \"autoflow\",\n  \"customer\": {\n    \"portal_id\": 1234,\n    \"name\": \"Test Motors\",\n    \"phone\": \"919000000000\"\n  },\n  \"requested_by\": \"Test Agent\",\n  \"lines\": [\n    {\n      \"part_number\": \"16510M65L10\",\n      \"part_name\": \"Oil filter\",\n      \"qty\": 2\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "⚠️ Confirm advance order",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "X-Api-Key",
+                    "value": "{{procureHubApiKey}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{procureHubUrl}}/api/advance-orders/:id/confirm",
+                  "host": [
+                    "{{procureHubUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "advance-orders",
+                    ":id",
+                    "confirm"
+                  ],
+                  "variable": [
+                    {
+                      "key": "id",
+                      "value": "42"
+                    }
+                  ]
+                },
+                "description": "⚠️ WRITE — this changes LIVE data on the real system. Test only on test data (a test customer / test order), never on a real customer.\n\nconfirmAdvanceOrder() — ORDERS FROM THE VENDORS who have it.",
+                "auth": {
+                  "type": "noauth"
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"line_ids\": [\n    1,\n    2\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "⚠️ Cancel advance order",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "X-Api-Key",
+                    "value": "{{procureHubApiKey}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{procureHubUrl}}/api/advance-orders/:id/cancel",
+                  "host": [
+                    "{{procureHubUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "advance-orders",
+                    ":id",
+                    "cancel"
+                  ],
+                  "variable": [
+                    {
+                      "key": "id",
+                      "value": "42"
+                    }
+                  ]
+                },
+                "description": "⚠️ WRITE — this changes LIVE data on the real system. Test only on test data (a test customer / test order), never on a real customer.\n\ncancelAdvanceOrder().",
+                "auth": {
+                  "type": "noauth"
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "WhatsApp Cloud API (sends)",
+          "item": [
+            {
+              "name": "⚠️ Send text",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "https://graph.facebook.com/{{graphVersion}}/{{waPhoneNumberId}}/messages",
+                  "host": [
+                    "graph",
+                    "facebook",
+                    "com"
+                  ],
+                  "path": [
+                    "{{graphVersion}}",
+                    "{{waPhoneNumberId}}",
+                    "messages"
+                  ],
+                  "protocol": "https"
+                },
+                "description": "⚠️ WRITE — this changes LIVE data on the real system. Test only on test data (a test customer / test order), never on a real customer.\n\nsendText() — every bot reply (split at 4096 characters). SENDS A REAL WHATSAPP MESSAGE from the live bot number. Only works inside the customer's 24-hour window. Read back: messages[0].id.",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{waToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"919000000000\",\n  \"type\": \"text\",\n  \"text\": {\n    \"body\": \"Test message\",\n    \"preview_url\": false\n  }\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "⚠️ Send template",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "https://graph.facebook.com/{{graphVersion}}/{{waPhoneNumberId}}/messages",
+                  "host": [
+                    "graph",
+                    "facebook",
+                    "com"
+                  ],
+                  "path": [
+                    "{{graphVersion}}",
+                    "{{waPhoneNumberId}}",
+                    "messages"
+                  ],
+                  "protocol": "https"
+                },
+                "description": "⚠️ WRITE — this changes LIVE data on the real system. Test only on test data (a test customer / test order), never on a real customer.\n\nsendTemplate() — messages outside the 24-hour window (order updates, reminders). Charged by Meta; fails with 131042 when Meta billing is not set up.",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{waToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"919000000000\",\n  \"type\": \"template\",\n  \"template\": {\n    \"name\": \"order_update\",\n    \"language\": {\n      \"code\": \"en\"\n    },\n    \"components\": [\n      {\n        \"type\": \"body\",\n        \"parameters\": [\n          {\n            \"type\": \"text\",\n            \"text\": \"ORD-TEST-1\"\n          }\n        ]\n      }\n    ]\n  }\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "⚠️ Send approval buttons",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "https://graph.facebook.com/{{graphVersion}}/{{waPhoneNumberId}}/messages",
+                  "host": [
+                    "graph",
+                    "facebook",
+                    "com"
+                  ],
+                  "path": [
+                    "{{graphVersion}}",
+                    "{{waPhoneNumberId}}",
+                    "messages"
+                  ],
+                  "protocol": "https"
+                },
+                "description": "⚠️ WRITE — this changes LIVE data on the real system. Test only on test data (a test customer / test order), never on a real customer.\n\nsendApproval() / sendChoices() — buttons only for staff approvals and choice lists; up to 3 buttons, 4-10 go as a list.",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{waToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"919000000000\",\n  \"type\": \"interactive\",\n  \"interactive\": {\n    \"type\": \"button\",\n    \"body\": {\n      \"text\": \"CUST-TEST-1 — approve?\"\n    },\n    \"action\": {\n      \"buttons\": [\n        {\n          \"type\": \"reply\",\n          \"reply\": {\n            \"id\": \"OK CUST-TEST-1\",\n            \"title\": \"✅ Approve\"\n          }\n        },\n        {\n          \"type\": \"reply\",\n          \"reply\": {\n            \"id\": \"NO CUST-TEST-1\",\n            \"title\": \"❌ Reject\"\n          }\n        }\n      ]\n    }\n  }\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "⚠️ Upload media",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "https://graph.facebook.com/{{graphVersion}}/{{waPhoneNumberId}}/media",
+                  "host": [
+                    "graph",
+                    "facebook",
+                    "com"
+                  ],
+                  "path": [
+                    "{{graphVersion}}",
+                    "{{waPhoneNumberId}}",
+                    "media"
+                  ],
+                  "protocol": "https"
+                },
+                "description": "⚠️ WRITE — this changes LIVE data on the real system. Test only on test data (a test customer / test order), never on a real customer.\n\nsendDocument() / sendMedia() step 1 — returns id, used by the next request. Uploads to Meta only; nothing reaches a customer until the send.",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{waToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "body": {
+                  "mode": "formdata",
+                  "formdata": [
+                    {
+                      "key": "messaging_product",
+                      "value": "whatsapp",
+                      "type": "text"
+                    },
+                    {
+                      "key": "type",
+                      "value": "application/pdf",
+                      "type": "text"
+                    },
+                    {
+                      "key": "file",
+                      "type": "file",
+                      "src": ""
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "name": "⚠️ Send document (after upload)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "https://graph.facebook.com/{{graphVersion}}/{{waPhoneNumberId}}/messages",
+                  "host": [
+                    "graph",
+                    "facebook",
+                    "com"
+                  ],
+                  "path": [
+                    "{{graphVersion}}",
+                    "{{waPhoneNumberId}}",
+                    "messages"
+                  ],
+                  "protocol": "https"
+                },
+                "description": "⚠️ WRITE — this changes LIVE data on the real system. Test only on test data (a test customer / test order), never on a real customer.\n\nsendDocument() step 2 — draft SO, bill, challan, signed bill. (Images and voice: type \"image\" / \"audio\" the same way.)",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{waToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"919000000000\",\n  \"type\": \"document\",\n  \"document\": {\n    \"id\": \"<media id from upload>\",\n    \"filename\": \"Draft SO TEST.pdf\",\n    \"caption\": \"Test\"\n  }\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "⚠️ Mark read + typing indicator",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "https://graph.facebook.com/{{graphVersion}}/{{waPhoneNumberId}}/messages",
+                  "host": [
+                    "graph",
+                    "facebook",
+                    "com"
+                  ],
+                  "path": [
+                    "{{graphVersion}}",
+                    "{{waPhoneNumberId}}",
+                    "messages"
+                  ],
+                  "protocol": "https"
+                },
+                "description": "⚠️ WRITE — this changes LIVE data on the real system. Test only on test data (a test customer / test order), never on a real customer.\n\nsendTyping() — blue ticks and \"typing...\" on the customer's message.",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{waToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"messaging_product\": \"whatsapp\",\n  \"status\": \"read\",\n  \"message_id\": \"wamid.TEST\",\n  \"typing_indicator\": {\n    \"type\": \"text\"\n  }\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "⚠️ Create group",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "https://graph.facebook.com/{{graphVersion}}/{{waPhoneNumberId}}/groups",
+                  "host": [
+                    "graph",
+                    "facebook",
+                    "com"
+                  ],
+                  "path": [
+                    "{{graphVersion}}",
+                    "{{waPhoneNumberId}}",
+                    "groups"
+                  ],
+                  "protocol": "https"
+                },
+                "description": "⚠️ WRITE — this changes LIVE data on the real system. Test only on test data (a test customer / test order), never on a real customer.\n\ncreateGroup() (core/groups). Read back: group_id / id, invite_link.",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{waToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"messaging_product\": \"whatsapp\",\n  \"subject\": \"Test group\",\n  \"join_approval_mode\": \"auto_approve\",\n  \"participants\": [\n    {\n      \"user\": \"919000000000\"\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "⚠️ Send to group",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "https://graph.facebook.com/{{graphVersion}}/{{waPhoneNumberId}}/messages",
+                  "host": [
+                    "graph",
+                    "facebook",
+                    "com"
+                  ],
+                  "path": [
+                    "{{graphVersion}}",
+                    "{{waPhoneNumberId}}",
+                    "messages"
+                  ],
+                  "protocol": "https"
+                },
+                "description": "⚠️ WRITE — this changes LIVE data on the real system. Test only on test data (a test customer / test order), never on a real customer.\n\nsendToGroup().",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{waToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"messaging_product\": \"whatsapp\",\n  \"recipient_type\": \"group\",\n  \"to\": \"<group id>\",\n  \"type\": \"text\",\n  \"text\": {\n    \"body\": \"Test\",\n    \"preview_url\": false\n  }\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "Webhook relay (Render)",
+          "item": [
+            {
+              "name": "⚠️ Pull queued webhooks (lease)",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{relayUrl}}/pull?lease=1",
+                  "host": [
+                    "{{relayUrl}}"
+                  ],
+                  "path": [
+                    "pull"
+                  ],
+                  "query": [
+                    {
+                      "key": "lease",
+                      "value": "1"
+                    }
+                  ]
+                },
+                "description": "⚠️ WRITE — this changes LIVE data on the real system. Test only on test data (a test customer / test order), never on a real customer.\n\nrelayPoller — the LIVE bot polls this every few seconds. A pull LEASES the messages for 30 s; WITHOUT lease=1 it hands over AND DELETES the whole queue, so customer messages would never reach the bot. Do not run against the live relay.",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{relaySecret}}",
+                      "type": "string"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "name": "⚠️ Ack handled webhooks",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{relayUrl}}/ack",
+                  "host": [
+                    "{{relayUrl}}"
+                  ],
+                  "path": [
+                    "ack"
+                  ]
+                },
+                "description": "⚠️ WRITE — this changes LIVE data on the real system. Test only on test data (a test customer / test order), never on a real customer.\n\nrelayPoller ack() — removes those events from the queue for good. Read back: acked.",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{relaySecret}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"ids\": [\n    1,\n    2\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "name": "⚠️ Webhook event (what Meta posts)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "X-Hub-Signature-256",
+                    "value": "sha256=<hmac of the raw body with the app secret>"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{relayUrl}}/webhook/wa",
+                  "host": [
+                    "{{relayUrl}}"
+                  ],
+                  "path": [
+                    "webhook",
+                    "wa"
+                  ]
+                },
+                "description": "⚠️ WRITE — this changes LIVE data on the real system. Test only on test data (a test customer / test order), never on a real customer.\n\nrelay/server.js — Meta posts customer messages here. A post with a valid signature is queued and the LIVE bot answers it. Without a valid signature: 403.",
+                "auth": {
+                  "type": "noauth"
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"object\": \"whatsapp_business_account\",\n  \"entry\": [\n    {\n      \"id\": \"{{waWabaId}}\",\n      \"changes\": [\n        {\n          \"field\": \"messages\",\n          \"value\": {\n            \"messaging_product\": \"whatsapp\",\n            \"metadata\": {\n              \"phone_number_id\": \"{{waPhoneNumberId}}\"\n            },\n            \"messages\": [\n              {\n                \"from\": \"919000000000\",\n                \"id\": \"wamid.TEST\",\n                \"timestamp\": \"1760900000\",\n                \"type\": \"text\",\n                \"text\": {\n                  \"body\": \"hi\"\n                }\n              }\n            ]\n          }\n        }\n      ]\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "Odoo",
+          "item": [
+            {
+              "name": "⚠️ Create partner (res.partner create)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{odooUrl}}/jsonrpc",
+                  "host": [
+                    "{{odooUrl}}"
+                  ],
+                  "path": [
+                    "jsonrpc"
+                  ]
+                },
+                "description": "⚠️ WRITE — this changes LIVE data on the real system. Test only on test data (a test customer / test order), never on a real customer.\n\nodoo.ensurePartner() — the ONE write to the ERP: makes the Odoo customer a new account needs, only after searching by GSTIN (vat) and by phone.",
+                "auth": {
+                  "type": "noauth"
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"method\": \"call\",\n  \"params\": {\n    \"service\": \"object\",\n    \"method\": \"execute_kw\",\n    \"args\": [\n      \"{{odooDb}}\",\n      2,\n      \"{{odooApiKey}}\",\n      \"res.partner\",\n      \"create\",\n      [\n        {\n          \"name\": \"Test Motors\",\n          \"phone\": \"919000000000\",\n          \"vat\": \"07AAAAA0000A1Z5\",\n          \"email\": \"test@example.com\",\n          \"street\": \"Shop 1, Test Market\",\n          \"city\": \"New Delhi\",\n          \"zip\": \"110001\"\n        }\n      ]\n    ]\n  },\n  \"id\": 3\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "Twilio (IVR call)",
+          "item": [
+            {
+              "name": "⚠️ Place a voice call",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "https://api.twilio.com/2010-04-01/Accounts/{{twilioSid}}/Calls.json",
+                  "host": [
+                    "api",
+                    "twilio",
+                    "com"
+                  ],
+                  "path": [
+                    "2010-04-01",
+                    "Accounts",
+                    "{{twilioSid}}",
+                    "Calls.json"
+                  ],
+                  "protocol": "https"
+                },
+                "description": "⚠️ WRITE — this changes LIVE data on the real system. Test only on test data (a test customer / test order), never on a real customer.\n\nivr.call() — only when IVR_PROVIDER=twilio (default is mock: nothing is called). PLACES A REAL, CHARGED PHONE CALL.",
+                "auth": {
+                  "type": "basic",
+                  "basic": [
+                    {
+                      "key": "username",
+                      "value": "{{twilioSid}}",
+                      "type": "string"
+                    },
+                    {
+                      "key": "password",
+                      "value": "{{twilioAuthToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "body": {
+                  "mode": "urlencoded",
+                  "urlencoded": [
+                    {
+                      "key": "To",
+                      "value": "+919000000000"
+                    },
+                    {
+                      "key": "From",
+                      "value": "{{twilioFrom}}"
+                    },
+                    {
+                      "key": "Twiml",
+                      "value": "<Response><Say language=\"en-IN\">Test call</Say></Response>"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -66,6 +66,22 @@ const photo = { mediaBase64: 'aGVsbG8=', mediaMime: 'image/jpeg', mediaType: 'im
   const f = cc._fromCard(form, { kind: 'visiting_card', firmName: 'Other Name', mobiles: ['12345'], email: 'not-an-email', pin: '0110' });
   check('the GST name stays; a short number, a bad email and a bad PIN are left out', form.answers.name === 'From GST Pvt Ltd' && Object.keys(f.filled).length === 0, f);
 
+  console.log("\n[5] A card of an existing customer (its mobile is on the portal)");
+  const portal = require('../src/integrations/dealerPortal');
+  portal.findDuplicate = async ({ phone }) => (phone === '919876543210' ? { dup: true, field: 'phone', name: 'Sharma Auto Parts', unchecked: [] } : { dup: false, unchecked: [] });
+  CARD = { kind: 'visiting_card', firmName: 'Sharma Auto Parts', contactPerson: 'Rakesh Sharma', mobiles: ['9876543210'], city: 'New Delhi' };
+  const config = require('../src/config');
+  config.creation.team['919000077099'] = 'Alam';
+  const AG = '919000077099@cloud';
+  cc.start(AG, '919000077099', t, {});
+  r = await cc.answer(AG, { ...photo, from: '919000077099' }, '', t);
+  check('our agent: told whose it is, and the form closes', r.closed === true && /Sharma Auto Parts pehle se hamara customer hai/.test(r.reply) && /9876543210/.test(r.reply) && !cc.pending(AG), r);
+  const C5 = '919000077005@cloud';
+  cc.start(C5, '919000077005', t, {});
+  r = await cc.answer(C5, { ...photo, from: '919000077005' }, '', t);
+  check('a customer: the number is left out, not whose it is', !/Sharma Auto Parts pehle se/.test(r.reply) && /Card ka phone number pehle se kisi account pe registered hai/.test(r.reply) && cc.pending(C5).answers.contactPhone === undefined && cc.pending(C5).answers.name === 'Sharma Auto Parts', r.reply);
+  check('...said before "Sahi hai?"', /registered hai, isliye nahi liya\.\)\n\nSahi hai\?/.test(r.reply), r.reply);
+
   console.log(`\n${failures ? failures + ' failed' : 'all passed'}, ${passes} passed`);
   process.exit(failures ? 1 : 0);
 })().catch((e) => {

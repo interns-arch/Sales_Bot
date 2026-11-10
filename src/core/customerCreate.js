@@ -643,10 +643,44 @@ async function answerCardPhoto(form, m, t) {
     return r;
   }
   if (!Object.keys(filled).length) return null;
+  // ALREADY OUR CUSTOMER? The card's mobile, asked of the portal like a typed number (founder, 10 Nov: "what if agent/
+  // customer give card of existing customer card then can bot verify"). Our agent is told whose it is and the form
+  // closes, as for the customer's own number; a customer is not told whose (the number is only left out).
+  // (The portal has no lookup by email, so an email is not checked here or anywhere.)
+  let dupNote = '';
+  const mob = filled.contactPhone ? '91' + String(filled.contactPhone).slice(-10) : null;
+  if (mob && mob !== String(form.answers.phone || '')) {
+    let r = null;
+    try {
+      r = await require('../integrations/dealerPortal').findDuplicate({ phone: mob });
+    } catch (_) {
+      r = null;
+    }
+    if (r && r.dup === true) {
+      store.log('create', `${form.chatId}: the ${card.kind}'s number ${mob} is already on the portal${r.name ? ' (' + r.name + ')' : ''}`);
+      if (form.byName) {
+        open.delete(form.chatId);
+        return {
+          reply: t(
+            `${r.name || 'This customer'} is already our customer — the number on the card (${mob.slice(-10)}) is on their account. No new account needed; the new-account form is closed.`,
+            `${r.name || 'Ye customer'} pehle se hamara customer hai — card ka number (${mob.slice(-10)}) unke account pe hai. Naya account nahi banega, new account form band kar diya.`,
+          ),
+          done: false,
+          closed: true,
+          existing: { phone: mob, name: r.name || null },
+          form,
+        };
+      }
+      delete form.answers.contactPhone;
+      delete filled.contactPhone;
+      dupNote = t('\n(The phone number on the card is already registered with another account, so it is not taken.)', '\n(Card ka phone number pehle se kisi account pe registered hai, isliye nahi liya.)');
+      if (!Object.keys(filled).length) return { reply: dupNote.trim(), done: false, form };
+    }
+  }
   form.cardCheck = { filled, kind: card.kind };
   open.set(form.chatId, form);
   store.log('create', `${form.chatId}: ${card.kind} read — filled ${Object.keys(filled).join(', ')}`);
-  return { reply: cardShown(filled, card.kind, t), done: false, form };
+  return { reply: cardShown(filled, card.kind, t).replace(/\n\n(?=Sahi hai\?|Is this right\?)/, dupNote + '\n\n'), done: false, form };
 }
 // "Sahi hai?" after a card: yes keeps them; no takes them out again and they are asked one by one.
 function answerCardCheck(form, said, t) {

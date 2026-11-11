@@ -4065,6 +4065,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       if (await this.sendCreditNoteMsg(req, r.phone, creditNotes.requestText(req, r.role), true, req.hasVoice)) reached++;
     }
     require('../core/fyi').copy(this.transport, 'Credit note request', creditNotes.requestText(req, 'accounts'), { except: creditNotes.recipients(req).map((r) => r.phone) });
+    // ...and in the credit note group, as every credit note is (core/cnGroup; founder, 11 Nov).
+    await require('../core/cnGroup').post({ chatId: m.chatId, phone: store.normPhone(m.from), customer: req.customer, by: agentName || store.normPhone(m.from), words: creditNotes.requestText(req, 'accounts') }).catch(() => false);
     // The recording is kept only while somebody still has to be sent it.
     if (!(req.pendingMsgs || []).some((x) => x.withVoice)) req.voice = null;
     creditNotes.put(req);

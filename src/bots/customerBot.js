@@ -8521,6 +8521,12 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     let held = gp.keyOf(m.chatId, m.from);
     let h = gp.get(held);
     const text = String(m.body || '').trim();
+    // A swipe on another photo's question answers that one (an older photo of theirs set aside, or someone else's).
+    const swiped = !m.hasMedia ? gp.swipedTo(m) : null;
+    if (swiped && swiped.key !== held) {
+      held = swiped.key;
+      h = swiped.h;
+    }
     if (!h || !gp.isAnswer(h, m, h.ourIds || [])) {
       // ASKED AND STILL WAITING (founder, 5 Nov): the sender later on, or any of our people.
       const asked = h && h.options ? { key: held, h, swipe: false } : staff && !m.hasMedia ? gp.askedFor(m) : null;

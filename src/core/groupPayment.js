@@ -104,16 +104,43 @@ function get(chatId) {
   }
   return h || null;
 }
+// A PHOTO ALREADY ASKED ABOUT KEEPS ITS OWN QUESTION (founder, 11 Nov; live, Sales Experts, 10 Nov: Amit's two Usman
+// Automobile photos, one already asked "kya ye Usman Automobile ka hai?", were carried under his later Sapna photo,
+// and one "haa" for Sapna sent all three as Sapna Motors). Only photos still waiting for words go together with the
+// next; one that was asked about is set aside under a key of its own, and answered on its own.
+const parkedOf = (key) => [...held.entries()].filter(([k]) => k.startsWith(key + '#')).sort((a, b) => (a[1].at || 0) - (b[1].at || 0));
 function hold(chatId, rec) {
   const was = get(chatId);
-  held.set(chatId, { askedAt: Date.now(), ...rec, earlier: was ? [...(was.earlier || []), was] : [], at: Date.now() });
+  let earlier = [];
+  if (was && Array.isArray(was.options)) held.set(chatId + '#' + (was.photoId || was.at || Date.now()), was);
+  else if (was) earlier = [...(was.earlier || []), was];
+  held.set(chatId, { askedAt: Date.now(), ...rec, earlier, at: Date.now() });
   persist();
   return held.get(chatId);
 }
+// Answered and gone: the sender's next photo set aside comes back as theirs, so their next answer is about it.
 const drop = (chatId) => {
   const gone = held.delete(chatId);
+  if (!String(chatId).includes('#')) {
+    const next = parkedOf(chatId).pop();
+    if (next) {
+      held.delete(next[0]);
+      held.set(chatId, next[1]);
+    }
+  }
   persist();
   return gone;
+};
+// A SWIPE SAYS WHICH PHOTO, whoever sent it, the sender's own older one too.
+function swipedTo({ chatId, contextId = null }) {
+  if (!contextId) return null;
+  const hit = askedIn(chatId).find(({ h }) => h.photoId === String(contextId) || (h.ourIds || []).includes(String(contextId)));
+  return hit ? { ...hit, swipe: true } : null;
+}
+// How many questions this sender has open in this chat.
+const openOf = (chatId, from) => {
+  const me = String(from || '').replace(/\D/g, '').slice(-10);
+  return askedIn(chatId).filter(({ h }) => String(h.from || '').replace(/\D/g, '').slice(-10) === me).length;
 };
 
 // Is this message the agent's answer about the held photo? A swipe-reply to
@@ -125,7 +152,11 @@ function isAnswer(h, m, ourIds = []) {
   if (!text) return false;
   if (m.contextId && (m.contextId === h.photoId || ourIds.includes(m.contextId))) return true;
   const same = String(m.from || '').replace(/\D/g, '').slice(-10) === String(h.from || '').replace(/\D/g, '').slice(-10);
-  return same && Date.now() - (h.askedAt || h.at) < ANSWER_MS;
+  if (same && Date.now() - (h.askedAt || h.at) < ANSWER_MS) return true;
+  // THEIR OWN LATE "HAAN" (live, 10 Nov: Amit's "Haan" 31 minutes after "kya ye Sapna Motors ka hai?" was not read):
+  // a haan, nahi or number from the sender, when this is the only question of theirs open.
+  const short = text.split(/\s+/).length <= 3 && (YES.test(text) || NO.test(text) || /^\d{1,2}$/.test(text));
+  return same && short && Array.isArray(h.options) && openOf(m.chatId, m.from) <= 1;
 }
 
 // THE CUSTOMER THEIR WORDS NAME, AMONG THOSE MAPPED TO THIS AGENT on the portal. Only
@@ -299,4 +330,4 @@ const sentText = (customer, info, ocr, reqId) =>
     .join('\n');
 const receivedText = () => '✅ Payment ka screenshot mil gaya. Accounts team check karke confirm kar degi — shukriya!';
 
-module.exports = { readAnswer, whyText, sameName, isYesReaction, closeNames, searchWord, mentionsCash, readCashNote, loadSaved, askedIn, allAsked, askedFor, pickOption, questionFor, askText, persist, keyOf, matchForAgent, confirmText, timing, customerOfAgent, get, hold, drop, firstTime, forget, isAnswer, askText, sentText, receivedText, photoLine, YES, NO, CANCEL, ANSWER_MS };
+module.exports = { readAnswer, whyText, sameName, isYesReaction, closeNames, searchWord, mentionsCash, readCashNote, loadSaved, askedIn, allAsked, askedFor, swipedTo, openOf, pickOption, questionFor, askText, persist, keyOf, matchForAgent, confirmText, timing, customerOfAgent, get, hold, drop, firstTime, forget, isAnswer, askText, sentText, receivedText, photoLine, YES, NO, CANCEL, ANSWER_MS };

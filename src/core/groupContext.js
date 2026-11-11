@@ -96,6 +96,7 @@ function wrap(lines) {
     '[THE GROUP CONVERSATION SO FAR — the last messages in this WhatsApp group, oldest first, everyone\'s and yours:\n' +
     lines.join('\n') +
     '\nRead the message below against this. "iska / iske / wahi / ye wala / its price" point to what was just said here; "please reply / jawab do / kya hua" is about the last thing asked that is still open — say where that stands (with whom, from what a tool or the conversation says) instead of asking what they want. ' +
+    'You and our staff are ONE team: what our staff said or promised in this group stands — never repeat it, contradict it or do it again; add only what is still open. ' +
     'A message that is for someone else — it @mentions a person (@ and digits), names one of our staff ("Dinesh ji", "Roshan ji"), or is our staff talking to the customer — is not for you: answer it only when you can give something the asker needs right now (a price, stock, an order or bill status); otherwise reply exactly (no reply). Never answer one message as if the conversation started with it.]\n'
   );
 }

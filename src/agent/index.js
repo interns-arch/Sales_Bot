@@ -349,7 +349,12 @@ async function handle({ bot, chatId, phone, customer, text, message }) {
   // IN A GROUP, THE GROUP'S CONVERSATION SO FAR (core/groupContext; founder, 29 Oct).
   const group = await require('../core/groupContext').longBlock(chatId, own);
   const late = message && message._resumed ? '[THIS MESSAGE WAITED FOR OUR PERSON and is answered late (founder, 6 Nov): our team may have answered meanwhile — read the group conversation above. It is NOT a yes to any earlier question of yours: book, place, confirm or punch nothing from it. If they seem to agree to something, ask them once, plainly.]\n' : '';
-  return await run({ bot, chatId, phone, customer, message }, { messages: [{ role: 'user', content: group + late + learned + pickNote + said }] }, 'turn');
+  // ONE TEAM (founder, 11 Nov): a message that waited for our salesperson, with what they already told this customer.
+  const team =
+    message && message._teamSaid
+      ? `[THIS MESSAGE WAITED FOR OUR SALESPERSON. YOU AND THEY ARE ONE TEAM. They already told this customer:\n${message._teamSaid}\nThat stands: do not repeat it, contradict it, or do again what they promised (no second price, order, bill or "I will check"). ${message._open ? 'Answer only what is still open: ' + message._open + '.' : 'Answer only what they have not covered.'} It is NOT a yes to any earlier question of yours: book, place, confirm or punch nothing from it. Never say you are a bot taking over or that our person went quiet.]\n`
+      : '';
+  return await run({ bot, chatId, phone, customer, message }, { messages: [{ role: 'user', content: group + late + team + learned + pickNote + said }] }, 'turn');
 }
 
 // THE SPECIALIST HAS ANSWERED.

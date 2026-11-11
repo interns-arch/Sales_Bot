@@ -101,7 +101,7 @@ async function holdForPerson(m, { repo = null, now = Date.now() } = {}) {
 
 // OUR PERSON WENT QUIET: what waited is answered once, all of it together. A taken-over group is left to
 // the person. A thanks needs nothing. Photos stay with the person: only their words can be replayed.
-async function resumeQuiet(bot, { repo = null, now = Date.now() } = {}) {
+async function resumeQuiet(bot, { repo = null, now = Date.now(), cover = teamCovered } = {}) {
   if (!isLive('quiet')) return 0;
   const r = repo || defaults().repo;
   if (!r || !r.handoverWaiting) return 0;
@@ -116,16 +116,30 @@ async function resumeQuiet(bot, { repo = null, now = Date.now() } = {}) {
     const plan = planOf(s);
     await r.saveHandoverState({ ...s, state: 'bot', person: null, since: null, last_at: null, pending: [], replied_to: [], staff_replies: [] });
     if (plan.action !== 'answer') continue;
-    // OUR PERSON ALREADY ANSWERED THIS CUSTOMER: the rest is theirs too (founder, 11 Nov; live, Car Shoppe: the
-    // customer's "No" at 11:55 was answered by the bot at 12:23, after Ronak went quiet).
-    if ((s.staff_replies || []).length) {
-      store.log('convo-live', `${chatId}: our person went quiet, but they had answered this customer — left to them`);
-      continue;
-    }
     const words = s.pending.map((e) => String(e.text || '').trim()).filter(Boolean);
     if (!words.length) continue;
+    // ONE TEAM (founder, 11 Nov: "treat as bot and other sales team member all same as a team ... if sales member
+    // reply about somthing or commit anything in group then not reply and when bot takover bot also know about the
+    // conversation what our sales team answer and after that is bot need to answer anything or not"). What our
+    // person said is read first: answered or promised, the bot says nothing; otherwise it answers only what is open.
+    const teamSaid = (s.staff_replies || []).map((e) => `${e.by || 'Our person'}: ${String(e.text || '').trim()}`).filter((x) => !/:\s*$/.test(x));
+    let open = '';
+    if (teamSaid.length) {
+      let recent = '';
+      try {
+        recent = require('../groupContext').recentLines(chatId).slice(-12).join(' | ');
+      } catch (_) {
+        /* the words alone */
+      }
+      const verdict = await cover(words.join('\n'), teamSaid.join('\n'), recent);
+      if (verdict && verdict.needed === false) {
+        store.log('convo-live', `${chatId}: our person went quiet; they had answered or promised what was asked — nothing more from the bot`);
+        continue;
+      }
+      open = (verdict && verdict.what) || '';
+    }
     const last = s.pending[s.pending.length - 1];
-    await bot.handleMessage({ id: `resume-${now}-${group}`, from: last.phone || '', chatId, isGroup: true, whapiGroup: group, profileName: last.by, body: [...new Set(words)].join('\n'), hasMedia: false, type: 'text', mediaType: 'text', _resumed: true });
+    await bot.handleMessage({ id: `resume-${now}-${group}`, from: last.phone || '', chatId, isGroup: true, whapiGroup: group, profileName: last.by, body: [...new Set(words)].join('\n'), hasMedia: false, type: 'text', mediaType: 'text', _resumed: true, ...(teamSaid.length ? { _teamSaid: teamSaid.join('\n').slice(0, 1200), _open: String(open).slice(0, 200) } : {}) });
     store.log('convo-live', `${chatId}: our person went quiet, ${words.length} waiting message(s) answered`);
     done++;
   }
@@ -215,6 +229,21 @@ async function stillWaiting(words, lines, ai = require('../ai')) {
       { timeoutMs: 8000 },
     );
     return r && typeof r.waiting === 'boolean' ? r.waiting : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+// HAS OUR TEAM ALREADY COVERED IT? -> { needed, what } | null (no model: the bot answers, as before).
+async function teamCovered(customerWords, teamSaid, recent, ai = require('../ai')) {
+  if (!ai.modelAvailable() && !ai._stubbed()) return null;
+  try {
+    const r = await ai._model(
+      'A car-parts shop and its ordering bot work as ONE team in a customer\'s WhatsApp group (Hinglish). Our salesperson was talking to the customer and has gone quiet. Below: what the customer wrote since that nobody has answered, what our salesperson said, and the group just before. Must the bot still answer something? needed is false when our salesperson already answered it, or promised to do it (a promise to check, send, bill, punch, deliver or call stands: the bot must not do it again or say otherwise), or the customer\'s words need nothing (ok, thanks, a yes or no to our person, talk with their own people). needed is true only when the customer asked something nobody from us has answered or promised. Return ONLY JSON {"needed": true|false, "what": "the open question in a few words, or empty"}.',
+      JSON.stringify({ customerWrote: String(customerWords).slice(0, 600), ourSalespersonSaid: String(teamSaid).slice(0, 900), groupJustBefore: String(recent || '').slice(-1500) }),
+      { timeoutMs: 8000 },
+    );
+    return r && typeof r.needed === 'boolean' ? { needed: r.needed, what: typeof r.what === 'string' ? r.what : '' } : null;
   } catch (_) {
     return null;
   }
@@ -428,4 +457,4 @@ function start(bot) {
   if (timer.unref) timer.unref();
 }
 
-module.exports = { isLive, liveList, holdForPerson, resumeQuiet, contextBlock, holdForDecision, holdForLater, stillWaiting, askPersonRule, portalRefused, resumeHeld, checkClaim, billReply, start };
+module.exports = { isLive, liveList, holdForPerson, resumeQuiet, teamCovered, contextBlock, holdForDecision, holdForLater, stillWaiting, askPersonRule, portalRefused, resumeHeld, checkClaim, billReply, start };

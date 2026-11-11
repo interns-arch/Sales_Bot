@@ -82,6 +82,7 @@
     "test:list-portal-wait": "node scripts/test-list-portal-wait.js",
     "test:list-overdue-team": "node scripts/test-list-overdue-team.js",
     "test:pay-apart": "node scripts/test-pay-apart.js",
+    "test:approver-hii": "node scripts/test-approver-hii.js",
     "test:team-quiet": "node scripts/test-team-quiet.js"
   },
   "dependencies": {

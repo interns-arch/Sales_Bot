@@ -1,7 +1,7 @@
 'use strict';
 // ANYTHING ABOUT A CREDIT NOTE GOES TO THE CREDIT NOTE GROUP (founder, 11 Nov: "when in any group or customer group or
 // customer msg in 1 o1 chat ask about credit note , want to create a credit note , anything related credit note bot
-// send in group Issue Credit Notes Directly"; WhatsApp's name for it: "Issue - Credit Note"; live, Car Shoppe's ₹99 CN
+// send in group Issue Credit Notes Directly"; live, Car Shoppe's ₹99 CN
 // went to one agent, whose WhatsApp had shut, and nobody acted for four days). The customer, who wrote, where, their
 // words, and a photo sent with it. CREDIT_NOTE_GROUP_ID says which group; empty turns it off.
 //
@@ -9,7 +9,10 @@
 const config = require('../config');
 const store = require('../store');
 
-const groupId = () => String(process.env.CREDIT_NOTE_GROUP_ID ?? '120363411441244145').replace(/\D/g, '');
+const groupId = () => String(process.env.CREDIT_NOTE_GROUP_ID ?? '120363431318298831').replace(/\D/g, '');
+// THE FINANCE HEAD IS TAGGED ON EVERY ONE (founder, 11 Nov). By number only: his name is written nowhere — not here,
+// not in a message; WhatsApp shows each reader their own name for the number. CREDIT_NOTE_MENTION, comma-separated.
+const mentionNumbers = () => String(process.env.CREDIT_NOTE_MENTION ?? '919958896978').split(/[,\s]+/).map((x) => x.replace(/\D/g, '')).filter(Boolean);
 // The same words from the same chat, once (the model may call twice; a customer may repeat it in the same breath).
 const SAME_MS = 6 * 60 * 60 * 1000;
 const PHOTO_MS = 10 * 60 * 1000;
@@ -67,9 +70,10 @@ async function post({ chatId, phone, customer, words, by = null, message = null,
   } catch (_) {
     groupName = null;
   }
-  const text = textOf({ chatId, phone, customer, words, by, groupName });
+  const mentions = mentionNumbers();
+  const text = [textOf({ chatId, phone, customer, words, by, groupName }), ...(mentions.length ? ['', mentions.map((n) => '@' + n).join(' ')] : [])].join('\n');
   const photo = photoOf(chatId, message, now);
-  const id = photo ? await whapi.sendFile(group, photo.buffer, photo.mime, 'credit-note.jpg', text, 'image') : await whapi.postToGroup(text, { group });
+  const id = photo ? await whapi.sendFile(group, photo.buffer, photo.mime, 'credit-note.jpg', text, 'image', { mentions }) : await whapi.postToGroup(text, { group, mentions });
   if (!id) {
     store.log('credit-note', `${chatId}: not posted to the credit note group`);
     return false;

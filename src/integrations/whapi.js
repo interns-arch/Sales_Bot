@@ -156,7 +156,8 @@ const SAME_MS = 2 * 60 * 1000;
 const SAME_MIN_CHARS = 15;
 const lastPosted = new Map(); // group -> { body, at, id }
 
-async function postToGroup(text, { group } = {}) {
+// `mentions`: numbers tagged in the text as "@<number>" (WhatsApp shows each reader their own name for it).
+async function postToGroup(text, { group, mentions } = {}) {
   const s = settings();
   const to = String(group || s.groups[0] || '').replace(/\D/g, '');
   const body = String(text || '').trim();
@@ -175,7 +176,7 @@ async function postToGroup(text, { group } = {}) {
     const res = await fetch(`${s.url}/messages/text`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + s.token },
-      body: JSON.stringify({ to: to + '@g.us', body, ...(quotedFor(to) ? { quoted: quotedFor(to) } : {}) }),
+      body: JSON.stringify({ to: to + '@g.us', body, ...(quotedFor(to) ? { quoted: quotedFor(to) } : {}), ...(mentions && mentions.length ? { mentions } : {}) }),
       signal: AbortSignal.timeout(20000),
     });
     const data = await res.json().catch(() => ({}));
@@ -403,10 +404,11 @@ async function sendFile(group, buffer, mime, filename, caption, kind = 'document
   const name = filename ? `;name=${encodeURIComponent(String(filename))}` : '';
   const body = { to: to + '@g.us', media: `data:${m}${name};base64,${Buffer.from(buffer).toString('base64')}` };
   if (caption && type !== 'audio') body.caption = String(caption).slice(0, 1000);
+  if (opts.mentions && opts.mentions.length) body.mentions = opts.mentions;
   // opts.quoted: the message this file answers, however old. Whapi may refuse an old one: then plain.
   const quoted = opts.plain ? null : opts.quoted || quotedFor(to);
   if (quoted) body.quoted = quoted;
-  const plainAgain = () => sendFile(group, buffer, mime, filename, caption, kind, { plain: true });
+  const plainAgain = () => sendFile(group, buffer, mime, filename, caption, kind, { plain: true, mentions: opts.mentions });
   if (type === 'document' && filename) body.filename = String(filename);
   try {
     const res = await fetch(`${s.url}/messages/${type}`, {

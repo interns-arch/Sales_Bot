@@ -176,6 +176,9 @@ const config = {
     listPriceAccountId: parseInt(process.env.DEALER_PORTAL_ACCOUNT_ID || '0', 10) || null,
     sourceBranchDealerId: parseInt(process.env.DEALER_PORTAL_BRANCH_ID || '0', 10) || null,
     timeoutMs: parseInt(process.env.DEALER_PORTAL_TIMEOUT_MS || '20000', 10),
+    // A long list's stock and price calls (core/patience).
+    listBatch: Math.max(1, parseInt(process.env.DEALER_PORTAL_LIST_BATCH || '5', 10)),
+    listTimeoutMs: parseInt(process.env.DEALER_PORTAL_LIST_TIMEOUT_MS || '60000', 10),
     // THE PUNCH WAITS LONGER (founder, 12 Oct: "Give the punch call up to 300
     // seconds instead of 20"). 12 Oct, live: The MANIC MECHANIC's order was
     // made on the portal (2160) while the bot gave up at 20 s and said it

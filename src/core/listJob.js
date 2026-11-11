@@ -13,9 +13,9 @@
 //      portal does not know) -> Prateek Sir as ONE numbered message; his
 //      answers are learned
 //   5. the complete list -> the chat: a summary, every line with part number,
-//      name, qty, stock and price; a big list also as an Excel file — and the
-//      FINAL list once Prateek Sir has answered everything (finish()).
-// Phase 4: a progress line on a long list, and the Excel copy.
+//      name, qty, stock and price, as text, a card a part — and the FINAL list
+//      once Prateek Sir has answered everything (finish()).
+// Phase 4: a progress line on a long list.
 // Phase 5: each step is saved; a restart picks the job up where it stopped.
 // Phase 6: the same for a customer's own list (agent/tools/orders take_list).
 const store = require('../store');
@@ -23,7 +23,6 @@ const config = require('../config');
 const orders = require('./orders');
 
 const jobs = require('./chatState').slot('listJobs', { maxAgeMs: 3 * 24 * 60 * 60 * 1000 }); // chatId -> job
-const EXCEL_FROM = 30; // lines
 const PROGRESS_FROM = 40; // lines
 
 const looksLikeNumber = (s) => {
@@ -84,26 +83,6 @@ function fullList(chatId, customer, { withPrateek = [], theirAnswer = false, not
   return out.join('\n');
 }
 
-// The list as an Excel file (phase 4) — easy to forward, print or check.
-function excelOf(chatId, customer, { withPrateek = [], theirAnswer = false, notAvailable = [], unreadable = [] } = {}) {
-  const XLSX = require('xlsx');
-  const eta = config.onOrderEtaDays;
-  const rows = [['#', 'Part No', 'Part Name', 'Qty', 'In stock now', 'Status', 'ETA (days)', 'Price', 'MRP', 'Discount %']];
-  cartLines(chatId).forEach((l, i) => {
-    const q = Math.max(1, Number(l.qty) || 1);
-    const have = Math.max(0, Number(l.available) || 0);
-    rows.push([i + 1, l.partNo || l.item, nameOf(l), q, Math.min(have, q), have >= q ? 'In stock' : have > 0 ? 'Partially available' : 'Not available', have >= q ? '' : eta, Number(l.rate) || '', Number(l.mrp) || '', Number(l.discountPercent) || '']);
-  });
-  for (const x of withPrateek) rows.push(['', x, '', '', '', theirAnswer ? 'Waiting for your answer' : 'With Prateek Sir', '', '', '', '']);
-  for (const x of notAvailable) rows.push(['', x, '', '', '', 'Not available (Prateek Sir)', '', '', '', '']);
-  for (const x of unreadable) rows.push(['', x, '', '', '', 'Could not read', '', '', '', '']);
-  const ws = XLSX.utils.aoa_to_sheet(rows);
-  ws['!cols'] = [{ wch: 4 }, { wch: 22 }, { wch: 42 }, { wch: 6 }, { wch: 12 }, { wch: 24 }, { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 10 }];
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'List');
-  return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
-}
-
 // THE SAME NUMBER, OTHER LAST TWO DIGITS (a Maruti-style number: 23710M69R00
 // asked, 23710M69R20 on the portal). -> { partNo, name, available } | null.
 // In stock first; only parts of the same length and shape count.
@@ -161,16 +140,6 @@ async function say(bot, chatId, text) {
 
 async function sendList(bot, job, opts) {
   await say(bot, job.chatId, fullList(job.chatId, job.customer, opts));
-  // A big list also as a file (phase 4).
-  if ((job.received || job.list.length) >= EXCEL_FROM && bot.transport.sendDocument) {
-    try {
-      const name = String((job.customer && job.customer.name) || 'customer').replace(/[^A-Za-z0-9]+/g, '-').slice(0, 40);
-      const file = `List-${name}-${new Date().toISOString().slice(0, 10)}.xlsx`;
-      await bot.transport.sendDocument(job.chatId, excelOf(job.chatId, job.customer, opts), file, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', `${opts.title || 'List'} — ${(job.customer && job.customer.name) || ''}`);
-    } catch (e) {
-      store.log('list', `${job.chatId}: Excel copy not sent: ` + String((e && e.message) || e).slice(0, 80));
-    }
-  }
 }
 
 // ---------------------------------------------------------------- Prateek Sir
@@ -293,8 +262,86 @@ async function escalateItems(bot, job, unsettled) {
   return { asked: asked.concat(waiting), known };
 }
 
+// ---------------------------------------------------------------- the portal
+// NO LIST UNTIL THE PORTAL HAS ANSWERED (founder, 11 Nov: "If the portal doesn't answer, send no Complete list or
+// Excel. Say once that the check is waiting on the portal. Keep retrying in the background until it answers, then send
+// the real list"; live, Shubham Singh Rajput and Ronak: "Complete list — 30 lines received, 0 in the cart").
+const PORTAL_RETRY_MIN = [1, 2, 4, 8, 15, 30];
+const portalRetryMs = (tries) => PORTAL_RETRY_MIN[Math.min(Math.max(tries, 1), PORTAL_RETRY_MIN.length) - 1] * 60 * 1000;
+
+// -> true: every line of this list's cart is answered, go on. false: the list waits (or its cart is gone).
+async function portalAnswered(bot, job) {
+  const draft = orders.findDraft(job.chatId);
+  if (!job.orderId && draft) job.orderId = draft.id;
+  const order = job.orderId ? store.orders().find((o) => o.id === job.orderId) : null;
+  const clear = () => {
+    delete job.portalWait;
+    delete job.portalTries;
+    delete job.portalNextAt;
+  };
+  if (!order || !orders.unchecked(order).length) {
+    clear();
+    return true;
+  }
+  // Cancelled, or placed some other way: nothing left to report.
+  if (!['draft', 'parked'].includes(order.status)) {
+    store.log('list', `${job.chatId}: ${order.id} is ${order.status} — the list is no longer waited on`);
+    jobs.delete(job.chatId);
+    return false;
+  }
+  const save = () => jobs.set(job.chatId, job);
+  // Moved on to another customer: the list stays open and waits for them to come back.
+  if (!draft || draft.id !== order.id) {
+    job.portalWait = true;
+    job.portalNextAt = Date.now() + portalRetryMs(1);
+    save();
+    return false;
+  }
+  if (job.portalWait) {
+    const r = await orders.recheckUnchecked(order, job.customer).catch(() => ({ still: 1 }));
+    if (!r.still) {
+      clear();
+      save();
+      store.log('list', `${job.chatId}: the portal has answered — the list goes on`);
+      return true;
+    }
+    job.portalTries = (job.portalTries || 1) + 1;
+  } else {
+    job.portalWait = true;
+    job.portalTries = 1;
+  }
+  job.portalNextAt = Date.now() + portalRetryMs(job.portalTries);
+  save();
+  const n = orders.unchecked(order).length;
+  store.log('list', `${job.chatId}: portal has not answered for ${n} part(s) — try ${job.portalTries}, again in ${Math.round((job.portalNextAt - Date.now()) / 60000)} min`);
+  if (!job.portalTold) {
+    job.portalTold = true;
+    save();
+    const staff = require('./agentPick').isAgentChat(job.phone);
+    await say(
+      bot,
+      job.chatId,
+      staff
+        ? `⏳ Dealer Portal abhi jawab nahi de raha, isliye ${n} part ki details abhi nahi aayi. Main khud check karta rahunga — jaise hi details aayengi, poori list yahin bhej dunga.`
+        : `⏳ ${n} part ki details abhi check ho rahi hain. Details aate hi poori list yahin bhej dunga.`,
+    ).catch(() => {});
+  }
+  return false;
+}
+
 // ---------------------------------------------------------------- the run
+const running = new Set(); // chats with a run in progress
+
 async function run(bot, job) {
+  running.add(job.chatId);
+  try {
+    await require('./patience').run(() => steps(bot, job));
+  } finally {
+    running.delete(job.chatId);
+  }
+}
+
+async function steps(bot, job) {
   const save = () => jobs.set(job.chatId, job);
   const cfg = { configurable: { bot, chatId: job.chatId, phone: job.phone, customer: job.customer } };
   const numbers = job.list.filter((x) => looksLikeNumber(x.text));
@@ -316,6 +363,9 @@ async function run(bot, job) {
       await say(bot, job.chatId, `✅ ${numbers.length} part number${numbers.length === 1 ? '' : 's'} checked — ab ${words.length} naam wale items search ho rahe hain…`).catch(() => {});
     }
   }
+
+  // The portal first: a line it did not answer for cannot be told from a number it does not know.
+  if (job.step === 'words' && !(await portalAnswered(bot, job))) return;
 
   // 2-3. named items, then what they found
   if (job.step === 'words') {
@@ -396,6 +446,16 @@ async function run(bot, job) {
     job.withPrateek = withPrateek;
     job.step = 'list';
     save();
+  }
+
+  if ((job.step === 'list' || job.step === 'final') && !(await portalAnswered(bot, job))) return;
+
+  // Prateek Sir's parts are in the cart and the portal has answered for them (finish()).
+  if (job.step === 'final') {
+    await sendList(bot, job, { notAvailable: job.finalNotAvailable || [], unreadable: job.unreadable || [], received: job.received || null, title: 'Complete list' });
+    jobs.delete(job.chatId);
+    store.log('list', `${job.chatId}: final list sent — ${job.finalAdded || 0} from Prateek Sir, ${(job.finalNotAvailable || []).length} not available`);
+    return;
   }
 
   // 5. the complete list
@@ -523,7 +583,7 @@ async function finish({ bot, chatId, phone, items, answers, part = null }) {
     if (/not available|^no\b|nahi/i.test(a) || !pn) notAvailable.push(it);
     else add.push({ partNumber: pn[0].toUpperCase(), qty: Number(((job && job.qty) || {})[it]) || 1 });
   }
-  if (add.length) await cart().addToOrder.invoke({ items: add, confirmed: true }, cfg).catch(() => null);
+  if (add.length) await require('./patience').run(() => cart().addToOrder.invoke({ items: add, confirmed: true }, cfg)).catch(() => null);
   if (job && part && Array.isArray(job.pendingParts)) {
     job.pendingParts = job.pendingParts.filter((p) => p !== part);
     job.notAvailable = (job.notAvailable || []).concat(notAvailable);
@@ -534,8 +594,14 @@ async function finish({ bot, chatId, phone, items, answers, part = null }) {
     }
     notAvailable.splice(0, notAvailable.length, ...job.notAvailable);
   }
-  await sendList(bot, job || { chatId, customer, list: [], received: (items || []).length }, { notAvailable, unreadable: (job && job.unreadable) || [], received: (job && job.received) || null, title: 'Complete list' });
-  if (job) jobs.delete(chatId);
+  if (job) {
+    job.step = 'final';
+    job.finalNotAvailable = [...notAvailable];
+    job.finalAdded = add.length;
+    jobs.set(chatId, job);
+    return run(bot, job);
+  }
+  await sendList(bot, { chatId, customer, list: [], received: (items || []).length }, { notAvailable, unreadable: [], received: null, title: 'Complete list' });
   store.log('list', `${chatId}: final list sent — ${add.length} from Prateek Sir, ${notAvailable.length} not available`);
 }
 
@@ -557,7 +623,7 @@ function resume(bot) {
   let n = 0;
   for (const [chatId, job] of [...jobs.entries()]) {
     if (!job || ['waiting', 'done'].includes(job.step)) continue;
-    if (Date.now() - (job.startedAt || 0) > 24 * 60 * 60 * 1000) {
+    if (!job.portalWait && Date.now() - (job.startedAt || 0) > 24 * 60 * 60 * 1000) {
       jobs.delete(chatId);
       continue;
     }
@@ -568,8 +634,27 @@ function resume(bot) {
   if (!resume.timer) {
     resume.timer = setInterval(() => overdue(bot).catch(() => {}), 15 * 60 * 1000);
     if (resume.timer.unref) resume.timer.unref();
+    resume.portalTimer = setInterval(() => portalTick(bot), 60 * 1000);
+    if (resume.portalTimer.unref) resume.portalTimer.unref();
   }
   return n;
+}
+
+// Lists waiting on the portal whose next try has come.
+function portalTick(bot) {
+  let n = 0;
+  for (const [chatId, job] of [...jobs.entries()]) {
+    if (!job || !job.portalWait || running.has(chatId) || (job.portalNextAt || 0) > Date.now()) continue;
+    n++;
+    run(bot, job).catch((e) => store.log('list', `${chatId}: list retry stopped: ` + String((e && e.message) || e).slice(0, 120)));
+  }
+  return n;
+}
+
+// A list of this chat is still on its way: it will send its own complete list.
+function checking(chatId) {
+  const job = jobs.get(chatId);
+  return Boolean(job && !['waiting', 'done'].includes(job.step));
 }
 
 // PRATEEK SIR HAS NOT ANSWERED IN 4 HOURS: the list so far goes out, the
@@ -615,4 +700,4 @@ async function overdue(bot) {
 }
 
 module.exports = {
-  _sameKind: sameKind, readsAsList, readList, start, finish, resume, overdue, fullList, excelOf, looksLikeNumber, _jobs: jobs, _run: run , _similarByLastDigits: similarByLastDigits, toPrateek };
+  _sameKind: sameKind, readsAsList, readList, start, finish, resume, overdue, fullList, looksLikeNumber, checking, _portalTick: portalTick, _jobs: jobs, _run: run , _similarByLastDigits: similarByLastDigits, toPrateek };

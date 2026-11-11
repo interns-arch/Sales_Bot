@@ -405,7 +405,7 @@ const cancelOrder = forChosen(cart.cancelOrder);
 // A WHOLE LIST, EVERY STEP, NO MATTER HOW LONG IT TAKES (founder, 13 Oct) —
 // the run itself is core/listJob, shared with the customer agent: part
 // numbers in batches, named items searched, Prateek Sir asked once, the
-// complete list (and an Excel copy for a big one), saved step by step so a
+// complete list, saved step by step so a
 // restart picks it up.
 const listJob = require('../../core/listJob');
 
@@ -577,7 +577,6 @@ const partDetails = tool(
     const askQty = Boolean(picked) || lines.some((l) => l && l.qtyMissing);
     const hasOthers = new Set((family.instead || []).map((x) => String(x.asked).toUpperCase().replace(/[^A-Z0-9]/g, '')));
     const notFound = lines.map((l, i) => (!l || l.source === 'unidentified' ? wanted[i].item : null)).filter((x) => x && !hasOthers.has(String(x).toUpperCase().replace(/[^A-Z0-9]/g, '')));
-    if (known.length > partCard.BLOCKS_UP_TO) partCard.sheetAfterReply(c.bot, c.chatId, known, `${known.length} parts`);
     store.log('staff-tools', `${c.chatId}: part_details ${wanted.length} part(s) for ${customer ? customer.name : 'no customer yet'}`);
     return JSON.stringify({
       show: (picked ? '✅ ' : '') + partCard.render(known, require('../../core/lang').for(c.chatId), { staff: true }),

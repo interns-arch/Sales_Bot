@@ -12400,18 +12400,13 @@ async function main() {
     check('...a part no. answers the part with no options', r2 && !r2.done && /Part 3 \/ 3/.test(r2.next || ''), JSON.stringify(r2 && r2.next));
     const r3 = ap148.answer(chat148, 'no');
     check('...and after the last, the picks come out as one list', r3 && r3.done && r3.picked.map((x) => x.partNo).join() === '77270M82P005PK,71711M76MA05PK' && r3.notNeeded.length === 1, JSON.stringify(r3 && { picked: r3.picked, no: r3.notNeeded }));
-    // The full cart: show_cart, every line, an Excel for a long one.
+    // The full cart: show_cart, every line, as text.
     const orders148 = require('../src/core/orders');
     const cart148 = orders148.getOrCreateDraft ? orders148.getOrCreateDraft('sim-919000001482', '919000001482') : null;
     if (cart148) {
       cart148.lines = Array.from({ length: 12 }, (_, i) => ({ item: 'P' + (100 + i), partNo: 'P' + (100 + i), qty: 1, mrp: 100, rate: 85, discountPercent: 15, available: 1, source: 'portal' }));
-      let sheet148 = 0;
-      const pc148 = require('../src/core/partCard');
-      const realSheet148 = pc148.sheetAfterReply;
-      pc148.sheetAfterReply = () => { sheet148++; };
       const sc148 = JSON.parse(await require('../src/agent/tools/orders').showCart.invoke({}, { configurable: { chatId: 'sim-919000001482', phone: '919000001482', bot: customer } }));
-      pc148.sheetAfterReply = realSheet148;
-      check('"full cart do": every line of the cart, and its Excel for a long one', sc148.cart && sc148.cart.length === 12 && /P111/.test(sc148.show || '') && /P100/.test(sc148.show || '') && sheet148 === 1, JSON.stringify(sc148).slice(0, 200));
+      check('"full cart do": every line of the cart', sc148.cart && sc148.cart.length === 12 && /P111/.test(sc148.show || '') && /P100/.test(sc148.show || ''), JSON.stringify(sc148).slice(0, 200));
     } else check('"full cart do": a cart could be made for the check', false);
     const st148 = require('fs').readFileSync(require.resolve('../src/agent/staff'), 'utf8');
     check('...the staff assistant is told: cart → show_cart, never the draft SO', /THE CART, IN FULL/.test(st148) && /confirm_one_by_one/.test(st148));

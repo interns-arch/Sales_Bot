@@ -268,10 +268,11 @@ async function resolve(lines, ctx) {
     }
     return got || (await portal.analyze(batch, ctx));
   };
-  if (prepared.length <= BATCH) answered = await one(prepared);
+  const size = require('./patience').batch(BATCH);
+  if (prepared.length <= size) answered = await one(prepared);
   else {
     const parts = [];
-    for (let i = 0; i < prepared.length; i += BATCH) parts.push(prepared.slice(i, i + BATCH));
+    for (let i = 0; i < prepared.length; i += size) parts.push(prepared.slice(i, i + size));
     const outs = new Array(parts.length);
     let next = 0;
     await Promise.all(
@@ -283,7 +284,7 @@ async function resolve(lines, ctx) {
       }),
     );
     answered = outs.flat();
-    store.log('avail', `${prepared.length} lines priced in ${parts.length} batches of up to ${BATCH}`);
+    store.log('avail', `${prepared.length} lines priced in ${parts.length} batches of up to ${size}`);
   }
   const resolved = await repairUnknown(prepared, answered, ctx);
 
@@ -636,7 +637,7 @@ function groupedList(lines, chatId, { notFound = [], choose = [], start = 1, hea
             return `${head(l)}\n   ${bits.join(' · ')}`;
           }),
         )
-        .join('\n'),
+        .join('\n\n'),
     );
   }
   kindNow = 'onOrder';
@@ -644,7 +645,7 @@ function groupedList(lines, chatId, { notFound = [], choose = [], start = 1, hea
     blocks.push(
       [t(`⏳ *On order — ETA ${config.onOrderEtaDays} days*`, `⏳ *On order — ETA ${config.onOrderEtaDays} din*`)]
         .concat(later.map((l) => `${head(l)}\n   ${[`Qty ${Math.max(1, Math.floor(Number(l.qty) || 1))}`, ...moneyLine(l, t)].join(' · ')}`))
-        .join('\n'),
+        .join('\n\n'),
     );
   }
   kindNow = 'checking';

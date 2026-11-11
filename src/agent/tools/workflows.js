@@ -304,7 +304,7 @@ const myAccount = tool(
 // A LONG LIST FROM THE CUSTOMER (founder, 13 Oct, the 100+ line plan, phase 6):
 // the same run the sales team has (core/listJob) — read from the message by
 // code, part numbers in batches, named items searched, Prateek Sir asked once,
-// the complete list sent by itself (an Excel copy for a big one), then the
+// the complete list sent by itself, then the
 // final list once he answers. Saved step by step; a restart picks it up.
 // A CUSTOMER'S LONG LIST GOES THROUGH take_list, WHATEVER TOOL THE AGENT REACHED FOR (founder,
 // 5 Nov; live, AUTOPRTZ LLP's 15 lines: searched one by one, the 3 numbers not found were left

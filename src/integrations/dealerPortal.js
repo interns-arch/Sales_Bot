@@ -465,10 +465,12 @@ async function api(method, urlPath, body, retry = true, as = 'sales', timeoutMs 
   // (default 4); the rest wait their turn in arrival order, and a call's own
   // timeout only starts once it goes.
   const limiter = require('../core/limiter');
+  // Read here: a call that waits its turn is started from another call's finish.
+  const wait = timeoutMs || require('../core/patience').timeoutMs();
   const queued = limiter.stats('portal-pricing').waiting;
   if (queued && queued % 10 === 0) store.log('portal', `pricing: ${queued} call(s) waiting their turn`);
   const p = limiter
-    .run('portal-pricing', PRICING_MAX, () => apiCall(method, urlPath, body, retry, as, timeoutMs))
+    .run('portal-pricing', PRICING_MAX, () => apiCall(method, urlPath, body, retry, as, wait))
     .finally(() => priceInFlight.delete(ck));
   priceInFlight.set(ck, p);
   return structuredClone(await p);

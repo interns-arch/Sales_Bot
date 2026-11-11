@@ -170,7 +170,6 @@ const checkStockAndPrice = tool(
     }
     const partCard = require('../../core/partCard');
     const c = (config && config.configurable) || {};
-    if (shown.length > partCard.BLOCKS_UP_TO) partCard.sheetAfterReply(c.bot, ctx.chatId, shown, `${shown.length} parts`);
     // NOT IN STOCK (founder, 2 Nov): nothing there -> one short message with the
     // advance order question in it. Some there -> what is there in full, what is
     // not in a short list, and the nudge to order; the advance order question

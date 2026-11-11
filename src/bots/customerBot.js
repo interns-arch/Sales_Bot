@@ -970,6 +970,21 @@ Order place karun?`);
       // Oct: "if it has part info then search about part ... if its random image
       // bot not react"): a part is searched as if they had asked, anything else
       // gets nothing.
+      // THE CREDIT NOTE GROUP (core/cnGroup; founder, 11 Nov): requests are only there now, so "done CNR-0007 <CN
+      // number>" is read there, from any member; the agent and the customer are told as before.
+      if (require('../core/cnGroup').isTheGroup(m.chatId)) {
+        const cnId = creditNotes.idIn(m.body);
+        const cnSaid = cnId ? creditNotes.readDecision(m.body) : null;
+        const cnReq = cnSaid && cnSaid.kind === 'done' ? creditNotes.get(cnId) : null;
+        if (cnReq) {
+          const said = async (x) => {
+            const id = await this.transport.sendToChat(m.chatId, x);
+            this.recordOutgoing(m.chatId, id, x);
+            return true;
+          };
+          return this.decideCreditNote(cnReq, cnSaid, store.normPhone(m.from), said, lang.for(m.chatId), { inGroup: true });
+        }
+      }
       const staffPhoto = await this.groupPaymentPhoto(m);
       if (staffPhoto === true) return true;
       const partPhoto = staffPhoto === 'part';
@@ -3945,8 +3960,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
 
   async creditNoteSendAsk(t, f = null) {
     await this.creditNoteBranch(f);
-    const names = creditNotes.recipients(f).map((r) => r.name).join(', ');
-    return t(`Send it to ${names}? (yes / no)`, `${names} ko bhej dun? (haan / nahi)`);
+    return t('Send it to the credit note group? (yes / no)', 'Credit note group mein bhej dun? (haan / nahi)');
   }
 
   // A customer by number or name -> { customer } or { options } (two or more
@@ -4060,22 +4074,16 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       request: req.request || req.transcript || null,
       voice: req.hasVoice || undefined,
     });
-    let reached = 0;
-    for (const r of creditNotes.recipients(req)) {
-      if (await this.sendCreditNoteMsg(req, r.phone, creditNotes.requestText(req, r.role), true, req.hasVoice)) reached++;
-    }
-    require('../core/fyi').copy(this.transport, 'Credit note request', creditNotes.requestText(req, 'accounts'), { except: creditNotes.recipients(req).map((r) => r.phone) });
-    // ...and in the credit note group, as every credit note is (core/cnGroup; founder, 11 Nov).
-    await require('../core/cnGroup').post({ chatId: m.chatId, phone: store.normPhone(m.from), customer: req.customer, by: agentName || store.normPhone(m.from), words: creditNotes.requestText(req, 'accounts') }).catch(() => false);
-    // The recording is kept only while somebody still has to be sent it.
-    if (!(req.pendingMsgs || []).some((x) => x.withVoice)) req.voice = null;
+    // ONLY IN THE CREDIT NOTE GROUP, NOT TO ANYONE ONE BY ONE (core/cnGroup; founder, 11 Nov: "dont send credit note
+    // msg to individual send only in group").
+    const posted = await require('../core/cnGroup').post({ chatId: m.chatId, phone: store.normPhone(m.from), customer: req.customer, by: agentName || store.normPhone(m.from), words: creditNotes.requestText(req, 'accounts'), voice: req.hasVoice ? req.voice : null }).catch(() => false);
+    req.voice = null;
     creditNotes.put(req);
-    const names = creditNotes.recipients(req).map((r) => r.name).join(', ');
-    store.log(this.key, `${req.id} sent to ${reached}/${creditNotes.recipients(req).length}: ${names}`);
+    store.log(this.key, `${req.id} ${posted ? 'posted in' : 'NOT posted in'} the credit note group`);
     return reply(
-      reached
-        ? t(`${req.id} sent to ${names}. Their answer comes back here.`, `${req.id} ${names} ko bhej diya. Unka jawab yahin aayega.`)
-        : t(`${req.id} is saved, but ${names} are not reachable on WhatsApp just now — it goes to them the moment they write.`, `${req.id} save hai, par ${names} abhi WhatsApp pe nahi mil rahe — jaise hi likhenge, unhe chala jayega.`),
+      posted
+        ? t(`${req.id} sent to the credit note group. The answer comes back here.`, `${req.id} credit note group mein bhej diya. Jawab yahin aayega.`)
+        : t(`${req.id} is saved, but it could not go to the credit note group just now. Please try again in a little while.`, `${req.id} save hai, par credit note group mein abhi nahi ja paya. Thodi der baad dobara bhejiye.`),
     );
   }
 
@@ -4128,10 +4136,12 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     if (!p) return 0;
     let n = 0;
     for (const req of creditNotes.all()) {
-      const mine = (req.pendingMsgs || []).filter((x) => x.to === p);
-      if (!mine.length) continue;
+      const waiting = (req.pendingMsgs || []).filter((x) => x.to === p);
+      if (!waiting.length) continue;
       req.pendingMsgs = (req.pendingMsgs || []).filter((x) => x.to !== p);
       creditNotes.put(req);
+      // Only what answers the agent who asked: a request is no longer sent to anyone one by one (founder, 11 Nov).
+      const mine = waiting.filter((x) => !x.isRequest && req.agent && store.normPhone(req.agent.phone) === p);
       for (const x of mine) {
         try {
           const id = await this.transport.sendText(p, '(Pehle pahunch nahi paya tha)\n\n' + x.text);
@@ -4156,10 +4166,10 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     return n;
   }
 
-  async decideCreditNote(req, d, p, reply, t) {
+  async decideCreditNote(req, d, p, reply, t, opts = {}) {
     const who = creditNotes.nameOf(p);
     const c = req.customer.name;
-    const others = creditNotes.recipients(req).filter((r) => r.phone !== p);
+    const cnGroup = require('../core/cnGroup');
     const tellAgent = (text) => this.sendCreditNoteMsg(req, req.agent.phone, text);
     if (d.kind === 'ok' || d.kind === 'no') {
       if (!creditNotes.isApprover(p)) {
@@ -4175,24 +4185,16 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       approvalLog.record({ kind: 'creditNote', id: req.id, event: req.status, by: who, customer: c, detail: req.why || null });
       if (d.kind === 'ok') {
         await tellAgent(`✅ ${req.id} (${c}) — ${who} ne approve kar diya. Accounts ab Odoo mein credit note banayega.`);
-        for (const r of others) {
-          await this.sendCreditNoteMsg(
-            req,
-            r.phone,
-            r.role === 'accounts'
-              ? `✅ ${req.id} (${c}${req.amount ? ', ' + req.amount : ''}) — ${who} ne approve kar diya. Odoo mein bana kar likhiye: *done ${req.id} <CN number>*`
-              : `${req.id} (${c}) — ${who} ne approve kar diya.`,
-          );
-        }
+        await cnGroup.note(`✅ ${req.id} (${c}${req.amount ? ', ' + req.amount : ''}) — approve ho gaya. Odoo mein bana kar likhiye: *done ${req.id} <CN number>*`).catch(() => false);
       } else {
         await tellAgent(`❌ ${req.id} (${c}) — ${who} ne mana kar diya${req.why ? ': ' + req.why : ''}.`);
-        for (const r of others) await this.sendCreditNoteMsg(req, r.phone, `${req.id} (${c}) — ${who} ne mana kar diya${req.why ? ': ' + req.why : ''}.`);
+        await cnGroup.note(`${req.id} (${c}) — mana ho gaya${req.why ? ': ' + req.why : ''}.`).catch(() => false);
       }
       store.log(this.key, `${req.id} ${req.status} by ${who}`);
       return reply(t(`${req.id} ${req.status} — the agent and the others are told.`, `${req.id} ${req.status === 'approved' ? 'approve' : 'reject'} — agent aur baaki sab ko bata diya.`));
     }
     // done
-    if (!creditNotes.isAccounts(p) && !creditNotes.isApprover(p)) return reply(t('Only the accounts team marks a credit note done.', 'Credit note done sirf accounts team likhti hai.'));
+    if (!opts.inGroup && !creditNotes.isAccounts(p) && !creditNotes.isApprover(p)) return reply(t('Only the accounts team marks a credit note done.', 'Credit note done sirf accounts team likhti hai.'));
     if (req.status === 'requested' && creditNotes.needsApproval()) {
       const by = creditNotes.recipients().filter((r) => r.role === 'approver').map((r) => r.name).join(' / ');
       return reply(t(`${req.id} is not approved yet — ${by} first.`, `${req.id} abhi approve nahi hua — pehle ${by} ka OK chahiye.`));
@@ -4220,7 +4222,6 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         have: [req.agent && req.agent.phone],
       })
       .catch((e) => store.log(this.key, `${req.id}: customer not told: ` + String((e && e.message) || e).slice(0, 100)));
-    for (const r of others.filter((x) => x.role === 'approver' || x.role === 'warehouse')) await this.sendCreditNoteMsg(req, r.phone, `🧾 ${req.id} (${c}) — ${who} ne credit note bana diya${req.cnNumber ? ': ' + req.cnNumber : ''}.`);
     store.log(this.key, `${req.id} issued by ${who}${req.cnNumber ? ' as ' + req.cnNumber : ''}`);
     return reply(t(`${req.id} marked done — the agent is told.`, `${req.id} done — agent ko bata diya.`));
   }

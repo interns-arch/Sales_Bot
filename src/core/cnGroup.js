@@ -55,7 +55,17 @@ function textOf({ chatId, phone, customer, words, by, groupName }) {
   ].join('\n');
 }
 
-async function post({ chatId, phone, customer, words, by = null, message = null, now = Date.now() }) {
+// A line about a request already in the group (made, refused): no customer block, no tag.
+async function note(text) {
+  const group = groupId();
+  if (!group || !String(text || '').trim()) return false;
+  const id = await require('../integrations/whapi').postToGroup(text, { group });
+  if (id) require('./chatLog').groupMessage({ group, dir: 'out', text, id });
+  return Boolean(id);
+}
+const isTheGroup = (chatId) => Boolean(groupId()) && String(chatId || '').replace(/\D/g, '') === groupId();
+
+async function post({ chatId, phone, customer, words, by = null, message = null, voice = null, now = Date.now() }) {
   const group = groupId();
   if (!group || !String(words || '').trim()) return false;
   if (String(chatId || '').replace(/\D/g, '') === group) return true; // said in that group: it is already there
@@ -79,9 +89,11 @@ async function post({ chatId, phone, customer, words, by = null, message = null,
     return false;
   }
   sent.set(key, now);
+  // An agent's voice note, as recorded, right under it.
+  if (voice && voice.base64) await whapi.sendFile(group, Buffer.from(voice.base64, 'base64'), voice.mime || 'audio/ogg', 'voice.ogg', null, 'audio').catch(() => null);
   require('./chatLog').groupMessage({ group, dir: 'out', ...(photo ? { kind: 'photo' } : {}), text, id });
   store.log('credit-note', `${chatId}: sent to the credit note group${photo ? ' with its photo' : ''}: ${String(words).slice(0, 80).replace(/\n/g, ' ')}`);
   return true;
 }
 
-module.exports = { post, textOf, groupId, _sent: sent };
+module.exports = { post, note, isTheGroup, textOf, groupId, _sent: sent };

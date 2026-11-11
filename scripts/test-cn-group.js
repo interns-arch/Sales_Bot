@@ -60,6 +60,33 @@ const cfg = (chatId, phone, message) => ({ configurable: { chatId, phone, custom
   r = JSON.parse(await creditNoteRequest.invoke({ theirWords: 'cn chahiye abhi' }, cfg('919000066004@cloud', '919000066004', {})));
   check('the group would not take it: the model is told so, no false "sent"', r.sent === false, r);
 
+  console.log('\n[5] An agent\'s request goes only to the group (founder, 11 Nov)');
+  whapi.postToGroup = async (text, { group, mentions }) => (posts.push({ text, group, mentions }), 'wag-1');
+  const creditNotes = require('../src/core/creditNotes');
+  const CustomerBot = require('../src/bots/customerBot');
+  const direct = [];
+  const fake = {
+    key: 'customer',
+    transport: { sendText: async (to, x) => (direct.push({ to, x }), 'wamid.D'), sendToChat: async (to, x) => (direct.push({ to, x }), 'wamid.D') },
+    creditNoteBranch: async () => {},
+    sendCreditNoteMsg: CustomerBot.prototype.sendCreditNoteMsg,
+    trackCreditNoteCopy() {},
+  };
+  const said = [];
+  const before = posts.length;
+  await CustomerBot.prototype.submitCreditNote.call(fake, { chatId: '919000066005@cloud', from: '919000066005' }, { customer: { name: 'Kalra Motors', accountId: 77, found: true }, bill: '3400', reason: { code: 'damaged', label: 'Damaged' }, amount: '₹500' }, async (x) => (said.push(x), true), (en, hi) => hi || en);
+  const req = creditNotes.all().sort((a, b) => (b.at || 0) - (a.at || 0))[0];
+  check('in the group, tagged', posts.length === before + 1 && posts[before].group === '120363431318298831' && posts[before].text.includes(req.id) && JSON.stringify(posts[before].mentions) === '["919958896978"]', posts[before]);
+  check('...and to nobody one by one', direct.length === 0, direct);
+  check('the agent hears it went to the group', /credit note group mein bhej diya/.test(said[0]), said);
+
+  console.log('\n[6] "done" in the group');
+  const beforeNote = posts.length;
+  const replies = [];
+  await CustomerBot.prototype.decideCreditNote.call({ ...fake, sendCreditNoteMsg: async (r, to, x) => (direct.push({ to, x }), true) }, req, { kind: 'done', cnNumber: 'RINV/123' }, '919000066009', async (x) => (replies.push(x), true), (en, hi) => hi || en, { inGroup: true });
+  check('any member of the group can mark it done', req.status === 'issued' || creditNotes.get(req.id).status === 'issued', creditNotes.get(req.id));
+  check('the agent who asked is told; no one else one by one', direct.length === 1 && direct[0].to === '919000066005' && /RINV\/123/.test(direct[0].x) && posts.length === beforeNote, direct);
+
   console.log(`\n${failures ? failures + ' failed' : 'all passed'}, ${passes} passed`);
   process.exit(failures ? 1 : 0);
 })().catch((e) => {

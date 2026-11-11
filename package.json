@@ -79,7 +79,8 @@
     "test:pymirror": "node scripts/test-pymirror.js",
     "deploy:ec2": "bash scripts/deploy-ec2.sh",
     "rollback:ec2": "bash scripts/rollback-ec2.sh",
-    "test:list-portal-wait": "node scripts/test-list-portal-wait.js"
+    "test:list-portal-wait": "node scripts/test-list-portal-wait.js",
+    "test:team-quiet": "node scripts/test-team-quiet.js"
   },
   "dependencies": {
     "@langchain/core": "^1.2.12",

@@ -75,6 +75,9 @@ async function tick(bot, now = Date.now()) {
       continue;
     }
     if (takeover.active(chatId)) continue;
+    // OUR TEAM IS ON IT (founder, 11 Nov; live, Car Shoppe: three reminders while Ronak was talking to the customer):
+    // nothing while one of our people wrote here in the last hour; the reminders go on after.
+    if (require('./teamActive').active(chatId, now)) continue;
     // A CART FROM AN EARLIER DAY waits for the morning (founder, 7 Nov: followed for its day, then, after the
     // morning's greeting, "kal aapne ye part ka enquiry kiya tha ek baar bta do kya ye chaiye?" — core/morningFollowup).
     if (/^\d{1,2}:\d{2}$/.test(config.morningFollowupTime) && dayOf(row.from) < dayOf(now)) continue;

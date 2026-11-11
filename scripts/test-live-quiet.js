@@ -141,10 +141,10 @@ async function main() {
     await say(msg(CUST, 'grill bhi', { id: 'D4' }));
     check('not yet', (await live.resumeQuiet(bot, { repo, now })) === 0 && asked.length === 0);
     now += 31 * MIN;
-    check('after the quiet time, once', (await live.resumeQuiet(bot, { repo, now })) === 1 && asked.length === 1);
-    check('...with what waited, not what our person already replied to', /bonnet bhi/.test(asked[0].body) && /grill bhi/.test(asked[0].body) && !/Swift bumper/.test(asked[0].body), asked[0].body);
-    check('...as a resumed message in that group', asked[0]._resumed === true && asked[0].chatId === WAG && asked[0].whapiGroup === GROUP && asked[0].from === CUST, asked[0]);
-    check('...not a second time', (await live.resumeQuiet(bot, { repo, now: now + MIN })) === 0 && asked.length === 1);
+    // Founder, 11 Nov (live, Car Shoppe: the customer's "No" answered by the bot 28 minutes after Ronak went quiet):
+    // our person had answered this customer, so the rest stays with them.
+    check('after the quiet time: our person had answered them, so the bot does not', (await live.resumeQuiet(bot, { repo, now })) === 0 && asked.length === 0, asked);
+    check('...and not later either', (await live.resumeQuiet(bot, { repo, now: now + 60 * MIN })) === 0 && asked.length === 0);
 
     asked.length = 0;
     fresh();

@@ -99,6 +99,9 @@ async function forBot(text, lastBot, recent = '') {
   const said = String(text || '').trim();
   if (!said) return false;
   if (addressedToBot(said)) return true;
+  // A TAG IS FOR THE ONE TAGGED (founder, 11 Nov; live, Car Shoppe: Ronak's "Sir advance order punch krna hai en parts
+  // ka @…" was answered by the bot), whatever the words ask for.
+  if (tagsSomeoneElse(said)) return false;
   const ai = require('./ai');
   if (ai.modelAvailable() || ai._stubbed()) {
     try {
@@ -119,11 +122,29 @@ async function forBot(text, lastBot, recent = '') {
 // group with no customer in it (our staff's groups, a vendor's), the bot
 // speaks only when someone calls it: "bot", "@bot", or an @ of the bot's own
 // WhatsApp ids (WHAPI_SELF_IDS, comma-separated digits).
+// The bot's own number counts as one (a customer's "AVAILABILITY PLEASE @919217030421").
+function selfIds() {
+  const ids = String(process.env.WHAPI_SELF_IDS || '').split(',').map((x) => x.replace(/\D/g, '')).filter(Boolean);
+  let own = '';
+  try {
+    own = String(require('../integrations/whapi')._settings().self || '').replace(/\D/g, '');
+  } catch (_) {
+    /* the default below */
+  }
+  return [...new Set([...ids, own || '919217030421'])];
+}
 function addressedToBot(text) {
   const s = String(text || '');
   if (/(^|[^a-z])(@?bot|@?cartrends\s*bot)([^a-z]|$)/i.test(s)) return true;
-  const self = String(process.env.WHAPI_SELF_IDS || '').split(',').map((x) => x.replace(/\D/g, '')).filter(Boolean);
-  return self.some((id) => s.includes('@' + id));
+  return selfIds().some((id) => s.includes('@' + id));
+}
+
+// @-TAGS SOMEONE, AND NOT THE BOT: the message is for that person.
+function tagsSomeoneElse(text) {
+  const s = String(text || '');
+  const tags = s.match(/@\d{6,}/g) || [];
+  if (!tags.length || addressedToBot(s)) return false;
+  return true;
 }
 
 // IS THIS CUSTOMER MESSAGE FOR THE BOT? (founder, 29 Oct, group review fix 2:
@@ -172,4 +193,4 @@ function notePhone(chatId, phone) {
   return true;
 }
 
-module.exports = { isAgentNumber, isStaffNumber, isInternal, dropStaffLinks, get, set, groupFor, forBot, notePhone, addressedToBot, customerForBot };
+module.exports = { isAgentNumber, isStaffNumber, isInternal, dropStaffLinks, get, set, groupFor, forBot, notePhone, addressedToBot, tagsSomeoneElse, customerForBot };

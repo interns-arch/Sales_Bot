@@ -994,6 +994,15 @@ Order place karun?`);
       const afterBot = Boolean(lastSaid && lastSaid.role === 'us' && Date.now() - (lastSaid.at || 0) < 10 * 60 * 1000);
       if (!partPhoto && !afterBot && this.isOperator(m) && !gc.get(m.chatId) && !listedGroup && !salesOrder.activeCustomer(m.chatId) && !gc.addressedToBot(words)) return quiet(`staff ${m.from} in a group with no customer, not calling the bot`, 'admin');
       if (this.isOperator(m)) {
+        // Our team is talking here: the cart reminders wait (core/teamActive).
+        require('../core/teamActive').note(m.chatId);
+        // A PHOTO OR A MESSAGE THAT TAGS A COLLEAGUE OR THE CUSTOMER is for them (founder, 11 Nov; live, Car Shoppe,
+        // 11:47: Ronak's photo with "@… Sir please check bill kar de avl item ka" got "Photo se aapka order: 8 parts").
+        if (gc.tagsSomeoneElse(words)) {
+          store.log(this.key, `${m.chatId}: staff ${m.from} tagged someone else, not the bot — no reply`);
+          conversation.record(m.chatId, 'admin', String(words || ''), m.profileName || m.from);
+          return true;
+        }
         const lastBot = [...conversation.turns(m.chatId)].reverse().find((x) => x.role === 'us');
         if (!partPhoto && !(await gc.forBot(words, lastBot && lastBot.text, require('../core/groupContext').recentLines(m.chatId, words).join(' | ')))) {
           store.log(this.key, `${m.chatId}: staff ${m.from} talking in the group, not to the bot — no reply`);

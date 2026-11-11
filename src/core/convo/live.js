@@ -116,6 +116,12 @@ async function resumeQuiet(bot, { repo = null, now = Date.now() } = {}) {
     const plan = planOf(s);
     await r.saveHandoverState({ ...s, state: 'bot', person: null, since: null, last_at: null, pending: [], replied_to: [], staff_replies: [] });
     if (plan.action !== 'answer') continue;
+    // OUR PERSON ALREADY ANSWERED THIS CUSTOMER: the rest is theirs too (founder, 11 Nov; live, Car Shoppe: the
+    // customer's "No" at 11:55 was answered by the bot at 12:23, after Ronak went quiet).
+    if ((s.staff_replies || []).length) {
+      store.log('convo-live', `${chatId}: our person went quiet, but they had answered this customer — left to them`);
+      continue;
+    }
     const words = s.pending.map((e) => String(e.text || '').trim()).filter(Boolean);
     if (!words.length) continue;
     const last = s.pending[s.pending.length - 1];

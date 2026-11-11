@@ -433,7 +433,9 @@ const START_RE = new RegExp(
 );
 // The same words appear in questions ABOUT an account, which are not a
 // request to open one. "Account balance", "khata dekho", a ledger.
-const NOT_START_RE = /\b(balance|statement|ledger|bakaya|baaki|outstanding|bill|invoice|payment|due|kitna|number|no\.?)\b/i;
+// ...and a GROUP is not an account (founder, 11 Nov; live, Prateek Sir: "+91 85878 01969 is customer ka group bna do"
+// opened the new-account form and asked for a GST number; the admin's group tool never heard it).
+const NOT_START_RE = /\b(balance|statement|ledger|bakaya|baaki|outstanding|bill|invoice|payment|due|kitna|number|no\.?|group|grp|groups)\b/i;
 
 // THE BUTTON, and the words for anyone whose transport has no buttons or
 // who simply types. "Kisi aur ka" is the phrase the button is labelled

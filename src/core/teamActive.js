@@ -18,4 +18,9 @@ function active(chatId, now = Date.now()) {
   return Boolean(at) && now - at < activeMs();
 }
 
-module.exports = { note, active, activeMs, _slot: slot };
+// -> when our person last wrote in this chat (ms), 0 if never.
+function lastAt(chatId) {
+  return Number(slot.get(String(chatId || ''))) || 0;
+}
+
+module.exports = { note, active, activeMs, lastAt, _slot: slot };

@@ -79,7 +79,8 @@ function fullList(chatId, customer, { withPrateek = [], theirAnswer = false, not
   if (notAvailable.length) out.push('', '❌ *Not available (Prateek Sir):*', ...notAvailable.map((x) => `• ${x}`));
   if (withPrateek.length) out.push('', theirAnswer ? '⏳ *Aapka jawab baaki hai* — upar ke sawaal ka jawab dijiye, poori list uske baad aayegi:' : '⏳ *Prateek Sir is confirming these* — the final list comes here once he answers:', ...withPrateek.map((x) => `• ${x}`));
   if (unreadable.length) out.push('', '⚠️ *Could not read these lines* — please send them again:', ...unreadable.map((x) => `• ${x}`));
-  out.push('', 'Order place kar dun? (haan / kuch badalna hai)');
+  // Nothing in the cart, nothing to place (founder, 11 Nov; live, Car Shoppe: "0 in the cart" ... "Order place kar dun?").
+  if (lines.length) out.push('', 'Order place kar dun? (haan / kuch badalna hai)');
   return out.join('\n');
 }
 
@@ -675,7 +676,11 @@ function sameCustomer(order, c) {
 function movedOn(job) {
   const draft = orders.findDraft(job.chatId);
   if (draft) return !sameCustomer(draft, job.customer);
-  return store.orders().some((o) => o.chatId === job.chatId && o.status !== 'cancelled' && sameCustomer(o, job.customer) && (o.status === 'parked' || Date.parse(o.createdAt) >= (job.startedAt || 0)));
+  // An order for this customer from ANY chat counts (founder, 11 Nov; live, Car Shoppe: Ronak punched 3650 and 3657 from
+  // his own chat, and "List so far" still came at 09:56). Another chat's order only on the same buyer id.
+  const buyer = job.customer && job.customer.buyerId;
+  const theirs = (o) => (o.chatId === job.chatId ? sameCustomer(o, job.customer) : Boolean(buyer) && Number(o.customer && o.customer.buyerId) === Number(buyer));
+  return store.orders().some((o) => o.status !== 'cancelled' && theirs(o) && (o.status === 'parked' || Date.parse(o.createdAt) >= (job.startedAt || 0)));
 }
 
 async function overdue(bot) {
@@ -686,6 +691,12 @@ async function overdue(bot) {
     jobs.set(job.chatId, job);
     if (movedOn(job)) {
       store.log('list', `${job.chatId}: list so far not sent — ${(job.customer && job.customer.name) || 'that customer'} is no longer in hand; the list stays open`);
+      continue;
+    }
+    // OUR TEAM TOOK IT ON (founder, 11 Nov: the bot and our sales team are one team): one of our people wrote in this
+    // chat after the list began, so the list is theirs; no late card from the bot.
+    if (require('./teamActive').lastAt(job.chatId) > (job.startedAt || 0)) {
+      store.log('list', `${job.chatId}: list so far not sent — our team has been talking here since the list began; the list stays open`);
       continue;
     }
     const items = (job.withPrateek || []).map((x) => `${x}${(job.qty || {})[x] > 1 ? ' ×' + job.qty[x] : ''}`);

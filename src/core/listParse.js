@@ -63,7 +63,15 @@ function parseList(raw) {
   // Read line by line, so each one is accounted for.
   const items = [];
   const unreadable = [];
+  // A FIRST OR LAST LINE WITH NO LATIN LETTER AND NO DIGIT is a greeting or sign-off around the list, not a line of it
+  // (founder, 11 Nov; live, Car Shoppe: "ॐ साईं राम जी 🌹" came back as "Could not read these lines — please send them again").
+  let around = 0;
+  const edge = (e) => (e.from === lines[0] || e.from === lines[lines.length - 1]) && !/[A-Za-z0-9]/.test(e.line);
   for (const e of expanded) {
+    if (edge(e)) {
+      around++;
+      continue;
+    }
     // A line that is only a quantity ("2pc") belongs to the part above it.
     const only = ai.bareQty(e.line);
     if (only !== null && only !== undefined) {
@@ -103,7 +111,7 @@ function parseList(raw) {
       merged.push({ ...it });
     }
   }
-  return { items: merged, received: lines.length - makerHeadings, unreadable };
+  return { items: merged, received: lines.length - makerHeadings - around, unreadable };
 }
 
 module.exports = { parseList, _SIZE_LINE: SIZE_LINE };

@@ -80,6 +80,7 @@
     "deploy:ec2": "bash scripts/deploy-ec2.sh",
     "rollback:ec2": "bash scripts/rollback-ec2.sh",
     "test:list-portal-wait": "node scripts/test-list-portal-wait.js",
+    "test:list-overdue-team": "node scripts/test-list-overdue-team.js",
     "test:team-quiet": "node scripts/test-team-quiet.js"
   },
   "dependencies": {

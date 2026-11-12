@@ -51,6 +51,9 @@ const cart = (id = 'ORD-N1', lines = [line('A1', 2, 5)]) => {
 
 async function main() {
   takeover.active = () => false;
+  // The reminder checks MRP and stock again first (test-nudge-fresh); here the portal says nothing, so the timing
+  // is what is tested, with the figures saved in the cart.
+  availability.resolve = async (lines) => lines.map(() => null);
 
   console.log('\n[1] Nudges: 5 minutes, 30 minutes, 3 hours, 12 hours');
   {

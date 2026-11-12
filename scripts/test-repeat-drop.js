@@ -23,6 +23,8 @@ const store = require('../src/store');
 const portal = require('../src/integrations/dealerPortal');
 const ro = require('../src/core/repeatOrder');
 const nudge = require('../src/core/cartNudge');
+// The reminder checks MRP and stock again first (test-nudge-fresh); here the portal says nothing, so the figures saved in the cart go.
+require('../src/core/availability').resolve = async (lines) => lines.map(() => null);
 
 let failures = 0;
 let passes = 0;

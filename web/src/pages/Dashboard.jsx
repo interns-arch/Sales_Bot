@@ -1,8 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, animate, useMotionValue, useTransform } from 'framer-motion';
 import {
-  UserPlus, ShoppingCart, Percent, Wallet, ReceiptText, Tag, CalendarClock, MessageCircleQuestion, Landmark, FileBarChart,
-  Search, Download, ChevronRight, RefreshCw, AlertTriangle, KeyRound, Phone, Trash2, Plus, Loader2, X, Users, Pencil, Trophy, Inbox, TrendingDown, BarChart3,
+  Search, Download, ChevronRight, RefreshCw, AlertTriangle, KeyRound, Phone, Trash2, Plus, Loader2, X, Users, Pencil, Trophy, BarChart3,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -13,6 +12,7 @@ import { Skeleton } from '@/components/ui/table';
 import { cn, when, rs, ymd, store, fmtPhone } from '@/lib/utils';
 import { setSuperAdmin, DATE_BY, PRESETS, TABS, blankRange, bounds, byDay, rangeLabel, rowsOf, summaryOf, Dash } from '@/lib/dashboard.jsx';
 import { downloadOne, downloadAll } from '@/lib/excel';
+import Overview from '@/pages/Overview.jsx';
 
 const PAGE = 100;
 const saveKey = (k) => { try { k ? localStorage.setItem('dashKey', k) : localStorage.removeItem('dashKey'); } catch { /* ignore */ } };
@@ -101,34 +101,6 @@ function Counter({ value }) {
   return <motion.span>{shown}</motion.span>;
 }
 
-function StatCard({ icon: Icon, title, value, sub, range, active, onClick, i }) {
-  return (
-    <motion.button
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ delay: i * 0.03, duration: 0.3 }}
-      whileHover={{ y: -2 }}
-      onClick={onClick}
-      className={cn(
-        'group rounded-xl border bg-card p-4 text-left shadow-sm transition-colors cursor-pointer hover:border-foreground/20',
-        active && 'ring-2 ring-primary/80 border-transparent',
-      )}
-    >
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-medium text-muted-foreground">{title}</span>
-        <span className="grid h-7 w-7 place-items-center rounded-md bg-muted text-muted-foreground group-hover:text-foreground">
-          <Icon className="h-3.5 w-3.5" />
-        </span>
-      </div>
-      <div className="mt-2 text-2xl font-semibold tracking-tight tabular-nums">
-        <Counter value={value} />
-      </div>
-      <div className="mt-1 text-xs leading-relaxed text-muted-foreground">{sub}</div>
-      {range !== 'All time' ? <div className="mt-2"><Badge variant="info">{range}</Badge></div> : null}
-    </motion.button>
-  );
-}
-
 function KeyLogin({ onSubmit, error }) {
   const [k, setK] = useState('');
   return (
@@ -188,38 +160,6 @@ function useHealth(dashKey, ready) {
   }, [dashKey, ready]);
   return h;
 }
-const secs = (ms) => (ms == null ? '—' : ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(ms < 10000 ? 1 : 0) + ' s');
-
-function HealthStrip({ h }) {
-  if (!h) return null;
-  const o = (h.agentTurns && h.agentTurns.outcomes) || {};
-  const guarded = Object.entries(o).filter(([k]) => k.startsWith('guard:')).reduce((s, [, n]) => s + n, 0);
-  const items = [
-    ['Reply time (typical / slow)', h.replies.n ? `${secs(h.replies.p50)} / ${secs(h.replies.p90)}` : '—', `${h.replies.n} replies`, h.replies.p90 > 30000 ? 'wait' : 'ok'],
-    ['AI turns', String(h.agentTurns.n), `${o.replied || 0} answered · ${o.paused || 0} to a person · ${guarded} caught & rewritten`, 'ok'],
-    ['AI problems', String((o.timeout || 0) + (o.failed || 0)), `${o.timeout || 0} too slow · ${o.failed || 0} failed`, (o.timeout || 0) + (o.failed || 0) ? 'bad' : 'ok'],
-    ['Dealer portal', h.portal.n ? secs(h.portal.p90) : '—', `${h.portal.errors} errors of ${h.portal.n} calls`, h.portal.errors ? 'wait' : 'ok'],
-    ['Messages the bot failed on', String(h.crashes), h.crashes ? 'customers were told, admins alerted' : 'none', h.crashes ? 'bad' : 'ok'],
-  ];
-  return (
-    <Card className="p-4">
-      <div className="mb-3 flex items-center justify-between">
-        <div className="text-sm font-semibold">Bot health — last 24 hours</div>
-        <span className="text-xs text-muted-foreground">from the bot's own measurements</span>
-      </div>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
-        {items.map(([k, v, sub, tone]) => (
-          <div key={k} className="rounded-lg border bg-muted/30 px-3 py-2.5">
-            <div className="text-xs text-muted-foreground">{k}</div>
-            <div className={cn('mt-0.5 text-lg font-semibold tabular-nums', tone === 'bad' ? 'text-bad' : tone === 'wait' ? 'text-wait' : '')}>{v}</div>
-            <div className="text-xs text-muted-foreground">{sub}</div>
-          </div>
-        ))}
-      </div>
-    </Card>
-  );
-}
-
 export default function Dashboard() {
   const { key, data, state, error, busy, load, signIn } = useDashboard();
   const health = useHealth(key, state === 'ready');
@@ -278,21 +218,6 @@ export default function Dashboard() {
     setTab(w);
     setFilter('all');
   };
-  const cards = [
-    ['customers', UserPlus, 'Customers created', s.customers.created, <>{s.customers.waiting} waiting · {s.customers.rejected} rejected{s.customers.notDelivered ? <> · <span className="text-bad">{s.customers.notDelivered} not delivered</span></> : null}</>],
-    ['orders', ShoppingCart, 'Orders placed', s.orders.placed, <>{rs(s.orders.value)} · {s.orders.waiting} waiting · {s.orders.rejected} rejected{s.orders.refused ? <> · <span className="text-bad">{s.orders.refused} refused</span></> : null}{s.orders.cancelled ? <> · <span className="text-bad">{s.orders.cancelled} cancelled</span></> : null}</>],
-    ['discounts', Percent, 'Discounts approved', s.discounts.approved, <>{s.discounts.waiting} waiting · {s.discounts.rejected} rejected</>],
-    ['payments', Wallet, 'Payments settled', s.payments.settled, <>{s.payments.open} open</>],
-    ['cash', Wallet, 'Cash collected (₹)', s.cash.total, <>{s.cash.notes} notes · {s.cash.waiting} waiting</>],
-    ['creditNotes', ReceiptText, 'Credit notes issued', s.creditNotes.issued, <>{s.creditNotes.waiting} waiting · {s.creditNotes.rejected} rejected</>],
-    ['mrp', Tag, 'MRP fixed', s.mrp.fixed, <>{s.mrp.correct} already correct · {s.mrp.open ? <span className="text-wait">{s.mrp.open} open</span> : '0 open'}</>],
-    ['advance', CalendarClock, 'Advance orders booked', s.advance.booked, <>{s.advance.waiting} waiting · {s.advance.declined} declined{s.advance.noVendor ? <> · <span className="text-bad">{s.advance.noVendor} no vendor</span></> : null}{s.advance.refused ? <> · <span className="text-bad">{s.advance.refused} refused by portal</span></> : null}</>],
-    ['experts', MessageCircleQuestion, 'Expert questions answered', s.experts.answered, <>{s.experts.waiting} waiting{s.experts.unanswered ? <> · <span className="text-bad">{s.experts.unanswered} never answered</span></> : null}</>],
-    ['cheques', Landmark, 'Cheques — order punched', s.cheques.punched, <>{s.cheques.entered} entered · {s.cheques.withAccounts} with accounts</>],
-    ['enquiries', Inbox, 'Enquiries', s.enquiries.total, <>{s.enquiries.responded} agent responded · {s.enquiries.noResponse ? <span className="text-bad">{s.enquiries.noResponse} no response</span> : '0 no response'} · {s.enquiries.noAgent} no agent mapped · {s.enquiries.converted} became order / account</>],
-    ['loss', TrendingDown, 'Loss billing requests', s.loss.total, <><span className="text-bad">{rs(s.loss.loss)} loss</span> · {s.loss.approved} approved ({rs(s.loss.approvedLoss)}) · {s.loss.waiting} waiting · {s.loss.rejected} rejected</>],
-    ['reports', FileBarChart, 'Reports sent', s.reports.sent, <>{s.reports.missed ? <span className="text-bad">{s.reports.missed} not delivered</span> : '0 not delivered'} · {s.reports.waiting} waiting</>],
-  ];
   const down = Object.entries(data.sources || {}).filter(([, v]) => v !== 'ok');
   const T = TABS[tab];
   const days = T && r.range !== 'all' ? byDay(r, list) : [];
@@ -306,58 +231,57 @@ export default function Dashboard() {
   const fail = (e) => alert('Could not make the Excel file: ' + e.message);
 
   return (
-    <div className="mx-auto max-w-[1500px] space-y-5 p-4 sm:p-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+    <div className="mx-auto max-w-[1440px] space-y-10 px-4 pb-16 pt-8 sm:px-8 sm:pt-10">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Dashboard</h1>
-          <p className="text-sm text-muted-foreground">Customers, orders, discounts, payments and every request the bot handled.</p>
+          <h1 className="text-[28px] font-semibold leading-tight tracking-[-0.02em]">Dashboard</h1>
+          <p className="mt-1.5 text-sm text-muted-foreground">Orders, customers, payments and every request the WhatsApp bot handled for Cartrends.</p>
         </div>
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <span>Updated {when(data.at)}</span>
-          <Button variant="ghost" size="icon" onClick={() => load()} title="Refresh now">
-            <RefreshCw className={cn('h-4 w-4', busy && 'animate-spin')} />
+          <span className="num">Updated {when(data.at)}</span>
+          <Button variant="outline" size="sm" onClick={() => load()} title="Refresh now">
+            <RefreshCw className={cn(busy && 'animate-spin')} />Refresh
           </Button>
         </div>
       </div>
 
       {down.length ? (
-        <div className="flex items-start gap-2 rounded-lg border border-wait/30 bg-wait-bg px-4 py-3 text-sm text-wait">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+        <div className="flex items-start gap-2 border-l-2 border-wait bg-wait-bg px-4 py-3 text-sm text-charcoal">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-wait" />
           <div>Portal: {down.map(([k, v]) => `${k}: ${v}`).join(' · ')} — showing the bot's own record for these.</div>
         </div>
       ) : null}
 
-      <HealthStrip h={health} />
+      <Overview data={data} health={health} s={s} ranges={ranges} onPick={(w) => { pick(w); requestAnimationFrame(() => document.getElementById('records')?.scrollIntoView({ behavior: 'smooth', block: 'start' })); }} activeTab={tab} />
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-        {cards.map(([w, icon, title, value, sub], i) => (
-          <StatCard key={w} i={i} icon={icon} title={title} value={value} sub={sub} range={lbl(w)} active={tab === w} onClick={() => pick(w)} />
-        ))}
+      <div id="records" className="scroll-mt-20 pt-2">
+        <h2 className="text-xl font-semibold tracking-tight">Records</h2>
+        <p className="mt-0.5 text-[13px] text-muted-foreground">Every row the numbers above are counted from. Open a row for every detail.</p>
       </div>
 
       {/* SUPER ADMIN (founder, 30 Oct: "this super admin feature not showing when I open
           with 654321"): a normal sign-in that is still active never asks for a key, so the
           switch is here; and when on, it says so and where the buttons are. */}
       {data && data.superAdmin ? (
-        <div className="flex flex-wrap items-center gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
-          <Badge variant="wait">Super Admin</Badge>
+        <div className="-mt-6 flex flex-wrap items-center gap-2 border-l-2 border-primary bg-primary-soft px-3 py-2 text-xs text-charcoal">
+          <span className="font-semibold text-primary">Super Admin</span>
           <span>Open a row that is <b>waiting for approval</b> (Customers or Discounts) to <b>edit</b> it or <b>send the approval again</b>.</span>
         </div>
       ) : (
-        <div className="flex justify-end">
-          <button type="button" className="text-xs text-muted-foreground underline-offset-2 hover:underline" onClick={() => { const k = window.prompt('Super Admin key'); if (k) signIn(k.trim()); }}>
+        <div className="-mt-8 flex justify-end">
+          <button type="button" className="text-xs text-faint underline-offset-2 hover:text-foreground hover:underline cursor-pointer" onClick={() => { const k = window.prompt('Super Admin key'); if (k) signIn(k.trim()); }}>
             Super Admin sign-in
           </button>
         </div>
       )}
 
       <Tabs value={tab} onValueChange={pick}>
-        <div className="-mx-4 overflow-x-auto px-4 scroll-thin sm:mx-0 sm:px-0">
-          <TabsList className="flex-nowrap sm:flex-wrap">
+        <div className="-mx-4 -mt-6 overflow-x-auto px-4 scroll-thin sm:mx-0 sm:px-0">
+          <TabsList className="flex w-full flex-nowrap sm:flex-wrap sm:gap-y-1">
             {Object.entries(TABS).map(([k, v]) => (
               <TabsTrigger key={k} value={k}>
                 {v.label}
-                <span className="rounded bg-muted-foreground/10 px-1.5 text-[11px] tabular-nums">{rowsOf(data, ranges, k).length}</span>
+                <span className="num text-[11px] font-normal text-faint">{rowsOf(data, ranges, k).length}</span>
               </TabsTrigger>
             ))}
             <TabsTrigger value="poc"><Phone className="h-3.5 w-3.5" />POC numbers</TabsTrigger>
@@ -436,11 +360,11 @@ export default function Dashboard() {
                         key={st}
                         onClick={() => setFilter(st)}
                         className={cn(
-                          'relative rounded-full border px-3 py-1 text-xs font-medium transition-colors cursor-pointer',
-                          st === filter ? 'border-transparent text-primary-foreground' : 'text-muted-foreground hover:text-foreground hover:border-foreground/30',
+                          'relative rounded-[4px] px-2.5 py-1 text-xs font-medium transition-colors duration-150 cursor-pointer',
+                          st === filter ? 'text-background' : 'text-muted-foreground hover:bg-accent hover:text-foreground',
                         )}
                       >
-                        {st === filter && <motion.span layoutId={'chip-' + tab} className="absolute inset-0 rounded-full bg-primary" transition={{ type: 'spring', bounce: 0.15, duration: 0.35 }} />}
+                        {st === filter && <motion.span layoutId={'chip-' + tab} className="absolute inset-0 rounded-[4px] bg-foreground" transition={{ duration: 0.18, ease: 'easeOut' }} />}
                         <span className="relative">{st}</span>
                       </button>
                     ))}
@@ -468,9 +392,9 @@ export default function Dashboard() {
 
               {/* day by day */}
               {r.range !== 'all' ? (
-                <div className="border-b bg-muted/30 px-4 py-3">
+                <div className="border-b bg-page/60 px-4 py-3">
                   <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
-                    <Badge variant="info">{rangeLabel(r)}</Badge> day by day
+                    <span className="eyebrow">Day by day</span><span className="num">{rangeLabel(r)}</span>
                   </div>
                   {days.length ? (
                     <div className="overflow-x-auto scroll-thin">
@@ -517,7 +441,7 @@ export default function Dashboard() {
                     <thead className="sticky top-0 z-10 bg-card">
                       <tr className="border-b">
                         <th className="w-8" />
-                        {T.cols.map((c) => <th key={c} className="h-10 px-3 text-left text-xs font-medium text-muted-foreground whitespace-nowrap">{c}</th>)}
+                        {T.cols.map((c) => <th key={c} className="h-10 px-3 text-left text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground whitespace-nowrap">{c}</th>)}
                       </tr>
                     </thead>
                     <tbody>
@@ -527,7 +451,7 @@ export default function Dashboard() {
                         const toggle = () => setOpen((o) => { const n = new Set(o); n.has(id) ? n.delete(id) : n.add(id); return n; });
                         return (
                           <Fragment key={id}>
-                            <tr onClick={toggle} className={cn('border-b cursor-pointer transition-colors hover:bg-muted/50', isOpen && 'bg-muted/40')}>
+                            <tr onClick={toggle} className={cn('border-b border-border/70 cursor-pointer transition-colors duration-150 hover:bg-accent/70', isOpen && 'bg-accent/70')}>
                               <td className="pl-3 py-2.5 align-top">
                                 <motion.span animate={{ rotate: isOpen ? 90 : 0 }} className="inline-block text-muted-foreground"><ChevronRight className="h-4 w-4" /></motion.span>
                               </td>
@@ -535,7 +459,7 @@ export default function Dashboard() {
                             </tr>
                             <AnimatePresence initial={false}>
                               {isOpen ? (
-                                <tr className="border-b bg-muted/30">
+                                <tr className="border-b bg-page/70">
                                   <td colSpan={T.cols.length + 1} className="p-0">
                                     <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.22 }} className="overflow-hidden">
                                       <div className="px-11 py-4">{T.detail(x)}</div>
@@ -563,7 +487,7 @@ export default function Dashboard() {
             </Card>
           )}
       </motion.div>
-      <p className="text-xs text-muted-foreground">Click a row for every detail. Refreshes every minute without moving anything you are reading.</p>
+      <p className="-mt-6 text-xs text-faint">Refreshes every minute without moving anything you are reading.</p>
     </div>
   );
 }

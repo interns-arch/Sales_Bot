@@ -1,16 +1,18 @@
 import { cva } from 'class-variance-authority';
 import { cn } from '@/lib/utils';
 
-const badgeVariants = cva('inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-medium whitespace-nowrap transition-colors', {
+// STATUS AS A MARK, NOT A PILL: a small dot and the word, so a table full of states stays readable.
+// Only "bad" carries its colour into the text; everything else stays in the type colour.
+const badgeVariants = cva('inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-medium leading-5 transition-colors', {
   variants: {
     variant: {
-      default: 'border-transparent bg-primary text-primary-foreground',
-      secondary: 'border-transparent bg-secondary text-secondary-foreground',
-      outline: 'text-foreground',
-      ok: 'border-transparent bg-ok-bg text-ok',
-      wait: 'border-transparent bg-wait-bg text-wait',
-      bad: 'border-transparent bg-bad-bg text-bad',
-      info: 'border-transparent bg-info-bg text-info',
+      default: 'rounded-sm bg-primary px-1.5 text-primary-foreground',
+      secondary: 'rounded-sm border border-border px-1.5 text-muted-foreground',
+      outline: 'rounded-sm border border-border px-1.5 text-foreground',
+      ok: 'text-charcoal before:size-1.5 before:shrink-0 before:rounded-full before:bg-ok',
+      wait: 'text-charcoal before:size-1.5 before:shrink-0 before:rounded-full before:bg-wait',
+      bad: 'text-bad before:size-1.5 before:shrink-0 before:rounded-full before:bg-bad',
+      info: 'text-muted-foreground before:size-1.5 before:shrink-0 before:rounded-full before:bg-faint',
     },
   },
   defaultVariants: { variant: 'default' },

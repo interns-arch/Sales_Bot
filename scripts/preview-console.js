@@ -12,7 +12,17 @@ process.env.DASHBOARD_PORT = '';
 require('dotenv').config = () => ({});
 // A saved dashboard.json in the preview folder is shown instead of the empty one.
 const saved = path.join(process.env.DATA_DIR, 'dash.json');
-if (require('fs').existsSync(saved)) require('../src/core/dashboardData').buildLive = async () => ({ ...JSON.parse(require('fs').readFileSync(saved, 'utf8')), at: new Date().toISOString() });
+if (require('fs').existsSync(saved)) {
+  const dd = require('../src/core/dashboardData');
+  const read = () => ({ ...JSON.parse(require('fs').readFileSync(saved, 'utf8')), superAdmin: undefined, at: new Date().toISOString() });
+  dd.buildLive = async () => read();
+  // The server reads through liveCached, which calls its own builder: answered from the saved file too.
+  dd.liveCached = async () => {
+    const o = read();
+    delete o.superAdmin;
+    return { text: JSON.stringify(o), at: Date.now() };
+  };
+}
 const { SimTransport } = require('../src/wa/transport');
 const t = new SimTransport('customer', 'Customer Bot');
 require('../src/console/server').start({ customer: { transport: t } });

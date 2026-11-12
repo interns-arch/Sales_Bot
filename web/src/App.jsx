@@ -76,16 +76,16 @@ export default function App() {
 
   return (
     <div className="flex min-h-full flex-col">
-      <header className="sticky top-0 z-30 border-b bg-background/80 backdrop-blur supports-[backdrop-filter]:bg-background/70">
-        <div className="mx-auto flex h-14 max-w-[1500px] items-center gap-3 px-4 sm:px-6">
-          <div className="flex items-center gap-2.5">
-            <div className="grid h-8 w-8 place-items-center rounded-lg bg-primary text-primary-foreground text-sm font-bold">C</div>
-            <div className="leading-tight">
-              <div className="text-sm font-semibold">Cartrends AutoFlow</div>
-              <div className="hidden text-xs text-muted-foreground sm:block">WhatsApp sales bot</div>
+      <header className="sticky top-0 z-30 border-b bg-background/90 backdrop-blur supports-[backdrop-filter]:bg-background/80">
+        <div className="mx-auto flex h-14 max-w-[1440px] items-stretch gap-3 px-4 sm:px-8">
+          <div className="flex items-center gap-2.5 pr-2">
+            {/* The wordmark: one red rule, no badge. */}
+            <span className="h-5 w-[3px] rounded-full bg-primary" aria-hidden />
+            <div className="leading-none">
+              <div className="whitespace-nowrap text-[13px] font-semibold tracking-[0.02em]">CARTRENDS <span className="hidden font-normal text-muted-foreground sm:inline">AutoFlow</span></div>
             </div>
           </div>
-          <nav className="ml-2 flex items-center gap-1 rounded-lg bg-muted p-1 sm:ml-6">
+          <nav className="ml-2 flex items-stretch gap-1 sm:ml-8 sm:gap-6">
             {[
               ['dashboard', 'Dashboard', LayoutDashboard],
               ['console', 'Console', MessagesSquare],
@@ -95,31 +95,28 @@ export default function App() {
               <button
                 key={k}
                 onClick={() => go(k)}
+                title={label}
                 className={cn(
-                  'relative inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors cursor-pointer',
+                  'relative inline-flex items-center gap-1.5 px-2 text-sm font-medium transition-colors duration-150 cursor-pointer sm:px-0',
                   screen === k ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
                 )}
               >
-                {screen === k && <motion.span layoutId="nav-pill" className="absolute inset-0 rounded-md bg-background shadow-sm" transition={{ type: 'spring', bounce: 0.2, duration: 0.4 }} />}
-                <Icon className="relative h-4 w-4" />
-                <span className="relative hidden sm:inline">{label}</span>
+                <Icon className="h-4 w-4 sm:hidden" />
+                <span className="hidden sm:inline">{label}</span>
+                {screen === k && <motion.span layoutId="nav-rule" className="absolute inset-x-0 -bottom-px h-[2px] bg-primary" transition={{ duration: 0.2, ease: 'easeOut' }} />}
               </button>
             ))}
           </nav>
           <div className="ml-auto flex items-center gap-1">
+            {role ? <span className="mr-2 hidden text-xs text-muted-foreground sm:inline">{role === 'super' ? 'Super Admin' : 'Admin'}</span> : null}
             <button
               onClick={() => setMode(nextMode)}
               title={`Theme: ${mode} (click for ${nextMode})`}
-              className="grid h-9 w-9 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+              className="grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
             >
               <ThemeIcon className="h-4 w-4" />
             </button>
-            {role ? (
-              <span className={cn('rounded-full px-2.5 py-1 text-xs font-semibold', role === 'super' ? 'bg-wait-bg text-wait' : 'bg-muted text-muted-foreground')}>
-                {role === 'super' ? 'Super Admin' : 'Admin'}
-              </span>
-            ) : null}
-            <a href="/logout" title="Sign out" className="grid h-9 w-9 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground">
+            <a href="/logout" title="Sign out" className="grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
               <LogOut className="h-4 w-4" />
             </a>
           </div>

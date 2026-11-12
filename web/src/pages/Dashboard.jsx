@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Input, Select } from '@/components/ui/input';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+
 import { Skeleton } from '@/components/ui/table';
 import { cn, when, rs, ymd, store, fmtPhone } from '@/lib/utils';
 import { setSuperAdmin, DATE_BY, PRESETS, TABS, blankRange, bounds, byDay, rangeLabel, rowsOf, summaryOf, Dash } from '@/lib/dashboard.jsx';
@@ -107,6 +107,28 @@ const LOGIN_BG = {
   background:
     'radial-gradient(900px 520px at 12% 8%, rgba(180,35,47,.55), transparent 60%), radial-gradient(700px 480px at 92% 96%, rgba(143,29,40,.45), transparent 62%), linear-gradient(135deg, #141414 0%, #1e1213 48%, #3a1418 100%)',
 };
+// One option of the records list: a row on a wide screen (a thin red rule when open), a small chip on a phone.
+function SideItem({ on, onClick, label, count, icon: Icon }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-current={on ? 'page' : undefined}
+      className={cn(
+        'group relative flex items-center justify-between gap-3 rounded-[4px] border px-2.5 py-1 text-left text-[13px] transition-colors duration-150 cursor-pointer',
+        'lg:rounded-none lg:border-0 lg:border-l-2 lg:py-[7px] lg:pl-3 lg:pr-2',
+        on ? 'border-foreground bg-foreground text-background lg:border-primary lg:bg-background lg:font-medium lg:text-foreground' : 'border-border bg-background text-charcoal hover:text-foreground lg:border-transparent lg:bg-transparent lg:hover:border-border lg:hover:bg-background',
+      )}
+    >
+      <span className="flex min-w-0 items-center gap-2">
+        {Icon ? <Icon className={cn('h-3.5 w-3.5 shrink-0', on ? '' : 'text-muted-foreground')} /> : null}
+        <span className="truncate">{label}</span>
+      </span>
+      {count != null ? <span className={cn('num shrink-0 text-[11px]', on ? 'opacity-80 lg:text-primary lg:opacity-100' : 'text-faint')}>{count}</span> : null}
+    </button>
+  );
+}
+
 function KeyLogin({ onSubmit, error }) {
   const [k, setK] = useState('');
   return (
@@ -201,24 +223,6 @@ export default function Dashboard() {
   });
   useEffect(() => store.set('dashRanges', ranges), [ranges]);
   useEffect(() => store.set('dashTab', tab), [tab]);
-  // The open tab is brought into view in the scrolling row; its edges fade where there is more to scroll.
-  const tabStrip = useRef(null);
-  const [edges, setEdges] = useState({ left: false, right: false });
-  const edgesNow = useCallback(() => {
-    const el = tabStrip.current;
-    if (!el) return;
-    setEdges({ left: el.scrollLeft > 2, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 2 });
-  }, []);
-  useEffect(() => {
-    edgesNow();
-    addEventListener('resize', edgesNow);
-    return () => removeEventListener('resize', edgesNow);
-  }, [edgesNow, data]);
-  const fade = `linear-gradient(to right, ${edges.left ? 'transparent, black 32px' : 'black, black'}, ${edges.right ? 'black calc(100% - 32px), transparent' : 'black'})`;
-  useEffect(() => {
-    const el = tabStrip.current && tabStrip.current.querySelector(`[data-tab="${tab}"]`);
-    if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
-  }, [tab]);
   useEffect(() => setShown(PAGE), [tab, filter, search]);
 
   const r = ranges[tab] || blankRange('customers');
@@ -314,42 +318,25 @@ export default function Dashboard() {
         </div>
       )}
 
-      {/* THE TAB BAR, ONE ROW, KEPT IN VIEW (founder, 12 Nov: "fix tab position"): records on the left, scrolling
-          sideways when they do not fit, with the open one brought into view; the tools on the right, always there. */}
-      <Tabs value={tab} onValueChange={pick} className="sticky top-14 z-20 -mx-4 -mt-6 border-b bg-page/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-page/85 sm:-mx-8 sm:px-8">
-        <div>
-          <div className="flex items-stretch gap-4">
-            <div
-              ref={tabStrip}
-              onScroll={edgesNow}
-              className="relative min-w-0 flex-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-              style={{ maskImage: fade, WebkitMaskImage: fade }}
-            >
-              <TabsList className="flex w-max flex-nowrap border-b-0">
-                {Object.entries(TABS).map(([k, v]) => (
-                  <TabsTrigger key={k} value={k} data-tab={k} className="pt-3.5 text-[13px]">
-                    {v.label}
-                    <span className={cn('num rounded-sm px-1 text-[11px] font-normal transition-colors', tab === k ? 'bg-primary-soft text-primary' : 'bg-muted text-muted-foreground')}>{rowsOf(data, ranges, k).length}</span>
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-            </div>
-            <div className="hidden w-px shrink-0 self-center bg-border sm:block" style={{ height: 20 }} aria-hidden />
-            <TabsList className="hidden shrink-0 flex-nowrap gap-4 border-b-0 sm:flex">
-              {[['poc', Phone, 'POC numbers'], ['agents', Users, 'Sales agents'], ['board', Trophy, 'Leaderboard'], ['stats', BarChart3, 'Stats']].map(([k, Icon, l]) => (
-                <TabsTrigger key={k} value={k} data-tab={k} title={l} className="pt-3.5 text-[13px]"><Icon className="h-3.5 w-3.5" /><span className="hidden xl:inline">{l}</span></TabsTrigger>
-              ))}
-            </TabsList>
-          </div>
-          {/* On a phone the tools sit under the records, as a second short row. */}
-          <TabsList className="flex flex-nowrap gap-4 border-b-0 sm:hidden">
-            {[['poc', Phone, 'POC'], ['agents', Users, 'Agents'], ['board', Trophy, 'Leaderboard'], ['stats', BarChart3, 'Stats']].map(([k, Icon, l]) => (
-              <TabsTrigger key={k} value={k} data-tab={k} className="pt-1.5 text-xs"><Icon className="h-3.5 w-3.5" />{l}</TabsTrigger>
+      {/* EVERY OPTION ON ONE SCREEN (founder, 12 Nov: "every option show on same page without scroll"): the record
+          types and the tools as a list beside the records — all of them in view, the open one marked in red, the
+          list staying put while the rows scroll. On a phone, the same options wrap above the records. */}
+      <div className="-mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[188px_minmax(0,1fr)]">
+        <nav aria-label="Records" className="lg:sticky lg:top-20 lg:self-start">
+          <div className="eyebrow mb-2 hidden lg:block">Records</div>
+          <div className="flex flex-wrap gap-1.5 lg:flex-col lg:gap-0">
+            {Object.entries(TABS).map(([k, v]) => (
+              <SideItem key={k} on={tab === k} onClick={() => pick(k)} label={v.label} count={rowsOf(data, ranges, k).length} />
             ))}
-          </TabsList>
-        </div>
-      </Tabs>
-
+          </div>
+          <div className="eyebrow mb-2 mt-5 hidden lg:block">Tools</div>
+          <div className="mt-1.5 flex flex-wrap gap-1.5 lg:mt-0 lg:flex-col lg:gap-0">
+            {[['poc', Phone, 'POC numbers'], ['agents', Users, 'Sales agents'], ['board', Trophy, 'Agent leaderboard'], ['stats', BarChart3, 'Stats']].map(([k, Icon, l]) => (
+              <SideItem key={k} on={tab === k} onClick={() => pick(k)} label={l} icon={Icon} />
+            ))}
+          </div>
+        </nav>
+        <div className="min-w-0">
       {/* New content mounts at once and fades in — never waits on the old one leaving. */}
       <motion.div key={tab} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.18 }}>
           {tab === 'poc' ? (
@@ -495,11 +482,11 @@ export default function Dashboard() {
               {/* rows */}
               {list.length ? (
                 <div className="overflow-x-auto scroll-thin">
-                  <table className="w-full min-w-[900px] text-sm">
+                  <table className="w-full min-w-[860px] text-[13px]">
                     <thead className="sticky top-0 z-10 bg-card">
                       <tr className="border-b">
                         <th className="w-8" />
-                        {T.cols.map((c) => <th key={c} className="h-10 px-3 text-left text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground whitespace-nowrap">{c}</th>)}
+                        {T.cols.map((c) => <th key={c} className="h-10 px-2.5 text-left text-[11px] font-semibold uppercase leading-tight tracking-[0.06em] text-muted-foreground">{c}</th>)}
                       </tr>
                     </thead>
                     <tbody>
@@ -513,7 +500,7 @@ export default function Dashboard() {
                               <td className="pl-3 py-2.5 align-top">
                                 <motion.span animate={{ rotate: isOpen ? 90 : 0 }} className="inline-block text-muted-foreground"><ChevronRight className="h-4 w-4" /></motion.span>
                               </td>
-                              {T.row(x).map((c, j) => <td key={j} className="px-3 py-2.5 align-top">{c}</td>)}
+                              {T.row(x).map((c, j) => <td key={j} className="px-2.5 py-2.5 align-top">{c}</td>)}
                             </tr>
                             <AnimatePresence initial={false}>
                               {isOpen ? (
@@ -545,7 +532,9 @@ export default function Dashboard() {
             </Card>
           )}
       </motion.div>
-      <p className="-mt-6 text-xs text-faint">Refreshes every minute without moving anything you are reading.</p>
+          <p className="mt-3 text-xs text-faint">Refreshes every minute without moving anything you are reading.</p>
+        </div>
+      </div>
     </div>
   );
 }

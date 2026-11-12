@@ -129,9 +129,21 @@ export const statusVariant = (s) =>
     : /checking|open/.test(s) ? 'wait'
     : 'info';
 export const Status = ({ s }) => <Badge variant={statusVariant(String(s || ''))}>{s}</Badge>;
-const Sub = ({ children }) => <div className="mt-1 text-xs text-muted-foreground">{children}</div>;
+// A note under a cell: two lines at most, so a long portal message does not widen the table (the whole note is in the
+// opened row).
+const Sub = ({ children }) => <div className="mt-1 line-clamp-2 max-w-[240px] break-words text-xs text-muted-foreground">{children}</div>;
 export const Dash = () => <span className="text-muted-foreground">—</span>;
-const Done = ({ iso }) => (iso ? <span className="whitespace-nowrap">{when(iso)}</span> : <Dash />);
+// "12 Nov" over "12:04 pm": two tidy lines in a narrow column.
+const Done = ({ iso }) => {
+  if (!iso) return <Dash />;
+  const [d, t] = String(when(iso)).split(', ');
+  return (
+    <span className="num block whitespace-nowrap leading-5">
+      {d}
+      {t ? <span className="block text-xs text-muted-foreground">{t}</span> : null}
+    </span>
+  );
+};
 const Money = ({ v }) => <span className="whitespace-nowrap tabular-nums">{rs(v)}</span>;
 const B = ({ children }) => <span className="font-medium">{children || '—'}</span>;
 export function Portal({ s, sub }) {
@@ -613,7 +625,7 @@ export const TABS = {
       <><Status s={x.status} />{x.approvedBy || x.rejectedBy ? <Sub>by {x.approvedBy || x.rejectedBy}</Sub> : null}</>,
       <div className="space-y-0.5">
         {(x.partRows || []).map((p) => (
-          <div key={p.partNo} className="whitespace-nowrap"><span className="font-mono text-xs">{p.partNo}</span> <span className="text-muted-foreground">× {p.qty}</span></div>
+          <div key={p.partNo} className="break-all"><span className="font-mono text-xs">{p.partNo}</span> <span className="whitespace-nowrap text-muted-foreground">× {p.qty}</span></div>
         ))}
       </div>,
       <Money v={x.sellValue} />,

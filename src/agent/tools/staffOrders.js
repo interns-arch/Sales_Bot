@@ -413,7 +413,24 @@ const takeList = tool(
   async ({ items }, config) => {
     const c = cfgOf(config);
     const customer = c.chatId ? salesOrder.activeCustomer(c.chatId) : null;
-    if (!customer) return JSON.stringify({ error: 'no customer is chosen yet — find_customer, then use_customer' });
+    // NO CUSTOMER IS NEEDED TO SEE STOCK (founder, 12 Nov: "There should not be necessary to select customer to
+    // search for part stock availability"; live, 11 Nov 12:44, Shubham Maurya's Maruti list got "customer ka naam ya
+    // mobile number bata sakte hain"). With none chosen, the list's part numbers go to part_details: stock and MRP,
+    // nothing put in a cart. A customer is needed only to order.
+    if (!customer) {
+      const read = listJob.readList(c.message && c.message.body, items);
+      const numbers = read.items.filter((x) => listJob.looksLikeNumber(x.text));
+      const words = read.items.filter((x) => !listJob.looksLikeNumber(x.text)).map((x) => x.text);
+      if (!numbers.length && !words.length) return JSON.stringify({ error: 'no items given' });
+      store.log('staff-tools', `${c.chatId}: list with no customer chosen — stock only for ${numbers.length} number(s)${words.length ? ', ' + words.length + ' in words' : ''}`);
+      const details = numbers.length ? JSON.parse(await partDetails.invoke({ items: numbers.map((x) => ({ partNumber: x.text, qty: x.qty })) }, config)) : {};
+      return JSON.stringify({
+        ...details,
+        noCustomer: true,
+        ...(words.length ? { inWords: words, wordsNote: 'These lines are in words, not part numbers: find_part for each, then show what it finds.' } : {}),
+        note: 'No customer is chosen and none is needed to see stock: show every part as given. Do NOT ask which customer it is for; say only, in one short line at the end, that to order they can name the customer.',
+      });
+    }
     // READ FROM THE MESSAGE ITSELF (phase 1): the model's copy of a long list
     // drops lines; its items are only the fallback.
     const list = listJob.readList(c.message && c.message.body, items);

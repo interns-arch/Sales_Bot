@@ -68,6 +68,21 @@ const READ = [
 
   let r = JSON.parse(await staffOrders.addToOrder.invoke({ items: [{ partNumber: 'CTWBSI26P-16 Inch', qty: 2 }] }, cfg('m1', BODY)));
   check('add_to_order on a list adds nothing and sends it to take_list', r.useTakeList === true && !cartCalls.length && !started.length, r);
+  // NO CUSTOMER CHOSEN: stock only, no cart, no "which customer?" (founder, 12 Nov; live, Shubham Maurya's Maruti list).
+  {
+    const NC = '917000000099@cloud';
+    const availability = require('../src/core/availability');
+    const realResolve = availability.resolve;
+    const asked = [];
+    availability.resolve = async (wanted) => (asked.push(...wanted.map((w) => w.item)), wanted.map((w) => ({ item: w.item, partNo: w.item, name: 'Part ' + w.item, mrp: 100, available: 5, qty: w.qty })));
+    const realActive = so.activeCustomer;
+    so.activeCustomer = (chat) => (chat === NC ? null : realActive(chat));
+    const startedBefore = started.length;
+    const nc = JSON.parse(await staffOrders.takeList.invoke({ items: [] }, { configurable: { bot, chatId: NC, phone: '917000000099', message: { id: 'nc1', body: 'Maruti -\n11193M74L00 - 1 pc\n17540M52TA1 - 1 pc\n45202M65M01 - 2 pc' } } }));
+    availability.resolve = realResolve;
+    check('a list with no customer: stock for every number, no list job, no cart', nc.noCustomer === true && !nc.error && started.length === startedBefore && ['11193M74L00', '17540M52TA1', '45202M65M01'].every((p) => asked.includes(p)), { nc, asked });
+    check('...and told not to ask which customer', /Do NOT ask which customer/.test(nc.note || ''), nc.note);
+  }
   r = JSON.parse(await staffOrders.takeList.invoke({ items: READ }, cfg('m1', BODY)));
   check('take_list then runs with their reading of every line', r.started === true && started.length === 1 && started[0].list.length === 8 && started[0].list[6].text === 'Cartrend horn', started[0]);
   r = JSON.parse(await staffOrders.addToOrder.invoke({ items: [{ partNumber: 'CTHNKAM889WP', qty: 2 }] }, cfg('m1', BODY)));

@@ -1,0 +1,21 @@
+'use strict';
+// The one who filled an account form is told when the approved number already has an account (founder, 12 Nov;
+// live, WA-MWC6I98B Ishan Husain: only Arun Sir was told).
+process.env.DATA_DIR = require('path').join(require('os').tmpdir(), 'ct-existing-note-' + process.pid);
+require('fs').rmSync(process.env.DATA_DIR, { recursive: true, force: true });
+const cc = require('../src/core/customerCreate');
+let pass = 0, fail = 0;
+const check = (n, ok, extra) => { if (ok) { pass++; console.log('  ok   ' + n); } else { fail++; console.log('  FAIL ' + n, extra === undefined ? '' : JSON.stringify(extra).slice(0, 300)); } };
+const have = { found: true, buyerId: 8676, name: 'ISHAN HUSAIN' };
+const req = { id: 'WA-MWC6I98B', chatId: '918210045690@cloud', answers: { phone: '918076528332', name: 'Ishan Husain' } };
+const n = cc.existingAccountNote(req, have, '919773900582@cloud');
+check('the salesperson who filled it is told', n && n.to === '918210045690@cloud', n);
+check('...whose account it is, and on which number', n && /ISHAN HUSAIN/.test(n.text) && /80765 28332/.test(n.text) && /WA-MWC6I98B/.test(n.text), n && n.text);
+check('...that no new account was opened and agent/branch were not set', n && /(Naya account nahi bana|No new account)/.test(n.text) && /(agent aur home branch|agent and home branch)/.test(n.text), n && n.text);
+check('...with no backend words', n && !/buyer|8676|portal|http|json|error/i.test(n.text), n && n.text);
+const own = cc.existingAccountNote({ ...req, chatId: '918076528332@cloud' }, have, '919773900582@cloud');
+check('a customer who filled it for themselves is told they have an account', own && /(pehle se bana hua hai|already have an account)/.test(own.text) && !/agent/.test(own.text), own);
+check('the approver who filled it is not told twice', cc.existingAccountNote({ ...req, chatId: '919773900582@cloud' }, have, '919773900582@cloud') === null);
+check('no chat: nothing', cc.existingAccountNote({ ...req, chatId: null }, have) === null);
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

@@ -4904,6 +4904,16 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       if (have && have.found && have.buyerId) {
         customerCreate.unpark(decision.requestId);
         store.log(this.key, `${decision.requestId}: +${req.answers.phone} already has an account (${have.name}, ${have.buyerId}) — request closed, nothing reopened`);
+        const note = customerCreate.existingAccountNote({ ...req, id: req.id || decision.requestId }, have, m.chatId || m.from);
+        if (note) {
+          try {
+            const id = await this.transport.sendToChat(note.to, note.text);
+            this.recordOutgoing(note.to, id, note.text);
+            store.log(this.key, `${decision.requestId}: ${note.to} told the account already exists`);
+          } catch (e) {
+            store.log(this.key, `${decision.requestId}: could not tell ${note.to}: ` + String((e && e.message) || e).slice(0, 80));
+          }
+        }
         return reply(t(`${decision.requestId} is closed — +${req.answers.phone} already has an account: ${have.name}. Nothing more to do.`, `${decision.requestId} band kar diya — +${req.answers.phone} ka account pehle se hai: ${have.name}. Aur kuch nahi karna.`));
       }
     }

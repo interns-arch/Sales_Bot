@@ -2156,7 +2156,40 @@ async function cardFromPhoto(chatId, m, t) {
   return form ? answerCardPhoto(form, m, t) : null;
 }
 
+// THE ONE WHO FILLED THE FORM IS TOLD TOO when the approved number already has an account (founder, 12 Nov: "if
+// customer already exist then why bot not told to rahul ?"; live, 11 Nov 19:23: WA-MWC6I98B, Ishan Husain, was
+// closed with a line to Arun Sir only, and Rahul Sinha went on as if a new account were coming).
+// -> { to, text } | null. A customer who filled it for themselves is told they have an account; a salesperson is
+// told whose it is, and that the agent and home branch were not set by us.
+function existingAccountNote(req, have, approverChat = null) {
+  const chat = req && req.chatId;
+  if (!chat || !have) return null;
+  const num = (x) => String(x || '').split('@')[0].replace(/^sim-/, '').replace(/\D/g, '').slice(-10);
+  if (approverChat && num(chat) === num(approverChat)) return null;
+  const ten = num(req.answers && req.answers.phone);
+  const t = require('./lang').for(chat);
+  if (ten && num(chat) === ten) {
+    return {
+      to: chat,
+      text: t(
+        'Good news — you already have an account with us, so no new one is needed. Send the part number and quantity and I will place the order.',
+        'Aapka account pehle se bana hua hai sir — naya banane ki zaroorat nahi. Part number aur quantity bhejiye, order laga deta hoon.',
+      ),
+    };
+  }
+  const shown = ten.length === 10 ? '+91 ' + ten.slice(0, 5) + ' ' + ten.slice(5) : 'is number';
+  const name = have.name || (req.answers && req.answers.name) || 'is customer';
+  return {
+    to: chat,
+    text: t(
+      `${req.id} (${(req.answers && req.answers.name) || name}): ${shown} already has an account — *${name}*. No new account was opened; orders and discounts go on that account. Its agent and home branch were not set by us — please get them checked.`,
+      `${req.id} (${(req.answers && req.answers.name) || name}): ${shown} ka account pehle se hai — *${name}*. Naya account nahi bana; order aur discount usi account pe honge. Is account ka agent aur home branch humne set nahi kiya — check karwa lijiye.`,
+    ),
+  };
+}
+
 module.exports = {
+  existingAccountNote,
   cardFromPhoto,
   _fromCard: fromCard,
   editableOf,

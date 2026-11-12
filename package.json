@@ -86,6 +86,7 @@
     "test:existing-account-note": "node scripts/test-existing-account-note.js",
     "test:nudge-fresh": "node scripts/test-nudge-fresh.js",
     "test:asked-now": "node scripts/test-asked-now.js",
+    "test:asked-brand": "node scripts/test-asked-brand.js",
     "test:team-quiet": "node scripts/test-team-quiet.js"
   },
   "dependencies": {

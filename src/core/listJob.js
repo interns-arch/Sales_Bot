@@ -127,7 +127,7 @@ async function withStock(opts, customer) {
     return opts.map((o, i) => {
       const l = lines[i] || {};
       if (l.source === 'unidentified' || l.source === 'unknown') return o;
-      return { ...o, name: o.name || l.partName || l.name || undefined, available: Math.max(0, Math.floor(Number(l.available) || 0)), ...(Number(l.mrp) > 0 ? { mrp: Number(l.mrp) } : {}) };
+      return { ...o, name: o.name || l.partName || l.name || undefined, available: Math.max(0, Math.floor(Number(l.available) || 0)), ...(Number(l.mrp) > 0 ? { mrp: Number(l.mrp) } : {}), ...(l.brand ? { brand: l.brand } : {}) };
     });
   } catch (_) {
     return opts;
@@ -379,7 +379,7 @@ async function steps(bot, job) {
       for (const it of fp.items || []) {
         const parts = it.parts || [];
         if (it.result === 'found' && parts[0]) found.push({ partNumber: parts[0].partNo, qty: Number(it.qty) || 1, asked: it.asked });
-        else unsettled.push({ item: it.asked, qty: Number(it.qty) || 1, options: await withStock(it.result === 'options' ? parts.map((p) => ({ partNo: p.partNo, name: p.name || undefined })) : [], job.customer) });
+        else unsettled.push({ item: it.asked, qty: Number(it.qty) || 1, options: require('./askedBrand').keep(it.asked, await withStock(it.result === 'options' ? parts.map((p) => ({ partNo: p.partNo, name: p.name || undefined })) : [], job.customer)).items });
       }
     }
     if (found.length) await cart().addToOrder.invoke({ items: found.map((f) => ({ partNumber: f.partNumber, qty: f.qty })), confirmed: true }, cfg).catch(() => null);
@@ -419,7 +419,7 @@ async function steps(bot, job) {
         else {
           // THE NUMBER THEY WROTE IS NOT ON THE PORTAL: said so, and only the same kind of part as the closest.
           const near = sameKind(x.description, it.result === 'options' ? parts.map((p) => ({ partNo: p.partNo, name: p.name || undefined })) : []);
-          unsettled.push({ item: x.description, qty: x.qty, notOnPortal: true, options: await withStock(near, job.customer) });
+          unsettled.push({ item: x.description, qty: x.qty, notOnPortal: true, options: require('./askedBrand').keep(x.description, await withStock(near, job.customer)).items });
         }
       }
     }

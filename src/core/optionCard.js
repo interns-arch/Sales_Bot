@@ -37,6 +37,10 @@ async function build({ parts, customer = null, staff = false, asked = '', t = (e
   // The pack size they named, or the nearest two when we have none of it (core/packSize).
   const sized = require('./packSize').bySize(asked, known, (l) => [partCard.nameOf(l), l.partNo || l.item].filter(Boolean).join(' '));
   known = sized.items;
+  // The brand they named, when some of these are of it (core/askedBrand).
+  const branded = require('./askedBrand').keep(asked, known, (l) => l.brand);
+  if (branded.brand) store.log('option-card', `"${String(asked).slice(0, 40)}": ${known.length - branded.items.length} of another brand than ${branded.brand} left out`);
+  known = branded.items;
   if (known.length < 1) return null;
   // No quantity is said yet: our people are shown the whole count at the home branch, and where else it is.
   if (staff) {
@@ -70,8 +74,8 @@ async function build({ parts, customer = null, staff = false, asked = '', t = (e
   const head = single
     ? asked ? t(`🔎 *${asked}*: the closest part we have`, `🔎 *${asked}* ke liye ye mila`) : t('🔎 The closest part we have', '🔎 Ye part mila')
     : asked ? t(`🔎 *${asked}*: more than one part fits`, `🔎 *${asked}* ke liye ye mile`) : t('🔎 More than one part fits', '🔎 Ek se zyada part mile');
-  const size = sized.exact === false ? require('./packSize').say(sized.size) : null;
-  const noSize = size ? t(`We have no ${size} pack. The nearest sizes:`, `${size} ka pack nahi hai. Sabse paas ke size:`) : null;
+  const size = sized.exact === false ? require('./packSize').say(sized.size, sized.unit) : null;
+  const noSize = !size ? null : sized.unit === 'inch' ? t(`We have no ${size}. The nearest sizes:`, `${size} nahi hai. Sabse paas ke size:`) : t(`We have no ${size} pack. The nearest sizes:`, `${size} ka pack nahi hai. Sabse paas ke size:`);
   const ask = single ? t('Is this the one? (yes / no)', 'Yehi chahiye? (haan / nahi)') : require('./partOptions').ASK(sorted.length);
   const text = [head, ...(noSize ? [noSize] : []), ...body, ask].join('\n\n');
   return { text, parts: sorted.map((l, i) => ({ sno: i + 1, partNo: l.partNo || l.item, name: partCard.nameOf(l) || null, inStock: stockOf(l) > 0 })) };

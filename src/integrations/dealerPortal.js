@@ -2075,7 +2075,9 @@ module.exports = {
     }
     if (!row) return null;
     const s = String(row.status || row.approval_status || '').toUpperCase();
-    return { status: /APPROV/.test(s) ? 'APPROVED' : /REJECT|DECLIN/.test(s) ? 'REJECTED' : 'PENDING', why: row.rejection_reason || row.remarks_by_approver || row.reject_reason || null, raw: row };
+    // CANCELLED is its own answer (founder, 12 Nov; live, REQ-20261112-FB1DAF: the portal closed a false loss itself,
+    // "System-cancelled: false loss approval …", and made the order; read as "pending" it would have waited forever).
+    return { status: /CANCEL|WITHDRAW|VOID/.test(s) ? 'CANCELLED' : /APPROV/.test(s) ? 'APPROVED' : /REJECT|DECLIN/.test(s) ? 'REJECTED' : 'PENDING', why: row.rejection_reason || row.remarks_by_approver || row.reject_reason || (/CANCEL/.test(s) ? row.remarks : null) || null, raw: row };
   },
 
   // The loss request the bot raised for an order, found by the order id in its

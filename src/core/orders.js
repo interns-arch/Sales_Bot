@@ -402,10 +402,16 @@ async function punch(order, opts = {}) {
   }
 
   // Re-ask the portal for exactly what is in the draft.
-  const fresh = await availability.resolve(
-    order.lines.map((l) => ({ item: l.partNo || l.item, qty: l.qty })),
-    order.portalCustomer || null
-  );
+  // A BIG CART IS CHECKED AS A LIST IS (founder, 12 Nov: "check shubham singh rajput msg log why his order no
+  // punched?"; live, ORD-1787, Gams Auto, 16 lines: the list itself was checked 5 at a time with a 60-second wait,
+  // but the check at his "hnn" went as 15 lines with 20 seconds, timed out four times, and the order was never
+  // punched). More than the list batch: the same smaller batches and longer wait (core/patience).
+  const recheck = () =>
+    availability.resolve(
+      order.lines.map((l) => ({ item: l.partNo || l.item, qty: l.qty })),
+      order.portalCustomer || null
+    );
+  const fresh = order.lines.length > config.dealerPortal.listBatch ? await require('./patience').run(recheck) : await recheck();
   // THE PORTAL DID NOT ANSWER THE STOCK CHECK (26 Oct, live, Surender / S K
   // Auto Parts, ORD-1424: analyze failed with a 502 at his "haan", the part
   // came back unchecked, and he was told it was out of stock). Not "no

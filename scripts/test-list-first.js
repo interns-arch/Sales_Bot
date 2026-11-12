@@ -126,6 +126,16 @@ const READ = [
     check('...nor is a list from our staff', (await wf.customerListFirst({ configurable: { ...cc('c3', long15).configurable, phone: '917303100510', customer: { buyerId: 1 } } })) === null);
     check('...nor one with no account', (await wf.customerListFirst({ configurable: { ...cc('c4', long15).configurable, customer: null } })) === null);
     check('...nor their answer to a question that came back', (await wf.customerListFirst(cc('c5', long15, { _followUp: true }))) === null);
+
+    // A PHOTO OF A PART LIST (founder, 12 Nov; live, Orix: 14 Mahindra numbers in a photo, 2 answered).
+    const photo = ['0102AW600651N', '0116CW600021N', '1701AW600901N', '2302AW600380N', '2302BW600080N'].map((item) => ({ item, qty: 1, qtyMissing: true }));
+    started.length = 0;
+    let p1 = JSON.parse(await checkStockAndPrice.invoke({ partNumbers: ['0102AW600651N'], quantities: [1] }, cc('p1', 'please confirm availability XUV 700', { _photoLines: photo })));
+    check("a photo of 5 part numbers: a line-by-line tool does nothing and sends it to take_list", p1.useTakeList === true && !started.length, p1);
+    p1 = JSON.parse(await wf.takeList.invoke({ items: [{ text: 'XUV 700', qty: 1 }] }, cc('p1', 'please confirm availability XUV 700', { _photoLines: photo })));
+    check('...take_list takes every line read from the photo, not the caption', p1.started === true && started[0].list.length === 5 && started[0].list[0].text === '0102AW600651N' && started[0].list[4].text === '2302BW600080N' && !started[0].list.some((x) => /XUV/.test(x.text)), started[0]);
+    check('a photo of 2 part numbers is not a list', (await wf.customerListFirst(cc('p2', 'rate?', { _photoLines: photo.slice(0, 2) }))) === null);
+    check('...nor a photo list from our staff', (await wf.customerListFirst({ configurable: { ...cc('p3', '', { _photoLines: photo }).configurable, phone: '917303100510', customer: { buyerId: 1 } } })) === null);
   }
 
   // ---- 5 Nov, live, Ronak for Maa Motors

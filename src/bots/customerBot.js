@@ -5915,6 +5915,9 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         : t('One moment — checking this for you.', 'Ek minute ji, check kar raha hoon.');
       Promise.resolve(reply(holding)).catch(() => {});
     }, holdMs) : null;
+    // WHAT A PHOTO OR DOCUMENT READ AS, for the tools: a photo of a part list goes through take_list like a typed one
+    // (agent/tools/workflows customerListFirst).
+    if (attachment && Array.isArray(attachment.lines) && attachment.lines.length) m._photoLines = attachment.lines;
     let res;
     try {
       res = await agent.handle({

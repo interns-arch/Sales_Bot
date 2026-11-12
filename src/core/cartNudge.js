@@ -111,12 +111,13 @@ function freshText(rows, kind, t) {
     const mrp = Number(l.mrp) > 0 ? Number(l.mrp) : null;
     const rate = l.pricedForCustomer && Number(l.rate) > 0 ? Number(l.rate) : null;
     const pc = qty > 1 ? '/pc' : '';
-    const price = mrp
-      ? `MRP ${rupees(mrp)}${pc}${rate && rate < mrp ? ' → ' + rupees(rate) + pc : ''}` +
-        (checked && was.mrp && Math.round(was.mrp) !== Math.round(mrp) ? t(` (MRP was ${rupees(was.mrp)})`, ` (MRP pehle ${rupees(was.mrp)} tha)`) : '')
-      : rate
-        ? rupees(rate) + pc
-        : null;
+    // A PART IN STOCK IN FULL (founder, 12 Nov: "in available part mrp, discount, also show as brand name and in last
+    // msg card of that part show final rate"): brand, MRP, discount, stock, and the final rate last.
+    const pct = rate && mrp && rate < mrp ? (Number(l.discountPercent) > 0 ? Number(l.discountPercent) : Math.round((1 - rate / mrp) * 10000) / 100) : 0;
+    const mrpNote = checked && was.mrp && mrp && Math.round(was.mrp) !== Math.round(mrp) ? t(` (MRP was ${rupees(was.mrp)})`, ` (MRP pehle ${rupees(was.mrp)} tha)`) : '';
+    const price = mrp ? `MRP: ${rupees(mrp)}${pc}${mrpNote}` : null;
+    const discount = mrp ? t(`Discount: ${pct > 0 ? pct + '%' : 'none'}`, `Discount: ${pct > 0 ? pct + '%' : 'nahi'}`) : null;
+    const final = rate || mrp ? `*${t('Final rate', 'Final rate')}: ${rupees(rate || mrp)}${pc}*` : null;
     let stock;
     if (have <= 0) stock = t('❌ Not in stock any more', '❌ Ab stock mein nahi hai');
     else if (have < qty) stock = t(`⚠️ *Only ${have} left* — you asked for ${qty}`, `⚠️ *Sirf ${have} bache hain* — aapne ${qty} maange the`);
@@ -126,7 +127,12 @@ function freshText(rows, kind, t) {
       if (checked && have < was.available && have < 2 * qty) stock += t(' · ⏳ stock is going fast — confirm soon', ' · ⏳ stock tezi se ja raha hai — jaldi confirm kar dijiye');
     }
     if (have > 0) sellable++;
-    cards.push([`• *${l.partNo || l.item}*${qty > 1 ? ' × ' + qty : ''}${name ? ' — ' + name : ''}`, price ? '   ' + price : null, '   ' + stock].filter(Boolean).join('\n'));
+    const head = `• *${l.partNo || l.item}*${qty > 1 ? ' × ' + qty : ''}${name ? ' — ' + name : ''}`;
+    if (have <= 0) {
+      cards.push([head, '   ' + stock].join('\n'));
+      continue;
+    }
+    cards.push([head, l.brand ? '   ' + t('Brand', 'Brand') + ': ' + l.brand : null, price ? '   ' + price : null, discount ? '   ' + discount : null, '   ' + stock, final ? '   ' + final : null].filter(Boolean).join('\n'));
   }
   const body = cards.join('\n\n');
   if (!sellable) {

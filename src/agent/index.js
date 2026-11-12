@@ -588,6 +588,16 @@ const isRepairNote = (m) => (m.getType ? m.getType() : '') === 'human' && textOf
 // a second model call checks the reply against what the tools did this turn
 // (agent/verifier — founder, 9 Oct: "AI checks replies"); the patterns below
 // run only when that check cannot be made. Everyone else: the patterns.
+// The checker's "theyWrote": the chat before as background, then this message's own words last and named as the
+// question (lastOf keeps the end). No message object: the turn's text as before.
+function askedNow(full, message) {
+  const own = message && typeof message === 'object' ? String(message.body || '').trim() : '';
+  const lines = message && Array.isArray(message._photoLines) ? message._photoLines.map((l) => String((l && (l.item || l.text)) || '').trim()).filter(Boolean) : [];
+  const now = [own, lines.length ? 'Read from their photo: ' + lines.join(', ') : ''].filter(Boolean).join('\n');
+  if (!now) return full;
+  return `EARLIER IN THE CHAT (background only — NOT what they are asking now):\n${String(full || '').slice(-2200)}\n\nWHAT THEY ASK NOW (this message — the reply must answer this):\n${now}`;
+}
+
 // -> the same shape as firstViolation.
 async function checkReply(reply, messages, who) {
   // EVERY CUSTOMER REPLY (founder, 13 Oct: "agent only reply 100% confirm
@@ -603,7 +613,11 @@ async function checkReply(reply, messages, who) {
       }
     }
     const tools = messages.slice(start).filter((x) => (x.getType ? x.getType() : '') === 'tool').map(textOf);
-    const v = await require('./verifier').check(reply, { theyWrote: messages[start] ? textOf(messages[start]) : '', toolResults: [...tools, memory.cartNote(who.chatId) || '', require('./verifier').earlier(who.chatId) || ''] });
+    // WHAT THEY ASK NOW, APART FROM THE CHAT BEFORE IT (founder, 12 Nov: "check samrat group here customer ask for part
+    // but bot give wrong answer"; live, Samrat Motors 11:42: "16100m76m00" was answered right, the check read the group's
+    // earlier "Disc pad 55R original" as the question and stopped it, and the rewrite answered 55810M55R01 instead).
+    const theyWrote = askedNow(messages[start] ? textOf(messages[start]) : '', who && who.message);
+    const v = await require('./verifier').check(reply, { theyWrote, toolResults: [...tools, memory.cartNote(who.chatId) || '', require('./verifier').earlier(who.chatId) || ''] });
     if (v && !v.ok) return { kind: 'ai_check', log: 'the reply check says: ' + v.problem, lesson: v.problem, fix: `${v.problem} — say only what the tools did and gave` };
   }
   return firstViolation(reply, messages, who.chatId);
@@ -833,4 +847,4 @@ function textOf(msg) {
 
 const isGreetingOnly = (text) => GREETING_ONLY.test(String(text || ''));
 
-module.exports = { _secondLookAtSilence: secondLookAtSilence, _statusFromFacts: statusFromFacts, handle, resume, followUp, warmUp, enabled, isGreetingOnly, lastFailure: () => lastFailure, noteFailure, noteSuccess: () => { lastFailure = null; }, modelDown, TOOLS, _toolIndex: toolIndex, _threadOf: threadOf, _freshOnGreeting: freshOnGreeting, _markPaused: markPaused, _sessions: sessions, _build: build, _inventedMoney: inventedMoney, _claimsSentForApproval: claimsSentForApproval, _approvalThisTurn: approvalThisTurn, _inventedIds: inventedIds, _claimsAccountPending: claimsAccountPending, _claimsAccountCreated: claimsAccountCreated, _claimsHandoff: claimsHandoff, _claimsOrderPlaced: claimsOrderPlaced, _orderPlacedInContext: orderPlacedInContext, _firstViolation: firstViolation, _notedNotMissing: notedNotMissing, _checkReply: checkReply, _run: run, REPAIR_MARK, _setAgentForTests: (a) => { agent = a; builtWith = a ? memory.currentCheckpointer() : null; } };
+module.exports = { _secondLookAtSilence: secondLookAtSilence, _statusFromFacts: statusFromFacts, handle, resume, followUp, warmUp, enabled, isGreetingOnly, lastFailure: () => lastFailure, noteFailure, noteSuccess: () => { lastFailure = null; }, modelDown, TOOLS, _toolIndex: toolIndex, _threadOf: threadOf, _freshOnGreeting: freshOnGreeting, _markPaused: markPaused, _sessions: sessions, _build: build, _inventedMoney: inventedMoney, _claimsSentForApproval: claimsSentForApproval, _approvalThisTurn: approvalThisTurn, _inventedIds: inventedIds, _claimsAccountPending: claimsAccountPending, _claimsAccountCreated: claimsAccountCreated, _claimsHandoff: claimsHandoff, _claimsOrderPlaced: claimsOrderPlaced, _orderPlacedInContext: orderPlacedInContext, _firstViolation: firstViolation, _notedNotMissing: notedNotMissing, _checkReply: checkReply, _askedNow: askedNow, _run: run, REPAIR_MARK, _setAgentForTests: (a) => { agent = a; builtWith = a ? memory.currentCheckpointer() : null; } };

@@ -418,6 +418,14 @@ async function handleMedia(bot, m, reply, t) {
       // came back as a stock check on the founder's own account instead).
       if (await require('../core/salesOrder').analyseLines(bot, m, lines, caption, reply, t)) return true;
       if (await staffList(bot, m, lines, reply, t, 'the photo')) return true;
+      // CUSTOMER FIRST (founder, 12 Nov): our salesperson's part photo with no customer chosen is not searched.
+      {
+        const so = require('../core/salesOrder');
+        if (!m.isGroup && so.isSalesPerson(m.from) && !so.activeCustomer(m.chatId)) {
+          store.log(bot.key, `${m.chatId}: part photo from ${m.from} held — no customer chosen yet`);
+          return reply(t('Which customer is this for? Send their name, mobile number or GST number. Then send the photo again.', 'Kis customer ke liye? Customer ka naam, mobile number ya GST number bhejiye. Customer chunne ke baad photo dobara bhej dijiye.'));
+        }
+      }
       return bot.processOrderLines(
         m,
         lines,

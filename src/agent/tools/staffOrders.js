@@ -411,6 +411,8 @@ const listJob = require('../../core/listJob');
 
 const takeList = tool(
   async ({ items }, config) => {
+    const held = customerFirst(config);
+    if (held) return held;
     const c = cfgOf(config);
     const customer = c.chatId ? salesOrder.activeCustomer(c.chatId) : null;
     // NO CUSTOMER IS NEEDED TO SEE STOCK (founder, 12 Nov: "There should not be necessary to select customer to
@@ -512,6 +514,8 @@ const sendDraftSo = tool(
 // otherwise MRP only, and the customer is asked for at the end.
 const partDetails = tool(
   async ({ items, options, pick }, config) => {
+    const held = customerFirst(config);
+    if (held) return held;
     const c = cfgOf(config);
     const partOptions = require('../../core/partOptions');
     // A SERIAL NUMBER FROM THE OPTIONS LIST JUST SHOWN (founder, 19 Oct): that part, then how many.
@@ -872,6 +876,27 @@ function chosenRow(config) {
   return Number(f.chosen.id) === Number(active.buyerId || f.chosen.id) ? f.chosen : null;
 }
 const NOT_CHOSEN = JSON.stringify({ error: 'no customer is chosen yet — find_customer, then use_customer' });
+// CUSTOMER FIRST (founder, 12 Nov: "Customer first" — an agent's part search waits until a customer is chosen; a
+// customer's own search is always for their own account). Only in a staff turn; a customer's group counts as chosen.
+// -> the answer to give instead of searching, or null to go on.
+function customerFirst(config) {
+  const c = cfgOf(config);
+  if (!c.staffTurn || !c.chatId) return null;
+  if (salesOrder.activeCustomer(c.chatId)) return null;
+  try {
+    if (require('../../core/groupCustomer').get(c.chatId)) return null;
+  } catch (_) {
+    /* not a group */
+  }
+  store.log('staff-tools', `${c.chatId}: part search held — no customer chosen yet`);
+  return JSON.stringify({
+    done: false,
+    noCustomer: true,
+    nothingSearched: true,
+    ask: t(c.chatId)('Which customer is this for? Send their name, mobile number or GST number.', 'Kis customer ke liye? Customer ka naam, mobile number ya GST number bhejiye.'),
+    note: 'NOTHING was searched: the customer must be chosen first. Reply with "ask" exactly — no part, stock, price or name. When they name the customer: find_customer (use_customer if several), then search the parts they sent before, in that same turn.',
+  });
+}
 // The message the senders expect: where to send, and who asked.
 const msgOf = (config) => ({ chatId: chatOf(config), from: cfgOf(config).phone || null });
 
@@ -1428,4 +1453,4 @@ const customerGroupTool = tool(
 const TOOLS = [customerGroupTool, oneByOne,findCustomer, useCustomer, takeList, partDetails, rightNumber, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, sendDraftSo, useSimilar, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, discountSetupTool, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
 
 // request_discount stays for its checks (scripts/smoke); agents get discount_setup.
-module.exports = { TOOLS, listFirst, heldAskedFor: (chatId, id) => { const h = heldAsked.get(chatId); return Boolean(h && h.id === id); }, _retired: [requestDiscount], findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };
+module.exports = { customerFirst, TOOLS, listFirst, heldAskedFor: (chatId, id) => { const h = heldAsked.get(chatId); return Boolean(h && h.id === id); }, _retired: [requestDiscount], findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };

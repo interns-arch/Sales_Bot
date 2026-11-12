@@ -93,17 +93,32 @@ const OPEN_PATHS = new Set(['/webhook/wa', '/login', '/logout', '/dashboard', '/
 
 function loginPage(msg, next) {
   const esc = (s) => String(s || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Cartrends Console</title>
-<style>:root{--bg:#f5f6f8;--panel:#fff;--ink:#1b1f24;--muted:#667085;--line:#e4e7ec;--accent:#1f5fbf;--bad:#b42318}
-@media (prefers-color-scheme:dark){:root{--bg:#0f1216;--panel:#171b21;--ink:#e8eaed;--muted:#98a2b3;--line:#2a3038;--accent:#7aa7ff;--bad:#ff8a80}}
-body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-form{max-width:380px;margin:12vh auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:24px}
-h1{font-size:18px;margin:0 0 6px}p{color:var(--muted);margin:0 0 14px}
-input{width:100%;box-sizing:border-box;padding:9px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);font:inherit}
-button{margin-top:12px;padding:9px 16px;border:0;border-radius:8px;background:var(--accent);color:#fff;font:inherit;cursor:pointer}.err{color:var(--bad);margin-top:10px}</style></head>
-<body><form method="post" action="/login"><h1>Cartrends Console</h1><p>Enter your admin or super admin password.</p>
-<input type="password" name="key" autofocus autocomplete="current-password" placeholder="Password"><input type="hidden" name="next" value="${esc(next)}">
+  // THE SIGN-IN (founder, 12 Nov: "make grediant on login"): a deep red-to-black field, the form on a white card.
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in · Cartrends AutoFlow</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px 16px;color:#171717;font:14px/1.5 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased;
+background:radial-gradient(900px 520px at 12% 8%,rgba(180,35,47,.55),transparent 60%),radial-gradient(700px 480px at 92% 96%,rgba(143,29,40,.45),transparent 62%),linear-gradient(135deg,#141414 0%,#1e1213 48%,#3a1418 100%)}
+.wrap{width:100%;max-width:400px}
+.brand{display:flex;align-items:center;gap:10px;margin:0 0 22px;color:#fff;font-size:13px;font-weight:600;letter-spacing:.04em}
+.brand i{width:3px;height:18px;border-radius:2px;background:#e0636d}.brand span{font-weight:400;color:rgba(255,255,255,.62)}
+form{background:#fff;border-radius:10px;padding:28px;box-shadow:0 24px 60px rgba(0,0,0,.35)}
+h1{font-size:20px;line-height:1.25;letter-spacing:-.01em;margin:0 0 6px;font-weight:600}
+p{color:#6f6f6d;margin:0 0 20px}
+label{display:block;font-size:12px;font-weight:500;color:#343434;margin:0 0 6px}
+input{width:100%;height:42px;padding:0 12px;border:1px solid #dfdfdd;border-radius:6px;background:#fff;color:#171717;font:inherit;transition:border-color .15s,box-shadow .15s}
+input:focus{outline:none;border-color:#b4232f;box-shadow:0 0 0 3px rgba(180,35,47,.16)}
+button{width:100%;height:42px;margin-top:14px;border:0;border-radius:6px;background:linear-gradient(135deg,#b4232f,#8f1d28);color:#fff;font:inherit;font-weight:600;cursor:pointer;transition:filter .15s}
+button:hover{filter:brightness(1.08)}
+.err{margin-top:12px;padding:8px 10px;border-left:2px solid #b4232f;background:#f8edee;color:#8f1d28;font-size:13px}
+.foot{margin-top:18px;text-align:center;color:rgba(255,255,255,.5);font-size:12px}
+</style></head>
+<body><div class="wrap"><div class="brand"><i></i>CARTRENDS <span>AutoFlow</span></div>
+<form method="post" action="/login"><h1>Sign in</h1><p>Enter your admin or super admin password.</p>
+<label for="key">Password</label><input id="key" type="password" name="key" autofocus autocomplete="current-password" placeholder="••••••••"><input type="hidden" name="next" value="${esc(next)}">
 <button type="submit">Open</button>${msg ? `<div class="err">${esc(msg)}</div>` : ''}</form>
+<div class="foot">WhatsApp sales bot · Cartrends</div></div>
 <script>try{localStorage.removeItem('dashKey')}catch(e){}</script></body></html>`;
 }
 const safeNext = (n) => (typeof n === 'string' && /^\/(?!\/)[^\s]*$/.test(n) ? n : '/dashboard');

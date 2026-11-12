@@ -101,27 +101,48 @@ function Counter({ value }) {
   return <motion.span>{shown}</motion.span>;
 }
 
+// THE DASHBOARD'S SIGN-IN, the same as the console's (founder, 12 Nov: "make grediant on login"): a deep red-to-black
+// field across the page, the form on a white card.
+const LOGIN_BG = {
+  background:
+    'radial-gradient(900px 520px at 12% 8%, rgba(180,35,47,.55), transparent 60%), radial-gradient(700px 480px at 92% 96%, rgba(143,29,40,.45), transparent 62%), linear-gradient(135deg, #141414 0%, #1e1213 48%, #3a1418 100%)',
+};
 function KeyLogin({ onSubmit, error }) {
   const [k, setK] = useState('');
   return (
-    <div className="grid min-h-[70vh] place-items-center px-4">
-      <motion.div initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} className="w-full max-w-sm">
-        <Card className="p-6">
-          <div className="mb-4 grid h-10 w-10 place-items-center rounded-lg bg-muted"><KeyRound className="h-5 w-5" /></div>
-          <div className="text-lg font-semibold">Sign in</div>
-          <p className="mt-1 text-sm text-muted-foreground">Enter your admin or super admin password.</p>
+    <div className="fixed inset-0 z-40 grid place-items-center overflow-auto px-4 py-6" style={LOGIN_BG}>
+      <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.22, ease: 'easeOut' }} className="w-full max-w-[400px]">
+        <div className="mb-5 flex items-center gap-2.5 text-[13px] font-semibold tracking-[0.04em] text-white">
+          <span className="h-[18px] w-[3px] rounded-full bg-[#e0636d]" aria-hidden />CARTRENDS <span className="font-normal text-white/60">AutoFlow</span>
+        </div>
+        <div className="rounded-[10px] bg-white p-7 text-[#171717] shadow-[0_24px_60px_rgba(0,0,0,0.35)]">
+          <div className="text-xl font-semibold tracking-tight">Sign in</div>
+          <p className="mt-1.5 text-sm text-[#6f6f6d]">Enter your admin or super admin password.</p>
           <form
-            className="mt-4 space-y-3"
+            className="mt-5"
             onSubmit={(e) => {
               e.preventDefault();
               if (k.trim()) onSubmit(k.trim());
             }}
           >
-            <Input type="password" autoFocus placeholder="Password" value={k} onChange={(e) => setK(e.target.value)} />
-            <Button className="w-full" type="submit">Open dashboard</Button>
-            {error ? <div className="text-sm text-bad">{error}</div> : null}
+            <label htmlFor="dash-key" className="mb-1.5 block text-xs font-medium text-[#343434]">Password</label>
+            <input
+              id="dash-key"
+              type="password"
+              autoFocus
+              autoComplete="current-password"
+              placeholder="••••••••"
+              value={k}
+              onChange={(e) => setK(e.target.value)}
+              className="h-[42px] w-full rounded-md border border-[#dfdfdd] bg-white px-3 text-sm text-[#171717] outline-none transition-[border-color,box-shadow] duration-150 focus:border-[#b4232f] focus:shadow-[0_0_0_3px_rgba(180,35,47,0.16)]"
+            />
+            <button type="submit" className="mt-3.5 h-[42px] w-full cursor-pointer rounded-md bg-gradient-to-br from-[#b4232f] to-[#8f1d28] text-sm font-semibold text-white transition-[filter] duration-150 hover:brightness-110">
+              Open dashboard
+            </button>
+            {error ? <div className="mt-3 border-l-2 border-[#b4232f] bg-[#f8edee] px-2.5 py-2 text-[13px] text-[#8f1d28]">{error}</div> : null}
           </form>
-        </Card>
+        </div>
+        <div className="mt-4 text-center text-xs text-white/50">WhatsApp sales bot · Cartrends</div>
       </motion.div>
     </div>
   );
@@ -180,6 +201,24 @@ export default function Dashboard() {
   });
   useEffect(() => store.set('dashRanges', ranges), [ranges]);
   useEffect(() => store.set('dashTab', tab), [tab]);
+  // The open tab is brought into view in the scrolling row; its edges fade where there is more to scroll.
+  const tabStrip = useRef(null);
+  const [edges, setEdges] = useState({ left: false, right: false });
+  const edgesNow = useCallback(() => {
+    const el = tabStrip.current;
+    if (!el) return;
+    setEdges({ left: el.scrollLeft > 2, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 2 });
+  }, []);
+  useEffect(() => {
+    edgesNow();
+    addEventListener('resize', edgesNow);
+    return () => removeEventListener('resize', edgesNow);
+  }, [edgesNow, data]);
+  const fade = `linear-gradient(to right, ${edges.left ? 'transparent, black 32px' : 'black, black'}, ${edges.right ? 'black calc(100% - 32px), transparent' : 'black'})`;
+  useEffect(() => {
+    const el = tabStrip.current && tabStrip.current.querySelector(`[data-tab="${tab}"]`);
+    if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
+  }, [tab]);
   useEffect(() => setShown(PAGE), [tab, filter, search]);
 
   const r = ranges[tab] || blankRange('customers');
@@ -275,19 +314,38 @@ export default function Dashboard() {
         </div>
       )}
 
-      <Tabs value={tab} onValueChange={pick}>
-        <div className="-mx-4 -mt-6 overflow-x-auto px-4 scroll-thin sm:mx-0 sm:px-0">
-          <TabsList className="flex w-full flex-nowrap sm:flex-wrap sm:gap-y-1">
-            {Object.entries(TABS).map(([k, v]) => (
-              <TabsTrigger key={k} value={k}>
-                {v.label}
-                <span className="num text-[11px] font-normal text-faint">{rowsOf(data, ranges, k).length}</span>
-              </TabsTrigger>
+      {/* THE TAB BAR, ONE ROW, KEPT IN VIEW (founder, 12 Nov: "fix tab position"): records on the left, scrolling
+          sideways when they do not fit, with the open one brought into view; the tools on the right, always there. */}
+      <Tabs value={tab} onValueChange={pick} className="sticky top-14 z-20 -mx-4 -mt-6 border-b bg-page/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-page/85 sm:-mx-8 sm:px-8">
+        <div>
+          <div className="flex items-stretch gap-4">
+            <div
+              ref={tabStrip}
+              onScroll={edgesNow}
+              className="relative min-w-0 flex-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              style={{ maskImage: fade, WebkitMaskImage: fade }}
+            >
+              <TabsList className="flex w-max flex-nowrap border-b-0">
+                {Object.entries(TABS).map(([k, v]) => (
+                  <TabsTrigger key={k} value={k} data-tab={k} className="pt-3.5 text-[13px]">
+                    {v.label}
+                    <span className={cn('num rounded-sm px-1 text-[11px] font-normal transition-colors', tab === k ? 'bg-primary-soft text-primary' : 'bg-muted text-muted-foreground')}>{rowsOf(data, ranges, k).length}</span>
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </div>
+            <div className="hidden w-px shrink-0 self-center bg-border sm:block" style={{ height: 20 }} aria-hidden />
+            <TabsList className="hidden shrink-0 flex-nowrap gap-4 border-b-0 sm:flex">
+              {[['poc', Phone, 'POC numbers'], ['agents', Users, 'Sales agents'], ['board', Trophy, 'Leaderboard'], ['stats', BarChart3, 'Stats']].map(([k, Icon, l]) => (
+                <TabsTrigger key={k} value={k} data-tab={k} title={l} className="pt-3.5 text-[13px]"><Icon className="h-3.5 w-3.5" /><span className="hidden xl:inline">{l}</span></TabsTrigger>
+              ))}
+            </TabsList>
+          </div>
+          {/* On a phone the tools sit under the records, as a second short row. */}
+          <TabsList className="flex flex-nowrap gap-4 border-b-0 sm:hidden">
+            {[['poc', Phone, 'POC'], ['agents', Users, 'Agents'], ['board', Trophy, 'Leaderboard'], ['stats', BarChart3, 'Stats']].map(([k, Icon, l]) => (
+              <TabsTrigger key={k} value={k} data-tab={k} className="pt-1.5 text-xs"><Icon className="h-3.5 w-3.5" />{l}</TabsTrigger>
             ))}
-            <TabsTrigger value="poc"><Phone className="h-3.5 w-3.5" />POC numbers</TabsTrigger>
-            <TabsTrigger value="agents"><Users className="h-3.5 w-3.5" />Sales agents</TabsTrigger>
-            <TabsTrigger value="board"><Trophy className="h-3.5 w-3.5" />Agent leaderboard</TabsTrigger>
-            <TabsTrigger value="stats"><BarChart3 className="h-3.5 w-3.5" />Stats</TabsTrigger>
           </TabsList>
         </div>
       </Tabs>

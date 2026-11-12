@@ -47,9 +47,13 @@ function Change({ now, before, days, unit }) {
   );
 }
 
+// HOVER (founder, 12 Nov: "make on hover on card"): the block turns to the white canvas and a thin red rule draws
+// across its top — quick, quiet, nothing moves.
+const HOVER = 'group/kpi relative transition-colors duration-200 hover:bg-background before:absolute before:inset-x-0 before:top-0 before:h-[2px] before:origin-left before:scale-x-0 before:bg-primary before:transition-transform before:duration-200 hover:before:scale-x-100';
+
 function Primary({ label, value, format, foot, emphasis }) {
   return (
-    <div className="min-w-0 py-4 sm:py-5 lg:px-6 lg:first:pl-0">
+    <div className={cn('min-w-0 px-3 py-4 sm:py-5 lg:px-6', HOVER)}>
       <div className="eyebrow">{label}</div>
       <div className={cn('num mt-2.5 text-[26px] font-semibold leading-none tracking-[-0.02em] sm:mt-3 sm:text-[34px] xl:text-[40px]', emphasis && 'text-primary')}>
         <Counter value={value} format={format} />
@@ -62,7 +66,7 @@ function Primary({ label, value, format, foot, emphasis }) {
 function Secondary({ label, value, foot, tone, onClick }) {
   const Tag = onClick ? 'button' : 'div';
   return (
-    <Tag onClick={onClick} className={cn('group min-w-0 py-4 text-left sm:px-6 sm:first:pl-0', onClick && 'cursor-pointer')}>
+    <Tag onClick={onClick} className={cn('group min-w-0 px-3 py-4 text-left sm:px-6', HOVER, onClick && 'cursor-pointer')}>
       <div className="text-xs font-medium text-muted-foreground transition-colors group-hover:text-foreground">{label}</div>
       <div className={cn('num mt-1.5 text-2xl font-semibold leading-none tracking-tight', tone === 'bad' && 'text-bad')}>{value}</div>
       <div className="mt-1.5 text-xs text-muted-foreground">{foot}</div>
@@ -193,9 +197,9 @@ function Health({ h }) {
     ['Messages failed on', String(h.crashes), h.crashes ? 'customers were told, admins alerted' : 'none', h.crashes > 0],
   ];
   return (
-    <dl className="grid grid-cols-2 gap-y-5 sm:grid-cols-3 lg:grid-cols-5 lg:divide-x">
+    <dl className="-mx-3 grid grid-cols-2 sm:grid-cols-3 lg:-mx-6 lg:grid-cols-5 lg:divide-x">
       {rows.map(([k, v, sub, warn]) => (
-        <div key={k} className="min-w-0 pr-4 lg:px-6 lg:first:pl-0">
+        <div key={k} className={cn('min-w-0 px-3 py-3 lg:px-6', HOVER)}>
           <dt className="text-xs font-medium text-muted-foreground">{k}</dt>
           <dd className={cn('num mt-1.5 text-2xl font-semibold leading-none tracking-tight', warn && 'text-bad')}>{v}</dd>
           <dd className="mt-1.5 text-xs leading-4 text-muted-foreground">{sub}</dd>
@@ -292,7 +296,7 @@ export default function Overview({ data, health, s, ranges, onPick, activeTab })
       </div>
 
       {/* PRIMARY — the numbers that matter most, on the canvas, divided by hairlines. */}
-      <section className="-mt-6 grid grid-cols-2 gap-x-5 border-b lg:grid-cols-4 lg:gap-x-0 lg:divide-x">
+      <section className="-mx-3 -mt-6 grid grid-cols-2 border-b lg:-mx-6 lg:grid-cols-4 lg:divide-x">
         <Primary label="Order value" emphasis value={view.value.now} format={(v) => '₹' + inr(v)} foot={<Change now={view.value.now} before={view.value.before} days={days} unit={(v) => '₹' + short(v)} />} />
         <Primary label="Orders placed" value={view.orders.now} foot={<Change now={view.orders.now} before={view.orders.before} days={days} />} />
         <Primary label="Customers created" value={view.customers.now} foot={<Change now={view.customers.now} before={view.customers.before} days={days} />} />
@@ -300,7 +304,7 @@ export default function Overview({ data, health, s, ranges, onPick, activeTab })
       </section>
 
       {/* SECONDARY — what is waiting on someone right now. */}
-      <section className="-mt-4 grid grid-cols-2 gap-x-6 sm:grid-cols-4 sm:divide-x sm:gap-x-0">
+      <section className="-mx-3 -mt-4 grid grid-cols-2 sm:-mx-6 sm:grid-cols-4 sm:divide-x">
         <Secondary label="Average order" value={view.avg ? '₹' + short(view.avg) : '—'} foot={`over ${view.orders.now} orders in ${days} days`} />
         <Secondary label="Orders waiting" value={now.ordersWaiting} foot="approval, payment or the portal" onClick={() => onPick('orders')} />
         <Secondary label="Enquiries without a response" value={now.enquiries} foot="the agent has not answered yet" tone={now.enquiries ? 'bad' : null} onClick={() => onPick('enquiries')} />
@@ -309,7 +313,7 @@ export default function Overview({ data, health, s, ranges, onPick, activeTab })
 
       {/* PERFORMANCE — one dominant trend, two supporting readings. */}
       <section className="grid grid-cols-1 gap-x-10 gap-y-10 xl:grid-cols-[minmax(0,2.2fr)_minmax(0,1fr)]">
-        <div className="min-w-0">
+        <div className="min-w-0 rounded-lg border border-transparent p-0 transition-colors duration-200 hover:border-border hover:bg-background sm:-m-5 sm:p-5">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
               <h2 className="text-[15px] font-semibold tracking-tight">Orders placed, day by day</h2>
@@ -322,7 +326,7 @@ export default function Overview({ data, health, s, ranges, onPick, activeTab })
           </div>
           <div className="mt-5"><Trend series={view.series} days={days} /></div>
         </div>
-        <div className="min-w-0">
+        <div className="min-w-0 rounded-lg border border-transparent transition-colors duration-200 hover:border-border hover:bg-background sm:-m-5 sm:p-5">
           <h2 className="text-[15px] font-semibold tracking-tight">Where orders ended</h2>
           <p className="mt-0.5 mb-5 text-[13px] text-muted-foreground">{view.allInPeriod.length} orders started in the last {days} days.</p>
           <Outcomes rows={view.allInPeriod} />
@@ -344,7 +348,7 @@ export default function Overview({ data, health, s, ranges, onPick, activeTab })
           <h2 className="text-[15px] font-semibold tracking-tight">Every request the bot handled</h2>
           <span className="hidden text-xs text-muted-foreground sm:inline">Each uses its own date range — choose it in the records below</span>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="-mx-3 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3">
           {ledger.map(([k, label, value, foot, alert, money]) => {
             const range = rangeLabel(ranges[k]);
             return (
@@ -352,8 +356,9 @@ export default function Overview({ data, health, s, ranges, onPick, activeTab })
                 key={k}
                 onClick={() => onPick(k)}
                 className={cn(
-                  'group flex items-start justify-between gap-4 border-b py-3.5 text-left transition-colors duration-150 cursor-pointer sm:pr-8',
-                  activeTab === k ? 'text-foreground' : '',
+                  'group flex items-start justify-between gap-4 border-b px-3 py-3.5 text-left cursor-pointer sm:pr-6',
+                  HOVER,
+                  activeTab === k ? 'bg-background' : '',
                 )}
               >
                 <div className="min-w-0">

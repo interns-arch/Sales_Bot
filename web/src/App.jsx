@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { LayoutDashboard, MessagesSquare, LogOut, Moon, Sun, Monitor, Cpu, ShoppingCart } from 'lucide-react';
+import { Activity, LayoutGrid, MessagesSquare, LogOut, Moon, Sun, Monitor, Cpu, ShoppingCart, ArrowUpRight } from 'lucide-react';
 import { cn, store } from '@/lib/utils';
 // Each screen's code loads when it opens, and the others right after, while idle.
 const loadDashboard = () => import('@/pages/Dashboard.jsx');
@@ -17,7 +17,17 @@ const LlmUsage = lazy(loadLlm);
 // it in a new browser tab (founder, 10 Oct).
 const PURCHASE_BOT_URL = 'http://52.66.83.8:4008';
 
-const screenOf = (p) => (/^\/dashboard\/llm/.test(p) ? 'llm' : /^\/dashboard/.test(p) ? 'dashboard' : 'console');
+// Five destinations (redesign, 13 Nov): the AutoFlow pulse (/dashboard), the record explorer
+// (/dashboard/records/<type>), the console (/), the purchase bot (its own app) and LLM usage.
+const screenOf = (p) => (/^\/dashboard\/llm/.test(p) ? 'llm' : /^\/dashboard\/records/.test(p) ? 'records' : /^\/dashboard/.test(p) ? 'home' : 'console');
+const PATH = { home: '/dashboard', records: '/dashboard/records', console: '/', llm: '/dashboard/llm' };
+const NAV = [
+  ['home', 'Cartrends AutoFlow', Activity],
+  ['records', 'Dashboard', LayoutGrid],
+  ['console', 'Console', MessagesSquare],
+  ['purchase', 'Purchase Bot', ShoppingCart],
+  ['llm', 'LLM Usage', Cpu],
+];
 
 function useTheme() {
   const [mode, setMode] = useState(() => store.get('theme', 'system'));
@@ -33,10 +43,11 @@ function useTheme() {
 }
 
 export default function App() {
-  const [screen, setScreen] = useState(() => screenOf(location.pathname));
+  const [path, setPath] = useState(() => location.pathname);
+  const screen = screenOf(path);
   const [mode, setMode] = useTheme();
   useEffect(() => {
-    const onPop = () => setScreen(screenOf(location.pathname));
+    const onPop = () => setPath(location.pathname);
     addEventListener('popstate', onPop);
     return () => removeEventListener('popstate', onPop);
   }, []);
@@ -65,50 +76,52 @@ export default function App() {
   }, []);
   // A sign-in always leaves the cookie the console needs (a console read without
   // one goes to /login), so no screen change reloads the page.
+  const navigate = (to, replace) => {
+    if (to === location.pathname) return;
+    history[replace ? 'replaceState' : 'pushState'](null, '', to);
+    setPath(to);
+  };
   const go = (to) => {
     if (to === 'purchase') return void window.open(PURCHASE_BOT_URL, '_blank', 'noopener');
-    if (to === screen) return;
-    history.pushState(null, '', to === 'llm' ? '/dashboard/llm' : to === 'console' ? '/' : '/dashboard');
-    setScreen(to);
+    navigate(PATH[to]);
   };
+  const green = screen === 'console';
   const ThemeIcon = mode === 'dark' ? Moon : mode === 'light' ? Sun : Monitor;
   const nextMode = { system: 'light', light: 'dark', dark: 'system' }[mode];
 
   return (
     <div className="flex min-h-full flex-col">
-      <header className="sticky top-0 z-30 border-b bg-background/90 backdrop-blur supports-[backdrop-filter]:bg-background/80">
-        <div className="mx-auto flex h-14 max-w-[1440px] items-stretch gap-3 px-4 sm:px-8">
+      <header className={cn('sticky top-0 z-30 border-b bg-background/90 backdrop-blur supports-[backdrop-filter]:bg-background/80', green && 'theme-console')}>
+        <div className={cn('mx-auto flex h-14 items-stretch gap-3 px-4', green ? 'max-w-none sm:px-5' : 'max-w-[1440px] sm:px-8')}>
           <div className="flex items-center gap-2.5 pr-2">
-            {/* The wordmark: one red rule, no badge. */}
+            {/* The wordmark: one rule, red (green on the console), no badge. */}
             <span className="h-5 w-[3px] rounded-full bg-primary" aria-hidden />
-            <div className="leading-none">
-              <div className="whitespace-nowrap text-[13px] font-semibold tracking-[0.02em]">CARTRENDS <span className="hidden font-normal text-muted-foreground sm:inline">AutoFlow</span></div>
-            </div>
+            <div className="hidden whitespace-nowrap text-[13px] font-semibold leading-none tracking-[0.02em] sm:block">CARTRENDS</div>
           </div>
-          <nav className="ml-2 flex items-stretch gap-1 sm:ml-8 sm:gap-6">
-            {[
-              ['dashboard', 'Dashboard', LayoutDashboard],
-              ['console', 'Console', MessagesSquare],
-              ['purchase', 'Purchase bot', ShoppingCart],
-              ['llm', 'LLM usage', Cpu],
-            ].map(([k, label, Icon]) => (
-              <button
-                key={k}
-                onClick={() => go(k)}
-                title={label}
-                className={cn(
-                  'relative inline-flex items-center gap-1.5 px-2 text-sm font-medium transition-colors duration-150 cursor-pointer sm:px-0',
-                  screen === k ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                <Icon className="h-4 w-4 sm:hidden" />
-                <span className="hidden sm:inline">{label}</span>
-                {screen === k && <motion.span layoutId="nav-rule" className="absolute inset-x-0 -bottom-px h-[2px] bg-primary" transition={{ duration: 0.2, ease: 'easeOut' }} />}
-              </button>
-            ))}
+          <nav aria-label="Main" className="ml-1 flex min-w-0 items-stretch gap-0.5 sm:ml-6 lg:gap-1">
+            {NAV.map(([k, label, Icon]) => {
+              const on = screen === k;
+              return (
+                <button
+                  key={k}
+                  onClick={() => go(k)}
+                  title={label}
+                  aria-current={on ? 'page' : undefined}
+                  className={cn(
+                    'relative inline-flex items-center gap-1.5 px-2.5 text-[13px] font-medium transition-colors duration-150 cursor-pointer lg:px-3',
+                    on ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  <Icon className={cn('h-4 w-4 md:hidden', on && 'text-primary')} />
+                  <span className="hidden whitespace-nowrap md:inline">{label}</span>
+                  {k === 'purchase' ? <ArrowUpRight className="hidden h-3 w-3 text-faint md:inline" aria-label="opens in a new tab" /> : null}
+                  {on && <motion.span layoutId="nav-rule" className="absolute inset-x-1.5 -bottom-px h-[2px] rounded-full bg-primary" transition={{ type: 'spring', stiffness: 520, damping: 40 }} />}
+                </button>
+              );
+            })}
           </nav>
           <div className="ml-auto flex items-center gap-1">
-            {role ? <span className="mr-2 hidden text-xs text-muted-foreground sm:inline">{role === 'super' ? 'Super Admin' : 'Admin'}</span> : null}
+            {role ? <span className="mr-2 hidden text-xs text-muted-foreground lg:inline">{role === 'super' ? 'Super Admin' : 'Admin'}</span> : null}
             <button
               onClick={() => setMode(nextMode)}
               title={`Theme: ${mode} (click for ${nextMode})`}
@@ -122,7 +135,11 @@ export default function App() {
           </div>
         </div>
       </header>
-      <main className="flex-1"><Suspense fallback={<div className="p-8 text-center text-sm text-muted-foreground">Opening…</div>}>{screen === 'dashboard' ? <Dashboard /> : screen === 'llm' ? <LlmUsage /> : <Console />}</Suspense></main>
+      <main className={cn('flex-1', green && 'theme-console')}>
+        <Suspense fallback={<div className="p-8 text-center text-sm text-muted-foreground">Opening…</div>}>
+          {screen === 'home' || screen === 'records' ? <Dashboard mode={screen} path={path} navigate={navigate} /> : screen === 'llm' ? <LlmUsage /> : <Console />}
+        </Suspense>
+      </main>
     </div>
   );
 }

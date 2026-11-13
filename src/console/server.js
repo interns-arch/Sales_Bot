@@ -230,7 +230,7 @@ function mountDashboard(app) {
   app.get('/api/llm-usage', guard, safe((req) => llm().summary(req.query.days)));
   app.get('/api/llm-usage/calls', guard, safe(async (req) => ({ calls: await llm().recent(req.query.limit) })));
   app.get('/api/llm-usage/prompts', guard, safe(() => llm().promptSizes()));
-  app.get('/dashboard/llm', (req, res) => res.sendFile(hasApp() ? APP_INDEX : path.join(__dirname, 'public', 'dashboard.html')));
+  app.get(['/dashboard/llm', '/dashboard/records', '/dashboard/records/:tab'], (req, res) => res.sendFile(hasApp() ? APP_INDEX : path.join(__dirname, 'public', 'dashboard.html')));
   app.get('/api/poc/list', guard, (req, res) => res.json({ accounts: pocBook().all() }));
   // One customer's profile, with their secondary numbers.
   app.get('/api/poc/account/:id', guard, async (req, res) => {

@@ -58,30 +58,39 @@ const SECTIONS = [
   ['log', 'Activity log', ScrollText],
 ];
 
+// THE CONSOLE (redesign, 13 Nov): WhatsApp Web's shape — a slim rail of sections on the left, the work filling the
+// rest of the screen — in the console's green (theme-console, index.css).
 export default function Console() {
   const [section, setSection] = useState(() => (location.hash || '').slice(1) || 'chats');
   useEffect(() => { history.replaceState(null, '', '#' + section); }, [section]);
+  const label = (SECTIONS.find(([k]) => k === section) || [])[1];
   return (
-    <div className="mx-auto flex max-w-[1500px] flex-col gap-4 p-4 sm:p-6 lg:flex-row">
-      <aside className="lg:w-52 lg:shrink-0">
-        <nav className="flex gap-1 overflow-x-auto scroll-thin lg:sticky lg:top-20 lg:flex-col">
-          {SECTIONS.map(([k, label, Icon]) => (
+    <div className="flex flex-col gap-3 p-3 sm:p-4 lg:flex-row lg:gap-4">
+      <aside className="lg:w-[64px] lg:shrink-0">
+        <nav aria-label="Console sections" className="flex gap-1 overflow-x-auto scroll-thin lg:sticky lg:top-[4.5rem] lg:flex-col lg:items-center lg:gap-1.5 lg:overflow-visible lg:rounded-lg lg:border lg:bg-card lg:py-2">
+          {SECTIONS.map(([k, name, Icon]) => (
             <button
               key={k}
               onClick={() => setSection(k)}
+              title={name}
+              aria-label={name}
+              aria-current={section === k ? 'page' : undefined}
               className={cn(
-                'relative flex items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-sm font-medium transition-colors cursor-pointer',
-                section === k ? 'text-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+                'group relative flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full px-3 py-1.5 text-[13px] font-medium transition-colors duration-150 cursor-pointer',
+                'lg:h-11 lg:w-11 lg:justify-center lg:px-0 lg:py-0',
+                section === k ? 'text-primary' : 'text-muted-foreground hover:bg-accent hover:text-foreground',
               )}
             >
-              {section === k && <motion.span layoutId="side-pill" className="absolute inset-0 rounded-md bg-card shadow-sm ring-1 ring-border" transition={{ type: 'spring', bounce: 0.15, duration: 0.35 }} />}
-              <Icon className="relative h-4 w-4" />
-              <span className="relative">{label}</span>
+              {section === k && <motion.span layoutId="side-pill" className="absolute inset-0 rounded-full bg-primary-soft" transition={{ type: 'spring', stiffness: 500, damping: 38 }} />}
+              <Icon className="relative h-[18px] w-[18px]" />
+              <span className="relative lg:hidden">{name}</span>
+              {/* the name beside the rail on hover */}
+              <span className="pointer-events-none absolute left-full z-20 ml-2 hidden rounded-md bg-foreground px-2 py-1 text-[11.5px] font-medium text-background opacity-0 shadow-sm transition-opacity duration-150 group-hover:opacity-100 lg:block">{name}</span>
             </button>
           ))}
         </nav>
       </aside>
-      <section className="min-w-0 flex-1">
+      <section className="min-w-0 flex-1" aria-label={label}>
         <motion.div key={section} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.16 }}>
             {section === 'chats' && <Chats />}
             {section === 'bots' && <Bots />}
@@ -109,7 +118,7 @@ function Chats() {
   const [live, setLive] = useState(true);
   const [starting, setStarting] = useState(false);
   const [openId, setOpenId] = useState(() => new URLSearchParams(location.search).get('chat') || null);
-  const listSig = useRef('');
+  const listSig = useRef(null); // null, not '': an empty list must still replace the loading rows
 
   usePoll(async () => {
     const r = await api('/api/chats');
@@ -136,28 +145,38 @@ function Chats() {
   const current = (chats || []).find((c) => c.key === openId) || null;
 
   return (
-    <Card className="grid h-[calc(100dvh-7.5rem)] min-h-[520px] grid-cols-1 overflow-hidden lg:grid-cols-[340px_minmax(0,1fr)]">
+    <Card className="grid h-[calc(100dvh-5.5rem)] min-h-[520px] grid-cols-1 overflow-hidden lg:h-[calc(100dvh-6rem)] lg:grid-cols-[minmax(320px,30%)_minmax(0,1fr)] xl:grid-cols-[400px_minmax(0,1fr)]">
       {/* list */}
       <div className={cn('flex min-h-0 min-w-0 flex-col lg:border-r', openId && 'hidden lg:flex')}>
-        <div className="space-y-2 border-b p-3">
-          <div className="flex items-center gap-2">
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input className="pl-9" placeholder="Search number, name, word" value={q} onChange={(e) => setQ(e.target.value)} />
-            </div>
-            <Button variant={starting ? 'secondary' : 'outline'} size="icon" onClick={() => setStarting((v) => !v)} title="New chat — message a customer first (you reply by hand; hand it to the bot later)">
+        <div className="flex items-center justify-between gap-2 px-4 pb-2 pt-3">
+          <h2 className="text-[19px] font-semibold tracking-tight">Chats</h2>
+          <div className="flex items-center gap-1">
+            <button type="button" onClick={() => setLive((v) => !v)} title={live ? 'Live — click to pause' : 'Paused — click to go live'} className={cn('inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-[11.5px] font-medium transition-colors cursor-pointer', live ? 'text-primary hover:bg-primary-soft' : 'bg-wait-bg text-wait')}>
+              {live ? <><span className="relative flex h-2 w-2"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary opacity-50" /><span className="relative inline-flex h-2 w-2 rounded-full bg-primary" /></span>Live</> : <><Pause className="h-3.5 w-3.5" />Paused</>}
+            </button>
+            <Button variant={starting ? 'secondary' : 'ghost'} size="icon" className="rounded-full" onClick={() => setStarting((v) => !v)} title="New chat — message a customer first (you reply by hand; hand it to the bot later)">
               <MessageSquarePlus />
             </Button>
-            <Button variant={live ? 'secondary' : 'outline'} size="icon" onClick={() => setLive((v) => !v)} title={live ? 'Live — click to pause' : 'Paused — click to go live'}>
-              {live ? <Radio className="text-ok" /> : <Pause />}
-            </Button>
+          </div>
+        </div>
+        <div className="space-y-2 border-b px-3 pb-2.5">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <input
+              className="h-9 w-full rounded-full border border-transparent bg-muted pl-10 pr-8 text-[13.5px] outline-none transition-colors placeholder:text-muted-foreground focus:border-primary focus:bg-background"
+              placeholder="Search number, name or word"
+              aria-label="Search chats"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+            />
+            {q ? <button type="button" aria-label="Clear search" onClick={() => setQ('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-muted-foreground hover:text-foreground cursor-pointer"><X className="h-3.5 w-3.5" /></button> : null}
           </div>
           {starting ? <NewChat onStarted={(key) => { setStarting(false); setOpenId(key); }} onClose={() => setStarting(false)} /> : null}
-          <div className="flex gap-1">
+          <div className="flex items-center gap-1.5 overflow-x-auto scroll-thin">
             {[['all', 'All'], ['customers', 'Customers'], ['staff', 'Staff'], ['customerGroups', 'Customer groups']].map(([k, l]) => (
-              <button key={k} onClick={() => setWho(k)} className={cn('rounded-md px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors', who === k ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent')}>{l}</button>
+              <button key={k} onClick={() => setWho(k)} aria-pressed={who === k} className={cn('shrink-0 rounded-full px-3 py-1 text-[12.5px] font-medium cursor-pointer transition-colors duration-150', who === k ? 'bg-primary-soft text-primary' : 'bg-muted text-muted-foreground hover:text-foreground')}>{l}</button>
             ))}
-            <span className="ml-auto self-center text-xs text-muted-foreground">{shown.length}</span>
+            <span className="num ml-auto shrink-0 pl-2 text-[11.5px] text-faint">{shown.length}</span>
           </div>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto scroll-thin">
@@ -168,24 +187,25 @@ function Chats() {
               <button
                 key={c.key}
                 onClick={() => setOpenId(c.key)}
-                className={cn('flex w-full gap-3 border-b border-border/60 px-3 py-2.5 text-left transition-colors cursor-pointer hover:bg-muted/60', openId === c.key && 'bg-muted')}
+                aria-current={openId === c.key ? 'true' : undefined}
+                className={cn('group flex w-full gap-3 px-3 text-left transition-colors duration-150 cursor-pointer hover:bg-accent', openId === c.key && 'bg-accent')}
               >
-                <div className={cn('grid h-10 w-10 shrink-0 place-items-center rounded-full text-xs font-semibold', c.role && c.role !== 'customer' ? 'bg-info-bg text-info' : 'bg-muted text-muted-foreground')}>
-                  {c.group ? <Users className="h-4 w-4" /> : initials(c.name || c.phone)}
+                <div className={cn('my-2.5 grid h-11 w-11 shrink-0 place-items-center rounded-full text-[13px] font-semibold', c.group ? 'bg-primary-soft text-primary' : c.role && c.role !== 'customer' ? 'bg-info-bg text-info' : 'bg-muted text-muted-foreground')}>
+                  {c.group ? <Users className="h-[18px] w-[18px]" /> : initials(c.name || c.phone)}
                 </div>
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 flex-1 border-b border-border/70 py-2.5 group-last:border-b-0">
                   <div className="flex items-baseline justify-between gap-2">
-                    <span className="truncate text-sm font-medium">{c.name || fmtPhone(c.phone) || c.chatId}</span>
-                    <span className="shrink-0 text-[11px] text-muted-foreground">{when(c.at)}</span>
+                    <span className="truncate text-[14.5px] font-medium">{c.name || fmtPhone(c.phone) || c.chatId}</span>
+                    <span className="num shrink-0 text-[11.5px] text-muted-foreground">{listTime(c.at)}</span>
                   </div>
-                  <div className="truncate text-xs text-muted-foreground">
-                    {c.lastDir === 'out' ? <span className="text-ok">Bot: </span> : null}
+                  <div className="mt-0.5 truncate text-[13px] text-muted-foreground">
+                    {c.lastDir === 'out' ? <span className="font-medium text-primary">Bot: </span> : null}
                     {c.last || ''}
                   </div>
                   <div className="mt-1 flex items-center gap-1.5">
                     {c.role ? <Badge variant={roleVariant(c.role)} className="px-1.5 py-0 text-[10px]">{c.role}</Badge> : null}
-                    {c.groupCustomer ? <span className="truncate text-[10px] text-muted-foreground">{c.groupCustomer}</span> : null}
-                    <span className="text-[10px] text-muted-foreground">{c.count} msg</span>
+                    {c.groupCustomer ? <span className="truncate text-[10.5px] text-muted-foreground">{c.groupCustomer}</span> : null}
+                    <span className="num ml-auto shrink-0 text-[10.5px] text-faint" title="Messages in this chat">{c.count} msgs</span>
                   </div>
                 </div>
               </button>
@@ -200,10 +220,12 @@ function Chats() {
         {openId ? (
           <Thread key={openId} id={openId} chat={current} live={live} onBack={() => setOpenId(null)} />
         ) : (
-          <div className="grid flex-1 place-items-center text-center text-sm text-muted-foreground">
-            <div>
-              <MessagesSquare className="mx-auto mb-2 h-8 w-8 opacity-40" />
-              Pick a chat to read it.
+          <div className="grid flex-1 place-items-center border-b-[6px] border-primary bg-muted/40 px-6 text-center">
+            <div className="max-w-sm">
+              <div className="mx-auto mb-4 grid h-16 w-16 place-items-center rounded-full bg-primary-soft text-primary"><MessagesSquare className="h-7 w-7" /></div>
+              <div className="text-[22px] font-light tracking-tight text-foreground">Cartrends Console</div>
+              <p className="mt-2 text-[13.5px] text-muted-foreground">Pick a chat on the left to read it as the customer sees it. Take a chat over to reply by hand; hand it back and the bot carries on.</p>
+              <p className="mt-4 text-[11.5px] text-faint">{live ? 'Live — the list refreshes every 3 seconds' : 'Paused — the list is not refreshing'}</p>
             </div>
           </div>
         )}
@@ -280,9 +302,9 @@ function Thread({ id, chat, live, onBack }) {
 
   return (
     <>
-      <div className="flex items-center gap-3 border-b px-4 py-3">
-        <Button variant="ghost" size="icon" className="lg:hidden" onClick={onBack}><ArrowLeft /></Button>
-        <div className={cn('grid h-9 w-9 place-items-center rounded-full text-xs font-semibold', role && role !== 'customer' ? 'bg-info-bg text-info' : 'bg-muted text-muted-foreground')}>{initials(name)}</div>
+      <div className="flex items-center gap-3 border-b bg-muted/60 px-4 py-2.5">
+        <Button variant="ghost" size="icon" className="rounded-full lg:hidden" onClick={onBack} aria-label="Back to chats"><ArrowLeft /></Button>
+        <div className={cn('grid h-10 w-10 shrink-0 place-items-center rounded-full text-xs font-semibold', group ? 'bg-primary-soft text-primary' : role && role !== 'customer' ? 'bg-info-bg text-info' : 'bg-background text-muted-foreground')}>{group ? <Users className="h-[18px] w-[18px]" /> : initials(name)}</div>
         <div className="min-w-0 flex-1">
           <div className="truncate font-medium">{name}</div>
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -303,13 +325,20 @@ function Thread({ id, chat, live, onBack }) {
         <div
           ref={box}
           onScroll={() => newBelow && nearBottom() && setNewBelow(0)}
-          className="absolute inset-0 overflow-y-auto scroll-thin bg-[radial-gradient(var(--border)_1px,transparent_1px)] [background-size:18px_18px] px-3 py-4 sm:px-6"
+          className="absolute inset-0 overflow-y-auto scroll-thin bg-wallpaper bg-[radial-gradient(rgb(0_0_0/0.045)_1px,transparent_1px)] [background-size:16px_16px] px-3 py-3 dark:bg-[radial-gradient(rgb(255_255_255/0.035)_1px,transparent_1px)] sm:px-[6%]"
         >
           {msgs === null ? (
             <div className="space-y-3">{[60, 40, 70, 30, 55].map((w, i) => <Skeleton key={i} className={cn('h-12 rounded-2xl', i % 2 ? 'ml-auto' : '')} style={{ width: w + '%' }} />)}</div>
           ) : msgs.length ? (
             <AnimatePresence initial={false}>
-              {msgs.map((m, i) => <Bubble key={msgKey(m, i)} m={m} />)}
+              {msgs.map((m, i) => {
+                const d = dayOf(m.at);
+                const sep = d && d !== dayOf(msgs[i - 1] && msgs[i - 1].at);
+                return [
+                  sep ? <DaySep key={'d' + d + i} at={m.at} /> : null,
+                  <Bubble key={msgKey(m, i)} m={m} tail={!!sep || !msgs[i - 1] || msgs[i - 1].dir !== m.dir || msgs[i - 1].dir === 'note'} />,
+                ];
+              })}
             </AnimatePresence>
           ) : (
             <div className="pt-10 text-center text-sm text-muted-foreground">No messages.</div>
@@ -608,11 +637,11 @@ function Habits({ phone }) {
   );
 }
 
-function Bubble({ m }) {
+function Bubble({ m, tail = true }) {
   if (m.dir === 'note')
     return (
       <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="my-3 text-center">
-        <span className="rounded-full bg-wait-bg px-3 py-1 text-[11px] text-wait">{m.text} · {when(m.at)}</span>
+        <span className="rounded-md bg-wait-bg px-3 py-1 text-[11.5px] text-wait shadow-[0_1px_0.5px_rgb(0_0_0/0.08)]">{m.text} · {clock(m.at)}</span>
       </motion.div>
     );
   const out = m.dir === 'out';
@@ -621,36 +650,70 @@ function Bubble({ m }) {
   return (
     <motion.div
       layout="position"
-      initial={{ opacity: 0, y: 8, scale: 0.98 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      transition={{ duration: 0.2 }}
-      className={cn('my-1.5 flex', out ? 'justify-end' : 'justify-start')}
+      initial={{ opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ type: 'spring', stiffness: 520, damping: 40 }}
+      className={cn('flex', out ? 'justify-end' : 'justify-start', tail ? 'mt-2.5' : 'mt-0.5')}
     >
       <div
         className={cn(
-          'max-w-[85%] rounded-2xl px-3.5 py-2 text-sm shadow-sm sm:max-w-[70%]',
-          out ? cn('rounded-br-md bg-bubble-out', m.sender === 'admin' && 'ring-1 ring-wait/60') : 'rounded-bl-md border bg-bubble-in',
+          'relative max-w-[85%] rounded-lg px-2.5 pb-1.5 pt-1.5 text-[14px] leading-[1.4] text-foreground shadow-[0_1px_0.5px_rgb(11_20_26/0.13)] sm:max-w-[65%]',
+          out ? cn('bg-bubble-out', tail && 'rounded-tr-none', m.sender === 'admin' && 'ring-1 ring-wait/60') : cn('bg-bubble-in', tail && 'rounded-tl-none'),
         )}
       >
+        {tail ? (
+          <svg viewBox="0 0 8 10" width="8" height="10" aria-hidden className={cn('absolute top-0', out ? '-right-2 text-bubble-out' : '-left-2 text-bubble-in')}>
+            <path d={out ? 'M0 0H7.2a.8.8 0 0 1 .56 1.37L0 10z' : 'M8 0H.8a.8.8 0 0 0-.56 1.37L8 10z'} fill="currentColor" />
+          </svg>
+        ) : null}
         {!out && m.group ? <GroupSender m={m} /> : null}
         {src && m.kind === 'photo' ? (
-          <a href={src} target="_blank" rel="noreferrer"><img src={src} loading="lazy" alt="" className="mb-1.5 max-h-72 rounded-lg" /></a>
+          <a href={src} target="_blank" rel="noreferrer" className="-mx-1 -mt-0.5 mb-1 block"><img src={src} loading="lazy" alt="Photo" className="max-h-72 rounded-md" /></a>
         ) : src && m.kind === 'voice' ? (
-          <audio controls preload="none" src={src} className="mb-1.5 w-60 max-w-full" />
+          <audio controls preload="none" src={src} className="mb-1 w-64 max-w-full" />
         ) : src && isVideo ? (
-          <video controls preload="none" src={src} className="mb-1.5 max-h-72 max-w-full rounded-lg" />
+          <video controls preload="none" src={src} className="-mx-1 mb-1 max-h-72 max-w-full rounded-md" />
         ) : src ? (
-          <a href={src} target="_blank" rel="noreferrer" className="mb-1.5 flex items-center gap-2 rounded-lg border bg-background/60 px-3 py-2 text-xs hover:bg-background"><FileText className="h-4 w-4" />Open the file</a>
+          <a href={src} target="_blank" rel="noreferrer" className="mb-1 flex items-center gap-2.5 rounded-md bg-black/[0.04] px-3 py-2.5 text-[13px] hover:bg-black/[0.07] dark:bg-white/[0.06]"><FileText className="h-5 w-5 text-primary" />Open the file</a>
         ) : ['photo', 'voice', 'file'].includes(m.kind) ? (
-          <div className="mb-1.5 rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground">File not saved — it came before all files were kept</div>
+          <div className="mb-1 rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">File not saved — it came before all files were kept</div>
         ) : null}
-        {m.text ? <div className="whitespace-pre-wrap break-words">{m.text}</div> : null}
-        <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-muted-foreground">
+        {m.text ? <span className="whitespace-pre-wrap break-words">{m.text}</span> : null}
+        {/* the time sits inside the last line, as on WhatsApp */}
+        <span className="float-right ml-3 mt-1.5 flex translate-y-0.5 items-center gap-1 text-[10.5px] leading-none text-muted-foreground">
           {m.kind === 'photo' ? <ImageIcon className="h-3 w-3" /> : m.kind === 'voice' ? <Mic className="h-3 w-3" /> : null}
-          {out ? (m.sender === 'admin' ? 'Admin' + (m.admin ? ' · ' + m.admin : '') : 'Bot') : 'They'} · {when(m.at)}
-        </div>
+          <span className={cn(out && m.sender === 'admin' && 'font-medium text-wait')}>{out ? (m.sender === 'admin' ? 'Admin' + (m.admin ? ' · ' + m.admin : '') : 'Bot') : m.group ? '' : 'They'}</span>
+          <span className="num" title={when(m.at)}>{clock(m.at)}</span>
+        </span>
       </div>
     </motion.div>
+  );
+}
+
+// "TODAY", "YESTERDAY", "TUESDAY", "12 NOV 2026" — between the days, as WhatsApp does.
+const dayOf = (iso) => (iso ? new Date(iso).toDateString() : '');
+const clock = (iso) => (iso ? new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : '');
+function dayName(iso) {
+  const d = new Date(iso);
+  const t = new Date();
+  const start = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const ago = Math.round((start(t) - start(d)) / 86400000);
+  if (ago === 0) return 'Today';
+  if (ago === 1) return 'Yesterday';
+  if (ago > 1 && ago < 7) return d.toLocaleDateString('en-IN', { weekday: 'long' });
+  return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+// The list's time: the clock today, "Yesterday", the weekday this week, else the date.
+function listTime(iso) {
+  if (!iso) return '';
+  const n = dayName(iso);
+  return n === 'Today' ? clock(iso) : n;
+}
+function DaySep({ at }) {
+  return (
+    <div className="sticky top-0 z-[1] my-3 flex justify-center">
+      <span className="rounded-md bg-background/95 px-3 py-1 text-[11.5px] font-medium uppercase tracking-[0.03em] text-muted-foreground shadow-[0_1px_0.5px_rgb(11_20_26/0.13)] dark:bg-card">{dayName(at)}</span>
+    </div>
   );
 }
 

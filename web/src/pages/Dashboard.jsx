@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, LayoutGroup, MotionConfig, motion, animate, useMotionValue, useTransform } from 'framer-motion';
 import {
-  Search, Download, ChevronRight, RefreshCw, AlertTriangle, KeyRound, Phone, Trash2, Plus, Loader2, X, Users, Pencil, Trophy, BarChart3, ArrowLeft, ArrowUpRight, Rows3,
+  Search, Download, ChevronRight, RefreshCw, AlertTriangle, KeyRound, Phone, Trash2, Plus, Loader2, X, Users, Pencil, Trophy, BarChart3, ArrowLeft, ArrowUpRight, Rows3, PieChart,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -190,7 +190,7 @@ export default function Dashboard({ mode = 'records', path = location.pathname, 
   const { key, data, state, error, busy, load, signIn } = useDashboard();
   const health = useHealth(key, state === 'ready');
   const seg = (path.match(/^\/dashboard\/records\/([^/?#]+)/) || [])[1];
-  const tab = mode === 'records' && seg && (TABS[seg] || ['poc', 'agents', 'board'].includes(seg)) ? seg : null;
+  const tab = mode === 'records' && seg && (TABS[seg] || ['ratio', 'poc', 'agents', 'board'].includes(seg)) ? seg : null;
   const nav = navigate || ((to) => { history.pushState(null, '', to); dispatchEvent(new PopStateEvent('popstate')); });
   const [filter, setFilter] = useState('all');
   const [view, setView] = useState(() => store.get('dashView', 'records'));
@@ -300,11 +300,12 @@ export default function Dashboard({ mode = 'records', path = location.pathname, 
               <SuperAdminLine on={data.superAdmin} signIn={signIn} />
               <div className="eyebrow mb-2 mt-5">Records</div>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5" role="list">
+                <RatioTile orders={data.orders || []} onOpen={() => go('ratio')} />
                 {tiles.filter((x) => !x.Icon).map((x) => <Tile key={x.k} {...x} onOpen={() => go(x.k)} />)}
               </div>
               <div className="eyebrow mb-2 mt-6">Tools</div>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5" role="list">
-                {tiles.filter((x) => x.Icon).map((x) => <Tile key={x.k} {...x} onOpen={() => go(x.k)} />)}
+                {tiles.filter((x) => x.Icon && x.k !== 'ratio').map((x) => <Tile key={x.k} {...x} onOpen={() => go(x.k)} />)}
               </div>
               <p className="mt-4 text-xs text-faint">Each record type keeps its own date range. Refreshes every minute without moving anything you are reading.</p>
             </motion.div>
@@ -356,7 +357,7 @@ export default function Dashboard({ mode = 'records', path = location.pathname, 
 
                   {!T ? (
                     <div className="p-3 sm:p-4">
-                      {tab === 'poc' ? <Poc dashKey={key} /> : tab === 'agents' ? <Agents dashKey={key} /> : <AgentBoard dashKey={key} />}
+                      {tab === 'ratio' ? <OrderStats orders={data.orders || []} /> : tab === 'poc' ? <Poc dashKey={key} /> : tab === 'agents' ? <Agents dashKey={key} /> : <AgentBoard dashKey={key} />}
                     </div>
                   ) : (
                     <>
@@ -576,6 +577,7 @@ export default function Dashboard({ mode = 'records', path = location.pathname, 
 const SPRING = { type: 'spring', stiffness: 420, damping: 40, mass: 0.9 };
 const DOT = { ok: 'bg-ok', wait: 'bg-wait', bad: 'bg-bad', info: 'bg-charcoal/50' };
 const TOOLS = [
+  ['ratio', PieChart, 'Customer vs agent', 'Placed orders: who placed each one'],
   ['poc', Phone, 'POC numbers', "Customers' other order numbers"],
   ['agents', Users, 'Sales agents', 'Who the bot treats as staff'],
   ['board', Trophy, 'Agent leaderboard', 'Orders and customers per agent'],
@@ -586,6 +588,84 @@ const short = (n) => {
   if (v >= 100000) return (v / 100000).toFixed(1) + ' L';
   return v.toLocaleString('en-IN');
 };
+// CUSTOMER VS AGENT (founder, 13 Nov: "no stats of customer and agent order ratio circle graph"): placed orders split by who
+// placed them — the customer on the bot, or an agent for them. Counted from the dashboard's own orders.
+const byCustomer = (o) => o.placedBy === 'customer';
+function splitOrders(orders, days) {
+  const since = days ? Date.now() - days * 86400000 : 0;
+  const rows = orders.filter((o) => o.status === 'placed' && (!since || Date.parse(o.at) >= since));
+  const sum = (list) => ({ n: list.length, amount: list.reduce((t, o) => t + (Number(o.amount) || 0), 0) });
+  const cust = sum(rows.filter(byCustomer));
+  const agent = sum(rows.filter((o) => !byCustomer(o)));
+  const all = cust.n + agent.n;
+  return { rows, cust, agent, all, pct: (n) => (all ? Math.round((n / all) * 100) : 0) };
+}
+const CUST_C = 'var(--primary)';
+const AGENT_C = 'var(--charcoal)';
+// A ring: customers in red, agents in charcoal; the customers' share in the middle.
+function Donut({ cust, agent, size = 96, stroke = 12, label = 'by customers' }) {
+  const all = cust + agent;
+  const r = (size - stroke) / 2;
+  const c = 2 * Math.PI * r;
+  const share = all ? cust / all : 0;
+  const gap = all && cust && agent ? 2 : 0;
+  return (
+    <div className="relative shrink-0" style={{ width: size, height: size }}>
+      <svg viewBox={`0 0 ${size} ${size}`} width={size} height={size} className="-rotate-90" role="img" aria-label={`${Math.round(share * 100)}% of placed orders by customers, ${100 - Math.round(share * 100)}% by agents`}>
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--muted)" strokeWidth={stroke} />
+        {all ? (
+          <>
+            {/* agents: the part of the ring after the customers' part */}
+            <motion.circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={AGENT_C} strokeOpacity="0.55" strokeWidth={stroke} strokeDashoffset={-(c * share + gap / 2)}
+              initial={{ strokeDasharray: `0 ${c}` }} animate={{ strokeDasharray: `${Math.max(0, c * (1 - share) - gap)} ${c}` }} transition={{ type: 'spring', stiffness: 140, damping: 26 }} />
+            <motion.circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={CUST_C} strokeWidth={stroke} strokeDashoffset={-gap / 2}
+              initial={{ strokeDasharray: `0 ${c}` }} animate={{ strokeDasharray: `${Math.max(0, c * share - gap)} ${c}` }} transition={{ type: 'spring', stiffness: 140, damping: 26 }} />
+          </>
+        ) : null}
+      </svg>
+      <div className="absolute inset-0 grid place-items-center text-center leading-none">
+        <div>
+          <div className="num font-semibold tracking-tight" style={{ fontSize: size * 0.22 }}>{all ? Math.round(share * 100) + '%' : '—'}</div>
+          <div className="mt-0.5 text-muted-foreground" style={{ fontSize: Math.max(9, size * 0.095) }}>{label}</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+function RatioLine({ color, label, v, pct }) {
+  return (
+    <div className="min-w-0">
+      <div className="flex items-center gap-1.5 text-[12px] text-muted-foreground"><span className="h-2 w-2 shrink-0 rounded-[2px]" style={{ background: color, opacity: color === AGENT_C ? 0.55 : 1 }} />{label}</div>
+      <div className="num mt-0.5 text-[20px] font-semibold leading-none tracking-tight">{v.n.toLocaleString('en-IN')}<span className="ml-1.5 text-[12px] font-normal text-muted-foreground">{pct}%</span></div>
+      <div className="num mt-0.5 truncate text-[11.5px] text-faint">₹{short(v.amount)}</div>
+    </div>
+  );
+}
+// The tile on the dashboard: the ring and the two numbers; a click grows it into the full split.
+function RatioTile({ orders, onOpen }) {
+  const x = useMemo(() => splitOrders(orders, 30), [orders]);
+  return (
+    <button type="button" role="listitem" onClick={onOpen} className="group relative col-span-2 min-h-[112px] min-w-0 rounded-lg p-4 text-left outline-none cursor-pointer focus-visible:ring-2 focus-visible:ring-ring">
+      <motion.span layoutId="tile-ratio" data-shape="tile-ratio" className="absolute inset-0 border bg-card transition-colors duration-200 group-hover:border-input" style={{ borderRadius: 8 }} transition={SPRING} />
+      <span className="absolute inset-x-0 top-0 h-[2px] origin-left scale-x-0 rounded-t-lg bg-primary transition-transform duration-200 group-hover:scale-x-100" aria-hidden />
+      <span className="relative flex h-full items-center gap-4">
+        <Donut cust={x.cust.n} agent={x.agent.n} size={84} stroke={11} label="customers" />
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="flex items-start justify-between gap-2">
+            <span className="truncate text-[13px] font-medium text-charcoal group-hover:text-foreground">Orders: customer vs agent</span>
+            <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-faint opacity-0 transition-all duration-200 group-hover:text-primary group-hover:opacity-100" />
+          </span>
+          <span className="text-[11.5px] text-faint">{x.all.toLocaleString('en-IN')} placed · last 30 days</span>
+          <span className="mt-2 grid grid-cols-2 gap-3">
+            <RatioLine color={CUST_C} label="By customers" v={x.cust} pct={x.pct(x.cust.n)} />
+            <RatioLine color={AGENT_C} label="By agents" v={x.agent} pct={x.pct(x.agent.n)} />
+          </span>
+        </span>
+      </span>
+    </button>
+  );
+}
+
 // The one line that says the most about a record type: [what it is, what needs a look].
 function metricOf(s, k) {
   if (!s) return [''];
@@ -1154,7 +1234,6 @@ function OrderStats({ orders }) {
   const [days, setDays] = useState(30);
   const since = days ? Date.now() - days * 86400000 : 0;
   const rows = orders.filter((o) => o.status === 'placed' && (!since || Date.parse(o.at) >= since));
-  const byCustomer = (o) => o.placedBy === 'customer';
   const who = (o) => String(o.placedBy || '').replace(/\s*\(agent\)\s*$/, '');
   const sum = (list) => ({ n: list.length, amount: list.reduce((t, o) => t + (Number(o.amount) || 0), 0) });
   const cust = sum(rows.filter(byCustomer));
@@ -1213,18 +1292,18 @@ function OrderStats({ orders }) {
         <div className="p-10 text-center text-sm text-muted-foreground">No placed orders in this period.</div>
       ) : (
         <div className="space-y-5 p-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {[['By customers', cust, 'bg-ok'], ['By agents', agent, 'bg-primary']].map(([title, v, dot]) => (
-              <div key={title} className="rounded-lg border p-4">
-                <div className="flex items-center gap-2 text-sm text-muted-foreground"><span className={cn('h-2.5 w-2.5 rounded-full', dot)} />{title}</div>
-                <div className="mt-1 text-3xl font-semibold tabular-nums">{v.n}<span className="ml-2 text-base font-normal text-muted-foreground">{pct(v.n)}%</span></div>
-                <div className="text-sm text-muted-foreground tabular-nums">{rs(Math.round(v.amount))}</div>
-              </div>
-            ))}
-          </div>
-          <div className="flex h-3 overflow-hidden rounded-full bg-muted" title={`Customers ${pct(cust.n)}% · Agents ${pct(agent.n)}%`}>
-            <div className="bg-ok" style={{ width: pct(cust.n) + '%' }} />
-            <div className="bg-primary" style={{ width: pct(agent.n) + '%' }} />
+          <div className="flex flex-col items-center gap-5 rounded-lg border p-4 sm:flex-row sm:gap-8 sm:p-5">
+            <Donut cust={cust.n} agent={agent.n} size={150} stroke={18} label="by customers" />
+            <div className="grid w-full flex-1 grid-cols-1 gap-3 sm:grid-cols-2">
+              {[['By customers', cust, CUST_C, 'placed by the customer on the bot'], ['By agents', agent, AGENT_C, 'placed by an agent for the customer']].map(([title, v, color, about]) => (
+                <div key={title} className="rounded-md bg-page/70 p-4">
+                  <div className="flex items-center gap-2 text-sm text-muted-foreground"><span className="h-2.5 w-2.5 rounded-[3px]" style={{ background: color, opacity: color === AGENT_C ? 0.55 : 1 }} />{title}</div>
+                  <div className="num mt-1 text-3xl font-semibold">{v.n}<span className="ml-2 text-base font-normal text-muted-foreground">{pct(v.n)}%</span></div>
+                  <div className="num text-sm text-muted-foreground">{rs(Math.round(v.amount))}</div>
+                  <div className="mt-1 text-xs text-faint">{about}</div>
+                </div>
+              ))}
+            </div>
           </div>
           <div>
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">

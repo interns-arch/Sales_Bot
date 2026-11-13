@@ -926,7 +926,8 @@ function start(bots) {
     if (group && !isSuper(req)) return res.status(403).json({ ok: false, error: 'Only the Super Admin controls AI takeover on a group', state: takeover().view(req.params.id) });
     const duration = String((req.body && req.body.duration) || '');
     if (group && on && !['24h', 'permanent'].includes(duration)) return res.status(400).json({ ok: false, error: 'choose 24 hours or permanent', state: takeover().view(req.params.id) });
-    const until = group && on ? (duration === '24h' ? Date.now() + 24 * 60 * 60 * 1000 : null) : undefined;
+    // A one-to-one chat may choose too (founder, 13 Nov: "it doesnot show perment takeoff fron ai option"); none chosen = permanent.
+    const until = on ? (duration === '24h' ? Date.now() + 24 * 60 * 60 * 1000 : duration === 'permanent' || group ? null : undefined) : undefined;
     try {
       const r = on ? takeover().set(req.params.id, true, { by, version: req.body.version, until }) : await takeover().handBack(bots.customer, req.params.id, { by, version: req.body.version });
       res.status(r.conflict ? 409 : r.ok ? 200 : 400).json(r);

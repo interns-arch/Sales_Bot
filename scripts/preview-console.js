@@ -7,6 +7,7 @@ for (const k of Object.keys(process.env)) if (/^(DEALER_PORTAL_|ODOO_|GEMINI|GOO
 process.env.DATA_DIR = process.env.PREVIEW_DATA || path.join(os.tmpdir(), 'autoflow-preview');
 process.env.SHARED_DIR = process.env.DATA_DIR;
 process.env.DASHBOARD_KEY = process.env.DASHBOARD_KEY_PREVIEW || 'preview';
+process.env.SUPER_ADMIN_KEY = process.env.SUPER_ADMIN_KEY_PREVIEW || 'preview-super';
 process.env.PORT = process.env.PREVIEW_PORT || '3099';
 process.env.DASHBOARD_PORT = '';
 require('dotenv').config = () => ({});

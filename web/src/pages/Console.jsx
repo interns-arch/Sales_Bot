@@ -313,7 +313,7 @@ function Thread({ id, chat, live, onBack }) {
             {role ? <Badge variant={roleVariant(role)} className="px-1.5 py-0 text-[10px]">{role}</Badge> : null}
           </div>
         </div>
-        {group ? <GroupTakeover id={id} tk={tk} onState={setTk} superAdmin={superAdmin} /> : <TakeoverToggle id={id} tk={tk} onState={setTk} />}
+        <AiControl id={id} tk={tk} onState={setTk} superAdmin={superAdmin} group={group} />
         <Button variant={habitsOpen ? 'secondary' : 'ghost'} size="sm" onClick={() => setHabitsOpen((v) => !v)} title="What this customer usually does, counted from their messages and orders">
           <Sparkles />Habits
         </Button>
@@ -437,44 +437,14 @@ const HANDOVER_SAYS = {
   failed: 'Back with the bot — but it could not answer the last message; please check the chat.',
   'already with the bot': 'Already with the bot.',
 };
-function TakeoverToggle({ id, tk, onState }) {
+// AI OFF IN THIS CHAT: for 24 hours or permanently (founder, 2 Nov for groups; 13 Nov for every chat: "it doesnot show perment
+// takeoff fron ai option"). Permanent stays until someone hands it back. A group's AI is the Super Admin's: an Admin sees
+// that, and can sign in as Super Admin right here.
+function AiControl({ id, tk, onState, superAdmin, group }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const on = Boolean(tk && tk.on);
-  const flip = async () => {
-    const by = askAdminName();
-    if (!by) return;
-    setBusy(true);
-    setMsg('');
-    try {
-      const r = await post('/api/chats/' + encodeURIComponent(id) + '/takeover', { on: !on, by, version: tk ? tk.version : 0 });
-      if (r.state) onState(r.state);
-      setMsg(on ? HANDOVER_SAYS[r.result] || 'Back with the bot.' : 'You have this chat — the bot is paused.');
-    } catch (e) {
-      setMsg(/409|conflict/i.test(e.message) ? 'Someone else changed it just now — refreshed.' : e.message);
-      api('/api/chats/' + encodeURIComponent(id) + '?limit=1').then((r) => r.takeover && onState(r.takeover)).catch(() => {});
-    } finally {
-      setBusy(false);
-      setTimeout(() => setMsg(''), 6000);
-    }
-  };
-  return (
-    <div className="flex items-center gap-2">
-      {msg ? <span className="hidden max-w-[260px] truncate text-xs text-muted-foreground md:inline" title={msg}>{msg}</span> : null}
-      <Button variant={on ? 'secondary' : 'outline'} size="sm" onClick={flip} disabled={busy || !tk} title={on ? 'Hand this chat back to the bot' : 'Take this chat over — the bot stops replying to it'}>
-        {busy ? <Loader2 className="animate-spin" /> : on ? <Bot /> : <Hand />}
-        {on ? 'Hand back to bot' : 'Take over'}
-      </Button>
-    </div>
-  );
-}
-// A GROUP IS THE SUPER ADMIN'S (founder, 2 Nov): AI off for 24 hours, or permanently
-// until handed back. A normal admin sees the state and no control.
-function GroupTakeover({ id, tk, onState, superAdmin }) {
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState('');
-  if (!superAdmin) return <span className="hidden text-xs text-muted-foreground md:inline" title="Sign in as Super Admin on the Dashboard to control AI in this group">AI control: Super Admin only</span>;
-  const on = Boolean(tk && tk.on);
+  const where = group ? 'in this group' : 'in this chat';
   const send = async (body, said) => {
     const by = askAdminName();
     if (!by) return;
@@ -492,8 +462,30 @@ function GroupTakeover({ id, tk, onState, superAdmin }) {
       setTimeout(() => setMsg(''), 6000);
     }
   };
+  const superSignIn = async () => {
+    const k = window.prompt('Super Admin key');
+    if (!k) return;
+    try {
+      // The server swaps this browser's role cookie when the key is the Super Admin's; the next refresh shows the controls.
+      const r = await fetch('/api/me', { credentials: 'same-origin', headers: { 'x-dashboard-key': k.trim() } });
+      const j = await r.json().catch(() => ({}));
+      setMsg(j.role === 'super' ? 'Signed in as Super Admin.' : 'That is not the Super Admin key.');
+      dispatchEvent(new Event('role-changed'));
+    } catch {
+      setMsg('Could not sign in just now.');
+    }
+    setTimeout(() => setMsg(''), 6000);
+  };
+  if (group && !superAdmin)
+    return (
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {msg ? <span className="max-w-[220px] truncate text-xs text-muted-foreground" title={msg}>{msg}</span> : null}
+        <span className="text-xs text-muted-foreground" title="Only the Super Admin turns the AI off in a group">AI control: Super Admin</span>
+        <Button variant="outline" size="sm" onClick={superSignIn} title="Sign in with the Super Admin key to turn the AI off in this group">Super Admin sign-in</Button>
+      </div>
+    );
   const forever = (said) => {
-    if (window.confirm('Turn the AI off in this group permanently? It stays off until the Super Admin hands it back.')) send({ on: true, duration: 'permanent' }, said);
+    if (window.confirm(`Turn the AI off ${where} permanently? It stays off until someone hands it back to the bot.`)) send({ on: true, duration: 'permanent' }, said);
   };
   const day = (said) => send({ on: true, duration: '24h' }, said);
   return (
@@ -501,19 +493,19 @@ function GroupTakeover({ id, tk, onState, superAdmin }) {
       {msg ? <span className="hidden max-w-[220px] truncate text-xs text-muted-foreground md:inline" title={msg}>{msg}</span> : null}
       {on ? (
         <>
-          <Button variant="outline" size="sm" disabled={busy || !tk} onClick={() => (tk.until ? forever('AI is off permanently in this group.') : day('AI is off for the next 24 hours.'))}>
+          <Button variant="outline" size="sm" disabled={busy || !tk} onClick={() => (tk.until ? forever(`AI is off permanently ${where}.`) : day(`AI is off for the next 24 hours ${where}.`))} title={tk.until ? 'Keep the AI off until someone hands it back' : 'Give it back to the bot by itself in 24 hours'}>
             {tk.until ? 'Make permanent' : 'Change to 24 hours'}
           </Button>
-          <Button variant="secondary" size="sm" disabled={busy || !tk} onClick={() => send({ on: false })}>
+          <Button variant="secondary" size="sm" disabled={busy || !tk} onClick={() => send({ on: false })} title="Hand this chat back to the bot">
             {busy ? <Loader2 className="animate-spin" /> : <Bot />}Hand back to bot
           </Button>
         </>
       ) : (
         <>
-          <Button variant="outline" size="sm" disabled={busy || !tk} onClick={() => day('AI is off for 24 hours in this group.')}>
+          <Button variant="outline" size="sm" disabled={busy || !tk} onClick={() => day(`AI is off for 24 hours ${where} — you reply.`)} title="The bot stops replying here for 24 hours, then takes it back by itself">
             {busy ? <Loader2 className="animate-spin" /> : <Hand />}AI off 24 hours
           </Button>
-          <Button variant="outline" size="sm" disabled={busy || !tk} onClick={() => forever('AI is off permanently in this group.')}>
+          <Button variant="outline" size="sm" disabled={busy || !tk} onClick={() => forever(`AI is off permanently ${where} — you reply.`)} title="The bot stops replying here until someone hands it back">
             <Hand />AI off permanently
           </Button>
         </>
@@ -529,7 +521,7 @@ function TakeoverBar({ tk }) {
       <div className="flex flex-wrap items-center gap-2 border-b bg-wait-bg px-4 py-2 text-xs text-wait">
         <UserRound className="h-3.5 w-3.5" />
         <span className="font-semibold">Human Takeover Active — AI Paused</span>
-        <span>· {tk.by || 'admin'} since {when(tk.since || tk.at)}{tk.group ? (tk.until ? ` · back to the bot ${when(tk.until)}` : ' · permanent, until handed back') : ' — you reply to this customer'}</span>
+        <span>· {tk.by || 'admin'} since {when(tk.since || tk.at)}{tk.until ? ` · back to the bot ${when(tk.until)}` : ' · permanent, until handed back'}{tk.group ? '' : ' — you reply to this customer'}</span>
         {pending ? <span className="ml-auto rounded-full bg-background/70 px-2 py-0.5 text-[10px] font-semibold">{pending} unanswered</span> : null}
       </div>
     );

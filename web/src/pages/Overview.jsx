@@ -280,7 +280,7 @@ export default function Overview({ data, health, onPick, at, busy, onRefresh, do
   const moneyShort = (v) => '₹' + short(v);
 
   return (
-    <div className="mx-auto flex max-w-[1440px] flex-col gap-4 px-4 pb-8 pt-5 sm:px-8 lg:h-[calc(100dvh-3.5rem-1px)] lg:overflow-hidden lg:pb-5">
+    <div className="mx-auto flex max-w-[1440px] flex-col gap-4 px-4 pb-8 pt-5 sm:px-8 lg:min-h-[calc(100dvh-3.5rem-1px)] lg:pb-5">
       {/* HEADER — the page, the period, the refresh. */}
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="min-w-0">
@@ -325,8 +325,8 @@ export default function Overview({ data, health, onPick, at, busy, onRefresh, do
       </section>
 
       {/* THE TREND, AND BESIDE IT WHAT IS WAITING AND WHERE ORDERS ENDED */}
-      <section className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-4">
-        <div className={cn(PANEL, 'flex min-h-0 min-w-0 flex-col px-4 pb-2 pt-3.5 sm:px-5')}>
+      <section className="grid flex-1 grid-cols-1 gap-3 lg:min-h-[380px] lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-4">
+        <div className={cn(PANEL, 'flex min-h-[300px] min-w-0 flex-col px-4 pb-2 pt-3.5 sm:px-5')}>
           <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
             <h2 className="text-[14px] font-semibold tracking-tight">Orders placed, day by day</h2>
             <div className="flex items-center gap-4 text-xs text-muted-foreground">
@@ -349,7 +349,7 @@ export default function Overview({ data, health, onPick, at, busy, onRefresh, do
               <Waiting label="Discounts · credit notes" value={now.discounts + now.creditNotes} foot={`${now.discounts} discounts · ${now.creditNotes} CN`} onClick={() => onPick(now.discounts || !now.creditNotes ? 'discounts' : 'creditNotes')} />
             </div>
           </div>
-          <div className={cn(PANEL, 'min-h-0 flex-1 overflow-hidden px-4 py-3')}>
+          <div className={cn(PANEL, 'flex-1 px-4 py-3')}>
             <div className="mb-2.5 flex items-baseline justify-between gap-2">
               <h2 className="text-[14px] font-semibold tracking-tight">Where orders ended</h2>
               <span className="num text-[11.5px] text-faint">{view.allInPeriod.length} started</span>

@@ -291,23 +291,41 @@ function photoLine(ocr) {
 // A SHORT REPLY TO "WHICH CUSTOMER?": A NAME, OR ASKING BACK? (founder, 3 Nov, Future Force:
 // Nirmal's "Q" means "kyu", and it was searched as a name: "here Q means why so bot
 // understand this".) Read by the model, with what the words were taught to mean (core/learning).
-// -> 'customer' | 'asking' | 'other'. No model: only what is long enough to be a name.
-async function readAnswer(text, h) {
+// -> 'customer' | 'asking' | 'self' | 'other'. No model: only what is long enough to be a name.
+// THEIR OWN NAME IS NO CUSTOMER (founder, 13 Nov, "Fix all"; live, Future Force, PAY-MWR8: asked "kya ye Nitya
+// Automobile ka hai?", Nirmal wrote "Nirmal / Agent" — himself — and the payment went to an account named Nirmal).
+// Read whatever its length, with the agent's own name and what was asked: an order or other talk is 'other'.
+async function readAnswer(text, h, { agentName = null } = {}) {
   const said = String(text || '').trim();
   const fallback = said.replace(/\s/g, '').length < 3 ? 'other' : 'customer';
   const ai = require('./ai');
   if (!ai.modelAvailable() && !ai._stubbed()) return fallback;
   try {
     const r = await ai._model(
-      'A car-parts shop\'s bot asked a sales agent in a WhatsApp group which customer a payment belongs to. The agent replied. Return ONLY JSON {"kind":"customer"|"asking"|"other"}. customer: the reply names a customer or gives their number. asking: the agent is asking back, why they are being asked or what this is ("kyu", "why", "?"). other: anything else, such as talk to someone else. Agents write Hinglish and short forms; "learned" says what some of their words mean.',
-      JSON.stringify({ reply: said.slice(0, 200), learned: require('./learning').wordsIn(said), botAsked: confirmText(h && h.ocr, (h && h.options) || []).slice(0, 300) }),
+      'A car-parts shop\'s bot asked a sales agent in a WhatsApp group which customer a payment belongs to. The agent replied. Return ONLY JSON {"kind":"customer"|"asking"|"self"|"other"}. customer: the reply tells which customer THIS PAYMENT is for — a yes/no to the name asked, a number from the list, or a customer\'s name or phone. asking: the agent is asking back, why they are being asked or what this is ("kyu", "why", "?"). self: the reply is the agent\'s own name or role (e.g. "<their name> agent", "main hoon", "agent") — that is who sent it, not the customer. other: anything else — an order or a parts list, a remark about another customer\'s order, talk to someone else. When unsure between customer and other, say other. Agents write Hinglish and short forms; "learned" says what some of their words mean.',
+      JSON.stringify({ reply: said.slice(0, 400), agentName: agentName || null, learned: require('./learning').wordsIn(said), botAsked: confirmText(h && h.ocr, (h && h.options) || []).slice(0, 300) }),
       { timeoutMs: 8000 },
     );
-    if (r && ['customer', 'asking', 'other'].includes(r.kind)) return r.kind;
+    if (r && ['customer', 'asking', 'self', 'other'].includes(r.kind)) return r.kind;
   } catch (_) {
     /* below */
   }
   return fallback;
+}
+
+// THE SAME CHEQUE OR UPI REF TWICE (founder, 13 Nov; live, Sales Order: Roshan's cheque 35055741 for Rs 6,00,000 was
+// photographed twice in one batch and went to accounts twice, PAY-A4P0 and PAY-QJSP). The photo bytes differ, the
+// payment does not: the same number and amount within 30 days, not rejected, is the payment already sent.
+function sentBefore(ocr) {
+  if (!ocr || !ocr.number || ocr.amount == null || ocr.kind === 'cash') return null;
+  const norm = (x) => String(x).replace(/\s+/g, '').toLowerCase();
+  for (const r of require('./payments').requests.values()) {
+    const o = r && r.ocr;
+    if (!o || !o.number || norm(o.number) !== norm(ocr.number) || Number(o.amount) !== Number(ocr.amount)) continue;
+    if (r.decided && !r.decided.yes) continue;
+    return r;
+  }
+  return null;
 }
 
 // Why they were asked, and the question again.
@@ -330,4 +348,4 @@ const sentText = (customer, info, ocr, reqId) =>
     .join('\n');
 const receivedText = () => '✅ Payment ka screenshot mil gaya. Accounts team check karke confirm kar degi — shukriya!';
 
-module.exports = { readAnswer, whyText, sameName, isYesReaction, closeNames, searchWord, mentionsCash, readCashNote, loadSaved, askedIn, allAsked, askedFor, swipedTo, openOf, pickOption, questionFor, askText, persist, keyOf, matchForAgent, confirmText, timing, customerOfAgent, get, hold, drop, firstTime, forget, isAnswer, askText, sentText, receivedText, photoLine, YES, NO, CANCEL, ANSWER_MS };
+module.exports = { sentBefore, readAnswer, whyText, sameName, isYesReaction, closeNames, searchWord, mentionsCash, readCashNote, loadSaved, askedIn, allAsked, askedFor, swipedTo, openOf, pickOption, questionFor, askText, persist, keyOf, matchForAgent, confirmText, timing, customerOfAgent, get, hold, drop, firstTime, forget, isAnswer, askText, sentText, receivedText, photoLine, YES, NO, CANCEL, ANSWER_MS };

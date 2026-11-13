@@ -154,7 +154,19 @@ const takenOver = (to) => require('../core/takeover').blocks(`wag-${to}@whapi`);
 // posted. A short line may repeat, and a person writing by hand is never stopped.
 const SAME_MS = 2 * 60 * 1000;
 const SAME_MIN_CHARS = 15;
-const lastPosted = new Map(); // group -> { body, at, id }
+const lastPosted = new Map(); // group -> [{ body, at, id }], newest last
+const sameWords = (x) => String(x || '').replace(/^\s*(?:ORD|INQ|REQ)-[\w-]+\s*:\s*/i, '').replace(/\s+/g, ' ').trim().toLowerCase();
+function sameRecent(to, body) {
+  const now = Date.now();
+  const list = (lastPosted.get(to) || []).filter((p) => now - p.at < SAME_MS);
+  const key = sameWords(body);
+  return list.find((p) => sameWords(p.body) === key) || null;
+}
+function notePosted(to, rec) {
+  const list = (lastPosted.get(to) || []).filter((p) => Date.now() - p.at < SAME_MS);
+  list.push(rec);
+  lastPosted.set(to, list.slice(-6));
+}
 
 // `mentions`: numbers tagged in the text as "@<number>" (WhatsApp shows each reader their own name for it).
 async function postToGroup(text, { group, mentions } = {}) {
@@ -166,9 +178,12 @@ async function postToGroup(text, { group, mentions } = {}) {
     store.log('whapi', `not posted — group ${to} is taken over by a person`);
     return null;
   }
-  const said = lastPosted.get(to);
+  // NOT TWICE, EVEN WITH ANOTHER POST BETWEEN (founder, 13 Nov, "Fix all"; live, Bansal Auto Parts 15:13: the shocker
+  // card, the radiator card, then the shocker card again; Sales Order 12:24: "ORD-1804: Company ko loss…" and the same
+  // words without the order number). The last few posts are compared, an order number in front left out.
+  const said = sameRecent(to, body);
   const byHand = Boolean(require('../core/takeover').adminName());
-  if (!byHand && said && body.length >= SAME_MIN_CHARS && said.body === body && Date.now() - said.at < SAME_MS) {
+  if (!byHand && said && body.length >= SAME_MIN_CHARS) {
     store.log('whapi', `not posted again — the same words went to group ${to} moments ago: ${body.split('\n')[0].slice(0, 60)}`);
     return said.id;
   }
@@ -187,7 +202,7 @@ async function postToGroup(text, { group, mentions } = {}) {
     }
     store.log('whapi', `posted to group ${to}: ${body.split('\n')[0].slice(0, 80)}`);
     const id = (data.message && data.message.id) || 'wag-' + Date.now();
-    lastPosted.set(to, { body, at: Date.now(), id });
+    notePosted(to, { body, at: Date.now(), id });
     return id;
   } catch (e) {
     store.log('whapi', 'group post failed: ' + String((e && e.message) || e).slice(0, 120));

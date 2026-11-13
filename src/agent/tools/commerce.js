@@ -215,7 +215,10 @@ const checkStockAndPrice = tool(
         ? t(`Not available right now, sir. It can be ordered in advance — about ${days} days. Shall I book it? (yes / no)`, `Abhi available nahi hai sir. Advance order ho sakta hai — lagbhag ${days} din mein aa jayega. Book kar dun? (haan / nahi)`)
         : t('Not available right now, sir.', 'Abhi available nahi hai sir.');
       // The number they asked for, named (founder, 5 Nov).
-      const namedNo = shown.filter(typedIt).map((l) => `*${l.partNo || l.item}* – Not Available`);
+      // Typed another way ("71711 M 55T00"), or found under a longer number: still named (founder, 13 Nov; live, Bansal
+      // Auto Parts got only "Abhi available nahi hai sir" for two parts).
+      const nameOf = (l) => String(l.partName || l.name || '').split('|')[0].trim().slice(0, 40);
+      const namedNo = (shown.filter(typedIt).length ? shown.filter(typedIt) : shown.slice(0, 6)).map((l) => `*${l.partNo || l.item}*${nameOf(l) ? ' — ' + nameOf(l) : ''} – Not Available`);
       if (namedNo.length) showText = namedNo.join('\n') + '\n' + showText;
       extra = { ...(asks ? { advanceAsked: true } : {}), noneThere: true, noneNote: 'Send "show" as the whole reply: add nothing, list no part numbers or options, and do not offer to look further. Their yes or no to a booking is handled by itself.' };
     } else if (insteadOf.length) {

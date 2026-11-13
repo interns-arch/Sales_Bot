@@ -284,7 +284,9 @@ async function handleMedia(bot, m, reply, t) {
     const fromStaff = require('../core/staffDirectory').whoIsSync(m.from).staff || require('../core/salesOrder').isSalesPerson(m.from);
     // In a customer's group it is for the customer: a ledger, a bill (founder's report, 3 Nov,
     // Anil Trading and Car Shoppe: the group read "isse kya karna hai?").
-    if (fromStaff && staffToCustomerGroup(m)) {
+    // In ANY group our own SO or bill from staff is for the people there (founder, 13 Nov; live, Sales Order: Ronak's
+    // forwarded "Draft SO - Prakash Car Decor" got "isme koi naya order nahi hai — isse kya karna hai?").
+    if (fromStaff && (staffToCustomerGroup(m) || m.whapiGroup || m.isGroup)) {
       store.log(bot.key, `${m.chatId}: pdf "${m.fileName || 'file'}" from staff ${m.from}, no order in it — for the customer, no reply`);
       return true;
     }

@@ -311,7 +311,10 @@ const myAccount = tool(
 // out of the answer, and what they wrote beside each part was refused as invented). The same
 // rule as the sales team (agent/tools/staffOrders listFirst): handed back once, then started
 // from the message itself. null: not such a list, carry on.
-const LONG_LIST_LINES = 10;
+// THREE LINES MAKE A LIST (founder, 13 Nov, "Fix all"; live, Bansal Auto Parts: Roshan's 5 lines were answered one at
+// a time, and 57611M56R00 ×4 and "front shoker 66T" were never searched; Sandeep's 3 lines lost 57611M71P00 ×4). As for
+// the sales team: every line gets its answer on the Complete list.
+const LONG_LIST_LINES = 3;
 // A PHOTO OF A PART LIST (founder, 12 Nov; live, Orix 🤝 Cartrends, 11 Nov: two photos of 14 and 15 Mahindra numbers,
 // each searched, and only the 2 found were answered; "baki numbers hamare stock mein nahi mil rahe" for the rest,
 // and nobody was asked for them). Three lines read from it make it a list: every line gets its answer, and what we

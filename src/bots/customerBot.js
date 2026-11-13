@@ -8480,9 +8480,14 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
           if (read.length) m._photoLines = read;
           return false;
         }
-        if (!read.length) {
+        // ONLY A PARTS PHOTO IS SEARCHED (founder, 13 Nov, "Fix all"; live: an Amazon return label became a question about a
+        // Hyundai heater, and numbers on an oil price photo became "Portal pe nahi mila: 5130, 4035, 120750"). Our staff's
+        // invoices, labels, challans and price lists are for the people in the group.
+        const notParts = ['invoice', 'gatepass', 'challan', 'label', 'catalog', 'shop', 'card'].includes(String(read.docType || ''));
+        if (!read.length || notParts) {
           // Called by name ("bot ye kya hai?"): answered as usual.
           if (gc.addressedToBot(m.body)) return false;
+          if (notParts) store.log(this.key, `${m.chatId}: photo from ${m.from} is a ${read.docType}, not a parts request — no reply`);
           store.log(this.key, `${m.chatId}: photo from ${m.from} — not a payment and no part on it — no reply`);
           conversation.record(m.chatId, 'admin', String(m.body || '[photo]'), m.profileName || m.from);
           return true;
@@ -8595,8 +8600,17 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     // it was searched as a name, and five customers with a Q in theirs were offered). Asking
     // back: told why, asked again, and the wait starts over. Anything else: what they were
     // asked stands.
-    const kind = text.split(/\s+/).length <= 2 ? await gp.readAnswer(text, h) : 'customer';
+    // Asked about it already: the reply is read whatever its length (an order list or the agent's own name is no answer).
+    const kind = h.options !== undefined || text.split(/\s+/).length <= 2 ? await gp.readAnswer(text, h, { agentName: staff ? this.chequeWho(m.from) : null }) : 'customer';
     if (kind === 'other') return false;
+    if (kind === 'self') {
+      heard();
+      m._paymentHandled = true;
+      h.askedAt = Date.now();
+      gp.persist();
+      await say(`Ye aapka apna naam hai 🙂 — payment kis *customer* ki hai?\n\n${gp.questionFor(h)}`, h.photoId);
+      return true;
+    }
     if (kind === 'asking') {
       heard();
       m._paymentHandled = true;
@@ -8936,6 +8950,12 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       }
     } else if (words !== null) c = { name: 'Customer not named', accountId: null, phone: null, found: false, unnamed: true };
     const said = [rec.caption, words, rec.words].filter((x, i, all) => x && all.indexOf(x) === i).join(' — ');
+    // The same cheque / UPI ref and amount already went to accounts: not a second payment (core/groupPayment sentBefore).
+    const twice = !rec.cash ? gp.sentBefore(rec.ocr) : null;
+    if (twice) {
+      store.log(this.key, `${m.chatId}: ${gp.photoLine(rec.ocr)} is ${twice.id} already — not sent again`);
+      return say(`ℹ️ Ye payment (${gp.photoLine(rec.ocr)}) pehle hi collection group ko gayi hui hai — ${twice.id}. Dobara nahi bheji.`);
+    }
     const info = c.accountId ? await this.groupPaymentInfo(c) : null;
     const toAccounts = rec.cash
       ? this.sendCashToAccounts({ ...m, from: rec.from }, { name: c.name, buyerId: c.accountId }, { caption: rec.caption, ocr: rec.ocr, by: `agent ${agentName} (+${store.normPhone(rec.from)})`, agentName, customerPhone: c.phone || null, alike, connectAgent: !c.accountId, photoId: rec.photoId || null })
@@ -11428,6 +11448,23 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     const qtyOf = (r) => (notFound.find((l) => (l.requested || l.partNo || l.item) === r.asked) || {}).qty || 1;
     const choosable = [...listChoices, ...nfRows.filter((r) => nearOf(r).length).map((r) => ({ asked: r.asked, qty: qtyOf(r), top: nearOf(r), near: true }))];
     const unsure = nfRows.filter((r) => !nearOf(r).length).map((r) => ({ asked: r.asked, qty: qtyOf(r), options: [], reason: 'NOT_IN_CATALOGUE' }));
+    // OPTIONS FOR THE CAR THEY NAMED (founder, 13 Nov, "Fix all"; live, Sales Order: "ARM REST FRONX" was offered
+    // Scorpio and Hyundai arm rests). A choice for another car or maker, or the other side, is not offered; a line left
+    // with none goes to Prateek Sir like any line we could not find.
+    {
+      const partSearch = require('../core/convo/partSearch');
+      for (let i = choosable.length - 1; i >= 0; i--) {
+        const x = choosable[i];
+        const fits = (x.top || []).filter((o) => !partSearch.conflictsWithAsk(x.asked, o));
+        if (fits.length === (x.top || []).length) continue;
+        store.log(this.key, `"${String(x.asked).slice(0, 40)}": ${(x.top || []).length - fits.length} option(s) for another car, maker or side left out`);
+        if (fits.length) choosable[i] = { ...x, top: fits };
+        else {
+          choosable.splice(i, 1);
+          unsure.push({ asked: x.asked, qty: x.qty || 1, options: [], reason: 'NOT_IN_CATALOGUE' });
+        }
+      }
+    }
     if (choosable.length) {
       const held = salesOrder.isSalesPerson(m.from) && !salesOrder.activeCustomer(m.chatId) && !(config.inquiryOnlyNumbers || []).includes(store.normPhone(m.from));
       const mode = this.inquiryOnly(m.from, m.chatId) ? (held ? 'held' : 'inquiry') : 'draft';

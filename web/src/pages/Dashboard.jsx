@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, LayoutGroup, motion, animate, useMotionValue, useTransform } from 'framer-motion';
+import { AnimatePresence, LayoutGroup, MotionConfig, motion, animate, useMotionValue, useTransform } from 'framer-motion';
 import {
   Search, Download, ChevronRight, RefreshCw, AlertTriangle, KeyRound, Phone, Trash2, Plus, Loader2, X, Users, Pencil, Trophy, BarChart3, ArrowLeft, ArrowUpRight, Rows3,
 } from 'lucide-react';
@@ -217,7 +217,8 @@ export default function Dashboard({ mode = 'records', path = location.pathname, 
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
   }, [tab]);
-  const go = (k, replace) => { nav('/dashboard/records/' + k, replace); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+  // The page jumps to the top before the tile grows (a smooth scroll during the grow would move what it measures).
+  const go = (k, replace) => { if (window.scrollY > 120) window.scrollTo({ top: 0 }); nav('/dashboard/records/' + k, replace); };
   const back = () => nav('/dashboard/records');
   useEffect(() => setShown(PAGE), [tab, filter, search]);
 
@@ -273,7 +274,8 @@ export default function Dashboard({ mode = 'records', path = location.pathname, 
   const TOOL = TOOLS.find(([k]) => k === tab);
 
   return (
-    <LayoutGroup>
+    <MotionConfig reducedMotion="user">
+    <LayoutGroup id="records">
       <div className="mx-auto max-w-[1440px] px-4 pb-16 pt-5 sm:px-8">
         <AnimatePresence mode="popLayout" initial={false}>
           {!tab ? (
@@ -321,10 +323,11 @@ export default function Dashboard({ mode = 'records', path = location.pathname, 
                 )))}
               </nav>
 
-              <div className="relative min-w-0">
-                {/* The tile grows into this panel: the same shape carries over, then the content fades in. */}
-                <motion.div layoutId={'tile-' + tab} className="absolute inset-0 rounded-lg border bg-card" transition={SPRING} />
-                <motion.div className="relative" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.2, delay: 0.08 }}>
+              <div key={tab} className="relative min-w-0">
+                {/* THE TILE GROWS INTO THIS PANEL (founder, 13 Nov): the same layoutId as the clicked tile, so Framer Motion
+                    carries its size, place and corners over; the records fade in once it has room. Back runs it in reverse. */}
+                <motion.div layoutId={'tile-' + tab} data-shape={'tile-' + tab} className="absolute inset-0 border bg-card" style={{ borderRadius: 10 }} transition={SPRING} />
+                <motion.div className="relative" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.08 } }} transition={{ duration: 0.22, delay: 0.12 }}>
                   {/* workspace header */}
                   <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3.5 sm:px-5">
                     <div className="flex min-w-0 items-center gap-3">
@@ -565,6 +568,7 @@ export default function Dashboard({ mode = 'records', path = location.pathname, 
         </AnimatePresence>
       </div>
     </LayoutGroup>
+    </MotionConfig>
   );
 }
 
@@ -608,7 +612,7 @@ function Tile({ k, label, count, metric, range, Icon, onOpen }) {
   const [line, alertLine] = metric || [];
   return (
     <button type="button" role="listitem" onClick={onOpen} className={cn('group relative min-w-0 rounded-lg p-4', count == null ? 'min-h-[88px]' : 'min-h-[112px]', 'text-left outline-none cursor-pointer focus-visible:ring-2 focus-visible:ring-ring')}>
-      <motion.span layoutId={'tile-' + k} className="absolute inset-0 rounded-lg border bg-card transition-colors duration-200 group-hover:border-input" transition={SPRING} />
+      <motion.span layoutId={'tile-' + k} data-shape={'tile-' + k} className="absolute inset-0 border bg-card transition-colors duration-200 group-hover:border-input" style={{ borderRadius: 8 }} transition={SPRING} />
       <span className="absolute inset-x-0 top-0 h-[2px] origin-left scale-x-0 rounded-t-lg bg-primary transition-transform duration-200 group-hover:scale-x-100" aria-hidden />
       <span className="relative flex h-full flex-col">
         <span className="flex items-start justify-between gap-2">
@@ -634,7 +638,7 @@ function Tile({ k, label, count, metric, range, Icon, onOpen }) {
 function StripItem({ k, label, count, Icon, onOpen }) {
   return (
     <button type="button" onClick={onOpen} className="group relative flex shrink-0 items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-[13px] outline-none cursor-pointer focus-visible:ring-2 focus-visible:ring-ring lg:w-full">
-      <motion.span layoutId={'tile-' + k} className="absolute inset-0 rounded-md border bg-card transition-colors duration-150 group-hover:border-input" transition={SPRING} />
+      <motion.span layoutId={'tile-' + k} data-shape={'tile-' + k} className="absolute inset-0 border bg-card transition-colors duration-150 group-hover:border-input" style={{ borderRadius: 6 }} transition={SPRING} />
       <span className="relative flex min-w-0 items-center gap-2 text-charcoal group-hover:text-foreground">
         {Icon ? <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" /> : null}
         <span className="truncate whitespace-nowrap">{label}</span>

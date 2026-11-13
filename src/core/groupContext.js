@@ -101,4 +101,4 @@ function wrap(lines) {
   );
 }
 
-module.exports = { block, longBlock, recentLines, isGroupChat, _longLines: longLines };
+module.exports = { block, longBlock, recentLines, isGroupChat, _longLines: longLines, whoWrote };

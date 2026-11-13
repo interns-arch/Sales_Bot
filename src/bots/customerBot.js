@@ -584,6 +584,8 @@ class CustomerBot {
     require('../core/cartNudge').start(this);
     // What waited for our person, once they go quiet (core/convo/live: only when switched on).
     require('../core/convo/live').start(this);
+    // A group's long memory and how people talk in it (core/groupMemory; GROUP_MEMORY).
+    require('../core/groupMemory').start();
     // A chat taken over for 24 hours goes back to the bot by itself (core/takeover).
     require('../core/takeover').start(this);
     // Orders punched and then cancelled on the portal: marked, and the

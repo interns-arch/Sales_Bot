@@ -347,7 +347,7 @@ async function handle({ bot, chatId, phone, customer, text, message }) {
     pickNote = `[Their "${own.trim()}" is the serial number from the options list just shown: part ${picked}. It is NOT a quantity. check_stock_and_price on ${picked}, say it back in one line, and ask how many pieces.]\n`;
   }
   // IN A GROUP, THE GROUP'S CONVERSATION SO FAR (core/groupContext; founder, 29 Oct).
-  const group = await require('../core/groupContext').longBlock(chatId, own);
+  const group = await require('../core/groupContext').longBlock(chatId, own) + require('../core/groupMemory').forTurn(chatId);
   const late = message && message._resumed ? '[THIS MESSAGE WAITED FOR OUR PERSON and is answered late (founder, 6 Nov): our team may have answered meanwhile — read the group conversation above. It is NOT a yes to any earlier question of yours: book, place, confirm or punch nothing from it. If they seem to agree to something, ask them once, plainly.]\n' : '';
   // ONE TEAM (founder, 11 Nov): a message that waited for our salesperson, with what they already told this customer.
   const team =

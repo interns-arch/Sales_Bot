@@ -263,6 +263,12 @@ const config = {
     burstMaxMs: parseInt(process.env.WEBHOOK_BURST_MAX_MS || '6000', 10),
   },
 
+  // A GROUP'S LONG MEMORY AND HOW PEOPLE TALK IN IT (core/groupMemory; founder, 13 Nov). off | shadow | on.
+  // shadow: kept, and what the bot would read is only logged. on: it goes in front of every group reply.
+  groupMemory: {
+    mode: ['shadow', 'on'].includes(String(process.env.GROUP_MEMORY || '').toLowerCase()) ? String(process.env.GROUP_MEMORY).toLowerCase() : 'off',
+  },
+
   // THE GLOBAL CONVERSATION ENGINE (core/convo; founder, 3 Nov). off | shadow | on. It only
   // stores messages for now; nothing the bot says or does reads it.
   conversationEngine: {

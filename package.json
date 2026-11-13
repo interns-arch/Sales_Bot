@@ -89,7 +89,8 @@
     "test:asked-brand": "node scripts/test-asked-brand.js",
     "test:loss-cancelled": "node scripts/test-loss-cancelled.js",
     "test:confirm-patience": "node scripts/test-confirm-patience.js",
-    "test:team-quiet": "node scripts/test-team-quiet.js"
+    "test:team-quiet": "node scripts/test-team-quiet.js",
+    "test:group-memory": "node scripts/test-group-memory.js"
   },
   "dependencies": {
     "@langchain/core": "^1.2.12",

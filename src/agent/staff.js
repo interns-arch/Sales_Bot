@@ -588,7 +588,7 @@ async function handleTurn(bot, m) {
   };
   const said = require('./incoming').envelope(m, { text: String(m.body || '').trim(), quoted });
   // IN A GROUP, THE GROUP'S CONVERSATION SO FAR (core/groupContext; founder, 29 Oct).
-  const group = await require('../core/groupContext').longBlock(m.chatId, String(m.body || ''));
+  const group = await require('../core/groupContext').longBlock(m.chatId, String(m.body || '')) + require('../core/groupMemory').forTurn(m.chatId);
   const late = m._resumed ? '[THIS MESSAGE WAITED FOR OUR PERSON and is answered late (founder, 6 Nov): our team may have answered meanwhile — read the group conversation above. It is NOT a yes to any earlier question of yours: book, place, confirm or punch nothing from it. If they seem to agree to something, ask them once, plainly.]\n' : '';
   const content = (note ? note + '\n' : '') + group + late + freshNote + learned + sinceLastTurn(m) + said;
   let out;

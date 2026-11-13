@@ -2944,6 +2944,17 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
           store.save();
           return asked;
         }
+        // THE PUNCH CHECK (founder, 13 Nov; core/punchCheck): their words to the draft read again, on their own.
+        if (!cartDraft.agreed(order)) {
+          const pc = await require('../core/punchCheck').check({ message: m, order, customerName: (onCustomer && onCustomer.name) || (order.portalCustomer && order.portalCustomer.name), chatId: m.chatId });
+          if (!pc.go)
+            return reply(
+              t(
+                'Nothing is placed yet. If the draft above is right, just say "yes"; otherwise tell me what to change.',
+                'Abhi order punch nahi kiya. Upar wala draft sahi hai to "haan" likhiye, warna bataiye kya badalna hai.',
+              ),
+            );
+        }
         cartDraft.agree(order);
         try {
           const result = await orders.confirm(order);

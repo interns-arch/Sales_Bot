@@ -815,6 +815,12 @@ const placeOrder = tool(
         note: 'NOTHING is punched yet — this is only the draft. Send formSays exactly. Their "haan" → place_order answer "yes" (punches and confirms); "nahi" → place_order answer "no"; "cancel" → answer "cancel".',
       });
     }
+    // THE PUNCH CHECK (founder, 13 Nov; core/punchCheck): a second reading of what they actually wrote to the draft.
+    // Only a clear go-ahead punches; a complaint, a question or a change punches nothing.
+    if (!cartDraft.agreed(order)) {
+      const pc = await require('../../core/punchCheck').check({ message: c.message, order, customerName: customer && customer.name, chatId: c.chatId });
+      if (!pc.go) return require('../../core/punchCheck').notGoNote(pc, 'place_order');
+    }
     cartDraft.agree(order);
     const out = JSON.parse(await cart.confirmOrder.invoke({}, { configurable: { ...c, customer, staffPlace: true } }));
     if (out.placed) cartDraft.clear(c.chatId);

@@ -682,6 +682,11 @@ const confirmOrder = tool(
       });
     }
 
+    // THE PUNCH CHECK (founder, 13 Nov; core/punchCheck): their own words to the draft, read again on their own.
+    if (selfOrder && !cartDraft.agreed(order)) {
+      const pc = await require('../../core/punchCheck').check({ message: ((config && config.configurable) || {}).message, order, customerName: ctxNow.customer && ctxNow.customer.name, chatId: ctxNow.chatId });
+      if (!pc.go) return require('../../core/punchCheck').notGoNote(pc, 'confirm_order');
+    }
     if (selfOrder) cartDraft.agree(order);
 
     // The number this order came from, kept on it: an agent with his own

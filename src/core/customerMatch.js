@@ -270,7 +270,13 @@ async function find(name, { phone } = {}) {
   const ranked = rank(typed, { phone, extra: live.top || [] });
   const exact = ranked.filter((x) => x.exact);
   let shown;
-  if (exact.length) shown = exact;
+  // AN EXACT NAME AND OTHERS JUST AS CLOSE ARE ALL SHOWN (founder, 13 Nov: "when he search customer ganga motor it show
+  // only one customer but it has multiple"; live: "ganga motor" opened Ganga Motor #6376 by itself, while Ganga Motors
+  // #169 reads the same). Only a name nothing else comes close to opens alone.
+  if (exact.length) {
+    const best = Math.min(1, Math.max(...exact.map((x) => x.score || 0)));
+    shown = [...exact, ...ranked.filter((x) => !x.exact && (x.score || 0) >= best)];
+  }
   else {
     const [a, b] = ranked;
     const clear = a && (a.remembered || (a.score >= CLEAR_SCORE && (!b || a.score - b.score >= CLEAR_GAP)));

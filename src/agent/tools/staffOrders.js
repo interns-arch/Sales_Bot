@@ -79,6 +79,8 @@ async function openRow(row, last, config, { learn = true } = {}) {
     salesOrder.start(chatId, [row], null, 'order');
     const chosen = await salesOrder.choose(chatId, 0);
     if (!chosen || !chosen.customer) return { error: 'the account could not be opened — try again' };
+    // Remembered against this staff member, so their customers' names are known next time (core/staffCustomers).
+    require('../../core/staffCustomers').note(cfgOf(config).phone, { id: row.id, name: row.name || chosen.customer.name });
     // ONE CART PER CUSTOMER (14 Oct, live, Shubham: "kalra ka cart" showed
     // Priyanka Motors' parts — the cart is the chat's, so it followed him to
     // the next customer, priced and billed as Priyanka's). Another customer's

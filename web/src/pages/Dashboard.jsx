@@ -280,7 +280,7 @@ export default function Dashboard({ mode = 'records', path = location.pathname, 
         <AnimatePresence mode="popLayout" initial={false}>
           {!tab ? (
             // ------------------------------------------------ THE TILES: every record type, one look each.
-            <motion.div key="grid" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.12 } }} transition={{ duration: 0.18 }}>
+            <motion.div key="grid" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.28, ease: 'easeOut' } }} transition={{ duration: 0.35, delay: 0.15 }}>
               <div className="flex flex-wrap items-end justify-between gap-3">
                 <div>
                   <h1 className="text-[22px] font-semibold leading-tight tracking-[-0.02em]">Dashboard</h1>
@@ -311,24 +311,24 @@ export default function Dashboard({ mode = 'records', path = location.pathname, 
             </motion.div>
           ) : (
             // ------------------------------------------------ ONE RECORD TYPE OPEN: the others become a strip.
-            <motion.div key="open" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.12 } }} transition={{ duration: 0.18 }} className="grid grid-cols-1 gap-4 lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-6">
-              <nav aria-label="Records" className="-mx-4 flex gap-1.5 overflow-x-auto px-4 pb-1 scroll-thin lg:sticky lg:top-[4.75rem] lg:mx-0 lg:block lg:max-h-[calc(100dvh-6rem)] lg:space-y-1 lg:overflow-y-auto lg:overflow-x-visible lg:px-0 lg:pb-0">
-                <button type="button" onClick={back} className="flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer lg:mb-2 lg:w-full">
-                  <ArrowLeft className="h-3.5 w-3.5" />All records
-                </button>
-                {tiles.map((x, i) => (x.k === tab ? null : (
-                  <Fragment key={x.k}>
-                    {x.Icon && !tiles[i - 1]?.Icon ? <div className="eyebrow hidden px-2.5 pb-1 pt-3 lg:block">Tools</div> : null}
-                    <StripItem {...x} onOpen={() => go(x.k, true)} />
-                  </Fragment>
-                )))}
-              </nav>
-
+            // ------------------------------------------------ ONE BOX OPEN: its own page, the full width (founder, 13 Nov: "i dont want side bar i want complete dedicate page of box").
+            <motion.div key="open" initial={{ opacity: 1 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.2 } }}>
+              <motion.button
+                type="button"
+                onClick={back}
+                initial={{ opacity: 0, x: -6 }}
+                animate={{ opacity: 1, x: 0 }}
+                transition={{ duration: 0.3, delay: 0.35 }}
+                className="mb-3 inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
+                title="Back to all boxes (Esc)"
+              >
+                <ArrowLeft className="h-4 w-4" />All records
+              </motion.button>
               <div key={tab} className="relative min-w-0">
                 {/* THE TILE GROWS INTO THIS PANEL (founder, 13 Nov): the same layoutId as the clicked tile, so Framer Motion
                     carries its size, place and corners over; the records fade in once it has room. Back runs it in reverse. */}
-                <motion.div layoutId={'tile-' + tab} data-shape={'tile-' + tab} className="absolute inset-0 border bg-card" style={{ borderRadius: 10 }} transition={SPRING} />
-                <motion.div className="relative" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.08 } }} transition={{ duration: 0.22, delay: 0.12 }}>
+                <motion.div layoutId={'tile-' + tab} data-shape={'tile-' + tab} className="absolute inset-0 border bg-card shadow-[0_8px_30px_rgb(0_0_0/0.06)]" style={{ borderRadius: 12 }} transition={GROW} />
+                <motion.div className="relative" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.1 } }} transition={{ duration: 0.35, delay: 0.32 }}>
                   {/* workspace header */}
                   <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3.5 sm:px-5">
                     <div className="flex min-w-0 items-center gap-3">
@@ -575,6 +575,8 @@ export default function Dashboard({ mode = 'records', path = location.pathname, 
 
 // ---------------------------------------------------------------- explorer bits
 const SPRING = { type: 'spring', stiffness: 420, damping: 40, mass: 0.9 };
+// A box growing into its page, and back (founder, 13 Nov: "make animation lil slow"): about 0.8 s, no bounce.
+const GROW = { type: 'spring', stiffness: 150, damping: 25, mass: 1 };
 const DOT = { ok: 'bg-ok', wait: 'bg-wait', bad: 'bg-bad', info: 'bg-charcoal/50' };
 const TOOLS = [
   ['ratio', PieChart, 'Customer vs agent', 'Placed orders: who placed each one'],
@@ -646,7 +648,7 @@ function RatioTile({ orders, onOpen }) {
   const x = useMemo(() => splitOrders(orders, 30), [orders]);
   return (
     <button type="button" role="listitem" onClick={onOpen} className="group relative col-span-2 min-h-[112px] min-w-0 rounded-lg p-4 text-left outline-none cursor-pointer focus-visible:ring-2 focus-visible:ring-ring">
-      <motion.span layoutId="tile-ratio" data-shape="tile-ratio" className="absolute inset-0 border bg-card transition-colors duration-200 group-hover:border-input" style={{ borderRadius: 8 }} transition={SPRING} />
+      <motion.span layoutId="tile-ratio" data-shape="tile-ratio" className="absolute inset-0 border bg-card transition-colors duration-200 group-hover:border-input" style={{ borderRadius: 8 }} transition={GROW} />
       <span className="absolute inset-x-0 top-0 h-[2px] origin-left scale-x-0 rounded-t-lg bg-primary transition-transform duration-200 group-hover:scale-x-100" aria-hidden />
       <span className="relative flex h-full items-center gap-4">
         <Donut cust={x.cust.n} agent={x.agent.n} size={84} stroke={11} label="customers" />
@@ -692,7 +694,7 @@ function Tile({ k, label, count, metric, range, Icon, onOpen }) {
   const [line, alertLine] = metric || [];
   return (
     <button type="button" role="listitem" onClick={onOpen} className={cn('group relative min-w-0 rounded-lg p-4', count == null ? 'min-h-[88px]' : 'min-h-[112px]', 'text-left outline-none cursor-pointer focus-visible:ring-2 focus-visible:ring-ring')}>
-      <motion.span layoutId={'tile-' + k} data-shape={'tile-' + k} className="absolute inset-0 border bg-card transition-colors duration-200 group-hover:border-input" style={{ borderRadius: 8 }} transition={SPRING} />
+      <motion.span layoutId={'tile-' + k} data-shape={'tile-' + k} className="absolute inset-0 border bg-card transition-colors duration-200 group-hover:border-input" style={{ borderRadius: 8 }} transition={GROW} />
       <span className="absolute inset-x-0 top-0 h-[2px] origin-left scale-x-0 rounded-t-lg bg-primary transition-transform duration-200 group-hover:scale-x-100" aria-hidden />
       <span className="relative flex h-full flex-col">
         <span className="flex items-start justify-between gap-2">
@@ -710,20 +712,6 @@ function Tile({ k, label, count, metric, range, Icon, onOpen }) {
           {alertLine ? <span className="line-clamp-1 text-bad">{alertLine}</span> : range && range !== 'All time' ? <span className="line-clamp-1 text-faint">{range}</span> : null}
         </span>
       </span>
-    </button>
-  );
-}
-
-// The other record types while one is open: a narrow list beside it (chips on a phone).
-function StripItem({ k, label, count, Icon, onOpen }) {
-  return (
-    <button type="button" onClick={onOpen} className="group relative flex shrink-0 items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-[13px] outline-none cursor-pointer focus-visible:ring-2 focus-visible:ring-ring lg:w-full">
-      <motion.span layoutId={'tile-' + k} data-shape={'tile-' + k} className="absolute inset-0 border bg-card transition-colors duration-150 group-hover:border-input" style={{ borderRadius: 6 }} transition={SPRING} />
-      <span className="relative flex min-w-0 items-center gap-2 text-charcoal group-hover:text-foreground">
-        {Icon ? <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" /> : null}
-        <span className="truncate whitespace-nowrap">{label}</span>
-      </span>
-      {count != null ? <span className="num relative shrink-0 text-[11px] text-faint">{count.toLocaleString('en-IN')}</span> : null}
     </button>
   );
 }

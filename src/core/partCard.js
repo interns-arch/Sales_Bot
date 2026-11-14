@@ -47,7 +47,7 @@ function stockSay(line, t) {
   }
   // No quantity said (agents): the whole count at the home branch.
   if (line.qtyMissing && line.stockTotal != null) {
-    const eta = require('../config').onOrderEtaDays;
+    const eta = require('../agent/tools/partFacts').etaFor(line, 1);
     return line.stockTotal > 0 ? `✅ ${line.stockTotal} available` : `❌ Not available — comes in about ${eta} days.`;
   }
   const qty = Math.max(1, Math.floor(Number(line.qty) || 1));
@@ -90,7 +90,8 @@ function stockLine(line, t, o) {
   if (!other || home > 0) return { stock: stockSay(line, t), other };
   const need = Math.max(1, Math.floor(Number(line.qty) || 1));
   const there = (line.otherBranches || []).reduce((n, b) => n + (b && b.qty > 0 ? Number(b.qty) : 0), 0);
-  const eta = require('../config').onOrderEtaDays;
+  // The part the other branches do not hold comes as a part on order.
+  const eta = require('../agent/tools/partFacts').etaFor({}, 1);
   const rest = !line.qtyMissing && there < need ? t(` · the other ${need - there} in about ${eta} days`, ` · baaki ${need - there} lagbhag ${eta} din mein`) : '';
   return { stock: t(`❌ Not at the home branch · 📍 Other branch: ${other}${rest}`, `❌ Apni branch mein nahi · 📍 Dusri branch mein: ${other}${rest}`), other: null };
 }

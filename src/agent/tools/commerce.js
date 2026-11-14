@@ -210,7 +210,8 @@ const checkStockAndPrice = tool(
     const noneThere = shown.length > 0 && !stocked.length && !before.some(offered.inStock) && shown.filter(typedIt).length < 2 && !require('../../core/groupCustomer').isStaffNumber(ctx.phone);
     if (noneThere) {
       const asks = shown.length === 1 && short.length === 1 && inq.openInline({ chatId: ctx.chatId, customer: ctx.customer, lines: shown, bot: c.bot, asker: inGroup ? store.normPhone(c.message.from) : null });
-      const days = require('../../config').onOrderEtaDays;
+      // The days it can take — from our other branch when one holds it (agent/tools/partFacts etaFor), else the usual wait.
+      const days = Math.max(...shown.map((l) => require('./partFacts').etaFor(l, Math.max(1, Math.floor(Number(l.qty) || 1)))));
       showText = asks
         ? t(`Not available right now, sir. It can be ordered in advance — about ${days} days. Shall I book it? (yes / no)`, `Abhi available nahi hai sir. Advance order ho sakta hai — lagbhag ${days} din mein aa jayega. Book kar dun? (haan / nahi)`)
         : t('Not available right now, sir.', 'Abhi available nahi hai sir.');

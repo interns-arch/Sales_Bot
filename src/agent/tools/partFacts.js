@@ -14,12 +14,28 @@
 const appConfig = require('../../config');
 const availability = require('../../core/availability');
 
+// HOW SOON WHAT IS SHORT CAN COME (founder, 14 Nov; live, Sea Hawk: 11610M76M00 was none at their branch and one at
+// CT_MSP, 3 days away, and they were told "about 7 days"). Our other branches first: the fewest days of those that
+// together hold what is short; nothing there, the usual wait for a part on order. The branch is not named here — a
+// customer hears only the days.
+function etaFor(line, short) {
+  const eta = appConfig.onOrderEtaDays;
+  const need = Math.max(1, Math.floor(Number(short) || 1));
+  const at = (line.otherBranches || []).filter((b) => b && Number(b.qty) > 0 && b.tatDays != null).sort((a, b) => Number(a.tatDays) - Number(b.tatDays));
+  let got = 0;
+  for (const b of at) {
+    got += Number(b.qty);
+    if (got >= need) return Math.min(eta, Math.max(1, Number(b.tatDays)));
+  }
+  return eta;
+}
+
 function stockOf(line, qty) {
   const src = line.source || 'unknown';
   if (src === 'unidentified') return { status: 'not_recognised_by_portal', say: 'Not recognised by the portal — checking.' };
   if (src === 'unknown') return { status: 'not_confirmed_yet', say: 'Stock being confirmed.' };
   const have = Math.max(0, Number(line.available) || 0);
-  const eta = appConfig.onOrderEtaDays;
+  const eta = etaFor(line, Math.max(1, qty - have));
   // SAID PLAINLY (founder, 13 Oct: "if customer ask for 2pcs but portal has
   // 1 stock then bot tell user that partial available"; and, of the home
   // branch: "if ... stock not available then bot show not available").
@@ -67,4 +83,4 @@ function partFacts(line, { asked, qty, qtyGiven } = {}) {
   };
 }
 
-module.exports = { partFacts, stockOf, moneyOf };
+module.exports = { partFacts, stockOf, moneyOf, etaFor };

@@ -882,8 +882,8 @@ function invalidPartsFrom(err) {
 // from the same integration host"; live, 14 Nov: 1,266 analyze calls, 1,093 failed — 502 "portal down", 500, 819
 // past 20 s — and each failure was asked again another way). Only for POST /PUSH_ORDER/analyze and
 // /PUSH_ORDER/commercial-analyze:
-//   - A failure is the portal not managing to answer: 5xx, 429, no answer in time. An answer — in stock or not, or
-//     a part number refused (400) — is not one, and it clears the count.
+//   - A failure is the portal being down: HTTP 502 only (founder, 14 Nov). A 500, a 429 or a slow answer is retried as
+//     before and does not count; an answer — in stock or not, a part number refused (400) — clears the count.
 //   - After 5 failures in a row the checks pause, stepping up while the portal keeps failing ("add brake gradually
 //     like for 2 min then 5 then 10 min and after that hit in every 10 min"): 2 minutes; then one try, and if it
 //     fails 5 minutes; then 10; then every 10 minutes. The first answer ends it all.
@@ -899,7 +899,9 @@ const analyzeWaiting = [];
 function portalFault(e) {
   if (!e) return false;
   if (e.code === 'INVALID_PART_NO') return false;
-  return /HTTP (5\d\d|429)|timeout|aborted|ECONN|ETIMEDOUT|fetch failed|socket|portal down|network/i.test(String(e.message || e));
+  // ONLY "PORTAL DOWN" (founder, 14 Nov: "for this error internal error (500), too busy (429) bot don't add brake for
+  // this error bot retry likw before. only add brake on error 502"). A 500, a 429 or a slow answer is retried as before.
+  return /HTTP 502|portal down/i.test(String(e.message || e));
 }
 function brakeOn(now = Date.now()) {
   return now < brake.until;

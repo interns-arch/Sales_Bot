@@ -461,6 +461,8 @@ function startDashboard(bots) {
   if (!config.dashboardPort) return null;
   const app = express();
   app.disable('x-powered-by');
+  // Every call to this server's API, counted (core/apiStats; the console's API calls tab).
+  app.use(require('../core/apiStats').middleware());
   // The other app's customer message (mountNotify): its own key, its own body.
   if (bots) mountNotify(app, bots);
   mountDashboard(app);
@@ -476,6 +478,8 @@ function start(bots) {
   // Smaller on the wire (the page's script 456 KB, the dashboard's data 732 KB,
   // the chat list 157 KB every 3 seconds).
   app.use(require('compression')({ threshold: 1024 }));
+  // Every call to the bot's API, counted (core/apiStats; the console's API calls tab).
+  app.use(require('../core/apiStats').middleware());
   // Ready before anyone opens the dashboard, also just after a restart.
   const warm = setTimeout(() => require('../core/dashboardData').liveCached().catch(() => null), 15000);
   if (warm.unref) warm.unref();
@@ -500,6 +504,8 @@ function start(bots) {
   app.use('/app/assets', express.static(path.join(APP_DIR, 'assets'), { immutable: true, maxAge: '365d', fallthrough: false }));
   // Who is signed in, for the top of the page.
   app.get('/api/me', (req, res) => res.json({ role: isSuper(req) ? 'super' : 'admin' }));
+  // HOW MANY API CALLS (founder, 14 Nov): the Dealer Portal's and the bot's own, by the hour (core/apiStats).
+  app.get('/api/api-stats', (req, res) => res.json(require('../core/apiStats').summary(Number(req.query.hours) || 24)));
   // The React console at / (signed in); the old one stays at /classic.
   app.get(['/', '/console'], (req, res, next) => (hasApp() ? res.sendFile(APP_INDEX) : next()));
   app.get('/classic', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));

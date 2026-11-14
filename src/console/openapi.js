@@ -145,6 +145,19 @@ add('/api/dashboard', 'get', op('Every record the dashboard shows', {
 add('/api/dashboard/shop-photo/{id}', 'get', op("A customer request's shop photo", { tag: 'Dashboard', params: [path('id', 'the request id, e.g. WA-MWDCU692')], okType: 'image/jpeg', ok: str('image', { format: 'binary' }), errors: [401, 404] }));
 add('/api/dashboard/order-pdf/{portalOrder}', 'get', op("A placed order's SO PDF from the portal", { tag: 'Dashboard', params: [path('portalOrder', 'the portal order number, e.g. 3753')], okType: 'application/pdf', ok: str('PDF', { format: 'binary' }), errors: [401, 404, 502] }));
 add('/api/metrics', 'get', op("How the bot did — reply times, AI turns, portal errors", { tag: 'Dashboard', params: [query('hours', 'look back this many hours (1–720, default 24)', int('hours'))], ok: anyObj('{ replies:{n,p50,p90}, agentTurns:{n,outcomes}, portal:{n,p90,errors}, crashes }'), errors: [401] }));
+add('/api/api-stats', 'get', op('How many API calls — to the Dealer Portal and to the bot\'s own API', {
+  tag: 'Dashboard',
+  params: [query('hours', 'look back this many hours (1–720, default 24); over 48 the series is per day', int('hours'))],
+  description: 'Counted by the hour and kept 30 days. For each kind: calls, failures (a failed call or a 4xx/5xx answer), average time, the series per hour or day, and the busiest endpoints.',
+  ok: obj({
+    hours: int('hours looked back'),
+    by: str('hour | day'),
+    slots: arr(str('hour (YYYY-MM-DDTHH, UTC) or day')),
+    portal: obj({ calls: int('calls'), errors: int('failures'), avgMs: int('average ms'), series: arr(obj({ n: int('calls'), err: int('failures') })), endpoints: arr(obj({ method: str('GET | POST …'), path: str('endpoint'), calls: int('calls'), errors: int('failures'), avgMs: int('average ms') })) }),
+    bot: anyObj('the same, for the bot\'s own API'),
+  }),
+  errors: [401],
+}));
 add('/api/llm-usage', 'get', op('AI model use and cost, summed', { tag: 'Dashboard', params: [query('days', 'look back this many days', int('days'))], errors: [401] }));
 add('/api/llm-usage/calls', 'get', op('The latest AI calls', { tag: 'Dashboard', params: [query('limit', 'how many', int('limit'))], ok: obj({ calls: arr(anyObj()) }), errors: [401] }));
 add('/api/llm-usage/prompts', 'get', op('Prompt sizes per feature', { tag: 'Dashboard', errors: [401] }));

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   MessagesSquare, Bot, FlaskConical, Megaphone, ScrollText, Package, Search, ArrowDown, Radio, Pause, ArrowLeft,
-  FileText, Image as ImageIcon, Mic, Send, Loader2, Users, X, Sparkles, Hand, UserRound, MessageSquarePlus, BookOpen, ExternalLink,
+  FileText, Image as ImageIcon, Mic, Send, Loader2, Users, X, Sparkles, Hand, UserRound, MessageSquarePlus, BookOpen, ExternalLink, Gauge, RefreshCw,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -56,6 +56,7 @@ const SECTIONS = [
   ['engage', 'Customers & offers', Megaphone],
   ['orders', 'Orders', Package],
   ['log', 'Activity log', ScrollText],
+  ['api', 'API calls', Gauge],
   ['docs', 'API docs', BookOpen],
 ];
 
@@ -99,10 +100,186 @@ export default function Console() {
             {section === 'engage' && <Engage />}
             {section === 'orders' && <Orders />}
             {section === 'log' && <ActivityLog />}
+            {section === 'api' && <ApiCalls />}
             {section === 'docs' && <ApiDocs />}
         </motion.div>
       </section>
     </div>
+  );
+}
+
+// ---------------------------------------------------------------- API calls
+// HOW MANY API CALLS (founder, 14 Nov: "in dashbaord of console add tab which show how much api call on dealer portal
+// and bot api call"): the bot's calls to the Dealer Portal, and the calls made to the bot's own API, by the hour or the
+// day, with the busiest endpoints (GET /api/api-stats; core/apiStats).
+const fmtN = (n) => (n == null ? '—' : Number(n).toLocaleString('en-IN'));
+const fmtMs = (ms) => (ms == null ? '—' : ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(ms < 10000 ? 1 : 0) + ' s');
+function slotLabel(slot, by) {
+  if (by === 'day') return new Date(slot + 'T00:00:00Z').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  return new Date(slot + ':00:00Z').toLocaleTimeString('en-IN', { hour: 'numeric' });
+}
+function CallsChart({ series, slots, by }) {
+  const [hover, setHover] = useState(null);
+  const W = 640;
+  const H = 150;
+  const pad = { l: 40, r: 6, t: 8, b: 22 };
+  const iw = W - pad.l - pad.r;
+  const ih = H - pad.t - pad.b;
+  const max = Math.max(4, ...series.map((s) => s.n));
+  const step = Math.ceil(max / 4);
+  const top = step * 4;
+  const bw = iw / Math.max(1, series.length);
+  const y = (v) => pad.t + ih - (v / top) * ih;
+  const every = Math.ceil(series.length / 8);
+  const h = hover != null ? series[hover] : null;
+  return (
+    <div className="relative">
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" className="block select-none" role="img" aria-label="Calls over time" onMouseLeave={() => setHover(null)}>
+        {[0, 1, 2, 3, 4].map((g) => (
+          <g key={g}>
+            <line x1={pad.l} x2={W - pad.r} y1={y(g * step)} y2={y(g * step)} stroke="var(--border)" shapeRendering="crispEdges" />
+            <text x={pad.l - 6} y={y(g * step)} dy="0.32em" textAnchor="end" className="fill-[var(--faint)] text-[10px]">{fmtN(g * step)}</text>
+          </g>
+        ))}
+        {series.map((s, i) => {
+          const x = pad.l + i * bw + Math.min(1.5, bw * 0.12);
+          const w = Math.max(1, bw - Math.min(3, bw * 0.24));
+          const bh = Math.max(s.n ? 1.5 : 0, y(0) - y(s.n));
+          const eh = s.err ? Math.max(1.5, y(0) - y(s.err)) : 0;
+          return (
+            <g key={i} onMouseEnter={() => setHover(i)}>
+              <rect x={pad.l + i * bw} y={pad.t} width={bw} height={ih} fill="transparent" />
+              <rect x={x} y={y(0) - bh} width={w} height={bh} rx="1.5" fill="var(--primary)" fillOpacity={hover == null || hover === i ? 0.9 : 0.45} />
+              {eh ? <rect x={x} y={y(0) - eh} width={w} height={eh} fill="var(--bad)" /> : null}
+            </g>
+          );
+        })}
+        {slots.map((sl, i) => (i % every === 0 ? <text key={sl} x={pad.l + i * bw + bw / 2} y={H - 6} textAnchor="middle" className="fill-[var(--faint)] text-[10px]">{slotLabel(sl, by)}</text> : null))}
+      </svg>
+      {h ? (
+        <div className="pointer-events-none absolute right-2 top-1 rounded-md border bg-popover px-2.5 py-1.5 text-[11.5px] shadow-sm">
+          <div className="font-medium">{by === 'day' ? slotLabel(slots[hover], 'day') : new Date(slots[hover] + ':00:00Z').toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric' })}</div>
+          <div>{fmtN(h.n)} calls{h.err ? <span className="text-bad"> · {fmtN(h.err)} failed</span> : null}</div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+function CallsPanel({ title, about, k }) {
+  const rate = k && k.calls ? ((k.errors / k.calls) * 100).toFixed(k.errors / k.calls < 0.1 ? 1 : 0) : null;
+  return (
+    <div className="grid grid-cols-3 divide-x border-b">
+      <div className="col-span-3 border-b px-4 py-2.5 sm:col-span-3">
+        <div className="text-[14px] font-semibold">{title}</div>
+        <div className="text-[12px] text-muted-foreground">{about}</div>
+      </div>
+      <div className="px-4 py-3"><div className="text-[11.5px] text-muted-foreground">Calls</div><div className="num mt-1 text-[22px] font-semibold leading-none">{fmtN(k && k.calls)}</div></div>
+      <div className="px-4 py-3"><div className="text-[11.5px] text-muted-foreground">Failed</div><div className={cn('num mt-1 text-[22px] font-semibold leading-none', k && k.errors ? 'text-bad' : '')}>{fmtN(k && k.errors)}</div><div className="mt-1 text-[11px] text-faint">{rate != null ? rate + '% of calls' : ''}</div></div>
+      <div className="px-4 py-3"><div className="text-[11.5px] text-muted-foreground">Average time</div><div className="num mt-1 text-[22px] font-semibold leading-none">{fmtMs(k && k.avgMs)}</div></div>
+    </div>
+  );
+}
+function ApiCalls() {
+  const [hours, setHours] = useState(24);
+  const [data, setData] = useState(null);
+  const [err, setErr] = useState('');
+  const [which, setWhich] = useState('portal');
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async () => {
+    setBusy(true);
+    try {
+      setData(await api('/api/api-stats?hours=' + hours));
+      setErr('');
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }, [hours]);
+  usePoll(load, 60000);
+  // A new period reads at once, not at the next minute.
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    load();
+  }, [load]);
+  const K = data && data[which];
+  return (
+    <Card className="overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
+        <div className="min-w-0">
+          <h2 className="text-[17px] font-semibold tracking-tight">API calls</h2>
+          <p className="text-[12.5px] text-muted-foreground">The bot's calls to the Dealer Portal, and the calls made to the bot's own API. Counted by the hour, kept 30 days.</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <div className="inline-flex rounded-full bg-muted p-0.5" role="radiogroup" aria-label="Period">
+            {[[24, '24 hours'], [168, '7 days'], [720, '30 days']].map(([h, l]) => (
+              <button key={h} role="radio" aria-checked={hours === h} onClick={() => setHours(h)} className={cn('rounded-full px-3 py-1 text-[12px] font-medium transition-colors cursor-pointer', hours === h ? 'bg-background text-primary shadow-sm' : 'text-muted-foreground hover:text-foreground')}>{l}</button>
+            ))}
+          </div>
+          <Button variant="ghost" size="icon" className="rounded-full" onClick={load} title="Refresh now"><RefreshCw className={cn(busy && 'animate-spin')} /></Button>
+        </div>
+      </div>
+      {err ? <div className="border-b bg-bad-bg px-4 py-2 text-[12.5px] text-bad">{err}</div> : null}
+      {!data ? (
+        <div className="space-y-3 p-4"><Skeleton className="h-20 w-full" /><Skeleton className="h-36 w-full" /></div>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 lg:grid-cols-2 lg:divide-x">
+            {[['portal', 'Dealer Portal', 'Stock, prices, customers, orders — every call the bot makes'], ['bot', "Bot's API", 'The console, the dashboard, other apps and the WhatsApp webhook calling the bot']].map(([k, title, about]) => (
+              <div key={k} className="min-w-0">
+                <CallsPanel title={title} about={about} k={data[k]} />
+                <div className="px-3 pb-2 pt-3">
+                  <CallsChart series={data[k].series} slots={data.slots} by={data.by} />
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="border-t">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-2 pt-3">
+              <h3 className="text-[14px] font-semibold">Busiest endpoints</h3>
+              <div className="flex gap-1.5">
+                {[['portal', 'Dealer Portal'], ['bot', "Bot's API"]].map(([k, l]) => (
+                  <button key={k} onClick={() => setWhich(k)} aria-pressed={which === k} className={cn('rounded-full px-3 py-1 text-[12.5px] font-medium cursor-pointer transition-colors', which === k ? 'bg-primary-soft text-primary' : 'bg-muted text-muted-foreground hover:text-foreground')}>{l}</button>
+                ))}
+              </div>
+            </div>
+            <div className="overflow-x-auto scroll-thin">
+              <table className="w-full min-w-[560px] text-[13px]">
+                <thead>
+                  <tr className="border-y text-left text-[11px] uppercase tracking-[0.06em] text-muted-foreground">
+                    <th className="px-4 py-2 font-semibold">Endpoint</th>
+                    <th className="px-3 py-2 text-right font-semibold">Calls</th>
+                    <th className="px-3 py-2 text-right font-semibold">Share</th>
+                    <th className="px-3 py-2 text-right font-semibold">Failed</th>
+                    <th className="px-4 py-2 text-right font-semibold">Avg time</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {K && K.endpoints.length ? (
+                    K.endpoints.map((e) => (
+                      <tr key={e.method + e.path} className="border-b border-border/60 hover:bg-accent">
+                        <td className="px-4 py-2"><span className="mr-2 inline-block w-12 rounded bg-muted px-1.5 py-0.5 text-center font-mono text-[10.5px] font-semibold text-muted-foreground">{e.method}</span><span className="font-mono text-[12px]">{e.path}</span></td>
+                        <td className="num px-3 py-2 text-right font-semibold">{fmtN(e.calls)}</td>
+                        <td className="num px-3 py-2 text-right text-muted-foreground">{K.calls ? Math.round((e.calls / K.calls) * 100) : 0}%</td>
+                        <td className={cn('num px-3 py-2 text-right', e.errors ? 'text-bad' : 'text-faint')}>{fmtN(e.errors)}</td>
+                        <td className="num px-4 py-2 text-right text-muted-foreground">{fmtMs(e.avgMs)}</td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr><td colSpan={5} className="px-4 py-8 text-center text-muted-foreground">No calls in this period yet.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <p className="px-4 py-2.5 text-[11.5px] text-faint">Failed = the call did not go through, or was answered with an error (4xx/5xx). Refreshes every minute.{data.backfilled ? '' : ' Dealer Portal history before today is being filled in from the bot\'s own records.'}</p>
+          </div>
+        </>
+      )}
+    </Card>
   );
 }
 

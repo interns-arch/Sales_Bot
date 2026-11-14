@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   MessagesSquare, Bot, FlaskConical, Megaphone, ScrollText, Package, Search, ArrowDown, Radio, Pause, ArrowLeft,
-  FileText, Image as ImageIcon, Mic, Send, Loader2, Users, X, Sparkles, Hand, UserRound, MessageSquarePlus,
+  FileText, Image as ImageIcon, Mic, Send, Loader2, Users, X, Sparkles, Hand, UserRound, MessageSquarePlus, BookOpen, ExternalLink,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -56,6 +56,7 @@ const SECTIONS = [
   ['engage', 'Customers & offers', Megaphone],
   ['orders', 'Orders', Package],
   ['log', 'Activity log', ScrollText],
+  ['docs', 'API docs', BookOpen],
 ];
 
 // THE CONSOLE (redesign, 13 Nov): WhatsApp Web's shape — a slim rail of sections on the left, the work filling the
@@ -98,9 +99,39 @@ export default function Console() {
             {section === 'engage' && <Engage />}
             {section === 'orders' && <Orders />}
             {section === 'log' && <ActivityLog />}
+            {section === 'docs' && <ApiDocs />}
         </motion.div>
       </section>
     </div>
+  );
+}
+
+// ---------------------------------------------------------------- API docs
+// THE BOT'S API, INSIDE THE CONSOLE (founder, 14 Nov: "add docs in console tab on dashboard"): the Swagger page the
+// server serves at /api-docs (src/console/openapi.js), in the console's own frame; the same sign-in opens it.
+function ApiDocs() {
+  const [loaded, setLoaded] = useState(false);
+  return (
+    <Card className="flex h-[calc(100dvh-5.5rem)] min-h-[520px] flex-col overflow-hidden lg:h-[calc(100dvh-6rem)]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
+        <div className="min-w-0">
+          <h2 className="text-[17px] font-semibold tracking-tight">API docs</h2>
+          <p className="text-[12.5px] text-muted-foreground">Every endpoint of the bot — what it takes, who may call it, what it answers. Many send real WhatsApp messages: "Try it out" with care.</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <a href="/api-docs/openapi.json" target="_blank" rel="noreferrer" className="inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-[12.5px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
+            <FileText className="h-3.5 w-3.5" />OpenAPI JSON
+          </a>
+          <a href="/api-docs/" target="_blank" rel="noreferrer" className="inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-[12.5px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
+            <ExternalLink className="h-3.5 w-3.5" />Open in a new tab
+          </a>
+        </div>
+      </div>
+      <div className="relative min-h-0 flex-1 bg-white">
+        {!loaded ? <div className="absolute inset-0 grid place-items-center text-sm text-muted-foreground"><Loader2 className="mr-2 inline h-4 w-4 animate-spin" />Opening the docs…</div> : null}
+        <iframe title="Bot API docs" src="/api-docs/" onLoad={() => setLoaded(true)} className="relative h-full w-full border-0" />
+      </div>
+    </Card>
   );
 }
 

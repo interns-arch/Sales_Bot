@@ -263,7 +263,7 @@ async function resolve(lines, ctx) {
       try {
         got = await portal.commercialAnalyze(batch, priceCtx);
       } catch (e) {
-        store.log('avail', 'commercial-analyze failed, falling back: ' + String((e && e.message) || e).slice(0, 120));
+        if (!(e && e.paused)) store.log('avail', 'commercial-analyze failed, falling back: ' + String((e && e.message) || e).slice(0, 120));
       }
     }
     return got || (await portal.analyze(batch, ctx));

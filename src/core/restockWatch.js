@@ -134,33 +134,67 @@ async function run(bot, { now = Date.now(), dryRun = false, resolve = null, only
   const relays = relayNumbers();
   const list = waiting(now, days).filter(({ q }) => !relays.includes(store.normPhone(q.customer || String(q.chatId).split('@')[0])) && (!only || only(q)));
   if (!list.length) return { checked: 0, told: [] };
-  // EVERY waiting part is asked about, 150 to a call.
-  const parts = [...new Set(list.map((x) => norm(x.q.partNo)))];
-  const ask = resolve || ((lines) => require('./availability').resolve(lines, null));
-  const stock = new Map();
-  const names = new Map();
-  for (let i = 0; i < parts.length; i += 150) {
-    const chunk = parts.slice(i, i + 150);
-    let lines = [];
+  // THE CUSTOMER'S OWN BRANCH (founder, 14 Nov: "when bot say part is now avilable and customer say ok then again why
+  // bot say advance order?"; live, Sea Hawk group: 11610M76M00 was "saare 1 piece stock mein hain" at 9 — the one piece
+  // was at CT_MSP — and their "ok, please send" got "abhi stock mein nahi hai … advance order?"). Stock is asked for
+  // each customer, so "it has come" means at the branch their order is billed from. A chat with no account known is
+  // asked as before.
+  const ctxOf = new Map(); // chatId -> { buyerId, name } | null
+  for (const { q } of list) {
+    if (ctxOf.has(q.chatId)) continue;
+    let ctx = null;
     try {
-      lines = await ask(chunk.map((p) => ({ item: p, qty: 1 })));
-    } catch (e) {
-      store.log('restock', 'portal not reachable: ' + String((e && e.message) || e).slice(0, 80));
-      if (!stock.size) return { checked: 0, told: [], error: true };
-      break;
-    }
-    lines.forEach((l, j) => {
-      if (l && l.source !== 'unidentified' && l.source !== 'unknown') {
-        stock.set(chunk[j], Math.max(0, Math.floor(Number(l.available) || 0)));
-        if (l.partName || l.name) names.set(chunk[j], l.partName || l.name);
+      if (isGroup(q.chatId)) {
+        const g = require('./groupCustomer').get(q.chatId);
+        if (g && g.buyerId) ctx = { buyerId: Number(g.buyerId), name: g.name || null };
+      } else if (!isAgent(q)) {
+        const who = await require('./customers').resolve(q.customer || String(q.chatId).split('@')[0]).catch(() => null);
+        if (who && who.found && who.buyerId) ctx = { buyerId: Number(who.buyerId), name: who.name || null };
       }
-    });
+    } catch (_) {
+      ctx = null;
+    }
+    ctxOf.set(q.chatId, ctx);
+  }
+  const ctxKey = (chatId) => (ctxOf.get(chatId) ? String(ctxOf.get(chatId).buyerId) : '-');
+  // EVERY waiting part is asked about, 150 to a call, per customer.
+  const groups = new Map(); // ctxKey -> { ctx, parts:Set }
+  for (const { q } of list) {
+    const k = ctxKey(q.chatId);
+    if (!groups.has(k)) groups.set(k, { ctx: ctxOf.get(q.chatId) || null, parts: new Set() });
+    groups.get(k).parts.add(norm(q.partNo));
+  }
+  const parts = [...new Set(list.map((x) => norm(x.q.partNo)))];
+  const ask = resolve || ((lines, ctx) => require('./availability').resolve(lines, ctx || null));
+  const stock = new Map(); // ctxKey|PARTNO -> pieces
+  const names = new Map();
+  let reached = false;
+  for (const [k, { ctx, parts: set }] of groups) {
+    const mine = [...set];
+    for (let i = 0; i < mine.length; i += 150) {
+      const chunk = mine.slice(i, i + 150);
+      let lines = [];
+      try {
+        lines = await ask(chunk.map((p) => ({ item: p, qty: 1 })), ctx);
+        reached = true;
+      } catch (e) {
+        store.log('restock', 'portal not reachable: ' + String((e && e.message) || e).slice(0, 80));
+        if (!reached) return { checked: 0, told: [], error: true };
+        break;
+      }
+      lines.forEach((l, j) => {
+        if (l && l.source !== 'unidentified' && l.source !== 'unknown') {
+          stock.set(k + '|' + chunk[j], Math.max(0, Math.floor(Number(l.available) || 0)));
+          if (l.partName || l.name) names.set(chunk[j], l.partName || l.name);
+        }
+      });
+    }
   }
 
   // What has come in, per chat.
   const byChat = new Map();
   for (const x of list) {
-    const have = stock.get(norm(x.q.partNo));
+    const have = stock.get(ctxKey(x.q.chatId) + '|' + norm(x.q.partNo));
     if (!have || have <= (Number(x.q.available) || 0)) continue; // nothing more than when they asked
     if (!byChat.has(x.q.chatId)) byChat.set(x.q.chatId, []);
     byChat.get(x.q.chatId).push({ ...x, have, ...(isAgent(x.q) ? { forAgent: { partName: names.get(norm(x.q.partNo)) || null, customer: customerOf(x.q) } } : {}) });

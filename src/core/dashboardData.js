@@ -128,8 +128,45 @@ function discounts(events) {
   return out.sort((a, b) => String(b.requestedAt).localeCompare(String(a.requestedAt)));
 }
 
+// WHO SENT IT, FROM WHERE, AND WHAT THE PHOTO SAYS (founder, 14 Nov: "dashboard already has payment tab update all
+// the info about the payment"). From the payment register (core/paymentRegister: every payment since 14 Nov, with
+// its photos), else the request still held (core/payments, 30 days), else nothing.
+function paymentFacts(id, regById) {
+  const lines = regById.get(id) || [];
+  const last = lines[lines.length - 1] || null;
+  let req = null;
+  try {
+    req = require('./payments').find(id);
+  } catch (_) {
+    req = null;
+  }
+  const o = (last && last.number != null ? last : null) || (req && req.ocr) || (last || {});
+  const chat = (last && last.where && last.where.chatId) || (req && req.chatId) || '';
+  const inGroup = last ? last.where && last.where.type === 'group' : /@whapi|@g\.us|@sensibot/.test(chat);
+  return {
+    sentBy: last && last.sentBy ? last.sentBy.name || nameFor(last.sentBy.phone) : req && req.phone ? nameFor(req.phone) : null,
+    sentByPhone: last && last.sentBy ? last.sentBy.phone || null : (req && req.phone) || null,
+    sentByRole: last && last.sentBy ? last.sentBy.role || null : req ? (req.byAgent ? 'staff' : 'customer') : null,
+    from: last && last.where ? last.where.name || null : chat ? (inGroup ? 'a WhatsApp group' : 'direct chat with the bot') : null,
+    fromType: chat || last ? (inGroup ? 'group' : 'direct') : null,
+    fromChat: chat || null,
+    payKind: o.kind || (req && req.cash ? 'cash' : null),
+    paidAmount: o.amount != null ? Number(o.amount) : null,
+    txnNo: o.number || null,
+    bank: o.bank || null,
+    photoDate: o.date || null,
+    wrote: (last && last.wrote) || (req && req.claim) || null,
+    photos: lines.flatMap((l) => l.photos || []),
+  };
+}
+
 function payments(events) {
   const out = [];
+  const regById = new Map();
+  for (const l of require('./paymentRegister').all()) {
+    if (!regById.has(l.id)) regById.set(l.id, []);
+    regById.get(l.id).push(l);
+  }
   for (const [, list] of grouped(events.filter((e) => e.kind === 'payment'))) {
     const req = list.find((e) => e.event === 'requested') || {};
     const claim = list.find((e) => e.event === 'claimed');
@@ -140,6 +177,7 @@ function payments(events) {
     const decided = [...list].reverse().find((e) => e.event === 'approved' || e.event === 'rejected');
     const read = [...list].reverse().find((e) => e.ocrAmount != null);
     out.push({
+      ...paymentFacts(list[0].id, regById),
       photoAmount: read ? read.ocrAmount : null,
       decision: decided ? decided.event : null,
       decidedBy: decided ? decided.by || null : null,
@@ -918,6 +956,15 @@ async function buildLive() {
     }
   };
   await Promise.all([
+    // An older payment's group, by its name (the register has it from 14 Nov; before that only the chat id).
+    step('payment groups', async () => {
+      const whapi = require('../integrations/whapi');
+      for (const p of out.payments) {
+        if (p.fromType !== 'group' || p.from !== 'a WhatsApp group' || !/^wag-/.test(String(p.fromChat || ''))) continue;
+        const name = await whapi.groupName(whapi.groupOf(p.fromChat)).catch(() => '');
+        if (name) p.from = name;
+      }
+    }),
     step('customers', async () => {
       await enrich(out.customers);
       await portalCustomers(out.customers);

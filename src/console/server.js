@@ -327,6 +327,16 @@ function mountDashboard(app) {
     res.set('Content-Disposition', `attachment; filename="${name} - shop photo${require('path').extname(got.file)}"`);
     res.sendFile(got.file);
   });
+  // A payment's photo from the payment register (core/paymentRegister), by its file name.
+  app.get('/api/dashboard/payment-photo/:name', guard, (req, res) => {
+    const name = String(req.params.name || '');
+    if (!/^PAY-[A-Z0-9]+-\d+-[0-9TZ-]+\.(jpg|png|webp|pdf)$/.test(name)) return res.status(400).json({ error: 'Not a payment photo.' });
+    const file = require('path').join(require('../core/paymentRegister').photoDir(), name);
+    if (!require('fs').existsSync(file)) return res.status(404).json({ error: 'That photo is not kept.' });
+    if (req.query.download) res.set('Content-Disposition', `attachment; filename="${name}"`);
+    res.set('Cache-Control', 'private, max-age=86400');
+    res.sendFile(file);
+  });
   app.get('/api/dashboard/order-pdf/:portalOrder', guard, async (req, res) => {
     const id = String(req.params.portalOrder || '').replace(/\D/g, '');
     if (!id) return res.status(400).json({ error: 'a portal order number is needed' });

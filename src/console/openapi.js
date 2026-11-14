@@ -143,6 +143,7 @@ add('/api/dashboard', 'get', op('Every record the dashboard shows', {
   ok: anyObj('{ at, summary, customers[], orders[], … , superAdmin }'), errors: [401, 500],
 }));
 add('/api/dashboard/shop-photo/{id}', 'get', op("A customer request's shop photo", { tag: 'Dashboard', params: [path('id', 'the request id, e.g. WA-MWDCU692')], okType: 'image/jpeg', ok: str('image', { format: 'binary' }), errors: [401, 404] }));
+add('/api/dashboard/payment-photo/{name}', 'get', op("A payment's photo from the payment register", { tag: 'Dashboard', params: [path('name', 'the photo file name from the Payments tab, e.g. PAY-D8XK-1-2026-11-14T13-35-45-324Z.jpg'), query('download', 'any value: sent as a file to save', str('download'))], okType: 'image/jpeg', ok: str('image', { format: 'binary' }), errors: [400, 401, 404] }));
 add('/api/dashboard/order-pdf/{portalOrder}', 'get', op("A placed order's SO PDF from the portal", { tag: 'Dashboard', params: [path('portalOrder', 'the portal order number, e.g. 3753')], okType: 'application/pdf', ok: str('PDF', { format: 'binary' }), errors: [401, 404, 502] }));
 add('/api/metrics', 'get', op("How the bot did — reply times, AI turns, portal errors", { tag: 'Dashboard', params: [query('hours', 'look back this many hours (1–720, default 24)', int('hours'))], ok: anyObj('{ replies:{n,p50,p90}, agentTurns:{n,outcomes}, portal:{n,p90,errors}, crashes }'), errors: [401] }));
 add('/api/api-stats', 'get', op('How many API calls — to the Dealer Portal and to the bot\'s own API', {

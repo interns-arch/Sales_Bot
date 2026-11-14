@@ -1,6 +1,6 @@
 // The dashboard's rules, ported as they were from public/dashboard.html: the
 // same date ranges per tab, the same counts on the cards, the same columns.
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { when, rs, ymd } from '@/lib/utils';
 
@@ -228,6 +228,35 @@ async function downloadFile(url, fallbackName) {
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
 
+// A PAYMENT'S PHOTOS (founder, 14 Nov), fetched with the dashboard key like any file here; a tap downloads one.
+const PAY_KIND = { upi: 'UPI', cheque: 'Cheque', bank: 'Bank transfer', cash: 'Cash' };
+function PaymentPhoto({ name }) {
+  const [src, setSrc] = useState(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let url = null;
+    let live = true;
+    let key = '';
+    try { key = localStorage.getItem('dashKey') || ''; } catch { /* no storage */ }
+    fetch('/api/dashboard/payment-photo/' + encodeURIComponent(name), { credentials: 'same-origin', headers: key ? { 'x-dashboard-key': key } : {} })
+      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(String(r.status)))))
+      .then((b) => { if (!live) return; url = URL.createObjectURL(b); setSrc(url); })
+      .catch(() => live && setFailed(true));
+    return () => { live = false; if (url) URL.revokeObjectURL(url); };
+  }, [name]);
+  if (failed) return <span className="text-xs text-muted-foreground">photo not available</span>;
+  if (/\.pdf$/i.test(name)) return <button type="button" className="text-xs underline" onClick={() => downloadFile('/api/dashboard/payment-photo/' + encodeURIComponent(name) + '?download=1', name)}>⬇ {name}</button>;
+  return src ? (
+    <button type="button" title="Download" onClick={() => downloadFile('/api/dashboard/payment-photo/' + encodeURIComponent(name) + '?download=1', name)} className="block">
+      <img src={src} alt={name} className="h-40 w-auto rounded-md border border-border object-contain" />
+    </button>
+  ) : <span className="text-xs text-muted-foreground">loading photo…</span>;
+}
+function PaymentPhotos({ names }) {
+  if (!names || !names.length) return null;
+  return <div className="mt-3 flex flex-wrap gap-3">{names.map((n) => <PaymentPhoto key={n} name={n} />)}</div>;
+}
+
 // AN APPROVAL SENT AGAIN (founder, 30 Oct): one the approver ignored, or one that
 // failed on the portal. Goes to the approvers of that kind; says who got it.
 async function resendApproval(id) {
@@ -453,9 +482,24 @@ export const TABS = {
   },
   payments: {
     label: 'Payments', statuses: ['settled', 'checking', 'waiting for payment', 'not received'],
-    cols: ['When', 'Request', 'Customer', 'Due', 'Status', 'Checked by'],
-    row: (p) => [<Done iso={p.at} />, <span className="whitespace-nowrap font-mono text-xs">{p.id}</span>, <B>{p.customer}</B>, <Money v={p.due} />, <Status s={p.status} />, <T v={p.checkedBy} />],
-    detail: (p) => <Details pairs={[['Detail', p.detail], ['Received', p.received]]} />,
+    cols: ['When', 'Request', 'Customer', 'Sent by', 'From', 'Paid', 'UPI ref / cheque no.', 'Due', 'Status', 'Checked by'],
+    row: (p) => [
+      <Done iso={p.at} />,
+      <span className="whitespace-nowrap font-mono text-xs">{p.id}</span>,
+      <B>{p.customer}</B>,
+      p.sentBy ? <><B>{p.sentBy}</B><Sub>{[p.sentByRole, p.sentByPhone && p.sentBy !== '+' + p.sentByPhone ? '+' + p.sentByPhone : null].filter(Boolean).join(' · ')}</Sub></> : <Dash />,
+      p.from ? <><T v={p.from} />{p.fromType ? <Sub>{p.fromType === 'group' ? 'group' : 'direct message'}</Sub> : null}</> : <Dash />,
+      p.paidAmount != null || p.photoAmount != null ? <><Money v={p.paidAmount != null ? p.paidAmount : p.photoAmount} />{p.payKind ? <Sub>{PAY_KIND[p.payKind] || p.payKind}{p.bank ? ' · ' + p.bank : ''}</Sub> : null}</> : <Dash />,
+      p.txnNo ? <span className="whitespace-nowrap font-mono text-xs">{p.txnNo}</span> : <Dash />,
+      <Money v={p.due} />,
+      <Status s={p.status} />,
+      <T v={p.checkedBy} />,
+    ],
+    detail: (p) => (
+      <Details pairs={[['Paid by', PAY_KIND[p.payKind] || p.payKind], ['Amount on the photo', p.paidAmount != null ? '₹' + Number(p.paidAmount).toLocaleString('en-IN') : null], ['UPI ref / cheque no.', p.txnNo], ['Bank', p.bank], ['Date on the photo', p.photoDate], ['They wrote', p.wrote], ['Sent by', p.sentBy ? p.sentBy + (p.sentByPhone && p.sentBy !== '+' + p.sentByPhone ? ' (+' + p.sentByPhone + ')' : '') + (p.sentByRole ? ' — ' + p.sentByRole : '') : null], ['From', p.from], ['Detail', p.detail], ['Received', p.received], ['Due after', p.dueAfter != null ? '₹' + Number(p.dueAfter).toLocaleString('en-IN') : null], ['Checked', when(p.decidedAt)]]}>
+        <PaymentPhotos names={p.photos} />
+      </Details>
+    ),
   },
   cash: {
     label: 'Cash collected', statuses: ['waiting for accounts', 'approved', 'rejected'],

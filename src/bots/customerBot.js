@@ -5884,6 +5884,15 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         if (res.reply && res.reply.trim() !== words[words.length - 1].trim()) store.log(this.key, `staff agent reply replaced by the form's own next question: "${String(res.reply).slice(0, 80)}"`);
         return send(words[words.length - 1]);
       }
+      // THE FORM MOVED ON AND THE AGENT SENT NOTHING (founder, 14 Nov; live, Rajeev: "Skip" at bank details moved
+      // Billu Auto Works' form to its last question, the model answered "(no reply)", and he was left waiting with
+      // the form open). Its next question goes out itself.
+      const next = formAfter && moved ? customerCreate.waitingFor(m.chatId) : null;
+      if (next && Array.isArray(next.ask) && !(res.handled && res.reply)) {
+        store.log(this.key, `${m.chatId}: the form moved on to ${next.key} and the staff agent sent nothing — the form's question sent`);
+        const t = lang.for(m.chatId);
+        return send(t(next.ask[0], next.ask[1] || next.ask[0]));
+      }
     }
     if (res.handled && res.reply) return send(res.reply);
     if (res.handled && res.silent) return true;

@@ -586,6 +586,12 @@ class CustomerBot {
     require('../core/convo/live').start(this);
     // A group's long memory and how people talk in it (core/groupMemory; GROUP_MEMORY).
     require('../core/groupMemory').start();
+    // Taught codes the portal has renamed (core/knowledge; once).
+    try {
+      require('../core/knowledge').migrateRetiredCodes();
+    } catch (e) {
+      store.log('knowledge', 'code move failed: ' + String((e && e.message) || e).slice(0, 80));
+    }
     // A chat taken over for 24 hours goes back to the bot by itself (core/takeover).
     require('../core/takeover').start(this);
     // Orders punched and then cancelled on the portal: marked, and the

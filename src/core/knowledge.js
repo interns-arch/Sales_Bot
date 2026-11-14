@@ -487,4 +487,43 @@ function all() {
   return { aliases: b.aliases, notes: b.notes };
 }
 
-module.exports = { lookupAlias, learnAlias, noteMiss, isDemoted, forgetAlias, noteAliasHit, aliasNames, addNote, findNote, markOnOrder, isOnOrder, markNotCarried, notCarried, all, learnFamily, familyFor, familyWords, coversWords };
+// THE CARTRENDS WIPER BLADES' NEW CODES (founder, 14 Nov): taught on 23 Sep as CTWBSI26P-<size>INCH; the
+// portal has them as CTWIPER<size>INCH (12 to 26 inch, all there). The taught range and any alias giving an
+// old code now give the new one. Once: marked in knowledge.migrations. -> how many were changed.
+const RETIRED = [[/^CTWBSI26P[-\s]*(\d{2})\s*INCH$/i, (m) => 'CTWIPER' + m[1] + 'INCH']];
+function renew(partNo) {
+  for (const [re, to] of RETIRED) {
+    const m = String(partNo || '').trim().match(re);
+    if (m) return to(m);
+  }
+  return null;
+}
+function migrateRetiredCodes() {
+  const b = bank();
+  if (!b.migrations) b.migrations = {};
+  if (b.migrations.ctwiper) return 0;
+  let n = 0;
+  for (const f of b.families || []) {
+    for (const v of f.variants || []) {
+      const to = renew(v.partNo);
+      if (to) {
+        v.partNo = to;
+        n++;
+      }
+    }
+  }
+  for (const a of Object.values(b.aliases || {})) {
+    const to = a && renew(a.partNo);
+    if (to) {
+      a.partNo = to;
+      a.updatedAt = new Date().toISOString();
+      n++;
+    }
+  }
+  b.migrations.ctwiper = new Date().toISOString();
+  store.save();
+  store.log('knowledge', `Cartrends wiper blades: ${n} taught code(s) moved from CTWBSI26P to CTWIPER`);
+  return n;
+}
+
+module.exports = { migrateRetiredCodes, lookupAlias, learnAlias, noteMiss, isDemoted, forgetAlias, noteAliasHit, aliasNames, addNote, findNote, markOnOrder, isOnOrder, markNotCarried, notCarried, all, learnFamily, familyFor, familyWords, coversWords };

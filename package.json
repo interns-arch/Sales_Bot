@@ -90,7 +90,8 @@
     "test:loss-cancelled": "node scripts/test-loss-cancelled.js",
     "test:confirm-patience": "node scripts/test-confirm-patience.js",
     "test:team-quiet": "node scripts/test-team-quiet.js",
-    "test:group-memory": "node scripts/test-group-memory.js"
+    "test:group-memory": "node scripts/test-group-memory.js",
+    "test:taught-gone": "node scripts/test-taught-gone.js"
   },
   "dependencies": {
     "@langchain/core": "^1.2.12",

@@ -55,6 +55,18 @@ const OPTIONS_MAX = 10;
 
 // A PART NUMBER, NOT A DESCRIPTION. "13780M68P0", "26300-02752".
 const normNo = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+// -> true only when the portal answered and has no part by this number. A slow or failed portal: false.
+async function taughtGone(partNo) {
+  try {
+    const portal = require('../integrations/dealerPortal');
+    if (!portal.enabled() || portal.isMock) return false;
+    const r = await portal.searchByName(partNo, 5);
+    if (!r || r.error) return false;
+    return !(r.top || []).some((x) => normNo(x.partNo) === normNo(partNo));
+  } catch (_) {
+    return false;
+  }
+}
 function isNumberQuery(phrase) {
   const t = String(phrase || '').trim();
   const partish = require('./partish');
@@ -810,9 +822,21 @@ async function huntOnce({ chatId, phrase, vehicle, customer, ours = ourSources, 
       // and one in stock stands in when his has none (customerBot).
       const others = (r.candidates || []).filter((c) => normNo(c.partNo) !== normNo(taught));
       const mine = (r.candidates || []).find((c) => normNo(c.partNo) === normNo(taught));
-      const cands = [{ ...(mine || { partNo: taught, name: null }), how: 'taught to us before' }, ...others];
-      rounds.push({ round: 1, source: 'taught by our team', confidence: 'high', found: cands.length, ms: Date.now() - t0 });
-      return finish('found', cands);
+      // A TAUGHT CODE THE PORTAL NO LONGER KNOWS never leads (founder, 14 Nov: "check shubham singh rajput
+      // msg log why bot not search part and then say it alredy in cart why?"; live, Customer Testing:
+      // "Cartrends wiper blade 22inch" was taught on 23 Sep as CTWBSI26P-22INCH, the portal now has it as
+      // CTWIPER22INCH, and the dead code went into the cart with no name, MRP or stock). Asked once: the
+      // portal's own match stands in, or the search goes on as for words nobody taught. A portal that
+      // does not answer keeps the lesson.
+      if (!mine && (await taughtGone(taught))) {
+        store.log('hunt', `"${asked.slice(0, 50)}": taught ${taught} is not on the portal — ${others.length ? 'its own match is used' : 'searched as untaught'}`);
+        rounds.push({ round: 1, source: 'taught by our team', confidence: 'not_on_portal', found: 0, ms: Date.now() - t0 });
+        if (others.length) return finish(others.length === 1 ? 'found' : 'options', others);
+      } else {
+        const cands = [{ ...(mine || { partNo: taught, name: null }), how: 'taught to us before' }, ...others];
+        rounds.push({ round: 1, source: 'taught by our team', confidence: 'high', found: cands.length, ms: Date.now() - t0 });
+        return finish('found', cands);
+      }
     }
     const refused = knowledge.notCarried(asked);
     if (refused) {
@@ -918,4 +942,4 @@ function mayEscalate(chatId) {
   };
 }
 
-module.exports = { _webRound: webRound, OPTIONS_MAX, _relatedOnPortal: relatedOnPortal, hunt, completeNumber, fragmentIn, note, last, optionsFor, mayEscalate, isNumberQuery, codeSizeOf, MAX_ROUNDS, BACKOFF_MS, _ourSources: ourSources, _REJECTED: REJECTED, _namesTheProduct: namesTheProduct, _carriesEveryWord: carriesEveryWord, _otherMaker: otherMaker };
+module.exports = { _taughtGone: taughtGone, _webRound: webRound, OPTIONS_MAX, _relatedOnPortal: relatedOnPortal, hunt, completeNumber, fragmentIn, note, last, optionsFor, mayEscalate, isNumberQuery, codeSizeOf, MAX_ROUNDS, BACKOFF_MS, _ourSources: ourSources, _REJECTED: REJECTED, _namesTheProduct: namesTheProduct, _carriesEveryWord: carriesEveryWord, _otherMaker: otherMaker };

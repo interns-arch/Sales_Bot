@@ -9025,6 +9025,10 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     // The amount on it, read off the photo (founder, 31 Oct) — beside it for
     // whoever approves, and what an Approve tap counts as received.
     req.ocr = ocr || (await ai.readPaymentPhoto(photos[0].base64, photos[0].mime).catch(() => null)) || req.ocr || null;
+    // The same UPI ref / cheque no. sent before (core/payments.sameRef): flagged at the top for whoever approves.
+    const repeatOf = payments.sameRef(req.ocr, req.id);
+    if (repeatOf) store.log(this.key, `${req.id}: transaction no. ${req.ocr.number} was already sent as ${repeatOf.req.id} (${repeatOf.req.customer || '-'}) — flagged`);
+    payments.noteRef(req, req.ocr);
     payments.save(req);
     let agentName = null;
     try {
@@ -9033,7 +9037,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     } catch (_) {
       agentName = null;
     }
-    const text = payments.screenshotText(req, { agent: agentName, reminder, detail, screenshots: photos.length, sentBy: agentSaid && by ? by.replace(/^agent /, '') : null, alike, connectAgent });
+    const text = payments.screenshotText(req, { agent: agentName, reminder, detail, screenshots: photos.length, sentBy: agentSaid && by ? by.replace(/^agent /, '') : null, alike, connectAgent, repeat: payments.repeatLine(repeatOf, req.ocr && req.ocr.number) });
     let sent = 0;
     // To the collection group only, not the accountants one by one (founder, 30 Oct).
     const cg = config.payments.collectionGroup;

@@ -898,12 +898,23 @@ async function buildLive() {
   const archived = await require('./orderArchive').list().catch(() => []);
   const out = build(archived);
   out.sources = { bot: 'ok' };
+  // A STEP THAT NEVER ENDS ENDS THE DASHBOARD'S REFRESHES (founder, 14 Nov: "tez expert(vivek) done the customer account
+  // but in dashboard it not show it done? why"; live: the data stayed at 08:51 UTC for over 90 minutes, through a restart
+  // — a build that never finished held the one-build-at-a-time slot, so nothing newer was ever built). Each step has two
+  // minutes; one that has not finished is named in the log and its part shows as not answered, the rest goes on.
+  const STEP_MS = 120 * 1000;
   const step = async (name, fn) => {
+    const t0 = Date.now();
+    let timer = null;
     try {
-      await fn();
+      await Promise.race([fn(), new Promise((_, no) => { timer = setTimeout(() => no(new Error('did not finish in ' + STEP_MS / 1000 + ' s')), STEP_MS); })]);
       out.sources[name] = 'ok';
     } catch (e) {
+      if (/did not finish/.test(String(e && e.message))) store.log('dashboard', `refresh: the ${name} step did not finish in ${STEP_MS / 1000} s — shown without it`);
       out.sources[name] = 'portal did not answer: ' + String((e && e.message) || e).slice(0, 80);
+    } finally {
+      clearTimeout(timer);
+      if (Date.now() - t0 > 30000) store.log('dashboard', `refresh: ${name} took ${Math.round((Date.now() - t0) / 1000)} s`);
     }
   };
   await Promise.all([
@@ -928,7 +939,11 @@ let kept = null; // { text, at }
 let building = null;
 function rebuild() {
   if (building) return building;
-  building = buildLive()
+  // The whole build, three minutes at most: a build that never ends must not block every one after it.
+  let timer = null;
+  const limit = new Promise((_, no) => { timer = setTimeout(() => no(new Error('the dashboard build did not finish in 180 s')), 180 * 1000); });
+  building = Promise.race([buildLive(), limit])
+    .finally(() => clearTimeout(timer))
     .then((out) => {
       kept = { text: JSON.stringify(out), at: Date.now() };
       const fs = require('fs');

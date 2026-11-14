@@ -581,14 +581,7 @@ function secondLookAtSilence(reply, who) {
 // The note a rewrite starts with. It is not the customer speaking: the turn
 // it belongs to began with their last real message (see thisTurnStart).
 const REPAIR_MARK = '[Check before sending:';
-function alreadyPostedTo(chatId, reply) {
-  try {
-    const m = String(chatId || '').match(/^wag-(\d+)@whapi/);
-    return Boolean(m && reply) && require('../integrations/whapi').alreadyPosted(m[1], reply);
-  } catch (_) {
-    return false;
-  }
-}
+const alreadyPostedTo = (chatId, reply) => require('../core/repeatReply').same(chatId, reply);
 const SILENCE_NOTE = `${REPAIR_MARK} you chose to send nothing to this message. If they asked for a person, said nobody is answering, or asked the shop for something you cannot do yourself: call ask_my_agent now, then tell them in one short line that the team has it. If you can answer it yourself with your tools, answer it. A message meant for one of our people by name, talk between their own people, or a plain thanks: reply exactly (no reply).]`;
 const isRepairNote = (m) => (m.getType ? m.getType() : '') === 'human' && textOf(m).startsWith(REPAIR_MARK);
 
@@ -639,7 +632,7 @@ function firstViolation(reply, messages, chatId) {
   // THE SAME MESSAGE AGAIN, WORD FOR WORD (founder, 14 Nov; live, Kalra Motor 16:57: "Send available items" got the list
   // already posted a minute before, which the group's repeat filter then held back: they got nothing at all).
   if (alreadyPostedTo(chatId, reply))
-    return { kind: 'repeat', log: 'it is word for word what this group was sent moments ago', lesson: 'never answer with the message they already have', fix: 'it is word for word the message this group already got from you moments ago, so it would not reach them and they would get nothing. Read what they ask NOW and do that — a go-ahead for what is in stock is confirm_order for those parts — or answer their new question in a new message' };
+    return { kind: 'repeat', log: 'it is word for word what this chat was sent moments ago', lesson: 'never answer with the message they already have', fix: require('../core/repeatReply').FIX + ' (confirm_order for the parts in stock)' };
   // 25 Sep: "5 x ₹310 = ₹1,550" — a total the prompt forbids, from no tool.
   const invented = inventedMoney(reply, messages, memory.cartNote(chatId));
   if (invented.length)

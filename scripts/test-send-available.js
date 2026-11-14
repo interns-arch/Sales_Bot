@@ -17,5 +17,7 @@ check('a one-to-one chat is not affected', !agent._firstViolation(list, [], '919
 const prompt = require('fs').readFileSync(require('path').join(__dirname, '../src/agent/prompt.js'), 'utf8');
 check('the agent is told to read what they want done, not exact words', /UNDERSTAND WHAT THEY WANT DONE, NOT THEIR EXACT WORDS/.test(prompt));
 check('the reply check stops a list sent back for a go-ahead', /does not do what theyWrote asks NOW/.test(require('../src/agent/verifier').SYSTEM));
+const staff = require('fs').readFileSync(require('path').join(__dirname, '../src/agent/staff.js'), 'utf8');
+check("the agents' (staff) bot reads it the same way", /UNDERSTAND WHAT THEY WANT DONE, NOT THEIR EXACT WORDS/.test(staff) && /repeatReply'\)\.same\(m\.chatId, reply\)/.test(staff));
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

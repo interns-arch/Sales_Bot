@@ -724,7 +724,8 @@ async function portalOrders(list) {
   await eachLimited(withSo, 4, async (o) => {
     const id = String(o.portalOrder).split(/\s*\/\s*/)[0].trim();
     if (!/^\d+$/.test(id)) return;
-    const raw = await cached('order:' + id, () => portal.order(Number(id)));
+    // The shared reading (core/portalOrderCache): a delivered or cancelled order once a day, an open one every 15 minutes.
+    const raw = await require('./portalOrderCache').read(id, { order: o.order || null }).catch(() => null);
     const p = (raw && raw.data) || raw || {};
     const lines = p.lines || p.order_lines || [];
     const disc = lines.map((l) => Number(l.item_discount_per) || 0);
@@ -844,6 +845,17 @@ async function portalDiscounts(list) {
   list.sort((a, b) => String(b.requestedAt || '').localeCompare(String(a.requestedAt || '')));
 }
 
+const accounts = new Map(); // ten digits -> { at, rows }
+async function accountOf(ten, find) {
+  const hit = accounts.get(ten);
+  const age = hit && hit.rows && hit.rows.length ? 24 * 60 * 60 * 1000 : 30 * 60 * 1000;
+  if (hit && Date.now() - hit.at < age) return hit.rows;
+  const rows = await find();
+  accounts.set(ten, { at: Date.now(), rows: rows || [] });
+  if (accounts.size > 3000) accounts.delete(accounts.keys().next().value);
+  return rows;
+}
+
 // CUSTOMERS: is the account on the portal - found by its mobile number - and
 // under which account id and dealer. For the 80 most recent requests.
 async function portalCustomers(list) {
@@ -852,7 +864,9 @@ async function portalCustomers(list) {
   await eachLimited(recent, 4, async (c) => {
     const ten = String(c.phone).replace(/\D/g, '').slice(-10);
     if (ten.length !== 10) return;
-    const rows = await cached('acct:' + ten, () => so.findByKey({ phone: '91' + ten }));
+    // FOUND ONCE, KNOWN FOR A DAY (founder, 14 Nov; 2 portal calls per customer every 5 minutes while the dashboard was
+    // open): an account on the portal does not move; one not found yet is looked for again every 30 minutes.
+    const rows = await accountOf(ten, () => so.findByKey({ phone: '91' + ten }));
     const r = (rows || [])[0] || null;
     c.portal = r ? { account: r.id, name: r.name || null, gst: r.gst_no || null, dealer: r.home_branch_dealer_id || null, accounts: rows.length } : { account: null };
     c.portalStatus = r ? 'on portal' : c.status === 'created' ? 'NOT found on portal' : 'not on portal yet';

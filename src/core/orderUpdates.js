@@ -174,17 +174,24 @@ async function runOnce(bot) {
   try {
     const portal = require('../integrations/dealerPortal');
     const { _liveStage: liveStage } = require('./customerLookup');
+    // Read through the shared memory (core/portalOrderCache): once an order is delivered, cancelled or returned and
+    // that has been seen here, it is not asked about again; a new one every 15 minutes, an older one hourly.
+    const cache = require('./portalOrderCache');
     for (const order of watched()) {
       for (const so of String(order.soNumber).split(/[,\s]+/).filter(Boolean)) {
-        const o = await portal.order(so).catch(() => null);
+        const before = seen.get(so);
+        if (cache.finished(so) && before && ['delivered', 'cancelled', 'returned'].includes(before.stage)) continue;
+        const o = await cache.read(so, { order }).catch(() => null);
         if (!o) continue;
         const s = liveStage(o);
         // THE BILL NUMBER WHEN THE ORDER DOES NOT CARRY IT (founder, 29 Oct:
         // "why this customer +91 98110 39067 invoice not sent?" — order 3071
         // answered invoice_status "confirmed" with invoice_no null, so no bill
         // was ever seen). Read from the invoice route, as "bill bana?" is.
+        // Read once: a bill number already found is kept (it was asked again on every pass, ~290 calls an hour).
+        if (!s.invoiceNo && before && before.invoiceNo) s.invoiceNo = before.invoiceNo;
         if (!s.invoiceNo && /confirm|posted|invoiced/i.test(String(o.invoice_status || ''))) {
-          const inv = await portal.invoiceStatus(so).catch(() => null);
+          const inv = await cache.invoiceStatus(so).catch(() => null);
           if (inv && inv.invoice_no) s.invoiceNo = inv.invoice_no;
         }
         const was = seen.get(so);

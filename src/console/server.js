@@ -487,6 +487,15 @@ function start(bots) {
   // Everything below needs the dashboard key (mountGate) - the static pages
   // included, so the gate goes in before them.
   mountGate(app);
+  // THE API'S DOCUMENTATION (founder, 14 Nov: "install swagger api and make documentation of bot api"): Swagger UI at
+  // /api-docs and the OpenAPI JSON beside it (src/console/openapi.js), behind the sign-in like the rest. "Try it out"
+  // starts off: many routes send real WhatsApp messages.
+  {
+    const apiDoc = require('./openapi');
+    const swaggerUi = require('swagger-ui-express');
+    app.get('/api-docs/openapi.json', (req, res) => res.json(apiDoc));
+    app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(apiDoc, { customSiteTitle: 'Cartrends AutoFlow — Bot API', swaggerOptions: { tryItOutEnabled: false, docExpansion: 'none', persistAuthorization: false } }));
+  }
   // Before the static folder below, which answers these with "ask me every time".
   app.use('/app/assets', express.static(path.join(APP_DIR, 'assets'), { immutable: true, maxAge: '365d', fallthrough: false }));
   // Who is signed in, for the top of the page.

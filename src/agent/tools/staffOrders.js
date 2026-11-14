@@ -1040,6 +1040,7 @@ const requestDiscount = tool(
       odooPartnerId: dealer.odooPartnerId || row.odoo_partner_id || null,
       phone: row.phone || row.mobile || null,
       by,
+      byPhone: store.normPhone(c.phone),
       chatId,
       ...(change || {}),
     });

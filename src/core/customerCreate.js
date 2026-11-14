@@ -1259,6 +1259,8 @@ const MAX_GST_TRIES = 3;
 // approvers (Arun Sir), a customer's own to the self-account approvers.
 function noGstApprover(form, t) {
   const firstFilled = (...maps) => maps.find((x) => x && Object.keys(x).length) || {};
+  const own = form.byName ? approversForAgent(form.phone || form.chatId) : null;
+  if (own) return approverName(own[0]);
   const approvers = form.byName
     ? firstFilled(config.creation.accountApprovers, config.creation.approvers)
     : firstFilled(config.creation.selfAccountApprovers, config.creation.approvers);
@@ -1918,28 +1920,48 @@ function readBareDecision(text) {
 // A customer approver is an approver too: their "OK WA-…" is read as one.
 function isApprover(phone) {
   const p = store.normPhone(phone);
-  return Boolean(config.creation.approvers[p] || (config.creation.accountApprovers || {})[p] || (config.creation.selfAccountApprovers || {})[p]);
+  return Boolean(config.creation.approvers[p] || (config.creation.accountApprovers || {})[p] || (config.creation.selfAccountApprovers || {})[p] || agentApproverNumbers().includes(p));
 }
 // WHO APPROVES A NEW CUSTOMER (founder, 5 Oct): one an AGENT opened (the form
 // carries his name, byName) -> ACCOUNT_APPROVER_NUMBERS, Arun Sir; one the
 // customer opened THEMSELVES -> SELF_ACCOUNT_APPROVER_NUMBERS, Prateek Sir.
 // Each list empty falls back as before (the other, then the Sales Heads).
 // Without a form or request: everyone who approves either kind.
+// The approvers set for this agent (config.creation.approversForAgent — Himanshu's go to Prateek Sir), or null.
+// `who` is the agent's number or chat id.
+function approversForAgent(who) {
+  const map = config.creation.approversForAgent || {};
+  const d = String(who || '').split('@')[0].replace(/\D/g, '');
+  if (!d) return null;
+  const hit = map[store.normPhone(d)] || map[d] || map[d.slice(-10)] || Object.entries(map).find(([k]) => k.slice(-10) === d.slice(-10) && d.length >= 10)?.[1];
+  return hit && Object.keys(hit).length ? Object.keys(hit).map((p) => store.normPhone(p)) : null;
+}
+// Every number in approversForAgent, for "is this an approver at all".
+function agentApproverNumbers() {
+  return [...new Set(Object.values(config.creation.approversForAgent || {}).flatMap((o) => Object.keys(o || {}).map((p) => store.normPhone(p))))];
+}
+// A name for an approver, from any approver list.
+function anyApproverName(p) {
+  for (const o of Object.values(config.creation.approversForAgent || {})) if (o && o[p]) return o[p];
+  return null;
+}
+
 function accountApprovers(form) {
   const norm = (o) => Object.keys(o || {}).map((p) => store.normPhone(p));
   const agentSide = norm(config.creation.accountApprovers);
   const forAgent = agentSide.length ? agentSide : norm(config.creation.approvers);
   const selfSide = norm(config.creation.selfAccountApprovers);
   const forSelf = selfSide.length ? selfSide : forAgent;
-  if (form === undefined || form === null) return [...new Set([...forAgent, ...forSelf])];
-  return form.byName ? forAgent : forSelf;
+  if (form === undefined || form === null) return [...new Set([...forAgent, ...forSelf, ...agentApproverNumbers()])];
+  if (form.byName) return approversForAgent(form.phone || form.chatId) || forAgent;
+  return forSelf;
 }
 function isAccountApprover(phone, form) {
   return accountApprovers(form).includes(store.normPhone(phone));
 }
 function approverName(phone) {
   const p = store.normPhone(phone);
-  return config.creation.approvers[p] || (config.creation.accountApprovers || {})[p] || (config.creation.selfAccountApprovers || {})[p] || p;
+  return config.creation.approvers[p] || (config.creation.accountApprovers || {})[p] || (config.creation.selfAccountApprovers || {})[p] || anyApproverName(p) || p;
 }
 
 // Forms waiting on a yes, by request id. Kept out of the per-chat slot
@@ -1956,7 +1978,7 @@ function approverName(phone) {
 const awaiting = chatState.slot('customerCreate.awaiting', { maxAgeMs: 365 * 24 * 60 * 60 * 1000 });
 
 function park(form) {
-  awaiting.set(form.answers.requestId, { at: Date.now(), chatId: form.chatId, answers: form.answers, byName: form.byName });
+  awaiting.set(form.answers.requestId, { at: Date.now(), chatId: form.chatId, phone: form.phone, answers: form.answers, byName: form.byName });
   open.delete(form.chatId);
 }
 // A field of a waiting request corrected by hand (15 Oct: WA-MV8D51SN's
@@ -2189,6 +2211,8 @@ function existingAccountNote(req, have, approverChat = null) {
 }
 
 module.exports = {
+  approversForAgent,
+  agentApproverNumbers,
   existingAccountNote,
   cardFromPhoto,
   _fromCard: fromCard,

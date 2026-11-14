@@ -596,6 +596,21 @@ const config = {
     // their decision goes to discountSetupNotify (Prateek Sir), who then
     // approves or rejects the rule on the Dealer Portal as Super Admin.
     discountApprovers: nameMap(process.env.DISCOUNT_APPROVER_NUMBERS || '919773900582:Arun Sir'),
+    // ONE AGENT'S APPROVALS TO SOMEONE ELSE (founder, 14 Nov: "make himanshu sale agent all approval(customer
+    // creation , discount approval ) goes to prateek sir" -> only Himanshu's requests). The new accounts and the
+    // discounts (and collection days) an agent asks for go to these approvers instead of Arun Sir; everyone else's
+    // are unchanged. "agentPhone>approverPhone:Name;approverPhone:Name,agentPhone>...".
+    approversForAgent: (() => {
+      const out = {};
+      for (const pair of list(process.env.APPROVERS_FOR_AGENT || '919599989429>919999492550:Prateek Sir')) {
+        const i = pair.indexOf('>');
+        if (i < 0) continue;
+        const agent = digits(pair.slice(0, i));
+        const who = nameMap(pair.slice(i + 1).split(';').join(','));
+        if (agent && Object.keys(who).length) out[agent] = who;
+      }
+      return out;
+    })(),
     // The commercial terms a CUSTOMER is never asked for. A person being
     // onboarded does not set their own credit limit.
     defaultCreditDays: parseInt(process.env.CREATION_DEFAULT_CREDIT_DAYS || '1', 10),

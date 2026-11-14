@@ -187,13 +187,14 @@ function file(ctx, ok) {
       odooPartnerId: ctx.odooPartnerId || null,
       phone: ctx.phone || null,
       by: ctx.by || null,
+      byPhone: ctx.byPhone || null,
       chatId: ctx.chatId,
       batchId: id,
       ...(x.change || {}),
     });
     requestIds.push(req.id);
   }
-  const batch = { id, customer: ctx.customer, accountId: ctx.accountId, chatId: ctx.chatId, by: ctx.by || null, requestIds, at: Date.now(), status: 'pending' };
+  const batch = { id, customer: ctx.customer, accountId: ctx.accountId, chatId: ctx.chatId, by: ctx.by || null, byPhone: ctx.byPhone || null, requestIds, at: Date.now(), status: 'pending' };
   batches.set(id, batch);
   require('./approvalLog').record({ kind: 'discount', id, event: 'requested', by: ctx.by || null, customer: ctx.customer, detail: `bulk: ${requestIds.length} rule(s)` });
   store.log('bulk-discount', `${id}: ${requestIds.length} rule(s) for ${ctx.customer} filed by ${ctx.by || ctx.chatId}`);

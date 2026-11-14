@@ -6148,7 +6148,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   mayDecide(id, phone) {
     const rid = String(id || '').toUpperCase();
     if (/^WA-/.test(rid)) return customerCreate.isAccountApprover(phone, customerCreate.parked(rid) || undefined);
-    if (/^(DS[CB]|CLD)-/.test(rid)) return this.discountApproverNumbers().includes(store.normPhone(phone));
+    if (/^(DS[CB]|CLD)-/.test(rid)) return this.discountApproversOf(rid).includes(store.normPhone(phone));
     if (/^ORD-/.test(rid)) {
       const o = store.orders().find((x) => String(x.id).toUpperCase() === rid);
       return o && o.approvalKind === 'loss' ? lossBilling.isApprover(phone) : customerCreate.isApprover(phone);
@@ -6668,6 +6668,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         // The customer's own number: told when the portal decides (discountWatch).
         phone: st.phone || (st.row && (st.row.phone || st.row.mobile)) || null,
         by: st.setBy,
+        byPhone: store.normPhone(m.from),
         chatId: m.chatId,
         ...extra,
       });
@@ -7164,10 +7165,10 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     const ok = (st.bulk && st.bulk.ok) || [];
     if (!ok.length) return reply(t('Nothing to send.', 'Bhejne ko kuch nahi hai.'));
     const row = st.lookedUpRow || {};
-    const batch = bulkDiscount.file({ customer: st.customer, accountId: st.accountId, dealerId: st.dealerId, odooPartnerId: st.odooPartnerId || null, phone: row.phone || row.mobile || null, by: st.setBy || null, chatId: m.chatId }, ok);
+    const batch = bulkDiscount.file({ customer: st.customer, accountId: st.accountId, dealerId: st.dealerId, odooPartnerId: st.odooPartnerId || null, phone: row.phone || row.mobile || null, by: st.setBy || null, byPhone: store.normPhone(m.from), chatId: m.chatId }, ok);
     discountSetup.cancel(m.chatId);
-    const to = this.discountApproverNumbers();
-    const names = { ...(config.creation.approvers || {}), ...(config.creation.discountApprovers || {}) };
+    const to = this.discountApproverNumbers(batch);
+    const names = this.approverNames();
     await discountSetup.fillPartNames(bulkDiscount.requestsOf(batch));
     const text = bulkDiscount.approvalText(batch);
     let reached = 0;
@@ -7199,8 +7200,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     const batch = bulkDiscount.get(decision.requestId);
     if (!batch || batch.status !== 'pending') return reply(t(`${decision.requestId} not found — it may already be decided.`, `${decision.requestId} nahi mila — shayad pehle hi decide ho chuka hai.`));
     const me = store.normPhone(m.from);
-    const approvers = this.discountApproverNumbers();
-    const names = { ...(config.creation.approvers || {}), ...(config.creation.discountApprovers || {}) };
+    const approvers = this.discountApproverNumbers(batch);
+    const names = this.approverNames();
     if (!approvers.includes(me)) return reply(t(`Only ${approvers.map((p) => names[p] || '+' + p).join(', ')} can decide ${batch.id}.`, `${batch.id} sirf ${approvers.map((p) => names[p] || '+' + p).join(', ')} decide kar sakte hain.`));
     const who = names[me] || customerCreate.approverName(m.from);
     deliveryWatch.delivered(batch.id, me);
@@ -7257,17 +7258,32 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
 
   // WHO DECIDES A DISCOUNT ON WHATSAPP (config.creation.discountApprovers -
   // Arun Sir). Empty: the Sales Heads, as before.
-  discountApproverNumbers() {
+  // `by`: the request (its byPhone / chatId) or the agent's number. Himanshu's go to Prateek Sir
+  // (config.creation.approversForAgent). Without `by`: everyone who decides any discount.
+  discountApproverNumbers(by) {
     const own = Object.keys((config.creation && config.creation.discountApprovers) || {}).map((p) => store.normPhone(p));
-    return own.length ? own : Object.keys(config.creation.approvers || {}).map((p) => store.normPhone(p));
+    const base = own.length ? own : Object.keys(config.creation.approvers || {}).map((p) => store.normPhone(p));
+    if (by === undefined) return [...new Set([...base, ...customerCreate.agentApproverNumbers()])];
+    const who = by && typeof by === 'object' ? by.byPhone || by.chatId : by;
+    return customerCreate.approversForAgent(who) || base;
+  }
+  // The approvers of one DSC- / DSB- / CLD- request, by its id.
+  discountApproversOf(id) {
+    const rid = String(id || '').toUpperCase();
+    const req = /^DSB-/.test(rid) ? bulkDiscount.get(rid) : /^CLD-/.test(rid) ? collectionDays.find(rid) : discountSetup.find(rid);
+    return this.discountApproverNumbers(req || null);
+  }
+  approverNames() {
+    const extra = Object.assign({}, ...Object.values(config.creation.approversForAgent || {}));
+    return { ...extra, ...(config.creation.approvers || {}), ...(config.creation.discountApprovers || {}) };
   }
 
   // A COLLECTION-DAYS CHANGE TO ARUN SIR (founder, 13 Oct), the way a
   // discount request goes: kept and resent if his window is shut.
   //   -> { approvers, reached }
   async collectionDaysToApprover(req) {
-    const to = this.discountApproverNumbers();
-    const names = { ...(config.creation.approvers || {}), ...(config.creation.discountApprovers || {}) };
+    const to = this.discountApproverNumbers(req);
+    const names = this.approverNames();
     const text = collectionDays.approvalText(req);
     let reached = 0;
     for (const phone of to) {
@@ -7292,8 +7308,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     if (req && req.status === 'closed') return reply(t(`${decision.requestId} was closed — collection days can only be changed by the Super Admin on the portal for now.`, `${decision.requestId} band kar diya gaya hai — collection days abhi sirf Super Admin portal pe change kar sakte hain.`));
     if (!req || req.status !== 'pending') return reply(t(`${decision.requestId} not found — it may already be decided.`, `${decision.requestId} nahi mila — shayad pehle hi decide ho chuka hai.`));
     const me = store.normPhone(m.from);
-    const approvers = this.discountApproverNumbers();
-    const names = { ...(config.creation.approvers || {}), ...(config.creation.discountApprovers || {}) };
+    const approvers = this.discountApproverNumbers(req);
+    const names = this.approverNames();
     if (!approvers.includes(me)) return reply(t(`Only ${approvers.map((p) => names[p] || '+' + p).join(', ')} can decide ${req.id}.`, `${req.id} sirf ${approvers.map((p) => names[p] || '+' + p).join(', ')} decide kar sakte hain.`));
     const who = names[me] || customerCreate.approverName(m.from);
     deliveryWatch.delivered(req.id, me);
@@ -7351,9 +7367,9 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   // is kept and sent when he writes (resendUndelivered).
   //   -> { ok, approvers, waitingApprover: true } | { ok: false, why }
   async discountToApprover(req, requesterChat) {
-    const to = this.discountApproverNumbers();
+    const to = this.discountApproverNumbers(req.byPhone || req.chatId ? req : requesterChat || null);
     if (!to.length) return { ok: false, why: 'no discount approver is set in the bot' };
-    const names = { ...(config.creation.approvers || {}), ...(config.creation.discountApprovers || {}) };
+    const names = this.approverNames();
     await discountSetup.fillPartNames([req]);
     const text = discountSetup.approvalText(req);
     let reached = 0;
@@ -7384,8 +7400,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     const req = discountSetup.find(decision.requestId);
     if (!req) return reply(t(`${decision.requestId} not found — it may already be done.`, `${decision.requestId} nahi mila — shayad pehle hi ho chuka hai.`));
     const me = store.normPhone(m.from);
-    const approvers = this.discountApproverNumbers();
-    const names = { ...(config.creation.approvers || {}), ...(config.creation.discountApprovers || {}) };
+    const approvers = this.discountApproverNumbers(req);
+    const names = this.approverNames();
     if (!approvers.includes(me)) {
       const whoCan = approvers.map((p) => names[p] || '+' + p).join(', ');
       return reply(t(`Only ${whoCan} can approve or reject discount ${req.id}.`, `Discount ${req.id} sirf ${whoCan} approve ya reject kar sakte hain.`));
@@ -7972,7 +7988,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       ? [store.normPhone(to)]
       : /^WA-/.test(rid)
       ? customerCreate.accountApprovers(customerCreate.parked(rid) || undefined)
-      : this.discountApproverNumbers();
+      : this.discountApproversOf(rid);
     const targets = [...new Set(who.filter(Boolean))].filter((p) => this.mayDecide(rid, p));
     if (!targets.length) return { ok: false, why: `${to || 'no one'} cannot decide ${rid}` };
     const sent = [];

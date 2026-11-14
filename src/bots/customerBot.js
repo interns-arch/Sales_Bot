@@ -8747,6 +8747,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       }
     }
     if (sent) approvalLog.record({ kind: 'cash', id: req.id, event: 'collected', by: agentName, agentPhone: store.normPhone(m.from), customer: customer.name, accountId: customer.buyerId || null, amount: ocr.amount, date: ocr.date || null, detail: String(caption || '').slice(0, 300), chat: m.chatId });
+    await this.keepPayment(m, req, [], { by: agentName ? 'agent ' + agentName : by, agentSaid: true, caption });
     store.log(this.key, `${req.id}: cash ${payments.money(ocr.amount)} from ${agentName || m.from} for ${customer.name} — ${sent ? 'sent' : 'NOT sent'}`);
     return { sent: sent > 0, req };
   }
@@ -9005,6 +9006,42 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     return say(gp.sentText(c, info, rec.ocr, r.req.id));
   }
 
+  // EVERY PAYMENT, KEPT (core/paymentRegister): its photos under its PAY- id, who sent it and where — the group's
+  // name, or the direct chat. Never stops the payment.
+  async keepPayment(m, req, photos, { by = null, agentSaid = false, caption = '' } = {}) {
+    try {
+      const isGroup = Boolean(m.whapiGroup || m.isGroup || m.groupId || /@whapi|@g\.us|@sensibot/.test(String(m.chatId || '')));
+      let groupName = null;
+      if (isGroup) {
+        const whapi = require('../integrations/whapi');
+        groupName = (m.whapiGroup || /^wag-/.test(String(m.chatId || '')) ? await whapi.groupName(whapi.groupOf(m.chatId)).catch(() => null) : null) || m.chatName || null;
+        if (groupName === 'WhatsApp group') groupName = null;
+      }
+      const phone = store.normPhone(m.from);
+      const staffName = (() => {
+        try {
+          return customerCreate.agentName(phone) || null;
+        } catch (_) {
+          return null;
+        }
+      })();
+      const fromBy = by ? String(by).replace(/^agent\s+/, '').replace(/\s*\(\+?\d+\)\s*$/, '').replace(/^customer$/, '') : '';
+      require('../core/paymentRegister').record({
+        req,
+        photos,
+        from: phone,
+        senderName: (fromBy && !/^customer/.test(fromBy) ? fromBy : '') || staffName || m.profileName || '',
+        role: agentSaid || staffName ? 'staff' : 'customer',
+        chatId: m.chatId,
+        groupName,
+        isGroup,
+        wrote: caption,
+      });
+    } catch (e) {
+      store.log(this.key, `${req && req.id}: payment register skipped: ${String((e && e.message) || e).slice(0, 80)}`);
+    }
+  }
+
   // A PAYMENT PHOTO, ITS CUSTOMER KNOWN: a PAY- request, to the collection
   // group with the customer's summary and Approve / Reject. `fresh`: its own
   // request, not merged with another open on the same chat (a staff group
@@ -9072,6 +9109,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       }
     }
     require('../core/fyi').copy(this.transport, 'Payment', text, { photo: photos[0] });
+    await this.keepPayment(m, req, photos, { by, agentSaid, caption });
     store.log(this.key, `${req.id}: payment screenshot from ${customer.name} (${m.from}) — sent to ${sent} accountant(s)${reminder ? ', after the reminder for ' + reminder.collectDate : ''}`);
     approvalLog.record({ kind: 'payment', id: req.id, event: 'claimed', by: by || 'customer (' + store.normPhone(m.from) + ')', customer: customer.name, detail: 'payment screenshot' + (req.claim ? ': ' + req.claim.slice(0, 100) : ''), amount: req.due });
     return { sent: sent > 0, req };

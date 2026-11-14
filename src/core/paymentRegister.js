@@ -52,6 +52,7 @@ function record({ req, photos = [], from, senderName = '', role = '', chatId = '
       where: isGroup ? { type: 'group', name: groupName || 'a WhatsApp group', chatId } : { type: 'direct', name: 'direct chat with the bot', chatId },
       wrote: String(wrote || '').trim().slice(0, 300) || null,
       photos: savePhotos(req.id, photos),
+      hashes: require('./paymentDupes').hashesOf(photos),
     };
     fs.mkdirSync(path.dirname(file()), { recursive: true });
     fs.appendFileSync(file(), JSON.stringify(line) + '\n');

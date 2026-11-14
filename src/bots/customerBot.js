@@ -4376,9 +4376,18 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     const known = buyerId ? await portal.pdcCheques(buyerId, { limit: 50 }).catch(() => []) : [];
     const due = buyerId ? await payments.dueOf({ name: row.name, buyerId }).catch(() => null) : null;
     const agentName = this.chequeWho(m.from);
+    // The amount and number on the cheque, read off the photo (founder, 31 Oct) — first, so a cheque already sent
+    // is not filed again (founder, 14 Nov, core/paymentDupes).
+    const chqOcr = await ai.readPaymentPhoto(photo.base64, photo.mime).catch(() => null);
+    const dupes = require('../core/paymentDupes');
+    const dupe = dupes.find({ ocr: chqOcr, photos: [photo] });
+    if (dupe) {
+      store.log(this.key, `${m.chatId}: cheque from ${m.from} is ${dupe.id} again — not sent`);
+      return reply(dupes.text(dupe, chqOcr, { toCustomer: false, ownChat: m.chatId }));
+    }
     const rec = chq.file({ agent: { phone: store.normPhone(m.from), name: agentName, chatId: m.chatId }, customer, photo, caption, due: due ? due.due : null, knownTxns: (known || []).map((c) => c.txn_id) });
-    // The amount and number on the cheque, read off the photo (founder, 31 Oct).
-    rec.ocr = await ai.readPaymentPhoto(photo.base64, photo.mime).catch(() => null);
+    rec.ocr = chqOcr;
+    rec.photoHash = dupes.hashOf(photo.base64);
     chq.put(rec);
     approvalLog.record({ kind: 'cheque', id: rec.id, event: 'sent to accounts', by: agentName, customer: customer.name, phone: customer.phone, detail: caption || null, due: due ? due.due : null, ocrAmount: rec.ocr ? rec.ocr.amount : null, ocrNumber: rec.ocr ? rec.ocr.number : null });
     const text = chq.accountsText(rec);
@@ -5671,6 +5680,11 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       store.log(this.key, `${m.chatId}: payment screenshot not forwarded: ${String((e && e.message) || e).slice(0, 100)}`);
       return null;
     });
+    // Sent before (core/paymentDupes): they are told where it went first, and that is the whole answer.
+    if (shot && shot.duplicate) {
+      const staffSent = this.isOperator(m) || salesOrder.isSalesPerson(m.from) || Boolean(customerCreate.agentName(m.from));
+      return reply(require('../core/paymentDupes').text(shot.duplicate, shot.ocr, { toCustomer: !staffSent, ownChat: m.chatId }));
+    }
     if (shot) {
       read.attachment = { ...attachment, paymentShot: { id: shot.req.id, sent: shot.sent, held: shot.req.orderId || null } };
       if (!agent.enabled()) {
@@ -8557,6 +8571,13 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         store.log(this.key, `${m.chatId}: payment photo from ${m.from} already sent — no reply`);
         return true;
       }
+      // SENT BEFORE, FROM ANYWHERE (founder, 14 Nov, core/paymentDupes): told at once where it went first — nobody is
+      // asked whose it is, nothing goes to the collection group.
+      const dupe = require('../core/paymentDupes').find({ ocr, photos: [{ base64: m.mediaBase64 }] });
+      if (dupe) {
+        store.log(this.key, `${m.chatId}: payment photo from ${m.from} is ${dupe.id} again — not sent`);
+        return say(require('../core/paymentDupes').text(dupe, ocr, { toCustomer: !staff, ownChat: m.chatId }));
+      }
       require('../core/chatLog').keepMedia(m, 'payment screenshot');
       const rec = { photoId: m.id || null, from: m.from, photo: { base64: m.mediaBase64, mime: m.mediaMime || 'image/jpeg' }, caption, ocr };
       store.log(this.key, `${m.chatId}: payment photo from ${m.from} (${gp.photoLine(ocr)})`);
@@ -8982,11 +9003,11 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       }
     } else if (words !== null) c = { name: 'Customer not named', accountId: null, phone: null, found: false, unnamed: true };
     const said = [rec.caption, words, rec.words].filter((x, i, all) => x && all.indexOf(x) === i).join(' — ');
-    // The same cheque / UPI ref and amount already went to accounts: not a second payment (core/groupPayment sentBefore).
-    const twice = !rec.cash ? gp.sentBefore(rec.ocr) : null;
+    // The same payment already went to accounts, from anywhere (core/paymentDupes): not a second payment.
+    const twice = !rec.cash ? require('../core/paymentDupes').find({ ocr: rec.ocr, photos: rec.photo ? [rec.photo] : [] }) : null;
     if (twice) {
       store.log(this.key, `${m.chatId}: ${gp.photoLine(rec.ocr)} is ${twice.id} already — not sent again`);
-      return say(`ℹ️ Ye payment (${gp.photoLine(rec.ocr)}) pehle hi collection group ko gayi hui hai — ${twice.id}. Dobara nahi bheji.`);
+      return say(require('../core/paymentDupes').text(twice, rec.ocr, { toCustomer: !agent, ownChat: m.chatId }));
     }
     const info = c.accountId ? await this.groupPaymentInfo(c) : null;
     const toAccounts = rec.cash
@@ -8996,6 +9017,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       store.log(this.key, `${m.chatId}: group payment not sent: ` + String((e && e.message) || e).slice(0, 100));
       return null;
     });
+    if (r && r.duplicate) return say(require('../core/paymentDupes').text(r.duplicate, rec.ocr, { toCustomer: !agent, ownChat: m.chatId }));
     if (!r || !r.sent) {
       gp.forget(rec.photo ? rec.photo.base64 : rec.once);
       if (rec.cash) return say(`⚠️ ${c.name} ka cash ${payments.money(rec.ocr.amount)} collection group tak nahi pahuncha — accounts ko haath se bata dijiye.`);
@@ -9047,6 +9069,15 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
   // request, not merged with another open on the same chat (a staff group
   // carries many customers' payments). -> { sent, req }
   async sendPaymentToAccounts(m, customer, photos, { caption = '', reminder = null, ocr = null, fresh = false, by = null, agentSaid = false, customerPhone = null, alike = null, connectAgent = false, photoId = null } = {}) {
+    // THE SAME PAYMENT ONCE (founder, 14 Nov, core/paymentDupes): its UPI ref / cheque no. or the very same image was
+    // sent before, from anywhere — nothing goes to the collection group; the caller tells the sender where it went.
+    const read = ocr || (await ai.readPaymentPhoto(photos[0].base64, photos[0].mime).catch(() => null)) || null;
+    const dupe = require('../core/paymentDupes').find({ ocr: read, photos });
+    if (dupe) {
+      store.log(this.key, `${m.chatId}: payment from ${m.from} is ${dupe.id} again (${read && read.number ? 'no. ' + read.number : 'same image'}) — not sent to the collection group`);
+      return { sent: false, duplicate: dupe, ocr: read };
+    }
+    ocr = read;
     const detail = await payments.dueOf(customer).catch(() => null);
     let req = (customer.buyerId && payments.forBuyer(customer.buyerId)) || (fresh ? null : payments.forChat(m.chatId));
     if (!req) req = payments.open({ chatId: m.chatId, phone: agentSaid ? customerPhone : store.normPhone(m.from), customer: customer.name, buyerId: customer.buyerId, due: detail ? detail.due : null, orderId: null, fresh });
@@ -9061,11 +9092,9 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     req.screenshots = (req.screenshots || 0) + photos.length;
     // The amount on it, read off the photo (founder, 31 Oct) — beside it for
     // whoever approves, and what an Approve tap counts as received.
-    req.ocr = ocr || (await ai.readPaymentPhoto(photos[0].base64, photos[0].mime).catch(() => null)) || req.ocr || null;
-    // The same UPI ref / cheque no. sent before (core/payments.sameRef): flagged at the top for whoever approves.
-    const repeatOf = payments.sameRef(req.ocr, req.id);
-    if (repeatOf) store.log(this.key, `${req.id}: transaction no. ${req.ocr.number} was already sent as ${repeatOf.req.id} (${repeatOf.req.customer || '-'}) — flagged`);
+    req.ocr = ocr || req.ocr || null;
     payments.noteRef(req, req.ocr);
+    payments.noteHashes(req, require('../core/paymentDupes').hashesOf(photos));
     payments.save(req);
     let agentName = null;
     try {
@@ -9074,7 +9103,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     } catch (_) {
       agentName = null;
     }
-    const text = payments.screenshotText(req, { agent: agentName, reminder, detail, screenshots: photos.length, sentBy: agentSaid && by ? by.replace(/^agent /, '') : null, alike, connectAgent, repeat: payments.repeatLine(repeatOf, req.ocr && req.ocr.number) });
+    const text = payments.screenshotText(req, { agent: agentName, reminder, detail, screenshots: photos.length, sentBy: agentSaid && by ? by.replace(/^agent /, '') : null, alike, connectAgent });
     let sent = 0;
     // To the collection group only, not the accountants one by one (founder, 30 Oct).
     const cg = config.payments.collectionGroup;

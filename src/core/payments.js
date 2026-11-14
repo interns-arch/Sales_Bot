@@ -114,6 +114,11 @@ function noteRef(req, ocr) {
   req.refs = req.refs || [];
   if (!req.refs.some((x) => x.key === k)) req.refs.push({ key: k, kind: (ocr && ocr.kind) || null, amount: ocr && ocr.amount != null ? Number(ocr.amount) : null, at: Date.now() });
 }
+// The images it was sent with (their hashes, core/paymentDupes): the same photo again is the same payment.
+function noteHashes(req, hashes) {
+  if (!hashes || !hashes.length) return;
+  req.hashes = [...new Set([...(req.hashes || []), ...hashes])].slice(-20);
+}
 function sameRef(ocr, exceptId) {
   const k = refKey(ocr && ocr.number);
   if (k.length < 6) return null;
@@ -372,4 +377,4 @@ function roomText(room, t, due = null) {
   return '';
 }
 
-module.exports = { noteRef, sameRef, repeatLine, leftAfter, afterWords, forBuyer, creditRoom, roomText, dueOf, settled, breakdown, open, forChat, find, save, qr, bankPhoto, accountantText, screenshotText, ocrLine, isPaymentShot, readDecision, isAccountant, accountantName, money, requests };
+module.exports = { noteRef, noteHashes, sameRef, repeatLine, leftAfter, afterWords, forBuyer, creditRoom, roomText, dueOf, settled, breakdown, open, forChat, find, save, qr, bankPhoto, accountantText, screenshotText, ocrLine, isPaymentShot, readDecision, isAccountant, accountantName, money, requests };

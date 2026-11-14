@@ -499,4 +499,10 @@ async function sendDirect(phone, text) {
 // A group named in WHAPI_GROUP_ID (the test groups): answered in full, as before.
 const listed = (group) => settings().groups.includes(String(group || '').replace(/\D/g, ''));
 
-module.exports = { messageMedia, personName, namesInText, quotedFor, onRefused, enabled, answers, listed, keyOk, groupOf, postToGroup, reply, fetchMedia, messagesOf, othersOf, start, ensureBaseline, createGroup, inviteLink, sendDirect, sendFile, sendButtons, groupName, replyTo, _settings: settings };
+// Would these words be held back as already posted to this group moments ago? (agent/index: the agent writes again.)
+const alreadyPosted = (group, body) => {
+  const b = String(body || '').trim();
+  return b.length >= SAME_MIN_CHARS && Boolean(sameRecent(String(group || '').replace(/\D/g, ''), b));
+};
+
+module.exports = { _notePosted: notePosted, alreadyPosted, messageMedia, personName, namesInText, quotedFor, onRefused, enabled, answers, listed, keyOk, groupOf, postToGroup, reply, fetchMedia, messagesOf, othersOf, start, ensureBaseline, createGroup, inviteLink, sendDirect, sendFile, sendButtons, groupName, replyTo, _settings: settings };

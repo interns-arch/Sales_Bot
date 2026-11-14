@@ -91,7 +91,8 @@
     "test:confirm-patience": "node scripts/test-confirm-patience.js",
     "test:team-quiet": "node scripts/test-team-quiet.js",
     "test:group-memory": "node scripts/test-group-memory.js",
-    "test:taught-gone": "node scripts/test-taught-gone.js"
+    "test:taught-gone": "node scripts/test-taught-gone.js",
+    "test:send-available": "node scripts/test-send-available.js"
   },
   "dependencies": {
     "@langchain/core": "^1.2.12",

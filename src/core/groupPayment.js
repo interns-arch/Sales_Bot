@@ -187,8 +187,26 @@ function matchForAgent(words, phone, staffName) {
   const part = big.length ? mine.filter((x) => !whole.includes(x) && big.every((w) => inName(x, w))) : [];
   if (whole.length === 1 && !part.length) return { exact: whole[0], options: [] };
   let options = [...whole, ...part];
-  // Not all their words fit anyone: those with their first word in the name are related.
-  if (!options.length && big[0] && big[0].length >= 4) options = mine.filter((x) => inName(x, big[0]));
+  // Not all their words fit anyone: those with their first word in the name are related, THE CLOSEST FIRST (founder,
+  // 16 Nov: "this customer assign to nirmal then why bot not found the customer?"; live, Jaipur group: Nirmal's
+  // "Auto pluse and hardware" for his #1830 Auto Pulse Upgrade And Repair got the first five of his "Auto …"
+  // customers by account number, and #1830 was the eleventh). Each is counted by how many of their words are in
+  // the name, a slip of spelling too ("pluse" is pulse); two that fit beat one that shares only the first word.
+  if (!options.length && big[0]) {
+    const hits = (x) => {
+      const n = wordsOf(x.name);
+      return big.filter((w) => n.some((m) => m.startsWith(w) || nearWord(m, w))).length;
+    };
+    const share = (x) => {
+      const n = wordsOf(x.name);
+      return n.length ? n.filter((m) => big.some((w) => m.startsWith(w) || nearWord(m, w))).length / n.length : 0;
+    };
+    options = mine
+      .map((x) => ({ x, hit: hits(x), share: share(x) }))
+      .filter(({ x, hit }) => hit >= 2 || (big[0].length >= 4 && inName(x, big[0])))
+      .sort((a, b) => b.hit - a.hit || b.share - a.share)
+      .map(({ x }) => x);
+  }
   return { exact: null, options: options.slice(0, 5) };
 }
 // CLOSE NAMES, when nothing fits as written (live, 2 Nov: "R.S.M Battery & Inverter ( Paschim
@@ -197,9 +215,15 @@ function matchForAgent(words, phone, staffName) {
 // name. These are only offered: the agent chooses. -> at most 5 of rows.
 function editDistance(a, b) {
   let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  let prev = row;
   for (let i = 1; i <= a.length; i++) {
     const next = [i];
-    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    for (let j = 1; j <= b.length; j++) {
+      next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      // Two letters swapped is one slip ("pluse" for pulse), not two.
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) next[j] = Math.min(next[j], prev[j - 2] + 1);
+    }
+    prev = row;
     row = next;
   }
   return row[b.length];

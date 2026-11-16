@@ -6223,6 +6223,16 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
 
   // The portal's rule that a new one clashes with: same customer, same part
   // (or brand, or all parts) — whatever its status or dates.
+  // The customer's approved rule (as listed in the form) on the same brand or part as the new one. A flat-amount
+  // rule is not changed here (pickRule sends it to the portal), so it is not offered.
+  sameRuleOf(st, d) {
+    const norm = (x) => String(x || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!st || !d || !d.target || !Array.isArray(st.rules)) return null;
+    const type = d.kind === 'brand' ? 'BRAND' : d.kind === 'part' ? 'ITEM' : null;
+    if (!type) return null;
+    return st.rules.find((r) => String(r.type || '').toUpperCase() === type && norm(type === 'BRAND' ? r.brand : r.partNo) === norm(d.target) && String(r.mode || '').toUpperCase() !== 'FLAT') || null;
+  }
+
   async conflictingRule(req) {
     const r = req.rule || {};
     const norm = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -6559,7 +6569,23 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     // put in an earlier message of the agent's and his own words now say yes.
     const GATED = ['confirm', 'confirmChange', 'bulkConfirm'];
     const turnOf = (msg) => String((msg && msg.id) || '').split(':desk')[0];
+    // ONE RULE PER BRAND OR PART (founder, 16 Nov; live, Ronak: "naya" MARUTI 14% for Auto Master, who has MARUTI
+    // 12%, rule 6085 — approved by Arun Sir, and the portal refused it). Asked for the % of a new rule the customer
+    // already has one for, the agent is told, and it becomes a change to that rule.
+    const sameRule = () => (st.rule ? null : this.sameRuleOf(st, d));
+    const asChange = (rule) => {
+      st.rule = rule;
+      st.step = 'changeValue';
+      discountSetup.save(m.chatId, st);
+      store.log(this.key, `${m.chatId}: ${st.customer} already has rule #${rule.id} on ${d.target} (${rule.value}%) — the new rule becomes a change to it`);
+      return t(
+        `${st.customer} already has a ${d.target} rule: ${rule.value}%. There can be only one, so I will change that one.`,
+        `${st.customer} ka ${d.target} pe pehle se ${rule.value}% ka rule hai. Ek ${d.kind === 'part' ? 'part' : 'brand'} pe ek hi rule ho sakta hai — isi ko badal dete hain.`,
+      );
+    };
     const next = (step, text, buttons) => {
+      const same = ['value', 'valueMode'].includes(step) ? sameRule() : null;
+      if (same) return this.askDiscount(m, asChange(same) + '\n' + t('New discount %?', 'Naya discount %?'), undefined, t);
       st.step = step;
       discountSetup.save(m.chatId, st);
       return this.askDiscount(m, text, buttons, t);
@@ -6714,6 +6740,18 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       return { req, sent };
     };
 
+    // Straight to the % ("MARUTI 14%" at the brand question): the same, and the % given is the new one.
+    if (['value', 'valueMode'].includes(st.step)) {
+      const same = sameRule();
+      if (same) {
+        const head = asChange(same);
+        const v = discountSetup.readNumber(said);
+        if (v === null || v <= 0 || v >= 100) return this.askDiscount(m, head + '\n' + t('New discount %?', 'Naya discount %?'), undefined, t);
+        d.value = v;
+        await reply(head);
+        return this.sendDiscountChange(m, st, submit, reply, t);
+      }
+    }
     switch (st.step) {
       // ---- whose (agent or desk changing a customer's discount) ----
       case 'customer': {
@@ -7141,7 +7179,9 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       return { ok: true, name: body.rule_name, ruleId: id, live };
     } catch (e) {
       store.log(this.key, `${req.id}: discount rule not created on the portal: ${String((e && e.message) || e).slice(0, 300)}`);
-      return { ok: false, name: body.rule_name, why: require('../core/portalWhy').plainWhy(e).en };
+      // Said apart from the words: `why` is plain English, and the 409 in it is gone (see discountToPortal).
+      const conflict = /HTTP 409|Conflicting discount rule/i.test(String((e && e.message) || e));
+      return { ok: false, name: body.rule_name, why: require('../core/portalWhy').plainWhy(e).en, conflict };
     }
   }
 
@@ -7556,7 +7596,10 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       // Sir's "OK DSC-3TRP" got "409 Conflicting discount rule exists for part
       // — try OK again", twice; again could never work). The approved % goes
       // onto that rule instead.
-      if (/409|conflict/i.test(String(made.why || '')) && !req._asChange) {
+      // RULE 6085 (founder, 16 Nov, "explain this"; live, DSC-PC12: Auto Master's approved MARUTI 14% met their
+      // MARUTI 12% rule, and since the portal's words were made plain ("a discount rule for this already exists")
+      // this test no longer saw the 409 — tried three times and the admins were told to check state and PIN).
+      if ((made.conflict || /409|conflict|rule for this already exists/i.test(String(made.why || ''))) && !req._asChange) {
         const existing = await this.conflictingRule(req).catch(() => null);
         if (existing) {
           store.log(this.key, `${req.id}: a rule for it exists (#${existing.rule_id || existing.id}, ${existing.discount_value}%) — changing that one to ${req.rule.value}%`);

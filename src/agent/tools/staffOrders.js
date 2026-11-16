@@ -817,6 +817,11 @@ const placeOrder = tool(
         note: 'NOTHING is punched yet — this is only the draft. Send formSays exactly. Their "haan" → place_order answer "yes" (punches and confirms); "nahi" → place_order answer "no"; "cancel" → answer "cancel".',
       });
     }
+    // THE DRAFT WENT AFTER THEIR MESSAGE (founder, 16 Nov; core/cartDraft.answeredAfter): that message is not its yes.
+    if (!cartDraft.agreed(order) && !cartDraft.answeredAfter(c.chatId, c.message)) {
+      store.log('staff-tools', `${c.chatId}: place_order ${order.id} — their message came before the draft SO; not taken as its yes, nothing punched`);
+      return JSON.stringify({ placed: false, draftSent: true, formSays: cartDraft.TEXT.draftAbove, note: 'NOTHING is punched. The draft SO went out just now, after their last message, so that message is NOT their answer to the draft. Send formSays exactly and wait for their reply; do not call place_order again this turn.' });
+    }
     // THE PUNCH CHECK (founder, 13 Nov; core/punchCheck): a second reading of what they actually wrote to the draft.
     // Only a clear go-ahead punches; a complaint, a question or a change punches nothing.
     if (!cartDraft.agreed(order)) {

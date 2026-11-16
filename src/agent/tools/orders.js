@@ -682,6 +682,11 @@ const confirmOrder = tool(
       });
     }
 
+    // THE DRAFT WENT AFTER THEIR MESSAGE (founder, 16 Nov; core/cartDraft.answeredAfter): that message is not its yes.
+    if (selfOrder && !cartDraft.agreed(order) && !cartDraft.answeredAfter(ctxNow.chatId, ((config && config.configurable) || {}).message)) {
+      store.log('tools', `${ctxNow.chatId}: confirm_order ${order.id} — their message came before the draft SO; not taken as its yes, nothing punched`);
+      return JSON.stringify({ placed: false, draftSent: true, formSays: cartDraft.TEXT.draftAbove, note: 'NOTHING is punched. The draft SO went out just now, after their last message, so that message is NOT their answer to the draft. Say formSays (in their language if they do not write Hinglish) and wait for their reply; do not call confirm_order again this turn.' });
+    }
     // THE PUNCH CHECK (founder, 13 Nov; core/punchCheck): their own words to the draft, read again on their own.
     if (selfOrder && !cartDraft.agreed(order)) {
       const pc = await require('../../core/punchCheck').check({ message: ((config && config.configurable) || {}).message, order, customerName: ctxNow.customer && ctxNow.customer.name, chatId: ctxNow.chatId });

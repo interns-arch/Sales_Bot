@@ -77,6 +77,19 @@ function seen(chatId, order) {
   return Boolean(module.exports._testSkip) || shown(chatId, order); // scripts/smoke: the older checks punch on the first yes
 }
 
+// THEIR YES CAME AFTER THE DRAFT (founder, 16 Nov: "why bot don't take confirmation on draft so and punch order
+// directly?"; live, Himanshu, ORD-1884: one "Haan" to "Order place karun?" sent the draft SO, and the same "Haan" was
+// then read as the yes to that draft — punched 2 s later, nobody had seen it). Only a message that arrived after the
+// draft went out answers it. No time on either side: as before.
+function answeredAfter(chatId, message) {
+  if (module.exports._testSkip) return true;
+  const s = get(chatId);
+  const raw = message && message.receivedAt;
+  const t = typeof raw === 'number' ? raw : Date.parse(raw || '') || null;
+  if (!s || !s.at || !t) return true;
+  return t > s.at;
+}
+
 // The draft really went out for this exact cart.
 function shown(chatId, order) {
   const s = get(chatId);
@@ -260,4 +273,4 @@ function askAfterReaction(order, message, now = Date.now()) {
   return TEXT.reactionAsk(emoji);
 }
 
-module.exports = { agree, agreed, askAfterReaction, labelOf, send, seen, shown, get, clear, no, afterPunch, hashOf, linesOf, offerAdvance, TEXT };
+module.exports = { answeredAfter, agree, agreed, askAfterReaction, labelOf, send, seen, shown, get, clear, no, afterPunch, hashOf, linesOf, offerAdvance, TEXT };

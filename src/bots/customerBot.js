@@ -5767,6 +5767,28 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       );
     }
 
+    // A LIST OF PARTS IS NOT HANDED OVER WHOLE (founder, 16 Nov: "if he already teach bot about the part then why bot ask
+    // him again and again"; live, Bansal Auto Parts, #721: Sandeep's 6 lines were all found, 3 option cards went, then the
+    // turn ran out of time on a slow portal and the whole list went to Prateek Sir). Three or more part lines from a known
+    // customer go to the list job (core/listJob): every line is checked, the complete list comes to the chat, and only a
+    // line that cannot be settled is asked of a person.
+    if (!attachment && said && require('../core/listJob').readsAsList(said, 3)) {
+      const gc = require('../core/groupCustomer');
+      const who = (m.whapiGroup || /@whapi|@g\.us/.test(String(m.chatId || '')) ? gc.get(m.chatId) : null) || (await customers.resolve(m.from).catch(() => null));
+      const customer = who && who.found !== false && who.buyerId ? who : null;
+      const list = customer ? require('../core/listJob').readList(said, []) : null;
+      const started = list && list.items.length ? require('../core/listJob').start(this, { chatId: m.chatId, phone: store.normPhone(m.from), customer, list: list.items, received: list.received, unreadable: list.unreadable, asker: customer.name || null }) : null;
+      if (started && started.started) {
+        store.log(this.key, `agent could not answer ${m.from} — their ${started.lines}-line list went to the list job, not to a person`);
+        return reply(
+          t(
+            `Checking all ${started.lines} lines — the complete list (part number, name, stock, price) comes here once every part is checked.`,
+            `Sabhi ${started.lines} lines check kar raha hoon — poori list (part number, naam, stock, rate) yahin aa jayegi, har part check hote hi.`,
+          ),
+        );
+      }
+    }
+
     const what = text || (attachment ? incoming.describeAttachment(attachment) : incoming.forLog(m));
     store.log(this.key, `agent could not answer ${m.from} — handed to a person: "${String(what).slice(0, 60)}"`);
     try {

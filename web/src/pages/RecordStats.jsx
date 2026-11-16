@@ -23,7 +23,7 @@ const PERSON = {
   cash: ['agent', 'Agent'],
   creditNotes: ['requestedBy', 'Requested by'],
   mrp: ['reportedBy', 'Reported by'],
-  advance: ['offeredBy', 'Offered by'],
+  advance: ['offeredBy', 'Punched by'],
   experts: ['askedTo', 'Asked to'],
   cheques: ['agent', 'Agent'],
   reports: ['report', 'Report'],

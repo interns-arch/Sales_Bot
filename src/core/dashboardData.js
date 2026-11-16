@@ -423,7 +423,23 @@ function cashCollected(events) {
     .sort((a, b) => String(b.at).localeCompare(String(a.at)));
 }
 
-function advanceOrders(events) {
+// WHO PUNCHED IT (founder, 16 Nov: "in advance order dashboard tab offered by it show customer name but i want
+// sales agent who punch the advance order"): the order's own placed-by, as on the Orders tab — the agent whose chat
+// or portal login it came from, or "customer" for their own chat. "Offered by" was the first step's name, and with no
+// "offered" step logged that was the customer's "booked".
+function advanceOrders(events, archived = []) {
+  const logByOrder = grouped(events.filter((e) => e.kind === 'order'));
+  const live = store.orders() || [];
+  const ids = new Set(live.map((o) => o.id));
+  const byId = new Map([...live, ...(archived || []).filter((a) => !ids.has(a.id))].map((o) => [o.id, o]));
+  const punchedBy = (id) => {
+    const o = byId.get(id);
+    const log = logByOrder.get('order:' + id);
+    if (o) return placedByOf(o, log);
+    // An order gone from memory and the archive: who asked for it, as its log says.
+    const req = (log || []).find((e) => e.event === 'requested');
+    return req && req.by ? placedByOf({}, log) : null;
+  };
   const out = [];
   for (const [, list] of grouped(events.filter((e) => e.kind === 'advance'))) {
     const offered = list.find((e) => e.event === 'offered') || {};
@@ -485,7 +501,8 @@ function advanceOrders(events) {
       decidedAt: end ? end.at : null,
       status,
       customer: last.customer || offered.customer || null,
-      offeredBy: first.by || null,
+      // Else the agent the first step names (an offer, or asking purchase), never the customer's own name.
+      offeredBy: punchedBy(list[0].id) || (['offered', 'asked purchase'].includes(first.event) && first.by && first.by !== (last.customer || first.customer) ? first.by + ' (agent)' : null),
       offer: first.detail || null,
       result: lossState === 'booked' && advOrder ? `booked as order ${advOrder.soNumber || (advOrder.lossPortal && advOrder.lossPortal.lossOrder) || ''} after loss approval`.replace(/\s+/g, ' ') : end ? end.detail || null : answered ? answered.detail || null : null,
     });
@@ -1027,7 +1044,7 @@ function build(archived = []) {
   const p = payments(events);
   const cn = creditNotes(events);
   const mrp = mrpReports(events);
-  const adv = advanceOrders(events);
+  const adv = advanceOrders(events, archived);
   const ex = expertQuestions(events);
   const rp = reports(events);
   const cq = cheques(events);

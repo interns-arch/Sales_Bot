@@ -308,6 +308,17 @@ function mountDashboard(app) {
     if (out.error) return res.status(400).json(out);
     res.json({ ...out, ...withCounts(salesAgents().list()) });
   });
+  // SYNC FROM THE PORTAL (core/salesAgents.syncFromPortal): each agent's number as the portal has it, on the button only.
+  app.post('/api/agents/sync-portal', guard, async (req, res) => {
+    try {
+      const users = await portalApi().portalUsers({ fresh: true });
+      if (!users || !users.length) return res.status(502).json({ error: 'The Dealer Portal did not give its list of users — try again in a minute.' });
+      const out = salesAgents().syncFromPortal(users, { by: 'dashboard sync' });
+      res.json({ ...out, ...withCounts(salesAgents().list()) });
+    } catch (e) {
+      res.status(500).json({ error: 'Not synced: ' + String((e && e.message) || e).slice(0, 120) });
+    }
+  });
   app.delete('/api/agents/:phone', guard, (req, res) => {
     const out = salesAgents().remove(req.params.phone, { by: 'dashboard' });
     if (out.error) return res.status(400).json(out);

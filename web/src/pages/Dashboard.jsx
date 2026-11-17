@@ -884,11 +884,20 @@ function Agents({ dashKey }) {
   const [msg, setMsg] = useState('');
   const [warn, setWarn] = useState('');
   const [err, setErr] = useState('');
+  const [syncing, setSyncing] = useState(false);
+  const [synced, setSynced] = useState(null);
   const req = async (url, opts = {}) => {
     const r = await fetch(url, { ...opts, credentials: 'same-origin', headers: { ...(dashKey ? { 'x-dashboard-key': dashKey } : {}), ...(opts.body ? { 'Content-Type': 'application/json' } : {}) } });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
     return j;
+  };
+  // Each agent's mobile as the Dealer Portal has it — only when this is pressed (founder, 17 Nov).
+  const syncPortal = async () => {
+    if (!confirm("Take every agent's mobile from the Dealer Portal? An agent whose portal number is different moves to it, and the old number stops being a sales agent.")) return;
+    setSyncing(true); setErr(''); setMsg(''); setWarn(''); setSynced(null);
+    try { const j = await req('/api/agents/sync-portal', { method: 'POST' }); setRows(j.agents); setSynced(j); } catch (e) { setErr(e.message); }
+    setSyncing(false);
   };
   const load = async () => {
     setErr('');
@@ -935,10 +944,29 @@ function Agents({ dashKey }) {
                 ? <>Customers from the portal's agent mapping · updated {when(counts.at)}{counts.loading ? ' · refreshing…' : ''}</>
                 : counts.loading ? 'Counting customers from the portal… (about a minute — reopen the tab)' : 'Customer counts not read yet.'}
             </span>
-            <Button variant="ghost" size="sm" onClick={() => setByCount((v) => !v)}>{byCount ? 'Sort by name' : 'Sort by customers'}</Button>
+            <div className="flex items-center gap-1">
+              <Button variant="outline" size="sm" onClick={syncPortal} disabled={syncing} title="Take each agent's mobile from their Dealer Portal user"><RefreshCw className={cn(syncing && 'animate-spin')} />{syncing ? 'Syncing…' : 'Sync numbers from portal'}</Button>
+              <Button variant="ghost" size="sm" onClick={() => setByCount((v) => !v)}>{byCount ? 'Sort by name' : 'Sort by customers'}</Button>
+            </div>
           </div>
         </div>
         {err ? <div className="border-b bg-bad-bg px-4 py-2.5 text-sm text-bad">{err}</div> : null}
+        {synced ? (
+          <div className="space-y-1 border-b px-4 py-2.5 text-sm">
+            {synced.changed.length ? (
+              <div className="text-ok">
+                {synced.changed.length} number{synced.changed.length === 1 ? '' : 's'} updated from the portal:
+                {synced.changed.map((c) => <div key={c.to} className="ml-2">• {c.name} ({c.username}): {fmtPhone(c.from)} → <b>{fmtPhone(c.to)}</b>{c.note ? <span className="text-wait"> — {c.note}</span> : null}</div>)}
+              </div>
+            ) : <div className="text-ok">All {synced.checked} agents with a portal login already have the portal's number.</div>}
+            {synced.skipped.length ? (
+              <div className="text-wait">
+                Not changed:
+                {synced.skipped.map((c) => <div key={c.username + c.phone} className="ml-2">• {c.name} ({c.username}){c.portalPhone ? ' — portal ' + fmtPhone(c.portalPhone) : ''}: {c.why}</div>)}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
         {rows === null ? (
           <div className="space-y-2 p-4"><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /></div>
         ) : shown.length ? (

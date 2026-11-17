@@ -182,6 +182,7 @@ add('/api/agents', 'post', op('Add or change a sales agent', {
   errors: [400, 401],
 }));
 add('/api/agents/{phone}', 'delete', op('Remove a sales agent', { tag: 'Sales agents', params: [path('phone', 'their number')], description: 'The bot treats the number as a customer from then on.', errors: [401, 404] }));
+add('/api/agents/sync-portal', 'post', op("Take each sales agent's mobile from the Dealer Portal", { tag: 'Sales agents', ok: anyObj('{ checked, changed[], skipped[], agents[] }'), description: "Each agent with a portal login gets the mobile the portal's user record has; the old number stops being an agent. Runs only when called.", errors: [401, 500, 502] }));
 add('/api/agents/unassigned', 'get', op('Customers with no agent, and the best agents for each by location', { tag: 'Sales agents', errors: [401, 500] }));
 add('/api/agents/assign', 'post', op('Map a customer to an agent on the portal', { tag: 'Sales agents', body: obj({ accountId: int('portal account id'), customer: str('customer name'), agentPhone: str("the agent's number") }, ['accountId', 'agentPhone']), errors: [400, 401] }));
 add('/api/agents/leaderboard', 'get', op('How each agent uses the bot — features used, not used, not finished', { tag: 'Sales agents', params: [query('days', 'look back (1–90, default 30)', int('days'))], errors: [401, 500] }));

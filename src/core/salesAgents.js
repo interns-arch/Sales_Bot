@@ -173,6 +173,68 @@ function remove(phone, { by = 'dashboard' } = {}) {
   return { ok: true };
 }
 
+// THE PORTAL'S NUMBER, ON THE SYNC BUTTON (founder, 17 Nov: "always use portal number . also add a button when anyone
+// number change in dealer portal and i click sync button then only bot check the number of agent and update the
+// number show on dealer portal"; live: himanshu_sales is …2002 on the portal and …9429 here). Each agent with a portal
+// login is found on the portal's user list by that login; its mobile there, when it differs, becomes the agent's:
+// name, login, password and user id move to it, and the old number stops being a sales agent. Never by itself — only
+// when the button is pressed. Left alone, and said why: no login, a login the portal does not list, no mobile there,
+// a number already another agent's, and a name-only entry (not on the sales team).
+// `users`: the portal's users, [{ username, phone, id }]. -> { ok, checked, changed[], skipped[] }
+function syncFromPortal(users, { by = 'portal sync' } = {}) {
+  if (!applied) apply();
+  const byLogin = new Map();
+  for (const u of users || []) if (u && u.username) byLogin.set(String(u.username).toLowerCase(), u);
+  const agents = list();
+  const owner = new Map(agents.map((a) => [ten(a.phone), a]));
+  const logins = config.dealerPortal.staffLogins;
+  const k = read();
+  const changed = [];
+  const skipped = [];
+  let checked = 0;
+  for (const a of agents) {
+    if (!a.username) continue;
+    checked++;
+    const who = { name: a.name || a.username, username: a.username, phone: a.phone };
+    const u = byLogin.get(a.username.toLowerCase());
+    if (!u) {
+      skipped.push({ ...who, why: 'this login is not on the portal' });
+      continue;
+    }
+    const from = ten(a.phone);
+    const to = ten(u.phone);
+    if (!/^[6-9]\d{9}$/.test(to)) {
+      skipped.push({ ...who, why: 'the portal has no mobile for this login' });
+      continue;
+    }
+    if (to === from) continue;
+    if (!a.salesTeam) {
+      skipped.push({ ...who, portalPhone: '91' + to, why: 'name only, not on the sales team — change it by hand' });
+      continue;
+    }
+    const other = owner.get(to);
+    if (other) {
+      skipped.push({ ...who, portalPhone: '91' + to, why: `the portal number is already ${other.name || other.username || 'another agent'}'s here` });
+      continue;
+    }
+    const login = logins[from] || {};
+    const at = new Date().toISOString();
+    k[to] = { name: a.name || a.username, username: a.username, password: a.username && login.password ? login.password : '', userId: a.userId || u.id || null, removed: false, at, by, movedFrom: '91' + from };
+    k[from] = { removed: true, at, by, movedTo: '91' + to };
+    owner.delete(from);
+    owner.set(to, a);
+    // Still named elsewhere in the server settings by the old number (an approver, an accountant, an admin): said.
+    const roles = require('./staffDirectory').whoIsSync('91' + from).roles.filter((r) => !/^sales team|^account-creation/.test(r));
+    changed.push({ ...who, from: '91' + from, to: '91' + to, ...(roles.length ? { note: `the old number is still ${roles.join(', ')} in the server settings` } : {}) });
+  }
+  if (changed.length) {
+    write();
+    apply();
+    for (const c of changed) store.log('agents', `sales agent ${c.name} (${c.username}) moved to the portal's number +${c.to}, was +${c.from} — ${by}`);
+  }
+  return { ok: true, checked, changed, skipped };
+}
+
 // At boot, before the first message: the .env lists plus the dashboard's.
 function load() {
   snapshot();
@@ -182,4 +244,4 @@ function load() {
   if (n) store.log('agents', `sales agents: ${n} change(s) from the dashboard applied over .env`);
 }
 
-module.exports = { everAgent, load, list, save, remove, _reset: () => { base = null; kept = null; applied = false; } };
+module.exports = { everAgent, load, list, save, remove, syncFromPortal, _reset: () => { base = null; kept = null; applied = false; } };

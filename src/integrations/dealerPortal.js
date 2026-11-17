@@ -1617,6 +1617,11 @@ module.exports = {
   _toHomeBranch: toHomeBranch,
   // The portal's valid sales-agent logins as last read (null before the
   // first read, which this starts) — to warn about a mistyped username.
+  // The portal's users ({ id, username, type, phone, active }); `fresh` reads them again now (the agents' Sync button).
+  portalUsers: async ({ fresh = false } = {}) => {
+    if (fresh && !portalUsers.loading) portalUsers.at = 0;
+    return allUsers();
+  },
   salesAgentLogins: () => {
     if (!repOptions.list && !isMock()) salesAgentOptions().catch(() => {});
     return repOptions.list;

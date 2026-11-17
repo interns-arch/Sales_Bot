@@ -1,18 +1,20 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion, animate, useMotionValue, useTransform } from 'framer-motion';
+import { AnimatePresence, LayoutGroup, MotionConfig, motion, animate, useMotionValue, useTransform } from 'framer-motion';
 import {
-  UserPlus, ShoppingCart, Percent, Wallet, ReceiptText, Tag, CalendarClock, MessageCircleQuestion, Landmark, FileBarChart,
-  Search, Download, ChevronRight, RefreshCw, AlertTriangle, KeyRound, Phone, Trash2, Plus, Loader2, X, Users, Pencil, Trophy, Inbox, TrendingDown, BarChart3,
+  Search, Download, ChevronRight, RefreshCw, AlertTriangle, KeyRound, Phone, Trash2, Plus, Loader2, X, Users, Pencil, Trophy, BarChart3, ArrowLeft, ArrowUpRight, Rows3, PieChart, FileText,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Input, Select } from '@/components/ui/input';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+
 import { Skeleton } from '@/components/ui/table';
 import { cn, when, rs, ymd, store, fmtPhone } from '@/lib/utils';
-import { setSuperAdmin, DATE_BY, PRESETS, TABS, blankRange, bounds, byDay, rangeLabel, rowsOf, summaryOf, Dash } from '@/lib/dashboard.jsx';
+import { setSuperAdmin, DATE_BY, PRESETS, TABS, blankRange, bounds, byDay, rangeLabel, rowsOf, summaryOf, statusVariant, Dash } from '@/lib/dashboard.jsx';
 import { downloadOne, downloadAll } from '@/lib/excel';
+import Overview from '@/pages/Overview.jsx';
+import RecordStats from '@/pages/RecordStats.jsx';
+import Report, { openReport } from '@/pages/Report.jsx';
 
 const PAGE = 100;
 const saveKey = (k) => { try { k ? localStorage.setItem('dashKey', k) : localStorage.removeItem('dashKey'); } catch { /* ignore */ } };
@@ -101,55 +103,48 @@ function Counter({ value }) {
   return <motion.span>{shown}</motion.span>;
 }
 
-function StatCard({ icon: Icon, title, value, sub, range, active, onClick, i }) {
-  return (
-    <motion.button
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ delay: i * 0.03, duration: 0.3 }}
-      whileHover={{ y: -2 }}
-      onClick={onClick}
-      className={cn(
-        'group rounded-xl border bg-card p-4 text-left shadow-sm transition-colors cursor-pointer hover:border-foreground/20',
-        active && 'ring-2 ring-primary/80 border-transparent',
-      )}
-    >
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-medium text-muted-foreground">{title}</span>
-        <span className="grid h-7 w-7 place-items-center rounded-md bg-muted text-muted-foreground group-hover:text-foreground">
-          <Icon className="h-3.5 w-3.5" />
-        </span>
-      </div>
-      <div className="mt-2 text-2xl font-semibold tracking-tight tabular-nums">
-        <Counter value={value} />
-      </div>
-      <div className="mt-1 text-xs leading-relaxed text-muted-foreground">{sub}</div>
-      {range !== 'All time' ? <div className="mt-2"><Badge variant="info">{range}</Badge></div> : null}
-    </motion.button>
-  );
-}
-
+// THE DASHBOARD'S SIGN-IN, the same as the console's (founder, 12 Nov: "make grediant on login"): a deep red-to-black
+// field across the page, the form on a white card.
+const LOGIN_BG = {
+  background:
+    'radial-gradient(900px 520px at 12% 8%, rgba(180,35,47,.55), transparent 60%), radial-gradient(700px 480px at 92% 96%, rgba(143,29,40,.45), transparent 62%), linear-gradient(135deg, #141414 0%, #1e1213 48%, #3a1418 100%)',
+};
 function KeyLogin({ onSubmit, error }) {
   const [k, setK] = useState('');
   return (
-    <div className="grid min-h-[70vh] place-items-center px-4">
-      <motion.div initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} className="w-full max-w-sm">
-        <Card className="p-6">
-          <div className="mb-4 grid h-10 w-10 place-items-center rounded-lg bg-muted"><KeyRound className="h-5 w-5" /></div>
-          <div className="text-lg font-semibold">Sign in</div>
-          <p className="mt-1 text-sm text-muted-foreground">Enter your admin or super admin password.</p>
+    <div className="fixed inset-0 z-40 grid place-items-center overflow-auto px-4 py-6" style={LOGIN_BG}>
+      <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.22, ease: 'easeOut' }} className="w-full max-w-[400px]">
+        <div className="mb-5 flex items-center gap-2.5 text-[13px] font-semibold tracking-[0.04em] text-white">
+          <span className="h-[18px] w-[3px] rounded-full bg-[#e0636d]" aria-hidden />CARTRENDS <span className="font-normal text-white/60">AutoFlow</span>
+        </div>
+        <div className="rounded-[10px] bg-white p-7 text-[#171717] shadow-[0_24px_60px_rgba(0,0,0,0.35)]">
+          <div className="text-xl font-semibold tracking-tight">Sign in</div>
+          <p className="mt-1.5 text-sm text-[#6f6f6d]">Enter your admin or super admin password.</p>
           <form
-            className="mt-4 space-y-3"
+            className="mt-5"
             onSubmit={(e) => {
               e.preventDefault();
               if (k.trim()) onSubmit(k.trim());
             }}
           >
-            <Input type="password" autoFocus placeholder="Password" value={k} onChange={(e) => setK(e.target.value)} />
-            <Button className="w-full" type="submit">Open dashboard</Button>
-            {error ? <div className="text-sm text-bad">{error}</div> : null}
+            <label htmlFor="dash-key" className="mb-1.5 block text-xs font-medium text-[#343434]">Password</label>
+            <input
+              id="dash-key"
+              type="password"
+              autoFocus
+              autoComplete="current-password"
+              placeholder="••••••••"
+              value={k}
+              onChange={(e) => setK(e.target.value)}
+              className="h-[42px] w-full rounded-md border border-[#dfdfdd] bg-white px-3 text-sm text-[#171717] outline-none transition-[border-color,box-shadow] duration-150 focus:border-[#b4232f] focus:shadow-[0_0_0_3px_rgba(180,35,47,0.16)]"
+            />
+            <button type="submit" className="mt-3.5 h-[42px] w-full cursor-pointer rounded-md bg-gradient-to-br from-[#b4232f] to-[#8f1d28] text-sm font-semibold text-white transition-[filter] duration-150 hover:brightness-110">
+              Open dashboard
+            </button>
+            {error ? <div className="mt-3 border-l-2 border-[#b4232f] bg-[#f8edee] px-2.5 py-2 text-[13px] text-[#8f1d28]">{error}</div> : null}
           </form>
-        </Card>
+        </div>
+        <div className="mt-4 text-center text-xs text-white/50">WhatsApp sales bot · Cartrends</div>
       </motion.div>
     </div>
   );
@@ -188,43 +183,19 @@ function useHealth(dashKey, ready) {
   }, [dashKey, ready]);
   return h;
 }
-const secs = (ms) => (ms == null ? '—' : ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(ms < 10000 ? 1 : 0) + ' s');
-
-function HealthStrip({ h }) {
-  if (!h) return null;
-  const o = (h.agentTurns && h.agentTurns.outcomes) || {};
-  const guarded = Object.entries(o).filter(([k]) => k.startsWith('guard:')).reduce((s, [, n]) => s + n, 0);
-  const items = [
-    ['Reply time (typical / slow)', h.replies.n ? `${secs(h.replies.p50)} / ${secs(h.replies.p90)}` : '—', `${h.replies.n} replies`, h.replies.p90 > 30000 ? 'wait' : 'ok'],
-    ['AI turns', String(h.agentTurns.n), `${o.replied || 0} answered · ${o.paused || 0} to a person · ${guarded} caught & rewritten`, 'ok'],
-    ['AI problems', String((o.timeout || 0) + (o.failed || 0)), `${o.timeout || 0} too slow · ${o.failed || 0} failed`, (o.timeout || 0) + (o.failed || 0) ? 'bad' : 'ok'],
-    ['Dealer portal', h.portal.n ? secs(h.portal.p90) : '—', `${h.portal.errors} errors of ${h.portal.n} calls`, h.portal.errors ? 'wait' : 'ok'],
-    ['Messages the bot failed on', String(h.crashes), h.crashes ? 'customers were told, admins alerted' : 'none', h.crashes ? 'bad' : 'ok'],
-  ];
-  return (
-    <Card className="p-4">
-      <div className="mb-3 flex items-center justify-between">
-        <div className="text-sm font-semibold">Bot health — last 24 hours</div>
-        <span className="text-xs text-muted-foreground">from the bot's own measurements</span>
-      </div>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
-        {items.map(([k, v, sub, tone]) => (
-          <div key={k} className="rounded-lg border bg-muted/30 px-3 py-2.5">
-            <div className="text-xs text-muted-foreground">{k}</div>
-            <div className={cn('mt-0.5 text-lg font-semibold tabular-nums', tone === 'bad' ? 'text-bad' : tone === 'wait' ? 'text-wait' : '')}>{v}</div>
-            <div className="text-xs text-muted-foreground">{sub}</div>
-          </div>
-        ))}
-      </div>
-    </Card>
-  );
-}
-
-export default function Dashboard() {
+// THE DASHBOARD (redesign, 13 Nov), two pages on one set of data:
+//  - mode 'home' (/dashboard): the AutoFlow pulse, one screen;
+//  - mode 'records' (/dashboard/records/<type>): every record type as a tile; one opens into a workspace (rows and stats),
+//    the others shrinking into a strip beside it. The address holds the open one, so Back and a shared link work.
+export default function Dashboard({ mode = 'records', path = location.pathname, navigate }) {
   const { key, data, state, error, busy, load, signIn } = useDashboard();
   const health = useHealth(key, state === 'ready');
-  const [tab, setTab] = useState(() => store.get('dashTab', 'customers'));
+  const seg = (path.match(/^\/dashboard\/records\/([^/?#]+)/) || [])[1];
+  const tab = mode === 'records' && seg && (TABS[seg] || ['ratio', 'poc', 'agents', 'board', 'report'].includes(seg)) ? seg : null;
+  const nav = navigate || ((to) => { history.pushState(null, '', to); dispatchEvent(new PopStateEvent('popstate')); });
   const [filter, setFilter] = useState('all');
+  const [view, setView] = useState(() => store.get('dashView', 'records'));
+  useEffect(() => store.set('dashView', view), [view]);
   // Enquiries: by the customer's agent, and by who the message went to.
   const [enqAgent, setEnqAgent] = useState('all');
   const [enqTo, setEnqTo] = useState('all');
@@ -239,10 +210,20 @@ export default function Dashboard() {
     return base;
   });
   useEffect(() => store.set('dashRanges', ranges), [ranges]);
-  useEffect(() => store.set('dashTab', tab), [tab]);
+  useEffect(() => setFilter('all'), [tab]);
+  // Esc closes the open record type (not while typing in a field).
+  useEffect(() => {
+    if (!tab) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape' && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName || '')) nav('/dashboard/records'); };
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
+  }, [tab]);
+  // The page jumps to the top before the tile grows (a smooth scroll during the grow would move what it measures).
+  const go = (k, replace) => { if (window.scrollY > 120) window.scrollTo({ top: 0 }); nav('/dashboard/records/' + k, replace); };
+  const back = () => nav('/dashboard/records');
   useEffect(() => setShown(PAGE), [tab, filter, search]);
 
-  const r = ranges[tab] || blankRange('customers');
+  const r = (TABS[tab] && ranges[tab]) || blankRange('customers');
   const setR = (patch) => setRanges((all) => ({ ...all, [tab]: { ...all[tab], ...patch } }));
   const s = useMemo(() => (data ? summaryOf(data, ranges) : null), [data, ranges]);
   const inTab = useMemo(() => (data && TABS[tab] ? rowsOf(data, ranges, tab) : []), [data, ranges, tab]);
@@ -273,27 +254,10 @@ export default function Dashboard() {
     return <LoadingView />;
   }
 
-  const lbl = (w) => rangeLabel(ranges[w]);
-  const pick = (w) => {
-    setTab(w);
-    setFilter('all');
-  };
-  const cards = [
-    ['customers', UserPlus, 'Customers created', s.customers.created, <>{s.customers.waiting} waiting · {s.customers.rejected} rejected{s.customers.notDelivered ? <> · <span className="text-bad">{s.customers.notDelivered} not delivered</span></> : null}</>],
-    ['orders', ShoppingCart, 'Orders placed', s.orders.placed, <>{rs(s.orders.value)} · {s.orders.waiting} waiting · {s.orders.rejected} rejected{s.orders.refused ? <> · <span className="text-bad">{s.orders.refused} refused</span></> : null}{s.orders.cancelled ? <> · <span className="text-bad">{s.orders.cancelled} cancelled</span></> : null}</>],
-    ['discounts', Percent, 'Discounts approved', s.discounts.approved, <>{s.discounts.waiting} waiting · {s.discounts.rejected} rejected</>],
-    ['payments', Wallet, 'Payments settled', s.payments.settled, <>{s.payments.open} open</>],
-    ['cash', Wallet, 'Cash collected (₹)', s.cash.total, <>{s.cash.notes} notes · {s.cash.waiting} waiting</>],
-    ['creditNotes', ReceiptText, 'Credit notes issued', s.creditNotes.issued, <>{s.creditNotes.waiting} waiting · {s.creditNotes.rejected} rejected</>],
-    ['mrp', Tag, 'MRP fixed', s.mrp.fixed, <>{s.mrp.correct} already correct · {s.mrp.open ? <span className="text-wait">{s.mrp.open} open</span> : '0 open'}</>],
-    ['advance', CalendarClock, 'Advance orders booked', s.advance.booked, <>{s.advance.waiting} waiting · {s.advance.declined} declined{s.advance.noVendor ? <> · <span className="text-bad">{s.advance.noVendor} no vendor</span></> : null}{s.advance.refused ? <> · <span className="text-bad">{s.advance.refused} refused by portal</span></> : null}</>],
-    ['experts', MessageCircleQuestion, 'Expert questions answered', s.experts.answered, <>{s.experts.waiting} waiting{s.experts.unanswered ? <> · <span className="text-bad">{s.experts.unanswered} never answered</span></> : null}</>],
-    ['cheques', Landmark, 'Cheques — order punched', s.cheques.punched, <>{s.cheques.entered} entered · {s.cheques.withAccounts} with accounts</>],
-    ['enquiries', Inbox, 'Enquiries', s.enquiries.total, <>{s.enquiries.responded} agent responded · {s.enquiries.noResponse ? <span className="text-bad">{s.enquiries.noResponse} no response</span> : '0 no response'} · {s.enquiries.noAgent} no agent mapped · {s.enquiries.converted} became order / account</>],
-    ['loss', TrendingDown, 'Loss billing requests', s.loss.total, <><span className="text-bad">{rs(s.loss.loss)} loss</span> · {s.loss.approved} approved ({rs(s.loss.approvedLoss)}) · {s.loss.waiting} waiting · {s.loss.rejected} rejected</>],
-    ['reports', FileBarChart, 'Reports sent', s.reports.sent, <>{s.reports.missed ? <span className="text-bad">{s.reports.missed} not delivered</span> : '0 not delivered'} · {s.reports.waiting} waiting</>],
-  ];
   const down = Object.entries(data.sources || {}).filter(([, v]) => v !== 'ok');
+  // THE AUTOFLOW PULSE: the one-screen homepage. Every number opens its records.
+  if (mode === 'home') return <Overview data={data} health={health} onPick={(k) => go(k)} at={data.at} busy={busy} onRefresh={() => load()} down={down} />;
+
   const T = TABS[tab];
   const days = T && r.range !== 'all' ? byDay(r, list) : [];
   const dayNames = [...new Set(days.flatMap(([, c]) => Object.keys(c)))];
@@ -304,266 +268,470 @@ export default function Dashboard() {
     return (bf ? ymd(bf) : 'start') + '-to-' + (bt ? ymd(new Date(+bt - 1)) : ymd(new Date()));
   };
   const fail = (e) => alert('Could not make the Excel file: ' + e.message);
+  const tiles = [
+    ...Object.entries(TABS).map(([k, v]) => ({ k, label: v.label, count: rowsOf(data, ranges, k).length, metric: metricOf(s, k), range: rangeLabel(ranges[k]) })),
+    ...TOOLS.map(([k, Icon, label, about]) => ({ k, label, Icon, metric: [about] })),
+  ];
+  const TOOL = TOOLS.find(([k]) => k === tab);
 
   return (
-    <div className="mx-auto max-w-[1500px] space-y-5 p-4 sm:p-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Dashboard</h1>
-          <p className="text-sm text-muted-foreground">Customers, orders, discounts, payments and every request the bot handled.</p>
-        </div>
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <span>Updated {when(data.at)}</span>
-          <Button variant="ghost" size="icon" onClick={() => load()} title="Refresh now">
-            <RefreshCw className={cn('h-4 w-4', busy && 'animate-spin')} />
-          </Button>
-        </div>
-      </div>
-
-      {down.length ? (
-        <div className="flex items-start gap-2 rounded-lg border border-wait/30 bg-wait-bg px-4 py-3 text-sm text-wait">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-          <div>Portal: {down.map(([k, v]) => `${k}: ${v}`).join(' · ')} — showing the bot's own record for these.</div>
-        </div>
-      ) : null}
-
-      <HealthStrip h={health} />
-
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-        {cards.map(([w, icon, title, value, sub], i) => (
-          <StatCard key={w} i={i} icon={icon} title={title} value={value} sub={sub} range={lbl(w)} active={tab === w} onClick={() => pick(w)} />
-        ))}
-      </div>
-
-      {/* SUPER ADMIN (founder, 30 Oct: "this super admin feature not showing when I open
-          with 654321"): a normal sign-in that is still active never asks for a key, so the
-          switch is here; and when on, it says so and where the buttons are. */}
-      {data && data.superAdmin ? (
-        <div className="flex flex-wrap items-center gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
-          <Badge variant="wait">Super Admin</Badge>
-          <span>Open a row that is <b>waiting for approval</b> (Customers or Discounts) to <b>edit</b> it or <b>send the approval again</b>.</span>
-        </div>
-      ) : (
-        <div className="flex justify-end">
-          <button type="button" className="text-xs text-muted-foreground underline-offset-2 hover:underline" onClick={() => { const k = window.prompt('Super Admin key'); if (k) signIn(k.trim()); }}>
-            Super Admin sign-in
-          </button>
-        </div>
-      )}
-
-      <Tabs value={tab} onValueChange={pick}>
-        <div className="-mx-4 overflow-x-auto px-4 scroll-thin sm:mx-0 sm:px-0">
-          <TabsList className="flex-nowrap sm:flex-wrap">
-            {Object.entries(TABS).map(([k, v]) => (
-              <TabsTrigger key={k} value={k}>
-                {v.label}
-                <span className="rounded bg-muted-foreground/10 px-1.5 text-[11px] tabular-nums">{rowsOf(data, ranges, k).length}</span>
-              </TabsTrigger>
-            ))}
-            <TabsTrigger value="poc"><Phone className="h-3.5 w-3.5" />POC numbers</TabsTrigger>
-            <TabsTrigger value="agents"><Users className="h-3.5 w-3.5" />Sales agents</TabsTrigger>
-            <TabsTrigger value="board"><Trophy className="h-3.5 w-3.5" />Agent leaderboard</TabsTrigger>
-            <TabsTrigger value="stats"><BarChart3 className="h-3.5 w-3.5" />Stats</TabsTrigger>
-          </TabsList>
-        </div>
-      </Tabs>
-
-      {/* New content mounts at once and fades in — never waits on the old one leaving. */}
-      <motion.div key={tab} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.18 }}>
-          {tab === 'poc' ? (
-            <Poc dashKey={key} />
-          ) : tab === 'agents' ? (
-            <Agents dashKey={key} />
-          ) : tab === 'board' ? (
-            <AgentBoard dashKey={key} />
-          ) : tab === 'stats' ? (
-            <OrderStats orders={data.orders || []} />
-          ) : (
-            <Card className="overflow-hidden">
-              {/* toolbar */}
-              <div className="flex flex-col gap-3 border-b p-4">
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="relative min-w-[220px] flex-1">
-                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                    <Input className="pl-9 pr-8" placeholder="Search name, phone, GSTIN, order, agent…" value={typed} onChange={(e) => setTyped(e.target.value)} />
-                    {typed ? (
-                      <button className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground cursor-pointer" onClick={() => setTyped('')}>
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    ) : null}
-                  </div>
-                  <Select
-                    value={r.range}
-                    onChange={(e) => {
-                      const v = e.target.value;
-                      if (v === 'custom' && !r.from && !r.to) {
-                        const t = ymd(new Date());
-                        setR({ range: v, from: t, to: t });
-                      } else setR({ range: v });
-                    }}
-                  >
-                    {PRESETS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-                  </Select>
-                  {r.range === 'custom' ? (
-                    <>
-                      <Input type="date" className="w-auto" value={r.from} onChange={(e) => setR({ from: e.target.value, range: 'custom' })} />
-                      <span className="text-xs text-muted-foreground">to</span>
-                      <Input type="date" className="w-auto" value={r.to} onChange={(e) => setR({ to: e.target.value, range: 'custom' })} />
-                    </>
-                  ) : null}
-                  {tab === 'enquiries' ? (
-                    <>
-                      <Select value={enqAgent} onChange={(e) => setEnqAgent(e.target.value)} title="Agent = who the portal maps the customer to">
-                        <option value="all">Agent: all</option>
-                        {[...new Set(inTab.map((x) => x.agent || 'none mapped'))].sort().map((a) => <option key={a} value={a}>Agent: {a}</option>)}
-                      </Select>
-                      <Select value={enqTo} onChange={(e) => setEnqTo(e.target.value)} title="Sent to = who got the message">
-                        <option value="all">Sent to: all</option>
-                        {[...new Set(inTab.map((x) => x.sentTo || '—'))].sort().map((a) => <option key={a} value={a}>Sent to: {a}</option>)}
-                      </Select>
-                    </>
-                  ) : null}
-                  {DATE_BY[tab].length > 1 ? (
-                    <Select value={r.by} onChange={(e) => setR({ by: e.target.value })} title="Count by">
-                      {DATE_BY[tab].map(([f, l]) => <option key={f} value={f}>By: {l}</option>)}
-                    </Select>
-                  ) : null}
+    <MotionConfig reducedMotion="user">
+    <LayoutGroup id="records">
+      <div className="mx-auto max-w-[1440px] px-4 pb-16 pt-5 sm:px-8">
+        <AnimatePresence mode="popLayout" initial={false}>
+          {!tab ? (
+            // ------------------------------------------------ THE TILES: every record type, one look each.
+            <motion.div key="grid" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.28, ease: 'easeOut' } }} transition={{ duration: 0.35, delay: 0.15 }}>
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <h1 className="text-[22px] font-semibold leading-tight tracking-[-0.02em]">Dashboard</h1>
+                  <p className="text-[13px] text-muted-foreground">Every record the bot keeps. Open one to search, filter, export and read its stats.</p>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="flex flex-wrap gap-1.5">
-                    {['all', ...T.statuses].map((st) => (
-                      <button
-                        key={st}
-                        onClick={() => setFilter(st)}
-                        className={cn(
-                          'relative rounded-full border px-3 py-1 text-xs font-medium transition-colors cursor-pointer',
-                          st === filter ? 'border-transparent text-primary-foreground' : 'text-muted-foreground hover:text-foreground hover:border-foreground/30',
-                        )}
-                      >
-                        {st === filter && <motion.span layoutId={'chip-' + tab} className="absolute inset-0 rounded-full bg-primary" transition={{ type: 'spring', bounce: 0.15, duration: 0.35 }} />}
-                        <span className="relative">{st}</span>
-                      </button>
-                    ))}
-                  </div>
-                  <div className="ml-auto flex gap-2">
-                    <Button variant="outline" size="sm" onClick={() => downloadOne({ which: tab, label: T.label, rows: list, filter, span: span(tab), search }).catch(fail)}>
-                      <Download />Excel ({list.length})
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      title="One file, a sheet per tab — each tab's own dates, with the search applied"
-                      onClick={() =>
-                        downloadAll({
-                          search,
-                          sheets: Object.keys(TABS).map((k) => ({ which: k, label: TABS[k].label, rows: rowsOf(data, ranges, k).filter((x) => !search || JSON.stringify(x).toLowerCase().includes(search)) })),
-                        }).catch(fail)
-                      }
-                    >
-                      <Download />All tabs
-                    </Button>
-                  </div>
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <span className="num">Updated {when(data.at)}</span>
+                  <Button variant="outline" size="sm" onClick={() => load()} title="Refresh now"><RefreshCw className={cn(busy && 'animate-spin')} />Refresh</Button>
                 </div>
               </div>
-
-              {/* day by day */}
-              {r.range !== 'all' ? (
-                <div className="border-b bg-muted/30 px-4 py-3">
-                  <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
-                    <Badge variant="info">{rangeLabel(r)}</Badge> day by day
-                  </div>
-                  {days.length ? (
-                    <div className="overflow-x-auto scroll-thin">
-                      <table className="text-sm">
-                        <thead className="text-xs text-muted-foreground">
-                          <tr>
-                            <th className="py-1 pr-6 text-left font-medium">Date</th>
-                            {dayNames.map((n) => <th key={n} className="px-3 py-1 text-right font-medium">{n}</th>)}
-                            <th className="pl-3 py-1 text-right font-medium">Total</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {days.map(([d, c]) => (
-                            <tr key={d} className="border-t border-border/60">
-                              <td className="py-1.5 pr-6 whitespace-nowrap">{new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short' })}</td>
-                              {dayNames.map((n) => <td key={n} className="px-3 py-1.5 text-right tabular-nums">{c[n] ? <b>{c[n]}</b> : <span className="text-muted-foreground">0</span>}</td>)}
-                              <td className="pl-3 py-1.5 text-right font-semibold tabular-nums">{Object.values(c).reduce((a, b) => a + b, 0)}</td>
-                            </tr>
+              {down.length ? (
+                <div className="mt-4 flex items-start gap-2 border-l-2 border-wait bg-wait-bg px-3 py-2 text-[13px] text-charcoal">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-wait" />
+                  <div>Portal: {down.map(([k, v]) => `${k}: ${v}`).join(' · ')} — showing the bot's own record for these.</div>
+                </div>
+              ) : null}
+              <SuperAdminLine on={data.superAdmin} signIn={signIn} />
+              <div className="eyebrow mb-2 mt-5">Records</div>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5" role="list">
+                <RatioTile orders={data.orders || []} onOpen={() => go('ratio')} />
+                {tiles.filter((x) => !x.Icon).map((x) => <Tile key={x.k} {...x} onOpen={() => go(x.k)} />)}
+              </div>
+              <div className="eyebrow mb-2 mt-6">Tools</div>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5" role="list">
+                {tiles.filter((x) => x.Icon && x.k !== 'ratio').map((x) => <Tile key={x.k} {...x} onOpen={() => go(x.k)} />)}
+              </div>
+              <p className="mt-4 text-xs text-faint">Each record type keeps its own date range. Refreshes every minute without moving anything you are reading.</p>
+            </motion.div>
+          ) : (
+            // ------------------------------------------------ ONE RECORD TYPE OPEN: the others become a strip.
+            // ------------------------------------------------ ONE BOX OPEN: its own page, the full width (founder, 13 Nov: "i dont want side bar i want complete dedicate page of box").
+            <motion.div key="open" initial={{ opacity: 1 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.2 } }}>
+              <motion.button
+                type="button"
+                onClick={back}
+                initial={{ opacity: 0, x: -6 }}
+                animate={{ opacity: 1, x: 0 }}
+                transition={{ duration: 0.3, delay: 0.35 }}
+                className="mb-3 inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
+                title="Back to all boxes (Esc)"
+              >
+                <ArrowLeft className="h-4 w-4" />All records
+              </motion.button>
+              <div key={tab} className="relative min-w-0">
+                {/* THE TILE GROWS INTO THIS PANEL (founder, 13 Nov): the same layoutId as the clicked tile, so Framer Motion
+                    carries its size, place and corners over; the records fade in once it has room. Back runs it in reverse. */}
+                <motion.div layoutId={'tile-' + tab} data-shape={'tile-' + tab} className="absolute inset-0 border bg-card shadow-[0_8px_30px_rgb(0_0_0/0.06)]" style={{ borderRadius: 12 }} transition={GROW} />
+                <motion.div className="relative" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.1 } }} transition={{ duration: 0.35, delay: 0.32 }}>
+                  {/* workspace header */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3.5 sm:px-5">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="h-6 w-[3px] shrink-0 rounded-full bg-primary" aria-hidden />
+                      <div className="min-w-0">
+                        <h1 className="truncate text-lg font-semibold leading-tight tracking-tight">{T ? T.label : TOOL[2]}</h1>
+                        <div className="truncate text-[12.5px] text-muted-foreground">
+                          {T ? <><span className="num font-medium text-foreground">{inTab.length.toLocaleString('en-IN')}</span> records · {rangeLabel(r)}{metricOf(s, tab)[0] ? ' · ' + metricOf(s, tab)[0] : ''}</> : TOOL[3]}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {T ? (
+                        <div className="inline-flex rounded-md border bg-background p-0.5" role="tablist" aria-label="View">
+                          {[['records', 'Records'], ['stats', 'Stats']].map(([v, l]) => (
+                            <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)} className={cn('relative rounded-[4px] px-3 py-1 text-xs font-medium transition-colors duration-150 cursor-pointer', view === v ? 'text-background' : 'text-muted-foreground hover:text-foreground')}>
+                              {view === v && <motion.span layoutId="view-pill" className="absolute inset-0 rounded-[4px] bg-foreground" transition={SPRING} />}
+                              <span className="relative inline-flex items-center gap-1.5">{v === 'stats' ? <BarChart3 className="h-3.5 w-3.5" /> : <Rows3 className="h-3.5 w-3.5" />}{l}</span>
+                            </button>
                           ))}
-                        </tbody>
-                      </table>
+                        </div>
+                      ) : null}
+                      <Button variant="ghost" size="sm" onClick={back} title="Back to all records (Esc)"><X />Close</Button>
+                    </div>
+                  </div>
+
+                  {!T ? (
+                    <div className="p-3 sm:p-4">
+                      {tab === 'ratio' ? <OrderStats orders={data.orders || []} /> : tab === 'poc' ? <Poc dashKey={key} /> : tab === 'agents' ? <Agents dashKey={key} /> : tab === 'report' ? <Report key={location.search} data={data} dashKey={key} /> : <AgentBoard dashKey={key} />}
                     </div>
                   ) : (
-                    <div className="text-sm text-muted-foreground">Nothing on these dates{DATE_BY[tab].length > 1 && r.by === 'decidedAt' ? ' (counted by the day it was decided)' : ''}.</div>
+                    <>
+                      {/* summary: each status with its count — a click filters the rows */}
+                      <div className="flex flex-wrap items-center gap-1.5 border-b px-4 py-2.5 sm:px-5">
+                        {['all', ...T.statuses].map((st) => {
+                          const n = st === 'all' ? inTab.length : inTab.filter((x) => x.status === st).length;
+                          if (st !== 'all' && !n && filter !== st) return null;
+                          return (
+                            <button
+                              key={st}
+                              onClick={() => setFilter(st)}
+                              className={cn('relative inline-flex items-center gap-1.5 rounded-[4px] border px-2.5 py-1 text-xs font-medium transition-colors duration-150 cursor-pointer', st === filter ? 'border-foreground text-background' : 'border-border text-charcoal hover:border-input hover:text-foreground')}
+                            >
+                              {st === filter && <motion.span layoutId={'chip-' + tab} className="absolute inset-0 rounded-[3px] bg-foreground" transition={SPRING} />}
+                              {st !== 'all' ? <span className={cn('relative h-1.5 w-1.5 rounded-full', DOT[statusVariant(st)] || 'bg-faint')} /> : null}
+                              <span className="relative">{st === 'all' ? 'All' : st}</span>
+                              <span className={cn('num relative', st === filter ? 'opacity-75' : 'text-faint')}>{n.toLocaleString('en-IN')}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* toolbar */}
+                      <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3 sm:px-5">
+                        <div className="relative min-w-[200px] flex-1">
+                          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                          <Input className="pl-9 pr-8" placeholder="Search name, phone, GSTIN, order, agent…" value={typed} onChange={(e) => setTyped(e.target.value)} />
+                          {typed ? (
+                            <button className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground cursor-pointer" onClick={() => setTyped('')} aria-label="Clear search">
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          ) : null}
+                        </div>
+                        <Select
+                          value={r.range}
+                          aria-label="Dates"
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            if (v === 'custom' && !r.from && !r.to) {
+                              const t = ymd(new Date());
+                              setR({ range: v, from: t, to: t });
+                            } else setR({ range: v });
+                          }}
+                        >
+                          {PRESETS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                        </Select>
+                        {r.range === 'custom' ? (
+                          <>
+                            <Input type="date" className="w-auto" value={r.from} onChange={(e) => setR({ from: e.target.value, range: 'custom' })} />
+                            <span className="text-xs text-muted-foreground">to</span>
+                            <Input type="date" className="w-auto" value={r.to} onChange={(e) => setR({ to: e.target.value, range: 'custom' })} />
+                          </>
+                        ) : null}
+                        {tab === 'enquiries' ? (
+                          <>
+                            <Select value={enqAgent} onChange={(e) => setEnqAgent(e.target.value)} title="Agent = who the portal maps the customer to">
+                              <option value="all">Agent: all</option>
+                              {[...new Set(inTab.map((x) => x.agent || 'none mapped'))].sort().map((a) => <option key={a} value={a}>Agent: {a}</option>)}
+                            </Select>
+                            <Select value={enqTo} onChange={(e) => setEnqTo(e.target.value)} title="Sent to = who got the message">
+                              <option value="all">Sent to: all</option>
+                              {[...new Set(inTab.map((x) => x.sentTo || '—'))].sort().map((a) => <option key={a} value={a}>Sent to: {a}</option>)}
+                            </Select>
+                          </>
+                        ) : null}
+                        {DATE_BY[tab].length > 1 ? (
+                          <Select value={r.by} onChange={(e) => setR({ by: e.target.value })} title="Count by">
+                            {DATE_BY[tab].map(([f, l]) => <option key={f} value={f}>By: {l}</option>)}
+                          </Select>
+                        ) : null}
+                        <div className="ml-auto flex gap-2">
+                          <Button variant="outline" size="sm" onClick={() => downloadOne({ which: tab, label: T.label, rows: list, filter, span: span(tab), search }).catch(fail)}>
+                            <Download />Excel ({list.length})
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            title="One file, a sheet per record type — each its own dates, with the search applied"
+                            onClick={() =>
+                              downloadAll({
+                                search,
+                                sheets: Object.keys(TABS).map((k) => ({ which: k, label: TABS[k].label, rows: rowsOf(data, ranges, k).filter((x) => !search || JSON.stringify(x).toLowerCase().includes(search)) })),
+                              }).catch(fail)
+                            }
+                          >
+                            <Download />All
+                          </Button>
+                        </div>
+                      </div>
+
+                      <AnimatePresence mode="wait" initial={false}>
+                        {view === 'stats' ? (
+                          <motion.div key="stats" initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.16 }}>
+                            <RecordStats tab={tab} rows={list} range={r} label={T.label} />
+                            {tab === 'orders' ? <div className="border-t p-3 sm:p-4"><OrderStats orders={data.orders || []} /></div> : null}
+                          </motion.div>
+                        ) : (
+                          <motion.div key="rows" initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.16 }}>
+                            {/* day by day */}
+                            {r.range !== 'all' ? (
+                              <div className="border-b bg-page/60 px-4 py-3 sm:px-5">
+                                <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
+                                  <span className="eyebrow">Day by day</span><span className="num">{rangeLabel(r)}</span>
+                                </div>
+                                {days.length ? (
+                                  <div className="overflow-x-auto scroll-thin">
+                                    <table className="text-sm">
+                                      <thead className="text-xs text-muted-foreground">
+                                        <tr>
+                                          <th className="py-1 pr-6 text-left font-medium">Date</th>
+                                          {dayNames.map((n) => <th key={n} className="px-3 py-1 text-right font-medium">{n}</th>)}
+                                          <th className="pl-3 py-1 text-right font-medium">Total</th>
+                                        </tr>
+                                      </thead>
+                                      <tbody>
+                                        {days.map(([d, c]) => (
+                                          <tr key={d} className="border-t border-border/60">
+                                            <td className="py-1.5 pr-6 whitespace-nowrap">{new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short' })}</td>
+                                            {dayNames.map((n) => <td key={n} className="px-3 py-1.5 text-right tabular-nums">{c[n] ? <b>{c[n]}</b> : <span className="text-muted-foreground">0</span>}</td>)}
+                                            <td className="pl-3 py-1.5 text-right font-semibold tabular-nums">{Object.values(c).reduce((a, b) => a + b, 0)}</td>
+                                          </tr>
+                                        ))}
+                                      </tbody>
+                                    </table>
+                                  </div>
+                                ) : (
+                                  <div className="text-sm text-muted-foreground">Nothing on these dates{DATE_BY[tab].length > 1 && r.by === 'decidedAt' ? ' (counted by the day it was decided)' : ''}.</div>
+                                )}
+                              </div>
+                            ) : null}
+
+                            {/* Cash collected: each agent's total on these dates (rejected left out). */}
+                            {tab === 'cash' && list.length ? (
+                              <div className="flex flex-wrap gap-2 border-b px-4 py-3 text-sm sm:px-5">
+                                {Object.entries(list.filter((x) => x.status !== 'rejected').reduce((all, x) => ({ ...all, [x.agent || '—']: (all[x.agent || '—'] || 0) + (Number(x.amount) || 0) }), {}))
+                                  .sort((a, b) => b[1] - a[1])
+                                  .map(([who, total]) => (
+                                    <span key={who} className="rounded-md border px-2.5 py-1"><span className="text-muted-foreground">{who}</span> <b className="tabular-nums">{rs(total)}</b></span>
+                                  ))}
+                              </div>
+                            ) : null}
+
+                            {/* rows */}
+                            {list.length ? (
+                              <div className="overflow-x-auto scroll-thin">
+                                <table className="w-full min-w-[860px] text-[13px]">
+                                  <thead className="bg-card">
+                                    <tr className="border-b">
+                                      <th className="w-8" />
+                                      {T.cols.map((c) => <th key={c} className="h-10 px-2.5 text-left text-[11px] font-semibold uppercase leading-tight tracking-[0.06em] text-muted-foreground">{c}</th>)}
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {list.slice(0, shown).map((x, i) => {
+                                      const id = tab + ':' + (x.id || x.at || i);
+                                      const isOpen = open.has(id);
+                                      const toggle = () => setOpen((o) => { const n = new Set(o); n.has(id) ? n.delete(id) : n.add(id); return n; });
+                                      return (
+                                        <Fragment key={id}>
+                                          <tr
+                                            onClick={toggle}
+                                            tabIndex={0}
+                                            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } }}
+                                            aria-expanded={isOpen}
+                                            className={cn('border-b border-border/70 cursor-pointer outline-none transition-colors duration-150 hover:bg-accent/70 focus-visible:bg-accent', isOpen && 'bg-accent/70')}
+                                          >
+                                            <td className="pl-3 py-2.5 align-top">
+                                              <motion.span animate={{ rotate: isOpen ? 90 : 0 }} className="inline-block text-muted-foreground"><ChevronRight className="h-4 w-4" /></motion.span>
+                                            </td>
+                                            {T.row(x).map((c, j) => <td key={j} className="px-2.5 py-2.5 align-top">{c}</td>)}
+                                          </tr>
+                                          <AnimatePresence initial={false}>
+                                            {isOpen ? (
+                                              <tr className="border-b bg-page/70">
+                                                <td colSpan={T.cols.length + 1} className="p-0">
+                                                  <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.22 }} className="overflow-hidden">
+                                                    <div className="px-11 py-4">{T.detail(x)}</div>
+                                                  </motion.div>
+                                                </td>
+                                              </tr>
+                                            ) : null}
+                                          </AnimatePresence>
+                                        </Fragment>
+                                      );
+                                    })}
+                                  </tbody>
+                                </table>
+                                {list.length > shown ? (
+                                  <div className="flex items-center justify-center gap-3 border-t p-3 text-sm text-muted-foreground">
+                                    Showing {shown} of {list.length}
+                                    <Button variant="outline" size="sm" onClick={() => setShown((n) => n + PAGE)}>Show more</Button>
+                                    <Button variant="ghost" size="sm" onClick={() => setShown(list.length)}>Show all</Button>
+                                  </div>
+                                ) : null}
+                              </div>
+                            ) : (
+                              <div className="p-12 text-center text-sm text-muted-foreground">Nothing here{search ? ` for "${typed.trim()}"` : ''}.</div>
+                            )}
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </>
                   )}
-                </div>
-              ) : null}
-
-              {/* Cash collected: each agent's total on these dates (rejected left out). */}
-              {tab === 'cash' && list.length ? (
-                <div className="flex flex-wrap gap-2 border-b px-4 py-3 text-sm">
-                  {Object.entries(list.filter((x) => x.status !== 'rejected').reduce((all, x) => ({ ...all, [x.agent || '—']: (all[x.agent || '—'] || 0) + (Number(x.amount) || 0) }), {}))
-                    .sort((a, b) => b[1] - a[1])
-                    .map(([who, total]) => (
-                      <span key={who} className="rounded-md border px-2.5 py-1"><span className="text-muted-foreground">{who}</span> <b className="tabular-nums">{rs(total)}</b></span>
-                    ))}
-                </div>
-              ) : null}
-
-              {/* rows */}
-              {list.length ? (
-                <div className="overflow-x-auto scroll-thin">
-                  <table className="w-full min-w-[900px] text-sm">
-                    <thead className="sticky top-0 z-10 bg-card">
-                      <tr className="border-b">
-                        <th className="w-8" />
-                        {T.cols.map((c) => <th key={c} className="h-10 px-3 text-left text-xs font-medium text-muted-foreground whitespace-nowrap">{c}</th>)}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {list.slice(0, shown).map((x, i) => {
-                        const id = tab + ':' + (x.id || x.at || i);
-                        const isOpen = open.has(id);
-                        const toggle = () => setOpen((o) => { const n = new Set(o); n.has(id) ? n.delete(id) : n.add(id); return n; });
-                        return (
-                          <Fragment key={id}>
-                            <tr onClick={toggle} className={cn('border-b cursor-pointer transition-colors hover:bg-muted/50', isOpen && 'bg-muted/40')}>
-                              <td className="pl-3 py-2.5 align-top">
-                                <motion.span animate={{ rotate: isOpen ? 90 : 0 }} className="inline-block text-muted-foreground"><ChevronRight className="h-4 w-4" /></motion.span>
-                              </td>
-                              {T.row(x).map((c, j) => <td key={j} className="px-3 py-2.5 align-top">{c}</td>)}
-                            </tr>
-                            <AnimatePresence initial={false}>
-                              {isOpen ? (
-                                <tr className="border-b bg-muted/30">
-                                  <td colSpan={T.cols.length + 1} className="p-0">
-                                    <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.22 }} className="overflow-hidden">
-                                      <div className="px-11 py-4">{T.detail(x)}</div>
-                                    </motion.div>
-                                  </td>
-                                </tr>
-                              ) : null}
-                            </AnimatePresence>
-                          </Fragment>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                  {list.length > shown ? (
-                    <div className="flex items-center justify-center gap-3 border-t p-3 text-sm text-muted-foreground">
-                      Showing {shown} of {list.length}
-                      <Button variant="outline" size="sm" onClick={() => setShown((n) => n + PAGE)}>Show more</Button>
-                      <Button variant="ghost" size="sm" onClick={() => setShown(list.length)}>Show all</Button>
-                    </div>
-                  ) : null}
-                </div>
-              ) : (
-                <div className="p-12 text-center text-sm text-muted-foreground">Nothing here{search ? ` for "${typed.trim()}"` : ''}.</div>
-              )}
-            </Card>
+                </motion.div>
+              </div>
+            </motion.div>
           )}
-      </motion.div>
-      <p className="text-xs text-muted-foreground">Click a row for every detail. Refreshes every minute without moving anything you are reading.</p>
+        </AnimatePresence>
+      </div>
+    </LayoutGroup>
+    </MotionConfig>
+  );
+}
+
+// ---------------------------------------------------------------- explorer bits
+const SPRING = { type: 'spring', stiffness: 420, damping: 40, mass: 0.9 };
+// A box growing into its page, and back (founder, 13 Nov: "make animation lil slow"): about 0.8 s, no bounce.
+const GROW = { type: 'spring', stiffness: 150, damping: 25, mass: 1 };
+const DOT = { ok: 'bg-ok', wait: 'bg-wait', bad: 'bg-bad', info: 'bg-charcoal/50' };
+const TOOLS = [
+  ['ratio', PieChart, 'Customer vs agent', 'Placed orders: who placed each one'],
+  ['poc', Phone, 'POC numbers', "Customers' other order numbers"],
+  ['agents', Users, 'Sales agents', 'Who the bot treats as staff'],
+  ['board', Trophy, 'Agent leaderboard', 'Orders and customers per agent'],
+  ['report', FileText, 'Agent / customer report', 'Everything one agent or customer did, any dates'],
+];
+const short = (n) => {
+  const v = Math.round(Number(n) || 0);
+  if (v >= 10000000) return (v / 10000000).toFixed(1) + ' Cr';
+  if (v >= 100000) return (v / 100000).toFixed(1) + ' L';
+  return v.toLocaleString('en-IN');
+};
+// CUSTOMER VS AGENT (founder, 13 Nov: "no stats of customer and agent order ratio circle graph"): placed orders split by who
+// placed them — the customer on the bot, or an agent for them. Counted from the dashboard's own orders.
+const byCustomer = (o) => o.placedBy === 'customer';
+function splitOrders(orders, days) {
+  const since = days ? Date.now() - days * 86400000 : 0;
+  const rows = orders.filter((o) => o.status === 'placed' && (!since || Date.parse(o.at) >= since));
+  const sum = (list) => ({ n: list.length, amount: list.reduce((t, o) => t + (Number(o.amount) || 0), 0) });
+  const cust = sum(rows.filter(byCustomer));
+  const agent = sum(rows.filter((o) => !byCustomer(o)));
+  const all = cust.n + agent.n;
+  return { rows, cust, agent, all, pct: (n) => (all ? Math.round((n / all) * 100) : 0) };
+}
+const CUST_C = 'var(--primary)';
+const AGENT_C = 'var(--charcoal)';
+// A ring: customers in red, agents in charcoal; the customers' share in the middle.
+function Donut({ cust, agent, size = 96, stroke = 12, label = 'by customers' }) {
+  const all = cust + agent;
+  const r = (size - stroke) / 2;
+  const c = 2 * Math.PI * r;
+  const share = all ? cust / all : 0;
+  const gap = all && cust && agent ? 2 : 0;
+  return (
+    <div className="relative shrink-0" style={{ width: size, height: size }}>
+      <svg viewBox={`0 0 ${size} ${size}`} width={size} height={size} className="-rotate-90" role="img" aria-label={`${Math.round(share * 100)}% of placed orders by customers, ${100 - Math.round(share * 100)}% by agents`}>
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--muted)" strokeWidth={stroke} />
+        {all ? (
+          <>
+            {/* agents: the part of the ring after the customers' part */}
+            <motion.circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={AGENT_C} strokeOpacity="0.55" strokeWidth={stroke} strokeDashoffset={-(c * share + gap / 2)}
+              initial={{ strokeDasharray: `0 ${c}` }} animate={{ strokeDasharray: `${Math.max(0, c * (1 - share) - gap)} ${c}` }} transition={{ type: 'spring', stiffness: 140, damping: 26 }} />
+            <motion.circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={CUST_C} strokeWidth={stroke} strokeDashoffset={-gap / 2}
+              initial={{ strokeDasharray: `0 ${c}` }} animate={{ strokeDasharray: `${Math.max(0, c * share - gap)} ${c}` }} transition={{ type: 'spring', stiffness: 140, damping: 26 }} />
+          </>
+        ) : null}
+      </svg>
+      <div className="absolute inset-0 grid place-items-center text-center leading-none">
+        <div>
+          <div className="num font-semibold tracking-tight" style={{ fontSize: size * 0.22 }}>{all ? Math.round(share * 100) + '%' : '—'}</div>
+          <div className="mt-0.5 text-muted-foreground" style={{ fontSize: Math.max(9, size * 0.095) }}>{label}</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+function RatioLine({ color, label, v, pct }) {
+  return (
+    <div className="min-w-0">
+      <div className="flex items-center gap-1.5 text-[12px] text-muted-foreground"><span className="h-2 w-2 shrink-0 rounded-[2px]" style={{ background: color, opacity: color === AGENT_C ? 0.55 : 1 }} />{label}</div>
+      <div className="num mt-0.5 text-[20px] font-semibold leading-none tracking-tight">{v.n.toLocaleString('en-IN')}<span className="ml-1.5 text-[12px] font-normal text-muted-foreground">{pct}%</span></div>
+      <div className="num mt-0.5 truncate text-[11.5px] text-faint">₹{short(v.amount)}</div>
+    </div>
+  );
+}
+// The tile on the dashboard: the ring and the two numbers; a click grows it into the full split.
+function RatioTile({ orders, onOpen }) {
+  const x = useMemo(() => splitOrders(orders, 30), [orders]);
+  return (
+    <button type="button" role="listitem" onClick={onOpen} className="group relative col-span-2 min-h-[112px] min-w-0 rounded-lg p-4 text-left outline-none cursor-pointer focus-visible:ring-2 focus-visible:ring-ring">
+      <motion.span layoutId="tile-ratio" data-shape="tile-ratio" className="absolute inset-0 border bg-card transition-colors duration-200 group-hover:border-input" style={{ borderRadius: 8 }} transition={GROW} />
+      <span className="absolute inset-x-0 top-0 h-[2px] origin-left scale-x-0 rounded-t-lg bg-primary transition-transform duration-200 group-hover:scale-x-100" aria-hidden />
+      <span className="relative flex h-full items-center gap-4">
+        <Donut cust={x.cust.n} agent={x.agent.n} size={84} stroke={11} label="customers" />
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="flex items-start justify-between gap-2">
+            <span className="truncate text-[13px] font-medium text-charcoal group-hover:text-foreground">Orders: customer vs agent</span>
+            <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-faint opacity-0 transition-all duration-200 group-hover:text-primary group-hover:opacity-100" />
+          </span>
+          <span className="text-[11.5px] text-faint">{x.all.toLocaleString('en-IN')} placed · last 30 days</span>
+          <span className="mt-2 grid grid-cols-2 gap-3">
+            <RatioLine color={CUST_C} label="By customers" v={x.cust} pct={x.pct(x.cust.n)} />
+            <RatioLine color={AGENT_C} label="By agents" v={x.agent} pct={x.pct(x.agent.n)} />
+          </span>
+        </span>
+      </span>
+    </button>
+  );
+}
+
+// The one line that says the most about a record type: [what it is, what needs a look].
+function metricOf(s, k) {
+  if (!s) return [''];
+  switch (k) {
+    case 'customers': return [`${s.customers.created} created · ${s.customers.waiting} waiting`, s.customers.notDelivered ? `${s.customers.notDelivered} approval not delivered` : null];
+    case 'orders': return [`₹${short(s.orders.value)} placed · ${s.orders.waiting} waiting`, s.orders.refused || s.orders.cancelled ? `${s.orders.refused} refused · ${s.orders.cancelled} cancelled on the portal` : null];
+    case 'discounts': return [`${s.discounts.approved} approved · ${s.discounts.waiting} waiting`];
+    case 'payments': return [`${s.payments.settled} settled · ${s.payments.open} open`];
+    case 'cash': return [`₹${short(s.cash.total)} collected · ${s.cash.waiting} waiting`];
+    case 'creditNotes': return [`${s.creditNotes.issued} issued · ${s.creditNotes.waiting} waiting`];
+    case 'mrp': return [`${s.mrp.fixed} fixed · ${s.mrp.open} open`];
+    case 'advance': return [`${s.advance.booked} booked · ${s.advance.waiting} waiting`, s.advance.noVendor ? `${s.advance.noVendor} with no vendor` : null];
+    case 'experts': return [`${s.experts.answered} answered · ${s.experts.waiting} waiting`, s.experts.unanswered ? `${s.experts.unanswered} never answered` : null];
+    case 'cheques': return [`${s.cheques.punched} punched · ${s.cheques.entered} entered`];
+    case 'enquiries': return [`${s.enquiries.responded} answered · ${s.enquiries.converted} converted`, s.enquiries.noResponse ? `${s.enquiries.noResponse} with no response` : null];
+    case 'loss': return [`${s.loss.approved} approved · ${s.loss.waiting} waiting`, s.loss.loss ? `₹${short(s.loss.loss)} below cost` : null];
+    case 'reports': return [`${s.reports.sent} sent · ${s.reports.waiting} waiting`, s.reports.missed ? `${s.reports.missed} not delivered` : null];
+    default: return [''];
+  }
+}
+
+// A record type as a tile. Its shape (layoutId) is what grows into the open panel.
+function Tile({ k, label, count, metric, range, Icon, onOpen }) {
+  const [line, alertLine] = metric || [];
+  return (
+    <button type="button" role="listitem" onClick={onOpen} className={cn('group relative min-w-0 rounded-lg p-4', count == null ? 'min-h-[88px]' : 'min-h-[112px]', 'text-left outline-none cursor-pointer focus-visible:ring-2 focus-visible:ring-ring')}>
+      <motion.span layoutId={'tile-' + k} data-shape={'tile-' + k} className="absolute inset-0 border bg-card transition-colors duration-200 group-hover:border-input" style={{ borderRadius: 8 }} transition={GROW} />
+      <span className="absolute inset-x-0 top-0 h-[2px] origin-left scale-x-0 rounded-t-lg bg-primary transition-transform duration-200 group-hover:scale-x-100" aria-hidden />
+      <span className="relative flex h-full flex-col">
+        <span className="flex items-start justify-between gap-2">
+          <span className="flex min-w-0 items-center gap-1.5 text-[13px] font-medium text-charcoal group-hover:text-foreground">
+            {Icon ? <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" /> : null}
+            <span className="truncate">{label}</span>
+          </span>
+          <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-faint opacity-0 transition-all duration-200 group-hover:translate-x-0.5 group-hover:text-primary group-hover:opacity-100" />
+        </span>
+        {count != null ? (
+          <span className="num mt-2 text-[26px] font-semibold leading-none tracking-[-0.02em]">{count.toLocaleString('en-IN')}</span>
+        ) : null}
+        <span className={cn('mt-auto pt-2 text-[12px] leading-4 text-muted-foreground', count == null && 'pt-3')}>
+          <span className="line-clamp-1">{line}</span>
+          {alertLine ? <span className="line-clamp-1 text-bad">{alertLine}</span> : range && range !== 'All time' ? <span className="line-clamp-1 text-faint">{range}</span> : null}
+        </span>
+      </span>
+    </button>
+  );
+}
+
+// SUPER ADMIN (founder, 30 Oct): the switch, and when on, where its buttons are.
+function SuperAdminLine({ on, signIn }) {
+  if (on)
+    return (
+      <div className="mt-4 flex flex-wrap items-center gap-2 border-l-2 border-primary bg-primary-soft px-3 py-2 text-xs text-charcoal">
+        <span className="font-semibold text-primary">Super Admin</span>
+        <span>Open a row that is <b>waiting for approval</b> (Customers or Discounts) to <b>edit</b> it or <b>send the approval again</b>.</span>
+      </div>
+    );
+  return (
+    <div className="mt-2 flex justify-end">
+      <button type="button" className="text-xs text-faint underline-offset-2 hover:text-foreground hover:underline cursor-pointer" onClick={() => { const k = window.prompt('Super Admin key'); if (k) signIn(k.trim()); }}>
+        Super Admin sign-in
+      </button>
     </div>
   );
 }
@@ -718,11 +886,20 @@ function Agents({ dashKey }) {
   const [msg, setMsg] = useState('');
   const [warn, setWarn] = useState('');
   const [err, setErr] = useState('');
+  const [syncing, setSyncing] = useState(false);
+  const [synced, setSynced] = useState(null);
   const req = async (url, opts = {}) => {
     const r = await fetch(url, { ...opts, credentials: 'same-origin', headers: { ...(dashKey ? { 'x-dashboard-key': dashKey } : {}), ...(opts.body ? { 'Content-Type': 'application/json' } : {}) } });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
     return j;
+  };
+  // Each agent's mobile as the Dealer Portal has it — only when this is pressed (founder, 17 Nov).
+  const syncPortal = async () => {
+    if (!confirm("Take every agent's mobile from the Dealer Portal? An agent whose portal number is different moves to it, and the old number stops being a sales agent.")) return;
+    setSyncing(true); setErr(''); setMsg(''); setWarn(''); setSynced(null);
+    try { const j = await req('/api/agents/sync-portal', { method: 'POST' }); setRows(j.agents); setSynced(j); } catch (e) { setErr(e.message); }
+    setSyncing(false);
   };
   const load = async () => {
     setErr('');
@@ -769,10 +946,29 @@ function Agents({ dashKey }) {
                 ? <>Customers from the portal's agent mapping · updated {when(counts.at)}{counts.loading ? ' · refreshing…' : ''}</>
                 : counts.loading ? 'Counting customers from the portal… (about a minute — reopen the tab)' : 'Customer counts not read yet.'}
             </span>
-            <Button variant="ghost" size="sm" onClick={() => setByCount((v) => !v)}>{byCount ? 'Sort by name' : 'Sort by customers'}</Button>
+            <div className="flex items-center gap-1">
+              <Button variant="outline" size="sm" onClick={syncPortal} disabled={syncing} title="Take each agent's mobile from their Dealer Portal user"><RefreshCw className={cn(syncing && 'animate-spin')} />{syncing ? 'Syncing…' : 'Sync numbers from portal'}</Button>
+              <Button variant="ghost" size="sm" onClick={() => setByCount((v) => !v)}>{byCount ? 'Sort by name' : 'Sort by customers'}</Button>
+            </div>
           </div>
         </div>
         {err ? <div className="border-b bg-bad-bg px-4 py-2.5 text-sm text-bad">{err}</div> : null}
+        {synced ? (
+          <div className="space-y-1 border-b px-4 py-2.5 text-sm">
+            {synced.changed.length ? (
+              <div className="text-ok">
+                {synced.changed.length} number{synced.changed.length === 1 ? '' : 's'} updated from the portal:
+                {synced.changed.map((c) => <div key={c.to} className="ml-2">• {c.name} ({c.username}): {fmtPhone(c.from)} → <b>{fmtPhone(c.to)}</b>{c.note ? <span className="text-wait"> — {c.note}</span> : null}</div>)}
+              </div>
+            ) : <div className="text-ok">All {synced.checked} agents with a portal login already have the portal's number.</div>}
+            {synced.skipped.length ? (
+              <div className="text-wait">
+                Not changed:
+                {synced.skipped.map((c) => <div key={c.username + c.phone} className="ml-2">• {c.name} ({c.username}){c.portalPhone ? ' — portal ' + fmtPhone(c.portalPhone) : ''}: {c.why}</div>)}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
         {rows === null ? (
           <div className="space-y-2 p-4"><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /></div>
         ) : shown.length ? (
@@ -790,6 +986,7 @@ function Agents({ dashKey }) {
                     {a.customers != null ? <Badge variant="info" title="Customers mapped to this agent on the portal">{a.customers.toLocaleString('en-IN')} customers</Badge> : null}
                     {a.username ? <Badge variant={a.hasPassword ? 'ok' : 'wait'}>{a.hasPassword ? 'Portal login' : 'No password'}</Badge> : <Badge variant="secondary">No login</Badge>}
                     {!a.salesTeam ? <Badge variant="secondary">Name only</Badge> : null}
+                    <Button variant="ghost" size="icon" onClick={() => openReport({ agent: a.phone })} title="Full report"><FileText /></Button>
                     <Button variant="ghost" size="icon" onClick={() => edit(a)} title="Edit"><Pencil /></Button>
                     <Button variant="ghost" size="icon" className="text-bad hover:text-bad" onClick={() => del(a)} title="Remove"><Trash2 /></Button>
                   </div>
@@ -1007,6 +1204,7 @@ function AgentBoard({ dashKey }) {
                     <div className="text-xl font-semibold tabular-nums">{a.score}</div>
                     <div className="text-[11px] text-muted-foreground">score</div>
                   </div>
+                  <span role="button" tabIndex={0} title="Full report" onClick={(e) => { e.stopPropagation(); openReport({ agent: a.phone }); }} className="inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-xs text-muted-foreground hover:text-foreground"><FileText className="h-3.5 w-3.5" />Report</span>
                   <ChevronRight className={cn('h-4 w-4 shrink-0 text-muted-foreground transition-transform', isOpen && 'rotate-90')} />
                 </button>
                 <AnimatePresence initial={false}>
@@ -1056,7 +1254,6 @@ function OrderStats({ orders }) {
   const [days, setDays] = useState(30);
   const since = days ? Date.now() - days * 86400000 : 0;
   const rows = orders.filter((o) => o.status === 'placed' && (!since || Date.parse(o.at) >= since));
-  const byCustomer = (o) => o.placedBy === 'customer';
   const who = (o) => String(o.placedBy || '').replace(/\s*\(agent\)\s*$/, '');
   const sum = (list) => ({ n: list.length, amount: list.reduce((t, o) => t + (Number(o.amount) || 0), 0) });
   const cust = sum(rows.filter(byCustomer));
@@ -1115,18 +1312,18 @@ function OrderStats({ orders }) {
         <div className="p-10 text-center text-sm text-muted-foreground">No placed orders in this period.</div>
       ) : (
         <div className="space-y-5 p-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {[['By customers', cust, 'bg-ok'], ['By agents', agent, 'bg-primary']].map(([title, v, dot]) => (
-              <div key={title} className="rounded-lg border p-4">
-                <div className="flex items-center gap-2 text-sm text-muted-foreground"><span className={cn('h-2.5 w-2.5 rounded-full', dot)} />{title}</div>
-                <div className="mt-1 text-3xl font-semibold tabular-nums">{v.n}<span className="ml-2 text-base font-normal text-muted-foreground">{pct(v.n)}%</span></div>
-                <div className="text-sm text-muted-foreground tabular-nums">{rs(Math.round(v.amount))}</div>
-              </div>
-            ))}
-          </div>
-          <div className="flex h-3 overflow-hidden rounded-full bg-muted" title={`Customers ${pct(cust.n)}% · Agents ${pct(agent.n)}%`}>
-            <div className="bg-ok" style={{ width: pct(cust.n) + '%' }} />
-            <div className="bg-primary" style={{ width: pct(agent.n) + '%' }} />
+          <div className="flex flex-col items-center gap-5 rounded-lg border p-4 sm:flex-row sm:gap-8 sm:p-5">
+            <Donut cust={cust.n} agent={agent.n} size={150} stroke={18} label="by customers" />
+            <div className="grid w-full flex-1 grid-cols-1 gap-3 sm:grid-cols-2">
+              {[['By customers', cust, CUST_C, 'placed by the customer on the bot'], ['By agents', agent, AGENT_C, 'placed by an agent for the customer']].map(([title, v, color, about]) => (
+                <div key={title} className="rounded-md bg-page/70 p-4">
+                  <div className="flex items-center gap-2 text-sm text-muted-foreground"><span className="h-2.5 w-2.5 rounded-[3px]" style={{ background: color, opacity: color === AGENT_C ? 0.55 : 1 }} />{title}</div>
+                  <div className="num mt-1 text-3xl font-semibold">{v.n}<span className="ml-2 text-base font-normal text-muted-foreground">{pct(v.n)}%</span></div>
+                  <div className="num text-sm text-muted-foreground">{rs(Math.round(v.amount))}</div>
+                  <div className="mt-1 text-xs text-faint">{about}</div>
+                </div>
+              ))}
+            </div>
           </div>
           <div>
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">

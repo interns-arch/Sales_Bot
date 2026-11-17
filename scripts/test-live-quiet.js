@@ -141,10 +141,32 @@ async function main() {
     await say(msg(CUST, 'grill bhi', { id: 'D4' }));
     check('not yet', (await live.resumeQuiet(bot, { repo, now })) === 0 && asked.length === 0);
     now += 31 * MIN;
-    check('after the quiet time, once', (await live.resumeQuiet(bot, { repo, now })) === 1 && asked.length === 1);
+    // ONE TEAM (founder, 11 Nov): what our person said is read first. Something still open: the bot answers it,
+    // knowing what they said.
+    const saw = [];
+    const open = async (w, team, recent) => (saw.push({ w, team }), { needed: true, what: 'bonnet and grill rate' });
+    check('after the quiet time, once', (await live.resumeQuiet(bot, { repo, now, cover: open })) === 1 && asked.length === 1);
+    check('...asked with what our person said', saw.length === 1 && /dekhta hoon/.test(saw[0].team) && /bonnet bhi/.test(saw[0].w), saw);
     check('...with what waited, not what our person already replied to', /bonnet bhi/.test(asked[0].body) && /grill bhi/.test(asked[0].body) && !/Swift bumper/.test(asked[0].body), asked[0].body);
-    check('...as a resumed message in that group', asked[0]._resumed === true && asked[0].chatId === WAG && asked[0].whapiGroup === GROUP && asked[0].from === CUST, asked[0]);
-    check('...not a second time', (await live.resumeQuiet(bot, { repo, now: now + MIN })) === 0 && asked.length === 1);
+    check('...as a resumed message in that group, carrying what our team said and what is open', asked[0]._resumed === true && asked[0].chatId === WAG && asked[0].whapiGroup === GROUP && asked[0].from === CUST && /dekhta hoon/.test(asked[0]._teamSaid) && asked[0]._open === 'bonnet and grill rate', asked[0]);
+    check('...not a second time', (await live.resumeQuiet(bot, { repo, now: now + MIN, cover: open })) === 0 && asked.length === 1);
+
+    // Our person had answered or promised it: nothing from the bot.
+    asked.length = 0;
+    fresh();
+    await say(msg(CUST, 'Swift bumper?', { id: 'D5' }));
+    await say(msg(AGENT, 'Sir kal tak bhej dunga', { id: 'D6' }));
+    await say(msg(CUST, 'bill bhi bhej dena', { id: 'D7' }));
+    now += 31 * MIN;
+    check('covered by our person: the bot sends nothing', (await live.resumeQuiet(bot, { repo, now, cover: async () => ({ needed: false, what: '' }) })) === 0 && asked.length === 0, asked);
+    // No answer from the model: the bot answers, knowing what our person said.
+    fresh();
+    await say(msg(CUST, 'Swift bumper?', { id: 'D8' }));
+    await say(msg(AGENT, 'dekhta hoon', { id: 'D9' }));
+    await say(msg(CUST, 'bonnet bhi', { id: 'D10' }));
+    now += 31 * MIN;
+    check('no word from the model: answered, with what our person said', (await live.resumeQuiet(bot, { repo, now, cover: async () => null })) === 1 && asked.length === 1 && /dekhta hoon/.test(asked[0]._teamSaid || ''), asked);
+    asked.length = 0;
 
     asked.length = 0;
     fresh();

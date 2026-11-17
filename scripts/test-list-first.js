@@ -68,6 +68,47 @@ const READ = [
 
   let r = JSON.parse(await staffOrders.addToOrder.invoke({ items: [{ partNumber: 'CTWBSI26P-16 Inch', qty: 2 }] }, cfg('m1', BODY)));
   check('add_to_order on a list adds nothing and sends it to take_list', r.useTakeList === true && !cartCalls.length && !started.length, r);
+  // NO CUSTOMER CHOSEN: stock only, no cart, no "which customer?" (founder, 12 Nov; live, Shubham Maurya's Maruti list).
+  {
+    const NC = '917000000099@cloud';
+    const availability = require('../src/core/availability');
+    const realResolve = availability.resolve;
+    const asked = [];
+    availability.resolve = async (wanted) => (asked.push(...wanted.map((w) => w.item)), wanted.map((w) => ({ item: w.item, partNo: w.item, name: 'Part ' + w.item, mrp: 100, available: 5, qty: w.qty })));
+    const realActive = so.activeCustomer;
+    so.activeCustomer = (chat) => (chat === NC ? null : realActive(chat));
+    const startedBefore = started.length;
+    const nc = JSON.parse(await staffOrders.takeList.invoke({ items: [] }, { configurable: { bot, chatId: NC, phone: '917000000099', message: { id: 'nc1', body: 'Maruti -\n11193M74L00 - 1 pc\n17540M52TA1 - 1 pc\n45202M65M01 - 2 pc' } } }));
+    availability.resolve = realResolve;
+    check('a list with no customer: stock for every number, no list job, no cart', nc.noCustomer === true && !nc.error && started.length === startedBefore && ['11193M74L00', '17540M52TA1', '45202M65M01'].every((p) => asked.includes(p)), { nc, asked });
+    check('...and told not to ask which customer', /Do NOT ask which customer/.test(nc.note || ''), nc.note);
+  }
+  // CUSTOMER FIRST (founder, 12 Nov): in a staff turn with no customer chosen, nothing is searched.
+  {
+    const NC2 = '917000000098@cloud';
+    const realActive2 = so.activeCustomer;
+    so.activeCustomer = (chat) => (chat === NC2 ? null : realActive2(chat));
+    const availability = require('../src/core/availability');
+    const realResolve2 = availability.resolve;
+    const asked2 = [];
+    availability.resolve = async (wanted) => (asked2.push(...wanted.map((w) => w.item)), []);
+    const staffCfg = (id, body) => ({ configurable: { bot, chatId: NC2, phone: '917000000098', staffTurn: true, message: { id, body } } });
+    const startedBefore2 = started.length;
+    const l2 = JSON.parse(await staffOrders.takeList.invoke({ items: [] }, staffCfg('cf1', '11193M74L00 - 1 pc\n17540M52TA1 - 1 pc\n45202M65M01 - 2 pc')));
+    check('customer first: a staff list with no customer searches nothing and asks which customer', l2.nothingSearched === true && /Kis customer ke liye|Which customer/.test(l2.ask) && !asked2.length && started.length === startedBefore2, l2);
+    const d2 = JSON.parse(await staffOrders.TOOLS.find((x) => x.name === 'part_details').invoke({ items: [{ partNumber: '11193M74L00' }] }, staffCfg('cf2', '11193M74L00')));
+    check('...part_details too', d2.nothingSearched === true && !asked2.length, d2);
+    const parts = require('../src/agent/tools/parts');
+    const f2 = JSON.parse(await parts.findPart.invoke({ description: 'brake pad swift' }, staffCfg('cf3', 'brake pad swift')));
+    check('...find_part too', f2.nothingSearched === true, f2);
+    const fs2 = JSON.parse(await parts.findParts.invoke({ items: [{ description: 'brake pad swift' }] }, staffCfg('cf4', 'brake pad swift')));
+    check('...find_parts too', fs2.nothingSearched === true, fs2);
+    so.activeCustomer = (chat) => (chat === NC2 ? { buyerId: 7, name: 'Chosen Motors', branchId: 23 } : realActive2(chat));
+    check('once a customer is chosen, the gate lets it through', staffOrders.customerFirst(staffCfg('cf5', 'x')) === null);
+    so.activeCustomer = realActive2;
+    availability.resolve = realResolve2;
+    check("a customer's own turn is never held (no staff turn)", staffOrders.customerFirst({ configurable: { chatId: '919999000001@cloud', customer: { buyerId: 3 } } }) === null);
+  }
   r = JSON.parse(await staffOrders.takeList.invoke({ items: READ }, cfg('m1', BODY)));
   check('take_list then runs with their reading of every line', r.started === true && started.length === 1 && started[0].list.length === 8 && started[0].list[6].text === 'Cartrend horn', started[0]);
   r = JSON.parse(await staffOrders.addToOrder.invoke({ items: [{ partNumber: 'CTHNKAM889WP', qty: 2 }] }, cfg('m1', BODY)));
@@ -126,6 +167,16 @@ const READ = [
     check('...nor is a list from our staff', (await wf.customerListFirst({ configurable: { ...cc('c3', long15).configurable, phone: '917303100510', customer: { buyerId: 1 } } })) === null);
     check('...nor one with no account', (await wf.customerListFirst({ configurable: { ...cc('c4', long15).configurable, customer: null } })) === null);
     check('...nor their answer to a question that came back', (await wf.customerListFirst(cc('c5', long15, { _followUp: true }))) === null);
+
+    // A PHOTO OF A PART LIST (founder, 12 Nov; live, Orix: 14 Mahindra numbers in a photo, 2 answered).
+    const photo = ['0102AW600651N', '0116CW600021N', '1701AW600901N', '2302AW600380N', '2302BW600080N'].map((item) => ({ item, qty: 1, qtyMissing: true }));
+    started.length = 0;
+    let p1 = JSON.parse(await checkStockAndPrice.invoke({ partNumbers: ['0102AW600651N'], quantities: [1] }, cc('p1', 'please confirm availability XUV 700', { _photoLines: photo })));
+    check("a photo of 5 part numbers: a line-by-line tool does nothing and sends it to take_list", p1.useTakeList === true && !started.length, p1);
+    p1 = JSON.parse(await wf.takeList.invoke({ items: [{ text: 'XUV 700', qty: 1 }] }, cc('p1', 'please confirm availability XUV 700', { _photoLines: photo })));
+    check('...take_list takes every line read from the photo, not the caption', p1.started === true && started[0].list.length === 5 && started[0].list[0].text === '0102AW600651N' && started[0].list[4].text === '2302BW600080N' && !started[0].list.some((x) => /XUV/.test(x.text)), started[0]);
+    check('a photo of 2 part numbers is not a list', (await wf.customerListFirst(cc('p2', 'rate?', { _photoLines: photo.slice(0, 2) }))) === null);
+    check('...nor a photo list from our staff', (await wf.customerListFirst({ configurable: { ...cc('p3', '', { _photoLines: photo }).configurable, phone: '917303100510', customer: { buyerId: 1 } } })) === null);
   }
 
   // ---- 5 Nov, live, Ronak for Maa Motors

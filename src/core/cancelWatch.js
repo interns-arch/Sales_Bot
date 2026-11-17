@@ -37,17 +37,21 @@ function portalIdsOf(o) {
 
 // One pass. -> [{ id, so, told }] for the orders found cancelled.
 async function checkOnce(bot, now = Date.now()) {
-  const portal = require('../integrations/dealerPortal');
+  // Read through the shared memory (core/portalOrderCache): a delivered order is not asked about again, a new one every
+  // 15 minutes, an older one hourly, and a reading the order updates or the dashboard just took is used as it is.
+  const cache = require('./portalOrderCache');
   const found = [];
   for (const o of candidates(now).slice(0, 80)) {
     const ids = portalIdsOf(o);
     if (!ids.length) continue;
     let cancelled = [];
     for (const id of ids) {
+      // Delivered or returned: it will not be cancelled now.
+      const done = cache.finishedStage(id);
+      if (done && done !== 'cancelled') continue;
       let p;
       try {
-        const raw = await portal.order(Number(id));
-        p = (raw && raw.data) || raw || null;
+        p = await cache.read(id, { order: o, now });
       } catch (e) {
         continue; // the portal not answering is not a cancellation
       }

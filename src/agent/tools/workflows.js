@@ -304,14 +304,28 @@ const myAccount = tool(
 // A LONG LIST FROM THE CUSTOMER (founder, 13 Oct, the 100+ line plan, phase 6):
 // the same run the sales team has (core/listJob) — read from the message by
 // code, part numbers in batches, named items searched, Prateek Sir asked once,
-// the complete list sent by itself (an Excel copy for a big one), then the
+// the complete list sent by itself, then the
 // final list once he answers. Saved step by step; a restart picks it up.
 // A CUSTOMER'S LONG LIST GOES THROUGH take_list, WHATEVER TOOL THE AGENT REACHED FOR (founder,
 // 5 Nov; live, AUTOPRTZ LLP's 15 lines: searched one by one, the 3 numbers not found were left
 // out of the answer, and what they wrote beside each part was refused as invented). The same
 // rule as the sales team (agent/tools/staffOrders listFirst): handed back once, then started
 // from the message itself. null: not such a list, carry on.
-const LONG_LIST_LINES = 10;
+// THREE LINES MAKE A LIST (founder, 13 Nov, "Fix all"; live, Bansal Auto Parts: Roshan's 5 lines were answered one at
+// a time, and 57611M56R00 ×4 and "front shoker 66T" were never searched; Sandeep's 3 lines lost 57611M71P00 ×4). As for
+// the sales team: every line gets its answer on the Complete list.
+const LONG_LIST_LINES = 3;
+// A PHOTO OF A PART LIST (founder, 12 Nov; live, Orix 🤝 Cartrends, 11 Nov: two photos of 14 and 15 Mahindra numbers,
+// each searched, and only the 2 found were answered; "baki numbers hamare stock mein nahi mil rahe" for the rest,
+// and nobody was asked for them). Three lines read from it make it a list: every line gets its answer, and what we
+// do not have goes to Management, as with a typed list. -> [{ text, qty }] | null
+const PHOTO_LIST_LINES = 3;
+function photoList(message) {
+  const lines = (message && Array.isArray(message._photoLines) ? message._photoLines : [])
+    .map((l) => ({ text: String((l && (l.item || l.text)) || '').trim(), qty: Math.max(1, Math.floor(Number(l && l.qty)) || 1) }))
+    .filter((x) => x.text);
+  return lines.length >= PHOTO_LIST_LINES ? lines : null;
+}
 const customerListTurns = new Map(); // chatId -> { id, refusedAt, started }
 const SAME_STEP_MS = 1500; // calls made together are one attempt
 async function customerListFirst(config) {
@@ -319,7 +333,7 @@ async function customerListFirst(config) {
   if (!message || message._followUp) return null;
   const ctx = contextFrom(config);
   if (!ctx.chatId || !(ctx.customer && ctx.customer.buyerId)) return null;
-  if (!require('../../core/listJob').readsAsList(message.body, LONG_LIST_LINES)) return null;
+  if (!photoList(message) && !require('../../core/listJob').readsAsList(message.body, LONG_LIST_LINES)) return null;
   const agentPick = require('../../core/agentPick');
   if (agentPick.isAgentChat(ctx.phone) || require('../../core/groupCustomer').isStaffNumber(ctx.phone) || agentPick.get(ctx.chatId)) return null;
   const id = message.id || message.body;
@@ -344,7 +358,9 @@ const takeList = tool(
     const bot = botOf(config);
     if (!(ctx.customer && ctx.customer.buyerId)) return JSON.stringify({ error: 'this number has no portal account yet — use resolve_order_list for prices, or account_form to open one' });
     const message = (config && config.configurable && config.configurable.message) || null;
-    const list = require('../../core/listJob').readList(message && message.body, items);
+    // A photo's list is what was read from the photo, line by line; the caption is not a part.
+    const fromPhoto = photoList(message);
+    const list = fromPhoto ? { items: fromPhoto, received: fromPhoto.length, unreadable: [] } : require('../../core/listJob').readList(message && message.body, items);
     if (!list.items.length) return JSON.stringify({ error: 'no items given' });
     const r = require('../../core/listJob').start(bot, { chatId: ctx.chatId, phone: ctx.phone, customer: ctx.customer, list: list.items, received: list.received, unreadable: list.unreadable, asker: ctx.customer.name || null });
     if (r.error) return JSON.stringify(r);
@@ -365,4 +381,4 @@ const takeList = tool(
   },
 );
 
-module.exports = { customerListFirst, takeList, resolveOrderList, accountForm, lookupVehicle, myAccount };
+module.exports = { _photoList: photoList, customerListFirst, takeList, resolveOrderList, accountForm, lookupVehicle, myAccount };

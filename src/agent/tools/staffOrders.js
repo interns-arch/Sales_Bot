@@ -79,6 +79,8 @@ async function openRow(row, last, config, { learn = true } = {}) {
     salesOrder.start(chatId, [row], null, 'order');
     const chosen = await salesOrder.choose(chatId, 0);
     if (!chosen || !chosen.customer) return { error: 'the account could not be opened — try again' };
+    // Remembered against this staff member, so their customers' names are known next time (core/staffCustomers).
+    require('../../core/staffCustomers').note(cfgOf(config).phone, { id: row.id, name: row.name || chosen.customer.name });
     // ONE CART PER CUSTOMER (14 Oct, live, Shubham: "kalra ka cart" showed
     // Priyanka Motors' parts — the cart is the chat's, so it followed him to
     // the next customer, priced and billed as Priyanka's). Another customer's
@@ -405,15 +407,34 @@ const cancelOrder = forChosen(cart.cancelOrder);
 // A WHOLE LIST, EVERY STEP, NO MATTER HOW LONG IT TAKES (founder, 13 Oct) —
 // the run itself is core/listJob, shared with the customer agent: part
 // numbers in batches, named items searched, Prateek Sir asked once, the
-// complete list (and an Excel copy for a big one), saved step by step so a
+// complete list, saved step by step so a
 // restart picks it up.
 const listJob = require('../../core/listJob');
 
 const takeList = tool(
   async ({ items }, config) => {
+    const held = customerFirst(config);
+    if (held) return held;
     const c = cfgOf(config);
     const customer = c.chatId ? salesOrder.activeCustomer(c.chatId) : null;
-    if (!customer) return JSON.stringify({ error: 'no customer is chosen yet — find_customer, then use_customer' });
+    // NO CUSTOMER IS NEEDED TO SEE STOCK (founder, 12 Nov: "There should not be necessary to select customer to
+    // search for part stock availability"; live, 11 Nov 12:44, Shubham Maurya's Maruti list got "customer ka naam ya
+    // mobile number bata sakte hain"). With none chosen, the list's part numbers go to part_details: stock and MRP,
+    // nothing put in a cart. A customer is needed only to order.
+    if (!customer) {
+      const read = listJob.readList(c.message && c.message.body, items);
+      const numbers = read.items.filter((x) => listJob.looksLikeNumber(x.text));
+      const words = read.items.filter((x) => !listJob.looksLikeNumber(x.text)).map((x) => x.text);
+      if (!numbers.length && !words.length) return JSON.stringify({ error: 'no items given' });
+      store.log('staff-tools', `${c.chatId}: list with no customer chosen — stock only for ${numbers.length} number(s)${words.length ? ', ' + words.length + ' in words' : ''}`);
+      const details = numbers.length ? JSON.parse(await partDetails.invoke({ items: numbers.map((x) => ({ partNumber: x.text, qty: x.qty })) }, config)) : {};
+      return JSON.stringify({
+        ...details,
+        noCustomer: true,
+        ...(words.length ? { inWords: words, wordsNote: 'These lines are in words, not part numbers: find_part for each, then show what it finds.' } : {}),
+        note: 'No customer is chosen and none is needed to see stock: show every part as given. Do NOT ask which customer it is for; say only, in one short line at the end, that to order they can name the customer.',
+      });
+    }
     // READ FROM THE MESSAGE ITSELF (phase 1): the model's copy of a long list
     // drops lines; its items are only the fallback.
     const list = listJob.readList(c.message && c.message.body, items);
@@ -495,6 +516,8 @@ const sendDraftSo = tool(
 // otherwise MRP only, and the customer is asked for at the end.
 const partDetails = tool(
   async ({ items, options, pick }, config) => {
+    const held = customerFirst(config);
+    if (held) return held;
     const c = cfgOf(config);
     const partOptions = require('../../core/partOptions');
     // A SERIAL NUMBER FROM THE OPTIONS LIST JUST SHOWN (founder, 19 Oct): that part, then how many.
@@ -577,7 +600,6 @@ const partDetails = tool(
     const askQty = Boolean(picked) || lines.some((l) => l && l.qtyMissing);
     const hasOthers = new Set((family.instead || []).map((x) => String(x.asked).toUpperCase().replace(/[^A-Z0-9]/g, '')));
     const notFound = lines.map((l, i) => (!l || l.source === 'unidentified' ? wanted[i].item : null)).filter((x) => x && !hasOthers.has(String(x).toUpperCase().replace(/[^A-Z0-9]/g, '')));
-    if (known.length > partCard.BLOCKS_UP_TO) partCard.sheetAfterReply(c.bot, c.chatId, known, `${known.length} parts`);
     store.log('staff-tools', `${c.chatId}: part_details ${wanted.length} part(s) for ${customer ? customer.name : 'no customer yet'}`);
     return JSON.stringify({
       show: (picked ? '✅ ' : '') + partCard.render(known, require('../../core/lang').for(c.chatId), { staff: true }),
@@ -795,6 +817,17 @@ const placeOrder = tool(
         note: 'NOTHING is punched yet — this is only the draft. Send formSays exactly. Their "haan" → place_order answer "yes" (punches and confirms); "nahi" → place_order answer "no"; "cancel" → answer "cancel".',
       });
     }
+    // THE DRAFT WENT AFTER THEIR MESSAGE (founder, 16 Nov; core/cartDraft.answeredAfter): that message is not its yes.
+    if (!cartDraft.agreed(order) && !cartDraft.answeredAfter(c.chatId, c.message)) {
+      store.log('staff-tools', `${c.chatId}: place_order ${order.id} — their message came before the draft SO; not taken as its yes, nothing punched`);
+      return JSON.stringify({ placed: false, draftSent: true, formSays: cartDraft.TEXT.draftAbove, note: 'NOTHING is punched. The draft SO went out just now, after their last message, so that message is NOT their answer to the draft. Send formSays exactly and wait for their reply; do not call place_order again this turn.' });
+    }
+    // THE PUNCH CHECK (founder, 13 Nov; core/punchCheck): a second reading of what they actually wrote to the draft.
+    // Only a clear go-ahead punches; a complaint, a question or a change punches nothing.
+    if (!cartDraft.agreed(order)) {
+      const pc = await require('../../core/punchCheck').check({ message: c.message, order, customerName: customer && customer.name, chatId: c.chatId });
+      if (!pc.go) return require('../../core/punchCheck').notGoNote(pc, 'place_order');
+    }
     cartDraft.agree(order);
     const out = JSON.parse(await cart.confirmOrder.invoke({}, { configurable: { ...c, customer, staffPlace: true } }));
     if (out.placed) cartDraft.clear(c.chatId);
@@ -856,6 +889,27 @@ function chosenRow(config) {
   return Number(f.chosen.id) === Number(active.buyerId || f.chosen.id) ? f.chosen : null;
 }
 const NOT_CHOSEN = JSON.stringify({ error: 'no customer is chosen yet — find_customer, then use_customer' });
+// CUSTOMER FIRST (founder, 12 Nov: "Customer first" — an agent's part search waits until a customer is chosen; a
+// customer's own search is always for their own account). Only in a staff turn; a customer's group counts as chosen.
+// -> the answer to give instead of searching, or null to go on.
+function customerFirst(config) {
+  const c = cfgOf(config);
+  if (!c.staffTurn || !c.chatId) return null;
+  if (salesOrder.activeCustomer(c.chatId)) return null;
+  try {
+    if (require('../../core/groupCustomer').get(c.chatId)) return null;
+  } catch (_) {
+    /* not a group */
+  }
+  store.log('staff-tools', `${c.chatId}: part search held — no customer chosen yet`);
+  return JSON.stringify({
+    done: false,
+    noCustomer: true,
+    nothingSearched: true,
+    ask: t(c.chatId)('Which customer is this for? Send their name, mobile number or GST number.', 'Kis customer ke liye? Customer ka naam, mobile number ya GST number bhejiye.'),
+    note: 'NOTHING was searched: the customer must be chosen first. Reply with "ask" exactly — no part, stock, price or name. When they name the customer: find_customer (use_customer if several), then search the parts they sent before, in that same turn.',
+  });
+}
 // The message the senders expect: where to send, and who asked.
 const msgOf = (config) => ({ chatId: chatOf(config), from: cfgOf(config).phone || null });
 
@@ -991,6 +1045,7 @@ const requestDiscount = tool(
       odooPartnerId: dealer.odooPartnerId || row.odoo_partner_id || null,
       phone: row.phone || row.mobile || null,
       by,
+      byPhone: store.normPhone(c.phone),
       chatId,
       ...(change || {}),
     });
@@ -1412,4 +1467,4 @@ const customerGroupTool = tool(
 const TOOLS = [customerGroupTool, oneByOne,findCustomer, useCustomer, takeList, partDetails, rightNumber, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, sendDraftSo, useSimilar, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, discountSetupTool, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
 
 // request_discount stays for its checks (scripts/smoke); agents get discount_setup.
-module.exports = { TOOLS, listFirst, heldAskedFor: (chatId, id) => { const h = heldAsked.get(chatId); return Boolean(h && h.id === id); }, _retired: [requestDiscount], findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };
+module.exports = { customerFirst, TOOLS, listFirst, heldAskedFor: (chatId, id) => { const h = heldAsked.get(chatId); return Boolean(h && h.id === id); }, _retired: [requestDiscount], findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };

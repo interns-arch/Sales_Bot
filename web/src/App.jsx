@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { LayoutDashboard, MessagesSquare, LogOut, Moon, Sun, Monitor, Cpu, ShoppingCart } from 'lucide-react';
+import { Activity, LayoutGrid, MessagesSquare, LogOut, Moon, Sun, Cpu, ShoppingCart, ArrowUpRight } from 'lucide-react';
 import { cn, store } from '@/lib/utils';
 // Each screen's code loads when it opens, and the others right after, while idle.
 const loadDashboard = () => import('@/pages/Dashboard.jsx');
@@ -17,7 +17,17 @@ const LlmUsage = lazy(loadLlm);
 // it in a new browser tab (founder, 10 Oct).
 const PURCHASE_BOT_URL = 'http://52.66.83.8:4008';
 
-const screenOf = (p) => (/^\/dashboard\/llm/.test(p) ? 'llm' : /^\/dashboard/.test(p) ? 'dashboard' : 'console');
+// Five destinations (redesign, 13 Nov): the AutoFlow pulse (/dashboard), the record explorer
+// (/dashboard/records/<type>), the console (/), the purchase bot (its own app) and LLM usage.
+const screenOf = (p) => (/^\/dashboard\/llm/.test(p) ? 'llm' : /^\/dashboard\/records/.test(p) ? 'records' : /^\/dashboard/.test(p) ? 'home' : 'console');
+const PATH = { home: '/dashboard', records: '/dashboard/records', console: '/', llm: '/dashboard/llm' };
+const NAV = [
+  ['home', 'Cartrends AutoFlow', Activity],
+  ['records', 'Dashboard', LayoutGrid],
+  ['console', 'Console', MessagesSquare],
+  ['purchase', 'Purchase Bot', ShoppingCart],
+  ['llm', 'LLM Usage', Cpu],
+];
 
 function useTheme() {
   const [mode, setMode] = useState(() => store.get('theme', 'system'));
@@ -32,11 +42,25 @@ function useTheme() {
   return [mode, setMode];
 }
 
+// Whether the page is dark now: chosen, or (never chosen) the device's own setting.
+function useIsDark(mode) {
+  const mq = typeof window !== 'undefined' ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  const [sys, setSys] = useState(() => !!(mq && mq.matches));
+  useEffect(() => {
+    if (!mq) return undefined;
+    const on = () => setSys(mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+  return mode === 'dark' || (mode === 'system' && sys);
+}
+
 export default function App() {
-  const [screen, setScreen] = useState(() => screenOf(location.pathname));
+  const [path, setPath] = useState(() => location.pathname);
+  const screen = screenOf(path);
   const [mode, setMode] = useTheme();
   useEffect(() => {
-    const onPop = () => setScreen(screenOf(location.pathname));
+    const onPop = () => setPath(location.pathname);
     addEventListener('popstate', onPop);
     return () => removeEventListener('popstate', onPop);
   }, []);
@@ -65,67 +89,80 @@ export default function App() {
   }, []);
   // A sign-in always leaves the cookie the console needs (a console read without
   // one goes to /login), so no screen change reloads the page.
+  const navigate = (to, replace) => {
+    if (to === location.pathname) return;
+    history[replace ? 'replaceState' : 'pushState'](null, '', to);
+    setPath(to);
+  };
   const go = (to) => {
     if (to === 'purchase') return void window.open(PURCHASE_BOT_URL, '_blank', 'noopener');
-    if (to === screen) return;
-    history.pushState(null, '', to === 'llm' ? '/dashboard/llm' : to === 'console' ? '/' : '/dashboard');
-    setScreen(to);
+    navigate(PATH[to]);
   };
-  const ThemeIcon = mode === 'dark' ? Moon : mode === 'light' ? Sun : Monitor;
-  const nextMode = { system: 'light', light: 'dark', dark: 'system' }[mode];
+  const green = screen === 'console';
+  const isDark = useIsDark(mode);
 
   return (
     <div className="flex min-h-full flex-col">
-      <header className="sticky top-0 z-30 border-b bg-background/80 backdrop-blur supports-[backdrop-filter]:bg-background/70">
-        <div className="mx-auto flex h-14 max-w-[1500px] items-center gap-3 px-4 sm:px-6">
-          <div className="flex items-center gap-2.5">
-            <div className="grid h-8 w-8 place-items-center rounded-lg bg-primary text-primary-foreground text-sm font-bold">C</div>
-            <div className="leading-tight">
-              <div className="text-sm font-semibold">Cartrends AutoFlow</div>
-              <div className="hidden text-xs text-muted-foreground sm:block">WhatsApp sales bot</div>
-            </div>
+      <header className={cn('sticky top-0 z-30 border-b bg-background/90 backdrop-blur supports-[backdrop-filter]:bg-background/80', green && 'theme-console')}>
+        <div className={cn('mx-auto flex h-14 items-stretch gap-3 px-4', green ? 'max-w-none sm:px-5' : 'max-w-[1440px] sm:px-8')}>
+          <div className="flex items-center gap-2.5 pr-2">
+            {/* The wordmark: one rule, red (green on the console), no badge. */}
+            <span className="h-5 w-[3px] rounded-full bg-primary" aria-hidden />
+            <div className="hidden whitespace-nowrap text-[13px] font-semibold leading-none tracking-[0.02em] sm:block">CARTRENDS</div>
           </div>
-          <nav className="ml-2 flex items-center gap-1 rounded-lg bg-muted p-1 sm:ml-6">
-            {[
-              ['dashboard', 'Dashboard', LayoutDashboard],
-              ['console', 'Console', MessagesSquare],
-              ['purchase', 'Purchase bot', ShoppingCart],
-              ['llm', 'LLM usage', Cpu],
-            ].map(([k, label, Icon]) => (
-              <button
-                key={k}
-                onClick={() => go(k)}
-                className={cn(
-                  'relative inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors cursor-pointer',
-                  screen === k ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                {screen === k && <motion.span layoutId="nav-pill" className="absolute inset-0 rounded-md bg-background shadow-sm" transition={{ type: 'spring', bounce: 0.2, duration: 0.4 }} />}
-                <Icon className="relative h-4 w-4" />
-                <span className="relative hidden sm:inline">{label}</span>
-              </button>
-            ))}
+          <nav aria-label="Main" className="ml-1 flex min-w-0 items-stretch gap-0.5 sm:ml-6 lg:gap-1">
+            {NAV.map(([k, label, Icon]) => {
+              const on = screen === k;
+              return (
+                <button
+                  key={k}
+                  onClick={() => go(k)}
+                  title={label}
+                  aria-current={on ? 'page' : undefined}
+                  className={cn(
+                    'relative inline-flex items-center gap-1.5 px-2.5 text-[13px] font-medium transition-colors duration-150 cursor-pointer lg:px-3',
+                    on ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  <Icon className={cn('h-4 w-4 md:hidden', on && 'text-primary')} />
+                  <span className="hidden whitespace-nowrap md:inline">{label}</span>
+                  {k === 'purchase' ? <ArrowUpRight className="hidden h-3 w-3 text-faint md:inline" aria-label="opens in a new tab" /> : null}
+                  {on && <motion.span layoutId="nav-rule" className="absolute inset-x-1.5 -bottom-px h-[2px] rounded-full bg-primary" transition={{ type: 'spring', stiffness: 520, damping: 40 }} />}
+                </button>
+              );
+            })}
           </nav>
           <div className="ml-auto flex items-center gap-1">
+            {role ? <span className="mr-2 hidden text-xs text-muted-foreground lg:inline">{role === 'super' ? 'Super Admin' : 'Admin'}</span> : null}
+            {/* LIGHT AND DARK (founder, 13 Nov: "add light and dark mode"): one switch, the sun or the moon. */}
             <button
-              onClick={() => setMode(nextMode)}
-              title={`Theme: ${mode} (click for ${nextMode})`}
-              className="grid h-9 w-9 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+              type="button"
+              role="switch"
+              aria-checked={isDark}
+              aria-label={isDark ? 'Dark mode on — switch to light' : 'Light mode on — switch to dark'}
+              title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+              onClick={() => setMode(isDark ? 'light' : 'dark')}
+              className="relative mr-1 inline-flex h-8 w-[60px] shrink-0 items-center rounded-full border bg-muted p-[3px] transition-colors duration-200 cursor-pointer hover:border-input"
             >
-              <ThemeIcon className="h-4 w-4" />
+              <motion.span
+                layout
+                transition={{ type: 'spring', stiffness: 500, damping: 34 }}
+                className={cn('grid h-[24px] w-[24px] place-items-center rounded-full bg-background shadow-[0_1px_3px_rgb(0_0_0/0.18)]', isDark ? 'ml-auto' : '')}
+              >
+                {isDark ? <Moon className="h-3.5 w-3.5 text-primary" /> : <Sun className="h-3.5 w-3.5 text-primary" />}
+              </motion.span>
             </button>
-            {role ? (
-              <span className={cn('rounded-full px-2.5 py-1 text-xs font-semibold', role === 'super' ? 'bg-wait-bg text-wait' : 'bg-muted text-muted-foreground')}>
-                {role === 'super' ? 'Super Admin' : 'Admin'}
-              </span>
-            ) : null}
-            <a href="/logout" title="Sign out" className="grid h-9 w-9 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground">
+            <a href="/logout" title="Sign out" className="grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
               <LogOut className="h-4 w-4" />
             </a>
           </div>
         </div>
       </header>
-      <main className="flex-1"><Suspense fallback={<div className="p-8 text-center text-sm text-muted-foreground">Opening…</div>}>{screen === 'dashboard' ? <Dashboard /> : screen === 'llm' ? <LlmUsage /> : <Console />}</Suspense></main>
+      <main className={cn('flex-1', green && 'theme-console')}>
+        <Suspense fallback={<div className="p-8 text-center text-sm text-muted-foreground">Opening…</div>}>
+          {screen === 'home' || screen === 'records' ? <Dashboard mode={screen} path={path} navigate={navigate} /> : screen === 'llm' ? <LlmUsage /> : <Console />}
+        </Suspense>
+      </main>
     </div>
   );
 }

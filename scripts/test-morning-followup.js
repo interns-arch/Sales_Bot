@@ -38,6 +38,8 @@ global.fetch = async () => {
 
 const morning = require('../src/core/morningFollowup');
 const nudge = require('../src/core/cartNudge');
+// The reminder checks MRP and stock again first (test-nudge-fresh); here the portal says nothing, so the figures saved in the cart go.
+require('../src/core/availability').resolve = async (lines) => lines.map(() => null);
 require('../src/core/repeatOrder').dropRepeats = async () => null;
 
 let failures = 0;

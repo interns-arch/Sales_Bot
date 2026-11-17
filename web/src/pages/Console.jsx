@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   MessagesSquare, Bot, FlaskConical, Megaphone, ScrollText, Package, Search, ArrowDown, Radio, Pause, ArrowLeft,
-  FileText, Image as ImageIcon, Mic, Send, Loader2, Users, X, Sparkles, Hand, UserRound, MessageSquarePlus,
+  FileText, Image as ImageIcon, Mic, Send, Loader2, Users, X, Sparkles, Hand, UserRound, MessageSquarePlus, BookOpen, ExternalLink, Gauge, RefreshCw,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -56,32 +56,43 @@ const SECTIONS = [
   ['engage', 'Customers & offers', Megaphone],
   ['orders', 'Orders', Package],
   ['log', 'Activity log', ScrollText],
+  ['api', 'API calls', Gauge],
+  ['docs', 'API docs', BookOpen],
 ];
 
+// THE CONSOLE (redesign, 13 Nov): WhatsApp Web's shape — a slim rail of sections on the left, the work filling the
+// rest of the screen — in the console's green (theme-console, index.css).
 export default function Console() {
   const [section, setSection] = useState(() => (location.hash || '').slice(1) || 'chats');
   useEffect(() => { history.replaceState(null, '', '#' + section); }, [section]);
+  const label = (SECTIONS.find(([k]) => k === section) || [])[1];
   return (
-    <div className="mx-auto flex max-w-[1500px] flex-col gap-4 p-4 sm:p-6 lg:flex-row">
-      <aside className="lg:w-52 lg:shrink-0">
-        <nav className="flex gap-1 overflow-x-auto scroll-thin lg:sticky lg:top-20 lg:flex-col">
-          {SECTIONS.map(([k, label, Icon]) => (
+    <div className="flex flex-col gap-3 p-3 sm:p-4 lg:flex-row lg:gap-4">
+      <aside className="lg:w-[64px] lg:shrink-0">
+        <nav aria-label="Console sections" className="flex gap-1 overflow-x-auto scroll-thin lg:sticky lg:top-[4.5rem] lg:flex-col lg:items-center lg:gap-1.5 lg:overflow-visible lg:rounded-lg lg:border lg:bg-card lg:py-2">
+          {SECTIONS.map(([k, name, Icon]) => (
             <button
               key={k}
               onClick={() => setSection(k)}
+              title={name}
+              aria-label={name}
+              aria-current={section === k ? 'page' : undefined}
               className={cn(
-                'relative flex items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-sm font-medium transition-colors cursor-pointer',
-                section === k ? 'text-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+                'group relative flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full px-3 py-1.5 text-[13px] font-medium transition-colors duration-150 cursor-pointer',
+                'lg:h-11 lg:w-11 lg:justify-center lg:px-0 lg:py-0',
+                section === k ? 'text-primary' : 'text-muted-foreground hover:bg-accent hover:text-foreground',
               )}
             >
-              {section === k && <motion.span layoutId="side-pill" className="absolute inset-0 rounded-md bg-card shadow-sm ring-1 ring-border" transition={{ type: 'spring', bounce: 0.15, duration: 0.35 }} />}
-              <Icon className="relative h-4 w-4" />
-              <span className="relative">{label}</span>
+              {section === k && <motion.span layoutId="side-pill" className="absolute inset-0 rounded-full bg-primary-soft" transition={{ type: 'spring', stiffness: 500, damping: 38 }} />}
+              <Icon className="relative h-[18px] w-[18px]" />
+              <span className="relative lg:hidden">{name}</span>
+              {/* the name beside the rail on hover */}
+              <span className="pointer-events-none absolute left-full z-20 ml-2 hidden rounded-md bg-foreground px-2 py-1 text-[11.5px] font-medium text-background opacity-0 shadow-sm transition-opacity duration-150 group-hover:opacity-100 lg:block">{name}</span>
             </button>
           ))}
         </nav>
       </aside>
-      <section className="min-w-0 flex-1">
+      <section className="min-w-0 flex-1" aria-label={label}>
         <motion.div key={section} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.16 }}>
             {section === 'chats' && <Chats />}
             {section === 'bots' && <Bots />}
@@ -89,9 +100,215 @@ export default function Console() {
             {section === 'engage' && <Engage />}
             {section === 'orders' && <Orders />}
             {section === 'log' && <ActivityLog />}
+            {section === 'api' && <ApiCalls />}
+            {section === 'docs' && <ApiDocs />}
         </motion.div>
       </section>
     </div>
+  );
+}
+
+// ---------------------------------------------------------------- API calls
+// HOW MANY API CALLS (founder, 14 Nov: "in dashbaord of console add tab which show how much api call on dealer portal
+// and bot api call"): the bot's calls to the Dealer Portal, and the calls made to the bot's own API, by the hour or the
+// day, with the busiest endpoints (GET /api/api-stats; core/apiStats).
+const fmtN = (n) => (n == null ? '—' : Number(n).toLocaleString('en-IN'));
+const fmtMs = (ms) => (ms == null ? '—' : ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(ms < 10000 ? 1 : 0) + ' s');
+function slotLabel(slot, by) {
+  if (by === 'day') return new Date(slot + 'T00:00:00Z').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  return new Date(slot + ':00:00Z').toLocaleTimeString('en-IN', { hour: 'numeric' });
+}
+function CallsChart({ series, slots, by }) {
+  const [hover, setHover] = useState(null);
+  const W = 640;
+  const H = 150;
+  const pad = { l: 40, r: 6, t: 8, b: 22 };
+  const iw = W - pad.l - pad.r;
+  const ih = H - pad.t - pad.b;
+  const max = Math.max(4, ...series.map((s) => s.n));
+  const step = Math.ceil(max / 4);
+  const top = step * 4;
+  const bw = iw / Math.max(1, series.length);
+  const y = (v) => pad.t + ih - (v / top) * ih;
+  const every = Math.ceil(series.length / 8);
+  const h = hover != null ? series[hover] : null;
+  return (
+    <div className="relative">
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" className="block select-none" role="img" aria-label="Calls over time" onMouseLeave={() => setHover(null)}>
+        {[0, 1, 2, 3, 4].map((g) => (
+          <g key={g}>
+            <line x1={pad.l} x2={W - pad.r} y1={y(g * step)} y2={y(g * step)} stroke="var(--border)" shapeRendering="crispEdges" />
+            <text x={pad.l - 6} y={y(g * step)} dy="0.32em" textAnchor="end" className="fill-[var(--faint)] text-[10px]">{fmtN(g * step)}</text>
+          </g>
+        ))}
+        {series.map((s, i) => {
+          const x = pad.l + i * bw + Math.min(1.5, bw * 0.12);
+          const w = Math.max(1, bw - Math.min(3, bw * 0.24));
+          const bh = Math.max(s.n ? 1.5 : 0, y(0) - y(s.n));
+          const eh = s.err ? Math.max(1.5, y(0) - y(s.err)) : 0;
+          return (
+            <g key={i} onMouseEnter={() => setHover(i)}>
+              <rect x={pad.l + i * bw} y={pad.t} width={bw} height={ih} fill="transparent" />
+              <rect x={x} y={y(0) - bh} width={w} height={bh} rx="1.5" fill="var(--primary)" fillOpacity={hover == null || hover === i ? 0.9 : 0.45} />
+              {eh ? <rect x={x} y={y(0) - eh} width={w} height={eh} fill="var(--bad)" /> : null}
+            </g>
+          );
+        })}
+        {slots.map((sl, i) => (i % every === 0 ? <text key={sl} x={pad.l + i * bw + bw / 2} y={H - 6} textAnchor="middle" className="fill-[var(--faint)] text-[10px]">{slotLabel(sl, by)}</text> : null))}
+      </svg>
+      {h ? (
+        <div className="pointer-events-none absolute right-2 top-1 rounded-md border bg-popover px-2.5 py-1.5 text-[11.5px] shadow-sm">
+          <div className="font-medium">{by === 'day' ? slotLabel(slots[hover], 'day') : new Date(slots[hover] + ':00:00Z').toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric' })}</div>
+          <div>{fmtN(h.n)} calls{h.err ? <span className="text-bad"> · {fmtN(h.err)} failed</span> : null}</div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+function CallsPanel({ title, about, k }) {
+  const rate = k && k.calls ? ((k.errors / k.calls) * 100).toFixed(k.errors / k.calls < 0.1 ? 1 : 0) : null;
+  return (
+    <div className="grid grid-cols-3 divide-x border-b">
+      <div className="col-span-3 border-b px-4 py-2.5 sm:col-span-3">
+        <div className="text-[14px] font-semibold">{title}</div>
+        <div className="text-[12px] text-muted-foreground">{about}</div>
+      </div>
+      <div className="px-4 py-3"><div className="text-[11.5px] text-muted-foreground">Calls</div><div className="num mt-1 text-[22px] font-semibold leading-none">{fmtN(k && k.calls)}</div></div>
+      <div className="px-4 py-3"><div className="text-[11.5px] text-muted-foreground">Failed</div><div className={cn('num mt-1 text-[22px] font-semibold leading-none', k && k.errors ? 'text-bad' : '')}>{fmtN(k && k.errors)}</div><div className="mt-1 text-[11px] text-faint">{rate != null ? rate + '% of calls' : ''}</div></div>
+      <div className="px-4 py-3"><div className="text-[11.5px] text-muted-foreground">Average time</div><div className="num mt-1 text-[22px] font-semibold leading-none">{fmtMs(k && k.avgMs)}</div></div>
+    </div>
+  );
+}
+function ApiCalls() {
+  const [hours, setHours] = useState(24);
+  const [data, setData] = useState(null);
+  const [err, setErr] = useState('');
+  const [which, setWhich] = useState('portal');
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async () => {
+    setBusy(true);
+    try {
+      setData(await api('/api/api-stats?hours=' + hours));
+      setErr('');
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }, [hours]);
+  usePoll(load, 60000);
+  // A new period reads at once, not at the next minute.
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    load();
+  }, [load]);
+  const K = data && data[which];
+  return (
+    <Card className="overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
+        <div className="min-w-0">
+          <h2 className="text-[17px] font-semibold tracking-tight">API calls</h2>
+          <p className="text-[12.5px] text-muted-foreground">The bot's calls to the Dealer Portal, and the calls made to the bot's own API. Counted by the hour, kept 30 days.</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <div className="inline-flex rounded-full bg-muted p-0.5" role="radiogroup" aria-label="Period">
+            {[[24, '24 hours'], [168, '7 days'], [720, '30 days']].map(([h, l]) => (
+              <button key={h} role="radio" aria-checked={hours === h} onClick={() => setHours(h)} className={cn('rounded-full px-3 py-1 text-[12px] font-medium transition-colors cursor-pointer', hours === h ? 'bg-background text-primary shadow-sm' : 'text-muted-foreground hover:text-foreground')}>{l}</button>
+            ))}
+          </div>
+          <Button variant="ghost" size="icon" className="rounded-full" onClick={load} title="Refresh now"><RefreshCw className={cn(busy && 'animate-spin')} /></Button>
+        </div>
+      </div>
+      {err ? <div className="border-b bg-bad-bg px-4 py-2 text-[12.5px] text-bad">{err}</div> : null}
+      {!data ? (
+        <div className="space-y-3 p-4"><Skeleton className="h-20 w-full" /><Skeleton className="h-36 w-full" /></div>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 lg:grid-cols-2 lg:divide-x">
+            {[['portal', 'Dealer Portal', 'Stock, prices, customers, orders — every call the bot makes'], ['bot', "Bot's API", 'The console, the dashboard, other apps and the WhatsApp webhook calling the bot']].map(([k, title, about]) => (
+              <div key={k} className="min-w-0">
+                <CallsPanel title={title} about={about} k={data[k]} />
+                <div className="px-3 pb-2 pt-3">
+                  <CallsChart series={data[k].series} slots={data.slots} by={data.by} />
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="border-t">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-2 pt-3">
+              <h3 className="text-[14px] font-semibold">Busiest endpoints</h3>
+              <div className="flex gap-1.5">
+                {[['portal', 'Dealer Portal'], ['bot', "Bot's API"]].map(([k, l]) => (
+                  <button key={k} onClick={() => setWhich(k)} aria-pressed={which === k} className={cn('rounded-full px-3 py-1 text-[12.5px] font-medium cursor-pointer transition-colors', which === k ? 'bg-primary-soft text-primary' : 'bg-muted text-muted-foreground hover:text-foreground')}>{l}</button>
+                ))}
+              </div>
+            </div>
+            <div className="overflow-x-auto scroll-thin">
+              <table className="w-full min-w-[560px] text-[13px]">
+                <thead>
+                  <tr className="border-y text-left text-[11px] uppercase tracking-[0.06em] text-muted-foreground">
+                    <th className="px-4 py-2 font-semibold">Endpoint</th>
+                    <th className="px-3 py-2 text-right font-semibold">Calls</th>
+                    <th className="px-3 py-2 text-right font-semibold">Share</th>
+                    <th className="px-3 py-2 text-right font-semibold">Failed</th>
+                    <th className="px-4 py-2 text-right font-semibold">Avg time</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {K && K.endpoints.length ? (
+                    K.endpoints.map((e) => (
+                      <tr key={e.method + e.path} className="border-b border-border/60 hover:bg-accent">
+                        <td className="px-4 py-2"><span className="mr-2 inline-block w-12 rounded bg-muted px-1.5 py-0.5 text-center font-mono text-[10.5px] font-semibold text-muted-foreground">{e.method}</span><span className="font-mono text-[12px]">{e.path}</span></td>
+                        <td className="num px-3 py-2 text-right font-semibold">{fmtN(e.calls)}</td>
+                        <td className="num px-3 py-2 text-right text-muted-foreground">{K.calls ? Math.round((e.calls / K.calls) * 100) : 0}%</td>
+                        <td className={cn('num px-3 py-2 text-right', e.errors ? 'text-bad' : 'text-faint')}>{fmtN(e.errors)}</td>
+                        <td className="num px-4 py-2 text-right text-muted-foreground">{fmtMs(e.avgMs)}</td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr><td colSpan={5} className="px-4 py-8 text-center text-muted-foreground">No calls in this period yet.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <p className="px-4 py-2.5 text-[11.5px] text-faint">Failed = the call did not go through, or was answered with an error (4xx/5xx). Refreshes every minute.{data.backfilled ? '' : ' Dealer Portal history before today is being filled in from the bot\'s own records.'}</p>
+          </div>
+        </>
+      )}
+    </Card>
+  );
+}
+
+// ---------------------------------------------------------------- API docs
+// THE BOT'S API, INSIDE THE CONSOLE (founder, 14 Nov: "add docs in console tab on dashboard"): the Swagger page the
+// server serves at /api-docs (src/console/openapi.js), in the console's own frame; the same sign-in opens it.
+function ApiDocs() {
+  const [loaded, setLoaded] = useState(false);
+  return (
+    <Card className="flex h-[calc(100dvh-5.5rem)] min-h-[520px] flex-col overflow-hidden lg:h-[calc(100dvh-6rem)]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
+        <div className="min-w-0">
+          <h2 className="text-[17px] font-semibold tracking-tight">API docs</h2>
+          <p className="text-[12.5px] text-muted-foreground">Every endpoint of the bot — what it takes, who may call it, what it answers. Many send real WhatsApp messages: "Try it out" with care.</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <a href="/api-docs/openapi.json" target="_blank" rel="noreferrer" className="inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-[12.5px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
+            <FileText className="h-3.5 w-3.5" />OpenAPI JSON
+          </a>
+          <a href="/api-docs/" target="_blank" rel="noreferrer" className="inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-[12.5px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
+            <ExternalLink className="h-3.5 w-3.5" />Open in a new tab
+          </a>
+        </div>
+      </div>
+      <div className="relative min-h-0 flex-1 bg-white">
+        {!loaded ? <div className="absolute inset-0 grid place-items-center text-sm text-muted-foreground"><Loader2 className="mr-2 inline h-4 w-4 animate-spin" />Opening the docs…</div> : null}
+        <iframe title="Bot API docs" src="/api-docs/" onLoad={() => setLoaded(true)} className="relative h-full w-full border-0" />
+      </div>
+    </Card>
   );
 }
 
@@ -109,7 +326,7 @@ function Chats() {
   const [live, setLive] = useState(true);
   const [starting, setStarting] = useState(false);
   const [openId, setOpenId] = useState(() => new URLSearchParams(location.search).get('chat') || null);
-  const listSig = useRef('');
+  const listSig = useRef(null); // null, not '': an empty list must still replace the loading rows
 
   usePoll(async () => {
     const r = await api('/api/chats');
@@ -136,28 +353,38 @@ function Chats() {
   const current = (chats || []).find((c) => c.key === openId) || null;
 
   return (
-    <Card className="grid h-[calc(100dvh-7.5rem)] min-h-[520px] grid-cols-1 overflow-hidden lg:grid-cols-[340px_minmax(0,1fr)]">
+    <Card className="grid h-[calc(100dvh-5.5rem)] min-h-[520px] grid-cols-1 overflow-hidden lg:h-[calc(100dvh-6rem)] lg:grid-cols-[minmax(320px,30%)_minmax(0,1fr)] xl:grid-cols-[400px_minmax(0,1fr)]">
       {/* list */}
       <div className={cn('flex min-h-0 min-w-0 flex-col lg:border-r', openId && 'hidden lg:flex')}>
-        <div className="space-y-2 border-b p-3">
-          <div className="flex items-center gap-2">
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input className="pl-9" placeholder="Search number, name, word" value={q} onChange={(e) => setQ(e.target.value)} />
-            </div>
-            <Button variant={starting ? 'secondary' : 'outline'} size="icon" onClick={() => setStarting((v) => !v)} title="New chat — message a customer first (you reply by hand; hand it to the bot later)">
+        <div className="flex items-center justify-between gap-2 px-4 pb-2 pt-3">
+          <h2 className="text-[19px] font-semibold tracking-tight">Chats</h2>
+          <div className="flex items-center gap-1">
+            <button type="button" onClick={() => setLive((v) => !v)} title={live ? 'Live — click to pause' : 'Paused — click to go live'} className={cn('inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-[11.5px] font-medium transition-colors cursor-pointer', live ? 'text-primary hover:bg-primary-soft' : 'bg-wait-bg text-wait')}>
+              {live ? <><span className="relative flex h-2 w-2"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary opacity-50" /><span className="relative inline-flex h-2 w-2 rounded-full bg-primary" /></span>Live</> : <><Pause className="h-3.5 w-3.5" />Paused</>}
+            </button>
+            <Button variant={starting ? 'secondary' : 'ghost'} size="icon" className="rounded-full" onClick={() => setStarting((v) => !v)} title="New chat — message a customer first (you reply by hand; hand it to the bot later)">
               <MessageSquarePlus />
             </Button>
-            <Button variant={live ? 'secondary' : 'outline'} size="icon" onClick={() => setLive((v) => !v)} title={live ? 'Live — click to pause' : 'Paused — click to go live'}>
-              {live ? <Radio className="text-ok" /> : <Pause />}
-            </Button>
+          </div>
+        </div>
+        <div className="space-y-2 border-b px-3 pb-2.5">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <input
+              className="h-9 w-full rounded-full border border-transparent bg-muted pl-10 pr-8 text-[13.5px] outline-none transition-colors placeholder:text-muted-foreground focus:border-primary focus:bg-background"
+              placeholder="Search number, name or word"
+              aria-label="Search chats"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+            />
+            {q ? <button type="button" aria-label="Clear search" onClick={() => setQ('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-muted-foreground hover:text-foreground cursor-pointer"><X className="h-3.5 w-3.5" /></button> : null}
           </div>
           {starting ? <NewChat onStarted={(key) => { setStarting(false); setOpenId(key); }} onClose={() => setStarting(false)} /> : null}
-          <div className="flex gap-1">
+          <div className="flex items-center gap-1.5 overflow-x-auto scroll-thin">
             {[['all', 'All'], ['customers', 'Customers'], ['staff', 'Staff'], ['customerGroups', 'Customer groups']].map(([k, l]) => (
-              <button key={k} onClick={() => setWho(k)} className={cn('rounded-md px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors', who === k ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent')}>{l}</button>
+              <button key={k} onClick={() => setWho(k)} aria-pressed={who === k} className={cn('shrink-0 rounded-full px-3 py-1 text-[12.5px] font-medium cursor-pointer transition-colors duration-150', who === k ? 'bg-primary-soft text-primary' : 'bg-muted text-muted-foreground hover:text-foreground')}>{l}</button>
             ))}
-            <span className="ml-auto self-center text-xs text-muted-foreground">{shown.length}</span>
+            <span className="num ml-auto shrink-0 pl-2 text-[11.5px] text-faint">{shown.length}</span>
           </div>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto scroll-thin">
@@ -168,24 +395,25 @@ function Chats() {
               <button
                 key={c.key}
                 onClick={() => setOpenId(c.key)}
-                className={cn('flex w-full gap-3 border-b border-border/60 px-3 py-2.5 text-left transition-colors cursor-pointer hover:bg-muted/60', openId === c.key && 'bg-muted')}
+                aria-current={openId === c.key ? 'true' : undefined}
+                className={cn('group flex w-full gap-3 px-3 text-left transition-colors duration-150 cursor-pointer hover:bg-accent', openId === c.key && 'bg-accent')}
               >
-                <div className={cn('grid h-10 w-10 shrink-0 place-items-center rounded-full text-xs font-semibold', c.role && c.role !== 'customer' ? 'bg-info-bg text-info' : 'bg-muted text-muted-foreground')}>
-                  {c.group ? <Users className="h-4 w-4" /> : initials(c.name || c.phone)}
+                <div className={cn('my-2.5 grid h-11 w-11 shrink-0 place-items-center rounded-full text-[13px] font-semibold', c.group ? 'bg-primary-soft text-primary' : c.role && c.role !== 'customer' ? 'bg-info-bg text-info' : 'bg-muted text-muted-foreground')}>
+                  {c.group ? <Users className="h-[18px] w-[18px]" /> : initials(c.name || c.phone)}
                 </div>
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 flex-1 border-b border-border/70 py-2.5 group-last:border-b-0">
                   <div className="flex items-baseline justify-between gap-2">
-                    <span className="truncate text-sm font-medium">{c.name || fmtPhone(c.phone) || c.chatId}</span>
-                    <span className="shrink-0 text-[11px] text-muted-foreground">{when(c.at)}</span>
+                    <span className="truncate text-[14.5px] font-medium">{c.name || fmtPhone(c.phone) || c.chatId}</span>
+                    <span className="num shrink-0 text-[11.5px] text-muted-foreground">{listTime(c.at)}</span>
                   </div>
-                  <div className="truncate text-xs text-muted-foreground">
-                    {c.lastDir === 'out' ? <span className="text-ok">Bot: </span> : null}
+                  <div className="mt-0.5 truncate text-[13px] text-muted-foreground">
+                    {c.lastDir === 'out' ? <span className="font-medium text-primary">Bot: </span> : null}
                     {c.last || ''}
                   </div>
                   <div className="mt-1 flex items-center gap-1.5">
                     {c.role ? <Badge variant={roleVariant(c.role)} className="px-1.5 py-0 text-[10px]">{c.role}</Badge> : null}
-                    {c.groupCustomer ? <span className="truncate text-[10px] text-muted-foreground">{c.groupCustomer}</span> : null}
-                    <span className="text-[10px] text-muted-foreground">{c.count} msg</span>
+                    {c.groupCustomer ? <span className="truncate text-[10.5px] text-muted-foreground">{c.groupCustomer}</span> : null}
+                    <span className="num ml-auto shrink-0 text-[10.5px] text-faint" title="Messages in this chat">{c.count} msgs</span>
                   </div>
                 </div>
               </button>
@@ -200,10 +428,12 @@ function Chats() {
         {openId ? (
           <Thread key={openId} id={openId} chat={current} live={live} onBack={() => setOpenId(null)} />
         ) : (
-          <div className="grid flex-1 place-items-center text-center text-sm text-muted-foreground">
-            <div>
-              <MessagesSquare className="mx-auto mb-2 h-8 w-8 opacity-40" />
-              Pick a chat to read it.
+          <div className="grid flex-1 place-items-center border-b-[6px] border-primary bg-muted/40 px-6 text-center">
+            <div className="max-w-sm">
+              <div className="mx-auto mb-4 grid h-16 w-16 place-items-center rounded-full bg-primary-soft text-primary"><MessagesSquare className="h-7 w-7" /></div>
+              <div className="text-[22px] font-light tracking-tight text-foreground">Cartrends Console</div>
+              <p className="mt-2 text-[13.5px] text-muted-foreground">Pick a chat on the left to read it as the customer sees it. Take a chat over to reply by hand; hand it back and the bot carries on.</p>
+              <p className="mt-4 text-[11.5px] text-faint">{live ? 'Live — the list refreshes every 3 seconds' : 'Paused — the list is not refreshing'}</p>
             </div>
           </div>
         )}
@@ -280,9 +510,9 @@ function Thread({ id, chat, live, onBack }) {
 
   return (
     <>
-      <div className="flex items-center gap-3 border-b px-4 py-3">
-        <Button variant="ghost" size="icon" className="lg:hidden" onClick={onBack}><ArrowLeft /></Button>
-        <div className={cn('grid h-9 w-9 place-items-center rounded-full text-xs font-semibold', role && role !== 'customer' ? 'bg-info-bg text-info' : 'bg-muted text-muted-foreground')}>{initials(name)}</div>
+      <div className="flex items-center gap-3 border-b bg-muted/60 px-4 py-2.5">
+        <Button variant="ghost" size="icon" className="rounded-full lg:hidden" onClick={onBack} aria-label="Back to chats"><ArrowLeft /></Button>
+        <div className={cn('grid h-10 w-10 shrink-0 place-items-center rounded-full text-xs font-semibold', group ? 'bg-primary-soft text-primary' : role && role !== 'customer' ? 'bg-info-bg text-info' : 'bg-background text-muted-foreground')}>{group ? <Users className="h-[18px] w-[18px]" /> : initials(name)}</div>
         <div className="min-w-0 flex-1">
           <div className="truncate font-medium">{name}</div>
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -291,7 +521,7 @@ function Thread({ id, chat, live, onBack }) {
             {role ? <Badge variant={roleVariant(role)} className="px-1.5 py-0 text-[10px]">{role}</Badge> : null}
           </div>
         </div>
-        {group ? <GroupTakeover id={id} tk={tk} onState={setTk} superAdmin={superAdmin} /> : <TakeoverToggle id={id} tk={tk} onState={setTk} />}
+        <AiControl id={id} tk={tk} onState={setTk} superAdmin={superAdmin} group={group} />
         <Button variant={habitsOpen ? 'secondary' : 'ghost'} size="sm" onClick={() => setHabitsOpen((v) => !v)} title="What this customer usually does, counted from their messages and orders">
           <Sparkles />Habits
         </Button>
@@ -303,13 +533,20 @@ function Thread({ id, chat, live, onBack }) {
         <div
           ref={box}
           onScroll={() => newBelow && nearBottom() && setNewBelow(0)}
-          className="absolute inset-0 overflow-y-auto scroll-thin bg-[radial-gradient(var(--border)_1px,transparent_1px)] [background-size:18px_18px] px-3 py-4 sm:px-6"
+          className="absolute inset-0 overflow-y-auto scroll-thin bg-wallpaper bg-[radial-gradient(rgb(0_0_0/0.045)_1px,transparent_1px)] [background-size:16px_16px] px-3 py-3 dark:bg-[radial-gradient(rgb(255_255_255/0.035)_1px,transparent_1px)] sm:px-[6%]"
         >
           {msgs === null ? (
             <div className="space-y-3">{[60, 40, 70, 30, 55].map((w, i) => <Skeleton key={i} className={cn('h-12 rounded-2xl', i % 2 ? 'ml-auto' : '')} style={{ width: w + '%' }} />)}</div>
           ) : msgs.length ? (
             <AnimatePresence initial={false}>
-              {msgs.map((m, i) => <Bubble key={msgKey(m, i)} m={m} />)}
+              {msgs.map((m, i) => {
+                const d = dayOf(m.at);
+                const sep = d && d !== dayOf(msgs[i - 1] && msgs[i - 1].at);
+                return [
+                  sep ? <DaySep key={'d' + d + i} at={m.at} /> : null,
+                  <Bubble key={msgKey(m, i)} m={m} tail={!!sep || !msgs[i - 1] || msgs[i - 1].dir !== m.dir || msgs[i - 1].dir === 'note'} />,
+                ];
+              })}
             </AnimatePresence>
           ) : (
             <div className="pt-10 text-center text-sm text-muted-foreground">No messages.</div>
@@ -408,44 +645,14 @@ const HANDOVER_SAYS = {
   failed: 'Back with the bot — but it could not answer the last message; please check the chat.',
   'already with the bot': 'Already with the bot.',
 };
-function TakeoverToggle({ id, tk, onState }) {
+// AI OFF IN THIS CHAT: for 24 hours or permanently (founder, 2 Nov for groups; 13 Nov for every chat: "it doesnot show perment
+// takeoff fron ai option"). Permanent stays until someone hands it back. A group's AI is the Super Admin's: an Admin sees
+// that, and can sign in as Super Admin right here.
+function AiControl({ id, tk, onState, superAdmin, group }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const on = Boolean(tk && tk.on);
-  const flip = async () => {
-    const by = askAdminName();
-    if (!by) return;
-    setBusy(true);
-    setMsg('');
-    try {
-      const r = await post('/api/chats/' + encodeURIComponent(id) + '/takeover', { on: !on, by, version: tk ? tk.version : 0 });
-      if (r.state) onState(r.state);
-      setMsg(on ? HANDOVER_SAYS[r.result] || 'Back with the bot.' : 'You have this chat — the bot is paused.');
-    } catch (e) {
-      setMsg(/409|conflict/i.test(e.message) ? 'Someone else changed it just now — refreshed.' : e.message);
-      api('/api/chats/' + encodeURIComponent(id) + '?limit=1').then((r) => r.takeover && onState(r.takeover)).catch(() => {});
-    } finally {
-      setBusy(false);
-      setTimeout(() => setMsg(''), 6000);
-    }
-  };
-  return (
-    <div className="flex items-center gap-2">
-      {msg ? <span className="hidden max-w-[260px] truncate text-xs text-muted-foreground md:inline" title={msg}>{msg}</span> : null}
-      <Button variant={on ? 'secondary' : 'outline'} size="sm" onClick={flip} disabled={busy || !tk} title={on ? 'Hand this chat back to the bot' : 'Take this chat over — the bot stops replying to it'}>
-        {busy ? <Loader2 className="animate-spin" /> : on ? <Bot /> : <Hand />}
-        {on ? 'Hand back to bot' : 'Take over'}
-      </Button>
-    </div>
-  );
-}
-// A GROUP IS THE SUPER ADMIN'S (founder, 2 Nov): AI off for 24 hours, or permanently
-// until handed back. A normal admin sees the state and no control.
-function GroupTakeover({ id, tk, onState, superAdmin }) {
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState('');
-  if (!superAdmin) return <span className="hidden text-xs text-muted-foreground md:inline" title="Sign in as Super Admin on the Dashboard to control AI in this group">AI control: Super Admin only</span>;
-  const on = Boolean(tk && tk.on);
+  const where = group ? 'in this group' : 'in this chat';
   const send = async (body, said) => {
     const by = askAdminName();
     if (!by) return;
@@ -463,8 +670,30 @@ function GroupTakeover({ id, tk, onState, superAdmin }) {
       setTimeout(() => setMsg(''), 6000);
     }
   };
+  const superSignIn = async () => {
+    const k = window.prompt('Super Admin key');
+    if (!k) return;
+    try {
+      // The server swaps this browser's role cookie when the key is the Super Admin's; the next refresh shows the controls.
+      const r = await fetch('/api/me', { credentials: 'same-origin', headers: { 'x-dashboard-key': k.trim() } });
+      const j = await r.json().catch(() => ({}));
+      setMsg(j.role === 'super' ? 'Signed in as Super Admin.' : 'That is not the Super Admin key.');
+      dispatchEvent(new Event('role-changed'));
+    } catch {
+      setMsg('Could not sign in just now.');
+    }
+    setTimeout(() => setMsg(''), 6000);
+  };
+  if (group && !superAdmin)
+    return (
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {msg ? <span className="max-w-[220px] truncate text-xs text-muted-foreground" title={msg}>{msg}</span> : null}
+        <span className="text-xs text-muted-foreground" title="Only the Super Admin turns the AI off in a group">AI control: Super Admin</span>
+        <Button variant="outline" size="sm" onClick={superSignIn} title="Sign in with the Super Admin key to turn the AI off in this group">Super Admin sign-in</Button>
+      </div>
+    );
   const forever = (said) => {
-    if (window.confirm('Turn the AI off in this group permanently? It stays off until the Super Admin hands it back.')) send({ on: true, duration: 'permanent' }, said);
+    if (window.confirm(`Turn the AI off ${where} permanently? It stays off until someone hands it back to the bot.`)) send({ on: true, duration: 'permanent' }, said);
   };
   const day = (said) => send({ on: true, duration: '24h' }, said);
   return (
@@ -472,19 +701,19 @@ function GroupTakeover({ id, tk, onState, superAdmin }) {
       {msg ? <span className="hidden max-w-[220px] truncate text-xs text-muted-foreground md:inline" title={msg}>{msg}</span> : null}
       {on ? (
         <>
-          <Button variant="outline" size="sm" disabled={busy || !tk} onClick={() => (tk.until ? forever('AI is off permanently in this group.') : day('AI is off for the next 24 hours.'))}>
+          <Button variant="outline" size="sm" disabled={busy || !tk} onClick={() => (tk.until ? forever(`AI is off permanently ${where}.`) : day(`AI is off for the next 24 hours ${where}.`))} title={tk.until ? 'Keep the AI off until someone hands it back' : 'Give it back to the bot by itself in 24 hours'}>
             {tk.until ? 'Make permanent' : 'Change to 24 hours'}
           </Button>
-          <Button variant="secondary" size="sm" disabled={busy || !tk} onClick={() => send({ on: false })}>
+          <Button variant="secondary" size="sm" disabled={busy || !tk} onClick={() => send({ on: false })} title="Hand this chat back to the bot">
             {busy ? <Loader2 className="animate-spin" /> : <Bot />}Hand back to bot
           </Button>
         </>
       ) : (
         <>
-          <Button variant="outline" size="sm" disabled={busy || !tk} onClick={() => day('AI is off for 24 hours in this group.')}>
+          <Button variant="outline" size="sm" disabled={busy || !tk} onClick={() => day(`AI is off for 24 hours ${where} — you reply.`)} title="The bot stops replying here for 24 hours, then takes it back by itself">
             {busy ? <Loader2 className="animate-spin" /> : <Hand />}AI off 24 hours
           </Button>
-          <Button variant="outline" size="sm" disabled={busy || !tk} onClick={() => forever('AI is off permanently in this group.')}>
+          <Button variant="outline" size="sm" disabled={busy || !tk} onClick={() => forever(`AI is off permanently ${where} — you reply.`)} title="The bot stops replying here until someone hands it back">
             <Hand />AI off permanently
           </Button>
         </>
@@ -500,7 +729,7 @@ function TakeoverBar({ tk }) {
       <div className="flex flex-wrap items-center gap-2 border-b bg-wait-bg px-4 py-2 text-xs text-wait">
         <UserRound className="h-3.5 w-3.5" />
         <span className="font-semibold">Human Takeover Active — AI Paused</span>
-        <span>· {tk.by || 'admin'} since {when(tk.since || tk.at)}{tk.group ? (tk.until ? ` · back to the bot ${when(tk.until)}` : ' · permanent, until handed back') : ' — you reply to this customer'}</span>
+        <span>· {tk.by || 'admin'} since {when(tk.since || tk.at)}{tk.until ? ` · back to the bot ${when(tk.until)}` : ' · permanent, until handed back'}{tk.group ? '' : ' — you reply to this customer'}</span>
         {pending ? <span className="ml-auto rounded-full bg-background/70 px-2 py-0.5 text-[10px] font-semibold">{pending} unanswered</span> : null}
       </div>
     );
@@ -608,11 +837,11 @@ function Habits({ phone }) {
   );
 }
 
-function Bubble({ m }) {
+function Bubble({ m, tail = true }) {
   if (m.dir === 'note')
     return (
       <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="my-3 text-center">
-        <span className="rounded-full bg-wait-bg px-3 py-1 text-[11px] text-wait">{m.text} · {when(m.at)}</span>
+        <span className="rounded-md bg-wait-bg px-3 py-1 text-[11.5px] text-wait shadow-[0_1px_0.5px_rgb(0_0_0/0.08)]">{m.text} · {clock(m.at)}</span>
       </motion.div>
     );
   const out = m.dir === 'out';
@@ -621,36 +850,70 @@ function Bubble({ m }) {
   return (
     <motion.div
       layout="position"
-      initial={{ opacity: 0, y: 8, scale: 0.98 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      transition={{ duration: 0.2 }}
-      className={cn('my-1.5 flex', out ? 'justify-end' : 'justify-start')}
+      initial={{ opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ type: 'spring', stiffness: 520, damping: 40 }}
+      className={cn('flex', out ? 'justify-end' : 'justify-start', tail ? 'mt-2.5' : 'mt-0.5')}
     >
       <div
         className={cn(
-          'max-w-[85%] rounded-2xl px-3.5 py-2 text-sm shadow-sm sm:max-w-[70%]',
-          out ? cn('rounded-br-md bg-bubble-out', m.sender === 'admin' && 'ring-1 ring-wait/60') : 'rounded-bl-md border bg-bubble-in',
+          'relative max-w-[85%] rounded-lg px-2.5 pb-1.5 pt-1.5 text-[14px] leading-[1.4] text-foreground shadow-[0_1px_0.5px_rgb(11_20_26/0.13)] sm:max-w-[65%]',
+          out ? cn('bg-bubble-out', tail && 'rounded-tr-none', m.sender === 'admin' && 'ring-1 ring-wait/60') : cn('bg-bubble-in', tail && 'rounded-tl-none'),
         )}
       >
+        {tail ? (
+          <svg viewBox="0 0 8 10" width="8" height="10" aria-hidden className={cn('absolute top-0', out ? '-right-2 text-bubble-out' : '-left-2 text-bubble-in')}>
+            <path d={out ? 'M0 0H7.2a.8.8 0 0 1 .56 1.37L0 10z' : 'M8 0H.8a.8.8 0 0 0-.56 1.37L8 10z'} fill="currentColor" />
+          </svg>
+        ) : null}
         {!out && m.group ? <GroupSender m={m} /> : null}
         {src && m.kind === 'photo' ? (
-          <a href={src} target="_blank" rel="noreferrer"><img src={src} loading="lazy" alt="" className="mb-1.5 max-h-72 rounded-lg" /></a>
+          <a href={src} target="_blank" rel="noreferrer" className="-mx-1 -mt-0.5 mb-1 block"><img src={src} loading="lazy" alt="Photo" className="max-h-72 rounded-md" /></a>
         ) : src && m.kind === 'voice' ? (
-          <audio controls preload="none" src={src} className="mb-1.5 w-60 max-w-full" />
+          <audio controls preload="none" src={src} className="mb-1 w-64 max-w-full" />
         ) : src && isVideo ? (
-          <video controls preload="none" src={src} className="mb-1.5 max-h-72 max-w-full rounded-lg" />
+          <video controls preload="none" src={src} className="-mx-1 mb-1 max-h-72 max-w-full rounded-md" />
         ) : src ? (
-          <a href={src} target="_blank" rel="noreferrer" className="mb-1.5 flex items-center gap-2 rounded-lg border bg-background/60 px-3 py-2 text-xs hover:bg-background"><FileText className="h-4 w-4" />Open the file</a>
+          <a href={src} target="_blank" rel="noreferrer" className="mb-1 flex items-center gap-2.5 rounded-md bg-black/[0.04] px-3 py-2.5 text-[13px] hover:bg-black/[0.07] dark:bg-white/[0.06]"><FileText className="h-5 w-5 text-primary" />Open the file</a>
         ) : ['photo', 'voice', 'file'].includes(m.kind) ? (
-          <div className="mb-1.5 rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground">File not saved — it came before all files were kept</div>
+          <div className="mb-1 rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">File not saved — it came before all files were kept</div>
         ) : null}
-        {m.text ? <div className="whitespace-pre-wrap break-words">{m.text}</div> : null}
-        <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-muted-foreground">
+        {m.text ? <span className="whitespace-pre-wrap break-words">{m.text}</span> : null}
+        {/* the time sits inside the last line, as on WhatsApp */}
+        <span className="float-right ml-3 mt-1.5 flex translate-y-0.5 items-center gap-1 text-[10.5px] leading-none text-muted-foreground">
           {m.kind === 'photo' ? <ImageIcon className="h-3 w-3" /> : m.kind === 'voice' ? <Mic className="h-3 w-3" /> : null}
-          {out ? (m.sender === 'admin' ? 'Admin' + (m.admin ? ' · ' + m.admin : '') : 'Bot') : 'They'} · {when(m.at)}
-        </div>
+          <span className={cn(out && m.sender === 'admin' && 'font-medium text-wait')}>{out ? (m.sender === 'admin' ? 'Admin' + (m.admin ? ' · ' + m.admin : '') : 'Bot') : m.group ? '' : 'They'}</span>
+          <span className="num" title={when(m.at)}>{clock(m.at)}</span>
+        </span>
       </div>
     </motion.div>
+  );
+}
+
+// "TODAY", "YESTERDAY", "TUESDAY", "12 NOV 2026" — between the days, as WhatsApp does.
+const dayOf = (iso) => (iso ? new Date(iso).toDateString() : '');
+const clock = (iso) => (iso ? new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : '');
+function dayName(iso) {
+  const d = new Date(iso);
+  const t = new Date();
+  const start = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const ago = Math.round((start(t) - start(d)) / 86400000);
+  if (ago === 0) return 'Today';
+  if (ago === 1) return 'Yesterday';
+  if (ago > 1 && ago < 7) return d.toLocaleDateString('en-IN', { weekday: 'long' });
+  return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+// The list's time: the clock today, "Yesterday", the weekday this week, else the date.
+function listTime(iso) {
+  if (!iso) return '';
+  const n = dayName(iso);
+  return n === 'Today' ? clock(iso) : n;
+}
+function DaySep({ at }) {
+  return (
+    <div className="sticky top-0 z-[1] my-3 flex justify-center">
+      <span className="rounded-md bg-background/95 px-3 py-1 text-[11.5px] font-medium uppercase tracking-[0.03em] text-muted-foreground shadow-[0_1px_0.5px_rgb(11_20_26/0.13)] dark:bg-card">{dayName(at)}</span>
+    </div>
   );
 }
 

@@ -76,6 +76,9 @@ function toDepartments(text) {
   // Spoken to ("Ronak ji, cart khali hai"; "Kitne piece, Arun ji?"): the name goes.
   s = s.replace(new RegExp(`^${NAME}\\s+${TITLE}\\s*[,!:]\\s*(\\S)`, 'gim'), (_, __, next) => next.toUpperCase());
   s = s.replace(new RegExp(`,\\s*${NAME}\\s+${TITLE}(?=\\s*[?!.]|\\s*$)`, 'gim'), '');
+  // Spoken to mid-sentence ("Batayiye Nirmal ji, kya karna hai?", "Ji Nirmal ji, note kar liya"): the name goes, never a
+  // department in its place (founder, 13 Nov, "Fix all"; live, Future Force: Nirmal was called "Accounts Team").
+  s = s.replace(new RegExp(`[ \\t]*\\b${NAME}\\s+${TITLE}(?=\\s*[,!?])`, 'gi'), (all, name, at, whole) => (GREETING.test(whole.slice(0, at)) ? all : ''));
   // Spoken of, titled.
   s = s.replace(new RegExp(`\\b${NAME}\\s+${TITLE}\\b`, 'gi'), (all, name, at, whole) => (GREETING.test(whole.slice(0, at)) ? all : deptOf(name) || all));
   // The two heads with no title: "Prateek se confirm". "Main Prateek" stays.

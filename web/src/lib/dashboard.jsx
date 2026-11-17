@@ -1,6 +1,6 @@
 // The dashboard's rules, ported as they were from public/dashboard.html: the
 // same date ranges per tab, the same counts on the cards, the same columns.
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { when, rs, ymd } from '@/lib/utils';
 
@@ -129,9 +129,21 @@ export const statusVariant = (s) =>
     : /checking|open/.test(s) ? 'wait'
     : 'info';
 export const Status = ({ s }) => <Badge variant={statusVariant(String(s || ''))}>{s}</Badge>;
-const Sub = ({ children }) => <div className="mt-1 text-xs text-muted-foreground">{children}</div>;
+// A note under a cell: two lines at most, so a long portal message does not widen the table (the whole note is in the
+// opened row).
+const Sub = ({ children }) => <div className="mt-1 line-clamp-2 max-w-[240px] break-words text-xs text-muted-foreground">{children}</div>;
 export const Dash = () => <span className="text-muted-foreground">—</span>;
-const Done = ({ iso }) => (iso ? <span className="whitespace-nowrap">{when(iso)}</span> : <Dash />);
+// "12 Nov" over "12:04 pm": two tidy lines in a narrow column.
+const Done = ({ iso }) => {
+  if (!iso) return <Dash />;
+  const [d, t] = String(when(iso)).split(', ');
+  return (
+    <span className="num block whitespace-nowrap leading-5">
+      {d}
+      {t ? <span className="block text-xs text-muted-foreground">{t}</span> : null}
+    </span>
+  );
+};
 const Money = ({ v }) => <span className="whitespace-nowrap tabular-nums">{rs(v)}</span>;
 const B = ({ children }) => <span className="font-medium">{children || '—'}</span>;
 export function Portal({ s, sub }) {
@@ -216,6 +228,35 @@ async function downloadFile(url, fallbackName) {
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
 
+// A PAYMENT'S PHOTOS (founder, 14 Nov), fetched with the dashboard key like any file here; a tap downloads one.
+const PAY_KIND = { upi: 'UPI', cheque: 'Cheque', bank: 'Bank transfer', cash: 'Cash' };
+function PaymentPhoto({ name }) {
+  const [src, setSrc] = useState(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let url = null;
+    let live = true;
+    let key = '';
+    try { key = localStorage.getItem('dashKey') || ''; } catch { /* no storage */ }
+    fetch('/api/dashboard/payment-photo/' + encodeURIComponent(name), { credentials: 'same-origin', headers: key ? { 'x-dashboard-key': key } : {} })
+      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(String(r.status)))))
+      .then((b) => { if (!live) return; url = URL.createObjectURL(b); setSrc(url); })
+      .catch(() => live && setFailed(true));
+    return () => { live = false; if (url) URL.revokeObjectURL(url); };
+  }, [name]);
+  if (failed) return <span className="text-xs text-muted-foreground">photo not available</span>;
+  if (/\.pdf$/i.test(name)) return <button type="button" className="text-xs underline" onClick={() => downloadFile('/api/dashboard/payment-photo/' + encodeURIComponent(name) + '?download=1', name)}>⬇ {name}</button>;
+  return src ? (
+    <button type="button" title="Download" onClick={() => downloadFile('/api/dashboard/payment-photo/' + encodeURIComponent(name) + '?download=1', name)} className="block">
+      <img src={src} alt={name} className="h-40 w-auto rounded-md border border-border object-contain" />
+    </button>
+  ) : <span className="text-xs text-muted-foreground">loading photo…</span>;
+}
+function PaymentPhotos({ names }) {
+  if (!names || !names.length) return null;
+  return <div className="mt-3 flex flex-wrap gap-3">{names.map((n) => <PaymentPhoto key={n} name={n} />)}</div>;
+}
+
 // AN APPROVAL SENT AGAIN (founder, 30 Oct): one the approver ignored, or one that
 // failed on the portal. Goes to the approvers of that kind; says who got it.
 async function resendApproval(id) {
@@ -247,6 +288,14 @@ function ActionButton({ onClick, href, children }) {
 // from /api/dashboard ("superAdmin").
 let SUPER = false;
 export const setSuperAdmin = (b) => { SUPER = Boolean(b); };
+
+// Open the full report (pages/Report.jsx) for an agent ({ agent: phone }) or a customer ({ customer, phone, account }).
+export function openReport(q) {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(q || {})) if (v) p.set(k, String(v));
+  history.pushState(null, '', '/dashboard/records/report?' + p.toString());
+  dispatchEvent(new PopStateEvent('popstate'));
+}
 
 function EditCustomer({ id }) {
   const [form, setForm] = useState(null);
@@ -365,8 +414,9 @@ export const TABS = {
         ]}
       >
         {SUPER && c.status === 'waiting for approval' && /^WA-/.test(c.id) ? <EditCustomer id={c.id} /> : null}
-        {c.hasPhoto || mapsUrl(c.location) || (SUPER && c.status === 'waiting for approval') ? (
+        {c.customer ? (
           <Actions>
+            <ActionButton onClick={() => openReport({ customer: c.customer, phone: String(c.phone || '').replace(/\D/g, '').slice(-10), account: c.portal && c.portal.account })}>📊 Full report</ActionButton>
             {SUPER && c.status === 'waiting for approval' && /^WA-/.test(c.id) ? <ActionButton onClick={() => resendApproval(c.id)}>🔁 Send approval again</ActionButton> : null}
             {c.hasPhoto ? <ActionButton onClick={() => downloadFile('/api/dashboard/shop-photo/' + encodeURIComponent(c.id), (c.customer || c.id) + ' - shop photo.jpg')}>⬇ Download shop photo</ActionButton> : null}
             {mapsUrl(c.location) ? <ActionButton href={mapsUrl(c.location)}>📍 Shop location on Google Maps</ActionButton> : null}
@@ -406,7 +456,10 @@ export const TABS = {
             {String(o.portalOrder).split('/').map((n) => n.trim()).filter(Boolean).map((n) => (
               <ActionButton key={n} onClick={() => downloadFile('/api/dashboard/order-pdf/' + encodeURIComponent(n), 'Order ' + n + '.pdf')}>⬇ Order PDF — {n}</ActionButton>
             ))}
+            {o.customer ? <ActionButton onClick={() => openReport({ customer: o.customer, account: o.customerId })}>📊 Customer report</ActionButton> : null}
           </Actions>
+        ) : o.customer ? (
+          <Actions><ActionButton onClick={() => openReport({ customer: o.customer, account: o.customerId })}>📊 Customer report</ActionButton></Actions>
         ) : null}
       </Details>
     ),
@@ -441,9 +494,24 @@ export const TABS = {
   },
   payments: {
     label: 'Payments', statuses: ['settled', 'checking', 'waiting for payment', 'not received'],
-    cols: ['When', 'Request', 'Customer', 'Due', 'Status', 'Checked by'],
-    row: (p) => [<Done iso={p.at} />, <span className="whitespace-nowrap font-mono text-xs">{p.id}</span>, <B>{p.customer}</B>, <Money v={p.due} />, <Status s={p.status} />, <T v={p.checkedBy} />],
-    detail: (p) => <Details pairs={[['Detail', p.detail], ['Received', p.received]]} />,
+    cols: ['When', 'Request', 'Customer', 'Sent by', 'From', 'Paid', 'UPI ref / cheque no.', 'Due', 'Status', 'Checked by'],
+    row: (p) => [
+      <Done iso={p.at} />,
+      <span className="whitespace-nowrap font-mono text-xs">{p.id}</span>,
+      <B>{p.customer}</B>,
+      p.sentBy ? <><B>{p.sentBy}</B><Sub>{[p.sentByRole, p.sentByPhone && p.sentBy !== '+' + p.sentByPhone ? '+' + p.sentByPhone : null].filter(Boolean).join(' · ')}</Sub></> : <Dash />,
+      p.from ? <><T v={p.from} />{p.fromType ? <Sub>{p.fromType === 'group' ? 'group' : 'direct message'}</Sub> : null}</> : <Dash />,
+      p.paidAmount != null || p.photoAmount != null ? <><Money v={p.paidAmount != null ? p.paidAmount : p.photoAmount} />{p.payKind ? <Sub>{PAY_KIND[p.payKind] || p.payKind}{p.bank ? ' · ' + p.bank : ''}</Sub> : null}</> : <Dash />,
+      p.txnNo ? <span className="whitespace-nowrap font-mono text-xs">{p.txnNo}</span> : <Dash />,
+      <Money v={p.due} />,
+      <Status s={p.status} />,
+      <T v={p.checkedBy} />,
+    ],
+    detail: (p) => (
+      <Details pairs={[['Paid by', PAY_KIND[p.payKind] || p.payKind], ['Amount on the photo', p.paidAmount != null ? '₹' + Number(p.paidAmount).toLocaleString('en-IN') : null], ['UPI ref / cheque no.', p.txnNo], ['Bank', p.bank], ['Date on the photo', p.photoDate], ['They wrote', p.wrote], ['Sent by', p.sentBy ? p.sentBy + (p.sentByPhone && p.sentBy !== '+' + p.sentByPhone ? ' (+' + p.sentByPhone + ')' : '') + (p.sentByRole ? ' — ' + p.sentByRole : '') : null], ['From', p.from], ['Detail', p.detail], ['Received', p.received], ['Due after', p.dueAfter != null ? '₹' + Number(p.dueAfter).toLocaleString('en-IN') : null], ['Checked', when(p.decidedAt)]]}>
+        <PaymentPhotos names={p.photos} />
+      </Details>
+    ),
   },
   cash: {
     label: 'Cash collected', statuses: ['waiting for accounts', 'approved', 'rejected'],
@@ -500,7 +568,7 @@ export const TABS = {
   },
   advance: {
     label: 'Advance orders', statuses: ['waiting for customer', 'waiting for purchase', 'waiting for agent', 'waiting for loss approval', 'booked', 'declined', 'no vendor', 'refused by portal', 'loss rejected', 'cancelled at purchase'],
-    cols: ['Offered', 'Order', 'Customer', 'Offered by', 'Parts / ETA', 'Status', 'Result', 'Booked / declined'],
+    cols: ['Offered', 'Order', 'Customer', 'Punched by', 'Parts / ETA', 'Status', 'Result', 'Booked / declined'],
     row: (a) => [<Done iso={a.at} />, <span className="whitespace-nowrap font-mono text-xs">{a.id}</span>, <B>{a.customer}</B>, <T v={a.offeredBy} />, <T v={a.offer} />, <Status s={a.status} />, <T v={a.result} />, <Done iso={a.decidedAt} />],
     detail: (a) => (
       <Details pairs={[['Decided', when(a.decidedAt)], ['Portal order', a.portalOrder]]}>
@@ -613,7 +681,7 @@ export const TABS = {
       <><Status s={x.status} />{x.approvedBy || x.rejectedBy ? <Sub>by {x.approvedBy || x.rejectedBy}</Sub> : null}</>,
       <div className="space-y-0.5">
         {(x.partRows || []).map((p) => (
-          <div key={p.partNo} className="whitespace-nowrap"><span className="font-mono text-xs">{p.partNo}</span> <span className="text-muted-foreground">× {p.qty}</span></div>
+          <div key={p.partNo} className="break-all"><span className="font-mono text-xs">{p.partNo}</span> <span className="whitespace-nowrap text-muted-foreground">× {p.qty}</span></div>
         ))}
       </div>,
       <Money v={x.sellValue} />,

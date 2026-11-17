@@ -200,6 +200,8 @@ function partsInList(description) {
 // signal ending it early. The expert is only reachable afterwards.
 const findPart = tool(
   async ({ description, vehicle, carUnknown }, cfg) => {
+    const held = require('./staffOrders').customerFirst(cfg);
+    if (held) return held;
     const { contextFrom } = require('../context');
     const ctx = contextFrom(cfg);
     const cars = require('../../core/vehicle');
@@ -355,6 +357,8 @@ const findPart = tool(
 // search find_part does, four at a time; one answer per item comes back.
 const findParts = tool(
   async ({ items, vehicle }, cfg) => {
+    const held = require('./staffOrders').customerFirst(cfg);
+    if (held) return held;
     const list = (items || []).map((i) => ({ description: String((i && i.description) || '').trim(), qty: Number(i && i.qty) || null, anyCar: Boolean(i && i.anyCar) })).filter((i) => i.description);
     if (!list.length) return JSON.stringify({ error: 'no items given' });
     const out = new Array(list.length);

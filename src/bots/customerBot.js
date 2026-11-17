@@ -584,6 +584,14 @@ class CustomerBot {
     require('../core/cartNudge').start(this);
     // What waited for our person, once they go quiet (core/convo/live: only when switched on).
     require('../core/convo/live').start(this);
+    // A group's long memory and how people talk in it (core/groupMemory; GROUP_MEMORY).
+    require('../core/groupMemory').start();
+    // Taught codes the portal has renamed (core/knowledge; once).
+    try {
+      require('../core/knowledge').migrateRetiredCodes();
+    } catch (e) {
+      store.log('knowledge', 'code move failed: ' + String((e && e.message) || e).slice(0, 80));
+    }
     // A chat taken over for 24 hours goes back to the bot by itself (core/takeover).
     require('../core/takeover').start(this);
     // Orders punched and then cancelled on the portal: marked, and the
@@ -673,6 +681,8 @@ class CustomerBot {
       });
       // A CART THE PORTAL HAD NOT ANSWERED FOR (22 Oct, live, Ronak): its parts
       // asked again; once all are priced, the full cart goes to the chat.
+      // Parts asked about while the portal was down (agent/tools/commerce).
+      pq.register('partRecheck', require('../agent/tools/commerce').recheckParts);
       pq.register('cartRecheck', async (bot, item) => {
         const order = store.orders().find((o) => o.id === item.data.orderId);
         if (!order || order.status !== 'draft' || !orders.unchecked(order).length) return;
@@ -970,6 +980,21 @@ Order place karun?`);
       // Oct: "if it has part info then search about part ... if its random image
       // bot not react"): a part is searched as if they had asked, anything else
       // gets nothing.
+      // THE CREDIT NOTE GROUP (core/cnGroup; founder, 11 Nov): requests are only there now, so "done CNR-0007 <CN
+      // number>" is read there, from any member; the agent and the customer are told as before.
+      if (require('../core/cnGroup').isTheGroup(m.chatId)) {
+        const cnId = creditNotes.idIn(m.body);
+        const cnSaid = cnId ? creditNotes.readDecision(m.body) : null;
+        const cnReq = cnSaid && cnSaid.kind === 'done' ? creditNotes.get(cnId) : null;
+        if (cnReq) {
+          const said = async (x) => {
+            const id = await this.transport.sendToChat(m.chatId, x);
+            this.recordOutgoing(m.chatId, id, x);
+            return true;
+          };
+          return this.decideCreditNote(cnReq, cnSaid, store.normPhone(m.from), said, lang.for(m.chatId), { inGroup: true });
+        }
+      }
       const staffPhoto = await this.groupPaymentPhoto(m);
       if (staffPhoto === true) return true;
       const partPhoto = staffPhoto === 'part';
@@ -979,6 +1004,15 @@ Order place karun?`);
       const afterBot = Boolean(lastSaid && lastSaid.role === 'us' && Date.now() - (lastSaid.at || 0) < 10 * 60 * 1000);
       if (!partPhoto && !afterBot && this.isOperator(m) && !gc.get(m.chatId) && !listedGroup && !salesOrder.activeCustomer(m.chatId) && !gc.addressedToBot(words)) return quiet(`staff ${m.from} in a group with no customer, not calling the bot`, 'admin');
       if (this.isOperator(m)) {
+        // Our team is talking here: the cart reminders wait (core/teamActive).
+        require('../core/teamActive').note(m.chatId);
+        // A PHOTO OR A MESSAGE THAT TAGS A COLLEAGUE OR THE CUSTOMER is for them (founder, 11 Nov; live, Car Shoppe,
+        // 11:47: Ronak's photo with "@… Sir please check bill kar de avl item ka" got "Photo se aapka order: 8 parts").
+        if (gc.tagsSomeoneElse(words)) {
+          store.log(this.key, `${m.chatId}: staff ${m.from} tagged someone else, not the bot — no reply`);
+          conversation.record(m.chatId, 'admin', String(words || ''), m.profileName || m.from);
+          return true;
+        }
         const lastBot = [...conversation.turns(m.chatId)].reverse().find((x) => x.role === 'us');
         if (!partPhoto && !(await gc.forBot(words, lastBot && lastBot.text, require('../core/groupContext').recentLines(m.chatId, words).join(' | ')))) {
           store.log(this.key, `${m.chatId}: staff ${m.from} talking in the group, not to the bot — no reply`);
@@ -2918,6 +2952,17 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
           store.save();
           return asked;
         }
+        // THE PUNCH CHECK (founder, 13 Nov; core/punchCheck): their words to the draft read again, on their own.
+        if (!cartDraft.agreed(order)) {
+          const pc = await require('../core/punchCheck').check({ message: m, order, customerName: (onCustomer && onCustomer.name) || (order.portalCustomer && order.portalCustomer.name), chatId: m.chatId });
+          if (!pc.go)
+            return reply(
+              t(
+                'Nothing is placed yet. If the draft above is right, just say "yes"; otherwise tell me what to change.',
+                'Abhi order punch nahi kiya. Upar wala draft sahi hai to "haan" likhiye, warna bataiye kya badalna hai.',
+              ),
+            );
+        }
         cartDraft.agree(order);
         try {
           const result = await orders.confirm(order);
@@ -3945,8 +3990,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
 
   async creditNoteSendAsk(t, f = null) {
     await this.creditNoteBranch(f);
-    const names = creditNotes.recipients(f).map((r) => r.name).join(', ');
-    return t(`Send it to ${names}? (yes / no)`, `${names} ko bhej dun? (haan / nahi)`);
+    return t('Send it to the credit note group? (yes / no)', 'Credit note group mein bhej dun? (haan / nahi)');
   }
 
   // A customer by number or name -> { customer } or { options } (two or more
@@ -4060,20 +4104,16 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       request: req.request || req.transcript || null,
       voice: req.hasVoice || undefined,
     });
-    let reached = 0;
-    for (const r of creditNotes.recipients(req)) {
-      if (await this.sendCreditNoteMsg(req, r.phone, creditNotes.requestText(req, r.role), true, req.hasVoice)) reached++;
-    }
-    require('../core/fyi').copy(this.transport, 'Credit note request', creditNotes.requestText(req, 'accounts'), { except: creditNotes.recipients(req).map((r) => r.phone) });
-    // The recording is kept only while somebody still has to be sent it.
-    if (!(req.pendingMsgs || []).some((x) => x.withVoice)) req.voice = null;
+    // ONLY IN THE CREDIT NOTE GROUP, NOT TO ANYONE ONE BY ONE (core/cnGroup; founder, 11 Nov: "dont send credit note
+    // msg to individual send only in group").
+    const posted = await require('../core/cnGroup').post({ chatId: m.chatId, phone: store.normPhone(m.from), customer: req.customer, by: agentName || store.normPhone(m.from), words: creditNotes.requestText(req, 'accounts'), voice: req.hasVoice ? req.voice : null }).catch(() => false);
+    req.voice = null;
     creditNotes.put(req);
-    const names = creditNotes.recipients(req).map((r) => r.name).join(', ');
-    store.log(this.key, `${req.id} sent to ${reached}/${creditNotes.recipients(req).length}: ${names}`);
+    store.log(this.key, `${req.id} ${posted ? 'posted in' : 'NOT posted in'} the credit note group`);
     return reply(
-      reached
-        ? t(`${req.id} sent to ${names}. Their answer comes back here.`, `${req.id} ${names} ko bhej diya. Unka jawab yahin aayega.`)
-        : t(`${req.id} is saved, but ${names} are not reachable on WhatsApp just now — it goes to them the moment they write.`, `${req.id} save hai, par ${names} abhi WhatsApp pe nahi mil rahe — jaise hi likhenge, unhe chala jayega.`),
+      posted
+        ? t(`${req.id} sent to the credit note group. The answer comes back here.`, `${req.id} credit note group mein bhej diya. Jawab yahin aayega.`)
+        : t(`${req.id} is saved, but it could not go to the credit note group just now. Please try again in a little while.`, `${req.id} save hai, par credit note group mein abhi nahi ja paya. Thodi der baad dobara bhejiye.`),
     );
   }
 
@@ -4126,10 +4166,12 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     if (!p) return 0;
     let n = 0;
     for (const req of creditNotes.all()) {
-      const mine = (req.pendingMsgs || []).filter((x) => x.to === p);
-      if (!mine.length) continue;
+      const waiting = (req.pendingMsgs || []).filter((x) => x.to === p);
+      if (!waiting.length) continue;
       req.pendingMsgs = (req.pendingMsgs || []).filter((x) => x.to !== p);
       creditNotes.put(req);
+      // Only what answers the agent who asked: a request is no longer sent to anyone one by one (founder, 11 Nov).
+      const mine = waiting.filter((x) => !x.isRequest && req.agent && store.normPhone(req.agent.phone) === p);
       for (const x of mine) {
         try {
           const id = await this.transport.sendText(p, '(Pehle pahunch nahi paya tha)\n\n' + x.text);
@@ -4154,10 +4196,10 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     return n;
   }
 
-  async decideCreditNote(req, d, p, reply, t) {
+  async decideCreditNote(req, d, p, reply, t, opts = {}) {
     const who = creditNotes.nameOf(p);
     const c = req.customer.name;
-    const others = creditNotes.recipients(req).filter((r) => r.phone !== p);
+    const cnGroup = require('../core/cnGroup');
     const tellAgent = (text) => this.sendCreditNoteMsg(req, req.agent.phone, text);
     if (d.kind === 'ok' || d.kind === 'no') {
       if (!creditNotes.isApprover(p)) {
@@ -4173,24 +4215,16 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       approvalLog.record({ kind: 'creditNote', id: req.id, event: req.status, by: who, customer: c, detail: req.why || null });
       if (d.kind === 'ok') {
         await tellAgent(`✅ ${req.id} (${c}) — ${who} ne approve kar diya. Accounts ab Odoo mein credit note banayega.`);
-        for (const r of others) {
-          await this.sendCreditNoteMsg(
-            req,
-            r.phone,
-            r.role === 'accounts'
-              ? `✅ ${req.id} (${c}${req.amount ? ', ' + req.amount : ''}) — ${who} ne approve kar diya. Odoo mein bana kar likhiye: *done ${req.id} <CN number>*`
-              : `${req.id} (${c}) — ${who} ne approve kar diya.`,
-          );
-        }
+        await cnGroup.note(`✅ ${req.id} (${c}${req.amount ? ', ' + req.amount : ''}) — approve ho gaya. Odoo mein bana kar likhiye: *done ${req.id} <CN number>*`).catch(() => false);
       } else {
         await tellAgent(`❌ ${req.id} (${c}) — ${who} ne mana kar diya${req.why ? ': ' + req.why : ''}.`);
-        for (const r of others) await this.sendCreditNoteMsg(req, r.phone, `${req.id} (${c}) — ${who} ne mana kar diya${req.why ? ': ' + req.why : ''}.`);
+        await cnGroup.note(`${req.id} (${c}) — mana ho gaya${req.why ? ': ' + req.why : ''}.`).catch(() => false);
       }
       store.log(this.key, `${req.id} ${req.status} by ${who}`);
       return reply(t(`${req.id} ${req.status} — the agent and the others are told.`, `${req.id} ${req.status === 'approved' ? 'approve' : 'reject'} — agent aur baaki sab ko bata diya.`));
     }
     // done
-    if (!creditNotes.isAccounts(p) && !creditNotes.isApprover(p)) return reply(t('Only the accounts team marks a credit note done.', 'Credit note done sirf accounts team likhti hai.'));
+    if (!opts.inGroup && !creditNotes.isAccounts(p) && !creditNotes.isApprover(p)) return reply(t('Only the accounts team marks a credit note done.', 'Credit note done sirf accounts team likhti hai.'));
     if (req.status === 'requested' && creditNotes.needsApproval()) {
       const by = creditNotes.recipients().filter((r) => r.role === 'approver').map((r) => r.name).join(' / ');
       return reply(t(`${req.id} is not approved yet — ${by} first.`, `${req.id} abhi approve nahi hua — pehle ${by} ka OK chahiye.`));
@@ -4218,7 +4252,6 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         have: [req.agent && req.agent.phone],
       })
       .catch((e) => store.log(this.key, `${req.id}: customer not told: ` + String((e && e.message) || e).slice(0, 100)));
-    for (const r of others.filter((x) => x.role === 'approver' || x.role === 'warehouse')) await this.sendCreditNoteMsg(req, r.phone, `🧾 ${req.id} (${c}) — ${who} ne credit note bana diya${req.cnNumber ? ': ' + req.cnNumber : ''}.`);
     store.log(this.key, `${req.id} issued by ${who}${req.cnNumber ? ' as ' + req.cnNumber : ''}`);
     return reply(t(`${req.id} marked done — the agent is told.`, `${req.id} done — agent ko bata diya.`));
   }
@@ -4345,9 +4378,18 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     const known = buyerId ? await portal.pdcCheques(buyerId, { limit: 50 }).catch(() => []) : [];
     const due = buyerId ? await payments.dueOf({ name: row.name, buyerId }).catch(() => null) : null;
     const agentName = this.chequeWho(m.from);
+    // The amount and number on the cheque, read off the photo (founder, 31 Oct) — first, so a cheque already sent
+    // is not filed again (founder, 14 Nov, core/paymentDupes).
+    const chqOcr = await ai.readPaymentPhoto(photo.base64, photo.mime).catch(() => null);
+    const dupes = require('../core/paymentDupes');
+    const dupe = dupes.find({ ocr: chqOcr, photos: [photo] });
+    if (dupe) {
+      store.log(this.key, `${m.chatId}: cheque from ${m.from} is ${dupe.id} again — not sent`);
+      return reply(dupes.text(dupe, chqOcr, { toCustomer: false, ownChat: m.chatId }));
+    }
     const rec = chq.file({ agent: { phone: store.normPhone(m.from), name: agentName, chatId: m.chatId }, customer, photo, caption, due: due ? due.due : null, knownTxns: (known || []).map((c) => c.txn_id) });
-    // The amount and number on the cheque, read off the photo (founder, 31 Oct).
-    rec.ocr = await ai.readPaymentPhoto(photo.base64, photo.mime).catch(() => null);
+    rec.ocr = chqOcr;
+    rec.photoHash = dupes.hashOf(photo.base64);
     chq.put(rec);
     approvalLog.record({ kind: 'cheque', id: rec.id, event: 'sent to accounts', by: agentName, customer: customer.name, phone: customer.phone, detail: caption || null, due: due ? due.due : null, ocrAmount: rec.ocr ? rec.ocr.amount : null, ocrNumber: rec.ocr ? rec.ocr.number : null });
     const text = chq.accountsText(rec);
@@ -4892,6 +4934,16 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       if (have && have.found && have.buyerId) {
         customerCreate.unpark(decision.requestId);
         store.log(this.key, `${decision.requestId}: +${req.answers.phone} already has an account (${have.name}, ${have.buyerId}) — request closed, nothing reopened`);
+        const note = customerCreate.existingAccountNote({ ...req, id: req.id || decision.requestId }, have, m.chatId || m.from);
+        if (note) {
+          try {
+            const id = await this.transport.sendToChat(note.to, note.text);
+            this.recordOutgoing(note.to, id, note.text);
+            store.log(this.key, `${decision.requestId}: ${note.to} told the account already exists`);
+          } catch (e) {
+            store.log(this.key, `${decision.requestId}: could not tell ${note.to}: ` + String((e && e.message) || e).slice(0, 80));
+          }
+        }
         return reply(t(`${decision.requestId} is closed — +${req.answers.phone} already has an account: ${have.name}. Nothing more to do.`, `${decision.requestId} band kar diya — +${req.answers.phone} ka account pehle se hai: ${have.name}. Aur kuch nahi karna.`));
       }
     }
@@ -5630,6 +5682,11 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       store.log(this.key, `${m.chatId}: payment screenshot not forwarded: ${String((e && e.message) || e).slice(0, 100)}`);
       return null;
     });
+    // Sent before (core/paymentDupes): they are told where it went first, and that is the whole answer.
+    if (shot && shot.duplicate) {
+      const staffSent = this.isOperator(m) || salesOrder.isSalesPerson(m.from) || Boolean(customerCreate.agentName(m.from));
+      return reply(require('../core/paymentDupes').text(shot.duplicate, shot.ocr, { toCustomer: !staffSent, ownChat: m.chatId }));
+    }
     if (shot) {
       read.attachment = { ...attachment, paymentShot: { id: shot.req.id, sent: shot.sent, held: shot.req.orderId || null } };
       if (!agent.enabled()) {
@@ -5710,6 +5767,28 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
           'Main parts, stock aur price, order, ledger aur bill mein madad kar sakta hoon. Part number ya naam aur quantity bhejiye, ya bataiye kya chahiye.',
         ),
       );
+    }
+
+    // A LIST OF PARTS IS NOT HANDED OVER WHOLE (founder, 16 Nov: "if he already teach bot about the part then why bot ask
+    // him again and again"; live, Bansal Auto Parts, #721: Sandeep's 6 lines were all found, 3 option cards went, then the
+    // turn ran out of time on a slow portal and the whole list went to Prateek Sir). Three or more part lines from a known
+    // customer go to the list job (core/listJob): every line is checked, the complete list comes to the chat, and only a
+    // line that cannot be settled is asked of a person.
+    if (!attachment && said && require('../core/listJob').readsAsList(said, 3)) {
+      const gc = require('../core/groupCustomer');
+      const who = (m.whapiGroup || /@whapi|@g\.us/.test(String(m.chatId || '')) ? gc.get(m.chatId) : null) || (await customers.resolve(m.from).catch(() => null));
+      const customer = who && who.found !== false && who.buyerId ? who : null;
+      const list = customer ? require('../core/listJob').readList(said, []) : null;
+      const started = list && list.items.length ? require('../core/listJob').start(this, { chatId: m.chatId, phone: store.normPhone(m.from), customer, list: list.items, received: list.received, unreadable: list.unreadable, asker: customer.name || null }) : null;
+      if (started && started.started) {
+        store.log(this.key, `agent could not answer ${m.from} — their ${started.lines}-line list went to the list job, not to a person`);
+        return reply(
+          t(
+            `Checking all ${started.lines} lines — the complete list (part number, name, stock, price) comes here once every part is checked.`,
+            `Sabhi ${started.lines} lines check kar raha hoon — poori list (part number, naam, stock, rate) yahin aa jayegi, har part check hote hi.`,
+          ),
+        );
+      }
     }
 
     const what = text || (attachment ? incoming.describeAttachment(attachment) : incoming.forLog(m));
@@ -5843,6 +5922,15 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         if (res.reply && res.reply.trim() !== words[words.length - 1].trim()) store.log(this.key, `staff agent reply replaced by the form's own next question: "${String(res.reply).slice(0, 80)}"`);
         return send(words[words.length - 1]);
       }
+      // THE FORM MOVED ON AND THE AGENT SENT NOTHING (founder, 14 Nov; live, Rajeev: "Skip" at bank details moved
+      // Billu Auto Works' form to its last question, the model answered "(no reply)", and he was left waiting with
+      // the form open). Its next question goes out itself.
+      const next = formAfter && moved ? customerCreate.waitingFor(m.chatId) : null;
+      if (next && Array.isArray(next.ask) && !(res.handled && res.reply)) {
+        store.log(this.key, `${m.chatId}: the form moved on to ${next.key} and the staff agent sent nothing — the form's question sent`);
+        const t = lang.for(m.chatId);
+        return send(t(next.ask[0], next.ask[1] || next.ask[0]));
+      }
     }
     if (res.handled && res.reply) return send(res.reply);
     if (res.handled && res.silent) return true;
@@ -5893,6 +5981,9 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         : t('One moment — checking this for you.', 'Ek minute ji, check kar raha hoon.');
       Promise.resolve(reply(holding)).catch(() => {});
     }, holdMs) : null;
+    // WHAT A PHOTO OR DOCUMENT READ AS, for the tools: a photo of a part list goes through take_list like a typed one
+    // (agent/tools/workflows customerListFirst).
+    if (attachment && Array.isArray(attachment.lines) && attachment.lines.length) m._photoLines = attachment.lines;
     let res;
     try {
       res = await agent.handle({
@@ -6095,7 +6186,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   mayDecide(id, phone) {
     const rid = String(id || '').toUpperCase();
     if (/^WA-/.test(rid)) return customerCreate.isAccountApprover(phone, customerCreate.parked(rid) || undefined);
-    if (/^(DS[CB]|CLD)-/.test(rid)) return this.discountApproverNumbers().includes(store.normPhone(phone));
+    if (/^(DS[CB]|CLD)-/.test(rid)) return this.discountApproversOf(rid).includes(store.normPhone(phone));
     if (/^ORD-/.test(rid)) {
       const o = store.orders().find((x) => String(x.id).toUpperCase() === rid);
       return o && o.approvalKind === 'loss' ? lossBilling.isApprover(phone) : customerCreate.isApprover(phone);
@@ -6134,6 +6225,16 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
 
   // The portal's rule that a new one clashes with: same customer, same part
   // (or brand, or all parts) — whatever its status or dates.
+  // The customer's approved rule (as listed in the form) on the same brand or part as the new one. A flat-amount
+  // rule is not changed here (pickRule sends it to the portal), so it is not offered.
+  sameRuleOf(st, d) {
+    const norm = (x) => String(x || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!st || !d || !d.target || !Array.isArray(st.rules)) return null;
+    const type = d.kind === 'brand' ? 'BRAND' : d.kind === 'part' ? 'ITEM' : null;
+    if (!type) return null;
+    return st.rules.find((r) => String(r.type || '').toUpperCase() === type && norm(type === 'BRAND' ? r.brand : r.partNo) === norm(d.target) && String(r.mode || '').toUpperCase() !== 'FLAT') || null;
+  }
+
   async conflictingRule(req) {
     const r = req.rule || {};
     const norm = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -6470,7 +6571,23 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     // put in an earlier message of the agent's and his own words now say yes.
     const GATED = ['confirm', 'confirmChange', 'bulkConfirm'];
     const turnOf = (msg) => String((msg && msg.id) || '').split(':desk')[0];
+    // ONE RULE PER BRAND OR PART (founder, 16 Nov; live, Ronak: "naya" MARUTI 14% for Auto Master, who has MARUTI
+    // 12%, rule 6085 — approved by Arun Sir, and the portal refused it). Asked for the % of a new rule the customer
+    // already has one for, the agent is told, and it becomes a change to that rule.
+    const sameRule = () => (st.rule ? null : this.sameRuleOf(st, d));
+    const asChange = (rule) => {
+      st.rule = rule;
+      st.step = 'changeValue';
+      discountSetup.save(m.chatId, st);
+      store.log(this.key, `${m.chatId}: ${st.customer} already has rule #${rule.id} on ${d.target} (${rule.value}%) — the new rule becomes a change to it`);
+      return t(
+        `${st.customer} already has a ${d.target} rule: ${rule.value}%. There can be only one, so I will change that one.`,
+        `${st.customer} ka ${d.target} pe pehle se ${rule.value}% ka rule hai. Ek ${d.kind === 'part' ? 'part' : 'brand'} pe ek hi rule ho sakta hai — isi ko badal dete hain.`,
+      );
+    };
     const next = (step, text, buttons) => {
+      const same = ['value', 'valueMode'].includes(step) ? sameRule() : null;
+      if (same) return this.askDiscount(m, asChange(same) + '\n' + t('New discount %?', 'Naya discount %?'), undefined, t);
       st.step = step;
       discountSetup.save(m.chatId, st);
       return this.askDiscount(m, text, buttons, t);
@@ -6615,6 +6732,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         // The customer's own number: told when the portal decides (discountWatch).
         phone: st.phone || (st.row && (st.row.phone || st.row.mobile)) || null,
         by: st.setBy,
+        byPhone: store.normPhone(m.from),
         chatId: m.chatId,
         ...extra,
       });
@@ -6624,6 +6742,18 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       return { req, sent };
     };
 
+    // Straight to the % ("MARUTI 14%" at the brand question): the same, and the % given is the new one.
+    if (['value', 'valueMode'].includes(st.step)) {
+      const same = sameRule();
+      if (same) {
+        const head = asChange(same);
+        const v = discountSetup.readNumber(said);
+        if (v === null || v <= 0 || v >= 100) return this.askDiscount(m, head + '\n' + t('New discount %?', 'Naya discount %?'), undefined, t);
+        d.value = v;
+        await reply(head);
+        return this.sendDiscountChange(m, st, submit, reply, t);
+      }
+    }
     switch (st.step) {
       // ---- whose (agent or desk changing a customer's discount) ----
       case 'customer': {
@@ -7051,7 +7181,9 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       return { ok: true, name: body.rule_name, ruleId: id, live };
     } catch (e) {
       store.log(this.key, `${req.id}: discount rule not created on the portal: ${String((e && e.message) || e).slice(0, 300)}`);
-      return { ok: false, name: body.rule_name, why: require('../core/portalWhy').plainWhy(e).en };
+      // Said apart from the words: `why` is plain English, and the 409 in it is gone (see discountToPortal).
+      const conflict = /HTTP 409|Conflicting discount rule/i.test(String((e && e.message) || e));
+      return { ok: false, name: body.rule_name, why: require('../core/portalWhy').plainWhy(e).en, conflict };
     }
   }
 
@@ -7111,10 +7243,10 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     const ok = (st.bulk && st.bulk.ok) || [];
     if (!ok.length) return reply(t('Nothing to send.', 'Bhejne ko kuch nahi hai.'));
     const row = st.lookedUpRow || {};
-    const batch = bulkDiscount.file({ customer: st.customer, accountId: st.accountId, dealerId: st.dealerId, odooPartnerId: st.odooPartnerId || null, phone: row.phone || row.mobile || null, by: st.setBy || null, chatId: m.chatId }, ok);
+    const batch = bulkDiscount.file({ customer: st.customer, accountId: st.accountId, dealerId: st.dealerId, odooPartnerId: st.odooPartnerId || null, phone: row.phone || row.mobile || null, by: st.setBy || null, byPhone: store.normPhone(m.from), chatId: m.chatId }, ok);
     discountSetup.cancel(m.chatId);
-    const to = this.discountApproverNumbers();
-    const names = { ...(config.creation.approvers || {}), ...(config.creation.discountApprovers || {}) };
+    const to = this.discountApproverNumbers(batch);
+    const names = this.approverNames();
     await discountSetup.fillPartNames(bulkDiscount.requestsOf(batch));
     const text = bulkDiscount.approvalText(batch);
     let reached = 0;
@@ -7146,8 +7278,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     const batch = bulkDiscount.get(decision.requestId);
     if (!batch || batch.status !== 'pending') return reply(t(`${decision.requestId} not found — it may already be decided.`, `${decision.requestId} nahi mila — shayad pehle hi decide ho chuka hai.`));
     const me = store.normPhone(m.from);
-    const approvers = this.discountApproverNumbers();
-    const names = { ...(config.creation.approvers || {}), ...(config.creation.discountApprovers || {}) };
+    const approvers = this.discountApproverNumbers(batch);
+    const names = this.approverNames();
     if (!approvers.includes(me)) return reply(t(`Only ${approvers.map((p) => names[p] || '+' + p).join(', ')} can decide ${batch.id}.`, `${batch.id} sirf ${approvers.map((p) => names[p] || '+' + p).join(', ')} decide kar sakte hain.`));
     const who = names[me] || customerCreate.approverName(m.from);
     deliveryWatch.delivered(batch.id, me);
@@ -7204,17 +7336,32 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
 
   // WHO DECIDES A DISCOUNT ON WHATSAPP (config.creation.discountApprovers -
   // Arun Sir). Empty: the Sales Heads, as before.
-  discountApproverNumbers() {
+  // `by`: the request (its byPhone / chatId) or the agent's number. Himanshu's go to Prateek Sir
+  // (config.creation.approversForAgent). Without `by`: everyone who decides any discount.
+  discountApproverNumbers(by) {
     const own = Object.keys((config.creation && config.creation.discountApprovers) || {}).map((p) => store.normPhone(p));
-    return own.length ? own : Object.keys(config.creation.approvers || {}).map((p) => store.normPhone(p));
+    const base = own.length ? own : Object.keys(config.creation.approvers || {}).map((p) => store.normPhone(p));
+    if (by === undefined) return [...new Set([...base, ...customerCreate.agentApproverNumbers()])];
+    const who = by && typeof by === 'object' ? by.byPhone || by.chatId : by;
+    return customerCreate.approversForAgent(who) || base;
+  }
+  // The approvers of one DSC- / DSB- / CLD- request, by its id.
+  discountApproversOf(id) {
+    const rid = String(id || '').toUpperCase();
+    const req = /^DSB-/.test(rid) ? bulkDiscount.get(rid) : /^CLD-/.test(rid) ? collectionDays.find(rid) : discountSetup.find(rid);
+    return this.discountApproverNumbers(req || null);
+  }
+  approverNames() {
+    const extra = Object.assign({}, ...Object.values(config.creation.approversForAgent || {}));
+    return { ...extra, ...(config.creation.approvers || {}), ...(config.creation.discountApprovers || {}) };
   }
 
   // A COLLECTION-DAYS CHANGE TO ARUN SIR (founder, 13 Oct), the way a
   // discount request goes: kept and resent if his window is shut.
   //   -> { approvers, reached }
   async collectionDaysToApprover(req) {
-    const to = this.discountApproverNumbers();
-    const names = { ...(config.creation.approvers || {}), ...(config.creation.discountApprovers || {}) };
+    const to = this.discountApproverNumbers(req);
+    const names = this.approverNames();
     const text = collectionDays.approvalText(req);
     let reached = 0;
     for (const phone of to) {
@@ -7239,8 +7386,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     if (req && req.status === 'closed') return reply(t(`${decision.requestId} was closed — collection days can only be changed by the Super Admin on the portal for now.`, `${decision.requestId} band kar diya gaya hai — collection days abhi sirf Super Admin portal pe change kar sakte hain.`));
     if (!req || req.status !== 'pending') return reply(t(`${decision.requestId} not found — it may already be decided.`, `${decision.requestId} nahi mila — shayad pehle hi decide ho chuka hai.`));
     const me = store.normPhone(m.from);
-    const approvers = this.discountApproverNumbers();
-    const names = { ...(config.creation.approvers || {}), ...(config.creation.discountApprovers || {}) };
+    const approvers = this.discountApproverNumbers(req);
+    const names = this.approverNames();
     if (!approvers.includes(me)) return reply(t(`Only ${approvers.map((p) => names[p] || '+' + p).join(', ')} can decide ${req.id}.`, `${req.id} sirf ${approvers.map((p) => names[p] || '+' + p).join(', ')} decide kar sakte hain.`));
     const who = names[me] || customerCreate.approverName(m.from);
     deliveryWatch.delivered(req.id, me);
@@ -7298,9 +7445,9 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   // is kept and sent when he writes (resendUndelivered).
   //   -> { ok, approvers, waitingApprover: true } | { ok: false, why }
   async discountToApprover(req, requesterChat) {
-    const to = this.discountApproverNumbers();
+    const to = this.discountApproverNumbers(req.byPhone || req.chatId ? req : requesterChat || null);
     if (!to.length) return { ok: false, why: 'no discount approver is set in the bot' };
-    const names = { ...(config.creation.approvers || {}), ...(config.creation.discountApprovers || {}) };
+    const names = this.approverNames();
     await discountSetup.fillPartNames([req]);
     const text = discountSetup.approvalText(req);
     let reached = 0;
@@ -7331,8 +7478,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     const req = discountSetup.find(decision.requestId);
     if (!req) return reply(t(`${decision.requestId} not found — it may already be done.`, `${decision.requestId} nahi mila — shayad pehle hi ho chuka hai.`));
     const me = store.normPhone(m.from);
-    const approvers = this.discountApproverNumbers();
-    const names = { ...(config.creation.approvers || {}), ...(config.creation.discountApprovers || {}) };
+    const approvers = this.discountApproverNumbers(req);
+    const names = this.approverNames();
     if (!approvers.includes(me)) {
       const whoCan = approvers.map((p) => names[p] || '+' + p).join(', ');
       return reply(t(`Only ${whoCan} can approve or reject discount ${req.id}.`, `Discount ${req.id} sirf ${whoCan} approve ya reject kar sakte hain.`));
@@ -7451,7 +7598,10 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       // Sir's "OK DSC-3TRP" got "409 Conflicting discount rule exists for part
       // — try OK again", twice; again could never work). The approved % goes
       // onto that rule instead.
-      if (/409|conflict/i.test(String(made.why || '')) && !req._asChange) {
+      // RULE 6085 (founder, 16 Nov, "explain this"; live, DSC-PC12: Auto Master's approved MARUTI 14% met their
+      // MARUTI 12% rule, and since the portal's words were made plain ("a discount rule for this already exists")
+      // this test no longer saw the 409 — tried three times and the admins were told to check state and PIN).
+      if ((made.conflict || /409|conflict|rule for this already exists/i.test(String(made.why || ''))) && !req._asChange) {
         const existing = await this.conflictingRule(req).catch(() => null);
         if (existing) {
           store.log(this.key, `${req.id}: a rule for it exists (#${existing.rule_id || existing.id}, ${existing.discount_value}%) — changing that one to ${req.rule.value}%`);
@@ -7919,7 +8069,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       ? [store.normPhone(to)]
       : /^WA-/.test(rid)
       ? customerCreate.accountApprovers(customerCreate.parked(rid) || undefined)
-      : this.discountApproverNumbers();
+      : this.discountApproversOf(rid);
     const targets = [...new Set(who.filter(Boolean))].filter((p) => this.mayDecide(rid, p));
     if (!targets.length) return { ok: false, why: `${to || 'no one'} cannot decide ${rid}` };
     const sent = [];
@@ -8442,9 +8592,14 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
           if (read.length) m._photoLines = read;
           return false;
         }
-        if (!read.length) {
+        // ONLY A PARTS PHOTO IS SEARCHED (founder, 13 Nov, "Fix all"; live: an Amazon return label became a question about a
+        // Hyundai heater, and numbers on an oil price photo became "Portal pe nahi mila: 5130, 4035, 120750"). Our staff's
+        // invoices, labels, challans and price lists are for the people in the group.
+        const notParts = ['invoice', 'gatepass', 'challan', 'label', 'catalog', 'shop', 'card'].includes(String(read.docType || ''));
+        if (!read.length || notParts) {
           // Called by name ("bot ye kya hai?"): answered as usual.
           if (gc.addressedToBot(m.body)) return false;
+          if (notParts) store.log(this.key, `${m.chatId}: photo from ${m.from} is a ${read.docType}, not a parts request — no reply`);
           store.log(this.key, `${m.chatId}: photo from ${m.from} — not a payment and no part on it — no reply`);
           conversation.record(m.chatId, 'admin', String(m.body || '[photo]'), m.profileName || m.from);
           return true;
@@ -8483,6 +8638,13 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         store.log(this.key, `${m.chatId}: payment photo from ${m.from} already sent — no reply`);
         return true;
       }
+      // SENT BEFORE, FROM ANYWHERE (founder, 14 Nov, core/paymentDupes): told at once where it went first — nobody is
+      // asked whose it is, nothing goes to the collection group.
+      const dupe = require('../core/paymentDupes').find({ ocr, photos: [{ base64: m.mediaBase64 }] });
+      if (dupe) {
+        store.log(this.key, `${m.chatId}: payment photo from ${m.from} is ${dupe.id} again — not sent`);
+        return say(require('../core/paymentDupes').text(dupe, ocr, { toCustomer: !staff, ownChat: m.chatId }));
+      }
       require('../core/chatLog').keepMedia(m, 'payment screenshot');
       const rec = { photoId: m.id || null, from: m.from, photo: { base64: m.mediaBase64, mime: m.mediaMime || 'image/jpeg' }, caption, ocr };
       store.log(this.key, `${m.chatId}: payment photo from ${m.from} (${gp.photoLine(ocr)})`);
@@ -8509,6 +8671,12 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     let held = gp.keyOf(m.chatId, m.from);
     let h = gp.get(held);
     const text = String(m.body || '').trim();
+    // A swipe on another photo's question answers that one (an older photo of theirs set aside, or someone else's).
+    const swiped = !m.hasMedia ? gp.swipedTo(m) : null;
+    if (swiped && swiped.key !== held) {
+      held = swiped.key;
+      h = swiped.h;
+    }
     if (!h || !gp.isAnswer(h, m, h.ourIds || [])) {
       // ASKED AND STILL WAITING (founder, 5 Nov): the sender later on, or any of our people.
       const asked = h && h.options ? { key: held, h, swipe: false } : staff && !m.hasMedia ? gp.askedFor(m) : null;
@@ -8551,8 +8719,17 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     // it was searched as a name, and five customers with a Q in theirs were offered). Asking
     // back: told why, asked again, and the wait starts over. Anything else: what they were
     // asked stands.
-    const kind = text.split(/\s+/).length <= 2 ? await gp.readAnswer(text, h) : 'customer';
+    // Asked about it already: the reply is read whatever its length (an order list or the agent's own name is no answer).
+    const kind = h.options !== undefined || text.split(/\s+/).length <= 2 ? await gp.readAnswer(text, h, { agentName: staff ? this.chequeWho(m.from) : null }) : 'customer';
     if (kind === 'other') return false;
+    if (kind === 'self') {
+      heard();
+      m._paymentHandled = true;
+      h.askedAt = Date.now();
+      gp.persist();
+      await say(`Ye aapka apna naam hai 🙂 — payment kis *customer* ki hai?\n\n${gp.questionFor(h)}`, h.photoId);
+      return true;
+    }
     if (kind === 'asking') {
       heard();
       m._paymentHandled = true;
@@ -8658,6 +8835,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       }
     }
     if (sent) approvalLog.record({ kind: 'cash', id: req.id, event: 'collected', by: agentName, agentPhone: store.normPhone(m.from), customer: customer.name, accountId: customer.buyerId || null, amount: ocr.amount, date: ocr.date || null, detail: String(caption || '').slice(0, 300), chat: m.chatId });
+    await this.keepPayment(m, req, [], { by: agentName ? 'agent ' + agentName : by, agentSaid: true, caption });
     store.log(this.key, `${req.id}: cash ${payments.money(ocr.amount)} from ${agentName || m.from} for ${customer.name} — ${sent ? 'sent' : 'NOT sent'}`);
     return { sent: sent > 0, req };
   }
@@ -8892,6 +9070,12 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       }
     } else if (words !== null) c = { name: 'Customer not named', accountId: null, phone: null, found: false, unnamed: true };
     const said = [rec.caption, words, rec.words].filter((x, i, all) => x && all.indexOf(x) === i).join(' — ');
+    // The same payment already went to accounts, from anywhere (core/paymentDupes): not a second payment.
+    const twice = !rec.cash ? require('../core/paymentDupes').find({ ocr: rec.ocr, photos: rec.photo ? [rec.photo] : [] }) : null;
+    if (twice) {
+      store.log(this.key, `${m.chatId}: ${gp.photoLine(rec.ocr)} is ${twice.id} already — not sent again`);
+      return say(require('../core/paymentDupes').text(twice, rec.ocr, { toCustomer: !agent, ownChat: m.chatId }));
+    }
     const info = c.accountId ? await this.groupPaymentInfo(c) : null;
     const toAccounts = rec.cash
       ? this.sendCashToAccounts({ ...m, from: rec.from }, { name: c.name, buyerId: c.accountId }, { caption: rec.caption, ocr: rec.ocr, by: `agent ${agentName} (+${store.normPhone(rec.from)})`, agentName, customerPhone: c.phone || null, alike, connectAgent: !c.accountId, photoId: rec.photoId || null })
@@ -8900,6 +9084,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       store.log(this.key, `${m.chatId}: group payment not sent: ` + String((e && e.message) || e).slice(0, 100));
       return null;
     });
+    if (r && r.duplicate) return say(require('../core/paymentDupes').text(r.duplicate, rec.ocr, { toCustomer: !agent, ownChat: m.chatId }));
     if (!r || !r.sent) {
       gp.forget(rec.photo ? rec.photo.base64 : rec.once);
       if (rec.cash) return say(`⚠️ ${c.name} ka cash ${payments.money(rec.ocr.amount)} collection group tak nahi pahuncha — accounts ko haath se bata dijiye.`);
@@ -8910,11 +9095,56 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     return say(gp.sentText(c, info, rec.ocr, r.req.id));
   }
 
+  // EVERY PAYMENT, KEPT (core/paymentRegister): its photos under its PAY- id, who sent it and where — the group's
+  // name, or the direct chat. Never stops the payment.
+  async keepPayment(m, req, photos, { by = null, agentSaid = false, caption = '' } = {}) {
+    try {
+      const isGroup = Boolean(m.whapiGroup || m.isGroup || m.groupId || /@whapi|@g\.us|@sensibot/.test(String(m.chatId || '')));
+      let groupName = null;
+      if (isGroup) {
+        const whapi = require('../integrations/whapi');
+        groupName = (m.whapiGroup || /^wag-/.test(String(m.chatId || '')) ? await whapi.groupName(whapi.groupOf(m.chatId)).catch(() => null) : null) || m.chatName || null;
+        if (groupName === 'WhatsApp group') groupName = null;
+      }
+      const phone = store.normPhone(m.from);
+      const staffName = (() => {
+        try {
+          return customerCreate.agentName(phone) || null;
+        } catch (_) {
+          return null;
+        }
+      })();
+      const fromBy = by ? String(by).replace(/^agent\s+/, '').replace(/\s*\(\+?\d+\)\s*$/, '').replace(/^customer$/, '') : '';
+      require('../core/paymentRegister').record({
+        req,
+        photos,
+        from: phone,
+        senderName: (fromBy && !/^customer/.test(fromBy) ? fromBy : '') || staffName || m.profileName || '',
+        role: agentSaid || staffName ? 'staff' : 'customer',
+        chatId: m.chatId,
+        groupName,
+        isGroup,
+        wrote: caption,
+      });
+    } catch (e) {
+      store.log(this.key, `${req && req.id}: payment register skipped: ${String((e && e.message) || e).slice(0, 80)}`);
+    }
+  }
+
   // A PAYMENT PHOTO, ITS CUSTOMER KNOWN: a PAY- request, to the collection
   // group with the customer's summary and Approve / Reject. `fresh`: its own
   // request, not merged with another open on the same chat (a staff group
   // carries many customers' payments). -> { sent, req }
   async sendPaymentToAccounts(m, customer, photos, { caption = '', reminder = null, ocr = null, fresh = false, by = null, agentSaid = false, customerPhone = null, alike = null, connectAgent = false, photoId = null } = {}) {
+    // THE SAME PAYMENT ONCE (founder, 14 Nov, core/paymentDupes): its UPI ref / cheque no. or the very same image was
+    // sent before, from anywhere — nothing goes to the collection group; the caller tells the sender where it went.
+    const read = ocr || (await ai.readPaymentPhoto(photos[0].base64, photos[0].mime).catch(() => null)) || null;
+    const dupe = require('../core/paymentDupes').find({ ocr: read, photos });
+    if (dupe) {
+      store.log(this.key, `${m.chatId}: payment from ${m.from} is ${dupe.id} again (${read && read.number ? 'no. ' + read.number : 'same image'}) — not sent to the collection group`);
+      return { sent: false, duplicate: dupe, ocr: read };
+    }
+    ocr = read;
     const detail = await payments.dueOf(customer).catch(() => null);
     let req = (customer.buyerId && payments.forBuyer(customer.buyerId)) || (fresh ? null : payments.forChat(m.chatId));
     if (!req) req = payments.open({ chatId: m.chatId, phone: agentSaid ? customerPhone : store.normPhone(m.from), customer: customer.name, buyerId: customer.buyerId, due: detail ? detail.due : null, orderId: null, fresh });
@@ -8929,7 +9159,9 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     req.screenshots = (req.screenshots || 0) + photos.length;
     // The amount on it, read off the photo (founder, 31 Oct) — beside it for
     // whoever approves, and what an Approve tap counts as received.
-    req.ocr = ocr || (await ai.readPaymentPhoto(photos[0].base64, photos[0].mime).catch(() => null)) || req.ocr || null;
+    req.ocr = ocr || req.ocr || null;
+    payments.noteRef(req, req.ocr);
+    payments.noteHashes(req, require('../core/paymentDupes').hashesOf(photos));
     payments.save(req);
     let agentName = null;
     try {
@@ -8973,6 +9205,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       }
     }
     require('../core/fyi').copy(this.transport, 'Payment', text, { photo: photos[0] });
+    await this.keepPayment(m, req, photos, { by, agentSaid, caption });
     store.log(this.key, `${req.id}: payment screenshot from ${customer.name} (${m.from}) — sent to ${sent} accountant(s)${reminder ? ', after the reminder for ' + reminder.collectDate : ''}`);
     approvalLog.record({ kind: 'payment', id: req.id, event: 'claimed', by: by || 'customer (' + store.normPhone(m.from) + ')', customer: customer.name, detail: 'payment screenshot' + (req.claim ? ': ' + req.claim.slice(0, 100) : ''), amount: req.due });
     return { sent: sent > 0, req };
@@ -11384,6 +11617,23 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     const qtyOf = (r) => (notFound.find((l) => (l.requested || l.partNo || l.item) === r.asked) || {}).qty || 1;
     const choosable = [...listChoices, ...nfRows.filter((r) => nearOf(r).length).map((r) => ({ asked: r.asked, qty: qtyOf(r), top: nearOf(r), near: true }))];
     const unsure = nfRows.filter((r) => !nearOf(r).length).map((r) => ({ asked: r.asked, qty: qtyOf(r), options: [], reason: 'NOT_IN_CATALOGUE' }));
+    // OPTIONS FOR THE CAR THEY NAMED (founder, 13 Nov, "Fix all"; live, Sales Order: "ARM REST FRONX" was offered
+    // Scorpio and Hyundai arm rests). A choice for another car or maker, or the other side, is not offered; a line left
+    // with none goes to Prateek Sir like any line we could not find.
+    {
+      const partSearch = require('../core/convo/partSearch');
+      for (let i = choosable.length - 1; i >= 0; i--) {
+        const x = choosable[i];
+        const fits = (x.top || []).filter((o) => !partSearch.conflictsWithAsk(x.asked, o));
+        if (fits.length === (x.top || []).length) continue;
+        store.log(this.key, `"${String(x.asked).slice(0, 40)}": ${(x.top || []).length - fits.length} option(s) for another car, maker or side left out`);
+        if (fits.length) choosable[i] = { ...x, top: fits };
+        else {
+          choosable.splice(i, 1);
+          unsure.push({ asked: x.asked, qty: x.qty || 1, options: [], reason: 'NOT_IN_CATALOGUE' });
+        }
+      }
+    }
     if (choosable.length) {
       const held = salesOrder.isSalesPerson(m.from) && !salesOrder.activeCustomer(m.chatId) && !(config.inquiryOnlyNumbers || []).includes(store.normPhone(m.from));
       const mode = this.inquiryOnly(m.from, m.chatId) ? (held ? 'held' : 'inquiry') : 'draft';

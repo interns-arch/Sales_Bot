@@ -64,6 +64,14 @@ function cartState(order) {
     ...(() => {
       const n = orders.unchecked(order).length;
       if (!n) return {};
+      // A LIST STILL BEING CHECKED sends the real list by itself (core/listJob): no half-empty cart meanwhile.
+      if (require('../../core/listJob').checking(order.chatId)) {
+        return {
+          portalNotAnswering: n,
+          show: orders.WAIT_TEXT(n, require('../../core/salesOrder').isSalesPerson(String(order.chatId || '').split('@')[0])),
+          nextStep: 'Their list is still being checked: send "show" and nothing else. Do NOT ask to place the order and do not call place_order / confirm_order now — the complete list comes to this chat by itself.',
+        };
+      }
       try {
         require('../../core/portalQueue').add({ kind: 'cartRecheck', key: 'cartRecheck:' + order.id, chatId: order.chatId, label: 'Cart', data: { orderId: order.id }, important: false });
       } catch (_) {
@@ -87,11 +95,6 @@ const showCart = tool(
     const order = draftFor(ctxS, false);
     // Parts the portal did not answer for are asked again first.
     if (order) await orders.recheckUnchecked(order, ctxS.customer).catch(() => null);
-    // A LONG CART goes with its Excel too, every line (founder, 19 Oct: "when
-    // agent/customer ask for cart/full cart bot give all part cart").
-    const pc = require('../../core/partCard');
-    const cfgC = (config && config.configurable) || {};
-    if (order && order.lines.length > pc.BLOCKS_UP_TO && cfgC.bot && cfgC.chatId) pc.sheetAfterReply(cfgC.bot, cfgC.chatId, order.lines, `cart ${order.lines.length} parts`);
     return cartState(order);
   },
   {
@@ -334,11 +337,6 @@ const addToOrder = tool(
       if (!auto) for (const i of wanted) behavior.tookPart(ctx.chatId, ctx.phone, i.partNumber);
     } catch (_) {
       /* a record, never a gate */
-    }
-    // A long list also goes as an Excel file, after the reply (core/partCard).
-    if (!auto && wanted.length > require('../../core/partCard').BLOCKS_UP_TO) {
-      const c = (config && config.configurable) || {};
-      require('../../core/partCard').sheetAfterReply(c.bot, ctx.chatId, order.lines, `${order.lines.length} parts`);
     }
     // SAID OUTRIGHT (28 Oct, live, TEST group: "Cart mein add kar diya" was
     // refused twice by the reply check — the tool showed the cart but never
@@ -684,6 +682,16 @@ const confirmOrder = tool(
       });
     }
 
+    // THE DRAFT WENT AFTER THEIR MESSAGE (founder, 16 Nov; core/cartDraft.answeredAfter): that message is not its yes.
+    if (selfOrder && !cartDraft.agreed(order) && !cartDraft.answeredAfter(ctxNow.chatId, ((config && config.configurable) || {}).message)) {
+      store.log('tools', `${ctxNow.chatId}: confirm_order ${order.id} — their message came before the draft SO; not taken as its yes, nothing punched`);
+      return JSON.stringify({ placed: false, draftSent: true, formSays: cartDraft.TEXT.draftAbove, note: 'NOTHING is punched. The draft SO went out just now, after their last message, so that message is NOT their answer to the draft. Say formSays (in their language if they do not write Hinglish) and wait for their reply; do not call confirm_order again this turn.' });
+    }
+    // THE PUNCH CHECK (founder, 13 Nov; core/punchCheck): their own words to the draft, read again on their own.
+    if (selfOrder && !cartDraft.agreed(order)) {
+      const pc = await require('../../core/punchCheck').check({ message: ((config && config.configurable) || {}).message, order, customerName: ctxNow.customer && ctxNow.customer.name, chatId: ctxNow.chatId });
+      if (!pc.go) return require('../../core/punchCheck').notGoNote(pc, 'confirm_order');
+    }
     if (selfOrder) cartDraft.agree(order);
 
     // The number this order came from, kept on it: an agent with his own

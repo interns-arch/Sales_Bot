@@ -102,6 +102,44 @@ function forBuyer(buyerId) {
   return null;
 }
 const find = (id) => requests.get(String(id || '').toUpperCase()) || null;
+
+// THE SAME TRANSACTION SENT TWICE (founder, 14 Nov: one Navi UPI Rs 2,000, ref 006727567094, went to the collection
+// group as PAY-J0LF for Ashish Motor, approved, and the next day as PAY-2YSF for Sapna Motors). Every UPI ref /
+// cheque no. read off a photo is kept on its request (req.refs); a later photo with the same number names the
+// earlier one. Same kind, and the amounts must not differ when both were read (two banks' cheque 000123 are not one).
+const refKey = (n) => String(n || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+function noteRef(req, ocr) {
+  const k = refKey(ocr && ocr.number);
+  if (k.length < 6) return;
+  req.refs = req.refs || [];
+  if (!req.refs.some((x) => x.key === k)) req.refs.push({ key: k, kind: (ocr && ocr.kind) || null, amount: ocr && ocr.amount != null ? Number(ocr.amount) : null, at: Date.now() });
+}
+// The images it was sent with (their hashes, core/paymentDupes): the same photo again is the same payment.
+function noteHashes(req, hashes) {
+  if (!hashes || !hashes.length) return;
+  req.hashes = [...new Set([...(req.hashes || []), ...hashes])].slice(-20);
+}
+function sameRef(ocr, exceptId) {
+  const k = refKey(ocr && ocr.number);
+  if (k.length < 6) return null;
+  const amt = ocr && ocr.amount != null ? Number(ocr.amount) : null;
+  let hit = null;
+  for (const r of requests.values()) {
+    if (r.id === exceptId) continue;
+    const seen = [...(r.refs || []), ...(r.ocr && r.ocr.number ? [{ key: refKey(r.ocr.number), kind: r.ocr.kind || null, amount: r.ocr.amount != null ? Number(r.ocr.amount) : null, at: r.shotAt || r.at }] : [])];
+    const m = seen.find((x) => x.key === k && (!x.kind || !ocr.kind || x.kind === ocr.kind) && !(x.amount != null && amt != null && Math.abs(x.amount - amt) >= 1));
+    if (m && (!hit || (m.at || 0) < (hit.when || 0))) hit = { req: r, when: m.at || r.shotAt || r.at };
+  }
+  return hit;
+}
+// The warning line for the collection group: which request had it, for whom, when, and where it stands.
+function repeatLine(hit, number) {
+  if (!hit) return null;
+  const r = hit.req;
+  const state = r.status === 'settled' || (r.received || []).length ? 'already approved' : r.status === 'checking' ? 'still waiting for Approve / Reject' : 'rejected (nothing came in)';
+  const day = new Date(hit.when || r.at || Date.now()).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
+  return `⚠️ *Same transaction no. ${number} was already sent* — ${r.id} · ${r.customer || 'customer not named'} · ${day} · ${state}. Check before approving.`;
+}
 function save(req) {
   req.at = req.at || Date.now();
   requests.set(req.id, req);
@@ -218,6 +256,7 @@ function screenshotText(req, s = {}) {
   const when = (d) => new Date(d + 'T00:00:00Z').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' });
   return [
     s.cash ? `💵 *Cash collected* — ${req.id}` : `💸 *Payment screenshot* — ${req.id}${s.screenshots > 1 ? ` (${s.screenshots} photos)` : ''}`,
+    s.repeat || null,
     s.sentBy ? `Sent by agent: *${s.sentBy}*` : null,
     s.sentBy ? (req.claim ? `Agent wrote: "${String(req.claim).slice(0, 200)}"` : 'Agent wrote nothing with it') : null,
     s.connectAgent && !req.claim ? 'Customer: not named' : `Customer: *${req.customer}*${req.phone ? ` (+${String(req.phone).replace(/^\+/, '')})` : ''}${req.buyerId ? ' · account ' + req.buyerId : ''}`,
@@ -338,4 +377,4 @@ function roomText(room, t, due = null) {
   return '';
 }
 
-module.exports = { leftAfter, afterWords, forBuyer, creditRoom, roomText, dueOf, settled, breakdown, open, forChat, find, save, qr, bankPhoto, accountantText, screenshotText, ocrLine, isPaymentShot, readDecision, isAccountant, accountantName, money, requests };
+module.exports = { noteRef, noteHashes, sameRef, repeatLine, leftAfter, afterWords, forBuyer, creditRoom, roomText, dueOf, settled, breakdown, open, forChat, find, save, qr, bankPhoto, accountantText, screenshotText, ocrLine, isPaymentShot, readDecision, isAccountant, accountantName, money, requests };

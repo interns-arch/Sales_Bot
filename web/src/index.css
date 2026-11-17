@@ -1,68 +1,107 @@
 @import "tailwindcss";
 
-/* shadcn/ui tokens (zinc), light and dark — the dark set follows the OS. */
+/* CARTRENDS AUTOFLOW — design tokens.
+   Canvas: white and warm grey. Structure: near black. Priority: one red, used sparingly.
+   Status colours are muted so a table full of them stays calm; the dark set follows the OS. */
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --background: hsl(0 0% 100%);
-  --foreground: hsl(240 10% 3.9%);
-  --card: hsl(0 0% 100%);
-  --card-foreground: hsl(240 10% 3.9%);
-  --popover: hsl(0 0% 100%);
-  --primary: hsl(240 5.9% 10%);
-  --primary-foreground: hsl(0 0% 98%);
-  --secondary: hsl(240 4.8% 95.9%);
-  --secondary-foreground: hsl(240 5.9% 10%);
-  --muted: hsl(240 4.8% 95.9%);
-  --muted-foreground: hsl(240 3.8% 46.1%);
-  --accent: hsl(240 4.8% 95.9%);
-  --accent-foreground: hsl(240 5.9% 10%);
-  --destructive: hsl(0 72% 51%);
-  --border: hsl(240 5.9% 90%);
-  --input: hsl(240 5.9% 90%);
-  --ring: hsl(240 5% 64.9%);
-  --page: hsl(240 5% 97.5%);
-  --ok: hsl(142 72% 29%);
-  --ok-bg: hsl(141 76% 95%);
-  --wait: hsl(32 95% 36%);
-  --wait-bg: hsl(48 96% 93%);
-  --bad: hsl(0 72% 45%);
-  --bad-bg: hsl(0 86% 96%);
-  --info: hsl(221 83% 45%);
-  --info-bg: hsl(214 95% 95%);
-  --bubble-in: hsl(0 0% 100%);
-  --bubble-out: hsl(142 60% 93%);
-  --radius: 0.6rem;
+  --background: #ffffff;
+  --foreground: #171717;
+  --card: #ffffff;
+  --card-foreground: #171717;
+  --popover: #ffffff;
+  --primary: #b4232f;
+  --primary-deep: #8f1d28;
+  --primary-soft: #f8edee;
+  --primary-foreground: #ffffff;
+  --secondary: #f1f1ef;
+  --secondary-foreground: #171717;
+  --charcoal: #343434;
+  --muted: #f1f1ef;
+  /* #858585 is the brief's mid grey; for small text it is darkened to pass 4.5:1 on white. */
+  --muted-foreground: #6f6f6d;
+  --faint: #858585;
+  --accent: #f4f4f2;
+  --accent-foreground: #171717;
+  --destructive: #b4232f;
+  --border: #e9e9e8;
+  --input: #dfdfdd;
+  --ring: rgb(180 35 47 / 0.35);
+  --page: #f6f6f5;
+  --ok: #2f6b4f;
+  --ok-bg: #edf3ef;
+  --wait: #8a5a12;
+  --wait-bg: #f8f1e4;
+  --bad: #b4232f;
+  --bad-bg: #f8edee;
+  --info: #343434;
+  --info-bg: #f1f1ef;
+  --bubble-in: #ffffff;
+  --bubble-out: #edf3ef;
+  --chart-1: #b4232f;
+  --chart-2: #9a9a98;
+  --grid: #ececea;
+  --radius: 0.375rem;
 }
 .dark {
-  --background: hsl(240 10% 3.9%);
-  --foreground: hsl(0 0% 98%);
-  --card: hsl(240 10% 5.5%);
-  --card-foreground: hsl(0 0% 98%);
-  --popover: hsl(240 10% 3.9%);
-  --primary: hsl(0 0% 98%);
-  --primary-foreground: hsl(240 5.9% 10%);
-  --secondary: hsl(240 3.7% 15.9%);
-  --secondary-foreground: hsl(0 0% 98%);
-  --muted: hsl(240 3.7% 15.9%);
-  --muted-foreground: hsl(240 5% 64.9%);
-  --accent: hsl(240 3.7% 15.9%);
-  --accent-foreground: hsl(0 0% 98%);
-  --destructive: hsl(0 62% 50%);
-  --border: hsl(240 3.7% 15.9%);
-  --input: hsl(240 3.7% 15.9%);
-  --ring: hsl(240 4.9% 83.9%);
-  --page: hsl(240 10% 3.9%);
-  --ok: hsl(142 69% 58%);
-  --ok-bg: hsl(143 64% 12%);
-  --wait: hsl(43 96% 60%);
-  --wait-bg: hsl(36 70% 12%);
-  --bad: hsl(0 91% 71%);
-  --bad-bg: hsl(0 63% 14%);
-  --info: hsl(213 94% 68%);
-  --info-bg: hsl(222 47% 15%);
-  --bubble-in: hsl(240 6% 12%);
-  --bubble-out: hsl(152 45% 15%);
+  --background: #141414;
+  --foreground: #ededec;
+  --card: #181818;
+  --card-foreground: #ededec;
+  --popover: #181818;
+  --primary: #d0424e;
+  --primary-deep: #e0636d;
+  --primary-soft: #2a1618;
+  --primary-foreground: #ffffff;
+  --secondary: #222221;
+  --secondary-foreground: #ededec;
+  --charcoal: #c9c9c7;
+  --muted: #222221;
+  --muted-foreground: #9d9d9b;
+  --faint: #7d7d7b;
+  --accent: #222221;
+  --accent-foreground: #ededec;
+  --destructive: #d0424e;
+  --border: #2a2a29;
+  --input: #343433;
+  --ring: rgb(208 66 78 / 0.45);
+  --page: #0f0f0f;
+  --ok: #7fbf9c;
+  --ok-bg: #16231c;
+  --wait: #d9a85a;
+  --wait-bg: #2a2114;
+  --bad: #e0636d;
+  --bad-bg: #2a1618;
+  --info: #c9c9c7;
+  --info-bg: #222221;
+  --bubble-in: #1d1d1c;
+  --bubble-out: #16231c;
+  --chart-1: #d0424e;
+  --chart-2: #6b6b69;
+  --grid: #262625;
+}
+
+/* THE CONSOLE (redesign, 13 Nov): WhatsApp-inspired green in place of the red, a chat wallpaper, green outgoing bubbles. */
+.theme-console {
+  --primary: #1a8d5f;
+  --primary-deep: #11714b;
+  --primary-soft: #e7f5ee;
+  --ring: rgb(26 141 95 / 0.35);
+  --bubble-in: #ffffff;
+  --bubble-out: #d9fdd3;
+  --wallpaper: #efeae2;
+  --unread: #25d366;
+}
+.dark .theme-console {
+  --primary: #2fb67c;
+  --primary-deep: #4cc790;
+  --primary-soft: #12291f;
+  --ring: rgb(47 182 124 / 0.45);
+  --bubble-in: #202c33;
+  --bubble-out: #005c4b;
+  --wallpaper: #0b141a;
+  --unread: #25d366;
 }
 
 @theme inline {
@@ -73,11 +112,15 @@
   --color-card-foreground: var(--card-foreground);
   --color-popover: var(--popover);
   --color-primary: var(--primary);
+  --color-primary-deep: var(--primary-deep);
+  --color-primary-soft: var(--primary-soft);
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
+  --color-charcoal: var(--charcoal);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
+  --color-faint: var(--faint);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
@@ -95,9 +138,14 @@
   --color-info-bg: var(--info-bg);
   --color-bubble-in: var(--bubble-in);
   --color-bubble-out: var(--bubble-out);
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
+  --color-wallpaper: var(--wallpaper, var(--page));
+  --color-unread: var(--unread, var(--primary));
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-grid: var(--grid);
+  --radius-sm: calc(var(--radius) - 2px);
+  --radius-md: var(--radius);
+  --radius-lg: calc(var(--radius) + 2px);
   --radius-xl: calc(var(--radius) + 4px);
 }
 
@@ -110,11 +158,24 @@
     font-family: var(--font-sans);
     font-feature-settings: "cv11", "ss01";
     -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
   }
-  ::selection { background: hsl(221 83% 53% / 0.2); }
+  ::selection { background: rgb(180 35 47 / 0.16); }
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+}
+
+@layer utilities {
+  /* Figures that line up in columns and in counters. */
+  .num { font-variant-numeric: tabular-nums lining-nums; font-feature-settings: "tnum", "lnum"; }
+  /* Small caps-style section labels. */
+  .eyebrow { font-size: 11px; line-height: 16px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted-foreground); }
 }
 
 /* Thin, quiet scrollbars inside panes. */
 .scroll-thin { scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
 .scroll-thin::-webkit-scrollbar { width: 8px; height: 8px; }
 .scroll-thin::-webkit-scrollbar-thumb { background: var(--border); border-radius: 99px; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}

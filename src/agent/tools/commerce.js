@@ -36,6 +36,56 @@ const STATUS_HELP =
   'Where a part has "discount", its line says so: MRP, their discount % and the price after it (GST included) — e.g. "35121M55RB0 — MRP Rs.21310, 10% discount → Rs.19179 (GST incl.)". If yourDiscounts is not empty, end with one line naming them (e.g. "Aapka MARUTI parts par 10% discount laga hai, 26 Sep tak"). ' +
   'The price field is already right for THIS customer — quote it exactly; never calculate, discount, total or convert a price yourself. Never tell them how many we have in stock; the only count you may say is canSupplyNow when we are short. If qtyAsked is null they did not say how many: ask.';
 
+// Is the Dealer Portal down right now? The queue's own health check (core/portalQueue), read fresh.
+async function portalDownNow() {
+  try {
+    const pq = require('../../core/portalQueue');
+    const h = pq._health;
+    if (h && h.checkedAt && Date.now() - h.checkedAt < 60 * 1000) return !h.up;
+    return !(await pq.checkHealth());
+  } catch (_) {
+    return false;
+  }
+}
+// The plain line for the chat, and the parts kept for when the portal is back (one job per chat; parts added).
+function portalDownReply(config, ctx, wanted, quantities) {
+  const c = (config && config.configurable) || {};
+  const msg = c.message || {};
+  const inGroup = Boolean(msg.isGroup || msg.whapiGroup || msg.groupId);
+  const items = wanted.map((p, i) => ({ partNo: p, qty: Number((quantities || [])[i]) > 0 ? Math.floor(Number(quantities[i])) : null }));
+  const pq = require('../../core/portalQueue');
+  const key = 'partRecheck:' + ctx.chatId;
+  const was = pq.list().find((x) => x.key === key);
+  if (was) {
+    const have = new Set((was.data.items || []).map((x) => String(x.partNo).toUpperCase()));
+    was.data.items = [...(was.data.items || []), ...items.filter((x) => !have.has(String(x.partNo).toUpperCase()))];
+    store.save();
+  } else {
+    pq.add({ kind: 'partRecheck', key, chatId: ctx.chatId, label: 'parts check', data: { items, phone: inGroup ? store.normPhone(msg.from) : ctx.phone || null }, important: false });
+  }
+  store.log('agent', `${ctx.chatId}: the Dealer Portal is down — ${wanted.join(', ')} kept to be checked when it is back`);
+  const t = require('../../core/lang').for(ctx.chatId);
+  const names = wanted.map((p) => '*' + p + '*').join(', ');
+  return JSON.stringify({
+    portalDown: true,
+    show: t(`Our system is not answering right now, so I cannot see the stock and rate of ${names}. I will post it here as soon as it is back.`, `Abhi hamara system jawab nahi de raha, isliye ${names} ka stock aur rate nahi dekh pa raha. System chalte hi yahin bata dunga.`),
+    showRule: 'Send "show" as the whole reply: nothing added, no question.',
+    portalDownNote: 'These parts are checked again by themselves the moment the system answers, and the answer is posted in this chat. Do not call any other part tool, ask_a_person or ask_my_agent for them now.',
+  });
+}
+
+// PARTS ASKED ABOUT WHILE THE PORTAL WAS DOWN, the portalQueue "partRecheck" job: it answers again, so the bot looks
+// again with its tools and answers in that chat, as if they had just asked.
+async function recheckParts(bot, item) {
+  const d = item.data || {};
+  if (require('../../core/takeover').active(item.chatId)) return;
+  const list = (d.items || []).map((x) => x.partNo + (x.qty ? ' x' + x.qty : '')).join(', ');
+  if (!list) return;
+  const note = `[Our Dealer Portal was down when they asked about ${list}, and they were told the stock and rate would be posted here once it is back. It answers again now: call check_stock_and_price on ${list.includes(' x') ? 'these parts with these quantities' : 'these parts'} and answer them as usual. Begin with a few words saying the system is working again.]`;
+  const sent = await require('../index').followUp({ bot, chatId: item.chatId, phone: d.phone || '', note });
+  store.log('portal-queue', `${item.chatId}: ${list} checked again now the portal answers — ${sent ? 'answered in the chat' : 'nothing sent'}`);
+}
+
 const checkStockAndPrice = tool(
   async ({ partNumbers, quantities }, config) => {
     const asList = await require('./workflows').customerListFirst(config);
@@ -53,8 +103,14 @@ const checkStockAndPrice = tool(
       lines = await availability.resolve(wanted.map((p, i) => ({ item: p, qty: qtyOf(i) })), ctx.customer);
     } catch (e) {
       store.log('agent', 'stock check failed: ' + String((e && e.message) || e).slice(0, 90));
+      if (await portalDownNow()) return portalDownReply(config, ctx, wanted, quantities);
       return JSON.stringify({ error: 'the dealer portal did not answer', askAPerson: true });
     }
+    // THE PORTAL IS DOWN (founder, 17 Nov: "why bot send this msg in samrat group?"; live, Samrat group, 8:37 IST:
+    // the portal was down 7:09-9:09, 55910M76T00 came back unknown, the bot said "note kar liya — confirm karke
+    // batata hoon", handed it to a person at 8:49 and the customer heard nothing more). Said plainly, and the parts
+    // are checked again by themselves the moment the portal answers (portalQueue "partRecheck").
+    if (lines.some((l) => !l || l.source === 'unknown' || l.source === 'unidentified') && (await portalDownNow())) return portalDownReply(config, ctx, wanted, quantities);
 
     // FACTS, NOT A SENTENCE. This used to hand back a finished line ("… - hai
     // — MRP Rs.310") and the model forwarded it; now the model writes the
@@ -170,7 +226,6 @@ const checkStockAndPrice = tool(
     }
     const partCard = require('../../core/partCard');
     const c = (config && config.configurable) || {};
-    if (shown.length > partCard.BLOCKS_UP_TO) partCard.sheetAfterReply(c.bot, ctx.chatId, shown, `${shown.length} parts`);
     // NOT IN STOCK (founder, 2 Nov): nothing there -> one short message with the
     // advance order question in it. Some there -> what is there in full, what is
     // not in a short list, and the nudge to order; the advance order question
@@ -211,12 +266,16 @@ const checkStockAndPrice = tool(
     const noneThere = shown.length > 0 && !stocked.length && !before.some(offered.inStock) && shown.filter(typedIt).length < 2 && !require('../../core/groupCustomer').isStaffNumber(ctx.phone);
     if (noneThere) {
       const asks = shown.length === 1 && short.length === 1 && inq.openInline({ chatId: ctx.chatId, customer: ctx.customer, lines: shown, bot: c.bot, asker: inGroup ? store.normPhone(c.message.from) : null });
-      const days = require('../../config').onOrderEtaDays;
+      // The days it can take — from our other branch when one holds it (agent/tools/partFacts etaFor), else the usual wait.
+      const days = Math.max(...shown.map((l) => require('./partFacts').etaFor(l, Math.max(1, Math.floor(Number(l.qty) || 1)))));
       showText = asks
         ? t(`Not available right now, sir. It can be ordered in advance — about ${days} days. Shall I book it? (yes / no)`, `Abhi available nahi hai sir. Advance order ho sakta hai — lagbhag ${days} din mein aa jayega. Book kar dun? (haan / nahi)`)
         : t('Not available right now, sir.', 'Abhi available nahi hai sir.');
       // The number they asked for, named (founder, 5 Nov).
-      const namedNo = shown.filter(typedIt).map((l) => `*${l.partNo || l.item}* – Not Available`);
+      // Typed another way ("71711 M 55T00"), or found under a longer number: still named (founder, 13 Nov; live, Bansal
+      // Auto Parts got only "Abhi available nahi hai sir" for two parts).
+      const nameOf = (l) => String(l.partName || l.name || '').split('|')[0].trim().slice(0, 40);
+      const namedNo = (shown.filter(typedIt).length ? shown.filter(typedIt) : shown.slice(0, 6)).map((l) => `*${l.partNo || l.item}*${nameOf(l) ? ' — ' + nameOf(l) : ''} – Not Available`);
       if (namedNo.length) showText = namedNo.join('\n') + '\n' + showText;
       extra = { ...(asks ? { advanceAsked: true } : {}), noneThere: true, noneNote: 'Send "show" as the whole reply: add nothing, list no part numbers or options, and do not offer to look further. Their yes or no to a booking is handled by itself.' };
     } else if (insteadOf.length) {
@@ -326,4 +385,4 @@ const myDiscounts = tool(
   },
 );
 
-module.exports = { forgetOfferedParts, checkStockAndPrice, myDiscounts, STATUS_HELP, discountsOf };
+module.exports = { forgetOfferedParts, checkStockAndPrice, myDiscounts, STATUS_HELP, discountsOf, recheckParts };

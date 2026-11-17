@@ -105,7 +105,7 @@ const raw = shubham + '\n' + extra + '\n16510M65L10 5 pcs';
   check('...every named item is searched, in one go', searched >= 7, searched);
   // Founder, 15 Oct (the rule before 12 Oct): where several parts fit, the chat chooses; only parts not found go to Prateek Sir.
   check('...the wipers with options are put to the chat to choose; only the parts not found go to Prateek Sir, as ONE list', created.length === 2 && created.every((a) => a.quiet && a.staffGroup) && created.some((a) => a.item === '22400M75T00') && askedGroup && askedGroup.length === 2 && group && group.source === 'take_list' && sent.some((x) => /Inme se kaunsa chahiye/.test(x)), created.map((a) => a.item));
-  // phase 4: a progress line, then the list, then the Excel copy
+  // phase 4: a progress line, then the list
   check('phase 4: a long list gets a progress line after the part numbers', /part numbers? checked/.test(sent[0] || ''), sent[0]);
   // ONE LIST, ONLY WHEN EVERY PART IS SETTLED: while Prateek Sir has parts,
   // a one-line note and no list
@@ -121,7 +121,7 @@ const raw = shubham + '\n' + extra + '\n16510M65L10 5 pcs';
   const list = sent[0] || '';
   check('the complete list goes out once he answers — every line accounted for', /Complete list/.test(list) && /125 lines received/.test(list) && /in the cart/.test(list) && /Not available \(Prateek Sir\)/.test(list) && !/with Prateek Sir/.test(list), list.slice(0, 300));
   check('...and names each part in full: number, name, MRP, discount, stock (founder, 14 Oct)', /\*17000M10K00\* · Part 17000M10K00 · MRP /.test(list) && /(In stock|Partially available|Not available)/.test(list), list.slice(300, 700));
-  check('phase 4: a big list also comes as an Excel file, every cart line a row', docs.length === 1 && /\.xlsx$/.test(docs[0].name) && (() => { const XLSX = require('xlsx'); const rows = XLSX.utils.sheet_to_json(XLSX.read(docs[0].buf).Sheets.List); return rows.length >= draft.lines.length && rows.some((x) => x['Part No'] === '17000M10K00' && x.Status); })(), docs.map((d) => d.name));
+  check('no Excel file: the list is text only (founder, 11 Nov)', docs.length === 0, docs.map((d) => d.name));
   check('...and the job is closed', !listJob._jobs.get('917355374975@cloud'));
 
   // ---- Prateek Sir silent for 4 hours: the list so far goes out once

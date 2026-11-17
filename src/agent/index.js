@@ -347,9 +347,14 @@ async function handle({ bot, chatId, phone, customer, text, message }) {
     pickNote = `[Their "${own.trim()}" is the serial number from the options list just shown: part ${picked}. It is NOT a quantity. check_stock_and_price on ${picked}, say it back in one line, and ask how many pieces.]\n`;
   }
   // IN A GROUP, THE GROUP'S CONVERSATION SO FAR (core/groupContext; founder, 29 Oct).
-  const group = await require('../core/groupContext').longBlock(chatId, own);
+  const group = await require('../core/groupContext').longBlock(chatId, own) + require('../core/groupMemory').forTurn(chatId);
   const late = message && message._resumed ? '[THIS MESSAGE WAITED FOR OUR PERSON and is answered late (founder, 6 Nov): our team may have answered meanwhile — read the group conversation above. It is NOT a yes to any earlier question of yours: book, place, confirm or punch nothing from it. If they seem to agree to something, ask them once, plainly.]\n' : '';
-  return await run({ bot, chatId, phone, customer, message }, { messages: [{ role: 'user', content: group + late + learned + pickNote + said }] }, 'turn');
+  // ONE TEAM (founder, 11 Nov): a message that waited for our salesperson, with what they already told this customer.
+  const team =
+    message && message._teamSaid
+      ? `[THIS MESSAGE WAITED FOR OUR SALESPERSON. YOU AND THEY ARE ONE TEAM. They already told this customer:\n${message._teamSaid}\nThat stands: do not repeat it, contradict it, or do again what they promised (no second price, order, bill or "I will check"). ${message._open ? 'Answer only what is still open: ' + message._open + '.' : 'Answer only what they have not covered.'} It is NOT a yes to any earlier question of yours: book, place, confirm or punch nothing from it. Never say you are a bot taking over or that our person went quiet.]\n`
+      : '';
+  return await run({ bot, chatId, phone, customer, message }, { messages: [{ role: 'user', content: group + late + team + learned + pickNote + said }] }, 'turn');
 }
 
 // THE SPECIALIST HAS ANSWERED.
@@ -576,6 +581,7 @@ function secondLookAtSilence(reply, who) {
 // The note a rewrite starts with. It is not the customer speaking: the turn
 // it belongs to began with their last real message (see thisTurnStart).
 const REPAIR_MARK = '[Check before sending:';
+const alreadyPostedTo = (chatId, reply) => require('../core/repeatReply').same(chatId, reply);
 const SILENCE_NOTE = `${REPAIR_MARK} you chose to send nothing to this message. If they asked for a person, said nobody is answering, or asked the shop for something you cannot do yourself: call ask_my_agent now, then tell them in one short line that the team has it. If you can answer it yourself with your tools, answer it. A message meant for one of our people by name, talk between their own people, or a plain thanks: reply exactly (no reply).]`;
 const isRepairNote = (m) => (m.getType ? m.getType() : '') === 'human' && textOf(m).startsWith(REPAIR_MARK);
 
@@ -583,6 +589,16 @@ const isRepairNote = (m) => (m.getType ? m.getType() : '') === 'human' && textOf
 // a second model call checks the reply against what the tools did this turn
 // (agent/verifier — founder, 9 Oct: "AI checks replies"); the patterns below
 // run only when that check cannot be made. Everyone else: the patterns.
+// The checker's "theyWrote": the chat before as background, then this message's own words last and named as the
+// question (lastOf keeps the end). No message object: the turn's text as before.
+function askedNow(full, message) {
+  const own = message && typeof message === 'object' ? String(message.body || '').trim() : '';
+  const lines = message && Array.isArray(message._photoLines) ? message._photoLines.map((l) => String((l && (l.item || l.text)) || '').trim()).filter(Boolean) : [];
+  const now = [own, lines.length ? 'Read from their photo: ' + lines.join(', ') : ''].filter(Boolean).join('\n');
+  if (!now) return full;
+  return `EARLIER IN THE CHAT (background only — NOT what they are asking now):\n${String(full || '').slice(-2200)}\n\nWHAT THEY ASK NOW (this message — the reply must answer this):\n${now}`;
+}
+
 // -> the same shape as firstViolation.
 async function checkReply(reply, messages, who) {
   // EVERY CUSTOMER REPLY (founder, 13 Oct: "agent only reply 100% confirm
@@ -598,7 +614,11 @@ async function checkReply(reply, messages, who) {
       }
     }
     const tools = messages.slice(start).filter((x) => (x.getType ? x.getType() : '') === 'tool').map(textOf);
-    const v = await require('./verifier').check(reply, { theyWrote: messages[start] ? textOf(messages[start]) : '', toolResults: [...tools, memory.cartNote(who.chatId) || '', require('./verifier').earlier(who.chatId) || ''] });
+    // WHAT THEY ASK NOW, APART FROM THE CHAT BEFORE IT (founder, 12 Nov: "check samrat group here customer ask for part
+    // but bot give wrong answer"; live, Samrat Motors 11:42: "16100m76m00" was answered right, the check read the group's
+    // earlier "Disc pad 55R original" as the question and stopped it, and the rewrite answered 55810M55R01 instead).
+    const theyWrote = askedNow(messages[start] ? textOf(messages[start]) : '', who && who.message);
+    const v = await require('./verifier').check(reply, { theyWrote, toolResults: [...tools, memory.cartNote(who.chatId) || '', require('./verifier').earlier(who.chatId) || ''] });
     if (v && !v.ok) return { kind: 'ai_check', log: 'the reply check says: ' + v.problem, lesson: v.problem, fix: `${v.problem} — say only what the tools did and gave` };
   }
   return firstViolation(reply, messages, who.chatId);
@@ -609,6 +629,10 @@ async function checkReply(reply, messages, who) {
 // approval", "under approval", "created", "with a person" or "placed" that is
 // not. A guard like these can only lose a reply, never produce a wrong one.
 function firstViolation(reply, messages, chatId) {
+  // THE SAME MESSAGE AGAIN, WORD FOR WORD (founder, 14 Nov; live, Kalra Motor 16:57: "Send available items" got the list
+  // already posted a minute before, which the group's repeat filter then held back: they got nothing at all).
+  if (alreadyPostedTo(chatId, reply))
+    return { kind: 'repeat', log: 'it is word for word what this chat was sent moments ago', lesson: 'never answer with the message they already have', fix: require('../core/repeatReply').FIX + ' (confirm_order for the parts in stock)' };
   // 25 Sep: "5 x ₹310 = ₹1,550" — a total the prompt forbids, from no tool.
   const invented = inventedMoney(reply, messages, memory.cartNote(chatId));
   if (invented.length)
@@ -828,4 +852,4 @@ function textOf(msg) {
 
 const isGreetingOnly = (text) => GREETING_ONLY.test(String(text || ''));
 
-module.exports = { _secondLookAtSilence: secondLookAtSilence, _statusFromFacts: statusFromFacts, handle, resume, followUp, warmUp, enabled, isGreetingOnly, lastFailure: () => lastFailure, noteFailure, noteSuccess: () => { lastFailure = null; }, modelDown, TOOLS, _toolIndex: toolIndex, _threadOf: threadOf, _freshOnGreeting: freshOnGreeting, _markPaused: markPaused, _sessions: sessions, _build: build, _inventedMoney: inventedMoney, _claimsSentForApproval: claimsSentForApproval, _approvalThisTurn: approvalThisTurn, _inventedIds: inventedIds, _claimsAccountPending: claimsAccountPending, _claimsAccountCreated: claimsAccountCreated, _claimsHandoff: claimsHandoff, _claimsOrderPlaced: claimsOrderPlaced, _orderPlacedInContext: orderPlacedInContext, _firstViolation: firstViolation, _notedNotMissing: notedNotMissing, _checkReply: checkReply, _run: run, REPAIR_MARK, _setAgentForTests: (a) => { agent = a; builtWith = a ? memory.currentCheckpointer() : null; } };
+module.exports = { _secondLookAtSilence: secondLookAtSilence, _statusFromFacts: statusFromFacts, handle, resume, followUp, warmUp, enabled, isGreetingOnly, lastFailure: () => lastFailure, noteFailure, noteSuccess: () => { lastFailure = null; }, modelDown, TOOLS, _toolIndex: toolIndex, _threadOf: threadOf, _freshOnGreeting: freshOnGreeting, _markPaused: markPaused, _sessions: sessions, _build: build, _inventedMoney: inventedMoney, _claimsSentForApproval: claimsSentForApproval, _approvalThisTurn: approvalThisTurn, _inventedIds: inventedIds, _claimsAccountPending: claimsAccountPending, _claimsAccountCreated: claimsAccountCreated, _claimsHandoff: claimsHandoff, _claimsOrderPlaced: claimsOrderPlaced, _orderPlacedInContext: orderPlacedInContext, _firstViolation: firstViolation, _notedNotMissing: notedNotMissing, _checkReply: checkReply, _askedNow: askedNow, _run: run, REPAIR_MARK, _setAgentForTests: (a) => { agent = a; builtWith = a ? memory.currentCheckpointer() : null; } };

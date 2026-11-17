@@ -465,10 +465,12 @@ async function api(method, urlPath, body, retry = true, as = 'sales', timeoutMs 
   // (default 4); the rest wait their turn in arrival order, and a call's own
   // timeout only starts once it goes.
   const limiter = require('../core/limiter');
+  // Read here: a call that waits its turn is started from another call's finish.
+  const wait = timeoutMs || require('../core/patience').timeoutMs();
   const queued = limiter.stats('portal-pricing').waiting;
   if (queued && queued % 10 === 0) store.log('portal', `pricing: ${queued} call(s) waiting their turn`);
   const p = limiter
-    .run('portal-pricing', PRICING_MAX, () => apiCall(method, urlPath, body, retry, as, timeoutMs))
+    .run('portal-pricing', PRICING_MAX, () => apiCall(method, urlPath, body, retry, as, wait))
     .finally(() => priceInFlight.delete(ck));
   priceInFlight.set(ck, p);
   return structuredClone(await p);
@@ -874,6 +876,85 @@ function invalidPartsFrom(err) {
   if (!err || err.code !== 'INVALID_PART_NO') return [];
   const details = (err.body && err.body.details) || [];
   return details.map((d) => String(d.part_no || '')).filter(Boolean);
+}
+
+// THE BRAKE ON THE STOCK CHECKS (founder, 14 Nov: the portal team saw "more than 50 concurrent analysis requests
+// from the same integration host"; live, 14 Nov: 1,266 analyze calls, 1,093 failed — 502 "portal down", 500, 819
+// past 20 s — and each failure was asked again another way). Only for POST /PUSH_ORDER/analyze and
+// /PUSH_ORDER/commercial-analyze:
+//   - A failure is the portal being down: HTTP 502 only (founder, 14 Nov). A 500, a 429 or a slow answer is retried as
+//     before and does not count; an answer — in stock or not, a part number refused (400) — clears the count.
+//   - After 5 failures in a row the checks pause, stepping up while the portal keeps failing ("add brake gradually
+//     like for 2 min then 5 then 10 min and after that hit in every 10 min"): 2 minutes; then one try, and if it
+//     fails 5 minutes; then 10; then every 10 minutes. The first answer ends it all.
+//   - While paused, nothing goes to the portal: the line reads "checking", as it does when the portal fails.
+//   - At most 2 of these checks run at once, always.
+const BRAKE_AFTER = 5;
+const BRAKE_STEPS_MS = [2, 5, 10].map((m) => m * 60 * 1000);
+const brake = { fails: 0, step: -1, until: 0 };
+const ANALYZE_AT_ONCE = 2;
+let analyzeRunning = 0;
+let analyzeApi = (urlPath, body) => api('POST', urlPath, body); // tests hand in their own
+const analyzeWaiting = [];
+function portalFault(e) {
+  if (!e) return false;
+  if (e.code === 'INVALID_PART_NO') return false;
+  // ONLY "PORTAL DOWN" (founder, 14 Nov: "for this error internal error (500), too busy (429) bot don't add brake for
+  // this error bot retry likw before. only add brake on error 502"). A 500, a 429 or a slow answer is retried as before.
+  return /HTTP 502|portal down/i.test(String(e.message || e));
+}
+function brakeOn(now = Date.now()) {
+  return now < brake.until;
+}
+function brakeAnswer() {
+  if (brake.step >= 0 || brake.fails) store.log('portal', `stock checks: the portal answered — ${brake.step >= 0 ? 'brake off' : 'failure count cleared'}`);
+  brake.fails = 0;
+  brake.step = -1;
+  brake.until = 0;
+}
+function brakeFault(e, now = Date.now()) {
+  if (brake.step >= 0) {
+    // A try after a pause failed: the next, longer pause (10 minutes from then on).
+    brake.step = Math.min(brake.step + 1, BRAKE_STEPS_MS.length - 1);
+  } else {
+    brake.fails += 1;
+    if (brake.fails < BRAKE_AFTER) return;
+    brake.step = 0;
+  }
+  brake.until = now + BRAKE_STEPS_MS[brake.step];
+  brake.fails = 0;
+  store.log('portal', `⏸ stock checks (analyze) paused ${BRAKE_STEPS_MS[brake.step] / 60000} min — the portal is failing: ${String((e && e.message) || e).slice(0, 90)}`);
+}
+// One analyze / commercial-analyze call, through the brake and the 2-at-a-time gate.
+async function analyzeCall(urlPath, body) {
+  if (brakeOn()) {
+    const e = new Error(`stock checks paused until ${new Date(brake.until).toISOString().slice(11, 19)} UTC — the portal failed ${BRAKE_AFTER} times in a row`);
+    e.paused = true;
+    throw e;
+  }
+  while (analyzeRunning >= ANALYZE_AT_ONCE) await new Promise((r) => analyzeWaiting.push(r));
+  analyzeRunning++;
+  try {
+    // Paused while it waited its turn: not sent.
+    if (brakeOn()) {
+      const e = new Error('stock checks paused — the portal is failing');
+      e.paused = true;
+      throw e;
+    }
+    const data = await analyzeApi(urlPath, body);
+    brakeAnswer();
+    return data;
+  } catch (e) {
+    if (e && e.paused) throw e;
+    // A failure counts; any other answer — a refused part, a 4xx — is the portal answering.
+    if (portalFault(e)) brakeFault(e);
+    else brakeAnswer();
+    throw e;
+  } finally {
+    analyzeRunning--;
+    const next = analyzeWaiting.shift();
+    if (next) next();
+  }
 }
 
 // THE CUSTOMER'S DISCOUNT, on the price. commercial-analyze answers at MRP
@@ -1512,6 +1593,9 @@ module.exports = {
     return l ? { username: l.username, userId: l.userId || null } : null;
   },
   _punchIdentity: (order) => punchIdentity(order),
+  _brake: brake,
+  _analyzeCall: (urlPath, body) => analyzeCall(urlPath, body),
+  _setAnalyzeApi: (fn) => { analyzeApi = fn || ((urlPath, body) => api('POST', urlPath, body)); },
   setMockStock,
   setMockCustomers,
   setMockPdc,
@@ -1533,6 +1617,11 @@ module.exports = {
   _toHomeBranch: toHomeBranch,
   // The portal's valid sales-agent logins as last read (null before the
   // first read, which this starts) — to warn about a mistyped username.
+  // The portal's users ({ id, username, type, phone, active }); `fresh` reads them again now (the agents' Sync button).
+  portalUsers: async ({ fresh = false } = {}) => {
+    if (fresh && !portalUsers.loading) portalUsers.at = 0;
+    return allUsers();
+  },
   salesAgentLogins: () => {
     if (!repOptions.list && !isMock()) salesAgentOptions().catch(() => {});
     return repOptions.list;
@@ -2073,7 +2162,9 @@ module.exports = {
     }
     if (!row) return null;
     const s = String(row.status || row.approval_status || '').toUpperCase();
-    return { status: /APPROV/.test(s) ? 'APPROVED' : /REJECT|DECLIN/.test(s) ? 'REJECTED' : 'PENDING', why: row.rejection_reason || row.remarks_by_approver || row.reject_reason || null, raw: row };
+    // CANCELLED is its own answer (founder, 12 Nov; live, REQ-20261112-FB1DAF: the portal closed a false loss itself,
+    // "System-cancelled: false loss approval …", and made the order; read as "pending" it would have waited forever).
+    return { status: /CANCEL|WITHDRAW|VOID/.test(s) ? 'CANCELLED' : /APPROV/.test(s) ? 'APPROVED' : /REJECT|DECLIN/.test(s) ? 'REJECTED' : 'PENDING', why: row.rejection_reason || row.remarks_by_approver || row.reject_reason || (/CANCEL/.test(s) ? row.remarks : null) || null, raw: row };
   },
 
   // The loss request the bot raised for an order, found by the order id in its
@@ -2398,15 +2489,25 @@ module.exports = {
     return api('GET', host + '/api/orders/track/' + id);
   },
 
+  // EVERY DISPATCH IN ONE CALL (founder, 17 Nov: "if we call api in every 15 min and get all the order status"): the
+  // warehouse's full list — status, dispatched_at, delivered_at, transporter, vehicle, invoice_no, POD — read once and
+  // kept two minutes, for the order updates, the dispatch row of one order and the signed bill alike.
+  async dispatchList({ maxAgeMs = 2 * 60 * 1000 } = {}) {
+    if (isMock()) return mockLookups.dispatches || [];
+    if (!podDispatches.rows || Date.now() - podDispatches.at > maxAgeMs) {
+      const rows = await api('GET', '/warehouse/dispatches');
+      podDispatches.rows = Array.isArray(rows) ? rows : (rows && (rows.data || rows.items)) || [];
+      podDispatches.at = Date.now();
+    }
+    return podDispatches.rows;
+  },
+
   // The dispatch row for an order: transporter, dispatched_at, invoice_no, POD.
   async dispatchFor(orderId, sellerId) {
     const id = String(orderId == null ? '' : orderId).replace(/[^0-9]/g, '');
     if (!id) return null;
-    const rows = isMock()
-      ? mockLookups.dispatches || []
-      : await api('GET', '/warehouse/dispatches' + (sellerId ? '?seller_id=' + encodeURIComponent(sellerId) : ''));
-    const list = Array.isArray(rows) ? rows : (rows && (rows.data || rows.items)) || [];
-    return list.filter((d) => String(d.order_id) === id).sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))[0] || null;
+    const list = await module.exports.dispatchList();
+    return list.filter((d) => String(d.order_id) === id && (!sellerId || d.seller_dealer_id == null || String(d.seller_dealer_id) === String(sellerId))).sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))[0] || null;
   },
 
   // THE SIGNED BILL — the receiving copy (founder, 3 Oct: "Signed copy of bill
@@ -2425,12 +2526,8 @@ module.exports = {
     if (isMock()) return (mockLookups.pods || {})[id] || { found: false, status: null };
     // The full dispatch list, kept two minutes: a customer asking for three
     // signed bills is not three reads of 900 rows.
-    if (!podDispatches.rows || Date.now() - podDispatches.at > 2 * 60 * 1000) {
-      const rows = await api('GET', '/warehouse/dispatches');
-      podDispatches.rows = Array.isArray(rows) ? rows : (rows && (rows.data || rows.items)) || [];
-      podDispatches.at = Date.now();
-    }
-    const mine = podDispatches.rows.filter((d) => String(d.order_id) === id || String(d.parent_order_id) === id);
+    const all = await module.exports.dispatchList();
+    const mine = all.filter((d) => String(d.order_id) === id || String(d.parent_order_id) === id);
     const withPod = mine.filter((d) => d.pod_id).sort((a, b) => String(b.pod_uploaded_at || '').localeCompare(String(a.pod_uploaded_at || '')));
     const d = withPod[0];
     if (!d) return { found: false, status: (mine[0] && (mine[0].tracker_status || mine[0].status)) || null };
@@ -2716,7 +2813,7 @@ module.exports = {
     if (branch) body.source_branch_dealer_id = Number(branch);
     body.customer_name = await nameForCheck(ctx);
 
-    const data = await api('POST', '/PUSH_ORDER/commercial-analyze', body);
+    const data = await analyzeCall('/PUSH_ORDER/commercial-analyze', body);
     const rows = Array.isArray(data) ? data : (data && (data.items || data.data || data.results)) || [];
     if (!rows.length) return null;
     await withDiscountRules(rows, accountId, lines);
@@ -2850,7 +2947,7 @@ module.exports = {
     // part numbers the portal refused
     const askFor = async (group) => {
       const batch = group.map((p) => ({ ...p.line, partNo: p.partNo }));
-      const data = await api('POST', dp.analyzePath, buildAnalyzeRequest(batch, ctx, customerName));
+      const data = await analyzeCall(dp.analyzePath, buildAnalyzeRequest(batch, ctx, customerName));
       const resolved = readAnalyzeResponse(data, batch, (ctx && ctx.branchId) || dp.sourceBranchDealerId || null);
       group.forEach((p, k) => {
         out[p.slot] = resolved[k];
@@ -2865,7 +2962,7 @@ module.exports = {
     } catch (e) {
       rejected = invalidPartsFrom(e);
       if (!rejected.length) {
-        store.log('portal', 'analyze failed: ' + String(e.message || e).slice(0, 160));
+        if (!e.paused) store.log('portal', 'analyze failed: ' + String(e.message || e).slice(0, 160));
         // Refused is not down: it will not come right by asking again, and a person must know.
         if (/HTTP 4\d\d/.test(String(e.message || e))) require('../core/convo/live').portalRefused({ error: e, parts: slots.map((p) => p.partNo) });
         return lines.map((l) => failed(l, 'unknown'));
@@ -2901,7 +2998,13 @@ module.exports = {
 
     // 3. Each refused part on its own, walking the spellings. One at a time so
     //    one hopeless part can never drag a fixable one down with it.
+    // The portal stopped answering on an earlier part: the rest are "checking", not tried in more spellings.
+    let portalDown = null;
     for (const p of refused) {
+      if (portalDown) {
+        out[p.slot] = failed(p.line, 'unknown');
+        continue;
+      }
       let done = false;
       // A spelling the portal could not ANSWER (timeout, 5xx) is not one it
       // refused: if any failed that way, the part is "checking", never "not
@@ -2916,8 +3019,12 @@ module.exports = {
           done = true;
           break;
         } catch (e3) {
-          // a refusal: try the next spelling; anything else: the portal failed
-          if (!invalidPartsFrom(e3).length) broke = e3;
+          // a refusal: try the next spelling; anything else: the portal failed — no more spellings, no more parts
+          if (!invalidPartsFrom(e3).length) {
+            broke = e3;
+            portalDown = e3;
+            break;
+          }
         }
       }
       if (!done && broke) {

@@ -62,6 +62,7 @@
     "test:card-form": "node scripts/test-card-form.js",
     "test:customer-twins": "node scripts/test-customer-twins.js",
     "test:adv-decision": "node scripts/test-adv-decision.js",
+    "test:cn-group": "node scripts/test-cn-group.js",
     "test:loss-first": "node scripts/test-loss-first.js",
     "test:group-bugs": "node scripts/test-group-bugs.js",
     "test:cart-nudge": "node scripts/test-cart-nudge.js",
@@ -77,7 +78,21 @@
     "test:formphoto": "node scripts/test-form-photo.js",
     "test:pymirror": "node scripts/test-pymirror.js",
     "deploy:ec2": "bash scripts/deploy-ec2.sh",
-    "rollback:ec2": "bash scripts/rollback-ec2.sh"
+    "rollback:ec2": "bash scripts/rollback-ec2.sh",
+    "test:list-portal-wait": "node scripts/test-list-portal-wait.js",
+    "test:list-overdue-team": "node scripts/test-list-overdue-team.js",
+    "test:pay-apart": "node scripts/test-pay-apart.js",
+    "test:approver-hii": "node scripts/test-approver-hii.js",
+    "test:existing-account-note": "node scripts/test-existing-account-note.js",
+    "test:nudge-fresh": "node scripts/test-nudge-fresh.js",
+    "test:asked-now": "node scripts/test-asked-now.js",
+    "test:asked-brand": "node scripts/test-asked-brand.js",
+    "test:loss-cancelled": "node scripts/test-loss-cancelled.js",
+    "test:confirm-patience": "node scripts/test-confirm-patience.js",
+    "test:team-quiet": "node scripts/test-team-quiet.js",
+    "test:group-memory": "node scripts/test-group-memory.js",
+    "test:taught-gone": "node scripts/test-taught-gone.js",
+    "test:send-available": "node scripts/test-send-available.js"
   },
   "dependencies": {
     "@langchain/core": "^1.2.12",
@@ -94,8 +109,12 @@
     "pdfkit": "^0.15.2",
     "pg": "^8.23.0",
     "qrcode": "^1.5.4",
+    "swagger-ui-express": "^5.0.1",
     "tesseract.js": "^6.0.1",
     "whatsapp-web.js": "^1.34.7",
     "xlsx": "^0.18.5"
+  },
+  "scarfSettings": {
+    "enabled": false
   }
 }

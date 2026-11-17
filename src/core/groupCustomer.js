@@ -99,11 +99,19 @@ async function forBot(text, lastBot, recent = '') {
   const said = String(text || '').trim();
   if (!said) return false;
   if (addressedToBot(said)) return true;
+  // A TAG IS FOR THE ONE TAGGED (founder, 11 Nov; live, Car Shoppe: Ronak's "Sir advance order punch krna hai en parts
+  // ka @…" was answered by the bot), whatever the words ask for.
+  if (tagsSomeoneElse(said)) return false;
   const ai = require('./ai');
   if (ai.modelAvailable() || ai._stubbed()) {
     try {
       const r = await ai._model(
-        'A WhatsApp group has a car-parts shop\'s customer, the shop\'s staff and the shop\'s ordering bot in it. A STAFF member wrote the message below. Return ONLY JSON {"forBot": true|false}. forBot is true when it is work for the ordering bot: part numbers or parts with quantities, add/remove/change in the cart, show the cart, place/punch an order or an advance order, check stock/price/discount, ledger/invoice/order status, or an answer (haan/nahi/a choice/a number) to the question the bot just asked. forBot is false when the staff member is talking to the customer or to colleagues ("ok sir", "kal tak aa jayega", "payment kar dijiye", "main dekh leta hoon") — including a short status or reply to what a PERSON just asked in the group ("in process", "done", "ho gaya", "bhej diya", "check karta hoon"): read groupSoFar to see whom it answers.',
+        'A WhatsApp group has a car-parts shop\'s customer, the shop\'s staff and the shop\'s ordering bot in it. A STAFF member wrote the message below. Return ONLY JSON {"forBot": true|false}. forBot is true when it is work for the ordering bot: part numbers or parts with quantities, add/remove/change in the cart, show the cart, place/punch an order or an advance order, check stock/price/discount, ledger/invoice/order status, or an answer (haan/nahi/a choice/a number) to the question the bot just asked. forBot is false when the staff member is talking to the customer or to colleagues ("ok sir", "kal tak aa jayega", "payment kar dijiye", "main dekh leta hoon") — including a short status or reply to what a PERSON just asked in the group ("in process", "done", "ho gaya", "bhej diya", "check karta hoon"): read groupSoFar to see whom it answers. ' +
+          // STAFF TELLING THE CUSTOMER OR A COLLEAGUE (founder, 13 Nov: "if ronak (sales team) talk why bot also talk?"; live,
+          // Bansal Auto Parts: Ronak's "45201M55R00 - 1 pcs, 45202M55R00 - 1 pcs, avl sir" — telling the customer those two
+          // are available — was taken as an order; Sales Order: Ronak's "customer name ?" to Jagdish, and Jagdish's "Ha" to
+          // Ronak's "punch kr du?", were answered by the bot).
+          'Part numbers alone do not make it the bot\'s: when staff TELL the customer something about parts — what is available or not ("avl sir", "not avl", "stock hai"), a price, a rate, an ETA, or a list copied back to them — it is for the customer: false. It is the bot\'s only when staff ask the bot to act on the parts (add, check, show, order, punch, draft) or plainly hand the bot a fresh list to work on. A question one staff member asks another ("customer name?", "kis ka hai?", "punch kar du?") is false, and so is the short answer to it ("ha", "haan", "ok", "nahi") when the last question in groupSoFar was a person\'s, not the bot\'s: a yes/no is the bot\'s only when the BOT asked the last question.',
         JSON.stringify({ staffMessage: said.slice(0, 500), botLastSaid: String(lastBot || '').slice(0, 400), groupSoFar: String(recent || '').slice(-1500) }),
         { timeoutMs: 8000 },
       );
@@ -119,11 +127,29 @@ async function forBot(text, lastBot, recent = '') {
 // group with no customer in it (our staff's groups, a vendor's), the bot
 // speaks only when someone calls it: "bot", "@bot", or an @ of the bot's own
 // WhatsApp ids (WHAPI_SELF_IDS, comma-separated digits).
+// The bot's own number counts as one (a customer's "AVAILABILITY PLEASE @919217030421").
+function selfIds() {
+  const ids = String(process.env.WHAPI_SELF_IDS || '').split(',').map((x) => x.replace(/\D/g, '')).filter(Boolean);
+  let own = '';
+  try {
+    own = String(require('../integrations/whapi')._settings().self || '').replace(/\D/g, '');
+  } catch (_) {
+    /* the default below */
+  }
+  return [...new Set([...ids, own || '919217030421'])];
+}
 function addressedToBot(text) {
   const s = String(text || '');
   if (/(^|[^a-z])(@?bot|@?cartrends\s*bot)([^a-z]|$)/i.test(s)) return true;
-  const self = String(process.env.WHAPI_SELF_IDS || '').split(',').map((x) => x.replace(/\D/g, '')).filter(Boolean);
-  return self.some((id) => s.includes('@' + id));
+  return selfIds().some((id) => s.includes('@' + id));
+}
+
+// @-TAGS SOMEONE, AND NOT THE BOT: the message is for that person.
+function tagsSomeoneElse(text) {
+  const s = String(text || '');
+  const tags = s.match(/@\d{6,}/g) || [];
+  if (!tags.length || addressedToBot(s)) return false;
+  return true;
 }
 
 // IS THIS CUSTOMER MESSAGE FOR THE BOT? (founder, 29 Oct, group review fix 2:
@@ -172,4 +198,4 @@ function notePhone(chatId, phone) {
   return true;
 }
 
-module.exports = { isAgentNumber, isStaffNumber, isInternal, dropStaffLinks, get, set, groupFor, forBot, notePhone, addressedToBot, customerForBot };
+module.exports = { isAgentNumber, isStaffNumber, isInternal, dropStaffLinks, get, set, groupFor, forBot, notePhone, addressedToBot, tagsSomeoneElse, customerForBot };

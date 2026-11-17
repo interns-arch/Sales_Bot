@@ -104,16 +104,43 @@ function get(chatId) {
   }
   return h || null;
 }
+// A PHOTO ALREADY ASKED ABOUT KEEPS ITS OWN QUESTION (founder, 11 Nov; live, Sales Experts, 10 Nov: Amit's two Usman
+// Automobile photos, one already asked "kya ye Usman Automobile ka hai?", were carried under his later Sapna photo,
+// and one "haa" for Sapna sent all three as Sapna Motors). Only photos still waiting for words go together with the
+// next; one that was asked about is set aside under a key of its own, and answered on its own.
+const parkedOf = (key) => [...held.entries()].filter(([k]) => k.startsWith(key + '#')).sort((a, b) => (a[1].at || 0) - (b[1].at || 0));
 function hold(chatId, rec) {
   const was = get(chatId);
-  held.set(chatId, { askedAt: Date.now(), ...rec, earlier: was ? [...(was.earlier || []), was] : [], at: Date.now() });
+  let earlier = [];
+  if (was && Array.isArray(was.options)) held.set(chatId + '#' + (was.photoId || was.at || Date.now()), was);
+  else if (was) earlier = [...(was.earlier || []), was];
+  held.set(chatId, { askedAt: Date.now(), ...rec, earlier, at: Date.now() });
   persist();
   return held.get(chatId);
 }
+// Answered and gone: the sender's next photo set aside comes back as theirs, so their next answer is about it.
 const drop = (chatId) => {
   const gone = held.delete(chatId);
+  if (!String(chatId).includes('#')) {
+    const next = parkedOf(chatId).pop();
+    if (next) {
+      held.delete(next[0]);
+      held.set(chatId, next[1]);
+    }
+  }
   persist();
   return gone;
+};
+// A SWIPE SAYS WHICH PHOTO, whoever sent it, the sender's own older one too.
+function swipedTo({ chatId, contextId = null }) {
+  if (!contextId) return null;
+  const hit = askedIn(chatId).find(({ h }) => h.photoId === String(contextId) || (h.ourIds || []).includes(String(contextId)));
+  return hit ? { ...hit, swipe: true } : null;
+}
+// How many questions this sender has open in this chat.
+const openOf = (chatId, from) => {
+  const me = String(from || '').replace(/\D/g, '').slice(-10);
+  return askedIn(chatId).filter(({ h }) => String(h.from || '').replace(/\D/g, '').slice(-10) === me).length;
 };
 
 // Is this message the agent's answer about the held photo? A swipe-reply to
@@ -125,7 +152,11 @@ function isAnswer(h, m, ourIds = []) {
   if (!text) return false;
   if (m.contextId && (m.contextId === h.photoId || ourIds.includes(m.contextId))) return true;
   const same = String(m.from || '').replace(/\D/g, '').slice(-10) === String(h.from || '').replace(/\D/g, '').slice(-10);
-  return same && Date.now() - (h.askedAt || h.at) < ANSWER_MS;
+  if (same && Date.now() - (h.askedAt || h.at) < ANSWER_MS) return true;
+  // THEIR OWN LATE "HAAN" (live, 10 Nov: Amit's "Haan" 31 minutes after "kya ye Sapna Motors ka hai?" was not read):
+  // a haan, nahi or number from the sender, when this is the only question of theirs open.
+  const short = text.split(/\s+/).length <= 3 && (YES.test(text) || NO.test(text) || /^\d{1,2}$/.test(text));
+  return same && short && Array.isArray(h.options) && openOf(m.chatId, m.from) <= 1;
 }
 
 // THE CUSTOMER THEIR WORDS NAME, AMONG THOSE MAPPED TO THIS AGENT on the portal. Only
@@ -156,8 +187,26 @@ function matchForAgent(words, phone, staffName) {
   const part = big.length ? mine.filter((x) => !whole.includes(x) && big.every((w) => inName(x, w))) : [];
   if (whole.length === 1 && !part.length) return { exact: whole[0], options: [] };
   let options = [...whole, ...part];
-  // Not all their words fit anyone: those with their first word in the name are related.
-  if (!options.length && big[0] && big[0].length >= 4) options = mine.filter((x) => inName(x, big[0]));
+  // Not all their words fit anyone: those with their first word in the name are related, THE CLOSEST FIRST (founder,
+  // 16 Nov: "this customer assign to nirmal then why bot not found the customer?"; live, Jaipur group: Nirmal's
+  // "Auto pluse and hardware" for his #1830 Auto Pulse Upgrade And Repair got the first five of his "Auto …"
+  // customers by account number, and #1830 was the eleventh). Each is counted by how many of their words are in
+  // the name, a slip of spelling too ("pluse" is pulse); two that fit beat one that shares only the first word.
+  if (!options.length && big[0]) {
+    const hits = (x) => {
+      const n = wordsOf(x.name);
+      return big.filter((w) => n.some((m) => m.startsWith(w) || nearWord(m, w))).length;
+    };
+    const share = (x) => {
+      const n = wordsOf(x.name);
+      return n.length ? n.filter((m) => big.some((w) => m.startsWith(w) || nearWord(m, w))).length / n.length : 0;
+    };
+    options = mine
+      .map((x) => ({ x, hit: hits(x), share: share(x) }))
+      .filter(({ x, hit }) => hit >= 2 || (big[0].length >= 4 && inName(x, big[0])))
+      .sort((a, b) => b.hit - a.hit || b.share - a.share)
+      .map(({ x }) => x);
+  }
   return { exact: null, options: options.slice(0, 5) };
 }
 // CLOSE NAMES, when nothing fits as written (live, 2 Nov: "R.S.M Battery & Inverter ( Paschim
@@ -166,9 +215,15 @@ function matchForAgent(words, phone, staffName) {
 // name. These are only offered: the agent chooses. -> at most 5 of rows.
 function editDistance(a, b) {
   let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  let prev = row;
   for (let i = 1; i <= a.length; i++) {
     const next = [i];
-    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    for (let j = 1; j <= b.length; j++) {
+      next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      // Two letters swapped is one slip ("pluse" for pulse), not two.
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) next[j] = Math.min(next[j], prev[j - 2] + 1);
+    }
+    prev = row;
     row = next;
   }
   return row[b.length];
@@ -260,23 +315,41 @@ function photoLine(ocr) {
 // A SHORT REPLY TO "WHICH CUSTOMER?": A NAME, OR ASKING BACK? (founder, 3 Nov, Future Force:
 // Nirmal's "Q" means "kyu", and it was searched as a name: "here Q means why so bot
 // understand this".) Read by the model, with what the words were taught to mean (core/learning).
-// -> 'customer' | 'asking' | 'other'. No model: only what is long enough to be a name.
-async function readAnswer(text, h) {
+// -> 'customer' | 'asking' | 'self' | 'other'. No model: only what is long enough to be a name.
+// THEIR OWN NAME IS NO CUSTOMER (founder, 13 Nov, "Fix all"; live, Future Force, PAY-MWR8: asked "kya ye Nitya
+// Automobile ka hai?", Nirmal wrote "Nirmal / Agent" — himself — and the payment went to an account named Nirmal).
+// Read whatever its length, with the agent's own name and what was asked: an order or other talk is 'other'.
+async function readAnswer(text, h, { agentName = null } = {}) {
   const said = String(text || '').trim();
   const fallback = said.replace(/\s/g, '').length < 3 ? 'other' : 'customer';
   const ai = require('./ai');
   if (!ai.modelAvailable() && !ai._stubbed()) return fallback;
   try {
     const r = await ai._model(
-      'A car-parts shop\'s bot asked a sales agent in a WhatsApp group which customer a payment belongs to. The agent replied. Return ONLY JSON {"kind":"customer"|"asking"|"other"}. customer: the reply names a customer or gives their number. asking: the agent is asking back, why they are being asked or what this is ("kyu", "why", "?"). other: anything else, such as talk to someone else. Agents write Hinglish and short forms; "learned" says what some of their words mean.',
-      JSON.stringify({ reply: said.slice(0, 200), learned: require('./learning').wordsIn(said), botAsked: confirmText(h && h.ocr, (h && h.options) || []).slice(0, 300) }),
+      'A car-parts shop\'s bot asked a sales agent in a WhatsApp group which customer a payment belongs to. The agent replied. Return ONLY JSON {"kind":"customer"|"asking"|"self"|"other"}. customer: the reply tells which customer THIS PAYMENT is for — a yes/no to the name asked, a number from the list, or a customer\'s name or phone. asking: the agent is asking back, why they are being asked or what this is ("kyu", "why", "?"). self: the reply is the agent\'s own name or role (e.g. "<their name> agent", "main hoon", "agent") — that is who sent it, not the customer. other: anything else — an order or a parts list, a remark about another customer\'s order, talk to someone else. When unsure between customer and other, say other. Agents write Hinglish and short forms; "learned" says what some of their words mean.',
+      JSON.stringify({ reply: said.slice(0, 400), agentName: agentName || null, learned: require('./learning').wordsIn(said), botAsked: confirmText(h && h.ocr, (h && h.options) || []).slice(0, 300) }),
       { timeoutMs: 8000 },
     );
-    if (r && ['customer', 'asking', 'other'].includes(r.kind)) return r.kind;
+    if (r && ['customer', 'asking', 'self', 'other'].includes(r.kind)) return r.kind;
   } catch (_) {
     /* below */
   }
   return fallback;
+}
+
+// THE SAME CHEQUE OR UPI REF TWICE (founder, 13 Nov; live, Sales Order: Roshan's cheque 35055741 for Rs 6,00,000 was
+// photographed twice in one batch and went to accounts twice, PAY-A4P0 and PAY-QJSP). The photo bytes differ, the
+// payment does not: the same number and amount within 30 days, not rejected, is the payment already sent.
+function sentBefore(ocr) {
+  if (!ocr || !ocr.number || ocr.amount == null || ocr.kind === 'cash') return null;
+  const norm = (x) => String(x).replace(/\s+/g, '').toLowerCase();
+  for (const r of require('./payments').requests.values()) {
+    const o = r && r.ocr;
+    if (!o || !o.number || norm(o.number) !== norm(ocr.number) || Number(o.amount) !== Number(ocr.amount)) continue;
+    if (r.decided && !r.decided.yes) continue;
+    return r;
+  }
+  return null;
 }
 
 // Why they were asked, and the question again.
@@ -299,4 +372,4 @@ const sentText = (customer, info, ocr, reqId) =>
     .join('\n');
 const receivedText = () => '✅ Payment ka screenshot mil gaya. Accounts team check karke confirm kar degi — shukriya!';
 
-module.exports = { readAnswer, whyText, sameName, isYesReaction, closeNames, searchWord, mentionsCash, readCashNote, loadSaved, askedIn, allAsked, askedFor, pickOption, questionFor, askText, persist, keyOf, matchForAgent, confirmText, timing, customerOfAgent, get, hold, drop, firstTime, forget, isAnswer, askText, sentText, receivedText, photoLine, YES, NO, CANCEL, ANSWER_MS };
+module.exports = { sentBefore, readAnswer, whyText, sameName, isYesReaction, closeNames, searchWord, mentionsCash, readCashNote, loadSaved, askedIn, allAsked, askedFor, swipedTo, openOf, pickOption, questionFor, askText, persist, keyOf, matchForAgent, confirmText, timing, customerOfAgent, get, hold, drop, firstTime, forget, isAnswer, askText, sentText, receivedText, photoLine, YES, NO, CANCEL, ANSWER_MS };

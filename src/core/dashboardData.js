@@ -128,8 +128,45 @@ function discounts(events) {
   return out.sort((a, b) => String(b.requestedAt).localeCompare(String(a.requestedAt)));
 }
 
+// WHO SENT IT, FROM WHERE, AND WHAT THE PHOTO SAYS (founder, 14 Nov: "dashboard already has payment tab update all
+// the info about the payment"). From the payment register (core/paymentRegister: every payment since 14 Nov, with
+// its photos), else the request still held (core/payments, 30 days), else nothing.
+function paymentFacts(id, regById) {
+  const lines = regById.get(id) || [];
+  const last = lines[lines.length - 1] || null;
+  let req = null;
+  try {
+    req = require('./payments').find(id);
+  } catch (_) {
+    req = null;
+  }
+  const o = (last && last.number != null ? last : null) || (req && req.ocr) || (last || {});
+  const chat = (last && last.where && last.where.chatId) || (req && req.chatId) || '';
+  const inGroup = last ? last.where && last.where.type === 'group' : /@whapi|@g\.us|@sensibot/.test(chat);
+  return {
+    sentBy: last && last.sentBy ? last.sentBy.name || nameFor(last.sentBy.phone) : req && req.phone ? nameFor(req.phone) : null,
+    sentByPhone: last && last.sentBy ? last.sentBy.phone || null : (req && req.phone) || null,
+    sentByRole: last && last.sentBy ? last.sentBy.role || null : req ? (req.byAgent ? 'staff' : 'customer') : null,
+    from: last && last.where ? last.where.name || null : chat ? (inGroup ? 'a WhatsApp group' : 'direct chat with the bot') : null,
+    fromType: chat || last ? (inGroup ? 'group' : 'direct') : null,
+    fromChat: chat || null,
+    payKind: o.kind || (req && req.cash ? 'cash' : null),
+    paidAmount: o.amount != null ? Number(o.amount) : null,
+    txnNo: o.number || null,
+    bank: o.bank || null,
+    photoDate: o.date || null,
+    wrote: (last && last.wrote) || (req && req.claim) || null,
+    photos: lines.flatMap((l) => l.photos || []),
+  };
+}
+
 function payments(events) {
   const out = [];
+  const regById = new Map();
+  for (const l of require('./paymentRegister').all()) {
+    if (!regById.has(l.id)) regById.set(l.id, []);
+    regById.get(l.id).push(l);
+  }
   for (const [, list] of grouped(events.filter((e) => e.kind === 'payment'))) {
     const req = list.find((e) => e.event === 'requested') || {};
     const claim = list.find((e) => e.event === 'claimed');
@@ -140,6 +177,7 @@ function payments(events) {
     const decided = [...list].reverse().find((e) => e.event === 'approved' || e.event === 'rejected');
     const read = [...list].reverse().find((e) => e.ocrAmount != null);
     out.push({
+      ...paymentFacts(list[0].id, regById),
       photoAmount: read ? read.ocrAmount : null,
       decision: decided ? decided.event : null,
       decidedBy: decided ? decided.by || null : null,
@@ -385,7 +423,23 @@ function cashCollected(events) {
     .sort((a, b) => String(b.at).localeCompare(String(a.at)));
 }
 
-function advanceOrders(events) {
+// WHO PUNCHED IT (founder, 16 Nov: "in advance order dashboard tab offered by it show customer name but i want
+// sales agent who punch the advance order"): the order's own placed-by, as on the Orders tab — the agent whose chat
+// or portal login it came from, or "customer" for their own chat. "Offered by" was the first step's name, and with no
+// "offered" step logged that was the customer's "booked".
+function advanceOrders(events, archived = []) {
+  const logByOrder = grouped(events.filter((e) => e.kind === 'order'));
+  const live = store.orders() || [];
+  const ids = new Set(live.map((o) => o.id));
+  const byId = new Map([...live, ...(archived || []).filter((a) => !ids.has(a.id))].map((o) => [o.id, o]));
+  const punchedBy = (id) => {
+    const o = byId.get(id);
+    const log = logByOrder.get('order:' + id);
+    if (o) return placedByOf(o, log);
+    // An order gone from memory and the archive: who asked for it, as its log says.
+    const req = (log || []).find((e) => e.event === 'requested');
+    return req && req.by ? placedByOf({}, log) : null;
+  };
   const out = [];
   for (const [, list] of grouped(events.filter((e) => e.kind === 'advance'))) {
     const offered = list.find((e) => e.event === 'offered') || {};
@@ -447,7 +501,8 @@ function advanceOrders(events) {
       decidedAt: end ? end.at : null,
       status,
       customer: last.customer || offered.customer || null,
-      offeredBy: first.by || null,
+      // Else the agent the first step names (an offer, or asking purchase), never the customer's own name.
+      offeredBy: punchedBy(list[0].id) || (['offered', 'asked purchase'].includes(first.event) && first.by && first.by !== (last.customer || first.customer) ? first.by + ' (agent)' : null),
       offer: first.detail || null,
       result: lossState === 'booked' && advOrder ? `booked as order ${advOrder.soNumber || (advOrder.lossPortal && advOrder.lossPortal.lossOrder) || ''} after loss approval`.replace(/\s+/g, ' ') : end ? end.detail || null : answered ? answered.detail || null : null,
     });
@@ -724,7 +779,8 @@ async function portalOrders(list) {
   await eachLimited(withSo, 4, async (o) => {
     const id = String(o.portalOrder).split(/\s*\/\s*/)[0].trim();
     if (!/^\d+$/.test(id)) return;
-    const raw = await cached('order:' + id, () => portal.order(Number(id)));
+    // The shared reading (core/portalOrderCache): a delivered or cancelled order once a day, an open one every 15 minutes.
+    const raw = await require('./portalOrderCache').read(id, { order: o.order || null }).catch(() => null);
     const p = (raw && raw.data) || raw || {};
     const lines = p.lines || p.order_lines || [];
     const disc = lines.map((l) => Number(l.item_discount_per) || 0);
@@ -844,6 +900,17 @@ async function portalDiscounts(list) {
   list.sort((a, b) => String(b.requestedAt || '').localeCompare(String(a.requestedAt || '')));
 }
 
+const accounts = new Map(); // ten digits -> { at, rows }
+async function accountOf(ten, find) {
+  const hit = accounts.get(ten);
+  const age = hit && hit.rows && hit.rows.length ? 24 * 60 * 60 * 1000 : 30 * 60 * 1000;
+  if (hit && Date.now() - hit.at < age) return hit.rows;
+  const rows = await find();
+  accounts.set(ten, { at: Date.now(), rows: rows || [] });
+  if (accounts.size > 3000) accounts.delete(accounts.keys().next().value);
+  return rows;
+}
+
 // CUSTOMERS: is the account on the portal - found by its mobile number - and
 // under which account id and dealer. For the 80 most recent requests.
 async function portalCustomers(list) {
@@ -852,7 +919,9 @@ async function portalCustomers(list) {
   await eachLimited(recent, 4, async (c) => {
     const ten = String(c.phone).replace(/\D/g, '').slice(-10);
     if (ten.length !== 10) return;
-    const rows = await cached('acct:' + ten, () => so.findByKey({ phone: '91' + ten }));
+    // FOUND ONCE, KNOWN FOR A DAY (founder, 14 Nov; 2 portal calls per customer every 5 minutes while the dashboard was
+    // open): an account on the portal does not move; one not found yet is looked for again every 30 minutes.
+    const rows = await accountOf(ten, () => so.findByKey({ phone: '91' + ten }));
     const r = (rows || [])[0] || null;
     c.portal = r ? { account: r.id, name: r.name || null, gst: r.gst_no || null, dealer: r.home_branch_dealer_id || null, accounts: rows.length } : { account: null };
     c.portalStatus = r ? 'on portal' : c.status === 'created' ? 'NOT found on portal' : 'not on portal yet';
@@ -884,15 +953,35 @@ async function buildLive() {
   const archived = await require('./orderArchive').list().catch(() => []);
   const out = build(archived);
   out.sources = { bot: 'ok' };
+  // A STEP THAT NEVER ENDS ENDS THE DASHBOARD'S REFRESHES (founder, 14 Nov: "tez expert(vivek) done the customer account
+  // but in dashboard it not show it done? why"; live: the data stayed at 08:51 UTC for over 90 minutes, through a restart
+  // — a build that never finished held the one-build-at-a-time slot, so nothing newer was ever built). Each step has two
+  // minutes; one that has not finished is named in the log and its part shows as not answered, the rest goes on.
+  const STEP_MS = 120 * 1000;
   const step = async (name, fn) => {
+    const t0 = Date.now();
+    let timer = null;
     try {
-      await fn();
+      await Promise.race([fn(), new Promise((_, no) => { timer = setTimeout(() => no(new Error('did not finish in ' + STEP_MS / 1000 + ' s')), STEP_MS); })]);
       out.sources[name] = 'ok';
     } catch (e) {
+      if (/did not finish/.test(String(e && e.message))) store.log('dashboard', `refresh: the ${name} step did not finish in ${STEP_MS / 1000} s — shown without it`);
       out.sources[name] = 'portal did not answer: ' + String((e && e.message) || e).slice(0, 80);
+    } finally {
+      clearTimeout(timer);
+      if (Date.now() - t0 > 30000) store.log('dashboard', `refresh: ${name} took ${Math.round((Date.now() - t0) / 1000)} s`);
     }
   };
   await Promise.all([
+    // An older payment's group, by its name (the register has it from 14 Nov; before that only the chat id).
+    step('payment groups', async () => {
+      const whapi = require('../integrations/whapi');
+      for (const p of out.payments) {
+        if (p.fromType !== 'group' || p.from !== 'a WhatsApp group' || !/^wag-/.test(String(p.fromChat || ''))) continue;
+        const name = await whapi.groupName(whapi.groupOf(p.fromChat)).catch(() => '');
+        if (name) p.from = name;
+      }
+    }),
     step('customers', async () => {
       await enrich(out.customers);
       await portalCustomers(out.customers);
@@ -914,7 +1003,11 @@ let kept = null; // { text, at }
 let building = null;
 function rebuild() {
   if (building) return building;
-  building = buildLive()
+  // The whole build, three minutes at most: a build that never ends must not block every one after it.
+  let timer = null;
+  const limit = new Promise((_, no) => { timer = setTimeout(() => no(new Error('the dashboard build did not finish in 180 s')), 180 * 1000); });
+  building = Promise.race([buildLive(), limit])
+    .finally(() => clearTimeout(timer))
     .then((out) => {
       kept = { text: JSON.stringify(out), at: Date.now() };
       const fs = require('fs');
@@ -951,7 +1044,7 @@ function build(archived = []) {
   const p = payments(events);
   const cn = creditNotes(events);
   const mrp = mrpReports(events);
-  const adv = advanceOrders(events);
+  const adv = advanceOrders(events, archived);
   const ex = expertQuestions(events);
   const rp = reports(events);
   const cq = cheques(events);

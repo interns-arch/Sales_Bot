@@ -1,0 +1,105 @@
+'use strict';
+// THE PUNCH CHECK (founder, 13 Nov: "before any punch, a separate strict check reads the actual reply to the draft. bot
+// understand what agent saying never make mistake again bot should be agentic not work on specific reply"; live, Amit
+// Kumar, Om Automobile: to the draft SO he wrote "Disc setup nhi hai" — the discount is not set up — and the agent read it
+// as a yes and punched order 3773 at full price).
+//
+// Before any order is punched — an agent's (place_order) or a customer's own (confirm_order) — a second model, with no
+// stake in the conversation, reads what the person actually sent in answer to the draft SO, next to that draft, and says
+// whether it is a clear go-ahead to punch THIS order now. It reads meaning, never keywords: "haan", "ok kar do", "👍",
+// "theek hai punch karo" go; a complaint ("disc setup nhi hai"), a question ("rate kam hoga?"), a change ("2 hi karo"),
+// a no, or anything unclear does not. Only "yes" punches. When the check cannot be made (no model, a timeout), nothing is
+// punched: they are asked once more, plainly.
+const ai = require('./ai');
+const store = require('../store');
+
+const SYSTEM = `You guard the moment a sales order is punched (placed and confirmed) on the company's dealer portal. A draft sales order was sent to the person below on WhatsApp with the question "Sahi hai? (haan / nahi)" — is it correct, shall we punch it. Read what they sent back and decide what it MEANS, as a careful human sales coordinator would. They write in Hindi, Hinglish or English, often short, with typos and slang.
+
+Decide one of:
+- "yes": a clear go-ahead to punch exactly this order now (e.g. "haan", "ha ji", "yes", "ok", "theek hai", "kar do", "punch karo", "done", "sahi hai", a positive emoji reaction to the draft question).
+- "no": they say it is not right / do not punch, without naming a change.
+- "cancel": they want to drop this order entirely.
+- "change": they want something in it different first — a part, a quantity, a price, a discount.
+- "question": they ask something that must be answered before they decide.
+- "problem": they point out something wrong or missing (e.g. a discount that is not set up, a wrong rate, a wrong customer) — even without asking for a change outright.
+- "other": anything else, or you are not sure.
+
+When in any doubt, it is NOT "yes". A message that mentions a problem with the rate, the discount, the customer, the stock or the parts is never "yes", even if it also says "ok". A reply about something unrelated to this order is "other".
+
+Answer with JSON only: {"decision": "...", "why": "<one short line in English: what they mean>"}`;
+
+// The draft as the person saw it, for the model to read their reply against.
+function draftText(order, customerName) {
+  const lines = (order.lines || []).map((l) => {
+    const rate = Number(l.rate) || Number(l.price) || 0;
+    const disc = Number(l.discountPercent) || 0;
+    return `- ${l.partNo || l.item} × ${Number(l.qty) || 0}${rate ? ` @ Rs ${rate}` : ''}${disc ? ` (${disc}% discount)` : ' (no discount)'}`;
+  });
+  return `Customer: ${customerName || (order.portalCustomer && order.portalCustomer.name) || 'unknown'}\nDraft SO lines:\n${lines.join('\n')}`;
+}
+
+// What they sent: the words, a reaction, and the message they swiped onto, if any.
+function replyText(message) {
+  if (!message) return '';
+  const bits = [];
+  const quoted = message.quotedText || message.quoted || (message.context && message.context.text) || null;
+  if (quoted && typeof quoted === 'string') bits.push(`(Swiped onto our message: "${quoted.slice(0, 300)}")`);
+  if (message.reaction && message.reaction.emoji) bits.push(`(Reacted ${message.reaction.emoji} to our message)`);
+  const words = String(message.text || message.body || message.caption || '').trim();
+  if (words) bits.push(words.slice(0, 1200));
+  return bits.join('\n');
+}
+
+const seen = new Map(); // one reading per message: the same message is never read twice
+const keyOf = (message, order) => `${order.id}|${(message && (message.id || message.wamid)) || ''}|${replyText(message)}`;
+
+// -> { go: boolean, decision, why }
+async function check({ message, order, customerName, chatId } = {}) {
+  const reply = replyText(message);
+  const tag = `${chatId || '?'} ${order && order.id}`;
+  if (!order) return { go: false, decision: 'other', why: 'no order' };
+  if (!reply) {
+    store.log('punch-check', `${tag}: nothing to read in their message — not punched`);
+    return { go: false, decision: 'other', why: 'no reply text to read' };
+  }
+  const k = keyOf(message, order);
+  if (seen.has(k)) return seen.get(k);
+  let out;
+  if (!ai.modelAvailable() && !ai._stubbed()) {
+    out = { go: false, decision: 'unchecked', why: 'the check could not be made' };
+  } else {
+    try {
+      const r = await ai._model(SYSTEM, `${draftText(order, customerName)}\n\nTheir reply to the draft:\n${reply}`, { feature: 'order punch check', timeoutMs: 15000 });
+      const decision = String((r && r.decision) || 'other').toLowerCase().trim();
+      out = { go: decision === 'yes', decision, why: String((r && r.why) || '').slice(0, 200) };
+    } catch (e) {
+      out = { go: false, decision: 'unchecked', why: 'the check could not be made: ' + String((e && e.message) || e).slice(0, 80) };
+    }
+  }
+  seen.set(k, out);
+  if (seen.size > 500) seen.delete(seen.keys().next().value);
+  store.log('punch-check', `${tag}: "${reply.replace(/\s+/g, ' ').slice(0, 80)}" → ${out.decision}${out.go ? ' — punch' : ' — NOT punched'}${out.why ? ' (' + out.why + ')' : ''}`);
+  return out;
+}
+
+// What the agent is told when it is not a go-ahead: nothing was punched, deal with what they actually said.
+function notGoNote(r, toolName) {
+  const what = {
+    no: `They said the draft is not right: call ${toolName} with answer "no" and ask what to change.`,
+    cancel: `They want to drop the order: call ${toolName} with answer "cancel".`,
+    change: 'They want a change first: make it with the cart tools, then send the new draft (call ' + toolName + ' with no answer).',
+    question: 'They asked something: answer it first, then ask once whether to place the order as it is.',
+    problem: 'They pointed out a problem (for example a discount that is not set up, or a wrong rate): take it seriously — check it, fix what you can with your tools or tell them plainly who will — and only then ask once whether to place the order.',
+    unchecked: 'The go-ahead could not be confirmed just now: ask them once, plainly, whether to place the order as in the draft (haan / nahi).',
+    other: 'Their message is not a clear go-ahead for this order: reply to what they actually said, then ask once whether to place the order as in the draft (haan / nahi).',
+  }[r.decision] || 'Their message is not a clear go-ahead: reply to what they said, then ask once whether to place the order (haan / nahi).';
+  return JSON.stringify({
+    placed: false,
+    notPunched: true,
+    theyMeant: r.decision,
+    why: r.why || null,
+    note: `NOTHING was punched: their message is not a clear "yes" to this draft${r.why ? ` (${r.why})` : ''}. ${what} Never say the order is placed or being placed. Only a clear yes from them punches it.`,
+  });
+}
+
+module.exports = { check, notGoNote, _internals: { draftText, replyText, SYSTEM, seen } };

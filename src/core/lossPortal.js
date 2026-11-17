@@ -438,8 +438,8 @@ async function pollWithdrawn(bot) {
     }
     const st = await statusOf(lp.requestNumber, lp.as || 'sales');
     if (!st || st.status === 'PENDING') continue;
-    if (st.status === 'REJECTED') {
-      store.log('loss', `${order.id}: cancelled, and ${lp.requestNumber} was rejected: nothing more to do`);
+    if (st.status === 'REJECTED' || st.status === 'CANCELLED') {
+      store.log('loss', `${order.id}: cancelled, and ${lp.requestNumber} was ${st.status === 'CANCELLED' ? 'cancelled on the portal' : 'rejected'}: nothing more to do`);
       close();
       continue;
     }
@@ -494,8 +494,16 @@ async function poll(bot) {
     // of 20 Oct still tried to punch its other parts every 10 minutes): nothing punched,
     // nobody messaged. Whoever wants it orders it afresh.
     if (Date.now() - (order.lossPortal.at || 0) > TOO_OLD_MS) continue;
-    if (st.status === 'APPROVED') {
-      noteShadow('live_approved', { order });
+    // CANCELLED ON THE PORTAL IS NOT APPROVED (founder, 12 Nov: "customer testing advance order was cancelled on
+    // dealer portal and but bot show approve"; live, ORD-1778-ADV: the portal closed REQ-20261112-FB1DAF itself as a
+    // false loss and made order 3705, and the agent heard "loss billing approve ho gaya"). The order the portal made,
+    // if any, is found and confirmed as for an approval, and they hear that there was no loss and the order is placed;
+    // none after half an hour: the order is closed and they hear nothing was placed. The bot never books one itself.
+    const closed = st.status === 'CANCELLED';
+    if (st.status === 'APPROVED' || closed) {
+      if (!closed) noteShadow('live_approved', { order });
+      else if (!order.lossPortal.closedSeen) store.log('loss', `${order.id}: ${order.lossPortal.requestNumber} cancelled on the portal${st.why ? ' (' + String(st.why).slice(0, 100) + ')' : ''} — looking for the order it made`);
+      if (closed) order.lossPortal.closedSeen = order.lossPortal.closedSeen || Date.now();
       // APPROVED: THE PORTAL CREATES THE ORDER ("Approve & Create Order", from
       // the request's order_payload). The bot finds it — a punch of its own is
       // always taken for a new loss (20 Oct, ORD-1316) — confirms it and tells
@@ -537,7 +545,7 @@ async function poll(bot) {
       // AN ADVANCE ORDER MUST BE PUNCHED ONCE APPROVED (founder, 29 Oct). The
       // portal makes it from the request; when it has not (no order attached,
       // or none after half an hour), the bot books it itself, once.
-      if (!made && order.advance && !order.lossPortal.selfBooked && (!order.lossPortal.withPayload || Date.now() - order.lossPortal.approvedAt >= 30 * 60 * 1000)) {
+      if (!made && !closed && order.advance && !order.lossPortal.selfBooked && (!order.lossPortal.withPayload || Date.now() - order.lossPortal.approvedAt >= 30 * 60 * 1000)) {
         order.lossPortal.selfBooked = Date.now();
         store.save();
         try {
@@ -558,7 +566,7 @@ async function poll(bot) {
           order.lossPortal.lossOrder = made;
           store.save();
           await portal.confirmSO(made, order).catch(() => null); // already confirmed by the portal is fine
-          store.log('loss', `${order.id}: approved on the portal — the portal created order ${made} for the loss part(s)`);
+          store.log('loss', closed ? `${order.id}: cancelled on the portal as no loss — the portal created order ${made}` : `${order.id}: approved on the portal — the portal created order ${made} for the loss part(s)`);
         }
         // THE REST OF THE ORDER, punched now on the agent's login (once).
         let restSo = order.lossPortal.restOrder || null;
@@ -595,7 +603,7 @@ async function poll(bot) {
         const lossLabel = await require('./cartDraft').labelOf([made]).catch(() => 'Order ' + made);
         const restLabel = restSo ? await require('./cartDraft').labelOf([restSo]).catch(() => 'Order ' + restSo) : null;
         const oneOrder = !restSo && parts.rest.length > 0;
-        require('./approvalLog').record({ kind: 'order', id: order.id, event: 'approved', by: 'Dealer Portal (loss billing)', customer: pc.name || null });
+        require('./approvalLog').record({ kind: 'order', id: order.id, event: closed ? 'placed' : 'approved', by: closed ? 'Dealer Portal (loss request cancelled, order made)' : 'Dealer Portal (loss billing)', customer: pc.name || null });
         // An advance order: its PDF to the agent who placed it; the customer
         // hears it is booked (with the PDF) - never the loss.
         if (order.advance) await sendAdvancePdf(bot, order, order.chatId, order.soNumber).catch(() => {});
@@ -603,7 +611,16 @@ async function poll(bot) {
         const saidNo = order.advance && order.advance.customerNo;
         if (saidNo) await toApprovers(bot, order, `⚠️ ${order.id} · ${pc.name || 'customer'}: approved, and the portal made order ${order.soNumber}. But ${saidNo.by || 'the customer'} wrote "${saidNo.said}" while it waited, so they have NOT been told it is booked. Please keep it or cancel it.`).catch(() => {});
         else if (order.advance && customerChatFor(bot, order)) await tellCustomerBooked(bot, order, order.soNumber).catch(() => {});
-        await tell(
+        const reqNo = order.lossPortal.requestNumber || '';
+        if (closed)
+          await tell(
+            bot,
+            order.chatId,
+            `✅ No loss after all — the Dealer Portal closed loss request ${reqNo} itself, and ${pc.name || ''}'s order is placed: ${[lossLabel, restLabel].filter(Boolean).join(', ')}.`,
+            `✅ Loss nahi tha — Dealer Portal ne loss request ${reqNo} khud band kar di, aur ${pc.name || ''} ka order place ho gaya: ${[lossLabel, restLabel].filter(Boolean).join(', ')}.`,
+            order.advance ? null : [`✅ Your order is placed: ${[lossLabel, restLabel].filter(Boolean).join(', ')}.`, `✅ Aapka order place ho gaya: ${[lossLabel, restLabel].filter(Boolean).join(', ')}.`],
+          );
+        else await tell(
           bot,
           order.chatId,
           oneOrder ? `✅ Loss billing approved on the Dealer Portal — ${pc.name || ''} order placed with every part: ${lossLabel}.` : `✅ Loss billing approved on the Dealer Portal — ${pc.name || ''} order placed:\n• ${lossLabel} (loss billing part)${restLabel ? '\n• ' + restLabel + ' (the other ' + parts.rest.length + ' part' + (parts.rest.length === 1 ? '' : 's') + ')' : ''}`,
@@ -626,6 +643,21 @@ async function poll(bot) {
       // Not there yet: given half an hour (when the order went with the
       // request); then the approvers and the agent are told plainly.
       store.save();
+      if (closed) {
+        if (Date.now() - order.lossPortal.closedSeen < 30 * 60 * 1000) continue;
+        const reqNo = order.lossPortal.requestNumber || '';
+        order.status = 'cancelled';
+        store.save();
+        require('./approvalLog').record({ kind: 'order', id: order.id, event: 'cancelled', by: 'Dealer Portal (loss request cancelled)', customer: pc.name || null });
+        store.log('loss', `${order.id}: ${reqNo} cancelled on the portal and no order made — closed`);
+        const lb = require('./lossBilling');
+        const words = `⚠️ ${order.id} (${pc.name || ''}) — loss request ${reqNo} was cancelled on the Dealer Portal${st.why ? ': ' + String(st.why).slice(0, 160) : ''}. No order was placed.`;
+        for (const p of Object.keys(lb.approvers())) await bot.transport.sendText(p, words).catch(() => {});
+        require('./fyi').copy(bot.transport, 'Loss billing', words);
+        await tell(bot, order.chatId, `${order.id} (${pc.name || ''}): the loss request ${reqNo} was cancelled on the Dealer Portal — no order was placed. Send the parts again if they still want them.`, `${order.id} (${pc.name || ''}): loss request ${reqNo} Dealer Portal pe cancel ho gayi — koi order place nahi hua. Parts abhi bhi chahiye to dobara bhejiye.`, null);
+        moved++;
+        continue;
+      }
       if (order.lossPortal.withPayload && Date.now() - order.lossPortal.approvedAt < 30 * 60 * 1000) continue;
       if (!order.lossPortal.toldStuck) {
         order.lossPortal.toldStuck = true;

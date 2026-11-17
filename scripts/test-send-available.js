@@ -1,0 +1,23 @@
+'use strict';
+// "Send available items" is understood by the agent, and a reply the group already has is written again (founder, 14 Nov).
+process.env.DATA_DIR = require('path').join(require('os').tmpdir(), 'ct-send-available-' + process.pid);
+require('fs').rmSync(process.env.DATA_DIR, { recursive: true, force: true });
+for (const k of ['DEALER_PORTAL_BASE_URL', 'WHAPI_TOKEN', 'GEMINI_API_KEY', 'DATABASE_URL']) process.env[k] = '';
+let pass = 0, fail = 0;
+const check = (n, ok, extra) => { if (ok) { pass++; console.log('  ok   ' + n); } else { fail++; console.log('  FAIL ' + n, extra === undefined ? '' : JSON.stringify(extra).slice(0, 300)); } };
+const whapi = require('../src/integrations/whapi');
+const agent = require('../src/agent/index');
+const list = '• *46202M79G60*\n  Stock: ✅ In stock (1).\n\n• *35950M55K01*\n  Stock: ❌ Not available.\n\nOrder place kar dun?';
+whapi._notePosted('120363022034790269', { at: Date.now(), body: list });
+const v = agent._firstViolation(list, [], 'wag-120363022034790269@whapi~919540354506');
+check('the same list again in that group is stopped, to be written again', v && v.kind === 'repeat' && /confirm_order/.test(v.fix), v);
+check('a new reply in that group is not', !agent._firstViolation('Order ho gaya: 46202M79G60 x1', [], 'wag-120363022034790269@whapi~919540354506') || agent._firstViolation('Order ho gaya: 46202M79G60 x1', [], 'wag-120363022034790269@whapi~919540354506').kind !== 'repeat');
+check('another group is not affected', !agent._firstViolation(list, [], 'wag-120363000000000009@whapi~919540354506') || agent._firstViolation(list, [], 'wag-120363000000000009@whapi~919540354506').kind !== 'repeat');
+check('a one-to-one chat is not affected', !agent._firstViolation(list, [], '919540354506@cloud') || agent._firstViolation(list, [], '919540354506@cloud').kind !== 'repeat');
+const prompt = require('fs').readFileSync(require('path').join(__dirname, '../src/agent/prompt.js'), 'utf8');
+check('the agent is told to read what they want done, not exact words', /UNDERSTAND WHAT THEY WANT DONE, NOT THEIR EXACT WORDS/.test(prompt));
+check('the reply check stops a list sent back for a go-ahead', /does not do what theyWrote asks NOW/.test(require('../src/agent/verifier').SYSTEM));
+const staff = require('fs').readFileSync(require('path').join(__dirname, '../src/agent/staff.js'), 'utf8');
+check("the agents' (staff) bot reads it the same way", /UNDERSTAND WHAT THEY WANT DONE, NOT THEIR EXACT WORDS/.test(staff) && /repeatReply'\)\.same\(m\.chatId, reply\)/.test(staff));
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

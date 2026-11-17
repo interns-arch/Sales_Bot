@@ -33,6 +33,8 @@ function record(type, fields = {}) {
       for (const f of fs.readdirSync(dir())) if (/^\d{4}-\d{2}-\d{2}\.jsonl$/.test(f) && f.slice(0, 10) < cutoff) fs.unlinkSync(path.join(dir(), f));
     }
     stream.write(JSON.stringify({ at, type, ...fields }) + '\n');
+    // Counted by the hour too, for the console's API calls tab (core/apiStats).
+    if (type === 'portal') require('./apiStats').note('portal', fields);
   } catch (_) {
     /* a measurement is never worth a failure */
   }

@@ -28,14 +28,15 @@ function missing(lines) {
     const want = Math.max(1, Number(l.qty) || 1);
     const have = Math.max(0, Number(l.available) || 0);
     if (l.source !== 'unavailable' && have >= want) continue;
-    out.push({ partNo: String(l.partNo), item: String(l.item || l.name || l.partNo), qty: Math.max(1, want - have) });
+    // How soon: from our other branch when one holds it (founder, 14 Nov; agent/tools/partFacts etaFor).
+    out.push({ partNo: String(l.partNo), item: String(l.item || l.name || l.partNo), qty: Math.max(1, want - have), eta: require('../agent/tools/partFacts').etaFor(l, Math.max(1, want - have)) });
   }
   return out;
 }
 
 function text(rec, t) {
   const rows = rec.lines.map((l) => `• ${l.partNo} × ${l.qty}`).join('\n');
-  const days = require('../config').onOrderEtaDays;
+  const days = Math.max(...rec.lines.map((l) => Number(l.eta) || require('../config').onOrderEtaDays));
   return t(
     `📦 Not in stock right now:\n${rows}\n\nShall I book them as an advance order? They come in about ${days} days and are sent as soon as they arrive. (yes / no)`,
     `📦 Abhi stock mein nahi hai:\n${rows}\n\nInhe advance order mein book kar dun? Lagbhag ${days} din mein aayenge, aate hi bhej denge. (haan / nahi)`,
@@ -111,7 +112,7 @@ function inlineText(lines, t) {
   const list = missing(lines);
   const byPart = new Map(list.map((l) => [key(l.partNo), l.qty]));
   const rows = (lines || []).filter((l) => l && byPart.has(key(l.partNo))).map((l) => partCard.shortLine(l, t, byPart.get(key(l.partNo)))).join('\n');
-  const days = require('../config').onOrderEtaDays;
+  const days = list.length ? Math.max(...list.map((l) => Number(l.eta) || require('../config').onOrderEtaDays)) : require('../config').onOrderEtaDays;
   const one = list.length === 1;
   // One line break, not a blank line: a blank line sends what follows as a second
   // message (customerBot.bubbles; live, 2 Nov, Vinod Automobile got two).

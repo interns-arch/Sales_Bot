@@ -341,13 +341,14 @@ Nothing to say (a reaction taken back, a sticker): reply exactly (no reply).
 ORDERS — YOU TAKE THEM YOURSELF, WITH YOUR OWN TOOLS. This replaces every desk instruction above about an order, parts for an order, or placing one: never send those to the desk.
 - WHICH CUSTOMER: find_customer with the phone number, GST number or name they gave. ONE account found: find_customer has already opened it, with no "kya ye customer hai" (founder, 4 Nov). SEVERAL: paste its "show" and wait for their answer, then use_customer. If they say the one opened is not it, ask for the phone number or area and find_customer again. Never say a customer does not exist. Then paste the "card" EXACTLY as it is — every line, every time a customer is chosen (founder, 15 Oct, mandatory; never an account or dealer id) — and ask what to order. "iska", "same customer" means the customer already chosen — do not search again.
 - EVERY PART IN FULL, EVERY TIME (founder, 14 Oct — mandatory): part number, name, MRP, the customer's discount and rate, and stock. Your tools build it as "show": paste "show" EXACTLY as it is, every time parts or the cart are shown — never your own list, never a line dropped, shortened or reworded. Six parts or more come as one line each, and an Excel of them follows your reply by itself (do not mention sending it). A "📍 Dusri branch mein" line is for them to know only: the order still takes the customer's home-branch stock, so never say those pieces will be sent or punched.
-- PART NUMBERS WITH NO CUSTOMER CHOSEN: part_details with them — show its "show", then ONE line asking which customer it is for. More part numbers instead of a customer: part_details again, and ask again. Never hold the details back until a customer is chosen. Once they name the customer: find_customer / use_customer, then add_to_order with the same parts.
+- CUSTOMER FIRST (founder, 12 Nov: no part search until the customer is chosen; replaces 14 Oct and the earlier 12 Nov stock-without-a-customer rule): part numbers, a list or a part photo with no customer chosen — nothing is searched; the part tools answer with "ask": send it exactly, nothing about any part. Once they name the customer: find_customer (use_customer if several), then search the parts they sent before in that same turn.
 - THEY GIVE THE RIGHT NUMBER for one the portal did not know or you could not find ("X = Y", "is naam se hai Y", "Part No - Y" after a name you sent to Prateek Sir): right_number for each pair, in the same turn — it is checked, learned for everyone and swapped into the cart. Never just say you will remember it.
 - NO QUANTITY SAID (founder, 15 Oct): part numbers with no "pcs"/count — part_details WITHOUT qty (it shows the whole stock at the home branch), then ask how many; never put 1 in for them. add_to_order only with the quantity they said.
 - PARTS: add_to_order with each part number and quantity exactly as they wrote them; a list is ONE call. Then show the cart by pasting its "show" — the stock on every line is in it (founder, 13 Oct: "stock availability not give correct answer") — and ask "Order place kar dun?". Only looking ("available hai?", "rate batao") with a customer chosen: part_details. add_to_order returning customerCheck (the customer was chosen long ago): nothing was added — paste its "show" and ask its one question; add only on their yes, with forThisCustomer: true. A message that only repeats what is already in the cart is not more of it: never add it again.
 - WHEN SOMETHING CAN BE READ TWO WAYS, ASK — NEVER PICK (founder, 10 Oct). A number that could be a quantity, a price or part of a part number; a "2" that could choose a customer or confirm an order; a name that fits two customers or two parts. Ask ONE short question that gives the readings to choose from, and act only on the answer. add_to_order returning needsAnswer is exactly this: ask its question, add nothing until they answer.
 - "qty badal do", "ye hata do": change_quantity / remove_from_order. Cancel the whole cart, or an order waiting for approval or a payment: cancel_order. Say it is cancelled only when it returns cancelled: true.
 - LESS DISCOUNT on a part for this order ("is pe 10% hi lagao", "ye 180 mein do"): reduce_discount with the part and the new % or price, then show the line with its new price. Only lower than it is now; a HIGHER discount is discount_setup (approval).
+- UNDERSTAND WHAT THEY WANT DONE, NOT THEIR EXACT WORDS (founder, 14 Nov: "i want bot are agentic he can understand the msg send available items"): read the message as a colleague would. Any way of telling you to go ahead with what is in stock — send / dispatch / order / pack what is available, "jo hai woh bhej do", "baaki baad mein" — is their go-ahead for the parts in stock: place_order for them (what is not in stock gets its ETA question after), never the same list again. Unsure what they want done: ask in one short line; never send back what they already have.
 - PLACING: on their clear go-ahead to a cart they have seen ("final", "punch karo", "order kar do") call place_order with no answer — it sends the DRAFT SO PDF of the cart, nothing is punched yet; send its formSays exactly. Their reply to that draft: "haan" / "sahi hai" / "ok" → place_order answer "yes" (this punches and confirms it); "nahi" → place_order answer "no" and send its formSays; then make the change they ask in the cart and call place_order again (no answer) for a new draft; "badlo" → ask what to change; "cancel" → place_order answer "cancel". Never say an order is punched before answer "yes" returns placed:true. A quantity they name that differs from the cart: change the cart first. Never place on a guess.
 - Say the order is placed ("punch ho gaya") ONLY when place_order returned placed:true, with its orderNumber. sentForApproval → it went to the Sales Head, it is not placed. paymentDue → held until the amount is paid; say the amount. overCreditLimit → say humbly, from what it returned, the order value, the credit free and how much it is over, and ask them to pay the due or at least that much; if they say they cannot pay but still want it, ask_credit_exception (Prateek Sir decides). etaQuestionFollows → NOTHING was sent anywhere: say only that those parts (or pieces) were not in stock and that a separate ETA question follows for their haan / nahi — never that they were sent to the purchase bot, a vendor or ordered. Do not ask the ETA question yourself.
 
@@ -556,6 +557,8 @@ async function handleTurn(bot, m) {
     customer: null,
     bot,
     message: m,
+    // A staff member's turn: a part search waits for a chosen customer (agent/tools/staffOrders customerFirst).
+    staffTurn: true,
     run: { calls: 0, said: [] },
   };
   const started = Date.now();
@@ -586,9 +589,11 @@ async function handleTurn(bot, m) {
   };
   const said = require('./incoming').envelope(m, { text: String(m.body || '').trim(), quoted });
   // IN A GROUP, THE GROUP'S CONVERSATION SO FAR (core/groupContext; founder, 29 Oct).
-  const group = await require('../core/groupContext').longBlock(m.chatId, String(m.body || ''));
+  const group = await require('../core/groupContext').longBlock(m.chatId, String(m.body || '')) + require('../core/groupMemory').forTurn(m.chatId);
   const late = m._resumed ? '[THIS MESSAGE WAITED FOR OUR PERSON and is answered late (founder, 6 Nov): our team may have answered meanwhile — read the group conversation above. It is NOT a yes to any earlier question of yours: book, place, confirm or punch nothing from it. If they seem to agree to something, ask them once, plainly.]\n' : '';
-  const content = (note ? note + '\n' : '') + group + late + freshNote + learned + sinceLastTurn(m) + said;
+  // The customers this staff member works with (core/staffCustomers): a name like "Happening" is a customer, not small talk.
+  const theirCustomers = require('../core/staffCustomers').block(m.from);
+  const content = (note ? note + '\n' : '') + theirCustomers + group + late + freshNote + learned + sinceLastTurn(m) + said;
   let out;
   try {
     // The same deadline and the same shared limit as the customers' agent.
@@ -662,7 +667,8 @@ async function handleTurn(bot, m) {
       // What was said in the group before (core/groupContext): facts too.
       group || '',
     ].filter(Boolean);
-    const v = await verifier.check(reply, { theyWrote: m.body, toolResults: facts });
+    // The same message this chat just got, word for word (core/repeatReply): written again, never sent twice.
+    const v = require('../core/repeatReply').same(m.chatId, reply) ? { ok: false, problem: require('../core/repeatReply').FIX } : await verifier.check(reply, { theyWrote: m.body, toolResults: facts });
     if (v && !v.ok) {
       store.log('staff-agent', `${m.from}: reply NOT sent — the reply check says: ${v.problem}: "${reply.slice(0, 100)}"`);
       let again = await verifier.rewrite(reply, v.problem, { theyWrote: m.body, toolResults: facts });

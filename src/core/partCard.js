@@ -47,7 +47,7 @@ function stockSay(line, t) {
   }
   // No quantity said (agents): the whole count at the home branch.
   if (line.qtyMissing && line.stockTotal != null) {
-    const eta = require('../config').onOrderEtaDays;
+    const eta = require('../agent/tools/partFacts').etaFor(line, 1);
     return line.stockTotal > 0 ? `✅ ${line.stockTotal} available` : `❌ Not available — comes in about ${eta} days.`;
   }
   const qty = Math.max(1, Math.floor(Number(line.qty) || 1));
@@ -90,7 +90,8 @@ function stockLine(line, t, o) {
   if (!other || home > 0) return { stock: stockSay(line, t), other };
   const need = Math.max(1, Math.floor(Number(line.qty) || 1));
   const there = (line.otherBranches || []).reduce((n, b) => n + (b && b.qty > 0 ? Number(b.qty) : 0), 0);
-  const eta = require('../config').onOrderEtaDays;
+  // The part the other branches do not hold comes as a part on order.
+  const eta = require('../agent/tools/partFacts').etaFor({}, 1);
   const rest = !line.qtyMissing && there < need ? t(` · the other ${need - there} in about ${eta} days`, ` · baaki ${need - there} lagbhag ${eta} din mein`) : '';
   return { stock: t(`❌ Not at the home branch · 📍 Other branch: ${other}${rest}`, `❌ Apni branch mein nahi · 📍 Dusri branch mein: ${other}${rest}`), other: null };
 }
@@ -201,53 +202,4 @@ function shortLine(line, t, qty) {
   return [`• *${line.partNo || line.item}*${qty > 1 ? ' × ' + qty : ''}`, name, each ? rupees(each) + (qty > 1 ? '/pc' : '') : null].filter(Boolean).join(' — ');
 }
 
-// The same parts as spreadsheet rows, for the Excel sent with a long list.
-function sheetRows(lines) {
-  return (lines || []).filter(Boolean).map((l, i) => {
-    const m = money(l);
-    const qty = Math.max(1, Math.floor(Number(l.qty) || 1));
-    const each = m.priced ? m.rate : m.mrp;
-    return {
-      '#': i + 1,
-      'Part No': l.partNo || l.item,
-      Name: nameOf(l) || '',
-      Brand: l.brand || '',
-      MRP: m.mrp || '',
-      'Discount %': m.priced ? m.pct : 'on choosing the customer',
-      Rate: m.priced ? m.rate : '',
-      Qty: qty,
-      Amount: each ? Math.round(each * qty) : '',
-      Stock: stockSay(l).replace(/^[^A-Za-z]+/, ''),
-    };
-  });
-}
-
-// The long list as an Excel file (6 parts or more), easy to forward.
-function excel(lines) {
-  const XLSX = require('xlsx');
-  const ws = XLSX.utils.json_to_sheet(sheetRows(lines));
-  ws['!cols'] = [{ wch: 4 }, { wch: 22 }, { wch: 46 }, { wch: 16 }, { wch: 10 }, { wch: 14 }, { wch: 10 }, { wch: 6 }, { wch: 10 }, { wch: 36 }];
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Parts');
-  return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
-}
-
-// Queued after the agent's reply, so the file follows the text. Only for a
-// list longer than the blocks; never fails the reply.
-function sheetAfterReply(bot, chatId, lines, caption) {
-  if (!bot || !chatId || !bot.transport || typeof bot.transport.sendDocument !== 'function') return false;
-  if (!lines || lines.length <= BLOCKS_UP_TO) return false;
-  const send = async () => {
-    try {
-      const name = 'Parts - ' + new Date().toISOString().slice(0, 10) + '.xlsx';
-      await bot.transport.sendDocument(chatId, excel(lines), name, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', caption || lines.length + ' parts');
-    } catch (e) {
-      require('../store').log('parts', chatId + ': parts sheet not sent: ' + String((e && e.message) || e).slice(0, 80));
-    }
-  };
-  if (typeof bot.afterReply === 'function') bot.afterReply(chatId, send);
-  else send();
-  return true;
-}
-
-module.exports = { sections, shortLine, vendorCode, placeName, render, row, sheetRows, excel, sheetAfterReply, nameOf, BLOCKS_UP_TO };
+module.exports = { sections, shortLine, vendorCode, placeName, render, row, nameOf, BLOCKS_UP_TO };

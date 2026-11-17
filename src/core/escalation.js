@@ -1724,6 +1724,21 @@ async function handleReply(m) {
   if ((greeting || /^(pending|waiting|list|next|aur|baaki|baki|more|\?)$/i.test(text)) && !m.contextId) {
     const mineOpen = [...pending.values()].filter((p) => !p.sentTo || p.sentTo === store.normPhone(m.from)).sort((a, b) => a.id - b.id);
     if (mineOpen.length && anyBot) {
+      // HIS "HII" CLOSES WHAT WAS OPEN, as anyone's does (founder, 11 Nov; live, Prateek Sir, 18:33: his "Hii" brought
+      // up the parts questions, the new-account form stayed open, and his "8587801969- Iska Group bana do" at 19:19 and
+      // 19:21 got "GST number nahi bheja aapne").
+      if (greeting && typeof anyBot.freshStaffStart === 'function') {
+        let closed = [];
+        try {
+          closed = anyBot.freshStaffStart(m.chatId || store.normPhone(m.from) + '@cloud') || [];
+        } catch (_) {
+          closed = [];
+        }
+        if (closed.length) {
+          store.log('escalate', `${m.from} wrote "${text.slice(0, 20)}": closed ${closed.join('; ')}`);
+          await Promise.resolve(anyBot.transport && anyBot.transport.sendText && anyBot.transport.sendText(m.from, `Pichla kaam band kar diya: ${closed.join('; ')}.`)).catch(() => null);
+        }
+      }
       const ten = mineOpen.slice(0, 10).map((p) => p.id);
       await askGroup(anyBot, ten, { who: `waiting for you (${mineOpen.length} open${mineOpen.length > 10 ? ', oldest 10 here' : ''})`, showWho: true });
       store.log('escalate', `${m.from} wrote "${text.slice(0, 20)}": ${ten.length} of ${mineOpen.length} open question(s) put in front of him`);

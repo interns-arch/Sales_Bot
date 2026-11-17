@@ -60,4 +60,31 @@ const askMyAgent = tool(
   },
 );
 
-module.exports = { TOOLS: [askMyAgent], askMyAgent };
+// ANYTHING ABOUT A CREDIT NOTE, TO THE CREDIT NOTE GROUP (core/cnGroup; founder, 11 Nov).
+const creditNoteRequest = tool(
+  async ({ theirWords }, config) => {
+    const ctx = contextFrom(config);
+    const c = (config && config.configurable) || {};
+    const ok = await require('../../core/cnGroup')
+      .post({ chatId: ctx.chatId, phone: store.normPhone(ctx.phone || ''), customer: ctx.customer || null, words: theirWords, message: c.message || null })
+      .catch((e) => {
+        store.log('credit-note', `${ctx.chatId}: ${String((e && e.message) || e).slice(0, 100)}`);
+        return false;
+      });
+    return JSON.stringify(
+      ok
+        ? { sent: true, note: 'It is with our Accounts Team. Tell them so warmly in one line: "Credit note ki baat Accounts Team ko bhej di hai, wo dekh kar batayenge". Never name anyone, never promise a credit note, an amount or a date.' }
+        : { sent: false, why: 'it could not be sent just now — say our team will contact them about it, and nothing more' },
+    );
+  },
+  {
+    name: 'credit_note_request',
+    description:
+      'ANYTHING about a credit note (CN): asking for one, asking where one is, what it is for, or a complaint that one has not come. Sends their words, and a photo they sent with it, to our credit note team. Call it BEFORE telling them it is passed on; never ask_my_agent for a credit note, and never promise one.',
+    schema: z.object({
+      theirWords: z.string().describe('what they said about the credit note, in their words, with the amount, bill or parts if they gave them'),
+    }),
+  },
+);
+
+module.exports = { TOOLS: [askMyAgent, creditNoteRequest], askMyAgent, creditNoteRequest };

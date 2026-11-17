@@ -814,7 +814,8 @@ const VISION_PROMPT =
   'ALSO say what the photo IS, in "doc": one of "order" (a request for parts), "invoice" (a tax ' +
   'invoice or bill), "gatepass", "challan", "payment" (cheque, receipt, UPI screenshot), "shop" (the front ' +
   'of a shop or its signboard, with no parts list), "card" (a visiting or business card), "part" (a ' +
-  'photo of the component itself with no readable number), or "other". ' +
+  'photo of the component itself with no readable number), "label" (a courier, shipping, return or ' +
+  'dispatch label or airway bill), "catalog" (a price list, product brochure or rate card), or "other". ' +
   'ALSO read the vehicle REGISTRATION NUMBER if a number plate is visible anywhere in the photo — ' +
   'a customer photographing their car means "this is my car, find me a part for it". Indian plates ' +
   'look like DL7CW1692, HR 26 DQ 5551, MH12AB1234. Give it in "plate", with no spaces. A chassis or ' +

@@ -62,6 +62,87 @@ function textOf(order, kind, t) {
   return [t('⏰ *These items are held in your order:*', '⏰ *Aapke order mein ye item rok rakha hai:*'), ...rows, t('Shall I punch the order? (yes / no)', 'Order punch kar dun? (haan / nahi)')].join('\n');
 }
 
+// EVERY REMINDER IS CHECKED AGAIN FIRST (founder, 12 Nov: "when bot send nudge msg always check mrp stock and show
+// this customer if stock going sold highlight customer that this part now has only this much stock left according to
+// customer qty ask"). The cart's lines are asked of the portal again, for this customer, just before the reminder:
+// MRP and rate as they are now, and stock against what they asked for (their number, never how many we hold — 2 Nov).
+// -> [{ line, was: { available, mrp }, checked }] | null when the portal did not answer (the saved figures go, as before).
+async function freshen(order) {
+  const lines = (order.lines || []).filter((l) => l && l.source !== 'unknown' && l.source !== 'unidentified');
+  if (!lines.length) return null;
+  const who = (order.customer && typeof order.customer === 'object' && order.customer.buyerId ? order.customer : null) || order.portalCustomer || null;
+  let fresh;
+  try {
+    fresh = await require('./availability').resolve(
+      lines.map((l) => ({ item: l.partNo || l.requested || l.item, qty: l.qty })),
+      who,
+    );
+  } catch (_) {
+    return null;
+  }
+  const out = lines.map((l, i) => {
+    const was = { available: Math.max(0, Math.floor(Number(l.available) || 0)), mrp: Number(l.mrp) > 0 ? Number(l.mrp) : null };
+    const f = fresh && fresh[i];
+    if (!f || f.source === 'unknown') return { line: l, was, checked: false };
+    const keep = { qty: l.qty, requested: l.requested || l.item, ref: l.ref || null };
+    if (l.key) keep.key = l.key;
+    if (l.discountCap != null) keep.discountCap = l.discountCap;
+    Object.assign(l, f, keep);
+    l.partial = Number(l.available) > 0 && Number(l.available) < Number(l.qty);
+    return { line: l, was, checked: true };
+  });
+  if (!out.some((x) => x.checked)) return null;
+  order.quotedAt = new Date().toISOString();
+  store.save();
+  return out;
+}
+
+// The reminder from what was just checked: each part as a card, a blank line between (founder, 11 Nov).
+// -> { text, sellable } — sellable: how many parts are still in stock.
+function freshText(rows, kind, t) {
+  const partCard = require('./partCard');
+  const rupees = (n) => '₹' + Math.round(Number(n)).toLocaleString('en-IN');
+  const cards = [];
+  let sellable = 0;
+  for (const { line: l, was, checked } of rows) {
+    const qty = Math.max(1, Math.floor(Number(l.qty) || 1));
+    const have = Math.max(0, Math.floor(Number(l.available) || 0));
+    const name = partCard.nameOf(l);
+    const mrp = Number(l.mrp) > 0 ? Number(l.mrp) : null;
+    const rate = l.pricedForCustomer && Number(l.rate) > 0 ? Number(l.rate) : null;
+    const pc = qty > 1 ? '/pc' : '';
+    // A PART IN STOCK IN FULL (founder, 12 Nov: "in available part mrp, discount, also show as brand name and in last
+    // msg card of that part show final rate"): brand, MRP, discount, stock, and the final rate last.
+    const pct = rate && mrp && rate < mrp ? (Number(l.discountPercent) > 0 ? Number(l.discountPercent) : Math.round((1 - rate / mrp) * 10000) / 100) : 0;
+    const mrpNote = checked && was.mrp && mrp && Math.round(was.mrp) !== Math.round(mrp) ? t(` (MRP was ${rupees(was.mrp)})`, ` (MRP pehle ${rupees(was.mrp)} tha)`) : '';
+    const price = mrp ? `MRP: ${rupees(mrp)}${pc}${mrpNote}` : null;
+    const discount = mrp ? t(`Discount: ${pct > 0 ? pct + '%' : 'none'}`, `Discount: ${pct > 0 ? pct + '%' : 'nahi'}`) : null;
+    const final = rate || mrp ? `*${t('Final rate', 'Final rate')}: ${rupees(rate || mrp)}${pc}*` : null;
+    let stock;
+    if (have <= 0) stock = t('❌ Not in stock any more', '❌ Ab stock mein nahi hai');
+    else if (have < qty) stock = t(`⚠️ *Only ${have} left* — you asked for ${qty}`, `⚠️ *Sirf ${have} bache hain* — aapne ${qty} maange the`);
+    else {
+      stock = t(`✅ ${qty} pcs available`, `✅ ${qty} pcs available hain`);
+      // Going fast: fewer than before, and not twice what they need. No count: only that it is going.
+      if (checked && have < was.available && have < 2 * qty) stock += t(' · ⏳ stock is going fast — confirm soon', ' · ⏳ stock tezi se ja raha hai — jaldi confirm kar dijiye');
+    }
+    if (have > 0) sellable++;
+    const head = `• *${l.partNo || l.item}*${qty > 1 ? ' × ' + qty : ''}${name ? ' — ' + name : ''}`;
+    if (have <= 0) {
+      cards.push([head, '   ' + stock].join('\n'));
+      continue;
+    }
+    cards.push([head, l.brand ? '   ' + t('Brand', 'Brand') + ': ' + l.brand : null, price ? '   ' + price : null, discount ? '   ' + discount : null, '   ' + stock, final ? '   ' + final : null].filter(Boolean).join('\n'));
+  }
+  const body = cards.join('\n\n');
+  if (!sellable) {
+    return { sellable, text: [t('❌ *The items held in your order are no longer in stock:*', '❌ *Aapke order mein rakhe ye item ab stock mein nahi hain:*'), '', body, '', t('Tell me if you want anything else.', 'Kuch aur chahiye to bataiye.')].join('\n') };
+  }
+  const head = kind === 'draft' ? t('⏰ *Your Draft SO is waiting for your reply:*', '⏰ *Aapka Draft SO aapke jawab ka wait kar raha hai:*') : t('⏰ *These items are held in your order:*', '⏰ *Aapke order mein ye item rok rakha hai:*');
+  const foot = kind === 'draft' ? t('Is it right? I punch the order on your yes. (yes / no)', 'Sahi hai? Aapke haan par order punch kar dunga. (haan / nahi)') : t('Shall I punch the order? (yes / no)', 'Order punch kar dun? (haan / nahi)');
+  return { sellable, text: [head, '', body, '', foot].join('\n') };
+}
+
 // One look at every waiting group. -> how many were nudged.
 async function tick(bot, now = Date.now()) {
   if (!on()) return 0;
@@ -75,6 +156,9 @@ async function tick(bot, now = Date.now()) {
       continue;
     }
     if (takeover.active(chatId)) continue;
+    // OUR TEAM IS ON IT (founder, 11 Nov; live, Car Shoppe: three reminders while Ronak was talking to the customer):
+    // nothing while one of our people wrote here in the last hour; the reminders go on after.
+    if (require('./teamActive').active(chatId, now)) continue;
     // A CART FROM AN EARLIER DAY waits for the morning (founder, 7 Nov: followed for its day, then, after the
     // morning's greeting, "kal aapne ye part ka enquiry kiya tha ek baar bta do kya ye chaiye?" — core/morningFollowup).
     if (/^\d{1,2}:\d{2}$/.test(config.morningFollowupTime) && dayOf(row.from) < dayOf(now)) continue;
@@ -110,10 +194,17 @@ async function tick(bot, now = Date.now()) {
     order.quotedAt = new Date(now).toISOString();
     store.save();
     try {
-      const text = textOf(order, row.kind, require('./lang').for(chatId));
+      const t = require('./lang').for(chatId);
+      const rows = await freshen(order).catch(() => null);
+      const made = rows ? freshText(rows, row.kind, t) : null;
+      const text = made ? made.text : textOf(order, row.kind, t);
       const id = await bot.transport.sendToChat(chatId, text);
       if (bot.recordOutgoing) bot.recordOutgoing(chatId, id, text);
-      store.log('cart-nudge', `${order.id}: nudge ${row.step + 1} in ${chatId}`);
+      // Nothing of it left in stock: said once, and the reminders stop (the cart stays until they say).
+      if (made && !made.sellable) {
+        slot.delete(chatId);
+        store.log('cart-nudge', `${order.id}: nothing held is in stock any more — told, no more reminders`);
+      } else store.log('cart-nudge', `${order.id}: nudge ${row.step + 1} in ${chatId}${rows ? ' (MRP and stock checked again)' : ' (portal did not answer: the figures from before)'}`);
       sent++;
     } catch (e) {
       store.log('cart-nudge', `${order.id}: nudge not sent: ${String((e && e.message) || e).slice(0, 100)}`);
@@ -128,4 +219,4 @@ function start(bot) {
   if (timer.unref) timer.unref();
 }
 
-module.exports = { arm, drop, touch, get, tick, start, textOf, dueAfter, dayOf, STEPS, _slot: slot, MAX_DAYS };
+module.exports = { arm, drop, touch, get, tick, start, textOf, freshText, freshen, dueAfter, dayOf, STEPS, _slot: slot, MAX_DAYS };

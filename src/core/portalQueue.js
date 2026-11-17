@@ -17,6 +17,7 @@
 //       discountWrite a discount rule approved on WhatsApp
 //       lossSubmit    a loss-billing approval request
 //       partCreate    a new part from the data-entry desk
+//       partRecheck   parts asked about while it was down: looked at again, answered in the chat
 //   - HEALTH: the portal is checked every minute with a small read. While it
 //     is down nothing is sent; the queue runs again the moment it answers.
 //   - BACKOFF: each job is tried again after 1, 2, 4, 8, 15 and then every 30
@@ -116,10 +117,13 @@ async function runOnce(bot, { force = false } = {}) {
       }
       item.tries += 1;
       try {
+        delete item.lastWhy;
         await fn(bot, item);
         drop(item.key);
         store.log('portal-queue', `${item.key} done after ${item.tries} try(ies) — cleared from the queue`);
       } catch (e) {
+        // What the portal said, in plain words, for the admins if it never goes (portalWhy: no codes, no JSON).
+        item.lastWhy = require('./portalWhy').plainWhy(e).en;
         const old = Date.now() - item.at >= GIVE_UP_MS;
         // The portal answered a moment ago: is it down now, or is it only this job?
         const upNow = isDown(e) ? await portalUp() : false;
@@ -214,9 +218,13 @@ async function deliverHeld(bot, chatId, from) {
 async function tellRefused(bot, item, gaveUp = false) {
   if (!bot || !bot.transport) return;
   const what = item.data && item.data.name ? `${item.label} (${item.data.name})` : item.label;
+  // WHAT THE PORTAL SAID, and the account checks only for an account (founder, 16 Nov, "explain this": DSC-PC12, a
+  // discount the portal refused because the customer had a rule for it, told the admins to check state and PIN).
+  const why = item.lastWhy && !/not answering/i.test(item.lastWhy) ? ` The portal says: ${item.lastWhy}.` : '';
+  const check = item.kind === 'accountCreate' ? ' Please check its details on the portal (state, PIN, phone, email) and do it there by hand.' : ' Please do it on the portal by hand.';
   const admin = gaveUp
-    ? `⚠️ *${what}* — the Dealer Portal did not take this in three days (tried ${item.tries} times). Please do it on the portal by hand.`
-    : `⚠️ *${what}* — the Dealer Portal is working, but it will not take this request (tried ${item.tries} times). Please check its details on the portal (state, PIN, phone, email) and do it there by hand.`;
+    ? `⚠️ *${what}* — the Dealer Portal did not take this in three days (tried ${item.tries} times).${why} Please do it on the portal by hand.`
+    : `⚠️ *${what}* — the Dealer Portal is working, but it will not take this request (tried ${item.tries} times).${why}${check}`;
   for (const p of require('../config').adminNumbers || []) await bot.transport.sendText(p, admin).catch(() => null);
   await say(bot, item, `${what}: Dealer Portal chal raha hai, par ye request nahi le raha. Admin ko bata diya hai — wo details check karke portal pe kar denge.`, { important: true });
 }
@@ -229,4 +237,4 @@ function start(bot) {
 
 const isUp = () => health.up;
 
-module.exports = { add, register, start, runOnce, isDown, isUp, list, say, deliverHeld, checkHealth, _portalUp: portalUp, _health: health, _backoffMs: backoffMs };
+module.exports = { add, register, start, runOnce, isDown, isUp, list, say, deliverHeld, checkHealth, _tellRefused: tellRefused, _portalUp: portalUp, _health: health, _backoffMs: backoffMs };

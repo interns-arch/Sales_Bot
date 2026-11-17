@@ -72,6 +72,18 @@ function conflictsWithAsk(asked, candidate) {
   const wanted = carsIn(theirs);
   const named = carsIn(name);
   if (wanted.length && named.length && !wanted.some((w) => named.includes(w))) return `names ${named[0]}, not ${wanted[0]}`;
+  // ANOTHER MAKER'S PART (founder, 13 Nov, "Fix all"; live, Sales Order: "ARM REST FRONX" — a Maruti — was offered a
+  // HYUNDAI arm-rest damper). The car asked for has a maker; a row that names a different maker is not for it.
+  if (wanted.length) {
+    let maker = null;
+    try {
+      maker = require('../../agent/tools/web')._internals.makerOf(wanted[0]);
+    } catch (_) {
+      maker = null;
+    }
+    const makers = name.filter((w) => partish.isMaker(w));
+    if (maker && makers.length && !makers.some((w) => String(maker).toLowerCase().includes(w))) return `a ${makers[0]} part, not for ${wanted[0]}`;
+  }
   for (const [a, b] of OPPOSITE) {
     const has = (list, set) => list.some((w) => set.includes(w));
     if (has(theirs, a) && !has(theirs, b) && has(name, b) && !has(name, a)) return 'the other side';

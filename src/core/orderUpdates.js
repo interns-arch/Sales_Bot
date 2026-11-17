@@ -167,6 +167,93 @@ async function tellCustomer(bot, phone, so, stage, s, extra) {
   }
 }
 
+// ---- THE DISPATCH LIST, ONE CALL A ROUND (founder, 17 Nov) ----
+// Each order's row on the warehouse's list: the delivered one with its signed bill first, else the newest.
+function dispatchRows(list) {
+  const by = new Map();
+  const rank = (d) => (/delivered/i.test(String(d.status || '')) && d.pod_id ? 2 : 1);
+  for (const d of list || []) {
+    for (const id of [d.order_id, d.parent_order_id].filter((x) => x != null).map(String)) {
+      const was = by.get(id);
+      if (!was || rank(d) > rank(was) || (rank(d) === rank(was) && String(d.updated_at || '') > String(was.updated_at || ''))) by.set(id, d);
+    }
+  }
+  return by;
+}
+// Where the order is, read off its dispatch row — or null when the row cannot tell (not dispatched, no bill yet):
+// then the order itself is read, as before.
+function stageFromDispatch(d) {
+  if (!d) return null;
+  const st = String(d.status || d.tracker_status || '').toLowerCase();
+  const on = d.dispatched_at ? require('./customerLookup')._internals.day(d.dispatched_at) : null;
+  const invoiceNo = d.invoice_no || null;
+  if (/cancel/.test(st)) return { stage: 'cancelled' };
+  if (/return/.test(st)) return { stage: 'returned' };
+  if (st === 'delivered') return { stage: 'delivered', on, invoiceNo };
+  if (d.dispatched_at) return { stage: 'dispatched', on, invoiceNo };
+  if (invoiceNo) return { stage: 'packed', invoiceNo };
+  return null;
+}
+// "17 Nov, 11:44 am" — the portal writes India time with no zone.
+function whenIst(iso) {
+  const ms = Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(String(iso || '')) ? iso : String(iso || '') + '+05:30');
+  if (!ms) return null;
+  const d = new Date(ms);
+  const dayPart = d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
+  const time = d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' }).replace(/\s?(AM|PM)$/i, (x) => ' ' + x.trim().toLowerCase());
+  return `${dayPart}, ${time}`;
+}
+// THE DELIVERED MESSAGE IN THE CUSTOMER'S GROUP (founder, 17 Nov: "only this msg goes to customer group. as order
+// delivered with cumpolsury with signed bill"). The lines, then the signed bill itself. A rider or vehicle the
+// warehouse did not fill in is left out.
+function deliveredText(so, d, odoo) {
+  return [
+    '✅ *Aapka order deliver ho gaya*',
+    `Order ${so}${odoo || (d && d.odoo_so_name) ? ' · SO ' + (odoo || d.odoo_so_name) : ''}`,
+    d && d.invoice_no ? `🧾 Bill no.: ${d.invoice_no}` : null,
+    d && whenIst(d.delivered_at || d.pod_uploaded_at) ? `📅 Delivered: ${whenIst(d.delivered_at || d.pod_uploaded_at)}` : null,
+    d && String(d.transporter || '').trim() ? `👤 Delivered by: ${String(d.transporter).trim()}` : null,
+    d && String(d.planned_vehicle_no || '').trim() ? `🚐 Vehicle no.: ${String(d.planned_vehicle_no).trim()}` : null,
+    '📎 Signed bill neeche hai 👇',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+// -> true when the message and the signed bill went; false to try again next round (no signed bill yet, or refused).
+async function tellGroupDelivered(bot, group, so, d, odoo) {
+  if (!bot || !bot.transport || !group) return false;
+  const portal = require('../integrations/dealerPortal');
+  // The signed bill is a must: without it nothing is sent, and it is looked for again next round.
+  const pod = await portal.podFor(so).catch((e) => {
+    store.log('order-updates', `SO ${so}: signed bill not read: ` + String((e && e.message) || e).slice(0, 100));
+    return null;
+  });
+  if (!pod || !pod.found || (pod.outcome && !/deliver/i.test(String(pod.outcome)))) {
+    store.log('order-updates', `SO ${so}: delivered, signed bill not on the portal yet — the group is told once it is`);
+    return false;
+  }
+  const id = await bot.transport.sendToChat(group, deliveredText(so, d, odoo)).catch(() => null);
+  if (!id) {
+    store.log('order-updates', `SO ${so}: delivered message NOT posted in the group ${group} — tried again next round`);
+    return false;
+  }
+  if (bot.recordOutgoing) bot.recordOutgoing(group, id, deliveredText(so, d, odoo));
+  const bill = (d && d.invoice_no) || pod.invoiceNo || '';
+  const caption = `Signed bill — ${bill || 'Order ' + so}`;
+  try {
+    if (pod.mime === 'application/pdf' && bot.transport.sendDocument) {
+      const file = ('Signed bill ' + String(bill || so).replace(/[\\/:*?"<>|]+/g, '-')).slice(0, 60) + '.pdf';
+      await bot.transport.sendDocument(group, pod.buffer, file, 'application/pdf', caption);
+    } else if (bot.transport.sendImage) {
+      await bot.transport.sendImage(group, pod.buffer, pod.mime, caption);
+    }
+  } catch (e) {
+    store.log('order-updates', `SO ${so}: signed bill file NOT posted in the group: ` + String((e && e.message) || e).slice(0, 100));
+  }
+  store.log('order-updates', `SO ${so}: delivered with the signed bill posted in the group ${group}`);
+  return true;
+}
+
 async function runOnce(bot) {
   if (running || String(process.env.ORDER_UPDATES || 'true').toLowerCase() === 'false') return 0;
   running = true;
@@ -174,17 +261,33 @@ async function runOnce(bot) {
   try {
     const portal = require('../integrations/dealerPortal');
     const { _liveStage: liveStage } = require('./customerLookup');
+    // Read through the shared memory (core/portalOrderCache): once an order is delivered, cancelled or returned and
+    // that has been seen here, it is not asked about again; a new one every 15 minutes, an older one hourly.
+    const cache = require('./portalOrderCache');
+    // One read of the warehouse's whole dispatch list for this round: every order on it is answered from its row, and
+    // only an order not on it yet (or one the row cannot place) is read on its own.
+    const list = watched().length ? await portal.dispatchList().catch((e) => {
+      store.log('order-updates', 'dispatch list not read — orders read one by one: ' + String((e && e.message) || e).slice(0, 100));
+      return null;
+    }) : null;
+    const rows = list ? dispatchRows(list) : new Map();
     for (const order of watched()) {
       for (const so of String(order.soNumber).split(/[,\s]+/).filter(Boolean)) {
-        const o = await portal.order(so).catch(() => null);
+        const before = seen.get(so);
+        if (cache.finished(so) && before && ['delivered', 'cancelled', 'returned'].includes(before.stage)) continue;
+        const row = rows.get(String(so)) || null;
+        const fromRow = stageFromDispatch(row);
+        const o = fromRow ? { odoo_so_name: row.odoo_so_name || null, invoice_status: row.invoice_no ? 'confirmed' : null } : await cache.read(so, { order }).catch(() => null);
         if (!o) continue;
-        const s = liveStage(o);
+        const s = fromRow || liveStage(o);
         // THE BILL NUMBER WHEN THE ORDER DOES NOT CARRY IT (founder, 29 Oct:
         // "why this customer +91 98110 39067 invoice not sent?" — order 3071
         // answered invoice_status "confirmed" with invoice_no null, so no bill
         // was ever seen). Read from the invoice route, as "bill bana?" is.
+        // Read once: a bill number already found is kept (it was asked again on every pass, ~290 calls an hour).
+        if (!s.invoiceNo && before && before.invoiceNo) s.invoiceNo = before.invoiceNo;
         if (!s.invoiceNo && /confirm|posted|invoiced/i.test(String(o.invoice_status || ''))) {
-          const inv = await portal.invoiceStatus(so).catch(() => null);
+          const inv = await cache.invoiceStatus(so).catch(() => null);
           if (inv && inv.invoice_no) s.invoiceNo = inv.invoice_no;
         }
         const was = seen.get(so);
@@ -207,14 +310,22 @@ async function runOnce(bot) {
             told++;
           }
         }
-        if (s.stage === 'delivered' && !rec.sent.delivered) {
+        // A CUSTOMER WITH A GROUP: only the delivered message, with the signed bill, in the group (founder, 17 Nov).
+        const group = buyerId ? require('./groupCustomer').groupFor(buyerId) : null;
+        if (s.stage === 'delivered' && !rec.sent.delivered && group) {
+          if (await tellGroupDelivered(bot, group, so, row || (await portal.dispatchFor(so).catch(() => null)), o.odoo_so_name || null)) {
+            rec.sent.delivered = Date.now();
+            rec.sent.dispatched = rec.sent.dispatched || Date.now();
+            told++;
+          }
+        } else if (s.stage === 'delivered' && !rec.sent.delivered) {
           if (await tellCustomer(bot, phone, so, 'delivered', s, { odoo: o.odoo_so_name || null })) {
             rec.sent.delivered = Date.now();
             rec.sent.dispatched = rec.sent.dispatched || Date.now(); // one message, not two
             told++;
           }
         } else if (s.stage === 'dispatched' && !rec.sent.dispatched) {
-          const disp = await portal.dispatchFor(so, config.dealerPortal.sourceBranchDealerId || null).catch(() => null);
+          const disp = row || await portal.dispatchFor(so, config.dealerPortal.sourceBranchDealerId || null).catch(() => null);
           if (await tellCustomer(bot, phone, so, 'dispatched', s, { transporter: (disp && disp.transporter) || null, odoo: o.odoo_so_name || null })) {
             rec.sent.dispatched = Date.now();
             told++;
@@ -294,4 +405,4 @@ function start(bot) {
   setTimeout(() => runOnce(bot).catch(() => 0), 60 * 1000).unref?.();
 }
 
-module.exports = { start, runOnce, agentSummaries, summaryFor, deliverHeld, _seen: seen, _lineFor: lineFor, _tellBill: tellBill };
+module.exports = { start, runOnce, agentSummaries, summaryFor, deliverHeld, _seen: seen, _lineFor: lineFor, _tellBill: tellBill, _deliveredText: deliveredText, _stageFromDispatch: stageFromDispatch, _whenIst: whenIst };

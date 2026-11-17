@@ -154,9 +154,22 @@ const takenOver = (to) => require('../core/takeover').blocks(`wag-${to}@whapi`);
 // posted. A short line may repeat, and a person writing by hand is never stopped.
 const SAME_MS = 2 * 60 * 1000;
 const SAME_MIN_CHARS = 15;
-const lastPosted = new Map(); // group -> { body, at, id }
+const lastPosted = new Map(); // group -> [{ body, at, id }], newest last
+const sameWords = (x) => String(x || '').replace(/^\s*(?:ORD|INQ|REQ)-[\w-]+\s*:\s*/i, '').replace(/\s+/g, ' ').trim().toLowerCase();
+function sameRecent(to, body) {
+  const now = Date.now();
+  const list = (lastPosted.get(to) || []).filter((p) => now - p.at < SAME_MS);
+  const key = sameWords(body);
+  return list.find((p) => sameWords(p.body) === key) || null;
+}
+function notePosted(to, rec) {
+  const list = (lastPosted.get(to) || []).filter((p) => Date.now() - p.at < SAME_MS);
+  list.push(rec);
+  lastPosted.set(to, list.slice(-6));
+}
 
-async function postToGroup(text, { group } = {}) {
+// `mentions`: numbers tagged in the text as "@<number>" (WhatsApp shows each reader their own name for it).
+async function postToGroup(text, { group, mentions } = {}) {
   const s = settings();
   const to = String(group || s.groups[0] || '').replace(/\D/g, '');
   const body = String(text || '').trim();
@@ -165,9 +178,12 @@ async function postToGroup(text, { group } = {}) {
     store.log('whapi', `not posted — group ${to} is taken over by a person`);
     return null;
   }
-  const said = lastPosted.get(to);
+  // NOT TWICE, EVEN WITH ANOTHER POST BETWEEN (founder, 13 Nov, "Fix all"; live, Bansal Auto Parts 15:13: the shocker
+  // card, the radiator card, then the shocker card again; Sales Order 12:24: "ORD-1804: Company ko loss…" and the same
+  // words without the order number). The last few posts are compared, an order number in front left out.
+  const said = sameRecent(to, body);
   const byHand = Boolean(require('../core/takeover').adminName());
-  if (!byHand && said && body.length >= SAME_MIN_CHARS && said.body === body && Date.now() - said.at < SAME_MS) {
+  if (!byHand && said && body.length >= SAME_MIN_CHARS) {
     store.log('whapi', `not posted again — the same words went to group ${to} moments ago: ${body.split('\n')[0].slice(0, 60)}`);
     return said.id;
   }
@@ -175,7 +191,7 @@ async function postToGroup(text, { group } = {}) {
     const res = await fetch(`${s.url}/messages/text`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + s.token },
-      body: JSON.stringify({ to: to + '@g.us', body, ...(quotedFor(to) ? { quoted: quotedFor(to) } : {}) }),
+      body: JSON.stringify({ to: to + '@g.us', body, ...(quotedFor(to) ? { quoted: quotedFor(to) } : {}), ...(mentions && mentions.length ? { mentions } : {}) }),
       signal: AbortSignal.timeout(20000),
     });
     const data = await res.json().catch(() => ({}));
@@ -186,7 +202,7 @@ async function postToGroup(text, { group } = {}) {
     }
     store.log('whapi', `posted to group ${to}: ${body.split('\n')[0].slice(0, 80)}`);
     const id = (data.message && data.message.id) || 'wag-' + Date.now();
-    lastPosted.set(to, { body, at: Date.now(), id });
+    notePosted(to, { body, at: Date.now(), id });
     return id;
   } catch (e) {
     store.log('whapi', 'group post failed: ' + String((e && e.message) || e).slice(0, 120));
@@ -403,10 +419,11 @@ async function sendFile(group, buffer, mime, filename, caption, kind = 'document
   const name = filename ? `;name=${encodeURIComponent(String(filename))}` : '';
   const body = { to: to + '@g.us', media: `data:${m}${name};base64,${Buffer.from(buffer).toString('base64')}` };
   if (caption && type !== 'audio') body.caption = String(caption).slice(0, 1000);
+  if (opts.mentions && opts.mentions.length) body.mentions = opts.mentions;
   // opts.quoted: the message this file answers, however old. Whapi may refuse an old one: then plain.
   const quoted = opts.plain ? null : opts.quoted || quotedFor(to);
   if (quoted) body.quoted = quoted;
-  const plainAgain = () => sendFile(group, buffer, mime, filename, caption, kind, { plain: true });
+  const plainAgain = () => sendFile(group, buffer, mime, filename, caption, kind, { plain: true, mentions: opts.mentions });
   if (type === 'document' && filename) body.filename = String(filename);
   try {
     const res = await fetch(`${s.url}/messages/${type}`, {
@@ -482,4 +499,10 @@ async function sendDirect(phone, text) {
 // A group named in WHAPI_GROUP_ID (the test groups): answered in full, as before.
 const listed = (group) => settings().groups.includes(String(group || '').replace(/\D/g, ''));
 
-module.exports = { messageMedia, personName, namesInText, quotedFor, onRefused, enabled, answers, listed, keyOk, groupOf, postToGroup, reply, fetchMedia, messagesOf, othersOf, start, ensureBaseline, createGroup, inviteLink, sendDirect, sendFile, sendButtons, groupName, replyTo, _settings: settings };
+// Would these words be held back as already posted to this group moments ago? (agent/index: the agent writes again.)
+const alreadyPosted = (group, body) => {
+  const b = String(body || '').trim();
+  return b.length >= SAME_MIN_CHARS && Boolean(sameRecent(String(group || '').replace(/\D/g, ''), b));
+};
+
+module.exports = { _notePosted: notePosted, alreadyPosted, messageMedia, personName, namesInText, quotedFor, onRefused, enabled, answers, listed, keyOk, groupOf, postToGroup, reply, fetchMedia, messagesOf, othersOf, start, ensureBaseline, createGroup, inviteLink, sendDirect, sendFile, sendButtons, groupName, replyTo, _settings: settings };

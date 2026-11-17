@@ -115,4 +115,28 @@ function loginOf(id) {
   return c._byId.m.get(Number(id)) || '';
 }
 
-module.exports = { start, refresh, countsFor, loginOf, _set: (c) => { cache = c; } };
+// ONE AGENT'S CUSTOMERS, by the same rules as countsFor (founder, 17 Nov: the dashboard report of an agent lists
+// "customer of agent"). agent: { phone, name, username } -> { customers: [{ id, name, phone, city }], at } | null
+// until the mapping has been read once. Names and numbers come from the agent map (core/agentMap).
+function customersOf(agent) {
+  const c = read();
+  if (!c || !c.rows) {
+    if (!loading) refresh().catch(() => {});
+    return null;
+  }
+  const { listed, load } = require('./agentMap');
+  const byAccount = (load() || {}).byAccount || {};
+  const login = low(agent && agent.username);
+  const name = low(agent && agent.name);
+  const phone = ten(agent && agent.phone);
+  const out = [];
+  for (const [id, l, display, legacy, groupPhone] of c.rows) {
+    if (listed(id) === false) continue;
+    if (!((login && l === login) || (name && (display === name || legacy === name)) || (phone && groupPhone === phone))) continue;
+    const e = byAccount[id] || {};
+    out.push({ id, name: e.name || null, phone: e.phone ? ten(e.phone) : null, city: e.city || null });
+  }
+  return { customers: out, at: new Date(c.at).toISOString() };
+}
+
+module.exports = { start, refresh, countsFor, customersOf, loginOf, _set: (c) => { cache = c; } };

@@ -208,11 +208,15 @@ function whichFor(m, lastOurs) {
   const from = norm(m.from);
   const mine = [...open.entries()].map(([id, e]) => ({ ...e, id })).filter((e) => e.holderPhone === from && e.stage !== 'done');
   const btn = String(m.buttonId || '').match(/^ENQ_(TAKE|PASS)\s+(ENQ-\d+)$/i);
-  if (btn) return { e: mine.find((e) => e.id === btn[2].toUpperCase()) || null, button: btn[1].toUpperCase(), tied: true };
+  if (btn) return { e: mine.find((e) => e.id === btn[2].toUpperCase()) || null, button: btn[1].toUpperCase(), tied: true, sure: true };
   const swiped = m.contextId ? byMsg.get(m.contextId) : null;
-  if (swiped) return { e: mine.find((e) => e.id === swiped.ref) || null, tied: true };
+  if (swiped) return { e: mine.find((e) => e.id === swiped.ref) || null, tied: true, sure: true };
   const named = String(m.body || '').match(/\bENQ[\s-]?(\d{1,6})\b/i);
-  if (named) return { e: mine.find((e) => e.id === 'ENQ-' + named[1].padStart(4, '0')) || null, tied: true };
+  if (named) return { e: mine.find((e) => e.id === 'ENQ-' + named[1].padStart(4, '0')) || null, tied: true, sure: true };
+  // SWIPED ONTO SOMETHING ELSE (founder, 14 Nov: "ronak reply on that draft so . then why bot not understand"; live,
+  // Ronak swiped "haan" onto the Draft SO of DELHI AUTOMOBILES SPARES, and it was taken as an answer to ENQ-0105,
+  // the bot's last message): a swipe onto a message that is not an enquiry is about that message, never an enquiry.
+  if (m.contextId) return { e: null };
   if (lastOurs) {
     const hit = byMsg.get(lastOurs);
     if (hit) return { e: mine.find((e) => e.id === hit.ref && e.stage === 'asked') || null, tied: true };
@@ -234,8 +238,13 @@ const READ_STEP =
 // THE AGENT'S REPLY. -> true when it was about an enquiry and has been answered.
 async function agentReply(bot, m, reply, { lastOurs } = {}) {
   if (!open.size) return false;
-  const { e: found, button, tied } = whichFor(m, lastOurs);
+  const { e: found, button, tied, sure } = whichFor(m, lastOurs);
   if (!found) return false;
+  // A DRAFT SO WAITING FOR HIS YES (founder, 14 Nov; live, Ronak: the Draft SO asked "Sahi hai? (haan / nahi)" at 16:28,
+  // five enquiry questions came at 16:30, and his "haan" at 16:35 went to the last of them). Unless he plainly points
+  // at the enquiry (its button, a swipe on it, its ENQ number), his reply is read knowing the draft waits too, and a
+  // yes, no or change goes to the draft.
+  const draftWaiting = !sure ? require('./cartDraft').get(m.chatId) : null;
   const e = found;
   const said = String(m.body || '').trim();
   // A greeting is never an answer here: "hi" starts fresh, as everywhere.
@@ -262,10 +271,16 @@ async function agentReply(bot, m, reply, { lastOurs } = {}) {
     if (n && e.stage === 'asked') choice = n[1];
   }
   if (!choice && said) {
+    const step = draftWaiting
+      ? READ_STEP +
+        ' ALSO WAITING: a Draft SO (an order he is placing for a customer) was sent to him with "Sahi hai? (haan / nahi)" and he has not answered it. A plain yes / no / "haan" / "nahi" / "ok" / "theek hai" / "punch karo" / a change to the order answers THAT draft, not this enquiry: then intent is "new". Only words about talking to this enquiry\'s customer (baat hui, phone nahi utha, order dega, rate poocha, account chahiye, nahi chahiye) or a number 1-5 are this enquiry\'s answer.'
+      : READ_STEP;
     const read = await require('./replyReader')
-      .readFormReply({ flow: 'a customer enquiry the agent was sent', step: READ_STEP, question: e.stage === 'asked' ? outcomeQuestion(e) : `${e.id} — aap lenge?`, reply: said, phone: norm(m.from) })
+      .readFormReply({ flow: 'a customer enquiry the agent was sent', step, question: e.stage === 'asked' ? outcomeQuestion(e) : `${e.id} — aap lenge?`, reply: said, phone: norm(m.from) })
       .catch(() => null);
     if (read && read.intent === 'new') return false;
+    // Not clear, and a draft waits for his yes: it goes on to the order work, the enquiry is not asked again now.
+    if (draftWaiting && !(read && read.intent === 'answer')) return false;
     if (read && read.intent === 'answer') choice = String(read.value).trim().toLowerCase();
     // Not tied to the enquiry: only an outcome to "Kya hua?" is taken; anything
     // else is his own message and goes on to be answered.

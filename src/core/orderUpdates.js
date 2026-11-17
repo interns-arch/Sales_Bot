@@ -145,14 +145,16 @@ function lineFor(stage, s, extra = {}) {
 }
 
 // To the customer: text inside 24 hours, otherwise the template carrying it. -> true when sent.
+// extra.firm: to the customer's AGENT — the line names the customer, and asks nothing of him.
 async function tellCustomer(bot, phone, so, stage, s, extra) {
   if (!bot || !bot.transport || !phone) return false;
-  const label = `Order ${so}${extra && extra.odoo ? ' · SO ' + extra.odoo : ''}`; // both numbers (founder, 20 Oct)
-  const line = lineFor(stage, s, extra);
+  const forAgent = Boolean(extra && extra.firm);
+  const label = `${forAgent ? extra.firm + ' · ' : ''}Order ${so}${extra && extra.odoo ? ' · SO ' + extra.odoo : ''}`; // both numbers (founder, 20 Oct)
+  const line = forAgent && stage !== 'dispatched' ? `deliver ho gaya${s.invoiceNo ? ', bill ' + s.invoiceNo : ''}` : lineFor(stage, s, extra);
   const esc = require('./escalation');
   try {
     if (esc.windowOpen && esc.windowOpen(phone)) {
-      const text = (stage === 'dispatched' ? '🚚 ' : '✅ ') + `Aapka ${label} ${line}.`;
+      const text = (stage === 'dispatched' ? '🚚 ' : '✅ ') + (forAgent ? `${label} ${line}.` : `Aapka ${label} ${line}.`);
       await bot.transport.sendText(phone, text);
     } else if (bot.transport.sendTemplate) {
       await bot.transport.sendTemplate(phone, (process.env.ESCALATION_TEMPLATE || 'order_update').trim(), 'en', [
@@ -220,6 +222,37 @@ function deliveredText(so, d, odoo) {
     .join('\n');
 }
 // -> true when the message and the signed bill went; false to try again next round (no signed bill yet, or refused).
+// DISPATCHED, IN THE CUSTOMER'S GROUP (founder, 17 Nov: "if he has group then all update goes only in group"). The
+// group number posts at any hour. -> true when posted.
+async function tellGroupDispatched(bot, group, so, s, extra = {}) {
+  if (!bot || !bot.transport || !group) return false;
+  const text = `🚚 Aapka Order ${so}${extra.odoo ? ' · SO ' + extra.odoo : ''} ${lineFor('dispatched', s, extra)}.`;
+  const id = await bot.transport.sendToChat(group, text).catch(() => null);
+  if (!id) {
+    store.log('order-updates', `SO ${so}: dispatched NOT posted in the group ${group} — tried again next round`);
+    return false;
+  }
+  if (bot.recordOutgoing) bot.recordOutgoing(group, id, text);
+  store.log('order-updates', `SO ${so}: dispatched posted in the group ${group}`);
+  return true;
+}
+
+// NO GROUP: THE CUSTOMER'S AGENT HEARS IT TOO (founder, 17 Nov: "i want customer and his agent get order status if
+// he has no group"). The agent the Dealer Portal maps to the account (core/customerAgent) — not whoever punched it,
+// who has his 6 pm summary. Never one of our own bot numbers, never the customer's own number. -> true when told.
+async function tellAgentToo(bot, buyerId, firm, customerPhone, so, stage, s, extra) {
+  if (!buyerId) return false;
+  const agent = await require('./customerAgent').agentFor(buyerId, firm).catch(() => null);
+  const p = agent && agent.phone ? store.normPhone(agent.phone) : '';
+  if (!p || ten(p) === ten(customerPhone)) return false;
+  try {
+    if (require('./agentMap').ourOwn(p)) return false;
+  } catch (_) {
+    /* the check is a guard only */
+  }
+  return tellCustomer(bot, p, so, stage, s, { ...(extra || {}), firm: firm || 'Customer' });
+}
+
 async function tellGroupDelivered(bot, group, so, d, odoo) {
   if (!bot || !bot.transport || !group) return false;
   const portal = require('../integrations/dealerPortal');
@@ -318,15 +351,27 @@ async function runOnce(bot) {
             rec.sent.dispatched = rec.sent.dispatched || Date.now();
             told++;
           }
+        } else if (s.stage === 'dispatched' && !rec.sent.dispatched && group) {
+          // A group: dispatched there too, and nothing to the customer's own number (17 Nov).
+          const disp = row || await portal.dispatchFor(so, config.dealerPortal.sourceBranchDealerId || null).catch(() => null);
+          if (await tellGroupDispatched(bot, group, so, s, { transporter: (disp && disp.transporter) || null, odoo: o.odoo_so_name || null })) {
+            rec.sent.dispatched = Date.now();
+            told++;
+          }
         } else if (s.stage === 'delivered' && !rec.sent.delivered) {
-          if (await tellCustomer(bot, phone, so, 'delivered', s, { odoo: o.odoo_so_name || null })) {
+          const c = await tellCustomer(bot, phone, so, 'delivered', s, { odoo: o.odoo_so_name || null });
+          const a = await tellAgentToo(bot, buyerId, rec.customer, phone, so, 'delivered', s, { odoo: o.odoo_so_name || null });
+          if (c || a) {
             rec.sent.delivered = Date.now();
             rec.sent.dispatched = rec.sent.dispatched || Date.now(); // one message, not two
             told++;
           }
         } else if (s.stage === 'dispatched' && !rec.sent.dispatched) {
           const disp = row || await portal.dispatchFor(so, config.dealerPortal.sourceBranchDealerId || null).catch(() => null);
-          if (await tellCustomer(bot, phone, so, 'dispatched', s, { transporter: (disp && disp.transporter) || null, odoo: o.odoo_so_name || null })) {
+          const extra = { transporter: (disp && disp.transporter) || null, odoo: o.odoo_so_name || null };
+          const c = await tellCustomer(bot, phone, so, 'dispatched', s, extra);
+          const a = await tellAgentToo(bot, buyerId, rec.customer, phone, so, 'dispatched', s, extra);
+          if (c || a) {
             rec.sent.dispatched = Date.now();
             told++;
           }

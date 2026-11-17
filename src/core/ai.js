@@ -1126,10 +1126,22 @@ const PAYMENT_PHOTO_PROMPT =
   // A QR CODE IS A REQUEST TO PAY, NOT A PAYMENT (founder, 7 Nov; live, Suresh Kumar's group: staff Amit
   // posted our QR code and it went to the collection group as Suresh's UPI payment, PAY-35QV).
   'A QR code to scan for paying (a UPI / Paytm / PhonePe / bank QR, a "scan to pay" card), with no payment done on it, is "qr", never "upi". ' +
-  'Read it and return ONLY JSON: {"kind":"cheque"|"upi"|"bank"|"qr"|"other","amount":number|null,"number":string|null,"bank":string|null,"date":"YYYY-MM-DD"|null}. ' +
+  'Read it and return ONLY JSON: {"kind":"cheque"|"upi"|"bank"|"qr"|"other","amount":number|null,"number":string|null,"bank":string|null,"date":"YYYY-MM-DD"|null,"micr":string|null,' +
+  '"items":[{"kind":...,"amount":...,"number":...,"bank":...,"date":...,"micr":...}]}. ' +
+  // EVERY PAYMENT IN THE PHOTO (founder, 17 Nov; live, Kalra Motors: two cheques in one photo, one read).
+  'items: one entry for EVERY cheque / payment visible in the image, in order from top to bottom; the top-level fields repeat the first one. ' +
+  // THE CHEQUE NUMBER (live: "018475", the bank code on every Kalra cheque, taken for the cheque number 006490).
+  'micr: on a cheque, the printed code line along the bottom edge, copied exactly with its spaces (e.g. "006490 110240175 018475 29"). ' +
   'amount: the amount paid in rupees — on a cheque the amount in figures, checked against the amount in words (if they disagree, the words). ' +
   'number: the cheque number, or the UTR / transaction / reference number. bank: the bank or app. ' +
   'Copy only what you can actually see; null for anything you cannot read. Never guess an amount.';
+
+// A CHEQUE'S NUMBER IS THE FIRST 6-DIGIT GROUP OF ITS BOTTOM CODE LINE (MICR), never the bank or account code after
+// it (17 Nov, live: Kalra Motors' cheque 006490 read as "018475", which every Kalra cheque carries). -> the number or null.
+function chequeNoOf(micr) {
+  const m = String(micr || '').replace(/[^0-9 ]+/g, ' ').trim().match(/^(\d{6})(?:\s|$)/);
+  return m ? m[1] : null;
+}
 
 async function readPaymentPhoto(base64, mediaType) {
   const g = config.gemini;
@@ -1159,15 +1171,28 @@ async function readPaymentPhoto(base64, mediaType) {
     const json = text.match(/\{[\s\S]*\}/);
     if (!json) throw new Error('no JSON in the reply');
     const r = JSON.parse(json[0]);
-    const amount = Number(String(r.amount == null ? '' : r.amount).replace(/[^\d.]/g, ''));
-    const out = {
-      kind: ['cheque', 'upi', 'bank', 'qr'].includes(String(r.kind)) ? String(r.kind) : 'other',
-      amount: amount > 0 ? Math.round(amount * 100) / 100 : null,
-      number: String(r.number || '').trim().slice(0, 40) || null,
-      bank: String(r.bank || '').trim().slice(0, 40) || null,
-      date: /^\d{4}-\d{2}-\d{2}$/.test(String(r.date || '')) ? String(r.date) : null,
+    const one = (x) => {
+      const amount = Number(String(x.amount == null ? '' : x.amount).replace(/[^\d.]/g, ''));
+      const kind = ['cheque', 'upi', 'bank', 'qr'].includes(String(x.kind)) ? String(x.kind) : 'other';
+      return {
+        kind,
+        amount: amount > 0 ? Math.round(amount * 100) / 100 : null,
+        number: (kind === 'cheque' && chequeNoOf(x.micr)) || String(x.number || '').trim().slice(0, 40) || null,
+        bank: String(x.bank || '').trim().slice(0, 40) || null,
+        date: /^\d{4}-\d{2}-\d{2}$/.test(String(x.date || '')) ? String(x.date) : null,
+      };
     };
-    store.log('ai', `payment photo: ${out.kind} ${out.amount == null ? 'amount not read' : 'Rs ' + out.amount}${out.number ? ' no. ' + out.number : ''}`);
+    const items = (Array.isArray(r.items) && r.items.length ? r.items : [r]).slice(0, 10).map(one);
+    // The same payment listed twice (the top-level one repeated in items) is one.
+    const seenN = new Set();
+    const list = items.filter((x) => {
+      const k = [x.kind, x.number || '', x.amount || ''].join('|');
+      if (seenN.has(k)) return false;
+      seenN.add(k);
+      return true;
+    });
+    const out = { ...list[0], ...(list.length > 1 ? { items: list } : {}) };
+    store.log('ai', `payment photo: ${list.map((x) => `${x.kind} ${x.amount == null ? 'amount not read' : 'Rs ' + x.amount}${x.number ? ' no. ' + x.number : ''}`).join(' + ')}`);
     return out;
   } catch (e) {
     store.log('ai', 'payment photo read failed: ' + String((e && e.message) || e).slice(0, 120));
@@ -1182,6 +1207,7 @@ module.exports = {
   // The result is returned untouched.
   parseCustomerMessage: (...args) => parseCustomerMessage(...args).then((r) => require('../pipeline/shadow').noteGate(r)),
   parseVendorStock, parseOrderImage, parseLinesBlock, readShopPhoto, readGstPhoto, readContactCard, readPaymentPhoto, matchCatalog, CONFIRM_RE, partNumberIn,
+  _chequeNoOf: chequeNoOf,
   // why the last photo could not be read - written into the chat as a note
   imageNote,
   // exported for tests

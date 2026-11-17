@@ -48,6 +48,8 @@ function record({ req, photos = [], from, senderName = '', role = '', chatId = '
       number: o.number || null,
       bank: o.bank || null,
       date: o.date || null,
+      // Every payment in the photo, so a later photo of any of them is known (17 Nov).
+      ...(Array.isArray(o.items) && o.items.length > 1 ? { items: o.items.map((x) => ({ kind: x.kind, amount: x.amount, number: x.number, bank: x.bank, date: x.date, sentBefore: x.sentBefore ? x.sentBefore.id : null })) } : {}),
       sentBy: { phone: store.normPhone(from || '') || null, name: senderName || null, role: role || null },
       where: isGroup ? { type: 'group', name: groupName || 'a WhatsApp group', chatId } : { type: 'direct', name: 'direct chat with the bot', chatId },
       wrote: String(wrote || '').trim().slice(0, 300) || null,

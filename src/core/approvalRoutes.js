@@ -16,6 +16,11 @@
 // (the old APPROVERS_FOR_AGENT — Himanshu > Prateek Sir — is one of these). A new category is kept and shown, but
 // nothing in the bot raises it until it is wired to a kind of request.
 //
+// Customer creation also keeps `tez`: the Tez ERP creation team (founder, 17 Nov: "in approval categories under customer
+// creation also has tez creation message as bot send vivek, shubham rajput, alam sir about the create customer msg and on
+// reply ok or reject and it update on dashboard"). They get the new-customer card once it is approved and answer
+// "OK WA-…" (made on Tez ERP) or "NO WA-… reason" (customerBot.handleTezDone). Not approvers: they decide nothing here.
+//
 // Until the dashboard saves, everything comes from the .env lists as before, so nothing changes on deploy.
 // Saved in DATA_DIR/approval-routes.json.
 const fs = require('fs');
@@ -66,6 +71,7 @@ function defaults() {
       builtIn: true,
       approvers: {},
       notify: clean(c.accountDecisionNotify),
+      tez: clean(c.accountCreatedTeam),
       subs: {
         agent: { name: BUILT_IN.customer_creation.subs.agent, builtIn: true, approvers: clean(filled(c.accountApprovers) || heads), notify: {} },
         customer: { name: BUILT_IN.customer_creation.subs.customer, builtIn: true, approvers: clean(filled(c.selfAccountApprovers) || filled(c.accountApprovers) || heads), notify: {} },
@@ -110,8 +116,15 @@ function all() {
     if (BUILT_IN[key]) for (const [sk, sn] of Object.entries(BUILT_IN[key].subs)) if (!subs[sk]) subs[sk] = { name: sn, builtIn: true, approvers: {}, notify: {} };
     for (const [sk, sub] of Object.entries(subs)) subs[sk] = { ...sub, builtIn: Boolean(BUILT_IN[key] && BUILT_IN[key].subs[sk]), name: (BUILT_IN[key] && BUILT_IN[key].subs[sk]) || sub.name || sk, approvers: sub.approvers || {}, notify: sub.notify || {}, agents: sub.agents || [] };
     out[key] = { ...c, key, builtIn: Boolean(BUILT_IN[key]), wired: Boolean(BUILT_IN[key]), name: (BUILT_IN[key] && BUILT_IN[key].name) || c.name || key, approvers: c.approvers || {}, notify: c.notify || {}, subs };
+    // The Tez ERP list: saved, else the .env team (a file saved before it existed has none).
+    if (key === 'customer_creation') out[key].tez = { ...((c.tez !== undefined ? c.tez : d.customer_creation.tez) || {}) };
   }
   return out;
+}
+
+// The Tez ERP creation team: { phone: name }.
+function tezTeam() {
+  return { ...((all().customer_creation || {}).tez || {}) };
 }
 
 // Does this requester match one of the sub-category's agents — any number the agent has had (portal sync).
@@ -200,6 +213,7 @@ function save(input, { by = 'dashboard' } = {}) {
         subs[sk] = { name: sname, approvers: people(s.approvers, where + ' approvers'), notify: people(s.notify, where + ' notify'), agents };
       }
       const cat = { name, approvers: people(c.approvers, name + ' approvers'), notify: people(c.notify, name + ' notify'), subs };
+      if (key === 'customer_creation') cat.tez = people(c.tez, name + ' Tez ERP creation');
       if (BUILT_IN[key]) {
         for (const sk of Object.keys(BUILT_IN[key].subs)) if (!subs[sk]) subs[sk] = { name: BUILT_IN[key].subs[sk], approvers: {}, notify: {}, agents: [] };
         const none = Object.entries(subs).filter(([, s]) => !Object.keys(s.approvers).length && !Object.keys(cat.approvers).length);
@@ -245,4 +259,4 @@ async function tellDecision(sender, r, label, text, { except = [] } = {}) {
   return told;
 }
 
-module.exports = { all, route, approversOf, notifyOf, people, nameOf, save, reset, tellDecision, BUILT_IN, _reset: () => { base = null; saved = undefined; } };
+module.exports = { all, route, approversOf, notifyOf, people, nameOf, tezTeam, save, reset, tellDecision, BUILT_IN, _reset: () => { base = null; saved = undefined; } };

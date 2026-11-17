@@ -464,14 +464,15 @@ function takes(bot, m) {
   const p = store.normPhone(m.from);
   // A Tez Expert's "done" (customerBot.handleTezDone) is a fixed command, not for the model.
   if (
-    Object.keys((config.creation && config.creation.accountCreatedTeam) || {})
+    Object.keys(require('../core/approvalRoutes').tezTeam())
       .map((x) => store.normPhone(x))
       .includes(p) &&
-    /\b(done|ho\s*ga?y[ae]|ban\s*ga?y[ae]|bana\s*diy[ae]|ka?r\s*diy[ae]|created?)\b/i.test(body) &&
     // Only the command itself — naming the request, or a bare "done" (13 Oct,
     // live: Shubham Kumar, who also sells, asked "order kar diya tmne" about
-    // order 2242 and was shown 33 Tez ERP accounts).
-    (/\bWA-[A-Z0-9]{4,}\b/i.test(body) || body.split(/\s+/).length <= 2)
+    // order 2242 and was shown 33 Tez ERP accounts). OK / NO on the card (17 Nov)
+    // only naming the request or swiped onto it.
+    ((/\b(done|ho\s*ga?y[ae]|ban\s*ga?y[ae]|bana\s*diy[ae]|ka?r\s*diy[ae]|created?)\b/i.test(body) && (/\bWA-[A-Z0-9]{4,}\b/i.test(body) || body.split(/\s+/).length <= 2)) ||
+      (/\b(ok+|okay|no|reject(ed)?|nahi|nhi)\b/i.test(body) && (/\bWA-[A-Z0-9]{4,}\b/i.test(body) || Boolean(m.contextId))))
   )
     return false;
   // The helper answering escalated questions: exact codes, matched by core/escalation.

@@ -165,6 +165,13 @@ const Tez = ({ c }) => {
         <Sub>by {c.tezCreatedBy} · {when(c.tezCreatedAt)}</Sub>
       </>
     );
+  if (c.tezRejectedBy)
+    return (
+      <>
+        <Badge variant="bad">not made</Badge>
+        <Sub>by {c.tezRejectedBy} · {when(c.tezRejectedAt)}{c.tezNote ? ' · ' + c.tezNote : ''}</Sub>
+      </>
+    );
   return (
     <>
       <Badge variant="wait">not yet</Badge>
@@ -410,7 +417,7 @@ export const TABS = {
           ['Email', c.email], ['Email on the form (changed since in Odoo)', c.emailOnForm], ['Address', c.address], ['Home branch', c.homeBranch], ['Location', c.location],
           ['Owner DOB', c.dob], ['Bank', c.bank], ['Portal login', c.portalLogin], ['Odoo partner', c.odooPartner],
           ['Opened by', c.openedBy], ['Approved by', c.approvedBy], ['Rejected by', c.rejectedBy], ['Decided', when(c.decidedAt)],
-          ['Tez ERP', c.tezStatus], ['Made on Tez ERP by', c.tezCreatedBy], ['Made on Tez ERP', c.tezCreatedAt ? when(c.tezCreatedAt) : null], ['Note', c.note],
+          ['Tez ERP', c.tezStatus], ['Made on Tez ERP by', c.tezCreatedBy], ['Made on Tez ERP', c.tezCreatedAt ? when(c.tezCreatedAt) : null], ['Not made on Tez ERP by', c.tezRejectedBy], ['Tez ERP reason', c.tezNote], ['Note', c.note],
         ]}
       >
         {SUPER && c.status === 'waiting for approval' && /^WA-/.test(c.id) ? <EditCustomer id={c.id} /> : null}

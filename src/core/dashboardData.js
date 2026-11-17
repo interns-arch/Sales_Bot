@@ -44,6 +44,8 @@ function customers(events) {
     const rej = list.find((e) => e.event === 'rejected');
     // Made on Tez ERP too, by the Tez Expert who said "done" (founder, 6 Oct).
     const tez = list.find((e) => e.event === 'tez created');
+    // NOT MADE ON TEZ ERP (17 Nov): the Tez person's NO and reason, unless an OK came after.
+    const tezNo = tez ? null : [...list].reverse().find((e) => e.event === 'tez rejected') || null;
     // Every event's facts, the later ones winning — a request that never got
     // past "no GST, OK given" has its number only on that event (dashboard
     // showed three such rows with no name, 16 Oct).
@@ -79,7 +81,10 @@ function customers(events) {
       note: rej && rej.note ? rej.note : null,
       tezCreatedBy: tez ? tez.by : null,
       tezCreatedAt: tez ? tez.at : null,
-      tezStatus: tez ? 'on Tez ERP' : done ? 'not on Tez ERP yet' : null,
+      tezRejectedBy: tezNo ? tezNo.by : null,
+      tezRejectedAt: tezNo ? tezNo.at : null,
+      tezNote: tezNo ? tezNo.note || null : null,
+      tezStatus: tez ? 'on Tez ERP' : tezNo ? 'not made on Tez ERP' : done ? 'not on Tez ERP yet' : null,
     });
     // THE SHOP PHOTO, if kept (core/shopPhotos) — the dashboard offers it.
     out[out.length - 1].hasPhoto = require('./shopPhotos').has(out[out.length - 1]);

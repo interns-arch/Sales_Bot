@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Plus, Trash2, X, Save, RotateCcw, ShieldCheck, Bell, Users, Loader2 } from 'lucide-react';
+import { Plus, Trash2, X, Save, RotateCcw, ShieldCheck, Bell, Users, Loader2, Building2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -154,6 +154,13 @@ export default function Approvals({ dashKey }) {
             <Block icon={ShieldCheck} title="Approvers" hint="may say OK / NO"><People value={c.approvers} agents={agents} empty={count(c.subs) ? 'None here — each sub-category has its own' : 'Nobody yet'} onChange={(v) => edit((t) => { t[ck].approvers = v; })} /></Block>
             <Block icon={Bell} title="Told of the decision" hint="notification only"><People tone="notify" value={c.notify} agents={agents} empty="Nobody" onChange={(v) => edit((t) => { t[ck].notify = v; })} /></Block>
           </div>
+          {ck === 'customer_creation' ? (
+            <div className="border-t p-4">
+              <Block icon={Building2} title="Tez ERP creation" hint="get the new customer once approved; reply OK WA-… (made on Tez ERP) or NO WA-… reason — the Customers tab shows it">
+                <People tone="notify" value={c.tez} agents={agents} empty="Nobody — no one is asked to make new customers on Tez ERP" onChange={(v) => edit((t) => { t[ck].tez = v; })} />
+              </Block>
+            </div>
+          ) : null}
           <div className="border-t bg-muted/40">
             {Object.entries(c.subs || {}).map(([sk, s]) => (
               <div key={sk} className="border-b p-4 last:border-b-0">

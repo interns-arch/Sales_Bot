@@ -113,6 +113,9 @@ const PART_WORDS = /\b(filter|pad|pads|brake|clutch|radiator|bumper|light|lamp|h
 // A question for the accounts team (Anurag) rather than the parts specialist.
 const ACCOUNTS_Q = /\b(payment|pay|paid|ledger|balance|due|dues|outstanding|invoice|bill|billing|credit\s*note|debit\s*note|cheque|pdc|refund|udhaar|udhar|statement|tds|hold|ruka|ruki|ruke|settle|settlement)\b/i;
 // A Tez Expert saying a new customer is made on Tez ERP (customerBot.handleTezDone).
+// A Tez person's OK / NO on the new-customer card (17 Nov) — only with the WA- id or swiped onto it.
+const TEZ_OK = /\b(ok+|okay|okk|yes|haan|ha|ji|theek|thik)\b/i;
+const TEZ_NO = /\b(no|nahi|nhi|nai|reject(ed)?|cancel(led)?|mat)\b/i;
 const TEZ_DONE = /\b(done|ho\s*gaya|ho\s*gya|ho\s*gaye|ho\s*gye|ban\s*gaya|ban\s*gya|ban\s*gaye|ban\s*gye|bana\s*diya|bana\s*diye|kar\s*diya|kar\s*diye|kr\s*diya|kr\s*diye|created|create\s*(kar|kr)\s*(diya|diye|di)|complete[d]?)\b/i;
 // The numbered "which one?" list put to an approver: their "1", "2" picks from it.
 const pickLists = require('../core/chatState').slot('approvals.pickList'); // approver phone -> { at, ids, yes }
@@ -165,7 +168,7 @@ function accountCreatedText(a, username, openedBy, approvedBy, { tez = true } = 
     line('Approved by', approvedBy),
     tez ? '' : null,
     // What to send back, so the dashboard shows it and the others know (6 Oct).
-    tez && (a.requestId || a.id) ? `Tez ERP pe bana dene ke baad *done ${a.requestId || a.id}* likhiye (ya is message pe swipe karke *done*).` : null,
+    tez && (a.requestId || a.id) ? `Tez ERP pe bana dene ke baad *OK ${a.requestId || a.id}* likhiye (ya is message pe swipe karke *OK*). Nahi banana ho to *NO ${a.requestId || a.id} wajah* likhiye.` : null,
   ]
     .filter((l) => l !== null && l !== false && l !== undefined)
     .join('\n');
@@ -5478,7 +5481,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         // A TEZ EXPERT IS STAFF (6 Oct, live: Shubham Kumar's number is also the
         // portal's "Customer Testing" account, so he was answered as a customer
         // and every message the model could not answer went to Prateek Sir).
-        Object.keys((config.creation && config.creation.accountCreatedTeam) || {}).map((x) => store.normPhone(x)).includes(p) ||
+        Object.keys(require('../core/approvalRoutes').tezTeam()).map((x) => store.normPhone(x)).includes(p) ||
         customerCreate.agentName(p),
     );
   }
@@ -7705,7 +7708,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   // A NEW CUSTOMER, CREATED: everything about them, to the team that looks
   // after new accounts (config.creation.accountCreatedTeam). -> how many told.
   async tellAccountCreatedTeam(req, account, approvedBy) {
-    const team = (config.creation && config.creation.accountCreatedTeam) || {};
+    const team = require('../core/approvalRoutes').tezTeam();
     const a = req.answers || {};
     const text = accountCreatedText(a, account && account.username, req.byName || a.createdByName || (req.forSomeoneElse ? 'sales team' : 'the customer'), approvedBy);
     let told = 0;
@@ -7764,11 +7767,21 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   // are told, and the one who said it hears it is noted.
   // -> true when this message was that, false otherwise.
   async handleTezDone(m, reply, t) {
-    const team = (config.creation && config.creation.accountCreatedTeam) || {};
+    const team = require('../core/approvalRoutes').tezTeam();
     const p = store.normPhone(m.from);
     if (!team[p] || m.isGroup) return false;
     const text = String(m.body || '').trim();
-    if (!text || !TEZ_DONE.test(text)) return false;
+    if (!text) return false;
+    // OK / NO NAMING THE REQUEST (founder, 17 Nov: "on reply ok or reject ... it update on dashboard"). Only with the
+    // WA- id or swiped onto the card: a bare "ok" / "no" from them may be about anything.
+    const swipedNotice = m.contextId ? String(deliveryWatch.refFor(m.contextId) || '') : '';
+    const pointed = /\bWA-[A-Z0-9]{4,}\b/i.test(text) || /^notice:WA-/i.test(swipedNotice);
+    const saysNo = pointed && TEZ_NO.test(text) && !TEZ_DONE.test(text.replace(TEZ_NO, ' '));
+    const saysOk = pointed && !saysNo && TEZ_OK.test(text);
+    if (!saysNo && !saysOk && !TEZ_DONE.test(text)) return false;
+    // A request still waiting for its approver is theirs to decide, if this person is one of them.
+    const namedId = (text.match(/\bWA-[A-Z0-9]{4,}\b/i) || [])[0];
+    if (namedId && customerCreate.parked(namedId.toUpperCase()) && customerCreate.isAccountApprover(p, customerCreate.parked(namedId.toUpperCase()))) return false;
     const name = team[p];
     const events = approvalLog.between(new Date(Date.now() - 45 * 24 * 60 * 60 * 1000), new Date(Date.now() + 60000)).filter((e) => e.kind === 'account');
     const byId = new Map();
@@ -7777,7 +7790,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       byId.get(e.id).push(e);
     }
     const approved = [...byId.entries()].filter(([, l]) => l.some((e) => e.event === 'approved'));
-    const waiting = approved.filter(([, l]) => !l.some((e) => e.event === 'tez created'));
+    const waiting = approved.filter(([, l]) => !l.some((e) => e.event === 'tez created' || e.event === 'tez rejected'));
     const facts = (id) => {
       const l = byId.get(id) || [];
       const ap = l.find((e) => e.event === 'approved') || {};
@@ -7789,7 +7802,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     const swiped = m.contextId ? String(deliveryWatch.refFor(m.contextId) || '').replace(/^notice:/, '') : '';
     // "SARE … X KO CHOR KE" — all of them but the ones named (6 Oct, live:
     // Shubham Kumar's "Javed ko chor ke sare tez erp pe create kar diye hai").
-    if (!named && !swiped && waiting.length > 1 && /\b(sare|saare|sab|sabhi|all|baki|baaki)\b/i.test(text)) {
+    if (!saysNo && !named && !swiped && waiting.length > 1 && /\b(sare|saare|sab|sabhi|all|baki|baaki)\b/i.test(text)) {
       const said = text.toLowerCase();
       const firstWord = (x) =>
         String(facts(x).customer || '')
@@ -7850,6 +7863,33 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     const already = (byId.get(id) || []).find((e) => e.event === 'tez created');
     if (already) {
       return reply(t(`${f.customer} (${id}) was already marked made on Tez ERP by ${already.by}.`, `${f.customer} (${id}) pehle hi ${already.by} ne Tez ERP pe bana diya tha.`));
+    }
+    // NOT MADE ON TEZ ERP: kept with the reason (the dashboard shows it), the other Tez people and those told of
+    // customer decisions hear it. An OK later still marks it made.
+    if (saysNo) {
+      const why = text.replace(/\bWA-[A-Z0-9]{4,}\b/gi, ' ').replace(TEZ_NO, ' ').replace(/^[\s,.:\-–—]+|[\s,.:\-–—]+$/g, '').replace(/\s+/g, ' ').trim().slice(0, 200);
+      approvalLog.record({ kind: 'account', id, event: 'tez rejected', by: name, customer: f.customer, phone: f.phone, note: why || null });
+      store.log(this.key, `${id}: ${f.customer} NOT made on Tez ERP — ${name}${why ? ': ' + why : ''}`);
+      const msg = `❌ *${f.customer}* (${id}) — Tez ERP pe nahi banaya, ${name} ne.${why ? '\nWajah: ' + why : ''}`;
+      const told = [];
+      const routes = require('../core/approvalRoutes');
+      for (const [other, otherName] of Object.entries({ ...team, ...routes.notifyOf('customer_creation') })) {
+        if (store.normPhone(other) === p) continue;
+        try {
+          await escalation.ensureWindow(this.transport, other, `${f.customer} not made on Tez ERP — details follow`, f.customer).catch(() => {});
+          const sid = await this.transport.sendText(other, msg);
+          deliveryWatch.track(sid, { ref: 'notice:tez:' + id, to: other });
+          told.push(otherName || other);
+        } catch (e) {
+          store.log(this.key, `${id}: could not tell ${otherName || other} it was not made on Tez ERP: ` + String((e && e.message) || e).slice(0, 80));
+        }
+      }
+      return reply(
+        t(
+          `Noted ❌ — ${f.customer} (${id}) not made on Tez ERP${why ? ' (' + why + ')' : ''}.${told.length ? ' ' + told.join(', ') + ' told.' : ''}`,
+          `Note kar liya ❌ — ${f.customer} (${id}) Tez ERP pe nahi bana${why ? ' (' + why + ')' : ''}.${told.length ? ' ' + told.join(', ') + ' ko bata diya.' : ''}`,
+        ),
+      );
     }
     approvalLog.record({ kind: 'account', id, event: 'tez created', by: name, customer: f.customer, phone: f.phone });
     store.log(this.key, `${id}: ${f.customer} made on Tez ERP by ${name}`);
@@ -8178,7 +8218,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     // NEW-CUSTOMER NOTICES from the last three days that went to a Tez Expert
     // member whose window was shut (29 Sep: Alam ji and REGAL99): queued, and
     // sent when they write.
-    const team = Object.keys((config.creation && config.creation.accountCreatedTeam) || {}).map((p) => store.normPhone(p));
+    const team = Object.keys(require('../core/approvalRoutes').tezTeam()).map((p) => store.normPhone(p));
     const since = new Date(Date.now() - 3 * DAY).toISOString();
     for (const e of approvalLog.between(since, '2100-01-01').filter((x) => x.kind === 'account' && x.event === 'approved')) {
       const at = Date.parse(e.at) || 0;

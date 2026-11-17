@@ -1258,13 +1258,8 @@ const MAX_GST_TRIES = 3;
 // Who says OK to an account without GST: an agent's form goes to the account
 // approvers (Arun Sir), a customer's own to the self-account approvers.
 function noGstApprover(form, t) {
-  const firstFilled = (...maps) => maps.find((x) => x && Object.keys(x).length) || {};
-  const own = form.byName ? approversForAgent(form.phone || form.chatId) : null;
-  if (own) return approverName(own[0]);
-  const approvers = form.byName
-    ? firstFilled(config.creation.accountApprovers, config.creation.approvers)
-    : firstFilled(config.creation.selfAccountApprovers, config.creation.approvers);
-  return Object.values(approvers)[0] || t('the Sales Head', 'Sales Head');
+  const first = accountApprovers(form)[0];
+  return first ? approverName(first) : t('the Sales Head', 'Sales Head');
 }
 
 // THE FORM GOES ON WITHOUT A GSTIN (founder, 8 Oct). Nothing goes to anyone
@@ -1920,7 +1915,7 @@ function readBareDecision(text) {
 // A customer approver is an approver too: their "OK WA-…" is read as one.
 function isApprover(phone) {
   const p = store.normPhone(phone);
-  return Boolean(config.creation.approvers[p] || (config.creation.accountApprovers || {})[p] || (config.creation.selfAccountApprovers || {})[p] || agentApproverNumbers().includes(p));
+  return Boolean(config.creation.approvers[p] || accountApprovers().includes(p) || agentApproverNumbers().includes(p));
 }
 // WHO APPROVES A NEW CUSTOMER (founder, 5 Oct): one an AGENT opened (the form
 // carries his name, byName) -> ACCOUNT_APPROVER_NUMBERS, Arun Sir; one the
@@ -1943,9 +1938,12 @@ function approversForAgent(who) {
   }
   return hit && Object.keys(hit).length ? Object.keys(hit).map((p) => store.normPhone(p)) : null;
 }
-// Every number in approversForAgent, for "is this an approver at all".
+// Every number in approversForAgent, for "is this an approver at all" — and every agent sub-category's approvers on
+// the dashboard (customer creation and discount).
 function agentApproverNumbers() {
-  return [...new Set(Object.values(config.creation.approversForAgent || {}).flatMap((o) => Object.keys(o || {}).map((p) => store.normPhone(p))))];
+  const routes = require('./approvalRoutes');
+  const fromRoutes = ['customer_creation', 'discount'].flatMap((c) => Object.values((routes.all()[c] || {}).subs || {}).filter((s) => (s.agents || []).length).flatMap((s) => Object.keys(s.approvers || {})));
+  return [...new Set([...Object.values(config.creation.approversForAgent || {}).flatMap((o) => Object.keys(o || {})), ...fromRoutes].map((p) => store.normPhone(p)))];
 }
 // A name for an approver, from any approver list.
 function anyApproverName(p) {
@@ -1953,22 +1951,25 @@ function anyApproverName(p) {
   return null;
 }
 
+// Set on the dashboard (core/approvalRoutes, "Customer creation": by agent / by customer, and an agent's own
+// sub-category); until then the .env lists as before.
 function accountApprovers(form) {
-  const norm = (o) => Object.keys(o || {}).map((p) => store.normPhone(p));
-  const agentSide = norm(config.creation.accountApprovers);
-  const forAgent = agentSide.length ? agentSide : norm(config.creation.approvers);
-  const selfSide = norm(config.creation.selfAccountApprovers);
-  const forSelf = selfSide.length ? selfSide : forAgent;
-  if (form === undefined || form === null) return [...new Set([...forAgent, ...forSelf, ...agentApproverNumbers()])];
-  if (form.byName) return approversForAgent(form.phone || form.chatId) || forAgent;
-  return forSelf;
+  const routes = require('./approvalRoutes');
+  const keys = (o) => Object.keys(o || {}).map((p) => store.normPhone(p));
+  if (form === undefined || form === null) return [...new Set(keys(routes.approversOf('customer_creation')))];
+  return keys(accountRoute(form).approvers);
+}
+// The route of one account request: who approves it and who is told of the decision.
+function accountRoute(form) {
+  const f = form || {};
+  return require('./approvalRoutes').route('customer_creation', f.byName ? { sub: 'agent', agent: f.phone || f.chatId } : { sub: 'customer' });
 }
 function isAccountApprover(phone, form) {
   return accountApprovers(form).includes(store.normPhone(phone));
 }
 function approverName(phone) {
   const p = store.normPhone(phone);
-  return config.creation.approvers[p] || (config.creation.accountApprovers || {})[p] || (config.creation.selfAccountApprovers || {})[p] || anyApproverName(p) || p;
+  return config.creation.approvers[p] || require('./approvalRoutes').nameOf(p) || (config.creation.accountApprovers || {})[p] || (config.creation.selfAccountApprovers || {})[p] || anyApproverName(p) || p;
 }
 
 // Forms waiting on a yes, by request id. Kept out of the per-chat slot
@@ -2264,6 +2265,7 @@ module.exports = {
   isApprover,
   isAccountApprover,
   accountApprovers,
+  accountRoute,
   approverName,
   park,
   parked,

@@ -78,10 +78,31 @@ async function checkOrder(order, lines) {
   return loss;
 }
 
-const approvers = () => cfg().approvers || {};
-const isApprover = (phone) => Boolean(approvers()[store.normPhone(phone)]);
+// WHO APPROVES, AND WHO IS TOLD (core/approvalRoutes, "Loss billing" on the dashboard): an order an agent punched
+// for the customer -> "Agent order" (or that agent's own sub-category); the customer's own -> "Customer direct
+// order". Without an order: everyone who approves loss billing.
+const isSales = (p) => {
+  const t = String(p || '').split('@')[0].replace(/\D/g, '');
+  try { return t.length >= 10 && require('./salesOrder').isSalesPerson(t); } catch (_) { return false; }
+};
+function routeOf(order) {
+  const routes = require('./approvalRoutes');
+  if (!order) return { approvers: routes.approversOf('loss_billing'), notify: routes.notifyOf('loss_billing') };
+  const agent = [order.punchedBy, order.chatId].find(isSales) || null;
+  return routes.route('loss_billing', agent || order.requestedBy ? { sub: 'agent', agent } : { sub: 'customer' });
+}
+const approvers = (order) => {
+  const r = routeOf(order).approvers;
+  return Object.keys(r).length ? r : cfg().approvers || {};
+};
+const isApprover = (phone, order) => Boolean(approvers(order)[store.normPhone(phone)]);
 const approverName = (phone) => approvers()[store.normPhone(phone)] || store.normPhone(phone);
-const approverNames = () => Object.values(approvers()).join(' / ') || 'the Sales Head';
+const approverNames = (order) => Object.values(approvers(order)).join(' / ') || 'the Sales Head';
+// Approved or rejected: a notice to the order's notify list, never to whoever decided. Never throws.
+function tellDecision(sender, order, text, { except = [] } = {}) {
+  const r = routeOf(order);
+  return require('./approvalRoutes').tellDecision(sender, r, 'Loss billing decision', text, { except }).catch(() => 0);
+}
 
 // The lines, for the approver.
 function lossRows(loss) {
@@ -98,4 +119,4 @@ function agentRows(loss) {
   return ((loss && loss.lines) || []).map((x, i) => `${i + 1}. ${x.partNo} × ${x.qty} — ${money(x.sell)} incl. GST${x.discount ? ` (${x.discount}% off)` : ''}`);
 }
 
-module.exports = { agentRows, check, checkOrder, costOf, sellOf, lossRows, money, isApprover, approverName, approverNames, approvers };
+module.exports = { agentRows, check, checkOrder, costOf, sellOf, lossRows, money, isApprover, approverName, approverNames, approvers, routeOf, tellDecision };

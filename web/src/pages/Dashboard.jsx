@@ -15,6 +15,7 @@ import { downloadOne, downloadAll } from '@/lib/excel';
 import Overview from '@/pages/Overview.jsx';
 import RecordStats from '@/pages/RecordStats.jsx';
 import Report, { openReport } from '@/pages/Report.jsx';
+import Approvals from '@/pages/Approvals.jsx';
 
 const PAGE = 100;
 const saveKey = (k) => { try { k ? localStorage.setItem('dashKey', k) : localStorage.removeItem('dashKey'); } catch { /* ignore */ } };
@@ -191,7 +192,7 @@ export default function Dashboard({ mode = 'records', path = location.pathname, 
   const { key, data, state, error, busy, load, signIn } = useDashboard();
   const health = useHealth(key, state === 'ready');
   const seg = (path.match(/^\/dashboard\/records\/([^/?#]+)/) || [])[1];
-  const tab = mode === 'records' && seg && (TABS[seg] || ['ratio', 'poc', 'agents', 'board', 'report'].includes(seg)) ? seg : null;
+  const tab = mode === 'records' && seg && (TABS[seg] || ['ratio', 'poc', 'agents', 'board', 'report', 'approvals'].includes(seg)) ? seg : null;
   const nav = navigate || ((to) => { history.pushState(null, '', to); dispatchEvent(new PopStateEvent('popstate')); });
   const [filter, setFilter] = useState('all');
   const [view, setView] = useState(() => store.get('dashView', 'records'));
@@ -358,7 +359,7 @@ export default function Dashboard({ mode = 'records', path = location.pathname, 
 
                   {!T ? (
                     <div className="p-3 sm:p-4">
-                      {tab === 'ratio' ? <OrderStats orders={data.orders || []} /> : tab === 'poc' ? <Poc dashKey={key} /> : tab === 'agents' ? <Agents dashKey={key} /> : tab === 'report' ? <Report key={location.search} data={data} dashKey={key} /> : <AgentBoard dashKey={key} />}
+                      {tab === 'ratio' ? <OrderStats orders={data.orders || []} /> : tab === 'poc' ? <Poc dashKey={key} /> : tab === 'agents' ? <Agents dashKey={key} /> : tab === 'approvals' ? <Approvals dashKey={key} /> : tab === 'report' ? <Report key={location.search} data={data} dashKey={key} /> : <AgentBoard dashKey={key} />}
                     </div>
                   ) : (
                     <>
@@ -583,6 +584,7 @@ const TOOLS = [
   ['ratio', PieChart, 'Customer vs agent', 'Placed orders: who placed each one'],
   ['poc', Phone, 'POC numbers', "Customers' other order numbers"],
   ['agents', Users, 'Sales agents', 'Who the bot treats as staff'],
+  ['approvals', KeyRound, 'Approval categories', 'Who approves what, and who is told'],
   ['board', Trophy, 'Agent leaderboard', 'Orders and customers per agent'],
   ['report', FileText, 'Agent / customer report', 'Everything one agent or customer did, any dates'],
 ];

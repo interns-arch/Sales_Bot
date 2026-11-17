@@ -21,12 +21,10 @@ const chatState = require('./chatState');
 const requests = chatState.slot('creditException', { maxAgeMs: 30 * 24 * 60 * 60 * 1000 }); // CRX-n -> request
 const TITLES = ['✅ Done (punched)', '❌ Reject'];
 
+// Who decides, and who is told: "Credit control" on the dashboard (core/approvalRoutes); until it is saved,
+// CREDIT_EXCEPTION_TO as before.
 function deciders() {
-  const raw = String(process.env.CREDIT_EXCEPTION_TO || '919999492550:Prateek Sir');
-  return raw.split(',').map((x) => {
-    const [num, ...rest] = x.split(':');
-    return { phone: store.normPhone(num), name: rest.join(':').trim() || 'Prateek Sir' };
-  });
+  return Object.entries(require('./approvalRoutes').route('credit_control').approvers).map(([phone, name]) => ({ phone: store.normPhone(phone), name: name || 'Prateek Sir' }));
 }
 const isDecider = (phone) => deciders().some((d) => d.phone === store.normPhone(phone));
 
@@ -146,6 +144,9 @@ async function decide(bot, m) {
     store.log('credit', `${id}: could not tell ${r.by}: ${String((e && e.message) || e).slice(0, 80)}`);
   }
   store.log('credit', `${id}: ${r.status} by ${who} — ${r.by} told`);
+  require('./approvalRoutes')
+    .tellDecision(bot.transport, require('./approvalRoutes').route('credit_control'), 'Credit control decision', yes ? `✅ ${id}: ${r.customer}'s order ${r.orderId} over the credit limit — placed manually by ${who}.` : `❌ ${id}: ${r.customer}'s order ${r.orderId} over the credit limit — rejected by ${who}.`, { except: [m.from] })
+    .catch(() => {});
   require('./approvalLog').record({ kind: 'creditException', id, event: yes ? 'punched manually' : 'rejected', by: who, customer: r.customer, detail: `order ${r.orderId}` });
   return yes ? `✅ ${id}: noted — ${r.byName || r.by} has been told the order was placed manually.` : `❌ ${id}: rejected — ${r.byName || r.by} has been told, politely.`;
 }

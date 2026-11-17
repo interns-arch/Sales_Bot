@@ -2987,8 +2987,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
               return reply(
                 sentL
                   ? this.lossSaid(order, t) || t(
-                      `${forCustomerL.name}'s order (${order.id}) sells below our cost on ${result.loss.lines.length} line(s) (loss ${lossBilling.money(result.loss.total)}), so it has gone to ${lossBilling.approverNames()} for loss billing approval. It is punched on the portal only once approved — you get the order number here.`,
-                      `${forCustomerL.name} ka order (${order.id}) ${result.loss.lines.length} line pe cost se kam pe hai (loss ${lossBilling.money(result.loss.total)}), isliye loss billing approval ke liye ${lossBilling.approverNames()} ko bhej diya. Approve hone pe hi portal pe punch hoga — order number yahin milega.`,
+                      `${forCustomerL.name}'s order (${order.id}) sells below our cost on ${result.loss.lines.length} line(s) (loss ${lossBilling.money(result.loss.total)}), so it has gone to ${lossBilling.approverNames(order)} for loss billing approval. It is punched on the portal only once approved — you get the order number here.`,
+                      `${forCustomerL.name} ka order (${order.id}) ${result.loss.lines.length} line pe cost se kam pe hai (loss ${lossBilling.money(result.loss.total)}), isliye loss billing approval ke liye ${lossBilling.approverNames(order)} ko bhej diya. Approve hone pe hi portal pe punch hoga — order number yahin milega.`,
                     )
                   : t(`${order.id} sells below our cost and could not be sent for approval — nothing was punched.`, `${order.id} cost se kam pe hai aur approval ke liye nahi ja paya — kuch punch nahi hua.`),
               );
@@ -4966,7 +4966,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         );
         // THE AGENT WHO OPENED IT is told too (7 Oct, QA: only the customer was).
         if (req.byName) await this.tellAccountAgent(req, (tt) => tt(`❌ ${req.answers.name || req.answers.phone} (${decision.requestId}) — ${who} did not OK opening it without GST${why}. The customer was told we will call.`, `❌ ${req.answers.name || req.answers.phone} (${decision.requestId}) — ${who} ne bina GST ke kholne ka OK nahi diya${why}. Customer ko bata diya ki call karenge.`));
-        await this.tellAccountDecision(m, `❌ ${req.answers.name || req.answers.phone} (${decision.requestId}) — GST not verified, rejected by ${who}${why}. The customer was told we will call.`);
+        await this.tellAccountDecision(m, `❌ ${req.answers.name || req.answers.phone} (${decision.requestId}) — GST not verified, rejected by ${who}${why}. The customer was told we will call.`, req);
         return reply(t('Rejected. The customer was told we will call.', 'Reject kar diya. Customer ko bata diya ki call karenge.'));
       }
       store.log(this.key, decision.requestId + ' (GST review) waived by ' + who);
@@ -5035,7 +5035,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         ),
       );
       await this.tellAccountAgent(req, (tt) => tt(`❌ The account request for ${req.answers.name || req.answers.phone} (${decision.requestId}) was not approved by ${who}${why}. The customer has been told.`, `❌ ${req.answers.name || req.answers.phone} ka account request (${decision.requestId}) ${who} ne approve nahi kiya${why}. Customer ko bata diya hai.`));
-      await this.tellAccountDecision(m, `❌ New customer *${req.answers.name || req.answers.phone}* (${decision.requestId}) — rejected by ${who}${why}.${req.byName ? ' Opened by ' + req.byName + '.' : ''} The customer${req.byName ? ' and the agent have' : ' has'} been told.`);
+      await this.tellAccountDecision(m, `❌ New customer *${req.answers.name || req.answers.phone}* (${decision.requestId}) — rejected by ${who}${why}.${req.byName ? ' Opened by ' + req.byName + '.' : ''} The customer${req.byName ? ' and the agent have' : ' has'} been told.`, req);
       return reply(t(`Rejected. ${req.answers.name} was told.`, `Reject kar diya. ${req.answers.name} ko bata diya.`));
     }
 
@@ -5138,7 +5138,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       // The older "account ban gaya" list, only when nobody is set to hear of
       // customer decisions: those go ONLY to Prateek Sir, the agent and the
       // customer now (founder, 29 Sep; tellAccountDecision below).
-      const oldNotify = Object.keys(config.creation.accountDecisionNotify || {}).length ? [] : Object.keys(config.creation.notify);
+      const oldNotify = Object.keys(customerCreate.accountRoute(req).notify || {}).length ? [] : Object.keys(config.creation.notify);
       for (const phone of oldNotify) {
         if (store.normPhone(phone) === store.normPhone(m.from)) continue;
         try {
@@ -5239,6 +5239,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
           ]
             .filter(Boolean)
             .join('\n'),
+          req,
         );
       }
       const userNote = account.username !== baseUsername ? t(` The username ${baseUsername} was already someone else's, so ${account.username} was used.`, ` Username ${baseUsername} pehle se kisi aur ke paas tha, isliye ${account.username} rakha.`) : '';
@@ -5267,8 +5268,9 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   // A NEW CUSTOMER APPROVED OR REJECTED (founder, 29 Sep): Prateek Sir is told
   // (config.creation.accountDecisionNotify), besides the agent and the
   // customer - never the one who decided.
-  async tellAccountDecision(m, text) {
-    for (const phone of Object.keys(config.creation.accountDecisionNotify || {})) {
+  // Who is told: the request's notify list on the dashboard (core/approvalRoutes, Customer creation).
+  async tellAccountDecision(m, text, req = null) {
+    for (const phone of Object.keys(customerCreate.accountRoute(req).notify || {})) {
       if (store.normPhone(phone) === store.normPhone(m.from)) continue;
       try {
         await escalation.ensureWindow(this.transport, phone, 'New customer decided — details follow').catch(() => {});
@@ -6189,7 +6191,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     if (/^(DS[CB]|CLD)-/.test(rid)) return this.discountApproversOf(rid).includes(store.normPhone(phone));
     if (/^ORD-/.test(rid)) {
       const o = store.orders().find((x) => String(x.id).toUpperCase() === rid);
-      return o && o.approvalKind === 'loss' ? lossBilling.isApprover(phone) : customerCreate.isApprover(phone);
+      return o && o.approvalKind === 'loss' ? lossBilling.isApprover(phone, o) : customerCreate.isApprover(phone);
     }
     return customerCreate.isApprover(phone);
   }
@@ -7294,7 +7296,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       }
     };
     const notify = async (text) => {
-      for (const p of Object.keys(config.creation.discountSetupNotify || {})) {
+      for (const p of this.discountNotifyOf(batch)) {
         if (store.normPhone(p) === me) continue;
         try {
           await escalation.ensureWindow(this.transport, p, 'Bulk discount — details follow').catch(() => {});
@@ -7339,11 +7341,19 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   // `by`: the request (its byPhone / chatId) or the agent's number. Himanshu's go to Prateek Sir
   // (config.creation.approversForAgent). Without `by`: everyone who decides any discount.
   discountApproverNumbers(by) {
-    const own = Object.keys((config.creation && config.creation.discountApprovers) || {}).map((p) => store.normPhone(p));
-    const base = own.length ? own : Object.keys(config.creation.approvers || {}).map((p) => store.normPhone(p));
-    if (by === undefined) return [...new Set([...base, ...customerCreate.agentApproverNumbers()])];
-    const who = by && typeof by === 'object' ? by.byPhone || by.chatId : by;
-    return customerCreate.approversForAgent(who) || base;
+    // Set on the dashboard (core/approvalRoutes, "Discount setup", and an agent's own sub-category).
+    const routes = require('../core/approvalRoutes');
+    const keys = (o) => Object.keys(o || {}).map((p) => store.normPhone(p));
+    if (by === undefined) return [...new Set(keys(routes.approversOf('discount')))];
+    return keys(routes.route('discount', { agent: this.discountAgentOf(by) }).approvers);
+  }
+  // The agent behind a discount request (its number or chat), or what was passed.
+  discountAgentOf(by) {
+    return by && typeof by === 'object' ? by.byPhone || by.chatId || null : by || null;
+  }
+  // Who is told of a discount decision: the dashboard's notify list for it.
+  discountNotifyOf(by) {
+    return Object.keys(require('../core/approvalRoutes').route('discount', { agent: this.discountAgentOf(by) }).notify || {});
   }
   // The approvers of one DSC- / DSB- / CLD- request, by its id.
   discountApproversOf(id) {
@@ -7353,7 +7363,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   }
   approverNames() {
     const extra = Object.assign({}, ...Object.values(config.creation.approversForAgent || {}));
-    return { ...extra, ...(config.creation.approvers || {}), ...(config.creation.discountApprovers || {}) };
+    return { ...extra, ...require('../core/approvalRoutes').people(), ...(config.creation.approvers || {}), ...(config.creation.discountApprovers || {}) };
   }
 
   // A COLLECTION-DAYS CHANGE TO ARUN SIR (founder, 13 Oct), the way a
@@ -7624,7 +7634,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   // discountSetupNotify). A notice only - the rule is approved or rejected on
   // the Dealer Portal by a Super Admin, not here, so it asks for no reply.
   async tellDiscountSetup(req, sent, by) {
-    const to = Object.keys(config.creation.discountSetupNotify || {});
+    const to = this.discountNotifyOf(req);
     if (!to.length) return;
     const r = req.rule || {};
     const on = r.kind === 'brand' ? `Brand ${r.target}` : r.kind === 'part' ? `Part ${r.target}` : 'All parts';
@@ -9982,7 +9992,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         '',
         `Dealer Portal pe approval request abhi nahi gaya (${require('../core/portalWhy').plainWhy(lp.why).hi}) — bot khud dobara bhejega. Sirf jaankari ke liye; approve/reject Dealer Portal pe hoga.`,
       ].join('\n');
-      for (const p of Object.keys(lossBilling.approvers())) {
+      for (const p of Object.keys(lossBilling.approvers(order))) {
         await escalation.ensureWindow(this.transport, p, 'Loss billing — details follow', order.id).catch(() => {});
         await this.transport.sendText(p, lossInfo).catch(() => null);
       }
@@ -10042,7 +10052,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     order.status = 'approval';
     order.approvalAskedAt = new Date().toISOString();
     store.save();
-    const sent = await this.toApprovers(text, { ref: order.id, requesterChat: opts.by ? order.chatId : null }, loss ? Object.keys(lossBilling.approvers()) : null);
+    const sent = await this.toApprovers(text, { ref: order.id, requesterChat: opts.by ? order.chatId : null }, loss ? Object.keys(lossBilling.approvers(order)) : null);
     if (loss && sent) require('../core/fyi').copy(this.transport, 'Loss billing', text);
     if (!sent) {
       order.status = was;
@@ -10133,15 +10143,19 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     if (order.status === 'confirmed') return reply(t(`${order.id} is already placed — portal order ${order.soNumber}.`, `${order.id} pehle hi place ho chuka hai — portal order ${order.soNumber}.`));
     if (order.status !== 'approval') return reply(t(`${order.id} is not waiting for approval (${order.status}).`, `${order.id} approval ke liye nahi ruka hai (${order.status}).`));
     const isLoss = order.approvalKind === 'loss';
-    if (isLoss && !lossBilling.isApprover(m.from)) {
+    if (isLoss && !lossBilling.isApprover(m.from, order)) {
       store.log(this.key, `${m.from} tried to decide loss-billing order ${order.id} but is not a loss approver`);
-      return reply(t(`${order.id} is a loss billing order — only ${lossBilling.approverNames()} can approve or reject it.`, `${order.id} loss billing order hai — ise sirf ${lossBilling.approverNames()} approve ya reject kar sakte hain.`));
+      return reply(t(`${order.id} is a loss billing order — only ${lossBilling.approverNames(order)} can approve or reject it.`, `${order.id} loss billing order hai — ise sirf ${lossBilling.approverNames(order)} approve ya reject kar sakte hain.`));
     }
     // Confirmed by the customer / agent it was sent to (requestOrderConfirm).
     const selfOk = Boolean(opts.selfBy) && order.approvalKind === 'self';
     if (!isLoss && !selfOk && !customerCreate.isApprover(m.from)) return reply(t('Only the Sales Head can approve that.', 'Ye sirf Sales Head approve kar sakte hain.'));
     const who = selfOk ? opts.selfBy : isLoss ? lossBilling.approverName(m.from) : customerCreate.approverName(m.from);
     const byWhom = isLoss ? who : 'the Sales Head';
+    if (isLoss) {
+      const pcN = (order.portalCustomer && order.portalCustomer.name) || (order.customer && order.customer.name) || 'customer';
+      lossBilling.tellDecision(this.transport, order, decision.yes ? `✅ Loss billing approved by ${who} — ${order.id} · ${pcN}.` : `❌ Loss billing rejected by ${who} — ${order.id} · ${pcN}.`, { except: [m.from] });
+    }
     const ct = lang.for(order.chatId);
     const tell = async (text) => {
       try {
@@ -10253,8 +10267,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       const sentL = await this.requestOrderApproval(order, { by: order.requestedBy || undefined, loss: res.loss });
       return reply(
         sentL
-          ? this.lossSaid(order, t) || t(`${order.id} sells below our cost (loss ${lossBilling.money(res.loss.total)}), so it has gone to ${lossBilling.approverNames()} for loss billing approval. Nothing is punched yet.`, `${order.id} cost se kam pe bik raha hai (loss ${lossBilling.money(res.loss.total)}), isliye loss billing approval ke liye ${lossBilling.approverNames()} ko bhej diya. Abhi punch nahi hua.`)
-          : t(`${order.id} sells below our cost, and ${lossBilling.approverNames()} could not be reached. Nothing was punched.`, `${order.id} cost se kam pe hai, aur ${lossBilling.approverNames()} tak nahi pahuncha. Kuch punch nahi hua.`),
+          ? this.lossSaid(order, t) || t(`${order.id} sells below our cost (loss ${lossBilling.money(res.loss.total)}), so it has gone to ${lossBilling.approverNames(order)} for loss billing approval. Nothing is punched yet.`, `${order.id} cost se kam pe bik raha hai (loss ${lossBilling.money(res.loss.total)}), isliye loss billing approval ke liye ${lossBilling.approverNames(order)} ko bhej diya. Abhi punch nahi hua.`)
+          : t(`${order.id} sells below our cost, and ${lossBilling.approverNames(order)} could not be reached. Nothing was punched.`, `${order.id} cost se kam pe hai, aur ${lossBilling.approverNames(order)} tak nahi pahuncha. Kuch punch nahi hua.`),
       );
     }
     if (res && res.noCustomer) return reply(t(`${order.id} has no customer account attached, so the portal cannot bill it. Nothing was placed.`, `${order.id} pe customer account nahi hai, portal bill nahi kar sakta. Kuch place nahi hua.`));

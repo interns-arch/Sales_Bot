@@ -334,6 +334,21 @@ function mountDashboard(app) {
     res.json({ ok: true, ...withCounts(salesAgents().list()) });
   });
 
+  // ---- APPROVAL ROUTING (founder, 17 Nov): which category of approval goes to whom, who is only told of the
+  // decision, and new categories / sub-categories (core/approvalRoutes).
+  const routes = () => require('../core/approvalRoutes');
+  const routesOut = () => ({ categories: routes().all(), agents: salesAgents().list().filter((a) => a.salesTeam).map((a) => ({ phone: a.phone, name: a.name || a.username || a.phone })) });
+  app.get('/api/approval-routes', guard, (req, res) => res.json(routesOut()));
+  app.put('/api/approval-routes', guard, express.json({ limit: '64kb' }), (req, res) => {
+    const out = routes().save(req.body || {}, { by: 'dashboard' });
+    if (out.error) return res.status(400).json(out);
+    res.json({ ok: true, ...routesOut() });
+  });
+  app.delete('/api/approval-routes', guard, (req, res) => {
+    routes().reset({ by: 'dashboard' });
+    res.json({ ok: true, ...routesOut() });
+  });
+
   // ---- DOWNLOADS from the dashboard (founder, 13 Oct): a new customer's
   // shop photo, and the SO PDF of a punched order.
   app.get('/api/dashboard/shop-photo/:id', guard, (req, res) => {

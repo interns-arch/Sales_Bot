@@ -165,7 +165,8 @@ function remove(phone, { by = 'dashboard' } = {}) {
   if (!list().some((a) => a.phone === '91' + p)) return { error: 'No such agent.' };
   const prev = config.dealerPortal.staffLogins[p] || null;
   const k = read();
-  k[p] = { removed: true, at: new Date().toISOString(), by };
+  const was = list().find((a) => a.phone === '91' + p);
+  k[p] = { removed: true, ...(was && was.name ? { name: was.name } : {}), at: new Date().toISOString(), by };
   write();
   if (prev) require('../integrations/dealerPortal').forgetStaffLogin(prev.username);
   apply();
@@ -220,7 +221,7 @@ function syncFromPortal(users, { by = 'portal sync' } = {}) {
     const login = logins[from] || {};
     const at = new Date().toISOString();
     k[to] = { name: a.name || a.username, username: a.username, password: a.username && login.password ? login.password : '', userId: a.userId || u.id || null, removed: false, at, by, movedFrom: '91' + from };
-    k[from] = { removed: true, at, by, movedTo: '91' + to };
+    k[from] = { removed: true, name: a.name || a.username, at, by, movedTo: '91' + to };
     owner.delete(from);
     owner.set(to, a);
     // Still named elsewhere in the server settings by the old number (an approver, an accountant, an admin): said.
@@ -235,6 +236,27 @@ function syncFromPortal(users, { by = 'portal sync' } = {}) {
   return { ok: true, checked, changed, skipped };
 }
 
+// The agent a number is or was, by name: a live agent, one removed on the dashboard, or one whose number moved
+// (portal sync) — so orders punched from an old number still name him (founder, 17 Nov: Himanshu's number moved
+// …9429 -> …2002 and his earlier orders showed "placed by customer"). Null for anyone never an agent.
+function nameOf(phone) {
+  let t = ten(phone);
+  const k = read();
+  for (let hop = 0; t.length === 10 && hop < 5; hop++) {
+    const a = k[t];
+    if (a && a.movedTo) {
+      if (a.name) return a.name;
+      t = ten(a.movedTo);
+      continue;
+    }
+    if (a && a.name) return a.name;
+    const team = snapshot().team;
+    const hit = Object.keys(team).find((p) => ten(p) === t);
+    return hit ? team[hit] : null;
+  }
+  return null;
+}
+
 // At boot, before the first message: the .env lists plus the dashboard's.
 function load() {
   snapshot();
@@ -244,4 +266,4 @@ function load() {
   if (n) store.log('agents', `sales agents: ${n} change(s) from the dashboard applied over .env`);
 }
 
-module.exports = { everAgent, load, list, save, remove, syncFromPortal, _reset: () => { base = null; kept = null; applied = false; } };
+module.exports = { everAgent, nameOf, load, list, save, remove, syncFromPortal, _reset: () => { base = null; kept = null; applied = false; } };

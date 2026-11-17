@@ -607,7 +607,9 @@ function staffNameOf(phone) {
   const known = whoIs(phone);
   if (known) return known;
   const who = phone ? require('./staffDirectory').whoIsSync(phone) : null;
-  return who && who.staff ? who.name || 'Sales team ' + who.phone : null;
+  if (who && who.staff) return who.name || 'Sales team ' + who.phone;
+  // An agent whose number moved (portal sync) or who was removed: his old orders still name him.
+  return phone ? require('./salesAgents').nameOf(phone) : null;
 }
 
 // LOSS BILLING (founder, 24 Oct: "which customer order goes for loss billing

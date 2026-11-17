@@ -9602,10 +9602,13 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
   // there order then firstly it goes to prateek sir about the loss and when he approve on whatsapp then
   // bot make request on dealer portal"; an agent's order works as it does today, 10 Oct). Our person
   // working in the customer's group is an agent.
-  lossGoesFirst(order, opts = {}) {
-    if (opts.by || !this.customersOwnOrder(order)) return false;
+  //
+  // EVERY ORDER BELOW COST, AN AGENT'S TOO (founder, 17 Nov: "when prateek sir approve the loss billing only then bot
+  // send it on dealer portal for loss billing approval"): his Approve / Reject on WhatsApp comes first (the loss
+  // approvers on the dashboard, core/approvalRoutes), then the portal request, which is still approved on the portal.
+  lossGoesFirst(order, opts = {}) { // eslint-disable-line no-unused-vars
     if (String(process.env.LOSS_PORTAL || 'true').toLowerCase() === 'false') return false;
-    return !require('../core/groupCustomer').isStaffNumber(order.punchedBy);
+    return Boolean(order);
   }
 
   // HELD FOR A DUE: THEY SEE THEIR CART, AND WHAT HAPPENS NEXT (founder, 4 Nov: "bot ask for money and
@@ -10252,6 +10255,12 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       if (e && e.code === 'LOSS_BILLING_DETECTED') {
         const loss = require('../core/lossPortal').lossFromRefusal(order, e);
         if (loss) order.lossDetail = { lines: loss.lines.map(({ raw, ...x }) => x), total: loss.total };
+        // His WhatsApp OK on the loss first (17 Nov), unless that is the OK just given.
+        if (loss && !isLoss && this.lossGoesFirst(order)) {
+          order.status = 'parked';
+          const asked = await this.requestOrderApproval(order, { by: order.requestedBy || undefined, loss, refusal: e }).catch(() => 0);
+          if (asked) return reply(t(`${order.id}: the portal sees a loss on it, so it has gone to ${lossBilling.approverNames(order)} for loss billing approval first.`, `${order.id}: portal ko isme loss dikha, isliye pehle loss billing approval ke liye ${lossBilling.approverNames(order)} ko bheja hai.`));
+        }
         const lp = await require('../core/lossPortal').submit(this, order, { loss, refusal: e }).catch(() => ({ sent: false }));
         // Credit control would refuse the punch: the loss request is held, not sent (core/lossPortal).
         if (lp.held) return reply(t(`${order.id}: the loss billing request is held — ${lp.why}. Send it again once that is cleared.`, `${order.id}: loss billing request roka hai — ${String(lp.why || '').replace(/^credit control:\s*/, 'customer ka credit control: ')}. Clear hone ke baad dobara bhejiye.`));

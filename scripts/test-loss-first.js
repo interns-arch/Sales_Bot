@@ -106,25 +106,34 @@ async function main() {
     check('he is told it is done', /Rejected/.test(replies[0]), replies);
   }
 
-  console.log("\n[3] An agent's order works as today");
+  // 17 Nov (founder: "when prateek sir approve the loss billing only then bot send it on dealer portal"): an agent's
+  // order below cost goes to him first too.
+  console.log("\n[3] An agent's order: to Prateek Sir first too");
   {
     submits = [];
     toApp.length = 0;
     const byName = order();
     await cb.requestOrderApproval(byName, { loss: LOSS, by: 'Agent Amit' });
-    check('an order placed for a customer: straight to the portal', submits.length === 1 && toApp.length === 0 && !byName.lossFirst, { submits, toApp });
+    check('an order placed for a customer: to Prateek Sir, not the portal', submits.length === 0 && toApp.length === 1 && byName.lossFirst, { submits, toApp });
     submits = [];
+    toApp.length = 0;
     const own = order({ chatId: AGENT + '@cloud' });
     await cb.requestOrderApproval(own, { loss: LOSS });
-    check("from the agent's own chat: straight to the portal", submits.length === 1 && toApp.length === 0, toApp);
+    check("from the agent's own chat: to Prateek Sir", submits.length === 0 && toApp.length === 1, toApp);
     submits = [];
+    toApp.length = 0;
     const inGroup = order({ punchedBy: AGENT });
     await cb.requestOrderApproval(inGroup, { loss: LOSS });
-    check('our agent in the customer group: straight to the portal', submits.length === 1 && toApp.length === 0, toApp);
+    check('our agent in the customer group: to Prateek Sir', submits.length === 0 && toApp.length === 1, toApp);
     submits = [];
+    toApp.length = 0;
     const custSaid = order({ punchedBy: CUST });
     await cb.requestOrderApproval(custSaid, { loss: LOSS });
     check('the customer in that group: to Prateek Sir', submits.length === 0 && toApp.length === 1, submits);
+    // His OK on the agent's order: only now the portal request.
+    submits = [];
+    await cb.decideOrder(fromP, { yes: true, requestId: byName.id }, reply, t);
+    check("his OK on the agent's order: the request goes to the portal now", submits.length === 1, submits);
   }
 
   console.log('\n[4] Only him, and once');

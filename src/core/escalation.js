@@ -1039,6 +1039,22 @@ function learnedLine(learned) {
 // ("12 inch: CTWBSI26P-12INCH, 14 inch: ...") - learn them, find each on the
 // portal, and answer the customer from the portal. Words with no part number
 // in them become a short reply for the customer, never the instruction itself.
+// A part number he typed with spaces or a stray mark ("PV A30 480 YELLOW"): the portal searched by his words, and
+// taken only when it gives one clear answer. -> { partNo, name, available } | null
+async function portalByWords(words) {
+  const q = String(words || '').replace(/^\s*[#E]?\d{1,5}\b[\s.:)-]*/i, '').trim();
+  // Only something that reads like a code (a digit in it, at most a few words) — never a sentence.
+  if (q.length < 4 || !/\d/.test(q) || q.split(/\s+/).length > 6) return null;
+  const portal = require('../integrations/dealerPortal');
+  const norm = (x) => String(x || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  for (const query of [q, norm(q)]) {
+    const rows = ((await portal.searchByName(query, 10).catch(() => null)) || {}).top || [];
+    const exact = rows.filter((r) => norm(r.partNo) === norm(q) || norm(r.partNo).includes(norm(q)));
+    if (exact.length === 1) return { partNo: exact[0].partNo, name: exact[0].name, available: exact[0].available };
+  }
+  return null;
+}
+
 async function teachFromWords(e, id, words, { learn }) {
   const teachings = require('./teachings');
   const t = lang.for(e.chatId);
@@ -1077,6 +1093,19 @@ async function teachFromWords(e, id, words, { learn }) {
   } else if (r.partNo) {
     pick = spelled(r.partNo);
   }
+  // HIS ONE PART NUMBER MUST BE ON THE PORTAL, or it is looked for there by his words (14 Nov, live: "PV A30 480
+  // YELLOW" was taken as is and learned). Not found: no pick — nothing learned, nothing guessed.
+  if (pick && !onPortal.has(teachings.normPn(pick))) {
+    const found = await portalByWords(words).catch(() => null);
+    if (found) {
+      store.log('escalate', `#${id} "${pick}" not on the portal as written — found by his words: ${found.partNo}`);
+      onPortal.set(teachings.normPn(found.partNo), found);
+      pick = found.partNo;
+    } else {
+      store.log('escalate', `#${id} "${pick}" is not on the portal — not learned, not passed on`);
+      pick = null;
+    }
+  }
   const taughtWhat = family
     ? `learned "${family.subject}" - ${family.variants.length} sizes`
     : pick ? `learned "${e.item}" = ${pick}` : '';
@@ -1098,6 +1127,54 @@ async function teachFromWords(e, id, words, { learn }) {
     const phone = e.customerPhone || String(e.chatId || '').replace(/@.*$/, '');
     await e.customerBot.offerPriced({ chatId: e.chatId, from: phone }, { base: e.item, qty: e.qty || 1, rate: true }, rows, rows.length, send, t, rows.length);
     await ack(e, `✅ *#${id} done* — ${taughtWhat}. ${prettyPhone(e.customerPhone)} was shown the sizes to pick from.` + notOnPortal + alsoLine + waitingLine());
+    return true;
+  }
+
+  // A NUMBER TYPED WITH SPACES ("PV A30 480 YELLOW"): no token reads as a part number, but the portal knows it.
+  if (!pick && !(r.partNos || []).length && !(r.variants || []).length) {
+    const found = await portalByWords(words).catch(() => null);
+    if (found) {
+      store.log('escalate', `#${id} his words "${String(words).slice(0, 40)}" are ${found.partNo} on the portal`);
+      await resolveWithAnswer(e, found.partNo, learn ? 'helper' : 'memory');
+      await ack(e, `✅ *#${id} done* — read as ${found.partNo}; ${prettyPhone(e.customerPhone)} got the portal's answer for it.` + alsoLine + waitingLine());
+      return true;
+    }
+  }
+
+  // PART NUMBERS IN HIS REPLY (founder, 17 Nov: "if prateek sir reply with part number then bot not directly forward
+  // prateek sir msg bot understand that msg or part no. re search the part and give answer to agent or customer").
+  // Each is looked up on the portal and the answer is the portal's — stock, MRP, rate — never his message as written.
+  const onP = [...new Set((r.partNos || []).map((p) => (onPortal.get(teachings.normPn(p)) || {}).partNo).filter(Boolean))];
+  if ((r.partNos || []).length && !r.customerReply) {
+    const notFound = (r.partNos || []).filter((p) => !onPortal.has(teachings.normPn(p)));
+    if (!onP.length) {
+      // None on the portal: he is asked again; the person waiting hears nothing wrong.
+      pending.set(id, e);
+      persist();
+      store.log('escalate', `#${id} his part number(s) not on the portal: ${notFound.join(', ')} — kept open`);
+      await ack(e, `⚠️ *#${id}* — ${notFound.slice(0, 5).join(', ')} is not on the Dealer Portal, so nothing was sent to ${prettyPhone(e.customerPhone)}. Reply with the portal's part number, or "no" if it is not available.` + waitingLine());
+      return true;
+    }
+    const tell = notFound.length ? ` Not on the portal: ${notFound.slice(0, 5).join(', ')}.` : '';
+    if (onP.length === 1) {
+      await resolveWithAnswer(e, onP[0], 'memory');
+      await ack(e, `✅ *#${id} done* — ${prettyPhone(e.customerPhone)} got the portal's answer for ${onP[0]}.${tell}` + waitingLine());
+      return true;
+    }
+    // Several: the agent looks each one up; a customer is shown them, priced.
+    const agentTook = await handBackToAgent(e, `Part numbers: ${onP.join(', ')}${notFound.length ? ` (not on the portal: ${notFound.join(', ')})` : ''}`);
+    if (!agentTook && typeof e.customerBot.offerPriced === 'function') {
+      const rows = onP.map((p, i) => {
+        const hit = onPortal.get(teachings.normPn(p)) || {};
+        return { partNo: p, name: hit.name || p, available: hit.available || 0, key: String(i + 1) };
+      });
+      const phone = e.customerPhone || String(e.chatId || '').replace(/@.*$/, '');
+      await e.customerBot.offerPriced({ chatId: e.chatId, from: phone }, { base: e.item, qty: e.qty || 1, rate: true }, rows, rows.length, send, t, rows.length);
+    } else if (!agentTook) {
+      await resolveWithAnswer(e, onP[0], 'memory');
+    }
+    store.log('escalate', `#${id} his ${onP.length} part numbers looked up on the portal — not passed on as written`);
+    await ack(e, `✅ *#${id} done* — ${prettyPhone(e.customerPhone)} got the portal's details for ${onP.join(', ')}.${tell}` + waitingLine());
     return true;
   }
 
@@ -1221,7 +1298,7 @@ async function handBackToAgent(e, specialistSaid) {
         note:
           '[Note from the shop, not from the person writing: Prateek Sir has answered every item you asked him about:\n' +
           g.items.map((it) => `- "${it}": ${g.answers[it]}`).join('\n') +
-          '\nGo on with them for this customer: put the parts he named in the cart (add_to_order, all in one call), say which he said are not available, then show the cart.]',
+          '\nGo on with them for this customer: never pass his words on as they are — look up every part number he named, put the parts in the cart (add_to_order, all in one call) with the portal\'s details, say which he said are not available, then show the cart.]',
       });
       store.log('escalate', `${e.staffGroup}: all ${g.items.length} answers handed back to the staff agent for ${g.chatId}`);
     } catch (err) {
@@ -1237,7 +1314,7 @@ async function handBackToAgent(e, specialistSaid) {
         phone: e.customerPhone,
         note:
           `[Note from the shop, not from the person writing: Prateek Sir has answered your question about "${e.item}". ` +
-          `He said: "${String(specialistSaid || '').trim().slice(0, 600)}". Go on with that part for them — check it, and carry on with what they wanted (the order or the price).]`,
+          `He said: "${String(specialistSaid || '').trim().slice(0, 600)}". Never pass his message on as it is: look up every part number he named with your tools and give their details from the portal (stock, MRP, rate), and carry on with what they wanted (the order or the price).]`,
       });
       if (done) store.log('escalate', `#${e.id} answer handed back to the staff agent for ${e.staffThread}`);
       return done;
@@ -1276,7 +1353,7 @@ async function handBackToAgent(e, specialistSaid) {
       phone: e.customerPhone,
       note:
         `[Note from the shop, not from the customer: our specialist has now answered the question you asked him about "${e.item}". ` +
-        `He said: "${String(specialistSaid || '').trim().slice(0, 600)}". Tell the customer — in their language, and if he named a part number, check it with check_stock_and_price before quoting anything.]`,
+        `He said: "${String(specialistSaid || '').trim().slice(0, 600)}". Tell the customer in their language — never his message as it is: every part number he named is checked with check_stock_and_price first, and the answer is the portal's details.]`,
     });
     if (followed) {
       store.log('escalate', `#${e.id} answer given to the agent as a follow-up for ${e.agentThread}`);
@@ -1780,7 +1857,9 @@ async function handleReply(m) {
       if (pe.wamid && pe.wamid === m.contextId && askedThem(pe)) {
         explicit = true;
         id = pid;
-        answer = text;
+        // "#706 PV A30 480 YELLOW" swiped onto #706: the number is the question's, not the part's (14 Nov, live: learned
+        // "ABRO PVC Black Tape" = "#706PVA30480YELLOW").
+        answer = require('./waText').unformat(text).replace(new RegExp('^\\s*[#E]?' + pid + '\\b[\\s.:)-]*', 'i'), '').trim() || text;
         break;
       }
     }
@@ -2046,4 +2125,5 @@ module.exports = {
   _testTimeout: onTimeout,
   _rehydrate: rehydrate,
   _forgetInMemory,
+  _pending: pending,
 };

@@ -138,12 +138,14 @@ const dailyResend = require('../core/chatState').slot('approvals.dailyResend', {
 // The new customer, in full, for Tez Expert (config.creation.accountCreatedTeam).
 // `a` is the form's answers - or the approval log's facts, which name them
 // differently (customer / gst / address) - both are read.
-function accountCreatedText(a, username, openedBy, approvedBy) {
+// `tez: false` is the same card for the people told of the decision — without the Tez ERP heading and the "done" line
+// (founder, 17 Nov: the decision message is to be this "New customer created" card, not the short "New customer:" one).
+function accountCreatedText(a, username, openedBy, approvedBy, { tez = true } = {}) {
   const line = (k, v) => (v ? `${k}: ${v}` : null);
   return [
     // What Tez Expert is to do with it, first and in bold (founder, 5 Oct).
-    '*CREATE THIS CUSTOMER ON TEZ ERP*',
-    '',
+    tez ? '*CREATE THIS CUSTOMER ON TEZ ERP*' : null,
+    tez ? '' : null,
     `🆕 *New customer created* — ${a.name || a.customer || a.phone}`,
     line('Request', a.requestId || a.id),
     line('WhatsApp', a.phone ? '+' + store.normPhone(a.phone) : null),
@@ -161,9 +163,9 @@ function accountCreatedText(a, username, openedBy, approvedBy) {
     line('Credit days', a.collectionDays != null && a.collectionDays !== '' ? `${a.collectionDays} days` : null),
     line('Credit limit', a.creditLimit != null && a.creditLimit !== '' ? 'Rs.' + Number(a.creditLimit).toLocaleString('en-IN') : null),
     line('Approved by', approvedBy),
-    '',
+    tez ? '' : null,
     // What to send back, so the dashboard shows it and the others know (6 Oct).
-    a.requestId || a.id ? `Tez ERP pe bana dene ke baad *done ${a.requestId || a.id}* likhiye (ya is message pe swipe karke *done*).` : null,
+    tez && (a.requestId || a.id) ? `Tez ERP pe bana dene ke baad *done ${a.requestId || a.id}* likhiye (ya is message pe swipe karke *done*).` : null,
   ]
     .filter((l) => l !== null && l !== false && l !== undefined)
     .join('\n');
@@ -5217,28 +5219,13 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         store.log(this.key, `${decision.requestId}: home branch not checked: ${String((e && e.message) || e).slice(0, 80)}`);
       }
       approvalLog.record({ kind: 'account', id: decision.requestId, event: 'approved', by: who, username: account.username, odooPartner: odoo.partnerId || null, ...approvalLog.accountFacts(req.answers) });
-      // WHO, WHERE AND WHAT KIND, at a glance (founder, 6 Oct: "Allahabad
-      // automobile is opened asked by whom I should also know that, plus
-      // customer kaunse city se hai? Aur category kya hai?").
+      // THE FULL "NEW CUSTOMER CREATED" CARD, as Tez Expert gets it but without the ERP heading and "done" line
+      // (founder, 17 Nov; before: a short "✅ New customer:" summary, 6 Oct).
       {
         const a = req.answers;
-        const agentPhone = a.createdByPhone ? ' (+' + String(a.createdByPhone).replace(/^\+/, '') + ')' : '';
-        const place = [a.city, a.state].filter(Boolean).join(', ');
         await this.tellAccountDecision(
           m,
-          [
-            `✅ *New customer: ${a.name || a.phone}* (${decision.requestId})`,
-            `Opened by: ${req.byName ? req.byName + agentPhone : 'the customer themselves'}`,
-            `Approved by: ${who}`,
-            place ? `City: ${place}` : null,
-            a.businessType ? `Category: ${a.businessType}` : null,
-            `Mobile: +${String(a.phone || '').replace(/^\+/, '')}${a.contactPerson ? ' · ' + a.contactPerson : ''}`,
-            a.gstNo ? `GST: ${a.gstNo}` : 'GST: none',
-            `Account: ${account.username}`,
-            `The customer${req.byName ? ' and the agent have' : ' has'} been told.`,
-          ]
-            .filter(Boolean)
-            .join('\n'),
+          accountCreatedText({ requestId: decision.requestId, ...a }, account.username, req.byName || a.createdByName || (req.forSomeoneElse ? 'sales team' : 'the customer'), who, { tez: false }),
           req,
         );
       }

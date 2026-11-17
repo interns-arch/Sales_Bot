@@ -5793,6 +5793,31 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       }
     }
 
+    // A PHOTO WHOSE PARTS WERE READ is not handed over either (founder, 17 Nov: "why bot unable to read the part from
+    // image and send enq. to pratik sir?"; live, Kalra Motor group, 11:49 UTC: the box label read as 41602M69R21, then
+    // the turn ran out of time on a slow portal and the photo went to Prateek Sir as E746). The read part numbers go to
+    // the list job, like a typed list: checked again, answered in the chat, a person asked only for what stays unsettled.
+    const photoRead = attachment && attachment.kind === 'photo' && !attachment.paymentShot && Array.isArray(attachment.lines)
+      ? attachment.lines
+          .map((l) => ({ text: String((l && (l.partNo || l.item || l.text)) || '').trim(), qty: Math.max(1, Math.floor(Number(l && l.qty)) || 1) }))
+          .filter((x) => x.text)
+      : [];
+    if (photoRead.length) {
+      const gc = require('../core/groupCustomer');
+      const who = (m.whapiGroup || /@whapi|@g\.us/.test(String(m.chatId || '')) ? gc.get(m.chatId) : null) || (await customers.resolve(m.from).catch(() => null));
+      const customer = who && who.found !== false && who.buyerId ? who : null;
+      const started = customer ? require('../core/listJob').start(this, { chatId: m.chatId, phone: store.normPhone(m.from), customer, list: photoRead, asker: customer.name || null }) : null;
+      if (started && started.started) {
+        store.log(this.key, `agent could not answer ${m.from} — the ${photoRead.length} part(s) read from their photo went to the list job, not to a person`);
+        return reply(
+          t(
+            `Checking ${photoRead.map((x) => x.text).join(', ')} — stock and rate come here once checked.`,
+            `${photoRead.map((x) => x.text).join(', ')} check kar raha hoon — stock aur rate yahin aa jayega.`,
+          ),
+        );
+      }
+    }
+
     const what = text || (attachment ? incoming.describeAttachment(attachment) : incoming.forLog(m));
     store.log(this.key, `agent could not answer ${m.from} — handed to a person: "${String(what).slice(0, 60)}"`);
     try {

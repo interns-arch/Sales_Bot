@@ -1933,7 +1933,14 @@ function approversForAgent(who) {
   const map = config.creation.approversForAgent || {};
   const d = String(who || '').split('@')[0].replace(/\D/g, '');
   if (!d) return null;
-  const hit = map[store.normPhone(d)] || map[d] || map[d.slice(-10)] || Object.entries(map).find(([k]) => k.slice(-10) === d.slice(-10) && d.length >= 10)?.[1];
+  // The agent's old and new numbers too, so a portal number sync keeps his approvers (17 Nov).
+  let tens = [d.slice(-10)];
+  try { tens = require('./salesAgents').numbersOf(d); } catch (_) {}
+  let hit = map[store.normPhone(d)] || map[d];
+  for (const t of tens) {
+    if (hit || t.length !== 10) break;
+    hit = Object.entries(map).find(([k]) => k.slice(-10) === t)?.[1];
+  }
   return hit && Object.keys(hit).length ? Object.keys(hit).map((p) => store.normPhone(p)) : null;
 }
 // Every number in approversForAgent, for "is this an approver at all".

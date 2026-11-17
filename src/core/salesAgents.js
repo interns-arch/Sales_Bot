@@ -257,6 +257,24 @@ function nameOf(phone) {
   return null;
 }
 
+// EVERY NUMBER ONE AGENT HAS HAD, following the portal sync's movedTo / movedFrom both ways (founder, 17 Nov:
+// Himanshu's discounts stopped going to Prateek Sir after his number moved …9429 -> …2002). Ten-digit numbers,
+// the given one first.
+function numbersOf(phone) {
+  const k = read();
+  const seen = [];
+  const todo = [ten(phone)];
+  while (todo.length && seen.length < 10) {
+    const t = todo.shift();
+    if (t.length !== 10 || seen.includes(t)) continue;
+    seen.push(t);
+    const a = k[t];
+    if (a && a.movedTo) todo.push(ten(a.movedTo));
+    if (a && a.movedFrom) todo.push(ten(a.movedFrom));
+  }
+  return seen;
+}
+
 // At boot, before the first message: the .env lists plus the dashboard's.
 function load() {
   snapshot();
@@ -266,4 +284,4 @@ function load() {
   if (n) store.log('agents', `sales agents: ${n} change(s) from the dashboard applied over .env`);
 }
 
-module.exports = { everAgent, nameOf, load, list, save, remove, syncFromPortal, _reset: () => { base = null; kept = null; applied = false; } };
+module.exports = { everAgent, nameOf, numbersOf, load, list, save, remove, syncFromPortal, _reset: () => { base = null; kept = null; applied = false; } };

@@ -81,7 +81,7 @@ export default function Approvals({ dashKey }) {
   const req = async (method, body) => {
     const r = await fetch('/api/approval-routes', { method, credentials: 'same-origin', headers: { ...(dashKey ? { 'x-dashboard-key': dashKey } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+    if (!r.ok) throw new Error(j.error || j.why || 'HTTP ' + r.status);
     return j;
   };
   const take = (j) => { setSaved(j.categories); setTree(clone(j.categories)); setAgents(j.agents || []); };

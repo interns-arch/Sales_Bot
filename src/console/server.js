@@ -338,13 +338,14 @@ function mountDashboard(app) {
   // decision, and new categories / sub-categories (core/approvalRoutes).
   const routes = () => require('../core/approvalRoutes');
   const routesOut = () => ({ categories: routes().all(), agents: salesAgents().list().filter((a) => a.salesTeam).map((a) => ({ phone: a.phone, name: a.name || a.username || a.phone })) });
-  app.get('/api/approval-routes', guard, (req, res) => res.json(routesOut()));
-  app.put('/api/approval-routes', guard, express.json({ limit: '64kb' }), (req, res) => {
+  // Super Admin only (founder, 17 Nov: "make this feature only access by super admin").
+  app.get('/api/approval-routes', guard, requireSuper, (req, res) => res.json(routesOut()));
+  app.put('/api/approval-routes', guard, requireSuper, express.json({ limit: '64kb' }), (req, res) => {
     const out = routes().save(req.body || {}, { by: 'dashboard' });
     if (out.error) return res.status(400).json(out);
     res.json({ ok: true, ...routesOut() });
   });
-  app.delete('/api/approval-routes', guard, (req, res) => {
+  app.delete('/api/approval-routes', guard, requireSuper, (req, res) => {
     routes().reset({ by: 'dashboard' });
     res.json({ ok: true, ...routesOut() });
   });

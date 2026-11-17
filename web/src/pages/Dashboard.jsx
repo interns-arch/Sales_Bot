@@ -271,7 +271,8 @@ export default function Dashboard({ mode = 'records', path = location.pathname, 
   const fail = (e) => alert('Could not make the Excel file: ' + e.message);
   const tiles = [
     ...Object.entries(TABS).map(([k, v]) => ({ k, label: v.label, count: rowsOf(data, ranges, k).length, metric: metricOf(s, k), range: rangeLabel(ranges[k]) })),
-    ...TOOLS.map(([k, Icon, label, about]) => ({ k, label, Icon, metric: [about] })),
+    // Approval categories: Super Admin only (founder, 17 Nov).
+    ...TOOLS.filter(([k]) => k !== 'approvals' || data.superAdmin).map(([k, Icon, label, about]) => ({ k, label, Icon, metric: [about] })),
   ];
   const TOOL = TOOLS.find(([k]) => k === tab);
 
@@ -359,7 +360,7 @@ export default function Dashboard({ mode = 'records', path = location.pathname, 
 
                   {!T ? (
                     <div className="p-3 sm:p-4">
-                      {tab === 'ratio' ? <OrderStats orders={data.orders || []} /> : tab === 'poc' ? <Poc dashKey={key} /> : tab === 'agents' ? <Agents dashKey={key} /> : tab === 'approvals' ? <Approvals dashKey={key} /> : tab === 'report' ? <Report key={location.search} data={data} dashKey={key} /> : <AgentBoard dashKey={key} />}
+                      {tab === 'ratio' ? <OrderStats orders={data.orders || []} /> : tab === 'poc' ? <Poc dashKey={key} /> : tab === 'agents' ? <Agents dashKey={key} /> : tab === 'approvals' ? (data.superAdmin ? <Approvals dashKey={key} /> : <Card className="p-10 text-center text-sm text-muted-foreground">Approval categories are for the Super Admin only — use <b>Super Admin sign-in</b> on the dashboard.</Card>) : tab === 'report' ? <Report key={location.search} data={data} dashKey={key} /> : <AgentBoard dashKey={key} />}
                     </div>
                   ) : (
                     <>

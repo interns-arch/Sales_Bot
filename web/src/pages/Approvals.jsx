@@ -78,6 +78,7 @@ export default function Approvals({ dashKey }) {
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');
   const [newCat, setNewCat] = useState('');
+  const [pick, setPick] = useState('');
   const req = async (method, body) => {
     const r = await fetch('/api/approval-routes', { method, credentials: 'same-origin', headers: { ...(dashKey ? { 'x-dashboard-key': dashKey } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
     const j = await r.json().catch(() => ({}));
@@ -103,11 +104,16 @@ export default function Approvals({ dashKey }) {
   const addCat = () => {
     const name = newCat.trim();
     if (!name) return;
-    edit((t) => { t[keyOf(name, Object.keys(t))] = { name, builtIn: false, wired: false, approvers: {}, notify: {}, subs: {} }; });
+    const k = keyOf(name, Object.keys(tree));
+    edit((t) => { t[k] = { name, builtIn: false, wired: false, approvers: {}, notify: {}, subs: {} }; });
+    setPick(k);
     setNewCat('');
   };
 
   if (!tree) return <div className="space-y-3"><Skeleton className="h-40 w-full" /><Skeleton className="h-40 w-full" /></div>;
+  // One category at a time, chosen from the dropdown (founder, 17 Nov: "make a drop down to choose category not show one by one").
+  const current = tree[pick] ? pick : Object.keys(tree)[0];
+  const changed = (k) => saved && JSON.stringify(saved[k]) !== JSON.stringify(tree[k]);
   return (
     <div className="space-y-4">
       <Card className="sticky top-2 z-10 flex flex-wrap items-center justify-between gap-3 p-4">
@@ -125,7 +131,17 @@ export default function Approvals({ dashKey }) {
         {dirty ? <div className="w-full text-xs text-wait">Not saved yet.</div> : null}
       </Card>
 
-      {Object.entries(tree).map(([ck, c]) => (
+      <Card className="flex flex-wrap items-center gap-2 p-4">
+        <span className="text-sm font-medium">Category</span>
+        <Select className="h-9 min-w-[16rem]" value={current || ''} onChange={(e) => setPick(e.target.value)}>
+          {Object.entries(tree).map(([k, c]) => <option key={k} value={k}>{c.name || k}{c.builtIn ? '' : ' (new)'}{changed(k) ? ' • not saved' : ''}</option>)}
+        </Select>
+        <span className="mx-1 h-6 w-px bg-border" />
+        <Input className="h-9 w-56" placeholder="New category name" value={newCat} onChange={(e) => setNewCat(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addCat()} />
+        <Button variant="outline" size="sm" onClick={addCat} disabled={!newCat.trim()}><Plus />New category</Button>
+      </Card>
+
+      {Object.entries(tree).filter(([ck]) => ck === current).map(([ck, c]) => (
         <Card key={ck} className="overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b p-4">
             <div className="flex min-w-0 items-center gap-2">
@@ -182,11 +198,7 @@ export default function Approvals({ dashKey }) {
         </Card>
       ))}
 
-      <Card className="flex flex-wrap items-center gap-2 p-4">
-        <Input className="h-9 w-64" placeholder="New category name" value={newCat} onChange={(e) => setNewCat(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addCat()} />
-        <Button variant="outline" size="sm" onClick={addCat} disabled={!newCat.trim()}><Plus />New category</Button>
-        <span className="text-xs text-muted-foreground">A new category is kept here; the bot sends requests only for the built-in ones until it is wired to one.</span>
-      </Card>
+      <div className="text-xs text-muted-foreground">A new category is kept here; the bot sends requests only for the built-in ones until it is wired to one.</div>
     </div>
   );
 }

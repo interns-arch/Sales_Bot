@@ -303,6 +303,15 @@ function mountDashboard(app) {
       res.status(500).json({ error: 'leaderboard not built: ' + String((e && e.message) || e).slice(0, 120) });
     }
   });
+  // ONE AGENT'S CUSTOMERS from the portal mapping, for the dashboard's agent report (founder, 17 Nov).
+  app.get('/api/agents/customers', guard, (req, res) => {
+    const ten = String(req.query.phone || '').replace(/\D/g, '').slice(-10);
+    const a = salesAgents().list().find((x) => String(x.phone || '').replace(/\D/g, '').slice(-10) === ten);
+    if (!ten || !a) return res.status(404).json({ error: 'no such sales agent' });
+    const out = require('../core/agentCustomers').customersOf(a);
+    if (!out) return res.json({ customers: null, loading: true });
+    res.json(out);
+  });
   app.post('/api/agents', guard, express.json({ limit: '8kb' }), (req, res) => {
     const out = salesAgents().save(req.body || {}, { by: 'dashboard' });
     if (out.error) return res.status(400).json(out);

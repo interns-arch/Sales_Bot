@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, LayoutGroup, MotionConfig, motion, animate, useMotionValue, useTransform } from 'framer-motion';
 import {
-  Search, Download, ChevronRight, RefreshCw, AlertTriangle, KeyRound, Phone, Trash2, Plus, Loader2, X, Users, Pencil, Trophy, BarChart3, ArrowLeft, ArrowUpRight, Rows3, PieChart,
+  Search, Download, ChevronRight, RefreshCw, AlertTriangle, KeyRound, Phone, Trash2, Plus, Loader2, X, Users, Pencil, Trophy, BarChart3, ArrowLeft, ArrowUpRight, Rows3, PieChart, FileText,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -14,6 +14,7 @@ import { setSuperAdmin, DATE_BY, PRESETS, TABS, blankRange, bounds, byDay, range
 import { downloadOne, downloadAll } from '@/lib/excel';
 import Overview from '@/pages/Overview.jsx';
 import RecordStats from '@/pages/RecordStats.jsx';
+import Report, { openReport } from '@/pages/Report.jsx';
 
 const PAGE = 100;
 const saveKey = (k) => { try { k ? localStorage.setItem('dashKey', k) : localStorage.removeItem('dashKey'); } catch { /* ignore */ } };
@@ -190,7 +191,7 @@ export default function Dashboard({ mode = 'records', path = location.pathname, 
   const { key, data, state, error, busy, load, signIn } = useDashboard();
   const health = useHealth(key, state === 'ready');
   const seg = (path.match(/^\/dashboard\/records\/([^/?#]+)/) || [])[1];
-  const tab = mode === 'records' && seg && (TABS[seg] || ['ratio', 'poc', 'agents', 'board'].includes(seg)) ? seg : null;
+  const tab = mode === 'records' && seg && (TABS[seg] || ['ratio', 'poc', 'agents', 'board', 'report'].includes(seg)) ? seg : null;
   const nav = navigate || ((to) => { history.pushState(null, '', to); dispatchEvent(new PopStateEvent('popstate')); });
   const [filter, setFilter] = useState('all');
   const [view, setView] = useState(() => store.get('dashView', 'records'));
@@ -357,7 +358,7 @@ export default function Dashboard({ mode = 'records', path = location.pathname, 
 
                   {!T ? (
                     <div className="p-3 sm:p-4">
-                      {tab === 'ratio' ? <OrderStats orders={data.orders || []} /> : tab === 'poc' ? <Poc dashKey={key} /> : tab === 'agents' ? <Agents dashKey={key} /> : <AgentBoard dashKey={key} />}
+                      {tab === 'ratio' ? <OrderStats orders={data.orders || []} /> : tab === 'poc' ? <Poc dashKey={key} /> : tab === 'agents' ? <Agents dashKey={key} /> : tab === 'report' ? <Report key={location.search} data={data} dashKey={key} /> : <AgentBoard dashKey={key} />}
                     </div>
                   ) : (
                     <>
@@ -583,6 +584,7 @@ const TOOLS = [
   ['poc', Phone, 'POC numbers', "Customers' other order numbers"],
   ['agents', Users, 'Sales agents', 'Who the bot treats as staff'],
   ['board', Trophy, 'Agent leaderboard', 'Orders and customers per agent'],
+  ['report', FileText, 'Agent / customer report', 'Everything one agent or customer did, any dates'],
 ];
 const short = (n) => {
   const v = Math.round(Number(n) || 0);
@@ -984,6 +986,7 @@ function Agents({ dashKey }) {
                     {a.customers != null ? <Badge variant="info" title="Customers mapped to this agent on the portal">{a.customers.toLocaleString('en-IN')} customers</Badge> : null}
                     {a.username ? <Badge variant={a.hasPassword ? 'ok' : 'wait'}>{a.hasPassword ? 'Portal login' : 'No password'}</Badge> : <Badge variant="secondary">No login</Badge>}
                     {!a.salesTeam ? <Badge variant="secondary">Name only</Badge> : null}
+                    <Button variant="ghost" size="icon" onClick={() => openReport({ agent: a.phone })} title="Full report"><FileText /></Button>
                     <Button variant="ghost" size="icon" onClick={() => edit(a)} title="Edit"><Pencil /></Button>
                     <Button variant="ghost" size="icon" className="text-bad hover:text-bad" onClick={() => del(a)} title="Remove"><Trash2 /></Button>
                   </div>
@@ -1201,6 +1204,7 @@ function AgentBoard({ dashKey }) {
                     <div className="text-xl font-semibold tabular-nums">{a.score}</div>
                     <div className="text-[11px] text-muted-foreground">score</div>
                   </div>
+                  <span role="button" tabIndex={0} title="Full report" onClick={(e) => { e.stopPropagation(); openReport({ agent: a.phone }); }} className="inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-xs text-muted-foreground hover:text-foreground"><FileText className="h-3.5 w-3.5" />Report</span>
                   <ChevronRight className={cn('h-4 w-4 shrink-0 text-muted-foreground transition-transform', isOpen && 'rotate-90')} />
                 </button>
                 <AnimatePresence initial={false}>

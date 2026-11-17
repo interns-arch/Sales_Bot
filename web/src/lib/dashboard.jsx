@@ -289,6 +289,14 @@ function ActionButton({ onClick, href, children }) {
 let SUPER = false;
 export const setSuperAdmin = (b) => { SUPER = Boolean(b); };
 
+// Open the full report (pages/Report.jsx) for an agent ({ agent: phone }) or a customer ({ customer, phone, account }).
+export function openReport(q) {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(q || {})) if (v) p.set(k, String(v));
+  history.pushState(null, '', '/dashboard/records/report?' + p.toString());
+  dispatchEvent(new PopStateEvent('popstate'));
+}
+
 function EditCustomer({ id }) {
   const [form, setForm] = useState(null);
   const [vals, setVals] = useState({});
@@ -406,8 +414,9 @@ export const TABS = {
         ]}
       >
         {SUPER && c.status === 'waiting for approval' && /^WA-/.test(c.id) ? <EditCustomer id={c.id} /> : null}
-        {c.hasPhoto || mapsUrl(c.location) || (SUPER && c.status === 'waiting for approval') ? (
+        {c.customer ? (
           <Actions>
+            <ActionButton onClick={() => openReport({ customer: c.customer, phone: String(c.phone || '').replace(/\D/g, '').slice(-10), account: c.portal && c.portal.account })}>📊 Full report</ActionButton>
             {SUPER && c.status === 'waiting for approval' && /^WA-/.test(c.id) ? <ActionButton onClick={() => resendApproval(c.id)}>🔁 Send approval again</ActionButton> : null}
             {c.hasPhoto ? <ActionButton onClick={() => downloadFile('/api/dashboard/shop-photo/' + encodeURIComponent(c.id), (c.customer || c.id) + ' - shop photo.jpg')}>⬇ Download shop photo</ActionButton> : null}
             {mapsUrl(c.location) ? <ActionButton href={mapsUrl(c.location)}>📍 Shop location on Google Maps</ActionButton> : null}
@@ -447,7 +456,10 @@ export const TABS = {
             {String(o.portalOrder).split('/').map((n) => n.trim()).filter(Boolean).map((n) => (
               <ActionButton key={n} onClick={() => downloadFile('/api/dashboard/order-pdf/' + encodeURIComponent(n), 'Order ' + n + '.pdf')}>⬇ Order PDF — {n}</ActionButton>
             ))}
+            {o.customer ? <ActionButton onClick={() => openReport({ customer: o.customer, account: o.customerId })}>📊 Customer report</ActionButton> : null}
           </Actions>
+        ) : o.customer ? (
+          <Actions><ActionButton onClick={() => openReport({ customer: o.customer, account: o.customerId })}>📊 Customer report</ActionButton></Actions>
         ) : null}
       </Details>
     ),

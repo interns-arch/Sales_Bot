@@ -17,6 +17,7 @@
 //       discountWrite a discount rule approved on WhatsApp
 //       lossSubmit    a loss-billing approval request
 //       partCreate    a new part from the data-entry desk
+//       partRecheck   parts asked about while it was down: looked at again, answered in the chat
 //   - HEALTH: the portal is checked every minute with a small read. While it
 //     is down nothing is sent; the queue runs again the moment it answers.
 //   - BACKOFF: each job is tried again after 1, 2, 4, 8, 15 and then every 30

@@ -681,6 +681,8 @@ class CustomerBot {
       });
       // A CART THE PORTAL HAD NOT ANSWERED FOR (22 Oct, live, Ronak): its parts
       // asked again; once all are priced, the full cart goes to the chat.
+      // Parts asked about while the portal was down (agent/tools/commerce).
+      pq.register('partRecheck', require('../agent/tools/commerce').recheckParts);
       pq.register('cartRecheck', async (bot, item) => {
         const order = store.orders().find((o) => o.id === item.data.orderId);
         if (!order || order.status !== 'draft' || !orders.unchecked(order).length) return;

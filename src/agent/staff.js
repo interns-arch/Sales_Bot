@@ -542,10 +542,49 @@ function noteTurn(m, reply) {
   lastTurn.set(m.chatId, { at: Date.now(), reply: reply ? squash(reply) : null });
 }
 
+// A CART HELD BACK IS OWED (founder, 17 Nov; live, Bhupendra: "38450m68p | 38450m56r" were added, the cart was held
+// for his next message, that one was cut off by a restart, and the next reply only asked about 33400M68K20 — he never
+// saw what his lists found). The next reply that shows no cart is followed by it; with no next reply within two
+// minutes, it goes by itself.
+const owedCarts = new Map(); // chatId -> held at
+const OWED_MS = 2 * 60 * 1000;
+const showsCart = (text) => /ka cart:|🛒/.test(String(text || ''));
+async function sendOwedCart(bot, chatId, why) {
+  if (!owedCarts.has(chatId)) return false;
+  owedCarts.delete(chatId);
+  const order = require('../core/orders').findDraft(chatId);
+  if (!order || !(order.lines || []).length) return false;
+  let text = null;
+  try {
+    text = JSON.parse(require('./tools/orders').cartStateOf(order)).show || null;
+  } catch (_) {
+    text = null;
+  }
+  if (!text || !bot || !bot.transport) return false;
+  const id = await bot.transport.sendToChat(chatId, text).catch(() => null);
+  if (id && typeof bot.recordOutgoing === 'function') bot.recordOutgoing(chatId, id, text);
+  store.log('staff-agent', `${chatId}: the cart held back earlier sent (${why})`);
+  return Boolean(id);
+}
+function oweCart(bot, chatId) {
+  owedCarts.set(chatId, Date.now());
+  const t = setTimeout(() => {
+    const at = owedCarts.get(chatId);
+    if (at && Date.now() - at >= OWED_MS - 1000) sendOwedCart(bot, chatId, 'no reply came after it').catch(() => {});
+  }, OWED_MS);
+  if (t && t.unref) t.unref();
+}
+
 // -> { handled, reply, deskCalls, deskSaid }
 async function handle(bot, m) {
   const out = await handleTurn(bot, m);
   noteTurn(m, out && out.reply);
+  // A cart owed from an earlier turn: shown by this reply, or sent right after it.
+  if (owedCarts.has(m.chatId) && !(out && out.silent && out.heldCart)) {
+    if (out && out.reply && showsCart(out.reply)) owedCarts.delete(m.chatId);
+    else if (bot && typeof bot.afterReply === 'function') bot.afterReply(m.chatId, () => sendOwedCart(bot, m.chatId, 'the last reply did not show it').catch(() => {}));
+    else sendOwedCart(bot, m.chatId, 'the last reply did not show it').catch(() => {});
+  }
   return out;
 }
 
@@ -627,7 +666,8 @@ async function handleTurn(bot, m) {
   const asks = toolMsgs.some((x) => /needsAnswer/.test(typeof x.content === 'string' ? x.content : JSON.stringify(x.content || '')));
   if (cartChanged && !asks && require('../wa/relayPoller').newerWaiting(m.from)) {
     store.log('staff-agent', `${m.from}: cart changed, their next message is waiting — this cart not sent`);
-    return { handled: true, silent: true, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
+    oweCart(bot, m.chatId);
+    return { handled: true, silent: true, heldCart: true, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
   }
   // THE BOT ALREADY SENT THEM THE PARTS THIS TURN (core/optionCard), with stock and MRP and its question: nothing of
   // the model's goes after it (founder, 7 Nov; live, Shubham Maurya: the drum card, then "Prateek Sir se confirm
@@ -810,4 +850,4 @@ function inventedFigure(reply, deskSaid, asked) {
   return null;
 }
 
-module.exports = { _afterStoppedTurn: afterStoppedTurn, enabled, takes, handle, fresh, threadOf, followUp, shownByTools, _askPrateek: askPrateek, _tapFiles: tapFiles, STAFF_SYSTEM, _desk: desk, _orderToolsFor: orderToolsFor, _build: build, _inventedFigure: inventedFigure, _pickFromList: pickFromList, _claimsFileSent: claimsFileSent, _claimsSentToPurchase: claimsSentToPurchase, _deskOpenedAnAccount: deskOpenedAnAccount, _sinceLastTurn: sinceLastTurn, _noteTurn: noteTurn };
+module.exports = { _owedCarts: owedCarts, _sendOwedCart: sendOwedCart, _afterStoppedTurn: afterStoppedTurn, enabled, takes, handle, fresh, threadOf, followUp, shownByTools, _askPrateek: askPrateek, _tapFiles: tapFiles, STAFF_SYSTEM, _desk: desk, _orderToolsFor: orderToolsFor, _build: build, _inventedFigure: inventedFigure, _pickFromList: pickFromList, _claimsFileSent: claimsFileSent, _claimsSentToPurchase: claimsSentToPurchase, _deskOpenedAnAccount: deskOpenedAnAccount, _sinceLastTurn: sinceLastTurn, _noteTurn: noteTurn };

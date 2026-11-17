@@ -289,6 +289,55 @@ async function listFirst(config) {
 
 const heldAsked = chatState.slot('staffTools.heldAsked', { maxAgeMs: 60 * 60 * 1000 }); // chatId -> { id, items, at }
 const HELD_NOTE = 'The bot has ALREADY sent them the options for these parts. Do not list them, do not call add_to_order for them again. Say in ONE short line what was added, if anything, and that they choose from that message.';
+// AN INCOMPLETE PART NUMBER (founder, 17 Nov; live, Bhupendra: "38450m74", "13700m72r", "22100m66r" — the start of a
+// number — went into the cart as "portal par recognize nahi ho raha"). A number the portal does not know, while full
+// numbers on the portal start with it, comes out of the cart again and those parts are sent with stock and MRP for
+// him to choose (core/optionCard). -> the tool's answer instead, or null to keep the original one.
+const prefixKey = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+async function incompleteNumbers(c, customer, items, result) {
+  if (!c.chatId || !items.length) return null;
+  const order = require('../../core/orders').findDraft(c.chatId);
+  if (!order) return null;
+  const lost = [];
+  for (const i of items) {
+    const k = prefixKey(i.partNumber);
+    if (k.length < 5) continue;
+    const line = (order.lines || []).find((l) => [prefixKey(l.partNo), prefixKey(l.item)].includes(k));
+    if (!line || !['unknown', 'unidentified'].includes(line.source)) continue;
+    const rows = ((await require('../../integrations/dealerPortal').searchByName(k, 20).catch(() => null)) || {}).top || [];
+    if (rows.some((r) => prefixKey(r.partNo) === k)) continue;
+    const full = [...new Set(rows.map((r) => r.partNo).filter((p) => prefixKey(p).startsWith(k) && prefixKey(p) !== k))].slice(0, 8);
+    if (full.length) lost.push({ asked: String(i.partNumber).trim(), qty: Number(i.qty) || 1, full, line });
+  }
+  if (!lost.length) return null;
+  for (const x of lost) require('../../core/orders').removeItem(order, x.line.partNo || x.line.item);
+  store.save();
+  const out = [];
+  for (const x of lost) {
+    const sent = await require('../../core/optionCard')
+      .send({ bot: c.bot, chatId: c.chatId, parts: x.full, customer, staff: true, asked: x.asked })
+      .catch(() => null);
+    if (sent) require('../../core/partOptions').markChoice(c.chatId, x.asked, sent.parts.map((p) => ({ partNo: p.partNo, name: p.name })));
+    out.push({ asked: x.asked, qty: x.qty, options: sent ? sent.parts : x.full.map((p, n) => ({ sno: n + 1, partNo: p })), sentByBot: Boolean(sent) });
+  }
+  store.log('staff-tools', `${c.chatId}: incomplete number(s) ${lost.map((x) => x.asked).join(', ')} — not in the cart; full numbers shown`);
+  let base = {};
+  try {
+    base = JSON.parse(result);
+  } catch (_) {
+    base = {};
+  }
+  return JSON.stringify({
+    ...base,
+    incompleteNumbers: out,
+    optionsAlreadySent: out.every((x) => x.sentByBot),
+    nextStep:
+      `NOT in the cart: ${out.map((x) => x.asked).join(', ')} — each is only the start of a part number; the portal has full numbers starting with it` +
+      (out.every((x) => x.sentByBot) ? ', and the bot has ALREADY sent them numbered with stock and MRP. Do not list them again; ask which one(s) he wants (e.g. "1" or "1, 3").' : ': list them with stock and MRP and ask which one.') +
+      ' Never say "not recognised" for these. The rest of the call went as the tool says.',
+  });
+}
+
 const addToOrder = tool(
   async (input, config) => {
     const c = cfgOf(config);
@@ -386,7 +435,11 @@ const addToOrder = tool(
             }),
       });
     }
-    return baseAdd.invoke(rest, config);
+    const result = await baseAdd.invoke(rest, config);
+    return (await incompleteNumbers(c, customer, rest.items || [], result).catch((e) => {
+      store.log('staff-tools', `${c.chatId}: incomplete-number check failed: ` + String((e && e.message) || e).slice(0, 100));
+      return null;
+    })) || result;
   },
   {
     name: 'add_to_order',
@@ -1467,4 +1520,4 @@ const customerGroupTool = tool(
 const TOOLS = [customerGroupTool, oneByOne,findCustomer, useCustomer, takeList, partDetails, rightNumber, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, sendDraftSo, useSimilar, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, discountSetupTool, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
 
 // request_discount stays for its checks (scripts/smoke); agents get discount_setup.
-module.exports = { customerFirst, TOOLS, listFirst, heldAskedFor: (chatId, id) => { const h = heldAsked.get(chatId); return Boolean(h && h.id === id); }, _retired: [requestDiscount], findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };
+module.exports = { _incompleteNumbers: incompleteNumbers, customerFirst, TOOLS, listFirst, heldAskedFor: (chatId, id) => { const h = heldAsked.get(chatId); return Boolean(h && h.id === id); }, _retired: [requestDiscount], findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };

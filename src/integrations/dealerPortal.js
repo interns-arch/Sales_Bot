@@ -2489,15 +2489,25 @@ module.exports = {
     return api('GET', host + '/api/orders/track/' + id);
   },
 
+  // EVERY DISPATCH IN ONE CALL (founder, 17 Nov: "if we call api in every 15 min and get all the order status"): the
+  // warehouse's full list — status, dispatched_at, delivered_at, transporter, vehicle, invoice_no, POD — read once and
+  // kept two minutes, for the order updates, the dispatch row of one order and the signed bill alike.
+  async dispatchList({ maxAgeMs = 2 * 60 * 1000 } = {}) {
+    if (isMock()) return mockLookups.dispatches || [];
+    if (!podDispatches.rows || Date.now() - podDispatches.at > maxAgeMs) {
+      const rows = await api('GET', '/warehouse/dispatches');
+      podDispatches.rows = Array.isArray(rows) ? rows : (rows && (rows.data || rows.items)) || [];
+      podDispatches.at = Date.now();
+    }
+    return podDispatches.rows;
+  },
+
   // The dispatch row for an order: transporter, dispatched_at, invoice_no, POD.
   async dispatchFor(orderId, sellerId) {
     const id = String(orderId == null ? '' : orderId).replace(/[^0-9]/g, '');
     if (!id) return null;
-    const rows = isMock()
-      ? mockLookups.dispatches || []
-      : await api('GET', '/warehouse/dispatches' + (sellerId ? '?seller_id=' + encodeURIComponent(sellerId) : ''));
-    const list = Array.isArray(rows) ? rows : (rows && (rows.data || rows.items)) || [];
-    return list.filter((d) => String(d.order_id) === id).sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))[0] || null;
+    const list = await module.exports.dispatchList();
+    return list.filter((d) => String(d.order_id) === id && (!sellerId || d.seller_dealer_id == null || String(d.seller_dealer_id) === String(sellerId))).sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))[0] || null;
   },
 
   // THE SIGNED BILL — the receiving copy (founder, 3 Oct: "Signed copy of bill
@@ -2516,12 +2526,8 @@ module.exports = {
     if (isMock()) return (mockLookups.pods || {})[id] || { found: false, status: null };
     // The full dispatch list, kept two minutes: a customer asking for three
     // signed bills is not three reads of 900 rows.
-    if (!podDispatches.rows || Date.now() - podDispatches.at > 2 * 60 * 1000) {
-      const rows = await api('GET', '/warehouse/dispatches');
-      podDispatches.rows = Array.isArray(rows) ? rows : (rows && (rows.data || rows.items)) || [];
-      podDispatches.at = Date.now();
-    }
-    const mine = podDispatches.rows.filter((d) => String(d.order_id) === id || String(d.parent_order_id) === id);
+    const all = await module.exports.dispatchList();
+    const mine = all.filter((d) => String(d.order_id) === id || String(d.parent_order_id) === id);
     const withPod = mine.filter((d) => d.pod_id).sort((a, b) => String(b.pod_uploaded_at || '').localeCompare(String(a.pod_uploaded_at || '')));
     const d = withPod[0];
     if (!d) return { found: false, status: (mine[0] && (mine[0].tracker_status || mine[0].status)) || null };

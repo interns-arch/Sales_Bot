@@ -58,8 +58,22 @@ function start({ bots, admin }) {
   }
 
   // 9 am: each field agent's customers for the day, with their dues (core/beatRoute).
-  if (bots && bots.customer && /^\d{1,2}:\d{2}$/.test(config.beatTime)) {
-    schedule(config.beatTime, () => require('./beatRoute').run(bots.customer), 'beat route');
+  // The time is set on the dashboard's Beat routes tab (core/beatStore), read every half minute (19 Nov).
+  if (bots && bots.customer) {
+    setInterval(() => {
+      let go = false;
+      try {
+        go = require('./beatStore').due();
+      } catch (e) {
+        store.log('sched', 'beat route time not read: ' + String((e && e.message) || e).slice(0, 80));
+      }
+      if (go) run(() => require('./beatRoute').run(bots.customer), 'beat route');
+    }, 30 * 1000).unref();
+    try {
+      store.log('sched', `beat route daily at ${require('./beatStore').timeOf()} (${config.tz}) — set on the dashboard`);
+    } catch (_) {
+      /* the log line only */
+    }
   }
 
   // 9 pm: the day in one PDF to Prateek Sir and Arun Sir (core/dayReport); Monday 9 am: parts in demand, out of stock.

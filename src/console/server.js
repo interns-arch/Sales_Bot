@@ -350,6 +350,51 @@ function mountDashboard(app) {
     if (out.error) return res.status(400).json(out);
     res.json({ ok: true, ...routesOut() });
   });
+  // BEAT ROUTES SET ON THE DASHBOARD (core/beatStore; founder, 19 Nov) — Super Admin only.
+  app.get('/api/beats', guard, requireSuper, (req, res) => {
+    const br = require('../core/beatRoute');
+    const bs = require('../core/beatStore');
+    const team = salesAgents().list().filter((a) => a.salesTeam).map((a) => ({ phone: a.phone, name: a.name || a.username || a.phone, login: a.username || null }));
+    const agentPhone = String(req.query.agent || '').replace(/\D/g, '');
+    let beat = null;
+    if (agentPhone) {
+      const a = team.find((x) => String(x.phone).replace(/\D/g, '').slice(-10) === agentPhone.slice(-10)) || { name: '' };
+      const b = br.beatOf(agentPhone.length === 10 ? '91' + agentPhone : agentPhone);
+      beat = b ? { source: b.source || null, importedAt: b.importedAt || null, fromDashboard: Boolean(bs.agents()['91' + agentPhone.slice(-10)]), customers: bs.match(b.customers || [], a) } : { customers: [] };
+    }
+    res.json({ agents: team, time: bs.timeOf(), beat });
+  });
+  app.get('/api/beats/template', guard, requireSuper, (req, res) => {
+    res.set('Content-Type', 'text/csv; charset=utf-8');
+    res.set('Content-Disposition', 'attachment; filename="Beat route template.csv"');
+    res.send('\uFEFF' + require('../core/beatStore').TEMPLATE);
+  });
+  app.post('/api/beats/parse', guard, requireSuper, express.json({ limit: '8mb' }), (req, res) => {
+    const b = req.body || {};
+    try {
+      const buf = Buffer.from(String(b.file || ''), 'base64');
+      if (!buf.length) return res.status(400).json({ error: 'No file.' });
+      const rows = require('../core/beatStore').parseFile(buf, String(b.filename || ''));
+      if (!rows.length) return res.status(400).json({ error: 'No customer rows found — the file needs the columns Customer Name, Phone Number, Agent Name, Days, Full Address.' });
+      const a = salesAgents().list().find((x) => String(x.phone).replace(/\D/g, '').slice(-10) === String(b.agent || '').replace(/\D/g, '').slice(-10)) || { name: '' };
+      res.json({ rows: require('../core/beatStore').match(rows, { name: a.name || a.username || '' }) });
+    } catch (e) {
+      res.status(400).json({ error: 'The file could not be read: ' + String((e && e.message) || e).slice(0, 120) });
+    }
+  });
+  app.get('/api/beats/customers', guard, requireSuper, (req, res) => res.json({ customers: require('../core/agentChange').customers(req.query.q) }));
+  app.put('/api/beats', guard, requireSuper, express.json({ limit: '2mb' }), (req, res) => {
+    const b = req.body || {};
+    const out = require('../core/beatStore').save(b.agent, b.rows, { by: 'dashboard', source: String(b.source || 'dashboard').slice(0, 80) });
+    if (out.error) return res.status(400).json(out);
+    res.json(out);
+  });
+  app.delete('/api/beats', guard, requireSuper, (req, res) => res.json(require('../core/beatStore').remove(req.query.agent, { by: 'dashboard' })));
+  app.put('/api/beats/time', guard, requireSuper, express.json({ limit: '1kb' }), (req, res) => {
+    const out = require('../core/beatStore').setTime(req.body && req.body.time, { by: 'dashboard' });
+    if (out.error) return res.status(400).json(out);
+    res.json(out);
+  });
   // A CUSTOMER'S AGENT CHANGE, ASKED OF THE SUPER ADMIN WITH A REASON (core/agentChange; founder, 19 Nov).
   app.get('/api/agent-change', guard, requireSuper, async (req, res) => {
     try {

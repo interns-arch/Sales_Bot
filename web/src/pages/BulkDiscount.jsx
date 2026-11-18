@@ -6,8 +6,9 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 
 // BULK DISCOUNT (founder, 19 Nov): a part's discount for EVERY customer — the Dealer Portal's discount rule with no
-// customer. Search the part, set the discount and every other field, Save. A part that already has an all-customer
-// rule has that one changed. The portal holds it for its Super Admin. Super Admin only (core/bulkRules).
+// customer. Search the part, set the discount and every other field, Save. Save sends BLK-… on WhatsApp to the Universal
+// discount approvers (Approval categories); their OK puts it on the portal for its Super Admin's final approval. A part
+// that already has an all-customer rule has that one changed. Super Admin only (core/bulkRules).
 const blank = { value: '', minQty: '1', maxQty: '', minAmount: '', maxAmount: '', validFrom: '', validTo: '', priority: '100', ruleName: '', active: true };
 const statusVariant = (s) => (/APPROVED/i.test(s || '') ? 'ok' : /REJECT/i.test(s || '') ? 'bad' : 'wait');
 const day = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('/') : '—');
@@ -65,7 +66,9 @@ export default function BulkDiscount({ dashKey }) {
     setBusy(true);
     try {
       const j = await req('/api/bulk-discount', { method: 'POST', body: JSON.stringify({ partNo: part.partNo, partName: part.name, ...f, value: v, replaceRuleId: live ? live.ruleId : null }) });
-      setMsg(`${part.partNo} — ${v}% for every customer ${j.rule.action === 'changed' ? 'changed on rule #' + j.rule.ruleId : 'created' + (j.rule.ruleId ? ' as rule #' + j.rule.ruleId : '')}. The Dealer Portal holds it for its Super Admin.`);
+      const to = j.sent && j.sent.approvers && j.sent.approvers.length ? j.sent.approvers.join(', ') : null;
+      if (to) setMsg(`${j.rule.id}: ${part.partNo} ${v}% for every customer — sent on WhatsApp to ${to} for approval. Their OK puts it on the Dealer Portal for the Super Admin's final approval.`);
+      else setErr(`${j.rule.id} is filed, but it did not reach an approver: ${(j.sent && j.sent.why) || 'no approver'}. Set them in Approval categories › Universal discount.`);
       choose(part); loadMine();
     } catch (e) { setErr(e.message); }
     setBusy(false);
@@ -75,7 +78,7 @@ export default function BulkDiscount({ dashKey }) {
     <div className="space-y-4">
       <Card className="p-4">
         <div className="mb-1 flex items-center gap-2 font-semibold"><Percent className="h-4 w-4" />Bulk discount — one part, every customer</div>
-        <div className="mb-3 text-sm text-muted-foreground">Search the part, set the discount and the other fields, then Save. It goes on the Dealer Portal as a discount rule for all customers; a customer's own rule on the same part may still apply to that customer.</div>
+        <div className="mb-3 text-sm text-muted-foreground">Search the part, set the discount and the other fields, then Save. It goes on WhatsApp to the Universal discount approvers (Approval categories); once one sends OK, it goes on the Dealer Portal as a rule for all customers, for the Super Admin's final approval. A customer's own rule on the same part may still apply to that customer.</div>
         <div className="relative max-w-2xl">
           {part ? (
             <div className="flex items-center justify-between rounded-md border px-3 py-2 text-sm">
@@ -105,7 +108,7 @@ export default function BulkDiscount({ dashKey }) {
         <Card className="p-4">
           {rules ? (
             <div className="mb-4 space-y-2 text-sm">
-              {live ? <div className="rounded-md bg-wait-bg px-3 py-2 text-wait"><AlertTriangle className="mr-1 inline h-4 w-4" />This part already has an all-customer rule: <b>#{live.ruleId} {live.value}%</b> ({live.status}{live.to ? ', till ' + day(live.to) : ''}). Saving changes that rule — the portal sends a change back to its Super Admin.</div> : <div className="text-muted-foreground">No all-customer rule on this part yet — Save creates one.</div>}
+              {live ? <div className="rounded-md bg-wait-bg px-3 py-2 text-wait"><AlertTriangle className="mr-1 inline h-4 w-4" />This part already has an all-customer rule: <b>#{live.ruleId} {live.value}%</b> ({live.status}{live.to ? ', till ' + day(live.to) : ''}). Once approved, that rule is changed — and goes back to the portal's Super Admin.</div> : <div className="text-muted-foreground">No all-customer rule on this part yet — Save creates one.</div>}
               {rules.customers && rules.customers.length ? <div className="text-muted-foreground">{rules.customers.length} customer rule(s) on this part too ({[...new Set(rules.customers.map((c) => c.value + '%'))].slice(0, 6).join(', ')}).</div> : null}
             </div>
           ) : <div className="mb-4 text-sm text-muted-foreground"><Loader2 className="mr-1 inline h-4 w-4 animate-spin" />Reading this part's rules…</div>}
@@ -122,7 +125,7 @@ export default function BulkDiscount({ dashKey }) {
             <label className="flex items-end gap-2 pb-2 text-sm"><input type="checkbox" checked={f.active} onChange={set('active')} /> Active</label>
           </div>
           <div className="mt-4 flex flex-wrap items-center gap-3">
-            <Button onClick={save} disabled={busy || !f.value}>{busy ? <Loader2 className="animate-spin" /> : <Save />}{live ? `Change rule #${live.ruleId}` : 'Create for all customers'}</Button>
+            <Button onClick={save} disabled={busy || !f.value}>{busy ? <Loader2 className="animate-spin" /> : <Save />}{live ? `Send for approval — change rule #${live.ruleId}` : 'Send for approval — all customers'}</Button>
             {err ? <span className="text-sm text-bad">{err}</span> : null}
             {msg ? <span className="text-sm text-ok">{msg}</span> : null}
           </div>
@@ -144,16 +147,17 @@ export default function BulkDiscount({ dashKey }) {
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
-                <tr><th className="px-4 py-2">When</th><th className="px-2 py-2">Part</th><th className="px-2 py-2">Discount</th><th className="px-2 py-2">Qty / amount</th><th className="px-2 py-2">Valid</th><th className="px-2 py-2">Rule</th><th className="px-2 py-2">On the portal</th></tr>
+                <tr><th className="px-4 py-2">When</th><th className="px-2 py-2">Part</th><th className="px-2 py-2">Discount</th><th className="px-2 py-2">Qty / amount</th><th className="px-2 py-2">Valid</th><th className="px-2 py-2">Approval</th><th className="px-2 py-2">Rule</th><th className="px-2 py-2">On the portal</th></tr>
               </thead>
               <tbody>
                 {mine.map((r) => (
                   <tr key={r.id} className="border-t align-top">
-                    <td className="px-4 py-2 whitespace-nowrap">{new Date(r.at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false })}<div className="text-xs text-muted-foreground">{r.id} · {r.action}{r.was ? ' (was ' + r.was + ')' : ''}</div></td>
+                    <td className="px-4 py-2 whitespace-nowrap">{new Date(r.at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false })}<div className="text-xs text-muted-foreground">{r.id} · {r.action}{r.was ? ' (now ' + r.was + ')' : ''}</div></td>
                     <td className="px-2 py-2"><b>{r.partNo}</b>{r.partName ? <div className="max-w-xs truncate text-xs text-muted-foreground">{r.partName}</div> : null}</td>
                     <td className="px-2 py-2">{r.value}%{r.liveValue != null && r.liveValue !== r.value ? <div className="text-xs text-wait">portal now {r.liveValue}%</div> : null}</td>
                     <td className="px-2 py-2 text-xs">{r.minQty || 1}{r.maxQty ? '–' + r.maxQty : '+'} pcs{r.minAmount || r.maxAmount ? <div>{rs(r.minAmount) || '₹0'}–{rs(r.maxAmount) || '∞'}</div> : null}</td>
                     <td className="px-2 py-2 text-xs whitespace-nowrap">{day(r.validFrom)} → {day(r.validTo)}</td>
+                    <td className="px-2 py-2 text-xs">{r.step === 'waiting for approval' ? <><Badge variant="wait">waiting for approval</Badge>{r.sentTo && r.sentTo.length ? <div className="text-muted-foreground">sent to {r.sentTo.join(', ')}</div> : <div className="text-bad">reached nobody</div>}</> : r.step === 'rejected' ? <><Badge variant="bad">rejected</Badge><div className="text-muted-foreground">{r.rejectedBy}{r.note ? ' — ' + r.note : ''}</div></> : <><Badge variant="ok">approved</Badge>{r.approvedBy ? <div className="text-muted-foreground">{r.approvedBy}</div> : null}</>}{r.portalError ? <div className="text-bad">portal: {r.portalError}</div> : null}</td>
                     <td className="px-2 py-2 text-xs">{r.ruleId ? '#' + r.ruleId : '—'}<div className="max-w-xs truncate text-muted-foreground">{r.ruleName}</div></td>
                     <td className="px-2 py-2">{r.status ? <Badge variant={statusVariant(r.status)}>{r.status}</Badge> : '—'}{r.liveActive === false ? <div className="text-xs text-muted-foreground">switched off</div> : null}</td>
                   </tr>

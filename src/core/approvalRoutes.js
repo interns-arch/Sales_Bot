@@ -43,6 +43,9 @@ const BUILT_IN = {
   discount: { name: 'Discount setup', subs: {} },
   loss_billing: { name: 'Loss billing', subs: { agent: 'Agent order (agent punched for the customer)', customer: 'Customer direct order' } },
   credit_control: { name: 'Credit control', subs: {} },
+  // A part's discount for every customer, from the dashboard's Bulk discount (founder, 19 Nov: "first approval goes to
+  // approver which is select ... after that ... when he approve on whatsapp then only goes on super admin").
+  universal_discount: { name: 'Universal discount (all customers)', subs: {} },
 };
 
 let base = null; // the .env lists, read once
@@ -79,6 +82,8 @@ function defaults() {
       },
     },
     discount: { name: BUILT_IN.discount.name, builtIn: true, approvers: clean(filled(c.discountApprovers) || heads), notify: clean(c.discountSetupNotify), subs: agentSubs() },
+    // Until set on the dashboard: the discount approvers.
+    universal_discount: { name: BUILT_IN.universal_discount.name, builtIn: true, approvers: clean(filled(c.discountApprovers) || heads), notify: clean(c.discountSetupNotify), subs: {} },
     loss_billing: {
       name: BUILT_IN.loss_billing.name,
       builtIn: true,

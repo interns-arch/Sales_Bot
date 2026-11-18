@@ -485,6 +485,8 @@ function takes(bot, m) {
   if ([config.escalationNumber, config.voiceEscalationNumber].map(store.normPhone).includes(p)) return false;
   // With its own tools, an approver's answer is the model's to read
   // (agent/tools/staffApprovals): it is not caught by a pattern first.
+  // A universal discount's OK / NO (BLK-…, core/bulkRules) is decided by the desk at once, like a button.
+  if (/\bBLK-[A-Z0-9]+\b/i.test(body) && require('../core/customerCreate').readDecision(body)) return false;
   if (orderToolsFor(m.from)) return true;
   // A NUMBER PICKED FROM THE LIST WE JUST SHOWED goes straight to the desk,
   // which holds that list (9 Oct, live, Pratik: "3" under three Sea Hawk

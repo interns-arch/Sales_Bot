@@ -1529,6 +1529,8 @@ Order place karun?`);
       const payDecision = payments.readDecision(text);
       if (payDecision && payments.isAccountant(m.from)) return this.decidePayment(m, payDecision, reply, t);
       const decision = customerCreate.readDecision(text);
+      // A UNIVERSAL DISCOUNT (BLK-…, the dashboard's Bulk discount): its own approvers (19 Nov).
+      if (decision && /^BLK-/.test(decision.requestId)) return this.decideBulkRule(m, decision, reply, t);
       // A DISCOUNT is decided by its own approvers (30 Sep: Arun Sir), who
       // need not be Sales Heads otherwise; decideDiscount checks who.
       const discountApprover = this.discountApproverNumbers().includes(store.normPhone(m.from));
@@ -7485,6 +7487,56 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
   // until he says OK. A request that does not reach him (no 24-hour window)
   // is kept and sent when he writes (resendUndelivered).
   //   -> { ok, approvers, waitingApprover: true } | { ok: false, why }
+  // A UNIVERSAL DISCOUNT (core/bulkRules) to its approvers on WhatsApp — Approval categories › Universal discount.
+  async bulkRuleToApprovers(rec) {
+    const route = require('../core/approvalRoutes').route('universal_discount');
+    const to = Object.keys(route.approvers || {});
+    if (!to.length) return { ok: false, why: 'nobody is set to approve a universal discount (Approval categories › Universal discount)' };
+    const text = require('../core/bulkRules').approvalText(rec);
+    const reached = [];
+    for (const phone of to) {
+      try {
+        await escalation.ensureWindow(this.transport, phone, 'Discount approval coming — details follow').catch(() => {});
+        const id = await this.sendForApproval(phone, text, rec.id);
+        deliveryWatch.track(id, { ref: rec.id, to: phone });
+        reached.push(route.approvers[phone] || '+' + phone);
+      } catch (e) {
+        deliveryWatch.markUndelivered(rec.id, phone, String((e && e.message) || e).slice(0, 120));
+        store.log(this.key, `${rec.id}: could not send to ${phone}: ` + String((e && e.message) || e).slice(0, 80));
+      }
+    }
+    require('../core/bulkRules').noteSent(rec.id, reached);
+    store.log(this.key, `${rec.id}: universal discount sent to ${reached.join(', ') || 'nobody'}`);
+    return { ok: reached.length > 0, approvers: reached };
+  }
+  async decideBulkRule(m, decision, reply, t) {
+    const br = require('../core/bulkRules');
+    const rec = br.find(decision.requestId);
+    if (!rec) return reply(t(`${decision.requestId} not found.`, `${decision.requestId} nahi mila.`));
+    const routes = require('../core/approvalRoutes');
+    const route = routes.route('universal_discount');
+    const me = store.normPhone(m.from);
+    if (!Object.keys(route.approvers || {}).map((p) => store.normPhone(p)).includes(me)) {
+      const whoCan = Object.values(route.approvers || {}).join(', ') || 'the Universal discount approvers';
+      return reply(t(`Only ${whoCan} can decide ${rec.id}.`, `${rec.id} sirf ${whoCan} decide kar sakte hain.`));
+    }
+    const who = route.approvers[me] || customerCreate.approverName(m.from);
+    deliveryWatch.delivered(rec.id, me);
+    const what = `${rec.partNo} ${rec.value}% for all customers`;
+    if (!decision.yes) {
+      const out = br.reject(rec.id, who, decision.why);
+      if (!out.ok) return reply(t(`${rec.id} is ${out.why}.`, `${rec.id} ${out.why}.`));
+      approvalLog.record({ kind: 'discount', id: rec.id, event: 'rejected', by: who, customer: 'All customers', detail: what + (decision.why ? ' — ' + decision.why : '') });
+      await routes.tellDecision(this.transport, route, 'Universal discount decision', `❌ ${rec.id} (${what}) rejected by ${who}${decision.why ? ': ' + decision.why : ''}.`, { except: [me] }).catch(() => 0);
+      return reply(t(`Rejected ${rec.id}. Nothing was put on the Dealer Portal.`, `${rec.id} reject kar diya. Dealer Portal pe kuch nahi gaya.`));
+    }
+    const out = await br.approve(rec.id, who);
+    if (!out.ok) return reply(t(`${rec.id}: approved, but the Dealer Portal did not take it just now (${out.why}). Send OK ${rec.id} again in a while.`, `${rec.id} approve hua, par Dealer Portal ne abhi nahi liya (${out.why}). Thodi der baad OK ${rec.id} dobara bhejiye.`));
+    approvalLog.record({ kind: 'discount', id: rec.id, event: 'approved', by: who, customer: 'All customers', detail: what });
+    await routes.tellDecision(this.transport, route, 'Universal discount decision', `✅ ${rec.id} (${what}) approved by ${who} — on the Dealer Portal (rule ${out.rule.ruleId || '?'}) for the Super Admin's final approval.`, { except: [me] }).catch(() => 0);
+    return reply(t(`Approved ${rec.id}: on the Dealer Portal (rule ${out.rule.ruleId || '?'}) for the Super Admin's final approval.`, `${rec.id} approve: Dealer Portal pe (rule ${out.rule.ruleId || '?'}) Super Admin ke final approval ke liye chala gaya.`));
+  }
+
   async discountToApprover(req, requesterChat) {
     const to = this.discountApproverNumbers(req.byPhone || req.chatId ? req : requesterChat || null);
     if (!to.length) return { ok: false, why: 'no discount approver is set in the bot' };

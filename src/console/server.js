@@ -374,7 +374,10 @@ function mountDashboard(app) {
   });
   app.post('/api/bulk-discount', guard, requireSuper, express.json({ limit: '8kb' }), async (req, res) => {
     const out = await require('../core/bulkRules').save(req.body || {}, { by: 'dashboard' }).catch((e) => ({ ok: false, why: String((e && e.message) || e).slice(0, 160) }));
-    res.status(out.ok ? 200 : 400).json(out);
+    if (!out.ok) return res.status(400).json(out);
+    // To the Universal discount approvers on WhatsApp (Approval categories); their OK puts it on the portal.
+    const sent = bots.customer && bots.customer.bulkRuleToApprovers ? await bots.customer.bulkRuleToApprovers(out.rule).catch((e) => ({ ok: false, why: String((e && e.message) || e).slice(0, 120) })) : { ok: false, why: 'the bot is not running here' };
+    res.json({ ...out, sent });
   });
   // BEAT ROUTES SET ON THE DASHBOARD (core/beatStore; founder, 19 Nov) — Super Admin only.
   app.get('/api/beats', guard, requireSuper, (req, res) => {

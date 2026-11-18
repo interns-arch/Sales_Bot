@@ -334,7 +334,8 @@ async function runOnce(bot) {
           continue;
         }
         if (was.stage !== s.stage) rec.changedAt = Date.now();
-        const phone = phoneOfCustomer(order);
+        // No number kept on the order (chosen by name): the account's own on the Dealer Portal (18 Nov, SO 4051).
+        const phone = phoneOfCustomer(order) || (await require('./customerDocs').accountPhone(order.portalCustomer && order.portalCustomer.buyerId).catch(() => null));
         // THE BILL IS MADE: its PDF to the customer, once (founder, 29 Oct).
         const buyerId = (order.portalCustomer && order.portalCustomer.buyerId) || null;
         if (s.invoiceNo && !rec.sent.bill && (phone || buyerId)) {

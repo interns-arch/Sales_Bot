@@ -16,6 +16,7 @@ import Overview from '@/pages/Overview.jsx';
 import RecordStats from '@/pages/RecordStats.jsx';
 import Report, { openReport } from '@/pages/Report.jsx';
 import Approvals from '@/pages/Approvals.jsx';
+import AgentChange from '@/pages/AgentChange.jsx';
 
 const PAGE = 100;
 const saveKey = (k) => { try { k ? localStorage.setItem('dashKey', k) : localStorage.removeItem('dashKey'); } catch { /* ignore */ } };
@@ -1023,6 +1024,7 @@ function Agents({ dashKey }) {
       </Card>
     </div>
     <Unassigned dashKey={dashKey} />
+    <AgentChange dashKey={dashKey} />
     </div>
   );
 }

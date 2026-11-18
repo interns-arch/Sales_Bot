@@ -2204,6 +2204,18 @@ module.exports = {
     const p = String(phone || '').replace(/\D/g, '').slice(-10);
     return `Agent ${String(agentName || '').trim()}${p ? '- ' + p : ''}`;
   },
+  // A CUSTOMER'S AGENT, ASKED OF THE SUPER ADMIN (core/agentChange): the portal's data change request. agentLogin is
+  // the agent's portal username ("ronak_sales"). -> the portal's answer.
+  async requestAgentChange(accountId, agentLogin, reason) {
+    if (isMock()) return { id: 'mock-' + accountId, status: 'PENDING' };
+    return api('POST', '/masterpurchase/data-change-requests', { entity_type: 'CUSTOMER_AGENT', record_key: String(accountId), changes: { agent_name: String(agentLogin) }, reason: String(reason || '').slice(0, 300) }, false, 'admin', 30000);
+  },
+  // The data change requests in one status (PENDING / APPROVED / REJECTED). -> [rows]
+  async agentChangeRequests(status) {
+    if (isMock()) return [];
+    const d = await api('GET', '/masterpurchase/data-change-requests?status=' + encodeURIComponent(status), null, true, 'admin', 30000);
+    return Array.isArray(d) ? d : (d && (d.items || d.data || d.results || d.requests)) || [];
+  },
   async setAgentGroup(accountId, agentName, phone) {
     const group = this.agentGroupName(agentName, phone);
     if (isMock()) return { ok: true, mock: true, group };

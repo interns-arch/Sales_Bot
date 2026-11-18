@@ -295,6 +295,7 @@ function ActionButton({ onClick, href, children }) {
 // from /api/dashboard ("superAdmin").
 let SUPER = false;
 export const setSuperAdmin = (b) => { SUPER = Boolean(b); };
+export const isSuperAdmin = () => SUPER;
 
 // Open the full report (pages/Report.jsx) for an agent ({ agent: phone }) or a customer ({ customer, phone, account }).
 export function openReport(q) {

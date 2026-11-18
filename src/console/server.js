@@ -350,6 +350,20 @@ function mountDashboard(app) {
     if (out.error) return res.status(400).json(out);
     res.json({ ok: true, ...routesOut() });
   });
+  // A CUSTOMER'S AGENT CHANGE, ASKED OF THE SUPER ADMIN WITH A REASON (core/agentChange; founder, 19 Nov).
+  app.get('/api/agent-change', guard, requireSuper, async (req, res) => {
+    try {
+      res.json({ requests: await require('../core/agentChange').list(), agents: require('../core/agentChange').agents() });
+    } catch (e) {
+      res.status(500).json({ error: 'not read: ' + String((e && e.message) || e).slice(0, 120) });
+    }
+  });
+  app.get('/api/agent-change/customers', guard, requireSuper, (req, res) => res.json({ customers: require('../core/agentChange').customers(req.query.q) }));
+  app.post('/api/agent-change', guard, requireSuper, express.json({ limit: '4kb' }), async (req, res) => {
+    const b = req.body || {};
+    const out = await require('../core/agentChange').send({ accountId: b.accountId, agentPhone: b.agentPhone, reason: b.reason, by: 'dashboard' }).catch((e) => ({ ok: false, why: String((e && e.message) || e).slice(0, 120) }));
+    res.status(out.ok ? 200 : 400).json(out);
+  });
   // WHO GETS EACH REPORT, AND WHEN (core/reportRecipients) — on the Agent / customer report tab (founder, 19 Nov).
   const reportsOut = () => ({ reports: require('../core/reportRecipients').all(), agents: salesAgents().list().filter((a) => a.salesTeam).map((a) => ({ phone: a.phone, name: a.name || a.username || a.phone })) });
   app.get('/api/report-recipients', guard, requireSuper, (req, res) => res.json(reportsOut()));

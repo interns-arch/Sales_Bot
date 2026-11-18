@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Plus, Trash2, X, Save, RotateCcw, ShieldCheck, Bell, Users, Loader2, Building2, FileText } from 'lucide-react';
+import { Plus, Trash2, X, Save, RotateCcw, ShieldCheck, Bell, Users, Loader2, Building2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -19,7 +19,7 @@ const keyOf = (name, taken) => {
 const count = (o) => Object.keys(o || {}).length;
 
 // A list of people: chips, and a row to add one (a sales agent from the list, or any mobile and name).
-function People({ value, onChange, agents, empty, tone }) {
+export function People({ value, onChange, agents, empty, tone }) {
   const [phone, setPhone] = useState('');
   const [name, setName] = useState('');
   const [err, setErr] = useState('');
@@ -73,9 +73,7 @@ function Block({ icon: Icon, title, hint, children }) {
 export default function Approvals({ dashKey }) {
   const [saved, setSaved] = useState(null);
   const [tree, setTree] = useState(null);
-  // WHO GETS EACH REPORT (founder, 19 Nov): saved with the categories.
-  const [savedReports, setSavedReports] = useState(null);
-  const [reports, setReports] = useState(null);
+
   const [agents, setAgents] = useState([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -88,20 +86,14 @@ export default function Approvals({ dashKey }) {
     if (!r.ok) throw new Error(j.error || j.why || 'HTTP ' + r.status);
     return j;
   };
-  const take = (j) => { setSaved(j.categories); setTree(clone(j.categories)); setAgents(j.agents || []); setSavedReports(j.reports || {}); setReports(clone(j.reports || {})); };
+  const take = (j) => { setSaved(j.categories); setTree(clone(j.categories)); setAgents(j.agents || []); };
   useEffect(() => { req('GET').then(take).catch((e) => { setErr(e.message); setTree({}); }); }, []);
-  const reportsDirty = useMemo(() => savedReports && reports && JSON.stringify(savedReports) !== JSON.stringify(reports), [savedReports, reports]);
-  const dirty = useMemo(() => (saved && tree && JSON.stringify(saved) !== JSON.stringify(tree)) || reportsDirty, [saved, tree, reportsDirty]);
+  const dirty = useMemo(() => saved && tree && JSON.stringify(saved) !== JSON.stringify(tree), [saved, tree]);
 
   const edit = (fn) => setTree((t) => { const n = clone(t); fn(n); return n; });
   const save = async () => {
     setBusy(true); setErr(''); setMsg('');
-    try {
-      const body = { categories: tree };
-      if (reportsDirty) body.reports = Object.fromEntries(Object.entries(reports).map(([k, r]) => [k, { to: r.to || {}, time: r.time }]));
-      take(await req('PUT', body));
-      setMsg('Saved — the bot uses this from the next request.');
-    } catch (e) { setErr(e.message); }
+    try { take(await req('PUT', { categories: tree })); setMsg('Saved — the bot uses this from the next request.'); } catch (e) { setErr(e.message); }
     setBusy(false);
   };
   const reset = async () => {
@@ -132,7 +124,7 @@ export default function Approvals({ dashKey }) {
         </div>
         <div className="flex items-center gap-2">
           <Button variant="ghost" size="sm" onClick={reset} disabled={busy}><RotateCcw />Server settings</Button>
-          <Button variant="outline" size="sm" onClick={() => { setTree(clone(saved)); setReports(clone(savedReports || {})); }} disabled={!dirty || busy}>Discard</Button>
+          <Button variant="outline" size="sm" onClick={() => setTree(clone(saved))} disabled={!dirty || busy}>Discard</Button>
           <Button size="sm" onClick={save} disabled={!dirty || busy}>{busy ? <Loader2 className="animate-spin" /> : <Save />}Save</Button>
         </div>
         {err ? <div className="w-full rounded-md bg-bad-bg px-3 py-2 text-sm text-bad">{err}</div> : null}
@@ -213,29 +205,6 @@ export default function Approvals({ dashKey }) {
           </div>
         </Card>
       ))}
-
-      {reports && Object.keys(reports).length ? (
-        <Card className="overflow-hidden">
-          <div className="border-b p-4">
-            <div className="flex items-center gap-2 text-base font-semibold"><FileText className="h-4 w-4" />Report sending</div>
-            <div className="text-sm text-muted-foreground">The bot sends each report on WhatsApp to these numbers only. Add or remove a number, then Save.</div>
-          </div>
-          <div className="divide-y">
-            {Object.entries(reports).map(([rk, r]) => (
-              <div key={rk} className="p-4">
-                <div className="mb-2 flex flex-wrap items-center gap-2">
-                  <span className="font-medium">{r.name}</span>
-                  <span className="text-xs text-muted-foreground">{r.days} at</span>
-                  <Input type="time" className="h-8 w-28 text-xs" value={r.time || ''} onChange={(e) => { const v = e.target.value; setReports((x) => ({ ...x, [rk]: { ...x[rk], time: v } })); }} />
-                  <span className="text-xs text-muted-foreground">India time</span>
-                  {r.fromServer ? <Badge variant="wait" title="Not saved here yet — the server setting is used">server setting</Badge> : null}
-                </div>
-                <People tone="notify" value={r.to} agents={agents} empty="Nobody — this report is not sent" onChange={(v) => setReports((x) => ({ ...x, [rk]: { ...x[rk], to: v, fromServer: false } }))} />
-              </div>
-            ))}
-          </div>
-        </Card>
-      ) : null}
 
       <div className="text-xs text-muted-foreground">A new category is kept here; the bot sends requests only for the built-in ones until it is wired to one.</div>
     </div>

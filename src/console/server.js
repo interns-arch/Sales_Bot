@@ -350,6 +350,14 @@ function mountDashboard(app) {
     if (out.error) return res.status(400).json(out);
     res.json({ ok: true, ...routesOut() });
   });
+  // WHO GETS EACH REPORT, AND WHEN (core/reportRecipients) — on the Agent / customer report tab (founder, 19 Nov).
+  const reportsOut = () => ({ reports: require('../core/reportRecipients').all(), agents: salesAgents().list().filter((a) => a.salesTeam).map((a) => ({ phone: a.phone, name: a.name || a.username || a.phone })) });
+  app.get('/api/report-recipients', guard, requireSuper, (req, res) => res.json(reportsOut()));
+  app.put('/api/report-recipients', guard, requireSuper, express.json({ limit: '16kb' }), (req, res) => {
+    const r = require('../core/reportRecipients').save((req.body && req.body.reports) || {}, { by: 'dashboard' });
+    if (r.error) return res.status(400).json(r);
+    res.json({ ok: true, ...reportsOut() });
+  });
   app.delete('/api/approval-routes', guard, requireSuper, (req, res) => {
     routes().reset({ by: 'dashboard' });
     require('../core/reportRecipients').reset({ by: 'dashboard' });

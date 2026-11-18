@@ -19,6 +19,7 @@ import { cn, rs, fmtPhone } from '@/lib/utils';
 import { TABS } from '@/lib/dashboard.jsx';
 export { openReport } from '@/lib/dashboard.jsx';
 import { downloadAll } from '@/lib/excel';
+import ReportSending from '@/pages/ReportSending.jsx';
 
 const low = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim().toLowerCase();
 const ten = (v) => String(v == null ? '' : v).replace(/\D/g, '').slice(-10);
@@ -301,6 +302,8 @@ export default function Report({ data, dashKey }) {
 
   return (
     <div className="space-y-4">
+      {/* Who gets the daily and weekly report PDFs, and when — Super Admin only (founder, 19 Nov). */}
+      {data && data.superAdmin ? <ReportSending dashKey={dashKey} /> : null}
       <Card className="p-4">
         <div className="flex flex-wrap items-center gap-3">
           <div className="inline-flex rounded-md border bg-background p-0.5">

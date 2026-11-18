@@ -807,7 +807,7 @@ function start(bots) {
     try {
       const requestId = String((req.body && req.body.requestId) || '').toUpperCase();
       const by = store.normPhone((req.body && req.body.by) || '');
-      if (!/^(WA|DSC)-/.test(requestId) || !by) return res.status(400).json({ error: 'requestId (WA-… or DSC-…) and by (the approver who said OK) are required' });
+      if (!/^(WA|DSC|ORD)-/.test(requestId) || !by) return res.status(400).json({ error: 'requestId (WA-…, DSC-… or ORD-…) and by (the approver who said OK) are required' });
       if (req.body && req.body.answers && typeof req.body.answers === 'object') require('../core/customerCreate').amend(requestId, req.body.answers);
       // AN APPROVAL A RESTART CUT AFTER THE ACCOUNT WAS MADE (18 Nov, WA-MWLXOI6J): put back from the approval log with
       // what was already done ({ restore: { username, customerTold, tezTold } }), then the rest is run.
@@ -826,7 +826,9 @@ function start(bots) {
       };
       // A discount approved whose portal write failed (16 Oct, DSC-IWO6): the
       // same OK, run again.
-      if (/^DSC-/.test(requestId)) await bot.decideDiscount({ chatId, from: by, body: 'OK ' + requestId }, { requestId, yes: true }, reply, require('../core/lang').for(chatId));
+      // An order's loss-billing OK the approver gave that never reached it (18 Nov, ORD-1951-ADV: taken by an open form).
+      if (/^ORD-/.test(requestId)) await bot.decideOrder({ chatId, from: by, body: 'OK ' + requestId }, { requestId, yes: true }, reply, require('../core/lang').for(chatId));
+      else if (/^DSC-/.test(requestId)) await bot.decideDiscount({ chatId, from: by, body: 'OK ' + requestId }, { requestId, yes: true }, reply, require('../core/lang').for(chatId));
       else await bot.decideNewCustomer({ chatId, from: by, body: 'OK ' + requestId }, { requestId, yes: true }, reply, require('../core/lang').for(chatId));
       res.json({ ok: true, said });
     } catch (e) {

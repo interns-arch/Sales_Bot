@@ -18,6 +18,8 @@ const store = require('../store');
 const signature = require('./signature');
 
 const MAX_ATTEMPTS = 3;
+// The longest one message may hold its chat (a list job or a slow portal answers well inside this).
+const CHAT_TURN_MAX_MS = Math.max(60000, parseInt(process.env.CHAT_TURN_MAX_MS || String(6 * 60 * 1000), 10) || 6 * 60 * 1000);
 
 // HOW MANY MESSAGES OF A CHAT ARE WAITING behind the one being answered
 // (founder, 29 Oct, Shubham Maurya: six part lines typed one by one got six
@@ -135,14 +137,34 @@ function start(bots) {
       if (n > 0) waiting.set(key, n);
       else waiting.delete(key);
     };
+    // ONE MESSAGE THAT NEVER FINISHES DOES NOT HOLD THE CHAT (founder, 18 Nov; live: Prateek Sir's "Customer Group
+    // Banana hai" at 15:24 IST never finished, and his Approve and "OK WA-MWLVXYJA" at 16:43 waited behind it). After
+    // CHAT_TURN_MAX_MS the chat's next message goes ahead; the stuck one keeps its ids until it ends, so it is not
+    // pulled and run a second time.
+    let timedOut = false;
+    let run = null;
     const next = (chains.get(key) || Promise.resolve())
       .then(() => {
         started();
-        return handle(evt);
+        run = Promise.resolve().then(() => handle(evt));
+        let timer = null;
+        const cap = new Promise((resolve) => {
+          timer = setTimeout(() => {
+            timedOut = true;
+            store.log('relay', `${key}: a message has run ${Math.round(CHAT_TURN_MAX_MS / 60000)} min without finishing — the chat's next message goes ahead`);
+            resolve();
+          }, CHAT_TURN_MAX_MS);
+          if (timer.unref) timer.unref();
+        });
+        return Promise.race([run.finally(() => clearTimeout(timer)), cap]);
       })
       .catch((e) => store.log('relay', 'event failed: ' + String((e && e.message) || e).slice(0, 120)))
       .finally(() => {
-        for (const id of ids) inFlight.delete(id);
+        const free = () => {
+          for (const id of ids) inFlight.delete(id);
+        };
+        if (timedOut && run) run.catch(() => {}).finally(free);
+        else free();
         if (chains.get(key) === next) chains.delete(key);
       });
     chains.set(key, next);

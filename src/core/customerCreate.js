@@ -91,6 +91,8 @@ function emailProblem(v) {
   const e = String(v || '').trim();
   const again = ' Sahi email dobara bhejiye.';
   if (!e) return 'Email likha nahi.' + again;
+  // OUR OWN EMAIL is never the customer's (18 Nov, live, WA-MWLVXYJA: purchase@cartrends.in).
+  if (/@(.+\.)?cartrends\.(in|net|com|co\.in)$/i.test(e)) return 'Ye Cartrends ka apna email hai — customer ka apna email bhejiye.';
   if (/\s/.test(e)) return 'Email theek nahi — space hai, hata dijiye (jaise: naam@gmail.com).';
   const at = e.split('@');
   if (at.length < 2) return 'Email theek nahi — @ nahi hai, jaise: naam@gmail.com.';
@@ -1450,6 +1452,17 @@ async function refuseIfTaken(form, field, value, t) {
       done: false,
       closed: true,
       existing: { phone: value, name: r.name || null },
+      form,
+    };
+  }
+  // AN EMAIL ANOTHER PORTAL ACCOUNT HAS (18 Nov): the portal would refuse the account, so another one now.
+  if (field === 'email') {
+    return {
+      reply: t(
+        `${value} is already on another account on our portal, so it cannot be used. Please send the customer's own email.`,
+        `${value} pehle se portal pe kisi aur account ka email hai, isse account nahi banega. Customer ka apna email bhejiye.`,
+      ),
+      done: false,
       form,
     };
   }

@@ -5076,6 +5076,12 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
             await portal.createCustomer(account);
             break;
           } catch (err) {
+            // "Username or email already exists": the EMAIL is looked at first — five usernames tried against a taken
+            // email all fail the same way (18 Nov, live, WA-MWLVXYJA, purchase@cartrends.in).
+            if (/email[^"]*already exists|or email/i.test(String((err && err.message) || err)) && account.email) {
+              const dup = await portal.findDuplicate({ email: account.email }).catch(() => null);
+              if (dup && dup.dup === true) throw new Error(`EMAIL_TAKEN ${account.email}`);
+            }
             const taken = /username[^"]*already exists/i.test(String((err && err.message) || err)) && i < tries.length - 1;
             if (!taken) throw err;
             store.log(this.key, `${decision.requestId}: username ${account.username} taken on the portal — trying ${tries[i + 1]}`);

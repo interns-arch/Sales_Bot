@@ -1257,13 +1257,14 @@ async function discountForPunch(order) {
 // sales user 1838, and 2199 on "Customer_Testing" 1891: the id was looked up
 // by the agent's MOBILE, which a customer account also carried).
 let portalUsers = { at: 0, rows: null, loading: null };
-async function allUsers() {
-  if (portalUsers.rows && Date.now() - portalUsers.at < 6 * 60 * 60 * 1000) return portalUsers.rows;
+async function allUsers({ maxAgeMs = 6 * 60 * 60 * 1000 } = {}) {
+  if (portalUsers.rows && Date.now() - portalUsers.at < maxAgeMs) return portalUsers.rows;
   if (portalUsers.loading) return portalUsers.loading;
   portalUsers.loading = (async () => {
     try {
       const d = await api('GET', '/users/?limit=5000', null, true, 'admin', 120000);
-      const rows = (Array.isArray(d) ? d : (d && (d.items || d.data || d.users)) || []).map((u) => ({ id: Number(u.user_id || u.id) || null, username: String(u.username || ''), type: String(u.user_type || u.role || ''), phone: String(u.phone || u.mobile || '').replace(/\D/g, '').slice(-10), active: !/inactive|disabled|blocked/i.test(String(u.status || '')) })).filter((u) => u.id);
+      const rows = (Array.isArray(d) ? d : (d && (d.items || d.data || d.users)) || []).map((u) => ({ id: Number(u.user_id || u.id) || null, username: String(u.username || ''), type: String(u.user_type || u.role || ''), phone: String(u.phone || u.mobile || '').replace(/\D/g, '').slice(-10), email: String(u.email || '').trim().toLowerCase(), active: !/inactive|disabled|blocked/i.test(String(u.status || '')) })).filter((u) => u.id);
+      if (!rows.length) throw new Error('no users came back');
       portalUsers = { at: Date.now(), rows, loading: null };
       return rows;
     } catch (e) {
@@ -2656,9 +2657,20 @@ module.exports = {
     }
 
     const unchecked = [];
-    // Email has nowhere to be looked up. Said out loud so no caller can
-    // read a clean result as "this email is free".
-    if (email) unchecked.push('email');
+    // EMAIL: every portal login carries one (GET /users/, the same read as the logins), and the portal refuses a new
+    // customer whose email any login already has — "Username or email already exists" (founder, 18 Nov: "from now bot
+    // also check email as the agent or customer type the email"; live, WA-MWLVXYJA: purchase@cartrends.in, our own
+    // purchase logins' email, typed for ARIHANT ALUMINIUM). Read fresh (10 minutes) so an account made this morning
+    // counts; a read that fails is "not checked", never "free".
+    if (email) {
+      const want = String(email).trim().toLowerCase();
+      const users = await allUsers({ maxAgeMs: 10 * 60 * 1000 }).catch(() => []);
+      if (!users.length || Date.now() - portalUsers.at > 6 * 60 * 60 * 1000) unchecked.push('email');
+      else {
+        const hit = users.find((u) => u.email && u.email === want);
+        if (hit) return { dup: true, field: 'email', name: null, login: hit.username || null, unchecked };
+      }
+    }
 
     if (phone) {
       try {

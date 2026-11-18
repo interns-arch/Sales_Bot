@@ -137,6 +137,32 @@ function watched() {
   return (store.orders() || []).filter((o) => o && o.soNumber && /confirmed/i.test(String(o.status || '')) && (Date.parse(o.createdAt || o.quotedAt || 0) || 0) >= since);
 }
 
+// ORDERS PUNCHED ON THE DEALER PORTAL ITSELF, not by the bot (founder, 18 Nov: "i want bot send all order status done
+// on dealer portal like it send for order punch by bot"). Read off the warehouse dispatch list the round reads anyway:
+// every order on it from the last WINDOW_DAYS that is not one of the bot's, to a customer — never one of our own
+// warehouses (a branch transfer). Each becomes an order like the bot's and gets the same dispatched / delivered / bill
+// updates, to the customer's group, else their own number on the portal account, and their agent. ORDER_UPDATES_PORTAL=false
+// turns it off.
+const OUR_DEALERS = new Set([23, 1078, 460, 1079].map(String));
+function portalWatched(list, botOrders) {
+  if (String(process.env.ORDER_UPDATES_PORTAL || 'true').toLowerCase() === 'false') return [];
+  const mine = new Set();
+  for (const o of botOrders || []) for (const so of String(o.soNumber || '').split(/[,\s]+/).filter(Boolean)) mine.add(so);
+  const since = Date.now() - WINDOW_DAYS * 24 * 60 * 60 * 1000;
+  const out = new Map();
+  for (const d of list || []) {
+    if (!d || d.order_id == null) continue;
+    const so = String(d.parent_order_id != null ? d.parent_order_id : d.order_id);
+    if (mine.has(so) || mine.has(String(d.order_id)) || out.has(so)) continue;
+    const at = Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(String(d.created_at || '')) ? d.created_at : String(d.created_at || '') + '+05:30') || 0;
+    if (at < since) continue;
+    const buyer = d.buyer_dealer_id != null ? String(d.buyer_dealer_id) : '';
+    if (!buyer || OUR_DEALERS.has(buyer) || String(d.seller_dealer_id) === buyer || /warehouse/i.test(String(d.customer_name || ''))) continue;
+    out.set(so, { id: 'PORTAL-' + so, soNumber: so, status: 'confirmed', createdAt: new Date(at).toISOString(), portalCustomer: { buyerId: Number(buyer), name: d.customer_name || null, phone: null }, chatId: null, punchedBy: null, fromPortal: true });
+  }
+  return [...out.values()];
+}
+
 // The update for one stage, in one line (a template parameter may not carry a new line).
 function lineFor(stage, s, extra = {}) {
   const bill = s.invoiceNo ? `, bill ${s.invoiceNo}` : '';
@@ -299,17 +325,25 @@ async function runOnce(bot) {
     const cache = require('./portalOrderCache');
     // One read of the warehouse's whole dispatch list for this round: every order on it is answered from its row, and
     // only an order not on it yet (or one the row cannot place) is read on its own.
-    const list = watched().length ? await portal.dispatchList().catch((e) => {
+    const portalOn = String(process.env.ORDER_UPDATES_PORTAL || 'true').toLowerCase() !== 'false';
+    const list = watched().length || portalOn ? await portal.dispatchList().catch((e) => {
       store.log('order-updates', 'dispatch list not read — orders read one by one: ' + String((e && e.message) || e).slice(0, 100));
       return null;
     }) : null;
     const rows = list ? dispatchRows(list) : new Map();
-    for (const order of watched()) {
+    const fromPortal = portalWatched(list, store.orders() || []);
+    for (const order of [...watched(), ...fromPortal]) {
       for (const so of String(order.soNumber).split(/[,\s]+/).filter(Boolean)) {
         const before = seen.get(so);
         if (cache.finished(so) && before && ['delivered', 'cancelled', 'returned'].includes(before.stage)) continue;
         const row = rows.get(String(so)) || null;
         const fromRow = stageFromDispatch(row);
+        // One punched on the portal: only what its dispatch row says — it is not read on its own every round.
+        // Seen once already, though, so its dispatch later is told (not taken as a first sight).
+        if (order.fromPortal && !fromRow) {
+          if (!before) seen.set(so, { stage: 'pending', at: Date.now(), firstSeen: Date.now(), orderId: order.id, agent: null, customer: order.portalCustomer.name || '', invoiceNo: null, sent: {} });
+          continue;
+        }
         const o = fromRow ? { odoo_so_name: row.odoo_so_name || null, invoice_status: row.invoice_no ? 'confirmed' : null } : await cache.read(so, { order }).catch(() => null);
         if (!o) continue;
         const s = fromRow || liveStage(o);
@@ -451,4 +485,4 @@ function start(bot) {
   setTimeout(() => runOnce(bot).catch(() => 0), 60 * 1000).unref?.();
 }
 
-module.exports = { start, runOnce, agentSummaries, summaryFor, deliverHeld, _seen: seen, _lineFor: lineFor, _tellBill: tellBill, _deliveredText: deliveredText, _stageFromDispatch: stageFromDispatch, _whenIst: whenIst };
+module.exports = { _portalWatched: portalWatched, start, runOnce, agentSummaries, summaryFor, deliverHeld, _seen: seen, _lineFor: lineFor, _tellBill: tellBill, _deliveredText: deliveredText, _stageFromDispatch: stageFromDispatch, _whenIst: whenIst };

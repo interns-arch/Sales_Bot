@@ -10924,8 +10924,10 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     const read = await replyReader
       .readFormReply({ flow: 'ordering out-of-stock parts on ETA', step: ADVANCE_YESNO, question: ec.text(rec, t), reply: said, phone: store.normPhone(m.from) })
       .catch(() => null);
-    // No model behind the bot: the same plain yes/no reading an ETA offer uses.
-    const v = !read ? (ai.modelAvailable() ? null : advanceOrders.readReply(said, m.buttonId)) : read.intent === 'answer' ? String(read.value).toLowerCase() : read.intent === 'quit' ? 'no' : null;
+    // No model behind the bot, or it could not read this one (timed out): the same plain yes/no reading an ETA offer
+    // uses (founder, 18 Nov; live, Shubham Maurya: "haan" to ORD-1960's advance order — the model timed out, the yes
+    // was dropped, and the assistant said the parts could not be ordered).
+    const v = !read ? advanceOrders.readReply(said, m.buttonId) : read.intent === 'answer' ? String(read.value).toLowerCase() : read.intent === 'quit' ? 'no' : null;
     if (v !== 'yes' && v !== 'no') return false;
     ec.close(m.chatId);
     if (v === 'no') {
@@ -11042,7 +11044,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     const read = await replyReader
       .readFormReply({ flow: 'booking out-of-stock parts as an advance order', step: ADVANCE_YESNO, question: ei.text(rec, t), reply: said, phone: store.normPhone(m.from) })
       .catch(() => null);
-    const v = !read ? (ai.modelAvailable() ? null : advanceOrders.readReply(said, m.buttonId)) : read.intent === 'answer' ? String(read.value).toLowerCase() : read.intent === 'quit' ? 'no' : null;
+    // The model could not read it (timed out, 18 Nov): the plain yes / no reading, as for the advance order after a punch.
+    const v = !read ? advanceOrders.readReply(said, m.buttonId) : read.intent === 'answer' ? String(read.value).toLowerCase() : read.intent === 'quit' ? 'no' : null;
     if (v !== 'yes' && v !== 'no') return false;
     if (v === 'no') {
       ei.close(m.chatId);

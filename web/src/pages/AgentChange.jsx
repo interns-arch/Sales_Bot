@@ -5,7 +5,6 @@ import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Input, Select } from '@/components/ui/input';
 import { fmtPhone } from '@/lib/utils';
-import { isSuperAdmin } from '@/lib/dashboard.jsx';
 
 // CHANGE A CUSTOMER'S AGENT — ASKED OF THE SUPER ADMIN, WITH A REASON (founder, 19 Nov: "it also ask reason on dashboard
 // and then send request"). The portal's data change request (core/agentChange); the Super Admin approves it on the
@@ -33,13 +32,12 @@ export default function AgentChange({ dashKey }) {
   const load = async () => {
     try { const j = await req('/api/agent-change'); setList(j.requests || []); setAgents(j.agents || []); } catch (e) { setErr(e.message); setList([]); }
   };
-  useEffect(() => { if (isSuperAdmin()) load(); }, []);
+  useEffect(() => { load(); }, []);
   useEffect(() => {
     if (cust || q.trim().length < 2) { setFound([]); return; }
     const t = setTimeout(() => req('/api/agent-change/customers?q=' + encodeURIComponent(q.trim())).then((j) => setFound(j.customers || [])).catch(() => setFound([])), 250);
     return () => clearTimeout(t);
   }, [q, cust]);
-  if (!isSuperAdmin()) return null;
 
   const send = async () => {
     setErr(''); setMsg('');
@@ -57,7 +55,7 @@ export default function AgentChange({ dashKey }) {
   };
 
   return (
-    <Card className="mt-4 overflow-hidden">
+    <Card className="overflow-hidden">
       <div className="flex flex-wrap items-start justify-between gap-2 border-b p-4">
         <div>
           <div className="flex items-center gap-2 text-base font-semibold"><UserCog className="h-4 w-4" />Change a customer's agent</div>

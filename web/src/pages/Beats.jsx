@@ -120,7 +120,7 @@ export default function Beats({ dashKey }) {
     }
     setSentReq(out);
     const ok = Object.values(out).filter((x) => x.ok).length;
-    setMsg(`${ok} mapping request(s) sent to the Super Admin — see Sales agents › Change a customer's agent.`);
+    setMsg(`${ok} mapping request(s) sent to the Super Admin — see the Agent mapping requests tab.`);
     setBusy('');
   };
 

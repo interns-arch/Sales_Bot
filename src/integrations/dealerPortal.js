@@ -1795,6 +1795,21 @@ module.exports = {
     store.log('portal', `discount rule created: "${body.rule_name || ''}" (${body.rule_type}, ${body.discount_value}${body.discount_mode === 'percent' ? '%' : ''})`);
     return data;
   },
+  // A PART'S DISCOUNT FOR EVERY CUSTOMER (core/bulkRules, the dashboard's Bulk discount): dealer_id null, as the
+  // portal's price-sheet rules are. No customer to check (assertRuleDealer) — only an ITEM rule with no dealer is let
+  // through here.
+  async createAllCustomerRule(body) {
+    if (!body || String(body.rule_type).toUpperCase() !== 'ITEM' || body.dealer_id != null || !body.part_no) throw new Error('refused: an all-customer rule is an ITEM rule on a part, with no dealer');
+    if (isMock()) {
+      const rule = { id: mockDiscountRules.length + 1, rule_id: mockDiscountRules.length + 1, ...body };
+      mockDiscountRules.push(rule);
+      return rule;
+    }
+    const data = await api('POST', '/discount-rules/', body, false, 'admin');
+    forgetDiscountRules();
+    store.log('portal', `all-customer discount rule created: "${body.rule_name || ''}" (${body.part_no} ${body.discount_value}%)`);
+    return data;
+  },
   // A rule that exists, changed: only the fields sent are touched.
   async updateDiscountRule(ruleId, body) {
     if (isMock()) {

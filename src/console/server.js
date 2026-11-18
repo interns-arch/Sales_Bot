@@ -350,6 +350,32 @@ function mountDashboard(app) {
     if (out.error) return res.status(400).json(out);
     res.json({ ok: true, ...routesOut() });
   });
+  // BULK DISCOUNT: a part's discount for every customer (core/bulkRules; founder, 19 Nov) — Super Admin only.
+  app.get('/api/bulk-discount/parts', guard, requireSuper, async (req, res) => {
+    try {
+      res.json({ parts: await require('../core/bulkRules').parts(req.query.q) });
+    } catch (e) {
+      res.status(500).json({ error: 'not read: ' + String((e && e.message) || e).slice(0, 120) });
+    }
+  });
+  app.get('/api/bulk-discount/rules', guard, requireSuper, async (req, res) => {
+    try {
+      res.json(await require('../core/bulkRules').rulesFor(req.query.part));
+    } catch (e) {
+      res.status(500).json({ error: 'not read: ' + String((e && e.message) || e).slice(0, 120) });
+    }
+  });
+  app.get('/api/bulk-discount', guard, requireSuper, async (req, res) => {
+    try {
+      res.json({ rules: await require('../core/bulkRules').list() });
+    } catch (e) {
+      res.status(500).json({ error: 'not read: ' + String((e && e.message) || e).slice(0, 120) });
+    }
+  });
+  app.post('/api/bulk-discount', guard, requireSuper, express.json({ limit: '8kb' }), async (req, res) => {
+    const out = await require('../core/bulkRules').save(req.body || {}, { by: 'dashboard' }).catch((e) => ({ ok: false, why: String((e && e.message) || e).slice(0, 160) }));
+    res.status(out.ok ? 200 : 400).json(out);
+  });
   // BEAT ROUTES SET ON THE DASHBOARD (core/beatStore; founder, 19 Nov) — Super Admin only.
   app.get('/api/beats', guard, requireSuper, (req, res) => {
     const br = require('../core/beatRoute');

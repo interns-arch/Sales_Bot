@@ -512,9 +512,10 @@ async function weeklyPdf(w) {
 }
 
 // To Prateek Sir and Arun Sir: the PDF with the day in its caption.
-async function sendTo(bot, label, ymd, file, buffer, caption) {
+async function sendTo(bot, label, ymd, file, buffer, caption, key) {
   const escalation = require('./escalation');
-  const to = config.dayReportTo || {};
+  // The numbers set on the dashboard (Approval categories → Report sending), else the server setting.
+  const to = require('./reportRecipients').to(key);
   let sent = 0;
   for (const [phone, name] of Object.entries(to)) {
     try {
@@ -533,7 +534,7 @@ async function sendTo(bot, label, ymd, file, buffer, caption) {
 async function send(bot, now = new Date()) {
   const r = await build(now);
   const buf = await pdf(r);
-  const sent = await sendTo(bot, 'Daily sales report', r.ymd, `Cartrends daily sales report ${r.ymd}.pdf`, buf, summary(r));
+  const sent = await sendTo(bot, 'Daily sales report', r.ymd, `Cartrends daily sales report ${r.ymd}.pdf`, buf, summary(r), 'daySales');
   return { ...r.glance, sent };
 }
 async function sendWeekly(bot, now = new Date()) {
@@ -541,7 +542,7 @@ async function sendWeekly(bot, now = new Date()) {
   const buf = await weeklyPdf(w);
   const top = w.parts.slice(0, 5).map((e, i) => `${i + 1}. ${e.part}${e.name ? ' — ' + partName(e.name).slice(0, 40) : ''} (${e.who.size} customer(s), ${e.qty} pcs)`).join('\n');
   const caption = `📦 *Parts in demand, out of stock* — ${w.from.split('-').reverse().join('/')} to ${w.to.split('-').reverse().join('/')}\n${w.parts.length} part(s), ${w.enquiries} enquiry(ies) we could not fill${top ? '\n\n' + top : ''}`;
-  const sent = await sendTo(bot, 'Weekly parts in demand', w.to, `Cartrends parts in demand ${w.from} to ${w.to}.pdf`, buf, caption);
+  const sent = await sendTo(bot, 'Weekly parts in demand', w.to, `Cartrends parts in demand ${w.from} to ${w.to}.pdf`, buf, caption, 'weeklyDemand');
   return { parts: w.parts.length, enquiries: w.enquiries, sent };
 }
 

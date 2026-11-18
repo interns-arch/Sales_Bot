@@ -1440,7 +1440,11 @@ Order place karun?`);
     // (8 Oct, live, Alam: his "YES" to the parts he had just sent was read by
     // an open account form, which asked for the customer's number again).
     const yesForOrder = Boolean(voiceOrder.get(m.chatId)) && !m.hasMedia && (NEAR_YES.test(String(m.body || '').trim()) || NEAR_NO.test(String(m.body || '').trim()));
-    if (customerCreate.pending(m.chatId) && !yesForOrder) {
+    // A DECISION ON A REQUEST ("OK WA-…", "NO DSC-…", or the Approve / Reject button) is never a form answer (founder,
+    // 18 Nov; live: Prateek Sir's "Want to Create Customer" opened a form at 15:24, and his Approve and "OK WA-MWLVXYJA"
+    // at 16:43 were read as the customer's number). It goes on to the approvals below; the form waits.
+    const decidesRequest = /\b(WA|DSC|DSB|CLD|ORD|CRX|CN|PAY)-[A-Z0-9-]{3,}\b/i.test(String(m.body || '')) && (Boolean(customerCreate.readDecision(String(m.body || '').trim())) || Boolean(m.buttonId));
+    if (customerCreate.pending(m.chatId) && !yesForOrder && !decidesRequest) {
       const said = String((m.body || '')).trim();
       // "PICHLA FORM SIDE MEIN RAKH DUN?" (founder, 16 Oct; live, Jagdish:
       // "Decorum", "Decorum car a", "New customer" at the shop-photo step were

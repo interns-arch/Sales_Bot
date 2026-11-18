@@ -1263,7 +1263,7 @@ async function allUsers({ maxAgeMs = 6 * 60 * 60 * 1000 } = {}) {
   portalUsers.loading = (async () => {
     try {
       const d = await api('GET', '/users/?limit=5000', null, true, 'admin', 120000);
-      const rows = (Array.isArray(d) ? d : (d && (d.items || d.data || d.users)) || []).map((u) => ({ id: Number(u.user_id || u.id) || null, username: String(u.username || ''), type: String(u.user_type || u.role || ''), phone: String(u.phone || u.mobile || '').replace(/\D/g, '').slice(-10), email: String(u.email || '').trim().toLowerCase(), active: !/inactive|disabled|blocked/i.test(String(u.status || '')) })).filter((u) => u.id);
+      const rows = (Array.isArray(d) ? d : (d && (d.items || d.data || d.users)) || []).map((u) => ({ id: Number(u.user_id || u.id) || null, username: String(u.username || ''), type: String(u.user_type || u.role || ''), phone: String(u.phone || u.mobile || '').replace(/\D/g, '').slice(-10), email: String(u.email || '').trim().toLowerCase(), displayName: String(u.display_name || '').trim(), active: !/inactive|disabled|blocked/i.test(String(u.status || '')) })).filter((u) => u.id);
       if (!rows.length) throw new Error('no users came back');
       portalUsers = { at: Date.now(), rows, loading: null };
       return rows;
@@ -2399,6 +2399,18 @@ module.exports = {
   // A customer recent orders, for "Kalra ka order kab aayega". The portal
   // matches buyer_search against the buyer NAME, so the caller filters the
   // rows down to the account it actually picked (core/customerLookup).
+  // EVERY ORDER ON THE PORTAL, newest few hundred, whoever punched it (core/dayReport). Not sorted by date: callers filter.
+  async ordersList(limit = 500) {
+    if (isMock()) return [];
+    const data = await api('GET', '/orders/?order_status=all&limit=' + encodeURIComponent(limit), null, true, 'sales', 60000);
+    return Array.isArray(data) ? data : (data && (data.items || data.data || data.results || data.orders)) || [];
+  },
+  // The portal's users (id, username, displayName, type, phone), read at most every 6 hours.
+  async users() {
+    if (isMock()) return [];
+    return allUsers();
+  },
+
   async recentOrders(name, { limit = 8 } = {}) {
     if (isMock()) {
       if (mockHistory) return mockHistory;

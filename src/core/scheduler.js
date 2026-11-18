@@ -62,6 +62,16 @@ function start({ bots, admin }) {
     schedule(config.beatTime, () => require('./beatRoute').run(bots.customer), 'beat route');
   }
 
+  // 9 pm: the day in one PDF to Prateek Sir and Arun Sir (core/dayReport); Monday 9 am: parts in demand, out of stock.
+  if (bots && bots.customer && Object.keys(config.dayReportTo || {}).length && /^\d{1,2}:\d{2}$/.test(config.dayReportTime)) {
+    schedule(config.dayReportTime, () => require('./dayReport').send(bots.customer), 'daily sales report');
+  }
+  if (bots && bots.customer && Object.keys(config.dayReportTo || {}).length && /^\d{1,2}:\d{2}$/.test(config.weeklyDemandTime)) {
+    const [h, mm] = config.weeklyDemandTime.split(':').map(Number);
+    cron.schedule(`${mm} ${h} * * 1`, () => run(() => require('./dayReport').sendWeekly(bots.customer), 'weekly parts in demand'), { timezone: config.tz });
+    store.log('sched', `weekly parts in demand scheduled Mondays at ${config.weeklyDemandTime} (${config.tz})`);
+  }
+
   // 6 pm: each agent's dispatched / delivered orders of the day (core/orderUpdates).
   if (bots && bots.customer && /^\d{1,2}:\d{2}$/.test(config.orderSummaryTime)) {
     schedule(config.orderSummaryTime, () => require('./orderUpdates').agentSummaries(bots.customer), 'order update summary');

@@ -396,6 +396,11 @@ const config = {
   // mansarover then bot send the credit note request to surender ji").
   creditNoteMansarovar: nameMap(process.env.CREDIT_NOTE_MANSAROVAR || '918741835695:Surender'),
   outstandingReportTime: (process.env.OUTSTANDING_REPORT_TIME || '09:00').trim(),
+  // THE DAILY SALES REPORT PDF (core/dayReport; founder, 18 Nov: "this report daily goes to prateek sir and arun sir")
+  // and the weekly parts in demand, Monday morning.
+  dayReportTime: (process.env.DAY_REPORT_TIME || '21:00').trim(),
+  dayReportTo: nameMap(process.env.DAY_REPORT_TO || '919999492550:Prateek Sir,919773900582:Arun Sir'),
+  weeklyDemandTime: (process.env.WEEKLY_DEMAND_TIME || '09:00').trim(),
   outstandingReportTo: nameMap(process.env.OUTSTANDING_REPORT_TO || '919999492550:Prateek Sir,919773900582:Arun Sir'),
   // Payment reminders, two days before the collection date (core/collectionReminders).
   // REMINDER_TIME=off turns them off.

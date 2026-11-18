@@ -182,6 +182,32 @@ export default function Beats({ dashKey }) {
             <Card className="border-wait p-4">
               <div className="flex items-center gap-2 font-medium text-wait"><AlertTriangle className="h-4 w-4" />{others.length} customer(s) in this beat are mapped to another agent on the Dealer Portal</div>
               <div className="mt-1 text-sm text-muted-foreground">Their payments, approvals and enquiries follow the portal mapping. Send a request to the Super Admin to map them to {me ? me.name : 'this agent'}?</div>
+              {/* WHICH ONES, AND WHOSE THEY ARE NOW (founder, 19 Nov: "here also give drop down to see customer name and current agent mapped on portal"). */}
+              <details className="mt-2 rounded-md border bg-background">
+                <summary className="cursor-pointer select-none px-3 py-2 text-sm font-medium">
+                  See the {others.length} customer(s) and their agent on the portal
+                  <span className="ml-2 text-xs font-normal text-muted-foreground">
+                    {Object.entries(others.reduce((m, r) => ({ ...m, [r.mappedAgent]: (m[r.mappedAgent] || 0) + 1 }), {})).sort((a, b) => b[1] - a[1]).map(([a, n]) => `${a} ${n}`).join(' · ')}
+                  </span>
+                </summary>
+                <div className="max-h-80 overflow-auto border-t">
+                  <table className="w-full text-sm">
+                    <thead className="sticky top-0 bg-muted text-left text-xs text-muted-foreground">
+                      <tr><th className="px-3 py-1.5">Customer</th><th className="px-2 py-1.5">Day</th><th className="px-2 py-1.5">Agent on the portal now</th><th className="px-2 py-1.5">Request</th></tr>
+                    </thead>
+                    <tbody>
+                      {[...others].sort((a, b) => String(a.mappedAgent).localeCompare(String(b.mappedAgent)) || String(a.portalName || a.name).localeCompare(String(b.portalName || b.name))).map((r) => (
+                        <tr key={r.accountId} className="border-t">
+                          <td className="px-3 py-1.5">{r.portalName || r.name} <span className="text-xs text-muted-foreground">#{r.accountId}</span></td>
+                          <td className="px-2 py-1.5">{r.day == null ? '—' : DAYS[r.day]}</td>
+                          <td className="px-2 py-1.5"><b>{r.mappedAgent}</b> → {me ? me.name : ''}</td>
+                          <td className="px-2 py-1.5 text-xs">{sentReq[r.accountId] ? (sentReq[r.accountId].ok ? <span className="text-ok">sent{sentReq[r.accountId].id ? ' · ' + sentReq[r.accountId].id : ''}</span> : <span className="text-bad">{sentReq[r.accountId].why}</span>) : <span className="text-muted-foreground">not sent</span>}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </details>
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 <Input className="h-9 max-w-md" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason (the Super Admin sees it)" />
                 <Button onClick={askMapping} disabled={busy === 'map' || reason.trim().length < 3}>{busy === 'map' ? <Loader2 className="animate-spin" /> : <Send />}Send {others.length} mapping request(s)</Button>

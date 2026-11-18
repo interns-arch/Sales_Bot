@@ -6625,7 +6625,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       discountSetup.save(m.chatId, st);
       return this.askDiscount(m, text, buttons, t);
     };
-    if (m._desk && !m.buttonId && GATED.includes(st.step)) {
+    if ((m._desk || m._viaTool) && !m.buttonId && GATED.includes(st.step)) {
       const shownBefore = Boolean(st.askedOn) && st.askedOn !== turnOf(m);
       const own = shownBefore && m._said ? await this.readDiscountYesNo({ ...m, _read: null, buttonId: null }, m._said, st.lastAsked || '', { yes: 'send it for approval', no: 'do not send it' }).catch(() => null) : null;
       const theirs = own && own.answer;

@@ -1334,7 +1334,11 @@ const discountSetupTool = tool(
       if (x) said.push(String(x));
       return true;
     };
-    const m = { ...(c.message || {}), chatId, from: c.phone, _capture: (x) => said.push(String(x)) };
+    // _viaTool + _said: the step that sends a rule for approval takes its yes only from the agent's own words, to a
+    // summary shown in an earlier message (customerBot GATED) — as from the desk (founder, 18 Nov; live, Ronak: his
+    // "Cartrend CNG 20w50 -1 Ltr -2 Box @225 Rs" became DSC-TZ81 at 62.06%, every step and the "haan" answered by the
+    // assistant in one turn).
+    const m = { ...(c.message || {}), chatId, from: c.phone, _capture: (x) => said.push(String(x)), _viaTool: true, _said: String((c.message && c.message.body) || '') };
     const tt = t(chatId);
     const open = ds.get(chatId);
     if (action === 'start') {

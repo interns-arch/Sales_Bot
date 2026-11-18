@@ -325,6 +325,9 @@ const config = {
   },
 
   adminNumbers: list(process.env.ADMIN_NUMBERS).map(digits).filter(Boolean),
+  // WHO MAY HAVE A CUSTOMER'S WHATSAPP GROUP MADE, besides the admins (founder, 18 Nov: "make prateek sir and N.K.Jain
+  // sir can create group like shubham maurya doing"). N.K. Jain Sir by default.
+  groupMakers: list(process.env.GROUP_MAKER_NUMBERS || '919810238966').map(digits).filter(Boolean),
 
   // Who hears about a Data Entry request that could NOT be completed. Kept
   // separate from ADMIN_NUMBERS on purpose: the people who run the bot are

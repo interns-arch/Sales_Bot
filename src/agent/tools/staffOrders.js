@@ -1456,7 +1456,8 @@ const customerGroupTool = tool(
     const chatId = chatOf(config);
     const m = c.message || {};
     const me = ten10(c.phone || m.from);
-    if (!require('../../config').adminNumbers.some((a) => ten10(a) === me)) {
+    const cfg = require('../../config');
+    if (![...cfg.adminNumbers, ...(cfg.groupMakers || [])].some((a) => ten10(a) === me)) {
       store.log('staff-tools', `${chatId}: customer group asked by a non-admin — refused`);
       return JSON.stringify({ made: false, why: 'only an admin can have a customer group made', say: 'Group sirf admin banwa sakte hain.' });
     }
@@ -1481,8 +1482,13 @@ const customerGroupTool = tool(
       return JSON.stringify({ made: true, say: `👥 *${g.name}* ban gaya — invite link ${(g.sentTo || []).length} logon ko bhej diya.${(g.failed || []).length ? ' (' + g.failed.length + ' ko nahi gaya)' : ''}${g.link ? '\n' + g.link : ''}`, sayRule: 'Paste "say" exactly.' });
     }
 
-    // THE CUSTOMER, BY THE NUMBER HE GAVE — read from the Dealer Portal.
-    const num = ten10(customerNumber);
+    // THE CUSTOMER, BY THE NUMBER HE GAVE — read from the Dealer Portal. Named instead ("group create kardo Andhra ka",
+    // 18 Nov, N.K. Jain Sir): the customer just chosen in this chat, by its number.
+    let num = ten10(customerNumber);
+    if (num.length !== 10) {
+      const active = require('../../core/salesOrder').activeCustomer(chatId);
+      if (active && ten10(active.phone).length === 10) num = ten10(active.phone);
+    }
     if (num.length !== 10) return JSON.stringify({ made: false, nextStep: 'Ask him for the customer\'s 10-digit mobile number.' });
     const cust = await require('../../core/customers').resolve('91' + num).catch(() => null);
     if (!cust || cust.found === null) return JSON.stringify({ made: false, say: 'Dealer Portal abhi jawab nahi de raha — thodi der baad dobara bhejiye.' });
@@ -1509,9 +1515,9 @@ const customerGroupTool = tool(
   },
   {
     name: 'create_customer_group',
-    description: 'ADMINS ONLY. Make the WhatsApp group "<Customer> X Cartrends" for an existing customer when an admin gives the customer\'s number and asks ("9868332898 iska group bana do"). First call with customerNumber: it is looked up on the Dealer Portal and a preview comes back to paste. Call again with confirm: true only after the admin\'s own reply says ok. A customer who already has a group gets no second one.',
+    description: 'ADMINS AND GROUP MAKERS ONLY (Prateek Sir, N.K. Jain Sir, Shubham Maurya). Make the WhatsApp group "<Customer> X Cartrends" for an existing customer when an admin gives the customer\'s number and asks ("9868332898 iska group bana do"). First call with customerNumber: it is looked up on the Dealer Portal and a preview comes back to paste. Call again with confirm: true only after the admin\'s own reply says ok. A customer who already has a group gets no second one.',
     schema: z.object({
-      customerNumber: z.string().optional().describe('the customer\'s 10-digit mobile number, as the admin gave it'),
+      customerNumber: z.string().optional().describe('the customer\'s 10-digit mobile number, as the admin gave it — or leave it out when he named the customer and find_customer / use_customer has just chosen it'),
       confirm: z.boolean().optional().describe('true only after the admin said ok to the preview'),
     }),
   },

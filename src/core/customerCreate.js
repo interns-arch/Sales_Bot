@@ -2002,6 +2002,53 @@ function park(form) {
   awaiting.set(form.answers.requestId, { at: Date.now(), chatId: form.chatId, phone: form.phone, answers: form.answers, byName: form.byName });
   open.delete(form.chatId);
 }
+// WHAT AN APPROVAL HAS DONE SO FAR, kept on the waiting request (founder, 18 Nov: a restart at 15:15 cut Prateek Sir's
+// OK on WA-MWLXOI6J after the account was made and the customer told — the agent, two Tez people and the dashboard
+// never heard, and the request was gone). The request stays until the approval is finished; an OK again carries on
+// from here: { customerTold, tezTold: [], agentTold }.
+function markDone(requestId, patch) {
+  const id = String(requestId || '').toUpperCase();
+  const req = awaiting.get(id);
+  if (!req) return null;
+  Object.assign(req, patch || {});
+  awaiting.set(id, req);
+  return req;
+}
+// A request already taken off the list put back, from the approval log's facts, to finish its approval:
+// { requestId, username (the account made), customerTold, tezTold }. -> the request | null
+function restoreFromLog(requestId, { username, customerTold = false, tezTold = [] } = {}) {
+  const id = String(requestId || '').toUpperCase();
+  if (awaiting.get(id)) return awaiting.get(id);
+  const log = require('./approvalLog');
+  const ev = log.forId ? log.forId(id) : [];
+  const rq = (ev || []).find((e) => e.kind === 'account' && e.event === 'requested');
+  if (!rq || !username) return null;
+  const agent = rq.agentPhone ? store.normPhone(rq.agentPhone) : null;
+  const answers = {
+    requestId: id,
+    name: rq.customer,
+    phone: rq.phone,
+    gstNo: rq.gst || null,
+    businessType: rq.businessType || null,
+    contactPerson: rq.contactPerson || null,
+    contactPhone: rq.contactPhone || null,
+    email: rq.email || null,
+    address: rq.address || null,
+    createdByName: rq.openedBy || rq.by || null,
+    createdByPhone: agent,
+    openedFor: rq.openedFor || null,
+    collectionDays: rq.collectionDays,
+    creditLimit: rq.creditLimit,
+  };
+  if (rq.location && /,/.test(rq.location)) {
+    const [lat, lng] = rq.location.split(',').map((x) => Number(x.trim()));
+    if (Number.isFinite(lat) && Number.isFinite(lng)) Object.assign(answers, { lat, lng });
+  }
+  const req = { at: Date.now(), chatId: agent ? agent + '@cloud' : store.normPhone(rq.phone) + '@cloud', phone: agent || rq.phone, answers, byName: rq.openedBy || null, createTried: [username], customerTold: customerTold ? Date.now() : null, tezTold: tezTold.map((p) => store.normPhone(p)), restored: true };
+  awaiting.set(id, req);
+  store.log('create', `${id}: put back from the approval log to finish its approval (account ${username})`);
+  return req;
+}
 // A field of a waiting request corrected by hand (15 Oct: WA-MV8D51SN's
 // "Jammu & Kashmir" refused by the portal) — saved, then created as usual.
 function amend(requestId, patch) {
@@ -2250,6 +2297,8 @@ module.exports = {
   amend,
   noteResent,
   unparkOthersFor,
+  markDone,
+  restoreFromLog,
   wantsToStart,
   wantsSomeoneElse,
   declinedCreate,

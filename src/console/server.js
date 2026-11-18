@@ -809,6 +809,12 @@ function start(bots) {
       const by = store.normPhone((req.body && req.body.by) || '');
       if (!/^(WA|DSC)-/.test(requestId) || !by) return res.status(400).json({ error: 'requestId (WA-… or DSC-…) and by (the approver who said OK) are required' });
       if (req.body && req.body.answers && typeof req.body.answers === 'object') require('../core/customerCreate').amend(requestId, req.body.answers);
+      // AN APPROVAL A RESTART CUT AFTER THE ACCOUNT WAS MADE (18 Nov, WA-MWLXOI6J): put back from the approval log with
+      // what was already done ({ restore: { username, customerTold, tezTold } }), then the rest is run.
+      if (req.body && req.body.restore && /^WA-/.test(requestId) && !require('../core/customerCreate').parked(requestId)) {
+        const back = require('../core/customerCreate').restoreFromLog(requestId, req.body.restore);
+        if (!back) return res.status(404).json({ error: 'not in the approval log, or no username given' });
+      }
       const bot = bots.customer;
       const chatId = by + '@cloud';
       const said = [];

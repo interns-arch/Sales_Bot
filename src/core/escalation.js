@@ -1778,6 +1778,13 @@ async function handleReply(m) {
   if (require('./customerCreate').readDecision(String(m.body || '').trim())) return false;
   // His Done / Reject on an order over the credit limit (core/creditException).
   if (/\bCRX-\d+\b/i.test(String(m.body || ''))) return false;
+  // A CUSTOMER'S WHATSAPP GROUP ASKED FOR is a request to the bot (create_customer_group), never an answer — unless he
+  // swiped it onto the question or named its #number (18 Nov, live: his "CUSTOMER KA GROUP CREATE KARO" went to
+  // Kalra Motor's group as the answer to #746, and was learned).
+  {
+    const said = String(m.body || '');
+    if (!m.contextId && !/^\s*#\d+/.test(said) && /\bgroup\b|\bgrp\b|ग्रुप/i.test(said) && /\b(bana|bna|banao|bnao|banana|bnana|create|kar\s*do|kardo|krdo|karo|kro|chahiye|make)\b/i.test(said)) return false;
+  }
 
   // HIS ANSWER TO A GROUP OF QUESTIONS (askGroup): each one through the
   // usual path, as if he had written "#<id> <answer>".

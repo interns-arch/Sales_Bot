@@ -4934,7 +4934,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     // Ronak's chat). Nothing is reopened or created: the request is closed
     // and the approver is told which account it is.
     // (Against the real portal only — a mock one says every number has one.)
-    if (decision.yes && req.answers && req.answers.phone && !portal.isMock) {
+    // (Not when this request's own try made it: that approval is carried on — 18 Nov, a restart cut one half way.)
+    if (decision.yes && req.answers && req.answers.phone && !portal.isMock && !(req.createTried && req.createTried.length)) {
       const have = await require('../core/customers').resolve(store.normPhone(req.answers.phone)).catch(() => null);
       if (have && have.found && have.buyerId) {
         customerCreate.unpark(decision.requestId);
@@ -5090,7 +5091,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         }
         if (account.username !== baseUsername) store.log(this.key, `${decision.requestId}: ${baseUsername} was taken — created as ${account.username}`);
       }
-      customerCreate.unpark(decision.requestId);
+      // The request stays until the approval is finished (below): an OK again after a restart carries on (18 Nov).
       {
         const others = customerCreate.unparkOthersFor(req.answers.phone, decision.requestId);
         if (others.length) store.log(this.key, `${decision.requestId}: other open request(s) for +${req.answers.phone} closed: ${others.join(', ')}`);
@@ -5102,7 +5103,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       // THE ACCOUNT IS OPEN, WITH THEIR NAME — NOTHING ELSE (founder, 15 Oct:
       // "customer only get notification about the account creation with their
       // name nothing else"; never the credit limit or collection days).
-      {
+      if (!req.customerTold) {
         // Always in Hinglish (founder, 15 Oct: "dont send english").
         const who = req.answers.contactPerson ? req.answers.contactPerson + ' ji' : req.answers.name ? req.answers.name + ' ji' : 'ji';
         const firm = req.answers.name && req.answers.name !== req.answers.contactPerson ? req.answers.name + ' ka account' : 'aapka account';
@@ -5110,6 +5111,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
           req.answers.phone,
           `Namaste ${who}, Cartrends pe ${firm} khul gaya hai. Ab aap jab chahein order kar sakte hain — bas part number aur quantity yahin bhej dijiye, hum turant check karke bata denge. Dhanyawaad!`,
         );
+        req.customerTold = Date.now();
+        customerCreate.markDone(decision.requestId, { customerTold: req.customerTold });
       }
       // THE NEW CUSTOMER'S DETAILS to Tez Expert (founder, 29 Sep: Alam ji
       // and Shubham Kumar - config.creation.accountCreatedTeam).
@@ -5120,7 +5123,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       const waiting = discountSetup.forAccount(decision.requestId);
       // The agent who opened it hears it too - with the rules below when
       // there are some, on its own otherwise.
-      if (!waiting.length) {
+      if (!waiting.length && !req.agentTold) {
+        customerCreate.markDone(decision.requestId, { agentTold: Date.now() });
         await this.tellAccountAgent(req, (tt) => tt(`✅ ${req.answers.name || req.answers.phone}'s account is open (${account.username}) — approved by ${who}. The customer has been told.`, `✅ ${req.answers.name || req.answers.phone} ka account khul gaya (${account.username}) — ${who} ne approve kiya. Customer ko bata diya hai.`));
       }
       if (waiting.length) {
@@ -5238,6 +5242,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
           req,
         );
       }
+      customerCreate.unpark(decision.requestId);
       const userNote = account.username !== baseUsername ? t(` The username ${baseUsername} was already someone else's, so ${account.username} was used.`, ` Username ${baseUsername} pehle se kisi aur ke paas tha, isliye ${account.username} rakha.`) : '';
       return reply(t(`Done — ${req.answers.name} is open (${account.username}).`, `Ho gaya — ${req.answers.name} ka account khul gaya (${account.username}).`) + userNote + branchNote + odooNote);
     } catch (e) {
@@ -7718,10 +7723,14 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     const a = req.answers || {};
     const text = accountCreatedText(a, account && account.username, req.byName || a.createdByName || (req.forSomeoneElse ? 'sales team' : 'the customer'), approvedBy);
     let told = 0;
+    const already = (req.tezTold || []).map((p) => store.normPhone(p));
     for (const [phone, name] of Object.entries(team)) {
+      if (already.includes(store.normPhone(phone))) continue; // sent before a restart cut the approval (18 Nov)
       try {
         await escalation.ensureWindow(this.transport, phone, 'New customer created — details follow', a.name || 'New customer').catch(() => {});
         const id = await this.transport.sendText(phone, text);
+        req.tezTold = [...new Set([...(req.tezTold || []), store.normPhone(phone)])];
+        if (a.requestId) customerCreate.markDone(a.requestId, { tezTold: req.tezTold });
         // Refused by WhatsApp (no 24-hour window, no billing for templates):
         // kept, and sent the moment they write (deliverQueuedNotices).
         noticeTexts.set('notice:' + a.requestId + '|' + store.normPhone(phone), { text, at: Date.now() });

@@ -698,6 +698,7 @@ const confirmOrder = tool(
     // portal login is punched on that login (dealerPortal.punchIdentity).
     if (ctxNow.phone && order.punchedBy !== ctxNow.phone) {
       order.punchedBy = ctxNow.phone;
+      require('../../core/salesAgents').stampOrder(order);
       store.save();
     }
 

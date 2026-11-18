@@ -275,6 +275,39 @@ function numbersOf(phone) {
   return seen;
 }
 
+// WHO PUNCHED IT, BY NAME, KEPT ON THE ORDER (founder, 18 Nov: "if sales agent number is being swapped to each other
+// then in dashboard all detail also swapped like order punch by who?" — 242 of 247 staff orders named their agent only
+// through the number, looked up on every dashboard read). Set when the order is punched; a number swapped later
+// changes nothing already punched. -> true when it set or changed the name.
+function stampOrder(order) {
+  if (!order || !order.punchedBy) return false;
+  const p = ten(order.punchedBy);
+  if (order.punchedByName && order.punchedByNameFor === p) return false;
+  let name = null;
+  try {
+    const who = require('./staffDirectory').whoIsSync('91' + p);
+    if (who && who.staff && who.name) name = who.name;
+  } catch (_) {
+    /* the directory is a convenience */
+  }
+  name = name || nameOf(p);
+  if (!name) return false;
+  order.punchedByName = name;
+  order.punchedByNameFor = p;
+  return true;
+}
+// Every order punched before names were kept, named now — once, at boot, while each number is still its agent's.
+function stampAllOrders() {
+  const st = store.load();
+  if (st.punchNamesStamped) return 0;
+  let n = 0;
+  for (const o of Object.values(st.orders || {})) if (o && !o.punchedByName && stampOrder(o)) n++;
+  st.punchNamesStamped = new Date().toISOString();
+  store.save();
+  store.log('agents', `who punched each order kept by name on ${n} older order(s)`);
+  return n;
+}
+
 // At boot, before the first message: the .env lists plus the dashboard's.
 function load() {
   snapshot();
@@ -284,4 +317,4 @@ function load() {
   if (n) store.log('agents', `sales agents: ${n} change(s) from the dashboard applied over .env`);
 }
 
-module.exports = { everAgent, nameOf, numbersOf, load, list, save, remove, syncFromPortal, _reset: () => { base = null; kept = null; applied = false; } };
+module.exports = { everAgent, nameOf, numbersOf, stampOrder, stampAllOrders, load, list, save, remove, syncFromPortal, _reset: () => { base = null; kept = null; applied = false; } };

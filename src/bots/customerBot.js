@@ -2872,6 +2872,7 @@ Order place karun?`);
         // Sales-Head-approved order is punched hours later, from code that no
         // longer has the message in hand.
         order.punchedBy = m.from;
+        require('../core/salesAgents').stampOrder(order);
         store.save();
         try {
           const actor = await portal.userForMobile(m.from);

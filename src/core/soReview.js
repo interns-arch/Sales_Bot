@@ -393,6 +393,7 @@ async function handle(bot, m, text, reply, t) {
     // Re-punched on the same login the first punch used: the number it came
     // from (dealerPortal.punchIdentity).
     draft.punchedBy = m.from;
+    require('./salesAgents').stampOrder(draft);
     orders.addLines(draft, keep, { replace: true });
     let result = null;
     try {

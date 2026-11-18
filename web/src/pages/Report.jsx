@@ -42,6 +42,9 @@ const AGENT_FIELDS = {
   loss: ['placedBy'],
   mrp: ['reportedBy'],
 };
+// Number fields: matched only when the record kept no name — a name kept at the time beats a number two agents may
+// since have swapped (founder, 18 Nov).
+const PHONE_FIELDS = new Set(['sentByPhone', 'agentPhone', 'punchedBy']);
 // The order the sections show in.
 const SECTIONS = ['customers', 'orders', 'advance', 'discounts', 'payments', 'cash', 'cheques', 'creditNotes', 'loss', 'enquiries', 'experts', 'mrp'];
 // When a record started.
@@ -250,7 +253,9 @@ export default function Report({ data, dashKey }) {
       for (const k of SECTIONS) {
         const fields = AGENT_FIELDS[k];
         if (!fields) continue;
-        out[k] = ((data && data[k]) || []).filter((x) => fields.some((f) => m(x[f])) && inTime(x));
+        const names = fields.filter((f) => !PHONE_FIELDS.has(f));
+        const phones = fields.filter((f) => PHONE_FIELDS.has(f));
+        out[k] = ((data && data[k]) || []).filter((x) => (names.some((f) => m(x[f])) || (!names.some((f) => x[f]) && phones.some((f) => m(x[f])))) && inTime(x));
       }
     } else if (kind === 'customer' && cust) {
       const m = customerMatcher(cust);

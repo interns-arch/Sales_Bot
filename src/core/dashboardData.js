@@ -604,6 +604,8 @@ function placedByOf(o, log) {
   if (/^customer\b/i.test(by)) return 'customer';
   const named = o.requestedBy || (by && !/^bot\b/i.test(by) ? by : null);
   if (named) return label(named);
+  // The name kept when it was punched (salesAgents.stampOrder): a number swapped since does not move it (18 Nov).
+  if (o.punchedByName) return label(o.punchedByName);
   const staff = staffNameOf(o.punchedBy) || staffNameOf(phoneOf(o.chatId));
   return staff ? label(staff) : 'customer';
 }

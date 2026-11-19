@@ -334,6 +334,43 @@ function mountDashboard(app, bots = {}) {
     res.json({ ok: true, ...withCounts(salesAgents().list()) });
   });
 
+  // ---- CUSTOMER GROUPS (founder, 19 Nov): who joins a new customer's group, and people added to or removed from
+  // any group the group number is in (core/groupMembers).
+  const gm = () => require('../core/groupMembers');
+  app.get('/api/customer-groups/defaults', guard, (req, res) => res.json({ defaults: gm().defaults(), agents: salesAgents().list().filter((a) => a.salesTeam).map((a) => ({ phone: a.phone, name: a.name || a.username || a.phone })) }));
+  app.put('/api/customer-groups/defaults', guard, express.json({ limit: '16kb' }), (req, res) => {
+    const out = gm().saveDefaults(req.body || {}, { by: 'dashboard' });
+    if (out.error) return res.status(400).json(out);
+    res.json(out);
+  });
+  app.get('/api/customer-groups', guard, async (req, res) => {
+    try {
+      const q = String(req.query.q || '').trim().toLowerCase();
+      const all = await gm().list({ fresh: req.query.fresh === '1' });
+      const hit = q ? all.filter((g) => [g.name, g.customer, g.id].join(' ').toLowerCase().includes(q)) : all;
+      res.json({ total: all.length, groups: hit.slice(0, 100) });
+    } catch (e) {
+      res.status(502).json({ error: 'The group list could not be read: ' + String(e.message || e).slice(0, 120) });
+    }
+  });
+  app.get('/api/customer-groups/:id/members', guard, async (req, res) => {
+    try {
+      res.json(await gm().members(req.params.id));
+    } catch (e) {
+      res.status(502).json({ error: 'The group could not be read: ' + String(e.message || e).slice(0, 120) });
+    }
+  });
+  app.post('/api/customer-groups/:id/members', guard, express.json({ limit: '4kb' }), async (req, res) => {
+    const out = await gm().add(req.params.id, (req.body || {}).phone, { by: 'dashboard' });
+    if (out.error) return res.status(400).json(out);
+    res.json(await gm().members(req.params.id).catch(() => out));
+  });
+  app.delete('/api/customer-groups/:id/members/:phone', guard, async (req, res) => {
+    const out = await gm().remove(req.params.id, req.params.phone, { by: 'dashboard' });
+    if (out.error) return res.status(400).json(out);
+    res.json(await gm().members(req.params.id).catch(() => out));
+  });
+
   // ---- APPROVAL ROUTING (founder, 17 Nov): which category of approval goes to whom, who is only told of the
   // decision, and new categories / sub-categories (core/approvalRoutes).
   const routes = () => require('../core/approvalRoutes');

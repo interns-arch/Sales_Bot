@@ -23,11 +23,9 @@ const store = require('../store');
 const ten = (v) => String(v || '').replace(/\D/g, '').slice(-10);
 const full = (v) => (ten(v).length === 10 ? '91' + ten(v) : '');
 
+// Set on the dashboard (core/groupMembers, 19 Nov); until then NEW_CUSTOMER_GROUP_STAFF as before.
 function staff() {
-  return String(process.env.NEW_CUSTOMER_GROUP_STAFF || '919810238966,919773900582')
-    .split(',')
-    .map(full)
-    .filter(Boolean);
+  return require('./groupMembers').defaultPhones();
 }
 const nameFor = (firm) => `${String(firm || 'Customer').replace(/\s+/g, ' ').trim().slice(0, 80)} X Cartrends`;
 
@@ -37,7 +35,8 @@ const nameFor = (firm) => `${String(firm || 'Customer').replace(/\s+/g, ' ').tri
 function membersFor(answers) {
   const a = answers || {};
   const own = full((require('../integrations/whapi')._settings().self) || '919217030421');
-  const list = [a.phone, a.contactPhone, ...(Array.isArray(a.pocNumbers) ? a.pocNumbers : []), ...staff(), a.agentPhone || a.createdByPhone].map(full).filter(Boolean);
+  const withAgent = require('./groupMembers').defaults().addAgent;
+  const list = [a.phone, a.contactPhone, ...(Array.isArray(a.pocNumbers) ? a.pocNumbers : []), ...staff(), withAgent ? a.agentPhone || a.createdByPhone : null].map(full).filter(Boolean);
   return [...new Set(list)].filter((p) => p !== own && require('../config').notBarredFromGroups(p));
 }
 

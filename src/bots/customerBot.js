@@ -625,6 +625,23 @@ class CustomerBot {
     // once it answers (core/portalQueue).
     {
       const pq = require('../core/portalQueue');
+      // THE NEW EMAIL CAME (customerCreate.askNewEmail): the account is made on the OK already given; the approver
+      // hears the outcome in his chat as he would have at his OK.
+      customerCreate.onEmailFixed(async (fix) => {
+        const chatId = fix.approverChat || (fix.from ? fix.from + '@cloud' : null);
+        if (!chatId || !fix.decision) return;
+        const t = lang.for(chatId);
+        const reply = async (text) => {
+          try {
+            await escalation.ensureWindow(this.transport, store.normPhone(String(chatId).split('@')[0]), `${fix.requestId} — account`, fix.requestId).catch(() => {});
+            const id = await this.transport.sendToChat(chatId, text);
+            this.recordOutgoing(chatId, id, text);
+          } catch (e) {
+            store.log(this.key, `${fix.requestId}: approver not told: ${String((e && e.message) || e).slice(0, 80)}`);
+          }
+        };
+        await this.decideNewCustomer({ chatId, from: fix.from, body: 'OK ' + fix.requestId, _emailFix: true }, fix.decision, reply, t);
+      });
       pq.register('accountCreate', async (bot, item) => {
         const d = item.data;
         if (!customerCreate.parked(d.decision.requestId)) return; // done meanwhile
@@ -5283,6 +5300,33 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
           return reply(t(`The Dealer Portal did not create ${req.answers.name || decision.requestId} just now. Your approval is saved — I will try again in a few minutes, and if it still does not go through the admins will be told to check its details.`, `Dealer Portal ne abhi ${req.answers.name || decision.requestId} ka account nahi banaya. Aapka approval save hai — thodi der mein dobara try karunga; phir bhi na bana to admin ko details check karne ke liye bata dunga.`));
         }
         return reply(t(`The Dealer Portal is not answering right now, so ${req.answers.name || decision.requestId} is not created yet. Your approval is saved — it will be created by itself as soon as the portal is back, and you will be told here.`, `Dealer Portal abhi jawab nahi de raha, isliye ${req.answers.name || decision.requestId} abhi nahi bana. Aapka approval save hai — portal chalte hi apne aap ban jayega aur yahin bata dunga.`));
+      }
+      // ANOTHER ACCOUNT'S EMAIL (19 Nov, WA-MWNI9YCK): the one who filled the form is asked for the customer's own;
+      // with it the account is made on this OK (customerCreate.onEmailFixed) — nobody edits it on the dashboard.
+      if (/EMAIL_TAKEN/.test(why) && !m._emailFix) {
+        const askedIn = customerCreate.askNewEmail(decision.requestId, { by: who, from: m.from, approverChat: m.chatId, decision });
+        if (askedIn) {
+          const firm = req.answers.name || decision.requestId;
+          const was = req.answers.email || '';
+          const ft = lang.for(askedIn);
+          const ask = ft(
+            `⚠️ *${firm}* (${decision.requestId}) — ${who} approved it, but ${was} is already on another account on our portal, so the account could not be opened.
+
+Please send the customer's own email — the account opens as soon as you do.`,
+            `⚠️ *${firm}* (${decision.requestId}) — ${who} ne approve kar diya, par ${was} pehle se portal pe kisi aur account ka email hai, isliye account nahi khula.
+
+Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
+          );
+          try {
+            await escalation.ensureWindow(this.transport, store.normPhone(String(askedIn).split('@')[0]), `${decision.requestId} — email needed`, decision.requestId).catch(() => {});
+            const id = await this.transport.sendToChat(askedIn, ask);
+            this.recordOutgoing(askedIn, id, ask);
+          } catch (e2) {
+            store.log(this.key, `${decision.requestId}: could not ask ${askedIn} for another email: ${String((e2 && e2.message) || e2).slice(0, 80)}`);
+          }
+          const toWhom = req.byName || 'the customer';
+          return reply(t(`${was} is already another account's email on the portal, so ${firm} is not open yet. ${toWhom} has been asked for the customer's own email — the account opens on your OK as soon as it comes.`, `${was} pehle se portal pe kisi aur account ka email hai, isliye ${firm} abhi nahi khula. ${toWhom} se customer ka apna email maanga hai — aate hi aapke OK pe account khul jayega.`));
+        }
       }
       const pw = require('../core/portalWhy').portalWhy(e);
       return reply(t(`Could not create it: ${pw.en}.\nThe request is still here — try *OK ${decision.requestId}* again.`, `Nahi ban paya: ${pw.hi}.\nRequest abhi bhi hai — dobara *OK ${decision.requestId}* bhejiye.`));

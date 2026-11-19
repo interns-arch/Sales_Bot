@@ -1308,6 +1308,34 @@ async function discountForPunch(order) {
 // sales user 1838, and 2199 on "Customer_Testing" 1891: the id was looked up
 // by the agent's MOBILE, which a customer account also carried).
 let portalUsers = { at: 0, rows: null, loading: null };
+// THE LOGINS' EMAILS, ON DISK (founder, 19 Nov: Himanshu's abc@gmail.com was not flagged — a restart a minute before
+// left the list empty and the portal's read timed out). Used only to say YES, this email is already a login's: an
+// email missing from an old list is still "not checked", never "free". Emails and login names only, no passwords.
+const userEmailsFile = () => require('path').join(config.dataDir, 'portal-emails.json');
+let savedEmails;
+function saveUserEmails(rows) {
+  try {
+    const fs = require('fs');
+    const list = rows.filter((u) => u.email).map((u) => [u.email, u.username]);
+    fs.mkdirSync(require('path').dirname(userEmailsFile()), { recursive: true });
+    fs.writeFileSync(userEmailsFile() + '.tmp', JSON.stringify({ at: Date.now(), list }));
+    fs.renameSync(userEmailsFile() + '.tmp', userEmailsFile());
+    savedEmails = { at: Date.now(), map: new Map(list) };
+  } catch (e) {
+    store.log('portal', 'login emails not saved to disk: ' + String((e && e.message) || e).slice(0, 80));
+  }
+}
+function lastGoodEmails() {
+  if (savedEmails === undefined) {
+    try {
+      const j = JSON.parse(require('fs').readFileSync(userEmailsFile(), 'utf8'));
+      savedEmails = { at: Number(j.at) || 0, map: new Map(j.list || []) };
+    } catch (_) {
+      savedEmails = null;
+    }
+  }
+  return savedEmails;
+}
 async function allUsers({ maxAgeMs = 6 * 60 * 60 * 1000 } = {}) {
   if (portalUsers.rows && Date.now() - portalUsers.at < maxAgeMs) return portalUsers.rows;
   if (portalUsers.loading) return portalUsers.loading;
@@ -1317,6 +1345,7 @@ async function allUsers({ maxAgeMs = 6 * 60 * 60 * 1000 } = {}) {
       const rows = (Array.isArray(d) ? d : (d && (d.items || d.data || d.users)) || []).map((u) => ({ id: Number(u.user_id || u.id) || null, username: String(u.username || ''), type: String(u.user_type || u.role || ''), phone: String(u.phone || u.mobile || '').replace(/\D/g, '').slice(-10), email: String(u.email || '').trim().toLowerCase(), displayName: String(u.display_name || '').trim(), active: !/inactive|disabled|blocked/i.test(String(u.status || '')) })).filter((u) => u.id);
       if (!rows.length) throw new Error('no users came back');
       portalUsers = { at: Date.now(), rows, loading: null };
+      saveUserEmails(rows);
       return rows;
     } catch (e) {
       store.log('portal', 'portal users not read: ' + String((e && e.message) || e).slice(0, 100));
@@ -2773,8 +2802,15 @@ module.exports = {
     if (email) {
       const want = String(email).trim().toLowerCase();
       const users = await allUsers({ maxAgeMs: 10 * 60 * 1000 }).catch(() => []);
-      if (!users.length || Date.now() - portalUsers.at > 6 * 60 * 60 * 1000) unchecked.push('email');
-      else {
+      if (!users.length || Date.now() - portalUsers.at > 6 * 60 * 60 * 1000) {
+        // No fresh list: the last one kept on disk can still say it is taken.
+        const old = lastGoodEmails();
+        if (old && old.map.has(want)) {
+          store.log('portal', `email ${want}: on the last kept login list (${new Date(old.at).toISOString().slice(0, 16)}) — taken`);
+          return { dup: true, field: 'email', name: null, login: old.map.get(want) || null, unchecked };
+        }
+        unchecked.push('email');
+      } else {
         const hit = users.find((u) => u.email && u.email === want);
         if (hit) return { dup: true, field: 'email', name: null, login: hit.username || null, unchecked };
       }

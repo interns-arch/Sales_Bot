@@ -1214,8 +1214,45 @@ async function answer(chatId, m, text, t) {
   if (field.key === 'email') {
     const taken = await refuseIfTaken(form, 'email', form.answers.email, t);
     if (taken) return taken;
+    if (form.emailFix) return finishEmailFix(form, t);
   }
   return advance(form, t);
+}
+
+// THE PORTAL REFUSED THE EMAIL AT THE APPROVER'S OK (founder, 19 Nov: "check himanshu msg log where he abc@gmail.com
+// add email on customer creation but bot not say already exist"; live, WA-MWNI9YCK GAHLOT CAR DECOR: the email check
+// could not run a minute after a restart, and at Prateek Sir's OK the portal said the email was another account's —
+// he was told to edit it on the dashboard, Himanshu never heard). The one who filled the form is asked for the
+// customer's own email; with it, the account is made on the OK already given (onEmailFixed, customerBot).
+let emailFixed = null;
+function onEmailFixed(fn) {
+  emailFixed = fn;
+}
+// -> the chat asked, or null when that chat has another form open (then nothing is touched).
+function askNewEmail(requestId, fix = {}) {
+  const req = parked(requestId);
+  if (!req) return null;
+  const chatId = req.chatId || (req.answers && req.answers.phone ? req.answers.phone + '@cloud' : null);
+  if (!chatId) return null;
+  const other = open.get(chatId);
+  if (other && !(other.emailFix && other.emailFix.requestId === req.answers.requestId)) return null;
+  const answers = { ...req.answers };
+  delete answers.email;
+  open.set(chatId, { at: Date.now(), chatId, phone: req.phone || req.answers.phone, byName: req.byName || null, idx: FIELDS.findIndex((f) => f.key === 'email'), answers, emailFix: { requestId: req.answers.requestId, was: req.answers.email || null, ...fix } });
+  store.log('create', `${chatId}: ${req.answers.requestId} — ${req.answers.email} refused by the portal, asked for another email`);
+  return chatId;
+}
+function finishEmailFix(form, t) {
+  const fix = form.emailFix;
+  open.delete(form.chatId);
+  const req = markDone(fix.requestId, {});
+  if (!req) return { reply: t(`${fix.requestId} is no longer waiting — nothing to change.`, `${fix.requestId} ab pending nahi hai — kuch badalna nahi hai.`), done: false, closed: true, form };
+  req.answers = { ...req.answers, email: form.answers.email };
+  markDone(fix.requestId, { answers: req.answers });
+  store.log('create', `${form.chatId}: ${fix.requestId} email changed ${fix.was || '-'} -> ${form.answers.email} — account to be made on the OK already given`);
+  if (emailFixed) setImmediate(() => Promise.resolve(emailFixed(fix, req)).catch((e) => store.log('create', `${fix.requestId}: not made after the new email: ` + String((e && e.message) || e).slice(0, 120))));
+  const firm = req.answers.name || fix.requestId;
+  return { reply: t(`Thanks — ${form.answers.email} saved for ${firm}. Opening the account now; you will be told here.`, `Shukriya — ${firm} ke liye ${form.answers.email} save kar liya. Account ab khol raha hoon, yahin bata dunga.`), done: false, closed: true, form };
 }
 
 // What the address itself says of the city, state and PIN — read by the
@@ -1690,6 +1727,18 @@ async function answerCheck(form, m, said, t) {
     if (read && read.intent === 'quit') return null;
     const v = read && read.intent === 'answer' ? String(read.value).toLowerCase() : /^(haan|ha|han|yes|ok|bhej|sahi)/i.test(said) ? 'yes' : /^(nahi|nhi|no|na)/i.test(said) ? 'no' : '';
     if (v.startsWith('yes')) {
+      // THE EMAIL NOT CHECKED WHEN IT WAS GIVEN (the portal slow, a restart — 19 Nov, WA-MWNI9YCK): asked again now,
+      // before it goes for approval; another account's -> the email question once more.
+      if (form.answers.email && (form.notChecked || []).includes('email')) {
+        form.notChecked = form.notChecked.filter((k) => k !== 'email');
+        const taken = await refuseIfTaken(form, 'email', form.answers.email, t);
+        if (taken) {
+          delete form.summaryAsk;
+          form.idx = FIELDS.findIndex((f) => f.key === 'email');
+          open.set(form.chatId, form);
+          return taken;
+        }
+      }
       delete form.summaryAsk;
       form.summaryOk = true;
       return advance(form, t);
@@ -2295,6 +2344,8 @@ function existingAccountNote(req, have, approverChat = null) {
 }
 
 module.exports = {
+  askNewEmail,
+  onEmailFixed,
   approversForAgent,
   agentApproverNumbers,
   existingAccountNote,

@@ -37,11 +37,39 @@ const inDay = (iso, d) => {
   const ms = Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(String(iso || '')) ? iso : String(iso || '') + '+05:30');
   return ms >= d.start.getTime() && ms < d.end.getTime();
 };
+const fmt = (ms, o) => new Intl.DateTimeFormat('en-IN', Object.assign({ timeZone: config.tz, hour12: false }, o)).format(new Date(ms));
+const hm = (ms) => fmt(ms, { hour: '2-digit', minute: '2-digit' });
+const dm = (ms) => fmt(ms, { day: '2-digit', month: '2-digit' });
+// The time of a row; a row from the day before (the period starts at yesterday's report time) carries its date.
+let periodYmd = null;
 const time = (iso) => {
   if (!iso) return '';
   const ms = Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(String(iso)) ? iso : String(iso) + '+05:30');
-  return ms ? new Intl.DateTimeFormat('en-IN', { timeZone: config.tz, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(ms)) : '';
+  if (!ms) return '';
+  const ymd = fmt(ms, { year: 'numeric', month: '2-digit', day: '2-digit' }).split('/').reverse().join('-');
+  return (periodYmd && ymd !== periodYmd ? dm(ms) + ' ' : '') + hm(ms);
 };
+const isCancelled = (o) => /cancel/i.test(String((o && o.status) || ''));
+
+// THE REPORT COVERS FROM YESTERDAY'S REPORT TIME TO TODAY'S (founder, 19 Nov: "why bot not give complete report of sales
+// order punch by dealer portal"; live: the 19:00 report covered midnight to 19:00, so an order punched after 19:00 was in
+// no report at all). With the report at 19:00: 18/11 19:00 to 19/11 19:00 — every order lands in exactly one report. A run
+// before today's time (sent by hand) runs to now; a catch-up run after it still ends at the time.
+function periodOf(now = new Date()) {
+  const d = dayOf(now);
+  let t = null;
+  try {
+    t = require('./reportRecipients').timeOf('daySales');
+  } catch (_) {
+    /* the calendar day then */
+  }
+  const m = /^(\d\d):(\d\d)$/.exec(String(t || ''));
+  if (!m) return Object.assign(d, { label: d.ymd.split('-').reverse().join('/') });
+  const at = new Date(d.start.getTime() + (Number(m[1]) * 60 + Number(m[2])) * 60 * 1000);
+  const end = now.getTime() >= at.getTime() ? at : now;
+  const start = new Date(at.getTime() - DAY);
+  return { ymd: d.ymd, start, end, label: `${dm(start)} ${hm(start)} to ${dm(end)} ${hm(end)}` };
+}
 const agentName = (s) => clean(String(s || '').replace(/\s*\((agent|sales team)\)\s*$/i, ''), 30);
 const partName = (s) => clean(String(s || '').split('|').map((x) => x.trim()).filter((x) => x && !/^#/.test(x)).join(' | '), 70);
 // An order's value from its lines: the portal leaves total_amount at 0 on most orders.
@@ -132,7 +160,8 @@ async function portalOrdersOf(d, botIds) {
       amount: orderValue(r, kids.get(String(r.order_id)) || []),
       by: u ? clean(u.displayName || u.username, 26) : 'user ' + r.user_id,
       byType: /dealer|customer/i.test(type) ? 'customer' : /sales/i.test(type) ? 'agent' : /admin/i.test(type) ? 'office' : type || '?',
-      stage: clean(String(r.workflow_stage || r.status || '').replace(/_/g, ' '), 22),
+      // A cancelled order says so: the portal leaves its workflow stage at where it stopped ("pick pending", 19 Nov).
+      stage: /cancel/i.test(String(r.status || '')) ? 'CANCELLED' : clean(String(r.workflow_stage || r.status || '').replace(/_/g, ' '), 40),
       status: String(r.status || ''),
       at: r.order_date,
     });
@@ -141,7 +170,8 @@ async function portalOrdersOf(d, botIds) {
 }
 
 async function build(now = new Date()) {
-  const d = dayOf(now);
+  const d = periodOf(now);
+  periodYmd = d.ymd;
   // EACH SLOW READ TIMED, AND HELD TO A LIMIT (19 Nov: the 19:00 PDF was still being made at 19:10).
   const t0 = Date.now();
   const data = await require('./dashboardData').buildLive();
@@ -188,7 +218,7 @@ async function build(now = new Date()) {
     a.value += num(o.amount);
   }
   for (const o of portal.rows) {
-    if (o.byType === 'customer') continue;
+    if (o.byType === 'customer' || isCancelled(o)) continue;
     // Punched in the office for a customer: counted for the customer's agent; with no agent, for the office.
     const a = ag(o.byType === 'agent' ? o.by : nm.agentOfAccount(o.buyerId) || 'Office (' + o.by + ')');
     a.portalOrders++;
@@ -200,7 +230,7 @@ async function build(now = new Date()) {
   // Customers on their own.
   const selfOrders = [
     ...placed.filter((o) => /^customer$/i.test(o.placedBy || '')).map((o) => ({ customer: o.customer, id: o.portalOrder || o.id, amount: num(o.amount), via: 'WhatsApp bot', at: o.at })),
-    ...portal.rows.filter((o) => o.byType === 'customer').map((o) => ({ customer: o.customer, id: o.id + (o.so ? ' / SO ' + o.so : ''), amount: o.amount, via: 'Dealer Portal', at: o.at })),
+    ...portal.rows.filter((o) => o.byType === 'customer' && !isCancelled(o)).map((o) => ({ customer: o.customer, id: o.id + (o.so ? ' / SO ' + o.so : ''), amount: o.amount, via: 'Dealer Portal', at: o.at })),
   ];
 
   // Lost sales.
@@ -236,8 +266,9 @@ async function build(now = new Date()) {
     customers: created.length,
     botOrders: placed.length,
     botValue: sum(placed, (o) => num(o.amount)),
-    portalOrders: portal.rows.filter((o) => !/cancel/i.test(o.status)).length,
-    portalValue: sum(portal.rows.filter((o) => !/cancel/i.test(o.status)), (o) => o.amount),
+    portalOrders: portal.rows.filter((o) => !isCancelled(o)).length,
+    portalValue: sum(portal.rows.filter((o) => !isCancelled(o)), (o) => o.amount),
+    portalCancelled: portal.rows.filter(isCancelled).length,
     advance: advBooked.length,
     discounts: discounts.length,
     lost: lost.length,
@@ -248,14 +279,14 @@ async function build(now = new Date()) {
     enquiries: inq.length,
     notInStock: notIn.size,
   };
-  return { ymd: d.ymd, glance, agents: [...agents.values()].sort((a, b) => b.value - a.value || b.customers - a.customers), created, placed, portal, selfOrders, advBooked, adv, discounts, lost, cns, inq, enqBy, notIn };
+  return { ymd: d.ymd, period: d.label, glance, agents: [...agents.values()].sort((a, b) => b.value - a.value || b.customers - a.customers), created, placed, portal, selfOrders, advBooked, adv, discounts, lost, cns, inq, enqBy, notIn };
 }
 
 // The WhatsApp caption: the day in five lines.
 function summary(r) {
   const g = r.glance;
   return [
-    `📊 *Daily report — ${r.ymd.split('-').reverse().join('/')}*`,
+    `📊 *Daily report — ${r.period || r.ymd.split('-').reverse().join('/')}*`,
     `New customers: ${g.customers} · Bot orders: ${g.botOrders} (${inr(g.botValue)}) · Portal orders: ${g.portalOrders} (${inr(g.portalValue)})`,
     `Advance orders: ${g.advance} · Discounts asked: ${g.discounts}`,
     `Lost sales: ${g.lost} (${inr(g.lostValue)})${g.creditBlock ? ` — ${g.creditBlock} credit block` : ''} · Credit notes: ${g.cn} (${inr(g.cnValue)})`,
@@ -269,11 +300,12 @@ function section(doc, title, count) {
   doc.font('Helvetica-Bold').fontSize(11).fillColor('#1f3a5f').text(`${title}${count != null ? ` (${count})` : ''}`);
   doc.fillColor('#000').moveDown(0.2);
 }
-const none = (doc, what) => doc.font('Helvetica-Oblique').fontSize(8.5).fillColor('#666').text(what || 'None today.').fillColor('#000').font('Helvetica');
+const none = (doc, what) => doc.font('Helvetica-Oblique').fontSize(8.5).fillColor('#666').text(what || 'None in this period.').fillColor('#000').font('Helvetica');
 
 async function pdf(r) {
+  periodYmd = r.ymd;
   const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 30, info: { Title: `Daily report — ${r.ymd}` } });
-  heading(doc, 'DAILY SALES REPORT', r.ymd.split('-').reverse().join('/') + ' — bot, Dealer Portal and advance orders');
+  heading(doc, 'DAILY SALES REPORT', (r.period || r.ymd.split('-').reverse().join('/')) + ' — bot, Dealer Portal and advance orders');
   const g = r.glance;
 
   // 1. The day at a glance — two rows of boxes.
@@ -329,8 +361,8 @@ async function pdf(r) {
     table(
       doc,
       [
-        { label: 'Time', width: 40 },
-        { label: 'Customer', width: 200 },
+        { label: 'Time', width: 62 },
+        { label: 'Customer', width: 178 },
         { label: 'Mobile', width: 85 },
         { label: 'City / branch', width: 150 },
         { label: 'Opened by', width: 150 },
@@ -346,10 +378,10 @@ async function pdf(r) {
     table(
       doc,
       [
-        { label: 'Time', width: 40 },
+        { label: 'Time', width: 62 },
         { label: 'Order', width: 70 },
         { label: 'Portal order / SO', width: 110 },
-        { label: 'Customer', width: 230 },
+        { label: 'Customer', width: 208 },
         { label: 'Punched by', width: 150 },
         { label: 'Amount', width: 100, align: 'right' },
       ],
@@ -357,23 +389,26 @@ async function pdf(r) {
     );
 
   // 5. Portal orders.
-  const pRows = r.portal.rows;
-  section(doc, '4. Orders punched on the Dealer Portal (not by the bot)', pRows.length);
+  // Open orders first, the cancelled ones under them; the total is of the open ones only, the same as the box at the top.
+  const pRows = [...r.portal.rows.filter((o) => !isCancelled(o)), ...r.portal.rows.filter(isCancelled)];
+  const pOpen = pRows.filter((o) => !isCancelled(o));
+  const pCan = pRows.length - pOpen.length;
+  section(doc, '4. Orders punched on the Dealer Portal (not by the bot)', pOpen.length + (pCan ? ` + ${pCan} cancelled` : ''));
   if (r.portal.error) none(doc, 'The Dealer Portal order list could not be read: ' + r.portal.error);
   else if (!pRows.length) none(doc);
   else
     table(
       doc,
       [
-        { label: 'Time', width: 40 },
-        { label: 'Order', width: 70 },
+        { label: 'Time', width: 62 },
+        { label: 'Order', width: 50 },
         { label: 'SO', width: 60 },
-        { label: 'Customer', width: 230 },
+        { label: 'Customer', width: 200 },
         { label: 'Punched by', width: 150 },
-        { label: 'Stage', width: 95 },
+        { label: 'Stage', width: 150 },
         { label: 'Amount', width: 100, align: 'right' },
       ],
-      [...pRows.map((o) => [time(o.at), o.id, o.so, o.customer, `${o.by} (${o.byType})`, o.stage, inr(o.amount)]), Object.assign(['', '', '', '', '', 'Total', inr(sumOf(pRows, 'amount'))], { bold: true })],
+      [...pRows.map((o) => [time(o.at), o.id, o.so, o.customer, `${o.by} (${o.byType})`, o.stage, isCancelled(o) ? '(' + inr(o.amount) + ')' : inr(o.amount)]), Object.assign(['', '', '', '', '', 'Total (not cancelled)', inr(sumOf(pOpen, 'amount'))], { bold: true })],
     );
 
   // 6. Customers on their own.
@@ -383,8 +418,8 @@ async function pdf(r) {
     table(
       doc,
       [
-        { label: 'Time', width: 40 },
-        { label: 'Customer', width: 280 },
+        { label: 'Time', width: 62 },
+        { label: 'Customer', width: 258 },
         { label: 'Order / SO', width: 170 },
         { label: 'Via', width: 110 },
         { label: 'Amount', width: 100, align: 'right' },
@@ -399,10 +434,10 @@ async function pdf(r) {
     table(
       doc,
       [
-        { label: 'Time', width: 40 },
+        { label: 'Time', width: 62 },
         { label: 'Ref', width: 90 },
         { label: 'Portal order / SO', width: 110 },
-        { label: 'Customer', width: 240 },
+        { label: 'Customer', width: 218 },
         { label: 'By', width: 130 },
         { label: 'Status', width: 120 },
       ],
@@ -416,9 +451,9 @@ async function pdf(r) {
     table(
       doc,
       [
-        { label: 'Time', width: 40 },
+        { label: 'Time', width: 62 },
         { label: 'Ref', width: 70 },
-        { label: 'Customer', width: 210 },
+        { label: 'Customer', width: 188 },
         { label: 'Discount', width: 230 },
         { label: 'By', width: 110 },
         { label: 'Status', width: 120 },

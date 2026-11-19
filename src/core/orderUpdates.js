@@ -141,11 +141,11 @@ function watched() {
 // on dealer portal like it send for order punch by bot"). Read off the warehouse dispatch list the round reads anyway:
 // every order on it from the last WINDOW_DAYS that is not one of the bot's, to a customer — never one of our own
 // warehouses (a branch transfer). Each becomes an order like the bot's and gets the same dispatched / delivered / bill
-// updates, to the customer's group, else their own number on the portal account, and their agent. ORDER_UPDATES_PORTAL=false
-// turns it off.
+// updates, to the customer's group, else their own number on the portal account, and their agent. OFF unless
+// ORDER_UPDATES_PORTAL=true (19 Nov: switched off after it sent other customers' updates — see accountIdForDealer).
 const OUR_DEALERS = new Set([23, 1078, 460, 1079].map(String));
 function portalWatched(list, botOrders) {
-  if (String(process.env.ORDER_UPDATES_PORTAL || 'true').toLowerCase() === 'false') return [];
+  if (String(process.env.ORDER_UPDATES_PORTAL || 'false').toLowerCase() === 'false') return [];
   const mine = new Set();
   for (const o of botOrders || []) for (const so of String(o.soNumber || '').split(/[,\s]+/).filter(Boolean)) mine.add(so);
   const since = Date.now() - WINDOW_DAYS * 24 * 60 * 60 * 1000;
@@ -158,7 +158,9 @@ function portalWatched(list, botOrders) {
     if (at < since) continue;
     const buyer = d.buyer_dealer_id != null ? String(d.buyer_dealer_id) : '';
     if (!buyer || OUR_DEALERS.has(buyer) || String(d.seller_dealer_id) === buyer || /warehouse/i.test(String(d.customer_name || ''))) continue;
-    out.set(so, { id: 'PORTAL-' + so, soNumber: so, status: 'confirmed', createdAt: new Date(at).toISOString(), portalCustomer: { buyerId: Number(buyer), name: d.customer_name || null, phone: null }, chatId: null, punchedBy: null, fromPortal: true });
+    // buyer_dealer_id is the portal's DEALER id, not the account id the bot's groups, numbers and agents are kept by:
+    // it is turned into the account in runOnce (accountIdForDealer), and an order it cannot place is told to nobody.
+    out.set(so, { id: 'PORTAL-' + so, soNumber: so, status: 'confirmed', createdAt: new Date(at).toISOString(), portalCustomer: { buyerId: null, dealerId: Number(buyer), name: d.customer_name || null, phone: null }, chatId: null, punchedBy: null, fromPortal: true });
   }
   return [...out.values()];
 }
@@ -325,13 +327,18 @@ async function runOnce(bot) {
     const cache = require('./portalOrderCache');
     // One read of the warehouse's whole dispatch list for this round: every order on it is answered from its row, and
     // only an order not on it yet (or one the row cannot place) is read on its own.
-    const portalOn = String(process.env.ORDER_UPDATES_PORTAL || 'true').toLowerCase() !== 'false';
+    const portalOn = String(process.env.ORDER_UPDATES_PORTAL || 'false').toLowerCase() !== 'false';
     const list = watched().length || portalOn ? await portal.dispatchList().catch((e) => {
       store.log('order-updates', 'dispatch list not read — orders read one by one: ' + String((e && e.message) || e).slice(0, 100));
       return null;
     }) : null;
     const rows = list ? dispatchRows(list) : new Map();
     const fromPortal = portalWatched(list, store.orders() || []);
+    // Each one's ACCOUNT, from its dealer id (19 Nov). Not found: kept with no account, so nobody is told.
+    for (const o of fromPortal) {
+      const acc = await portal.accountIdForDealer(o.portalCustomer.dealerId).catch(() => null);
+      o.portalCustomer.buyerId = acc || null;
+    }
     for (const order of [...watched(), ...fromPortal]) {
       for (const so of String(order.soNumber).split(/[,\s]+/).filter(Boolean)) {
         const before = seen.get(so);
@@ -341,7 +348,12 @@ async function runOnce(bot) {
         // One punched on the portal: only what its dispatch row says — it is not read on its own every round.
         // Seen once already, though, so its dispatch later is told (not taken as a first sight).
         if (order.fromPortal && !fromRow) {
-          if (!before) seen.set(so, { stage: 'pending', at: Date.now(), firstSeen: Date.now(), orderId: order.id, agent: null, customer: order.portalCustomer.name || '', invoiceNo: null, sent: {} });
+          if (!before) seen.set(so, { stage: 'pending', firstStage: 'pending', at: Date.now(), firstSeen: Date.now(), orderId: order.id, agent: null, customer: order.portalCustomer.name || '', invoiceNo: null, sent: {} });
+          continue;
+        }
+        // A portal order the bot cannot place on an account: nobody is told (never a guess at whose it is).
+        if (order.fromPortal && !order.portalCustomer.buyerId) {
+          if (!before) seen.set(so, { stage: fromRow.stage, firstStage: fromRow.stage, at: Date.now(), firstSeen: Date.now(), orderId: order.id, agent: null, customer: order.portalCustomer.name || '', invoiceNo: fromRow.invoiceNo || null, sent: { bill: Date.now() }, noAccount: true });
           continue;
         }
         const o = fromRow ? { odoo_so_name: row.odoo_so_name || null, invoice_status: row.invoice_no ? 'confirmed' : null } : await cache.read(so, { order }).catch(() => null);
@@ -363,9 +375,19 @@ async function runOnce(bot) {
           // First sight: noted only — nothing already delivered is announced,
           // and a bill already made then is not sent now.
           rec.firstSeen = Date.now();
+          rec.firstStage = s.stage;
           if (s.invoiceNo) rec.sent.bill = Date.now();
           seen.set(so, rec);
           continue;
+        }
+        // A PORTAL ORDER IS TOLD ONLY WHAT CHANGED SINCE THE BOT FIRST SAW IT (19 Nov, live: on the second round every
+        // order already dispatched or delivered when first seen was announced — up to 14 days old). The stage it had
+        // then counts as told.
+        if (order.fromPortal) {
+          const first = was.firstStage || was.stage;
+          if (first === 'dispatched' || first === 'delivered') rec.sent.dispatched = rec.sent.dispatched || was.firstSeen || Date.now();
+          if (first === 'delivered') rec.sent.delivered = rec.sent.delivered || was.firstSeen || Date.now();
+          rec.firstStage = first;
         }
         if (was.stage !== s.stage) rec.changedAt = Date.now();
         // No number kept on the order (chosen by name): the account's own on the Dealer Portal (18 Nov, SO 4051).

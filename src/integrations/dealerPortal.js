@@ -1009,7 +1009,7 @@ function forgetDiscountRules() {
 // account's odoo_partner_id, or no answer at all - never a guess.
 // -> { dealerId, dealerName, odooPartnerId, accountId, accountName } | { dealerId: null, why }
 const DEALER_INDEX_MS = 6 * 60 * 60 * 1000;
-let dealerIndex = { at: 0, byPartner: null };
+let dealerIndex = { at: 0, byPartner: null, byId: null };
 const acctDealer = new Map(); // accountId -> { at, result }
 const mockDealerOf = new Map(); // tests: accountId -> result
 async function dealersByPartner(fresh = false) {
@@ -1017,13 +1017,15 @@ async function dealersByPartner(fresh = false) {
   const data = await api('GET', '/dealers/', null, true, 'admin', 120000);
   const rows = Array.isArray(data) ? data : (data && (data.items || data.data || data.results)) || [];
   const byPartner = new Map();
+  const byId = new Map();
   for (const d of rows) {
+    if (d.dealer_id != null) byId.set(Number(d.dealer_id), d);
     const p = Number(d.odoo_partner_id);
     if (!p) continue;
     if (!byPartner.has(p)) byPartner.set(p, []);
     byPartner.get(p).push(d);
   }
-  dealerIndex = { at: Date.now(), byPartner };
+  dealerIndex = { at: Date.now(), byPartner, byId };
   store.log('portal', `dealer index: ${rows.length} dealer(s), ${byPartner.size} with an Odoo partner`);
   return byPartner;
 }
@@ -1042,6 +1044,27 @@ function oneShop(list, accountName) {
   const named = list.filter((d) => words(d.dealer_name) === words(accountName));
   return named.length === 1 ? named[0] : null;
 }
+
+// DEALER -> ACCOUNT, the other way (founder, 19 Nov: "check jain car accessories group, the bot has sent the bhimra motor
+// so in that group"; live: an order punched on the portal names its buyer by DEALER id, and the bot used it as an
+// ACCOUNT id — Bhimra Motors' bill went to M/S JAIN CAR ACCESSORIES' group, and 116 updates to 26 wrong numbers).
+// The one link is the Odoo partner: the dealer's, carried by exactly one account in the portal's customer list
+// (core/agentMap). Anything else -> null — no guess. -> accountId | null
+async function accountIdForDealer(dealerId) {
+  const id = Number(dealerId);
+  if (!id) return null;
+  if (isMock()) return mockAccountOfDealer.has(id) ? mockAccountOfDealer.get(id) : null;
+  let d = dealerIndex.byId && Date.now() - dealerIndex.at < DEALER_INDEX_MS ? dealerIndex.byId.get(id) : null;
+  if (!d) {
+    await dealersByPartner(!dealerIndex.byId || !dealerIndex.byId.has(id));
+    d = dealerIndex.byId ? dealerIndex.byId.get(id) : null;
+  }
+  const partner = Number(d && d.odoo_partner_id);
+  if (!partner) return null;
+  const accounts = Object.values((require('../core/agentMap').load() || {}).byAccount || {}).filter((e) => e && Number(e.odoo) === partner);
+  return accounts.length === 1 ? Number(accounts[0].id) : null;
+}
+const mockAccountOfDealer = new Map(); // tests: dealerId -> accountId
 
 async function dealerIdForAccount(accountId, known = null) {
   const id = Number(accountId);
@@ -1656,6 +1679,8 @@ module.exports = {
     return repOptions.list;
   },
   warmGstIndex: () => (isMock() ? Promise.resolve(null) : gstIndex.refresh()),
+  accountIdForDealer,
+  _setMockAccountOfDealer: (pairs) => { mockAccountOfDealer.clear(); for (const [d, a] of pairs || []) mockAccountOfDealer.set(Number(d), a == null ? null : Number(a)); },
   // At an approval: the GSTIN asked about the portal itself — the index rebuilt now when it is not fresh (the portal
   // answers in seconds), else the list as it is. -> { dup, name } | { dup: null } (could not check)
   async gstTakenNow(gstNo) {

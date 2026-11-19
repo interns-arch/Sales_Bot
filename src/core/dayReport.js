@@ -122,11 +122,13 @@ async function portalOrdersOf(d, botIds) {
     if (botIds.has(String(r.order_id))) continue;
     const u = users.get(Number(r.user_id)) || null;
     const type = u ? String(u.type || '') : '';
+    // The buyer as an ACCOUNT (its agent is kept by account), from the portal's dealer id (19 Nov).
+    const acc = await portal.accountIdForDealer(r.buyer_dealer_id).catch(() => null);
     rows.push({
       id: String(r.order_id),
       so: r.odoo_so_name || '',
       customer: clean(r.customer_name || r.buyer_name || r.company_name, 40),
-      buyerId: r.buyer_dealer_id,
+      buyerId: acc,
       amount: orderValue(r, kids.get(String(r.order_id)) || []),
       by: u ? clean(u.displayName || u.username, 26) : 'user ' + r.user_id,
       byType: /dealer|customer/i.test(type) ? 'customer' : /sales/i.test(type) ? 'agent' : /admin/i.test(type) ? 'office' : type || '?',

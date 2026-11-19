@@ -1519,9 +1519,25 @@ async function fillFromGst(form, gstin, t) {
     ), t);
   }
 
-  // Not configured, or the register is down. NOT the customer's fault, so
-  // they do not spend a try on it — but the account still cannot be opened
-  // unverified, so it goes to a person immediately.
+  // THE GST SERVICE IS SLOW OR DOWN (asked three times already, integrations/gst): not the number, and not the
+  // customer's fault. They are asked to send it again in a few minutes — no try spent, nothing to a person (founder,
+  // 19 Nov; live, RUDRANSH AUTOMOTIVE). Down on three of their sends: to a person, as before.
+  if (firm && firm.error === 'down') {
+    form.gstDown = (form.gstDown || 0) + 1;
+    store.log('create', `${form.chatId}: GST service not answering for ${gstin} (${form.gstDown}) — asked to send it again`);
+    if (form.gstDown >= 3) return escalate(form, 'unavailable', t);
+    delete form.answers.gstNo;
+    open.set(form.chatId, form);
+    return {
+      reply: t(
+        'The GST check service is not answering right now — the number is not the problem. Please send the same GST number again in 2-3 minutes.',
+        'GST check karne wali service abhi jawab nahi de rahi — number mein koi galti nahi hai. 2-3 minute baad wahi GST number dobara bhej dijiye ji.',
+      ),
+      done: false,
+      form,
+    };
+  }
+  // Not configured: it goes to a person, as before.
   if (!firm) return escalate(form, 'unavailable', t);
 
   // A cancelled registration must not open an account: the order would be

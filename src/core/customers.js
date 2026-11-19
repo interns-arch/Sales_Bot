@@ -49,7 +49,10 @@ async function resolve(phone) {
 
   const portal = require('../integrations/dealerPortal');
   const result = await portal.lookupCustomer(p);
-  cache.set(p, { at: Date.now(), value: result });
+  // A FAILED LOOKUP IS NOT KEPT (founder, 19 Nov: "9716515889 Create Group … is bot create group?"; live: one
+  // portal timeout at 15:40 IST was kept 30 minutes, so Prateek Sir's next three asks were answered "Dealer Portal
+  // abhi jawab nahi de raha" without the portal being asked again). Only a real answer — found or not — is kept.
+  if (result && result.found !== null) cache.set(p, { at: Date.now(), value: result });
 
   if (result.found) {
     // keep the local row in step so reports show real names, not raw numbers

@@ -164,7 +164,7 @@ function mountGate(app) {
 // Customers created, orders placed, discounts and payments: who asked, who
 // approved, where each stands. The page is public/dashboard.html; its data
 // needs DASHBOARD_KEY (?key= or the x-dashboard-key header).
-function mountDashboard(app) {
+function mountDashboard(app, bots = {}) {
   app.get('/', (req, res) => res.redirect('/dashboard'));
   // The React dashboard; the old page stays at /dashboard/classic.
   app.get('/dashboard', (req, res) => res.sendFile(hasApp() ? APP_INDEX : path.join(__dirname, 'public', 'dashboard.html')));
@@ -613,7 +613,7 @@ function startDashboard(bots) {
   app.use(require('../core/apiStats').middleware());
   // The other app's customer message (mountNotify): its own key, its own body.
   if (bots) mountNotify(app, bots);
-  mountDashboard(app);
+  mountDashboard(app, bots || {});
   app.use((req, res) => res.sendStatus(404));
   return app.listen(config.dashboardPort, () => {
     store.log('boot', `dashboard (only) on port ${config.dashboardPort}${config.dashboardKey ? '' : ' — DASHBOARD_KEY is not set, it will show nothing'}`);
@@ -682,7 +682,7 @@ function start(bots) {
     for (const t of cloudTransports()) t.handleWebhook(req.body).catch(() => {});
   });
 
-  mountDashboard(app);
+  mountDashboard(app, bots);
 
   app.get('/api/status', (req, res) => {
     const out = {};

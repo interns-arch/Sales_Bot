@@ -87,7 +87,16 @@ function start({ bots, admin }) {
       } catch (e) {
         store.log('sched', 'report times not read: ' + String((e && e.message) || e).slice(0, 80));
       }
-      for (const k of keys) if (jobs[k]) run(jobs[k], k === 'daySales' ? 'daily sales report' : 'weekly parts in demand');
+      for (const d of keys) {
+        if (!jobs[d.key]) continue;
+        const name = d.key === 'daySales' ? 'daily sales report' : 'weekly parts in demand';
+        const t0 = Date.now();
+        store.log('report', `${name} ${d.ymd}: started${d.late > 1 ? ` (${d.late} min after its time — caught up after a restart)` : ''}`);
+        run(jobs[d.key], name).then(() => {
+          require('./reportRecipients').done(d.key, d.ymd);
+          store.log('report', `${name} ${d.ymd}: finished in ${Math.round((Date.now() - t0) / 1000)} s`);
+        });
+      }
     };
     setInterval(tick, 30 * 1000).unref();
     try {

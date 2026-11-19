@@ -142,7 +142,10 @@ async function portalOrdersOf(d, botIds) {
 
 async function build(now = new Date()) {
   const d = dayOf(now);
+  // EACH SLOW READ TIMED, AND HELD TO A LIMIT (19 Nov: the 19:00 PDF was still being made at 19:10).
+  const t0 = Date.now();
   const data = await require('./dashboardData').buildLive();
+  store.log('report', `daily sales report: bot data read in ${Math.round((Date.now() - t0) / 1000)} s`);
   const nm = namer();
 
   const created = (data.customers || []).filter((c) => c.status === 'created' && inDay(c.decidedAt || c.requestedAt, d));
@@ -158,7 +161,17 @@ async function build(now = new Date()) {
   const botIds = new Set();
   for (const o of data.orders || []) for (const so of String(o.portalOrder || '').split(/[\s,/]+/).filter(Boolean)) botIds.add(so);
   for (const a of data.advance || []) for (const so of String(a.portalOrder || '').split(/[\s,/]+/).filter(Boolean)) botIds.add(so);
-  const portal = await portalOrdersOf(d, botIds);
+  const t1 = Date.now();
+  const PORTAL_MS = 4 * 60 * 1000;
+  let limit = null;
+  const portal = await Promise.race([
+    portalOrdersOf(d, botIds),
+    new Promise((ok) => {
+      limit = setTimeout(() => ok({ rows: [], error: 'the Dealer Portal did not answer in time' }), PORTAL_MS);
+    }),
+  ]);
+  clearTimeout(limit);
+  store.log('report', `daily sales report: portal orders ${portal.error ? 'NOT read (' + portal.error + ')' : portal.rows.length + ' read'} in ${Math.round((Date.now() - t1) / 1000)} s`);
 
   // Agent-wise.
   const agents = new Map();

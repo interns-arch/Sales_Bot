@@ -1056,7 +1056,10 @@ async function accountIdForDealer(dealerId) {
   if (isMock()) return mockAccountOfDealer.has(id) ? mockAccountOfDealer.get(id) : null;
   let d = dealerIndex.byId && Date.now() - dealerIndex.at < DEALER_INDEX_MS ? dealerIndex.byId.get(id) : null;
   if (!d) {
-    await dealersByPartner(!dealerIndex.byId || !dealerIndex.byId.has(id));
+    // A dealer not on the list read a moment ago is not read for again, list after list (19 Nov: each unknown buyer
+    // of the daily report re-read all 8,900 dealers) — at most once in ten minutes.
+    const recent = dealerIndex.byId && Date.now() - dealerIndex.at < 10 * 60 * 1000;
+    await dealersByPartner(!recent && (!dealerIndex.byId || !dealerIndex.byId.has(id)));
     d = dealerIndex.byId ? dealerIndex.byId.get(id) : null;
   }
   const partner = Number(d && d.odoo_partner_id);

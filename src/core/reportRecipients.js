@@ -108,26 +108,39 @@ function reset({ by = 'dashboard' } = {}) {
   return { ok: true, reports: all() };
 }
 
-// Every half minute (scheduler): a report whose time it is now (India time), not yet sent today, is sent.
-const lastRun = {}; // key -> 'YYYY-MM-DD' it last ran
-function due(now = new Date()) {
+// Every half minute (scheduler): a report whose time has come today (India time) and that has not been SENT today is
+// sent — up to CATCH_UP_MS after its time. DONE IS MARKED WHEN IT IS SENT, NOT WHEN IT STARTS (founder, 19 Nov: "check
+// why daily report pdf bot not send"; live: the 19:00 PDF was still being made at 19:10 when a deploy restarted the
+// bot — it had been marked "ran" at 19:00, so it was never sent). A restart before it is sent runs it again.
+const CATCH_UP_MS = 4 * 60 * 60 * 1000;
+const running = {}; // key -> 'YYYY-MM-DD' it is being made for, in this process
+function today(now) {
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: config.tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', weekday: 'short', hour12: false }).formatToParts(now).map((p) => [p.type, p.value]));
-  const hhmm = `${parts.hour === '24' ? '00' : parts.hour}:${parts.minute}`;
-  const ymd = `${parts.year}-${parts.month}-${parts.day}`;
-  const wd = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 }[parts.weekday];
+  const hh = parts.hour === '24' ? '00' : parts.hour;
+  return { ymd: `${parts.year}-${parts.month}-${parts.day}`, mins: Number(hh) * 60 + Number(parts.minute), wd: { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 }[parts.weekday] };
+}
+function due(now = new Date()) {
+  const { ymd, mins, wd } = today(now);
   const st = store.load();
-  const ran = st.reportRuns || (st.reportRuns = {});
+  const sent = st.reportSent || {};
   const out = [];
   for (const [k, r] of Object.entries(REPORTS)) {
     if (r.weekday != null && r.weekday !== wd) continue;
-    if (timeOf(k) !== hhmm) continue;
-    if (lastRun[k] === ymd || ran[k] === ymd) continue;
-    lastRun[k] = ymd;
-    ran[k] = ymd;
-    out.push(k);
+    const at = String(timeOf(k) || '').split(':').map(Number);
+    if (at.length !== 2 || !Number.isFinite(at[0])) continue;
+    const late = mins - (at[0] * 60 + at[1]);
+    if (late < 0 || late * 60000 > CATCH_UP_MS) continue;
+    if (sent[k] === ymd || running[k] === ymd) continue;
+    running[k] = ymd;
+    out.push({ key: k, ymd, late });
   }
-  if (out.length) store.save();
   return out;
 }
+// The report went out (or failed for good): not made again today.
+function done(key, ymd) {
+  const st = store.load();
+  st.reportSent = { ...(st.reportSent || {}), [key]: ymd };
+  store.save();
+}
 
-module.exports = { all, to, timeOf, due, save, reset, REPORTS, _reset: () => { saved = undefined; savedTimes = null; } };
+module.exports = { all, to, timeOf, due, done, save, reset, REPORTS, _reset: () => { saved = undefined; savedTimes = null; } };

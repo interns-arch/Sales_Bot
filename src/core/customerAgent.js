@@ -66,8 +66,18 @@ async function agentFor(accountId, customerName) {
 
 // WHEN NO AGENT IS MAPPED: Ronak (founder, 15 Oct: "if no agent is selected
 // send the details of the customer also to the agents ronak").
+// BY HIS LOGIN, NOT A FIXED NUMBER (founder, 19 Nov: Ronak's and Seema's numbers swapped on the portal — …30415
+// is Seema's now): ronak_sales' number as the sales agents list has it; FALLBACK_AGENT_PHONE still wins when set.
 function fallback() {
-  const phone = store.normPhone(process.env.FALLBACK_AGENT_PHONE || '919217030415');
+  let byLogin = null;
+  try {
+    const login = String(process.env.FALLBACK_AGENT_LOGIN || 'ronak_sales').toLowerCase();
+    const a = require('./salesAgents').list().find((x) => String(x.username || '').toLowerCase() === login && x.salesTeam);
+    if (a) byLogin = a.phone;
+  } catch (_) {
+    /* the list is read at boot; the old number below */
+  }
+  const phone = store.normPhone(process.env.FALLBACK_AGENT_PHONE || byLogin || '919217030415');
   let name = 'Ronak';
   try {
     name = require('./staffDirectory').whoIsSync(phone).name || name;

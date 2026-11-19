@@ -190,9 +190,13 @@ function syncFromPortal(users, { by = 'portal sync' } = {}) {
   const owner = new Map(agents.map((a) => [ten(a.phone), a]));
   const logins = config.dealerPortal.staffLogins;
   const k = read();
-  const changed = [];
   const skipped = [];
   let checked = 0;
+  // First every agent's move is worked out, then all are written together: TWO AGENTS SWAPPED ON THE PORTAL (founder,
+  // 19 Nov: "in dealer portal agent ronak and seema number swapped so i want bot also sync the number"; live:
+  // ronak_sales …30415 -> …15770 and seema_sales …15770 -> …30415) each take a number the other is leaving, which one
+  // by one looked "already another agent's" and both were skipped.
+  const moves = [];
   for (const a of agents) {
     if (!a.username) continue;
     checked++;
@@ -213,25 +217,50 @@ function syncFromPortal(users, { by = 'portal sync' } = {}) {
       skipped.push({ ...who, portalPhone: '91' + to, why: 'name only, not on the sales team — change it by hand' });
       continue;
     }
-    const other = owner.get(to);
-    if (other) {
-      skipped.push({ ...who, portalPhone: '91' + to, why: `the portal number is already ${other.name || other.username || 'another agent'}'s here` });
+    // Never one of the bot's own WhatsApp numbers.
+    const own = [config.whatsapp && config.whatsapp.botNumber, process.env.WHATSAPP_BOT_NUMBER, (require('../integrations/whapi')._settings() || {}).self, '919289015775', '919217030421'].map(ten).filter((x) => x.length === 10);
+    if (own.includes(to)) {
+      skipped.push({ ...who, portalPhone: '91' + to, why: "the portal number is the bot's own WhatsApp number — change it on the portal" });
       continue;
     }
-    const login = logins[from] || {};
-    const at = new Date().toISOString();
-    k[to] = { name: a.name || a.username, username: a.username, password: a.username && login.password ? login.password : '', userId: a.userId || u.id || null, removed: false, at, by, movedFrom: '91' + from };
-    k[from] = { removed: true, name: a.name || a.username, at, by, movedTo: '91' + to };
-    owner.delete(from);
-    owner.set(to, a);
+    moves.push({ a, who, from, to, u });
+  }
+  // A number another agent holds is free only when that agent moves off it in this same sync.
+  const leaving = new Set(moves.map((m) => m.from));
+  const ok = [];
+  for (const m of moves) {
+    const other = owner.get(m.to);
+    if (other && ten(other.phone) !== m.from && !leaving.has(m.to)) {
+      skipped.push({ ...m.who, portalPhone: '91' + m.to, why: `the portal number is already ${other.name || other.username || 'another agent'}'s here` });
+      continue;
+    }
+    if (ok.some((x) => x.to === m.to)) {
+      skipped.push({ ...m.who, portalPhone: '91' + m.to, why: 'the portal gives this number to two agents — fix it on the portal' });
+      continue;
+    }
+    ok.push(m);
+  }
+  // A move whose old number is someone else's new one is a swap: no moved-to / moved-from link is kept, or the two
+  // agents would share each other's numbers (numbersOf: approvers, discounts).
+  const taken = new Set(ok.map((m) => m.to));
+  const changed = [];
+  const at = new Date().toISOString();
+  const entries = ok.map((m) => {
+    const login = logins[m.from] || {};
+    const swap = taken.has(m.from);
+    return { m, swap, entry: { name: m.a.name || m.a.username, username: m.a.username, password: m.a.username && login.password ? login.password : '', userId: m.a.userId || m.u.id || null, removed: false, at, by, ...(swap ? { swappedFrom: '91' + m.from } : { movedFrom: '91' + m.from }) } };
+  });
+  for (const { m, swap, entry } of entries) {
+    k[m.to] = entry;
+    if (!swap) k[m.from] = { removed: true, name: m.a.name || m.a.username, at, by, movedTo: '91' + m.to };
     // Still named elsewhere in the server settings by the old number (an approver, an accountant, an admin): said.
-    const roles = require('./staffDirectory').whoIsSync('91' + from).roles.filter((r) => !/^sales team|^account-creation/.test(r));
-    changed.push({ ...who, from: '91' + from, to: '91' + to, ...(roles.length ? { note: `the old number is still ${roles.join(', ')} in the server settings` } : {}) });
+    const roles = require('./staffDirectory').whoIsSync('91' + m.from).roles.filter((r) => !/^sales team|^account-creation/.test(r));
+    changed.push({ ...m.who, from: '91' + m.from, to: '91' + m.to, ...(swap ? { swapped: true } : {}), ...(roles.length ? { note: `the old number is still ${roles.join(', ')} in the server settings` } : {}) });
   }
   if (changed.length) {
     write();
     apply();
-    for (const c of changed) store.log('agents', `sales agent ${c.name} (${c.username}) moved to the portal's number +${c.to}, was +${c.from} — ${by}`);
+    for (const c of changed) store.log('agents', `sales agent ${c.name} (${c.username}) ${c.swapped ? 'swapped' : 'moved'} to the portal's number +${c.to}, was +${c.from} — ${by}`);
   }
   return { ok: true, checked, changed, skipped };
 }

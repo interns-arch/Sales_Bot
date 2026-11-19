@@ -5052,6 +5052,22 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       return reply(t(`Rejected. ${req.answers.name} was told.`, `Reject kar diya. ${req.answers.name} ko bata diya.`));
     }
 
+    // THE GSTIN ASKED AGAIN, JUST BEFORE THE ACCOUNT IS MADE (founder, 19 Nov; live, RUDRANSH AUTOMOTIVE: the form's
+    // check could not be made while the portal was down). Already another account's: nothing is created, the approver
+    // is told whose. (Not when this request's own earlier try made it — that approval is carried on.)
+    if (decision.yes && req.answers && req.answers.gstNo && req.answers.gstVerified !== false && !(req.createTried && req.createTried.length)) {
+      const g = await portal.gstTakenNow(req.answers.gstNo).catch(() => ({ dup: null }));
+      if (g && g.dup === true) {
+        store.log(this.key, `${decision.requestId}: GSTIN ${req.answers.gstNo} is already ${g.name || 'another account'} on the portal — not created`);
+        return reply(
+          t(
+            `${decision.requestId} was NOT created: GST ${req.answers.gstNo} is already on the Dealer Portal as *${g.name || 'another account'}*. If this is the same firm, add this number to that account instead. Send *NO ${decision.requestId} already hai* to close it.`,
+            `${decision.requestId} nahi banaya: GST ${req.answers.gstNo} pehle se Dealer Portal pe *${g.name || 'kisi aur account'}* ke naam se hai. Wahi firm hai to ye number usi account mein jodiye. Band karne ke liye *NO ${decision.requestId} already hai* bhejiye.`,
+          ),
+        );
+      }
+    }
+
     // The account itself. buildAccount works out the username, password,
     // branch and user type exactly as the email path does, so an account
     // opened from WhatsApp is indistinguishable from one opened from a form.

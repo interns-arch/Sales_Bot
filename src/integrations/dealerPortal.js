@@ -623,15 +623,34 @@ let mockDuplicates = [];
 // A restart simply rebuilds it, and until it is built the answer is
 // "could not check", which is the honest one.
 const GST_INDEX_TTL_MS = 6 * 60 * 60 * 1000;
+// THE LAST GOOD LIST, ON DISK (founder, 19 Nov: "if the gst already on dealer portal then why shubham maurya add the
+// same gst on different mobile number bot not flagged him"; live: a restart at 13:58 IST while the portal answered 502
+// left the index empty, and RUDRANSH AUTOMOTIVE's GSTIN was "not checked" twice). Used only to say YES, this GSTIN is
+// already a customer's: a GSTIN missing from an old list is still "could not check", never "free".
+const gstIndexFile = () => require('path').join(config.dataDir, 'gst-index.json');
 const gstIndex = {
   map: null, // GSTIN -> customer name
   at: 0,
   building: null,
+  saved: undefined, // the list on disk: Map | null
 
   // The index if it is fresh, else null. Never blocks.
   ready() {
     if (this.map && Date.now() - this.at < GST_INDEX_TTL_MS) return this.map;
     return null;
+  },
+  // The last list that was built, from memory or disk, however old: { map, at } | null.
+  lastGood() {
+    if (this.map) return { map: this.map, at: this.at };
+    if (this.saved === undefined) {
+      try {
+        const j = JSON.parse(require('fs').readFileSync(gstIndexFile(), 'utf8'));
+        this.saved = { map: new Map(j.entries || []), at: Number(j.at) || 0 };
+      } catch (_) {
+        this.saved = null;
+      }
+    }
+    return this.saved;
   },
 
   // Kick off a rebuild. Returns the promise so a caller that CAN wait
@@ -650,6 +669,15 @@ const gstIndex = {
         }
         this.map = map;
         this.at = Date.now();
+        try {
+          const fs = require('fs');
+          fs.mkdirSync(require('path').dirname(gstIndexFile()), { recursive: true });
+          fs.writeFileSync(gstIndexFile() + '.tmp', JSON.stringify({ at: this.at, entries: [...map.entries()] }));
+          fs.renameSync(gstIndexFile() + '.tmp', gstIndexFile());
+          this.saved = { map, at: this.at };
+        } catch (e) {
+          store.log('portal', 'GSTIN index not saved to disk: ' + String((e && e.message) || e).slice(0, 80));
+        }
         store.log('portal', `GSTIN index built: ${map.size} GSTIN(s) from ${rows.length} customer(s) in ${((Date.now() - t0) / 1000).toFixed(0)}s`);
         // The same 85-second read gives every customer's AGENT (group_name,
         // "Agent Jagdish- 8700390286"): kept for the agent-wise reports
@@ -1628,6 +1656,22 @@ module.exports = {
     return repOptions.list;
   },
   warmGstIndex: () => (isMock() ? Promise.resolve(null) : gstIndex.refresh()),
+  // At an approval: the GSTIN asked about the portal itself — the index rebuilt now when it is not fresh (the portal
+  // answers in seconds), else the list as it is. -> { dup, name } | { dup: null } (could not check)
+  async gstTakenNow(gstNo) {
+    const g = String(gstNo || '').toUpperCase();
+    if (!g) return { dup: false };
+    if (isMock()) return (mockDuplicates.find((d) => String(d.gstNo || '').toUpperCase() === g) ? { dup: true, name: (mockDuplicates.find((d) => String(d.gstNo || '').toUpperCase() === g) || {}).name || null } : { dup: false });
+    let idx = gstIndex.ready();
+    if (!idx) idx = await Promise.race([gstIndex.refresh(), new Promise((r) => setTimeout(() => r(null), 60000))]).catch(() => null);
+    if (!idx) {
+      const old = gstIndex.lastGood();
+      const hit = old && old.map.get(g);
+      return hit ? { dup: true, name: hit, fromSavedList: old.at } : { dup: null };
+    }
+    const hit = idx.get(g);
+    return hit ? { dup: true, name: hit } : { dup: false };
+  },
   _setGstIndex: (pairs) => { gstIndex.map = new Map(pairs || []); gstIndex.at = Date.now(); },
   _setMockOrderLines: (id, lines) => mockOrderLines.set(String(id), lines),
   _setMockCredit: (v) => { mockCredit = v; },
@@ -2727,8 +2771,12 @@ module.exports = {
       const idx = gstIndex.ready();
       if (!idx) {
         // The index is being built, or the last build failed. A customer
-        // must not wait 84 s for it, so this is honestly unknown.
+        // must not wait 84 s for it, so this is honestly unknown — unless the
+        // last good list (on disk) already has this GSTIN: then it is taken.
         gstIndex.refresh();
+        const old = gstIndex.lastGood();
+        const hit = old && old.map.get(String(gstNo).toUpperCase());
+        if (hit) return { dup: true, field: 'gstNo', name: hit, fromSavedList: old.at, unchecked };
         unchecked.push('gstNo');
       } else {
         const hit = idx.get(String(gstNo).toUpperCase());

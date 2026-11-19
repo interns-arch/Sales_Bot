@@ -534,6 +534,21 @@ async function sendTo(bot, label, ymd, file, buffer, caption, key) {
   let sent = 0;
   for (const [phone, name] of Object.entries(to)) {
     try {
+      // OUTSIDE THE 24-HOUR WINDOW, THE PDF IN A TEMPLATE (founder, 19 Nov: Arun Sir's 19:00 PDF failed, 131047 — he
+      // had not written in 24 hours). REPORT_TEMPLATE (default "report_pdf": a DOCUMENT header, the body "Your {{1}}
+      // for {{2}} is attached."). Until Meta approves it the send fails and the old way follows.
+      const tpl = String(process.env.REPORT_TEMPLATE || 'report_pdf').trim();
+      if (tpl && bot.transport.sendDocumentTemplate && escalation.windowOpen && !escalation.windowOpen(phone)) {
+        try {
+          const id = await bot.transport.sendDocumentTemplate(phone, tpl, 'en', buffer, file, [label.toLowerCase(), String(ymd).split('-').reverse().join('/')]);
+          require('./reportLog').record(label, ymd, phone, name || null, 'sent', { ids: [id], detail: 'template ' + tpl });
+          store.log('report', `${label} to ${name || phone}: outside the 24-hour window, sent in the ${tpl} template`);
+          sent++;
+          continue;
+        } catch (e) {
+          store.log('report', `${label} to ${name || phone}: ${tpl} template not sent (${String((e && e.message) || e).slice(0, 100)}) — the usual way`);
+        }
+      }
       await escalation.ensureWindow(bot.transport, phone, `${label} — file follows`);
       const id = await bot.transport.sendDocument(phone, buffer, file, 'application/pdf', caption);
       require('./reportLog').record(label, ymd, phone, name || null, 'sent', { ids: [id] });
@@ -561,4 +576,4 @@ async function sendWeekly(bot, now = new Date()) {
   return { parts: w.parts.length, enquiries: w.enquiries, sent };
 }
 
-module.exports = { build, pdf, summary, weekly, weeklyPdf, send, sendWeekly, _portalOrdersOf: portalOrdersOf };
+module.exports = { build, pdf, summary, weekly, weeklyPdf, send, sendWeekly, _portalOrdersOf: portalOrdersOf, _sendTo: sendTo };

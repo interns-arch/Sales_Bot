@@ -296,7 +296,11 @@ const checkStockAndPrice = tool(
         doubtNote: 'After "show", ask these question(s) in one short line, giving the readings to choose from, and nothing else: no order question yet. These parts are NOT in the cart until they answer: then add_to_order with what they meant, with confirmed: true.',
       };
     } else if (allKnown && (stocked.length || before.some(offered.inStock))) {
-      const all = [...before, ...shown.map((l) => (added.added.has(offered.lineKey(l)) || cartNow.some((x) => offered.lineKey(x) === offered.lineKey(l)) ? { ...l, inCart: true } : l))];
+      // THE PART JUST ASKED FOR ON TOP (founder, 19 Nov), marked 🆕; then what was held before, newest first.
+      const all = [
+        ...shown.map((l) => ({ ...(added.added.has(offered.lineKey(l)) || cartNow.some((x) => offered.lineKey(x) === offered.lineKey(l)) ? { ...l, inCart: true } : l), _new: before.length > 0 })),
+        ...[...before].reverse(),
+      ];
       showText = (stocked.length ? partCard.sections(canBook ? stocked : shown, t, { unpriced: '—' }) + '\n\n' : '') + offered.text(all, t, { withLater: canBook });
       // No yes or no and nothing more from them: asked again, by itself (core/cartNudge).
       if (inGroup) require('../../core/cartNudge').arm(ctx.chatId, (require('../../core/orders').findDraft(ctx.chatId) || {}).id, 'cart');

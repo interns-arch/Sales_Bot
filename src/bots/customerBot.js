@@ -9774,15 +9774,16 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
   // show his cart that after the amount settle order punch"). Goes with the QR. Never in our agent's chat.
   async tellHeldCart(order, chatId) {
     if (!chatId || !this.customersOwnOrder(order)) return;
-    const { shortLine } = require('../core/partCard');
+    // Card rows, newest first (founder, 19 Nov).
+    const { heldRows } = require('../core/partCard');
     const t = lang.for(chatId);
-    const rows = (order.lines || []).filter((l) => l.source !== 'unavailable' && Number(l.available) > 0).map((l) => shortLine(l, t, Math.min(Math.max(1, Number(l.qty) || 1), Math.floor(Number(l.available)))));
-    if (!rows.length) return;
+    const list = [...(order.lines || [])].reverse().filter((l) => l.source !== 'unavailable' && Math.floor(Number(l.available) || 0) > 0);
+    if (!list.length) return;
     const text = [
       t('🛒 *These items are held in your order:*', '🛒 *Aapke order mein ye item rok rakha hai:*'),
-      ...rows,
+      heldRows(list, t, (l) => Math.min(Math.max(1, Number(l.qty) || 1), Math.floor(Number(l.available)))),
       t('As soon as the amount is settled, I will send your Draft SO. The order is punched on your yes.', 'Amount settle hote hi aapko Draft SO bhejunga. Aapke haan par order punch ho jayega.'),
-    ].join('\n');
+    ].join('\n\n');
     try {
       const id = await this.transport.sendToChat(chatId, text);
       this.recordOutgoing(chatId, id, text);

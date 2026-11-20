@@ -867,6 +867,8 @@ Order place karun?`);
       pq.start(this);
       // Dispatched and delivered, told to the customer by itself (core/orderUpdates).
       require('../core/orderUpdates').start(this);
+      // A customer group Whapi would not make is tried again by itself (core/customerGroup, 20 Nov).
+      require('../core/customerGroup').start(this);
     }
     // A cheque an agent sent: looked for on the portal while accounts enter it.
     this.startChequeSubWatch();

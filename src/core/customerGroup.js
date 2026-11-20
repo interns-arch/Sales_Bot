@@ -74,8 +74,21 @@ async function create(bot, { accountId, firm, answers, branchId } = {}) {
     groupId = await whapi.createGroup(nameFor(firm), members);
     link = await whapi.inviteLink(groupId).catch((e) => (store.log('group', `${firm}: group ${groupId} made, no invite link: ` + String(e.message || e).slice(0, 120)), null));
   } catch (e) {
-    store.log('group', `${firm}: customer group NOT made — ${String((e && e.message) || e).slice(0, 160)}`);
-    return { failed: String((e && e.message) || e).slice(0, 160) };
+    // TRIED AGAIN BY ITSELF (founder, 20 Nov; live, RAJ MOTORS(ROYAL AUTOMOBILES): Whapi answered "need channel
+    // authorization for create group" once, and nothing tried again). Kept with what it needs; retryFailed() makes it.
+    const why = String((e && e.message) || e).slice(0, 160);
+    const a = answers || {};
+    const tries = ((had && had.tries) || 0) + 1;
+    st.customerGroups[accountId] = {
+      ...(had || {}),
+      failed: why,
+      failedAt: Date.now(),
+      tries,
+      retry: { firm, branchId: branchId || null, answers: { phone: a.phone || null, contactPhone: a.contactPhone || null, pocNumbers: Array.isArray(a.pocNumbers) ? a.pocNumbers : [], createdByPhone: a.createdByPhone || null } },
+    };
+    store.save();
+    store.log('group', `${firm}: customer group NOT made (try ${tries}) — ${why}${tries < MAX_TRIES ? ' — tried again by itself' : ' — given up; ask the bot "<number> iska group bana do"'}`);
+    return { failed: why };
   }
   st.customerGroups[accountId] = { groupId, link, name: nameFor(firm), members, at: new Date().toISOString() };
   store.save();
@@ -117,4 +130,35 @@ async function create(bot, { accountId, firm, answers, branchId } = {}) {
   return { groupId, link, name: nameFor(firm), members, sentTo, failed };
 }
 
-module.exports = { create, membersFor, nameFor, greetingText, _staff: staff };
+// THE GROUPS THAT COULD NOT BE MADE, TRIED AGAIN: 15 minutes after the first failure, then 30, 45 … — up to
+// MAX_TRIES in all. A group made meanwhile another way ("iska group bana do") is left alone.
+const MAX_TRIES = 8;
+let retrying = false;
+async function retryFailed(bot, now = Date.now()) {
+  if (retrying) return 0;
+  retrying = true;
+  let made = 0;
+  try {
+    const all = (store.load().customerGroups || {});
+    for (const [accountId, g] of Object.entries(all)) {
+      if (!g || g.groupId || !g.retry || (g.tries || 0) >= MAX_TRIES) continue;
+      if (now - (g.failedAt || 0) < 15 * 60 * 1000 * (g.tries || 1)) continue;
+      const r = await create(bot, { accountId: Number(accountId) || accountId, firm: g.retry.firm, answers: g.retry.answers, branchId: g.retry.branchId });
+      if (r && r.groupId) {
+        made++;
+        store.log('group', `${g.retry.firm}: customer group made on try ${(g.tries || 0) + 1}`);
+      }
+    }
+  } finally {
+    retrying = false;
+  }
+  return made;
+}
+let timer = null;
+function start(bot) {
+  if (timer) return;
+  timer = setInterval(() => retryFailed(bot).catch((e) => store.log('group', 'group retry: ' + String((e && e.message) || e).slice(0, 100))), 5 * 60 * 1000);
+  if (timer.unref) timer.unref();
+}
+
+module.exports = { create, retryFailed, start, MAX_TRIES, membersFor, nameFor, greetingText, _staff: staff };

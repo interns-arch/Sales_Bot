@@ -58,6 +58,8 @@ async function staffList(bot, m, lines, reply, t, from) {
 }
 
 const NOT_MEDIA = Symbol('not media');
+const PREV_VOICE_MS = 3 * 60 * 1000;
+const lastVoice = new Map(); // chatId -> { at, transcript }
 
 // READ, DO NOT ANSWER — for the agent.
 //
@@ -81,7 +83,14 @@ async function readForAgent(bot, m) {
     voiceNote.hold(m.chatId, { base64: m.mediaBase64, mime: m.mediaMime || 'audio/ogg', transcript: transcript || undefined });
     if (transcript) lang.note(m.chatId, transcript);
     store.log(bot.key, transcript ? `voice note read for the agent: "${transcript.slice(0, 60)}"` : 'voice note could not be transcribed');
-    return { text: transcript || null, attachment: { kind: 'voice', transcript: transcript || null } };
+    // ONE THOUGHT IN TWO VOICE NOTES (20 Nov, live: RAJ MOTORS — "22472R 3 piece plus set 66R ka 2 set aur", then
+    // "0 set 0 set b ka 2 set" a minute later, answered "samajh nahi aaya"). The note before, when it came within
+    // PREV_VOICE_MS, goes to the agent with this one, so it can read them together.
+    const prev = lastVoice.get(m.chatId);
+    const previous = transcript && prev && Date.now() - prev.at < PREV_VOICE_MS ? { transcript: prev.transcript, secondsAgo: Math.round((Date.now() - prev.at) / 1000) } : null;
+    if (transcript) lastVoice.set(m.chatId, { at: Date.now(), transcript });
+    if (lastVoice.size > 2000) lastVoice.delete(lastVoice.keys().next().value);
+    return { text: transcript || null, attachment: { kind: 'voice', transcript: transcript || null, previous } };
   }
 
   if (!m.mediaBase64) return { text: caption, attachment: null };

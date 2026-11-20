@@ -45,6 +45,9 @@ const PROMPT = [
   '- Write EVERY number as digits, including spoken Hindi ones: "do" -> 2, "teen" -> 3,',
   '  "chaar" -> 4, "paanch" -> 5, "nau" -> 9, "das" -> 10. "do pise" is "2 pise".',
   '  A quantity written as a word cannot be read as a quantity downstream.',
+  '- When he names TWO OR MORE parts, write each part on its own line, its quantity at the end of that line',
+  '  ("brake shoe 68P - 1 set", "11710M53M mounting - 2 pcs"). A greeting or a remark goes on a line of its own.',
+  '  One part: one line, as spoken.',
   '- If you are unsure of a word, write it as [unclear] rather than guessing.',
   '- Output ONLY the transcript. No preamble, no translation, no explanation.',
 ].join('\n');
@@ -80,7 +83,7 @@ async function transcribe(base64, mime) {
             ],
           },
         ],
-        generationConfig: { temperature: 0, maxOutputTokens: 512 },
+        generationConfig: { temperature: 0, maxOutputTokens: 2048 },
       }),
     });
     if (!res.ok) {
@@ -107,7 +110,9 @@ async function transcribe(base64, mime) {
       return null;
     }
     store.log('speech', `transcribed ${Math.round(bytes / 1024)}KB -> "${text.slice(0, 60)}"`);
-    return text.slice(0, 600);
+    // NOT CUT SHORT (20 Nov, live: RAJ MOTORS' voice note of 15 parts was kept to 600 characters — it stopped at
+    // "Handbrake wire", and the rest of the list was never heard).
+    return text.slice(0, 4000);
   } catch (e) {
     store.log('speech', `transcribe failed: ${e.name === 'AbortError' ? 'timed out' : e.message}`);
     return null;

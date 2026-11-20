@@ -624,6 +624,13 @@ async function deliverHeld(bot, chatId, from) {
 
 function start(bot) {
   if (timer || process.env.NODE_ENV === 'test') return;
+  // THE 15-MINUTE READ CAN BE SWITCHED OFF (founder, 20 Nov: "the bot asks the portal every 15 minutes … stop this
+  // now"): the Dealer Portal now tells the bot itself (POST /api/portal/order-status, onPortalEvent), so the bot does
+  // not ask. ORDER_UPDATES_POLL=off in .env; anything else (or unset) keeps the read.
+  if (/^(off|false|0|no)$/i.test(String(process.env.ORDER_UPDATES_POLL || '').trim())) {
+    store.log('order-updates', 'the 15-minute read of the Dealer Portal is off (ORDER_UPDATES_POLL=off) — order updates come from the portal itself');
+    return;
+  }
   timer = setInterval(() => runOnce(bot).catch((e) => store.log('order-updates', 'run failed: ' + String((e && e.message) || e).slice(0, 100))), EVERY_MS);
   if (timer.unref) timer.unref();
   setTimeout(() => runOnce(bot).catch(() => 0), 60 * 1000).unref?.();

@@ -26,6 +26,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const Z = '919811122222';
   store.orders = () => [
     { id: 'ORD-G', soNumber: '6001', status: 'confirmed', createdAt: now, punchedBy: '919217030415', portalCustomer: { name: 'Group Motors', buyerId: 1, phone: '9810000001' }, chatId: '919217030415@cloud' },
+    { id: 'ORD-OLD', soNumber: '3101', status: 'confirmed', createdAt: new Date(Date.now() - 20 * 86400000).toISOString(), punchedBy: '919217030415', portalCustomer: { name: 'Old Auto', buyerId: 3, phone: '9810000003' }, chatId: '919217030415@cloud' },
     { id: 'ORD-N', soNumber: '6002', status: 'confirmed', createdAt: now, punchedBy: '919217030415', portalCustomer: { name: 'ABC Auto', buyerId: 2, phone: '9810000002' }, chatId: '919217030415@cloud' },
   ];
   const GROUP = 'wag-120363400000000010@whapi';
@@ -101,7 +102,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   await wait(200);
   check('portal order, updates off: accepted, nothing sent', r.body.results[0].order === 'portal' && !out.length, { r, out });
   process.env.ORDER_UPDATES_PORTAL = 'true';
-  await post({ order_id: 7002, status: 'dispatched', buyer_id: 7, customer_name: 'Seven Motors' });
+  await post({ order_id: 7002, status: 'dispatched', buyer_id: 7, customer_name: 'Seven Motors', dispatched_at: now.slice(0, 19) });
   await wait(200);
   check('portal order, updates on: posted in the account\'s group', out.some((x) => x.chat === GROUP && /Order 7002/.test(x.text || '')), out);
   out.length = 0;
@@ -112,6 +113,21 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   await post({ order_id: 7004, status: 'dispatched', buyer_id: 7, dispatched_at: '2026-11-01T10:00:00' });
   await wait(200);
   check('an old event (backfill): noted only', !out.length, out);
+
+  // Old orders loaded by the portal (20 Nov, live: bills went out for 3101 and 3174, weeks old).
+  out.length = 0;
+  await post({ order_id: 3101, status: 'invoiced', invoice_no: 'CT-OLD-1' });
+  await wait(200);
+  check('a bot order over 14 days old, no date: nothing sent', !out.length, out);
+  ou._seen.set('6003', { stage: 'packed', at: Date.now(), sent: {} });
+  out.length = 0;
+  await post({ order_id: 7010, status: 'invoiced', buyer_id: 7, invoice_no: 'CT-OLD-2', invoiced_at: '2026-10-01T10:00:00' });
+  await post({ order_id: 7011, status: 'dispatched', buyer_id: 7 });
+  await wait(200);
+  check('an old dated event, or a never-seen portal order with no date: nothing sent', !out.length, out);
+  await post({ order_id: 3101, status: 'delivered' });
+  await wait(200);
+  check('...and later calls for the old order send nothing either', !out.length, out);
 
   // Several in one call.
   r = await post({ events: [{ order_id: 6002, status: 'delivered' }, { order_id: 'x', status: 'delivered' }] });

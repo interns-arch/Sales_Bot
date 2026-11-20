@@ -324,8 +324,8 @@ async function processOne(bot, order, so, row, opts = {}) {
   const cache = require('./portalOrderCache');
   let before = seen.get(so);
   // FROM THE PORTAL'S OWN CALL (opts.push): the event IS the change, so an order the bot has not seen yet is not
-  // taken as a first sight (told nothing) — unless the event itself is old (a backfill): then it is only noted.
-  if (opts.push && !before && !opts.old) {
+  // taken as a first sight (told nothing). An old event never gets here (onPortalEvent notes it only).
+  if (opts.push && !before) {
     before = { stage: 'pending', firstStage: 'pending', at: Date.now(), firstSeen: Date.now(), orderId: order.id, agent: null, customer: (order.portalCustomer && order.portalCustomer.name) || '', invoiceNo: null, sent: {} };
     seen.set(so, before);
   }
@@ -441,6 +441,7 @@ function withSo(so, fn) {
 // ORDER_UPDATES_PORTAL is on, to the account the portal names (buyer_id), never one guessed.
 const STATUSES = { invoiced: 'invoiced', invoice: 'invoiced', billed: 'invoiced', packed: 'invoiced', dispatched: 'dispatched', shipped: 'dispatched', delivered: 'delivered', pod_uploaded: 'pod', pod: 'pod', cancelled: 'cancelled', canceled: 'cancelled', returned: 'returned' };
 const OLD_MS = 48 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const str = (v, n = 120) => (v == null ? null : String(v).trim().slice(0, n) || null);
 const idOf = (v) => (v == null || !/^\d{1,12}$/.test(String(v).trim()) ? null : String(v).trim());
 function checkPortalEvent(e) {
@@ -498,11 +499,30 @@ async function onPortalEvent(bot, ev) {
   if (ev.status === 'dispatched') Object.assign(row, { status: 'dispatched', dispatched_at: ev.dispatched_at || ev.at || now });
   if (ev.status === 'delivered' || ev.status === 'pod') Object.assign(row, { status: 'delivered', dispatched_at: ev.dispatched_at || ev.at || now, delivered_at: ev.delivered_at || ev.at || now });
   if (ev.status === 'pod') Object.assign(row, { pod_id: ev.pod_id || 'pod', pod_uploaded_at: ev.pod_uploaded_at || ev.at || now });
-  const old = Boolean(ev.at && istMs(ev.at) && Date.now() - istMs(ev.at) > OLD_MS);
+  // AN OLD EVENT IS NEVER TOLD (20 Nov, live: the portal loaded its old orders through this — bills went out for 3101
+  // and 3174, and "dispatched" for 3511, weeks after). Old = dated over 48 hours ago; or the bot's own order is older
+  // than WINDOW_DAYS; or an order punched on the portal that the bot has never seen comes with no date at all (its age
+  // cannot be known). Only noted: its stage, and every message up to that stage counted as sent, so nothing about it
+  // goes later either — from this call or the 15-minute read.
   const before = seen.get(so);
-  const told = await withSo(so, () => processOne(bot, order, so, row, { push: true, old }));
+  const evMs = ev.at ? istMs(ev.at) : 0;
+  const madeMs = mine ? Date.parse(mine.createdAt || mine.quotedAt || 0) || 0 : 0;
+  const old = (evMs && Date.now() - evMs > OLD_MS) || (mine && madeMs && Date.now() - madeMs > WINDOW_DAYS * DAY_MS) || (!mine && !before && !evMs);
+  if (old) {
+    const st = stageFromDispatch(row);
+    const stage = st ? st.stage : (before && before.stage) || 'pending';
+    const sent = { ...((before && before.sent) || {}) };
+    const t = Date.now();
+    if ((st && st.invoiceNo) || ['dispatched', 'delivered'].includes(stage)) sent.bill = sent.bill || t;
+    if (['dispatched', 'delivered'].includes(stage)) sent.dispatched = sent.dispatched || t;
+    if (stage === 'delivered') sent.delivered = sent.delivered || t;
+    seen.set(so, { ...(before || {}), stage, firstStage: (before && before.firstStage) || stage, firstSeen: (before && before.firstSeen) || t, at: t, orderId: order.id, customer: (before && before.customer) || (order.portalCustomer && order.portalCustomer.name) || '', invoiceNo: (st && st.invoiceNo) || (before && before.invoiceNo) || null, odoo: ev.odoo_so_name || (before && before.odoo) || null, sent });
+    store.log('order-status-api', `order ${so} ${ev.status} (${mine ? 'bot order' : 'portal order'}): an old event — noted only, nobody told`);
+    return 0;
+  }
+  const told = await withSo(so, () => processOne(bot, order, so, row, { push: true }));
   const after = seen.get(so);
-  store.log('order-status-api', `order ${so} ${ev.status} (${mine ? 'bot order' : 'portal order'}${old ? ', an old event: noted only' : ''}): ${told ? 'told' : 'nothing new to tell'}${after && after.noAccount ? ' — no account for it' : ''}${!before ? ' (first heard of)' : ''}`);
+  store.log('order-status-api', `order ${so} ${ev.status} (${mine ? 'bot order' : 'portal order'}): ${told ? 'told' : 'nothing new to tell'}${after && after.noAccount ? ' — no account for it' : ''}${!before ? ' (first heard of)' : ''}`);
   return told;
 }
 

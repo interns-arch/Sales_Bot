@@ -63,4 +63,6 @@ You can also send several events in one call: `{ "events": [ {…}, {…} ] }` (
   - A customer without a group gets a text, and so does their agent.
 - **`cancelled` / `returned`**: no message. The bot only keeps a note.
 
+**Always send the date** (`dispatched_at`, `delivered_at`, `pod_uploaded_at`, or `invoiced_at` for a bill). Without a date, the bot can't tell whether an order punched on the portal is new, so it only records the event and sends nothing.
+
 Each message goes out **once**, so calling again with the same event is safe. An event more than 48 hours old is only noted and not sent, so loading old orders won't message customers.

@@ -34,7 +34,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   ca.agentFor = async () => ({ name: 'Z Agent', phone: Z });
   esc.windowOpen = () => true;
   // The portal's own order dates (one punched on the portal is read for its date).
-  const dates = { 7001: now.slice(0, 19), 7002: now.slice(0, 19), 7003: now.slice(0, 19), 7004: now.slice(0, 19), 7020: '2026-09-15T10:00:00' };
+  const dates = { 7001: now.slice(0, 19), 7002: now.slice(0, 19), 7003: now.slice(0, 19), 7004: now.slice(0, 19), 7020: '2026-09-15T10:00:00', 7030: now.slice(0, 19), 7031: '2026-09-15T10:00:00' };
   cache.read = async (so) => (dates[so] ? { order_date: dates[so] } : null);
   cache.invoiceStatus = async () => null;
   let pods = {};
@@ -137,6 +137,20 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   await post({ order_id: 7021, status: 'delivered', buyer_id: 7, delivered_at: now.slice(0, 19) }); // its date cannot be read
   await wait(200);
   check('an old portal order dated today, or one whose date cannot be read: nothing sent', !out.length, out);
+
+  // Order punched on the portal: its SO PDF (founder, 20 Nov; live: 4235 Surya Auto Parts).
+  out.length = 0;
+  r = await post({ order_id: 7030, status: 'confirmed', buyer_id: 7, odoo_so_name: '238484', customer_name: 'Surya Auto Parts' });
+  await wait(300);
+  check('confirmed: accepted', r.code === 200 && r.body.results[0].accepted, r);
+  check('...the SO PDF goes to the customer group', out.some((x) => x.chat === GROUP && x.doc && /SO 238484/.test(x.doc) && /7030/.test(x.doc)), out);
+  out.length = 0;
+  await post({ order_id: 7030, status: 'punched', buyer_id: 7, odoo_so_name: '238484' });
+  await wait(300);
+  check('...the same order again: not sent twice', !out.length, out);
+  await post({ order_id: 7031, status: 'confirmed', buyer_id: 7, odoo_so_name: '200001' });
+  await wait(300);
+  check('...an old order confirmed: nothing sent', !out.length, out);
 
   // Several in one call.
   r = await post({ events: [{ order_id: 6002, status: 'delivered' }, { order_id: 'x', status: 'delivered' }] });

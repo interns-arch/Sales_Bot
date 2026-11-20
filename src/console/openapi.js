@@ -237,11 +237,11 @@ add('/api/notify/customer', 'post', op("Send a customer the approved WhatsApp te
   ok: obj({ sent: bool('true when sent'), messageId: str('WhatsApp message id') }), errors: [400, 401, 429, 503],
 }));
 
-add('/api/portal/order-status', 'post', op("The Dealer Portal tells the bot an order's status (invoiced, dispatched, delivered, POD)", {
+add('/api/portal/order-status', 'post', op("The Dealer Portal tells the bot an order's status (SO punched, invoiced, dispatched, delivered, POD)", {
   tag: 'Dealer Portal → bot', auth: 'portalStatus',
   body: obj({
     order_id: int('the portal order number'),
-    status: str('what happened', { enum: ['invoiced', 'dispatched', 'delivered', 'pod_uploaded', 'cancelled', 'returned'] }),
+    status: str('what happened', { enum: ['confirmed', 'invoiced', 'dispatched', 'delivered', 'pod_uploaded', 'cancelled', 'returned'] }),
     parent_order_id: int('the parent order, when this is a part of one'),
     buyer_id: int("the customer's ACCOUNT id (the one /users/customer/mobile gives as dealer_portal_customer_id) — needed for an order punched on the portal itself"),
     buyer_dealer_id: int('the buyer dealer id — used only when buyer_id is not sent'),
@@ -249,7 +249,7 @@ add('/api/portal/order-status', 'post', op("The Dealer Portal tells the bot an o
     transporter: str('who carries it'), vehicle_no: str('vehicle number'), pod_id: str('the signed bill id'),
     dispatched_at: str('India time, e.g. 2026-11-20T11:44:00'), delivered_at: str('India time'), pod_uploaded_at: str('India time'),
   }, ['order_id', 'status']),
-  description: 'The bot answers at once and then sends what it sends today: the bill PDF, dispatched, delivered with the signed bill in the customer group, the customer and their agent — each once, so a repeated call sends nothing. Also takes { "events": [ … ] } (up to 100). An event older than 48 hours is only noted. Open on both servers; needs `x-api-key`.',
+  description: 'The bot answers at once and then sends what it sends today: the SO PDF (confirmed), the bill PDF, dispatched, delivered with the signed bill in the customer group, the customer and their agent — each once, so a repeated call sends nothing. Also takes { "events": [ … ] } (up to 100). An event older than 48 hours is only noted. Open on both servers; needs `x-api-key`.',
   ok: obj({ ok: bool('true'), results: arr(obj({ order_id: str('the order'), accepted: bool('taken'), order: str("'bot' (punched by the bot) or 'portal'"), why: str('why it was not taken') })) }), errors: [400, 401, 429, 503],
 }));
 

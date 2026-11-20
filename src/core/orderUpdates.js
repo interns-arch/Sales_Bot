@@ -439,7 +439,7 @@ function withSo(so, fn) {
 // order goes through the same round as every 15 minutes: the bill PDF, dispatched, delivered with the signed bill
 // (POD) in a group, the customer and their agent — each once. An order punched on the portal itself is told only while
 // ORDER_UPDATES_PORTAL is on, to the account the portal names (buyer_id), never one guessed.
-const STATUSES = { invoiced: 'invoiced', invoice: 'invoiced', billed: 'invoiced', packed: 'invoiced', dispatched: 'dispatched', shipped: 'dispatched', delivered: 'delivered', pod_uploaded: 'pod', pod: 'pod', cancelled: 'cancelled', canceled: 'cancelled', returned: 'returned' };
+const STATUSES = { confirmed: 'confirmed', confirm: 'confirmed', punched: 'confirmed', order_punched: 'confirmed', so_created: 'confirmed', so_confirmed: 'confirmed', invoiced: 'invoiced', invoice: 'invoiced', billed: 'invoiced', packed: 'invoiced', dispatched: 'dispatched', shipped: 'dispatched', delivered: 'delivered', pod_uploaded: 'pod', pod: 'pod', cancelled: 'cancelled', canceled: 'cancelled', returned: 'returned' };
 const OLD_MS = 48 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const str = (v, n = 120) => (v == null ? null : String(v).trim().slice(0, n) || null);
@@ -449,7 +449,7 @@ function checkPortalEvent(e) {
   const order_id = idOf(e.order_id);
   if (!order_id) return { error: 'order_id must be the portal order number' };
   const status = STATUSES[String(e.status || '').trim().toLowerCase().replace(/[\s-]+/g, '_')];
-  if (!status) return { error: 'status must be one of: invoiced, dispatched, delivered, pod_uploaded, cancelled, returned' };
+  if (!status) return { error: 'status must be one of: confirmed, invoiced, dispatched, delivered, pod_uploaded, cancelled, returned' };
   return {
     ev: {
       order_id,
@@ -477,6 +477,33 @@ function botOrderFor(ev) {
 }
 const whoseOrder = (ev) => (botOrderFor(ev) ? 'bot' : 'portal');
 const istMs = (iso) => Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(String(iso || '')) ? iso : String(iso || '') + '+05:30') || 0;
+
+// The SO PDF for an order just punched. Odoo often has no SO yet at that moment: looked for again after 2 and 10
+// minutes, then left. -> 1 when it went somewhere, else 0.
+const SO_RETRY_MS = [2 * 60 * 1000, 10 * 60 * 1000];
+async function sendSoPdf(bot, order, so, ev, attempt) {
+  const pc = order.portalCustomer || {};
+  const firm = pc.name || ev.customer_name || '';
+  const to = await require('./customerDocs').share(bot, {
+    key: 'so:' + so,
+    buyerId: pc.buyerId || null,
+    firm,
+    customerPhone: phoneOfCustomer(order) || null,
+    make: { kind: 'so', orderId: so, odooSoName: ev.odoo_so_name || null, firm },
+    label: `SO ${ev.odoo_so_name || ''} (Order ${so})`.replace(/\s+/g, ' '),
+  });
+  if (to.length) {
+    store.log('order-status-api', `order ${so} confirmed: SO PDF sent to ${to.length} chat(s)`);
+    return 1;
+  }
+  const wait = SO_RETRY_MS[attempt];
+  if (wait) {
+    const t = setTimeout(() => sendSoPdf(bot, order, so, ev, attempt + 1).catch(() => 0), wait);
+    if (t.unref) t.unref();
+    store.log('order-status-api', `order ${so} confirmed: SO PDF not sent yet (not made, or already sent, or nobody to send to) — looked at again in ${wait / 60000} min`);
+  }
+  return 0;
+}
 
 async function onPortalEvent(bot, ev) {
   if (String(process.env.ORDER_UPDATES || 'true').toLowerCase() === 'false') return 0;
@@ -526,6 +553,14 @@ async function onPortalEvent(bot, ev) {
     seen.set(so, { ...(before || {}), stage, firstStage: (before && before.firstStage) || stage, firstSeen: (before && before.firstSeen) || t, at: t, orderId: order.id, customer: (before && before.customer) || (order.portalCustomer && order.portalCustomer.name) || '', invoiceNo: (st && st.invoiceNo) || (before && before.invoiceNo) || null, odoo: ev.odoo_so_name || (before && before.odoo) || null, sent });
     store.log('order-status-api', `order ${so} ${ev.status} (${mine ? 'bot order' : 'portal order'}): an old event — noted only, nobody told`);
     return 0;
+  }
+  // ORDER PUNCHED: THE SO PDF (founder, 20 Nov: "i want portal send so pdf as order punch by dealer portal"; live:
+  // 4235 for Surya Auto Parts, punched on the portal at 18:15, SO 238484 — nothing went to the customer until the bill).
+  // The SO PDF to the customer's group, else the customer and their agent (core/customerDocs) — once per order, under
+  // the same key the bot's own Confirm SO uses ('so:<order>'), so an order the bot punched is not sent it twice.
+  if (ev.status === 'confirmed') {
+    if (!seen.get(so)) seen.set(so, { stage: 'pending', firstStage: 'pending', at: Date.now(), firstSeen: Date.now(), orderId: order.id, agent: null, customer: (order.portalCustomer && order.portalCustomer.name) || '', invoiceNo: null, odoo: ev.odoo_so_name || null, sent: {} });
+    return sendSoPdf(bot, order, so, ev, 0);
   }
   const told = await withSo(so, () => processOne(bot, order, so, row, { push: true }));
   const after = seen.get(so);

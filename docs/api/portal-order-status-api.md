@@ -1,6 +1,7 @@
 # Order status API — for the Dealer Portal team
 
 The Dealer Portal calls this API whenever an order changes. The bot then tells the customer on WhatsApp. Make one call each time something happens:
+- the order is punched and its SO is made
 - the bill is made
 - the order is dispatched
 - the order is delivered
@@ -20,7 +21,7 @@ x-api-key: <the key Cartrends gives you>
 | Field | Needed | What |
 |---|---|---|
 | `order_id` | **yes** | The portal order number, for example `4178`. |
-| `status` | **yes** | One of `invoiced`, `dispatched`, `delivered`, `pod_uploaded`, `cancelled`, `returned`. |
+| `status` | **yes** | One of `confirmed`, `invoiced`, `dispatched`, `delivered`, `pod_uploaded`, `cancelled`, `returned`. |
 | `buyer_id` | for orders punched on the portal | The customer's **account id**: the `dealer_portal_customer_id`, **not** the dealer id. |
 | `parent_order_id` | if the order is part of another order | The parent order number. |
 | `invoice_no` | with `invoiced` and later | The bill number. |
@@ -56,6 +57,7 @@ You can also send several events in one call: `{ "events": [ {…}, {…} ] }` (
 
 ## What the bot sends
 
+- **`confirmed`**: the order is punched and its SO is made. The bot sends the **SO PDF**, to the customer's group or else to the customer and their agent. Send it once the SO exists, with `odoo_so_name` if you have it. If the SO isn't ready, the bot looks for it again after 2 and 10 minutes.
 - **`invoiced`**: the bill PDF, to the customer's group, or to the customer and their agent.
 - **`dispatched`**: a "dispatch ho gaya" message with the bill number and transporter.
 - **`delivered` / `pod_uploaded`**:

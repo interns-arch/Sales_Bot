@@ -5123,6 +5123,20 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
               const dup = await portal.findDuplicate({ email: account.email }).catch(() => null);
               if (dup && dup.dup === true) throw new Error(`EMAIL_TAKEN ${account.email}`);
             }
+            // A FIRM NAME ANOTHER CUSTOMER ALREADY HAS (founder, 20 Nov: "if same firm name come then add _single digit
+            // number like in this case_2"; live: WA-MWOV6P57 RAJ MOTORS — "Name already exists", and Prateek Sir was told
+            // the customer was already on the portal). The same account is made as "RAJ MOTORS_2", then _3 … _9.
+            if (/name already exists/i.test(String((err && err.message) || err)) && !/user ?name|email/i.test(String((err && err.message) || err))) {
+              const base = account.baseName || account.name;
+              const n = account.baseName ? Number(String(account.name).slice(base.length + 1)) + 1 : 2;
+              if (n > 9) throw err;
+              account.baseName = base;
+              account.name = `${base}_${n}`;
+              req.portalName = account.name;
+              store.save();
+              store.log(this.key, `${decision.requestId}: firm name "${n === 2 ? base : base + '_' + (n - 1)}" is taken on the portal — trying "${account.name}"`);
+              continue;
+            }
             const taken = /username[^"]*already exists/i.test(String((err && err.message) || err)) && i < tries.length - 1;
             if (!taken) throw err;
             store.log(this.key, `${decision.requestId}: username ${account.username} taken on the portal — trying ${tries[i + 1]}`);
@@ -5284,7 +5298,11 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       }
       customerCreate.unpark(decision.requestId);
       const userNote = account.username !== baseUsername ? t(` The username ${baseUsername} was already someone else's, so ${account.username} was used.`, ` Username ${baseUsername} pehle se kisi aur ke paas tha, isliye ${account.username} rakha.`) : '';
-      return reply(t(`Done — ${req.answers.name} is open (${account.username}).`, `Ho gaya — ${req.answers.name} ka account khul gaya (${account.username}).`) + userNote + branchNote + odooNote);
+      // Made under another name because the firm name was taken: the approver is told the name it has on the portal.
+      const nameNote = req.portalName && req.portalName !== req.answers.name ? t(`
+The name "${req.answers.name}" was already another customer's on the portal, so it is "${req.portalName}".`, `
+"${req.answers.name}" naam portal pe pehle se kisi aur customer ka tha, isliye account "${req.portalName}" naam se bana hai.`) : '';
+      return reply(t(`Done — ${req.answers.name} is open (${account.username}).`, `Ho gaya — ${req.answers.name} ka account khul gaya (${account.username}).`) + nameNote + userNote + branchNote + odooNote);
     } catch (e) {
       // The request STAYS parked: a failed create is worth another try, and
       // losing the form would mean asking the customer everything again.

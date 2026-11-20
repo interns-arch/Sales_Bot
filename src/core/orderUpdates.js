@@ -500,14 +500,21 @@ async function onPortalEvent(bot, ev) {
   if (ev.status === 'delivered' || ev.status === 'pod') Object.assign(row, { status: 'delivered', dispatched_at: ev.dispatched_at || ev.at || now, delivered_at: ev.delivered_at || ev.at || now });
   if (ev.status === 'pod') Object.assign(row, { pod_id: ev.pod_id || 'pod', pod_uploaded_at: ev.pod_uploaded_at || ev.at || now });
   // AN OLD EVENT IS NEVER TOLD (20 Nov, live: the portal loaded its old orders through this — bills went out for 3101
-  // and 3174, and "dispatched" for 3511, weeks after). Old = dated over 48 hours ago; or the bot's own order is older
-  // than WINDOW_DAYS; or an order punched on the portal that the bot has never seen comes with no date at all (its age
-  // cannot be known). Only noted: its stage, and every message up to that stage counted as sent, so nothing about it
+  // and 3174, and "dispatched" for 3511, weeks after). Old = the call dated over 48 hours ago, or the ORDER older than
+  // WINDOW_DAYS (14 days), or its date not known. Only noted: its stage, and every message up to that stage counted as sent, so nothing about it
   // goes later either — from this call or the 15-minute read.
+  // THE ORDER'S OWN DATE DECIDES, NOT THE CALL'S (20 Nov, live: re-sending old orders, the portal dated each call
+  // "now" — 2965, 3161, 800, 548 … weeks or months old, were told). The bot's own order: when it was punched; one
+  // punched on the portal: read from the portal (its order_date). Not known — the read failed — counts as old.
   const before = seen.get(so);
   const evMs = ev.at ? istMs(ev.at) : 0;
-  const madeMs = mine ? Date.parse(mine.createdAt || mine.quotedAt || 0) || 0 : 0;
-  const old = (evMs && Date.now() - evMs > OLD_MS) || (mine && madeMs && Date.now() - madeMs > WINDOW_DAYS * DAY_MS) || (!mine && !before && !evMs);
+  let madeMs = mine ? Date.parse(mine.createdAt || mine.quotedAt || 0) || 0 : 0;
+  if (!mine) {
+    const o = await require('./portalOrderCache').read(so).catch(() => null);
+    const d = o && (o.order_date || o.created_at || (o.order && (o.order.order_date || o.order.created_at)));
+    madeMs = d ? istMs(d) : 0;
+  }
+  const old = (evMs && Date.now() - evMs > OLD_MS) || !madeMs || Date.now() - madeMs > WINDOW_DAYS * DAY_MS;
   if (old) {
     const st = stageFromDispatch(row);
     const stage = st ? st.stage : (before && before.stage) || 'pending';

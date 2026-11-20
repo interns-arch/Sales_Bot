@@ -33,7 +33,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   gc.groupFor = (id) => (Number(id) === 1 || Number(id) === 7 ? GROUP : null);
   ca.agentFor = async () => ({ name: 'Z Agent', phone: Z });
   esc.windowOpen = () => true;
-  cache.read = async () => null;
+  // The portal's own order dates (one punched on the portal is read for its date).
+  const dates = { 7001: now.slice(0, 19), 7002: now.slice(0, 19), 7003: now.slice(0, 19), 7004: now.slice(0, 19), 7020: '2026-09-15T10:00:00' };
+  cache.read = async (so) => (dates[so] ? { order_date: dates[so] } : null);
   cache.invoiceStatus = async () => null;
   let pods = {};
   portal.podFor = async (so) => pods[so] || { found: false };
@@ -128,6 +130,13 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   await post({ order_id: 3101, status: 'delivered' });
   await wait(200);
   check('...and later calls for the old order send nothing either', !out.length, out);
+
+  // 2965 (20 Nov, live): an old portal order re-sent with today's date is still old — the order's own date decides.
+  out.length = 0;
+  await post({ order_id: 7020, status: 'pod_uploaded', buyer_id: 7, pod_uploaded_at: now.slice(0, 19), invoice_no: 'CT-OLD-3' });
+  await post({ order_id: 7021, status: 'delivered', buyer_id: 7, delivered_at: now.slice(0, 19) }); // its date cannot be read
+  await wait(200);
+  check('an old portal order dated today, or one whose date cannot be read: nothing sent', !out.length, out);
 
   // Several in one call.
   r = await post({ events: [{ order_id: 6002, status: 'delivered' }, { order_id: 'x', status: 'delivered' }] });

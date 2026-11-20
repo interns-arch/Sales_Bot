@@ -570,6 +570,38 @@ function caller(req) {
 // ANOTHER APP MESSAGES A CUSTOMER THROUGH US — mounted on the console and on
 // the public dashboard port (3011), so the other app has one fixed address.
 function mountNotify(app, bots) {
+  // THE DEALER PORTAL TELLS THE BOT AN ORDER'S STATUS (founder, 20 Nov: "i want to create a api for bot which is used
+  // in dealer portal they call that api and order status", "also for pod"). Instead of the bot asking every 15 minutes,
+  // the portal calls this when an order is invoiced, dispatched, delivered, its signed bill (POD) is uploaded, or it is
+  // cancelled or returned. The bot answers at once and sends what it sends today (core/orderUpdates.onPortalEvent),
+  // each message once; the 15-minute read stays as the backup. Before the gate, with its own key.
+  //   POST /api/portal/order-status  { "order_id": 4178, "status": "dispatched", "buyer_id": 1234, ... }  (or { "events": [ … ] })
+  //   -> 200 { ok: true, results: [{ order_id, accepted, order: "bot"|"portal", why? }] } | 400 / 401 / 429 / 503 { ok: false, error }
+  app.post('/api/portal/order-status', express.json({ limit: '64kb' }), (req, res) => {
+    const key = (config.portalStatus || {}).apiKey;
+    if (!key) return res.status(503).json({ ok: false, error: 'the order status API is not switched on here' });
+    if (tooMany(req)) return res.status(429).json({ ok: false, error: 'too many wrong keys — wait 15 minutes' });
+    if (!sameSecret(req.get('x-api-key') || '', key)) {
+      missed(req);
+      return res.status(401).json({ ok: false, error: 'wrong or missing x-api-key' });
+    }
+    const body = req.body || {};
+    const events = Array.isArray(body.events) ? body.events : Array.isArray(body) ? body : [body];
+    if (!events.length || events.length > 100) return res.status(400).json({ ok: false, error: 'send one event, or "events" with 1 to 100' });
+    const ou = require('../core/orderUpdates');
+    const checked = events.map((e) => ou.checkPortalEvent(e));
+    const bad = checked.find((c) => c.error);
+    if (bad && events.length === 1) return res.status(400).json({ ok: false, error: bad.error });
+    store.log('order-status-api', `${events.length} event(s) — ${caller(req)}: ` + checked.map((c) => (c.error ? 'bad (' + c.error + ')' : `${c.ev.order_id} ${c.ev.status}`)).join(', ').slice(0, 300));
+    const results = checked.map((c, i) => (c.error ? { order_id: (events[i] || {}).order_id || null, accepted: false, why: c.error } : { order_id: c.ev.order_id, accepted: true, order: ou.whoseOrder(c.ev) }));
+    res.json({ ok: true, results });
+    // After the answer: the portal never waits for WhatsApp.
+    const bot = bots && bots.customer;
+    (async () => {
+      for (const c of checked) if (!c.error) await ou.onPortalEvent(bot, c.ev).catch((e) => store.log('order-status-api', `order ${c.ev.order_id}: failed — ` + String((e && e.message) || e).slice(0, 150)));
+    })();
+  });
+
   // (founder, 10 Oct): it sends
   // the customer's number, the bot sends them the approved template. Before
   // the gate, with its own key (NOTIFY_API_KEY, header x-api-key).
@@ -1276,4 +1308,4 @@ function start(bots) {
   return app;
 }
 
-module.exports = { start, _startDashboard: startDashboard };
+module.exports = { start, _startDashboard: startDashboard, _mountNotify: mountNotify };

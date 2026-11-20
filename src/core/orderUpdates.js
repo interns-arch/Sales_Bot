@@ -315,16 +315,203 @@ async function tellGroupDelivered(bot, group, so, d, odoo) {
   return true;
 }
 
+// ONE ORDER'S ROUND: where it is, and what is told — from the 15-minute read (runOnce) or the portal's own call
+// (onPortalEvent). -> how many were told. Run one at a time per order (withSo), so the two never both send.
+async function processOne(bot, order, so, row, opts = {}) {
+  let told = 0;
+  const portal = require('../integrations/dealerPortal');
+  const { _liveStage: liveStage } = require('./customerLookup');
+  const cache = require('./portalOrderCache');
+  let before = seen.get(so);
+  // FROM THE PORTAL'S OWN CALL (opts.push): the event IS the change, so an order the bot has not seen yet is not
+  // taken as a first sight (told nothing) — unless the event itself is old (a backfill): then it is only noted.
+  if (opts.push && !before && !opts.old) {
+    before = { stage: 'pending', firstStage: 'pending', at: Date.now(), firstSeen: Date.now(), orderId: order.id, agent: null, customer: (order.portalCustomer && order.portalCustomer.name) || '', invoiceNo: null, sent: {} };
+    seen.set(so, before);
+  }
+  if (!opts.push && cache.finished(so) && before && ['delivered', 'cancelled', 'returned'].includes(before.stage)) return told;
+  const fromRow = stageFromDispatch(row);
+  // One punched on the portal: only what its dispatch row says — it is not read on its own every round.
+  // Seen once already, though, so its dispatch later is told (not taken as a first sight).
+  if (order.fromPortal && !fromRow) {
+    if (!before) seen.set(so, { stage: 'pending', firstStage: 'pending', at: Date.now(), firstSeen: Date.now(), orderId: order.id, agent: null, customer: order.portalCustomer.name || '', invoiceNo: null, sent: {} });
+    return told;
+  }
+  // A portal order the bot cannot place on an account: nobody is told (never a guess at whose it is).
+  if (order.fromPortal && !order.portalCustomer.buyerId) {
+    if (!before) seen.set(so, { stage: fromRow.stage, firstStage: fromRow.stage, at: Date.now(), firstSeen: Date.now(), orderId: order.id, agent: null, customer: order.portalCustomer.name || '', invoiceNo: fromRow.invoiceNo || null, sent: { bill: Date.now() }, noAccount: true });
+    return told;
+  }
+  const o = fromRow ? { odoo_so_name: row.odoo_so_name || null, invoice_status: row.invoice_no ? 'confirmed' : null } : await cache.read(so, { order }).catch(() => null);
+  if (!o) return told;
+  const s = fromRow || liveStage(o);
+  // THE BILL NUMBER WHEN THE ORDER DOES NOT CARRY IT (founder, 29 Oct:
+  // "why this customer +91 98110 39067 invoice not sent?" — order 3071
+  // answered invoice_status "confirmed" with invoice_no null, so no bill
+  // was ever seen). Read from the invoice route, as "bill bana?" is.
+  // Read once: a bill number already found is kept (it was asked again on every pass, ~290 calls an hour).
+  if (!s.invoiceNo && before && before.invoiceNo) s.invoiceNo = before.invoiceNo;
+  if (!s.invoiceNo && /confirm|posted|invoiced/i.test(String(o.invoice_status || ''))) {
+    const inv = await cache.invoiceStatus(so).catch(() => null);
+    if (inv && inv.invoice_no) s.invoiceNo = inv.invoice_no;
+  }
+  const was = seen.get(so);
+  const rec = { ...(was || {}), stage: s.stage, at: Date.now(), orderId: order.id, agent: order.punchedBy && isAgent(order.punchedBy) ? order.punchedBy : (was && was.agent) || null, customer: (order.portalCustomer && order.portalCustomer.name) || '', invoiceNo: s.invoiceNo || null, on: s.on || null, odoo: o.odoo_so_name || (was && was.odoo) || null, sent: (was && was.sent) || {} };
+  if (!was) {
+    // First sight: noted only — nothing already delivered is announced,
+    // and a bill already made then is not sent now.
+    rec.firstSeen = Date.now();
+    rec.firstStage = s.stage;
+    if (s.invoiceNo) rec.sent.bill = Date.now();
+    seen.set(so, rec);
+    return told;
+  }
+  // A PORTAL ORDER IS TOLD ONLY WHAT CHANGED SINCE THE BOT FIRST SAW IT (19 Nov, live: on the second round every
+  // order already dispatched or delivered when first seen was announced — up to 14 days old). The stage it had
+  // then counts as told.
+  if (order.fromPortal) {
+    const first = was.firstStage || was.stage;
+    if (first === 'dispatched' || first === 'delivered') rec.sent.dispatched = rec.sent.dispatched || was.firstSeen || Date.now();
+    if (first === 'delivered') rec.sent.delivered = rec.sent.delivered || was.firstSeen || Date.now();
+    rec.firstStage = first;
+  }
+  if (was.stage !== s.stage) rec.changedAt = Date.now();
+  // No number kept on the order (chosen by name): the account's own on the Dealer Portal (18 Nov, SO 4051).
+  const phone = phoneOfCustomer(order) || (await require('./customerDocs').accountPhone(order.portalCustomer && order.portalCustomer.buyerId).catch(() => null));
+  // THE BILL IS MADE: its PDF to the customer, once (founder, 29 Oct).
+  const buyerId = (order.portalCustomer && order.portalCustomer.buyerId) || null;
+  if (s.invoiceNo && !rec.sent.bill && (phone || buyerId)) {
+    if (await tellBill(bot, phone, { so, invoiceNo: s.invoiceNo, odoo: o.odoo_so_name || null, buyerId, firm: rec.customer })) {
+      rec.sent.bill = Date.now();
+      told++;
+    }
+  }
+  // A CUSTOMER WITH A GROUP: only the delivered message, with the signed bill, in the group (founder, 17 Nov).
+  const group = buyerId ? require('./groupCustomer').groupFor(buyerId) : null;
+  if (s.stage === 'delivered' && !rec.sent.delivered && group) {
+    if (await tellGroupDelivered(bot, group, so, row || (await portal.dispatchFor(so).catch(() => null)), o.odoo_so_name || null)) {
+      rec.sent.delivered = Date.now();
+      rec.sent.dispatched = rec.sent.dispatched || Date.now();
+      told++;
+    }
+  } else if (s.stage === 'dispatched' && !rec.sent.dispatched && group) {
+    // A group: dispatched there too, and nothing to the customer's own number (17 Nov).
+    const disp = row || await portal.dispatchFor(so, config.dealerPortal.sourceBranchDealerId || null).catch(() => null);
+    if (await tellGroupDispatched(bot, group, so, s, { transporter: (disp && disp.transporter) || null, odoo: o.odoo_so_name || null })) {
+      rec.sent.dispatched = Date.now();
+      told++;
+    }
+  } else if (s.stage === 'delivered' && !rec.sent.delivered) {
+    const c = await tellCustomer(bot, phone, so, 'delivered', s, { odoo: o.odoo_so_name || null });
+    const a = await tellAgentToo(bot, buyerId, rec.customer, phone, so, 'delivered', s, { odoo: o.odoo_so_name || null });
+    if (c || a) {
+      rec.sent.delivered = Date.now();
+      rec.sent.dispatched = rec.sent.dispatched || Date.now(); // one message, not two
+      told++;
+    }
+  } else if (s.stage === 'dispatched' && !rec.sent.dispatched) {
+    const disp = row || await portal.dispatchFor(so, config.dealerPortal.sourceBranchDealerId || null).catch(() => null);
+    const extra = { transporter: (disp && disp.transporter) || null, odoo: o.odoo_so_name || null };
+    const c = await tellCustomer(bot, phone, so, 'dispatched', s, extra);
+    const a = await tellAgentToo(bot, buyerId, rec.customer, phone, so, 'dispatched', s, extra);
+    if (c || a) {
+      rec.sent.dispatched = Date.now();
+      told++;
+    }
+  }
+  seen.set(so, rec);
+  return told;
+}
+
+const locks = new Map();
+function withSo(so, fn) {
+  const next = (locks.get(so) || Promise.resolve()).then(fn);
+  const tail = next.catch(() => 0);
+  locks.set(so, tail);
+  tail.then(() => {
+    if (locks.get(so) === tail) locks.delete(so);
+  });
+  return next;
+}
+
+// ---- THE DEALER PORTAL'S OWN CALL (founder, 20 Nov: "create a api for bot … they call that api and order status",
+// "also for pod") — POST /api/portal/order-status (console/server). Each event becomes the order's dispatch row, and the
+// order goes through the same round as every 15 minutes: the bill PDF, dispatched, delivered with the signed bill
+// (POD) in a group, the customer and their agent — each once. An order punched on the portal itself is told only while
+// ORDER_UPDATES_PORTAL is on, to the account the portal names (buyer_id), never one guessed.
+const STATUSES = { invoiced: 'invoiced', invoice: 'invoiced', billed: 'invoiced', packed: 'invoiced', dispatched: 'dispatched', shipped: 'dispatched', delivered: 'delivered', pod_uploaded: 'pod', pod: 'pod', cancelled: 'cancelled', canceled: 'cancelled', returned: 'returned' };
+const OLD_MS = 48 * 60 * 60 * 1000;
+const str = (v, n = 120) => (v == null ? null : String(v).trim().slice(0, n) || null);
+const idOf = (v) => (v == null || !/^\d{1,12}$/.test(String(v).trim()) ? null : String(v).trim());
+function checkPortalEvent(e) {
+  if (!e || typeof e !== 'object' || Array.isArray(e)) return { error: 'an event must be an object' };
+  const order_id = idOf(e.order_id);
+  if (!order_id) return { error: 'order_id must be the portal order number' };
+  const status = STATUSES[String(e.status || '').trim().toLowerCase().replace(/[\s-]+/g, '_')];
+  if (!status) return { error: 'status must be one of: invoiced, dispatched, delivered, pod_uploaded, cancelled, returned' };
+  return {
+    ev: {
+      order_id,
+      parent_order_id: idOf(e.parent_order_id),
+      status,
+      buyer_id: idOf(e.buyer_id),
+      buyer_dealer_id: idOf(e.buyer_dealer_id),
+      customer_name: str(e.customer_name, 80),
+      invoice_no: str(e.invoice_no, 40),
+      odoo_so_name: str(e.odoo_so_name, 40),
+      transporter: str(e.transporter, 80),
+      vehicle_no: str(e.vehicle_no, 30),
+      pod_id: str(e.pod_id, 40),
+      at: str(e.pod_uploaded_at || e.delivered_at || e.dispatched_at || e.invoiced_at || e.at, 40),
+      dispatched_at: str(e.dispatched_at, 40),
+      delivered_at: str(e.delivered_at, 40),
+      pod_uploaded_at: str(e.pod_uploaded_at, 40),
+    },
+  };
+}
+// The bot's own order this event is about, else null (one punched on the portal itself).
+function botOrderFor(ev) {
+  const ids = new Set([ev.order_id, ev.parent_order_id].filter(Boolean));
+  return (store.orders() || []).find((o) => o && o.soNumber && /confirmed/i.test(String(o.status || '')) && String(o.soNumber).split(/[,\s]+/).some((x) => ids.has(x))) || null;
+}
+const whoseOrder = (ev) => (botOrderFor(ev) ? 'bot' : 'portal');
+const istMs = (iso) => Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(String(iso || '')) ? iso : String(iso || '') + '+05:30') || 0;
+
+async function onPortalEvent(bot, ev) {
+  if (String(process.env.ORDER_UPDATES || 'true').toLowerCase() === 'false') return 0;
+  const mine = botOrderFor(ev);
+  // The order the bot keeps it under: the bot's own SO when it is one of the bot's, else the parent order (one row per order).
+  const so = mine ? String(mine.soNumber).split(/[,\s]+/).find((x) => x === ev.order_id || x === ev.parent_order_id) : ev.parent_order_id || ev.order_id;
+  let order = mine;
+  if (!order) {
+    if (String(process.env.ORDER_UPDATES_PORTAL || 'false').toLowerCase() === 'false') {
+      store.log('order-status-api', `order ${so} ${ev.status}: punched on the portal — not told (portal order updates are off)`);
+      return 0;
+    }
+    const buyerId = ev.buyer_id || (ev.buyer_dealer_id ? await require('../integrations/dealerPortal').accountIdForDealer(ev.buyer_dealer_id).catch(() => null) : null);
+    order = { id: 'PORTAL-' + so, soNumber: so, status: 'confirmed', createdAt: new Date().toISOString(), portalCustomer: { buyerId: buyerId ? Number(buyerId) : null, dealerId: ev.buyer_dealer_id ? Number(ev.buyer_dealer_id) : null, name: ev.customer_name, phone: null }, chatId: null, punchedBy: null, fromPortal: true };
+  }
+  // The event as the warehouse's dispatch row (stageFromDispatch reads it as it reads the list).
+  const now = new Date().toISOString();
+  const row = { order_id: ev.order_id, parent_order_id: ev.parent_order_id, odoo_so_name: ev.odoo_so_name, invoice_no: ev.invoice_no, transporter: ev.transporter, planned_vehicle_no: ev.vehicle_no, customer_name: ev.customer_name, updated_at: now };
+  if (ev.status === 'cancelled' || ev.status === 'returned') row.status = ev.status;
+  if (ev.status === 'dispatched') Object.assign(row, { status: 'dispatched', dispatched_at: ev.dispatched_at || ev.at || now });
+  if (ev.status === 'delivered' || ev.status === 'pod') Object.assign(row, { status: 'delivered', dispatched_at: ev.dispatched_at || ev.at || now, delivered_at: ev.delivered_at || ev.at || now });
+  if (ev.status === 'pod') Object.assign(row, { pod_id: ev.pod_id || 'pod', pod_uploaded_at: ev.pod_uploaded_at || ev.at || now });
+  const old = Boolean(ev.at && istMs(ev.at) && Date.now() - istMs(ev.at) > OLD_MS);
+  const before = seen.get(so);
+  const told = await withSo(so, () => processOne(bot, order, so, row, { push: true, old }));
+  const after = seen.get(so);
+  store.log('order-status-api', `order ${so} ${ev.status} (${mine ? 'bot order' : 'portal order'}${old ? ', an old event: noted only' : ''}): ${told ? 'told' : 'nothing new to tell'}${after && after.noAccount ? ' — no account for it' : ''}${!before ? ' (first heard of)' : ''}`);
+  return told;
+}
+
 async function runOnce(bot) {
   if (running || String(process.env.ORDER_UPDATES || 'true').toLowerCase() === 'false') return 0;
   running = true;
   let told = 0;
   try {
     const portal = require('../integrations/dealerPortal');
-    const { _liveStage: liveStage } = require('./customerLookup');
-    // Read through the shared memory (core/portalOrderCache): once an order is delivered, cancelled or returned and
-    // that has been seen here, it is not asked about again; a new one every 15 minutes, an older one hourly.
-    const cache = require('./portalOrderCache');
     // One read of the warehouse's whole dispatch list for this round: every order on it is answered from its row, and
     // only an order not on it yet (or one the row cannot place) is read on its own.
     const portalOn = String(process.env.ORDER_UPDATES_PORTAL || 'false').toLowerCase() !== 'false';
@@ -341,99 +528,7 @@ async function runOnce(bot) {
     }
     for (const order of [...watched(), ...fromPortal]) {
       for (const so of String(order.soNumber).split(/[,\s]+/).filter(Boolean)) {
-        const before = seen.get(so);
-        if (cache.finished(so) && before && ['delivered', 'cancelled', 'returned'].includes(before.stage)) continue;
-        const row = rows.get(String(so)) || null;
-        const fromRow = stageFromDispatch(row);
-        // One punched on the portal: only what its dispatch row says — it is not read on its own every round.
-        // Seen once already, though, so its dispatch later is told (not taken as a first sight).
-        if (order.fromPortal && !fromRow) {
-          if (!before) seen.set(so, { stage: 'pending', firstStage: 'pending', at: Date.now(), firstSeen: Date.now(), orderId: order.id, agent: null, customer: order.portalCustomer.name || '', invoiceNo: null, sent: {} });
-          continue;
-        }
-        // A portal order the bot cannot place on an account: nobody is told (never a guess at whose it is).
-        if (order.fromPortal && !order.portalCustomer.buyerId) {
-          if (!before) seen.set(so, { stage: fromRow.stage, firstStage: fromRow.stage, at: Date.now(), firstSeen: Date.now(), orderId: order.id, agent: null, customer: order.portalCustomer.name || '', invoiceNo: fromRow.invoiceNo || null, sent: { bill: Date.now() }, noAccount: true });
-          continue;
-        }
-        const o = fromRow ? { odoo_so_name: row.odoo_so_name || null, invoice_status: row.invoice_no ? 'confirmed' : null } : await cache.read(so, { order }).catch(() => null);
-        if (!o) continue;
-        const s = fromRow || liveStage(o);
-        // THE BILL NUMBER WHEN THE ORDER DOES NOT CARRY IT (founder, 29 Oct:
-        // "why this customer +91 98110 39067 invoice not sent?" — order 3071
-        // answered invoice_status "confirmed" with invoice_no null, so no bill
-        // was ever seen). Read from the invoice route, as "bill bana?" is.
-        // Read once: a bill number already found is kept (it was asked again on every pass, ~290 calls an hour).
-        if (!s.invoiceNo && before && before.invoiceNo) s.invoiceNo = before.invoiceNo;
-        if (!s.invoiceNo && /confirm|posted|invoiced/i.test(String(o.invoice_status || ''))) {
-          const inv = await cache.invoiceStatus(so).catch(() => null);
-          if (inv && inv.invoice_no) s.invoiceNo = inv.invoice_no;
-        }
-        const was = seen.get(so);
-        const rec = { ...(was || {}), stage: s.stage, at: Date.now(), orderId: order.id, agent: order.punchedBy && isAgent(order.punchedBy) ? order.punchedBy : (was && was.agent) || null, customer: (order.portalCustomer && order.portalCustomer.name) || '', invoiceNo: s.invoiceNo || null, on: s.on || null, odoo: o.odoo_so_name || (was && was.odoo) || null, sent: (was && was.sent) || {} };
-        if (!was) {
-          // First sight: noted only — nothing already delivered is announced,
-          // and a bill already made then is not sent now.
-          rec.firstSeen = Date.now();
-          rec.firstStage = s.stage;
-          if (s.invoiceNo) rec.sent.bill = Date.now();
-          seen.set(so, rec);
-          continue;
-        }
-        // A PORTAL ORDER IS TOLD ONLY WHAT CHANGED SINCE THE BOT FIRST SAW IT (19 Nov, live: on the second round every
-        // order already dispatched or delivered when first seen was announced — up to 14 days old). The stage it had
-        // then counts as told.
-        if (order.fromPortal) {
-          const first = was.firstStage || was.stage;
-          if (first === 'dispatched' || first === 'delivered') rec.sent.dispatched = rec.sent.dispatched || was.firstSeen || Date.now();
-          if (first === 'delivered') rec.sent.delivered = rec.sent.delivered || was.firstSeen || Date.now();
-          rec.firstStage = first;
-        }
-        if (was.stage !== s.stage) rec.changedAt = Date.now();
-        // No number kept on the order (chosen by name): the account's own on the Dealer Portal (18 Nov, SO 4051).
-        const phone = phoneOfCustomer(order) || (await require('./customerDocs').accountPhone(order.portalCustomer && order.portalCustomer.buyerId).catch(() => null));
-        // THE BILL IS MADE: its PDF to the customer, once (founder, 29 Oct).
-        const buyerId = (order.portalCustomer && order.portalCustomer.buyerId) || null;
-        if (s.invoiceNo && !rec.sent.bill && (phone || buyerId)) {
-          if (await tellBill(bot, phone, { so, invoiceNo: s.invoiceNo, odoo: o.odoo_so_name || null, buyerId, firm: rec.customer })) {
-            rec.sent.bill = Date.now();
-            told++;
-          }
-        }
-        // A CUSTOMER WITH A GROUP: only the delivered message, with the signed bill, in the group (founder, 17 Nov).
-        const group = buyerId ? require('./groupCustomer').groupFor(buyerId) : null;
-        if (s.stage === 'delivered' && !rec.sent.delivered && group) {
-          if (await tellGroupDelivered(bot, group, so, row || (await portal.dispatchFor(so).catch(() => null)), o.odoo_so_name || null)) {
-            rec.sent.delivered = Date.now();
-            rec.sent.dispatched = rec.sent.dispatched || Date.now();
-            told++;
-          }
-        } else if (s.stage === 'dispatched' && !rec.sent.dispatched && group) {
-          // A group: dispatched there too, and nothing to the customer's own number (17 Nov).
-          const disp = row || await portal.dispatchFor(so, config.dealerPortal.sourceBranchDealerId || null).catch(() => null);
-          if (await tellGroupDispatched(bot, group, so, s, { transporter: (disp && disp.transporter) || null, odoo: o.odoo_so_name || null })) {
-            rec.sent.dispatched = Date.now();
-            told++;
-          }
-        } else if (s.stage === 'delivered' && !rec.sent.delivered) {
-          const c = await tellCustomer(bot, phone, so, 'delivered', s, { odoo: o.odoo_so_name || null });
-          const a = await tellAgentToo(bot, buyerId, rec.customer, phone, so, 'delivered', s, { odoo: o.odoo_so_name || null });
-          if (c || a) {
-            rec.sent.delivered = Date.now();
-            rec.sent.dispatched = rec.sent.dispatched || Date.now(); // one message, not two
-            told++;
-          }
-        } else if (s.stage === 'dispatched' && !rec.sent.dispatched) {
-          const disp = row || await portal.dispatchFor(so, config.dealerPortal.sourceBranchDealerId || null).catch(() => null);
-          const extra = { transporter: (disp && disp.transporter) || null, odoo: o.odoo_so_name || null };
-          const c = await tellCustomer(bot, phone, so, 'dispatched', s, extra);
-          const a = await tellAgentToo(bot, buyerId, rec.customer, phone, so, 'dispatched', s, extra);
-          if (c || a) {
-            rec.sent.dispatched = Date.now();
-            told++;
-          }
-        }
-        seen.set(so, rec);
+        told += await withSo(so, () => processOne(bot, order, so, rows.get(String(so)) || null));
       }
     }
   } finally {
@@ -507,4 +602,4 @@ function start(bot) {
   setTimeout(() => runOnce(bot).catch(() => 0), 60 * 1000).unref?.();
 }
 
-module.exports = { _portalWatched: portalWatched, start, runOnce, agentSummaries, summaryFor, deliverHeld, _seen: seen, _lineFor: lineFor, _tellBill: tellBill, _deliveredText: deliveredText, _stageFromDispatch: stageFromDispatch, _whenIst: whenIst };
+module.exports = { onPortalEvent, checkPortalEvent, whoseOrder, _portalWatched: portalWatched, start, runOnce, agentSummaries, summaryFor, deliverHeld, _seen: seen, _lineFor: lineFor, _tellBill: tellBill, _deliveredText: deliveredText, _stageFromDispatch: stageFromDispatch, _whenIst: whenIst };

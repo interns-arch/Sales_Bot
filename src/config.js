@@ -430,6 +430,11 @@ const config = {
   // ANOTHER APP ASKS US TO MESSAGE A CUSTOMER (founder, 10 Oct): it calls
   // POST /api/notify/customer with the customer's number, and the bot sends
   // them this approved WhatsApp template. Its own key — never the dashboard's.
+  // THE DEALER PORTAL TELLS THE BOT AN ORDER'S STATUS (founder, 20 Nov): its own key, header x-api-key, on
+  // POST /api/portal/order-status (console/server mountNotify, core/orderUpdates.onPortalEvent). Unset = the API is off.
+  portalStatus: {
+    apiKey: (process.env.PORTAL_STATUS_API_KEY || '').trim(),
+  },
   notify: {
     apiKey: (process.env.NOTIFY_API_KEY || '').trim(),
     template: (process.env.CUSTOMER_NOTIFY_TEMPLATE || '').trim(),

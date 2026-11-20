@@ -23,6 +23,7 @@ const AUTH = {
   console: [{ consoleCookie: [] }, { dashboardKey: [] }],
   super: [{ superAdminKey: [] }, { consoleCookie: [] }],
   notify: [{ notifyKey: [] }],
+  portalStatus: [{ portalStatusKey: [] }],
   kb: [{ kbToken: [] }],
   none: [],
 };
@@ -83,6 +84,7 @@ const doc = {
       dashboardKey: { type: 'apiKey', in: 'header', name: 'x-dashboard-key', description: 'The admin password (DASHBOARD_KEY) or the Super Admin key.' },
       superAdminKey: { type: 'apiKey', in: 'header', name: 'x-dashboard-key', description: 'The Super Admin key (SUPER_ADMIN_KEY); or the cf_super cookie it leaves.' },
       notifyKey: { type: 'apiKey', in: 'header', name: 'x-api-key', description: 'NOTIFY_API_KEY — for other apps.' },
+      portalStatusKey: { type: 'apiKey', in: 'header', name: 'x-api-key', description: 'PORTAL_STATUS_API_KEY — for the Dealer Portal.' },
       kbToken: { type: 'http', scheme: 'bearer', description: 'KNOWLEDGE_API_TOKEN. With no token set, these routes are closed.' },
     },
     schemas: {
@@ -233,6 +235,22 @@ add('/api/notify/customer', 'post', op("Send a customer the approved WhatsApp te
   body: obj({ phone: str('Indian mobile number, 10 digits, optionally with 91'), name: str("the customer's name — the template's {{1}} when no params"), params: arr(str('value'), "the template's {{1}}, {{2}} … in order (up to 10)") }, ['phone']),
   description: 'Sends CUSTOMER_NOTIFY_TEMPLATE on the Cloud API. The bot then treats the number as a customer chat: their reply is answered by the bot. Open on both servers; needs `x-api-key`.',
   ok: obj({ sent: bool('true when sent'), messageId: str('WhatsApp message id') }), errors: [400, 401, 429, 503],
+}));
+
+add('/api/portal/order-status', 'post', op("The Dealer Portal tells the bot an order's status (invoiced, dispatched, delivered, POD)", {
+  tag: 'Dealer Portal → bot', auth: 'portalStatus',
+  body: obj({
+    order_id: int('the portal order number'),
+    status: str('what happened', { enum: ['invoiced', 'dispatched', 'delivered', 'pod_uploaded', 'cancelled', 'returned'] }),
+    parent_order_id: int('the parent order, when this is a part of one'),
+    buyer_id: int("the customer's ACCOUNT id (the one /users/customer/mobile gives as dealer_portal_customer_id) — needed for an order punched on the portal itself"),
+    buyer_dealer_id: int('the buyer dealer id — used only when buyer_id is not sent'),
+    customer_name: str('the customer'), invoice_no: str('the bill number'), odoo_so_name: str('the ERP SO'),
+    transporter: str('who carries it'), vehicle_no: str('vehicle number'), pod_id: str('the signed bill id'),
+    dispatched_at: str('India time, e.g. 2026-11-20T11:44:00'), delivered_at: str('India time'), pod_uploaded_at: str('India time'),
+  }, ['order_id', 'status']),
+  description: 'The bot answers at once and then sends what it sends today: the bill PDF, dispatched, delivered with the signed bill in the customer group, the customer and their agent — each once, so a repeated call sends nothing. Also takes { "events": [ … ] } (up to 100). An event older than 48 hours is only noted. Open on both servers; needs `x-api-key`.',
+  ok: obj({ ok: bool('true'), results: arr(obj({ order_id: str('the order'), accepted: bool('taken'), order: str("'bot' (punched by the bot) or 'portal'"), why: str('why it was not taken') })) }), errors: [400, 401, 429, 503],
 }));
 
 // ---------------------------------------------------------------- webhook

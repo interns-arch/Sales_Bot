@@ -1246,7 +1246,7 @@ const recallEnquiry = tool(
 // answer over — the desk used to decide from patterns whether a message was
 // "customer bana do", an answer, or something else.
 const newAccount = tool(
-  async ({ action, answer }, config) => {
+  async ({ action, answer, vendor }, config) => {
     const c = cfgOf(config);
     const bot = c.bot;
     const chatId = chatOf(config);
@@ -1263,8 +1263,8 @@ const newAccount = tool(
     if (action === 'start') {
       if (open) return JSON.stringify({ alreadyInProgress: true, note: 'a form is already open — use answer with what they say' });
       if (customerCreate.inGroup(chatId)) return JSON.stringify({ started: false, refused: 'group', say: customerCreate.GROUP_REFUSAL(facts), note: 'No account is opened in a group. Send "say" as it is; open no form.' });
-      const first = customerCreate.start(chatId, c.phone, facts, { forSomeoneElse: true });
-      store.log('staff-tools', `${chatId}: new_account start`);
+      const first = customerCreate.start(chatId, c.phone, facts, { forSomeoneElse: true, vendor: Boolean(vendor) });
+      store.log('staff-tools', `${chatId}: new_account start${vendor ? ' (VENDOR)' : ''}`);
       return JSON.stringify({ started: true, nextQuestion: first });
     }
     if (action === 'answer') {
@@ -1303,10 +1303,11 @@ const newAccount = tool(
   {
     name: 'new_account',
     description:
-      'Open a NEW customer account on the portal for a customer of this salesman ("new party", "customer bana do", "naya account"). action "start"; then "answer" with each thing they say, exactly as they wrote it, while the form is open (a photo or location pin they send reaches the form by itself); "cancel" if they drop it; "status" to check. It returns the form\'s next question (nextQuestion / formSays): send it to them EXACTLY as it is, one at a time — nothing reworded, nothing skipped. Their question about a step ("zaroori hai?") goes in as an answer too: the form explains it politely and asks again. It has gone for approval ONLY when it returns done:true with a requestId.',
+      'Open a NEW customer account on the portal for a customer of this salesman ("new party", "customer bana do", "naya account") — or a NEW VENDOR (supplier: "naya vendor", "vendor bana do", "supplier add karo") with vendor:true on "start"; a vendor form asks its brands and then the discount of each brand, and the OK of Prateek Sir creates it with them. action "start"; then "answer" with each thing they say, exactly as they wrote it, while the form is open (a photo or location pin they send reaches the form by itself); "cancel" if they drop it; "status" to check. It returns the form\'s next question (nextQuestion / formSays): send it to them EXACTLY as it is, one at a time — nothing reworded, nothing skipped. Their question about a step ("zaroori hai?") goes in as an answer too: the form explains it politely and asks again. It has gone for approval ONLY when it returns done:true with a requestId.',
     schema: z.object({
       action: z.enum(['start', 'answer', 'cancel', 'status']),
       answer: z.string().optional().describe('their answer, exactly as they wrote it'),
+      vendor: z.boolean().optional().describe('with "start": true for a new VENDOR (supplier), not a customer'),
     }),
   },
 );

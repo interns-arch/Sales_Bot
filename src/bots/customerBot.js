@@ -3858,7 +3858,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
           `Shukriya — sab save ho gaya (${id}), par Sales Head tak abhi pahuncha nahi paya, isliye account abhi approve ya bana NAHI hai. Jaise hi sampark hoga, unke paas chala jayega — hamari team ko bata diya hai. Account khulte hi aapko bata dunga.`,
         ),
       );
-      if (form.byName) return this.startDiscountSetup(m, form, reply, t);
+      if (form.byName && !form.vendor) return this.startDiscountSetup(m, form, reply, t);
       return true;
     }
     await reply(
@@ -3871,7 +3871,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     // approval runs (founder, 25 Sep: only the sales team sets discounts). A
     // customer registering themselves is not asked. Every rule still goes to
     // the Sales Head before the portal is touched.
-    if (form.byName) return this.startDiscountSetup(m, form, reply, t);
+    // A vendor's discounts were asked in the form, brand by brand: nothing more to set up.
+    if (form.byName && !form.vendor) return this.startDiscountSetup(m, form, reply, t);
     return true;
   }
 
@@ -4953,6 +4954,7 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       return reply(t(`${decision.requestId} not found — it may already be done.`, `${decision.requestId} nahi mila — shayad pehle hi ho chuka hai.`));
     }
     const who = customerCreate.approverName(m.from);
+    if (req.answers && req.answers.kind === 'vendor') return this.decideNewVendor(m, req, decision, who, reply, t);
 
     // THE NUMBER HAS AN ACCOUNT ALREADY (15 Oct, live: WA-MUWOHWXP, a GST
     // review from 6 Oct for 9899882991 — opened as Dinesh Motors on 9 Oct —
@@ -5351,6 +5353,87 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
       const pw = require('../core/portalWhy').portalWhy(e);
       return reply(t(`Could not create it: ${pw.en}.\nThe request is still here — try *OK ${decision.requestId}* again.`, `Nahi ban paya: ${pw.hi}.\nRequest abhi bhi hai — dobara *OK ${decision.requestId}* bhejiye.`));
     }
+  }
+
+  // A NEW VENDOR, PRATEEK SIR'S OK OR NO (founder, 21 Nov: "using this brand and discount set as prateek sir aaprove
+  // the vendour creation from whatsapp"). OK: the vendor is made on the portal, then each brand it supplies is mapped
+  // to it and given its discount, in the portal team's order (core/vendorBrand — mapping first, read back, then the
+  // discount, read back). The vendor itself is sent nothing. A try that made the login already is not made again.
+  async decideNewVendor(m, req, decision, who, reply, t) {
+    const id = decision.requestId;
+    const a = req.answers;
+    const firm = a.name || id;
+    if (!decision.yes) {
+      customerCreate.unpark(id);
+      const why = decision.why ? ': ' + decision.why : '';
+      store.log(this.key, `${id} (vendor) rejected by ${who}${why}`);
+      approvalLog.record({ kind: 'account', id, event: 'rejected', by: who, note: 'vendor' + why, ...approvalLog.accountFacts(a) });
+      await this.tellAccountAgent(req, (tt) => tt(`❌ Vendor ${firm} (${id}) was not approved by ${who}${why}.`, `❌ Vendor ${firm} (${id}) ${who} ne approve nahi kiya${why}.`));
+      return reply(t(`Rejected. ${req.byName || 'The sender'} was told.`, `Reject kar diya. ${req.byName || 'Bhejne wale'} ko bata diya.`));
+    }
+    const dataEntry = require('../core/dataEntryRequests');
+    const account = dataEntry.buildAccount({ ...a, kind: 'vendor' });
+    let created = null;
+    try {
+      const tries = dataEntry.usernameCandidates(a);
+      let made = null;
+      for (const u of req.createTried || []) if (await portal.usernameTaken(u).catch(() => false)) made = u;
+      let i = 0;
+      while (!made && i < tries.length - 1 && (await portal.usernameTaken(tries[i]))) i++;
+      if (made) {
+        account.username = made;
+        store.log(this.key, `${id}: vendor login ${made} is on the portal from an earlier try — not created again`);
+      } else {
+        for (;;) {
+          account.username = tries[i] || account.username;
+          req.createTried = [...new Set([...(req.createTried || []), account.username])];
+          store.save();
+          try {
+            created = await portal.createVendor(account);
+            break;
+          } catch (err) {
+            const taken = /username[^"]*already exists/i.test(String((err && err.message) || err)) && i < tries.length - 1;
+            if (!taken) throw err;
+            i++;
+          }
+        }
+      }
+    } catch (e) {
+      const why = String((e && e.message) || e).slice(0, 160);
+      store.log(this.key, `${id} vendor create FAILED: ${why}`);
+      const pw = require('../core/portalWhy').portalWhy(e);
+      return reply(t(`Could not create vendor ${firm}: ${pw.en}.\nThe request is still here — try *OK ${id}* again.`, `Vendor ${firm} nahi ban paya: ${pw.hi}.\nRequest abhi bhi hai — dobara *OK ${id}* bhejiye.`));
+    }
+    store.log(this.key, `${id} vendor ${firm} approved by ${who} — login ${account.username}`);
+    // ITS BRANDS AND DISCOUNTS. The dealer id from the create's answer, else the vendor's name on the portal.
+    const raw = (created && created.raw) || {};
+    const dealerId = raw.dealer_id || null;
+    const vendorBrand = require('../core/vendorBrand');
+    const lines = [];
+    let allOk = true;
+    for (const brand of a.vendorBrands || []) {
+      const pct = (a.vendorDiscounts || {})[brand];
+      let line;
+      try {
+        const chk = await vendorBrand.check({ vendor: account.name, dealerId, brand, percent: pct });
+        if (!chk.ok) {
+          line = `⚠️ ${brand} ${pct}% — ${chk.choose ? 'vendor portal pe ek se zyada naam se mila' : chk.near ? 'brand master mein is naam se nahi' : 'portal pe check nahi ho paya'}`;
+        } else {
+          const r = await vendorBrand.apply(chk);
+          line = r.done ? `✅ ${brand} — ${pct}%` : `⚠️ ${brand} ${pct}% — portal pe set nahi ho paya`;
+        }
+      } catch (e) {
+        store.log(this.key, `${id}: ${brand} ${pct}%: ${String((e && e.message) || e).slice(0, 120)}`);
+        line = `⚠️ ${brand} ${pct}% — portal pe set nahi ho paya`;
+      }
+      if (line.startsWith('⚠️')) allOk = false;
+      lines.push(line);
+    }
+    customerCreate.unpark(id);
+    approvalLog.record({ kind: 'account', id, event: 'approved', by: who, username: account.username, note: 'vendor; ' + lines.join('; ').slice(0, 300), ...approvalLog.accountFacts(a) });
+    const text = `✅ Vendor *${firm}* ban gaya (${account.username}) — ${who} ne approve kiya.\n\nBrand aur discount:\n${lines.join('\n') || '—'}${allOk ? '' : '\n\n⚠️ wale purchase team ko portal pe check karne honge.'}`;
+    if (req.byName && req.chatId !== m.chatId) await this.tellAccountAgent(req, () => text).catch(() => {});
+    return reply(text);
   }
 
   // A NEW CUSTOMER APPROVED OR REJECTED (founder, 29 Sep): Prateek Sir is told

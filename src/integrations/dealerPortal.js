@@ -717,6 +717,62 @@ function remarksWith(fields) {
 let mockHistory = null;
 const mockDiscountRules = [];
 let mockBrands = ['CARTRENDS', 'MARUTI SUZUKI', 'BOSCH', 'MINDA'];
+
+// One CSV cell, quoted when it holds a comma or a quote ("A, B MOTORS").
+const csvCell = (v) => {
+  const s = String(v == null ? '' : v);
+  return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+};
+// A one-file CSV upload on the admin login. -> the portal's JSON answer; throws on a non-2xx.
+async function uploadCsv(urlPath, csv, filename) {
+  await ensureToken('admin');
+  const form = new FormData();
+  form.append('file', new Blob([csv], { type: 'text/csv' }), filename);
+  const res = await fetch(dp.baseUrl + urlPath, { method: 'POST', headers: { Authorization: 'Bearer ' + sessions.admin.token, ...cfHeaders() }, body: form });
+  const text = await res.text().catch(() => '');
+  let body = null;
+  try {
+    body = JSON.parse(text);
+  } catch (_) {
+    body = null;
+  }
+  store.log('portal', `${urlPath} HTTP ${res.status}: ${text.slice(0, 200)}`);
+  if (!res.ok) throw Object.assign(new Error(`${urlPath} HTTP ${res.status} ${text.slice(0, 200)}`), { status: res.status, body });
+  return body || {};
+}
+// Tests only: the vendor master as the portal would hold it.
+const mockVendor = {
+  dealers: [],
+  brands: [],
+  mappings: [],
+  discounts: [],
+  calls: [],
+  reset(seed = {}) {
+    this.dealers = seed.dealers || [];
+    this.brands = seed.brands || [];
+    this.mappings = seed.mappings || [];
+    this.discounts = seed.discounts || [];
+    this.calls = [];
+  },
+  onMapping(name, brand) {
+    this.calls.push(['mapping', name, brand]);
+    const d = this.dealers.find((x) => x.dealer_name === name);
+    if (!d) return { status: 'success', inserted_rows: 0, failed_rows: 1, errors: [`Dealer '${name}' not found`] };
+    const b = this.brands.find((x) => x.toUpperCase() === String(brand).toUpperCase());
+    if (!b) return { status: 'success', inserted_rows: 0, failed_rows: 1, errors: [`Brand '${brand}' not found in Vendor Groups`] };
+    if (this.mappings.some((m) => m.dealer_id === d.dealer_id && m.brand.toUpperCase() === b.toUpperCase())) return { status: 'success', inserted_rows: 0, failed_rows: 1, errors: [`'${name}' already mapped in group`] };
+    this.mappings.push({ dealer_id: d.dealer_id, dealer_name: name, vendor_group_id: 99, vendor_group_name: b + ' Group', brand: b });
+    return { status: 'success', inserted_rows: 1, failed_rows: 0, errors: [] };
+  },
+  onDiscount(name, brand, pct) {
+    this.calls.push(['discount', name, brand, pct]);
+    const d = this.dealers.find((x) => x.dealer_name === name);
+    if (!d) return { status: 'success', processed: 1, successful: 0, failed: 1, failed_rows: [{ error: 'not found' }] };
+    this.discounts = this.discounts.filter((x) => !(x.dealer_id === d.dealer_id && x.brand === brand));
+    this.discounts.push({ dealer_id: d.dealer_id, vendor_name: name, brand, discount_percent: pct });
+    return { status: 'success', processed: 1, successful: 1, failed: 0, total_stock_updated: 0, success_rows: [{ dealer_id: d.dealer_id, brand, discount: pct, stock_updated: 0 }], failed_rows: [] };
+  },
+};
 // tests: { track: {id: obj}, dispatches: [], invoiceStatus: {id: obj}, challans: {id: true}, shortages: [], partStatus: {part: obj}, incoming: [] }
 let mockLookups = {};
 // The warehouse dispatch list as podFor() last read it.
@@ -2053,6 +2109,45 @@ module.exports = {
     store.log('portal', `vendor created: "${fields.name}" (${fields.username})`);
     return { accountId: data.account_id || data.id || data.dealer_id || null, username: fields.username, raw: data };
   },
+
+  // VENDOR-BRAND MAPPING AND THE VENDOR'S BRAND DISCOUNT (portal team's guide, 21 Nov — core/vendorBrand).
+  // Two separate records: the discount alone never makes the vendor show under the brand.
+  //   vendorDealers()          every dealer on the portal [{ dealer_id, dealer_name, is_active }]
+  //   vendorMasterBrands()     the brands the vendor groups know, written as the master writes them
+  //   vendorMappings()         [{ dealer_id, dealer_name, vendor_group_id, vendor_group_name, brand }]
+  //   vendorBrandDiscounts()   [{ dealer_id, vendor_name, brand, discount_percent }]
+  //   uploadVendorMapping / uploadVendorDiscount: one CSV row each -> the portal's answer
+  async vendorDealers() {
+    if (isMock()) return mockVendor.dealers.slice();
+    const d = await api('GET', '/dealers', null, true, 'admin', 60000);
+    return Array.isArray(d) ? d : (d && (d.items || d.data)) || [];
+  },
+  async vendorMasterBrands() {
+    if (isMock()) return mockVendor.brands.slice();
+    const d = await api('GET', '/vendor-schemes/brands', null, true, 'admin', 30000);
+    return (Array.isArray(d) ? d : (d && (d.items || d.data)) || []).map((b) => (typeof b === 'string' ? b : b.brand || b.name)).filter(Boolean);
+  },
+  async vendorMappings() {
+    if (isMock()) return mockVendor.mappings.slice();
+    const d = await api('GET', '/masterpurchase/vendor-mappings', null, true, 'admin', 60000);
+    return Array.isArray(d) ? d : (d && (d.items || d.data)) || [];
+  },
+  async vendorBrandDiscounts() {
+    if (isMock()) return mockVendor.discounts.slice();
+    const d = await api('GET', '/masterpurchase/vendor-brand-discounts', null, true, 'admin', 60000);
+    return Array.isArray(d) ? d : (d && (d.items || d.data)) || [];
+  },
+  async uploadVendorMapping(dealerName, brand) {
+    const csv = 'Dealer Name,Brand\r\n' + csvCell(dealerName) + ',' + csvCell(brand) + '\r\n';
+    if (isMock()) return mockVendor.onMapping(dealerName, brand);
+    return uploadCsv('/masterpurchase/vendor-mappings/upload', csv, 'vendor_mapping.csv');
+  },
+  async uploadVendorDiscount(dealerName, brand, percent) {
+    const csv = 'Vendor Name,Brand,Discount%\r\n' + csvCell(dealerName) + ',' + csvCell(brand) + ',' + Number(percent) + '\r\n';
+    if (isMock()) return mockVendor.onDiscount(dealerName, brand, Number(percent));
+    return uploadCsv('/masterpurchase/vendor-brand-discounts/upload', csv, 'vendor_discount.csv');
+  },
+  _mockVendor: () => mockVendor,
 
   // Find parts by NAME. `analyze` only understands part numbers, so a customer
   // writing "Brake pad - 5" got no answer at all. This is the catalogue search

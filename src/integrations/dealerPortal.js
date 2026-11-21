@@ -470,7 +470,7 @@ async function api(method, urlPath, body, retry = true, as = 'sales', timeoutMs 
   const queued = limiter.stats('portal-pricing').waiting;
   if (queued && queued % 10 === 0) store.log('portal', `pricing: ${queued} call(s) waiting their turn`);
   const p = limiter
-    .run('portal-pricing', PRICING_MAX, () => slotDeadline(apiCall(method, urlPath, body, retry, as, wait), 'pricing ' + urlPath, wait))
+    .run('portal-pricing', PRICING_MAX, () => slotDeadline(apiCall(method, urlPath, body, retry, as, wait), 'pricing ' + urlPath, wait), { maxWaitMs: require('../core/patience').on() ? 0 : dp.timeoutMs + SLOT_MARGIN_MS, what: 'pricing' })
     .finally(() => priceInFlight.delete(ck));
   priceInFlight.set(ck, p);
   return structuredClone(await p);
@@ -969,6 +969,29 @@ function slotDeadline(p, what, waitMs = 0) {
   });
   return Promise.race([p, cut]).finally(() => clearTimeout(timer));
 }
+// THE LINE HAS A LIMIT TOO (founder, 21 Nov): a check waits for its place at most its own wait plus the margin, and
+// never past its chat turn's end (core/turnDeadline) — a turn that already said "dobara bhej dijiye" takes its check
+// out of the line instead of leaving it to run for nobody. A long list in the background waits as long as it needs.
+function waitForPlace(line, what) {
+  const own = require('../core/patience').on() ? Infinity : dp.timeoutMs + SLOT_MARGIN_MS;
+  const ms = Math.min(own, require('../core/turnDeadline').left());
+  if (ms === Infinity) return new Promise((r) => line.push(r));
+  return new Promise((ok, no) => {
+    let timer = null;
+    const go = () => {
+      clearTimeout(timer);
+      ok();
+    };
+    line.push(go);
+    timer = setTimeout(() => {
+      const i = line.indexOf(go);
+      if (i >= 0) line.splice(i, 1);
+      store.log('portal', `${what}: waited ${Math.round(ms / 1000)} s for a place — left the line`);
+      no(new Error(`${what}: waited for a place — the operation was aborted due to timeout`));
+    }, ms);
+    if (timer.unref) timer.unref();
+  });
+}
 const SLOT_MARGIN_MS = parseInt(process.env.PORTAL_SLOT_MARGIN_MS || '25000', 10);
 // One analyze / commercial-analyze call, through the brake and the 2-at-a-time gate.
 async function analyzeCall(urlPath, body) {
@@ -977,7 +1000,7 @@ async function analyzeCall(urlPath, body) {
     e.paused = true;
     throw e;
   }
-  while (analyzeRunning >= ANALYZE_AT_ONCE) await new Promise((r) => analyzeWaiting.push(r));
+  while (analyzeRunning >= ANALYZE_AT_ONCE) await waitForPlace(analyzeWaiting, 'stock check');
   analyzeRunning++;
   try {
     // Paused while it waited its turn: not sent.
@@ -2375,6 +2398,7 @@ module.exports = {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + sessions.admin.token, ...cfHeaders() },
       body: form,
+      signal: AbortSignal.timeout(Math.max(dp.timeoutMs, 60000)),
     });
     const text = await res.text().catch(() => '');
     if (!res.ok) throw Object.assign(new Error('home branch upload HTTP ' + res.status + ' ' + text.slice(0, 200)), { status: res.status });

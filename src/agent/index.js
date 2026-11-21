@@ -452,7 +452,8 @@ async function run(who, input, what, opts = {}) {
     // ONE DEADLINE PER TURN, and only so many turns at once on this box
     // (QA review, 7 Oct): no deadline existed, and every chat ran in parallel.
     out = await require('../core/limiter').run('agent', config.agent.maxConcurrent, () =>
-      build().invoke(input, { ...configFor({ ...who }), signal: AbortSignal.timeout(config.agent.turnTimeoutMs) }),
+      require('../core/turnDeadline').run(config.agent.turnTimeoutMs, () => build().invoke(input, { ...configFor({ ...who }), signal: AbortSignal.timeout(config.agent.turnTimeoutMs) })),
+      { maxWaitMs: config.agent.queueWaitMs, what: 'AI turn' },
     );
   } catch (e) {
     const msg = String((e && e.message) || e);

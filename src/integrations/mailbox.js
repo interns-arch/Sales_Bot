@@ -36,6 +36,7 @@ async function accessToken() {
       refresh_token: g.refreshToken,
       grant_type: 'refresh_token',
     }),
+    signal: AbortSignal.timeout(20000),
   });
   const data = await res.json();
   if (!res.ok || !data.access_token) {
@@ -46,7 +47,7 @@ async function accessToken() {
 }
 
 async function api(path) {
-  const res = await fetch(GMAIL + path, { headers: { Authorization: 'Bearer ' + (await accessToken()) } });
+  const res = await fetch(GMAIL + path, { headers: { Authorization: 'Bearer ' + (await accessToken()) }, signal: AbortSignal.timeout(30000) });
   if (!res.ok) throw new Error(`Gmail ${path} -> HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
   return res.json();
 }

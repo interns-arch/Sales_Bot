@@ -746,6 +746,8 @@ const config = {
     // How many agent turns (customer + staff) run at once on this box; the
     // rest wait their turn (each chat already runs one at a time).
     maxConcurrent: parseInt(process.env.AGENT_MAX_CONCURRENT || '6', 10),
+    // How long a turn may wait for one of those places before it gives up (21 Nov: waiting had no limit).
+    queueWaitMs: parseInt(process.env.AGENT_QUEUE_WAIT_MS || '120000', 10),
     // A turn still running after this gets one "ek minute" line (customers).
     holdingAfterMs: parseInt(process.env.AGENT_HOLDING_AFTER_MS || '15000', 10),
     // A reply a guard stopped gets ONE rewrite with the reason, before the
@@ -828,6 +830,7 @@ const config = {
     ssl: /^(1|true|yes)$/i.test(process.env.DATABASE_SSL || ''),
     poolMax: parseInt(process.env.DATABASE_POOL_MAX || '5', 10),
     connectTimeoutMs: parseInt(process.env.DATABASE_CONNECT_TIMEOUT_MS || '4000', 10),
+    statementTimeoutMs: parseInt(process.env.DATABASE_STATEMENT_TIMEOUT_MS || '60000', 10),
 
     // Gemini's embedding endpoint, using the key the vision and voice paths
     // already use.

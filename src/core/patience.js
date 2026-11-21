@@ -10,7 +10,8 @@ const als = new AsyncLocalStorage();
 const on = () => als.getStore() === true;
 
 module.exports = {
-  run: (fn) => als.run(true, fn),
+  // A list runs on after the chat turn that started it: no turn deadline (core/turnDeadline).
+  run: (fn) => require('./turnDeadline').detach(() => als.run(true, fn)),
   on,
   batch: (normal) => (on() ? config.dealerPortal.listBatch : normal),
   timeoutMs: () => (on() ? config.dealerPortal.listTimeoutMs : 0),

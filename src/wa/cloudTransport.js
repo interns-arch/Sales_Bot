@@ -22,6 +22,8 @@ const forReader = (text, to) => require('../core/teamNames').forReader(text, to)
 const greetOnce = (text, to) => require('../core/greetOnce').once(text, to);
 
 const GRAPH = 'https://graph.facebook.com/v23.0';
+// A file upload to Meta has a time limit (21 Nov: it had none, and a stuck upload held its chat).
+const MEDIA_UPLOAD_MS = parseInt(process.env.CLOUD_MEDIA_UPLOAD_TIMEOUT_MS || '90000', 10);
 const FILE_RETRY_MS = 2000;
 
 // The parts of an inbound message that are not plain text, as Meta documents
@@ -303,6 +305,7 @@ class CloudTransport {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + config.cloud.token },
       body: form,
+      signal: AbortSignal.timeout(MEDIA_UPLOAD_MS),
     });
     const upData = await up.json().catch(() => ({}));
     if (!up.ok || !upData.id) {
@@ -365,6 +368,7 @@ class CloudTransport {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + config.cloud.token },
       body: form,
+      signal: AbortSignal.timeout(MEDIA_UPLOAD_MS),
     });
     const upData = await up.json().catch(() => ({}));
     if (!up.ok || !upData.id) {
@@ -449,6 +453,7 @@ class CloudTransport {
   async listGroups() {
     const res = await fetch(`${GRAPH}/${config.cloud.phoneNumberId}/groups`, {
       headers: { Authorization: 'Bearer ' + config.cloud.token },
+      signal: AbortSignal.timeout(20000),
     });
     return res.json();
   }
@@ -478,7 +483,7 @@ class CloudTransport {
     form.append('messaging_product', 'whatsapp');
     form.append('type', 'application/pdf');
     form.append('file', new Blob([buffer], { type: 'application/pdf' }), filename);
-    const up = await fetch(`${GRAPH}/${config.cloud.phoneNumberId}/media`, { method: 'POST', headers: { Authorization: 'Bearer ' + config.cloud.token }, body: form });
+    const up = await fetch(`${GRAPH}/${config.cloud.phoneNumberId}/media`, { method: 'POST', headers: { Authorization: 'Bearer ' + config.cloud.token }, body: form, signal: AbortSignal.timeout(MEDIA_UPLOAD_MS) });
     const upData = await up.json().catch(() => ({}));
     if (!up.ok || !upData.id) throw new Error('CloudAPI media upload: ' + ((upData.error && upData.error.message) || 'HTTP ' + up.status));
     return this.sendTemplate(number, templateName, langCode, [

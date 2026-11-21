@@ -30,6 +30,10 @@ function pool() {
     max: config.kb.poolMax,
     connectionTimeoutMillis: config.kb.connectTimeoutMs,
     idle_in_transaction_session_timeout: 10000,
+    // A QUERY HAS A TIME LIMIT (founder, 21 Nov: one that started could wait forever). The server stops a statement
+    // after DATABASE_STATEMENT_TIMEOUT_MS; the client gives up a little later if the server never answers at all.
+    statement_timeout: config.kb.statementTimeoutMs,
+    query_timeout: config.kb.statementTimeoutMs + 5000,
     ssl: config.kb.ssl ? { rejectUnauthorized: false } : undefined,
   });
   // An idle client erroring takes the process down if nobody is listening.

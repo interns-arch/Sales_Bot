@@ -470,7 +470,7 @@ async function api(method, urlPath, body, retry = true, as = 'sales', timeoutMs 
   const queued = limiter.stats('portal-pricing').waiting;
   if (queued && queued % 10 === 0) store.log('portal', `pricing: ${queued} call(s) waiting their turn`);
   const p = limiter
-    .run('portal-pricing', PRICING_MAX, () => apiCall(method, urlPath, body, retry, as, wait))
+    .run('portal-pricing', PRICING_MAX, () => slotDeadline(apiCall(method, urlPath, body, retry, as, wait), 'pricing ' + urlPath, wait))
     .finally(() => priceInFlight.delete(ck));
   priceInFlight.set(ck, p);
   return structuredClone(await p);
@@ -953,6 +953,23 @@ function brakeFault(e, now = Date.now()) {
   brake.fails = 0;
   store.log('portal', `⏸ stock checks (analyze) paused ${BRAKE_STEPS_MS[brake.step] / 60000} min — the portal is failing: ${String((e && e.message) || e).slice(0, 90)}`);
 }
+// A SLOT IS NEVER HELD FOREVER (founder, 21 Nov; live: from 14:53 IST two stock checks never came back, both
+// places stayed taken, and for three hours no stock check reached the portal — every part question from
+// Shubham Maurya and the other agents waited 90 seconds and got "dobara bhej dijiye"). However the call hangs,
+// after its own wait plus a margin the slot is given back and the call fails as a timeout.
+function slotDeadline(p, what, waitMs = 0) {
+  const ms = (waitMs || require('../core/patience').timeoutMs() || dp.timeoutMs) + SLOT_MARGIN_MS;
+  let timer;
+  const cut = new Promise((_, no) => {
+    timer = setTimeout(() => {
+      store.log('portal', `${what}: no answer in ${Math.round(ms / 1000)} s — its place in the queue given back`);
+      no(new Error(`${what}: the operation was aborted due to timeout (slot deadline)`));
+    }, ms);
+    if (timer.unref) timer.unref();
+  });
+  return Promise.race([p, cut]).finally(() => clearTimeout(timer));
+}
+const SLOT_MARGIN_MS = parseInt(process.env.PORTAL_SLOT_MARGIN_MS || '25000', 10);
 // One analyze / commercial-analyze call, through the brake and the 2-at-a-time gate.
 async function analyzeCall(urlPath, body) {
   if (brakeOn()) {
@@ -969,7 +986,7 @@ async function analyzeCall(urlPath, body) {
       e.paused = true;
       throw e;
     }
-    const data = await analyzeApi(urlPath, body);
+    const data = await slotDeadline(analyzeApi(urlPath, body), 'stock check ' + urlPath);
     brakeAnswer();
     return data;
   } catch (e) {

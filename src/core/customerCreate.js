@@ -237,7 +237,6 @@ const FIELDS = [
       'Whose account is this? Send their WhatsApp number.',
       'Kiska account banana hai — unka WhatsApp number bhejiye.',
     ],
-    askFn: (form) => (form.vendor ? 'Vendor ka WhatsApp number bhejiye.' : 'Kiska account banana hai — unka WhatsApp number bhejiye.'),
   },
   {
     key: 'gstNo',
@@ -263,7 +262,6 @@ const FIELDS = [
   {
     key: 'businessType',
     req: true,
-    when: (form) => !form.vendor, // a vendor is not asked (founder, 21 Nov)
     // The category the founder reads on every new account (6 Oct).
     ask: ['Business type? (retailer / wholesaler / workshop / mechanic / fleet)', 'Business type? (retailer / wholesaler / workshop / mechanic / fleet)'],
   },
@@ -325,7 +323,6 @@ const FIELDS = [
   {
     key: 'shopPhoto',
     req: true,
-    when: (form) => !form.vendor,
     type: 'photo',
     ask: [
       'Shop ke saamne ki photo bhejiye — board/banner dikhna chahiye. (GPS camera wali photo ho to location alag se nahi poochenge.)',
@@ -339,7 +336,7 @@ const FIELDS = [
     // The photo before this one may have carried a GPS fix. If it did,
     // the answer is already on the form under lat/lng and asking for a
     // pin is asking for something we are holding.
-    when: (form) => !form.vendor && form.answers.lat === undefined,
+    when: (form) => form.answers.lat === undefined,
     // Typing "28.6139" by hand is how a shop ends up in the sea. WhatsApp's
     // own location share is one tap and exact.
     ask: [
@@ -353,7 +350,7 @@ const FIELDS = [
   {
     key: 'creditLimit',
     req: true,
-    when: (form) => !form.vendor && Boolean(form.byName),
+    when: (form) => Boolean(form.byName),
     ask: ['Credit limit for this customer (Rs)?', 'Is customer ka credit limit kitna rakhein (Rs)?'],
     check: (v) => (Number(String(v).replace(/[^0-9.]/g, '')) > 0 ? null : 'Credit limit Rs mein bhejiye, jaise 50000.'),
     clean: (v) => Math.round(Number(String(v).replace(/[^0-9.]/g, ''))),
@@ -361,7 +358,7 @@ const FIELDS = [
   {
     key: 'collectionDays',
     req: true,
-    when: (form) => !form.vendor && Boolean(form.byName),
+    when: (form) => Boolean(form.byName),
     ask: ['Bill (collection) days — how many days to pay each bill? (1 to 30)', 'Bill (collection) days — har bill kitne din mein pay karna hai? (1 se 30)'],
     check: (v) => {
       const n = Number(String(v).replace(/[^0-9]/g, ''));
@@ -375,7 +372,6 @@ const FIELDS = [
   {
     key: 'dob',
     req: false,
-    when: (form) => !form.vendor,
     ask: ['Owner date of birth? (DD/MM/YYYY — optional, "skip" chalega)', 'Owner ki date of birth? (DD/MM/YYYY — optional, "skip" chalega)'],
     check: (v) => (readDob(v) ? null : 'Date DD/MM/YYYY mein bhejiye, jaise 15/08/1985. Ya "skip".'),
     clean: (v) => readDob(v),
@@ -389,25 +385,6 @@ const FIELDS = [
     ],
     check: (v) => (readBank(v) ? null : 'Account number ya IFSC nahi mila. Account number, IFSC aur bank ka naam bhejiye — ya "skip".'),
     clean: (v) => readBank(v),
-  },
-  // A VENDOR'S BRANDS, THEN EACH BRAND'S DISCOUNT, ONE QUESTION EACH (founder, 21 Nov: "while vendor creation bot ask
-  // about brand and discount question seperatly … and using this brand and discount set as prateek sir aaprove the
-  // vendour creation"). Each brand is checked against the product master as it is written; a near spelling is asked
-  // back, never taken (core/vendorBrand). At the OK the vendor is mapped to each and its discount set.
-  {
-    key: 'vendorBrands',
-    req: true,
-    type: 'brands',
-    when: (form) => Boolean(form.vendor),
-    ask: ['Which brands does this vendor supply? (e.g. HARISONS, BOSCH)', 'Ye vendor kaunse brand supply karta hai? (jaise HARISONS, BOSCH)'],
-  },
-  {
-    key: 'vendorDiscount',
-    req: true,
-    type: 'brandDiscount',
-    when: (form) => Boolean(form.vendor) && Boolean(nextDiscountBrand(form)),
-    ask: ['Discount on this brand (%)?', 'Is brand pe discount kitna hai (%)?'],
-    askFn: (form) => `*${nextDiscountBrand(form)}* pe vendor ka discount kitna hai (%)?`,
   },
   { key: 'remarks', req: false, ask: ['Anything else to add? (optional, "skip" is fine)', 'Aur kuch batana hai? (optional, "skip" chalega)'] },
 ];
@@ -614,12 +591,6 @@ function takeLoosePhotos(chatId) {
   return was && Date.now() - (was.at || 0) < 30 * 60 * 1000 ? was.photos || [] : [];
 }
 
-// The first of the vendor's brands with no discount given yet.
-function nextDiscountBrand(form) {
-  const a = (form && form.answers) || {};
-  return (a.vendorBrands || []).find((b) => !(a.vendorDiscounts && a.vendorDiscounts[b] !== undefined)) || null;
-}
-
 function fieldAt(i) {
   return FIELDS[i] || null;
 }
@@ -769,7 +740,6 @@ function start(chatId, phone, t, opts) {
     phone: filler,
     byName: agent,
     forSomeoneElse,
-    ...(opts && opts.vendor ? { vendor: true } : {}),
     idx: 0,
     answers: {
       // Their own number, unless they are opening it for somebody else —
@@ -785,7 +755,7 @@ function start(chatId, phone, t, opts) {
   // Not an answer to a question — it decides which questions there are.
   if (forSomeoneElse) form.answers.openedFor = 'someone else';
   open.set(chatId, form);
-  store.log('create', chatId + ': ' + (form.vendor ? 'VENDOR' : 'customer') + ' form started by ' + (agent || filler) + (forSomeoneElse ? ' FOR someone else' : ''));
+  store.log('create', chatId + ': customer form started by ' + (agent || filler) + (forSomeoneElse ? ' FOR someone else' : ''));
 
   // The first question is not always FIELDS[0]: "whose account is this"
   // only exists when the form is being filled in for somebody else, and
@@ -793,12 +763,10 @@ function start(chatId, phone, t, opts) {
   // read as the answer to a question nobody saw.
   form.idx = FIELDS.findIndex((f) => !f.when || f.when(form));
   const first = FIELDS[form.idx];
-  const lead = form.vendor
-    ? 'Theek hai — naya vendor bana dete hain. Kuch details chahiye, ek ek karke poochta hoon.'
-    : forSomeoneElse
-      ? 'Theek hai — unka account bana dete hain. Kuch details chahiye, ek ek karke poochta hoon.'
-      : 'Account banane ke liye kuch details chahiye — ek ek karke poochta hoon.';
-  return t(lead + '\n\n' + askFor(first, form), lead + '\n\n' + askFor(first, form));
+  const lead = forSomeoneElse
+    ? 'Theek hai — unka account bana dete hain. Kuch details chahiye, ek ek karke poochta hoon.'
+    : 'Account banane ke liye kuch details chahiye — ek ek karke poochta hoon.';
+  return t(lead + '\n\n' + first.ask[1], lead + '\n\n' + first.ask[1]);
 }
 
 // WHAT EACH FIELD WANTS, for Gemini to read a typed reply against.
@@ -821,8 +789,6 @@ const WANTS = {
   collectionDays: 'How many days the customer has to pay each bill (1 to 30). value: the number only.',
   dob: "The owner's date of birth, optional. value: DD/MM/YYYY.",
   bankDetails: 'Bank account number, IFSC and bank name, optional. value: as written.',
-  vendorBrands: 'The brand names this vendor supplies, one or more. value: the brand names as written, separated by commas.',
-  vendorDiscount: 'The discount percent the vendor gives on the brand being asked about. value: the number only (e.g. 40.32).',
   remarks: 'Anything else they want to add, optional ("nahi", "kuch nahi" is a skip). value: as written.',
 };
 function fieldWants(field, form) {
@@ -893,9 +859,9 @@ async function answer(chatId, m, text, t) {
   let read = null;
   if (said && !hasMedia) {
     read = await require('./replyReader').readFormReply({
-      flow: form.vendor ? `opening a new VENDOR (supplier) account, filled in by ${form.byName || 'our team'}` : form.byName ? `opening a new customer account, filled in by sales agent ${form.byName}` : 'a customer opening their own account',
+      flow: form.byName ? `opening a new customer account, filled in by sales agent ${form.byName}` : 'a customer opening their own account',
       step: fieldWants(field, form),
-      question: askFor(field, form),
+      question: field.ask[1],
       reply: said,
       phone: store.normPhone((m && m.from) || form.phone),
     });
@@ -905,7 +871,7 @@ async function answer(chatId, m, text, t) {
       store.log('create', `${chatId}: "${said.slice(0, 50)}" is not an answer to ${field.key} (Gemini) - passed on, form waits`);
       return null;
     }
-    if (read.intent === 'unclear') return { reply: read.say || askFor(field, form), done: false, form };
+    if (read.intent === 'unclear') return { reply: read.say || field.ask[1], done: false, form };
     // "ZAROORI HAI?" — told kindly whether this detail is needed, then the
     // same question again (founder, 16 Oct).
     if (read.intent === 'help') return { reply: (read.say ? read.say + '\n\n' : '') + askFor(field, form), done: false, form };
@@ -1230,19 +1196,6 @@ async function answer(chatId, m, text, t) {
     }
     return advance(form, t);
   }
-  if (field.type === 'brands') return answerBrands(form, said, t);
-  if (field.type === 'brandDiscount') {
-    const brand = nextDiscountBrand(form);
-    if (!brand) return advance(form, t);
-    const n = Number(String(said).replace(/[^0-9.]/g, ''));
-    if (!/[0-9]/.test(said) || !(n >= 0 && n <= 90)) return { reply: `${brand} pe discount % mein bhejiye, jaise 40.32 (0 se 90).`, done: false, form };
-    form.answers.vendorDiscounts = { ...(form.answers.vendorDiscounts || {}), [brand]: Math.round(n * 100) / 100 };
-    if (nextDiscountBrand(form)) {
-      open.set(form.chatId, form);
-      return { reply: askFor(field, form), done: false, form };
-    }
-    return advance(form, t);
-  }
   if (field.check) {
     const problem = field.check(said);
     if (problem) return { reply: problem, done: false, form };
@@ -1271,33 +1224,6 @@ async function answer(chatId, m, text, t) {
 // could not run a minute after a restart, and at Prateek Sir's OK the portal said the email was another account's —
 // he was told to edit it on the dashboard, Himanshu never heard). The one who filled the form is asked for the
 // customer's own email; with it, the account is made on the OK already given (onEmailFixed, customerBot).
-// THE VENDOR'S BRANDS, each exactly as the product master writes it (core/vendorBrand.matchBrand). A brand that is
-// not there, or only nearly ("HARISON" for HARISONS), is asked about — never changed by the bot.
-async function answerBrands(form, said, t) {
-  const asked = [...new Set(String(said).split(/\s*(?:,|\n|;|\/|&|\+|\band\b|\baur\b)\s*/i).map((x) => x.trim()).filter((x) => x && !/^(brand|brands)$/i.test(x)))].slice(0, 20);
-  if (!asked.length) return { reply: askFor(fieldAt(form.idx), form), done: false, form };
-  let master;
-  try {
-    master = await require('../integrations/dealerPortal').vendorMasterBrands();
-  } catch (e) {
-    store.log('create', `${form.chatId}: brand master could not be read — ${String((e && e.message) || e).slice(0, 80)}`);
-    return { reply: t('The brand list could not be checked just now — please send the brands again in a minute.', 'Brand list abhi check nahi ho payi — ek minute baad brand dobara bhejiye.'), done: false, form };
-  }
-  const vb = require('./vendorBrand');
-  const ok = [];
-  const bad = [];
-  for (const b of asked) {
-    const r = vb.matchBrand(b, master);
-    if (r.brand) ok.push(r.brand);
-    else bad.push(r.near ? `"${b}" naam ka brand nahi mila — kya ${r.near.slice(0, 3).join(' / ')}?` : `"${b}" naam ka koi brand nahi mila.`);
-  }
-  if (bad.length) return { reply: bad.join('\n') + '\n\nSahi naam ke saath saare brand dobara bhejiye.', done: false, form };
-  form.answers.vendorBrands = [...new Set(ok)];
-  form.answers.vendorDiscounts = {};
-  store.log('create', `${form.chatId}: vendor brands ${form.answers.vendorBrands.join(', ')}`);
-  return advance(form, t);
-}
-
 let emailFixed = null;
 function onEmailFixed(fn) {
   emailFixed = fn;
@@ -1485,8 +1411,6 @@ function gstFail(form, why, message, t) {
 const DUP_LABEL = { gstNo: 'GST number', email: 'email', contactPhone: 'number', phone: 'number' };
 
 async function refuseIfTaken(form, field, value, t) {
-  // A vendor may also be a customer: only its login email has to be free.
-  if (form.vendor && field !== 'email') return null;
   const portal = require('../integrations/dealerPortal');
   let r;
   try {
@@ -1723,28 +1647,7 @@ async function fillFromGst(form, gstin, t) {
 // ONE LABELLED LINE PER DETAIL (founder, 24 Oct, Dinesh Pal Singh: the
 // packed "Bina gst · 918000929772 / GST — · retailer" lines read as a mess,
 // and the city was written twice — once in his address, once after it).
-// A NEW VENDOR'S DETAILS: the brands and each one's discount on their own lines (founder, 21 Nov).
-function vendorLines(a) {
-  const d = a.vendorDiscounts || {};
-  const addr = [a.address, a.city, a.state, a.pin].filter(Boolean).join(', ');
-  return [
-    `Firm: ${a.name || '—'}`,
-    a.phone ? `Mobile: +${a.phone}` : null,
-    a.gstNo ? `GSTIN: ${a.gstNo}${a.gstVerified ? ' (verified)' : ''}` : a.gstVerified === false ? 'GSTIN: NONE — vendor without GST' : null,
-    a.contactPerson ? `Contact: ${a.contactPerson}${a.contactPhone && a.contactPhone !== a.phone ? ' · +' + a.contactPhone : ''}` : null,
-    a.panNo ? `PAN: ${a.panNo}` : null,
-    a.email ? `Email: ${a.email}` : null,
-    addr ? `Address: ${addr}` : null,
-    a.bankDetails ? `Bank: ${typeof a.bankDetails === 'object' ? [a.bankDetails.account, a.bankDetails.ifsc, a.bankDetails.bank].filter(Boolean).join(' · ') : a.bankDetails}` : null,
-    '',
-    '*Brands and discount:*',
-    ...(a.vendorBrands || []).map((b) => `• ${b} — ${d[b] !== undefined ? d[b] + '%' : '—'}`),
-    a.remarks && String(a.remarks).trim().toLowerCase() !== 'skip' ? '\nRemarks: ' + a.remarks : null,
-  ].filter((l) => l !== null);
-}
-
 function summaryText(form, t) {
-  if (form.vendor) return '📋 *Naye vendor ki details*\n\n' + vendorLines(form.answers).join('\n') + '\n\n' + t('Send it for approval? (yes / no)', 'Approval ke liye bhej dun? (haan / nahi)');
   const a = form.answers;
   const money = (v) => 'Rs.' + Number(v || 0).toLocaleString('en-IN');
   const phone = (v) => {
@@ -1891,7 +1794,6 @@ function takeStampedGps(form, look) {
 // A field's question — with what the GST register said, when the agent is
 // going through those details again ("same" keeps it).
 function askFor(field, form) {
-  if (field.askFn) return field.askFn(form);
   const was = form && form.gstFound && form.gstFound[field.key];
   return field.ask[1] + (was !== undefined ? `\n(GST pe: ${was} — sahi hai to "same" likhiye)` : '');
 }
@@ -1919,8 +1821,7 @@ function advance(form, t) {
     return { reply: summaryText(form, t), done: false, form };
   }
   // Every field is in. The commercial terms join it here, from config.
-  if (form.vendor) Object.assign(form.answers, { kind: 'vendor' });
-  else Object.assign(form.answers, commercialDefaults(form), { kind: 'customer' });
+  Object.assign(form.answers, commercialDefaults(form), { kind: 'customer' });
   form.answers.requestId = 'WA-' + Date.now().toString(36).toUpperCase();
   // The shop photo, kept for good under the request's id (core/shopPhotos).
   if (form._photo) require('./shopPhotos').save(form.answers.requestId, form._photo, form.answers.shopPhoto && form.answers.shopPhoto.mime);
@@ -1999,20 +1900,6 @@ function resumeWithoutGst(req, t) {
 function summary(form, t) {
   const a = form.answers;
   if (a.kind === 'gst-review') return reviewSummary(form, t);
-  if (a.kind === 'vendor') {
-    return [
-      `*New vendor* — ${a.requestId}`,
-      `Bheja: ${form.byName || a.createdByName || '+' + form.phone}`,
-      '',
-      ...vendorLines(a),
-      '',
-      'OK pe vendor banega, har brand se map hoga aur upar wala discount lagega.',
-      t(`Reply *OK ${a.requestId}* to create, or *NO ${a.requestId}* to reject.`, `*OK ${a.requestId}* bhejiye banane ke liye, ya *NO ${a.requestId}* reject karne ke liye.`),
-      editedText(form),
-    ]
-      .filter((l) => l !== null)
-      .join('\n');
-  }
   const line = (label, v) => (v === undefined || v === null || v === '' ? null : `${label}: ${v}`);
   // NO GST, SAID FIRST (founder, 8 Oct): the approver sees before anything else
   // that this firm has no (verified) GST and wants an account without it.
@@ -2106,7 +1993,7 @@ function readBareDecision(text) {
 // A customer approver is an approver too: their "OK WA-…" is read as one.
 function isApprover(phone) {
   const p = store.normPhone(phone);
-  return Boolean(config.creation.approvers[p] || (config.creation.vendorApprovers || {})[p] || accountApprovers().includes(p) || agentApproverNumbers().includes(p));
+  return Boolean(config.creation.approvers[p] || accountApprovers().includes(p) || agentApproverNumbers().includes(p));
 }
 // WHO APPROVES A NEW CUSTOMER (founder, 5 Oct): one an AGENT opened (the form
 // carries his name, byName) -> ACCOUNT_APPROVER_NUMBERS, Arun Sir; one the
@@ -2153,8 +2040,6 @@ function accountApprovers(form) {
 // The route of one account request: who approves it and who is told of the decision.
 function accountRoute(form) {
   const f = form || {};
-  // A vendor: Prateek Sir (config.creation.vendorApprovers), whoever opened it.
-  if (f.vendor || (f.answers && f.answers.kind === 'vendor')) return { approvers: config.creation.vendorApprovers || {}, notify: {} };
   return require('./approvalRoutes').route('customer_creation', f.byName ? { sub: 'agent', agent: f.phone || f.chatId } : { sub: 'customer' });
 }
 function isAccountApprover(phone, form) {

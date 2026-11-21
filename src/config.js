@@ -609,8 +609,6 @@ const config = {
     // their decision goes to discountSetupNotify (Prateek Sir), who then
     // approves or rejects the rule on the Dealer Portal as Super Admin.
     discountApprovers: nameMap(process.env.DISCOUNT_APPROVER_NUMBERS || '919773900582:Arun Sir'),
-    // A NEW VENDOR from chat is approved by these (founder, 21 Nov: "as prateek sir aaprove the vendour creation").
-    vendorApprovers: nameMap(process.env.VENDOR_APPROVER_NUMBERS || '919999492550:Prateek Sir'),
     // ONE AGENT'S APPROVALS TO SOMEONE ELSE (founder, 14 Nov: "make himanshu sale agent all approval(customer
     // creation , discount approval ) goes to prateek sir" -> only Himanshu's requests). The new accounts and the
     // discounts (and collection days) an agent asks for go to these approvers instead of Arun Sir; everyone else's

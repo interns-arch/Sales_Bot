@@ -23,12 +23,15 @@ const PROMPT = `This is a SIGNED DELIVERY BILL (GST invoice) of Cartrend Auto Pa
 Find every line the customer or the delivery person MARKED AS RETURNED by hand: the word "return" / "returned" / "RTN" / "R/T" /
 "wapas" / "vapas" written next to a line, a line circled or ticked with "return" beside it, an arrow from "return" to a line,
 or "return" written over a line. A plain signature, a stamp, "received", "OK", a date, a tick alone or a circle alone are NOT returns.
-If "return" is written for the whole bill (not one line), every line is returned.
+A mark belongs to the line it is beside, circles, underlines or points to — only that line. Look at which printed row the
+circle, arrow or line touches: a "return" in the margin with a circle round one part number is that ONE line, not the bill.
+wholeBill is true ONLY when the writing clearly says the whole bill goes back ("full return", "all return", "sab return",
+"pura return", the whole bill crossed out with "return"); a single "return" mark is never the whole bill.
 
 Reply with JSON only:
 {"marked": true|false,
  "wholeBill": true|false,
- "lines": [{"sr": <line number on the bill or null>, "partNo": "<the part / UPC code printed on that line, exactly>", "name": "<its particulars, short>", "qty": <the quantity printed on that line, or the returned quantity if one is written>, "written": "<what is written by hand, as it reads>"}],
+ "lines": [{"sr": <line number on the bill or null>, "partNo": "<the part / UPC code printed on that line, exactly>", "name": "<its particulars, short>", "qty": <the quantity printed on that line, or the returned quantity if one is written>, "written": "<what is written by hand, as it reads>", "where": "<how the mark points to this line: circled part number / arrow / beside the row>"}],
  "invoiceNo": "<the invoice number printed on the bill, or null>",
  "customer": "<the customer name printed on the bill, or null>"}
 Only lines that are really marked. Copy part numbers exactly as printed. If unsure whether it says return, leave the line out.`;

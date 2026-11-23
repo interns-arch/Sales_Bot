@@ -164,7 +164,7 @@ function mountGate(app) {
 // Customers created, orders placed, discounts and payments: who asked, who
 // approved, where each stands. The page is public/dashboard.html; its data
 // needs DASHBOARD_KEY (?key= or the x-dashboard-key header).
-function mountDashboard(app) {
+function mountDashboard(app, bots = {}) {
   app.get('/', (req, res) => res.redirect('/dashboard'));
   // The React dashboard; the old page stays at /dashboard/classic.
   app.get('/dashboard', (req, res) => res.sendFile(hasApp() ? APP_INDEX : path.join(__dirname, 'public', 'dashboard.html')));
@@ -334,6 +334,161 @@ function mountDashboard(app) {
     res.json({ ok: true, ...withCounts(salesAgents().list()) });
   });
 
+  // ---- CUSTOMER GROUPS (founder, 19 Nov): who joins a new customer's group, and people added to or removed from
+  // any group the group number is in (core/groupMembers).
+  const gm = () => require('../core/groupMembers');
+  app.get('/api/customer-groups/defaults', guard, (req, res) => res.json({ defaults: gm().defaults(), agents: salesAgents().list().filter((a) => a.salesTeam).map((a) => ({ phone: a.phone, name: a.name || a.username || a.phone })) }));
+  app.put('/api/customer-groups/defaults', guard, express.json({ limit: '16kb' }), (req, res) => {
+    const out = gm().saveDefaults(req.body || {}, { by: 'dashboard' });
+    if (out.error) return res.status(400).json(out);
+    res.json(out);
+  });
+  app.get('/api/customer-groups', guard, async (req, res) => {
+    try {
+      const q = String(req.query.q || '').trim().toLowerCase();
+      const all = await gm().list({ fresh: req.query.fresh === '1' });
+      const hit = q ? all.filter((g) => [g.name, g.customer, g.id].join(' ').toLowerCase().includes(q)) : all;
+      res.json({ total: all.length, groups: hit.slice(0, 100) });
+    } catch (e) {
+      res.status(502).json({ error: 'The group list could not be read: ' + String(e.message || e).slice(0, 120) });
+    }
+  });
+  app.get('/api/customer-groups/:id/members', guard, async (req, res) => {
+    try {
+      res.json(await gm().members(req.params.id));
+    } catch (e) {
+      res.status(502).json({ error: 'The group could not be read: ' + String(e.message || e).slice(0, 120) });
+    }
+  });
+  app.post('/api/customer-groups/:id/members', guard, express.json({ limit: '4kb' }), async (req, res) => {
+    const out = await gm().add(req.params.id, (req.body || {}).phone, { by: 'dashboard' });
+    if (out.error) return res.status(400).json(out);
+    res.json(await gm().members(req.params.id).catch(() => out));
+  });
+  app.delete('/api/customer-groups/:id/members/:phone', guard, async (req, res) => {
+    const out = await gm().remove(req.params.id, req.params.phone, { by: 'dashboard' });
+    if (out.error) return res.status(400).json(out);
+    res.json(await gm().members(req.params.id).catch(() => out));
+  });
+
+  // ---- APPROVAL ROUTING (founder, 17 Nov): which category of approval goes to whom, who is only told of the
+  // decision, and new categories / sub-categories (core/approvalRoutes).
+  const routes = () => require('../core/approvalRoutes');
+  const routesOut = () => ({ categories: routes().all(), reports: require('../core/reportRecipients').all(), agents: salesAgents().list().filter((a) => a.salesTeam).map((a) => ({ phone: a.phone, name: a.name || a.username || a.phone })) });
+  // Super Admin only (founder, 17 Nov: "make this feature only access by super admin").
+  app.get('/api/approval-routes', guard, requireSuper, (req, res) => res.json(routesOut()));
+  app.put('/api/approval-routes', guard, requireSuper, express.json({ limit: '64kb' }), (req, res) => {
+    // Who gets each report (core/reportRecipients), saved with the categories (founder, 19 Nov).
+    if (req.body && req.body.reports) {
+      const r = require('../core/reportRecipients').save(req.body.reports, { by: 'dashboard' });
+      if (r.error) return res.status(400).json(r);
+    }
+    const out = req.body && req.body.categories ? routes().save(req.body || {}, { by: 'dashboard' }) : { ok: true };
+    if (out.error) return res.status(400).json(out);
+    res.json({ ok: true, ...routesOut() });
+  });
+  // BULK DISCOUNT: a part's discount for every customer (core/bulkRules; founder, 19 Nov) — Super Admin only.
+  app.get('/api/bulk-discount/parts', guard, requireSuper, async (req, res) => {
+    try {
+      res.json({ parts: await require('../core/bulkRules').parts(req.query.q) });
+    } catch (e) {
+      res.status(500).json({ error: 'not read: ' + String((e && e.message) || e).slice(0, 120) });
+    }
+  });
+  app.get('/api/bulk-discount/rules', guard, requireSuper, async (req, res) => {
+    try {
+      res.json(await require('../core/bulkRules').rulesFor(req.query.part));
+    } catch (e) {
+      res.status(500).json({ error: 'not read: ' + String((e && e.message) || e).slice(0, 120) });
+    }
+  });
+  app.get('/api/bulk-discount', guard, requireSuper, async (req, res) => {
+    try {
+      res.json({ rules: await require('../core/bulkRules').list() });
+    } catch (e) {
+      res.status(500).json({ error: 'not read: ' + String((e && e.message) || e).slice(0, 120) });
+    }
+  });
+  app.post('/api/bulk-discount', guard, requireSuper, express.json({ limit: '8kb' }), async (req, res) => {
+    const out = await require('../core/bulkRules').save(req.body || {}, { by: 'dashboard' }).catch((e) => ({ ok: false, why: String((e && e.message) || e).slice(0, 160) }));
+    if (!out.ok) return res.status(400).json(out);
+    // To the Universal discount approvers on WhatsApp (Approval categories); their OK puts it on the portal.
+    const sent = bots.customer && bots.customer.bulkRuleToApprovers ? await bots.customer.bulkRuleToApprovers(out.rule).catch((e) => ({ ok: false, why: String((e && e.message) || e).slice(0, 120) })) : { ok: false, why: 'the bot is not running here' };
+    res.json({ ...out, sent });
+  });
+  // BEAT ROUTES SET ON THE DASHBOARD (core/beatStore; founder, 19 Nov) — Super Admin only.
+  app.get('/api/beats', guard, requireSuper, (req, res) => {
+    const br = require('../core/beatRoute');
+    const bs = require('../core/beatStore');
+    const team = salesAgents().list().filter((a) => a.salesTeam).map((a) => ({ phone: a.phone, name: a.name || a.username || a.phone, login: a.username || null }));
+    const agentPhone = String(req.query.agent || '').replace(/\D/g, '');
+    let beat = null;
+    if (agentPhone) {
+      const a = team.find((x) => String(x.phone).replace(/\D/g, '').slice(-10) === agentPhone.slice(-10)) || { name: '' };
+      const b = br.beatOf(agentPhone.length === 10 ? '91' + agentPhone : agentPhone);
+      beat = b ? { source: b.source || null, importedAt: b.importedAt || null, fromDashboard: Boolean(bs.agents()['91' + agentPhone.slice(-10)]), customers: bs.match(b.customers || [], a) } : { customers: [] };
+    }
+    res.json({ agents: team, time: bs.timeOf(), beat });
+  });
+  app.get('/api/beats/template', guard, requireSuper, (req, res) => {
+    res.set('Content-Type', 'text/csv; charset=utf-8');
+    res.set('Content-Disposition', 'attachment; filename="Beat route template.csv"');
+    res.send('\uFEFF' + require('../core/beatStore').TEMPLATE);
+  });
+  app.post('/api/beats/parse', guard, requireSuper, express.json({ limit: '8mb' }), (req, res) => {
+    const b = req.body || {};
+    try {
+      const buf = Buffer.from(String(b.file || ''), 'base64');
+      if (!buf.length) return res.status(400).json({ error: 'No file.' });
+      const rows = require('../core/beatStore').parseFile(buf, String(b.filename || ''));
+      if (!rows.length) return res.status(400).json({ error: 'No customer rows found — the file needs the columns Customer Name, Phone Number, Agent Name, Days, Full Address.' });
+      const a = salesAgents().list().find((x) => String(x.phone).replace(/\D/g, '').slice(-10) === String(b.agent || '').replace(/\D/g, '').slice(-10)) || { name: '' };
+      res.json({ rows: require('../core/beatStore').match(rows, { name: a.name || a.username || '' }) });
+    } catch (e) {
+      res.status(400).json({ error: 'The file could not be read: ' + String((e && e.message) || e).slice(0, 120) });
+    }
+  });
+  app.get('/api/beats/customers', guard, requireSuper, (req, res) => res.json({ customers: require('../core/agentChange').customers(req.query.q) }));
+  app.put('/api/beats', guard, requireSuper, express.json({ limit: '2mb' }), (req, res) => {
+    const b = req.body || {};
+    const out = require('../core/beatStore').save(b.agent, b.rows, { by: 'dashboard', source: String(b.source || 'dashboard').slice(0, 80) });
+    if (out.error) return res.status(400).json(out);
+    res.json(out);
+  });
+  app.delete('/api/beats', guard, requireSuper, (req, res) => res.json(require('../core/beatStore').remove(req.query.agent, { by: 'dashboard' })));
+  app.put('/api/beats/time', guard, requireSuper, express.json({ limit: '1kb' }), (req, res) => {
+    const out = require('../core/beatStore').setTime(req.body && req.body.time, { by: 'dashboard' });
+    if (out.error) return res.status(400).json(out);
+    res.json(out);
+  });
+  // A CUSTOMER'S AGENT CHANGE, ASKED OF THE SUPER ADMIN WITH A REASON (core/agentChange; founder, 19 Nov).
+  app.get('/api/agent-change', guard, requireSuper, async (req, res) => {
+    try {
+      res.json({ requests: await require('../core/agentChange').list(), agents: require('../core/agentChange').agents() });
+    } catch (e) {
+      res.status(500).json({ error: 'not read: ' + String((e && e.message) || e).slice(0, 120) });
+    }
+  });
+  app.get('/api/agent-change/customers', guard, requireSuper, (req, res) => res.json({ customers: require('../core/agentChange').customers(req.query.q) }));
+  app.post('/api/agent-change', guard, requireSuper, express.json({ limit: '4kb' }), async (req, res) => {
+    const b = req.body || {};
+    const out = await require('../core/agentChange').send({ accountId: b.accountId, agentPhone: b.agentPhone, reason: b.reason, by: 'dashboard' }).catch((e) => ({ ok: false, why: String((e && e.message) || e).slice(0, 120) }));
+    res.status(out.ok ? 200 : 400).json(out);
+  });
+  // WHO GETS EACH REPORT, AND WHEN (core/reportRecipients) — on the Agent / customer report tab (founder, 19 Nov).
+  const reportsOut = () => ({ reports: require('../core/reportRecipients').all(), agents: salesAgents().list().filter((a) => a.salesTeam).map((a) => ({ phone: a.phone, name: a.name || a.username || a.phone })) });
+  app.get('/api/report-recipients', guard, requireSuper, (req, res) => res.json(reportsOut()));
+  app.put('/api/report-recipients', guard, requireSuper, express.json({ limit: '16kb' }), (req, res) => {
+    const r = require('../core/reportRecipients').save((req.body && req.body.reports) || {}, { by: 'dashboard' });
+    if (r.error) return res.status(400).json(r);
+    res.json({ ok: true, ...reportsOut() });
+  });
+  app.delete('/api/approval-routes', guard, requireSuper, (req, res) => {
+    routes().reset({ by: 'dashboard' });
+    require('../core/reportRecipients').reset({ by: 'dashboard' });
+    res.json({ ok: true, ...routesOut() });
+  });
+
   // ---- DOWNLOADS from the dashboard (founder, 13 Oct): a new customer's
   // shop photo, and the SO PDF of a punched order.
   app.get('/api/dashboard/shop-photo/:id', guard, (req, res) => {
@@ -415,6 +570,38 @@ function caller(req) {
 // ANOTHER APP MESSAGES A CUSTOMER THROUGH US — mounted on the console and on
 // the public dashboard port (3011), so the other app has one fixed address.
 function mountNotify(app, bots) {
+  // THE DEALER PORTAL TELLS THE BOT AN ORDER'S STATUS (founder, 20 Nov: "i want to create a api for bot which is used
+  // in dealer portal they call that api and order status", "also for pod"). Instead of the bot asking every 15 minutes,
+  // the portal calls this when an order is invoiced, dispatched, delivered, its signed bill (POD) is uploaded, or it is
+  // cancelled or returned. The bot answers at once and sends what it sends today (core/orderUpdates.onPortalEvent),
+  // each message once; the 15-minute read stays as the backup. Before the gate, with its own key.
+  //   POST /api/portal/order-status  { "order_id": 4178, "status": "dispatched", "buyer_id": 1234, ... }  (or { "events": [ … ] })
+  //   -> 200 { ok: true, results: [{ order_id, accepted, order: "bot"|"portal", why? }] } | 400 / 401 / 429 / 503 { ok: false, error }
+  app.post('/api/portal/order-status', express.json({ limit: '64kb' }), (req, res) => {
+    const key = (config.portalStatus || {}).apiKey;
+    if (!key) return res.status(503).json({ ok: false, error: 'the order status API is not switched on here' });
+    if (tooMany(req)) return res.status(429).json({ ok: false, error: 'too many wrong keys — wait 15 minutes' });
+    if (!sameSecret(req.get('x-api-key') || '', key)) {
+      missed(req);
+      return res.status(401).json({ ok: false, error: 'wrong or missing x-api-key' });
+    }
+    const body = req.body || {};
+    const events = Array.isArray(body.events) ? body.events : Array.isArray(body) ? body : [body];
+    if (!events.length || events.length > 100) return res.status(400).json({ ok: false, error: 'send one event, or "events" with 1 to 100' });
+    const ou = require('../core/orderUpdates');
+    const checked = events.map((e) => ou.checkPortalEvent(e));
+    const bad = checked.find((c) => c.error);
+    if (bad && events.length === 1) return res.status(400).json({ ok: false, error: bad.error });
+    store.log('order-status-api', `${events.length} event(s) — ${caller(req)}: ` + checked.map((c) => (c.error ? 'bad (' + c.error + ')' : `${c.ev.order_id} ${c.ev.status}`)).join(', ').slice(0, 300));
+    const results = checked.map((c, i) => (c.error ? { order_id: (events[i] || {}).order_id || null, accepted: false, why: c.error } : { order_id: c.ev.order_id, accepted: true, order: ou.whoseOrder(c.ev) }));
+    res.json({ ok: true, results });
+    // After the answer: the portal never waits for WhatsApp.
+    const bot = bots && bots.customer;
+    (async () => {
+      for (const c of checked) if (!c.error) await ou.onPortalEvent(bot, c.ev).catch((e) => store.log('order-status-api', `order ${c.ev.order_id}: failed — ` + String((e && e.message) || e).slice(0, 150)));
+    })();
+  });
+
   // (founder, 10 Oct): it sends
   // the customer's number, the bot sends them the approved template. Before
   // the gate, with its own key (NOTIFY_API_KEY, header x-api-key).
@@ -495,7 +682,7 @@ function startDashboard(bots) {
   app.use(require('../core/apiStats').middleware());
   // The other app's customer message (mountNotify): its own key, its own body.
   if (bots) mountNotify(app, bots);
-  mountDashboard(app);
+  mountDashboard(app, bots || {});
   app.use((req, res) => res.sendStatus(404));
   return app.listen(config.dashboardPort, () => {
     store.log('boot', `dashboard (only) on port ${config.dashboardPort}${config.dashboardKey ? '' : ' — DASHBOARD_KEY is not set, it will show nothing'}`);
@@ -564,7 +751,7 @@ function start(bots) {
     for (const t of cloudTransports()) t.handleWebhook(req.body).catch(() => {});
   });
 
-  mountDashboard(app);
+  mountDashboard(app, bots);
 
   app.get('/api/status', (req, res) => {
     const out = {};
@@ -791,8 +978,14 @@ function start(bots) {
     try {
       const requestId = String((req.body && req.body.requestId) || '').toUpperCase();
       const by = store.normPhone((req.body && req.body.by) || '');
-      if (!/^(WA|DSC)-/.test(requestId) || !by) return res.status(400).json({ error: 'requestId (WA-… or DSC-…) and by (the approver who said OK) are required' });
+      if (!/^(WA|DSC|ORD)-/.test(requestId) || !by) return res.status(400).json({ error: 'requestId (WA-…, DSC-… or ORD-…) and by (the approver who said OK) are required' });
       if (req.body && req.body.answers && typeof req.body.answers === 'object') require('../core/customerCreate').amend(requestId, req.body.answers);
+      // AN APPROVAL A RESTART CUT AFTER THE ACCOUNT WAS MADE (18 Nov, WA-MWLXOI6J): put back from the approval log with
+      // what was already done ({ restore: { username, customerTold, tezTold } }), then the rest is run.
+      if (req.body && req.body.restore && /^WA-/.test(requestId) && !require('../core/customerCreate').parked(requestId)) {
+        const back = require('../core/customerCreate').restoreFromLog(requestId, req.body.restore);
+        if (!back) return res.status(404).json({ error: 'not in the approval log, or no username given' });
+      }
       const bot = bots.customer;
       const chatId = by + '@cloud';
       const said = [];
@@ -804,7 +997,9 @@ function start(bots) {
       };
       // A discount approved whose portal write failed (16 Oct, DSC-IWO6): the
       // same OK, run again.
-      if (/^DSC-/.test(requestId)) await bot.decideDiscount({ chatId, from: by, body: 'OK ' + requestId }, { requestId, yes: true }, reply, require('../core/lang').for(chatId));
+      // An order's loss-billing OK the approver gave that never reached it (18 Nov, ORD-1951-ADV: taken by an open form).
+      if (/^ORD-/.test(requestId)) await bot.decideOrder({ chatId, from: by, body: 'OK ' + requestId }, { requestId, yes: true }, reply, require('../core/lang').for(chatId));
+      else if (/^DSC-/.test(requestId)) await bot.decideDiscount({ chatId, from: by, body: 'OK ' + requestId }, { requestId, yes: true }, reply, require('../core/lang').for(chatId));
       else await bot.decideNewCustomer({ chatId, from: by, body: 'OK ' + requestId }, { requestId, yes: true }, reply, require('../core/lang').for(chatId));
       res.json({ ok: true, said });
     } catch (e) {
@@ -1113,4 +1308,4 @@ function start(bots) {
   return app;
 }
 
-module.exports = { start, _startDashboard: startDashboard };
+module.exports = { start, _startDashboard: startDashboard, _mountNotify: mountNotify };

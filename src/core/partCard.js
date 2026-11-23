@@ -159,7 +159,7 @@ function row(line, i, t, o = {}) {
   const disc = !m.priced && o.unpriced === '—' ? null : discountText(m, t, { ...o, short: true }) + (m.priced ? pc : '');
   const price = [`MRP ${m.mrp ? rupees(m.mrp) + pc : '—'}`, ...(disc ? [disc] : []), ...(!qtyUnknown && qty > 1 && each ? [`Total ${rupees(each * qty)}`] : [])].join(' · ');
   const where = stockLine(line, t, o);
-  const rows = [`*${i}. ${line.partNo || line.item}*${qtyUnknown ? '' : ' × ' + qty}`, ...(name ? [`   ${name}`] : []), `   ${price}`, `   ${where.stock}`];
+  const rows = [`${line._new ? '🆕 ' : ''}*${i}. ${line.partNo || line.item}*${qtyUnknown ? '' : ' × ' + qty}`, ...(name ? [`   ${name}`] : []), `   ${price}`, `   ${where.stock}`];
   if (where.other) rows.push(`   📍 ${t('Other branch', 'Dusri branch')}: ${where.other}`);
   const pcs = require('./packs').pcsOf(line.partNo || line.item);
   if (pcs) rows.push(`   📦 1 box = ${pcs} pcs`);
@@ -202,4 +202,13 @@ function shortLine(line, t, qty) {
   return [`• *${line.partNo || line.item}*${qty > 1 ? ' × ' + qty : ''}`, name, each ? rupees(each) + (qty > 1 ? '/pc' : '') : null].filter(Boolean).join(' — ');
 }
 
-module.exports = { sections, shortLine, vendorCode, placeName, render, row, nameOf, BLOCKS_UP_TO };
+// THE HELD LIST, WELL FORMATTED (founder, 19 Nov, M/S Car Place: "always in well formated and new part which added
+// always show on top"; live: 23 parts as run-on one-liners, names cut mid-word, the part just asked for at the bottom).
+// Each part a card row — number, name, MRP / rate, stock — with a blank line between; numbered from `start`.
+// `qtyOf(line)`: how many this list is about. A line with `_new` is marked 🆕.
+function heldRows(lines, t, qtyOf = (l) => Math.max(1, Number(l.qty) || 1), o = {}) {
+  let n = o.start || 0;
+  return (lines || []).filter(Boolean).map((l) => row({ ...l, qty: qtyOf(l) }, ++n, t, { unpriced: '—', ...o })).join('\n\n');
+}
+
+module.exports = { heldRows, sections, shortLine, vendorCode, placeName, render, row, nameOf, BLOCKS_UP_TO };

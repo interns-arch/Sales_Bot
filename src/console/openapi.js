@@ -23,6 +23,7 @@ const AUTH = {
   console: [{ consoleCookie: [] }, { dashboardKey: [] }],
   super: [{ superAdminKey: [] }, { consoleCookie: [] }],
   notify: [{ notifyKey: [] }],
+  portalStatus: [{ portalStatusKey: [] }],
   kb: [{ kbToken: [] }],
   none: [],
 };
@@ -83,6 +84,7 @@ const doc = {
       dashboardKey: { type: 'apiKey', in: 'header', name: 'x-dashboard-key', description: 'The admin password (DASHBOARD_KEY) or the Super Admin key.' },
       superAdminKey: { type: 'apiKey', in: 'header', name: 'x-dashboard-key', description: 'The Super Admin key (SUPER_ADMIN_KEY); or the cf_super cookie it leaves.' },
       notifyKey: { type: 'apiKey', in: 'header', name: 'x-api-key', description: 'NOTIFY_API_KEY — for other apps.' },
+      portalStatusKey: { type: 'apiKey', in: 'header', name: 'x-api-key', description: 'PORTAL_STATUS_API_KEY — for the Dealer Portal.' },
       kbToken: { type: 'http', scheme: 'bearer', description: 'KNOWLEDGE_API_TOKEN. With no token set, these routes are closed.' },
     },
     schemas: {
@@ -183,6 +185,31 @@ add('/api/agents', 'post', op('Add or change a sales agent', {
 }));
 add('/api/agents/{phone}', 'delete', op('Remove a sales agent', { tag: 'Sales agents', params: [path('phone', 'their number')], description: 'The bot treats the number as a customer from then on.', errors: [401, 404] }));
 add('/api/agents/sync-portal', 'post', op("Take each sales agent's mobile from the Dealer Portal", { tag: 'Sales agents', ok: anyObj('{ checked, changed[], skipped[], agents[] }'), description: "Each agent with a portal login gets the mobile the portal's user record has; the old number stops being an agent. Runs only when called.", errors: [401, 500, 502] }));
+add('/api/bulk-discount/parts', 'get', op('Parts on the Dealer Portal, for a bulk discount', { tag: 'Discounts', params: [query('q', 'part number or name', str('text'))], errors: [401, 403] }));
+add('/api/bulk-discount/rules', 'get', op("A part's discount rules: the all-customer ones, and the customer ones", { tag: 'Discounts', params: [query('part', 'part number', str('text'))], ok: anyObj('{ all: [rule], customers: [rule] }'), errors: [401, 403] }));
+add('/api/bulk-discount', 'get', op('All-customer rules made from the dashboard, with their status on the portal', { tag: 'Discounts', errors: [401, 403] }));
+add('/api/bulk-discount', 'post', op("A part's discount for every customer (the portal's rule with no customer); the part's existing all-customer rule is changed instead of a second one", { tag: 'Discounts', body: anyObj('{ partNo, partName, value, minQty, maxQty, minAmount, maxAmount, validFrom: YYYY-MM-DD, validTo: YYYY-MM-DD, priority, ruleName, active, replaceRuleId }'), errors: [400, 401, 403], description: 'Super Admin only. The portal holds it for its Super Admin.' }));
+add('/api/beats', 'get', op("A sales agent's beat route, each customer matched to its Dealer Portal account", { tag: 'Sales agents', params: [query('agent', "the agent's number", str('phone'))], ok: anyObj('{ agents[], time: "HH:MM", beat: { source, importedAt, fromDashboard, customers: [{ name, phones, day, address, accountId, portalName, mappedAgent, match, warn, otherAgent }] } }'), errors: [401, 403], description: 'Super Admin only.' }));
+add('/api/beats/template', 'get', op('The empty beat route template (CSV)', { tag: 'Sales agents', okType: 'text/csv', ok: str('Customer Name,Phone Number,Agent Name,Days,Full Address'), errors: [401, 403] }));
+add('/api/beats/parse', 'post', op('Read an uploaded beat file (CSV or Excel) and match each customer to the portal', { tag: 'Sales agents', body: anyObj('{ agent, filename, file: base64 }'), ok: anyObj('{ rows: [...] }'), errors: [400, 401, 403] }));
+add('/api/beats/customers', 'get', op('Customers to add to a beat, from the portal list', { tag: 'Sales agents', params: [query('q', 'name, number or account id', str('text'))], errors: [401, 403] }));
+add('/api/beats', 'put', op("Save an agent's beat route", { tag: 'Sales agents', body: anyObj('{ agent, source, rows: [{ name, phones, day, address, accountId }] }'), errors: [400, 401, 403] }));
+add('/api/beats', 'delete', op("Remove an agent's dashboard beat (the built-in one, if any, is used)", { tag: 'Sales agents', params: [query('agent', "the agent's number", str('phone'))], errors: [401, 403] }));
+add('/api/beats/time', 'put', op('When the beat route goes each morning', { tag: 'Sales agents', body: anyObj('{ time: "HH:MM" }'), errors: [400, 401, 403] }));
+add('/api/agent-change', 'get', op("A customer's agent change requests sent to the Super Admin, with their status", { tag: 'Sales agents', ok: anyObj('{ requests: [{ id, accountId, customer, from, agent, login, reason, by, at, status: sent|waiting|approved|rejected|failed, decidedAt, note }], agents: [{ phone, name, login }] }'), errors: [401, 403], description: 'Super Admin only.' }));
+add('/api/agent-change/customers', 'get', op('Customers to choose for an agent change', { tag: 'Sales agents', params: [query('q', 'name, number or account id', str('text'))], ok: anyObj('{ customers: [{ id, name, phone, city, agent }] }'), errors: [401, 403] }));
+add('/api/agent-change', 'post', op("Ask the Super Admin to change a customer's agent (the portal's data change request)", { tag: 'Sales agents', body: anyObj('{ accountId, agentPhone, reason }'), errors: [400, 401, 403], description: 'Super Admin only. The reason is required.' }));
+add('/api/report-recipients', 'get', op('Who gets each report on WhatsApp, and when', { tag: 'Approvals', ok: anyObj('{ reports: { daySales | weeklyDemand: { name, days, time, to: { phone: name }, fromServer } }, agents[] }'), errors: [401, 403], description: 'Super Admin only.' }));
+add('/api/report-recipients', 'put', op('Save who gets each report and when', { tag: 'Approvals', body: anyObj('{ reports: { daySales | weeklyDemand: { to: { phone: name }, time: "HH:MM" } } }'), errors: [400, 401, 403], description: 'Super Admin only. A report with nobody is not sent.' }));
+add('/api/customer-groups/defaults', 'get', op("Who joins every new customer's group", { tag: 'Customer groups', ok: anyObj('{ defaults: { members: { phone: name }, addAgent, fromEnv }, agents[] }'), errors: [401] }));
+add('/api/customer-groups/defaults', 'put', op("Set who joins every new customer's group", { tag: 'Customer groups', body: anyObj('{ members: { phone: name } | [{ phone, name }], addAgent: boolean }'), description: 'The customer and their contact numbers always join. A number that is never put in a group is left out.', errors: [400, 401] }));
+add('/api/customer-groups', 'get', op('Groups the group number is in', { tag: 'Customer groups', params: [query('q', 'name, customer or id to search'), query('fresh', '1 to read again now')], ok: anyObj('{ total, groups: [{ id, name, members, botRank, customer }] }'), errors: [401, 502] }));
+add('/api/customer-groups/{id}/members', 'get', op("A group's members", { tag: 'Customer groups', params: [path('id', 'the group id (digits)')], ok: anyObj('{ id, name, botAdmin, members: [{ phone, name, rank, self }] }'), errors: [401, 502] }));
+add('/api/customer-groups/{id}/members', 'post', op('Add someone to a group', { tag: 'Customer groups', params: [path('id', 'the group id (digits)')], body: anyObj('{ phone }'), description: 'Only where the group number is an admin.', errors: [400, 401] }));
+add('/api/customer-groups/{id}/members/{phone}', 'delete', op('Remove someone from a group', { tag: 'Customer groups', params: [path('id', 'the group id (digits)'), path('phone', 'their number')], description: 'Only where the group number is an admin; the group number itself is never removed.', errors: [400, 401] }));
+add('/api/approval-routes', 'get', op('Approval routing: every category and sub-category, its approvers and who is told', { tag: 'Approvals', ok: anyObj('{ categories: { key: { name, builtIn, wired, approvers, notify, subs } }, agents[] }'), errors: [401, 403, 500], description: 'Super Admin only.' }));
+add('/api/approval-routes', 'put', op('Save the approval routing', { tag: 'Approvals', body: anyObj('{ reports?: { daySales | weeklyDemand: { to: { phone: name }, time: \"HH:MM\" } }, categories: { key: { name, approvers: { phone: name }, notify: { phone: name }, tez (customer_creation only): { phone: name }, subs: { key: { name, approvers, notify, agents[] } } } } }'), description: 'The whole tree. Built-in categories (customer_creation, discount, loss_billing, credit_control) and their built-in sub-categories cannot be removed, and each needs an approver. Super Admin only.', errors: [400, 401, 403] }));
+add('/api/approval-routes', 'delete', op('Put the approval routing back to the server settings', { tag: 'Approvals', description: 'Super Admin only.', errors: [401, 403] }));
 add('/api/agents/unassigned', 'get', op('Customers with no agent, and the best agents for each by location', { tag: 'Sales agents', errors: [401, 500] }));
 add('/api/agents/assign', 'post', op('Map a customer to an agent on the portal', { tag: 'Sales agents', body: obj({ accountId: int('portal account id'), customer: str('customer name'), agentPhone: str("the agent's number") }, ['accountId', 'agentPhone']), errors: [400, 401] }));
 add('/api/agents/customers', 'get', op("One agent's customers from the portal's agent mapping", { tag: 'Sales agents', params: [query('phone', "the agent's number", str('phone'))], ok: obj({ customers: arr(obj({ id: int('portal account id'), name: str('name'), phone: str('10 digits'), city: str('city') })), at: str('when the mapping was read'), loading: bool('true until the mapping is read once') }), errors: [401, 404] }));
@@ -208,6 +235,22 @@ add('/api/notify/customer', 'post', op("Send a customer the approved WhatsApp te
   body: obj({ phone: str('Indian mobile number, 10 digits, optionally with 91'), name: str("the customer's name — the template's {{1}} when no params"), params: arr(str('value'), "the template's {{1}}, {{2}} … in order (up to 10)") }, ['phone']),
   description: 'Sends CUSTOMER_NOTIFY_TEMPLATE on the Cloud API. The bot then treats the number as a customer chat: their reply is answered by the bot. Open on both servers; needs `x-api-key`.',
   ok: obj({ sent: bool('true when sent'), messageId: str('WhatsApp message id') }), errors: [400, 401, 429, 503],
+}));
+
+add('/api/portal/order-status', 'post', op("The Dealer Portal tells the bot an order's status (SO punched, invoiced, dispatched, delivered, POD)", {
+  tag: 'Dealer Portal → bot', auth: 'portalStatus',
+  body: obj({
+    order_id: int('the portal order number'),
+    status: str('what happened', { enum: ['confirmed', 'invoiced', 'dispatched', 'delivered', 'pod_uploaded', 'cancelled', 'returned'] }),
+    parent_order_id: int('the parent order, when this is a part of one'),
+    buyer_id: int("the customer's ACCOUNT id (the one /users/customer/mobile gives as dealer_portal_customer_id) — needed for an order punched on the portal itself"),
+    buyer_dealer_id: int('the buyer dealer id — used only when buyer_id is not sent'),
+    customer_name: str('the customer'), invoice_no: str('the bill number'), odoo_so_name: str('the ERP SO'),
+    transporter: str('who carries it'), vehicle_no: str('vehicle number'), pod_id: str('the signed bill id'),
+    dispatched_at: str('India time, e.g. 2026-11-20T11:44:00'), delivered_at: str('India time'), pod_uploaded_at: str('India time'),
+  }, ['order_id', 'status']),
+  description: 'The bot answers at once and then sends what it sends today: the SO PDF (confirmed), the bill PDF, dispatched, delivered with the signed bill in the customer group, the customer and their agent — each once, so a repeated call sends nothing. Also takes { "events": [ … ] } (up to 100). An event older than 48 hours is only noted. Open on both servers; needs `x-api-key`.',
+  ok: obj({ ok: bool('true'), results: arr(obj({ order_id: str('the order'), accepted: bool('taken'), order: str("'bot' (punched by the bot) or 'portal'"), why: str('why it was not taken') })) }), errors: [400, 401, 429, 503],
 }));
 
 // ---------------------------------------------------------------- webhook

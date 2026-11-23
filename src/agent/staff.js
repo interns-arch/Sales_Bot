@@ -464,20 +464,29 @@ function takes(bot, m) {
   const p = store.normPhone(m.from);
   // A Tez Expert's "done" (customerBot.handleTezDone) is a fixed command, not for the model.
   if (
-    Object.keys((config.creation && config.creation.accountCreatedTeam) || {})
+    Object.keys(require('../core/approvalRoutes').tezTeam())
       .map((x) => store.normPhone(x))
       .includes(p) &&
-    /\b(done|ho\s*ga?y[ae]|ban\s*ga?y[ae]|bana\s*diy[ae]|ka?r\s*diy[ae]|created?)\b/i.test(body) &&
     // Only the command itself — naming the request, or a bare "done" (13 Oct,
     // live: Shubham Kumar, who also sells, asked "order kar diya tmne" about
-    // order 2242 and was shown 33 Tez ERP accounts).
-    (/\bWA-[A-Z0-9]{4,}\b/i.test(body) || body.split(/\s+/).length <= 2)
+    // order 2242 and was shown 33 Tez ERP accounts). OK / NO on the card (17 Nov)
+    // only naming the request or swiped onto it.
+    ((/\b(done|ho\s*ga?y[ae]|ban\s*ga?y[ae]|bana\s*diy[ae]|ka?r\s*diy[ae]|created?)\b/i.test(body) && (/\bWA-[A-Z0-9]{4,}\b/i.test(body) || body.split(/\s+/).length <= 2)) ||
+      (/\b(ok+|okay|no|reject(ed)?|nahi|nhi)\b/i.test(body) && (/\bWA-[A-Z0-9]{4,}\b/i.test(body) || Boolean(m.contextId))))
   )
     return false;
+  // A CUSTOMER'S WHATSAPP GROUP asked for by an admin or group maker goes to the agent's create_customer_group — even
+  // from the helper's number (founder, 18 Nov: Prateek Sir's "is customer ka group bna do" on 11 Nov opened a
+  // new-account form instead).
+  if (/\bgroup\b|\bgrp\b|ग्रुप/i.test(body) && /\b(bana|bna|banao|bnao|bana\s*do|bna\s*do|create|kar\s*do|kardo|krdo|bnana|banana|chahiye|make)\b/i.test(body) && [...(config.adminNumbers || []), ...(config.groupMakers || [])].map(store.normPhone).includes(p)) return true;
+  // HIS OK (or no) TO THE GROUP PREVIEW just shown in this chat goes back to the same tool — not to his approvals.
+  if (APPROVAL_WORDS.test(body) && !/\b(ORD|DSC|DSB|CLD|WA|SO|ENQ|CRX|CN)-[A-Z0-9]{3,}\b/i.test(body) && require('../core/chatState').slot('staffTools.groupAsk', { maxAgeMs: 60 * 60 * 1000 }).get(m.chatId)) return true;
   // The helper answering escalated questions: exact codes, matched by core/escalation.
   if ([config.escalationNumber, config.voiceEscalationNumber].map(store.normPhone).includes(p)) return false;
   // With its own tools, an approver's answer is the model's to read
   // (agent/tools/staffApprovals): it is not caught by a pattern first.
+  // A universal discount's OK / NO (BLK-…, core/bulkRules) is decided by the desk at once, like a button.
+  if (/\bBLK-[A-Z0-9]+\b/i.test(body) && require('../core/customerCreate').readDecision(body)) return false;
   if (orderToolsFor(m.from)) return true;
   // A NUMBER PICKED FROM THE LIST WE JUST SHOWED goes straight to the desk,
   // which holds that list (9 Oct, live, Pratik: "3" under three Sea Hawk
@@ -542,10 +551,49 @@ function noteTurn(m, reply) {
   lastTurn.set(m.chatId, { at: Date.now(), reply: reply ? squash(reply) : null });
 }
 
+// A CART HELD BACK IS OWED (founder, 17 Nov; live, Bhupendra: "38450m68p | 38450m56r" were added, the cart was held
+// for his next message, that one was cut off by a restart, and the next reply only asked about 33400M68K20 — he never
+// saw what his lists found). The next reply that shows no cart is followed by it; with no next reply within two
+// minutes, it goes by itself.
+const owedCarts = new Map(); // chatId -> held at
+const OWED_MS = 2 * 60 * 1000;
+const showsCart = (text) => /ka cart:|🛒/.test(String(text || ''));
+async function sendOwedCart(bot, chatId, why) {
+  if (!owedCarts.has(chatId)) return false;
+  owedCarts.delete(chatId);
+  const order = require('../core/orders').findDraft(chatId);
+  if (!order || !(order.lines || []).length) return false;
+  let text = null;
+  try {
+    text = JSON.parse(require('./tools/orders').cartStateOf(order)).show || null;
+  } catch (_) {
+    text = null;
+  }
+  if (!text || !bot || !bot.transport) return false;
+  const id = await bot.transport.sendToChat(chatId, text).catch(() => null);
+  if (id && typeof bot.recordOutgoing === 'function') bot.recordOutgoing(chatId, id, text);
+  store.log('staff-agent', `${chatId}: the cart held back earlier sent (${why})`);
+  return Boolean(id);
+}
+function oweCart(bot, chatId) {
+  owedCarts.set(chatId, Date.now());
+  const t = setTimeout(() => {
+    const at = owedCarts.get(chatId);
+    if (at && Date.now() - at >= OWED_MS - 1000) sendOwedCart(bot, chatId, 'no reply came after it').catch(() => {});
+  }, OWED_MS);
+  if (t && t.unref) t.unref();
+}
+
 // -> { handled, reply, deskCalls, deskSaid }
 async function handle(bot, m) {
   const out = await handleTurn(bot, m);
   noteTurn(m, out && out.reply);
+  // A cart owed from an earlier turn: shown by this reply, or sent right after it.
+  if (owedCarts.has(m.chatId) && !(out && out.silent && out.heldCart)) {
+    if (out && out.reply && showsCart(out.reply)) owedCarts.delete(m.chatId);
+    else if (bot && typeof bot.afterReply === 'function') bot.afterReply(m.chatId, () => sendOwedCart(bot, m.chatId, 'the last reply did not show it').catch(() => {}));
+    else sendOwedCart(bot, m.chatId, 'the last reply did not show it').catch(() => {});
+  }
   return out;
 }
 
@@ -598,7 +646,8 @@ async function handleTurn(bot, m) {
   try {
     // The same deadline and the same shared limit as the customers' agent.
     out = await require('../core/limiter').run('agent', config.agent.maxConcurrent, () =>
-      build(orderToolsFor(m.from)).invoke({ messages: [{ role: 'user', content }] }, { configurable: c, recursionLimit: STAFF_STEPS, signal: AbortSignal.timeout(config.agent.turnTimeoutMs) }),
+      require('../core/turnDeadline').run(config.agent.turnTimeoutMs, () => build(orderToolsFor(m.from)).invoke({ messages: [{ role: 'user', content }] }, { configurable: c, recursionLimit: STAFF_STEPS, signal: AbortSignal.timeout(config.agent.turnTimeoutMs) })),
+      { maxWaitMs: config.agent.queueWaitMs, what: 'AI turn' },
     );
   } catch (e) {
     store.log('staff-agent', `${m.from} failed after ${c.run.calls} desk call(s): ` + String((e && e.message) || e).slice(0, 140));
@@ -627,7 +676,8 @@ async function handleTurn(bot, m) {
   const asks = toolMsgs.some((x) => /needsAnswer/.test(typeof x.content === 'string' ? x.content : JSON.stringify(x.content || '')));
   if (cartChanged && !asks && require('../wa/relayPoller').newerWaiting(m.from)) {
     store.log('staff-agent', `${m.from}: cart changed, their next message is waiting — this cart not sent`);
-    return { handled: true, silent: true, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
+    oweCart(bot, m.chatId);
+    return { handled: true, silent: true, heldCart: true, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
   }
   // THE BOT ALREADY SENT THEM THE PARTS THIS TURN (core/optionCard), with stock and MRP and its question: nothing of
   // the model's goes after it (founder, 7 Nov; live, Shubham Maurya: the drum card, then "Prateek Sir se confirm
@@ -810,4 +860,4 @@ function inventedFigure(reply, deskSaid, asked) {
   return null;
 }
 
-module.exports = { _afterStoppedTurn: afterStoppedTurn, enabled, takes, handle, fresh, threadOf, followUp, shownByTools, _askPrateek: askPrateek, _tapFiles: tapFiles, STAFF_SYSTEM, _desk: desk, _orderToolsFor: orderToolsFor, _build: build, _inventedFigure: inventedFigure, _pickFromList: pickFromList, _claimsFileSent: claimsFileSent, _claimsSentToPurchase: claimsSentToPurchase, _deskOpenedAnAccount: deskOpenedAnAccount, _sinceLastTurn: sinceLastTurn, _noteTurn: noteTurn };
+module.exports = { _owedCarts: owedCarts, _sendOwedCart: sendOwedCart, _afterStoppedTurn: afterStoppedTurn, enabled, takes, handle, fresh, threadOf, followUp, shownByTools, _askPrateek: askPrateek, _tapFiles: tapFiles, STAFF_SYSTEM, _desk: desk, _orderToolsFor: orderToolsFor, _build: build, _inventedFigure: inventedFigure, _pickFromList: pickFromList, _claimsFileSent: claimsFileSent, _claimsSentToPurchase: claimsSentToPurchase, _deskOpenedAnAccount: deskOpenedAnAccount, _sinceLastTurn: sinceLastTurn, _noteTurn: noteTurn };

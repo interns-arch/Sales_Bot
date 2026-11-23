@@ -28,10 +28,10 @@ function people() {
   const loss = config.lossBilling || {};
   // First match wins: someone in two lists goes by the first.
   const groups = [
-    [MANAGEMENT, [loss.approvers, c.approvers, c.accountApprovers, c.selfAccountApprovers, c.accountDecisionNotify, c.discountApprovers, c.discountSetupNotify, config.pendencyReportTo, config.outstandingReportTo, config.creditNoteApprovers]],
+    [MANAGEMENT, [loss.approvers, (() => { try { return require('./approvalRoutes').people(); } catch (_) { return {}; } })(), c.approvers, c.accountApprovers, c.selfAccountApprovers, c.accountDecisionNotify, c.discountApprovers, c.discountSetupNotify, config.pendencyReportTo, config.outstandingReportTo, config.creditNoteApprovers]],
     [FINANCE, [pay.accountants, config.creditNoteAccounts]],
     [WAREHOUSE, [config.creditNoteWarehouse, config.creditNoteMansarovar]],
-    [ACCOUNTS, [c.team, c.accountCreatedTeam, c.mrpTeam]],
+    [ACCOUNTS, [c.team, c.accountCreatedTeam, (() => { try { return require('./approvalRoutes').tezTeam(); } catch (_) { return {}; } })(), c.mrpTeam]],
   ];
   const names = new Map([['prateek', MANAGEMENT], ['arun', MANAGEMENT]]);
   const numbers = new Set();

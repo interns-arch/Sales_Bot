@@ -142,6 +142,8 @@ function describeAttachment(a) {
       .map((l, i) => `${i + 1}. ${l.item}${l.qtyMissing ? ' (no quantity given)' : ' x ' + l.qty}`)
       .join('\n') + (lines.length > 60 ? `\n… and ${lines.length - 60} more` : '');
   if (a.kind === 'voice') {
+    if (a.transcript && a.previous && a.previous.transcript)
+      return `[Sent a VOICE NOTE. What it says is below — written down by machine, so a part number in it may be misheard. Their voice note ${a.previous.secondsAgo} s before said: "${String(a.previous.transcript).replace(/\s+/g, ' ').slice(0, 600)}". If this one starts or ends mid-sentence, the two are ONE message cut in two: read them together, and answer only what was not answered already]`;
     return a.transcript
       ? '[Sent a VOICE NOTE. What it says is below — written down by machine, so a part number in it may be misheard]'
       : '[Sent a voice note we could not make out. If it matters, ask_a_person with reason "voice_note" — the recording goes with it]';

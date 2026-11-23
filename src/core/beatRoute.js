@@ -27,14 +27,24 @@ const accounts = chatState.slot('beat.accounts', { maxAgeMs: 14 * 24 * 60 * 60 *
 let beats = null;
 function all() {
   if (!beats) {
+    let base = {};
     try {
-      beats = require('./beats.json');
+      base = require('./beats.json');
     } catch (_) {
-      beats = {};
+      base = {};
     }
+    // The beats set on the dashboard replace that agent's from the file (core/beatStore, founder, 19 Nov).
+    let mine = {};
+    try {
+      mine = require('./beatStore').agents();
+    } catch (_) {
+      mine = {};
+    }
+    beats = { ...base, ...mine };
   }
   return beats;
 }
+const _reload = () => (beats = null);
 const _set = (b) => (beats = b); // tests
 
 const norm = (p) => String(p || '').replace(/\D/g, '');
@@ -60,11 +70,13 @@ async function lookUp(agentPhone, c) {
   const want = plainName(c.name);
   let rows = [];
   try {
-    rows = await portal.searchAccounts(c.name.replace(/\(.*?\)/g, ' ').replace(/\d{6,}/g, ' ').trim());
+    // Matched when it was set on the dashboard: that account itself.
+    const own = c.accountId ? await portal.account(c.accountId).catch(() => null) : null;
+    rows = own && own.id ? [own] : await portal.searchAccounts(c.name.replace(/\(.*?\)/g, ' ').replace(/\d{6,}/g, ' ').trim());
   } catch (e) {
     return { error: true };
   }
-  const known = accounts.get(key);
+  const known = c.accountId || accounts.get(key);
   let row = known ? rows.find((r) => Number(r.id) === Number(known)) : null;
   if (!row) row = rows.find((r) => [r.phone, r.mobile].some((p) => c.phones.includes(ten(p))));
   if (!row && rows.length === 1 && plainName(rows[0].name) === want) row = rows[0];
@@ -196,4 +208,4 @@ async function run(bot, { only = null } = {}) {
   return n;
 }
 
-module.exports = { run, sendTo, deliverHeld, sentJustNow, message, beatOf, agentsWithBeat, today, _set, _lookUp: lookUp };
+module.exports = { run, sendTo, deliverHeld, sentJustNow, message, beatOf, agentsWithBeat, today, _set, _reload, _lookUp: lookUp };

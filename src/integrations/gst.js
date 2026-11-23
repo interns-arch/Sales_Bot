@@ -136,17 +136,30 @@ async function lookup(gstin) {
     store.log('gst', `${g}: answered from today's lookup - no credit spent`);
     return kept.firm;
   }
-  const firm = await fetchFirm(g);
-  if (firm) cache.set(g, { at: Date.now(), firm });
+  // A SLOW OR DOWN SERVICE IS ASKED AGAIN (founder, 19 Nov: "this company have a gst but still unable to verify";
+  // live, 18 Nov 20:56 IST: 24JSJPM2093B1ZR, RUDRANSH AUTOMOTIVE, timed out once and the account was opened without
+  // GST). Three tries, each given longer; still nothing -> { error: 'down' }, never "not verified".
+  let firm = null;
+  for (let i = 0; i < 3; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 2000 * i));
+    firm = await fetchFirm(g, i);
+    if (!(firm && firm.error === 'down')) break;
+  }
+  if (firm && !firm.error) cache.set(g, { at: Date.now(), firm });
   return firm;
 }
 
-async function fetchFirm(g) {
+async function fetchFirm(g, attempt = 0) {
   try {
     const res = await fetch(config.gst.url.replace(/\/$/, '') + '/' + encodeURIComponent(g), {
       headers: { 'x-api-key': config.gst.apiKey, Accept: 'application/json' },
-      signal: AbortSignal.timeout(config.gst.timeoutMs),
+      signal: AbortSignal.timeout(config.gst.timeoutMs + attempt * 10000),
     });
+    // Busy or down on their side: worth asking again.
+    if (res.status >= 500 || res.status === 429) {
+      store.log('gst', `${g}: HTTP ${res.status} — the GST service is busy (try ${attempt + 1})`);
+      return { error: 'down' };
+    }
     const body = await res.json().catch(() => null);
     if (res.status === 404) {
       store.log('gst', `${g}: not on the GST database`);
@@ -167,8 +180,9 @@ async function fetchFirm(g) {
     store.log('gst', `${g} -> ${firm.name} (${firm.status})${left !== undefined ? `, ${left} credits left` : ''}`);
     return firm;
   } catch (e) {
-    store.log('gst', `${g} lookup failed: ${String((e && e.message) || e).slice(0, 120)}`);
-    return null;
+    store.log('gst', `${g} lookup failed (try ${attempt + 1}): ${String((e && e.message) || e).slice(0, 120)}`);
+    // A timeout or a dropped connection is the service, not the number.
+    return { error: 'down' };
   }
 }
 

@@ -23,8 +23,27 @@ function sameNumber(a, b) {
   return true;
 }
 
-// -> { id, customer, at, where: { type, name }, by } of the FIRST time, or null.
+// SEVERAL PAYMENTS IN ONE PHOTO (founder, 17 Nov; live, Kalra Motors' "Kindly collect these two cheques": both had
+// gone before, one misread, and the photo went again). Each is looked for on its own:
+//   - all sent before (or the very same image): the FIRST hit, as for one payment — nothing goes again;
+//   - some new: null, and every item says sentBefore (its first hit) or nothing; the photo's own fields become the
+//     first NEW payment's, so what the accounts team reads is the new money.
 function find({ ocr = null, photos = [], hashes = null } = {}) {
+  const items = ocr && Array.isArray(ocr.items) && ocr.items.length > 1 ? ocr.items : null;
+  if (!items) return findOne({ ocr, photos, hashes });
+  const want = hashes || hashesOf(photos);
+  const byImage = want.length ? findOne({ ocr: null, hashes: want }) : null;
+  if (byImage) return byImage;
+  for (const it of items) it.sentBefore = findOne({ ocr: it, hashes: [] }) || null;
+  const fresh = items.filter((it) => !it.sentBefore);
+  if (!fresh.length) return [...items].map((it) => it.sentBefore).sort((a, b) => a.at - b.at)[0];
+  const first = fresh[0];
+  Object.assign(ocr, { kind: first.kind, amount: first.amount, number: first.number, bank: first.bank, date: first.date });
+  return null;
+}
+
+// -> { id, customer, at, where: { type, name }, by } of the FIRST time, or null.
+function findOne({ ocr = null, photos = [], hashes = null } = {}) {
   const want = hashes || hashesOf(photos);
   const usable = ocr && ocr.kind !== 'cash' && refKey(ocr.number).length >= 6;
   if (!usable && !want.length) return null;
@@ -38,7 +57,7 @@ function find({ ocr = null, photos = [], hashes = null } = {}) {
     reg = [];
   }
   for (const l of reg) {
-    if ((usable && sameNumber(ocr, l)) || sawHash(l.hashes)) hits.push({ id: l.id, customer: l.customer, at: Date.parse(l.at) || 0, where: l.where || null, chatId: (l.where && l.where.chatId) || null, by: (l.sentBy && l.sentBy.name) || null });
+    if ((usable && (sameNumber(ocr, l) || (l.items || []).some((x) => sameNumber(ocr, x)))) || sawHash(l.hashes)) hits.push({ id: l.id, customer: l.customer, at: Date.parse(l.at) || 0, where: l.where || null, chatId: (l.where && l.where.chatId) || null, by: (l.sentBy && l.sentBy.name) || null });
   }
   // Held requests: every number and image they saw, and the one on them now.
   try {
@@ -75,6 +94,7 @@ function find({ ocr = null, photos = [], hashes = null } = {}) {
 const day = (ms) => new Date(ms || Date.now()).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
 function photoLine(ocr) {
   if (!ocr) return '';
+  if (Array.isArray(ocr.items) && ocr.items.length > 1) return ocr.items.map((x) => photoLine({ ...x, items: null })).join(' + ');
   const kind = { cheque: 'Cheque', upi: 'UPI', bank: 'Bank transfer' }[ocr.kind] || 'Payment';
   return [kind + (ocr.amount != null ? ' ₹' + Number(ocr.amount).toLocaleString('en-IN') : ''), ocr.number ? (ocr.kind === 'cheque' ? 'cheque no. ' : 'ref ') + ocr.number : null].filter(Boolean).join(' · ');
 }

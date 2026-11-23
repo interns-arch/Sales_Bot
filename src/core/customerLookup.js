@@ -111,9 +111,10 @@ async function sendPod(bot, m, orderId, reply, t) {
   }
   const tr = bot && bot.transport;
   const when = day(pod.uploadedAt);
-  const caption = t(`Signed bill — order ${pod.orderId}${pod.invoiceNo ? ' · ' + pod.invoiceNo : ''}${when ? ' · signed ' + when : ''}`, `Signed bill — order ${pod.orderId}${pod.invoiceNo ? ' · ' + pod.invoiceNo : ''}${when ? ' · ' + when + ' ko sign hua' : ''}`);
+  const who = require('./signedBillName').tag(pod.customer);
+  const caption = t(`Signed bill — order ${pod.orderId}${pod.invoiceNo ? ' · ' + pod.invoiceNo : ''}${who}${when ? ' · signed ' + when : ''}`, `Signed bill — order ${pod.orderId}${pod.invoiceNo ? ' · ' + pod.invoiceNo : ''}${who}${when ? ' · ' + when + ' ko sign hua' : ''}`);
   if (pod.mime === 'application/pdf' && tr && typeof tr.sendDocument === 'function') {
-    const file = ('Signed bill ' + String(pod.invoiceNo || pod.orderId).replace(/[\\/:*?"<>|]+/g, '-')).slice(0, 60) + '.pdf';
+    const file = require('./signedBillName').file(pod.invoiceNo || 'Order ' + pod.orderId, pod.customer);
     await tr.sendDocument(m.chatId, pod.buffer, file, 'application/pdf', caption);
   } else if (tr && typeof tr.sendImage === 'function') {
     await tr.sendImage(m.chatId, pod.buffer, pod.mime, caption);

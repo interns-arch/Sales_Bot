@@ -470,7 +470,7 @@ async function api(method, urlPath, body, retry = true, as = 'sales', timeoutMs 
   const queued = limiter.stats('portal-pricing').waiting;
   if (queued && queued % 10 === 0) store.log('portal', `pricing: ${queued} call(s) waiting their turn`);
   const p = limiter
-    .run('portal-pricing', PRICING_MAX, () => apiCall(method, urlPath, body, retry, as, wait))
+    .run('portal-pricing', PRICING_MAX, () => slotDeadline(apiCall(method, urlPath, body, retry, as, wait), 'pricing ' + urlPath, wait), { maxWaitMs: require('../core/patience').on() ? 0 : dp.timeoutMs + SLOT_MARGIN_MS, what: 'pricing' })
     .finally(() => priceInFlight.delete(ck));
   priceInFlight.set(ck, p);
   return structuredClone(await p);
@@ -623,15 +623,34 @@ let mockDuplicates = [];
 // A restart simply rebuilds it, and until it is built the answer is
 // "could not check", which is the honest one.
 const GST_INDEX_TTL_MS = 6 * 60 * 60 * 1000;
+// THE LAST GOOD LIST, ON DISK (founder, 19 Nov: "if the gst already on dealer portal then why shubham maurya add the
+// same gst on different mobile number bot not flagged him"; live: a restart at 13:58 IST while the portal answered 502
+// left the index empty, and RUDRANSH AUTOMOTIVE's GSTIN was "not checked" twice). Used only to say YES, this GSTIN is
+// already a customer's: a GSTIN missing from an old list is still "could not check", never "free".
+const gstIndexFile = () => require('path').join(config.dataDir, 'gst-index.json');
 const gstIndex = {
   map: null, // GSTIN -> customer name
   at: 0,
   building: null,
+  saved: undefined, // the list on disk: Map | null
 
   // The index if it is fresh, else null. Never blocks.
   ready() {
     if (this.map && Date.now() - this.at < GST_INDEX_TTL_MS) return this.map;
     return null;
+  },
+  // The last list that was built, from memory or disk, however old: { map, at } | null.
+  lastGood() {
+    if (this.map) return { map: this.map, at: this.at };
+    if (this.saved === undefined) {
+      try {
+        const j = JSON.parse(require('fs').readFileSync(gstIndexFile(), 'utf8'));
+        this.saved = { map: new Map(j.entries || []), at: Number(j.at) || 0 };
+      } catch (_) {
+        this.saved = null;
+      }
+    }
+    return this.saved;
   },
 
   // Kick off a rebuild. Returns the promise so a caller that CAN wait
@@ -650,6 +669,15 @@ const gstIndex = {
         }
         this.map = map;
         this.at = Date.now();
+        try {
+          const fs = require('fs');
+          fs.mkdirSync(require('path').dirname(gstIndexFile()), { recursive: true });
+          fs.writeFileSync(gstIndexFile() + '.tmp', JSON.stringify({ at: this.at, entries: [...map.entries()] }));
+          fs.renameSync(gstIndexFile() + '.tmp', gstIndexFile());
+          this.saved = { map, at: this.at };
+        } catch (e) {
+          store.log('portal', 'GSTIN index not saved to disk: ' + String((e && e.message) || e).slice(0, 80));
+        }
         store.log('portal', `GSTIN index built: ${map.size} GSTIN(s) from ${rows.length} customer(s) in ${((Date.now() - t0) / 1000).toFixed(0)}s`);
         // The same 85-second read gives every customer's AGENT (group_name,
         // "Agent Jagdish- 8700390286"): kept for the agent-wise reports
@@ -925,6 +953,46 @@ function brakeFault(e, now = Date.now()) {
   brake.fails = 0;
   store.log('portal', `⏸ stock checks (analyze) paused ${BRAKE_STEPS_MS[brake.step] / 60000} min — the portal is failing: ${String((e && e.message) || e).slice(0, 90)}`);
 }
+// A SLOT IS NEVER HELD FOREVER (founder, 21 Nov; live: from 14:53 IST two stock checks never came back, both
+// places stayed taken, and for three hours no stock check reached the portal — every part question from
+// Shubham Maurya and the other agents waited 90 seconds and got "dobara bhej dijiye"). However the call hangs,
+// after its own wait plus a margin the slot is given back and the call fails as a timeout.
+function slotDeadline(p, what, waitMs = 0) {
+  const ms = (waitMs || require('../core/patience').timeoutMs() || dp.timeoutMs) + SLOT_MARGIN_MS;
+  let timer;
+  const cut = new Promise((_, no) => {
+    timer = setTimeout(() => {
+      store.log('portal', `${what}: no answer in ${Math.round(ms / 1000)} s — its place in the queue given back`);
+      no(new Error(`${what}: the operation was aborted due to timeout (slot deadline)`));
+    }, ms);
+    if (timer.unref) timer.unref();
+  });
+  return Promise.race([p, cut]).finally(() => clearTimeout(timer));
+}
+// THE LINE HAS A LIMIT TOO (founder, 21 Nov): a check waits for its place at most its own wait plus the margin, and
+// never past its chat turn's end (core/turnDeadline) — a turn that already said "dobara bhej dijiye" takes its check
+// out of the line instead of leaving it to run for nobody. A long list in the background waits as long as it needs.
+function waitForPlace(line, what) {
+  const own = require('../core/patience').on() ? Infinity : dp.timeoutMs + SLOT_MARGIN_MS;
+  const ms = Math.min(own, require('../core/turnDeadline').left());
+  if (ms === Infinity) return new Promise((r) => line.push(r));
+  return new Promise((ok, no) => {
+    let timer = null;
+    const go = () => {
+      clearTimeout(timer);
+      ok();
+    };
+    line.push(go);
+    timer = setTimeout(() => {
+      const i = line.indexOf(go);
+      if (i >= 0) line.splice(i, 1);
+      store.log('portal', `${what}: waited ${Math.round(ms / 1000)} s for a place — left the line`);
+      no(new Error(`${what}: waited for a place — the operation was aborted due to timeout`));
+    }, ms);
+    if (timer.unref) timer.unref();
+  });
+}
+const SLOT_MARGIN_MS = parseInt(process.env.PORTAL_SLOT_MARGIN_MS || '25000', 10);
 // One analyze / commercial-analyze call, through the brake and the 2-at-a-time gate.
 async function analyzeCall(urlPath, body) {
   if (brakeOn()) {
@@ -932,7 +1000,7 @@ async function analyzeCall(urlPath, body) {
     e.paused = true;
     throw e;
   }
-  while (analyzeRunning >= ANALYZE_AT_ONCE) await new Promise((r) => analyzeWaiting.push(r));
+  while (analyzeRunning >= ANALYZE_AT_ONCE) await waitForPlace(analyzeWaiting, 'stock check');
   analyzeRunning++;
   try {
     // Paused while it waited its turn: not sent.
@@ -941,7 +1009,7 @@ async function analyzeCall(urlPath, body) {
       e.paused = true;
       throw e;
     }
-    const data = await analyzeApi(urlPath, body);
+    const data = await slotDeadline(analyzeApi(urlPath, body), 'stock check ' + urlPath);
     brakeAnswer();
     return data;
   } catch (e) {
@@ -981,7 +1049,7 @@ function forgetDiscountRules() {
 // account's odoo_partner_id, or no answer at all - never a guess.
 // -> { dealerId, dealerName, odooPartnerId, accountId, accountName } | { dealerId: null, why }
 const DEALER_INDEX_MS = 6 * 60 * 60 * 1000;
-let dealerIndex = { at: 0, byPartner: null };
+let dealerIndex = { at: 0, byPartner: null, byId: null };
 const acctDealer = new Map(); // accountId -> { at, result }
 const mockDealerOf = new Map(); // tests: accountId -> result
 async function dealersByPartner(fresh = false) {
@@ -989,13 +1057,15 @@ async function dealersByPartner(fresh = false) {
   const data = await api('GET', '/dealers/', null, true, 'admin', 120000);
   const rows = Array.isArray(data) ? data : (data && (data.items || data.data || data.results)) || [];
   const byPartner = new Map();
+  const byId = new Map();
   for (const d of rows) {
+    if (d.dealer_id != null) byId.set(Number(d.dealer_id), d);
     const p = Number(d.odoo_partner_id);
     if (!p) continue;
     if (!byPartner.has(p)) byPartner.set(p, []);
     byPartner.get(p).push(d);
   }
-  dealerIndex = { at: Date.now(), byPartner };
+  dealerIndex = { at: Date.now(), byPartner, byId };
   store.log('portal', `dealer index: ${rows.length} dealer(s), ${byPartner.size} with an Odoo partner`);
   return byPartner;
 }
@@ -1014,6 +1084,30 @@ function oneShop(list, accountName) {
   const named = list.filter((d) => words(d.dealer_name) === words(accountName));
   return named.length === 1 ? named[0] : null;
 }
+
+// DEALER -> ACCOUNT, the other way (founder, 19 Nov: "check jain car accessories group, the bot has sent the bhimra motor
+// so in that group"; live: an order punched on the portal names its buyer by DEALER id, and the bot used it as an
+// ACCOUNT id — Bhimra Motors' bill went to M/S JAIN CAR ACCESSORIES' group, and 116 updates to 26 wrong numbers).
+// The one link is the Odoo partner: the dealer's, carried by exactly one account in the portal's customer list
+// (core/agentMap). Anything else -> null — no guess. -> accountId | null
+async function accountIdForDealer(dealerId) {
+  const id = Number(dealerId);
+  if (!id) return null;
+  if (isMock()) return mockAccountOfDealer.has(id) ? mockAccountOfDealer.get(id) : null;
+  let d = dealerIndex.byId && Date.now() - dealerIndex.at < DEALER_INDEX_MS ? dealerIndex.byId.get(id) : null;
+  if (!d) {
+    // A dealer not on the list read a moment ago is not read for again, list after list (19 Nov: each unknown buyer
+    // of the daily report re-read all 8,900 dealers) — at most once in ten minutes.
+    const recent = dealerIndex.byId && Date.now() - dealerIndex.at < 10 * 60 * 1000;
+    await dealersByPartner(!recent && (!dealerIndex.byId || !dealerIndex.byId.has(id)));
+    d = dealerIndex.byId ? dealerIndex.byId.get(id) : null;
+  }
+  const partner = Number(d && d.odoo_partner_id);
+  if (!partner) return null;
+  const accounts = Object.values((require('../core/agentMap').load() || {}).byAccount || {}).filter((e) => e && Number(e.odoo) === partner);
+  return accounts.length === 1 ? Number(accounts[0].id) : null;
+}
+const mockAccountOfDealer = new Map(); // tests: dealerId -> accountId
 
 async function dealerIdForAccount(accountId, known = null) {
   const id = Number(accountId);
@@ -1257,14 +1351,44 @@ async function discountForPunch(order) {
 // sales user 1838, and 2199 on "Customer_Testing" 1891: the id was looked up
 // by the agent's MOBILE, which a customer account also carried).
 let portalUsers = { at: 0, rows: null, loading: null };
-async function allUsers() {
-  if (portalUsers.rows && Date.now() - portalUsers.at < 6 * 60 * 60 * 1000) return portalUsers.rows;
+// THE LOGINS' EMAILS, ON DISK (founder, 19 Nov: Himanshu's abc@gmail.com was not flagged — a restart a minute before
+// left the list empty and the portal's read timed out). Used only to say YES, this email is already a login's: an
+// email missing from an old list is still "not checked", never "free". Emails and login names only, no passwords.
+const userEmailsFile = () => require('path').join(config.dataDir, 'portal-emails.json');
+let savedEmails;
+function saveUserEmails(rows) {
+  try {
+    const fs = require('fs');
+    const list = rows.filter((u) => u.email).map((u) => [u.email, u.username]);
+    fs.mkdirSync(require('path').dirname(userEmailsFile()), { recursive: true });
+    fs.writeFileSync(userEmailsFile() + '.tmp', JSON.stringify({ at: Date.now(), list }));
+    fs.renameSync(userEmailsFile() + '.tmp', userEmailsFile());
+    savedEmails = { at: Date.now(), map: new Map(list) };
+  } catch (e) {
+    store.log('portal', 'login emails not saved to disk: ' + String((e && e.message) || e).slice(0, 80));
+  }
+}
+function lastGoodEmails() {
+  if (savedEmails === undefined) {
+    try {
+      const j = JSON.parse(require('fs').readFileSync(userEmailsFile(), 'utf8'));
+      savedEmails = { at: Number(j.at) || 0, map: new Map(j.list || []) };
+    } catch (_) {
+      savedEmails = null;
+    }
+  }
+  return savedEmails;
+}
+async function allUsers({ maxAgeMs = 6 * 60 * 60 * 1000 } = {}) {
+  if (portalUsers.rows && Date.now() - portalUsers.at < maxAgeMs) return portalUsers.rows;
   if (portalUsers.loading) return portalUsers.loading;
   portalUsers.loading = (async () => {
     try {
       const d = await api('GET', '/users/?limit=5000', null, true, 'admin', 120000);
-      const rows = (Array.isArray(d) ? d : (d && (d.items || d.data || d.users)) || []).map((u) => ({ id: Number(u.user_id || u.id) || null, username: String(u.username || ''), type: String(u.user_type || u.role || ''), phone: String(u.phone || u.mobile || '').replace(/\D/g, '').slice(-10), active: !/inactive|disabled|blocked/i.test(String(u.status || '')) })).filter((u) => u.id);
+      const rows = (Array.isArray(d) ? d : (d && (d.items || d.data || d.users)) || []).map((u) => ({ id: Number(u.user_id || u.id) || null, username: String(u.username || ''), type: String(u.user_type || u.role || ''), phone: String(u.phone || u.mobile || '').replace(/\D/g, '').slice(-10), email: String(u.email || '').trim().toLowerCase(), displayName: String(u.display_name || '').trim(), active: !/inactive|disabled|blocked/i.test(String(u.status || '')) })).filter((u) => u.id);
+      if (!rows.length) throw new Error('no users came back');
       portalUsers = { at: Date.now(), rows, loading: null };
+      saveUserEmails(rows);
       return rows;
     } catch (e) {
       store.log('portal', 'portal users not read: ' + String((e && e.message) || e).slice(0, 100));
@@ -1627,6 +1751,24 @@ module.exports = {
     return repOptions.list;
   },
   warmGstIndex: () => (isMock() ? Promise.resolve(null) : gstIndex.refresh()),
+  accountIdForDealer,
+  _setMockAccountOfDealer: (pairs) => { mockAccountOfDealer.clear(); for (const [d, a] of pairs || []) mockAccountOfDealer.set(Number(d), a == null ? null : Number(a)); },
+  // At an approval: the GSTIN asked about the portal itself — the index rebuilt now when it is not fresh (the portal
+  // answers in seconds), else the list as it is. -> { dup, name } | { dup: null } (could not check)
+  async gstTakenNow(gstNo) {
+    const g = String(gstNo || '').toUpperCase();
+    if (!g) return { dup: false };
+    if (isMock()) return (mockDuplicates.find((d) => String(d.gstNo || '').toUpperCase() === g) ? { dup: true, name: (mockDuplicates.find((d) => String(d.gstNo || '').toUpperCase() === g) || {}).name || null } : { dup: false });
+    let idx = gstIndex.ready();
+    if (!idx) idx = await Promise.race([gstIndex.refresh(), new Promise((r) => setTimeout(() => r(null), 60000))]).catch(() => null);
+    if (!idx) {
+      const old = gstIndex.lastGood();
+      const hit = old && old.map.get(g);
+      return hit ? { dup: true, name: hit, fromSavedList: old.at } : { dup: null };
+    }
+    const hit = idx.get(g);
+    return hit ? { dup: true, name: hit } : { dup: false };
+  },
   _setGstIndex: (pairs) => { gstIndex.map = new Map(pairs || []); gstIndex.at = Date.now(); },
   _setMockOrderLines: (id, lines) => mockOrderLines.set(String(id), lines),
   _setMockCredit: (v) => { mockCredit = v; },
@@ -1792,6 +1934,21 @@ module.exports = {
     if (!data) data = await api('POST', '/discount-rules/', body, true, 'admin');
     forgetDiscountRules();
     store.log('portal', `discount rule created: "${body.rule_name || ''}" (${body.rule_type}, ${body.discount_value}${body.discount_mode === 'percent' ? '%' : ''})`);
+    return data;
+  },
+  // A PART'S DISCOUNT FOR EVERY CUSTOMER (core/bulkRules, the dashboard's Bulk discount): dealer_id null, as the
+  // portal's price-sheet rules are. No customer to check (assertRuleDealer) — only an ITEM rule with no dealer is let
+  // through here.
+  async createAllCustomerRule(body) {
+    if (!body || String(body.rule_type).toUpperCase() !== 'ITEM' || body.dealer_id != null || !body.part_no) throw new Error('refused: an all-customer rule is an ITEM rule on a part, with no dealer');
+    if (isMock()) {
+      const rule = { id: mockDiscountRules.length + 1, rule_id: mockDiscountRules.length + 1, ...body };
+      mockDiscountRules.push(rule);
+      return rule;
+    }
+    const data = await api('POST', '/discount-rules/', body, false, 'admin');
+    forgetDiscountRules();
+    store.log('portal', `all-customer discount rule created: "${body.rule_name || ''}" (${body.part_no} ${body.discount_value}%)`);
     return data;
   },
   // A rule that exists, changed: only the fields sent are touched.
@@ -2203,6 +2360,18 @@ module.exports = {
     const p = String(phone || '').replace(/\D/g, '').slice(-10);
     return `Agent ${String(agentName || '').trim()}${p ? '- ' + p : ''}`;
   },
+  // A CUSTOMER'S AGENT, ASKED OF THE SUPER ADMIN (core/agentChange): the portal's data change request. agentLogin is
+  // the agent's portal username ("ronak_sales"). -> the portal's answer.
+  async requestAgentChange(accountId, agentLogin, reason) {
+    if (isMock()) return { id: 'mock-' + accountId, status: 'PENDING' };
+    return api('POST', '/masterpurchase/data-change-requests', { entity_type: 'CUSTOMER_AGENT', record_key: String(accountId), changes: { agent_name: String(agentLogin) }, reason: String(reason || '').slice(0, 300) }, false, 'admin', 30000);
+  },
+  // The data change requests in one status (PENDING / APPROVED / REJECTED). -> [rows]
+  async agentChangeRequests(status) {
+    if (isMock()) return [];
+    const d = await api('GET', '/masterpurchase/data-change-requests?status=' + encodeURIComponent(status), null, true, 'admin', 30000);
+    return Array.isArray(d) ? d : (d && (d.items || d.data || d.results || d.requests)) || [];
+  },
   async setAgentGroup(accountId, agentName, phone) {
     const group = this.agentGroupName(agentName, phone);
     if (isMock()) return { ok: true, mock: true, group };
@@ -2229,6 +2398,7 @@ module.exports = {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + sessions.admin.token, ...cfHeaders() },
       body: form,
+      signal: AbortSignal.timeout(Math.max(dp.timeoutMs, 60000)),
     });
     const text = await res.text().catch(() => '');
     if (!res.ok) throw Object.assign(new Error('home branch upload HTTP ' + res.status + ' ' + text.slice(0, 200)), { status: res.status });
@@ -2398,6 +2568,18 @@ module.exports = {
   // A customer recent orders, for "Kalra ka order kab aayega". The portal
   // matches buyer_search against the buyer NAME, so the caller filters the
   // rows down to the account it actually picked (core/customerLookup).
+  // EVERY ORDER ON THE PORTAL, newest few hundred, whoever punched it (core/dayReport). Not sorted by date: callers filter.
+  async ordersList(limit = 500) {
+    if (isMock()) return [];
+    const data = await api('GET', '/orders/?order_status=all&limit=' + encodeURIComponent(limit), null, true, 'sales', 60000);
+    return Array.isArray(data) ? data : (data && (data.items || data.data || data.results || data.orders)) || [];
+  },
+  // The portal's users (id, username, displayName, type, phone), read at most every 6 hours.
+  async users() {
+    if (isMock()) return [];
+    return allUsers();
+  },
+
   async recentOrders(name, { limit = 8 } = {}) {
     if (isMock()) {
       if (mockHistory) return mockHistory;
@@ -2545,7 +2727,7 @@ module.exports = {
     if (!isPdf && !/^image\//.test(mime)) throw new Error('the POD for order ' + id + ' is not a PDF or an image (' + mime + ')');
     const disp = String(res.headers.get('content-disposition') || '');
     const filename = (disp.match(/filename="?([^";]+)"?/i) || [])[1] || d.pod_original_filename || `Signed bill ${id}.pdf`;
-    return { found: true, orderId: d.order_id, podId: d.pod_id, buffer, mime: isPdf ? 'application/pdf' : mime, filename, uploadedAt: d.pod_uploaded_at || null, invoiceNo: d.invoice_no || null, outcome: d.pod_outcome_type || null };
+    return { found: true, orderId: d.order_id, podId: d.pod_id, buffer, mime: isPdf ? 'application/pdf' : mime, filename, uploadedAt: d.pod_uploaded_at || null, invoiceNo: d.invoice_no || null, outcome: d.pod_outcome_type || null, customer: d.customer_name || null };
   },
 
   // Bill made or not: invoice_no, invoice_status, odoo_invoice_state.
@@ -2656,9 +2838,27 @@ module.exports = {
     }
 
     const unchecked = [];
-    // Email has nowhere to be looked up. Said out loud so no caller can
-    // read a clean result as "this email is free".
-    if (email) unchecked.push('email');
+    // EMAIL: every portal login carries one (GET /users/, the same read as the logins), and the portal refuses a new
+    // customer whose email any login already has — "Username or email already exists" (founder, 18 Nov: "from now bot
+    // also check email as the agent or customer type the email"; live, WA-MWLVXYJA: purchase@cartrends.in, our own
+    // purchase logins' email, typed for ARIHANT ALUMINIUM). Read fresh (10 minutes) so an account made this morning
+    // counts; a read that fails is "not checked", never "free".
+    if (email) {
+      const want = String(email).trim().toLowerCase();
+      const users = await allUsers({ maxAgeMs: 10 * 60 * 1000 }).catch(() => []);
+      if (!users.length || Date.now() - portalUsers.at > 6 * 60 * 60 * 1000) {
+        // No fresh list: the last one kept on disk can still say it is taken.
+        const old = lastGoodEmails();
+        if (old && old.map.has(want)) {
+          store.log('portal', `email ${want}: on the last kept login list (${new Date(old.at).toISOString().slice(0, 16)}) — taken`);
+          return { dup: true, field: 'email', name: null, login: old.map.get(want) || null, unchecked };
+        }
+        unchecked.push('email');
+      } else {
+        const hit = users.find((u) => u.email && u.email === want);
+        if (hit) return { dup: true, field: 'email', name: null, login: hit.username || null, unchecked };
+      }
+    }
 
     if (phone) {
       try {
@@ -2676,8 +2876,12 @@ module.exports = {
       const idx = gstIndex.ready();
       if (!idx) {
         // The index is being built, or the last build failed. A customer
-        // must not wait 84 s for it, so this is honestly unknown.
+        // must not wait 84 s for it, so this is honestly unknown — unless the
+        // last good list (on disk) already has this GSTIN: then it is taken.
         gstIndex.refresh();
+        const old = gstIndex.lastGood();
+        const hit = old && old.map.get(String(gstNo).toUpperCase());
+        if (hit) return { dup: true, field: 'gstNo', name: hit, fromSavedList: old.at, unchecked };
         unchecked.push('gstNo');
       } else {
         const hit = idx.get(String(gstNo).toUpperCase());

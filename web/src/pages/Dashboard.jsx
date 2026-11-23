@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, LayoutGroup, MotionConfig, motion, animate, useMotionValue, useTransform } from 'framer-motion';
 import {
-  Search, Download, ChevronRight, RefreshCw, AlertTriangle, KeyRound, Phone, Trash2, Plus, Loader2, X, Users, Pencil, Trophy, BarChart3, ArrowLeft, ArrowUpRight, Rows3, PieChart, FileText,
+  Search, Download, ChevronRight, RefreshCw, AlertTriangle, KeyRound, Phone, Trash2, Plus, Loader2, X, Users, Pencil, Trophy, BarChart3, ArrowLeft, ArrowUpRight, Rows3, PieChart, FileText, MapPin, UserCog, Percent,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -15,6 +15,11 @@ import { downloadOne, downloadAll } from '@/lib/excel';
 import Overview from '@/pages/Overview.jsx';
 import RecordStats from '@/pages/RecordStats.jsx';
 import Report, { openReport } from '@/pages/Report.jsx';
+import Approvals from '@/pages/Approvals.jsx';
+import CustomerGroups from '@/pages/CustomerGroups.jsx';
+import AgentChange from '@/pages/AgentChange.jsx';
+import Beats from '@/pages/Beats.jsx';
+import BulkDiscount from '@/pages/BulkDiscount.jsx';
 
 const PAGE = 100;
 const saveKey = (k) => { try { k ? localStorage.setItem('dashKey', k) : localStorage.removeItem('dashKey'); } catch { /* ignore */ } };
@@ -191,7 +196,7 @@ export default function Dashboard({ mode = 'records', path = location.pathname, 
   const { key, data, state, error, busy, load, signIn } = useDashboard();
   const health = useHealth(key, state === 'ready');
   const seg = (path.match(/^\/dashboard\/records\/([^/?#]+)/) || [])[1];
-  const tab = mode === 'records' && seg && (TABS[seg] || ['ratio', 'poc', 'agents', 'board', 'report'].includes(seg)) ? seg : null;
+  const tab = mode === 'records' && seg && (TABS[seg] || ['ratio', 'poc', 'agents', 'board', 'report', 'approvals', 'groups', 'beats', 'mapping', 'bulkdiscount'].includes(seg)) ? seg : null;
   const nav = navigate || ((to) => { history.pushState(null, '', to); dispatchEvent(new PopStateEvent('popstate')); });
   const [filter, setFilter] = useState('all');
   const [view, setView] = useState(() => store.get('dashView', 'records'));
@@ -270,7 +275,8 @@ export default function Dashboard({ mode = 'records', path = location.pathname, 
   const fail = (e) => alert('Could not make the Excel file: ' + e.message);
   const tiles = [
     ...Object.entries(TABS).map(([k, v]) => ({ k, label: v.label, count: rowsOf(data, ranges, k).length, metric: metricOf(s, k), range: rangeLabel(ranges[k]) })),
-    ...TOOLS.map(([k, Icon, label, about]) => ({ k, label, Icon, metric: [about] })),
+    // Approval categories: Super Admin only (founder, 17 Nov).
+    ...TOOLS.filter(([k]) => !['approvals', 'beats', 'mapping', 'bulkdiscount'].includes(k) || data.superAdmin).map(([k, Icon, label, about]) => ({ k, label, Icon, metric: [about] })),
   ];
   const TOOL = TOOLS.find(([k]) => k === tab);
 
@@ -358,7 +364,7 @@ export default function Dashboard({ mode = 'records', path = location.pathname, 
 
                   {!T ? (
                     <div className="p-3 sm:p-4">
-                      {tab === 'ratio' ? <OrderStats orders={data.orders || []} /> : tab === 'poc' ? <Poc dashKey={key} /> : tab === 'agents' ? <Agents dashKey={key} /> : tab === 'report' ? <Report key={location.search} data={data} dashKey={key} /> : <AgentBoard dashKey={key} />}
+                      {tab === 'ratio' ? <OrderStats orders={data.orders || []} /> : tab === 'poc' ? <Poc dashKey={key} /> : tab === 'agents' ? <Agents dashKey={key} /> : tab === 'groups' ? <CustomerGroups dashKey={key} /> : tab === 'approvals' ? (data.superAdmin ? <Approvals dashKey={key} /> : <Card className="p-10 text-center text-sm text-muted-foreground">Approval categories are for the Super Admin only — use <b>Super Admin sign-in</b> on the dashboard.</Card>) : tab === 'report' ? <Report key={location.search} data={data} dashKey={key} /> : tab === 'bulkdiscount' ? (data.superAdmin ? <BulkDiscount dashKey={key} /> : <Card className="p-10 text-center text-sm text-muted-foreground">Bulk discount is for the Super Admin only — use <b>Super Admin sign-in</b> on the dashboard.</Card>) : tab === 'mapping' ? (data.superAdmin ? <AgentChange dashKey={key} /> : <Card className="p-10 text-center text-sm text-muted-foreground">Agent mapping requests are for the Super Admin only — use <b>Super Admin sign-in</b> on the dashboard.</Card>) : tab === 'beats' ? (data.superAdmin ? <Beats dashKey={key} /> : <Card className="p-10 text-center text-sm text-muted-foreground">Beat routes are for the Super Admin only — use <b>Super Admin sign-in</b> on the dashboard.</Card>) : <AgentBoard dashKey={key} />}
                     </div>
                   ) : (
                     <>
@@ -583,6 +589,11 @@ const TOOLS = [
   ['ratio', PieChart, 'Customer vs agent', 'Placed orders: who placed each one'],
   ['poc', Phone, 'POC numbers', "Customers' other order numbers"],
   ['agents', Users, 'Sales agents', 'Who the bot treats as staff'],
+  ['groups', Users, 'Customer groups', 'Who joins new groups; add or remove people'],
+  ['approvals', KeyRound, 'Approval categories', 'Who approves what, and who is told'],
+  ['beats', MapPin, 'Beat routes', "Each agent's visit days, and when they go"],
+  ['mapping', UserCog, 'Agent mapping requests', "Change a customer's agent — sent to the Super Admin"],
+  ['bulkdiscount', Percent, 'Bulk discount', 'One part, a discount for every customer'],
   ['board', Trophy, 'Agent leaderboard', 'Orders and customers per agent'],
   ['report', FileText, 'Agent / customer report', 'Everything one agent or customer did, any dates'],
 ];

@@ -52,14 +52,14 @@ function hourIn(now) {
 }
 
 function textOf(order, kind, t) {
-  const { shortLine } = require('./partCard');
-  const rows = (order.lines || [])
-    .filter((l) => l.source !== 'unavailable' && Number(l.available) > 0)
-    .map((l) => shortLine(l, t, Math.min(Math.max(1, Number(l.qty) || 1), Math.floor(Number(l.available)))));
+  // Card rows, newest first (founder, 19 Nov).
+  const { heldRows } = require('./partCard');
+  const list = [...(order.lines || [])].reverse().filter((l) => l.source !== 'unavailable' && Math.floor(Number(l.available) || 0) > 0);
+  const rows = list.length ? [heldRows(list, t, (l) => Math.min(Math.max(1, Number(l.qty) || 1), Math.floor(Number(l.available))))] : [];
   if (kind === 'draft') {
-    return [t('⏰ *Your Draft SO is waiting for your reply:*', '⏰ *Aapka Draft SO aapke jawab ka wait kar raha hai:*'), ...rows, t('Is it right? I punch the order on your yes. (yes / no)', 'Sahi hai? Aapke haan par order punch kar dunga. (haan / nahi)')].join('\n');
+    return [t('⏰ *Your Draft SO is waiting for your reply:*', '⏰ *Aapka Draft SO aapke jawab ka wait kar raha hai:*'), ...rows, t('Is it right? I punch the order on your yes. (yes / no)', 'Sahi hai? Aapke haan par order punch kar dunga. (haan / nahi)')].join('\n\n');
   }
-  return [t('⏰ *These items are held in your order:*', '⏰ *Aapke order mein ye item rok rakha hai:*'), ...rows, t('Shall I punch the order? (yes / no)', 'Order punch kar dun? (haan / nahi)')].join('\n');
+  return [t('⏰ *These items are held in your order:*', '⏰ *Aapke order mein ye item rok rakha hai:*'), ...rows, t('Shall I punch the order? (yes / no)', 'Order punch kar dun? (haan / nahi)')].join('\n\n');
 }
 
 // EVERY REMINDER IS CHECKED AGAIN FIRST (founder, 12 Nov: "when bot send nudge msg always check mrp stock and show

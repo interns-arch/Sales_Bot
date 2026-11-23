@@ -325,6 +325,9 @@ const config = {
   },
 
   adminNumbers: list(process.env.ADMIN_NUMBERS).map(digits).filter(Boolean),
+  // WHO MAY HAVE A CUSTOMER'S WHATSAPP GROUP MADE, besides the admins (founder, 18 Nov: "make prateek sir and N.K.Jain
+  // sir can create group like shubham maurya doing"). N.K. Jain Sir by default.
+  groupMakers: list(process.env.GROUP_MAKER_NUMBERS || '919810238966').map(digits).filter(Boolean),
 
   // Who hears about a Data Entry request that could NOT be completed. Kept
   // separate from ADMIN_NUMBERS on purpose: the people who run the bot are
@@ -393,6 +396,11 @@ const config = {
   // mansarover then bot send the credit note request to surender ji").
   creditNoteMansarovar: nameMap(process.env.CREDIT_NOTE_MANSAROVAR || '918741835695:Surender'),
   outstandingReportTime: (process.env.OUTSTANDING_REPORT_TIME || '09:00').trim(),
+  // THE DAILY SALES REPORT PDF (core/dayReport; founder, 18 Nov: "this report daily goes to prateek sir and arun sir")
+  // and the weekly parts in demand, Monday morning.
+  dayReportTime: (process.env.DAY_REPORT_TIME || '21:00').trim(),
+  dayReportTo: nameMap(process.env.DAY_REPORT_TO || '919999492550:Prateek Sir,919773900582:Arun Sir'),
+  weeklyDemandTime: (process.env.WEEKLY_DEMAND_TIME || '09:00').trim(),
   outstandingReportTo: nameMap(process.env.OUTSTANDING_REPORT_TO || '919999492550:Prateek Sir,919773900582:Arun Sir'),
   // Payment reminders, two days before the collection date (core/collectionReminders).
   // REMINDER_TIME=off turns them off.
@@ -422,6 +430,11 @@ const config = {
   // ANOTHER APP ASKS US TO MESSAGE A CUSTOMER (founder, 10 Oct): it calls
   // POST /api/notify/customer with the customer's number, and the bot sends
   // them this approved WhatsApp template. Its own key — never the dashboard's.
+  // THE DEALER PORTAL TELLS THE BOT AN ORDER'S STATUS (founder, 20 Nov): its own key, header x-api-key, on
+  // POST /api/portal/order-status (console/server mountNotify, core/orderUpdates.onPortalEvent). Unset = the API is off.
+  portalStatus: {
+    apiKey: (process.env.PORTAL_STATUS_API_KEY || '').trim(),
+  },
   notify: {
     apiKey: (process.env.NOTIFY_API_KEY || '').trim(),
     template: (process.env.CUSTOMER_NOTIFY_TEMPLATE || '').trim(),
@@ -733,6 +746,8 @@ const config = {
     // How many agent turns (customer + staff) run at once on this box; the
     // rest wait their turn (each chat already runs one at a time).
     maxConcurrent: parseInt(process.env.AGENT_MAX_CONCURRENT || '6', 10),
+    // How long a turn may wait for one of those places before it gives up (21 Nov: waiting had no limit).
+    queueWaitMs: parseInt(process.env.AGENT_QUEUE_WAIT_MS || '120000', 10),
     // A turn still running after this gets one "ek minute" line (customers).
     holdingAfterMs: parseInt(process.env.AGENT_HOLDING_AFTER_MS || '15000', 10),
     // A reply a guard stopped gets ONE rewrite with the reason, before the
@@ -815,6 +830,7 @@ const config = {
     ssl: /^(1|true|yes)$/i.test(process.env.DATABASE_SSL || ''),
     poolMax: parseInt(process.env.DATABASE_POOL_MAX || '5', 10),
     connectTimeoutMs: parseInt(process.env.DATABASE_CONNECT_TIMEOUT_MS || '4000', 10),
+    statementTimeoutMs: parseInt(process.env.DATABASE_STATEMENT_TIMEOUT_MS || '60000', 10),
 
     // Gemini's embedding endpoint, using the key the vision and voice paths
     // already use.

@@ -22,6 +22,8 @@ const forReader = (text, to) => require('../core/teamNames').forReader(text, to)
 const greetOnce = (text, to) => require('../core/greetOnce').once(text, to);
 
 const GRAPH = 'https://graph.facebook.com/v23.0';
+// A file upload to Meta has a time limit (21 Nov: it had none, and a stuck upload held its chat).
+const MEDIA_UPLOAD_MS = parseInt(process.env.CLOUD_MEDIA_UPLOAD_TIMEOUT_MS || '90000', 10);
 const FILE_RETRY_MS = 2000;
 
 // The parts of an inbound message that are not plain text, as Meta documents
@@ -303,6 +305,7 @@ class CloudTransport {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + config.cloud.token },
       body: form,
+      signal: AbortSignal.timeout(MEDIA_UPLOAD_MS),
     });
     const upData = await up.json().catch(() => ({}));
     if (!up.ok || !upData.id) {
@@ -365,6 +368,7 @@ class CloudTransport {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + config.cloud.token },
       body: form,
+      signal: AbortSignal.timeout(MEDIA_UPLOAD_MS),
     });
     const upData = await up.json().catch(() => ({}));
     if (!up.ok || !upData.id) {
@@ -449,6 +453,7 @@ class CloudTransport {
   async listGroups() {
     const res = await fetch(`${GRAPH}/${config.cloud.phoneNumberId}/groups`, {
       headers: { Authorization: 'Bearer ' + config.cloud.token },
+      signal: AbortSignal.timeout(20000),
     });
     return res.json();
   }
@@ -478,7 +483,7 @@ class CloudTransport {
     form.append('messaging_product', 'whatsapp');
     form.append('type', 'application/pdf');
     form.append('file', new Blob([buffer], { type: 'application/pdf' }), filename);
-    const up = await fetch(`${GRAPH}/${config.cloud.phoneNumberId}/media`, { method: 'POST', headers: { Authorization: 'Bearer ' + config.cloud.token }, body: form });
+    const up = await fetch(`${GRAPH}/${config.cloud.phoneNumberId}/media`, { method: 'POST', headers: { Authorization: 'Bearer ' + config.cloud.token }, body: form, signal: AbortSignal.timeout(MEDIA_UPLOAD_MS) });
     const upData = await up.json().catch(() => ({}));
     if (!up.ok || !upData.id) throw new Error('CloudAPI media upload: ' + ((upData.error && upData.error.message) || 'HTTP ' + up.status));
     return this.sendTemplate(number, templateName, langCode, [
@@ -550,13 +555,27 @@ class CloudTransport {
     const chatId = store.normPhone(msg.from) + '@cloud';
     const words = msg.text && msg.text.body ? String(msg.text.body).replace(/\s+/g, ' ').trim().slice(0, 60) : '';
     const t = require('../core/lang').for(chatId);
-    await this.sendText(
-      chatId,
-      t(
-        `Your message${words ? ` "${words}"` : ''} stopped half way on our side. Please check the last message from us and send it again.`,
-        `Aapka message${words ? ` "${words}"` : ''} hamari taraf beech mein ruk gaya tha. Hamara pichhla message dekh kar kripya dobara bhej dijiye.`,
-      ),
+    const text = t(
+      `Your message${words ? ` "${words}"` : ''} stopped half way on our side. Please check the last message from us and send it again.`,
+      `Aapka message${words ? ` "${words}"` : ''} hamari taraf beech mein ruk gaya tha. Hamara pichhla message dekh kar kripya dobara bhej dijiye.`,
     );
+    // RIGHT AFTER A RESTART THE SEND CAN FAIL (17 Nov, live, Bhupendra: his list cut off at 17:31 IST was never asked
+    // for again, and nothing said why). Tried three times, and a failure is written down.
+    for (let i = 0; i < 3; i++) {
+      try {
+        const id = await this.sendText(chatId, text);
+        store.log(this.botKey, `${chatId}: asked to send again the message a restart cut off${words ? ` ("${words}")` : ''}`);
+        try {
+          require('../core/chatLog').outgoing(this.botKey, chatId, text, 'text', id);
+        } catch (_) {
+          /* the chat log is a record only */
+        }
+        return;
+      } catch (e) {
+        store.log(this.botKey, `${chatId}: the ask to resend a cut-off message failed (try ${i + 1}): ` + String((e && e.message) || e).slice(0, 100));
+        await new Promise((r) => setTimeout(r, 5000 * (i + 1)));
+      }
+    }
   }
 
   async handleWebhook(body) {
@@ -626,7 +645,7 @@ class CloudTransport {
           // One a restart cut off is not run again: it may be a "haan" whose work is
           // half done (core/seen). They are asked to send it again.
           const claimed = seen.claim(this.botKey, msg.id);
-          if (claimed === 'cut') await this._cutOff(msg).catch(() => {});
+          if (claimed === 'cut') await this._cutOff(msg).catch((e) => store.log(this.botKey, 'cut-off message: ' + String((e && e.message) || e).slice(0, 100)));
           if (claimed !== 'new') continue;
           try {
             // GROUP DETECTION. The exact field Meta uses for inbound group

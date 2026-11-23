@@ -319,18 +319,30 @@ function photoLine(ocr) {
 // THEIR OWN NAME IS NO CUSTOMER (founder, 13 Nov, "Fix all"; live, Future Force, PAY-MWR8: asked "kya ye Nitya
 // Automobile ka hai?", Nirmal wrote "Nirmal / Agent" — himself — and the payment went to an account named Nirmal).
 // Read whatever its length, with the agent's own name and what was asked: an order or other talk is 'other'.
-async function readAnswer(text, h, { agentName = null } = {}) {
+async function readAnswer(text, h, opts = {}) {
+  return (await readAnswerFull(text, h, opts)).kind;
+}
+// The same reading, and WHICH ONE of the list the reply picks (founder, 23 Nov; live, Yash Jain: asked "kis customer
+// ka hai? 1. … 2. …" for the Rs 23,389 Vivaan payment, he wrote "1st one" — not a bare number, so it was taken as no
+// answer and the payment never reached the collection group). The model reads "1st one", "pehla wala", "second",
+// "upar wala": -> { kind, pick } — pick is the option's number (1-based) when the reply chooses one, else null.
+async function readAnswerFull(text, h, { agentName = null } = {}) {
   const said = String(text || '').trim();
-  const fallback = said.replace(/\s/g, '').length < 3 ? 'other' : 'customer';
+  const fallback = { kind: said.replace(/\s/g, '').length < 3 ? 'other' : 'customer', pick: null };
+  const options = (h && h.options) || [];
   const ai = require('./ai');
   if (!ai.modelAvailable() && !ai._stubbed()) return fallback;
   try {
     const r = await ai._model(
-      'A car-parts shop\'s bot asked a sales agent in a WhatsApp group which customer a payment belongs to. The agent replied. Return ONLY JSON {"kind":"customer"|"asking"|"self"|"other"}. customer: the reply tells which customer THIS PAYMENT is for — a yes/no to the name asked, a number from the list, or a customer\'s name or phone. asking: the agent is asking back, why they are being asked or what this is ("kyu", "why", "?"). self: the reply is the agent\'s own name or role (e.g. "<their name> agent", "main hoon", "agent") — that is who sent it, not the customer. other: anything else — an order or a parts list, a remark about another customer\'s order, talk to someone else. When unsure between customer and other, say other. Agents write Hinglish and short forms; "learned" says what some of their words mean.',
+      'A car-parts shop\'s bot asked a sales agent in a WhatsApp group which customer a payment belongs to. The agent replied. Return ONLY JSON {"kind":"customer"|"asking"|"self"|"other","pick":<number or null>}. pick: when the bot asked with a numbered list and the reply chooses one of it in any words ("1st one", "pehla wala", "first", "2nd wala", "upar wala" = 1, "last wala" = the last), that option\'s number; else null. customer: the reply tells which customer THIS PAYMENT is for — a yes/no to the name asked, a number from the list, or a customer\'s name or phone. asking: the agent is asking back, why they are being asked or what this is ("kyu", "why", "?"). self: the reply is the agent\'s own name or role (e.g. "<their name> agent", "main hoon", "agent") — that is who sent it, not the customer. other: anything else — an order or a parts list, a remark about another customer\'s order, talk to someone else. When unsure between customer and other, say other. Agents write Hinglish and short forms; "learned" says what some of their words mean.',
       JSON.stringify({ reply: said.slice(0, 400), agentName: agentName || null, learned: require('./learning').wordsIn(said), botAsked: confirmText(h && h.ocr, (h && h.options) || []).slice(0, 300) }),
       { timeoutMs: 8000 },
     );
-    if (r && ['customer', 'asking', 'self', 'other'].includes(r.kind)) return r.kind;
+    if (r && ['customer', 'asking', 'self', 'other'].includes(r.kind)) {
+      const n = Number(r.pick);
+      const pick = r.kind === 'customer' && Number.isInteger(n) && n >= 1 && n <= options.length ? n : null;
+      return { kind: r.kind, pick };
+    }
   } catch (_) {
     /* below */
   }
@@ -372,4 +384,4 @@ const sentText = (customer, info, ocr, reqId) =>
     .join('\n');
 const receivedText = () => '✅ Payment ka screenshot mil gaya. Accounts team check karke confirm kar degi — shukriya!';
 
-module.exports = { sentBefore, readAnswer, whyText, sameName, isYesReaction, closeNames, searchWord, mentionsCash, readCashNote, loadSaved, askedIn, allAsked, askedFor, swipedTo, openOf, pickOption, questionFor, askText, persist, keyOf, matchForAgent, confirmText, timing, customerOfAgent, get, hold, drop, firstTime, forget, isAnswer, askText, sentText, receivedText, photoLine, YES, NO, CANCEL, ANSWER_MS };
+module.exports = { sentBefore, readAnswer, readAnswerFull,whyText, sameName, isYesReaction, closeNames, searchWord, mentionsCash, readCashNote, loadSaved, askedIn, allAsked, askedFor, swipedTo, openOf, pickOption, questionFor, askText, persist, keyOf, matchForAgent, confirmText, timing, customerOfAgent, get, hold, drop, firstTime, forget, isAnswer, askText, sentText, receivedText, photoLine, YES, NO, CANCEL, ANSWER_MS };

@@ -352,4 +352,4 @@ async function reportPdf(r) {
   return toBuffer(doc);
 }
 
-module.exports = { fullName, ledgerPdf, reportPdf, outstandingPdf, draftSoPdf, advanceOrderPdf, rs };
+module.exports = { fullName, ledgerPdf, reportPdf, outstandingPdf, draftSoPdf, advanceOrderPdf, rs, table, heading, toBuffer };

@@ -109,6 +109,11 @@ const find = (id) => requests.get(String(id || '').toUpperCase()) || null;
 // earlier one. Same kind, and the amounts must not differ when both were read (two banks' cheque 000123 are not one).
 const refKey = (n) => String(n || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 function noteRef(req, ocr) {
+  // Every payment in the photo (ai.readPaymentPhoto items, 17 Nov).
+  if (ocr && Array.isArray(ocr.items) && ocr.items.length > 1) {
+    for (const x of ocr.items) noteRef(req, { ...x, items: null });
+    return;
+  }
   const k = refKey(ocr && ocr.number);
   if (k.length < 6) return;
   req.refs = req.refs || [];
@@ -245,6 +250,15 @@ function dueLine(d, ocr) {
 
 function ocrLine(o) {
   if (!o) return null;
+  // SEVERAL IN ONE PHOTO (17 Nov): each one, and which were sent before (core/paymentDupes) — those are not new money.
+  if (Array.isArray(o.items) && o.items.length > 1) {
+    const kindOf = (x) => ({ cheque: 'Cheque', upi: 'UPI', bank: 'Bank transfer' }[x.kind] || 'Payment');
+    const day = (ms) => new Date(ms || Date.now()).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
+    const rows = o.items.map((x, i) => `${i + 1}. ${kindOf(x)} ${x.amount != null ? '*' + money(x.amount) + '*' : '(amount not readable)'}${x.number ? ' · no. ' + x.number : ''}${x.bank ? ' · ' + x.bank : ''}${x.date ? ' · ' + x.date : ''}${x.sentBefore ? ` — _already sent ${day(x.sentBefore.at)} (${x.sentBefore.id}), not new_` : ' — *new*'}`);
+    const fresh = o.items.filter((x) => !x.sentBefore);
+    const total = fresh.reduce((s, x) => s + (Number(x.amount) || 0), 0);
+    return [`Read from the photo: ${o.items.length} payments${fresh.length < o.items.length ? `, ${fresh.length} new` : ''}`, ...rows, fresh.length > 1 && total ? `New in this photo: *${money(total)}*` : null].filter(Boolean).join('\n');
+  }
   if (o.kind === 'cash') return `Cash collected: *${money(o.amount)}*${o.date ? ' · ' + o.date : ''}`;
   const kind = { cheque: 'Cheque', upi: 'UPI', bank: 'Bank transfer' }[o.kind] || 'Payment';
   return `Read from the photo: ${kind} ${o.amount != null ? '*' + money(o.amount) + '*' : '(amount not readable)'}${o.number ? ' · no. ' + o.number : ''}${o.bank ? ' · ' + o.bank : ''}${o.date ? ' · ' + o.date : ''}`;

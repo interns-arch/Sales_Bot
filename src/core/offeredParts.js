@@ -92,21 +92,30 @@ async function addInStock({ chatId, shown, config }) {
 
 // One message: what is there to order, what would follow as an advance order, and the question.
 // withLater false: no advance orders here, so only what is there.
+// Card rows with blank lines, in the order given — the caller puts the newest first (founder, 19 Nov). A part with only
+// some in stock: what there is above, the rest below as an advance, each with its own count.
 function text(lines, t, { withLater = true } = {}) {
-  const { shortLine } = require('./partCard');
+  const { heldRows } = require('./partCard');
   const qtyOf = (l) => Math.max(1, Number(l.qty) || 1);
-  const ready = lines.filter(inStock).map((l) => shortLine(l, t, Math.min(qtyOf(l), Math.floor(Number(l.available)))));
-  const later = !withLater
-    ? []
-    : lines.map((l) => (!inStock(l) ? shortLine(l, t, qtyOf(l)) : Number(l.available) < qtyOf(l) ? shortLine(l, t, qtyOf(l) - Math.floor(Number(l.available))) : null)).filter(Boolean);
+  const have = (l) => Math.floor(Number(l.available) || 0);
+  // The part(s) just asked for, first of all, as they are — in stock or not (founder, 19 Nov).
+  const fresh = lines.filter((l) => l._new);
+  const rest = lines.filter((l) => !l._new);
+  const readyL = rest.filter((l) => inStock(l) && have(l) > 0);
+  // The part of a line that waits for an advance order shows as not in stock, with its own count.
+  const laterL = !withLater ? [] : rest.filter((l) => !inStock(l) || have(l) < qtyOf(l)).map((l) => ({ ...l, available: 0, source: 'unavailable', _rest: inStock(l) ? qtyOf(l) - have(l) : qtyOf(l) }));
+  const top = heldRows(fresh, t, (l) => (inStock(l) ? Math.min(qtyOf(l), have(l)) || qtyOf(l) : qtyOf(l)));
+  const ready = heldRows(readyL, t, (l) => Math.min(qtyOf(l), have(l)), { start: fresh.length });
+  const later = heldRows(laterL, t, (l) => l._rest, { start: fresh.length + readyL.length });
   return [
+    ...(top ? [t('🆕 *Just added:*', '🆕 *Abhi add kiya:*'), top] : []),
     t('🛒 *These items are held in your order:*', '🛒 *Aapke order mein ye item rok rakha hai:*'),
-    ...ready,
-    ...(later.length ? [t('⏳ *Not in stock (advance order):*', '⏳ *Stock mein nahi (advance order):*'), ...later] : []),
+    ...(ready ? [ready] : []),
+    ...(later ? [t('⏳ *Not in stock (advance order):*', '⏳ *Stock mein nahi (advance order):*'), later] : []),
     later.length
       ? t('Shall I punch the order for what is in stock? The rest can go as an advance order right after it. (yes / no)', 'Jo stock mein hai uska order punch kar dun? Baaki parts ka advance order uske turant baad ho jayega. (haan / nahi)')
       : t('Shall I punch the order? (yes / no)', 'Order punch kar dun? (haan / nahi)'),
-  ].join('\n');
+  ].join('\n\n');
 }
 
 module.exports = { note, forget, earlier, inStock, addInStock, lineKey, text };

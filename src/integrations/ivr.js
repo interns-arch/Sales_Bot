@@ -17,6 +17,7 @@ async function twilioCall(toNumber, sayText) {
       'Content-Type': 'application/x-www-form-urlencoded',
     },
     body,
+    signal: AbortSignal.timeout(20000),
   });
   if (!res.ok) throw new Error('Twilio call failed: HTTP ' + res.status);
   return res.json();

@@ -74,4 +74,6 @@ async function creditBlocked(sender, { orderId, customerName, buyerId, orderValu
   return copy(sender, 'Credit control', text);
 }
 
-module.exports = { copy, creditBlocked, _oneLine: oneLine, _blocksTold: blocksTold };
+module.exports = {
+  // One notice to one number (core/approvalRoutes notify lists).
+  toOne: (sender, phone, label, text, opts = {}) => toOne(sender, phone, label, text, opts), copy, creditBlocked, _oneLine: oneLine, _blocksTold: blocksTold };

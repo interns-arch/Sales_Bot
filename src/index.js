@@ -32,6 +32,11 @@ async function main() {
   store.log('boot', '=== Cartrends AutoFlow starting (sales bot) ===');
   // The sales agents: .env plus what the dashboard added or removed.
   require('./core/salesAgents').load();
+  try {
+    require('./core/salesAgents').stampAllOrders();
+  } catch (e) {
+    require('./store').log('agents', 'older orders not named: ' + String((e && e.message) || e).slice(0, 100));
+  }
   for (const key of config.BOTS) {
     store.log(
       'boot',

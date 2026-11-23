@@ -58,8 +58,53 @@ function start({ bots, admin }) {
   }
 
   // 9 am: each field agent's customers for the day, with their dues (core/beatRoute).
-  if (bots && bots.customer && /^\d{1,2}:\d{2}$/.test(config.beatTime)) {
-    schedule(config.beatTime, () => require('./beatRoute').run(bots.customer), 'beat route');
+  // The time is set on the dashboard's Beat routes tab (core/beatStore), read every half minute (19 Nov).
+  if (bots && bots.customer) {
+    setInterval(() => {
+      let go = false;
+      try {
+        go = require('./beatStore').due();
+      } catch (e) {
+        store.log('sched', 'beat route time not read: ' + String((e && e.message) || e).slice(0, 80));
+      }
+      if (go) run(() => require('./beatRoute').run(bots.customer), 'beat route');
+    }, 30 * 1000).unref();
+    try {
+      store.log('sched', `beat route daily at ${require('./beatStore').timeOf()} (${config.tz}) — set on the dashboard`);
+    } catch (_) {
+      /* the log line only */
+    }
+  }
+
+  // 9 pm: the day in one PDF to Prateek Sir and Arun Sir (core/dayReport); Monday 9 am: parts in demand, out of stock.
+  // The times are set on the dashboard (core/reportRecipients) and read every half minute, so a change needs no restart.
+  if (bots && bots.customer) {
+    const jobs = { daySales: () => require('./dayReport').send(bots.customer), weeklyDemand: () => require('./dayReport').sendWeekly(bots.customer) };
+    const tick = () => {
+      let keys = [];
+      try {
+        keys = require('./reportRecipients').due();
+      } catch (e) {
+        store.log('sched', 'report times not read: ' + String((e && e.message) || e).slice(0, 80));
+      }
+      for (const d of keys) {
+        if (!jobs[d.key]) continue;
+        const name = d.key === 'daySales' ? 'daily sales report' : 'weekly parts in demand';
+        const t0 = Date.now();
+        store.log('report', `${name} ${d.ymd}: started${d.late > 1 ? ` (${d.late} min after its time — caught up after a restart)` : ''}`);
+        run(jobs[d.key], name).then(() => {
+          require('./reportRecipients').done(d.key, d.ymd);
+          store.log('report', `${name} ${d.ymd}: finished in ${Math.round((Date.now() - t0) / 1000)} s`);
+        });
+      }
+    };
+    setInterval(tick, 30 * 1000).unref();
+    try {
+      const rr = require('./reportRecipients');
+      store.log('sched', `daily sales report at ${rr.timeOf('daySales')}, weekly parts in demand Mondays at ${rr.timeOf('weeklyDemand')} (${config.tz}) — set on the dashboard`);
+    } catch (_) {
+      /* the log line only */
+    }
   }
 
   // 6 pm: each agent's dispatched / delivered orders of the day (core/orderUpdates).

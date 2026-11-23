@@ -303,7 +303,7 @@ async function submit(bot, order, opts = {}) {
   ]
     .filter((x) => x !== null)
     .join('\n');
-  for (const p of Object.keys(lossBilling.approvers())) {
+  for (const p of Object.keys(lossBilling.approvers(order))) {
     try {
       await require('./escalation').ensureWindow(bot.transport, p, 'Loss billing — details follow', order.id).catch(() => {});
       await bot.transport.sendText(p, note);
@@ -395,7 +395,7 @@ async function tell(bot, chatId, en, hi, forCustomer) {
 const WITHDRAWN_WATCH_MS = 7 * 24 * 60 * 60 * 1000;
 
 async function toApprovers(bot, order, text) {
-  for (const p of Object.keys(require('./lossBilling').approvers())) {
+  for (const p of Object.keys(require('./lossBilling').approvers(order))) {
     try {
       await require('./escalation').ensureWindow(bot.transport, p, 'Loss billing — details follow', order.id).catch(() => {});
       await bot.transport.sendText(p, text);
@@ -486,6 +486,7 @@ async function poll(bot) {
       store.save();
       require('./approvalLog').record({ kind: 'order', id: order.id, event: 'rejected', by: 'Dealer Portal (loss billing)', customer: pc.name || null });
       const req = order.lossPortal.requestNumber || '';
+      require('./lossBilling').tellDecision(bot.transport, order, `❌ Loss billing rejected on the Dealer Portal — ${order.id} · ${pc.name || 'customer'}${req ? ' (' + req + ')' : ''}${st.why ? ': ' + st.why : ''}. Nothing was placed.`);
       await tell(bot, order.chatId, `❌ Loss billing ${req} was rejected on the Dealer Portal${st.why ? ': ' + st.why : ''} — the whole ${pc.name || ''} order (every part) is cancelled; nothing was placed.`, `❌ Loss billing ${req} Dealer Portal pe reject ho gaya${st.why ? ': ' + st.why : ''} — ${pc.name || ''} ka poora order (saare parts) cancel kar diya; kuch punch nahi hua.`, ['Your order could not be placed just now — our team will talk to you about it.', 'Aapka order abhi place nahi ho paya — hamari team aapse baat karegi.']);
       moved++;
       continue;
@@ -603,6 +604,7 @@ async function poll(bot) {
         const lossLabel = await require('./cartDraft').labelOf([made]).catch(() => 'Order ' + made);
         const restLabel = restSo ? await require('./cartDraft').labelOf([restSo]).catch(() => 'Order ' + restSo) : null;
         const oneOrder = !restSo && parts.rest.length > 0;
+        require('./lossBilling').tellDecision(bot.transport, order, closed ? `✅ ${order.id} · ${pc.name || 'customer'}: no loss after all — the portal closed the loss request and placed order ${order.soNumber}.` : `✅ Loss billing approved on the Dealer Portal — ${order.id} · ${pc.name || 'customer'}, order ${order.soNumber} placed.`);
         require('./approvalLog').record({ kind: 'order', id: order.id, event: closed ? 'placed' : 'approved', by: closed ? 'Dealer Portal (loss request cancelled, order made)' : 'Dealer Portal (loss billing)', customer: pc.name || null });
         // An advance order: its PDF to the agent who placed it; the customer
         // hears it is booked (with the PDF) - never the loss.

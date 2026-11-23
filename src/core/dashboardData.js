@@ -44,6 +44,8 @@ function customers(events) {
     const rej = list.find((e) => e.event === 'rejected');
     // Made on Tez ERP too, by the Tez Expert who said "done" (founder, 6 Oct).
     const tez = list.find((e) => e.event === 'tez created');
+    // NOT MADE ON TEZ ERP (17 Nov): the Tez person's NO and reason, unless an OK came after.
+    const tezNo = tez ? null : [...list].reverse().find((e) => e.event === 'tez rejected') || null;
     // Every event's facts, the later ones winning — a request that never got
     // past "no GST, OK given" has its number only on that event (dashboard
     // showed three such rows with no name, 16 Oct).
@@ -79,7 +81,10 @@ function customers(events) {
       note: rej && rej.note ? rej.note : null,
       tezCreatedBy: tez ? tez.by : null,
       tezCreatedAt: tez ? tez.at : null,
-      tezStatus: tez ? 'on Tez ERP' : done ? 'not on Tez ERP yet' : null,
+      tezRejectedBy: tezNo ? tezNo.by : null,
+      tezRejectedAt: tezNo ? tezNo.at : null,
+      tezNote: tezNo ? tezNo.note || null : null,
+      tezStatus: tez ? 'on Tez ERP' : tezNo ? 'not made on Tez ERP' : done ? 'not on Tez ERP yet' : null,
     });
     // THE SHOP PHOTO, if kept (core/shopPhotos) — the dashboard offers it.
     out[out.length - 1].hasPhoto = require('./shopPhotos').has(out[out.length - 1]);
@@ -599,6 +604,8 @@ function placedByOf(o, log) {
   if (/^customer\b/i.test(by)) return 'customer';
   const named = o.requestedBy || (by && !/^bot\b/i.test(by) ? by : null);
   if (named) return label(named);
+  // The name kept when it was punched (salesAgents.stampOrder): a number swapped since does not move it (18 Nov).
+  if (o.punchedByName) return label(o.punchedByName);
   const staff = staffNameOf(o.punchedBy) || staffNameOf(phoneOf(o.chatId));
   return staff ? label(staff) : 'customer';
 }
@@ -607,7 +614,9 @@ function staffNameOf(phone) {
   const known = whoIs(phone);
   if (known) return known;
   const who = phone ? require('./staffDirectory').whoIsSync(phone) : null;
-  return who && who.staff ? who.name || 'Sales team ' + who.phone : null;
+  if (who && who.staff) return who.name || 'Sales team ' + who.phone;
+  // An agent whose number moved (portal sync) or who was removed: his old orders still name him.
+  return phone ? require('./salesAgents').nameOf(phone) : null;
 }
 
 // LOSS BILLING (founder, 24 Oct: "which customer order goes for loss billing

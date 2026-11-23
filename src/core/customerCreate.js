@@ -91,6 +91,8 @@ function emailProblem(v) {
   const e = String(v || '').trim();
   const again = ' Sahi email dobara bhejiye.';
   if (!e) return 'Email likha nahi.' + again;
+  // OUR OWN EMAIL is never the customer's (18 Nov, live, WA-MWLVXYJA: purchase@cartrends.in).
+  if (/@(.+\.)?cartrends\.(in|net|com|co\.in)$/i.test(e)) return 'Ye Cartrends ka apna email hai — customer ka apna email bhejiye.';
   if (/\s/.test(e)) return 'Email theek nahi — space hai, hata dijiye (jaise: naam@gmail.com).';
   const at = e.split('@');
   if (at.length < 2) return 'Email theek nahi — @ nahi hai, jaise: naam@gmail.com.';
@@ -1212,8 +1214,45 @@ async function answer(chatId, m, text, t) {
   if (field.key === 'email') {
     const taken = await refuseIfTaken(form, 'email', form.answers.email, t);
     if (taken) return taken;
+    if (form.emailFix) return finishEmailFix(form, t);
   }
   return advance(form, t);
+}
+
+// THE PORTAL REFUSED THE EMAIL AT THE APPROVER'S OK (founder, 19 Nov: "check himanshu msg log where he abc@gmail.com
+// add email on customer creation but bot not say already exist"; live, WA-MWNI9YCK GAHLOT CAR DECOR: the email check
+// could not run a minute after a restart, and at Prateek Sir's OK the portal said the email was another account's —
+// he was told to edit it on the dashboard, Himanshu never heard). The one who filled the form is asked for the
+// customer's own email; with it, the account is made on the OK already given (onEmailFixed, customerBot).
+let emailFixed = null;
+function onEmailFixed(fn) {
+  emailFixed = fn;
+}
+// -> the chat asked, or null when that chat has another form open (then nothing is touched).
+function askNewEmail(requestId, fix = {}) {
+  const req = parked(requestId);
+  if (!req) return null;
+  const chatId = req.chatId || (req.answers && req.answers.phone ? req.answers.phone + '@cloud' : null);
+  if (!chatId) return null;
+  const other = open.get(chatId);
+  if (other && !(other.emailFix && other.emailFix.requestId === req.answers.requestId)) return null;
+  const answers = { ...req.answers };
+  delete answers.email;
+  open.set(chatId, { at: Date.now(), chatId, phone: req.phone || req.answers.phone, byName: req.byName || null, idx: FIELDS.findIndex((f) => f.key === 'email'), answers, emailFix: { requestId: req.answers.requestId, was: req.answers.email || null, ...fix } });
+  store.log('create', `${chatId}: ${req.answers.requestId} — ${req.answers.email} refused by the portal, asked for another email`);
+  return chatId;
+}
+function finishEmailFix(form, t) {
+  const fix = form.emailFix;
+  open.delete(form.chatId);
+  const req = markDone(fix.requestId, {});
+  if (!req) return { reply: t(`${fix.requestId} is no longer waiting — nothing to change.`, `${fix.requestId} ab pending nahi hai — kuch badalna nahi hai.`), done: false, closed: true, form };
+  req.answers = { ...req.answers, email: form.answers.email };
+  markDone(fix.requestId, { answers: req.answers });
+  store.log('create', `${form.chatId}: ${fix.requestId} email changed ${fix.was || '-'} -> ${form.answers.email} — account to be made on the OK already given`);
+  if (emailFixed) setImmediate(() => Promise.resolve(emailFixed(fix, req)).catch((e) => store.log('create', `${fix.requestId}: not made after the new email: ` + String((e && e.message) || e).slice(0, 120))));
+  const firm = req.answers.name || fix.requestId;
+  return { reply: t(`Thanks — ${form.answers.email} saved for ${firm}. Opening the account now; you will be told here.`, `Shukriya — ${firm} ke liye ${form.answers.email} save kar liya. Account ab khol raha hoon, yahin bata dunga.`), done: false, closed: true, form };
 }
 
 // What the address itself says of the city, state and PIN — read by the
@@ -1258,13 +1297,8 @@ const MAX_GST_TRIES = 3;
 // Who says OK to an account without GST: an agent's form goes to the account
 // approvers (Arun Sir), a customer's own to the self-account approvers.
 function noGstApprover(form, t) {
-  const firstFilled = (...maps) => maps.find((x) => x && Object.keys(x).length) || {};
-  const own = form.byName ? approversForAgent(form.phone || form.chatId) : null;
-  if (own) return approverName(own[0]);
-  const approvers = form.byName
-    ? firstFilled(config.creation.accountApprovers, config.creation.approvers)
-    : firstFilled(config.creation.selfAccountApprovers, config.creation.approvers);
-  return Object.values(approvers)[0] || t('the Sales Head', 'Sales Head');
+  const first = accountApprovers(form)[0];
+  return first ? approverName(first) : t('the Sales Head', 'Sales Head');
 }
 
 // THE FORM GOES ON WITHOUT A GSTIN (founder, 8 Oct). Nothing goes to anyone
@@ -1458,6 +1492,17 @@ async function refuseIfTaken(form, field, value, t) {
       form,
     };
   }
+  // AN EMAIL ANOTHER PORTAL ACCOUNT HAS (18 Nov): the portal would refuse the account, so another one now.
+  if (field === 'email') {
+    return {
+      reply: t(
+        `${value} is already on another account on our portal, so it cannot be used. Please send the customer's own email.`,
+        `${value} pehle se portal pe kisi aur account ka email hai, isse account nahi banega. Customer ka apna email bhejiye.`,
+      ),
+      done: false,
+      form,
+    };
+  }
   return {
     reply: t(
       'That ' + what + ' is already registered with us' + whose + '. Please send a different one.',
@@ -1511,9 +1556,25 @@ async function fillFromGst(form, gstin, t) {
     ), t);
   }
 
-  // Not configured, or the register is down. NOT the customer's fault, so
-  // they do not spend a try on it — but the account still cannot be opened
-  // unverified, so it goes to a person immediately.
+  // THE GST SERVICE IS SLOW OR DOWN (asked three times already, integrations/gst): not the number, and not the
+  // customer's fault. They are asked to send it again in a few minutes — no try spent, nothing to a person (founder,
+  // 19 Nov; live, RUDRANSH AUTOMOTIVE). Down on three of their sends: to a person, as before.
+  if (firm && firm.error === 'down') {
+    form.gstDown = (form.gstDown || 0) + 1;
+    store.log('create', `${form.chatId}: GST service not answering for ${gstin} (${form.gstDown}) — asked to send it again`);
+    if (form.gstDown >= 3) return escalate(form, 'unavailable', t);
+    delete form.answers.gstNo;
+    open.set(form.chatId, form);
+    return {
+      reply: t(
+        'The GST check service is not answering right now — the number is not the problem. Please send the same GST number again in 2-3 minutes.',
+        'GST check karne wali service abhi jawab nahi de rahi — number mein koi galti nahi hai. 2-3 minute baad wahi GST number dobara bhej dijiye ji.',
+      ),
+      done: false,
+      form,
+    };
+  }
+  // Not configured: it goes to a person, as before.
   if (!firm) return escalate(form, 'unavailable', t);
 
   // A cancelled registration must not open an account: the order would be
@@ -1666,6 +1727,18 @@ async function answerCheck(form, m, said, t) {
     if (read && read.intent === 'quit') return null;
     const v = read && read.intent === 'answer' ? String(read.value).toLowerCase() : /^(haan|ha|han|yes|ok|bhej|sahi)/i.test(said) ? 'yes' : /^(nahi|nhi|no|na)/i.test(said) ? 'no' : '';
     if (v.startsWith('yes')) {
+      // THE EMAIL NOT CHECKED WHEN IT WAS GIVEN (the portal slow, a restart — 19 Nov, WA-MWNI9YCK): asked again now,
+      // before it goes for approval; another account's -> the email question once more.
+      if (form.answers.email && (form.notChecked || []).includes('email')) {
+        form.notChecked = form.notChecked.filter((k) => k !== 'email');
+        const taken = await refuseIfTaken(form, 'email', form.answers.email, t);
+        if (taken) {
+          delete form.summaryAsk;
+          form.idx = FIELDS.findIndex((f) => f.key === 'email');
+          open.set(form.chatId, form);
+          return taken;
+        }
+      }
       delete form.summaryAsk;
       form.summaryOk = true;
       return advance(form, t);
@@ -1901,7 +1974,7 @@ function readDecision(text) {
     .unformat(String(text || '').trim())
     // An advance order's own approval is "ORD-1733-ADV", not ORD-1733 (founder, 10 Nov; live, Prateek Sir's
     // "OK ORD-1733-ADV" was read as ORD-1733, already placed, and the loss request never went).
-    .match(/^(ok+|okay|yes|haan|approve|approved|no|nahi|nhi|reject|rejected)\s*[,:-]?\s*((?:WA|DSC|DSB|ORD|CLD)-[A-Z0-9]+(?:-ADV)?)(?![A-Z0-9-])[\s,.:;-]*([\s\S]*)$/i);
+    .match(/^(ok+|okay|yes|haan|approve|approved|no|nahi|nhi|reject|rejected)\s*[,:-]?\s*((?:WA|DSC|DSB|ORD|CLD|BLK)-[A-Z0-9]+(?:-ADV)?)(?![A-Z0-9-])[\s,.:;-]*([\s\S]*)$/i);
   if (!m) return null;
   const why = String(m[3] || '').trim();
   return { yes: /^(ok+|okay|yes|haan|approve|approved)$/i.test(m[1]), requestId: m[2].toUpperCase(), ...(why ? { why: why.slice(0, 200) } : {}) };
@@ -1920,7 +1993,7 @@ function readBareDecision(text) {
 // A customer approver is an approver too: their "OK WA-…" is read as one.
 function isApprover(phone) {
   const p = store.normPhone(phone);
-  return Boolean(config.creation.approvers[p] || (config.creation.accountApprovers || {})[p] || (config.creation.selfAccountApprovers || {})[p] || agentApproverNumbers().includes(p));
+  return Boolean(config.creation.approvers[p] || accountApprovers().includes(p) || agentApproverNumbers().includes(p));
 }
 // WHO APPROVES A NEW CUSTOMER (founder, 5 Oct): one an AGENT opened (the form
 // carries his name, byName) -> ACCOUNT_APPROVER_NUMBERS, Arun Sir; one the
@@ -1933,12 +2006,22 @@ function approversForAgent(who) {
   const map = config.creation.approversForAgent || {};
   const d = String(who || '').split('@')[0].replace(/\D/g, '');
   if (!d) return null;
-  const hit = map[store.normPhone(d)] || map[d] || map[d.slice(-10)] || Object.entries(map).find(([k]) => k.slice(-10) === d.slice(-10) && d.length >= 10)?.[1];
+  // The agent's old and new numbers too, so a portal number sync keeps his approvers (17 Nov).
+  let tens = [d.slice(-10)];
+  try { tens = require('./salesAgents').numbersOf(d); } catch (_) {}
+  let hit = map[store.normPhone(d)] || map[d];
+  for (const t of tens) {
+    if (hit || t.length !== 10) break;
+    hit = Object.entries(map).find(([k]) => k.slice(-10) === t)?.[1];
+  }
   return hit && Object.keys(hit).length ? Object.keys(hit).map((p) => store.normPhone(p)) : null;
 }
-// Every number in approversForAgent, for "is this an approver at all".
+// Every number in approversForAgent, for "is this an approver at all" — and every agent sub-category's approvers on
+// the dashboard (customer creation and discount).
 function agentApproverNumbers() {
-  return [...new Set(Object.values(config.creation.approversForAgent || {}).flatMap((o) => Object.keys(o || {}).map((p) => store.normPhone(p))))];
+  const routes = require('./approvalRoutes');
+  const fromRoutes = ['customer_creation', 'discount'].flatMap((c) => Object.values((routes.all()[c] || {}).subs || {}).filter((s) => (s.agents || []).length).flatMap((s) => Object.keys(s.approvers || {})));
+  return [...new Set([...Object.values(config.creation.approversForAgent || {}).flatMap((o) => Object.keys(o || {})), ...fromRoutes].map((p) => store.normPhone(p)))];
 }
 // A name for an approver, from any approver list.
 function anyApproverName(p) {
@@ -1946,22 +2029,25 @@ function anyApproverName(p) {
   return null;
 }
 
+// Set on the dashboard (core/approvalRoutes, "Customer creation": by agent / by customer, and an agent's own
+// sub-category); until then the .env lists as before.
 function accountApprovers(form) {
-  const norm = (o) => Object.keys(o || {}).map((p) => store.normPhone(p));
-  const agentSide = norm(config.creation.accountApprovers);
-  const forAgent = agentSide.length ? agentSide : norm(config.creation.approvers);
-  const selfSide = norm(config.creation.selfAccountApprovers);
-  const forSelf = selfSide.length ? selfSide : forAgent;
-  if (form === undefined || form === null) return [...new Set([...forAgent, ...forSelf, ...agentApproverNumbers()])];
-  if (form.byName) return approversForAgent(form.phone || form.chatId) || forAgent;
-  return forSelf;
+  const routes = require('./approvalRoutes');
+  const keys = (o) => Object.keys(o || {}).map((p) => store.normPhone(p));
+  if (form === undefined || form === null) return [...new Set(keys(routes.approversOf('customer_creation')))];
+  return keys(accountRoute(form).approvers);
+}
+// The route of one account request: who approves it and who is told of the decision.
+function accountRoute(form) {
+  const f = form || {};
+  return require('./approvalRoutes').route('customer_creation', f.byName ? { sub: 'agent', agent: f.phone || f.chatId } : { sub: 'customer' });
 }
 function isAccountApprover(phone, form) {
   return accountApprovers(form).includes(store.normPhone(phone));
 }
 function approverName(phone) {
   const p = store.normPhone(phone);
-  return config.creation.approvers[p] || (config.creation.accountApprovers || {})[p] || (config.creation.selfAccountApprovers || {})[p] || anyApproverName(p) || p;
+  return config.creation.approvers[p] || require('./approvalRoutes').nameOf(p) || (config.creation.accountApprovers || {})[p] || (config.creation.selfAccountApprovers || {})[p] || anyApproverName(p) || p;
 }
 
 // Forms waiting on a yes, by request id. Kept out of the per-chat slot
@@ -1980,6 +2066,53 @@ const awaiting = chatState.slot('customerCreate.awaiting', { maxAgeMs: 365 * 24 
 function park(form) {
   awaiting.set(form.answers.requestId, { at: Date.now(), chatId: form.chatId, phone: form.phone, answers: form.answers, byName: form.byName });
   open.delete(form.chatId);
+}
+// WHAT AN APPROVAL HAS DONE SO FAR, kept on the waiting request (founder, 18 Nov: a restart at 15:15 cut Prateek Sir's
+// OK on WA-MWLXOI6J after the account was made and the customer told — the agent, two Tez people and the dashboard
+// never heard, and the request was gone). The request stays until the approval is finished; an OK again carries on
+// from here: { customerTold, tezTold: [], agentTold }.
+function markDone(requestId, patch) {
+  const id = String(requestId || '').toUpperCase();
+  const req = awaiting.get(id);
+  if (!req) return null;
+  Object.assign(req, patch || {});
+  awaiting.set(id, req);
+  return req;
+}
+// A request already taken off the list put back, from the approval log's facts, to finish its approval:
+// { requestId, username (the account made), customerTold, tezTold }. -> the request | null
+function restoreFromLog(requestId, { username, customerTold = false, tezTold = [] } = {}) {
+  const id = String(requestId || '').toUpperCase();
+  if (awaiting.get(id)) return awaiting.get(id);
+  const log = require('./approvalLog');
+  const ev = log.forId ? log.forId(id) : [];
+  const rq = (ev || []).find((e) => e.kind === 'account' && e.event === 'requested');
+  if (!rq || !username) return null;
+  const agent = rq.agentPhone ? store.normPhone(rq.agentPhone) : null;
+  const answers = {
+    requestId: id,
+    name: rq.customer,
+    phone: rq.phone,
+    gstNo: rq.gst || null,
+    businessType: rq.businessType || null,
+    contactPerson: rq.contactPerson || null,
+    contactPhone: rq.contactPhone || null,
+    email: rq.email || null,
+    address: rq.address || null,
+    createdByName: rq.openedBy || rq.by || null,
+    createdByPhone: agent,
+    openedFor: rq.openedFor || null,
+    collectionDays: rq.collectionDays,
+    creditLimit: rq.creditLimit,
+  };
+  if (rq.location && /,/.test(rq.location)) {
+    const [lat, lng] = rq.location.split(',').map((x) => Number(x.trim()));
+    if (Number.isFinite(lat) && Number.isFinite(lng)) Object.assign(answers, { lat, lng });
+  }
+  const req = { at: Date.now(), chatId: agent ? agent + '@cloud' : store.normPhone(rq.phone) + '@cloud', phone: agent || rq.phone, answers, byName: rq.openedBy || null, createTried: [username], customerTold: customerTold ? Date.now() : null, tezTold: tezTold.map((p) => store.normPhone(p)), restored: true };
+  awaiting.set(id, req);
+  store.log('create', `${id}: put back from the approval log to finish its approval (account ${username})`);
+  return req;
 }
 // A field of a waiting request corrected by hand (15 Oct: WA-MV8D51SN's
 // "Jammu & Kashmir" refused by the portal) — saved, then created as usual.
@@ -2211,6 +2344,8 @@ function existingAccountNote(req, have, approverChat = null) {
 }
 
 module.exports = {
+  askNewEmail,
+  onEmailFixed,
   approversForAgent,
   agentApproverNumbers,
   existingAccountNote,
@@ -2229,6 +2364,8 @@ module.exports = {
   amend,
   noteResent,
   unparkOthersFor,
+  markDone,
+  restoreFromLog,
   wantsToStart,
   wantsSomeoneElse,
   declinedCreate,
@@ -2257,6 +2394,7 @@ module.exports = {
   isApprover,
   isAccountApprover,
   accountApprovers,
+  accountRoute,
   approverName,
   park,
   parked,

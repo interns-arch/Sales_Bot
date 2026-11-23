@@ -18,6 +18,8 @@ const KNOWN = [
   [/credit control/i, 'this customer is on credit control (credit limit or overdue bills)', 'customer credit control pe hai (credit limit ya overdue)'],
   [/missing, inactive,? or archived|inactive.*customer|customer.*inactive/i, "this customer's account on the portal is closed / inactive — the active account has to be chosen", 'portal pe ye customer account band / inactive hai — portal pe active account chunna hoga'],
   [/Conflicting discount rule/i, 'a discount rule for this already exists', 'is cheez pe pehle se ek discount rule hai'],
+  // The create refused for the EMAIL, not the customer (18 Nov, WA-MWLVXYJA) — set by customerBot's create loop.
+  [/EMAIL_TAKEN/, "this email is already on another account on the portal — change it to the customer's own email on the dashboard (Customers → the request → Edit) and send OK again", 'ye email portal pe pehle se kisi aur account ka hai — dashboard pe (Customers → request → Edit) customer ka apna email daal ke dobara OK bhejiye'],
   [/already exists|duplicate/i, 'it already exists on the portal', 'ye portal pe pehle se hai'],
 ];
 

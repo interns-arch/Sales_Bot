@@ -2727,7 +2727,7 @@ module.exports = {
     if (!isPdf && !/^image\//.test(mime)) throw new Error('the POD for order ' + id + ' is not a PDF or an image (' + mime + ')');
     const disp = String(res.headers.get('content-disposition') || '');
     const filename = (disp.match(/filename="?([^";]+)"?/i) || [])[1] || d.pod_original_filename || `Signed bill ${id}.pdf`;
-    return { found: true, orderId: d.order_id, podId: d.pod_id, buffer, mime: isPdf ? 'application/pdf' : mime, filename, uploadedAt: d.pod_uploaded_at || null, invoiceNo: d.invoice_no || null, outcome: d.pod_outcome_type || null };
+    return { found: true, orderId: d.order_id, podId: d.pod_id, buffer, mime: isPdf ? 'application/pdf' : mime, filename, uploadedAt: d.pod_uploaded_at || null, invoiceNo: d.invoice_no || null, outcome: d.pod_outcome_type || null, customer: d.customer_name || null };
   },
 
   // Bill made or not: invoice_no, invoice_status, odoo_invoice_state.

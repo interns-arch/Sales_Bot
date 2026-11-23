@@ -110,7 +110,8 @@ async function check(bot, ev) {
   const who = routes.returnRecipients({ agent: agent && agent.phone, brands: lineBrands });
   const invoiceNo = ev.invoiceNo || pod.invoiceNo || found.invoiceNo || null;
   const msg = text({ customer, invoiceNo, so: ev.so, found });
-  const file = ('Signed bill ' + String(invoiceNo || ev.so).replace(/[\\/:*?"<>|]+/g, '-')).slice(0, 60) + (pod.mime === 'application/pdf' ? '.pdf' : '.jpg');
+  const file = require('./signedBillName').file(invoiceNo || 'Order ' + ev.so, customer || pod.customer, pod.mime === 'application/pdf' ? '.pdf' : '.jpg');
+  const caption = 'Signed bill — ' + (invoiceNo || 'Order ' + ev.so) + require('./signedBillName').tag(customer || pod.customer) + ' (return marked)';
   let told = 0;
   for (const phone of Object.keys(who)) {
     try {
@@ -120,8 +121,8 @@ async function check(bot, ev) {
       // rahul and thakur also"): a PDF goes only in a template with a document header — BILL_TEMPLATE ("invoice_pdf":
       // "Your bill {{1}} for order {{2}} is attached."), the one the bills already go in.
       if (require('./escalation').windowOpen(phone)) {
-        if (pod.mime === 'application/pdf' && bot.transport.sendDocument) await bot.transport.sendDocument(phone, pod.buffer, file, 'application/pdf', 'Signed bill — ' + (invoiceNo || 'Order ' + ev.so)).catch(() => null);
-        else if (bot.transport.sendImage) await bot.transport.sendImage(phone, pod.buffer, pod.mime, 'Signed bill — ' + (invoiceNo || 'Order ' + ev.so)).catch(() => null);
+        if (pod.mime === 'application/pdf' && bot.transport.sendDocument) await bot.transport.sendDocument(phone, pod.buffer, file, 'application/pdf', caption).catch(() => null);
+        else if (bot.transport.sendImage) await bot.transport.sendImage(phone, pod.buffer, pod.mime, caption).catch(() => null);
       } else if (pod.mime === 'application/pdf' && bot.transport.sendDocumentTemplate) {
         const tpl = String(process.env.BILL_TEMPLATE || 'invoice_pdf').trim();
         await bot.transport

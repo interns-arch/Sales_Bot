@@ -67,6 +67,8 @@ const ev = (n, extra = {}) => ({ so: String(n), podOrder: String(n), podId: 'P' 
   check('outside 24 h: the words as a template', sent.some((x) => x.to === '919810000002' && x.kind === 'template') && !sent.some((x) => x.to === '919810000002' && x.kind === 'doc'));
   const dt = sent.find((x) => x.to === '919810000002' && x.kind === 'doctemplate');
   check('outside 24 h: the signed bill in the invoice_pdf template', dt && dt.tpl === 'invoice_pdf' && /CT-DL-26-27\/4681 \(signed, return marked\)/.test(dt.body[0]) && /2 - Noida Body Parts/.test(dt.body[1]), dt);
+  const doc = sent.find((x) => x.kind === 'doc');
+  check('the signed bill file names the customer', doc && doc.file === 'Signed bill CT-DL-26-27-4681 - Noida Body Parts.pdf', doc && doc.file);
   check('inside 24 h: no file template', !sent.some((x) => x.to === '919810000003' && x.kind === 'doctemplate'));
   check('inside 24 h: the words and the signed bill', sent.some((x) => x.to === '919810000003' && x.kind === 'text') && sent.some((x) => x.to === '919810000003' && x.kind === 'doc'));
   check('not the Maruti desk, not the empty sub', !sent.some((x) => ['919810000004', '919810000006'].includes(x.to)));

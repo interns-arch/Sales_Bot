@@ -300,10 +300,11 @@ async function tellGroupDelivered(bot, group, so, d, odoo) {
   }
   if (bot.recordOutgoing) bot.recordOutgoing(group, id, deliveredText(so, d, odoo));
   const bill = (d && d.invoice_no) || pod.invoiceNo || '';
-  const caption = `Signed bill — ${bill || 'Order ' + so}`;
+  const firm = (d && d.customer_name) || pod.customer || '';
+  const caption = `Signed bill — ${bill || 'Order ' + so}${require('./signedBillName').tag(firm)}`;
   try {
     if (pod.mime === 'application/pdf' && bot.transport.sendDocument) {
-      const file = ('Signed bill ' + String(bill || so).replace(/[\\/:*?"<>|]+/g, '-')).slice(0, 60) + '.pdf';
+      const file = require('./signedBillName').file(bill || 'Order ' + so, firm);
       await bot.transport.sendDocument(group, pod.buffer, file, 'application/pdf', caption);
     } else if (bot.transport.sendImage) {
       await bot.transport.sendImage(group, pod.buffer, pod.mime, caption);

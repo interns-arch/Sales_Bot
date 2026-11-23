@@ -37,6 +37,7 @@ const bot = { transport: {
   sendText: async (to, t) => { sent.push({ to, kind: 'text', t }); return 'id'; },
   sendTemplate: async (to) => { sent.push({ to, kind: 'template' }); return 'id'; },
   sendDocument: async (to, buf, file) => { sent.push({ to, kind: 'doc', file }); return 'id'; },
+  sendDocumentTemplate: async (to, tpl, lang, buf, file, body) => { sent.push({ to, kind: 'doctemplate', tpl, file, body }); return 'id'; },
 } };
 const ev = (n, extra = {}) => ({ so: String(n), podOrder: String(n), podId: 'P' + n, customer: 'Noida Body Parts', dealerId: 9054, at: new Date().toISOString(), ...extra });
 
@@ -63,7 +64,10 @@ const ev = (n, extra = {}) => ({ so: String(n), podOrder: String(n), podId: 'P' 
   check('return marked: three told', told === 3, told);
   const texts = sent.filter((x) => x.kind === 'text');
   check('the notice names the part, bill and customer', texts.length && /1703AW500011N/.test(texts[0].t) && /CT-DL-26-27\/4681/.test(texts[0].t) && /Noida Body Parts/.test(texts[0].t), texts[0] && texts[0].t);
-  check('outside 24 h: a template, no file', sent.some((x) => x.to === '919810000002' && x.kind === 'template') && !sent.some((x) => x.to === '919810000002' && x.kind === 'doc'));
+  check('outside 24 h: the words as a template', sent.some((x) => x.to === '919810000002' && x.kind === 'template') && !sent.some((x) => x.to === '919810000002' && x.kind === 'doc'));
+  const dt = sent.find((x) => x.to === '919810000002' && x.kind === 'doctemplate');
+  check('outside 24 h: the signed bill in the invoice_pdf template', dt && dt.tpl === 'invoice_pdf' && /CT-DL-26-27\/4681 \(signed, return marked\)/.test(dt.body[0]) && /2 - Noida Body Parts/.test(dt.body[1]), dt);
+  check('inside 24 h: no file template', !sent.some((x) => x.to === '919810000003' && x.kind === 'doctemplate'));
   check('inside 24 h: the words and the signed bill', sent.some((x) => x.to === '919810000003' && x.kind === 'text') && sent.some((x) => x.to === '919810000003' && x.kind === 'doc'));
   check('not the Maruti desk, not the empty sub', !sent.some((x) => ['919810000004', '919810000006'].includes(x.to)));
 

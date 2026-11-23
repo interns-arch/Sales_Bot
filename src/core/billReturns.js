@@ -116,10 +116,17 @@ async function check(bot, ev) {
     try {
       await require('./fyi').toOne(bot.transport, phone, 'Return on signed bill', msg);
       told++;
-      // The bill itself, where the chat window allows a file (outside it the words went as a template).
+      // The bill itself. Inside the chat window: the file. Outside it (founder, 23 Nov: "send the signed bill pdf to
+      // rahul and thakur also"): a PDF goes only in a template with a document header — BILL_TEMPLATE ("invoice_pdf":
+      // "Your bill {{1}} for order {{2}} is attached."), the one the bills already go in.
       if (require('./escalation').windowOpen(phone)) {
         if (pod.mime === 'application/pdf' && bot.transport.sendDocument) await bot.transport.sendDocument(phone, pod.buffer, file, 'application/pdf', 'Signed bill — ' + (invoiceNo || 'Order ' + ev.so)).catch(() => null);
         else if (bot.transport.sendImage) await bot.transport.sendImage(phone, pod.buffer, pod.mime, 'Signed bill — ' + (invoiceNo || 'Order ' + ev.so)).catch(() => null);
+      } else if (pod.mime === 'application/pdf' && bot.transport.sendDocumentTemplate) {
+        const tpl = String(process.env.BILL_TEMPLATE || 'invoice_pdf').trim();
+        await bot.transport
+          .sendDocumentTemplate(phone, tpl, 'en', pod.buffer, file, [(invoiceNo || '-') + ' (signed, return marked)', `${ev.so}${customer ? ' - ' + customer : ''}`])
+          .catch((e) => store.log('bill-returns', `order ${ev.so}: signed bill to ${phone} not sent in ${tpl}: ` + String((e && e.message) || e).slice(0, 100)));
       }
     } catch (e) {
       store.log('bill-returns', `order ${ev.so}: notice to ${phone} failed: ` + String((e && e.message) || e).slice(0, 100));

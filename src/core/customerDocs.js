@@ -174,7 +174,12 @@ async function share(bot, doc) {
   if (group) {
     if (have.has(group)) to.push(group);
     else if (await put(bot, group, c).catch(() => null)) to.push(group);
-    else store.log('customer-docs', `${doc.key}: the group ${group} refused it — to the customer and agent instead`);
+    else {
+      // A customer with a group hears only there (founder, 23 Nov): not sent 1:1 instead; not marked, so the caller's
+      // next try (the SO PDF looks again after 2 and 10 minutes) posts it in the group.
+      store.log('customer-docs', `${doc.key}: the group ${group} refused it — not sent 1:1, tried again later`);
+      return [];
+    }
   }
   if (!to.length) {
     for (const p of await peopleOf()) {

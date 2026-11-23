@@ -52,6 +52,7 @@ async function sendBill(bot, phone, b, chat) {
 // The bill is made: inside their 24-hour window the PDF goes now; outside it
 // the order_update template says it is ready and the PDF waits until they
 // write (a file outside the window is refused). -> true when told either way.
+const billRetrying = new Set(); // orders whose bill waits for a retry in the group
 async function tellBill(bot, phone, b) {
   if (!bot || !bot.transport) return false;
   // THE CUSTOMER'S OWN GROUP, WHEN THEY HAVE ONE (founder, 29 Oct: "bot send
@@ -60,11 +61,35 @@ async function tellBill(bot, phone, b) {
   // sent 1:1.
   const group = b.buyerId ? require('./groupCustomer').groupFor(b.buyerId) : null;
   if (group) {
+    // One try at a time per order: a retry already waiting answers for this call too.
+    if (!b._tries && billRetrying.has(String(b.so))) return false;
     try {
-      if (await sendBill(bot, '', b, group)) return true;
+      if (await sendBill(bot, '', b, group)) {
+        billRetrying.delete(String(b.so));
+        // Sent by a retry: marked on the order, so the next stage does not post it again.
+        const rec = b._tries ? seen.get(String(b.so)) : null;
+        if (rec) seen.set(String(b.so), { ...rec, sent: { ...(rec.sent || {}), bill: Date.now() } });
+        return true;
+      }
     } catch (e) {
       store.log('order-updates', `SO ${b.so}: bill NOT posted in the group ${group}: ` + String((e && e.message) || e).slice(0, 120));
     }
+    // A CUSTOMER WITH A GROUP HEARS ONLY THERE (founder, 23 Nov: "if customer has group and bot send update everything
+    // there then why it also send on customer personal number" — live: M/S Car Shoppe's bill for 4033 and Five Star's
+    // for 4126: the portal had no bill PDF yet (502), so the group post failed and the bill went 1:1 as a template).
+    // Not sent now: tried again in the group after 2, 10 and 30 minutes, and never 1:1.
+    const tries = (b._tries || 0) + 1;
+    const wait = [2, 10, 30][tries - 1];
+    if (wait) {
+      billRetrying.add(String(b.so));
+      const t = setTimeout(() => tellBill(bot, phone, { ...b, _tries: tries }).catch(() => false), wait * 60 * 1000);
+      if (t.unref) t.unref();
+      store.log('order-updates', `SO ${b.so}: bill not posted in the group yet — tried again there in ${wait} min, nothing sent 1:1`);
+    } else {
+      billRetrying.delete(String(b.so));
+      store.log('order-updates', `SO ${b.so}: bill still not posted in the group after 3 tries — nothing sent 1:1`);
+    }
+    return false;
   }
   // NO GROUP: THEIR AGENT GETS THE BILL TOO (founder, 30 Oct: "if customer has
   // no any group send him in personal msg and his agent"). Once (core/customerDocs);

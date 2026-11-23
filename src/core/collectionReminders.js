@@ -191,7 +191,11 @@ async function run(bot, { dryRun = false, now = new Date(), list: given = null }
       skipped.push({ ...r, why: 'daily cap reached' });
       continue;
     }
-    if (!chattedRecently(p)) {
+    // THE CUSTOMER'S GROUP, WHEN THEY HAVE ONE (founder, 23 Nov: "if customer has group and bot send update everything
+    // there then why it also send on customer personal number" — live: Khalsa Motors and Noida Body Parts got the 10:00
+    // reminder 1:1 though both have a group). The group posts at any hour, free: no 24-hour check, nothing 1:1.
+    const group = r.accountId ? require('./groupCustomer').groupFor(r.accountId) : null;
+    if (!group && !chattedRecently(p)) {
       skipped.push({ ...r, why: NO_WINDOW });
       continue;
     }
@@ -199,7 +203,7 @@ async function run(bot, { dryRun = false, now = new Date(), list: given = null }
       done.push(r);
       continue;
     }
-    const chatId = r.phone + '@cloud';
+    const chatId = group || r.phone + '@cloud';
     const t = lang.for(chatId);
     try {
       // Their 24h window is open (checked above): a plain message, free.
@@ -211,7 +215,7 @@ async function run(bot, { dryRun = false, now = new Date(), list: given = null }
       sent.set(key, Date.now());
       byPhone.set(p, { name: r.name, accountId: r.accountId, dueAmount: r.dueAmount, totalDue: r.totalDue, collectDate: r.collectDate, invoices: r.invoices.map((i) => i.name), at: Date.now() });
       done.push(r);
-      store.log('remind', `payment reminder to ${r.name} (${r.phone}): ${rs(r.dueAmount)} due ${r.collectDate}`);
+      store.log('remind', `payment reminder to ${r.name} (${group ? 'their group ' + group : r.phone}): ${rs(r.dueAmount)} due ${r.collectDate}`);
     } catch (e) {
       skipped.push({ ...r, why: 'send failed: ' + String((e && e.message) || e).slice(0, 80) });
     }

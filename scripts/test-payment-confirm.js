@@ -198,6 +198,34 @@ async function main() {
     reset();
   }
 
+  console.log('[1st one] A choice in words: the model reads which (23 Nov, Yash Jain, Vivaan payment)');
+  {
+    const ai = require('../src/core/ai');
+    let asked = null;
+    ai._setModel(async (system, user) => {
+      asked = JSON.parse(user);
+      const r = String(asked.reply).toLowerCase();
+      return /1st|pehla/.test(r) ? { kind: 'customer', pick: 1 } : /2nd|doosra/.test(r) ? { kind: 'customer', pick: 2 } : { kind: 'other', pick: null };
+    });
+    const b = fakeBot();
+    const key = await askedPhoto(b);
+    await b.groupPaymentPhoto(msg(SENDER, '1st one'));
+    check('"1st one" sends it, for the first of the list', b.filed.length === 1 && b.filed[0].who.name === 'Chaudhary Motors', b.filed);
+    check('...the model saw the list it was asked with', asked && /Raj Auto/.test(asked.botAsked), asked);
+    const b2 = fakeBot();
+    const key2 = await askedPhoto(b2);
+    await b2.groupPaymentPhoto(msg(SENDER, 'doosra wala'));
+    check('"doosra wala" sends it, for the second', b2.filed.length === 1 && b2.filed[0].who.name === 'Raj Auto', b2.filed);
+    const b3 = fakeBot();
+    const key3 = await askedPhoto(b3);
+    await b3.groupPaymentPhoto(msg(SENDER, 'kal maal bhejna'));
+    check('words about something else: nothing goes, the question waits', b3.filed.length === 0 && Boolean(gp.get(key3)), b3.filed);
+    ai._setModel(null);
+    void key;
+    void key2;
+    reset();
+  }
+
   console.log('\n[2] Who may answer');
   const answer = async (from, body, o = {}, options = OPTIONS) => {
     const b = fakeBot();

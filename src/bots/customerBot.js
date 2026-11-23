@@ -8934,8 +8934,16 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     // back: told why, asked again, and the wait starts over. Anything else: what they were
     // asked stands.
     // Asked about it already: the reply is read whatever its length (an order list or the agent's own name is no answer).
-    const kind = h.options !== undefined || text.split(/\s+/).length <= 2 ? await gp.readAnswer(text, h, { agentName: staff ? this.chequeWho(m.from) : null }) : 'customer';
+    const read = h.options !== undefined || text.split(/\s+/).length <= 2 ? await gp.readAnswerFull(text, h, { agentName: staff ? this.chequeWho(m.from) : null }) : { kind: 'customer', pick: null };
+    const kind = read.kind;
     if (kind === 'other') return false;
+    // "1st one", "pehla wala": the model says which of the list (core/groupPayment.readAnswerFull, 23 Nov).
+    if (kind === 'customer' && read.pick && (h.options || [])[read.pick - 1]) {
+      heard();
+      m._paymentHandled = true;
+      store.log(this.key, `${m.chatId}: "${text.slice(0, 40)}" read as option ${read.pick} — ${h.options[read.pick - 1].name}`);
+      return this.sendHeldGroupPayment(m, say, h.options[read.pick - 1], held);
+    }
     if (kind === 'self') {
       heard();
       m._paymentHandled = true;

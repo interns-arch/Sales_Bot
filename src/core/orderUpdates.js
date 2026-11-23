@@ -144,6 +144,16 @@ function watched() {
 // updates, to the customer's group, else their own number on the portal account, and their agent. OFF unless
 // ORDER_UPDATES_PORTAL=true (19 Nov: switched off after it sent other customers' updates — see accountIdForDealer).
 const OUR_DEALERS = new Set([23, 1078, 460, 1079].map(String));
+// A LEG BETWEEN OUR OWN BRANCHES IS NEVER THE CUSTOMER'S (founder, 23 Nov; live: 4127, Maansarovar → Bijwasan, the
+// oil short on M/S Five Star's 4125 — its bill CT-MS-26-27/1074, Rajasthan branch to Delhi branch, went to the
+// customer and "Aapka Order 4126 · SO 238407 dispatch ho gaya" to their group). Bought by one of our warehouses, marked
+// inter-branch or internal by the portal, or bought and sold by the same dealer: nobody is told anything about it.
+function branchLeg(x) {
+  if (!x) return false;
+  const yes = (v) => v === true || /^(true|1|yes)$/i.test(String(v == null ? '' : v));
+  const buyer = x.buyer_dealer_id != null ? String(x.buyer_dealer_id) : '';
+  return yes(x.is_inter_branch) || yes(x.is_internal_transfer) || (buyer && OUR_DEALERS.has(buyer)) || (buyer && String(x.seller_dealer_id) === buyer) || /warehouse|branch/i.test(String(x.buyer_name || ''));
+}
 function portalWatched(list, botOrders) {
   if (String(process.env.ORDER_UPDATES_PORTAL || 'false').toLowerCase() === 'false') return [];
   const mine = new Set();
@@ -203,6 +213,7 @@ function dispatchRows(list) {
   const by = new Map();
   const rank = (d) => (/delivered/i.test(String(d.status || '')) && d.pod_id ? 2 : 1);
   for (const d of list || []) {
+    if (branchLeg(d)) continue; // a transfer between our branches is no customer's order's stage
     for (const id of [d.order_id, d.parent_order_id].filter((x) => x != null).map(String)) {
       const was = by.get(id);
       if (!was || rank(d) > rank(was) || (rank(d) === rank(was) && String(d.updated_at || '') > String(was.updated_at || ''))) by.set(id, d);
@@ -458,6 +469,10 @@ function checkPortalEvent(e) {
       status,
       buyer_id: idOf(e.buyer_id),
       buyer_dealer_id: idOf(e.buyer_dealer_id),
+      seller_dealer_id: idOf(e.seller_dealer_id),
+      buyer_name: str(e.buyer_name, 80),
+      is_inter_branch: e.is_inter_branch === true || /^(true|1)$/i.test(String(e.is_inter_branch || '')) || undefined,
+      is_internal_transfer: e.is_internal_transfer === true || /^(true|1)$/i.test(String(e.is_internal_transfer || '')) || undefined,
       customer_name: str(e.customer_name, 80),
       invoice_no: str(e.invoice_no, 40),
       odoo_so_name: str(e.odoo_so_name, 40),
@@ -507,6 +522,17 @@ async function sendSoPdf(bot, order, so, ev, attempt) {
 }
 
 async function onPortalEvent(bot, ev) {
+  // Between our own branches: told to nobody, its signed bill not read for returns either.
+  // The call may not say so: then the order itself, as the portal keeps it (is_inter_branch, its buyer).
+  let leg = branchLeg(ev);
+  if (!leg && ev && ev.order_id) {
+    const o = await require('./portalOrderCache').read(String(ev.order_id)).catch(() => null);
+    leg = branchLeg(o && (o.order || o));
+  }
+  if (leg) {
+    store.log('order-status-api', `order ${ev.order_id} ${ev.status}: a transfer between our branches (buyer dealer ${ev.buyer_dealer_id || '?'}) — nobody told`);
+    return 0;
+  }
   // A SIGNED BILL IS UP: read it for a return written on it (core/billReturns, founder 23 Nov) — for every order, the
   // bot's or the portal's, whether or not order updates are on. Not waited for.
   if (ev && ev.status === 'pod') {

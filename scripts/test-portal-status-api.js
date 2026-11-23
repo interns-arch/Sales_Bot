@@ -35,7 +35,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   esc.windowOpen = () => true;
   // The portal's own order dates (one punched on the portal is read for its date).
   const dates = { 7001: now.slice(0, 19), 7002: now.slice(0, 19), 7003: now.slice(0, 19), 7004: now.slice(0, 19), 7020: '2026-09-15T10:00:00', 7030: now.slice(0, 19), 7031: '2026-09-15T10:00:00' };
-  cache.read = async (so) => (dates[so] ? { order_date: dates[so] } : null);
+  const interBranch = {};
+  cache.read = async (so) => (interBranch[so] ? { order_date: dates[so] || new Date().toISOString(), is_inter_branch: true, buyer_dealer_id: 23 } : dates[so] ? { order_date: dates[so] } : null);
   cache.invoiceStatus = async () => null;
   let pods = {};
   portal.podFor = async (so) => pods[so] || { found: false };
@@ -107,6 +108,16 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   await post({ order_id: 7002, status: 'dispatched', buyer_id: 7, customer_name: 'Seven Motors', dispatched_at: now.slice(0, 19) });
   await wait(200);
   check('portal order, updates on: posted in the account\'s group', out.some((x) => x.chat === GROUP && /Order 7002/.test(x.text || '')), out);
+  // Between our own branches (23 Nov, 4127 Maansarovar → Bijwasan for Five Star): nobody told, from the call or the order.
+  out.length = 0;
+  await post({ order_id: 7012, parent_order_id: 7002, status: 'dispatched', buyer_id: 7, buyer_dealer_id: 23, customer_name: 'Seven Motors', invoice_no: 'CT-MS-26-27/1074', dispatched_at: now.slice(0, 19) });
+  await wait(200);
+  check('a branch-to-branch leg (buyer is our warehouse): nobody told', !out.length, out);
+  out.length = 0;
+  interBranch['7013'] = true;
+  await post({ order_id: 7013, parent_order_id: 7002, status: 'invoiced', buyer_id: 7, customer_name: 'Seven Motors', invoice_no: 'CT-MS-26-27/1075' });
+  await wait(200);
+  check('...and one the portal marks inter-branch, the call silent on it: nobody told', !out.length, out);
   out.length = 0;
   await post({ order_id: 7003, status: 'dispatched' });
   await wait(200);

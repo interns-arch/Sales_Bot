@@ -506,6 +506,13 @@ async function sendSoPdf(bot, order, so, ev, attempt) {
 }
 
 async function onPortalEvent(bot, ev) {
+  // A SIGNED BILL IS UP: read it for a return written on it (core/billReturns, founder 23 Nov) — for every order, the
+  // bot's or the portal's, whether or not order updates are on. Not waited for.
+  if (ev && ev.status === 'pod') {
+    require('./billReturns')
+      .check(bot, { so: ev.parent_order_id || ev.order_id, podOrder: ev.order_id, podId: ev.pod_id, customer: ev.customer_name, buyerId: ev.buyer_id, dealerId: ev.buyer_dealer_id, invoiceNo: ev.invoice_no, at: ev.pod_uploaded_at || ev.at })
+      .catch((e) => store.log('bill-returns', 'check failed: ' + String((e && e.message) || e).slice(0, 120)));
+  }
   if (String(process.env.ORDER_UPDATES || 'true').toLowerCase() === 'false') return 0;
   const mine = botOrderFor(ev);
   // The order the bot keeps it under: the bot's own SO when it is one of the bot's, else the parent order (one row per order).

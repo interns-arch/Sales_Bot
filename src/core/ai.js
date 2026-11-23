@@ -1201,6 +1201,8 @@ async function readPaymentPhoto(base64, mediaType) {
 }
 
 module.exports = {
+  // One JSON answer from the model, text and/or files (core/billReturns).
+  geminiJson,
   stripNoPrefix,
   normalizeOrderText,
   // What the gate chain decided is noted for the shadow log (pipeline/shadow).

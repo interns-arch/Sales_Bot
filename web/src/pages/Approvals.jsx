@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Plus, Trash2, X, Save, RotateCcw, ShieldCheck, Bell, Users, Loader2, Building2 } from 'lucide-react';
+import { Plus, Trash2, X, Save, RotateCcw, ShieldCheck, Bell, Users, Loader2, Building2, Tag } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -151,10 +151,17 @@ export default function Approvals({ dashKey }) {
             </div>
             {!c.builtIn ? <Button variant="ghost" size="sm" className="text-bad hover:text-bad" onClick={() => confirm('Remove ' + c.name + '?') && edit((t) => { delete t[ck]; })}><Trash2 />Remove</Button> : null}
           </div>
+          {c.notifyOnly ? (
+            <div className="grid gap-4 p-4 md:grid-cols-2">
+              <Block icon={Bell} title="Told of every return" hint="notification only — nothing to approve"><People tone="notify" value={c.notify} agents={agents} empty="Nobody — add people here or in a sub-category" onChange={(v) => edit((t) => { t[ck].notify = v; })} /></Block>
+              <div className="text-xs text-muted-foreground">The bot reads every signed bill the portal uploads. When a part is marked as returned on it ("return", "R/T", "wapas"…), the people here get the part list and the signed bill. A sub-category below sends a brand's returns, or one agent's customers' returns, to its own people as well.</div>
+            </div>
+          ) : (
           <div className="grid gap-4 p-4 md:grid-cols-2">
             <Block icon={ShieldCheck} title="Approvers" hint="may say OK / NO"><People value={c.approvers} agents={agents} empty={count(c.subs) ? 'None here — each sub-category has its own' : 'Nobody yet'} onChange={(v) => edit((t) => { t[ck].approvers = v; })} /></Block>
             <Block icon={Bell} title="Told of the decision" hint="notification only"><People tone="notify" value={c.notify} agents={agents} empty="Nobody" onChange={(v) => edit((t) => { t[ck].notify = v; })} /></Block>
           </div>
+          )}
           {ck === 'customer_creation' ? (
             <div className="border-t p-4">
               <Block icon={Building2} title="Tez ERP creation" hint="get the new customer once approved; reply OK WA-… (made on Tez ERP) or NO WA-… reason — the Customers tab shows it">
@@ -172,6 +179,21 @@ export default function Approvals({ dashKey }) {
                   </div>
                   {!s.builtIn ? <Button variant="ghost" size="sm" className="text-bad hover:text-bad" onClick={() => edit((t) => { delete t[ck].subs[sk]; })}><Trash2 />Remove</Button> : null}
                 </div>
+                {c.notifyOnly ? (
+                  <div className="mb-3">
+                    <Block icon={Tag} title="For returns of these brands" hint="as the product master writes the brand, e.g. MAHINDRA">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(s.brands || []).map((b) => (
+                          <span key={b} className="inline-flex items-center gap-1 rounded-full border bg-background px-2.5 py-1 text-xs">
+                            {b}
+                            <button type="button" className="opacity-60 hover:opacity-100" onClick={() => edit((t) => { t[ck].subs[sk].brands = (t[ck].subs[sk].brands || []).filter((x) => x !== b); })}><X className="h-3 w-3" /></button>
+                          </span>
+                        ))}
+                        <Input className="h-8 w-44 text-xs" placeholder="Add a brand, press Enter" onKeyDown={(e) => { if (e.key !== 'Enter') return; const v = e.target.value.trim().toUpperCase(); e.target.value = ''; if (v) edit((t) => { t[ck].subs[sk].brands = [...new Set([...(t[ck].subs[sk].brands || []), v])]; }); }} />
+                      </div>
+                    </Block>
+                  </div>
+                ) : null}
                 {!s.builtIn && c.builtIn ? (
                   <div className="mb-3">
                     <Block icon={Users} title="For these agents' requests">
@@ -186,20 +208,24 @@ export default function Approvals({ dashKey }) {
                           <option value="" disabled>Add an agent…</option>
                           {agents.map((a) => <option key={a.phone} value={a.phone}>{a.name}</option>)}
                         </Select>
-                        {!(s.agents || []).length ? <span className="text-xs text-wait">No agent — this sub-category is not used until one is added.</span> : null}
+                        {!(s.agents || []).length ? <span className="text-xs text-wait">{c.notifyOnly ? ((s.brands || []).length ? 'Any agent — every customer’s returns of these brands.' : 'No brand or agent — this sub-category is not used until one is added.') : 'No agent — this sub-category is not used until one is added.'}</span> : null}
                       </div>
                     </Block>
                   </div>
                 ) : null}
+                {c.notifyOnly ? (
+                  <Block icon={Bell} title="Told of these returns"><People tone="notify" value={s.notify} agents={agents} empty="Nobody yet" onChange={(v) => edit((t) => { t[ck].subs[sk].notify = v; })} /></Block>
+                ) : (
                 <div className="grid gap-4 md:grid-cols-2">
                   <Block icon={ShieldCheck} title="Approvers"><People value={s.approvers} agents={agents} empty={count(c.approvers) ? "The category's approvers" : 'Nobody yet'} onChange={(v) => edit((t) => { t[ck].subs[sk].approvers = v; })} /></Block>
                   <Block icon={Bell} title="Told of the decision"><People tone="notify" value={s.notify} agents={agents} empty={count(c.notify) ? "The category's list" : 'Nobody'} onChange={(v) => edit((t) => { t[ck].subs[sk].notify = v; })} /></Block>
                 </div>
+                )}
               </div>
             ))}
             <div className="p-3">
               <Button variant="ghost" size="sm" onClick={() => edit((t) => { const name = 'New sub-category'; t[ck].subs = t[ck].subs || {}; t[ck].subs[keyOf(name, Object.keys(t[ck].subs))] = { name, builtIn: false, approvers: {}, notify: {}, agents: [] }; })}>
-                <Plus />{c.builtIn ? 'Sub-category (e.g. one agent\'s requests)' : 'Sub-category'}
+                <Plus />{c.notifyOnly ? 'Sub-category (e.g. one brand\'s returns)' : c.builtIn ? 'Sub-category (e.g. one agent\'s requests)' : 'Sub-category'}
               </Button>
             </div>
           </div>

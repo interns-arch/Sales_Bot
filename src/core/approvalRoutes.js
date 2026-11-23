@@ -46,9 +46,23 @@ const BUILT_IN = {
   // A part's discount for every customer, from the dashboard's Bulk discount (founder, 19 Nov: "first approval goes to
   // approver which is select ... after that ... when he approve on whatsapp then only goes on super admin").
   universal_discount: { name: 'Universal discount (all customers)', subs: {} },
+  // NOTIFICATION ONLY, NOTHING TO APPROVE (founder, 23 Nov: "if it written as return on bill bot send this to informer
+  // ... i select who get which return part notification under approval categroy tab"). The category's list hears of
+  // every return marked on a signed bill (core/billReturns); a sub-category names brands and/or agents, and its list
+  // hears of the returns of those brands' parts / those agents' customers.
+  return_parts: { name: 'Returns marked on signed bill', subs: {}, notifyOnly: true },
 };
 
 let base = null; // the .env lists, read once
+// "919999492550:Prateek Sir,91…" -> { phone: name }
+function listOf(v) {
+  const out = {};
+  for (const x of String(v || '').split(',')) {
+    const [num, ...rest] = x.split(':');
+    if (norm(num)) out[norm(num)] = rest.join(':').trim() || '+' + norm(num);
+  }
+  return out;
+}
 function defaults() {
   if (base) return base;
   const c = config.creation || {};
@@ -95,6 +109,7 @@ function defaults() {
       },
     },
     credit_control: { name: BUILT_IN.credit_control.name, builtIn: true, approvers: credit, notify: {}, subs: {} },
+    return_parts: { name: BUILT_IN.return_parts.name, builtIn: true, approvers: {}, notify: clean(listOf(process.env.RETURN_NOTIFY_NUMBERS)), subs: {} },
   };
   return base;
 }
@@ -119,8 +134,8 @@ function all() {
     const c = s[key] || d[key];
     const subs = { ...(c.subs || {}) };
     if (BUILT_IN[key]) for (const [sk, sn] of Object.entries(BUILT_IN[key].subs)) if (!subs[sk]) subs[sk] = { name: sn, builtIn: true, approvers: {}, notify: {} };
-    for (const [sk, sub] of Object.entries(subs)) subs[sk] = { ...sub, builtIn: Boolean(BUILT_IN[key] && BUILT_IN[key].subs[sk]), name: (BUILT_IN[key] && BUILT_IN[key].subs[sk]) || sub.name || sk, approvers: sub.approvers || {}, notify: sub.notify || {}, agents: sub.agents || [] };
-    out[key] = { ...c, key, builtIn: Boolean(BUILT_IN[key]), wired: Boolean(BUILT_IN[key]), name: (BUILT_IN[key] && BUILT_IN[key].name) || c.name || key, approvers: c.approvers || {}, notify: c.notify || {}, subs };
+    for (const [sk, sub] of Object.entries(subs)) subs[sk] = { ...sub, builtIn: Boolean(BUILT_IN[key] && BUILT_IN[key].subs[sk]), name: (BUILT_IN[key] && BUILT_IN[key].subs[sk]) || sub.name || sk, approvers: sub.approvers || {}, notify: sub.notify || {}, agents: sub.agents || [], brands: sub.brands || [] };
+    out[key] = { ...c, key, builtIn: Boolean(BUILT_IN[key]), wired: Boolean(BUILT_IN[key]), notifyOnly: Boolean(BUILT_IN[key] && BUILT_IN[key].notifyOnly), name: (BUILT_IN[key] && BUILT_IN[key].name) || c.name || key, approvers: c.approvers || {}, notify: c.notify || {}, subs };
     // The Tez ERP list: saved, else the .env team (a file saved before it existed has none).
     if (key === 'customer_creation') out[key].tez = { ...((c.tez !== undefined ? c.tez : d.customer_creation.tez) || {}) };
   }
@@ -162,6 +177,29 @@ function approversOf(category) {
   const c = all()[category];
   if (!c) return {};
   return Object.assign({}, c.approvers, ...Object.values(c.subs).map((s) => s.approvers || {}));
+}
+// RETURNS ON A SIGNED BILL (core/billReturns): is anyone set to be told at all?
+function returnAnyone() {
+  const c = all().return_parts;
+  return Boolean(c && (Object.keys(c.notify).length || Object.values(c.subs).some((s) => Object.keys(s.notify || {}).length)));
+}
+// Who hears of one bill's returns: the category's list, and every sub-category that covers it — one of its brands among
+// the returned parts' brands, and/or the customer's agent among its agents (both, when it names both). A sub-category
+// naming neither covers nothing. -> { phone: name }
+function returnRecipients({ agent = null, brands = [] } = {}) {
+  const c = all().return_parts;
+  if (!c) return {};
+  const up = (b) => String(b || '').trim().toUpperCase();
+  const mine = new Set((brands || []).map(up).filter(Boolean));
+  const out = { ...c.notify };
+  for (const s of Object.values(c.subs)) {
+    const byBrand = (s.brands || []).length ? (s.brands || []).some((b) => mine.has(up(b))) : null;
+    const byAgent = (s.agents || []).length ? Boolean(agent) && isOf(s, agent) : null;
+    if (byBrand === null && byAgent === null) continue;
+    if (byBrand === false || byAgent === false) continue;
+    Object.assign(out, s.notify || {});
+  }
+  return out;
 }
 function notifyOf(category) {
   const c = all()[category];
@@ -215,11 +253,16 @@ function save(input, { by = 'dashboard' } = {}) {
         const where = `${name} › ${sname}`;
         const agents = [...new Set((s.agents || []).map((a) => norm(a)).filter(Boolean))];
         for (const a of agents) if (!/^91[6-9]\d{9}$/.test(a)) return { error: `${where}: agent "${a}" is not a 10-digit mobile number.` };
-        subs[sk] = { name: sname, approvers: people(s.approvers, where + ' approvers'), notify: people(s.notify, where + ' notify'), agents };
+        const brands = [...new Set((Array.isArray(s.brands) ? s.brands : []).map((b) => String(b || '').trim().toUpperCase().slice(0, 40)).filter(Boolean))].slice(0, 50);
+        subs[sk] = { name: sname, approvers: people(s.approvers, where + ' approvers'), notify: people(s.notify, where + ' notify'), agents, ...(brands.length ? { brands } : {}) };
       }
       const cat = { name, approvers: people(c.approvers, name + ' approvers'), notify: people(c.notify, name + ' notify'), subs };
       if (key === 'customer_creation') cat.tez = people(c.tez, name + ' Tez ERP creation');
-      if (BUILT_IN[key]) {
+      if (BUILT_IN[key] && BUILT_IN[key].notifyOnly) {
+        // Nothing to approve: no approvers kept, and no one set is allowed (the bot then tells nobody).
+        cat.approvers = {};
+        for (const sub of Object.values(subs)) sub.approvers = {};
+      } else if (BUILT_IN[key]) {
         for (const sk of Object.keys(BUILT_IN[key].subs)) if (!subs[sk]) subs[sk] = { name: BUILT_IN[key].subs[sk], approvers: {}, notify: {}, agents: [] };
         const none = Object.entries(subs).filter(([, s]) => !Object.keys(s.approvers).length && !Object.keys(cat.approvers).length);
         if (none.length) return { error: `${name} › ${none[0][1].name}: no approver — add one here or on the category, or the request reaches no one.` };
@@ -264,4 +307,4 @@ async function tellDecision(sender, r, label, text, { except = [] } = {}) {
   return told;
 }
 
-module.exports = { all, route, approversOf, notifyOf, people, nameOf, tezTeam, save, reset, tellDecision, BUILT_IN, _reset: () => { base = null; saved = undefined; } };
+module.exports = { all, route, approversOf, notifyOf, returnAnyone, returnRecipients, people, nameOf, tezTeam, save, reset, tellDecision, BUILT_IN, _reset: () => { base = null; saved = undefined; } };

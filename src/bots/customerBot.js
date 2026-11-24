@@ -10429,6 +10429,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       if (lp.held) return reply(t(`${order.id}: approved, but the request is held — ${lp.why}. Send it again once that is cleared.`, `${order.id}: approve ho gaya, par request ruki hai — ${lp.why}. Clear hone par dobara bhejiye.`));
       if (lp.placed && lp.res) res = lp.res;
       else {
+        store.log(this.key, `${order.id}: loss approved by ${who} but the portal did not take it: ${String(lp.why || '').slice(0, 600)}`);
         const why = require('../core/portalWhy').plainWhy(lp.why);
         return reply(t(`${order.id}: approved, but the Dealer Portal did not take the request: ${why.en || why}. Send *OK ${order.id}* again to retry.`, `${order.id}: approve ho gaya, par Dealer Portal ne request nahi li: ${why.hi || why}. Dobara *OK ${order.id}* bhejiye.`));
       }

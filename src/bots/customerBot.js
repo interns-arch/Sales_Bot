@@ -867,6 +867,8 @@ Order place karun?`);
       pq.start(this);
       // Dispatched and delivered, told to the customer by itself (core/orderUpdates).
       require('../core/orderUpdates').start(this);
+      // A payment finance approved on the Dealer Portal, told to the group / customer and agent (core/portalPayments).
+      require('../core/portalPayments').start(this);
       // A customer group Whapi would not make is tried again by itself (core/customerGroup, 20 Nov).
       require('../core/customerGroup').start(this);
     }

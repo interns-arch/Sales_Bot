@@ -365,6 +365,11 @@ function mountDashboard(app, bots = {}) {
     if (out.error) return res.status(400).json(out);
     res.json(await gm().members(req.params.id).catch(() => out));
   });
+  app.post('/api/customer-groups/:id/customer', guard, express.json({ limit: '2kb' }), async (req, res) => {
+    const out = await gm().link(req.params.id, (req.body || {}).accountId, { by: 'dashboard' });
+    if (out.error) return res.status(400).json(out);
+    res.json({ ...out, ...(await gm().members(req.params.id).catch(() => ({})))});
+  });
   app.delete('/api/customer-groups/:id/members/:phone', guard, async (req, res) => {
     const out = await gm().remove(req.params.id, req.params.phone, { by: 'dashboard' });
     if (out.error) return res.status(400).json(out);

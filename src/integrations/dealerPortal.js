@@ -1299,7 +1299,10 @@ async function discountForPunch(order) {
     // rule's own figure.
     const rulePct = rule ? Number(rule.discount_value) : Number(raw.discount_percent) || Number(l.discountPercent) || 0;
     const cap = l.discountCap != null && Number.isFinite(Number(l.discountCap)) ? Number(l.discountCap) : null;
-    const pct = cap !== null && cap < rulePct ? cap : rulePct;
+    // The portal takes 2 decimals only (24 Nov, ORD-2037: 49.45652173913044% → HTTP 422 decimal_max_places);
+    // the agent's figure is rounded DOWN, so the discount is never more than the agent allowed.
+    const floor2 = (v) => Math.floor(v * 100 + 1e-9) / 100;
+    const pct = cap !== null && cap < rulePct ? floor2(cap) : rulePct;
     // No rule, and the agent's figure is not lower: the line goes as it was.
     if (!rule && pct === rulePct) return l;
     const mrp = Number(raw.mrp) || Number(l.mrp) || 0;

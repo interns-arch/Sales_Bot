@@ -9904,13 +9904,16 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
   // received"). The balance is read again for every order waiting on a
   // payment; once the portal shows it settled the order goes on, exactly as
   // after the accountant's OK. -> how many were released.
-  async checkHeldOrders(now = Date.now()) {
+  // `onlyBuyer`: one account's held orders, at once (the Dealer Portal said its balance is settled, 24 Nov).
+  async checkHeldOrders(now = Date.now(), { onlyBuyer = null, settledByPortal = false } = {}) {
     let released = 0;
-    const held = store.orders().filter((o) => o.status === 'awaitingPayment' && o.paymentId && o.portalCustomer && o.portalCustomer.buyerId && now - Date.parse(o.createdAt || o.quotedAt || 0) < 30 * 86400000);
+    const held = store.orders().filter((o) => o.status === 'awaitingPayment' && o.paymentId && o.portalCustomer && o.portalCustomer.buyerId && (!onlyBuyer || Number(o.portalCustomer.buyerId) === Number(onlyBuyer)) && now - Date.parse(o.createdAt || o.quotedAt || 0) < 30 * 86400000);
     for (const order of held) {
       const req = payments.find(order.paymentId);
       if (req && req.status === 'settled') continue;
-      const due = await payments.dueOf(order.portalCustomer).catch(() => null);
+      // The portal SAID it is settled (its balance-settled call): taken as said, not read again — its balance read can
+      // lag a few minutes behind.
+      const due = settledByPortal ? { due: 0 } : await payments.dueOf(order.portalCustomer).catch(() => null);
       if (!due || !payments.settled(due.due)) continue;
       store.log(this.key, `${order.id}: ${order.portalCustomer.name} is settled on the portal (due ${payments.money(due.due)}) — releasing the held order`);
       if (req) {

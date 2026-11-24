@@ -21,7 +21,7 @@ const told = chatState.slot('portalPayments.told');
 const money = (v) => '₹' + Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 const ten = (v) => String(v || '').replace(/\D/g, '').slice(-10);
 const APPROVED_CHEQUE = /^(verified|deposited|cleared)$/i;
-const MODES = { cheque: 'Cheque', upi: 'UPI', card: 'Card', bank: 'Bank transfer', neft: 'Bank transfer', rtgs: 'Bank transfer', imps: 'Bank transfer', cash: 'Cash' };
+const MODES = { cheque: 'Cheque', upi: 'UPI', qr: 'UPI (QR)', card: 'Card', bank: 'Bank transfer', neft: 'Bank transfer', rtgs: 'Bank transfer', imps: 'Bank transfer', cash: 'Cash' };
 
 function line(p) {
   const kind = MODES[String(p.mode || '').toLowerCase()] || 'Payment';
@@ -31,13 +31,17 @@ function line(p) {
 // The words: what came in, and what is still due when it can be read.
 async function textFor(p, { forAgent = false, firm = '' } = {}) {
   let left = null;
-  try {
-    const d = await require('./payments').dueOf({ buyerId: p.accountId, name: firm });
-    if (d && d.due != null) left = Number(d.due);
-  } catch (_) {
-    left = null;
+  if (p.balanceAfter == null) {
+    try {
+      const d = await require('./payments').dueOf({ buyerId: p.accountId, name: firm });
+      if (d && d.due != null) left = Number(d.due);
+    } catch (_) {
+      left = null;
+    }
   }
-  const due = left == null ? null : left >= 1 ? `Abhi baaki: ${money(left)}` : 'Ab kuch baaki nahi.';
+  // The balance the portal gave with it, when it did (balance-settled call): that, not a second read.
+  if (p.balanceAfter != null && Number.isFinite(Number(p.balanceAfter))) left = Number(p.balanceAfter);
+  const due = left == null ? null : left >= 1 ? `Abhi baaki: ${money(left)}` : p.settled ? 'Balance settle ho gaya — ab kuch baaki nahi.' : 'Ab kuch baaki nahi.';
   const head = forAgent ? `✅ *${firm || 'Customer'}* ka payment approve ho gaya — ${money(p.amount)}` : `✅ Payment mil gaya — ${money(p.amount)}`;
   return [head, line(p), due, forAgent ? null : 'Shukriya! 🙏'].filter(Boolean).join('\n');
 }
@@ -143,6 +147,28 @@ function checkPush(e) {
   return { ev: { key: 'push:' + id, mode, amount, ref: String(b.reference || b.utr || b.cheque_no || '').trim() || null, bank: String(b.bank || '').trim() || null, accountId } };
 }
 
+// THE CUSTOMER'S BALANCE IS SETTLED (founder, 24 Nov: "create a post api so that dealer portal call that api when
+// customer balance settled by chaque, or qr payment or cash"). The payment is told as above, with "balance settle ho
+// gaya", and the orders held for this customer's payment go on at once (customerBot.checkHeldOrders), as after the
+// collection group's OK. -> { ev } | { error }
+function checkSettled(e) {
+  const b = e || {};
+  const c = checkPush({ ...b, status: b.status || 'approved' });
+  if (c.error) return c;
+  const after = b.balance_after != null ? Number(b.balance_after) : b.balance != null ? Number(b.balance) : null;
+  if (after != null && !Number.isFinite(after)) return { error: 'balance_after must be a number' };
+  // The same key as payment-status: a payment sent to both is told once (its held orders still go on).
+  return { ev: { ...c.ev, settled: true, balanceAfter: after } };
+}
+async function onSettled(bot, ev) {
+  const told = await announce(bot, ev);
+  let released = 0;
+  const settled = ev.balanceAfter == null || Number(ev.balanceAfter) < 1;
+  if (bot && typeof bot.checkHeldOrders === 'function') released = await bot.checkHeldOrders(Date.now(), { onlyBuyer: ev.accountId, settledByPortal: settled }).catch(() => 0);
+  store.log('payments', `account ${ev.accountId}: balance settled on the portal (${line(ev)}, ${money(ev.amount)}) — ${released ? released + ' held order(s) released' : 'no held order'}`);
+  return { ...told, released };
+}
+
 let timer = null;
 function start(bot) {
   if (timer || String(process.env.PORTAL_PAYMENT_WATCH || 'on').toLowerCase() === 'off') return;
@@ -152,4 +178,4 @@ function start(bot) {
   if (timer.unref) timer.unref();
 }
 
-module.exports = { start, checkOnce, announce, checkPush, _textFor: textFor, _told: told };
+module.exports = { start, checkOnce, announce, checkPush, checkSettled, onSettled, _textFor: textFor, _told: told };

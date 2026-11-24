@@ -102,6 +102,7 @@ function Groups({ req }) {
   const [open, setOpen] = useState(null);
   const [g, setG] = useState(null);
   const [phone, setPhone] = useState('');
+  const [acc, setAcc] = useState('');
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');
@@ -117,6 +118,12 @@ function Groups({ req }) {
   const addOne = async () => {
     setBusy('add'); setErr(''); setMsg('');
     try { const j = await req(`/api/customer-groups/${open}/members`, { method: 'POST', body: JSON.stringify({ phone }) }); setG(j); setMsg(fmtPhone(phone) + ' added.'); setPhone(''); } catch (e) { setErr(e.message); }
+    setBusy('');
+  };
+  // This group is that customer (founder, 24 Nov).
+  const linkTo = async () => {
+    setBusy('link'); setErr(''); setMsg('');
+    try { const j = await req(`/api/customer-groups/${open}/customer`, { method: 'POST', body: JSON.stringify({ accountId: acc }) }); setG(j); setMsg(`Linked to ${j.customer.name} (account ${j.customer.accountId}).`); setAcc(''); load(false); } catch (e) { setErr(e.message); }
     setBusy('');
   };
   const removeOne = async (m) => {
@@ -160,6 +167,14 @@ function Groups({ req }) {
                 <div>
                   <div className="font-semibold">{g.name}</div>
                   <div className="text-xs text-muted-foreground">{g.members.length} members{g.botAdmin ? '' : ' · the group number is not an admin here, so nobody can be added or removed'}</div>
+                </div>
+                <div className="rounded-md border bg-muted/40 p-3">
+                  <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Customer</div>
+                  <div className="mt-1 text-sm">{g.customer ? <><b>{g.customer.name}</b> <span className="text-muted-foreground">· account {g.customer.accountId}</span></> : <span className="text-wait">Not linked — the bot does not know which customer this group is.</span>}</div>
+                  <div className="mt-2 flex items-center gap-1.5">
+                    <Input className="h-8 w-40 text-xs" placeholder="Account no." value={acc} onChange={(e) => setAcc(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && acc && linkTo()} />
+                    <Button size="sm" variant="outline" className="h-8" disabled={!acc || busy === 'link'} onClick={linkTo}>{busy === 'link' ? <Loader2 className="animate-spin" /> : null}{g.customer ? 'Change customer' : 'Link to customer'}</Button>
+                  </div>
                 </div>
                 {g.botAdmin ? (
                   <div className="flex items-center gap-1.5">

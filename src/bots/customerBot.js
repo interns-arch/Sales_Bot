@@ -1026,6 +1026,11 @@ Order place karun?`);
       // group: a photo, then "6 pcs", got no reply). The model reads it below, as in any group.
       const lastSaid = conversation.turns(m.chatId).slice(-1)[0];
       const afterBot = Boolean(lastSaid && lastSaid.role === 'us' && Date.now() - (lastSaid.at || 0) < 10 * 60 * 1000);
+      // A GROUP NOBODY LINKED: its customer looked for among its members (core/groupMembers, 24 Nov; live,
+      // CARTRENDS🤝NOIDA BUMPER REPAIR: the customer's own number was in it, and Roshan Mishra's lists went unanswered).
+      if (!gc.get(m.chatId) && /@whapi$/.test(String(m.chatId || ''))) {
+        await require('../core/groupMembers').linkByMembers(m.chatId).catch((e) => store.log(this.key, `${m.chatId}: linking by members failed: ` + String((e && e.message) || e).slice(0, 100)));
+      }
       if (!partPhoto && !afterBot && this.isOperator(m) && !gc.get(m.chatId) && !listedGroup && !salesOrder.activeCustomer(m.chatId) && !gc.addressedToBot(words)) return quiet(`staff ${m.from} in a group with no customer, not calling the bot`, 'admin');
       if (this.isOperator(m)) {
         // Our team is talking here: the cart reminders wait (core/teamActive).

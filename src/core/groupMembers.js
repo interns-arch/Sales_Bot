@@ -133,7 +133,7 @@ async function members(id) {
     return { phone: p || String(x.id || ''), name: p ? nameOf(p) : String(x.id || ''), rank: x.rank || 'member', self: p === self() };
   });
   const me = people.find((x) => x.self);
-  return { id: gid(id), name: g.name || gid(id), botAdmin: Boolean(me && /admin|creator/i.test(me.rank)), members: people };
+  return { id: gid(id), name: g.name || gid(id), botAdmin: Boolean(me && /admin|creator/i.test(me.rank)), customer: linkedTo(id), members: people };
 }
 
 async function add(id, phone, { by = 'dashboard' } = {}) {
@@ -166,4 +166,72 @@ async function remove(id, phone, { by = 'dashboard' } = {}) {
   return { ok: true };
 }
 
-module.exports = { defaults, defaultPhones, saveDefaults, list, members, add, remove, _reset: () => { saved = undefined; cache = { at: 0, groups: [] }; } };
+// THIS GROUP IS THAT CUSTOMER (founder, 24 Nov; live, CARTRENDS🤝NOIDA BUMPER REPAIR: made by hand, never linked,
+// so Roshan Mishra's 39 part lists there were taken as staff talking in a group with no customer). The account as
+// the Dealer Portal has it, its branch as the sales bot reads it; from then on the group is that customer
+// (core/groupCustomer), as a group the bot made is. -> { ok, customer } | { error }
+async function link(id, accountId, { by = 'dashboard' } = {}) {
+  const acc = Number(String(accountId || '').replace(/\D/g, ''));
+  if (!acc) return { error: 'Enter the customer’s account number.' };
+  const portal = require('../integrations/dealerPortal');
+  const a = await portal.account(acc).catch(() => null);
+  if (!a || !a.id) return { error: 'No account with that number on the Dealer Portal.' };
+  const phone = String(a.mobile || a.phone || '').replace(/\D/g, '').slice(-10);
+  let c = null;
+  if (phone.length === 10) {
+    const lk = await portal.lookupCustomer(phone).catch(() => null);
+    if (lk && lk.found && Number(lk.buyerId) === Number(a.id)) c = lk;
+  }
+  if (!c) {
+    c = { found: true, buyerId: Number(a.id), branchId: require('./dataEntryRequests').branchFor({ state: a.state_name || '', city: '', address: a.address || '' }), name: a.name || '', phone: phone ? '91' + phone : null, gstNo: a.gst_no || null };
+  }
+  const gc = require('./groupCustomer');
+  const chat = `wag-${gid(id)}@whapi`;
+  const before = gc.get(chat);
+  if (before && Number(before.buyerId) === Number(c.buyerId)) return { ok: true, customer: { accountId: c.buyerId, name: c.name }, already: true };
+  if (!gc.set(chat, c, by, null)) return { error: 'This account’s number is one of our staff numbers, so it cannot be a group’s customer.' };
+  cache.at = 0;
+  return { ok: true, customer: { accountId: c.buyerId, name: c.name } };
+}
+// LINKED BY ITS MEMBERS (founder, 24 Nov: "customer number already in group 98684 88786"): a group no customer is
+// linked to is linked to the one customer account among its members' numbers — our staff, the group number and
+// anyone barred left aside. Two different customers in it (a staff group, a dealer's family): left alone, said in the
+// log. Looked at once every six hours a group, when a message comes in it. -> { linked: customer } | { skipped }
+const triedAt = new Map();
+async function linkByMembers(chatOrId, { now = Date.now(), force = false } = {}) {
+  const id = gid(chatOrId);
+  const chat = `wag-${id}@whapi`;
+  const gc = require('./groupCustomer');
+  if (!id || gc.isInternal(chat)) return { skipped: 'internal group' };
+  if (gc.get(chat)) return { skipped: 'already linked' };
+  if (!force && now - (triedAt.get(id) || 0) < 6 * 60 * 60 * 1000) return { skipped: 'looked at lately' };
+  triedAt.set(id, now);
+  const g = await call('GET', `/groups/${id}@g.us`);
+  const phones = (g.participants || []).map((x) => full(x.id)).filter((p) => p && p !== self() && !gc.isStaffNumber(p) && require('../config').notBarredFromGroups(p)).slice(0, 20);
+  const found = new Map();
+  for (const p of phones) {
+    const who = await require('./customers').resolve(p).catch(() => null);
+    if (who && who.found && who.buyerId) found.set(Number(who.buyerId), { who, phone: p });
+  }
+  if (found.size !== 1) {
+    store.log('group', `${chat} (${g.name || id}): not linked by its members — ${found.size ? found.size + ' customer accounts among them' : 'no customer account among them'}`);
+    return { skipped: found.size ? 'several customers' : 'no customer' };
+  }
+  const [{ who, phone }] = [...found.values()];
+  if (!gc.set(chat, who, 'group members', phone)) return { skipped: 'not set' };
+  store.log('group', `${chat} (${g.name || id}): linked to ${who.name} (account ${who.buyerId}) — its number +${phone} is a member`);
+  cache.at = 0;
+  return { linked: { accountId: who.buyerId, name: who.name } };
+}
+
+// The customer a group is linked to, or null.
+function linkedTo(id) {
+  try {
+    const c = require('./groupCustomer').get(`wag-${gid(id)}@whapi`);
+    return c ? { accountId: c.buyerId, name: c.name || null } : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+module.exports = { linkByMembers, link, linkedTo, defaults, defaultPhones, saveDefaults, list, members, add, remove, _reset: () => { saved = undefined; cache = { at: 0, groups: [] }; } };

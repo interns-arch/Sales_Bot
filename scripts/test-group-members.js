@@ -48,6 +48,30 @@ global.fetch = async (url, opts = {}) => {
   check('remove: never the group number itself', /never removed/.test((await gm.remove('120363000000000001', '919217030421')).error || ''));
   refuse = 403;
   check('not an admin: said plainly', /not an admin/.test((await gm.add('120363000000000002', '9811122222')).error || ''));
+  // Link a group to a customer (24 Nov).
+  refuse = null;
+  const portal = require('../src/integrations/dealerPortal');
+  portal.account = async (id) => (Number(id) === 3914 ? { id: 3914, name: 'Noida Bumper Repair', phone: '9811118786', state_name: 'Uttar Pradesh' } : null);
+  portal.lookupCustomer = async () => ({ found: true, buyerId: 3914, branchId: 23, name: 'Noida Bumper Repair', phone: '919811118786' });
+  const lk = await gm.link('120363423648848525', '3914');
+  check('linked: the group is that customer now', lk.ok && lk.customer.name === 'Noida Bumper Repair' && require('../src/core/groupCustomer').get('wag-120363423648848525@whapi').buyerId === 3914, lk);
+  check('...and the members view says so', (await gm.members('120363423648848525')).customer.accountId === 3914);
+  check('an unknown account is refused', /No account/.test((await gm.link('120363423648848525', '999')).error || ''));
+  // Linked by its members (24 Nov).
+  const gc2 = require('../src/core/groupCustomer');
+  const customers = require('../src/core/customers');
+  const accounts = { '919868488786': { found: true, buyerId: 3914, branchId: 23, name: 'Noida Bumper Repair' }, '919811100001': { found: true, buyerId: 77, name: 'Other Motors' } };
+  customers.resolve = async (p) => accounts[p] || { found: false };
+  let members2 = ['919217030421', '919953943927', '919868488786'];
+  global.fetch = async (url) => ({ ok: true, json: async () => ({ name: 'CARTRENDS🤝NOIDA BUMPER REPAIR', participants: members2.map((p) => ({ id: p + '@s.whatsapp.net', rank: 'member' })) }) });
+  gc2.isStaffNumber = (p) => String(p).endsWith('9953943927');
+  const a1 = await gm.linkByMembers('wag-120363400000000777@whapi');
+  check("the customer own number among the members: linked to that account", a1.linked && a1.linked.accountId === 3914 && gc2.get('wag-120363400000000777@whapi').buyerId === 3914, a1);
+  members2 = ['919217030421', '919868488786', '919811100001'];
+  const a2 = await gm.linkByMembers('wag-120363400000000888@whapi');
+  check('two customers among the members: left alone', a2.skipped === 'several customers' && !gc2.get('wag-120363400000000888@whapi'), a2);
+  const a3 = await gm.linkByMembers('wag-120363400000000888@whapi');
+  check('not looked at again within six hours', a3.skipped === 'looked at lately', a3);
   fs.rmSync(D, { recursive: true, force: true });
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

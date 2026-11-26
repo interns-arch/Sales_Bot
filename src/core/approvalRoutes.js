@@ -51,9 +51,22 @@ const BUILT_IN = {
   // every return marked on a signed bill (core/billReturns); a sub-category names brands and/or agents, and its list
   // hears of the returns of those brands' parts / those agents' customers.
   return_parts: { name: 'Returns marked on signed bill', subs: {}, notifyOnly: true },
+  // WHO HANDLES A CUSTOMER'S ENQUIRY (founder, 26 Nov: "in approval category tile on dashboard add option of customer
+  // enquiry escaltion flow, so i can set from frontend who handle customer enquiry"). One person each — the bot reads
+  // the answers from that one number:
+  //   no_agent  an enquiry (ENQ-…) of a customer with no agent mapped (else Ronak, customerAgent.fallback)
+  //   parts     a part question the bot cannot answer (else ESCALATION_NUMBER, Prateek Sir)
+  //   voice     a voice note the bot cannot read (else VOICE_ESCALATION_NUMBER)
+  // A customer with an agent mapped still goes to that agent. Until saved, everything stays as the .env has it.
+  customer_enquiry: { name: 'Customer enquiry (who handles it)', subs: { no_agent: 'Enquiry of a customer with no agent mapped', parts: 'Part questions the bot cannot answer', voice: 'Voice notes the bot cannot read' }, handlerOnly: true },
 };
+// The .env helpers, as they were when the bot started — what a cleared Customer enquiry goes back to.
+const ENV_HELPER = { parts: config.escalationNumber, voice: config.voiceEscalationNumber };
 
 let base = null; // the .env lists, read once
+function staffName(p) {
+  try { return require('./staffDirectory').whoIsSync(norm(p)).name || null; } catch (_) { return null; }
+}
 // "919999492550:Prateek Sir,91…" -> { phone: name }
 function listOf(v) {
   const out = {};
@@ -110,6 +123,23 @@ function defaults() {
     },
     credit_control: { name: BUILT_IN.credit_control.name, builtIn: true, approvers: credit, notify: {}, subs: {} },
     return_parts: { name: BUILT_IN.return_parts.name, builtIn: true, approvers: {}, notify: clean(listOf(process.env.RETURN_NOTIFY_NUMBERS)), subs: {} },
+    customer_enquiry: (() => {
+      const one = (p, fallbackName) => (norm(p) ? { [norm(p)]: staffName(p) || fallbackName } : {});
+      let fb = {};
+      try { const f = require('./customerAgent').fallback(); fb = one(f.phone, f.name); } catch (_) {}
+      const parts = one(ENV_HELPER.parts, 'Prateek Sir');
+      return {
+        name: BUILT_IN.customer_enquiry.name,
+        builtIn: true,
+        approvers: parts,
+        notify: {},
+        subs: {
+          no_agent: { name: BUILT_IN.customer_enquiry.subs.no_agent, builtIn: true, approvers: fb, notify: {} },
+          parts: { name: BUILT_IN.customer_enquiry.subs.parts, builtIn: true, approvers: parts, notify: {} },
+          voice: { name: BUILT_IN.customer_enquiry.subs.voice, builtIn: true, approvers: one(ENV_HELPER.voice, 'Prateek Sir'), notify: {} },
+        },
+      };
+    })(),
   };
   return base;
 }
@@ -135,7 +165,7 @@ function all() {
     const subs = { ...(c.subs || {}) };
     if (BUILT_IN[key]) for (const [sk, sn] of Object.entries(BUILT_IN[key].subs)) if (!subs[sk]) subs[sk] = { name: sn, builtIn: true, approvers: {}, notify: {} };
     for (const [sk, sub] of Object.entries(subs)) subs[sk] = { ...sub, builtIn: Boolean(BUILT_IN[key] && BUILT_IN[key].subs[sk]), name: (BUILT_IN[key] && BUILT_IN[key].subs[sk]) || sub.name || sk, approvers: sub.approvers || {}, notify: sub.notify || {}, agents: sub.agents || [], brands: sub.brands || [] };
-    out[key] = { ...c, key, builtIn: Boolean(BUILT_IN[key]), wired: Boolean(BUILT_IN[key]), notifyOnly: Boolean(BUILT_IN[key] && BUILT_IN[key].notifyOnly), name: (BUILT_IN[key] && BUILT_IN[key].name) || c.name || key, approvers: c.approvers || {}, notify: c.notify || {}, subs };
+    out[key] = { ...c, key, builtIn: Boolean(BUILT_IN[key]), wired: Boolean(BUILT_IN[key]), notifyOnly: Boolean(BUILT_IN[key] && BUILT_IN[key].notifyOnly), handlerOnly: Boolean(BUILT_IN[key] && BUILT_IN[key].handlerOnly), name: (BUILT_IN[key] && BUILT_IN[key].name) || c.name || key, approvers: c.approvers || {}, notify: c.notify || {}, subs };
     // The Tez ERP list: saved, else the .env team (a file saved before it existed has none).
     if (key === 'customer_creation') out[key].tez = { ...((c.tez !== undefined ? c.tez : d.customer_creation.tez) || {}) };
   }
@@ -211,7 +241,8 @@ function people() {
   const out = {};
   for (const c of Object.values(all())) {
     Object.assign(out, c.notify, c.approvers);
-    for (const s of Object.values(c.subs)) Object.assign(out, s.notify, s.approvers);
+    // The enquiry person for customers with no agent is a sales agent, not management: left to the agents' own names.
+    for (const [sk, s] of Object.entries(c.subs)) if (!(c.key === 'customer_enquiry' && sk === 'no_agent')) Object.assign(out, s.notify, s.approvers);
   }
   return out;
 }
@@ -258,6 +289,12 @@ function save(input, { by = 'dashboard' } = {}) {
       }
       const cat = { name, approvers: people(c.approvers, name + ' approvers'), notify: people(c.notify, name + ' notify'), subs };
       if (key === 'customer_creation') cat.tez = people(c.tez, name + ' Tez ERP creation');
+      if (BUILT_IN[key] && BUILT_IN[key].handlerOnly) {
+        // One person per list: the answers are read from that one number. Nobody is told of anything here.
+        cat.notify = {};
+        for (const sub of Object.values(subs)) sub.notify = {};
+        for (const [where, list] of [[name, cat.approvers], ...Object.values(subs).map((s) => [`${name} › ${s.name}`, s.approvers])]) if (Object.keys(list).length > 1) return { error: `${where}: one person only — the bot reads the answers from that one number.` };
+      }
       if (BUILT_IN[key] && BUILT_IN[key].notifyOnly) {
         // Nothing to approve: no approvers kept, and no one set is allowed (the bot then tells nobody).
         cat.approvers = {};
@@ -278,6 +315,7 @@ function save(input, { by = 'dashboard' } = {}) {
   fs.writeFileSync(file() + '.tmp', JSON.stringify({ categories: out, at: new Date().toISOString(), by }, null, 1));
   fs.renameSync(file() + '.tmp', file());
   saved = out;
+  applyEnquiry();
   store.log('approvals', `approval routing saved from the ${by}: ` + Object.values(out).map((c) => `${c.name} (${Object.keys(c.subs).length} sub)`).join(', '));
   return { ok: true, categories: all() };
 }
@@ -286,6 +324,7 @@ function save(input, { by = 'dashboard' } = {}) {
 function reset({ by = 'dashboard' } = {}) {
   try { fs.unlinkSync(file()); } catch (_) {}
   saved = null;
+  applyEnquiry();
   store.log('approvals', `approval routing reset to the server settings — ${by}`);
   return { ok: true, categories: all() };
 }
@@ -307,4 +346,27 @@ async function tellDecision(sender, r, label, text, { except = [] } = {}) {
   return told;
 }
 
-module.exports = { all, route, approversOf, notifyOf, returnAnyone, returnRecipients, people, nameOf, tezTeam, save, reset, tellDecision, BUILT_IN, _reset: () => { base = null; saved = undefined; } };
+// WHO HANDLES ONE KIND OF CUSTOMER ENQUIRY, as saved on the dashboard: { phone, name } — or null when nothing is saved
+// (the caller keeps its .env person). The sub-category's person, else the category's.
+function enquiryHandler(sub) {
+  const s = read();
+  if (!s || !s.customer_enquiry) return null;
+  const r = route('customer_enquiry', { sub });
+  const [phone, name] = Object.entries(r.approvers)[0] || [];
+  return phone ? { phone, name: name || '+' + phone } : null;
+}
+// The parts / voice helper numbers the whole bot reads (config.escalationNumber, config.voiceEscalationNumber): the
+// dashboard's, else the .env's. Run at load, on save and on reset.
+function applyEnquiry() {
+  try {
+    const parts = enquiryHandler('parts');
+    const voice = enquiryHandler('voice');
+    config.escalationNumber = parts ? parts.phone : ENV_HELPER.parts;
+    config.voiceEscalationNumber = voice ? voice.phone : ENV_HELPER.voice;
+  } catch (e) {
+    store.log('approvals', 'enquiry handlers not applied: ' + String((e && e.message) || e).slice(0, 100));
+  }
+}
+applyEnquiry();
+
+module.exports = { enquiryHandler, applyEnquiry, all, route, approversOf, notifyOf, returnAnyone, returnRecipients, people, nameOf, tezTeam, save, reset, tellDecision, BUILT_IN, _reset: () => { base = null; saved = undefined; } };

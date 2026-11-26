@@ -607,6 +607,60 @@ function mountNotify(app, bots) {
     })();
   });
 
+  // A PAYMENT FINANCE APPROVED ON THE PORTAL (founder, 24 Nov): card, UPI, bank, cash or cheque. The same key as the
+  // order status. The customer's group hears it, else the customer and their agent (core/portalPayments), once.
+  //   POST /api/portal/payment-status  { "payment_id": "RCPT-881", "account_id": 3914, "amount": 4064, "mode": "upi",
+  //                                       "reference": "632815315660", "status": "approved" }  (or { "events": [ … ] })
+  app.post('/api/portal/payment-status', express.json({ limit: '64kb' }), (req, res) => {
+    const key = (config.portalStatus || {}).apiKey;
+    if (!key) return res.status(503).json({ ok: false, error: 'the payment status API is not switched on here' });
+    if (tooMany(req)) return res.status(429).json({ ok: false, error: 'too many wrong keys — wait 15 minutes' });
+    if (!sameSecret(req.get('x-api-key') || '', key)) {
+      missed(req);
+      return res.status(401).json({ ok: false, error: 'wrong or missing x-api-key' });
+    }
+    const body = req.body || {};
+    const events = Array.isArray(body.events) ? body.events : Array.isArray(body) ? body : [body];
+    if (!events.length || events.length > 100) return res.status(400).json({ ok: false, error: 'send one payment, or "events" with 1 to 100' });
+    const pp = require('../core/portalPayments');
+    const checked = events.map((e) => pp.checkPush(e));
+    const bad = checked.find((c) => c.error);
+    if (bad && events.length === 1) return res.status(400).json({ ok: false, error: bad.error });
+    store.log('payment-status-api', `${events.length} payment(s) — ${caller(req)}: ` + checked.map((c) => (c.error ? 'bad (' + c.error + ')' : `${c.ev.key} ${c.ev.mode} ${c.ev.amount}`)).join(', ').slice(0, 300));
+    res.json({ ok: true, results: checked.map((c, i) => (c.error ? { payment_id: (events[i] || {}).payment_id || null, accepted: false, why: c.error } : { payment_id: c.ev.key.replace(/^push:/, ''), accepted: true })) });
+    const bot = bots && bots.customer;
+    (async () => {
+      for (const c of checked) if (!c.error) await pp.announce(bot, c.ev).catch((e) => store.log('payment-status-api', `${c.ev.key}: failed — ` + String((e && e.message) || e).slice(0, 120)));
+    })();
+  });
+
+  // THE CUSTOMER'S BALANCE IS SETTLED (founder, 24 Nov): by cheque, QR / UPI or cash. The payment is told (group, else
+  // customer and agent) with "balance settle ho gaya", and their held orders go on at once. The same key.
+  //   POST /api/portal/balance-settled  { "payment_id": "RCPT-900", "account_id": 3914, "amount": 12500,
+  //                                       "mode": "qr", "reference": "UTR…", "balance_after": 0 }  (or { "events": [ … ] })
+  app.post('/api/portal/balance-settled', express.json({ limit: '64kb' }), (req, res) => {
+    const key = (config.portalStatus || {}).apiKey;
+    if (!key) return res.status(503).json({ ok: false, error: 'the balance settled API is not switched on here' });
+    if (tooMany(req)) return res.status(429).json({ ok: false, error: 'too many wrong keys — wait 15 minutes' });
+    if (!sameSecret(req.get('x-api-key') || '', key)) {
+      missed(req);
+      return res.status(401).json({ ok: false, error: 'wrong or missing x-api-key' });
+    }
+    const body = req.body || {};
+    const events = Array.isArray(body.events) ? body.events : Array.isArray(body) ? body : [body];
+    if (!events.length || events.length > 100) return res.status(400).json({ ok: false, error: 'send one, or "events" with 1 to 100' });
+    const pp = require('../core/portalPayments');
+    const checked = events.map((e) => pp.checkSettled(e));
+    const bad = checked.find((c) => c.error);
+    if (bad && events.length === 1) return res.status(400).json({ ok: false, error: bad.error });
+    store.log('payment-status-api', `balance settled, ${events.length} — ${caller(req)}: ` + checked.map((c) => (c.error ? 'bad (' + c.error + ')' : `${c.ev.accountId} ${c.ev.mode} ${c.ev.amount}`)).join(', ').slice(0, 300));
+    res.json({ ok: true, results: checked.map((c, i) => (c.error ? { payment_id: (events[i] || {}).payment_id || null, accepted: false, why: c.error } : { payment_id: c.ev.key.replace(/^push:/, ''), accepted: true })) });
+    const bot = bots && bots.customer;
+    (async () => {
+      for (const c of checked) if (!c.error) await pp.onSettled(bot, c.ev).catch((e) => store.log('payment-status-api', `${c.ev.key}: failed — ` + String((e && e.message) || e).slice(0, 120)));
+    })();
+  });
+
   // (founder, 10 Oct): it sends
   // the customer's number, the bot sends them the approved template. Before
   // the gate, with its own key (NOTIFY_API_KEY, header x-api-key).

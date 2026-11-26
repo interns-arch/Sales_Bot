@@ -238,6 +238,8 @@ add('/api/notify/customer', 'post', op("Send a customer the approved WhatsApp te
   ok: obj({ sent: bool('true when sent'), messageId: str('WhatsApp message id') }), errors: [400, 401, 429, 503],
 }));
 
+add('/api/portal/balance-settled', 'post', op("The Dealer Portal tells the bot a customer's balance is settled (cheque, QR / UPI, cash)", { tag: 'Dealer Portal', auth: 'none', body: anyObj('{ payment_id, account_id, amount, mode: cheque|qr|upi|cash|card|bank, reference?, bank?, balance_after? }  or { events: [ … ] }'), description: 'Header x-api-key (PORTAL_STATUS_API_KEY). The payment is told with "balance settled" (group, else customer and agent), and the orders held for the payment go on at once. Each payment_id once.', errors: [400, 401, 429, 503] }));
+add('/api/portal/payment-status', 'post', op('The Dealer Portal tells the bot a payment finance approved (card, UPI, bank, cash, cheque)', { tag: 'Dealer Portal', auth: 'none', body: anyObj('{ payment_id, account_id, amount, mode: upi|card|bank|neft|rtgs|imps|cash|cheque, reference?, bank?, status: approved }  or { events: [ … ] }'), description: 'Header x-api-key (PORTAL_STATUS_API_KEY). The customer’s WhatsApp group hears it, else the customer and their agent; each payment_id once.', errors: [400, 401, 429, 503] }));
 add('/api/portal/order-status', 'post', op("The Dealer Portal tells the bot an order's status (SO punched, invoiced, dispatched, delivered, POD)", {
   tag: 'Dealer Portal → bot', auth: 'portalStatus',
   body: obj({

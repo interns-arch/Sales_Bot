@@ -451,7 +451,15 @@ async function finishLate(bot, chatId, order, res, err, startedAt) {
   } else if (res && res.stale) {
     text = t('The order was NOT placed: stock changed while the portal was answering. Please check the cart and confirm again.', 'Order place NAHI hua: portal ke jawab dene tak stock badal gaya. Cart check karke dobara confirm kijiye.');
   } else if (res && (res.blocked || res.loss)) {
-    text = t('The order has gone for its final check; the order number comes here once it is placed.', 'Order final check ke liye gaya hai; place hote hi order number yahin aayega.');
+    // The late answer goes for approval exactly as a fast one does (26 Nov, ORD-2082: the portal answered loss billing
+    // after the slow reply, only "final check" was said, nothing reached Prateek Sir, and a "hi" later dropped it).
+    const sent = bot.requestOrderApproval ? await bot.requestOrderApproval(order, res.loss ? { loss: res.loss } : {}).catch((e) => (store.log('agent', `${order.id}: late approval not sent: ` + String((e && e.message) || e).slice(0, 90)), 0)) : 0;
+    store.log('agent', `${order.id}: slow punch ended in ${res.loss ? 'loss billing' : 'approval'} — ${sent ? 'sent for approval' : 'NOT sent for approval'}`);
+    const staffChat = require('../../core/salesOrder').isSalesPerson(String(chatId).split('@')[0]);
+    if (!sent) text = t('⚠️ The order was NOT placed and could not be sent for its check. Please try placing it again.', '⚠️ Order place NAHI hua aur check ke liye bhi nahi ja paya. Order dobara punch kijiye.');
+    // Our staff get the loss notice from requestOrderApproval itself (tellAgentLoss / the queued notice).
+    else if (res.loss && staffChat) return;
+    else text = t('The order has gone for its final check; the order number comes here once it is placed.', 'Order final check ke liye gaya hai; place hote hi order number yahin aayega.');
   } else {
     const found = await madeAnyway(order, startedAt).catch(() => null);
     text = found

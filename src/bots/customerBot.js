@@ -867,6 +867,8 @@ Order place karun?`);
       pq.start(this);
       // Dispatched and delivered, told to the customer by itself (core/orderUpdates).
       require('../core/orderUpdates').start(this);
+      // A payment finance approved on the Dealer Portal, told to the group / customer and agent (core/portalPayments).
+      require('../core/portalPayments').start(this);
       // A customer group Whapi would not make is tried again by itself (core/customerGroup, 20 Nov).
       require('../core/customerGroup').start(this);
     }
@@ -1424,7 +1426,7 @@ Order place karun?`);
       if (rc) return this.handleRecall(m, rc[1], reply, t);
       const pend = recallPending.get(m.chatId);
       if (pend && Date.now() - pend.at < 30 * 60 * 1000) {
-        if (RECALL_YES.test(said)) return this.punchRecalled(m, pend.orderId, reply, t);
+        if (RECALL_YES.test(said)) return this.punchRecalled(m, pend.orderId, reply, t, pend);
         if (RECALL_NO.test(said)) {
           recallPending.delete(m.chatId);
           return reply(t(`Okay — ${pend.orderId} stays saved.`, `Theek hai — ${pend.orderId} save rahegi.`));
@@ -9675,15 +9677,38 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     require('./../core/customers').forget(req.phone);
     const now = await payments.dueOf({ name: req.customer, buyerId: req.buyerId }).catch(() => null);
     const left = now ? now.due : null;
-    approvalLog.record({ kind: 'payment', id: req.id, event: 'approved', by: who, customer: req.customer, detail: `received ${decision.amount ? payments.money(decision.amount) : '(amount not given)'}; portal due now ${left === null ? 'unknown' : payments.money(left)}`, amount: decision.amount || null, ocrAmount: req.ocr ? req.ocr.amount : null, dueAfter: left != null && decision.amount && left >= req.due - 0.5 ? Math.max(0, Math.round((left - decision.amount) * 100) / 100) : left });
+    approvalLog.record({ kind: 'payment', id: req.id, event: 'approved', by: who, customer: req.customer, detail: `received ${decision.amount ? payments.money(decision.amount) : '(amount not given)'}; portal due now ${left === null ? 'unknown' : payments.money(left)}`, amount: decision.amount || null, ocrAmount: req.ocr ? req.ocr.amount : null, dueAfter: left != null && decision.amount && Math.abs(left - req.due) <= 0.5 ? Math.max(0, Math.round((left - decision.amount) * 100) / 100) : left });
 
     if (left === null) {
       payments.save(req);
       return reply(t(`Noted. I cannot read ${req.customer}'s balance on the portal right now — send OK ${req.id} again in a minute.`, `Note kar liya. ${req.customer} ka balance portal pe abhi nahi dikh raha — ek minute mein dobara OK ${req.id} bhejiye.`));
     }
+    // A NEW BILL SINCE THE PHOTO (founder, 26 Nov, Deepu Motors PAY-TEFL): Rs.1,821 was due
+    // when the photo came; by the OK the portal had that payment in and a new Rs.7,383 bill,
+    // and "7,383 less 1,821" told the group Rs.5,562. When the portal's due has gone UP, it is
+    // not known whether this payment is in it, so nothing is taken off: the portal's figure is
+    // said as it is, and accounts check the payment is on the portal.
+    if (!payments.settled(left) && decision.amount && left > req.due + 0.5) {
+      store.log(this.key, `${req.id}: portal due rose from ${payments.money(req.due)} to ${payments.money(left)} since the photo — said as it is, nothing taken off`);
+      req.status = 'settled';
+      req.due = left;
+      payments.save(req);
+      await tell(
+        ct(
+          `${payments.money(decision.amount)} received, thank you. The portal now shows ${payments.money(left)} due on your account.`,
+          `${payments.money(decision.amount)} mil gaya, shukriya. Portal pe abhi aapke account pe ${payments.money(left)} due hai.`,
+        ),
+      );
+      return reply(
+        t(
+          `Noted ${payments.money(decision.amount)}. The portal now shows ${payments.money(left)} due for ${req.customer} — more than when the photo came, so a new bill came in since. The customer was told ${payments.money(left)}. If this payment is not on the portal yet, record it there.`,
+          `${payments.money(decision.amount)} note kar liya. Portal pe ${req.customer} ka ab ${payments.money(left)} due hai — photo ke time se zyada, yaani naya bill aaya hai. Customer ko ${payments.money(left)} bataya. Agar ye payment portal pe nahi chadha hai to chadha dijiye.`,
+        ),
+      );
+    }
     // Money came in, but the portal has not moved yet: the receipt is still to
     // be recorded. The customer is not asked for the full amount again.
-    if (!payments.settled(left) && decision.amount && left >= req.due - 0.5) {
+    if (!payments.settled(left) && decision.amount && Math.abs(left - req.due) <= 0.5) {
       req.status = 'checking';
       payments.save(req);
       // WHAT IS STILL DUE AFTER IT (founder, 31 Oct): the portal's due less this payment.
@@ -9902,13 +9927,16 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
   // received"). The balance is read again for every order waiting on a
   // payment; once the portal shows it settled the order goes on, exactly as
   // after the accountant's OK. -> how many were released.
-  async checkHeldOrders(now = Date.now()) {
+  // `onlyBuyer`: one account's held orders, at once (the Dealer Portal said its balance is settled, 24 Nov).
+  async checkHeldOrders(now = Date.now(), { onlyBuyer = null, settledByPortal = false } = {}) {
     let released = 0;
-    const held = store.orders().filter((o) => o.status === 'awaitingPayment' && o.paymentId && o.portalCustomer && o.portalCustomer.buyerId && now - Date.parse(o.createdAt || o.quotedAt || 0) < 30 * 86400000);
+    const held = store.orders().filter((o) => o.status === 'awaitingPayment' && o.paymentId && o.portalCustomer && o.portalCustomer.buyerId && (!onlyBuyer || Number(o.portalCustomer.buyerId) === Number(onlyBuyer)) && now - Date.parse(o.createdAt || o.quotedAt || 0) < 30 * 86400000);
     for (const order of held) {
       const req = payments.find(order.paymentId);
       if (req && req.status === 'settled') continue;
-      const due = await payments.dueOf(order.portalCustomer).catch(() => null);
+      // The portal SAID it is settled (its balance-settled call): taken as said, not read again — its balance read can
+      // lag a few minutes behind.
+      const due = settledByPortal ? { due: 0 } : await payments.dueOf(order.portalCustomer).catch(() => null);
       if (!due || !payments.settled(due.due)) continue;
       store.log(this.key, `${order.id}: ${order.portalCustomer.name} is settled on the portal (due ${payments.money(due.due)}) — releasing the held order`);
       if (req) {
@@ -9957,6 +9985,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     const ordered = shown && shown.ids ? shown.ids.map((id) => mine.find((h) => h.id === id)).filter(Boolean) : mine;
     const h = pendency.find(arg, ordered);
     if (!h) {
+      const back = this.cancelledToday(m, arg);
+      if (back) return this.recallCancelled(m, back, reply, t);
       return reply(t('Which enquiry? Send "pending enquiry" for the list, then "recall ORD-…".', 'Kaunsi enquiry? "pending enquiry" likhkar list dekhiye, phir "recall ORD-…" likhiye.'));
     }
     const order = store.orders().find((o) => o.id === h.id);
@@ -10015,9 +10045,59 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     return reply(words ? `${order.id}: ${t(words.en, words.hi)}` : t(`${order.id} could not be placed just now — it is saved.`, `${order.id} abhi place nahi ho paya — save hai.`));
   }
 
-  async punchRecalled(m, orderId, reply, t) {
+  // AN ORDER CANCELLED TODAY, BROUGHT BACK (founder, 26 Nov: "Yes, add it" — ORD-2082, Priyanka Motors, dropped by a
+  // "hi" after it went for its check): "recall ORD-…" in the chat that made it, the same IST day. -> the order | null
+  cancelledToday(m, arg) {
+    const id = (String(arg || '').match(/\bORD-\d+\b/i) || [])[0];
+    if (!id) return null;
+    const order = store.orders().find((o) => String(o.id).toUpperCase() === id.toUpperCase());
+    if (!order || order.status !== 'cancelled' || order.chatId !== m.chatId || order.soNumber) return null;
+    const day = (ms) => new Date(ms + 5.5 * 3600000).toISOString().slice(0, 10);
+    const at = Date.parse(order.cancelledAt || order.createdAt || 0);
+    if (!at || day(at) !== day(Date.now())) return null;
+    return order;
+  }
+
+  async recallCancelled(m, order, reply, t) {
+    const who = (order.portalCustomer && order.portalCustomer.name) || '';
+    // Today's stock and price, for the same parts and quantities.
+    const fresh = await availability
+      .resolve(order.lines.map((l) => ({ item: l.partNo || l.item, qty: l.qty, ref: l.ref, key: l.key })), order.portalCustomer)
+      .catch(() => null);
+    if (!fresh || fresh.length !== order.lines.length) return reply(t(`I could not read today's stock for ${order.id} just now — send "recall ${order.id}" again in a minute.`, `${order.id} ka aaj ka stock abhi padh nahi paya — ek minute baad phir "recall ${order.id}" likhiye.`));
+    order.lines = fresh.map((r, i) => ({ ...order.lines[i], ...r, qty: order.lines[i].qty }));
+    store.save();
+    recallPending.set(m.chatId, { orderId: order.id, at: Date.now(), cancelled: true });
+    const lineOf = (l) => {
+      const have = Number(l.available) || 0;
+      const stock = l.source === 'unidentified' || l.source === 'unknown' ? t('not on the portal', 'portal pe nahi') : have >= l.qty ? 'available' : have > 0 ? t(`only ${have} available`, `sirf ${have} available`) : t('on order', 'on order');
+      return `• ${l.partNo || l.item} x${l.qty} — ${stock}${Number(l.price) ? ' — ' + payments.money(l.price) : ''}`;
+    };
+    store.log(this.key, `${m.from}: recall ${order.id} for ${who} — cancelled today, asking to punch`);
+    return reply(
+      t(
+        `${order.id}${who ? ' — ' + who : ''} was cancelled today. With today's stock and price:\n${order.lines.map(lineOf).join('\n')}\n\nPunch it? (yes / no)`,
+        `${order.id}${who ? ' — ' + who : ''} aaj cancel hua tha. Aaj ke stock aur rate ke saath:\n${order.lines.map(lineOf).join('\n')}\n\nPunch karun? (haan / nahi)`,
+      ),
+    );
+  }
+
+  async punchRecalled(m, orderId, reply, t, pend = null) {
     recallPending.delete(m.chatId);
     const order = store.orders().find((o) => o.id === orderId);
+    if (pend && pend.cancelled) {
+      if (!order || order.status !== 'cancelled' || order.soNumber) return reply(t(`${orderId} cannot be brought back now.`, `${orderId} ab wapas nahi aa sakta.`));
+      let by = m.from;
+      try {
+        by = require('../core/staffDirectory').whoIsSync(m.from).name || m.from;
+      } catch (_) {
+        /* the number will do */
+      }
+      order.recalledFromCancel = { at: new Date().toISOString(), by };
+      store.log(this.key, `${m.from}: recalled ${order.id} (cancelled today) — punching`);
+      const words = await this.releaseHeldOrder(order, { by });
+      return reply(words ? `${order.id}: ${t(words.en, words.hi)}` : t(`${order.id} could not be placed just now — send "recall ${order.id}" again.`, `${order.id} abhi place nahi ho paya — phir "recall ${order.id}" likhiye.`));
+    }
     if (!order || order.status !== 'awaitingPayment') return reply(t(`${orderId} is no longer waiting on a payment.`, `${orderId} ab payment pe ruki nahi hai.`));
     let who = m.from;
     try {
@@ -10082,7 +10162,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         order.status = salesOrder.isSalesPerson(placer) || orders.findDraft(order.chatId) ? 'parked' : 'draft';
         store.save();
         const who = (order.portalCustomer && order.portalCustomer.name) || '';
-        await this.toApprovers(`⚠️ ${order.id}${who ? ' — ' + who : ''}: paid, but the Dealer Portal did not take the order — ${why.en}. Nothing is placed; please see to it.`, { ref: order.id }).catch(() => {});
+        await this.toApprovers(`⚠️ ${order.id}${who ? ' — ' + who : ''}: ${order.recalledFromCancel ? 'recalled' : 'paid'}, but the Dealer Portal did not take the order — ${why.en}. Nothing is placed; please see to it.`, { ref: order.id }).catch(() => {});
         return { notPlaced: true, en: `Your order ${order.id} could not be placed just now; our team is on it and will get back to you.`, hi: `Aapka order ${order.id} abhi place nahi ho paya; hamari team dekh rahi hai aur aapse baat karegi.` };
       }
       const sent = await this.requestOrderApproval(order, byAgent);
@@ -10326,7 +10406,10 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     const lossSet = new Set(((order.lossPortal && order.lossPortal.lines) || (d.lines || []).map((x) => x.partNo)).map((p) => String(p || '').toUpperCase().replace(/[^A-Z0-9]/g, '')));
     const held = (order.lines || []).filter((l) => !lossSet.has(String(l.partNo || l.item || '').toUpperCase().replace(/[^A-Z0-9]/g, '')) && Math.min(Number(l.qty) || 0, Number(l.available) || 0) > 0).length;
     const cust = (order.portalCustomer && order.portalCustomer.name) || '';
-    const head = `🔻 *${LOSS_PART(t)}*${order.lossPortal && order.lossPortal.requestNumber ? ' — ' + order.lossPortal.requestNumber : ''}${cust ? ' · ' + cust : ''}${parts ? '\n' + parts : ''}`;
+    // THE REQUEST ID ALWAYS (founder, 26 Nov: "i want sales agent also get loss billing request id" —
+    // ORD-2091's notice named neither the order nor the portal request).
+    const ids = [order.id, order.lossPortal && order.lossPortal.requestNumber].filter(Boolean).join(' · ');
+    const head = `🔻 *${LOSS_PART(t)}* — ${ids}${cust ? ' · ' + cust : ''}${parts ? '\n' + parts : ''}`;
     const text = t(
       `${head}\n\n${LOSS_WAIT(t)}${held ? ` The other ${held} part(s) go in the same request: once approved, the whole order is placed as ONE order and its number comes here; if it is rejected, the whole order is cancelled.` : ' The order number comes here as soon as it is approved.'}`,
       `${head}\n\n${LOSS_WAIT(t)}${held ? ` Baaki ${held} part bhi isi request mein hain: approve hote hi poora order ek hi order mein punch hoga aur order number yahin aayega; reject hua to poora order cancel.` : ' Approve hote hi order number yahin aayega.'}`,
@@ -10341,6 +10424,32 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       }
     };
     this.afterReply(chatId, send);
+  }
+
+  // THE PORTAL REQUEST NUMBER, LATER (founder, 26 Nov, ORD-2091): the agent was told of the loss
+  // before it went to the Dealer Portal (approved on WhatsApp first); its REQ- number went only to
+  // the approver. The agent hears it too, once.
+  tellAgentLossRequest(order) {
+    const chatId = order && order.chatId;
+    const req = order && order.lossPortal && order.lossPortal.requestNumber;
+    if (!chatId || !req || !order.lossNoticeAt || order.lossReqToldAgent === req) return;
+    if (!salesOrder.isSalesPerson(String(chatId).split('@')[0])) return;
+    order.lossReqToldAgent = req;
+    store.save();
+    const t = lang.for(chatId);
+    const text = t(
+      `${order.id}: the loss billing request has gone to the Dealer Portal — request no. *${req}*. The order number comes here as soon as it is approved.`,
+      `${order.id}: loss billing ki request Dealer Portal pe chali gayi — request no. *${req}*. Approve hote hi order number yahin aayega.`,
+    );
+    this.afterReply(chatId, async () => {
+      try {
+        const id = await this.transport.sendToChat(chatId, text);
+        this.recordOutgoing(chatId, id, text);
+        store.log(this.key, `${order.id}: agent ${chatId} told the portal request ${req}`);
+      } catch (e) {
+        store.log(this.key, `${order.id}: portal request number to the agent not sent: ${String((e && e.message) || e).slice(0, 80)}`);
+      }
+    });
   }
 
   // Where a loss-billing order went (core/lossPortal), for whoever placed it,

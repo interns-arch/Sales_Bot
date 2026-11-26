@@ -69,6 +69,13 @@ async function agentFor(accountId, customerName) {
 // BY HIS LOGIN, NOT A FIXED NUMBER (founder, 19 Nov: Ronak's and Seema's numbers swapped on the portal — …30415
 // is Seema's now): ronak_sales' number as the sales agents list has it; FALLBACK_AGENT_PHONE still wins when set.
 function fallback() {
+  // Set on the dashboard: Approval categories › Customer enquiry › no agent mapped (founder, 26 Nov).
+  try {
+    const h = require('./approvalRoutes').enquiryHandler('no_agent');
+    if (h) return h;
+  } catch (_) {
+    /* the .env person below */
+  }
   let byLogin = null;
   try {
     const login = String(process.env.FALLBACK_AGENT_LOGIN || 'ronak_sales').toLowerCase();

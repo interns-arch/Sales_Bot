@@ -1461,9 +1461,11 @@ const customerGroupTool = tool(
     const m = c.message || {};
     const me = ten10(c.phone || m.from);
     const cfg = require('../../config');
-    if (![...cfg.adminNumbers, ...(cfg.groupMakers || [])].some((a) => ten10(a) === me)) {
-      store.log('staff-tools', `${chatId}: customer group asked by a non-admin — refused`);
-      return JSON.stringify({ made: false, why: 'only an admin can have a customer group made', say: 'Group sirf admin banwa sakte hain.' });
+    // EVERY SALES AGENT TOO (founder, 26 Nov: "make every sales agent make group of customer using same template which is
+    // used by prateek sir, shubham maurya"): the same preview, the same OK, the same group.
+    if (![...cfg.adminNumbers, ...(cfg.groupMakers || [])].some((a) => ten10(a) === me) && !require('../../core/salesOrder').isSalesPerson('91' + me)) {
+      store.log('staff-tools', `${chatId}: customer group asked by someone not in the sales team — refused`);
+      return JSON.stringify({ made: false, why: 'only the sales team or an admin can have a customer group made', say: 'Group sirf sales team ya admin banwa sakte hain.' });
     }
     const turn = String(m.id || '').split(':desk')[0];
     const cg = require('../../core/customerGroup');
@@ -1519,7 +1521,7 @@ const customerGroupTool = tool(
   },
   {
     name: 'create_customer_group',
-    description: 'ADMINS AND GROUP MAKERS ONLY (Prateek Sir, N.K. Jain Sir, Shubham Maurya). Make the WhatsApp group "<Customer> X Cartrends" for an existing customer when an admin gives the customer\'s number and asks ("9868332898 iska group bana do"). First call with customerNumber: it is looked up on the Dealer Portal and a preview comes back to paste. Call again with confirm: true only after the admin\'s own reply says ok. A customer who already has a group gets no second one.',
+    description: 'ADMINS, GROUP MAKERS AND EVERY SALES AGENT. Make the WhatsApp group "<Customer> X Cartrends" for an existing customer when an admin gives the customer\'s number and asks ("9868332898 iska group bana do"). First call with customerNumber: it is looked up on the Dealer Portal and a preview comes back to paste. Call again with confirm: true only after the admin\'s own reply says ok. A customer who already has a group gets no second one.',
     schema: z.object({
       customerNumber: z.string().optional().describe('the customer\'s 10-digit mobile number, as the admin gave it — or leave it out when he named the customer and find_customer / use_customer has just chosen it'),
       confirm: z.boolean().optional().describe('true only after the admin said ok to the preview'),

@@ -478,7 +478,7 @@ function takes(bot, m) {
   // A CUSTOMER'S WHATSAPP GROUP asked for by an admin or group maker goes to the agent's create_customer_group — even
   // from the helper's number (founder, 18 Nov: Prateek Sir's "is customer ka group bna do" on 11 Nov opened a
   // new-account form instead).
-  if (/\bgroup\b|\bgrp\b|ग्रुप/i.test(body) && /\b(bana|bna|banao|bnao|bana\s*do|bna\s*do|create|kar\s*do|kardo|krdo|bnana|banana|chahiye|make)\b/i.test(body) && [...(config.adminNumbers || []), ...(config.groupMakers || [])].map(store.normPhone).includes(p)) return true;
+  if (/\bgroup\b|\bgrp\b|ग्रुप/i.test(body) && /\b(bana|bna|banao|bnao|bana\s*do|bna\s*do|create|kar\s*do|kardo|krdo|bnana|banana|chahiye|make)\b/i.test(body) && ([...(config.adminNumbers || []), ...(config.groupMakers || [])].map(store.normPhone).includes(p) || require('../core/salesOrder').isSalesPerson(p))) return true;
   // HIS OK (or no) TO THE GROUP PREVIEW just shown in this chat goes back to the same tool — not to his approvals.
   if (APPROVAL_WORDS.test(body) && !/\b(ORD|DSC|DSB|CLD|WA|SO|ENQ|CRX|CN)-[A-Z0-9]{3,}\b/i.test(body) && require('../core/chatState').slot('staffTools.groupAsk', { maxAgeMs: 60 * 60 * 1000 }).get(m.chatId)) return true;
   // The helper answering escalated questions: exact codes, matched by core/escalation.

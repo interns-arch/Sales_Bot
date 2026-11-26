@@ -10406,7 +10406,10 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     const lossSet = new Set(((order.lossPortal && order.lossPortal.lines) || (d.lines || []).map((x) => x.partNo)).map((p) => String(p || '').toUpperCase().replace(/[^A-Z0-9]/g, '')));
     const held = (order.lines || []).filter((l) => !lossSet.has(String(l.partNo || l.item || '').toUpperCase().replace(/[^A-Z0-9]/g, '')) && Math.min(Number(l.qty) || 0, Number(l.available) || 0) > 0).length;
     const cust = (order.portalCustomer && order.portalCustomer.name) || '';
-    const head = `🔻 *${LOSS_PART(t)}*${order.lossPortal && order.lossPortal.requestNumber ? ' — ' + order.lossPortal.requestNumber : ''}${cust ? ' · ' + cust : ''}${parts ? '\n' + parts : ''}`;
+    // THE REQUEST ID ALWAYS (founder, 26 Nov: "i want sales agent also get loss billing request id" —
+    // ORD-2091's notice named neither the order nor the portal request).
+    const ids = [order.id, order.lossPortal && order.lossPortal.requestNumber].filter(Boolean).join(' · ');
+    const head = `🔻 *${LOSS_PART(t)}* — ${ids}${cust ? ' · ' + cust : ''}${parts ? '\n' + parts : ''}`;
     const text = t(
       `${head}\n\n${LOSS_WAIT(t)}${held ? ` The other ${held} part(s) go in the same request: once approved, the whole order is placed as ONE order and its number comes here; if it is rejected, the whole order is cancelled.` : ' The order number comes here as soon as it is approved.'}`,
       `${head}\n\n${LOSS_WAIT(t)}${held ? ` Baaki ${held} part bhi isi request mein hain: approve hote hi poora order ek hi order mein punch hoga aur order number yahin aayega; reject hua to poora order cancel.` : ' Approve hote hi order number yahin aayega.'}`,
@@ -10421,6 +10424,32 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       }
     };
     this.afterReply(chatId, send);
+  }
+
+  // THE PORTAL REQUEST NUMBER, LATER (founder, 26 Nov, ORD-2091): the agent was told of the loss
+  // before it went to the Dealer Portal (approved on WhatsApp first); its REQ- number went only to
+  // the approver. The agent hears it too, once.
+  tellAgentLossRequest(order) {
+    const chatId = order && order.chatId;
+    const req = order && order.lossPortal && order.lossPortal.requestNumber;
+    if (!chatId || !req || !order.lossNoticeAt || order.lossReqToldAgent === req) return;
+    if (!salesOrder.isSalesPerson(String(chatId).split('@')[0])) return;
+    order.lossReqToldAgent = req;
+    store.save();
+    const t = lang.for(chatId);
+    const text = t(
+      `${order.id}: the loss billing request has gone to the Dealer Portal — request no. *${req}*. The order number comes here as soon as it is approved.`,
+      `${order.id}: loss billing ki request Dealer Portal pe chali gayi — request no. *${req}*. Approve hote hi order number yahin aayega.`,
+    );
+    this.afterReply(chatId, async () => {
+      try {
+        const id = await this.transport.sendToChat(chatId, text);
+        this.recordOutgoing(chatId, id, text);
+        store.log(this.key, `${order.id}: agent ${chatId} told the portal request ${req}`);
+      } catch (e) {
+        store.log(this.key, `${order.id}: portal request number to the agent not sent: ${String((e && e.message) || e).slice(0, 80)}`);
+      }
+    });
   }
 
   // Where a loss-billing order went (core/lossPortal), for whoever placed it,

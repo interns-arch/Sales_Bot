@@ -312,6 +312,8 @@ async function submit(bot, order, opts = {}) {
     }
   }
   require('./fyi').copy(bot.transport, 'Loss billing', note);
+  // An agent told of the loss before it came here hears its request number now.
+  if (bot && bot.tellAgentLossRequest) bot.tellAgentLossRequest(order);
   start(bot);
   // The parts not in stock are asked about as an advance order, now — not
   // after the approval (founder, 30 Oct; customerBot.askRestOnEta).

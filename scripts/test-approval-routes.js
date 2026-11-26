@@ -38,7 +38,7 @@ const cx = require('../src/core/creditException');
 const keys = (o) => Object.keys(o || {});
 
 // 1. Nothing saved: exactly as the .env lists.
-check('built-in categories', JSON.stringify(Object.keys(R.all())) === JSON.stringify(['customer_creation', 'discount', 'universal_discount', 'loss_billing', 'credit_control', 'return_parts']), Object.keys(R.all()));
+check('built-in categories', JSON.stringify(Object.keys(R.all())) === JSON.stringify(['customer_creation', 'discount', 'universal_discount', 'loss_billing', 'credit_control', 'return_parts', 'customer_enquiry']), Object.keys(R.all()));
 check('agent-opened account -> Arun Sir', JSON.stringify(cc.accountApprovers({ byName: 'Ronak', phone: RONAK })) === JSON.stringify([ARUN]));
 check("customer's own account -> Prateek Sir", JSON.stringify(cc.accountApprovers({ byName: null, phone: '919811100000' })) === JSON.stringify([PRATEEK]));
 check("Himanshu's account (new number) -> Prateek Sir", JSON.stringify(cc.accountApprovers({ byName: 'Himanshu', phone: HIM })) === JSON.stringify([PRATEEK]), cc.accountApprovers({ byName: 'Himanshu', phone: HIM }));

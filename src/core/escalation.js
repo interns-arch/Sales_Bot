@@ -16,6 +16,8 @@
 //   (with only one escalation pending, the "E3" prefix is optional)
 const config = require('../config');
 const store = require('../store');
+// The parts / voice helper set on the dashboard (Customer enquiry) is put into config as it loads.
+require('./approvalRoutes');
 const knowledge = require('./knowledge');
 const lang = require('./lang');
 // Every question asked of a person, and its answer, for the dashboard

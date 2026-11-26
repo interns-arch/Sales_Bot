@@ -19,19 +19,21 @@ const keyOf = (name, taken) => {
 const count = (o) => Object.keys(o || {}).length;
 
 // A list of people: chips, and a row to add one (a sales agent from the list, or any mobile and name).
-export function People({ value, onChange, agents, empty, tone }) {
+export function People({ value, onChange, agents, empty, tone, single }) {
+  // single: one person only — adding someone replaces who is there.
+  const base = single ? {} : value || {};
   const [phone, setPhone] = useState('');
   const [name, setName] = useState('');
   const [err, setErr] = useState('');
   const add = () => {
     const d = phone.replace(/\D/g, '').slice(-10);
     if (!/^[6-9]\d{9}$/.test(d)) return setErr('10-digit mobile');
-    onChange({ ...(value || {}), ['91' + d]: name.trim() || (agents.find((a) => a.phone.endsWith(d)) || {}).name || '+91' + d });
+    onChange({ ...base, ['91' + d]: name.trim() || (agents.find((a) => a.phone.endsWith(d)) || {}).name || '+91' + d });
     setPhone(''); setName(''); setErr('');
   };
   const pick = (e) => {
     const a = agents.find((x) => x.phone === e.target.value);
-    if (a) onChange({ ...(value || {}), [a.phone]: a.name });
+    if (a) onChange({ ...base, [a.phone]: a.name });
     e.target.value = '';
   };
   const drop = (p) => { const v = { ...(value || {}) }; delete v[p]; onChange(v); };
@@ -151,7 +153,12 @@ export default function Approvals({ dashKey }) {
             </div>
             {!c.builtIn ? <Button variant="ghost" size="sm" className="text-bad hover:text-bad" onClick={() => confirm('Remove ' + c.name + '?') && edit((t) => { delete t[ck]; })}><Trash2 />Remove</Button> : null}
           </div>
-          {c.notifyOnly ? (
+          {c.handlerOnly ? (
+            <div className="grid gap-4 p-4 md:grid-cols-2">
+              <Block icon={Users} title="Handled by" hint="one person — used where a sub-category has nobody"><People single value={c.approvers} agents={agents} empty="Nobody yet" onChange={(v) => edit((t) => { t[ck].approvers = v; })} /></Block>
+              <div className="text-xs text-muted-foreground">Who the bot sends a customer's enquiry to. A customer with an agent mapped on the portal still goes to that agent; the people below get the rest. One person each — the bot reads their answers from that one number. Adding someone replaces who is there.</div>
+            </div>
+          ) : c.notifyOnly ? (
             <div className="grid gap-4 p-4 md:grid-cols-2">
               <Block icon={Bell} title="Told of every return" hint="notification only — nothing to approve"><People tone="notify" value={c.notify} agents={agents} empty="Nobody — add people here or in a sub-category" onChange={(v) => edit((t) => { t[ck].notify = v; })} /></Block>
               <div className="text-xs text-muted-foreground">The bot reads every signed bill the portal uploads. When a part is marked as returned on it ("return", "R/T", "wapas"…), the people here get the part list and the signed bill. A sub-category below sends a brand's returns, or one agent's customers' returns, to its own people as well.</div>
@@ -213,7 +220,9 @@ export default function Approvals({ dashKey }) {
                     </Block>
                   </div>
                 ) : null}
-                {c.notifyOnly ? (
+                {c.handlerOnly ? (
+                  <Block icon={Users} title="Handled by"><People single value={s.approvers} agents={agents} empty={count(c.approvers) ? 'The category\'s person' : 'Nobody yet'} onChange={(v) => edit((t) => { t[ck].subs[sk].approvers = v; })} /></Block>
+                ) : c.notifyOnly ? (
                   <Block icon={Bell} title="Told of these returns"><People tone="notify" value={s.notify} agents={agents} empty="Nobody yet" onChange={(v) => edit((t) => { t[ck].subs[sk].notify = v; })} /></Block>
                 ) : (
                 <div className="grid gap-4 md:grid-cols-2">
@@ -223,11 +232,11 @@ export default function Approvals({ dashKey }) {
                 )}
               </div>
             ))}
-            <div className="p-3">
+            {c.handlerOnly ? null : <div className="p-3">
               <Button variant="ghost" size="sm" onClick={() => edit((t) => { const name = 'New sub-category'; t[ck].subs = t[ck].subs || {}; t[ck].subs[keyOf(name, Object.keys(t[ck].subs))] = { name, builtIn: false, approvers: {}, notify: {}, agents: [] }; })}>
                 <Plus />{c.notifyOnly ? 'Sub-category (e.g. one brand\'s returns)' : c.builtIn ? 'Sub-category (e.g. one agent\'s requests)' : 'Sub-category'}
               </Button>
-            </div>
+            </div>}
           </div>
         </Card>
       ))}

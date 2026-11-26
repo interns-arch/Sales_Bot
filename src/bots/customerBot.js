@@ -9677,15 +9677,38 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     require('./../core/customers').forget(req.phone);
     const now = await payments.dueOf({ name: req.customer, buyerId: req.buyerId }).catch(() => null);
     const left = now ? now.due : null;
-    approvalLog.record({ kind: 'payment', id: req.id, event: 'approved', by: who, customer: req.customer, detail: `received ${decision.amount ? payments.money(decision.amount) : '(amount not given)'}; portal due now ${left === null ? 'unknown' : payments.money(left)}`, amount: decision.amount || null, ocrAmount: req.ocr ? req.ocr.amount : null, dueAfter: left != null && decision.amount && left >= req.due - 0.5 ? Math.max(0, Math.round((left - decision.amount) * 100) / 100) : left });
+    approvalLog.record({ kind: 'payment', id: req.id, event: 'approved', by: who, customer: req.customer, detail: `received ${decision.amount ? payments.money(decision.amount) : '(amount not given)'}; portal due now ${left === null ? 'unknown' : payments.money(left)}`, amount: decision.amount || null, ocrAmount: req.ocr ? req.ocr.amount : null, dueAfter: left != null && decision.amount && Math.abs(left - req.due) <= 0.5 ? Math.max(0, Math.round((left - decision.amount) * 100) / 100) : left });
 
     if (left === null) {
       payments.save(req);
       return reply(t(`Noted. I cannot read ${req.customer}'s balance on the portal right now — send OK ${req.id} again in a minute.`, `Note kar liya. ${req.customer} ka balance portal pe abhi nahi dikh raha — ek minute mein dobara OK ${req.id} bhejiye.`));
     }
+    // A NEW BILL SINCE THE PHOTO (founder, 26 Nov, Deepu Motors PAY-TEFL): Rs.1,821 was due
+    // when the photo came; by the OK the portal had that payment in and a new Rs.7,383 bill,
+    // and "7,383 less 1,821" told the group Rs.5,562. When the portal's due has gone UP, it is
+    // not known whether this payment is in it, so nothing is taken off: the portal's figure is
+    // said as it is, and accounts check the payment is on the portal.
+    if (!payments.settled(left) && decision.amount && left > req.due + 0.5) {
+      store.log(this.key, `${req.id}: portal due rose from ${payments.money(req.due)} to ${payments.money(left)} since the photo — said as it is, nothing taken off`);
+      req.status = 'settled';
+      req.due = left;
+      payments.save(req);
+      await tell(
+        ct(
+          `${payments.money(decision.amount)} received, thank you. The portal now shows ${payments.money(left)} due on your account.`,
+          `${payments.money(decision.amount)} mil gaya, shukriya. Portal pe abhi aapke account pe ${payments.money(left)} due hai.`,
+        ),
+      );
+      return reply(
+        t(
+          `Noted ${payments.money(decision.amount)}. The portal now shows ${payments.money(left)} due for ${req.customer} — more than when the photo came, so a new bill came in since. The customer was told ${payments.money(left)}. If this payment is not on the portal yet, record it there.`,
+          `${payments.money(decision.amount)} note kar liya. Portal pe ${req.customer} ka ab ${payments.money(left)} due hai — photo ke time se zyada, yaani naya bill aaya hai. Customer ko ${payments.money(left)} bataya. Agar ye payment portal pe nahi chadha hai to chadha dijiye.`,
+        ),
+      );
+    }
     // Money came in, but the portal has not moved yet: the receipt is still to
     // be recorded. The customer is not asked for the full amount again.
-    if (!payments.settled(left) && decision.amount && left >= req.due - 0.5) {
+    if (!payments.settled(left) && decision.amount && Math.abs(left - req.due) <= 0.5) {
       req.status = 'checking';
       payments.save(req);
       // WHAT IS STILL DUE AFTER IT (founder, 31 Oct): the portal's due less this payment.

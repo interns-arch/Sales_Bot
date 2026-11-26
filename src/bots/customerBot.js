@@ -1426,7 +1426,7 @@ Order place karun?`);
       if (rc) return this.handleRecall(m, rc[1], reply, t);
       const pend = recallPending.get(m.chatId);
       if (pend && Date.now() - pend.at < 30 * 60 * 1000) {
-        if (RECALL_YES.test(said)) return this.punchRecalled(m, pend.orderId, reply, t);
+        if (RECALL_YES.test(said)) return this.punchRecalled(m, pend.orderId, reply, t, pend);
         if (RECALL_NO.test(said)) {
           recallPending.delete(m.chatId);
           return reply(t(`Okay — ${pend.orderId} stays saved.`, `Theek hai — ${pend.orderId} save rahegi.`));
@@ -9962,6 +9962,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     const ordered = shown && shown.ids ? shown.ids.map((id) => mine.find((h) => h.id === id)).filter(Boolean) : mine;
     const h = pendency.find(arg, ordered);
     if (!h) {
+      const back = this.cancelledToday(m, arg);
+      if (back) return this.recallCancelled(m, back, reply, t);
       return reply(t('Which enquiry? Send "pending enquiry" for the list, then "recall ORD-…".', 'Kaunsi enquiry? "pending enquiry" likhkar list dekhiye, phir "recall ORD-…" likhiye.'));
     }
     const order = store.orders().find((o) => o.id === h.id);
@@ -10020,9 +10022,59 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     return reply(words ? `${order.id}: ${t(words.en, words.hi)}` : t(`${order.id} could not be placed just now — it is saved.`, `${order.id} abhi place nahi ho paya — save hai.`));
   }
 
-  async punchRecalled(m, orderId, reply, t) {
+  // AN ORDER CANCELLED TODAY, BROUGHT BACK (founder, 26 Nov: "Yes, add it" — ORD-2082, Priyanka Motors, dropped by a
+  // "hi" after it went for its check): "recall ORD-…" in the chat that made it, the same IST day. -> the order | null
+  cancelledToday(m, arg) {
+    const id = (String(arg || '').match(/\bORD-\d+\b/i) || [])[0];
+    if (!id) return null;
+    const order = store.orders().find((o) => String(o.id).toUpperCase() === id.toUpperCase());
+    if (!order || order.status !== 'cancelled' || order.chatId !== m.chatId || order.soNumber) return null;
+    const day = (ms) => new Date(ms + 5.5 * 3600000).toISOString().slice(0, 10);
+    const at = Date.parse(order.cancelledAt || order.createdAt || 0);
+    if (!at || day(at) !== day(Date.now())) return null;
+    return order;
+  }
+
+  async recallCancelled(m, order, reply, t) {
+    const who = (order.portalCustomer && order.portalCustomer.name) || '';
+    // Today's stock and price, for the same parts and quantities.
+    const fresh = await availability
+      .resolve(order.lines.map((l) => ({ item: l.partNo || l.item, qty: l.qty, ref: l.ref, key: l.key })), order.portalCustomer)
+      .catch(() => null);
+    if (!fresh || fresh.length !== order.lines.length) return reply(t(`I could not read today's stock for ${order.id} just now — send "recall ${order.id}" again in a minute.`, `${order.id} ka aaj ka stock abhi padh nahi paya — ek minute baad phir "recall ${order.id}" likhiye.`));
+    order.lines = fresh.map((r, i) => ({ ...order.lines[i], ...r, qty: order.lines[i].qty }));
+    store.save();
+    recallPending.set(m.chatId, { orderId: order.id, at: Date.now(), cancelled: true });
+    const lineOf = (l) => {
+      const have = Number(l.available) || 0;
+      const stock = l.source === 'unidentified' || l.source === 'unknown' ? t('not on the portal', 'portal pe nahi') : have >= l.qty ? 'available' : have > 0 ? t(`only ${have} available`, `sirf ${have} available`) : t('on order', 'on order');
+      return `• ${l.partNo || l.item} x${l.qty} — ${stock}${Number(l.price) ? ' — ' + payments.money(l.price) : ''}`;
+    };
+    store.log(this.key, `${m.from}: recall ${order.id} for ${who} — cancelled today, asking to punch`);
+    return reply(
+      t(
+        `${order.id}${who ? ' — ' + who : ''} was cancelled today. With today's stock and price:\n${order.lines.map(lineOf).join('\n')}\n\nPunch it? (yes / no)`,
+        `${order.id}${who ? ' — ' + who : ''} aaj cancel hua tha. Aaj ke stock aur rate ke saath:\n${order.lines.map(lineOf).join('\n')}\n\nPunch karun? (haan / nahi)`,
+      ),
+    );
+  }
+
+  async punchRecalled(m, orderId, reply, t, pend = null) {
     recallPending.delete(m.chatId);
     const order = store.orders().find((o) => o.id === orderId);
+    if (pend && pend.cancelled) {
+      if (!order || order.status !== 'cancelled' || order.soNumber) return reply(t(`${orderId} cannot be brought back now.`, `${orderId} ab wapas nahi aa sakta.`));
+      let by = m.from;
+      try {
+        by = require('../core/staffDirectory').whoIsSync(m.from).name || m.from;
+      } catch (_) {
+        /* the number will do */
+      }
+      order.recalledFromCancel = { at: new Date().toISOString(), by };
+      store.log(this.key, `${m.from}: recalled ${order.id} (cancelled today) — punching`);
+      const words = await this.releaseHeldOrder(order, { by });
+      return reply(words ? `${order.id}: ${t(words.en, words.hi)}` : t(`${order.id} could not be placed just now — send "recall ${order.id}" again.`, `${order.id} abhi place nahi ho paya — phir "recall ${order.id}" likhiye.`));
+    }
     if (!order || order.status !== 'awaitingPayment') return reply(t(`${orderId} is no longer waiting on a payment.`, `${orderId} ab payment pe ruki nahi hai.`));
     let who = m.from;
     try {
@@ -10087,7 +10139,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         order.status = salesOrder.isSalesPerson(placer) || orders.findDraft(order.chatId) ? 'parked' : 'draft';
         store.save();
         const who = (order.portalCustomer && order.portalCustomer.name) || '';
-        await this.toApprovers(`⚠️ ${order.id}${who ? ' — ' + who : ''}: paid, but the Dealer Portal did not take the order — ${why.en}. Nothing is placed; please see to it.`, { ref: order.id }).catch(() => {});
+        await this.toApprovers(`⚠️ ${order.id}${who ? ' — ' + who : ''}: ${order.recalledFromCancel ? 'recalled' : 'paid'}, but the Dealer Portal did not take the order — ${why.en}. Nothing is placed; please see to it.`, { ref: order.id }).catch(() => {});
         return { notPlaced: true, en: `Your order ${order.id} could not be placed just now; our team is on it and will get back to you.`, hi: `Aapka order ${order.id} abhi place nahi ho paya; hamari team dekh rahi hai aur aapse baat karegi.` };
       }
       const sent = await this.requestOrderApproval(order, byAgent);

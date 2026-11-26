@@ -237,6 +237,7 @@ function recordPlaced(order) {
 
 function cancel(order) {
   order.status = 'cancelled';
+  order.cancelledAt = new Date().toISOString(); // "recall ORD-…" brings it back the same day (customerBot.cancelledToday)
   if (order.chatId) require('./offeredParts').forget(order.chatId);
   store.save();
 }

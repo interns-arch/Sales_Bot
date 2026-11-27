@@ -76,6 +76,13 @@ async function main() {
   for (let i = 0; i < 3; i++) await live.portalRefused({ now: t2 + i * MIN, bot, error: new Error('Dealer Portal POST /x -> HTTP 400'), parts: [] });
   check('no reason given: no "Wajah", no "error" word', told.length === 2 && !/Wajah|error/i.test(told[0][1]), told);
 
+  console.log('\n[2b] Two ERP products for one part (live, 27 Nov)');
+  told.length = 0;
+  const dup = new Error('Dealer Portal POST /PUSH_ORDER/analyze -> HTTP 409 {"detail":"Duplicate active ERP products exist for part 28100M74L00. Consolidate their inventory before creating the order"}');
+  const t3 = t2 + 7 * 60 * MIN;
+  check('told at once, naming the part', (await live.portalRefused({ now: t3, bot, error: dup, parts: ['45202M79M10'] })) === true && /\*28100M74L00\*/.test((told[0] || [])[1]), told);
+  check('...says duplicate and what to do, no backend words', /do baar hai/.test(told[0][1]) && /ek karwa dijiye/.test(told[0][1]) && !/pehle se hai|45202M79M10/.test(told[0][1]) && !backend.test(told[0][1]), told[0][1]);
+
   console.log('\n[3] The plain-words line elsewhere');
   check('"MRP missing" reads as a part with no MRP', portalWhy(noMrp('CT005000')).hi === 'portal par ek part ka MRP nahi hai');
 

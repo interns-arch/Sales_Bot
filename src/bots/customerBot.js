@@ -9596,7 +9596,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     const dueLine = (en) =>
       after == null ? '' : en ? (payments.settled(after) ? (yes ? ' After it, nothing is due.' : '') : ` ${yes ? 'After it, ' : ''}${payments.money(after)} is ${yes ? 'still ' : ''}due.`) : payments.settled(after) ? (yes ? ' Iske baad kuch baaki nahi.' : '') : ` ${yes ? 'Iske baad ' : 'Abhi '}${payments.money(after)} baaki hai.`;
     const words = yes
-      ? { en: `✅ ${c.name}: your ${what.en}${no} has been received, thank you.${dueLine(true)}`, hi: `✅ ${c.name}: aapka ${what.hi}${no} mil gaya hai, shukriya.${dueLine(false)}` }
+      ? // ONLY WHAT CAME IN (founder, 27 Nov: "don't send remaining due balance… only say X amount is settled").
+        { en: `✅ ${c.name}: your ${what.en}${no} has been received, thank you.`, hi: `✅ ${c.name}: aapka ${what.hi}${no} mil gaya hai, shukriya.` }
       : { en: `❌ ${c.name}: your ${what.en}${no} could not be accepted. Your agent will talk to you about it.${dueLine(true)}`, hi: `❌ ${c.name}: aapka ${what.hi}${no} accept nahi ho paya. Aapke agent aapse baat karenge.${dueLine(false)}` };
     const told = await this.tellPayer(c.buyerId, c.phone, words, `Cheque — ${c.name}`);
     // The agent who sent it, unless they are in the customer's group already.
@@ -9628,9 +9629,9 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     if (photoGroup) whapi.replyTo(photoGroup, req.photoId);
     const agentsChat = Boolean(req.byAgent) && custChat === req.chatId;
     if (photoGroup && (req.byAgent || custChat !== req.chatId)) {
-      const after = payments.afterWords(payments.leftAfter({ due: req.due, cheques: req.cheques }, decision.amount, req.ocr));
+      // No due after it (founder, 27 Nov): only what came in.
       const note = decision.yes
-        ? `✅ Payment mil gaya${decision.amount ? ' — ' + payments.money(decision.amount) : ''} · ${req.customer} (${req.id})${after ? '\n' + after : ''}`
+        ? `✅ Payment mil gaya${decision.amount ? ' — ' + payments.money(decision.amount) : ''} · ${req.customer} (${req.id})`
         : `❌ Payment nahi mila — ${req.customer} (${req.id}). Accounts ne reject kiya.`;
       const noted = await this.transport.sendToChat(req.chatId, note).catch(() => null);
       if (noted) this.recordOutgoing(req.chatId, noted, note);
@@ -9695,14 +9696,14 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       payments.save(req);
       await tell(
         ct(
-          `${payments.money(decision.amount)} received, thank you. The portal now shows ${payments.money(left)} due on your account.`,
-          `${payments.money(decision.amount)} mil gaya, shukriya. Portal pe abhi aapke account pe ${payments.money(left)} due hai.`,
+          `${payments.money(decision.amount)} received, thank you.`,
+          `${payments.money(decision.amount)} mil gaya, shukriya.`,
         ),
       );
       return reply(
         t(
-          `Noted ${payments.money(decision.amount)}. The portal now shows ${payments.money(left)} due for ${req.customer} — more than when the photo came, so a new bill came in since. The customer was told ${payments.money(left)}. If this payment is not on the portal yet, record it there.`,
-          `${payments.money(decision.amount)} note kar liya. Portal pe ${req.customer} ka ab ${payments.money(left)} due hai — photo ke time se zyada, yaani naya bill aaya hai. Customer ko ${payments.money(left)} bataya. Agar ye payment portal pe nahi chadha hai to chadha dijiye.`,
+          `Noted ${payments.money(decision.amount)}. The portal now shows ${payments.money(left)} due for ${req.customer} — more than when the photo came, so a new bill came in since. The customer was told only what came in. If this payment is not on the portal yet, record it there.`,
+          `${payments.money(decision.amount)} note kar liya. Portal pe ${req.customer} ka ab ${payments.money(left)} due hai — photo ke time se zyada, yaani naya bill aaya hai. Customer ko sirf payment milne ka bataya. Agar ye payment portal pe nahi chadha hai to chadha dijiye.`,
         ),
       );
     }
@@ -9711,14 +9712,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     if (!payments.settled(left) && decision.amount && Math.abs(left - req.due) <= 0.5) {
       req.status = 'checking';
       payments.save(req);
-      // WHAT IS STILL DUE AFTER IT (founder, 31 Oct): the portal's due less this payment.
-      const after = Math.max(0, Math.round((left - decision.amount) * 100) / 100);
-      await tell(
-        ct(
-          `${payments.money(decision.amount)} received, thank you — your account is being updated. ${payments.settled(after) ? 'After it, nothing is due.' : `After it, ${payments.money(after)} is still due.`}`,
-          `${payments.money(decision.amount)} mil gaya, shukriya — aapka account update ho raha hai. ${payments.settled(after) ? 'Iske baad kuch baaki nahi.' : `Iske baad ${payments.money(after)} baaki hai.`}`,
-        ),
-      );
+      // ONLY WHAT CAME IN (founder, 27 Nov: "don't send remaining due balance"; replaces 31 Oct's due after it).
+      await tell(ct(`${payments.money(decision.amount)} received, thank you.`, `${payments.money(decision.amount)} mil gaya, shukriya.`));
       return reply(
         t(
           `Noted ${payments.money(decision.amount)}. The portal still shows ${payments.money(left)} due for ${req.customer} — record the receipt on the portal, then send *OK ${req.id}* again.`,
@@ -9737,20 +9732,15 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       const billedSince = heldOrder ? await require('../core/repeatOrder').since(heldOrder).catch(() => []) : [];
       if (billedSince.length) {
         store.log(this.key, `${req.id}: ${heldOrder.id}'s parts were ordered since it was held — due told, no QR`);
-        await tell(ct(`${decision.amount ? payments.money(decision.amount) + ' received, thank you. ' : ''}${payments.money(left)} is still due on your account.`, `${decision.amount ? payments.money(decision.amount) + ' mil gaya, shukriya. ' : ''}Aapke account pe ${payments.money(left)} abhi baaki hai.`));
-        return reply(t(`The portal still shows ${payments.money(left)} due for ${req.customer}. The customer was told. ${heldOrder.id} is still held, though its parts were ordered since: please close it.`, `Portal pe ${req.customer} ka ${payments.money(left)} due hai. Customer ko bata diya. ${heldOrder.id} abhi bhi ruka hai, par uske parts ka order ho chuka hai: ise band kar dijiye.`));
+        if (decision.amount) await tell(ct(`${payments.money(decision.amount)} received, thank you.`, `${payments.money(decision.amount)} mil gaya, shukriya.`));
+        return reply(t(`The portal still shows ${payments.money(left)} due for ${req.customer}. The customer was told only what came in. ${heldOrder.id} is still held, though its parts were ordered since: please close it.`, `Portal pe ${req.customer} ka ${payments.money(left)} due hai. Customer ko sirf payment milne ka bataya. ${heldOrder.id} abhi bhi ruka hai, par uske parts ka order ho chuka hai: ise band kar dijiye.`));
       }
-      await tell(
-        ct(
-          `${decision.amount ? payments.money(decision.amount) + ' received, thank you. ' : ''}${payments.money(left)} is still due — please pay it to settle your account before the new order.`,
-          `${decision.amount ? payments.money(decision.amount) + ' mil gaya, shukriya. ' : ''}Abhi ${payments.money(left)} baaki hai — naye order se pehle ise settle kar dijiye.`,
-        ),
-      );
-      if (!agentsChat) await this.sendPaymentQr({ ...req, chatId: custChat }, left);
+      // Only what came in — no due, no QR (founder, 27 Nov).
+      if (decision.amount) await tell(ct(`${payments.money(decision.amount)} received, thank you.`, `${payments.money(decision.amount)} mil gaya, shukriya.`));
       return reply(
         t(
-          `The portal still shows ${payments.money(left)} due for ${req.customer}. The customer was asked for it. If the full amount has come in, record it on the portal and send *OK ${req.id}* again.`,
-          `Portal pe ${req.customer} ka abhi bhi ${payments.money(left)} due dikh raha hai. Customer ko bata diya. Agar poora amount aa gaya hai to portal pe update karke dobara *OK ${req.id}* bhejiye.`,
+          `The portal still shows ${payments.money(left)} due for ${req.customer}. The customer was told only what came in. If the full amount has come in, record it on the portal and send *OK ${req.id}* again.`,
+          `Portal pe ${req.customer} ka abhi bhi ${payments.money(left)} due dikh raha hai. Customer ko sirf payment milne ka bataya. Agar poora amount aa gaya hai to portal pe update karke dobara *OK ${req.id}* bhejiye.`,
         ),
       );
     }

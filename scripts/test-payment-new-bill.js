@@ -37,7 +37,7 @@ const m = { from: '919999999999', _by: 'Accounts' };
   let req = mkReq('PAY-T1', 1821);
   let out = [];
   await fake.decidePayment(m, { requestId: 'PAY-T1', yes: true, amount: 1821 }, async (x) => out.push(x), t);
-  check('new bill since the photo: customer told the portal due as it is', sent.some((x) => /7,383 due/.test(x)) && !sent.some((x) => /5,562/.test(x)), sent);
+  check('new bill since the photo: customer told only what came in (27 Nov: no due)', sent.length === 1 && /1,821 mil gaya/.test(sent[0]) && !/7,383|5,562|baaki|due/.test(sent[0]), sent);
   check('...accounts told a new bill came, not "send OK again"', /new bill/.test(out[0] || '') && !/OK PAY-T1/.test(out[0] || ''), out);
   check('...the request is closed', req.status === 'settled', req.status);
 
@@ -45,7 +45,7 @@ const m = { from: '919999999999', _by: 'Accounts' };
   portalDue = 1821;
   req = mkReq('PAY-T2', 1821);
   await fake.decidePayment(m, { requestId: 'PAY-T2', yes: true, amount: 1000 }, async (x) => out.push(x), t);
-  check('portal unchanged: still takes the payment off (821 left) and asks to record it', sent.some((x) => /821/.test(x) && /account update/.test(x)) && /OK PAY-T2/.test(out[0] || ''), { sent, out });
+  check('portal unchanged: customer told only what came in, accounts asked to record it', sent.length === 1 && /1,000 mil gaya/.test(sent[0]) && !/baaki|due/.test(sent[0]) && /OK PAY-T2/.test(out[0] || ''), { sent, out });
 
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

@@ -97,6 +97,27 @@ const takeButtons = (id) => ({
 // THE ENQUIRY, SENT. `to` is who gets it; `agent` is who the portal maps the
 // customer to (null when none). -> { id, msgId }
 async function create(bot, { phone, customer, accountId, about, aboutLabel, words, agent, to, card }) {
+  // ONE OPEN ENQUIRY PER CUSTOMER PER PERSON (founder, 27 Nov; live, +91 98400 38386: 14 enquiries in 4 days about
+  // one order, 11 of them open with Ronak). Asking again joins the open one: the person gets one short line.
+  const same = [...open.entries()]
+    .map(([id, x]) => ({ ...x, id }))
+    .filter((x) => x.stage !== 'done' && x.phone === norm(phone) && x.holderPhone === norm(to.phone) && Date.now() - (x.sentAt || 0) < 14 * 86400000)
+    .sort((a, b) => (b.sentAt || 0) - (a.sentAt || 0))[0];
+  if (same) {
+    const said = words ? String(words).slice(0, 300) : aboutLabel || about || 'Other';
+    same.again = [...(same.again || []), { at: Date.now(), about: aboutLabel || about || null, words: words ? String(words).slice(0, 300) : null }].slice(-10);
+    let msgId = null;
+    // At most one line every 10 minutes: a customer repeating himself is one ask.
+    if (!same.againToldAt || Date.now() - same.againToldAt > 10 * 60 * 1000) {
+      same.againToldAt = Date.now();
+      msgId = await send(bot, same.holderPhone, `🔁 ${same.id} — ${same.customer || 'customer'} (${pretty(same.phone)}) ne phir poocha: "${said}"\nKripya customer se baat kar lijiye.`).catch(() => null);
+      if (msgId) byMsg.set(msgId, { ref: same.id, at: Date.now() });
+    }
+    open.set(same.id, same);
+    record(same, 'asked again', { about: aboutLabel || about || null, words: words || null, msgId });
+    store.log('enquiry', `${same.id}: ${norm(phone)} asked again — joined the open enquiry with ${same.holderName}`);
+    return { id: same.id, msgId, joined: true };
+  }
   const e = {
     id: nextId(),
     phone: norm(phone),
@@ -175,7 +196,37 @@ async function ask(bot, e, { reminder = false } = {}) {
 }
 
 // Every few minutes: the two-hour check, and the next-day reminder.
+// THE NO-AGENT PERSON CHANGED ON THE DASHBOARD (Approval categories › Customer enquiry; founder, 27 Nov: "move Ronak's
+// open ones to Seema"): every open enquiry of a customer with no agent goes to the person set now, with one line to
+// them. Nothing moves until the dashboard has a person saved. -> how many moved
+async function moveNoAgent(bot) {
+  let h = null;
+  try { h = require('./approvalRoutes').enquiryHandler('no_agent'); } catch (_) {}
+  if (!h || !h.phone) return 0;
+  const to = norm(h.phone);
+  const moved = [];
+  for (const [id, raw] of open.entries()) {
+    const e = { ...raw, id };
+    if (e.stage === 'done' || e.agentName || !e.holderPhone || e.holderPhone === to) continue;
+    const from = e.holderName;
+    e.movedFrom = { name: from, phone: e.holderPhone, at: Date.now() };
+    e.holderName = h.name;
+    e.holderPhone = to;
+    open.set(id, e);
+    record(e, 'moved', { from, to: h.name, toPhone: to });
+    moved.push(e);
+  }
+  if (!moved.length) return 0;
+  const froms = [...new Set(moved.map((e) => e.movedFrom.name).filter(Boolean))].join(', ');
+  const recent = moved.sort((a, b) => (b.sentAt || 0) - (a.sentAt || 0)).slice(0, 10).map((e) => `• ${e.id} — ${e.customer || pretty(e.phone)}: ${e.about}`);
+  const text = [`📩 ${moved.length} khuli customer enquiries ab aapke paas hain${froms ? ` (pehle ${froms} ke paas thi)` : ''} — in customers pe koi agent mapped nahi hai.`, ...recent, moved.length > 10 ? `…aur ${moved.length - 10}` : null, '', 'Customer se baat karke ENQ number ke saath likhiye kya hua.'].filter((x) => x !== null).join('\n');
+  if (bot && bot.transport) await send(bot, to, text).catch(() => null);
+  store.log('enquiry', `${moved.length} open no-agent enquiries moved to ${h.name} (${to})`);
+  return moved.length;
+}
+
 async function tick(bot, now = Date.now()) {
+  await moveNoAgent(bot).catch((err) => store.log('enquiry', 'move failed: ' + String((err && err.message) || err).slice(0, 100)));
   for (const [id, raw] of open.entries()) {
     const e = { ...raw, id };
     // Finished and two weeks old: nothing left to follow (the log keeps it).
@@ -328,13 +379,21 @@ async function customerWrote(bot, m) {
   const p = norm(m.from);
   const now = Date.now();
   const hits = [...open.entries()].map(([id, e]) => ({ ...e, id })).filter((e) => e.phone === p && now - e.sentAt > CUSTOMER_QUIET_MS && now - e.sentAt < 14 * 86400000);
+  const text = String(m.body || (m.mediaType ? '(' + m.mediaType + ')' : '')).slice(0, 200);
+  // ONE NOTICE PER PERSON, naming all their open enquiries of this customer (founder, 27 Nov; live: one "Hi" sent
+  // Ronak 11 notices, one per ENQ).
+  const byHolder = new Map();
   for (const e of hits) {
     if (e.lastWroteAt && now - e.lastWroteAt < NOTE_EVERY_MS) continue;
-    const text = String(m.body || (m.mediaType ? '(' + m.mediaType + ')' : '')).slice(0, 200);
     e.lastWroteAt = now;
     open.set(e.id, e);
     record(e, 'customer wrote', { text });
-    await send(bot, e.holderPhone, `ℹ️ ${e.id} ka customer (${pretty(e.phone)}) ne abhi bot pe likha: "${text}"`).catch(() => null);
+    byHolder.set(e.holderPhone, [...(byHolder.get(e.holderPhone) || []), e]);
+  }
+  for (const [holder, list] of byHolder) {
+    const ids = list.sort((a, b) => (a.sentAt || 0) - (b.sentAt || 0)).map((e) => e.id);
+    const which = ids.length === 1 ? `${ids[0]} ka customer` : `Customer (open enquiries: ${ids.join(', ')})`;
+    await send(bot, holder, `ℹ️ ${which} (${pretty(list[0].phone)}) ne abhi bot pe likha: "${text}"`).catch(() => null);
   }
 }
 
@@ -393,4 +452,4 @@ function backfill() {
   return n;
 }
 
-module.exports = { create, onStatus, agentReply, customerWrote, tick, start, backfill, OUTCOMES, _open: open, _byMsg: byMsg, _askTimeFor: askTimeFor };
+module.exports = { moveNoAgent, create, onStatus, agentReply, customerWrote, tick, start, backfill, OUTCOMES, _open: open, _byMsg: byMsg, _askTimeFor: askTimeFor };

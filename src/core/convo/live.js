@@ -407,6 +407,13 @@ function partFault(full) {
     const part = mrp[1].replace(/[.]+$/, '');
     return { part, key: 'mrp:' + part.toUpperCase(), why: 'no MRP', text: `⚠️ Part *${part}* ka MRP Dealer Portal par nahi hai, isliye sirf is part ka rate aur stock check nahi ho raha. Portal team se is part ka MRP daalwa dijiye.` };
   }
+  // TWO ERP PRODUCTS FOR ONE PART (founder, 27 Nov: "what is this msg?" — HTTP 409 "Duplicate active
+  // ERP products exist for part 28100M74L00" was said as "ye portal pe pehle se hai", naming other parts).
+  const dup = full.match(/Duplicate active ERP products exist for part ([A-Za-z0-9][A-Za-z0-9\-\/.]*)/i);
+  if (dup) {
+    const part = dup[1].replace(/[.]+$/, '');
+    return { part, key: 'dup:' + part.toUpperCase(), why: 'duplicate ERP product', text: `⚠️ Part *${part}* Dealer Portal pe do baar hai (duplicate ERP product), isliye jis list mein ye part hai uska stock aur rate check nahi ho raha. Portal team se dono ko ek karwa dijiye.` };
+  }
   return null;
 }
 async function tellAdminsOfPortal(bot, text) {

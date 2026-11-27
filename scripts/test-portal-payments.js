@@ -40,7 +40,7 @@ esc.windowOpen = (p) => p === '919811100002';
   list = [{ ...list[0] }, { ...list[1], status: 'verified' }, { txn_id: 12, acc_id: 1, dealer_name: 'Group Motors', pdc_number: '000470', pdc_amount: 2000, status: 'rejected' }];
   const r = await pp.checkOnce(bot);
   check('a cheque finance verified since: told once', r.length === 1 && r[0].txn === 11, r);
-  check('...no group: the customer (inside 24h, as text)', out.some((x) => x.to === '919811100002' && /Payment mil gaya — ₹5,000/.test(x.t) && /no\. 000461/.test(x.t) && /Abhi baaki: ₹1,500/.test(x.t)), out);
+  check('...no group: the customer (inside 24h, as text), no due (27 Nov)', out.some((x) => x.to === '919811100002' && /Payment mil gaya — ₹5,000/.test(x.t) && /no\. 000461/.test(x.t) && !/baaki/.test(x.t)), out);
   check('...and the agent (outside 24h, in the template), naming the customer', out.some((x) => x.to === '919217030415' && x.template && /Solo Auto/.test(x.t)), out);
   check('a rejected cheque is not told as paid', !out.some((x) => /000470/.test(x.t)));
   out.length = 0;

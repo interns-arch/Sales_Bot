@@ -122,19 +122,13 @@ function enteredText(rec, cheque, due, heldLines) {
     en: `✅ ${rec.customer.name}: cheque ${what} has been submitted.`,
     hi: `✅ ${rec.customer.name}: cheque ${what} submit ho gaya hai.`,
   };
-  if (due && !due.clear) {
+  // No due either way (founder, 27 Nov: "don't send remaining due balance"): only what came in.
+  if (due && due.clear && heldLines && heldLines.length) {
     return {
-      en: `${head.en}\nStill due: *${money(due.due)}*.`,
-      hi: `${head.hi}\nAbhi bhi baaki: *${money(due.due)}*.`,
+      en: `${head.en}\nThe order that was waiting on the payment:\n${heldLines.join('\n')}\n\nPunch it? (yes / no)`,
+      hi: `${head.hi}\nPayment ke liye ruka order:\n${heldLines.join('\n')}\n\nPunch karun? (haan / nahi)`,
     };
   }
-  if (heldLines && heldLines.length) {
-    return {
-      en: `${head.en}\nNothing is due now. The order that was waiting on the payment:\n${heldLines.join('\n')}\n\nPunch it? (yes / no)`,
-      hi: `${head.hi}\nAb kuch baaki nahi hai. Payment ke liye ruka order:\n${heldLines.join('\n')}\n\nPunch karun? (haan / nahi)`,
-    };
-  }
-  if (due && due.clear) return { en: `${head.en}\nNothing is due now.`, hi: `${head.hi}\nAb kuch baaki nahi hai.` };
   return head;
 }
 

@@ -299,7 +299,9 @@ async function submit(bot, order, opts = {}) {
     ...lossRows,
     loss && loss.total ? `Total below cost: ${lossBilling.money(loss.total)}` : null,
     '',
-    'For your information — approve or reject it on the Dealer Portal; the bot punches it once it is approved.',
+    require('../integrations/dealerPortal').hasApprover()
+      ? `Reply *OK ${order.id}* to approve or *NO ${order.id}* (with the reason) to reject — the bot does it on the Dealer Portal for you. Or decide it on the portal yourself.`
+      : 'For your information — approve or reject it on the Dealer Portal; the bot punches it once it is approved.',
   ]
     .filter((x) => x !== null)
     .join('\n');
@@ -678,10 +680,45 @@ async function poll(bot) {
   return moved;
 }
 
+// PRATEEK SIR'S YES OR NO, CARRIED OUT ON THE PORTAL (founder, 28 Nov: "if i give bot super admin login of prateek sir
+// and as prateek sir approve loss billing … using super admin login bot do the task"). He answers on WhatsApp ("OK
+// ORD-…", "NO ORD-… rate galat hai", or in his own words through decide_request); the bot presses the portal's own
+// Approve or Reject on the Super Admin login. What follows is what a portal approval always brings (poll): the order
+// the portal made is found and confirmed, or the rejection is told. -> { done, en, hi } for the approver.
+async function decide(bot, order, { yes, why = '', who = '' } = {}) {
+  const portal = require('../integrations/dealerPortal');
+  const req = order && order.lossPortal && order.lossPortal.requestNumber;
+  const pc = (order && order.portalCustomer) || {};
+  if (!req) return { done: false, en: `${order.id}: its Dealer Portal request number is not known yet — please decide it on the portal.`, hi: `${order.id}: Dealer Portal request number abhi pata nahi — portal pe hi decide kar dijiye.` };
+  if (!portal.hasApprover()) return { done: false, en: `${order.id} (${req}) can be decided only on the Dealer Portal for now.`, hi: `${order.id} (${req}) abhi sirf Dealer Portal pe hi approve/reject ho sakta hai.` };
+  try {
+    await portal.reviewLossRequest(req, yes ? 'approve' : 'reject', why);
+  } catch (e) {
+    const msg = String((e && e.message) || e);
+    store.log('loss', `${order.id}: ${req} not ${yes ? 'approved' : 'rejected'} on the portal for ${who || 'the approver'}: ${msg.slice(0, 200)}`);
+    // Already decided there (by hand, or a second "OK"): the watch reads where it stands.
+    if (/already processed/i.test(msg)) {
+      poll(bot).catch(() => {});
+      return { done: false, en: `${order.id} (${req}) is already decided on the Dealer Portal.`, hi: `${order.id} (${req}) Dealer Portal pe pehle hi decide ho chuka hai.` };
+    }
+    return { done: false, en: `${order.id} (${req}) could not be ${yes ? 'approved' : 'rejected'} on the Dealer Portal just now — please do it there.`, hi: `${order.id} (${req}) abhi Dealer Portal pe ${yes ? 'approve' : 'reject'} nahi ho paya — portal pe kar dijiye.` };
+  }
+  order.lossPortal.decidedBy = who || null;
+  order.lossPortal.decidedAt = Date.now();
+  store.save();
+  store.log('loss', `${order.id}: ${req} ${yes ? 'approved' : 'rejected'} on the portal for ${who || 'the approver'}${why ? ' (' + why.slice(0, 80) + ')' : ''}`);
+  require('./approvalLog').record({ kind: 'order', id: order.id, event: yes ? 'approved' : 'rejected', by: `${who || 'approver'} (WhatsApp → Dealer Portal)`, customer: pc.name || null, detail: `loss billing ${req}` });
+  // The portal makes the order now: read it straight away, not in ten minutes.
+  setTimeout(() => poll(bot).catch((e) => store.log('loss', 'watch after a decision failed: ' + String((e && e.message) || e).slice(0, 120))), 15 * 1000).unref?.();
+  return yes
+    ? { done: true, en: `✅ ${order.id} (${req}) approved on the Dealer Portal — ${pc.name || 'the customer'}'s order is being placed; the agent gets its number.`, hi: `✅ ${order.id} (${req}) Dealer Portal pe approve kar diya — ${pc.name || 'customer'} ka order place ho raha hai; agent ko number mil jayega.` }
+    : { done: true, en: `❌ ${order.id} (${req}) rejected on the Dealer Portal — nothing is placed; the agent is told.`, hi: `❌ ${order.id} (${req}) Dealer Portal pe reject kar diya — kuch place nahi hoga; agent ko bata diya jayega.` };
+}
+
 function start(bot) {
   if (timer || process.env.NODE_ENV === 'test') return;
   timer = setInterval(() => poll(bot).catch((e) => store.log('loss', 'poll failed: ' + String((e && e.message) || e).slice(0, 100))), EVERY_MS);
   if (timer.unref) timer.unref();
 }
 
-module.exports = { failedText, submit, poll, start, statusOf, withdraw, lossFromRefusal, _lossLinesOf: lossLinesOf, _linesFor: linesFor };
+module.exports = { failedText, submit, poll, start, statusOf, withdraw, decide, lossFromRefusal, _lossLinesOf: lossLinesOf, _linesFor: linesFor };

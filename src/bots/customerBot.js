@@ -6376,6 +6376,9 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     // A collection-days change waits for Arun Sir however old (core/collectionDays).
     for (const r of collectionDays.open()) ids.push(String(r.id).toUpperCase());
     for (const o of store.orders()) if (o.status === 'approval' && fresh(o.approvalAskedAt)) ids.push(String(o.id).toUpperCase());
+    // A loss request waiting on the Dealer Portal, when the bot holds the Super Admin login: decided here, done there
+    // (core/lossPortal decide; founder, 28 Nov).
+    if (require('../integrations/dealerPortal').hasApprover()) for (const o of store.orders()) if (o.status === 'lossPortal' && o.lossPortal && o.lossPortal.requestNumber && !o.lossPortal.decidedAt && fresh(o.lossPortal.at)) ids.push(String(o.id).toUpperCase());
     return [...new Set(ids)];
   }
 
@@ -10495,6 +10498,20 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
     const order = store.orders().find((o) => String(o.id).toUpperCase() === decision.requestId);
     if (!order) return reply(t(`${decision.requestId} not found.`, `${decision.requestId} nahi mila.`));
     if (order.status === 'confirmed') return reply(t(`${order.id} is already placed — portal order ${order.soNumber}.`, `${order.id} pehle hi place ho chuka hai — portal order ${order.soNumber}.`));
+    // ON THE DEALER PORTAL (core/lossPortal decide): a loss approver's yes or no, pressed there on the Super Admin login.
+    if (order.status === 'lossPortal' && order.approvalKind === 'loss') {
+      if (!lossBilling.isApprover(m.from, order)) {
+        store.log(this.key, `${m.from} tried to decide loss-billing order ${order.id} but is not a loss approver`);
+        return reply(t(`${order.id} is a loss billing order — only ${lossBilling.approverNames(order)} can approve or reject it.`, `${order.id} loss billing order hai — ise sirf ${lossBilling.approverNames(order)} approve ya reject kar sakte hain.`));
+      }
+      const whoP = lossBilling.approverName(m.from);
+      const r = await require('../core/lossPortal').decide(this, order, { yes: Boolean(decision.yes), why: decision.why || '', who: whoP });
+      if (r.done) {
+        const pcP = (order.portalCustomer && order.portalCustomer.name) || 'customer';
+        lossBilling.tellDecision(this.transport, order, decision.yes ? `✅ Loss billing approved by ${whoP} — ${order.id} · ${pcP}.` : `❌ Loss billing rejected by ${whoP} — ${order.id} · ${pcP}.`, { except: [m.from] });
+      }
+      return reply(t(r.en, r.hi));
+    }
     if (order.status !== 'approval') return reply(t(`${order.id} is not waiting for approval (${order.status}).`, `${order.id} approval ke liye nahi ruka hai (${order.status}).`));
     const isLoss = order.approvalKind === 'loss';
     if (isLoss && !lossBilling.isApprover(m.from, order)) {
@@ -10594,6 +10611,12 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
         if (lp.sent) {
           const said = this.lossSaid(order, ct);
           if (said && order.chatId && salesOrder.isSalesPerson(String(order.chatId).split('@')[0])) await tell(said);
+          // HE HAS ALREADY SAID YES (founder, 28 Nov): with the Super Admin login the portal's own approval is pressed
+          // now, on his word — he is not asked twice.
+          if (isLoss && order.lossPortal && order.lossPortal.requestNumber && require('../integrations/dealerPortal').hasApprover()) {
+            const r = await require('../core/lossPortal').decide(this, order, { yes: true, who });
+            return reply(t(r.en, r.hi));
+          }
           return reply(t(`${order.id}: the portal needs its own loss billing approval — sent there${order.lossPortal && order.lossPortal.requestNumber ? ' (' + order.lossPortal.requestNumber + ')' : ''}. Approve it on the Dealer Portal; the bot punches it then.`, `${order.id}: portal ko apna loss billing approval chahiye — wahan bhej diya${order.lossPortal && order.lossPortal.requestNumber ? ' (' + order.lossPortal.requestNumber + ')' : ''}. Dealer Portal pe approve kijiye; bot tab punch kar dega.`));
         }
       }

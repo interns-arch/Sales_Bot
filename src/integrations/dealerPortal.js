@@ -2344,6 +2344,30 @@ module.exports = {
     return { status: /CANCEL|WITHDRAW|VOID/.test(s) ? 'CANCELLED' : /APPROV/.test(s) ? 'APPROVED' : /REJECT|DECLIN/.test(s) ? 'REJECTED' : 'PENDING', why: row.rejection_reason || row.remarks_by_approver || row.reject_reason || (/CANCEL/.test(s) ? row.remarks : null) || null, raw: row };
   },
 
+  // A LOSS REQUEST APPROVED OR REJECTED ON THE PORTAL, AS THE SUPER ADMIN (founder, 28 Nov: "if i give bot super admin
+  // login of prateek sir and as prateek sir approve loss billing … using super admin login bot do the task"). Prateek
+  // Sir says yes or no on WhatsApp; this is the portal's own button for it: POST /finance/approval-requests/{id}/approve
+  // or /reject (found 28 Nov: both answer 405 to a GET, and "Invalid or already processed request" for an unknown id
+  // with no body). Only on the approver login — never the sales or admin one. -> the portal's answer; throws.
+  async reviewLossRequest(requestNumber, decision = 'approve', reason = '') {
+    if (!requestNumber) throw new Error('no request number');
+    if (isMock()) return { mock: true, request_id: requestNumber, status: decision === 'approve' ? 'APPROVED' : 'REJECTED' };
+    if (!hasApprover()) {
+      const e = new Error('no Super Admin login is set for the bot');
+      e.superAdminNeeded = true;
+      throw e;
+    }
+    const why = String(reason || '').slice(0, 300);
+    const body = decision === 'approve' ? null : why ? { reason: why, remarks: why, rejection_reason: why } : null;
+    const data = await api('POST', `/finance/approval-requests/${encodeURIComponent(requestNumber)}/${decision === 'approve' ? 'approve' : 'reject'}`, body, false, 'approver');
+    store.log('portal', `loss request ${requestNumber}: ${decision} on the portal (as approver)`);
+    return data;
+  },
+  // Is the Super Admin login there, for the loss and discount approvals?
+  hasApprover() {
+    return hasApprover();
+  },
+
   // The loss request the bot raised for an order, found by the order id in its
   // remarks ("Loss billing on ORD-1270 …") -> its number, or null.
   async lossRequestFor(orderId, as = 'sales') {

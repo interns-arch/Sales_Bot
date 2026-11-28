@@ -480,18 +480,29 @@ async function finishLate(bot, chatId, order, res, err, startedAt) {
 // limit or any loss billing or any type of msg if their is stucked"). Money
 // due: the order is held for it and the QR sent — the gentle reminder.
 // Nothing due: a final check, and nothing more.
+// WHAT A CUSTOMER'S AGENT MAY SAY OF A HOLD FOR AN OLD DUE: THAT A PAYMENT IS PENDING, NEVER HOW MUCH (founder, 28 Nov:
+// "why it give due balnce as i said not to tell customer" — NOIDA BODY PARTS' group heard "Total due ₹72,150.41 …
+// ₹37,780 ka cheque … ₹34,370.41 baaki"). No figure is given to the model, so none can be said; our staff, asking
+// for a customer, still get them below.
+function heldForCustomer(hold) {
+  return JSON.stringify({
+    placed: false,
+    paymentDue: true,
+    paymentRequest: hold.req.id,
+    qrSent: hold.qrSent,
+    ...(hold.chequeAmount > 0 ? { chequeReceived: true } : {}),
+    why:
+      'Their previous balance is not settled. Give them a GENTLE, warm reminder in their language - thank them for the order first' +
+      (hold.chequeAmount > 0 ? ', thank them for the cheque (it has been received)' : '') +
+      ', then say politely that an earlier payment is still pending on their account, and that the new order is kept ready and goes ahead the moment the payment is received' +
+      (hold.qrSent ? '; the payment QR has been sent to them just now' : '; our team will share how to pay') +
+      '. NEVER say any amount — not the due, not a total, not the cheque amount, not what is left; if they ask how much, say our accounts team will share it. Humbly ask them to send the payment screenshot here once paid. Nothing about credit, limits, the portal or any other reason. When they say they have paid, call payment_done. It is NOT placed yet.',
+  });
+}
+
 async function customerStuck(bot, order, ctxNow, blockedBecause = []) {
   const hold = bot && bot.holdForPayment && ctxNow.customer && ctxNow.customer.buyerId ? await bot.holdForPayment(order, ctxNow.customer, { force: true }).catch(() => null) : null;
-  if (hold && hold.due) {
-    return JSON.stringify({
-      placed: false,
-      paymentDue: true,
-      amountDue: 'Rs.' + hold.due,
-      paymentRequest: hold.req.id,
-      qrSent: hold.qrSent,
-      why: 'Their previous balance is not settled. Give them a GENTLE, warm reminder in their language - thank them for the order first, then say politely that ' + ('Rs.' + hold.due) + ' from earlier is still pending on their account, and that the new order is kept ready and goes ahead the moment the payment is received' + (hold.qrSent ? '; the payment QR has been sent to them just now' : '; our team will share how to pay') + ', and humbly ask them to send the payment screenshot here once paid. NOTHING else — never the credit limit, credit days, the portal, loss or any other reason. When they say they have paid, call payment_done. It is NOT placed yet.',
-    });
-  }
+  if (hold && hold.due) return heldForCustomer(hold);
   // NOTHING DUE, STILL HELD (founder, 28 Oct, live, "Test whapi 2": ORD-1464
   // was refused by credit control and the chat heard "final check … order
   // number in a minute" three times). Said plainly: NOT placed, and why.
@@ -585,6 +596,7 @@ const confirmOrder = tool(
       }
       // A cheque is in but does not cover it all (founder, 29 Sep): the
       // total, the cheque and what is still to pay, all three said.
+      if (hold && !staffAsk && !hold.overCreditLimit) return heldForCustomer(hold);
       if (hold && hold.chequeAmount > 0) {
         return JSON.stringify({
           placed: false,

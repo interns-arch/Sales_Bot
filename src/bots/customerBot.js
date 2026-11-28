@@ -8588,26 +8588,7 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     const custChat = opts.customerPhone ? store.normPhone(opts.customerPhone) + '@cloud' : null;
     if (custChat) {
       const ct = lang.for(custChat);
-      // With a cheque in, the total, the cheque and what is left - so they
-      // see the cheque was counted and pay only the rest.
-      const withCheque = due.chequeAmount > 0;
-      const text = withCheque
-        ? ct(
-            `Hello ${customer.name}. Thank you for your cheque — it has been counted.
-
-${payments.breakdown(due, ct)}
-
-The new order${opts.agent ? ' placed by ' + opts.agent : ''} is on hold until the remaining ${payments.money(due.due)} is paid. Please pay it with the QR below and send the payment screenshot here — the order goes ahead as soon as it is confirmed.`,
-            `Namaste ${customer.name}. Aapka cheque mil gaya hai, shukriya — wo gin liya gaya hai.
-
-${payments.breakdown(due, ct)}
-
-Baaki ${payments.money(due.due)} pay hone tak naya order${opts.agent ? ' (' + opts.agent + ' ne lagaya)' : ''} ruka hua hai. Kripya neeche QR se pay karke payment ka screenshot yahin bhej dijiye — confirm hote hi order aage badh jayega.`,
-          )
-        : ct(
-            `Dear ${customer.name}, thank you for your new order${opts.agent ? ' (placed by ' + opts.agent + ')' : ''}. A gentle reminder: ${payments.money(due.due)} from earlier is still pending on your account. We are keeping the order ready, and it goes ahead the moment the payment is received. Please pay with the QR below and send the payment screenshot here. Thank you!`,
-            `${customer.name} ji, naye order${opts.agent ? ' (' + opts.agent + ' ne lagaya)' : ''} ke liye shukriya. Ek vinamra yaad-dihani: aapke account mein pichla ${payments.money(due.due)} abhi baaki hai. Aapka order hum taiyaar rakh rahe hain — payment milte hi turant aage badha denge. Kripya neeche diye QR se pay karke payment ka screenshot yahin bhej dijiye. Dhanyawaad!`,
-          );
+      const text = this.heldDueText(customer, { chequeAmount: due.chequeAmount, agent: opts.agent }, ct);
       try {
         await escalation.ensureWindow(this.transport, store.normPhone(opts.customerPhone), 'Payment due — details follow', customer.name);
         // THE CUSTOMER HEARS OF THE PAYMENT ONLY (founder, 15 Oct: "customer
@@ -8654,10 +8635,7 @@ Baaki ${payments.money(due.due)} pay hone tak naya order${opts.agent ? ' (' + op
     const chat = require('../core/groupCustomer').groupFor(customer.buyerId) || (ten.length === 10 ? '91' + ten + '@cloud' : null);
     if (!chat || chat === req.chatId) return false;
     const ct = lang.for(chat);
-    const text = ct(
-      `Dear ${customer.name}, thank you for your new order. A gentle reminder: ${payments.money(amount)} from earlier is still pending on your account. We are keeping the order ready, and it goes ahead the moment the payment is received. Please pay with the QR below and send the payment screenshot here. Thank you!`,
-      `${customer.name} ji, naye order ke liye shukriya. Ek vinamra yaad-dihani: aapke account mein pichla ${payments.money(amount)} abhi baaki hai. Aapka order hum taiyaar rakh rahe hain — payment milte hi turant aage badha denge. Kripya neeche diye QR se pay karke payment ka screenshot yahin bhej dijiye. Dhanyawaad!`,
-    );
+    const text = this.heldDueText(customer, {}, ct);
     try {
       if (/@cloud$/.test(chat)) await escalation.ensureWindow(this.transport, chat.split('@')[0], 'Payment due — details follow', customer.name).catch(() => {});
       const id = await this.transport.sendToChat(chat, text);
@@ -8725,33 +8703,46 @@ Order ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''} is
   }
 
   gentleDueBase(customer, hold, t) {
+    return this.heldDueText(customer, { chequeAmount: hold.chequeAmount, qrSent: hold.qrSent }, t);
+  }
+
+  // AN ORDER HELD FOR AN OLD DUE, AS THE CUSTOMER HEARS IT: NO AMOUNT (founder, 28 Nov: "where bot send this number
+  // and why it give due balnce as i said not to tell customer" — NOIDA BODY PARTS' group got "Baaki: Rs.34,370.41"
+  // and "Total due ₹72,150.41 …"; 27 Nov: customers never hear what is due). That an earlier payment is pending, the
+  // QR, and that the order goes ahead once paid — no total, no cheque sum, no balance. The agent, the admins and
+  // the accountant still get the figures.
+  heldDueText(customer, { chequeAmount = 0, agent = null, qrSent = true } = {}, t) {
     const name = customer && customer.name ? customer.name : '';
-    if (hold.chequeAmount > 0) {
-      return t(
-        `Thank you for your order${name ? ', ' + name : ''}. Your cheque has been received and counted.
-
-${payments.breakdown(hold.detail, t)}
-
-We are keeping the order ready — it goes ahead the moment the remaining ${payments.money(hold.due)} is received. ${hold.qrSent ? 'The payment QR is above; p' : 'P'}lease send the payment screenshot here once paid. Thank you!`,
-        `Order ke liye shukriya${name ? ' ' + name + ' ji' : ''}. Aapka cheque mil gaya hai aur gin liya gaya hai.
-
-${payments.breakdown(hold.detail, t)}
-
-Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi turant aage badha denge. ${hold.qrSent ? 'Payment QR upar hai; ' : ''}kripya pay karke payment ka screenshot yahin bhej dijiye. Dhanyawaad!`,
-      );
-    }
+    const by = agent ? { en: ' (placed by ' + agent + ')', hi: ' (' + agent + ' ne lagaya)' } : { en: '', hi: '' };
+    const cheque = chequeAmount > 0 ? { en: ' Your cheque has been received — thank you.', hi: ' Aapka cheque mil gaya hai — shukriya.' } : { en: '', hi: '' };
     return t(
-      `Thank you for your order${name ? ', ' + name : ''}. A gentle reminder: ${payments.money(hold.due)} from earlier is still pending on your account. We are keeping the order ready, and it goes ahead the moment the payment is received. ${hold.qrSent ? 'The payment QR is above; p' : 'P'}lease send the payment screenshot here once paid. Thank you!`,
-      `Order ke liye shukriya${name ? ' ' + name + ' ji' : ''}. Ek vinamra yaad-dihani: aapke account mein pichla ${payments.money(hold.due)} abhi baaki hai. Order hum taiyaar rakh rahe hain — payment milte hi turant aage badha denge. ${hold.qrSent ? 'Payment QR upar hai; ' : ''}kripya pay karke payment ka screenshot yahin bhej dijiye. Dhanyawaad!`,
+      `Thank you for your order${by.en}${name ? ', ' + name : ''}.${cheque.en} A gentle reminder: an earlier payment is still pending on your account. We are keeping the order ready — it goes ahead the moment the payment is received. ${qrSent ? 'Please pay with the QR' : 'Please pay'} and send the payment screenshot here. Thank you!`,
+      `Order${by.hi} ke liye shukriya${name ? ' ' + name + ' ji' : ''}.${cheque.hi} Ek vinamra yaad-dihani: aapke account mein pichla payment abhi baaki hai. Order hum taiyaar rakh rahe hain — payment milte hi turant aage badha denge. ${qrSent ? 'QR se pay karke' : 'Pay karke'} payment ka screenshot yahin bhej dijiye. Dhanyawaad!`,
     );
+  }
+
+  // Is this chat one of our own people (an agent, staff, an admin)? They see the figures; a customer never.
+  isStaffChat(chatId) {
+    const ten = String(chatId || '').split('@')[0].replace(/\D/g, '');
+    if (/^wag-/.test(String(chatId || ''))) return false;
+    try {
+      if (salesOrder.isSalesPerson(ten)) return true;
+      if (require('../core/staffDirectory').whoIsSync(ten).staff) return true;
+    } catch (_) {}
+    return (config.adminNumbers || []).some((n) => String(n).replace(/\D/g, '').slice(-10) === ten.slice(-10));
   }
 
   // The QR for the amount, into the customer's chat. -> true when one went.
   async sendPaymentQr(req, amount) {
-    const q = await payments.qr(amount, `${req.customer} ${req.id}`).catch(() => null);
+    // A customer's QR carries no amount (a UPI app would show it) and its caption names none (founder, 28 Nov); our
+    // own people's keeps both.
+    const staff = this.isStaffChat(req.chatId);
+    const q = await payments.qr(staff ? amount : 0, `${req.customer} ${req.id}`).catch(() => null);
     if (!q || !this.transport.sendImage) return false;
     const t = lang.for(req.chatId);
-    const caption = t(`Pending: ${payments.money(amount)} (${req.id}). Please scan to pay and send the payment screenshot here. Thank you`, `Baaki: ${payments.money(amount)} (${req.id}). Kripya scan karke pay kijiye aur payment ka screenshot yahin bhej dijiye. Dhanyawaad`);
+    const caption = staff
+      ? t(`Pending: ${payments.money(amount)} (${req.id}). Please scan to pay and send the payment screenshot here. Thank you`, `Baaki: ${payments.money(amount)} (${req.id}). Kripya scan karke pay kijiye aur payment ka screenshot yahin bhej dijiye. Dhanyawaad`)
+      : t(`Payment QR (${req.id}). Please scan to pay and send the payment screenshot here. Thank you`, `Payment QR (${req.id}). Kripya scan karke pay kijiye aur payment ka screenshot yahin bhej dijiye. Dhanyawaad`);
     try {
       const id = await this.transport.sendImage(req.chatId, q.buffer, q.mime, caption);
       this.recordOutgoing(req.chatId, id, caption);
@@ -9704,12 +9695,9 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(hold.due)} milte hi 
       approvalLog.record({ kind: 'payment', id: req.id, event: 'rejected', by: who, customer: req.customer, detail: 'payment not received', ocrAmount: req.ocr ? req.ocr.amount : null, dueAfter: req.due });
       await tell(
         ct(
-          req.due != null
-            ? `We have not received the payment yet. ${payments.money(req.due)} is still due — please pay it and let us know.`
-            : 'We have not received the payment yet — please check and let us know.',
-          req.due != null
-            ? `Payment abhi tak nahi aaya hai. ${payments.money(req.due)} abhi baaki hai — pay karke bata dijiye.`
-            : 'Payment abhi tak nahi aaya hai — check karke bata dijiye.',
+          // No amount to the customer (founder, 28 Nov).
+          'We have not received the payment yet — please check and let us know.',
+          'Payment abhi tak nahi aaya hai — check karke bata dijiye.',
         ),
       );
       if (req.due > 0 && !agentsChat) await this.sendPaymentQr({ ...req, chatId: custChat }, req.due);

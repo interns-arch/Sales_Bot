@@ -632,11 +632,26 @@ async function checkReply(reply, messages, who) {
 // thing wrong: a price, a request or an id no tool gave; something "sent for
 // approval", "under approval", "created", "with a person" or "placed" that is
 // not. A guard like these can only lose a reply, never produce a wrong one.
+// A sentence with an amount and a word for what is owed ("baaki", "due", "balance", "pending", "bakaya", "outstanding",
+// "settle") -> true. A part's price, MRP or rate in a sentence of its own is not one.
+const DUE_WORD = /\b(baaki|baki|bakaya|due|balance|pending|outstanding|udhaar|udhar|clear\s+hona|settle)\b/i;
+const AMOUNT = /(₹|\bRs\.?)\s?\d[\d,]*(\.\d+)?/i;
+function dueAmountSaid(reply) {
+  return String(reply || '')
+    .split(/(?<=[.!?।])\s+|\n/)
+    .some((x) => AMOUNT.test(x) && DUE_WORD.test(x) && !/\b(MRP|rate|price|discount|dam|daam)\b/i.test(x));
+}
+
 function firstViolation(reply, messages, chatId) {
   // THE SAME MESSAGE AGAIN, WORD FOR WORD (founder, 14 Nov; live, Kalra Motor 16:57: "Send available items" got the list
   // already posted a minute before, which the group's repeat filter then held back: they got nothing at all).
   if (alreadyPostedTo(chatId, reply))
     return { kind: 'repeat', log: 'it is word for word what this chat was sent moments ago', lesson: 'never answer with the message they already have', fix: require('../core/repeatReply').FIX + ' (confirm_order for the parts in stock)' };
+  // NO DUE AMOUNT TO A CUSTOMER (founder, 28 Nov: "why it give due balnce as i said not to tell customer" — NOIDA
+  // BODY PARTS' group got "Total due ₹72,150.41 … ₹34,370.41 ka balance clear hona baaki hai"). A sentence that names
+  // a balance, a due or what is pending AND carries an amount is never sent; a part's price is not one.
+  if (dueAmountSaid(reply))
+    return { kind: 'due_amount', log: 'it tells the customer an amount due / a balance', lesson: 'a customer never hears what is due', fix: 'it tells the customer an amount that is due, pending or their balance. Never say any due, balance, total or cheque amount to a customer — say only that an earlier payment is pending and the QR is sent, and that our accounts team will share the details' };
   // 25 Sep: "5 x ₹310 = ₹1,550" — a total the prompt forbids, from no tool.
   const invented = inventedMoney(reply, messages, memory.cartNote(chatId));
   if (invented.length)
@@ -856,4 +871,4 @@ function textOf(msg) {
 
 const isGreetingOnly = (text) => GREETING_ONLY.test(String(text || ''));
 
-module.exports = { _secondLookAtSilence: secondLookAtSilence, _statusFromFacts: statusFromFacts, handle, resume, followUp, warmUp, enabled, isGreetingOnly, lastFailure: () => lastFailure, noteFailure, noteSuccess: () => { lastFailure = null; }, modelDown, TOOLS, _toolIndex: toolIndex, _threadOf: threadOf, _freshOnGreeting: freshOnGreeting, _markPaused: markPaused, _sessions: sessions, _build: build, _inventedMoney: inventedMoney, _claimsSentForApproval: claimsSentForApproval, _approvalThisTurn: approvalThisTurn, _inventedIds: inventedIds, _claimsAccountPending: claimsAccountPending, _claimsAccountCreated: claimsAccountCreated, _claimsHandoff: claimsHandoff, _claimsOrderPlaced: claimsOrderPlaced, _orderPlacedInContext: orderPlacedInContext, _firstViolation: firstViolation, _notedNotMissing: notedNotMissing, _checkReply: checkReply, _askedNow: askedNow, _run: run, REPAIR_MARK, _setAgentForTests: (a) => { agent = a; builtWith = a ? memory.currentCheckpointer() : null; } };
+module.exports = { _secondLookAtSilence: secondLookAtSilence, _statusFromFacts: statusFromFacts, handle, resume, followUp, warmUp, enabled, isGreetingOnly, lastFailure: () => lastFailure, noteFailure, noteSuccess: () => { lastFailure = null; }, modelDown, TOOLS, _toolIndex: toolIndex, _threadOf: threadOf, _freshOnGreeting: freshOnGreeting, _markPaused: markPaused, _sessions: sessions, _build: build, _inventedMoney: inventedMoney, _claimsSentForApproval: claimsSentForApproval, _approvalThisTurn: approvalThisTurn, _inventedIds: inventedIds, _claimsAccountPending: claimsAccountPending, _claimsAccountCreated: claimsAccountCreated, _claimsHandoff: claimsHandoff, _claimsOrderPlaced: claimsOrderPlaced, _orderPlacedInContext: orderPlacedInContext, _firstViolation: firstViolation, _dueAmountSaid: dueAmountSaid, _notedNotMissing: notedNotMissing, _checkReply: checkReply, _askedNow: askedNow, _run: run, REPAIR_MARK, _setAgentForTests: (a) => { agent = a; builtWith = a ? memory.currentCheckpointer() : null; } };

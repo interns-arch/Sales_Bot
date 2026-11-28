@@ -2003,14 +2003,21 @@ module.exports = {
     // (config.dealerPortal.approverUsername), used for this call and nothing
     // else, so the Sales Head's "OK DSC-…" puts the rule live at once.
     const as = hasApprover() ? 'approver' : 'admin';
-    const tries = decision === 'approve' ? ['approve', 'APPROVE', 'APPROVED'] : ['reject', 'REJECT', 'REJECTED'];
+    // AS THE PORTAL'S OWN PAGE DOES IT (found 28 Nov in its website code: review?action=APPROVE | REJECT, body {}).
+    // "approve" in small letters was answered without an error and changed nothing (live, rule 6191, DSC-BRVJ: told
+    // "live", still PENDING). So the rule is read back after each try: only the portal's own status says it is done.
+    const tries = decision === 'approve' ? ['APPROVE', 'approve', 'APPROVED'] : ['REJECT', 'reject', 'REJECTED'];
+    const want = decision === 'approve' ? 'APPROVED' : 'REJECTED';
     let last;
     for (const action of tries) {
       try {
-        const data = await api('POST', `/discount-rules/${encodeURIComponent(ruleId)}/review?action=${action}`, null, true, as);
+        const data = await api('POST', `/discount-rules/${encodeURIComponent(ruleId)}/review?action=${action}`, {}, true, as);
         forgetDiscountRules();
-        store.log('portal', `discount rule ${ruleId} reviewed: ${action} (as ${as})`);
-        return data;
+        const now = await module.exports.listDiscountRules().then((rows) => rows.find((r) => String(r.rule_id || r.id) === String(ruleId))).catch(() => null);
+        const status = String((now && now.approval_status) || (data && data.approval_status) || '').toUpperCase();
+        store.log('portal', `discount rule ${ruleId} review ${action} (as ${as}) -> ${status || 'status unknown'}`);
+        if (status === want) return { ...(data || {}), ...(now || {}), approval_status: status };
+        last = Object.assign(new Error(`the portal still shows rule ${ruleId} as ${status || 'unknown'}`), { status: 0, stillStatus: status || null });
       } catch (e) {
         last = e;
         if (e && e.status && e.status !== 400 && e.status !== 422) break;
@@ -2030,7 +2037,8 @@ module.exports = {
     if (!id || status === 'APPROVED') return { approved: true };
     try {
       const done = await module.exports.reviewDiscountRule(id, 'approve');
-      const now = String((done && done.approval_status) || 'APPROVED').toUpperCase();
+      // Only what the portal shows: no status is not APPROVED.
+      const now = String((done && done.approval_status) || 'UNKNOWN').toUpperCase();
       return now === 'APPROVED' ? { approved: true } : { approved: false, why: 'the portal still has it ' + now };
     } catch (e) {
       return { approved: false, superAdminNeeded: Boolean(e && e.superAdminNeeded), why: String((e && e.message) || e).slice(0, 300) };
@@ -2358,7 +2366,8 @@ module.exports = {
       throw e;
     }
     const why = String(reason || '').slice(0, 300);
-    const body = decision === 'approve' ? null : why ? { reason: why, remarks: why, rejection_reason: why } : null;
+    // The portal's own page sends {} (found 28 Nov in its website code); a reject keeps the reason beside it.
+    const body = decision === 'approve' ? {} : why ? { reason: why, remarks: why, rejection_reason: why } : {};
     const data = await api('POST', `/finance/approval-requests/${encodeURIComponent(requestNumber)}/${decision === 'approve' ? 'approve' : 'reject'}`, body, false, 'approver');
     store.log('portal', `loss request ${requestNumber}: ${decision} on the portal (as approver)`);
     return data;

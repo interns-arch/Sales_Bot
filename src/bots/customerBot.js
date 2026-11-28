@@ -7324,8 +7324,10 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     }
     if (!target.dealerId) return { ok: false, name: req.rule.ruleName, why: target.why };
     const body = discountSetup.toPortal({ ...req.rule, requestId: req.id, setBy: req.by }, target, name);
-    // PENDING on the portal: the Super Admin approves it there, by hand
-    // (founder, 28 Sep). The bot never approves a rule itself.
+    // Written PENDING; then, with the Super Admin login set (DEALER_PORTAL_APPROVER_*), approved on the portal at once
+    // on the WhatsApp approver's OK (founder, 28 Nov: "use this login as prateek sir approve discount … it approve
+    // from dealer portal"; live, DSC-IGWP: Prateek Sir's OK left rule 6190 PENDING). Without the login: left for the
+    // Super Admin to approve there by hand, as before (founder, 28 Sep).
     body.approval_status = 'PENDING';
     try {
       // On the agent's own portal login, so the portal shows who created it.
@@ -7335,7 +7337,8 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
       req.portalTriedAt = req.portalTriedAt || Date.now();
       const made = before || (await portal.createDiscountRule(body, { by: agentPhone }));
       const id = made && (made.rule_id || made.id);
-      const live = String((made && made.approval_status) || '').toUpperCase() === 'APPROVED';
+      let live = String((made && made.approval_status) || '').toUpperCase() === 'APPROVED';
+      if (id && !live) live = await this.superApproveRule(id, req.id);
       if (id && !live && req.chatId) require('../core/discountWatch').watch(id, { chatId: req.chatId, name: body.rule_name, customerPhone: await this.discountCustomerPhone(req, accountId), customerName: name, requestId: req.id, batchId: req.batchId || null });
       return { ok: true, name: body.rule_name, ruleId: id, live };
     } catch (e) {
@@ -7657,7 +7660,9 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     const out = await br.approve(rec.id, who);
     if (!out.ok) return reply(t(`${rec.id}: approved, but the Dealer Portal did not take it just now (${out.why}). Send OK ${rec.id} again in a while.`, `${rec.id} approve hua, par Dealer Portal ne abhi nahi liya (${out.why}). Thodi der baad OK ${rec.id} dobara bhejiye.`));
     approvalLog.record({ kind: 'discount', id: rec.id, event: 'approved', by: who, customer: 'All customers', detail: what });
-    await routes.tellDecision(this.transport, route, 'Universal discount decision', `✅ ${rec.id} (${what}) approved by ${who} — on the Dealer Portal (rule ${out.rule.ruleId || '?'}) for the Super Admin's final approval.`, { except: [me] }).catch(() => 0);
+    const liveNow = Boolean(out.rule.liveOnPortal);
+    await routes.tellDecision(this.transport, route, 'Universal discount decision', `✅ ${rec.id} (${what}) approved by ${who} — ${liveNow ? `approved and live on the Dealer Portal (rule ${out.rule.ruleId || '?'})` : `on the Dealer Portal (rule ${out.rule.ruleId || '?'}) for the Super Admin's final approval`}.`, { except: [me] }).catch(() => 0);
+    if (liveNow) return reply(t(`Approved ${rec.id}: rule ${out.rule.ruleId || '?'} is approved and live on the Dealer Portal.`, `${rec.id} approve: Dealer Portal pe rule ${out.rule.ruleId || '?'} approve ho kar live ho gaya.`));
     return reply(t(`Approved ${rec.id}: on the Dealer Portal (rule ${out.rule.ruleId || '?'}) for the Super Admin's final approval.`, `${rec.id} approve: Dealer Portal pe (rule ${out.rule.ruleId || '?'}) Super Admin ke final approval ke liye chala gaya.`));
   }
 
@@ -7747,8 +7752,8 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     await this.tellDiscountSetup(req, { ...sent, approvedBy: who }, req.by).catch(() => {});
     return reply(
       t(
-        `Approved ${req.id}. ${sent.waitsForAccount ? 'It goes to the Dealer Portal when the account is open.' : `It is on the Dealer Portal as rule #${sent.ruleId}; Prateek Sir has been asked to approve it there as Super Admin.`}`,
-        `${req.id} approve ho gaya. ${sent.waitsForAccount ? 'Account khulte hi Dealer Portal pe jayega.' : `Dealer Portal pe rule #${sent.ruleId} ban gaya; Prateek Sir ko Super Admin pe approve karne ke liye bol diya hai.`}`,
+        `Approved ${req.id}. ${sent.waitsForAccount ? 'It goes to the Dealer Portal when the account is open.' : sent.live ? `Rule #${sent.ruleId} is approved and live on the Dealer Portal — orders get the discount from now.` : `It is on the Dealer Portal as rule #${sent.ruleId}; Prateek Sir has been asked to approve it there as Super Admin.`}`,
+        `${req.id} approve ho gaya. ${sent.waitsForAccount ? 'Account khulte hi Dealer Portal pe jayega.' : sent.live ? `Dealer Portal pe rule #${sent.ruleId} approve ho kar live ho gaya — ab se order pe discount lagega.` : `Dealer Portal pe rule #${sent.ruleId} ban gaya; Prateek Sir ko Super Admin pe approve karne ke liye bol diya hai.`}`,
       ),
     );
   }
@@ -7794,7 +7799,8 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
         return { ok: false, why };
       }
       discountSetup.drop(req.id);
-      const live = String((updated && updated.approval_status) || 'PENDING').toUpperCase() === 'APPROVED';
+      let live = String((updated && updated.approval_status) || 'PENDING').toUpperCase() === 'APPROVED';
+      if (!live) live = await this.superApproveRule(req.ruleId, req.id);
       if (!live && req.chatId) require('../core/discountWatch').watch(req.ruleId, { chatId: req.chatId, name: body.rule_name, what, customerPhone: await this.discountCustomerPhone(req, req.accountId), customerName: req.customer, requestId: req.id, batchId: req.batchId || null });
       store.log(this.key, `${req.id}: rule ${req.ruleId} changed to ${req.rule.value}% on the portal — ${live ? 'APPROVED' : 'waiting for the Super Admin'}`);
       approvalLog.record({ kind: 'discount', id: req.id, event: 'sent to portal', by: by || null, customer: req.customer, detail: `${what} (rule #${req.ruleId})` });
@@ -8466,6 +8472,15 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     if (!p && accountId) p = await portal.accountPhone(accountId).catch(() => null);
     const agentPhone = norm(String(req.chatId || '').split('@')[0]);
     return p && p !== agentPhone ? p : null;
+  }
+
+  // A RULE APPROVED ON THE PORTAL WITH THE SUPER ADMIN LOGIN, on the WhatsApp approver's OK (founder, 28 Nov). Only
+  // when that login is set; a refusal leaves it PENDING for the Super Admin, as before. -> true when it is APPROVED.
+  async superApproveRule(ruleId, label) {
+    if (!ruleId || !portal.hasApprover()) return false;
+    const r = await portal.approveDiscountRule({ rule_id: ruleId, approval_status: 'PENDING' }).catch((e) => ({ approved: false, why: String((e && e.message) || e) }));
+    store.log(this.key, `${label || 'discount'}: rule ${ruleId} ${r.approved ? 'approved on the portal with the Super Admin login' : 'NOT approved on the portal — ' + String(r.why || '').slice(0, 160)}`);
+    return Boolean(r.approved);
   }
 
   // What the agent is told once a request is on the portal.

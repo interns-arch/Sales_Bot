@@ -3,7 +3,7 @@
 // reference download it and make multiple pdf accroding to each brand and when anyone say maruti ka stock list or ford
 // ka stocklist like that bot send that pdf of brand stcok list" — staff and customers both).
 //
-//   1. Every 30 minutes the IT-support Gmail (integrations/mailbox, read-only) is searched for the newest
+//   1. From 10:30 every day (see due), every 5 minutes until that day's report is in, the IT-support Gmail (integrations/mailbox, read-only) is searched for the newest
 //      "Cartrends Warehouse-wise Stock Report" from the warehouse (STOCK_MAIL_QUERY).
 //   2. Its CSV (part_no, part_name, quantity, mrp, brand, warehouse_name) is read and one PDF is made per brand:
 //      part no., name, qty, MRP — DATA_DIR/stock-lists/<brand>.pdf, the newest mail replacing the last.
@@ -139,15 +139,40 @@ async function check() {
   return { built: true, ...r, subject };
 }
 
+// WHEN TO LOOK (founder, 28 Nov: "bot check daily stock at 10:30 am if it not there in current day check after 5 min
+// until bot get today's stock list and when bot get the stock mail then bot check next day on that time"):
+//   from 10:30 IST (STOCK_CHECK_AT), every 5 minutes, until today's report (its date in the subject) is made;
+//   then nothing until 10:30 the next day. No list at all yet (a first start): the newest mail at once.
+const AT = () => {
+  const [h, m] = String(process.env.STOCK_CHECK_AT || '10:30').split(':').map((x) => parseInt(x, 10));
+  return (Number.isFinite(h) ? h : 10) * 60 + (Number.isFinite(m) ? m : 30);
+};
+const EVERY_MS = 5 * 60 * 1000;
+const ist = (ms) => {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  return { day: `${p.year}-${p.month}-${p.day}`, min: (Number(p.hour) % 24) * 60 + Number(p.minute) };
+};
+let lastTry = 0;
+// -> 'have today' | 'not yet' | 'waited' | 'checked'
+async function due(now = Date.now()) {
+  const idx = readIndex();
+  const t = ist(now);
+  if (idx && idx.date === t.day) return 'have today';
+  if (idx && t.min < AT()) return 'not yet';
+  if (lastTry && now - lastTry < EVERY_MS) return 'waited';
+  lastTry = now;
+  const r = await check();
+  if (r && r.built) store.log('stock-lists', `new stock mail: ${r.subject}`);
+  else if (readIndex() && readIndex().date !== t.day) store.log('stock-lists', `today's stock mail not in yet — next look in 5 minutes`);
+  return 'checked';
+}
+
 let timer = null;
 function start() {
   if (timer || String(process.env.STOCK_LISTS || '').toLowerCase() === 'off') return;
-  const run = () =>
-    check()
-      .then((r) => { if (r && r.built) store.log('stock-lists', `new stock mail: ${r.subject}`); })
-      .catch((e) => store.log('stock-lists', 'mail check failed: ' + String((e && e.message) || e).slice(0, 140)));
-  setTimeout(run, 2 * 60 * 1000).unref();
-  timer = setInterval(run, 30 * 60 * 1000);
+  const run = () => due().catch((e) => store.log('stock-lists', 'mail check failed: ' + String((e && e.message) || e).slice(0, 140)));
+  setTimeout(run, 60 * 1000).unref();
+  timer = setInterval(run, 60 * 1000);
   if (timer.unref) timer.unref();
 }
 
@@ -182,4 +207,4 @@ function pdfOf(brand) {
   return { buffer: fs.readFileSync(file), filename: title + '.pdf', caption: `📦 ${brand} stock list — ${where ? where + ', ' : ''}${dmy(idx.date)} (${b.parts} parts)`, parts: b.parts, date: idx.date };
 }
 
-module.exports = { start, check, build, brands, match, pdfOf, parseCsv, QUERY };
+module.exports = { due, _resetTry: () => { lastTry = 0; }, start, check, build, brands, match, pdfOf, parseCsv, QUERY };

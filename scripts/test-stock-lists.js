@@ -22,13 +22,14 @@ const SAMPLE = [
 const csv = process.env.STOCK_CSV ? fs.readFileSync(process.env.STOCK_CSV, 'utf8') : SAMPLE;
 const b64 = (s) => Buffer.from(s).toString('base64').replace(/\+/g, '-').replace(/\//g, '_');
 const calls = [];
+let MAIL = 'mail1', SUBJ = 'Cartrends Warehouse-wise Stock Report - 2026-11-28';
 global.fetch = async (url) => {
   url = String(url);
   calls.push(url);
   if (/oauth2/.test(url)) return { ok: true, json: async () => ({ access_token: 'a', expires_in: 3600 }) };
-  if (/\/messages\?/.test(url)) return { ok: true, json: async () => ({ messages: [{ id: 'mail1' }] }) };
+  if (/\/messages\?/.test(url)) return { ok: true, json: async () => ({ messages: [{ id: MAIL }] }) };
   if (/\/attachments\//.test(url)) return { ok: true, json: async () => ({ data: b64(csv) }) };
-  if (/\/messages\/mail1/.test(url)) return { ok: true, json: async () => ({ payload: { headers: [{ name: 'Subject', value: 'Cartrends Warehouse-wise Stock Report - 2026-11-28' }], parts: [{ mimeType: 'text/plain', body: { data: b64('report') } }, { filename: 'BIJWASAN_WAREHOUSE_Local_Stock_2026-11-28.csv', body: { attachmentId: 'att1' } }] } }) };
+  if (/\/messages\/mail\d/.test(url)) return { ok: true, json: async () => ({ payload: { headers: [{ name: 'Subject', value: SUBJ }], parts: [{ mimeType: 'text/plain', body: { data: b64('report') } }, { filename: 'BIJWASAN_WAREHOUSE_Local_Stock_2026-11-28.csv', body: { attachmentId: 'att1' } }] } }) };
   return { ok: false, status: 404, text: async () => 'no' };
 };
 const lists = require('../src/core/stockLists');
@@ -53,6 +54,19 @@ const { sendStockList } = require('../src/agent/tools/stockList');
   check('the tool sends Ford\'s PDF to the chat', a.sent && sent.length === 1 && sent[0].to === '919811100000@cloud' && /^FORD Stock List/.test(sent[0].name), { a, sent });
   const b = JSON.parse(await sendStockList.invoke({ brand: 'Chevrolet' }, cfg));
   check('an unknown brand: the brands there are, nothing sent', !b.sent && Array.isArray(b.brandsThereAre) && sent.length === 1, b);
+  // When it looks: 10:30 IST, every 5 minutes until the day's report, then the next day.
+  const IST = (s) => new Date(s + '+05:30').getTime();
+  lists._resetTry();
+  check('the day report made: no look', (await lists.due(IST('2026-11-28T16:00:00'))) === 'have today');
+  check('next day before 10:30: no look', (await lists.due(IST('2026-11-29T09:00:00'))) === 'not yet');
+  const n0 = calls.length;
+  check('10:31: looks', (await lists.due(IST('2026-11-29T10:31:00'))) === 'checked' && calls.length > n0);
+  check('10:33: waits for the 5 minutes', (await lists.due(IST('2026-11-29T10:33:00'))) === 'waited');
+  check('10:36: looks again (mail not in yet)', (await lists.due(IST('2026-11-29T10:36:00'))) === 'checked');
+  MAIL = 'mail2'; SUBJ = 'Cartrends Warehouse-wise Stock Report - 2026-11-29';
+  check('10:41: the new mail is made', (await lists.due(IST('2026-11-29T10:41:00'))) === 'checked' && lists.pdfOf('MARUTI').date === '2026-11-29');
+  check('after that: no look until tomorrow', (await lists.due(IST('2026-11-29T10:47:00'))) === 'have today' && (await lists.due(IST('2026-11-29T23:00:00'))) === 'have today');
+  check('tomorrow 10:30 it starts again', (await lists.due(IST('2026-11-30T10:30:00'))) === 'checked');
   if (process.env.STOCK_CSV) {
     fs.mkdirSync(path.join(__dirname, '..', 'reports', 'stock-preview'), { recursive: true });
     for (const x of ['MARUTI', 'FORD', 'GENERAL MOTORS']) { const p = lists.pdfOf(x); if (p) fs.writeFileSync(path.join(__dirname, '..', 'reports', 'stock-preview', p.filename), p.buffer); }

@@ -71,7 +71,7 @@ function lossFromRefusal(order, err) {
     const cost = num(r, /purchase_unit_price|fifo|unit_cost|cost/);
     const floor = num(r, /minimum_allowed|min_allowed|floor/) || (cost ? round2(cost * 1.02) : null);
     const lossUnit = cost && net ? Math.max(0, round2(cost - net)) : 0;
-    return { partNo: r.part_no, qty, sell: gross, sellEx: net, cost, tax, discount: Number(l.discountPercent) || 0, lossUnit, loss: round2(lossUnit * qty), floor, raw: r };
+    return { partNo: r.part_no, name: l.name || null, mrp: Number(l.mrp) || null, branch: r.vendor_name || null, marginPct: r.margin_percent != null ? Number(r.margin_percent) : null, qty, sell: gross, sellEx: net, cost, tax, discount: Number(l.discountPercent) || 0, lossUnit, loss: round2(lossUnit * qty), floor, raw: r };
   });
   return { lines, total: round2(lines.reduce((s, x) => s + (x.loss || 0), 0)), fromPortal: true, at: Date.now() };
 }
@@ -292,19 +292,35 @@ async function submit(bot, order, opts = {}) {
   // 3. Prateek Sir is told; the agent hears where it went.
   const lossBilling = require('./lossBilling');
   const lossRows = loss ? lossBilling.lossRows(loss) : rows.map((r) => `• ${r.part_no} × ${r.quantity}`);
+  // ALREADY DECIDED BY HIM ON WHATSAPP (founder, 28 Nov: "tell the truth what happen when prateek sir approve loss
+  // billing"): with the Super Admin login the bot approves it on the portal now (customerBot.decideOrder ->
+  // decide), and he hears that outcome — not a second "Reply OK" for something he has already approved.
+  const okBy = order.lossApprovedBy || null;
+  if (okBy && require('../integrations/dealerPortal').hasApprover()) {
+    if (bot && bot.tellAgentLossRequest) bot.tellAgentLossRequest(order);
+    start(bot);
+    if (bot && bot.askRestOnEta) bot.askRestOnEta(order);
+    return { sent: true, requestNumber };
+  }
   const note = [
-    `🔻 *Loss billing — sent to the Dealer Portal for approval* (${requestNumber || 'request'})`,
+    okBy
+      ? `🔻 *Loss billing — approved by ${okBy} on WhatsApp; now waiting on the Dealer Portal* (${requestNumber || 'request'})`
+      : `🔻 *Loss billing — sent to the Dealer Portal for approval* (${requestNumber || 'request'})`,
     `${order.id} · ${pc.name || 'customer'}${order.requestedBy ? ` · by ${order.requestedBy}` : ''}`,
     '',
     ...lossRows,
-    loss && loss.total ? `Total below cost: ${lossBilling.money(loss.total)}` : null,
+    loss ? lossBilling.lossTotal(loss) : null,
     '',
-    require('../integrations/dealerPortal').hasApprover()
-      ? `Reply *OK ${order.id}* to approve or *NO ${order.id}* (with the reason) to reject — the bot does it on the Dealer Portal for you. Or decide it on the portal yourself.`
-      : 'For your information — approve or reject it on the Dealer Portal; the bot punches it once it is approved.',
+    okBy
+      ? `Approve ${requestNumber || 'it'} on the Dealer Portal — the portal then places the order, and the agent gets its number here.`
+      : require('../integrations/dealerPortal').hasApprover()
+        ? `Reply *OK ${order.id}* — the bot approves it on the Dealer Portal with your login, the portal places the order, and the agent gets its number. *NO ${order.id} reason* rejects it there. Or decide it on the portal yourself.`
+        : 'Approve or reject it on the Dealer Portal; the portal places the order once it is approved, and the agent gets its number.',
   ]
     .filter((x) => x !== null)
     .join('\n');
+  // FOR INFORMATION ONLY to the FYI list: the same, without the line meant for the approver (founder, 28 Nov).
+  const fyiNote = note.split('\n').slice(0, -1).concat(['Sirf jaankari ke liye — approve / reject Prateek Sir ya Dealer Portal pe hoga.']).join('\n');
   for (const p of Object.keys(lossBilling.approvers(order))) {
     try {
       await require('./escalation').ensureWindow(bot.transport, p, 'Loss billing — details follow', order.id).catch(() => {});
@@ -313,7 +329,7 @@ async function submit(bot, order, opts = {}) {
       store.log('loss', `${order.id}: could not tell ${p}: ${String((e && e.message) || e).slice(0, 80)}`);
     }
   }
-  require('./fyi').copy(bot.transport, 'Loss billing', note);
+  require('./fyi').copy(bot.transport, 'Loss billing', fyiNote);
   // An agent told of the loss before it came here hears its request number now.
   if (bot && bot.tellAgentLossRequest) bot.tellAgentLossRequest(order);
   start(bot);

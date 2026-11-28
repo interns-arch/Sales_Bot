@@ -57,7 +57,8 @@ function check(lines) {
     const floor = cost * (1 + (Number(cfg().minMarginPercent) || 0) / 100);
     if (sellEx >= floor - 0.005) continue;
     const qty = Number(l.qty) || 1;
-    out.push({ partNo: l.partNo || l.item, qty, sell: round2(sell), sellEx, cost: round2(cost), tax: taxOf(l), discount: Number(l.discountPercent) || Number((l._raw || {}).discount_percent) || 0, lossUnit: round2(Math.max(0, cost - sellEx)), loss: round2(Math.max(0, cost - sellEx) * qty), floor: round2(floor), shortUnit: round2(floor - sellEx) });
+    const raw = l._raw || {};
+    out.push({ partNo: l.partNo || l.item, name: l.name || raw.part_name || raw.name || null, mrp: Number(l.mrp) || Number(raw.mrp) || null, branch: l.vendorName || raw.vendor_name || null, qty, sell: round2(sell), sellEx, cost: round2(cost), tax: taxOf(l), discount: Number(l.discountPercent) || Number(raw.discount_percent) || 0, lossUnit: round2(Math.max(0, cost - sellEx)), loss: round2(Math.max(0, cost - sellEx) * qty), floor: round2(floor), shortUnit: round2(floor - sellEx) });
   }
   return out.length ? { lines: out, total: round2(out.reduce((s, x) => s + x.loss, 0)) } : null;
 }
@@ -105,11 +106,34 @@ function tellDecision(sender, order, text, { except = [] } = {}) {
 }
 
 // The lines, for the approver.
+// FOR THE APPROVERS: everything the Dealer Portal shows for a line below cost (founder, 28 Nov: "prateek sir now see
+// purchase cost mrp or everything which dealer portal show") — MRP, discount, the sale price with and without GST,
+// our purchase cost, the margin, the minimum the portal allows, and what it comes to on this quantity.
 function lossRows(loss) {
-  return loss.lines.map(
-    (x, i) =>
-      `${i + 1}. ${x.partNo} × ${x.qty} — sells ${money(x.sell)} incl. GST (${money(x.sellEx)} ex-GST${x.discount ? `, ${x.discount}% off` : ''}) vs cost ${money(x.cost)} → ${x.loss > 0 ? `*loss ${money(x.loss)}*` : `*under the ${cfg().minMarginPercent}% margin* (needs ${money(x.floor)} ex-GST)`}`,
-  );
+  const pct = (v) => (Number.isFinite(Number(v)) ? Math.round(Number(v) * 100) / 100 + '%' : null);
+  return loss.lines.map((x, i) => {
+    const margin = x.marginPct != null ? Number(x.marginPct) : x.cost ? ((x.sellEx - x.cost) / x.cost) * 100 : null;
+    const short = x.floor != null ? Math.max(0, round2(x.floor - x.sellEx)) : null;
+    const name = x.name ? String(x.name).split('|')[0].trim().slice(0, 60) : null;
+    return [
+      `${i + 1}. *${x.partNo}* × ${x.qty}${name ? ` — ${name}` : ''}${x.branch ? ` · ${String(x.branch).replace(/\s*WAREHOUSE\s*$/i, '').replace(/\b\w+/g, (w) => w[0] + w.slice(1).toLowerCase())}` : ''}`,
+      `   MRP ${x.mrp ? money(x.mrp) : '—'}${x.discount ? ` · discount ${x.discount}%` : ''}`,
+      `   Sale ${money(x.sell)} incl. GST · ${money(x.sellEx)} ex-GST${x.tax ? ` (GST ${x.tax}%)` : ''}`,
+      `   Purchase cost ${money(x.cost)} ex-GST · margin ${pct(margin) || '—'}`,
+      x.floor != null ? `   Minimum allowed ${money(x.floor)} ex-GST (${cfg().minMarginPercent}% margin)` : null,
+      x.loss > 0
+        ? `   → *Loss ${money(x.lossUnit)}/pc, ${money(x.loss)} on ${x.qty}*`
+        : short ? `   → *No loss on cost; ${money(short)}/pc (${money(round2(short * x.qty))} on ${x.qty}) below the minimum margin*` : null,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  });
+}
+// The order's own line under the rows: what is at stake, said truly ("total loss ₹0" read as nothing being wrong).
+function lossTotal(loss) {
+  const short = round2((loss.lines || []).reduce((s, x) => s + (x.loss > 0 ? 0 : Math.max(0, (x.floor || 0) - x.sellEx) * x.qty), 0));
+  if (loss.total > 0) return `Loss below purchase cost: *${money(loss.total)}*${short ? ` · below the minimum margin: ${money(short)} more` : ''}`;
+  return `No loss on purchase cost · below the minimum margin by *${money(short)}*`;
 }
 
 // FOR OUR SALES TEAM: which parts, and the selling price — never our cost or
@@ -119,4 +143,4 @@ function agentRows(loss) {
   return ((loss && loss.lines) || []).map((x, i) => `${i + 1}. ${x.partNo} × ${x.qty} — ${money(x.sell)} incl. GST${x.discount ? ` (${x.discount}% off)` : ''}`);
 }
 
-module.exports = { agentRows, check, checkOrder, costOf, sellOf, lossRows, money, isApprover, approverName, approverNames, approvers, routeOf, tellDecision };
+module.exports = { lossTotal, agentRows, check, checkOrder, costOf, sellOf, lossRows, money, isApprover, approverName, approverNames, approvers, routeOf, tellDecision };

@@ -10247,7 +10247,10 @@ Order ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''} is
     // so the account's own phone is used when there is one.
     const chatPhone = String(order.chatId || '').split('@')[0];
     const acctPhone = String(pc.phone || (pc.raw && (pc.raw.phone || pc.raw.mobile)) || '').replace(/\D/g, '');
-    const phone = opts.by ? acctPhone : chatPhone;
+    // AN AGENT'S ORDER WITHOUT `by` (the staff agent's place_order; live, ORD-2153: Shubham Maurya's own number was
+    // printed as the customer's): the chat is a sales person's, so it is shown as who placed it.
+    const placedBy = opts.by || (salesOrder.isSalesPerson(chatPhone) ? require('../core/salesAgents').nameOf(chatPhone) || 'sales team' : null);
+    const phone = placedBy ? acctPhone : chatPhone;
     const custName = pc.name || oc || phone;
     // Who asked: a salesman's order also tells the customer once it is placed.
     order.requestedBy = opts.by || null;
@@ -10348,18 +10351,23 @@ Order ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''} is
       ? [
           `🔻 *Loss billing approval* — ${order.id}`,
           `Customer: ${custName}${phone ? ` (+${phone})` : ''}`,
-          opts.by ? `Requested by: ${opts.by} (sales team)` : null,
+          placedBy ? `Placed by: ${placedBy} (sales team)` : null,
           due ? (payments.settled(due.due) ? 'Due balance: nil' : `⚠️ Due balance: ${payments.money(due.due)} unpaid`) : null,
           '',
-          `*Below our cost (${loss.lines.length}):*`,
-          ...lossBilling.lossRows(loss),
+          `*Below our cost / margin (${loss.lines.length}):*`,
+          ...lossBilling.lossRows(loss).flatMap((r, i) => (i ? ['', r] : [r])),
           punchable.length > loss.lines.length ? `(${punchable.length - loss.lines.length} other line(s) at or above cost)` : null,
           left ? `(${left} item(s) not in stock — not included)` : null,
           '',
-          `Order ₹${Math.round(total).toLocaleString('en-IN')} incl. GST · total loss *${lossBilling.money(loss.total)}*`,
+          `Order ₹${Math.round(total).toLocaleString('en-IN')} incl. GST`,
+          lossBilling.lossTotal(loss),
+          '',
+          // WHAT HIS OK REALLY DOES (founder, 28 Nov: "tell the truth what happen when prateek sir approve loss billing").
           order.lossFirst
-            ? `Reply *OK ${order.id}* and the bot sends the loss request to the Dealer Portal, or *NO ${order.id}* to reject: nothing goes to the portal, and the customer is told sorry.`
-            : `Reply *OK ${order.id}* to punch it on the Dealer Portal, or *NO ${order.id}* to reject.`,
+            ? require('../integrations/dealerPortal').hasApprover()
+              ? `Reply *OK ${order.id}*: the bot raises the loss request on the Dealer Portal and approves it there with your login — the portal places the order and the agent gets the order number. *NO ${order.id} reason*: nothing goes to the portal, and the agent is told.`
+              : `Reply *OK ${order.id}*: the bot raises the loss request on the Dealer Portal, to be approved there; then the portal places the order. *NO ${order.id} reason*: nothing goes to the portal, and the agent is told.`
+            : `Reply *OK ${order.id}* to place it on the Dealer Portal, or *NO ${order.id} reason* to reject.`,
         ]
           .filter((l) => l !== null)
           .join('\n')
@@ -10384,7 +10392,8 @@ Order ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''} is
     order.approvalAskedAt = new Date().toISOString();
     store.save();
     const sent = await this.toApprovers(text, { ref: order.id, requesterChat: opts.by ? order.chatId : null }, loss ? Object.keys(lossBilling.approvers(order)) : null);
-    if (loss && sent) require('../core/fyi').copy(this.transport, 'Loss billing', text);
+    // FOR INFORMATION ONLY: the copy carries no "Reply OK" (founder, 28 Nov).
+    if (loss && sent) require('../core/fyi').copy(this.transport, 'Loss billing', text.split('\n').slice(0, -1).concat(['Sirf jaankari ke liye — Prateek Sir decide karenge.']).join('\n'));
     if (!sent) {
       order.status = was;
       store.save();
@@ -10467,10 +10476,17 @@ Order ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''} is
     order.lossReqToldAgent = req;
     store.save();
     const t = lang.for(chatId);
-    const text = t(
-      `${order.id}: the loss billing request has gone to the Dealer Portal — request no. *${req}*. The order number comes here as soon as it is approved.`,
-      `${order.id}: loss billing ki request Dealer Portal pe chali gayi — request no. *${req}*. Approve hote hi order number yahin aayega.`,
-    );
+    // ALREADY APPROVED (founder, 28 Nov: "tell the truth"): with the Super Admin login his OK approves it on the portal now.
+    const approvedNow = order.lossApprovedBy && require('../integrations/dealerPortal').hasApprover();
+    const text = approvedNow
+      ? t(
+          `${order.id}: the Finance Department approved the loss billing — it is being approved on the Dealer Portal now (request no. *${req}*). The order number comes here once the portal places it.`,
+          `${order.id}: Finance Department ne loss billing approve kar diya — Dealer Portal pe approve ho raha hai (request no. *${req}*). Order place hote hi order number yahin aayega.`,
+        )
+      : t(
+          `${order.id}: the loss billing request has gone to the Dealer Portal — request no. *${req}*. The order number comes here as soon as it is approved.`,
+          `${order.id}: loss billing ki request Dealer Portal pe chali gayi — request no. *${req}*. Approve hote hi order number yahin aayega.`,
+        );
     this.afterReply(chatId, async () => {
       try {
         const id = await this.transport.sendToChat(chatId, text);

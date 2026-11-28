@@ -191,6 +191,58 @@ async function main() {
     check('...the customer hears only a final check', /final check/.test(went.en) && !/loss|cost/i.test(went.en), went);
   }
 
+  // 28 Nov (founder: "change all the old template for information and tell the truth what happen when prateek sir
+  // approve loss billing, also prateek sir now see purchase cost mrp or everything which dealer portal show").
+  console.log('\n[9] What he reads, and what everyone else reads, is true');
+  {
+    const fyi = require('../src/core/fyi');
+    const copies = [];
+    const realCopy = fyi.copy;
+    fyi.copy = (tr, label, text) => copies.push(text);
+    const portal = require('../src/integrations/dealerPortal');
+    const realHas = portal.hasApprover;
+    portal.hasApprover = () => true;
+    toApp.length = 0;
+    const FULL = { lines: [{ partNo: '4142132000', name: 'BEARING-CLUTCH RELEASE | HYUNDAI', mrp: 1347, branch: 'BIJWASAN WAREHOUSE', marginPct: 0.53, qty: 30, sell: 1185.36, sellEx: 1004.54, cost: 999.27, tax: 18, discount: 12, lossUnit: 0, loss: 0, floor: 1019.26 }], total: 0 };
+    const o = order({ chatId: AGENT + '@cloud', portalCustomer: { name: 'Lakshmi Motor Co Ct', buyerId: 309, phone: '9971424058' } });
+    require('../src/core/salesOrder').isSalesPerson = (p) => String(p || '').slice(-10) === AGENT.slice(-10);
+    await cb.requestOrderApproval(o, { loss: FULL });
+    const m = toApp[0].text;
+    check('he sees MRP, discount, sale with and without GST, purchase cost, margin, minimum allowed', /MRP ₹1,347/.test(m) && /discount 12%/.test(m) && /₹1,185.36 incl\. GST/.test(m) && /₹1,004.54 ex-GST/.test(m) && /Purchase cost ₹999.27/.test(m) && /margin 0.53%/.test(m) && /Minimum allowed ₹1,019.26/.test(m) && /Bijwasan/.test(m), m);
+    check('the shortfall is said truly, not "total loss ₹0"', /below the minimum margin by \*₹441.6\*/.test(m) && !/total loss \*₹0\*/.test(m), m);
+    check("the agent's number is not shown as the customer's", /Customer: Lakshmi Motor Co Ct \(\+9971424058\)/.test(m) && /Placed by:/.test(m) && !new RegExp(AGENT.slice(-10)).test(m.split('Placed by')[0]), m);
+    check('his OK says what it really does: approved on the portal with his login, the order placed', /approves it there with your login/.test(m) && /places the order/.test(m), m);
+    check('the FYI copy has no "Reply OK" and says it is for information', copies.length && !/Reply \*OK/.test(copies[0]) && /Sirf jaankari/.test(copies[0]), copies[0]);
+    // After his OK: no second "Reply OK" notice from the portal step.
+    const realSubmit = lossPortal.submit;
+    delete require.cache[require.resolve('../src/core/lossPortal')];
+    const lp = require('../src/core/lossPortal');
+    o.lossApprovedBy = 'Prateek Sir';
+    o.lossPortal = { requestNumber: 'REQ-77' };
+    out.length = 0;
+    copies.length = 0;
+    const said = [];
+    const agentTold = [];
+    const fakeBot = { transport: { sendText: async (to, text) => (said.push({ to, text }), 'id') }, tellAgentLossRequest: (x) => agentTold.push(x.id), askRestOnEta: () => {} };
+    portal.requestLossApproval = async () => ({ request_id: 'REQ-77' });
+    await lp.submit(fakeBot, o, { loss: FULL }).catch((e) => said.push({ err: e.message }));
+    check('after his OK: no second "Reply OK" to him, no FYI copy of it', !said.some((x) => x.err) && agentTold.includes(o.id) && !said.some((x) => x.text && /Reply \*OK/.test(x.text)) && !copies.some((x) => /Reply \*OK/.test(x)), { said, copies });
+    lossPortal.submit = realSubmit;
+    // The agent hears it is approved, not "approve hote hi".
+    const agentOut = [];
+    const t2 = cb.transport;
+    cb.transport = { ...t2, sendToChat: async (to, text) => (agentOut.push(text), 'id') };
+    cb.afterReply = async (c, fn) => fn();
+    o.lossNoticeAt = Date.now();
+    o.lossReqToldAgent = null;
+    cb.tellAgentLossRequest(o);
+    await new Promise((r) => setTimeout(r, 20));
+    check('the agent hears it is approved and the order number follows', agentOut.length === 1 && /approve kar diya|approved the loss billing/i.test(agentOut[0]) && /REQ-77/.test(agentOut[0]) && !/777|999\.27|cost/i.test(agentOut[0]), agentOut);
+    cb.transport = t2;
+    fyi.copy = realCopy;
+    portal.hasApprover = realHas;
+  }
+
   console.log(`\n${failures ? '❌ ' + failures + ' FAILED' : '✅ all passed'} (${passes} passed)`);
   process.exit(failures ? 1 : 0);
 }

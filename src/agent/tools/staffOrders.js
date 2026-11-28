@@ -144,6 +144,9 @@ const findCustomer = tool(
       try {
         rows = (await customerMatch.find(name, { phone: from })).top || [];
       } catch (e) {
+        // Logged (founder, 28 Nov; live: Shubham Singh Rajput's "Tirupati motor" failed 5 times on a missing ai.model,
+        // and nothing in the log said so).
+        store.log('staff-tools', `${chatId}: find_customer ${name} FAILED: ${String((e && e.message) || e).slice(0, 120)}`);
         return JSON.stringify({ error: 'the customer list could not be read just now — try again in a minute' });
       }
     } else return JSON.stringify({ error: 'give a phone number, a GST number or a name' });

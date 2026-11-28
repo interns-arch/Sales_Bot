@@ -1076,7 +1076,14 @@ Order place karun?`);
         const lastTurn = conversation.turns(m.chatId).slice(-1)[0];
         const justAfterBot = Boolean(lastTurn && lastTurn.role === 'us' && Date.now() - (lastTurn.at || 0) < 10 * 60 * 1000);
         // Read as for a person. If nobody takes it up, the bot looks again after the quiet time (core/convo/live, `waiting`).
-        if (!m._resumed && (!m.hasMedia || (isVoiceNote && m._transcript)) && !(await gc.customerForBot(words, lastBot && lastBot.text, recent, { justAfterBot }))) {
+        // A GREETING ALONE IS THE BOT'S (founder, 28 Nov: "check chawala motor group by bot response on that group";
+        // live, Chawla Motors X Cartrends, a day-old group: the customer's "Hi" was read as for a person, closed half an
+        // hour later as "not waiting on us", and answered by hand two hours on). Unless our team wrote here in the last
+        // hour (core/teamActive): then the hello is to them.
+        const teamHere = require('../core/teamActive').active(m.chatId) || conversation.turns(m.chatId).some((x) => x.role === 'admin' && Date.now() - (x.at || 0) < require('../core/teamActive').activeMs());
+        const greeting = !m.hasMedia && agent.isGreetingOnly(words) && !teamHere;
+        if (greeting) store.log(this.key, `${m.chatId}: ${m.from} greeted the group, nobody from us here in the last hour — the bot answers`);
+        if (!greeting && !m._resumed && (!m.hasMedia || (isVoiceNote && m._transcript)) && !(await gc.customerForBot(words, lastBot && lastBot.text, recent, { justAfterBot }))) {
           await require('../core/convo/live').holdForLater(m, words);
           return quiet(`${m.from} talking to a person in the group, not to the bot`, 'customer');
         }

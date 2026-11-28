@@ -321,7 +321,34 @@ function match(name) {
   const all = Object.keys(idx.brands);
   const exact = all.filter((b) => b === want);
   const starts = all.filter((b) => b !== want && b.startsWith(want + ' '));
-  return [...exact, ...starts];
+  if (exact.length || starts.length) return [...exact, ...starts];
+  return close(want, all);
+}
+
+// A CLOSE SPELLING FINDS ITS BRAND (founder, 28 Nov: "why bot unable to give cartrend brand stock ?" — the agent asked
+// for "CARTREND" twice and was told there is no list; CARTRENDS was there). Letters only; one brand within a letter or
+// two (or one name the start of the other), and only when it is the one brand that close — two as close: none.
+function close(want, all) {
+  const flat = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const w = flat(want);
+  if (w.length < 4) return [];
+  const dist = (a, b) => {
+    const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+    for (let j = 1; j <= b.length; j++) d[0][j] = j;
+    for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    return d[a.length][b.length];
+  };
+  const room = w.length >= 6 ? 2 : 1;
+  const scored = all
+    .map((b) => {
+      const f = flat(b);
+      const n = f.startsWith(w) || w.startsWith(f) ? Math.abs(f.length - w.length) : dist(w, f);
+      return { b, n, ok: n <= room && f.length >= 4 };
+    })
+    .filter((x) => x.ok)
+    .sort((x, y) => x.n - y.n);
+  if (!scored.length || (scored[1] && scored[1].n === scored[0].n)) return [];
+  return [scored[0].b];
 }
 
 // The PDF of one brand: { buffer, filename, caption, parts } | null.

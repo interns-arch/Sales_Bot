@@ -16,8 +16,10 @@ const sendStockList = tool(
     if (!bot || !bot.transport || typeof bot.transport.sendDocument !== 'function' || !chatId) return JSON.stringify({ sent: false, why: 'it cannot be sent from here' });
     const all = lists.brands();
     if (!all.length) return JSON.stringify({ sent: false, say: 'Stock list abhi taiyaar nahi hai — thodi der baad dobara poochiye.' });
-    // EVERY BRAND: one Excel file, never a PDF per brand.
-    if (everything || /^(all|every|everything|sab|sabhi|complete|full|pura|poora)$/i.test(String(brand || '').trim())) {
+    // EVERY BRAND: one Excel file, never a PDF per brand. A brand named with it that has its own list wins (founder,
+    // 28 Nov; live: "cartrend stock" was sent as all: true + brand "CARTREND", and got the complete file).
+    const allWord = /^(all|every|everything|sab|sabhi|complete|full|pura|poora)$/i.test(String(brand || '').trim());
+    if (allWord || (everything && !(String(brand || '').trim() && lists.match(brand).length))) {
       const f = lists.fullExcel();
       if (!f) return JSON.stringify({ sent: false, say: 'Stock list abhi taiyaar nahi hai — thodi der baad dobara poochiye.' });
       try {
@@ -35,6 +37,7 @@ const sendStockList = tool(
     if (recent.length >= 6) return JSON.stringify({ sent: false, tooMany: true, nextStep: 'Six brand lists already went to this chat in the last few minutes. Do not send more one by one: call send_stock_list with all: true to send the complete list (every brand) as one Excel file, or ask which brands they still need.' });
     const hits = lists.match(brand);
     if (!hits.length) {
+      store.log('stock-lists', `${chatId}: stock list asked for "${brand}" — no brand that close`);
       return JSON.stringify({
         sent: false,
         brandsThereAre: all.map((b) => b.brand),

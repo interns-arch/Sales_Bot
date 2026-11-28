@@ -514,6 +514,24 @@ const takeList = tool(
   },
 );
 
+// THE PARTS OF A BILL PDF SENT EARLIER, ONLY WHEN ASKED (founder, 28 Nov; core/billPdf).
+const partsFromPdf = tool(
+  async (_input, config) => {
+    const c = cfgOf(config);
+    const h = c.chatId ? require('../../core/billPdf').get(c.chatId) : null;
+    if (!h) return JSON.stringify({ started: false, why: 'no bill PDF with parts has been sent in this chat lately', note: 'Say you cannot see the parts of that PDF and ask them to send it again or type the part numbers. NEVER write part numbers yourself.' });
+    store.log('staff-tools', `${c.chatId}: parts_from_pdf — ${h.lines.length} line(s) of "${h.fileName || 'the PDF'}"`);
+    const items = h.lines.map((l) => ({ text: l.item, qty: l.qty }));
+    return takeList.invoke({ items }, require('../../core/billPdf').configWithPdf(config, h));
+  },
+  {
+    name: 'parts_from_pdf',
+    description:
+      'The parts of the bill / invoice / SO PDF sent in this chat earlier, which were NOT checked when it came. Call it only when they ask about that PDF parts ("is pdf ke parts check karo", "inka stock", "ye sab order karna hai", "saare part batao"). It runs every line of the PDF as a list, exactly like take_list. Never type the PDF part numbers yourself.',
+    schema: z.object({}),
+  },
+);
+
 const finishList = listJob.finish;
 
 // THE DRAFT SO OF AN ORDER PUNCHED HERE (founder, 13 Oct: "draft give by
@@ -1529,7 +1547,7 @@ const customerGroupTool = tool(
   },
 );
 
-const TOOLS = [customerGroupTool, oneByOne,findCustomer, useCustomer, takeList, partDetails, rightNumber, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, sendDraftSo, useSimilar, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, discountSetupTool, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
+const TOOLS = [customerGroupTool, oneByOne,findCustomer, useCustomer, takeList, partsFromPdf, partDetails, rightNumber, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, sendDraftSo, useSimilar, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, discountSetupTool, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
 
 // request_discount stays for its checks (scripts/smoke); agents get discount_setup.
 module.exports = { _incompleteNumbers: incompleteNumbers, customerFirst, TOOLS, listFirst, heldAskedFor: (chatId, id) => { const h = heldAsked.get(chatId); return Boolean(h && h.id === id); }, _retired: [requestDiscount], findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };

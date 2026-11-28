@@ -30,6 +30,15 @@ const voiceNote = require('../core/voiceNote');
 // go through the long-list run (core/listJob) — every part checked in the
 // background, the ones it cannot confirm put to the agent, and ONE complete
 // list (with an Excel copy) once all are settled. -> true when it took it.
+// A bill / invoice PDF with parts on it: its lines are kept for parts_from_pdf, never searched now. -> count | 0
+function keepBill(m, lines) {
+  const bill = lines && lines.billLines;
+  if (!bill || !bill.length || !m || !m.chatId) return 0;
+  require('../core/billPdf').remember(m.chatId, { fileName: m.fileName || null, lines: bill, kind: lines.kind });
+  store.log('doc', `${m.chatId}: bill PDF "${m.fileName || 'file'}" — ${bill.length} part line(s) kept, not searched until asked`);
+  return bill.length;
+}
+
 async function staffList(bot, m, lines, reply, t, from) {
   const salesOrder = require('../core/salesOrder');
   if (m.isGroup || !salesOrder.isSalesPerson(m.from) || !lines || lines.length < 3) return false;
@@ -106,7 +115,8 @@ async function readForAgent(bot, m) {
       }
       documents.cleanupRendered(doc.images);
     }
-    return { text: caption, attachment: { kind: 'document', fileName: m.fileName || null, lines, note: doc ? null : 'the PDF could not be opened' } };
+    const billParts = keepBill(m, lines);
+    return { text: caption, attachment: { kind: 'document', fileName: m.fileName || null, lines, billParts, note: doc ? null : 'the PDF could not be opened' } };
   }
 
   if (sheet.isSheet(m.mediaMime, m.fileName)) {
@@ -266,6 +276,7 @@ async function handleMedia(bot, m, reply, t) {
       }
       documents.cleanupRendered(doc.images);
     }
+    const billParts = keepBill(m, lines);
     if (lines.length) {
       store.log(bot.key, `pdf "${m.fileName || 'file'}": ${lines.length} line(s) via ${doc.how}`);
       if (await require('../core/salesOrder').analyseLines(bot, m, lines, (m.body || '').trim(), reply, t)) return true;
@@ -301,6 +312,14 @@ async function handleMedia(bot, m, reply, t) {
     }
     if (fromStaff) {
       store.log(bot.key, `pdf "${m.fileName || 'file'}" from staff ${m.from}: no order in it — asked them, nobody else`);
+      if (billParts) {
+        return reply(
+          t(
+            `I got ${m.fileName || 'the PDF'} — it is a bill with ${billParts} part line(s), so I have not checked them. Say "check these parts" if you want their stock and price.`,
+            `${m.fileName || 'PDF'} mil gaya — ye bill hai, isme ${billParts} parts hain, maine check nahi kiye. Inka stock / rate dekhna ho to bol dijiye "ye parts check karo".`,
+          ),
+        );
+      }
       return reply(
         t(
           `I got ${m.fileName || 'the PDF'}, but there is no new order in it — it looks like one of our own SOs or bills. What should I do with it? (e.g. send it to a customer, or the part numbers to order)`,

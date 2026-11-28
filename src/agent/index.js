@@ -75,6 +75,7 @@ const TOOLS = [
   escalation.askAPerson,
   workflows.resolveOrderList,
   workflows.takeList,
+  workflows.partsFromPdf,
   workflows.accountForm,
   workflows.lookupVehicle,
   workflows.myAccount,

@@ -1708,7 +1708,24 @@ function mockAnalyze(lines) {
 
 // ------------------------------------------------------------------- public
 
+// A WAREHOUSE STOCK FILE named in the warehouse's stock mail (core/stockLists; founder, 28 Nov): the row's
+// "Integration API" link, read with the admin login and the Cloudflare service token. Only that one path on the
+// portal's own host is read — never a link to anywhere else. -> the file's text
+async function stockFile(url) {
+  const u = new URL(String(url || ''));
+  let home = null;
+  try { home = new URL(dp.baseUrl).origin; } catch (_) { /* no portal set: nothing is read */ }
+  if (!home || u.origin !== home || !u.pathname.startsWith('/api/v1/stock/warehouse-stocks/download/')) throw new Error('not a portal stock file link');
+  await ensureToken('admin');
+  const res = await fetch(u.href, { headers: { Authorization: 'Bearer ' + sessions.admin.token, ...cfHeaders() }, signal: AbortSignal.timeout(Math.max(dp.timeoutMs, 120000)) });
+  if (!res.ok) throw new Error('stock file: HTTP ' + res.status);
+  const text = await res.text();
+  if (/^\s*</.test(text)) throw new Error('stock file: a page, not the file');
+  return text;
+}
+
 module.exports = {
+  stockFile,
   enabled,
   get isMock() {
     return isMock();

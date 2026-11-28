@@ -5,6 +5,8 @@
 //
 //   1. From 10:30 every day (see due), every 5 minutes until that day's report is in, the IT-support Gmail (integrations/mailbox, read-only) is searched for the newest
 //      "Cartrends Warehouse-wise Stock Report" from the warehouse (STOCK_MAIL_QUERY).
+//      Its table's row for BIJWASAN WAREHOUSE / Local DB (STOCK_WAREHOUSE, STOCK_SOURCE) names the file, which is
+//      downloaded from the portal's stock API with the bot's admin login (dealerPortal.stockFile).
 //   2. Its CSV (part_no, part_name, quantity, mrp, brand, warehouse_name) is read and one PDF is made per brand:
 //      part no., name, qty, MRP — DATA_DIR/stock-lists/<brand>.pdf, the newest mail replacing the last.
 //   3. send_stock_list (customer and staff agents) sends the brand's PDF to the chat that asked.
@@ -13,7 +15,28 @@ const fs = require('fs');
 const path = require('path');
 const store = require('../store');
 
-const QUERY = () => (process.env.STOCK_MAIL_QUERY || 'from:akwtourer@gmail.com subject:("Warehouse-wise Stock Report") has:attachment newer_than:7d').trim();
+// THE ROW TO READ (founder, 28 Nov: "bot use bijwasan warehouse, for source local DB and download stocklist of that
+// row"): the mail's table has one row per warehouse and source, each with an "Integration API" download link.
+const WAREHOUSE = () => (process.env.STOCK_WAREHOUSE || 'BIJWASAN WAREHOUSE').trim().toUpperCase();
+const SOURCE = () => (process.env.STOCK_SOURCE || 'Local DB').trim().toUpperCase();
+// The mail's HTML table -> [{ warehouse, source, links: [href…] }].
+function tableRows(html) {
+  const cell = (s) => String(s || '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+  return [...String(html || '').matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)]
+    .map((r) => {
+      const cells = [...r[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)].map((c) => c[1]);
+      if (cells.length < 2) return null;
+      return { warehouse: cell(cells[0]), source: cell(cells[1]), links: [...r[1].matchAll(/href="([^"]+)"/gi)].map((x) => x[1].replace(/&amp;/g, '&')) };
+    })
+    .filter(Boolean);
+}
+// The download link of our row: the one on the portal's stock API.
+function rowLink(html) {
+  const row = tableRows(html).find((r) => r.warehouse.toUpperCase() === WAREHOUSE() && r.source.toUpperCase() === SOURCE());
+  return row ? row.links.find((l) => /\/api\/v1\/stock\/warehouse-stocks\/download\//.test(l)) || null : null;
+}
+
+const QUERY = () => (process.env.STOCK_MAIL_QUERY || 'from:akwtourer@gmail.com subject:("Warehouse-wise Stock Report") newer_than:7d').trim();
 const dir = () => path.join(process.env.DATA_DIR || path.join(__dirname, '..', '..', 'data'), 'stock-lists');
 const indexFile = () => path.join(dir(), 'index.json');
 const safe = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'OTHER';
@@ -128,9 +151,16 @@ async function check() {
     for (const c of p.parts || []) walk(c);
   };
   walk(msg.payload);
-  if (!parts.length) return { skipped: 'no CSV in the mail' };
   const decode = (d) => Buffer.from(String(d || '').replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
   const texts = [];
+  // Our row's file, from the portal: what the founder wants. A CSV attached to the mail only when the mail has no row.
+  const link = rowLink(mb.bodyOf(msg.payload));
+  if (link) {
+    texts.push(await require('../integrations/dealerPortal').stockFile(link));
+    const r = await build(texts, { mailId: ref.id, subject });
+    return { built: true, ...r, subject, from: 'row ' + WAREHOUSE() + ' / ' + SOURCE() };
+  }
+  if (!parts.length) return { skipped: `no ${WAREHOUSE()} / ${SOURCE()} row and no CSV in the mail` };
   for (const p of parts) {
     const data = p.body.data || (await mb.api(`/messages/${ref.id}/attachments/${p.body.attachmentId}`)).data;
     texts.push(decode(data));
@@ -207,4 +237,4 @@ function pdfOf(brand) {
   return { buffer: fs.readFileSync(file), filename: title + '.pdf', caption: `📦 ${brand} stock list — ${where ? where + ', ' : ''}${dmy(idx.date)} (${b.parts} parts)`, parts: b.parts, date: idx.date };
 }
 
-module.exports = { due, _resetTry: () => { lastTry = 0; }, start, check, build, brands, match, pdfOf, parseCsv, QUERY };
+module.exports = { tableRows, rowLink, due, _resetTry: () => { lastTry = 0; }, start, check, build, brands, match, pdfOf, parseCsv, QUERY };

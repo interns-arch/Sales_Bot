@@ -22,6 +22,10 @@ const SAMPLE = [
 const csv = process.env.STOCK_CSV ? fs.readFileSync(process.env.STOCK_CSV, 'utf8') : SAMPLE;
 const b64 = (s) => Buffer.from(s).toString('base64').replace(/\+/g, '-').replace(/\//g, '_');
 const calls = [];
+const API = 'https://vagmine.vagminetech.com/api/v1/stock/warehouse-stocks/download/';
+const row = (w, s, file) => `<tr><td>${w}</td><td>${s}</td><td><a href="https://cartrend.vagminetech.com/secure-stock-download?file=${file}&amp;x=1">Open secure download</a></td><td><a href="${API}${file}">Authenticated API URL</a></td></tr>`;
+const HTML = '<table><tr><th>Warehouse</th><th>Source</th><th>Browser report</th><th>Integration API</th></tr>' + row('GURUGRAM WAREHOUSE', 'Local DB', 'GURUGRAM.csv') + row('BIJWASAN WAREHOUSE', 'Odoo', 'BIJWASAN_Odoo.csv') + row('BIJWASAN WAREHOUSE', 'Local DB', 'BIJWASAN_WAREHOUSE_Local_Stock_2026-11-28.csv') + '</table>';
+const asked = [];
 let MAIL = 'mail1', SUBJ = 'Cartrends Warehouse-wise Stock Report - 2026-11-28';
 global.fetch = async (url) => {
   url = String(url);
@@ -29,9 +33,12 @@ global.fetch = async (url) => {
   if (/oauth2/.test(url)) return { ok: true, json: async () => ({ access_token: 'a', expires_in: 3600 }) };
   if (/\/messages\?/.test(url)) return { ok: true, json: async () => ({ messages: [{ id: MAIL }] }) };
   if (/\/attachments\//.test(url)) return { ok: true, json: async () => ({ data: b64(csv) }) };
-  if (/\/messages\/mail\d/.test(url)) return { ok: true, json: async () => ({ payload: { headers: [{ name: 'Subject', value: SUBJ }], parts: [{ mimeType: 'text/plain', body: { data: b64('report') } }, { filename: 'BIJWASAN_WAREHOUSE_Local_Stock_2026-11-28.csv', body: { attachmentId: 'att1' } }] } }) };
+  if (/\/messages\/mail\d/.test(url)) return { ok: true, json: async () => ({ payload: { headers: [{ name: 'Subject', value: SUBJ }], parts: [{ mimeType: 'text/html', body: { data: b64(HTML) } }, { filename: 'MOTORRIFIC_CARTRNDS_Stock_2026-11-28.xlsx', body: { attachmentId: 'att9' } }] } }) };
   return { ok: false, status: 404, text: async () => 'no' };
 };
+const dpm = require('../src/integrations/dealerPortal');
+const realStockFile = dpm.stockFile;
+dpm.stockFile = async (url) => { asked.push(url); return csv; };
 const lists = require('../src/core/stockLists');
 const { sendStockList } = require('../src/agent/tools/stockList');
 (async () => {
@@ -41,6 +48,11 @@ const { sendStockList } = require('../src/agent/tools/stockList');
   const r = await lists.check();
   check('the mail is found, its CSV read, PDFs made', r.built && r.brands >= 2, r);
   console.log('       built', r.brands, 'brands from', r.rows, 'parts in', Date.now() - t0, 'ms');
+  check('the Bijwasan / Local DB row API file was downloaded, no other', asked.length === 1 && asked[0] === API + 'BIJWASAN_WAREHOUSE_Local_Stock_2026-11-28.csv', asked);
+  check('the table read: three rows', lists.tableRows(HTML).length === 3 && lists.tableRows(HTML)[1].source === 'Odoo');
+  let refused = null;
+  try { await realStockFile('https://evil.example.com/api/v1/stock/warehouse-stocks/download/x.csv'); } catch (e) { refused = e.message; }
+  check('a link to any other host is never read', /not a portal stock file link/.test(refused || ''), refused);
   check('the query names the warehouse sender', decodeURIComponent(calls.find((u) => /\/messages\?/.test(u))).includes('from:akwtourer@gmail.com'));
   check('the same mail again: nothing rebuilt', (await lists.check()).skipped === 'already made');
   if (!process.env.STOCK_CSV) check('a part with no stock is left out', lists.brands().find((b) => b.brand === 'FORD').parts === 1);

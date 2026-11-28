@@ -32,6 +32,7 @@ const reqs = {};
 let ignore = false; // true: answers OK and changes nothing
 let refuseReason = false; // true: a reject with reason fields gets 422
 let execError = null;
+let answer500 = false; // true: the portal does it, then answers HTTP 500 (live, ORD-2153)
 global.fetch = async (url, opts = {}) => {
   const u = String(url);
   const body = opts.body ? JSON.parse(opts.body) : null;
@@ -43,6 +44,7 @@ global.fetch = async (url, opts = {}) => {
   if (m) {
     if (m[2] === 'reject' && refuseReason && body && Object.keys(body).length) return json(422, { detail: 'extra fields not permitted' });
     if (!ignore) reqs[m[1]] = { status: m[2] === 'approve' ? 'APPROVED' : 'REJECTED', execution_error: m[2] === 'approve' ? execError : null };
+    if (answer500) return json(500, { detail: 'Internal Server Error', request_id: 'eff325fb5efe' });
     return json(200, { message: 'ok' });
   }
   if (/approval-requests\/\?limit/.test(u)) return json(200, Object.entries(reqs).map(([id, r]) => ({ request_id: id, status: r.status, execution_error: r.execution_error || null })));
@@ -133,6 +135,20 @@ const check = (name, cond, extra) => { console.log((cond ? '  PASS ' : '  FAIL '
   const rj8 = calls.filter((c) => /HHHHHH\/reject$/.test(c.url));
   check('reject refused with a reason (422): sent again with {}, and done', rj8.length === 2 && JSON.stringify(rj8[1].body) === '{}' && /reject kar diya/.test(said[said.length - 1]), JSON.stringify(rj8));
   refuseReason = false;
+
+  // The portal approves it and makes the order, then answers HTTP 500 (live, ORD-2153 / REQ-20261128-983FEC).
+  answer500 = true;
+  const o9 = mk('ORD-9009', 'REQ-20261128-983FEC');
+  await bot.decideOrder({ from: PRATEEK, chatId: PRATEEK + '@cloud' }, { yes: true, requestId: 'ORD-9009' }, reply, t);
+  check('an error reply but the portal shows APPROVED: he is told it is approved, not "nahi ho paya"', /approve kar diya/.test(said[said.length - 1]) && !/nahi ho paya/.test(said[said.length - 1]) && o9.lossPortal.decidedAt, said[said.length - 1]);
+  // An error reply and nothing changed: still told to do it there.
+  ignore = true;
+  const o10 = mk('ORD-9010', 'REQ-20261128-JJJJJJ');
+  reqs['REQ-20261128-JJJJJJ'] = { status: 'PENDING' };
+  await bot.decideOrder({ from: PRATEEK, chatId: PRATEEK + '@cloud' }, { yes: true, requestId: 'ORD-9010' }, reply, t);
+  check('an error reply and still PENDING: he is told to do it on the portal', /nahi ho paya/.test(said[said.length - 1]) && !o10.lossPortal.decidedAt, said[said.length - 1]);
+  ignore = false;
+  answer500 = false;
 
   // The notice to him names the WhatsApp way.
   const src = fs.readFileSync(path.join(__dirname, '../src/core/lossPortal.js'), 'utf8');

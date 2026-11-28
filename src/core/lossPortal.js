@@ -697,16 +697,31 @@ async function decide(bot, order, { yes, why = '', who = '' } = {}) {
     const msg = String((e && e.message) || e);
     store.log('loss', `${order.id}: ${req} not ${yes ? 'approved' : 'rejected'} on the portal for ${who || 'the approver'}: ${msg.slice(0, 200)}`);
     // Already decided there (by hand, or a second "OK"): the watch reads where it stands.
+    // AN ERROR REPLY IS NOT A NO (founder, 28 Nov: "check loss billing approval is it punch direct?"; live, ORD-2153,
+    // REQ-20261128-983FEC: approve answered HTTP 500, yet the portal had approved it and made order 4675 / SO 238795 —
+    // and Prateek Sir was told "approve nahi ho paya"). The request is read back: what the portal shows decides.
+    const want0 = yes ? 'APPROVED' : 'REJECTED';
+    const back = await portal.lossApprovalStatus(req, 'approver').catch(() => null);
+    if (back && back.status === want0) {
+      store.log('loss', `${order.id}: ${req} — the portal answered an error but shows ${back.status}: taken as done`);
+      return finish(bot, order, { yes, why, who, req, pc, st: back });
+    }
     if (/already processed/i.test(msg)) {
       poll(bot).catch(() => {});
       return { done: false, en: `${order.id} (${req}) is already decided on the Dealer Portal.`, hi: `${order.id} (${req}) Dealer Portal pe pehle hi decide ho chuka hai.` };
     }
+    poll(bot).catch(() => {});
     return { done: false, en: `${order.id} (${req}) could not be ${yes ? 'approved' : 'rejected'} on the Dealer Portal just now — please do it there.`, hi: `${order.id} (${req}) abhi Dealer Portal pe ${yes ? 'approve' : 'reject'} nahi ho paya — portal pe kar dijiye.` };
   }
   // ONLY WHAT THE PORTAL SHOWS (founder, 28 Nov: "fix everything for loss billing also" — a discount answered OK on the
   // portal yet stayed PENDING, and the bot said "live"): the request is read back before he is told it is done.
   const want = yes ? 'APPROVED' : 'REJECTED';
   const st = await portal.lossApprovalStatus(req, 'approver').catch(() => null);
+  return finish(bot, order, { yes, why, who, req, pc, st, want });
+}
+
+// What follows a decision the portal shows: recorded, the order read at once, and the approver told.
+async function finish(bot, order, { yes, why = '', who = '', req, pc, st, want = yes ? 'APPROVED' : 'REJECTED' }) {
   if (!st || (st.status !== want && st.status !== 'CANCELLED')) {
     store.log('loss', `${order.id}: ${req} ${yes ? 'approve' : 'reject'} sent for ${who || 'the approver'}, but the portal shows ${st ? st.status : 'nothing'} — not taken as done`);
     poll(bot).catch(() => {});

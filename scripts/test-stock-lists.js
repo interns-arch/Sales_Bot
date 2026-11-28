@@ -84,7 +84,14 @@ const { sendStockList } = require('../src/agent/tools/stockList');
   check('every PDF says it is for reference only', /reference only/.test(lists.NOTE));
   // When it looks: 10:30 IST, every 5 minutes until the day's report, then the next day.
   lists._resetTry();
-  check('the day report made: no look', (await lists.due(IST('2026-11-28T16:00:00'))) === 'have today');
+  check('the day report made: a light look for a corrected mail', (await lists.due(IST('2026-11-28T16:00:00'))) === 'rechecked');
+  check('...not again within 30 minutes', (await lists.due(IST('2026-11-28T16:20:00'))) === 'have today');
+  // A corrected mail the same day replaces the list.
+  const before = lists.summary().builtAt;
+  MAIL = 'mail1b';
+  await new Promise((r) => setTimeout(r, 5));
+  check('a newer mail of today replaces the list', (await lists.due(IST('2026-11-28T16:31:00'))) === 'rechecked' && lists.summary().builtAt !== before);
+  MAIL = 'mail1';
   check('next day before 10:29: no look, yesterday list still there', (await lists.due(IST('2026-11-29T09:00:00'))) === 'not yet' && lists.brands().length > 0);
   check('10:29: yesterday list deleted, no look yet', (await lists.due(IST('2026-11-29T10:29:00'))) === 'not yet' && !lists.brands().length && !lists.fullFile() && lists.summary().date === null);
   const t = JSON.parse(await sendStockList.invoke({ brand: 'Ford' }, cfg));
@@ -95,8 +102,45 @@ const { sendStockList } = require('../src/agent/tools/stockList');
   check('10:36: looks again (only yesterday mail there: not made)', (await lists.due(IST('2026-11-29T10:36:00'))) === 'checked' && !lists.brands().length);
   MAIL = 'mail2'; SUBJ = 'Cartrends Warehouse-wise Stock Report - 2026-11-29';
   check('10:41: the new mail is made', (await lists.due(IST('2026-11-29T10:41:00'))) === 'checked' && lists.pdfOf('MARUTI').date === '2026-11-29');
-  check('after that: no look until tomorrow', (await lists.due(IST('2026-11-29T10:47:00'))) === 'have today' && (await lists.due(IST('2026-11-29T23:00:00'))) === 'have today');
+  check('after that: only the 30-minute light look', (await lists.due(IST('2026-11-29T10:47:00'))) === 'have today' && (await lists.due(IST('2026-11-29T23:00:00'))) === 'rechecked');
   check('tomorrow 10:30 it starts again', (await lists.due(IST('2026-11-30T10:30:00'))) === 'checked');
+
+  // No list by 4 pm: the admins are told once, in plain words.
+  const told = [];
+  const abot = { transport: { sendText: async (to, text) => { told.push({ to, text }); return 'id'; } } };
+  require('../src/config').adminNumbers.splice(0, 99, '919811100009');
+  await lists.due(IST('2026-11-30T15:59:00'), abot);
+  check('before 4 pm: nobody told', told.length === 0);
+  await lists.due(IST('2026-11-30T16:01:00'), abot);
+  check('at 4 pm: the admins told why, in plain words', told.length === 1 && told[0].to === '919811100009' && /Aaj \(30\/11\/2026\) ka stock list abhi tak nahi bana — aaj ka warehouse stock mail abhi tak nahi aaya/.test(told[0].text) && !/HTTP|skipped|null|undefined/.test(told[0].text), told);
+  await lists.due(IST('2026-11-30T16:30:00'), abot);
+  check('told once a day only', told.length === 1);
+
+  // Everything at once: one Excel file; a flood of brands stops at six.
+  MAIL = 'mail3'; SUBJ = 'Cartrends Warehouse-wise Stock Report - 2026-11-30';
+  await lists.due(IST('2026-11-30T16:40:00'), abot);
+  const s0 = sent.length;
+  const all = JSON.parse(await sendStockList.invoke({ brand: 'all', all: true }, cfg));
+  check('"sab brands ka stock": one Excel with every brand', all.sent && all.complete && sent.length === s0 + 1 && /^Complete Stock List/.test(sent[sent.length - 1].name) && /\.xlsx$/.test(sent[sent.length - 1].name), { all, last: sent[sent.length - 1] });
+  const XL = require('xlsx');
+  const fx = lists.fullExcel();
+  const sheet = XL.utils.sheet_to_json(XL.read(fx.buffer, { type: 'buffer' }).Sheets.Stock, { header: 1 });
+  check('the complete sheet: note, header with Brand, every part in stock', /reference only/.test(sheet[1][0]) && sheet[3][0] === 'Brand' && sheet.length - 4 === fx.parts && fx.parts === lists.summary().rows, { parts: fx.parts, rows: lists.summary().rows });
+  const fcfg = { configurable: { bot, chatId: '919811100077@cloud' } };
+  const names = lists.brands().map((x) => x.brand);
+  let stopped = null;
+  for (let i = 0; i < 8; i++) {
+    const r = JSON.parse(await sendStockList.invoke({ brand: names[i % names.length] }, fcfg));
+    if (r.tooMany) { stopped = i; break; }
+  }
+  check('after six brand lists in 10 minutes: the complete file is offered instead', stopped === 6, stopped);
+
+  // The helper's stock ask: a request, never an answer.
+  const gate = (body, x = {}) => lists.askedForList({ body, ...x });
+  check('helper gate: his stock asks', gate('Mujhe hyundai ka stock bhej do excel mei') && gate('maruti ka stock list') && gate('sab brands ka stock bhejo'));
+  check('helper gate: his answers stay answers', !gate('16510M65L10 stock nahi hai') && !gate('haan stock hai 5 pcs') && !gate('#839 stock list bhejo') && !gate('maruti ka stock list', { contextId: 'q1' }));
+  const esc = require('../src/core/escalation');
+  check('the escalation reader lets his stock ask through', (await esc.handleReply({ from: '919999492550', chatId: '919999492550@cloud', isGroup: false, body: 'Mujhe hyundai ka stock bhej do excel mei' })) === false);
   if (process.env.STOCK_CSV) {
     fs.mkdirSync(path.join(__dirname, '..', 'reports', 'stock-preview'), { recursive: true });
     for (const x of ['MARUTI', 'FORD', 'GENERAL MOTORS']) { const p = lists.pdfOf(x); if (p) fs.writeFileSync(path.join(__dirname, '..', 'reports', 'stock-preview', p.filename), p.buffer); }

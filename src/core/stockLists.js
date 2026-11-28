@@ -199,25 +199,79 @@ const ist = (ms) => {
   return { day: `${p.year}-${p.month}-${p.day}`, min: (Number(p.hour) % 24) * 60 + Number(p.minute) };
 };
 let lastTry = 0;
-// -> 'have today' | 'not yet' | 'waited' | 'checked'
-async function due(now = Date.now()) {
+let lastWhy = null; // why the last look made nothing: for the 4 pm notice
+let alertedDay = null;
+// A CORRECTED MAIL THE SAME DAY (founder, 28 Nov): once today's list is made, a newer mail of today is still looked
+// for every 30 minutes, and replaces it.
+const RECHECK_MS = 30 * 60 * 1000;
+// NO LIST BY 4 PM (founder, 28 Nov): the admins are told once, in plain words, why.
+const ALERT_AT = () => {
+  const [h, m] = String(process.env.STOCK_ALERT_AT || '16:00').split(':').map((x) => parseInt(x, 10));
+  return (Number.isFinite(h) ? h : 16) * 60 + (Number.isFinite(m) ? m : 0);
+};
+const WHY_WORDS = (why) => {
+  const w = String(why || '');
+  if (/no stock mail|not today/.test(w)) return 'aaj ka warehouse stock mail abhi tak nahi aaya';
+  if (/row and no CSV/.test(w)) return `mail aaya, par usme ${WAREHOUSE().replace(/\b\w+/g, (x) => x[0] + x.slice(1).toLowerCase())} / ${(process.env.STOCK_SOURCE || 'Local DB').trim()} wali line nahi mili`;
+  if (/no mailbox/.test(w)) return 'bot ka email connection band hai';
+  if (/stock file|portal|HTTP|page, not the file/.test(w)) return 'mail aaya, par stock file portal se download nahi hui';
+  if (/no stock rows/.test(w)) return 'stock file khali aayi';
+  return 'stock mail padhte waqt dikkat aayi';
+};
+// -> 'have today' | 'rechecked' | 'not yet' | 'waited' | 'checked'
+async function due(now = Date.now(), bot = null) {
   const idx = readIndex();
   const t = ist(now);
-  if (idx && idx.date === t.day) return 'have today';
+  if (idx && idx.date === t.day) {
+    if (lastTry && now - lastTry < RECHECK_MS) return 'have today';
+    lastTry = now;
+    const r = await check(now).catch((e) => ({ skipped: String((e && e.message) || e) }));
+    if (r && r.built) store.log('stock-lists', `a newer stock mail today replaced the list: ${r.subject}`);
+    return 'rechecked';
+  }
   if (idx && t.min >= AT() - 1) wipe(`the ${idx.date} list, at ${String(Math.floor(t.min / 60)).padStart(2, '0')}:${String(t.min % 60).padStart(2, '0')}`);
   if (t.min < AT()) return 'not yet';
+  if (t.min >= ALERT_AT() && alertedDay !== t.day && bot) await alertAdmins(bot, t.day).catch((e) => store.log('stock-lists', 'notice not sent: ' + String((e && e.message) || e).slice(0, 100)));
   if (lastTry && now - lastTry < EVERY_MS) return 'waited';
   lastTry = now;
-  const r = await check(now);
-  if (r && r.built) store.log('stock-lists', `new stock mail: ${r.subject}`);
-  else store.log('stock-lists', `today's stock mail not in yet (${(r && r.skipped) || '?'}) — next look in 5 minutes`);
+  let r;
+  try {
+    r = await check(now);
+  } catch (e) {
+    r = { skipped: String((e && e.message) || e) };
+  }
+  if (r && r.built) {
+    lastWhy = null;
+    store.log('stock-lists', `new stock mail: ${r.subject}`);
+  } else {
+    lastWhy = (r && r.skipped) || '?';
+    store.log('stock-lists', `today's stock mail not in yet (${lastWhy.slice(0, 140)}) — next look in 5 minutes`);
+  }
   return 'checked';
 }
 
+async function alertAdmins(bot, day) {
+  alertedDay = day;
+  const config = require('../config');
+  const text = `⚠️ Aaj (${dmy(day)}) ka stock list abhi tak nahi bana — ${WHY_WORDS(lastWhy)}. Bot har 5 minute check kar raha hai; jaise hi milega, list ban jayegi.`;
+  let told = 0;
+  for (const n of config.adminNumbers || []) {
+    try {
+      await require('./escalation').ensureWindow(bot.transport, n, 'Bot alert — details follow');
+      await bot.transport.sendText(n, text);
+      told++;
+    } catch (e) {
+      store.log('stock-lists', `notice to ${n} failed: ` + String((e && e.message) || e).slice(0, 80));
+    }
+  }
+  store.log('stock-lists', `no stock list by ${String(Math.floor(ALERT_AT() / 60)).padStart(2, '0')}:${String(ALERT_AT() % 60).padStart(2, '0')} — ${told} admin(s) told (${String(lastWhy || '').slice(0, 80)})`);
+  return told;
+}
+
 let timer = null;
-function start() {
+function start(bot = null) {
   if (timer || String(process.env.STOCK_LISTS || '').toLowerCase() === 'off') return;
-  const run = () => due().catch((e) => store.log('stock-lists', 'mail check failed: ' + String((e && e.message) || e).slice(0, 140)));
+  const run = () => due(Date.now(), bot).catch((e) => store.log('stock-lists', 'mail check failed: ' + String((e && e.message) || e).slice(0, 140)));
   setTimeout(run, 60 * 1000).unref();
   timer = setInterval(run, 60 * 1000);
   if (timer.unref) timer.unref();
@@ -305,4 +359,35 @@ function excelOf(brand) {
   return { buffer: X.write(wb, { type: 'buffer', bookType: 'xlsx' }), filename: title + '.xlsx', caption: `📦 ${brand} stock list (Excel) — ${(b.warehouses || []).join(', ')}${b.warehouses && b.warehouses.length ? ', ' : ''}${dmy(idx.date)} (${rows.length} parts)`, parts: rows.length, date: idx.date };
 }
 
-module.exports = { excelOf, NOTE, summary, fullFile, wipe, tableRows, rowLink, due, _resetTry: () => { lastTry = 0; }, start, check, build, brands, match, pdfOf, parseCsv, QUERY };
+// EVERY BRAND AT ONCE (founder, 28 Nov: "sab brands ka stock" must not become 64 PDFs): today's complete file as one
+// Excel sheet, the note on top. -> { buffer, filename, caption, parts, date } | null
+function fullExcel() {
+  const idx = readIndex();
+  const f = fullFile();
+  if (!idx || !f) return null;
+  const rows = parseCsv(fs.readFileSync(f.path, 'utf8'))
+    .filter((r) => r.part_no && Number(r.quantity) > 0)
+    .sort((x, y) => String(x.brand).localeCompare(String(y.brand)) || String(x.part_no).localeCompare(String(y.part_no)));
+  const X = require('xlsx');
+  const where = [...new Set(Object.values(idx.brands).flatMap((b) => b.warehouses || []))].join(', ');
+  const aoa = [[`Complete Stock List  |  ${where}  |  ${dmy(idx.date)}  |  ${rows.length} parts`], [NOTE], [], ['Brand', 'Part No.', 'Part Name', 'Qty', 'MRP (Rs.)', 'Warehouse']];
+  for (const r of rows) aoa.push([String(r.brand || '').trim().toUpperCase(), r.part_no, require('./pdf').fullName(r.part_name, r.part_no) || r.part_name, Math.round(Number(r.quantity) || 0), Number(r.mrp) || 0, r.warehouse_name || '']);
+  const ws = X.utils.aoa_to_sheet(aoa);
+  ws['!cols'] = [{ wch: 20 }, { wch: 18 }, { wch: 70 }, { wch: 8 }, { wch: 12 }, { wch: 22 }];
+  ws['!autofilter'] = { ref: `A4:F${aoa.length}` };
+  const wb = X.utils.book_new();
+  X.utils.book_append_sheet(wb, ws, 'Stock');
+  return { buffer: X.write(wb, { type: 'buffer', bookType: 'xlsx' }), filename: `Complete Stock List ${dmy(idx.date)}`.replace(/[\\/:*?"<>|]+/g, ' ') + '.xlsx', caption: `📦 Complete stock list (Excel) — ${where ? where + ', ' : ''}${dmy(idx.date)} (${rows.length} parts, ${Object.keys(idx.brands).length} brands)`, parts: rows.length, date: idx.date };
+}
+
+// A STOCK LIST ASKED FOR BY THE HELPER (founder, 28 Nov; live, Prateek Sir's "Mujhe hyundai ka stock bhej do excel
+// mei" reached the code that reads his answers, which has no stock list, and got "abhi nahi bhej pa raha"). A gate
+// for WHO answers, as his "group bana do" has (agent/staff.takes, core/escalation.handleReply) — the agent then reads
+// what he wants. Not a swipe onto a question, not "#id …": those are answers.
+function askedForList(m) {
+  const said = String((m && m.body) || '');
+  if (!said.trim() || (m && m.contextId) || /^\s*#\d+/.test(said)) return false;
+  return /\bstock\s*-?\s*lists?\b|\bstocklists?\b/i.test(said) || /\bstock\b[^\n]{0,40}\b(bhej\w*|send|excel|xls|xlsx|pdf|sheet)\b|\b(bhej\w*|send)\b[^\n]{0,40}\bstock\b/i.test(said);
+}
+
+module.exports = { askedForList, fullExcel, alertAdmins, excelOf, NOTE, summary, fullFile, wipe, tableRows, rowLink, due, _resetTry: () => { lastTry = 0; alertedDay = null; lastWhy = null; }, start, check, build, brands, match, pdfOf, parseCsv, QUERY };

@@ -5,8 +5,10 @@ const { tool } = require('langchain');
 const { z } = require('zod');
 const store = require('../../store');
 
+const sentTo = new Map(); // chatId -> times a brand list went, for the flood check
+
 const sendStockList = tool(
-  async ({ brand, excel }, config) => {
+  async ({ brand, excel, all: everything }, config) => {
     const c = (config && config.configurable) || {};
     const bot = c.bot || null;
     const chatId = c.chatId || c.thread_id || (c.message && c.message.chatId) || null;
@@ -14,6 +16,23 @@ const sendStockList = tool(
     if (!bot || !bot.transport || typeof bot.transport.sendDocument !== 'function' || !chatId) return JSON.stringify({ sent: false, why: 'it cannot be sent from here' });
     const all = lists.brands();
     if (!all.length) return JSON.stringify({ sent: false, say: 'Stock list abhi taiyaar nahi hai — thodi der baad dobara poochiye.' });
+    // EVERY BRAND: one Excel file, never a PDF per brand.
+    if (everything || /^(all|every|everything|sab|sabhi|complete|full|pura|poora)$/i.test(String(brand || '').trim())) {
+      const f = lists.fullExcel();
+      if (!f) return JSON.stringify({ sent: false, say: 'Stock list abhi taiyaar nahi hai — thodi der baad dobara poochiye.' });
+      try {
+        await bot.transport.sendDocument(chatId, f.buffer, f.filename, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', f.caption);
+      } catch (e) {
+        store.log('stock-lists', `${chatId}: complete list not sent: ` + String((e && e.message) || e).slice(0, 100));
+        return JSON.stringify({ sent: false, say: 'Stock list abhi nahi bhej paya — thodi der baad dobara poochiye.' });
+      }
+      store.log('stock-lists', `${chatId}: complete stock list sent (Excel, ${f.parts} parts)`);
+      return JSON.stringify({ sent: true, complete: true, parts: f.parts, note: 'The complete stock list (every brand, one Excel file) is already in the chat with its caption. Say at most one short line. Do NOT also send brand lists. It is a copy of this morning\'s report — never evidence for one part\'s stock or price.' });
+    }
+    // NOT A FLOOD: more than 6 brand lists to one chat in 10 minutes -> the complete file instead.
+    const now = Date.now();
+    const recent = (sentTo.get(chatId) || []).filter((x) => now - x < 10 * 60 * 1000);
+    if (recent.length >= 6) return JSON.stringify({ sent: false, tooMany: true, nextStep: 'Six brand lists already went to this chat in the last few minutes. Do not send more one by one: call send_stock_list with all: true to send the complete list (every brand) as one Excel file, or ask which brands they still need.' });
     const hits = lists.match(brand);
     if (!hits.length) {
       return JSON.stringify({
@@ -29,6 +48,7 @@ const sendStockList = tool(
       try {
         await bot.transport.sendDocument(chatId, pdf.buffer, pdf.filename, excel ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'application/pdf', pdf.caption);
         sent.push({ brand: b, parts: pdf.parts });
+        sentTo.set(chatId, [...recent, Date.now()]);
       } catch (e) {
         store.log('stock-lists', `${chatId}: ${b} list not sent: ` + String((e && e.message) || e).slice(0, 100));
       }
@@ -43,6 +63,7 @@ const sendStockList = tool(
     schema: z.object({
       brand: z.string().describe('the brand they asked for, e.g. MARUTI, FORD, HONDA, GENERAL MOTORS'),
       excel: z.boolean().optional().describe('true when they asked for it in Excel (excel, xls, xlsx, sheet); else the PDF'),
+      all: z.boolean().optional().describe('true when they want EVERY brand / the complete or full stock list ("sab brands ka stock", "pura stock list", "complete stock") — one Excel file with everything; never call once per brand for that'),
     }),
   },
 );

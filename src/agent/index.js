@@ -86,6 +86,8 @@ const TOOLS = [
   ...require('./tools/learning').LEARN_TOOLS,
   // Over the credit limit and cannot pay: to Prateek Sir (core/creditException).
   ...require('./tools/creditException').TOOLS,
+  // A brand's stock list PDF from the warehouse mail (core/stockLists).
+  ...require('./tools/stockList').TOOLS,
 ];
 
 // EVERY TOOL, ONE LINE EACH, in the prompt (founder, 26 Sep: "agent should be

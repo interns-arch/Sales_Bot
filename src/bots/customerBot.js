@@ -599,6 +599,8 @@ class CustomerBot {
     }
     // A chat taken over for 24 hours goes back to the bot by itself (core/takeover).
     require('../core/takeover').start(this);
+    // Brand stock lists from the warehouse's stock mail (core/stockLists).
+    require('../core/stockLists').start();
     // Orders punched and then cancelled on the portal: marked, and the
     // customer (and the salesman) told (core/cancelWatch).
     require('../core/cancelWatch').start(this);

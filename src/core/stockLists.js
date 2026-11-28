@@ -1,0 +1,185 @@
+'use strict';
+// BRAND STOCK LISTS FROM THE WAREHOUSE MAIL (founder, 28 Nov: "i want bot check stock list from a email like i send in
+// reference download it and make multiple pdf accroding to each brand and when anyone say maruti ka stock list or ford
+// ka stocklist like that bot send that pdf of brand stcok list" — staff and customers both).
+//
+//   1. Every 30 minutes the IT-support Gmail (integrations/mailbox, read-only) is searched for the newest
+//      "Cartrends Warehouse-wise Stock Report" from the warehouse (STOCK_MAIL_QUERY).
+//   2. Its CSV (part_no, part_name, quantity, mrp, brand, warehouse_name) is read and one PDF is made per brand:
+//      part no., name, qty, MRP — DATA_DIR/stock-lists/<brand>.pdf, the newest mail replacing the last.
+//   3. send_stock_list (customer and staff agents) sends the brand's PDF to the chat that asked.
+// STOCK_LISTS=off stops the mail check; the PDFs already made are still sent.
+const fs = require('fs');
+const path = require('path');
+const store = require('../store');
+
+const QUERY = () => (process.env.STOCK_MAIL_QUERY || 'from:akwtourer@gmail.com subject:("Warehouse-wise Stock Report") has:attachment newer_than:7d').trim();
+const dir = () => path.join(process.env.DATA_DIR || path.join(__dirname, '..', '..', 'data'), 'stock-lists');
+const indexFile = () => path.join(dir(), 'index.json');
+const safe = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'OTHER';
+
+// RFC 4180: quoted fields may hold commas, quotes ("") and new lines.
+function parseCsv(text) {
+  const rows = [];
+  let row = [], field = '', q = false;
+  const s = String(text || '').replace(/^﻿/, '');
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (q) {
+      if (ch === '"') {
+        if (s[i + 1] === '"') { field += '"'; i++; } else q = false;
+      } else field += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === ',') { row.push(field); field = ''; }
+    else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && s[i + 1] === '\n') i++;
+      row.push(field); field = '';
+      if (row.some((x) => x !== '')) rows.push(row);
+      row = [];
+    } else field += ch;
+  }
+  row.push(field);
+  if (row.some((x) => x !== '')) rows.push(row);
+  if (!rows.length) return [];
+  const head = rows[0].map((h) => h.trim().toLowerCase());
+  return rows.slice(1).map((r) => Object.fromEntries(head.map((h, i) => [h, (r[i] || '').trim()])));
+}
+
+function readIndex() {
+  try {
+    return JSON.parse(fs.readFileSync(indexFile(), 'utf8'));
+  } catch (_) {
+    return null;
+  }
+}
+
+const dmy = (iso) => {
+  const [y, m, d] = String(iso || '').slice(0, 10).split('-');
+  return y && m && d ? `${d}/${m}/${y}` : String(iso || '');
+};
+
+async function brandPdf(brand, rows, { date, warehouses }) {
+  const PDFDocument = require('pdfkit');
+  const { table, heading, toBuffer, fullName } = require('./pdf');
+  const doc = new PDFDocument({ size: 'A4', margin: 28 });
+  heading(doc, `${brand} - Stock List`, `${warehouses.join(', ')}  |  ${dmy(date)}  |  ${rows.length} parts`);
+  const many = warehouses.length > 1;
+  const cols = [
+    { label: 'Part No.', width: 95 },
+    { label: 'Part Name', width: many ? 280 : 340 },
+    ...(many ? [{ label: 'Warehouse', width: 60 }] : []),
+    { label: 'Qty', width: 40, align: 'right' },
+    { label: 'MRP (Rs.)', width: 64, align: 'right' },
+  ];
+  const sorted = [...rows].sort((a, b) => String(a.part_no).localeCompare(String(b.part_no)));
+  table(doc, cols, sorted.map((r) => [r.part_no, fullName(r.part_name, r.part_no) || r.part_name, ...(many ? [String(r.warehouse_name || '').replace(/\s*WAREHOUSE\s*$/i, '')] : []), String(Math.round(Number(r.quantity) || 0)), (Number(r.mrp) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })]), { fontSize: 7.5 });
+  return toBuffer(doc);
+}
+
+// One mail's CSV text(s) -> the PDFs and the index. -> { brands, rows }
+async function build(csvTexts, { mailId = null, date = null, subject = null } = {}) {
+  const rows = [];
+  for (const t of csvTexts) for (const r of parseCsv(t)) if (r.part_no && r.brand && Number(r.quantity) > 0) rows.push(r);
+  if (!rows.length) throw new Error('no stock rows in the attachment');
+  const day = date || (String(subject || '').match(/\d{4}-\d{2}-\d{2}/) || [])[0] || new Date().toISOString().slice(0, 10);
+  const byBrand = new Map();
+  for (const r of rows) {
+    const b = r.brand.trim().toUpperCase();
+    if (!byBrand.has(b)) byBrand.set(b, []);
+    byBrand.get(b).push(r);
+  }
+  const tmp = dir() + '.new';
+  fs.rmSync(tmp, { recursive: true, force: true });
+  fs.mkdirSync(tmp, { recursive: true });
+  const brands = {};
+  for (const [b, list] of byBrand) {
+    const warehouses = [...new Set(list.map((r) => String(r.warehouse_name || '').trim()).filter(Boolean))].map((w) => w.replace(/\b\w+/g, (x) => x[0] + x.slice(1).toLowerCase()));
+    const file = safe(b) + '.pdf';
+    fs.writeFileSync(path.join(tmp, file), await brandPdf(b, list, { date: day, warehouses: warehouses.length ? warehouses : ['Warehouse'] }));
+    brands[b] = { file, parts: list.length, warehouses };
+  }
+  const index = { date: day, mailId, subject, builtAt: new Date().toISOString(), rows: rows.length, brands };
+  fs.writeFileSync(path.join(tmp, 'index.json'), JSON.stringify(index, null, 1));
+  // The new set replaces the old at once: a list asked for meanwhile is the old one, never half of the new.
+  const old = dir() + '.old';
+  fs.rmSync(old, { recursive: true, force: true });
+  if (fs.existsSync(dir())) fs.renameSync(dir(), old);
+  fs.renameSync(tmp, dir());
+  fs.rmSync(old, { recursive: true, force: true });
+  store.log('stock-lists', `${Object.keys(brands).length} brand stock lists made from ${rows.length} parts (${day}${mailId ? ', mail ' + mailId : ''})`);
+  return { brands: Object.keys(brands).length, rows: rows.length };
+}
+
+// THE NEWEST WAREHOUSE MAIL, once. -> { built } | { skipped }
+async function check() {
+  const mb = require('../integrations/mailbox');
+  if (!mb.enabled()) return { skipped: 'no mailbox' };
+  const list = await mb.api(`/messages?maxResults=5&q=${encodeURIComponent(QUERY())}`);
+  const ref = (list.messages || [])[0];
+  if (!ref) return { skipped: 'no stock mail' };
+  const idx = readIndex();
+  if (idx && idx.mailId === ref.id) return { skipped: 'already made' };
+  const msg = await mb.api(`/messages/${ref.id}?format=full`);
+  const subject = mb.header(msg, 'Subject');
+  const parts = [];
+  const walk = (p) => {
+    if (!p) return;
+    if (p.filename && /\.csv$/i.test(p.filename) && p.body && (p.body.attachmentId || p.body.data)) parts.push(p);
+    for (const c of p.parts || []) walk(c);
+  };
+  walk(msg.payload);
+  if (!parts.length) return { skipped: 'no CSV in the mail' };
+  const decode = (d) => Buffer.from(String(d || '').replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
+  const texts = [];
+  for (const p of parts) {
+    const data = p.body.data || (await mb.api(`/messages/${ref.id}/attachments/${p.body.attachmentId}`)).data;
+    texts.push(decode(data));
+  }
+  const r = await build(texts, { mailId: ref.id, subject });
+  return { built: true, ...r, subject };
+}
+
+let timer = null;
+function start() {
+  if (timer || String(process.env.STOCK_LISTS || '').toLowerCase() === 'off') return;
+  const run = () =>
+    check()
+      .then((r) => { if (r && r.built) store.log('stock-lists', `new stock mail: ${r.subject}`); })
+      .catch((e) => store.log('stock-lists', 'mail check failed: ' + String((e && e.message) || e).slice(0, 140)));
+  setTimeout(run, 2 * 60 * 1000).unref();
+  timer = setInterval(run, 30 * 60 * 1000);
+  if (timer.unref) timer.unref();
+}
+
+// The brands there are lists for: [{ brand, parts }].
+function brands() {
+  const idx = readIndex();
+  return idx ? Object.entries(idx.brands).map(([brand, b]) => ({ brand, parts: b.parts })) : [];
+}
+
+// Which lists a brand name asks for: the brand itself, and the brands that start with it ("MARUTI" -> MARUTI and MARUTI
+// ACCESSORIES). The model passes the brand as the list writes it; the tool says which brands there are when none fits.
+function match(name) {
+  const idx = readIndex();
+  if (!idx) return [];
+  const want = String(name || '').trim().toUpperCase().replace(/\s+/g, ' ');
+  if (!want) return [];
+  const all = Object.keys(idx.brands);
+  const exact = all.filter((b) => b === want);
+  const starts = all.filter((b) => b !== want && b.startsWith(want + ' '));
+  return [...exact, ...starts];
+}
+
+// The PDF of one brand: { buffer, filename, caption, parts } | null.
+function pdfOf(brand) {
+  const idx = readIndex();
+  const b = idx && idx.brands[brand];
+  if (!b) return null;
+  const file = path.join(dir(), b.file);
+  if (!fs.existsSync(file)) return null;
+  const where = (b.warehouses || []).join(', ');
+  const title = `${brand} Stock List ${dmy(idx.date)}`.replace(/[\\/:*?"<>|]+/g, ' ');
+  return { buffer: fs.readFileSync(file), filename: title + '.pdf', caption: `📦 ${brand} stock list — ${where ? where + ', ' : ''}${dmy(idx.date)} (${b.parts} parts)`, parts: b.parts, date: idx.date };
+}
+
+module.exports = { start, check, build, brands, match, pdfOf, parseCsv, QUERY };

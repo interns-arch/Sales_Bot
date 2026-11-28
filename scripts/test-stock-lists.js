@@ -73,6 +73,14 @@ const { sendStockList } = require('../src/agent/tools/stockList');
   const sm = lists.summary();
   check('the dashboard summary: date, parts, brands biggest first', sm.date === '2026-11-28' && sm.full && sm.brands.length >= 2 && sm.brands[0].parts >= sm.brands[sm.brands.length - 1].parts, sm);
   check('the tool says it is not evidence for one part', /never use it, or anything it says, for a part.s stock, availability or MRP/.test(sendStockList.description) && /never this list/.test(a.note));
+  const xl = JSON.parse(await sendStockList.invoke({ brand: 'Ford', excel: true }, cfg));
+  const last = sent[sent.length - 1];
+  check('asked in Excel: an .xlsx goes', xl.sent && /\.xlsx$/.test(last.name) && /\(Excel\)/.test(last.cap), { xl, last });
+  const X = require('xlsx');
+  const e = lists.excelOf('FORD');
+  const aoa = X.utils.sheet_to_json(X.read(e.buffer, { type: 'buffer' }).Sheets[X.read(e.buffer, { type: 'buffer' }).SheetNames[0]], { header: 1 });
+  check('the sheet: note on top, the header, the same parts as the PDF', /reference only/.test(aoa[1][0]) && aoa[3][0] === 'Part No.' && aoa.length - 4 === lists.pdfOf('FORD').parts && e.parts === lists.pdfOf('FORD').parts, aoa.slice(0, 6));
+  check('the summary says which mail it came from', lists.summary().subject && 'mailAt' in lists.summary());
   check('every PDF says it is for reference only', /reference only/.test(lists.NOTE));
   // When it looks: 10:30 IST, every 5 minutes until the day's report, then the next day.
   lists._resetTry();

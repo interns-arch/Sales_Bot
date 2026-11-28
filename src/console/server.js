@@ -346,11 +346,13 @@ function mountDashboard(app, bots = {}) {
     res.type('text/csv').sendFile(f.path);
   });
   app.get('/api/stock-lists/brand/:brand', guard, (req, res) => {
-    const pdf = stockLists().pdfOf(String(req.params.brand || '').toUpperCase());
+    const xl = String(req.query.format || '').toLowerCase() === 'xlsx';
+    const brand = String(req.params.brand || '').toUpperCase();
+    const pdf = xl ? stockLists().excelOf(brand) : stockLists().pdfOf(brand);
     if (!pdf) return res.status(404).json({ error: 'No stock list for that brand today.' });
     res.set('Content-Disposition', `attachment; filename="${pdf.filename.replace(/[^A-Za-z0-9._ -]+/g, '_')}"`);
     res.set('Cache-Control', 'no-store');
-    res.type('application/pdf').send(pdf.buffer);
+    res.type(xl ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'application/pdf').send(pdf.buffer);
   });
 
   // ---- CUSTOMER GROUPS (founder, 19 Nov): who joins a new customer's group, and people added to or removed from

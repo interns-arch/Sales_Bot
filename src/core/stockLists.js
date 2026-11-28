@@ -107,7 +107,7 @@ async function brandPdf(brand, rows, { date, warehouses }) {
 }
 
 // One mail's CSV text(s) -> the PDFs and the index. -> { brands, rows }
-async function build(csvTexts, { mailId = null, date = null, subject = null, fileName = null } = {}) {
+async function build(csvTexts, { mailId = null, date = null, subject = null, fileName = null, mailAt = null } = {}) {
   const rows = [];
   for (const t of csvTexts) for (const r of parseCsv(t)) if (r.part_no && r.brand && Number(r.quantity) > 0) rows.push(r);
   if (!rows.length) throw new Error('no stock rows in the attachment');
@@ -131,7 +131,7 @@ async function build(csvTexts, { mailId = null, date = null, subject = null, fil
   // THE COMPLETE FILE, as the portal gave it, for the dashboard's download (founder, 28 Nov).
   const full = csvTexts.map((t, i) => (i ? String(t).replace(/^\uFEFF/, '').split(/\r?\n/).slice(1).join('\r\n') : String(t))).join('\r\n');
   fs.writeFileSync(path.join(tmp, 'full.csv'), full);
-  const index = { date: day, mailId, subject, builtAt: new Date().toISOString(), rows: rows.length, full: { file: 'full.csv', name: fileName || `Stock_${day}.csv` }, brands };
+  const index = { date: day, mailId, subject, mailAt: mailAt ? new Date(mailAt).toISOString() : null, builtAt: new Date().toISOString(), rows: rows.length, full: { file: 'full.csv', name: fileName || `Stock_${day}.csv` }, brands };
   fs.writeFileSync(path.join(tmp, 'index.json'), JSON.stringify(index, null, 1));
   // The new set replaces the old at once: a list asked for meanwhile is the old one, never half of the new.
   const old = dir() + '.old';
@@ -170,7 +170,7 @@ async function check(now = Date.now()) {
   const link = rowLink(mb.bodyOf(msg.payload));
   if (link) {
     texts.push(await require('../integrations/dealerPortal').stockFile(link));
-    const r = await build(texts, { mailId: ref.id, subject, fileName: decodeURIComponent(link.split('?')[0].split('/').pop() || '') || null });
+    const r = await build(texts, { mailId: ref.id, subject, mailAt: mb.header(msg, 'Date') || null, fileName: decodeURIComponent(link.split('?')[0].split('/').pop() || '') || null });
     return { built: true, ...r, subject, from: 'row ' + WAREHOUSE() + ' / ' + SOURCE() };
   }
   if (!parts.length) return { skipped: `no ${WAREHOUSE()} / ${SOURCE()} row and no CSV in the mail` };
@@ -178,7 +178,7 @@ async function check(now = Date.now()) {
     const data = p.body.data || (await mb.api(`/messages/${ref.id}/attachments/${p.body.attachmentId}`)).data;
     texts.push(decode(data));
   }
-  const r = await build(texts, { mailId: ref.id, subject, fileName: parts[0].filename || null });
+  const r = await build(texts, { mailId: ref.id, subject, mailAt: mb.header(msg, 'Date') || null, fileName: parts[0].filename || null });
   return { built: true, ...r, subject };
 }
 
@@ -240,6 +240,8 @@ function summary() {
     warehouse: WAREHOUSE(),
     source: (process.env.STOCK_SOURCE || 'Local DB').trim(),
     full: idx.full && fs.existsSync(path.join(dir(), idx.full.file)) ? { name: idx.full.name } : null,
+    // Where the lists came from (founder, 28 Nov: "why it does not show from which file it make brand wise list").
+    mailAt: idx.mailAt || null,
     brands: Object.entries(idx.brands).map(([brand, b]) => ({ brand, parts: b.parts })).sort((a, b) => b.parts - a.parts || a.brand.localeCompare(b.brand)),
   };
 }
@@ -280,4 +282,27 @@ function pdfOf(brand) {
   return { buffer: fs.readFileSync(file), filename: title + '.pdf', caption: `📦 ${brand} stock list — ${where ? where + ', ' : ''}${dmy(idx.date)} (${b.parts} parts)`, parts: b.parts, date: idx.date };
 }
 
-module.exports = { NOTE, summary, fullFile, wipe, tableRows, rowLink, due, _resetTry: () => { lastTry = 0; }, start, check, build, brands, match, pdfOf, parseCsv, QUERY };
+// THE SAME LIST AS EXCEL, when they ask for it (founder, 28 Nov; live, Prateek Sir: "Mujhe hyundai ka stock bhej do
+// excel mei" got "abhi direct yahan nahi bhej pa raha" — there was only the PDF). Made from today's complete file, the
+// same rows the PDF has, with the reference-only note on top. -> { buffer, filename, caption, parts, date } | null
+function excelOf(brand) {
+  const idx = readIndex();
+  const b = idx && idx.brands[brand];
+  const f = fullFile();
+  if (!b || !f) return null;
+  const rows = parseCsv(fs.readFileSync(f.path, 'utf8'))
+    .filter((r) => String(r.brand || '').trim().toUpperCase() === brand && Number(r.quantity) > 0)
+    .sort((x, y) => String(x.part_no).localeCompare(String(y.part_no)));
+  const X = require('xlsx');
+  const aoa = [[`${brand} - Stock List  |  ${(b.warehouses || []).join(', ')}  |  ${dmy(idx.date)}  |  ${rows.length} parts`], [NOTE], [], ['Part No.', 'Part Name', 'Qty', 'MRP (Rs.)', 'Warehouse']];
+  for (const r of rows) aoa.push([r.part_no, require('./pdf').fullName(r.part_name, r.part_no) || r.part_name, Math.round(Number(r.quantity) || 0), Number(r.mrp) || 0, r.warehouse_name || '']);
+  const ws = X.utils.aoa_to_sheet(aoa);
+  ws['!cols'] = [{ wch: 18 }, { wch: 70 }, { wch: 8 }, { wch: 12 }, { wch: 22 }];
+  ws['!autofilter'] = { ref: `A4:E${aoa.length}` };
+  const wb = X.utils.book_new();
+  X.utils.book_append_sheet(wb, ws, safe(brand).slice(0, 31));
+  const title = `${brand} Stock List ${dmy(idx.date)}`.replace(/[\\/:*?"<>|]+/g, ' ');
+  return { buffer: X.write(wb, { type: 'buffer', bookType: 'xlsx' }), filename: title + '.xlsx', caption: `📦 ${brand} stock list (Excel) — ${(b.warehouses || []).join(', ')}${b.warehouses && b.warehouses.length ? ', ' : ''}${dmy(idx.date)} (${rows.length} parts)`, parts: rows.length, date: idx.date };
+}
+
+module.exports = { excelOf, NOTE, summary, fullFile, wipe, tableRows, rowLink, due, _resetTry: () => { lastTry = 0; }, start, check, build, brands, match, pdfOf, parseCsv, QUERY };

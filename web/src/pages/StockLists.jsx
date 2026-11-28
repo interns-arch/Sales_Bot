@@ -73,6 +73,16 @@ export default function StockLists({ dashKey }) {
             </Button>
           ) : null}
         </div>
+        {s.date ? (
+          <div className="w-full rounded-md border px-3 py-2 text-xs">
+            <div className="font-semibold uppercase tracking-wide text-muted-foreground">Made from</div>
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+              <FileSpreadsheet className="h-3.5 w-3.5 text-primary" />
+              <b className="break-all">{s.full ? s.full.name : 'the stock file'}</b>
+              <span className="text-muted-foreground">— the {(s.warehouse || '').replace(/\b\w+/g, (x) => x[0] + x.slice(1).toLowerCase())} / {s.source} row of the mail “{s.subject || 'Warehouse-wise Stock Report'}”{s.mailAt ? `, received ${time(s.mailAt)}` : ''}</span>
+            </div>
+          </div>
+        ) : null}
         {err ? <div className="w-full rounded-md bg-bad-bg px-3 py-2 text-sm text-bad">{err}</div> : null}
         <div className="flex w-full items-start gap-2 rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">
           <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -98,9 +108,14 @@ export default function StockLists({ dashKey }) {
                     <span className="truncate font-medium">{b.brand}</span>
                     <span className="shrink-0 text-xs text-muted-foreground">{b.parts.toLocaleString('en-IN')} parts</span>
                   </div>
-                  <Button variant="outline" size="sm" className="h-8 shrink-0" onClick={() => download('/api/stock-lists/brand/' + encodeURIComponent(b.brand), b.brand + '.pdf', b.brand)} disabled={busy === b.brand}>
-                    {busy === b.brand ? <Loader2 className="animate-spin" /> : <Download />}PDF
-                  </Button>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <Button variant="outline" size="sm" className="h-8" onClick={() => download('/api/stock-lists/brand/' + encodeURIComponent(b.brand), b.brand + '.pdf', b.brand)} disabled={busy === b.brand}>
+                      {busy === b.brand ? <Loader2 className="animate-spin" /> : <Download />}PDF
+                    </Button>
+                    <Button variant="outline" size="sm" className="h-8" onClick={() => download('/api/stock-lists/brand/' + encodeURIComponent(b.brand) + '?format=xlsx', b.brand + '.xlsx', b.brand + ':xl')} disabled={busy === b.brand + ':xl'}>
+                      {busy === b.brand + ':xl' ? <Loader2 className="animate-spin" /> : <FileSpreadsheet />}Excel
+                    </Button>
+                  </div>
                 </div>
               ))}
             </div>

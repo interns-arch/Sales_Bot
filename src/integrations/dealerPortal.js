@@ -3209,6 +3209,27 @@ module.exports = {
       return out;
     } catch (e) {
       rejected = invalidPartsFrom(e);
+      // ONE PART ON THE PORTAL TWICE REFUSES THE WHOLE CART (founder, 28 Nov: "why bot not responding on these number
+      // also check shubham maurya msg log"; live: 51000M82P10 is two ERP products, HTTP 409, so 43511M55K10 and
+      // CT5W30SS50L beside it showed "Name: — · MRP: — · Stock being confirmed" for an hour, cart after cart). That
+      // part is set aside — the admins are told of it (convo/live) — and the rest are checked without it.
+      const dup = !rejected.length && String((e && e.message) || e).match(/Duplicate active ERP products exist for part ([A-Za-z0-9][A-Za-z0-9\-\/.]*)/i);
+      const dupSlots = dup ? slots.filter((p) => same(dup[1].replace(/[.]+$/, ''), p.partNo)) : [];
+      if (dupSlots.length) {
+        require('../core/convo/live').portalRefused({ error: e, parts: dupSlots.map((p) => p.partNo) });
+        store.log('portal', `analyze: ${dup[1]} is on the portal twice — set aside, the other ${slots.length - dupSlots.length} part(s) checked without it`);
+        dupSlots.forEach((p) => {
+          out[p.slot] = { ...failed(p.line, 'unknown'), eta: 'on the Dealer Portal twice — the portal team must merge it', portalDuplicate: true };
+        });
+        const rest = slots.filter((p) => !dupSlots.includes(p));
+        if (rest.length) {
+          const got = await module.exports.analyze(rest.map((p) => p.line), ctx);
+          rest.forEach((p, k) => {
+            out[p.slot] = got[k];
+          });
+        }
+        return out;
+      }
       if (!rejected.length) {
         if (!e.paused) store.log('portal', 'analyze failed: ' + String(e.message || e).slice(0, 160));
         // Refused is not down: it will not come right by asking again, and a person must know.

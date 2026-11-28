@@ -263,6 +263,19 @@ async function resolve(lines, ctx) {
       try {
         got = await portal.commercialAnalyze(batch, priceCtx);
       } catch (e) {
+        // ONE PART ON THE PORTAL TWICE (HTTP 409 "Duplicate active ERP products exist for part …"; founder, 28 Nov,
+        // live 51000M82P10): the rest of the batch is priced without it; that part goes to analyze, which sets it aside.
+        const dup = String((e && e.message) || e).match(/Duplicate active ERP products exist for part ([A-Za-z0-9][A-Za-z0-9\-\/.]*)/i);
+        const key = (x) => String(x || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+        const isDup = (l) => dup && key(l.partNo || l.item) === key(dup[1].replace(/[.]+$/, ''));
+        if (dup && batch.some(isDup) && batch.length > 1) {
+          store.log('avail', `${dup[1]} is on the portal twice — the other ${batch.filter((l) => !isDup(l)).length} part(s) priced without it`);
+          const rest = batch.filter((l) => !isDup(l));
+          const [restGot, dupGot] = await Promise.all([one(rest), portal.analyze(batch.filter(isDup), ctx)]);
+          let r = 0;
+          let d = 0;
+          return batch.map((l) => (isDup(l) ? dupGot[d++] : restGot[r++]));
+        }
         if (!(e && e.paused)) store.log('avail', 'commercial-analyze failed, falling back: ' + String((e && e.message) || e).slice(0, 120));
       }
     }

@@ -10583,6 +10583,14 @@ Order ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''} is
       store.save();
       approvalLog.record({ kind: 'order', id: order.id, event: 'approved', by: who, customer: (order.portalCustomer && order.portalCustomer.name) || null, detail: 'loss billing, on WhatsApp: to the Dealer Portal' });
       const lp = await require('../core/lossPortal').submit(this, order, { loss: order.lossDetail || null }).catch((e) => ({ sent: false, why: String((e && e.message) || e).slice(0, 160) }));
+      // HIS OK IS THE PORTAL'S APPROVAL TOO (founder, 28 Nov: "check this for loss billing also if prateek sir approve
+      // then it also approve from dealer portal"): with the Super Admin login set, the request just raised is approved
+      // on the portal at once on his word — the order is then placed from it (lossPortal.decide / poll). Before, this
+      // path only raised it, and the approval was pressed only when a punch met the portal's loss refusal.
+      if (lp.sent && lp.requestNumber && require('../integrations/dealerPortal').hasApprover()) {
+        const r = await require('../core/lossPortal').decide(this, order, { yes: true, who });
+        return reply(t(r.en, r.hi));
+      }
       if (lp.sent) return reply(t(`${order.id}: approved. The request is on the Dealer Portal${lp.requestNumber ? ' (' + lp.requestNumber + ')' : ''}; the order goes in once it is approved there.`, `${order.id}: approve ho gaya. Request Dealer Portal pe chali gayi${lp.requestNumber ? ' (' + lp.requestNumber + ')' : ''}; wahan approve hote hi order punch hoga.`));
       if (lp.held) return reply(t(`${order.id}: approved, but the request is held — ${lp.why}. Send it again once that is cleared.`, `${order.id}: approve ho gaya, par request ruki hai — ${lp.why}. Clear hone par dobara bhejiye.`));
       if (lp.placed && lp.res) res = lp.res;

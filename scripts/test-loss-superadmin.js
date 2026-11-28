@@ -84,6 +84,25 @@ const check = (name, cond, extra) => { console.log((cond ? '  PASS ' : '  FAIL '
   await bot.decideOrder({ from: PRATEEK, chatId: PRATEEK + '@cloud' }, { yes: true, requestId: 'ORD-9003' }, reply, t);
   check('already decided on the portal: said so plainly, no error text', /pehle hi decide/.test(said[said.length - 1]) && !/HTTP|detail|400/.test(said[said.length - 1]), said[said.length - 1]);
 
+  // HIS OK FIRST ON WHATSAPP (the usual way, lossGoesFirst): the request is raised and approved on the portal at once.
+  const o4 = { id: 'ORD-9004', status: 'approval', approvalKind: 'loss', lossFirst: true, chatId: '919000000333@cloud', lines: [{ partNo: 'P1', qty: 1 }], portalCustomer: { buyerId: 77, name: 'Sample Motors' } };
+  store.orders().push(o4);
+  const realSubmit = lossPortal.submit;
+  lossPortal.submit = async (b2, order) => { order.status = 'lossPortal'; order.lossPortal = { requestNumber: 'REQ-20261128-DDDDDD', at: Date.now(), lines: ['P1'] }; return { sent: true, requestNumber: 'REQ-20261128-DDDDDD' }; };
+  await bot.decideOrder({ from: PRATEEK, chatId: PRATEEK + '@cloud' }, { yes: true, requestId: 'ORD-9004' }, reply, t);
+  const ap4 = calls.find((c) => /REQ-20261128-DDDDDD\/approve$/.test(c.url));
+  check('his WhatsApp OK first: the request is raised AND approved on the portal', ap4 && ap4.method === 'POST', JSON.stringify(calls.slice(-3)));
+  check('...he is told it is approved on the portal', /approve kar diya/.test(said[said.length - 1]) && o4.lossPortal.decidedAt, said[said.length - 1]);
+  // Without the login, the same OK only raises it, as before.
+  dp.approverUsername = '';
+  const o5 = { ...o4, id: 'ORD-9005', status: 'approval', lossPortal: undefined };
+  store.orders().push(o5);
+  lossPortal.submit = async (b2, order) => { order.status = 'lossPortal'; order.lossPortal = { requestNumber: 'REQ-20261128-EEEEEE', at: Date.now(), lines: ['P1'] }; return { sent: true, requestNumber: 'REQ-20261128-EEEEEE' }; };
+  await bot.decideOrder({ from: PRATEEK, chatId: PRATEEK + '@cloud' }, { yes: true, requestId: 'ORD-9005' }, reply, t);
+  check('without the login: raised only, approved there by hand', !calls.some((c) => /EEEEEE\/approve$/.test(c.url)) && /wahan approve hote hi/.test(said[said.length - 1]), said[said.length - 1]);
+  lossPortal.submit = realSubmit;
+  dp.approverUsername = 'superadmin.test';
+
   // The notice to him names the WhatsApp way.
   const src = fs.readFileSync(path.join(__dirname, '../src/core/lossPortal.js'), 'utf8');
   check('his notice says to reply OK / NO when the login is there', /Reply \*OK \$\{order\.id\}\*/.test(src));

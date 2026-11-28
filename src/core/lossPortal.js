@@ -703,10 +703,33 @@ async function decide(bot, order, { yes, why = '', who = '' } = {}) {
     }
     return { done: false, en: `${order.id} (${req}) could not be ${yes ? 'approved' : 'rejected'} on the Dealer Portal just now — please do it there.`, hi: `${order.id} (${req}) abhi Dealer Portal pe ${yes ? 'approve' : 'reject'} nahi ho paya — portal pe kar dijiye.` };
   }
+  // ONLY WHAT THE PORTAL SHOWS (founder, 28 Nov: "fix everything for loss billing also" — a discount answered OK on the
+  // portal yet stayed PENDING, and the bot said "live"): the request is read back before he is told it is done.
+  const want = yes ? 'APPROVED' : 'REJECTED';
+  const st = await portal.lossApprovalStatus(req, 'approver').catch(() => null);
+  if (!st || (st.status !== want && st.status !== 'CANCELLED')) {
+    store.log('loss', `${order.id}: ${req} ${yes ? 'approve' : 'reject'} sent for ${who || 'the approver'}, but the portal shows ${st ? st.status : 'nothing'} — not taken as done`);
+    poll(bot).catch(() => {});
+    return {
+      done: false,
+      en: `${order.id} (${req}): the Dealer Portal did not confirm it as ${yes ? 'approved' : 'rejected'} — please ${yes ? 'approve' : 'reject'} it there.`,
+      hi: `${order.id} (${req}): Dealer Portal ne abhi ${yes ? 'approve' : 'reject'} confirm nahi kiya — portal pe ${yes ? 'approve' : 'reject'} kar dijiye.`,
+    };
+  }
+  // Approved, but the portal could not make the order from it (execution_error): said plainly, nothing backend.
+  const failed = yes && st.raw && (st.raw.execution_error || /FAIL|ERROR/i.test(String(st.raw.execution_status || '')));
   order.lossPortal.decidedBy = who || null;
   order.lossPortal.decidedAt = Date.now();
   store.save();
-  store.log('loss', `${order.id}: ${req} ${yes ? 'approved' : 'rejected'} on the portal for ${who || 'the approver'}${why ? ' (' + why.slice(0, 80) + ')' : ''}`);
+  store.log('loss', `${order.id}: ${req} ${yes ? 'approved' : 'rejected'} on the portal for ${who || 'the approver'} — confirmed ${st.status}${failed ? ', but no order made: ' + String(st.raw.execution_error || st.raw.execution_status).slice(0, 160) : ''}${why ? ' (' + why.slice(0, 80) + ')' : ''}`);
+  if (failed) {
+    setTimeout(() => poll(bot).catch(() => {}), 15 * 1000).unref?.();
+    return {
+      done: true,
+      en: `✅ ${order.id} (${req}) approved on the Dealer Portal, but the portal could not create the order from it — please create it there.`,
+      hi: `✅ ${order.id} (${req}) Dealer Portal pe approve ho gaya, par portal order nahi bana paya — wahan order bana dijiye.`,
+    };
+  }
   require('./approvalLog').record({ kind: 'order', id: order.id, event: yes ? 'approved' : 'rejected', by: `${who || 'approver'} (WhatsApp → Dealer Portal)`, customer: pc.name || null, detail: `loss billing ${req}` });
   // The portal makes the order now: read it straight away, not in ten minutes.
   setTimeout(() => poll(bot).catch((e) => store.log('loss', 'watch after a decision failed: ' + String((e && e.message) || e).slice(0, 120))), 15 * 1000).unref?.();

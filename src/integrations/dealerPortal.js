@@ -2368,7 +2368,17 @@ module.exports = {
     const why = String(reason || '').slice(0, 300);
     // The portal's own page sends {} (found 28 Nov in its website code); a reject keeps the reason beside it.
     const body = decision === 'approve' ? {} : why ? { reason: why, remarks: why, rejection_reason: why } : {};
-    const data = await api('POST', `/finance/approval-requests/${encodeURIComponent(requestNumber)}/${decision === 'approve' ? 'approve' : 'reject'}`, body, false, 'approver');
+    const route = `/finance/approval-requests/${encodeURIComponent(requestNumber)}/${decision === 'approve' ? 'approve' : 'reject'}`;
+    let data;
+    try {
+      data = await api('POST', route, body, false, 'approver');
+    } catch (e) {
+      // A reject whose reason fields the portal will not take (its page sends {}): sent again as the page does.
+      if (decision !== 'approve' && e && e.status === 422 && body && Object.keys(body).length) {
+        store.log('portal', `loss request ${requestNumber}: reject with a reason refused (422) — sent as the portal page does, {}`);
+        data = await api('POST', route, {}, false, 'approver');
+      } else throw e;
+    }
     store.log('portal', `loss request ${requestNumber}: ${decision} on the portal (as approver)`);
     return data;
   },

@@ -27,6 +27,11 @@ lossBilling.tellDecision = () => {};
 
 // The portal, faked at the network: logins answer a token, the approve / reject routes are recorded.
 const calls = [];
+// The portal's requests, as it keeps them: approve / reject change the status (unless `ignore`), the list shows them.
+const reqs = {};
+let ignore = false; // true: answers OK and changes nothing
+let refuseReason = false; // true: a reject with reason fields gets 422
+let execError = null;
 global.fetch = async (url, opts = {}) => {
   const u = String(url);
   const body = opts.body ? JSON.parse(opts.body) : null;
@@ -34,8 +39,13 @@ global.fetch = async (url, opts = {}) => {
   const json = (status, data) => ({ ok: status < 300, status, headers: { get: () => 'application/json' }, json: async () => data, text: async () => JSON.stringify(data) });
   if (/login/.test(u)) return json(200, { access_token: 'tok-' + (body && body.username), expires_in: 3600 });
   if (/approval-requests\/REQ-DONE\/approve/.test(u)) return json(400, { detail: 'Invalid or already processed request' });
-  if (/approval-requests\/[^/]+\/(approve|reject)$/.test(u)) return json(200, { message: 'ok', status: /approve$/.test(u) ? 'APPROVED' : 'REJECTED' });
-  if (/approval-requests\/\?limit/.test(u)) return json(200, []);
+  const m = u.match(/approval-requests\/([^/]+)\/(approve|reject)$/);
+  if (m) {
+    if (m[2] === 'reject' && refuseReason && body && Object.keys(body).length) return json(422, { detail: 'extra fields not permitted' });
+    if (!ignore) reqs[m[1]] = { status: m[2] === 'approve' ? 'APPROVED' : 'REJECTED', execution_error: m[2] === 'approve' ? execError : null };
+    return json(200, { message: 'ok' });
+  }
+  if (/approval-requests\/\?limit/.test(u)) return json(200, Object.entries(reqs).map(([id, r]) => ({ request_id: id, status: r.status, execution_error: r.execution_error || null })));
   return json(404, { detail: 'Not Found' });
 };
 
@@ -102,6 +112,27 @@ const check = (name, cond, extra) => { console.log((cond ? '  PASS ' : '  FAIL '
   check('without the login: raised only, approved there by hand', !calls.some((c) => /EEEEEE\/approve$/.test(c.url)) && /wahan approve hote hi/.test(said[said.length - 1]), said[said.length - 1]);
   lossPortal.submit = realSubmit;
   dp.approverUsername = 'superadmin.test';
+
+  // ONLY WHAT THE PORTAL SHOWS: it answers OK and changes nothing -> not taken as done.
+  ignore = true;
+  const o6 = mk('ORD-9006', 'REQ-20261128-FFFFFF');
+  reqs['REQ-20261128-FFFFFF'] = { status: 'PENDING' };
+  await bot.decideOrder({ from: PRATEEK, chatId: PRATEEK + '@cloud' }, { yes: true, requestId: 'ORD-9006' }, reply, t);
+  check('the portal says OK but still PENDING: he is told to do it there, not "approved"', /confirm nahi kiya/.test(said[said.length - 1]) && !o6.lossPortal.decidedAt, said[said.length - 1]);
+  ignore = false;
+  // Approved, but the portal could not make the order.
+  execError = 'stock not available';
+  const o7 = mk('ORD-9007', 'REQ-20261128-GGGGGG');
+  await bot.decideOrder({ from: PRATEEK, chatId: PRATEEK + '@cloud' }, { yes: true, requestId: 'ORD-9007' }, reply, t);
+  check('approved but no order made: he is told to make it on the portal, plainly', /order nahi bana paya/.test(said[said.length - 1]) && !/stock not available/.test(said[said.length - 1]) && o7.lossPortal.decidedAt, said[said.length - 1]);
+  execError = null;
+  // A reject whose reason the portal refuses: sent again with {} as its page does.
+  refuseReason = true;
+  const o8 = mk('ORD-9008', 'REQ-20261128-HHHHHH');
+  await bot.decideOrder({ from: PRATEEK, chatId: PRATEEK + '@cloud' }, { yes: false, requestId: 'ORD-9008', why: 'rate galat' }, reply, t);
+  const rj8 = calls.filter((c) => /HHHHHH\/reject$/.test(c.url));
+  check('reject refused with a reason (422): sent again with {}, and done', rj8.length === 2 && JSON.stringify(rj8[1].body) === '{}' && /reject kar diya/.test(said[said.length - 1]), JSON.stringify(rj8));
+  refuseReason = false;
 
   // The notice to him names the WhatsApp way.
   const src = fs.readFileSync(path.join(__dirname, '../src/core/lossPortal.js'), 'utf8');

@@ -6027,10 +6027,35 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     };
     const formBefore = customerCreate.pending(m.chatId);
     const idxBefore = formBefore ? formBefore.idx : null;
-    const res = await staffAgent.handle(this, m).catch((e) => {
-      store.log(this.key, 'staff agent threw: ' + String((e && e.message) || e).slice(0, 120));
-      return { handled: false, deskCalls: 0, deskSaid: [] };
+    // A TURN STUCK AFTER THE MODEL (founder, 28 Nov; live, Amit Kumar: "Haan" and "Create hua" got a reply from the
+    // model, then nothing was sent and the chat sat 6 minutes, twice). One step (agent/staff stage) still running after
+    // STAFF_STEP_STUCK_MS ends the turn: the form's question again, or "send it once more" — never the unchecked reply.
+    let watch = null;
+    const stuck = new Promise((resolve) => {
+      const limit = Number(process.env.STAFF_STEP_STUCK_MS || 60000);
+      watch = setInterval(() => {
+        const st = m._stage;
+        if (st && Date.now() - st.at > limit) resolve({ stuck: st.name, handled: false, deskCalls: 0, deskSaid: [] });
+      }, 2000);
+      if (watch.unref) watch.unref();
     });
+    const res = await Promise.race([
+      staffAgent.handle(this, m).catch((e) => {
+        store.log(this.key, 'staff agent threw: ' + String((e && e.message) || e).slice(0, 120));
+        return { handled: false, deskCalls: 0, deskSaid: [] };
+      }),
+      stuck,
+    ]);
+    clearInterval(watch);
+    if (res.stuck) {
+      m._stageGaveUp = true;
+      const form = customerCreate.pending(m.chatId);
+      const next = form && !form.gstCheck && !form.summaryAsk && !form.summaryEdit ? customerCreate.waitingFor(m.chatId) : null;
+      const t = lang.for(m.chatId);
+      store.log(this.key, `${m.chatId}: staff turn stuck at "${res.stuck}" for over a minute after the model — ${next && Array.isArray(next.ask) ? "the form's question sent again (" + next.key + ')' : '"send it once more" sent'}`);
+      if (next && Array.isArray(next.ask)) return send(t(next.ask[0], next.ask[1] || next.ask[0]));
+      return send(t('Sir, this could not be finished just now. Please send it once more.', 'Sir, ye abhi poora nahi ho paya. Ek baar dobara bhej dijiye.'));
+    }
     // THE FORM MOVED ON: its next question goes out exactly as the desk asked
     // it (5 Oct, live, Nirmal: "30000" was taken as the credit limit, the desk
     // asked for collection days, and the agent sent back an old line about

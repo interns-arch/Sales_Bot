@@ -547,6 +547,11 @@ function sinceLastTurn(m) {
   const lines = between.slice(-6).map((x) => `${x.role === 'customer' ? 'They sent' : 'The bot told them'}: ${String(x.text).slice(0, 300)}`);
   return `[Since your last reply, outside your tools — their message below may answer the last of these:\n${lines.join('\n')}]\n`;
 }
+// m._stage: { name, at } — the step of this turn after the model (askStaffAgent's watchdog reads it).
+function stage(m, name) {
+  if (m && typeof m === 'object') m._stage = { name, at: Date.now() };
+}
+
 function noteTurn(m, reply) {
   lastTurn.set(m.chatId, { at: Date.now(), reply: reply ? squash(reply) : null });
 }
@@ -667,6 +672,10 @@ async function handleTurn(bot, m) {
     reply = reply.trim();
   }
   store.log('staff-agent', `${m.from} ${Date.now() - started}ms, ${c.run.calls} desk call(s)`);
+  // WHERE THE TURN IS, AFTER THE MODEL (founder, 28 Nov; live, Amit Kumar: "Haan" and "Create hua" were answered by the
+  // model, then nothing was sent and the chat sat 6 minutes, twice). customerBot.askStaffAgent watches it: a step
+  // stuck for a minute ends the turn there, with the step named in the log.
+  stage(m, 'after the model');
   // ONLY THE LAST CART (founder, 29 Oct, Shubham Maurya: six part lines typed
   // one by one got six full carts). The cart changed this turn and their next
   // message is already waiting: the change stands, the cart is not sent — the
@@ -718,15 +727,21 @@ async function handleTurn(bot, m) {
       group || '',
     ].filter(Boolean);
     // The same message this chat just got, word for word (core/repeatReply): written again, never sent twice.
+    stage(m, 'reply check');
     const v = require('../core/repeatReply').same(m.chatId, reply) ? { ok: false, problem: require('../core/repeatReply').FIX } : await verifier.check(reply, { theyWrote: m.body, toolResults: facts });
+    stage(m, 'after the reply check');
     if (v && !v.ok) {
       store.log('staff-agent', `${m.from}: reply NOT sent — the reply check says: ${v.problem}: "${reply.slice(0, 100)}"`);
+      stage(m, 'rewrite');
       let again = await verifier.rewrite(reply, v.problem, { theyWrote: m.body, toolResults: facts });
+      stage(m, 'rewrite check');
       let v2 = again ? await verifier.check(again, { theyWrote: m.body, toolResults: facts }) : null;
       // IN A GROUP, UP TO THREE REWRITES INSIDE THREE MINUTES (founder, 28 Oct).
       const inGroup = /@whapi|@sensibot|@g\.us/.test(String(m.chatId || ''));
       for (let n = 1; inGroup && !(again && v2 && v2.ok) && n < 3 && Date.now() - (c.startedAt || Date.now()) < 170000; n++) {
+        stage(m, 'rewrite ' + (n + 1));
         again = await verifier.rewrite(again || reply, (v2 && v2.problem) || v.problem, { theyWrote: m.body, toolResults: facts });
+        stage(m, 'rewrite check ' + (n + 1));
         v2 = again ? await verifier.check(again, { theyWrote: m.body, toolResults: facts }) : null;
       }
       if (!(again && v2 && v2.ok)) {
@@ -745,6 +760,7 @@ async function handleTurn(bot, m) {
       reply = again;
     }
   }
+  stage(m, 'last checks');
   // "Purchase bot ko bhej diya" when only the ETA question went (13 Oct,
   // ORD-1182). Nothing is ever sent to the purchase bot or a vendor now
   // (founder, 31 Oct: advance orders on the dealer portal only), so such a

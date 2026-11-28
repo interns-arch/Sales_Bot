@@ -334,6 +334,25 @@ function mountDashboard(app, bots = {}) {
     res.json({ ok: true, ...withCounts(salesAgents().list()) });
   });
 
+  // ---- TODAY'S STOCK (founder, 28 Nov: "also show the todays stock on dashboard which has complete stock file and brand
+  // wise file it also downloadable"): the warehouse report's file and its brand PDFs (core/stockLists).
+  const stockLists = () => require('../core/stockLists');
+  app.get('/api/stock-lists', guard, (req, res) => res.json(stockLists().summary()));
+  app.get('/api/stock-lists/full', guard, (req, res) => {
+    const f = stockLists().fullFile();
+    if (!f) return res.status(404).json({ error: "Today's stock list is not in yet." });
+    res.set('Content-Disposition', `attachment; filename="${String(f.name).replace(/[^A-Za-z0-9._ -]+/g, '_')}"`);
+    res.set('Cache-Control', 'no-store');
+    res.type('text/csv').sendFile(f.path);
+  });
+  app.get('/api/stock-lists/brand/:brand', guard, (req, res) => {
+    const pdf = stockLists().pdfOf(String(req.params.brand || '').toUpperCase());
+    if (!pdf) return res.status(404).json({ error: 'No stock list for that brand today.' });
+    res.set('Content-Disposition', `attachment; filename="${pdf.filename.replace(/[^A-Za-z0-9._ -]+/g, '_')}"`);
+    res.set('Cache-Control', 'no-store');
+    res.type('application/pdf').send(pdf.buffer);
+  });
+
   // ---- CUSTOMER GROUPS (founder, 19 Nov): who joins a new customer's group, and people added to or removed from
   // any group the group number is in (core/groupMembers).
   const gm = () => require('../core/groupMembers');

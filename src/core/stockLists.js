@@ -36,6 +36,11 @@ function rowLink(html) {
   return row ? row.links.find((l) => /\/api\/v1\/stock\/warehouse-stocks\/download\//.test(l)) || null : null;
 }
 
+// NOT EVIDENCE (founder, 28 Nov: "maksure that bot not treat the stock list as source of evidence about stock and
+// mrp"): the list is a copy of the morning's report for people to read. No tool reads a part's stock or MRP from it;
+// the part tools ask the portal, live. Every PDF says so.
+const NOTE = 'For reference only: stock and MRP as in the warehouse report of this date. Live stock and the final price are confirmed when the order is placed.';
+
 const QUERY = () => (process.env.STOCK_MAIL_QUERY || 'from:akwtourer@gmail.com subject:("Warehouse-wise Stock Report") newer_than:7d').trim();
 const dir = () => path.join(process.env.DATA_DIR || path.join(__dirname, '..', '..', 'data'), 'stock-lists');
 const indexFile = () => path.join(dir(), 'index.json');
@@ -86,6 +91,8 @@ async function brandPdf(brand, rows, { date, warehouses }) {
   const { table, heading, toBuffer, fullName } = require('./pdf');
   const doc = new PDFDocument({ size: 'A4', margin: 28 });
   heading(doc, `${brand} - Stock List`, `${warehouses.join(', ')}  |  ${dmy(date)}  |  ${rows.length} parts`);
+  doc.font('Helvetica').fontSize(7.5).fillColor('#666').text(NOTE, { align: 'center' }).fillColor('#000');
+  doc.moveDown(0.5);
   const many = warehouses.length > 1;
   const cols = [
     { label: 'Part No.', width: 95 },
@@ -100,7 +107,7 @@ async function brandPdf(brand, rows, { date, warehouses }) {
 }
 
 // One mail's CSV text(s) -> the PDFs and the index. -> { brands, rows }
-async function build(csvTexts, { mailId = null, date = null, subject = null } = {}) {
+async function build(csvTexts, { mailId = null, date = null, subject = null, fileName = null } = {}) {
   const rows = [];
   for (const t of csvTexts) for (const r of parseCsv(t)) if (r.part_no && r.brand && Number(r.quantity) > 0) rows.push(r);
   if (!rows.length) throw new Error('no stock rows in the attachment');
@@ -121,7 +128,10 @@ async function build(csvTexts, { mailId = null, date = null, subject = null } = 
     fs.writeFileSync(path.join(tmp, file), await brandPdf(b, list, { date: day, warehouses: warehouses.length ? warehouses : ['Warehouse'] }));
     brands[b] = { file, parts: list.length, warehouses };
   }
-  const index = { date: day, mailId, subject, builtAt: new Date().toISOString(), rows: rows.length, brands };
+  // THE COMPLETE FILE, as the portal gave it, for the dashboard's download (founder, 28 Nov).
+  const full = csvTexts.map((t, i) => (i ? String(t).replace(/^\uFEFF/, '').split(/\r?\n/).slice(1).join('\r\n') : String(t))).join('\r\n');
+  fs.writeFileSync(path.join(tmp, 'full.csv'), full);
+  const index = { date: day, mailId, subject, builtAt: new Date().toISOString(), rows: rows.length, full: { file: 'full.csv', name: fileName || `Stock_${day}.csv` }, brands };
   fs.writeFileSync(path.join(tmp, 'index.json'), JSON.stringify(index, null, 1));
   // The new set replaces the old at once: a list asked for meanwhile is the old one, never half of the new.
   const old = dir() + '.old';
@@ -134,7 +144,7 @@ async function build(csvTexts, { mailId = null, date = null, subject = null } = 
 }
 
 // THE NEWEST WAREHOUSE MAIL, once. -> { built } | { skipped }
-async function check() {
+async function check(now = Date.now()) {
   const mb = require('../integrations/mailbox');
   if (!mb.enabled()) return { skipped: 'no mailbox' };
   const list = await mb.api(`/messages?maxResults=5&q=${encodeURIComponent(QUERY())}`);
@@ -144,6 +154,9 @@ async function check() {
   if (idx && idx.mailId === ref.id) return { skipped: 'already made' };
   const msg = await mb.api(`/messages/${ref.id}?format=full`);
   const subject = mb.header(msg, 'Subject');
+  // ONLY TODAY'S REPORT (founder, 28 Nov: yesterday's is deleted at 10:29): a mail of another day is not made.
+  const mailDay = (String(subject || '').match(/\d{4}-\d{2}-\d{2}/) || [])[0] || null;
+  if (mailDay && mailDay !== ist(now).day) return { skipped: "not today's mail", subject };
   const parts = [];
   const walk = (p) => {
     if (!p) return;
@@ -157,7 +170,7 @@ async function check() {
   const link = rowLink(mb.bodyOf(msg.payload));
   if (link) {
     texts.push(await require('../integrations/dealerPortal').stockFile(link));
-    const r = await build(texts, { mailId: ref.id, subject });
+    const r = await build(texts, { mailId: ref.id, subject, fileName: decodeURIComponent(link.split('?')[0].split('/').pop() || '') || null });
     return { built: true, ...r, subject, from: 'row ' + WAREHOUSE() + ' / ' + SOURCE() };
   }
   if (!parts.length) return { skipped: `no ${WAREHOUSE()} / ${SOURCE()} row and no CSV in the mail` };
@@ -165,14 +178,17 @@ async function check() {
     const data = p.body.data || (await mb.api(`/messages/${ref.id}/attachments/${p.body.attachmentId}`)).data;
     texts.push(decode(data));
   }
-  const r = await build(texts, { mailId: ref.id, subject });
+  const r = await build(texts, { mailId: ref.id, subject, fileName: parts[0].filename || null });
   return { built: true, ...r, subject };
 }
 
 // WHEN TO LOOK (founder, 28 Nov: "bot check daily stock at 10:30 am if it not there in current day check after 5 min
 // until bot get today's stock list and when bot get the stock mail then bot check next day on that time"):
 //   from 10:30 IST (STOCK_CHECK_AT), every 5 minutes, until today's report (its date in the subject) is made;
-//   then nothing until 10:30 the next day. No list at all yet (a first start): the newest mail at once.
+//   then nothing until 10:30 the next day. Only a mail dated today is made.
+// THE DAY BEFORE GOES AT 10:29 (founder, 28 Nov: "bot should delete previous day stock from dashboard and his database
+// exactly at 10:29 and then update latest stocklist"): from 10:29, a list of another day is deleted — the PDFs, the
+// full file, the index — and nothing is sent or shown until today's is made.
 const AT = () => {
   const [h, m] = String(process.env.STOCK_CHECK_AT || '10:30').split(':').map((x) => parseInt(x, 10));
   return (Number.isFinite(h) ? h : 10) * 60 + (Number.isFinite(m) ? m : 30);
@@ -188,12 +204,13 @@ async function due(now = Date.now()) {
   const idx = readIndex();
   const t = ist(now);
   if (idx && idx.date === t.day) return 'have today';
-  if (idx && t.min < AT()) return 'not yet';
+  if (idx && t.min >= AT() - 1) wipe(`the ${idx.date} list, at ${String(Math.floor(t.min / 60)).padStart(2, '0')}:${String(t.min % 60).padStart(2, '0')}`);
+  if (t.min < AT()) return 'not yet';
   if (lastTry && now - lastTry < EVERY_MS) return 'waited';
   lastTry = now;
-  const r = await check();
+  const r = await check(now);
   if (r && r.built) store.log('stock-lists', `new stock mail: ${r.subject}`);
-  else if (readIndex() && readIndex().date !== t.day) store.log('stock-lists', `today's stock mail not in yet — next look in 5 minutes`);
+  else store.log('stock-lists', `today's stock mail not in yet (${(r && r.skipped) || '?'}) — next look in 5 minutes`);
   return 'checked';
 }
 
@@ -204,6 +221,32 @@ function start() {
   setTimeout(run, 60 * 1000).unref();
   timer = setInterval(run, 60 * 1000);
   if (timer.unref) timer.unref();
+}
+
+function wipe(why) {
+  fs.rmSync(dir(), { recursive: true, force: true });
+  store.log('stock-lists', `stock list deleted — ${why}`);
+}
+
+// FOR THE DASHBOARD: today's list, its full file, and each brand's PDF.
+function summary() {
+  const idx = readIndex();
+  if (!idx) return { date: null, brands: [] };
+  return {
+    date: idx.date,
+    builtAt: idx.builtAt,
+    subject: idx.subject || null,
+    rows: idx.rows,
+    warehouse: WAREHOUSE(),
+    source: (process.env.STOCK_SOURCE || 'Local DB').trim(),
+    full: idx.full && fs.existsSync(path.join(dir(), idx.full.file)) ? { name: idx.full.name } : null,
+    brands: Object.entries(idx.brands).map(([brand, b]) => ({ brand, parts: b.parts })).sort((a, b) => b.parts - a.parts || a.brand.localeCompare(b.brand)),
+  };
+}
+function fullFile() {
+  const idx = readIndex();
+  const f = idx && idx.full && path.join(dir(), idx.full.file);
+  return f && fs.existsSync(f) ? { path: f, name: idx.full.name } : null;
 }
 
 // The brands there are lists for: [{ brand, parts }].
@@ -237,4 +280,4 @@ function pdfOf(brand) {
   return { buffer: fs.readFileSync(file), filename: title + '.pdf', caption: `📦 ${brand} stock list — ${where ? where + ', ' : ''}${dmy(idx.date)} (${b.parts} parts)`, parts: b.parts, date: idx.date };
 }
 
-module.exports = { tableRows, rowLink, due, _resetTry: () => { lastTry = 0; }, start, check, build, brands, match, pdfOf, parseCsv, QUERY };
+module.exports = { NOTE, summary, fullFile, wipe, tableRows, rowLink, due, _resetTry: () => { lastTry = 0; }, start, check, build, brands, match, pdfOf, parseCsv, QUERY };

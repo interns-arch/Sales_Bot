@@ -35,11 +35,11 @@ const sendStockList = tool(
     }
     store.log('stock-lists', `${chatId}: stock list asked for "${brand}" — sent ${sent.map((s) => s.brand).join(', ') || 'nothing'}`);
     if (!sent.length) return JSON.stringify({ sent: false, say: 'Stock list abhi nahi bhej paya — thodi der baad dobara poochiye.' });
-    return JSON.stringify({ sent: true, lists: sent, note: 'The PDF is already in the chat with its own caption. Say at most one short line (e.g. "Ye rahi stock list 👆"), or nothing more. Never list the parts yourself.' });
+    return JSON.stringify({ sent: true, lists: sent, note: 'The PDF is already in the chat with its own caption. Say at most one short line (e.g. "Ye rahi stock list 👆"), or nothing more. Never list the parts yourself. The list is only a copy of this morning\'s report: for any one part\'s stock, availability or price, use the part tools (live from the system), never this list.' });
   },
   {
     name: 'send_stock_list',
-    description: 'A BRAND\'S STOCK LIST as a PDF ("maruti ka stock list", "ford ki stocklist", "Honda stock list bhejo", "send hyundai stock"): every part of that brand in our warehouse with its stock and MRP, from today\'s warehouse report. For anyone who asks — customers and our staff. Pass the brand as they said it (e.g. "MARUTI"); the PDF goes straight to this chat. Not for one part\'s stock: that is the part tools.',
+    description: 'A BRAND\'S STOCK LIST as a PDF ("maruti ka stock list", "ford ki stocklist", "Honda stock list bhejo", "send hyundai stock"): every part of that brand in our warehouse with its stock and MRP, from today\'s warehouse report. For anyone who asks — customers and our staff. Pass the brand as they said it (e.g. "MARUTI"); the PDF goes straight to this chat. NOT EVIDENCE: it is a copy of the morning report for them to read — never use it, or anything it says, for a part\'s stock, availability or MRP; those come only from the part tools (live). Not for one part\'s stock: that is the part tools.',
     schema: z.object({ brand: z.string().describe('the brand they asked for, e.g. MARUTI, FORD, HONDA, GENERAL MOTORS') }),
   },
 );

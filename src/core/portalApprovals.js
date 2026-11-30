@@ -176,25 +176,71 @@ async function handle(bot, ev, key, source) {
     return null;
   }
   const id = nextId(ev.kind === 'loss' ? 'LOSS' : 'DISC');
-  const r = { id, ...ev, status: 'open', source, at: Date.now() };
+  const r = { id, ...ev, status: 'queued', queued: true, source, at: Date.now() };
   items.set(id, r);
   seen.set(key, { id, at: Date.now() });
   store.save();
-  const text = ev.kind === 'loss' ? lossText(r) : discountText(r);
+  store.log('portal-approval', `${id}: ${ev.kind} ${ev.ref} (${r.customer || '-'}, by ${who(r)}, via ${source}) queued for Prateek Sir`);
+  await pump(bot);
+  return id;
+}
+
+// ---- ONE AT A TIME (founder, 30 Nov: "every customer discount aur loss billing approval come one by one") ----
+// Every request is its own card, and only one is with Prateek Sir at a time: the next (oldest first) goes when he
+// answers, or when the one with him is decided on the portal by hand. Nothing is dropped or closed for waiting.
+// A card that could not reach him stays first in line and is tried again at the next backup read.
+const waiting = () => [...items.entries()].filter(([, r]) => r && r.queued && r.status === 'queued').sort((a, b) => (a[1].at || 0) - (b[1].at || 0) || (parseInt(a[0].split('-')[1], 10) || 0) - (parseInt(b[0].split('-')[1], 10) || 0));
+const withHim = () => [...items.entries()].find(([, r]) => r && r.queued && r.status === 'open') || null;
+let pumping = null;
+function pump(bot) {
+  if (pumping) return pumping.then(() => (withHim() || !waiting().length ? null : pump(bot)));
+  // The lock is let go after the run, never inside it (a run with nothing to do ends before `pumping` is set).
+  const run = (async () => {
+    try {
+      await null;
+      if (withHim()) return null;
+      const next = waiting()[0];
+      if (!next) return null;
+      const [id, r] = next;
+      const more = waiting().length - 1;
+      const sent = await sendCard(bot, r, more);
+      if (!sent) return null;
+      r.status = 'open';
+      r.sentAt = Date.now();
+      items.set(id, r);
+      store.save();
+      return id;
+    } finally {
+      if (pumping === run) pumping = null;
+    }
+  })();
+  pumping = run;
+  return run;
+}
+
+async function sendCard(bot, r, more) {
+  const base = r.kind === 'loss' ? lossText(r) : discountText(r);
+  const text = more > 0 ? base.replace(/\n\nReply \*OK /, `\n\n⏳ ${more} more waiting — the next comes after you answer this one.\n\nReply *OK `) : base;
   let sent = 0;
   for (const d of deciders()) {
     try {
-      await require('./escalation').ensureWindow(bot.transport, d.phone, ev.kind === 'loss' ? 'Loss billing request — details follow' : 'Discount request — details follow', r.customer || '').catch(() => {});
-      await bot.sendForApproval(d.phone, text, id);
+      const head = r.source === 'bot' ? 'Discount for Super Admin approval — details follow' : r.kind === 'loss' ? 'Loss billing request — details follow' : 'Discount request — details follow';
+      await require('./escalation').ensureWindow(bot.transport, d.phone, head, r.customer || '').catch(() => {});
+      await bot.sendForApproval(d.phone, text, r.id);
       sent++;
     } catch (e) {
-      store.log('portal-approval', `${id}: could not reach ${d.name}: ${String((e && e.message) || e).slice(0, 80)}`);
+      store.log('portal-approval', `${r.id}: could not reach ${d.name}: ${String((e && e.message) || e).slice(0, 80)}`);
     }
   }
-  store.log('portal-approval', `${id}: ${ev.kind} ${ev.ref} (${r.customer || '-'}, by ${who(r)}, via ${source}) sent to ${sent} approver(s)`);
-  require('./approvalLog').record({ kind: ev.kind === 'loss' ? 'portalLoss' : 'portalDiscount', id, event: 'requested', by: who(r), customer: r.customer, detail: `portal ${ev.kind === 'loss' ? 'request' : 'rule'} ${ev.ref}` });
-  return id;
+  store.log('portal-approval', `${r.id}: ${r.kind} ${(r.refs || [r.ref]).join(', ')} (${r.customer || '-'}) sent to ${sent} approver(s)${more > 0 ? `, ${more} more waiting` : ''}`);
+  if (sent) {
+    if (r.source === 'bot') require('./approvalLog').record({ kind: 'discount', id: r.id, event: 'sent for Super Admin approval', by: r.okBy || null, customer: r.customer, detail: `${typeof r.botRequest === 'string' ? r.botRequest : ''} rule(s) ${(r.refs || [r.ref]).map((x) => '#' + x).join(', ')}` });
+    else require('./approvalLog').record({ kind: r.kind === 'loss' ? 'portalLoss' : 'portalDiscount', id: r.id, event: 'requested', by: who(r), customer: r.customer, detail: `portal ${r.kind === 'loss' ? 'request' : 'rule'} ${r.ref}` });
+  }
+  return sent;
 }
+// After his answer, the next card a moment later — his confirmation comes first.
+const pumpSoon = (bot) => setTimeout(() => pump(bot).catch((e) => store.log('portal-approval', 'next card failed: ' + String((e && e.message) || e).slice(0, 120))), Number(process.env.PORTAL_APPROVAL_NEXT_MS || 4000)).unref?.();
 
 // ---- the bot's own discount, after Arun Sir's OK (founder, 30 Nov: "i want when arun sir approve the discount bot
 // send that approval to prateek sir for super admin approval on that discount") ----
@@ -204,24 +250,13 @@ async function askSuper(bot, { refs, customer, value = null, oldValue = null, br
   refs = (refs || []).map(String).filter(Boolean);
   if (!refs.length || !deciders().length) return null;
   const id = nextId('DISC');
-  const r = { id, kind: 'discount', ref: refs[0], refs, customer: customer || null, value, oldValue, brand, partNo, lines, okBy, byLogin: byName, byMobile: ten(byMobile) || null, botRequest: label || true, status: 'open', source: 'bot', at: Date.now() };
+  const r = { id, kind: 'discount', ref: refs[0], refs, customer: customer || null, value, oldValue, brand, partNo, lines, okBy, byLogin: byName, byMobile: ten(byMobile) || null, botRequest: label || true, status: 'queued', queued: true, source: 'bot', at: Date.now() };
   items.set(id, r);
   for (const ref of refs) seen.set('discount:' + ref, { id, at: Date.now() });
   store.save();
-  const text = discountText(r);
-  let sent = 0;
-  for (const d of deciders()) {
-    try {
-      await require('./escalation').ensureWindow(bot.transport, d.phone, 'Discount for Super Admin approval — details follow', r.customer || '').catch(() => {});
-      await bot.sendForApproval(d.phone, text, id);
-      sent++;
-    } catch (e) {
-      store.log('portal-approval', `${id}: could not reach ${d.name}: ${String((e && e.message) || e).slice(0, 80)}`);
-    }
-  }
-  store.log('portal-approval', `${id}: ${label || 'discount'} rule(s) ${refs.join(', ')} approved by ${okBy || '?'} — sent to ${sent} Super Admin approver(s)`);
-  require('./approvalLog').record({ kind: 'discount', id, event: 'sent for Super Admin approval', by: okBy || null, customer: r.customer, detail: `${label || ''} rule(s) ${refs.map((x) => '#' + x).join(', ')}` });
-  return sent ? id : null;
+  store.log('portal-approval', `${id}: ${label || 'discount'} rule(s) ${refs.join(', ')} approved by ${okBy || '?'} — queued for Super Admin approval`);
+  await pump(bot);
+  return id;
 }
 
 // ---- his OK / NO ----
@@ -270,6 +305,7 @@ async function decide(bot, m) {
   const id = idm[0].toUpperCase();
   const r = items.get(id);
   if (!r) return `${id} not found.`;
+  if (r.status === 'queued') return `${id} comes after the card you have now — answer that one first.`;
   if (r.status !== 'open') return `${id} was already ${r.status}.`;
   const rest = raw.replace(idm[0], ' ').trim();
   const verb = (rest.split(/\s+/)[0] || '').toLowerCase();
@@ -286,6 +322,7 @@ async function decide(bot, m) {
       r.status = 'already ' + said(res.already) + ' on the portal';
       items.set(id, r);
       store.save();
+      pumpSoon(bot);
       return `${id} (${r.ref}) is already ${said(res.already)} on the Dealer Portal.`;
     }
     store.log('portal-approval', `${id}: ${yes ? 'approve' : 'reject'} for ${name} not done on the portal: ${String(res.why).slice(0, 200)}`);
@@ -300,6 +337,7 @@ async function decide(bot, m) {
   store.log('portal-approval', `${id}: ${r.kind} ${r.ref} ${r.status} on the portal for ${name}${why ? ' (' + why.slice(0, 80) + ')' : ''}`);
   require('./approvalLog').record({ kind: r.kind === 'loss' ? 'portalLoss' : 'portalDiscount', id, event: r.status, by: `${name} (WhatsApp → Dealer Portal)`, customer: r.customer, detail: `portal ${r.kind === 'loss' ? 'request' : 'rule'} ${r.ref}` });
   await tellRaiser(bot, r, yes, why, name, m.from);
+  pumpSoon(bot);
   if (res.partial) return `⚠️ ${id}: ${res.partial.map((x) => '#' + x).join(', ')} could not be ${yes ? 'approved' : 'rejected'} on the Dealer Portal just now — please do ${res.partial.length > 1 ? 'those' : 'that one'} there; the rest are done.`;
   const what = r.kind === 'loss' ? 'loss billing' : 'discount';
   return yes
@@ -325,13 +363,12 @@ async function tellRaiser(bot, r, yes, why, name, deciderPhone) {
 }
 
 // ---- the backup read, every 30 minutes ----
-// The portal's pending loss requests and discount rules; any not yet seen go to Prateek Sir. The first read only
-// notes what is pending already — a request made before this was switched on is not sent.
+// The portal's pending loss requests and discount rules; any not yet seen go to Prateek Sir's queue — those already
+// pending when this was switched on too (founder, 30 Nov: "every customer discount aur loss billing approval").
 // An open card decided on the portal by hand is closed, and he is told once.
 async function backup(bot) {
   const portal = require('../integrations/dealerPortal');
   if (!portal.hasApprover() || portal.isMock) return { skipped: true };
-  const first = !seen.get('baseline');
   let fresh = 0;
   const lossRows = await portal.pendingLossRequests().catch(() => null);
   const ruleRows = await portal.listDiscountRules().catch(() => null);
@@ -348,32 +385,32 @@ async function backup(bot) {
   }
   for (const { ev, status } of pending) {
     const key = ev.kind + ':' + ev.ref;
-    if (status === 'PENDING' && !seen.get(key)) {
-      if (first) seen.set(key, { id: 'before', at: Date.now() });
-      else {
-        take(bot, ev, { source: 'backup' });
-        fresh++;
-      }
+    const had = seen.get(key);
+    if (status === 'PENDING' && (!had || had.id === 'before')) {
+      if (had) seen.delete(key);
+      take(bot, ev, { source: 'backup' });
+      fresh++;
     }
   }
   // Decided on the portal by hand: the card is closed.
   if (lossRows || ruleRows) {
     const now = new Map(pending.map((p) => [p.ev.kind + ':' + p.ev.ref, p.status]));
     for (const [id, r] of items.entries()) {
-      if (!r || r.status !== 'open') continue;
+      if (!r || (r.status !== 'open' && r.status !== 'queued')) continue;
       if ((r.kind === 'loss' && !lossRows) || (r.kind === 'discount' && !ruleRows)) continue;
       const st = now.get(r.kind + ':' + r.ref);
       if (!st || st === 'PENDING') continue;
+      const wasQueued = r.status === 'queued';
       r.status = 'already ' + said(st) + ' on the portal';
       items.set(id, r);
-      for (const d of deciders()) await bot.transport.sendText(d.phone, `ℹ️ ${id} (${r.ref}) was ${said(st)} on the Dealer Portal directly — nothing more needed.`).catch(() => null);
+      if (!wasQueued) for (const d of deciders()) await bot.transport.sendText(d.phone, `ℹ️ ${id} (${r.ref}) was ${said(st)} on the Dealer Portal directly — nothing more needed.`).catch(() => null);
       store.log('portal-approval', `${id}: ${r.ref} ${st} on the portal by hand — closed`);
     }
   }
-  if (first) seen.set('baseline', { id: 'baseline', at: Date.now() });
   store.save();
-  store.log('portal-approval', `backup read: ${pending.filter((p) => p.status === 'PENDING').length} pending on the portal, ${fresh} new sent${first ? ' (first read: noted only)' : ''}`);
-  return { fresh, first };
+  await pump(bot).catch(() => null); // the next card, or one that could not reach him before
+  store.log('portal-approval', `backup read: ${pending.filter((p) => p.status === 'PENDING').length} pending on the portal, ${fresh} new queued, ${waiting().length} waiting${withHim() ? ', 1 with Prateek Sir' : ''}`);
+  return { fresh };
 }
 
 function start(bot) {
@@ -384,4 +421,4 @@ function start(bot) {
   if (timer.unref) timer.unref();
 }
 
-module.exports = { checkLoss, checkDiscount, take, askSuper, decide, backup, start, isDecider, get: (id) => items.get(String(id || '').toUpperCase()) || null, _lossText: lossText, _discountText: discountText };
+module.exports = { pump, checkLoss, checkDiscount, take, askSuper, decide, backup, start, isDecider, get: (id) => items.get(String(id || '').toUpperCase()) || null, _lossText: lossText, _discountText: discountText };

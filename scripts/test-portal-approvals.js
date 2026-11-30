@@ -14,6 +14,7 @@ process.env.DEALER_PORTAL_APPROVER_USERNAME = 'test.super';
 process.env.DEALER_PORTAL_APPROVER_PASSWORD = 'test-only';
 process.env.PORTAL_STATUS_API_KEY = 'test-key-123';
 process.env.PORTAL_APPROVAL_SETTLE_MS = '0';
+process.env.PORTAL_APPROVAL_NEXT_MS = '10';
 process.env.LOSS_APPROVER_NUMBERS = '919000000111:Prateek Sir';
 const config = require('../src/config');
 config.dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-portal-appr-'));
@@ -115,18 +116,36 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   reply = await pa.decide(bot, { from: PRATEEK, body: 'LOSS-9 dekho' });
   check('unknown id', /not found/.test(reply || ''), reply);
 
-  // Backup read: the first only notes; a new one after is sent; one decided by hand is closed.
-  reqs['REQ-OLD'] = { request_number: 'REQ-OLD', status: 'PENDING', remarks: 'portal' };
+  // Backup read: every pending request is sent, one card at a time (founder, 30 Nov: "every customer discount aur
+  // loss billing approval come one by one").
+  reqs['REQ-OLD'] = { request_number: 'REQ-OLD', status: 'PENDING', remarks: 'portal', customer_name: 'Old Motors' };
   let b = await pa.backup(bot);
-  check('first backup read only notes', b.first === true && !sent.some((x) => /REQ-OLD/.test(x.text)), b);
+  await wait(50);
+  check('a request already pending on the portal is sent', b.fresh === 1 && sent.some((x) => x.id === 'LOSS-2' && /REQ-OLD/.test(x.text)), { b, ids: sent.map((x) => x.id) });
   reqs['REQ-NEW'] = { request_number: 'REQ-NEW', status: 'PENDING', remarks: 'portal', customer_name: 'Farman Motors' };
+  reqs['REQ-NEW2'] = { request_number: 'REQ-NEW2', status: 'PENDING', remarks: 'portal', customer_name: 'Gupta Auto' };
   b = await pa.backup(bot);
   await wait(50);
-  check('a new pending request found by the backup is sent', b.fresh === 1 && sent.some((x) => x.id === 'LOSS-2' && /REQ-NEW/.test(x.text)), { b, ids: sent.map((x) => x.id) });
+  check('while LOSS-2 is with him, the next two wait', b.fresh === 2 && !sent.some((x) => /REQ-NEW/.test(x.text)) && pa.get('LOSS-3').status === 'queued' && pa.get('LOSS-4').status === 'queued', { b, ids: sent.map((x) => x.id) });
+  reply = await pa.decide(bot, { from: PRATEEK, body: 'OK LOSS-4' });
+  check('an answer to a card not sent yet: answer the one before', /answer that one first/.test(reply || '') && reqs['REQ-NEW2'].status === 'PENDING', reply);
+  reply = await pa.decide(bot, { from: PRATEEK, body: 'OK LOSS-2' });
+  await wait(80);
+  const c3 = sent.find((x) => x.id === 'LOSS-3');
+  check('his answer brings the next card, oldest first, saying one more waits', /approved/.test(reply || '') && c3 && /REQ-NEW\b/.test(c3.text) && /1 more waiting/.test(c3.text) && !sent.some((x) => x.id === 'LOSS-4'), { reply, ids: sent.map((x) => x.id), t: c3 && c3.text });
   reqs['REQ-NEW'].status = 'APPROVED';
   const n0 = sent.length;
   await pa.backup(bot);
-  check('decided on the portal by hand: card closed, he is told', pa.get('LOSS-2').status.startsWith('already approved') && sent.slice(n0).some((x) => /approved on the Dealer Portal directly/.test(x.text)), pa.get('LOSS-2'));
+  await wait(50);
+  const c4 = sent.find((x) => x.id === 'LOSS-4');
+  check('decided on the portal by hand: card closed, he is told, the next comes', pa.get('LOSS-3').status.startsWith('already approved') && sent.slice(n0).some((x) => /approved on the Dealer Portal directly/.test(x.text)) && c4 && /REQ-NEW2/.test(c4.text) && !/more waiting/.test(c4.text), { s: pa.get('LOSS-3'), ids: sent.slice(n0).map((x) => x.id || x.text.slice(0, 40)) });
+  reqs['REQ-Q'] = { request_number: 'REQ-Q', status: 'PENDING', remarks: 'portal' };
+  await pa.backup(bot);
+  await wait(50);
+  reqs['REQ-Q'].status = 'REJECTED';
+  const n1 = sent.length;
+  await pa.backup(bot);
+  check('one decided on the portal while still waiting: closed quietly', pa.get('LOSS-5').status.startsWith('already rejected') && !sent.slice(n1).some((x) => /LOSS-5/.test(x.text || '')), { s: pa.get('LOSS-5'), t: sent.slice(n1) });
 
   srv.close();
   console.log(failures ? `${failures} FAILED` : 'all passed');

@@ -445,10 +445,15 @@ async function backup(bot) {
     const c = checkDiscount({ ...row, rule_id: row.rule_id || row.id, discount_percent: row.discount_value, customer_name: row.customer_name || row.dealer_name || null, raised_by_login: row.requested_by_username || row.requested_by_name });
     if (c.ev) pending.push({ ev: c.ev, status });
   }
+  // ONLY THE PORTAL SENDS A REQUEST FOR APPROVAL (founder, 30 Nov: "stop bot not by it's own only dealer portal send req
+  // for approval of loss billing and discount"; live, LOSS-1 was found by this read, not sent by the portal). A request
+  // pending on the portal becomes a card only from its own call (POST /api/portal/loss-approval, /discount-approval);
+  // this read only closes cards decided on the portal by hand. PORTAL_APPROVAL_FIND=on brings the old finding back.
+  const findNew = String(process.env.PORTAL_APPROVAL_FIND || '').toLowerCase() === 'on';
   for (const { ev, status } of pending) {
     const key = ev.kind + ':' + ev.ref;
     const had = seen.get(key);
-    if (status === 'PENDING' && (!had || had.id === 'before')) {
+    if (findNew && status === 'PENDING' && (!had || had.id === 'before')) {
       if (had) seen.delete(key);
       take(bot, ev, { source: 'backup' });
       fresh++;
@@ -471,7 +476,7 @@ async function backup(bot) {
   }
   store.save();
   await pump(bot).catch(() => null); // the next card, or one that could not reach him before
-  store.log('portal-approval', `backup read: ${pending.filter((p) => p.status === 'PENDING').length} pending on the portal, ${fresh} new queued, ${waiting().length} waiting${withHim() ? ', 1 with Prateek Sir' : ''}`);
+  store.log('portal-approval', `backup read: ${pending.filter((p) => p.status === 'PENDING').length} pending on the portal${findNew ? '' : ' (not taken — only a call from the portal makes a card)'}, ${fresh} new queued, ${waiting().length} waiting${withHim() ? ', 1 with Prateek Sir' : ''}`);
   return { fresh };
 }
 

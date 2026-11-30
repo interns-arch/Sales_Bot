@@ -124,6 +124,14 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   // Backup read: every pending request is sent, one card at a time (founder, 30 Nov: "every customer discount aur
   // loss billing approval come one by one").
   reqs['REQ-OLD'] = { request_number: 'REQ-OLD', status: 'PENDING', remarks: 'portal', customer_name: 'Old Motors' };
+  // ONLY THE PORTAL SENDS A REQUEST (founder, 30 Nov): the bot's own read makes no card by default.
+  delete process.env.PORTAL_APPROVAL_FIND;
+  const before0 = sent.length;
+  const b0 = await pa.backup(bot);
+  await wait(50);
+  check('by default the bot finds no request itself: no card for one pending on the portal', b0.fresh === 0 && sent.length === before0 && !pa.get('LOSS-2'), { b0, sent: sent.slice(before0) });
+  // The older behaviour, switched on, for the cases below.
+  process.env.PORTAL_APPROVAL_FIND = 'on';
   let b = await pa.backup(bot);
   await wait(50);
   check('a request already pending on the portal is sent', b.fresh === 1 && sent.some((x) => x.id === 'LOSS-2' && /REQ-OLD/.test(x.text)), { b, ids: sent.map((x) => x.id) });

@@ -369,6 +369,13 @@ async function punch(order, opts = {}) {
 
   const config = require('../config');
 
+  // AN ORDER ALREADY PLACED IS NEVER SENT AGAIN (founder, 30 Nov: "test all the case where twice order not punch"):
+  // whichever door a second "haan" / OK comes through, the portal order it has is the answer.
+  if (order.soNumber && order.status === 'confirmed') {
+    store.log('orders', `${order.id}: already placed as portal order ${order.soNumber} — not punched again`);
+    return { soNumber: order.soNumber, unallocatedOrderId: null, odooSoName: null, placed: order.placed || [{ soNumber: order.soNumber }], backordered: [], skipped: [], short: [], punchedLines: [], alreadyPlaced: true };
+  }
+
   // Refused BEFORE the portal is touched, so no stray "yes" during testing can
   // create an order a person then has to cancel by hand. Checked here rather
   // than at the call site because this is the only door to the confirm API.
@@ -507,7 +514,12 @@ async function punch(order, opts = {}) {
   // portal is called; a punch that finds the mark with no order number looks for the portal's order first, and takes
   // it instead of punching again.
   if (order.punchSentAt && !order.soNumber && groups.size === 1 && Date.now() - order.punchSentAt < 24 * 60 * 60 * 1000) {
-    const made = await portal.punchedAlready({ ...order, lines: toPunch }, order.punchSentAt - 60 * 1000).catch(() => null);
+    let made = await portal.punchedAlready({ ...order, lines: toPunch }, order.punchSentAt - 60 * 1000).catch(() => null);
+    // Never another of our orders: the same customer may have ordered the same parts a minute before.
+    if (made && store.orders().some((x) => x !== order && x.id !== order.id && (String(x.soNumber || '') === String(made) || (x.placed || []).some((p) => String(p.soNumber) === String(made))))) {
+      store.log('orders', `${order.id}: portal order ${made} has the same parts but is another order's — not taken`);
+      made = null;
+    }
     if (made) {
       store.log('orders', `${order.id}: an earlier punch was cut off, but the portal made order ${made} — taken, not punched again`);
       const placedAgo = [{ soNumber: made, unallocatedOrderId: null, portalLines: null, odooSoName: null, ref: null, lines: toPunch.length }];

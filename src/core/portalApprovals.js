@@ -127,11 +127,13 @@ function lossText(r) {
 function discountText(r) {
   const on = [r.brand ? 'brand ' + r.brand : null, r.partNo ? 'part ' + r.partNo : null].filter(Boolean).join(', ') || 'all parts';
   return (
-    `🏷️ *${r.id} — discount request from the Dealer Portal*\n` +
-    `Portal rule: ${r.ref}\n` +
+    (r.source === 'bot' ? `🏷️ *${r.id} — discount for your Super Admin approval*\n` : `🏷️ *${r.id} — discount request from the Dealer Portal*\n`) +
+    `Portal rule${(r.refs || []).length > 1 ? 's' : ''}: ${(r.refs || [r.ref]).map((x) => '#' + x).join(', ')}\n` +
+    (r.okBy ? `✅ Approved by ${r.okBy} — now needs your Super Admin approval\n` : '') +
     `Customer: *${r.allCustomers ? 'all customers' : r.customer || '-'}*\n` +
     `On: ${on}\n` +
-    `Discount: *${pct(r.value)}*${r.oldValue != null ? ' (now ' + pct(r.oldValue) + ')' : ''}\n` +
+    (r.value != null ? `Discount: *${pct(r.value)}*${r.oldValue != null ? ' (now ' + pct(r.oldValue) + ')' : ''}\n` : '') +
+    ((r.lines || []).length ? r.lines.map((l, i) => `${i + 1}. ${l}`).join('\n') + '\n' : '') +
     (r.from || r.to ? `Valid: ${r.from || 'now'} to ${r.to || 'no end date'}\n` : '') +
     `Raised by: ${who(r)}\n` +
     (r.reason ? `Why: "${r.reason}"\n` : '') +
@@ -194,6 +196,34 @@ async function handle(bot, ev, key, source) {
   return id;
 }
 
+// ---- the bot's own discount, after Arun Sir's OK (founder, 30 Nov: "i want when arun sir approve the discount bot
+// send that approval to prateek sir for super admin approval on that discount") ----
+// The rule(s) are on the portal PENDING; Prateek Sir gets one DISC-n card, and his OK puts them live with the Super
+// Admin login. -> the card id, or null when nobody could be asked.
+async function askSuper(bot, { refs, customer, value = null, oldValue = null, brand = null, partNo = null, lines = [], okBy = null, byName = null, byMobile = null, label = null }) {
+  refs = (refs || []).map(String).filter(Boolean);
+  if (!refs.length || !deciders().length) return null;
+  const id = nextId('DISC');
+  const r = { id, kind: 'discount', ref: refs[0], refs, customer: customer || null, value, oldValue, brand, partNo, lines, okBy, byLogin: byName, byMobile: ten(byMobile) || null, botRequest: label || true, status: 'open', source: 'bot', at: Date.now() };
+  items.set(id, r);
+  for (const ref of refs) seen.set('discount:' + ref, { id, at: Date.now() });
+  store.save();
+  const text = discountText(r);
+  let sent = 0;
+  for (const d of deciders()) {
+    try {
+      await require('./escalation').ensureWindow(bot.transport, d.phone, 'Discount for Super Admin approval — details follow', r.customer || '').catch(() => {});
+      await bot.sendForApproval(d.phone, text, id);
+      sent++;
+    } catch (e) {
+      store.log('portal-approval', `${id}: could not reach ${d.name}: ${String((e && e.message) || e).slice(0, 80)}`);
+    }
+  }
+  store.log('portal-approval', `${id}: ${label || 'discount'} rule(s) ${refs.join(', ')} approved by ${okBy || '?'} — sent to ${sent} Super Admin approver(s)`);
+  require('./approvalLog').record({ kind: 'discount', id, event: 'sent for Super Admin approval', by: okBy || null, customer: r.customer, detail: `${label || ''} rule(s) ${refs.map((x) => '#' + x).join(', ')}` });
+  return sent ? id : null;
+}
+
 // ---- his OK / NO ----
 async function press(r, yes, why) {
   const portal = require('../integrations/dealerPortal');
@@ -212,14 +242,21 @@ async function press(r, yes, why) {
     if (err && /already processed/i.test(String(err.message || err))) return { done: false, already: 'decided' };
     return { done: false, why: err ? String(err.message || err) : 'the portal still shows ' + (now || 'nothing') };
   }
-  try {
-    await portal.reviewDiscountRule(r.ref, yes ? 'approve' : 'reject');
-    return { done: true };
-  } catch (e) {
-    const now = String(e && e.stillStatus ? e.stillStatus : '').toUpperCase();
-    if (now && now !== 'PENDING') return { done: false, already: now };
-    return { done: false, why: String((e && e.message) || e) };
+  const refs = r.refs && r.refs.length ? r.refs : [r.ref];
+  const left = [];
+  let already = null;
+  for (const ref of refs) {
+    try {
+      await portal.reviewDiscountRule(ref, yes ? 'approve' : 'reject');
+    } catch (e) {
+      const now = String(e && e.stillStatus ? e.stillStatus : '').toUpperCase();
+      if (now && now !== 'PENDING') already = already || now;
+      else left.push({ ref, why: String((e && e.message) || e) });
+    }
   }
+  if (!left.length) return already && refs.length === 1 ? { done: false, already } : { done: true };
+  if (left.length < refs.length) return { done: true, partial: left.map((x) => x.ref) };
+  return { done: false, why: left[0].why };
 }
 
 const said = (st) => (/APPROV/.test(st) ? 'approved' : /REJECT/.test(st) ? 'rejected' : /CANCEL/.test(st) ? 'cancelled' : 'decided');
@@ -263,6 +300,7 @@ async function decide(bot, m) {
   store.log('portal-approval', `${id}: ${r.kind} ${r.ref} ${r.status} on the portal for ${name}${why ? ' (' + why.slice(0, 80) + ')' : ''}`);
   require('./approvalLog').record({ kind: r.kind === 'loss' ? 'portalLoss' : 'portalDiscount', id, event: r.status, by: `${name} (WhatsApp → Dealer Portal)`, customer: r.customer, detail: `portal ${r.kind === 'loss' ? 'request' : 'rule'} ${r.ref}` });
   await tellRaiser(bot, r, yes, why, name, m.from);
+  if (res.partial) return `⚠️ ${id}: ${res.partial.map((x) => '#' + x).join(', ')} could not be ${yes ? 'approved' : 'rejected'} on the Dealer Portal just now — please do ${res.partial.length > 1 ? 'those' : 'that one'} there; the rest are done.`;
   const what = r.kind === 'loss' ? 'loss billing' : 'discount';
   return yes
     ? `✅ ${id} (${r.ref}): ${what} for ${r.allCustomers ? 'all customers' : r.customer || 'the customer'} approved on the Dealer Portal.${r.byMobile ? ' ' + who(r) + ' has been told.' : ''}`
@@ -271,6 +309,7 @@ async function decide(bot, m) {
 
 // The one who raised it on the portal, told on WhatsApp — when the portal gave their mobile.
 async function tellRaiser(bot, r, yes, why, name, deciderPhone) {
+  if (r.botRequest) return; // the bot's own discount: core/discountWatch tells the agent and the customer
   if (!r.byMobile || ten(deciderPhone) === r.byMobile) return;
   const to = '91' + r.byMobile;
   const what = r.kind === 'loss' ? `loss billing request ${r.ref}` : `discount request ${r.ref} (${pct(r.value)})`;
@@ -345,4 +384,4 @@ function start(bot) {
   if (timer.unref) timer.unref();
 }
 
-module.exports = { checkLoss, checkDiscount, take, decide, backup, start, isDecider, get: (id) => items.get(String(id || '').toUpperCase()) || null, _lossText: lossText, _discountText: discountText };
+module.exports = { checkLoss, checkDiscount, take, askSuper, decide, backup, start, isDecider, get: (id) => items.get(String(id || '').toUpperCase()) || null, _lossText: lossText, _discountText: discountText };

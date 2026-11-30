@@ -7356,7 +7356,7 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
       const made = before || (await portal.createDiscountRule(body, { by: agentPhone }));
       const id = made && (made.rule_id || made.id);
       let live = String((made && made.approval_status) || '').toUpperCase() === 'APPROVED';
-      if (id && !live) live = await this.superApproveRule(id, req.id);
+      if (id && !live) live = await this.superApproveRule(id, req.id, req);
       if (id && !live && req.chatId) require('../core/discountWatch').watch(id, { chatId: req.chatId, name: body.rule_name, customerPhone: await this.discountCustomerPhone(req, accountId), customerName: name, requestId: req.id, batchId: req.batchId || null });
       return { ok: true, name: body.rule_name, ruleId: id, live };
     } catch (e) {
@@ -7473,9 +7473,11 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
         /* the decision stands either way */
       }
     };
+    let superAsked = false; // Prateek Sir has the batch's card: no second notice to him
     const notify = async (text) => {
       for (const p of this.discountNotifyOf(batch)) {
         if (store.normPhone(p) === me) continue;
+        if (superAsked && require('../core/portalApprovals').isDecider(p)) continue;
         try {
           await escalation.ensureWindow(this.transport, p, 'Bulk discount — details follow').catch(() => {});
           await this.transport.sendText(p, text);
@@ -7494,16 +7496,30 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     }
     const done = [];
     const failed = [];
+    // Every rule of the batch on ONE card to Prateek Sir (superApproveRule).
+    this._superBatch = { id: batch.id, refs: [] };
     for (const r of reqs) {
+      r.okBy = who;
+      r.okByPhone = me;
+      r.batchId = r.batchId || batch.id;
       const sent = await this.discountToPortal(r, who).catch((e) => ({ ok: false, why: require('../core/portalWhy').plainWhy(e).en }));
       if (sent.ok) {
         done.push({ r, sent });
         approvalLog.record({ kind: 'discount', id: r.id, event: 'approved', by: who, customer: r.customer, detail: `${r.rule.target} ${r.rule.value}% — bulk ${batch.id}; rule #${sent.ruleId} on the portal for the Super Admin` });
       } else failed.push({ r, why: sent.why });
     }
+    const sb = this._superBatch;
+    this._superBatch = null;
+    let superCard = null;
+    if (sb && sb.refs.length) {
+      superCard = await require('../core/portalApprovals')
+        .askSuper(this, { refs: sb.refs.map((x) => x.ruleId), customer: batch.customer, lines: sb.refs.map((x) => `#${x.ruleId} ${(x.req.rule || {}).target || ''} ${(x.req.rule || {}).value != null ? (x.req.rule || {}).value + '%' : ''}`.trim()), okBy: who, byName: batch.by || null, label: batch.id })
+        .catch(() => null);
+    }
     bulkDiscount.close(batch.id, 'approved');
     const ids = done.map((x) => '#' + x.sent.ruleId).join(', ');
     const failedLines = failed.map((x) => `• ${x.r.rule.target}: ${x.why}`).join('\n');
+    superAsked = Boolean(superCard);
     await tellAgent(
       t(
         `✅ ${who} approved bulk discount ${batch.id} for ${batch.customer}: ${done.length} rule(s) are on the Dealer Portal for the Super Admin (${ids || '—'}). The discount applies once the Super Admin approves each.${failed.length ? `\n\n${failed.length} could not be put on the portal:\n${failedLines}` : ''}`,
@@ -7750,7 +7766,11 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     }
 
     // APPROVED BY ARUN SIR: on the portal now, for the Super Admin.
+    req.okBy = who;
+    req.okByPhone = me;
+    discountSetup.requests.set(req.id, req);
     const sent = await this.discountToPortal(req, who);
+    if (req._superCard) sent.superCard = req._superCard;
     // HIS OK IS FINAL (founder, 16 Oct: "arun sir has already approved then
     // why we need approval again"; DSC-IWO6). A portal write that fails is
     // retried by itself (core/portalQueue) and he is told once it is on —
@@ -7818,7 +7838,7 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
       }
       discountSetup.drop(req.id);
       let live = String((updated && updated.approval_status) || 'PENDING').toUpperCase() === 'APPROVED';
-      if (!live) live = await this.superApproveRule(req.ruleId, req.id);
+      if (!live) live = await this.superApproveRule(req.ruleId, req.id, req);
       if (!live && req.chatId) require('../core/discountWatch').watch(req.ruleId, { chatId: req.chatId, name: body.rule_name, what, customerPhone: await this.discountCustomerPhone(req, req.accountId), customerName: req.customer, requestId: req.id, batchId: req.batchId || null });
       store.log(this.key, `${req.id}: rule ${req.ruleId} changed to ${req.rule.value}% on the portal — ${live ? 'APPROVED' : 'waiting for the Super Admin'}`);
       approvalLog.record({ kind: 'discount', id: req.id, event: 'sent to portal', by: by || null, customer: req.customer, detail: `${what} (rule #${req.ruleId})` });
@@ -7865,7 +7885,8 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
   // discountSetupNotify). A notice only - the rule is approved or rejected on
   // the Dealer Portal by a Super Admin, not here, so it asks for no reply.
   async tellDiscountSetup(req, sent, by) {
-    const to = this.discountNotifyOf(req);
+    // Prateek Sir has the DISC-n card with Approve / Reject (superApproveRule): no second notice to him.
+    const to = this.discountNotifyOf(req).filter((p) => !(sent && sent.superCard && require('../core/portalApprovals').isDecider(p)));
     if (!to.length) return;
     const r = req.rule || {};
     const on = r.kind === 'brand' ? `Brand ${r.target}` : r.kind === 'part' ? `Part ${r.target}` : 'All parts';
@@ -8494,8 +8515,28 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
 
   // A RULE APPROVED ON THE PORTAL WITH THE SUPER ADMIN LOGIN, on the WhatsApp approver's OK (founder, 28 Nov). Only
   // when that login is set; a refusal leaves it PENDING for the Super Admin, as before. -> true when it is APPROVED.
-  async superApproveRule(ruleId, label) {
+  // AFTER ARUN SIR'S OK, PRATEEK SIR'S (founder, 30 Nov: "i want when arun sir approve the discount bot send that
+  // approval to prateek sir for super admin approval on that discount"). The rule stays PENDING on the portal and
+  // Prateek Sir gets a DISC-n card (core/portalApprovals); his OK approves it with the Super Admin login, and
+  // core/discountWatch tells the agent and the customer. Approved on the portal at once only when the WhatsApp OK was
+  // already his. A bulk batch's rules go on one card (decideDiscountBatch). `req`: the discount request.
+  async superApproveRule(ruleId, label, req = null) {
     if (!ruleId || !portal.hasApprover()) return false;
+    const pa = require('../core/portalApprovals');
+    if (req && !(req.okByPhone && pa.isDecider(req.okByPhone))) {
+      if (req.batchId && this._superBatch && this._superBatch.id === req.batchId) {
+        this._superBatch.refs.push({ ruleId, req });
+        return false;
+      }
+      const r = req.rule || {};
+      const card = await pa.askSuper(this, { refs: [ruleId], customer: req.customer, value: r.value != null ? Number(r.value) : null, oldValue: req.type === 'change' && req.oldValue != null ? Number(req.oldValue) : null, brand: r.kind === 'brand' ? r.target : null, partNo: r.kind === 'part' ? r.target : null, okBy: req.okBy || null, byName: req.by || null, label: req.id }).catch((e) => (store.log(this.key, `${label}: Super Admin card not sent: ${String((e && e.message) || e).slice(0, 120)}`), null));
+      if (card) {
+        req._superCard = card;
+        return false;
+      }
+      store.log(this.key, `${label}: no Super Admin approver could be asked — rule ${ruleId} left PENDING on the portal`);
+      return false;
+    }
     const r = await portal.approveDiscountRule({ rule_id: ruleId, approval_status: 'PENDING' }).catch((e) => ({ approved: false, why: String((e && e.message) || e) }));
     store.log(this.key, `${label || 'discount'}: rule ${ruleId} ${r.approved ? 'approved on the portal with the Super Admin login' : 'NOT approved on the portal — ' + String(r.why || '').slice(0, 160)}`);
     return Boolean(r.approved);

@@ -64,6 +64,45 @@ x-api-key: <the key Cartrends gives you>
   "reason": "bulk order", "raised_by_login": "seema_sales", "raised_by_mobile": "9000000333" }
 ```
 
+## Try it with curl
+
+Replace `YOUR_KEY` with the key Cartrends gives you.
+
+**Loss billing**
+
+```bash
+curl -X POST http://52.66.83.8:3011/api/portal/loss-approval \
+  -H "Content-Type: application/json" \
+  -H "x-api-key: YOUR_KEY" \
+  -d '{ "request_number": "REQ-20261130-AB12CD", "customer_name": "Kalra Motors", "dealer_id": 1002,
+        "customer_mobile": "9000000444", "order_reference": "4790", "branch": "Bijwasan",
+        "reason": "old stock clearance", "total_loss": 412.50,
+        "raised_by_login": "ronak_sales", "raised_by_mobile": "9000000222",
+        "lines": [ { "part_no": "51000M82P10", "part_name": "Front bumper", "qty": 2, "mrp": 1500,
+                     "sale_price": 900, "gst_percent": 28, "purchase_cost": 1100,
+                     "margin_percent": -18.2, "min_price": 1150, "loss": 400 } ] }'
+```
+
+**Discount**
+
+```bash
+curl -X POST http://52.66.83.8:3011/api/portal/discount-approval \
+  -H "Content-Type: application/json" \
+  -H "x-api-key: YOUR_KEY" \
+  -d '{ "rule_id": 6200, "customer_name": "Arjun Motors", "dealer_id": 1188, "brand": "MARUTI",
+        "discount_percent": 12, "old_percent": 10, "valid_from": "2026-12-01", "valid_to": "2026-12-31",
+        "reason": "bulk order", "raised_by_login": "seema_sales", "raised_by_mobile": "9000000333" }'
+```
+
+**Check the key without sending anything** — an empty body is refused with `400`, never sent to WhatsApp. A wrong key gives `401`.
+
+```bash
+curl -X POST http://52.66.83.8:3011/api/portal/loss-approval \
+  -H "Content-Type: application/json" -H "x-api-key: YOUR_KEY" -d '{}'
+```
+
+The example values above are made up. A real call with them **would** reach Prateek Sir on WhatsApp — test with real requests only.
+
 ## Several at once
 
 Either API also takes `{ "events": [ … ] }` with up to 50 requests.

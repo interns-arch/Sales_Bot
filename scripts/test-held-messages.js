@@ -71,10 +71,10 @@ const check = (n, ok, extra) => { console.log((ok ? '  PASS ' : '  FAIL ') + n +
   held.hold(botKey, R, { kind: 'text', text: 'too old' });
   const raw = JSON.parse(fs.readFileSync(path.join(config.dataDir, 'held-messages.json'), 'utf8'));
   raw[R][0].at = Date.now() - 2 * 24 * 3600e3;
-  raw[R][1].at = Date.now() - 31 * 24 * 3600e3;
+  raw[R][1].at = Date.now() - 8 * 24 * 3600e3;
   fs.writeFileSync(path.join(config.dataDir, 'held-messages.json'), JSON.stringify(raw));
   held._reset();
-  check('older than 30 days: dropped', held.count(R) === 1);
+  check('older than 7 days: dropped', held.count(R) === 1);
   posts.length = 0;
   esc.noteInbound(R);
   await held.flush(t, R);

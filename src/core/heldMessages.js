@@ -5,7 +5,7 @@
 // WhatsApp delivers a plain message only within 24 hours of the person's last message to us; outside it the bot used
 // to send a paid template first (order_update / invoice_pdf, ~135 a day in late Nov). Now no template goes: anything
 // the bot sends a number whose chat is closed (core/escalation.windowOpen) is kept here — text, approval card, choice
-// list, file or photo — for 30 days, and when they next write (their "hi", or anything), it all goes, oldest first,
+// list, file or photo — for 7 days, and when they next write (their "hi", or anything), it all goes, oldest first,
 // before the bot answers them (bots/customerBot, right after noteInbound). Groups never wait (no 24-hour rule there).
 //
 //   enabled()                          HOLD_OUTSIDE_WINDOW=off in .env turns it off
@@ -18,7 +18,7 @@ const crypto = require('crypto');
 const config = require('../config');
 const store = require('../store');
 
-const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
+const KEEP_MS = 7 * 24 * 60 * 60 * 1000; // founder, 30 Nov: "hold the msg of 7 days" (was 30)
 const MAX_PER_NUMBER = 200;
 const file = () => path.join(config.dataDir, 'held-messages.json');
 const filesDir = () => path.join(config.dataDir, 'held-files');
@@ -44,7 +44,7 @@ function save() {
 function dropFile(it) {
   if (it && it.file) fs.rmSync(path.join(filesDir(), path.basename(it.file)), { force: true });
 }
-// Older than 30 days: gone, with its file.
+// Older than 7 days: gone, with its file.
 function prune(now = Date.now()) {
   const c = cache || {};
   let n = 0;
@@ -59,7 +59,7 @@ function prune(now = Date.now()) {
     else delete c[p];
   }
   if (n) {
-    store.log('held', `${n} kept message(s) older than 30 days dropped`);
+    store.log('held', `${n} kept message(s) older than 7 days dropped`);
     save();
   }
   return n;

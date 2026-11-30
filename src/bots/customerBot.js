@@ -587,7 +587,7 @@ class CustomerBot {
     require('../core/lossPortal').start(this);
     // Loss billing and discount requests raised on the Dealer Portal: the 30-minute backup read (core/portalApprovals).
     require('../core/portalApprovals').start(this);
-    require('../core/heldMessages').start(); // kept messages older than 30 days dropped, hourly
+    require('../core/heldMessages').start(); // kept messages older than 7 days dropped, hourly
     // A cart waiting for a yes or a no in a group (core/cartNudge).
     require('../core/cartNudge').start(this);
     // What waited for our person, once they go quiet (core/convo/live: only when switched on).

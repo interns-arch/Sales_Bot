@@ -1421,6 +1421,13 @@ async function staffUserForMobile(phone) {
 async function punchIdentity(order) {
   const phone = order.punchedBy || null;
   const login = staffLoginFor(phone);
+  // Prateek Sir's number (config.dealerPortal.superAdminPunchers): on the Super Admin login, as him.
+  const p10 = String(phone || '').replace(/D/g, '').slice(-10);
+  if (p10 && (dp.superAdminPunchers || []).includes(p10) && dp.approverUsername) {
+    const userId = await userIdForLogin(dp.approverUsername).catch(() => null);
+    if (userId) return { as: 'approver', userId, actorUserId: userId };
+    store.log('portal', `${order.id}: the Super Admin login is not among the portal's users — punching on the sales account`);
+  }
   // Who punched it, for the portal's "by" (actor_user_id): his own login's
   // user, or his staff user on the portal when the bot holds no login.
   if (!login) {

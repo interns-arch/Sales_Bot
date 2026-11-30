@@ -227,6 +227,12 @@ const config = {
     // A number not listed here punches exactly as before.
     staffLogins: staffLogins(process.env.DEALER_PORTAL_STAFF_LOGINS),
 
+    // PRATEEK SIR'S OWN ORDERS ON THE SUPER ADMIN LOGIN (founder, 30 Nov: "using super admin login can prateek
+    // sir punch order by it own number?" -> "Yes, set it up"). An order punched from a number here goes on the
+    // approver login above (DEALER_PORTAL_APPROVER_*), so the portal shows it as his. "off" = none.
+    superAdminPunchers: (/^off$/i.test(String(process.env.SUPER_ADMIN_PUNCHERS || '').trim()) ? '' : process.env.SUPER_ADMIN_PUNCHERS || '919999492550')
+      .split(/[s,]+/).map((s) => s.replace(/D/g, '').slice(-10)).filter((s) => s.length === 10),
+
     // Token lifecycle: the portal's access_token expires; these control
     // proactive refresh so no customer request ever hits an expired token.
     tokenLifetimeMs: parseFloat(process.env.DEALER_PORTAL_TOKEN_LIFETIME_HOURS || '8') * 60 * 60 * 1000,

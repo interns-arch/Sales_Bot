@@ -501,6 +501,31 @@ async function punch(order, opts = {}) {
     groups.get(k).push(l);
   }
 
+  // A PUNCH CUT OFF BEFORE ITS ANSWER CAME BACK (founder, 30 Nov: "JAGDAMBE CAR SHINGAR why his today order punch twice";
+  // live, ORD-2166: a restart cut the punch — the portal made order 4708, the bot never heard, asked Himanshu to send
+  // "haan" again, and his second "haan" punched order 4718). The send is marked on the order, on disk, before the
+  // portal is called; a punch that finds the mark with no order number looks for the portal's order first, and takes
+  // it instead of punching again.
+  if (order.punchSentAt && !order.soNumber && groups.size === 1 && Date.now() - order.punchSentAt < 24 * 60 * 60 * 1000) {
+    const made = await portal.punchedAlready({ ...order, lines: toPunch }, order.punchSentAt - 60 * 1000).catch(() => null);
+    if (made) {
+      store.log('orders', `${order.id}: an earlier punch was cut off, but the portal made order ${made} — taken, not punched again`);
+      const placedAgo = [{ soNumber: made, unallocatedOrderId: null, portalLines: null, odooSoName: null, ref: null, lines: toPunch.length }];
+      order.soNumber = made;
+      order.placed = placedAgo;
+      delete order.punchSentAt;
+      delete order.punchRefused;
+      order.status = 'confirmed';
+      order.confirmedAt = new Date().toISOString();
+      store.save();
+      require('./orderMap').record(order).catch(() => false);
+      recordPlaced(order);
+      return { soNumber: made, unallocatedOrderId: null, odooSoName: null, placed: placedAgo, backordered: order.lines.filter((l) => l.source === 'unavailable' || l.partial), skipped, short, punchedLines: toPunch.map((l) => ({ partNo: l.partNo || l.item, qty: l.qty })), alreadyPunched: true };
+    }
+  }
+  order.punchSentAt = Date.now();
+  store.save();
+
   const placed = [];
   for (const [ref, lines] of groups) {
     let res;
@@ -513,6 +538,8 @@ async function punch(order, opts = {}) {
       // the desk alike - so the dashboard shows it whoever pressed the button.
       const full = String((e && e.message) || e);
       const why = /credit control/i.test(full) ? 'portal: customer on credit control' : 'portal refused: ' + full.slice(0, 160);
+      // A refusal the portal SAID is no order: the mark goes. A timeout or a lost answer keeps it (the order may exist).
+      if (e && e.status && e.status >= 400 && e.status < 500) delete order.punchSentAt;
       order.punchRefused = { at: new Date().toISOString(), why, by: opts.approvedBy || null };
       store.save();
       try {
@@ -541,6 +568,7 @@ async function punch(order, opts = {}) {
 
   order.soNumber = placed[0].soNumber;
   order.placed = placed;
+  delete order.punchSentAt;
   delete order.punchRefused; // a later punch that went through
   order.status = 'confirmed';
   order.confirmedAt = new Date().toISOString();

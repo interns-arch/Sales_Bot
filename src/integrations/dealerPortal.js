@@ -2460,11 +2460,16 @@ module.exports = {
     const d = await api('GET', '/masterpurchase/data-change-requests?status=' + encodeURIComponent(status), null, true, 'admin', 30000);
     return Array.isArray(d) ? d : (d && (d.items || d.data || d.results || d.requests)) || [];
   },
-  async setAgentGroup(accountId, agentName, phone) {
+  // THE GROUP LABEL ("Agent Ronak- 9217030415") and the agent, as the mapping row has them. agent_name is the agent's
+  // portal LOGIN (opts.login) — the Agent column — never a display name. On the Super Admin login when it is set: the
+  // admin login is refused ("Only Super Admin can manage mapping approvals"; founder, 30 Nov: "fix the group label with
+  // super admin login").
+  async setAgentGroup(accountId, agentName, phone, opts = {}) {
     const group = this.agentGroupName(agentName, phone);
     if (isMock()) return { ok: true, mock: true, group };
-    await api('PATCH', '/account/update/customer-agent-mapping/' + encodeURIComponent(accountId), { agent_name: String(agentName).trim(), group_name: group }, true, 'admin');
-    store.log('portal', `account ${accountId}: agent group set to "${group}"`);
+    const as = hasApprover() ? 'approver' : 'admin';
+    await api('PATCH', '/account/update/customer-agent-mapping/' + encodeURIComponent(accountId), { agent_name: String(opts.login || agentName).trim(), group_name: group }, true, as);
+    store.log('portal', `account ${accountId}: agent group set to "${group}" (agent ${opts.login || agentName}, as ${as})`);
     return { ok: true, group };
   },
 

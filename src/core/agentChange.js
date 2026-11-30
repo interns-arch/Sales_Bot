@@ -172,4 +172,15 @@ async function approveNow(rec, { by = 'Prateek Sir' } = {}) {
   return { ok: false, why: err || 'the mapping is not changed yet' };
 }
 
-module.exports = { approveNow, customers, agents, send, refresh, list, _reset: () => { rows = null; lastLook = 0; } };
+// CHANGED DIRECTLY ON THE MAPPING with the Super Admin login (founder, 30 Nov: "using super admin so no approval needed
+// to map agent. and only prateek sir can do this"): kept with the requests, so the dashboard's Agent mapping requests
+// show it like any other — done, by whom, why. -> the record
+function recordDirect({ accountId, customer, from, agent, agentPhone, login, reason, by }) {
+  const rec = { id: 'AGC-' + store.nextSeq('agentChange'), portalId: null, accountId: Number(accountId), customer: customer || null, from: from || null, agent, agentPhone, login, reason: String(reason || '').slice(0, 300), by, at: new Date().toISOString(), status: 'approved', decidedAt: new Date().toISOString(), decidedBy: by + ' (WhatsApp, Super Admin login — set directly, no request)', direct: true };
+  read().push(rec);
+  write();
+  store.log('agents', `${rec.id}: account ${rec.accountId} ${rec.customer || ''} ${rec.from || 'no agent'} -> ${agent} (${login}) set directly on the portal by ${by}`);
+  return rec;
+}
+
+module.exports = { recordDirect, approveNow, customers, agents, send, refresh, list, _reset: () => { rows = null; lastLook = 0; } };

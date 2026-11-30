@@ -5,9 +5,10 @@
 //
 //   1. He names the customer and the new agent (and the reason). Several fit -> he is shown them and picks; never a
 //      guess. A preview comes back with its own id: "OK MAP-12" makes it, "NO MAP-12" drops it.
-//   2. His OK: the portal's own data change request (core/agentChange.send — the dashboard's "Agent mapping requests"
-//      record), approved at once on the Super Admin login (agentChange.approveNow), and the mapping read back: he is
-//      told it changed only when the portal shows the new agent. The new agent (and the old one) are told.
+//   2. His OK: the mapping is written directly on the Super Admin login — the Agent and its group label, no approval
+//      request (founder, 30 Nov) — and read back; only if the portal will not take that, the portal's data change
+//      request approved at once on the same login (agentChange.send / approveNow). He is told it changed only when
+//      the portal shows the new agent; it is kept on the dashboard's Agent mapping requests. The agents are told.
 // Only the numbers in AGENT_MAPPERS (default Prateek Sir) may do it, and only with the Super Admin login set.
 const { tool } = require('langchain');
 const { z } = require('zod');
@@ -52,10 +53,37 @@ const changeCustomerAgent = tool(
         return JSON.stringify({ done: true, say: `${id} chhod diya — agent nahi badla.` });
       }
       pending.delete(chatId);
-      const sent = await ac.send({ accountId: p.accountId, agentPhone: p.agentPhone, reason: p.reason, by: 'Prateek Sir (WhatsApp)' });
-      if (!sent.ok) return JSON.stringify({ done: false, say: `Agent nahi badla — ${require('../../core/portalWhy').plainWhy(sent.why).hi || 'Dealer Portal ne request nahi li'}.` });
-      const r = await ac.approveNow(sent.request, { by: 'Prateek Sir' });
-      if (!r.ok) return JSON.stringify({ done: false, say: `Request ${sent.request.id} Dealer Portal pe ban gayi, par abhi approve confirm nahi hua — portal pe Agent mapping requests mein approve kar dijiye.` });
+      // DIRECTLY ON THE MAPPING, no approval request (founder, 30 Nov: "using super admin so no approval needed to map
+      // agent"): the Agent and its group label written on the Super Admin login, then read back. Only if the portal
+      // will not take that is the old way tried — a change request approved at once on the same login.
+      const isNow = async () => {
+        const row = await portal.agentMappingOf(p.accountId, p.customer).catch(() => null);
+        return Boolean(row && String(row.Agent || '').toLowerCase() === String(p.login).toLowerCase());
+      };
+      let ref = null;
+      let direct = false;
+      try {
+        await portal.setAgentGroup(p.accountId, p.agentName, p.agentPhone, { login: p.login });
+        direct = await isNow();
+      } catch (e) {
+        store.log('agents', `${p.id}: direct mapping refused — ${String((e && e.message) || e).slice(0, 160)}; trying a change request`);
+      }
+      if (direct) {
+        ref = ac.recordDirect({ accountId: p.accountId, customer: p.customer, from: p.from, agent: p.agentName, agentPhone: p.agentPhone, login: p.login, reason: p.reason, by: 'Prateek Sir' }).id;
+        try {
+          require('../../core/agentMap').note(p.accountId, p.agentName, p.agentPhone);
+          require('../../core/customerAgent')._forget(p.accountId);
+        } catch (_) {
+          /* read from the portal next time */
+        }
+      } else {
+        const sent = await ac.send({ accountId: p.accountId, agentPhone: p.agentPhone, reason: p.reason, by: 'Prateek Sir (WhatsApp)' });
+        if (!sent.ok) return JSON.stringify({ done: false, say: `Agent nahi badla — ${require('../../core/portalWhy').plainWhy(sent.why).hi || 'Dealer Portal ne nahi liya'}.` });
+        const r = await ac.approveNow(sent.request, { by: 'Prateek Sir' });
+        if (!r.ok) return JSON.stringify({ done: false, say: `Request ${sent.request.id} Dealer Portal pe ban gayi, par abhi approve confirm nahi hua — portal pe Agent mapping requests mein approve kar dijiye.` });
+        ref = sent.request.id;
+      }
+      const sent = { request: { id: ref } };
       // Told: the new agent, and the one it was with.
       const tell = async (phone, text) => {
         if (!bot || !bot.transport || ten(phone).length !== 10) return;
@@ -68,7 +96,7 @@ const changeCustomerAgent = tool(
       };
       await tell(p.agentPhone, `📌 *${p.customer}* ab aapke customer hain — Dealer Portal pe agent aapka ho gaya.${p.custPhone ? '\nPhone: ' + pretty(p.custPhone) : ''}${p.city ? ' · ' + p.city : ''}`);
       if (p.fromPhone && ten(p.fromPhone) !== ten(p.agentPhone)) await tell(p.fromPhone, `📌 *${p.customer}* ab ${p.agentName} ke customer hain — Dealer Portal pe agent badal gaya.`);
-      return JSON.stringify({ done: true, say: `✅ *${p.customer}* ka agent ab *${p.agentName}* hai — Dealer Portal pe approve ho gaya (${sent.request.id})${p.from ? `, pehle ${p.from} the` : ''}. ${p.agentName} ko bata diya.` });
+      return JSON.stringify({ done: true, say: `✅ *${p.customer}* ka agent ab *${p.agentName}* hai — Dealer Portal pe badal gaya (${sent.request.id})${p.from ? `, pehle ${p.from} the` : ''}. ${p.agentName} ko bata diya.` });
     }
 
     // THE PREVIEW.
@@ -94,7 +122,7 @@ const changeCustomerAgent = tool(
       `New agent: *${a.name}* (${a.login})`,
       `Reason: ${String(reason).trim().slice(0, 200)}`,
       '',
-      `*OK ${id}* — bot Dealer Portal pe change request bana ke aapke Super Admin login se approve kar dega; agent turant badal jayega. *NO ${id}* — kuch nahi badlega.`,
+      `*OK ${id}* — bot aapke Super Admin login se Dealer Portal pe agent seedha badal dega (koi approval request nahi). *NO ${id}* — kuch nahi badlega.`,
     ].join('\n');
     return JSON.stringify({ done: false, show, showRule: `Paste "show" exactly as it is and nothing else. Only after HIS reply says OK ${id} (or NO ${id}), call change_customer_agent with decision "yes" (or "no") and requestId "${id}".` });
   },

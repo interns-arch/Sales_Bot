@@ -71,6 +71,30 @@ const call = async (args, body = '', from = PR) => JSON.parse(await changeCustom
   const before3 = requested.length;
   check('his NO: dropped, nothing requested', n3.done && /chhod diya/.test(n3.say) && requested.length === before3, n3);
 
+  // DIRECT (founder, 30 Nov: "using super admin so no approval needed"): the mapping written on the Super Admin login.
+  const writes = [];
+  portal.setAgentGroup = async (id, name, phone, o) => { writes.push({ id, name, phone, login: o && o.login }); mappingNow = o.login; return { ok: true }; };
+  CUSTS[0].agent = 'ronak_sales';
+  mappingNow = 'ronak_sales';
+  const nReq = requested.length;
+  sent.length = 0;
+  const pd = await call({ accountId: 309, agent: 'Shubham Maurya', reason: 'beat change' });
+  check('the preview says it is changed directly, no approval request', /seedha badal dega \(koi approval request nahi\)/.test(pd.show), pd.show);
+  const idd = pd.show.match(/MAP-\d+/)[0];
+  const okd = await call({ decision: 'yes', requestId: idd }, `OK ${idd}`);
+  check('his OK: the mapping written directly with the login, no change request', okd.done && writes.length === 1 && writes[0].login === 'shubham_maurya_sales' && requested.length === nReq, { okd, writes, requested: requested.length - nReq });
+  check('...he is told it changed; the agents are told', /ab \*Shubham Maurya\* hai — Dealer Portal pe badal gaya/.test(okd.say) && sent.some((x) => x.to === '917355374975'), { say: okd.say, sent });
+  check('...kept on the dashboard as set directly', JSON.parse(fs.readFileSync(path.join(D, 'agent-change-requests.json'), 'utf8')).requests.some((r) => r.direct && r.status === 'approved' && r.login === 'shubham_maurya_sales'));
+  // The direct write refused: the old way (a request approved at once) is tried.
+  portal.setAgentGroup = async () => { const e = new Error('HTTP 403'); e.status = 403; throw e; };
+  portal.reviewAgentChange = async () => { mappingNow = 'ronak_sales'; return { ok: true }; };
+  CUSTS[0].agent = 'shubham_maurya_sales';
+  mappingNow = 'shubham_maurya_sales';
+  const pf = await call({ accountId: 309, agent: 'Ronak', reason: 'back again' });
+  const idf = pf.show.match(/MAP-\d+/)[0];
+  const okf = await call({ decision: 'yes', requestId: idf }, `OK ${idf}`);
+  check('direct refused: a change request is raised and approved instead', okf.done && requested.length === nReq + 1, { okf, req: requested.length - nReq });
+
   approver = false;
   const na = await call({ accountId: 309, agent: 'Ronak', reason: 'x y z' });
   check('no Super Admin login: says so', !na.done && /Super Admin login set nahi/.test(na.say), na);

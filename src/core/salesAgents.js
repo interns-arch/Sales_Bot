@@ -311,6 +311,9 @@ function numbersOf(phone) {
 function stampOrder(order) {
   if (!order || !order.punchedBy) return false;
   const p = ten(order.punchedBy);
+  // Who started this order, kept once and never changed (dealerPortal.punchIdentity: the Super Admin login only for
+  // an order Prateek Sir started himself).
+  if (!order.startedBy) order.startedBy = p;
   if (order.punchedByName && order.punchedByNameFor === p) return false;
   let name = null;
   try {

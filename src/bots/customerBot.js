@@ -11116,6 +11116,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(due)} milte hi turan
       ctx: order.portalCustomer || null,
       actorUserId: order.actorUserId || null,
       punchedBy: order.punchedBy || null,
+      startedBy: order.startedBy || null,
       customerName: (order.portalCustomer && order.portalCustomer.name) || null,
       lines: eta,
       etaDate,
@@ -11169,6 +11170,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(due)} milte hi turan
         portalCustomer: ctx.buyerId ? { ...ctx, name: ctx.name || adv.customerName || null } : null,
         actorUserId: adv.actorUserId || null,
         punchedBy: adv.punchedBy || null,
+        startedBy: adv.startedBy || null,
         // Every line counts as "to punch" (available = qty): the portal books
         // an advance order for parts nobody holds.
         lines: (adv.lines || []).map((l) => ({ ...l, partNo: l.partNo || l.item, qty: Number(l.qty) || 1, rate: l.price != null ? Number(l.price) : l.rate, available: Number(l.qty) || 1, source: 'advance' })),

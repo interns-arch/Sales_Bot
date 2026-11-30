@@ -1421,9 +1421,12 @@ async function staffUserForMobile(phone) {
 async function punchIdentity(order) {
   const phone = order.punchedBy || null;
   const login = staffLoginFor(phone);
-  // Prateek Sir's number (config.dealerPortal.superAdminPunchers): on the Super Admin login, as him.
-  const p10 = String(phone || '').replace(/D/g, '').slice(-10);
-  if (p10 && (dp.superAdminPunchers || []).includes(p10) && dp.approverUsername) {
+  // Prateek Sir's number (config.dealerPortal.superAdminPunchers): on the Super Admin login, as him — only an order
+  // HE started (startedBy, kept once by salesAgents.stampOrder). An agent's or another admin's order he only answers
+  // or edits stays on its own login (founder, 30 Nov: "never use super admin login for other agent admin order punch").
+  const p10 = String(phone || '').replace(/\D/g, '').slice(-10);
+  const started = String(order.startedBy || '').replace(/\D/g, '').slice(-10);
+  if (p10 && started === p10 && (dp.superAdminPunchers || []).includes(p10) && dp.approverUsername) {
     const userId = await userIdForLogin(dp.approverUsername).catch(() => null);
     if (userId) return { as: 'approver', userId, actorUserId: userId };
     store.log('portal', `${order.id}: the Super Admin login is not among the portal's users — punching on the sales account`);
@@ -3500,6 +3503,7 @@ function advanceOf(order, lines) {
     etaDate: a.etaDate || null,
     actorUserId: order.actorUserId || null,
     punchedBy: order.punchedBy || null,
+    startedBy: order.startedBy || null,
     remarks: a.remarks || undefined,
   };
 }

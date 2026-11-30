@@ -16,6 +16,44 @@ const store = require('../../store');
 
 const ten = (p) => String(p || '').replace(/\D/g, '').slice(-10);
 const pending = require('../../core/chatState').slot('agentMapping.pending', { maxAgeMs: 2 * 60 * 60 * 1000 }); // chatId -> preview
+// SEVERAL CUSTOMERS FIT: the numbered list shown, kept with what he asked, so his "1" / "2" picks from it
+// (founder, 30 Nov: "if prateek sir give incomplete customer name then bot show related option and when he select the
+// customer by number 1, 2 or 3 then bot map the agent for that customer").
+const choosing = require('../../core/chatState').slot('agentMapping.choosing', { maxAgeMs: 30 * 60 * 1000 }); // chatId -> { rows, agent, reason, said }
+
+// THE CUSTOMER HE MEANT, found the way find_customer finds one (core/customerMatch: other spellings, Hindi letters,
+// the model choosing among close names), or by mobile / GST / account id. -> [{ id, name, phone, city, agent }]
+async function customersFor(q) {
+  const ac = require('../../core/agentChange');
+  const s = String(q || '').trim();
+  if (!s) return [];
+  const map = (require('../../core/agentMap').load() || {}).byAccount || {};
+  const shape = (r) => {
+    const id = Number(r.id || r.buyerId || r.accountId);
+    const e = map[id] || {};
+    return id ? { id, name: r.name || e.name || null, phone: ten(r.phone || r.mobile || e.phone) || null, city: r.city || e.city || null, agent: e.agent || r.agent || null } : null;
+  };
+  const digits = s.replace(/\D/g, '');
+  const cm = require('../../core/customerMatch');
+  let rows = [];
+  if (/^\d{1,6}$/.test(s)) rows = ac.customers(s, 5).filter((x) => String(x.id) === s);
+  else if (digits.length >= 10 && digits.length <= 12 && s.replace(/[\s+()-]/g, '').length <= 13) {
+    rows = (await require('../../core/salesOrder').findByKey({ phone: '91' + digits.slice(-10) }).catch(() => [])) || [];
+    if (!rows.length) rows = cm.byKey({ phone: digits });
+  } else if (/^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]{3}$/i.test(s.replace(/\s/g, ''))) {
+    rows = (await require('../../core/salesOrder').findByKey({ gst: s.replace(/\s/g, '').toUpperCase() }).catch(() => [])) || [];
+    if (!rows.length) rows = cm.byKey({ gst: s });
+  } else {
+    rows = ((await cm.find(s).catch(() => null)) || {}).top || [];
+    if (!rows.length) rows = ac.customers(s, 8);
+  }
+  const out = [];
+  for (const r of rows) {
+    const x = shape(r);
+    if (x && !out.some((y) => y.id === x.id)) out.push(x);
+  }
+  return out.slice(0, 8);
+}
 const mappers = () => String(process.env.AGENT_MAPPERS || '919999492550').split(',').map(ten).filter((p) => p.length === 10);
 const pretty = (p) => (ten(p).length === 10 ? '+91 ' + ten(p).slice(0, 5) + ' ' + ten(p).slice(5) : '');
 
@@ -40,7 +78,7 @@ function agentMatches(name, said = '') {
 }
 
 const changeCustomerAgent = tool(
-  async ({ customer, accountId, agent, reason, requestId, decision }, config) => {
+  async ({ customer, accountId, agent, reason, requestId, decision, pick }, config) => {
     const c = (config && config.configurable) || {};
     const bot = c.bot || null;
     const chatId = c.chatId || (c.message && c.message.chatId) || null;
@@ -110,16 +148,34 @@ const changeCustomerAgent = tool(
 
     // THE PREVIEW. THE REASON IS HIS OWN WORDS OR NONE (founder, 30 Nov; live, MAP-1: "Staff request" was made up):
     // a reason not in what he wrote is not used; the portal keeps a plain note instead.
-    const said = String((c.message && c.message.body) || '');
+    let said = String((c.message && c.message.body) || '');
     const own = (r) => {
       const w = String(r || '').toLowerCase().split(/[^a-z0-9]+/).filter((x) => x.length >= 4);
       return w.length && w.some((x) => said.toLowerCase().includes(x)) ? String(r).trim() : null;
     };
     reason = own(reason) || 'Changed by Prateek Sir on WhatsApp';
     await require('../../core/agentMap').ensure().catch(() => null);
-    let rows = accountId ? ac.customers(String(accountId), 5).filter((x) => String(x.id) === String(accountId)) : ac.customers(customer, 8);
-    if (!rows.length) return JSON.stringify({ done: false, say: `"${customer || accountId}" naam ya number ka koi customer nahi mila — poora naam ya mobile number bhejiye.` });
-    if (rows.length > 1) return JSON.stringify({ done: false, several: rows.map((x, i) => ({ n: i + 1, accountId: x.id, name: x.name, phone: x.phone, city: x.city, agentNow: x.agent })), nextStep: 'Several customers fit: show them numbered (name, phone, city, agent now) and ask which; then call again with its accountId.' });
+    // HIS NUMBER FROM THE LIST SHOWN: that customer, with the agent and reason he asked for then.
+    const ch = choosing.get(chatId);
+    const bare = String(said).trim().match(/^(\d{1,2})\s*[.)]?$/);
+    const n = Number(pick) || (bare && ch ? Number(bare[1]) : 0);
+    let rows;
+    if (n && ch) {
+      const row = ch.rows[n - 1];
+      if (!row) return JSON.stringify({ done: false, say: `List mein ${ch.rows.length} hi customer hain — 1 se ${ch.rows.length} tak number bhejiye.` });
+      choosing.delete(chatId);
+      rows = [row];
+      agent = agent || ch.agent;
+      reason = ch.reason;
+      said = ch.said;
+    } else rows = accountId ? await customersFor(String(accountId)) : await customersFor(customer);
+    if (!rows.length) return JSON.stringify({ done: false, say: `"${customer || accountId}" naam ya number ka koi customer nahi mila — naam thoda aur, mobile number ya GST bhejiye.` });
+    if (rows.length > 1) {
+      choosing.set(chatId, { rows, agent: agent || null, reason, said, at: Date.now() });
+      const list = [`"${customer}" se ye customer milte hain — kiska agent badalna hai?`, '', ...rows.map((x, i) => `${i + 1}. *${x.name}*${x.city ? ' · ' + x.city : ''}${x.phone ? ' · ' + pretty(x.phone) : ''} — agent: ${x.agent || '—'}`), '', 'Number bhejiye (1, 2, 3 …).'].join('\n');
+      store.log('agents', `${chatId}: ${rows.length} customers fit "${customer}" — list shown for the agent change`);
+      return JSON.stringify({ done: false, show: list, showRule: 'Paste "show" exactly as it is and nothing else. When he answers with a number, call change_customer_agent with pick = that number (the customer, agent and reason are kept).' });
+    }
     const cust = rows[0];
     const { all, hits, noLogin, teamHits } = agentMatches(agent, said);
     if ((teamHits || []).length > 1) return JSON.stringify({ done: false, several: teamHits.map((a) => a.name), nextStep: 'Several of our agents fit that name: show him these names and ask which. Never pick one yourself.' });
@@ -145,7 +201,7 @@ const changeCustomerAgent = tool(
   },
   {
     name: 'change_customer_agent',
-    description: 'PRATEEK SIR ONLY. Change which sales agent a customer belongs to on the Dealer Portal ("Lakshmi Motor ka agent Shubham kar do", "is customer ko Ronak pe map karo"). First call with the customer (name, number or GST — or accountId once he has picked one), the new agent and the reason: a preview comes back to paste. After his own reply "OK MAP-…" (or "NO MAP-…"), call again with decision and requestId: the change is requested and approved on the portal with the Super Admin login, and read back.',
+    description: 'PRATEEK SIR ONLY. Change which sales agent a customer belongs to on the Dealer Portal ("Lakshmi Motor ka agent Shubham kar do", "is customer ko Ronak pe map karo", "pitzo ka agent prateek bana do"). Call THIS tool directly — never find_customer for it: pass the customer as he wrote it (part of a name is fine — it finds the close ones, other spellings too), the new agent and his reason if he gave one. Several customers fit: a numbered list comes back to paste; his number then goes back here as pick. One fits: a preview comes back to paste. After his own reply "OK MAP-…" (or "NO MAP-…"), call again with decision and requestId: the change is requested and approved on the portal with the Super Admin login, and read back.',
     schema: z.object({
       customer: z.string().optional().describe("the customer as he named it: name, mobile or GST"),
       accountId: z.number().optional().describe('the portal account id, once he picked one of several'),
@@ -153,6 +209,7 @@ const changeCustomerAgent = tool(
       reason: z.string().optional().describe('why it is changed, ONLY in his own words if he gave one — never make one up'),
       requestId: z.string().optional().describe('the MAP-… id of the preview he answered'),
       decision: z.enum(['yes', 'no']).optional().describe('his answer to the preview: yes for OK MAP-…, no for NO MAP-…'),
+      pick: z.number().optional().describe('his number from the customer list this tool showed (1, 2, 3 …)'),
     }),
   },
 );

@@ -21,6 +21,7 @@ import StockLists from '@/pages/StockLists.jsx';
 import AgentChange from '@/pages/AgentChange.jsx';
 import Beats from '@/pages/Beats.jsx';
 import BulkDiscount from '@/pages/BulkDiscount.jsx';
+import AgentCustomers from '@/pages/AgentCustomers.jsx';
 
 const PAGE = 100;
 const saveKey = (k) => { try { k ? localStorage.setItem('dashKey', k) : localStorage.removeItem('dashKey'); } catch { /* ignore */ } };
@@ -1033,6 +1034,7 @@ function Agents({ dashKey }) {
       </Card>
     </div>
     <Unassigned dashKey={dashKey} />
+    <AgentCustomers dashKey={dashKey} agents={rows} />
     </div>
   );
 }

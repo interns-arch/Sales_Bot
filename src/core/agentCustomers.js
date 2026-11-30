@@ -15,7 +15,7 @@ const store = require('../store');
 
 const file = () => path.join(config.dataDir, 'agent-customers.json');
 const EVERY_MS = 6 * 60 * 60 * 1000;
-let cache = null; // { at, total, rows: [[id, login, display, legacy, groupPhone, active]] }
+let cache = null; // { at, total, rows: [[id, login, display, legacy, groupPhone, source, name]] }
 let loading = null;
 let timer = null;
 
@@ -50,7 +50,7 @@ async function refresh() {
       const { parseGroup } = require('./agentMap');
       const rows = items.map((x) => {
         const g = parseGroup(x.GroupName);
-        return [Number(x.id), low(x.Agent), low(x.AgentDisplayName), low(x.LegacyAgentName), g.agentPhone ? ten(g.agentPhone) : '', low(x.AgentMappingSource)];
+        return [Number(x.id), low(x.Agent), low(x.AgentDisplayName), low(x.LegacyAgentName), g.agentPhone ? ten(g.agentPhone) : '', low(x.AgentMappingSource), String(x.Name || '').trim()];
       });
       cache = { at: Date.now(), total: first.total, rows };
       fs.mkdirSync(path.dirname(file()), { recursive: true });
@@ -102,6 +102,86 @@ function countsFor(agents) {
   return { counts, at: new Date(c.at).toISOString(), total: c.total, loading: Boolean(loading) };
 }
 
+// EVERY CUSTOMER AND THEIR AGENT, for the Sales agents tab (founder, 30 Nov: "in same sales agent tab bot show which
+// customer has not mapped or mapped all on dashbaord it also has filter to see customer with gst, and not agent mapped
+// or no phone number, also has option to select customer with no GST"). The portal's agent mapping (read above, every
+// 6 hours) with the customer's name, mobile, GST and city from the agent map. An archived account is left out.
+//   mapping: 'agent' — mapped to one of our sales agents; 'other' — the portal names an agent who is not on our sales
+//   team (e.g. "Instagram Agent"); 'none' — no agent on the portal.
+// opts: { q, mapping: all|agent|other|none|unmapped, gst: all|yes|no, phone: all|yes|no, agent: <phone>, offset, limit }
+// -> { rows, total, matched, counts, at } | null until the mapping has been read once.
+function table(opts = {}) {
+  const c = read();
+  if (!c || !c.rows) {
+    if (!loading) refresh().catch(() => {});
+    return null;
+  }
+  const { listed, load } = require('./agentMap');
+  const byAccount = (load() || {}).byAccount || {};
+  const team = require('./salesAgents').list().filter((a) => a.salesTeam);
+  const byLogin = new Map();
+  const byName = new Map();
+  const byPhone = new Map();
+  for (const a of team) {
+    const who = { phone: a.phone, name: a.name || a.username || a.phone };
+    if (a.username) byLogin.set(low(a.username), who);
+    if (a.name) byName.set(low(a.name), who);
+    byPhone.set(ten(a.phone), who);
+  }
+  const all = [];
+  for (const [id, l, display, legacy, groupPhone, , name] of c.rows) {
+    if (listed(id) === false) continue;
+    const e = byAccount[id] || {};
+    const agent = (l && byLogin.get(l)) || (display && byName.get(display)) || (legacy && byName.get(legacy)) || (groupPhone && byPhone.get(groupPhone)) || null;
+    const portalAgent = l || legacy || display || (groupPhone ? 'group ' + groupPhone : '');
+    // "Instagram Agent", "Shopify Agent": a channel the portal names, no person (live 30 Nov: 6,400 of 8,066 accounts).
+    // Counted as not mapped; the placeholder is shown beside it.
+    const placeholder = !agent && [l, display, legacy].some((x) => /^(instagram|shopify|website|online|whatsapp|facebook)[\s_-]*agent$/i.test(String(x || '')));
+    const gst = String(e.gst || '').trim();
+    const phone = e.phone ? ten(e.phone) : '';
+    all.push({
+      id,
+      name: e.name || name || null,
+      phone: phone.length === 10 ? phone : null,
+      gst: gst && !/^(null|na|n\/a|-|0)$/i.test(gst) ? gst.toUpperCase() : null,
+      city: e.city || null,
+      state: e.state || null,
+      mapping: agent ? 'agent' : portalAgent && !placeholder ? 'other' : 'none',
+      placeholder: placeholder || undefined,
+      agent: agent ? agent.name : null,
+      agentPhone: agent ? agent.phone : null,
+      portalAgent: portalAgent || null,
+      portalAgentName: display && display !== l ? display : null,
+    });
+  }
+  const counts = {
+    total: all.length,
+    agent: all.filter((r) => r.mapping === 'agent').length,
+    other: all.filter((r) => r.mapping === 'other').length,
+    none: all.filter((r) => r.mapping === 'none').length,
+    gst: all.filter((r) => r.gst).length,
+    noGst: all.filter((r) => !r.gst).length,
+    noPhone: all.filter((r) => !r.phone).length,
+  };
+  const q = low(opts.q);
+  const qd = ten(opts.q);
+  const m = String(opts.mapping || 'all');
+  const rows = all.filter((r) => {
+    if (m === 'unmapped' ? r.mapping === 'agent' : m !== 'all' && r.mapping !== m) return false;
+    if (opts.gst === 'yes' && !r.gst) return false;
+    if (opts.gst === 'no' && r.gst) return false;
+    if (opts.phone === 'yes' && !r.phone) return false;
+    if (opts.phone === 'no' && r.phone) return false;
+    if (opts.agent && ten(r.agentPhone) !== ten(opts.agent)) return false;
+    if (q && !(low(r.name).includes(q) || (qd.length >= 4 && String(r.phone || '').includes(qd)) || low(r.gst).includes(q) || low(r.city).includes(q) || low(r.portalAgent).includes(q) || String(r.id) === q)) return false;
+    return true;
+  });
+  rows.sort((x, y) => String(x.name || '').localeCompare(String(y.name || '')));
+  const offset = Math.max(0, parseInt(opts.offset, 10) || 0);
+  const limit = opts.limit === 'all' ? rows.length : Math.min(500, Math.max(1, parseInt(opts.limit, 10) || 100));
+  return { rows: rows.slice(offset, offset + limit), matched: rows.length, counts, at: new Date(c.at).toISOString(), loading: Boolean(loading), offset, limit };
+}
+
 // THE PORTAL'S AGENT COLUMN FOR ONE ACCOUNT ("nirmal_sales"), from the mapping read above; '' when none.
 // The customer list the agent map is built from has no such column (7 Nov: 0 of 7,851 rows).
 function loginOf(id) {
@@ -139,4 +219,4 @@ function customersOf(agent) {
   return { customers: out, at: new Date(c.at).toISOString() };
 }
 
-module.exports = { start, refresh, countsFor, customersOf, loginOf, _set: (c) => { cache = c; } };
+module.exports = { table, start, refresh, countsFor, customersOf, loginOf, _set: (c) => { cache = c; } };

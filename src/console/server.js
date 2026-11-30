@@ -286,6 +286,31 @@ function mountDashboard(app, bots = {}) {
       res.status(500).json({ error: 'not read: ' + String((e && e.message) || e).slice(0, 120) });
     }
   });
+  // EVERY CUSTOMER AND THEIR AGENT (core/agentCustomers.table; founder, 30 Nov): mapped / not mapped, GST, phone.
+  //   GET /api/agents/customers?q=&mapping=all|agent|other|none|unmapped&gst=all|yes|no&phone=all|yes|no&agent=&offset=&limit=
+  //   &format=csv -> the whole filtered list as a CSV file.
+  app.get('/api/agents/customers', guard, (req, res) => {
+    const qy = req.query || {};
+    const csv = qy.format === 'csv';
+    const t = require('../core/agentCustomers').table({ ...qy, limit: csv ? 'all' : qy.limit });
+    if (!t) return res.json({ rows: [], matched: 0, counts: null, at: null, loading: true });
+    if (!csv) return res.json(t);
+    const cell = (v) => {
+      const s = v == null ? '' : String(v);
+      return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    };
+    const label = { agent: 'Mapped to sales agent', other: 'Agent not on sales team', none: 'Not mapped' };
+    const lines = [['Account', 'Customer', 'Mobile', 'GST', 'City', 'State', 'Mapping', 'Sales agent', 'Portal agent'].join(',')];
+    for (const r of t.rows) lines.push([r.id, r.name, r.phone, r.gst, r.city, r.state, label[r.mapping], r.agent, r.portalAgentName || r.portalAgent].map(cell).join(','));
+    res.set('Content-Type', 'text/csv; charset=utf-8');
+    res.set('Content-Disposition', 'attachment; filename="customers-agent-mapping.csv"');
+    res.send('﻿' + lines.join('\r\n'));
+  });
+  app.post('/api/agents/customers/refresh', guard, async (req, res) => {
+    const ac = require('../core/agentCustomers');
+    ac.refresh().catch(() => {});
+    res.json({ ok: true, refreshing: true });
+  });
   app.post('/api/agents/assign', guard, express.json({ limit: '4kb' }), async (req, res) => {
     const b = req.body || {};
     const out = await require('../core/agentAssign')

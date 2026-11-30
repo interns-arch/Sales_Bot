@@ -145,7 +145,8 @@ async function sendList(bot, job, opts = {}) {
   const t = require('./lang').for(job.chatId);
   const lines = cartLines(job.chatId);
   const extra = [...(opts.notAvailable || []), ...(job.similarNoStock || []).map((x) => `${x.item}${x.qty > 1 ? ' × ' + x.qty : ''}`)];
-  const [card1, card2] = require('./partCard').punchCards(lines, t, { customer: job.customer, extra });
+  const typed = (job.list || []).map((x) => (x && (x.text || x.item)) || '').filter(Boolean);
+  const [card1, card2] = require('./partCard').punchCards(lines, t, { customer: job.customer, extra, typed: typed.length ? typed : null });
   const notes = [];
   if ((opts.withPrateek || []).length) notes.push((opts.theirAnswer ? '⏳ *Aapka jawab baaki hai* — upar ke sawaal ka jawab dijiye, poori list uske baad aayegi:' : '⏳ *Prateek Sir is confirming these* — the final list comes here once he answers:') + '\n' + opts.withPrateek.map((x) => `• ${x}`).join('\n'));
   if ((opts.unreadable || []).length) notes.push('⚠️ *Could not read these lines* — please send them again:\n' + opts.unreadable.map((x) => `• ${x}`).join('\n'));

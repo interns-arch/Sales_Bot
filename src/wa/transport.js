@@ -530,7 +530,7 @@ function watched(transport, botKey) {
           }
           const bodyOf = (components) =>
             ((components || []).find((c) => c && c.type === 'body') || { parameters: [] }).parameters.map((x) => x && x.text).filter(Boolean).join(' | ');
-          const text =
+          let text =
             prop === 'sendChoices'
               ? [args[1], ...(args[2] || []).slice(0, 10).map((c, i) => `[${i + 1}. ${c && c.title}]`)].filter(Boolean).join('\n')
               : prop === 'sendMedia'
@@ -565,6 +565,9 @@ function watched(transport, botKey) {
             throw e;
           }
           const groupChat = /^(wag|sbg)-|@whapi|@sensibot/.test(String(args[0] || ''));
+          // HELD, NOT SENT (core/heldMessages, 30 Nov): the chat is closed, so nothing went — no template either.
+          // The dashboard said "[template order_update]" for these and read as templates still going out.
+          if (/^held:/.test(String(sent || ''))) text = '⏳ [held — chat closed, goes when they write] ' + String(text || '').replace(/^\[template [^\]]*\]\s*/, '');
           chatLog.outgoing(botKey, args[0], text, kind, sent, media, { admin: takeover.adminName(), ...(groupChat && !sent ? { notDelivered: 'the group service refused it' } : {}) });
           if (OUT_KINDS[prop] === 'text') require('./pyMirror').outbound(botKey, args[0], args[1], sent);
           require('./pyTrace').noteSend(prop, args, sent);

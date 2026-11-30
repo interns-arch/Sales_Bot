@@ -42,6 +42,17 @@ async function build({ parts, customer = null, staff = false, asked = '', t = (e
   if (branded.brand) store.log('option-card', `"${String(asked).slice(0, 40)}": ${known.length - branded.items.length} of another brand than ${branded.brand} left out`);
   known = branded.items;
   if (known.length < 1) return null;
+  // A customer's card too: a name the price check did not give comes from the plain search (founder, 30 Nov).
+  if (!staff && known.some((l) => !partCard.nameOf(l))) {
+    await Promise.all(
+      known.filter((l) => !partCard.nameOf(l)).map(async (l) => {
+        const no = l.partNo || l.item;
+        const res = await portal.searchByName(no, 3).catch(() => null);
+        const row = ((res && res.top) || []).find((r) => String(r.partNo).toUpperCase() === String(no).toUpperCase());
+        if (row && row.name) l.partName = row.name;
+      }),
+    );
+  }
   // No quantity is said yet: our people are shown the whole count at the home branch, and where else it is.
   if (staff) {
     const home = Number((customer && customer.branchId) || require('../config').dealerPortal.sourceBranchDealerId) || null;
@@ -51,6 +62,8 @@ async function build({ parts, customer = null, staff = false, asked = '', t = (e
         const res = await portal.searchByName(no, 3).catch(() => null);
         const row = ((res && res.top) || []).find((r) => String(r.partNo).toUpperCase() === String(no).toUpperCase());
         if (!row) return;
+        // THE NAME, when the price check had none (founder, 30 Nov; live, Nirmal: "Name: —" on every option).
+        if (!partCard.nameOf(l) && row.name) l.partName = row.name;
         const dealers = row.dealers || [];
         l.stockTotal = dealers.length ? dealers.filter((d) => Number(d.dealerId) === home).reduce((s, d) => s + (Number(d.qty) || 0), 0) : Number(row.available) || 0;
         l.otherBranches = dealers.filter((d) => Number(d.dealerId) !== home && Number(d.qty) > 0).map((d) => ({ name: partCard.placeName(d.name), qty: Number(d.qty), tatDays: d.tatDays == null ? null : d.tatDays }));

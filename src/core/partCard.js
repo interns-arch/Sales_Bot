@@ -106,7 +106,9 @@ function money(line) {
   return { mrp, pct: pct > 0 ? pct : 0, rate, priced };
 }
 
-function discountText(m, t, { short = false, unpriced = null } = {}) {
+function discountText(m, t, { short = false, unpriced = null, missed = false } = {}) {
+  // The customer IS chosen but the portal's price check did not answer (founder, 30 Nov): said so, not "on choosing".
+  if (!m.priced && missed) return t('rate not received from the system yet — checking again', 'rate abhi system se nahi mila — dobara check kar raha hoon');
   if (!m.priced) return unpriced || (short ? t('discount on choosing the customer', 'discount customer select karne par') : t('on choosing the customer', 'customer select karne par'));
   const rate = m.rate || m.mrp;
   if (m.pct > 0) return short ? `${m.pct}% → ${rupees(rate)}` : `${m.pct}% → Rate: ${rupees(rate)}`;
@@ -118,7 +120,7 @@ function block(line, t, o = {}) {
   const m = money(line);
   const pc = qty > 1 ? '/pc' : '';
   const where = stockLine(line, t, o);
-  const rows = [`${o.n ? o.n + '.' : '•'} *${line.partNo || line.item}*`, `  Name: ${nameOf(line) || '—'}`, ...(line.brand ? [`  Brand: ${line.brand}`] : []), `  MRP: ${m.mrp ? rupees(m.mrp) + pc : '—'}`, `  Discount: ${discountText(m, t, o)}${m.priced ? pc : ''}`, `  Stock: ${where.stock}`];
+  const rows = [`${o.n ? o.n + '.' : '•'} *${line.partNo || line.item}*`, `  Name: ${nameOf(line) || '—'}`, ...(line.brand ? [`  Brand: ${line.brand}`] : []), `  MRP: ${m.mrp ? rupees(m.mrp) + pc : line.priceMissed ? t('not received yet', 'abhi nahi mila') : '—'}`, `  Discount: ${discountText(m, t, { ...o, missed: Boolean(line.priceMissed) })}${m.priced ? pc : ''}`, `  Stock: ${where.stock}`];
   // More asked than there is: only what there is, and its total (founder, 5 Nov).
   const have = Math.floor(Number(line.available) || 0);
   const short = Boolean(line.qtyKnown) && have > 0 && have < qty;
@@ -156,8 +158,8 @@ function row(line, i, t, o = {}) {
   const name = [shortName(line), line.brand && !new RegExp(`\\b${String(line.brand).replace(/[^A-Za-z0-9 ]/g, '')}\\b`, 'i').test(shortName(line) || '') ? line.brand : null].filter(Boolean).join(' · ');
   const each = m.priced ? m.rate : m.mrp;
   const pc = !qtyUnknown && qty > 1 ? '/pc' : '';
-  const disc = !m.priced && o.unpriced === '—' ? null : discountText(m, t, { ...o, short: true }) + (m.priced ? pc : '');
-  const price = [`MRP ${m.mrp ? rupees(m.mrp) + pc : '—'}`, ...(disc ? [disc] : []), ...(!qtyUnknown && qty > 1 && each ? [`Total ${rupees(each * qty)}`] : [])].join(' · ');
+  const disc = !m.priced && o.unpriced === '—' ? null : discountText(m, t, { ...o, short: true, missed: Boolean(line.priceMissed) }) + (m.priced ? pc : '');
+  const price = [`MRP ${m.mrp ? rupees(m.mrp) + pc : line.priceMissed ? t('not received yet', 'abhi nahi mila') : '—'}`, ...(disc ? [disc] : []), ...(!qtyUnknown && qty > 1 && each ? [`Total ${rupees(each * qty)}`] : [])].join(' · ');
   const where = stockLine(line, t, o);
   const rows = [`${line._new ? '🆕 ' : ''}*${i}. ${line.partNo || line.item}*${qtyUnknown ? '' : ' × ' + qty}`, ...(name ? [`   ${name}`] : []), `   ${price}`, `   ${where.stock}`];
   if (where.other) rows.push(`   📍 ${t('Other branch', 'Dusri branch')}: ${where.other}`);

@@ -747,7 +747,8 @@ const config = {
     // 90 s: a list of parts searched on the web, one by one in parallel,
     // needs it (8 Oct, live test: six parts ran past 60 s). The customer has
     // had "ek minute" at 15 s.
-    turnTimeoutMs: parseInt(process.env.AGENT_TURN_TIMEOUT_MS || '90000', 10),
+    // 150 s (was 90): room for the price check's second 45 s when the portal is slow (founder, 30 Nov).
+    turnTimeoutMs: parseInt(process.env.AGENT_TURN_TIMEOUT_MS || '150000', 10),
     modelRetries: parseInt(process.env.AGENT_MODEL_RETRIES || '2', 10),
     // How many agent turns (customer + staff) run at once on this box; the
     // rest wait their turn (each chat already runs one at a time).

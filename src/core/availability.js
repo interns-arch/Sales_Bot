@@ -259,6 +259,7 @@ async function resolve(lines, ctx) {
   // a time; a batch that fails falls back on its own.
   const one = async (batch) => {
     let got = null;
+    let priceMissed = false;
     if (priceCtx) {
       try {
         got = await portal.commercialAnalyze(batch, priceCtx);
@@ -276,10 +277,30 @@ async function resolve(lines, ctx) {
           let d = 0;
           return batch.map((l) => (isDup(l) ? dupGot[d++] : restGot[r++]));
         }
-        if (!(e && e.paused)) store.log('avail', 'commercial-analyze failed, falling back: ' + String((e && e.message) || e).slice(0, 120));
+        // NO ANSWER IN 45 s: ONE MORE TRY, AND THE CHAT IS TOLD TO WAIT (founder, 30 Nov: "after 45 sec still not get
+        // response bot retry for another 45 sec and tell agent/customer we are checking. please wait a minute"; live,
+        // Nirmal's "abro masking tape": the options went out with no name, MRP or rate). Only when the turn still has
+        // room for it; a long list in the background just tries again.
+        const slow = /timeout|timed out|aborted/i.test(String((e && e.message) || e)) && !(e && e.paused);
+        const td = require('./turnDeadline');
+        if (slow && td.left() > 50 * 1000) {
+          store.log('avail', `commercial-analyze: no answer — trying once more (${batch.length} line(s))`);
+          await td.pleaseWait();
+          try {
+            got = await portal.commercialAnalyze(batch, priceCtx);
+          } catch (e2) {
+            store.log('avail', 'commercial-analyze failed again, falling back: ' + String((e2 && e2.message) || e2).slice(0, 120));
+          }
+          if (got) return got;
+        } else if (!(e && e.paused)) store.log('avail', 'commercial-analyze failed, falling back: ' + String((e && e.message) || e).slice(0, 120));
+        priceMissed = true;
       }
     }
-    return got || (await portal.analyze(batch, ctx));
+    if (got) return got;
+    // Priced for nobody (the price check did not answer): marked, so the card says the rate is still to come, not
+    // "on choosing the customer" when the customer is chosen (core/partCard).
+    const plain = await portal.analyze(batch, ctx);
+    return priceMissed && Array.isArray(plain) ? plain.map((l) => (l ? { ...l, priceMissed: true } : l)) : plain;
   };
   const size = require('./patience').batch(BATCH);
   if (prepared.length <= size) answered = await one(prepared);

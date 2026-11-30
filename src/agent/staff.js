@@ -658,7 +658,10 @@ async function handleTurn(bot, m) {
   try {
     // The same deadline and the same shared limit as the customers' agent.
     out = await require('../core/limiter').run('agent', config.agent.maxConcurrent, () =>
-      require('../core/turnDeadline').run(config.agent.turnTimeoutMs, () => build(orderToolsFor(m.from)).invoke({ messages: [{ role: 'user', content }] }, { configurable: c, recursionLimit: STAFF_STEPS, signal: AbortSignal.timeout(config.agent.turnTimeoutMs) })),
+      require('../core/turnDeadline').run(config.agent.turnTimeoutMs, () => build(orderToolsFor(m.from)).invoke({ messages: [{ role: 'user', content }] }, { configurable: c, recursionLimit: STAFF_STEPS, signal: AbortSignal.timeout(config.agent.turnTimeoutMs) }), {
+        say: bot && bot.transport ? async (text) => { const id = await bot.transport.sendToChat(m.chatId, text); if (typeof bot.recordOutgoing === 'function') bot.recordOutgoing(m.chatId, id, text); } : null,
+        lang: require('../core/lang').of(m.chatId),
+      }),
       { maxWaitMs: config.agent.queueWaitMs, what: 'AI turn' },
     );
   } catch (e) {

@@ -13,6 +13,7 @@ fs.mkdirSync(SCRATCH, { recursive: true });
 fs.writeFileSync(path.join(SCRATCH, 'state.json'), '{}');
 process.env.DATA_DIR = SCRATCH;
 process.env.SHARED_DIR = SCRATCH;
+process.env.WA_TEMPLATES = 'on'; // the template resend, kept behind WA_TEMPLATES=on since 30 Nov (no templates: test-held-messages)
 for (const k of ['DATABASE_URL', 'DEALER_PORTAL_BASE_URL', 'GEMINI_API_KEY', 'WA_CLOUD_TOKEN', 'WHAPI_TOKEN']) process.env[k] = '';
 global.fetch = async () => {
   throw new Error('nothing leaves this test');

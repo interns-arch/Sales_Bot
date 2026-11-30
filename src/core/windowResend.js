@@ -46,6 +46,14 @@ async function onFailed(bot, info) {
   const s = sent.get(String(info.id));
   if (!s) return false;
   sent.delete(String(info.id)); // once
+  // No templates (founder, 30 Nov): the refused words wait for their next message (core/heldMessages) — unless they
+  // have written since (bots/customerBot sends what was refused then).
+  if (!/^on$/i.test(String(process.env.WA_TEMPLATES || '').trim())) {
+    const held = require('./heldMessages');
+    if (!held.enabled() || require('./escalation').windowOpen(s.to)) return false;
+    held.hold(bot && bot.key, s.to, { kind: 'text', text: s.text });
+    return true;
+  }
   if (!isStaff(s.to) || !bot || !bot.transport || !bot.transport.sendTemplate) return false;
   const { label, body } = squeeze(s.text);
   try {

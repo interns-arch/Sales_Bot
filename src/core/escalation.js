@@ -248,6 +248,8 @@ const TEMPLATE_NAME = (process.env.ESCALATION_TEMPLATE || 'order_update').trim()
 // 'Helper' for staff; an invoice number or the customer's name for customers.
 async function ensureWindow(sender, helperPhone, headsUp = 'New customer question incoming — details follow', label = 'Helper') {
   if (!sender.sendTemplate) return; // not Cloud API
+  // No templates (founder, 30 Nov): nothing opens the chat; what follows waits for their next message (core/heldMessages).
+  if (!/^on$/i.test(String(process.env.WA_TEMPLATES || '').trim())) return;
   const norm = store.normPhone(helperPhone);
   const last = helperLastInbound.get(norm) || 0;
   if (Date.now() - last < WINDOW_MS) return; // window still open

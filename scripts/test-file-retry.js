@@ -16,6 +16,7 @@ process.env.SHARED_DIR = SCRATCH;
 for (const k of ['DATABASE_URL', 'DEALER_PORTAL_BASE_URL', 'DEALER_PORTAL_USERNAME', 'DEALER_PORTAL_PASSWORD', 'GEMINI_API_KEY', 'CUSTOMER_BOT_NUMBER', 'WEBHOOK_RELAY_URL', 'WHAPI_URL', 'WHAPI_TOKEN', 'SENSIBOT_API_KEY']) process.env[k] = '';
 process.env.WA_CLOUD_TOKEN = 'test-token';
 process.env.WA_PHONE_NUMBER_ID = '100';
+process.env.HOLD_OUTSIDE_WINDOW = 'off'; // this checks the file retry, not the 24-hour hold (test-held-messages)
 
 let uploads = 0;
 let posts = [];

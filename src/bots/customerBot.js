@@ -587,6 +587,7 @@ class CustomerBot {
     require('../core/lossPortal').start(this);
     // Loss billing and discount requests raised on the Dealer Portal: the 30-minute backup read (core/portalApprovals).
     require('../core/portalApprovals').start(this);
+    require('../core/heldMessages').start(); // kept messages older than 30 days dropped, hourly
     // A cart waiting for a yes or a no in a group (core/cartNudge).
     require('../core/cartNudge').start(this);
     // What waited for our person, once they go quiet (core/convo/live: only when switched on).
@@ -1107,6 +1108,9 @@ Order place karun?`);
     // They wrote, so their 24h window is open: an approval sent to them in
     // the next day goes as plain text, with no template in front of it.
     if (!m.isGroup && !viaAgent) escalation.noteInbound(m.from);
+    // Everything kept while their chat was closed goes now, before the answer (core/heldMessages; founder, 30 Nov:
+    // "only he send hi then bot send all msg which is in queue").
+    if (!m.isGroup && !viaAgent && this.transport.mode === 'CLOUD') await require('../core/heldMessages').flush(this.transport, m.from).catch((e) => store.log(this.key, 'kept messages not sent: ' + String((e && e.message) || e).slice(0, 100)));
     // The Python port's first checkpoint: the steps below act on what is held
     // for this number, and Python stops at the first that does (wa/pyTrace).
     require('../wa/pyTrace').mark('prologue.held');

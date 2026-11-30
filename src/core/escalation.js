@@ -1788,6 +1788,8 @@ async function handleReply(m) {
     if (!m.contextId && !/^\s*#\d+/.test(said) && /\bgroup\b|\bgrp\b|ग्रुप/i.test(said) && /\b(bana|bna|banao|bnao|banana|bnana|create|kar\s*do|kardo|krdo|karo|kro|chahiye|make)\b/i.test(said)) return false;
   }
 
+  // A CUSTOMER'S AGENT CHANGE, or his OK / NO to its preview (MAP-…), is a request, never an answer (founder, 30 Nov).
+  if (require('./agentMapAsk').asked(m)) return false;
   // A BRAND'S STOCK LIST ASKED FOR is a request to the bot (send_stock_list), never an answer (founder, 28 Nov).
   if (require('./stockLists').askedForList(m)) return false;
 

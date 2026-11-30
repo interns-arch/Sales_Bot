@@ -429,7 +429,7 @@ function build(withOrderTools = false) {
     model: new ChatGoogleGenerativeAI({ model: config.agent.model, apiKey: config.gemini.apiKey, temperature: 0.2, maxRetries: config.agent.modelRetries, callbacks: [require('../core/llmUsage').langchainCallback('staff agent', config.agent.model)] }),
     // Finding a part by its description, the car first (founder, 6 Oct) —
     // the same search the customers' agent uses.
-    tools: [desk, askPrateek, require('./tools/orders').sendPaymentQr, require('./tools/workflows').lookupVehicle, require('./tools/parts').findPart, require('./tools/parts').findParts, ...(key ? [...require('./tools/staffOrders').TOOLS, ...require('./tools/staffApprovals').TOOLS] : []), ...require('./tools/learning').LEARN_TOOLS, ...require('./tools/learning').TEACHER_TOOLS, ...require('./tools/creditException').TOOLS, ...require('./tools/beat').TOOLS, ...require('./tools/stockList').TOOLS],
+    tools: [desk, askPrateek, require('./tools/orders').sendPaymentQr, require('./tools/workflows').lookupVehicle, require('./tools/parts').findPart, require('./tools/parts').findParts, ...(key ? [...require('./tools/staffOrders').TOOLS, ...require('./tools/staffApprovals').TOOLS] : []), ...require('./tools/learning').LEARN_TOOLS, ...require('./tools/learning').TEACHER_TOOLS, ...require('./tools/creditException').TOOLS, ...require('./tools/beat').TOOLS, ...require('./tools/stockList').TOOLS, ...require('./tools/agentMapping').TOOLS],
     systemPrompt: STAFF_SYSTEM + (key ? ORDER_TOOLS_PROMPT : '') + require('./tools/learning').LEARNING_PROMPT,
     checkpointer: builtWith,
     middleware: [toolCallLimitMiddleware({ runLimit: STAFF_TOOL_CALLS }), memory.contextMiddleware({ createMiddleware, z })],
@@ -485,6 +485,9 @@ function takes(bot, m) {
   // A BRAND'S STOCK LIST asked for by the helper goes to the agent's send_stock_list (founder, 28 Nov: Prateek Sir's
   // "hyundai ka stock bhej do excel mei" went to the desk, which cannot send one).
   if ([config.escalationNumber, config.voiceEscalationNumber].map(store.normPhone).includes(p) && require('../core/stockLists').askedForList(m)) return true;
+  // A CUSTOMER'S AGENT CHANGED BY HIM, and his OK / NO to its preview (MAP-…), go to change_customer_agent (founder,
+  // 30 Nov) — a gate for who answers, as his "group bana do" and stock list asks have.
+  if ([config.escalationNumber, config.voiceEscalationNumber].map(store.normPhone).includes(p) && require('../core/agentMapAsk').asked(m)) return true;
   // The helper answering escalated questions: exact codes, matched by core/escalation.
   if ([config.escalationNumber, config.voiceEscalationNumber].map(store.normPhone).includes(p)) return false;
   // With its own tools, an approver's answer is the model's to read

@@ -2429,6 +2429,31 @@ module.exports = {
     if (isMock()) return { id: 'mock-' + accountId, status: 'PENDING' };
     return api('POST', '/masterpurchase/data-change-requests', { entity_type: 'CUSTOMER_AGENT', record_key: String(accountId), changes: { agent_name: String(agentLogin) }, reason: String(reason || '').slice(0, 300) }, false, 'admin', 30000);
   },
+  // A DATA CHANGE REQUEST APPROVED (or rejected) ON THE SUPER ADMIN LOGIN, as the portal's own page does it (found in its
+  // website code: POST /masterpurchase/data-change-requests/{id}/review { action, remark }). The caller reads the
+  // result back; "approve" spellings are tried in turn as for discount rules. -> the portal's answer; throws.
+  async reviewAgentChange(requestId, decision = 'approve', remark = '') {
+    if (!requestId) throw new Error('no request id');
+    if (isMock()) return { mock: true, status: decision === 'approve' ? 'APPROVED' : 'REJECTED' };
+    if (!hasApprover()) {
+      const e = new Error('no Super Admin login is set for the bot');
+      e.superAdminNeeded = true;
+      throw e;
+    }
+    const tries = decision === 'approve' ? ['APPROVE', 'approve', 'APPROVED'] : ['REJECT', 'reject', 'REJECTED'];
+    let last;
+    for (const action of tries) {
+      try {
+        const data = await api('POST', `/masterpurchase/data-change-requests/${encodeURIComponent(requestId)}/review`, { action, remark: String(remark || '').slice(0, 300) }, false, 'approver', 30000);
+        store.log('portal', `data change request ${requestId}: review ${action} (as approver)`);
+        return { ...(data || {}), _action: action };
+      } catch (e) {
+        last = e;
+        if (!(e && (e.status === 400 || e.status === 422))) break;
+      }
+    }
+    throw last;
+  },
   // The data change requests in one status (PENDING / APPROVED / REJECTED). -> [rows]
   async agentChangeRequests(status) {
     if (isMock()) return [];

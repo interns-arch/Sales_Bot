@@ -264,11 +264,17 @@ const FIELDS = [
     req: true,
     // The category the founder reads on every new account (6 Oct).
     ask: ['Business type? (retailer / wholesaler / workshop / mechanic / fleet)', 'Business type? (retailer / wholesaler / workshop / mechanic / fleet)'],
+    // ONE OF THE CHOICES, IN CODE (founder, 30 Nov: "if wrong value came then why bot accept that value?"; live,
+    // WA-MX357BMG: "Aur kuch batana hai? (optional…)" was saved as RAWAT MOTOR PARTS' business type).
+    check: (v) => (businessTypeOf(v) ? null : 'Business type inme se ek hona chahiye: retailer / wholesaler / workshop / mechanic / fleet. Kaunsa hai?'),
+    clean: (v) => businessTypeOf(v),
   },
   {
     key: 'contactPerson',
     req: true,
     ask: ['Contact person ka naam?', 'Contact person ka naam?'],
+    // A name is not a question (live, WA-MX357BMG: "Bank details? Account number…" was saved as the contact person).
+    check: (v) => (/\?/.test(String(v || '')) || String(v || '').trim().length < 2 ? 'Contact person ka naam bhejiye (jaise "Hemant").' : null),
   },
   {
     key: 'contactPhone',
@@ -388,6 +394,26 @@ const FIELDS = [
   },
   { key: 'remarks', req: false, ask: ['Anything else to add? (optional, "skip" is fine)', 'Aur kuch batana hai? (optional, "skip" chalega)'] },
 ];
+
+// THE BUSINESS TYPE, as one of its choices (null when it is none of them).
+function businessTypeOf(v) {
+  const s = String(v || '').toLowerCase().replace(/[^a-z ]+/g, ' ').trim();
+  if (!s || s.split(/\s+/).length > 4) return null;
+  const pairs = [['retail', 'retailer'], ['wholesale', 'wholesaler'], ['distribut', 'wholesaler'], ['workshop', 'workshop'], ['garage', 'workshop'], ['mechanic', 'mechanic'], ['fleet', 'fleet']];
+  const hit = pairs.find(([k]) => s.includes(k));
+  return hit ? hit[1] : null;
+}
+// Is this text one of the form's own questions (either language), sent back? Compared without punctuation and case.
+const flat = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+function isOwnQuestion(said) {
+  const s = flat(said);
+  if (s.length < 12) return false;
+  return FIELDS.some((f) => (f.ask || []).some((q) => {
+    const fq = flat(q);
+    const core = flat(String(q).replace(/\(optional[^)]*\)/i, ''));
+    return s === fq || s === core || (core.length >= 12 && s.startsWith(core) && s.length <= fq.length + 4);
+  }));
+}
 
 // What a CUSTOMER is never asked. These are the Sales Head's to set, and
 // they are filled from config so the request is complete when it reaches
@@ -1195,6 +1221,12 @@ async function answer(chatId, m, text, t) {
       if (taken) return taken;
     }
     return advance(form, t);
+  }
+  // OUR OWN QUESTION IS NEVER AN ANSWER (founder, 30 Nov; live, WA-MX357BMG: Nirmal's messages carried two of the
+  // bot's own questions word for word, and both were saved as answers): the question asked again, plainly.
+  if (isOwnQuestion(said)) {
+    store.log('create', `${form.chatId}: ${field.key} — the reply is one of our own questions ("${String(said).slice(0, 60)}"), asked again`);
+    return { reply: t(`That is my question, not the answer — ${field.ask[0]}`, `Ye to mera sawal hai, jawab nahi — ${field.ask[1]}`), done: false, form };
   }
   if (field.check) {
     const problem = field.check(said);
@@ -2344,6 +2376,8 @@ function existingAccountNote(req, have, approverChat = null) {
 }
 
 module.exports = {
+  _isOwnQuestion: (s) => isOwnQuestion(s),
+  _businessTypeOf: (s) => businessTypeOf(s),
   askNewEmail,
   onEmailFixed,
   approversForAgent,

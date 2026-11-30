@@ -2392,6 +2392,13 @@ module.exports = {
     store.log('portal', `loss request ${requestNumber}: ${decision} on the portal (as approver)`);
     return data;
   },
+  // Every loss request the portal lists (the 100 newest), read on the Super Admin login — for core/portalApprovals'
+  // backup read. -> rows | throws
+  async pendingLossRequests() {
+    if (isMock()) return [];
+    const data = await api('GET', '/finance/approval-requests/?limit=100', null, true, hasApprover() ? 'approver' : 'sales');
+    return Array.isArray(data) ? data : (data && (data.items || data.data || data.results || data.requests)) || [];
+  },
   // Is the Super Admin login there, for the loss and discount approvals?
   hasApprover() {
     return hasApprover();

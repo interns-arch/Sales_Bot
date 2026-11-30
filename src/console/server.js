@@ -628,6 +628,40 @@ function mountNotify(app, bots) {
     })();
   });
 
+  // LOSS BILLING AND DISCOUNT REQUESTS RAISED ON THE DEALER PORTAL (founder, 30 Nov: "i want diffrent api for loss
+  // billing and discount approval" -> "build it"). The same key as the order status. The bot answers at once; a minute
+  // later Prateek Sir gets the request (LOSS-n / DISC-n) and his OK or NO is pressed on the portal with the Super Admin
+  // login (core/portalApprovals). Each request once; one the bot raised itself is left to its own flow.
+  //   POST /api/portal/loss-approval      { "request_number": "REQ-…", "customer_name": "…", "lines": [ … ], ... }
+  //   POST /api/portal/discount-approval  { "rule_id": 6191, "customer_name": "…", "discount_percent": 12, ... }
+  //   (or { "events": [ … ] })  -> 200 { ok: true, results: [{ ref, accepted, already?, why? }] } | 400 / 401 / 429 / 503
+  for (const [route, kind] of [['/api/portal/loss-approval', 'loss'], ['/api/portal/discount-approval', 'discount']]) {
+    app.post(route, express.json({ limit: '256kb' }), (req, res) => {
+      const key = (config.portalStatus || {}).apiKey;
+      if (!key) return res.status(503).json({ ok: false, error: 'this API is not switched on here' });
+      if (tooMany(req)) return res.status(429).json({ ok: false, error: 'too many wrong keys — wait 15 minutes' });
+      if (!sameSecret(req.get('x-api-key') || '', key)) {
+        missed(req);
+        return res.status(401).json({ ok: false, error: 'wrong or missing x-api-key' });
+      }
+      const body = req.body || {};
+      const events = Array.isArray(body.events) ? body.events : Array.isArray(body) ? body : [body];
+      if (!events.length || events.length > 50) return res.status(400).json({ ok: false, error: 'send one request, or "events" with 1 to 50' });
+      const pa = require('../core/portalApprovals');
+      const checked = events.map((e) => (kind === 'loss' ? pa.checkLoss(e) : pa.checkDiscount(e)));
+      const bad = checked.find((c) => c.error);
+      if (bad && events.length === 1) return res.status(400).json({ ok: false, error: bad.error });
+      store.log('portal-approval', `${route} ${events.length} — ${caller(req)}: ` + checked.map((c) => (c.error ? 'bad (' + c.error + ')' : c.ev.ref)).join(', ').slice(0, 300));
+      const bot = bots && bots.customer;
+      const results = checked.map((c) => {
+        if (c.error) return { ref: null, accepted: false, why: c.error };
+        const t = pa.take(bot, c.ev, { source: 'api' });
+        return { ref: c.ev.ref, accepted: true, ...(t.already ? { already: true } : {}) };
+      });
+      res.json({ ok: true, results });
+    });
+  }
+
   // A PAYMENT FINANCE APPROVED ON THE PORTAL (founder, 24 Nov): card, UPI, bank, cash or cheque. The same key as the
   // order status. The customer's group hears it, else the customer and their agent (core/portalPayments), once.
   //   POST /api/portal/payment-status  { "payment_id": "RCPT-881", "account_id": 3914, "amount": 4064, "mode": "upi",

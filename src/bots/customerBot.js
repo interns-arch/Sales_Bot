@@ -585,6 +585,8 @@ class CustomerBot {
     require('../core/agentGroups').start();
     // Loss-billing orders waiting on the Dealer Portal's approval (core/lossPortal).
     require('../core/lossPortal').start(this);
+    // Loss billing and discount requests raised on the Dealer Portal: the 30-minute backup read (core/portalApprovals).
+    require('../core/portalApprovals').start(this);
     // A cart waiting for a yes or a no in a group (core/cartNudge).
     require('../core/cartNudge').start(this);
     // What waited for our person, once they go quiet (core/convo/live: only when switched on).
@@ -1129,6 +1131,12 @@ Order place karun?`);
     const crx = !viaAgent && !m.isGroup ? await require('../core/creditException').decide(this, m).catch(() => null) : null;
     if (crx) {
       await this.transport.sendText(m.from, crx).catch(() => null);
+      return true;
+    }
+    // Prateek Sir's OK / NO on a loss billing or discount request raised on the Dealer Portal (core/portalApprovals).
+    const pa = !viaAgent && !m.isGroup ? await require('../core/portalApprovals').decide(this, m).catch((e) => (store.log(this.key, 'portal approval reply failed: ' + String((e && e.message) || e).slice(0, 120)), null)) : null;
+    if (pa) {
+      await this.transport.sendText(m.from, pa).catch(() => null);
       return true;
     }
     // Shubham Maurya's tap on a lesson's Approve / Reject (core/learning).

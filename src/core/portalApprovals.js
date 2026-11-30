@@ -1,0 +1,348 @@
+'use strict';
+// LOSS BILLING AND DISCOUNT REQUESTS MADE ON THE DEALER PORTAL, DECIDED BY PRATEEK SIR ON WHATSAPP (founder, 30 Nov:
+// "i want when any discount approval and loss billing approval come on dealer portal and made on dealer portal also
+// bot send approval to prateek sir whatsapp and on his approve or reject work like how bot request do" -> "i want
+// diffrent api for loss billing and discount approval" -> "build it").
+//
+// The portal calls POST /api/portal/loss-approval or /api/portal/discount-approval (console/server) when someone
+// raises one there. The bot sends Prateek Sir a card — LOSS-n or DISC-n, with Approve / Reject — and his OK or NO is
+// pressed on the portal with the Super Admin login (dealerPortal.reviewLossRequest / reviewDiscountRule), read back,
+// and the person who raised it is told. A request the bot raised itself is left to the bot's own flow (lossPortal,
+// discount DSC-…), so nothing reaches him twice. Every 30 minutes the portal's pending lists are read as a backup.
+const store = require('../store');
+const chatState = require('./chatState');
+
+const DAY = 24 * 60 * 60 * 1000;
+const items = chatState.slot('portalApprovals', { maxAgeMs: 30 * DAY }); // LOSS-n / DISC-n -> request
+const seen = chatState.slot('portalApprovalSeen', { maxAgeMs: 30 * DAY }); // 'loss:REQ-…' / 'disc:6191' -> { id, at }
+const BACKUP_MS = 30 * 60 * 1000;
+const SETTLE_MS = Number(process.env.PORTAL_APPROVAL_SETTLE_MS || 30 * 1000); // the bot's own request is recorded first
+let timer = null;
+
+const s = (v, n = 200) => (v == null ? '' : String(v).trim().slice(0, n));
+const num = (v) => (v == null || v === '' || isNaN(Number(v)) ? null : Number(v));
+const money = (v) => (num(v) == null ? '-' : '₹' + Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 }));
+const pct = (v) => (num(v) == null ? '-' : Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 }) + '%');
+const ten = (p) => String(p || '').replace(/\D/g, '').slice(-10);
+
+// Who decides: Prateek Sir (the loss billing approvers, core/lossBilling).
+function deciders() {
+  return Object.entries(require('./lossBilling').approvers()).map(([phone, name]) => ({ phone: store.normPhone(phone), name: name || 'Prateek Sir' }));
+}
+const isDecider = (phone) => deciders().some((d) => d.phone === store.normPhone(phone));
+
+function nextId(prefix) {
+  let n = 0;
+  for (const [k] of items.entries()) if (String(k).startsWith(prefix + '-')) n = Math.max(n, parseInt(String(k).split('-')[1], 10) || 0);
+  return `${prefix}-${n + 1}`;
+}
+
+// ---- what the portal sends, checked ----
+function checkLoss(e) {
+  e = e || {};
+  const ref = s(e.request_number || e.request_id || e.requestNumber || e.id, 60);
+  if (!ref) return { error: 'request_number is missing' };
+  const lines = (Array.isArray(e.lines) ? e.lines : []).slice(0, 200).map((l) => ({
+    partNo: s(l.part_no || l.partNo || l.part_number, 60),
+    name: s(l.part_name || l.name || l.description, 80),
+    qty: num(l.qty ?? l.quantity),
+    mrp: num(l.mrp),
+    sale: num(l.sale_price ?? l.rate ?? l.price),
+    gst: num(l.gst_percent ?? l.gst),
+    cost: num(l.purchase_cost ?? l.cost),
+    margin: num(l.margin_percent ?? l.margin),
+    minPrice: num(l.min_price ?? l.minimum_price ?? l.min_allowed_price),
+    loss: num(l.loss ?? l.loss_amount),
+  }));
+  return {
+    ev: {
+      kind: 'loss',
+      ref,
+      customer: s(e.customer_name || e.customer, 120) || null,
+      dealerId: num(e.dealer_id),
+      customerMobile: ten(e.customer_mobile) || null,
+      orderRef: s(e.order_reference || e.order_id || e.order_ref, 60) || null,
+      branch: s(e.branch, 80) || null,
+      reason: s(e.reason, 300) || null,
+      remarks: s(e.remarks, 400) || null,
+      totalLoss: num(e.total_loss),
+      byLogin: s(e.raised_by_login || e.requested_by_username || e.raised_by, 60) || null,
+      byMobile: ten(e.raised_by_mobile || e.requested_by_mobile) || null,
+      lines,
+    },
+  };
+}
+
+function checkDiscount(e) {
+  e = e || {};
+  const ref = s(e.rule_id || e.id || e.request_id, 60);
+  if (!ref) return { error: 'rule_id is missing' };
+  const value = num(e.discount_percent ?? e.discount_value ?? e.percent);
+  if (value == null) return { error: 'discount_percent is missing' };
+  return {
+    ev: {
+      kind: 'discount',
+      ref,
+      customer: s(e.customer_name || e.customer, 120) || null,
+      dealerId: num(e.dealer_id),
+      allCustomers: e.all_customers === true || String(e.all_customers) === 'true',
+      brand: s(e.brand, 60) || null,
+      partNo: s(e.part_no || e.partNo, 60) || null,
+      value,
+      oldValue: num(e.old_percent ?? e.old_discount_percent),
+      from: s(e.valid_from, 30) || null,
+      to: s(e.valid_to, 30) || null,
+      reason: s(e.reason, 300) || null,
+      byLogin: s(e.raised_by_login || e.requested_by_username || e.raised_by, 60) || null,
+      byMobile: ten(e.raised_by_mobile || e.requested_by_mobile) || null,
+      metadata: e.rule_metadata && typeof e.rule_metadata === 'object' ? e.rule_metadata : null,
+    },
+  };
+}
+
+// ---- the card Prateek Sir gets ----
+function who(r) {
+  return r.byLogin || (r.byMobile ? '+91 ' + r.byMobile : 'the Dealer Portal');
+}
+function lossText(r) {
+  const rows = r.lines.map((l, i) => {
+    const bits = [`${i + 1}. ${l.partNo || '?'}${l.name ? ' — ' + l.name : ''} × ${l.qty ?? '?'}`, `   MRP ${money(l.mrp)} · sale ${money(l.sale)}${l.gst != null ? ' (GST ' + pct(l.gst) + ')' : ''} · cost ${money(l.cost)}`];
+    const tail = [l.margin != null ? 'margin ' + pct(l.margin) : null, l.minPrice != null ? 'min price ' + money(l.minPrice) : null, l.loss != null ? 'loss ' + money(l.loss) : null].filter(Boolean);
+    if (tail.length) bits.push('   ' + tail.join(' · '));
+    return bits.join('\n');
+  });
+  return (
+    `📉 *${r.id} — loss billing request from the Dealer Portal*\n` +
+    `Portal request: ${r.ref}\n` +
+    `Customer: *${r.customer || '-'}*${r.customerMobile ? ' (+91 ' + r.customerMobile + ')' : ''}\n` +
+    (r.orderRef ? `Order: ${r.orderRef}\n` : '') +
+    (r.branch ? `Branch: ${r.branch}\n` : '') +
+    `Raised by: ${who(r)}\n` +
+    (r.reason ? `Why: "${r.reason}"\n` : '') +
+    (rows.length ? `\nParts (${rows.length}):\n${rows.join('\n')}\n` : '') +
+    (r.totalLoss != null ? `\nTotal loss: *${money(r.totalLoss)}*\n` : '') +
+    `\nReply *OK ${r.id}* to approve it on the Dealer Portal, or *NO ${r.id} <reason>* to reject it.`
+  );
+}
+function discountText(r) {
+  const on = [r.brand ? 'brand ' + r.brand : null, r.partNo ? 'part ' + r.partNo : null].filter(Boolean).join(', ') || 'all parts';
+  return (
+    `🏷️ *${r.id} — discount request from the Dealer Portal*\n` +
+    `Portal rule: ${r.ref}\n` +
+    `Customer: *${r.allCustomers ? 'all customers' : r.customer || '-'}*\n` +
+    `On: ${on}\n` +
+    `Discount: *${pct(r.value)}*${r.oldValue != null ? ' (now ' + pct(r.oldValue) + ')' : ''}\n` +
+    (r.from || r.to ? `Valid: ${r.from || 'now'} to ${r.to || 'no end date'}\n` : '') +
+    `Raised by: ${who(r)}\n` +
+    (r.reason ? `Why: "${r.reason}"\n` : '') +
+    `\nReply *OK ${r.id}* to approve it on the Dealer Portal, or *NO ${r.id}* to reject it.`
+  );
+}
+
+// ---- is it the bot's own? ----
+async function botsOwn(ev) {
+  const portal = require('../integrations/dealerPortal');
+  if (ev.kind === 'loss') {
+    if (/\(WhatsApp bot/i.test(ev.remarks || '')) return true;
+    if (store.orders().some((o) => o && o.lossPortal && String(o.lossPortal.requestNumber) === ev.ref)) return true;
+    if (!ev.remarks) {
+      const st = await portal.lossApprovalStatus(ev.ref, 'approver').catch(() => null);
+      if (st && st.raw && /\(WhatsApp bot/i.test(String(st.raw.remarks || ''))) return true;
+    }
+    return false;
+  }
+  const meta = ev.metadata || ((await portal.listDiscountRules().catch(() => [])).find((x) => String(x.rule_id || x.id) === ev.ref) || {}).rule_metadata || null;
+  return Boolean(meta && (meta.source || meta.requestId));
+}
+
+// One request from the portal (the API, or the backup read). -> { accepted, id?, why? } at once; the card follows.
+function take(bot, ev, { source = 'api' } = {}) {
+  const key = ev.kind + ':' + ev.ref;
+  const had = seen.get(key);
+  if (had) return { accepted: true, id: had.id || null, already: true };
+  seen.set(key, { id: null, at: Date.now() });
+  store.save();
+  setTimeout(() => handle(bot, ev, key, source).catch((e) => store.log('portal-approval', `${key}: failed — ` + String((e && e.message) || e).slice(0, 160))), source === 'api' ? SETTLE_MS : 0).unref?.();
+  return { accepted: true };
+}
+
+async function handle(bot, ev, key, source) {
+  if (await botsOwn(ev)) {
+    seen.set(key, { id: 'bot', at: Date.now() });
+    store.save();
+    store.log('portal-approval', `${key}: raised by the bot itself — left to its own approval`);
+    return null;
+  }
+  const id = nextId(ev.kind === 'loss' ? 'LOSS' : 'DISC');
+  const r = { id, ...ev, status: 'open', source, at: Date.now() };
+  items.set(id, r);
+  seen.set(key, { id, at: Date.now() });
+  store.save();
+  const text = ev.kind === 'loss' ? lossText(r) : discountText(r);
+  let sent = 0;
+  for (const d of deciders()) {
+    try {
+      await require('./escalation').ensureWindow(bot.transport, d.phone, ev.kind === 'loss' ? 'Loss billing request — details follow' : 'Discount request — details follow', r.customer || '').catch(() => {});
+      await bot.sendForApproval(d.phone, text, id);
+      sent++;
+    } catch (e) {
+      store.log('portal-approval', `${id}: could not reach ${d.name}: ${String((e && e.message) || e).slice(0, 80)}`);
+    }
+  }
+  store.log('portal-approval', `${id}: ${ev.kind} ${ev.ref} (${r.customer || '-'}, by ${who(r)}, via ${source}) sent to ${sent} approver(s)`);
+  require('./approvalLog').record({ kind: ev.kind === 'loss' ? 'portalLoss' : 'portalDiscount', id, event: 'requested', by: who(r), customer: r.customer, detail: `portal ${ev.kind === 'loss' ? 'request' : 'rule'} ${ev.ref}` });
+  return id;
+}
+
+// ---- his OK / NO ----
+async function press(r, yes, why) {
+  const portal = require('../integrations/dealerPortal');
+  const want = yes ? 'APPROVED' : 'REJECTED';
+  if (r.kind === 'loss') {
+    let err = null;
+    try {
+      await portal.reviewLossRequest(r.ref, yes ? 'approve' : 'reject', why);
+    } catch (e) {
+      err = e;
+    }
+    const st = await portal.lossApprovalStatus(r.ref, 'approver').catch(() => null);
+    const now = st && st.status;
+    if (now === want) return { done: true };
+    if (now && now !== 'PENDING') return { done: false, already: now };
+    if (err && /already processed/i.test(String(err.message || err))) return { done: false, already: 'decided' };
+    return { done: false, why: err ? String(err.message || err) : 'the portal still shows ' + (now || 'nothing') };
+  }
+  try {
+    await portal.reviewDiscountRule(r.ref, yes ? 'approve' : 'reject');
+    return { done: true };
+  } catch (e) {
+    const now = String(e && e.stillStatus ? e.stillStatus : '').toUpperCase();
+    if (now && now !== 'PENDING') return { done: false, already: now };
+    return { done: false, why: String((e && e.message) || e) };
+  }
+}
+
+const said = (st) => (/APPROV/.test(st) ? 'approved' : /REJECT/.test(st) ? 'rejected' : /CANCEL/.test(st) ? 'cancelled' : 'decided');
+
+// "OK LOSS-3", "NO DISC-2 rate galat", or the Approve / Reject button. -> reply text for him, or null.
+async function decide(bot, m) {
+  if (!isDecider(m.from)) return null;
+  const raw = String(m.buttonId || m.body || '').trim();
+  const idm = raw.match(/\b(LOSS|DISC)-\d+\b/i);
+  if (!idm) return null;
+  const id = idm[0].toUpperCase();
+  const r = items.get(id);
+  if (!r) return `${id} not found.`;
+  if (r.status !== 'open') return `${id} was already ${r.status}.`;
+  const rest = raw.replace(idm[0], ' ').trim();
+  const verb = (rest.split(/\s+/)[0] || '').toLowerCase();
+  const yes = /^(ok|okay|yes|haan|ha|approve|approved|done|theek|thik)$/.test(verb);
+  const no = /^(no|nahi|nhi|reject|rejected|mat|cancel)$/.test(verb);
+  if (!yes && !no) return `${id}: reply *OK ${id}* to approve, or *NO ${id} <reason>* to reject.`;
+  const why = no ? rest.replace(/^\S+\s*/, '').slice(0, 300) : '';
+  const portal = require('../integrations/dealerPortal');
+  if (!portal.hasApprover()) return `${id} (${r.ref}) can be decided only on the Dealer Portal for now.`;
+  const name = (deciders().find((d) => d.phone === store.normPhone(m.from)) || {}).name || 'Prateek Sir';
+  const res = await press(r, yes, why).catch((e) => ({ done: false, why: String((e && e.message) || e) }));
+  if (!res.done) {
+    if (res.already) {
+      r.status = 'already ' + said(res.already) + ' on the portal';
+      items.set(id, r);
+      store.save();
+      return `${id} (${r.ref}) is already ${said(res.already)} on the Dealer Portal.`;
+    }
+    store.log('portal-approval', `${id}: ${yes ? 'approve' : 'reject'} for ${name} not done on the portal: ${String(res.why).slice(0, 200)}`);
+    return `${id} (${r.ref}) could not be ${yes ? 'approved' : 'rejected'} on the Dealer Portal just now — please do it there.`;
+  }
+  r.status = yes ? 'approved' : 'rejected';
+  r.decidedBy = name;
+  r.decidedAt = Date.now();
+  if (why) r.why = why;
+  items.set(id, r);
+  store.save();
+  store.log('portal-approval', `${id}: ${r.kind} ${r.ref} ${r.status} on the portal for ${name}${why ? ' (' + why.slice(0, 80) + ')' : ''}`);
+  require('./approvalLog').record({ kind: r.kind === 'loss' ? 'portalLoss' : 'portalDiscount', id, event: r.status, by: `${name} (WhatsApp → Dealer Portal)`, customer: r.customer, detail: `portal ${r.kind === 'loss' ? 'request' : 'rule'} ${r.ref}` });
+  await tellRaiser(bot, r, yes, why, name, m.from);
+  const what = r.kind === 'loss' ? 'loss billing' : 'discount';
+  return yes
+    ? `✅ ${id} (${r.ref}): ${what} for ${r.allCustomers ? 'all customers' : r.customer || 'the customer'} approved on the Dealer Portal.${r.byMobile ? ' ' + who(r) + ' has been told.' : ''}`
+    : `❌ ${id} (${r.ref}): ${what} for ${r.allCustomers ? 'all customers' : r.customer || 'the customer'} rejected on the Dealer Portal.${r.byMobile ? ' ' + who(r) + ' has been told.' : ''}`;
+}
+
+// The one who raised it on the portal, told on WhatsApp — when the portal gave their mobile.
+async function tellRaiser(bot, r, yes, why, name, deciderPhone) {
+  if (!r.byMobile || ten(deciderPhone) === r.byMobile) return;
+  const to = '91' + r.byMobile;
+  const what = r.kind === 'loss' ? `loss billing request ${r.ref}` : `discount request ${r.ref} (${pct(r.value)})`;
+  const text = yes
+    ? `✅ Your ${what} for ${r.allCustomers ? 'all customers' : r.customer || 'the customer'} on the Dealer Portal is approved by ${name}.`
+    : `❌ Your ${what} for ${r.allCustomers ? 'all customers' : r.customer || 'the customer'} on the Dealer Portal is rejected by ${name}${why ? ': "' + why + '"' : ''}.`;
+  try {
+    await require('./escalation').ensureWindow(bot.transport, to, 'Your Dealer Portal request — update follows').catch(() => {});
+    await bot.transport.sendText(to, text);
+  } catch (e) {
+    store.log('portal-approval', `${r.id}: could not tell ${r.byMobile}: ${String((e && e.message) || e).slice(0, 80)}`);
+  }
+}
+
+// ---- the backup read, every 30 minutes ----
+// The portal's pending loss requests and discount rules; any not yet seen go to Prateek Sir. The first read only
+// notes what is pending already — a request made before this was switched on is not sent.
+// An open card decided on the portal by hand is closed, and he is told once.
+async function backup(bot) {
+  const portal = require('../integrations/dealerPortal');
+  if (!portal.hasApprover() || portal.isMock) return { skipped: true };
+  const first = !seen.get('baseline');
+  let fresh = 0;
+  const lossRows = await portal.pendingLossRequests().catch(() => null);
+  const ruleRows = await portal.listDiscountRules().catch(() => null);
+  const pending = [];
+  for (const row of lossRows || []) {
+    const status = String(row.status || row.approval_status || '').toUpperCase();
+    const c = checkLoss({ ...row, request_number: row.request_number || row.request_id || row.id, customer_name: row.customer_name || row.dealer_name, raised_by_login: row.requested_by_username || row.created_by_username || row.raised_by });
+    if (c.ev) pending.push({ ev: c.ev, status });
+  }
+  for (const row of ruleRows || []) {
+    const status = String(row.approval_status || '').toUpperCase();
+    const c = checkDiscount({ ...row, rule_id: row.rule_id || row.id, discount_percent: row.discount_value, customer_name: row.customer_name || row.dealer_name || null, raised_by_login: row.requested_by_username || row.requested_by_name });
+    if (c.ev) pending.push({ ev: c.ev, status });
+  }
+  for (const { ev, status } of pending) {
+    const key = ev.kind + ':' + ev.ref;
+    if (status === 'PENDING' && !seen.get(key)) {
+      if (first) seen.set(key, { id: 'before', at: Date.now() });
+      else {
+        take(bot, ev, { source: 'backup' });
+        fresh++;
+      }
+    }
+  }
+  // Decided on the portal by hand: the card is closed.
+  if (lossRows || ruleRows) {
+    const now = new Map(pending.map((p) => [p.ev.kind + ':' + p.ev.ref, p.status]));
+    for (const [id, r] of items.entries()) {
+      if (!r || r.status !== 'open') continue;
+      if ((r.kind === 'loss' && !lossRows) || (r.kind === 'discount' && !ruleRows)) continue;
+      const st = now.get(r.kind + ':' + r.ref);
+      if (!st || st === 'PENDING') continue;
+      r.status = 'already ' + said(st) + ' on the portal';
+      items.set(id, r);
+      for (const d of deciders()) await bot.transport.sendText(d.phone, `ℹ️ ${id} (${r.ref}) was ${said(st)} on the Dealer Portal directly — nothing more needed.`).catch(() => null);
+      store.log('portal-approval', `${id}: ${r.ref} ${st} on the portal by hand — closed`);
+    }
+  }
+  if (first) seen.set('baseline', { id: 'baseline', at: Date.now() });
+  store.save();
+  store.log('portal-approval', `backup read: ${pending.filter((p) => p.status === 'PENDING').length} pending on the portal, ${fresh} new sent${first ? ' (first read: noted only)' : ''}`);
+  return { fresh, first };
+}
+
+function start(bot) {
+  if (timer || process.env.NODE_ENV === 'test') return;
+  const run = () => backup(bot).catch((e) => store.log('portal-approval', 'backup read failed: ' + String((e && e.message) || e).slice(0, 120)));
+  setTimeout(run, 2 * 60 * 1000).unref?.();
+  timer = setInterval(run, BACKUP_MS);
+  if (timer.unref) timer.unref();
+}
+
+module.exports = { checkLoss, checkDiscount, take, decide, backup, start, isDecider, get: (id) => items.get(String(id || '').toUpperCase()) || null, _lossText: lossText, _discountText: discountText };

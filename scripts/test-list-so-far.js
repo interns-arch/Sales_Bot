@@ -86,13 +86,14 @@ async function main() {
   console.log('\n[2] Still on this customer');
   {
     setUp([order('ORD-5', HIM, 'draft', [line('A1')])]);
-    check('it goes, with the real cart', (await listJob.overdue(bot)) === 1 && /List so far/.test(text()) && /1 in the cart/.test(text()), text());
+    // 30 Nov (founder): the list goes as two cards — Order punch (in stock now) and Advance order (the rest).
+    check('it goes, with the real cart', (await listJob.overdue(bot)) === 1 && /Order punch/.test(text()) && /\*A1\* × 1/.test(text()), text());
     check('no Excel file', !sent.some((s) => s.file), sent);
-    check('only the agent was asked: Prateek Sir is not named', !/Prateek/.test(text()) && /1 waiting for your answer/.test(text()) && /Aapka jawab baaki hai/.test(text()), text());
+    check('only the agent was asked: Prateek Sir is not named', !/Prateek/.test(text()) && /Aapka jawab baaki hai/.test(text()), text());
     setUp([order('ORD-6', HIM, 'draft', [line('A1')])], { asked: false });
-    check('the agent said "pata nahi", so he was asked: named as before', (await listJob.overdue(bot)) === 1 && /1 with Prateek Sir/.test(text()) && /Prateek Sir is confirming/.test(text()), text());
+    check('the agent said "pata nahi", so he was asked: named as before', (await listJob.overdue(bot)) === 1 && /Prateek Sir is confirming/.test(text()), text());
     setUp([]);
-    check('nothing found yet, no cart anywhere: it still goes, so nobody waits blind', (await listJob.overdue(bot)) === 1 && /0 in the cart/.test(text()), text());
+    check('nothing found yet, no cart anywhere: it still goes, so nobody waits blind', (await listJob.overdue(bot)) === 1 && /koi part abhi apni branch mein stock mein nahi/.test(text()), text());
     const hit = listJob._jobs.get(CHAT);
     hit.lateSent = null;
     hit.waitingSince = Date.now() - HOURS;

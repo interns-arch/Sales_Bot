@@ -29,7 +29,8 @@ const job = (extra = {}) => ({ chatId: G, phone: '919891055003', customer: { buy
   listJob._jobs.set(G, job());
   sent.length = 0;
   await listJob.overdue(bot);
-  check('nothing happened since: the list so far goes', sent.some((x) => /List so far/.test(x.text)), sent);
+  // 30 Nov (founder): the list goes as two cards — Order punch (in stock now) and Advance order (the rest).
+  check('nothing happened since: the list so far goes', sent.some((x) => /Order punch/.test(x.text)), sent);
 
   // our team wrote after the list began
   listJob._jobs.set(G, job());
@@ -52,7 +53,7 @@ const job = (extra = {}) => ({ chatId: G, phone: '919891055003', customer: { buy
   listJob._jobs.set(G, job());
   sent.length = 0;
   await listJob.overdue(bot);
-  check("another buyer's order elsewhere does not stop it", sent.some((x) => /List so far/.test(x.text)), sent);
+  check("another buyer's order elsewhere does not stop it", sent.some((x) => /Order punch/.test(x.text)), sent);
   void st;
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

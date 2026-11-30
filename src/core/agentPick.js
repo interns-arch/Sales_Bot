@@ -84,9 +84,15 @@ async function ask(bot, { chatId, phone, customer, items, source = 'agent', aske
     asker,
     at: Date.now(),
   };
+  // A LIST'S QUESTIONS, ONE AT A TIME, ON THE CHOOSE CARD (founder, 30 Nov) — every part in them has an option in stock.
+  if (source === 'list' && rec.items.every((it) => (it.options || []).length)) {
+    rec.oneByOne = true;
+    rec.cards = true;
+    rec.cursor = 1;
+  }
   picks.set(chatId, rec);
   const send = async () => {
-    const q = text(rec, require('./lang').for(chatId));
+    const q = rec.oneByOne ? oneText(rec, require('./lang').for(chatId)) : text(rec, require('./lang').for(chatId));
     const id = await bot.transport.sendToChat(chatId, q);
     if (bot.recordOutgoing) bot.recordOutgoing(chatId, id, q);
     store.log('agent-pick', `${chatId}: asked the agent to confirm ${rec.items.length} part(s) (${rec.id})`);
@@ -145,6 +151,23 @@ function oneText(rec, t) {
   const n = rec.cursor || 1;
   const it = rec.items[n - 1];
   if (!it) return null;
+  // THE CHOOSE CARD (founder, 30 Nov: "which part has multiple similar part (only available) ask one by one each part
+  // question to choose ... very easy to understand"): what they asked, then each part in stock with its MRP, discount,
+  // final rate and stock.
+  if (rec.cards) {
+    const rs = (v) => '₹' + Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const opts = (it.options || []).map((o, k) => {
+      const priced = Number(o.rate) > 0;
+      const price = o.mrp ? `MRP ${rs(o.mrp)}${priced ? ` · ${o.pct > 0 ? Math.round(o.pct * 100) / 100 + '% off' : 'no discount'} · Final rate ${rs(o.rate)}/pc` : ''}` : '';
+      const stock = o.available == null ? '' : o.available >= it.qty ? `✅ ${o.available} available` : `🟡 ${it.qty} ${t('asked', 'mein se')} ${o.available} available`;
+      return [`*${LETTERS[k]})* *${o.partNo}*`, o.name ? `   ${clean(o.name).slice(0, 80)}` : null, price ? `   ${price}` : null, stock ? `   ${stock}` : null].filter(Boolean).join('\n');
+    });
+    const many = (it.options || []).length > 1;
+    return t(
+      `❓ *Part ${n} of ${rec.items.length} — please choose*\nYou wrote *${it.item}* × ${it.qty} — ${it.notOnPortal ? 'that exact number was not found.' : 'several parts fit.'}\n${many ? 'In stock and close to it:' : 'In stock and close to it:'}\n\n${opts.join('\n\n')}\n\nReply: *${many ? 'a / b' : 'a'}* — or *no* (not needed)`,
+      `❓ *Part ${n} of ${rec.items.length} — ye chuniye*\nAapne *${it.item}* × ${it.qty} likha tha — ${it.notOnPortal ? 'exact number nahi mila.' : 'kai part milte hain.'}\nMilta-julta jo stock mein hai:\n\n${opts.join('\n\n')}\n\nJawab: *${many ? 'a / b' : 'a'}* — ya *nahi* (ye part nahi chahiye)`,
+    );
+  }
   const opts = (it.options || []).map((o, k) => `   ${LETTERS[k]}) ${o.partNo}${o.name ? ' — ' + clean(o.name) : ''}`).join('\n');
   const left = rec.items.filter((x) => rec.answers[x.item] === undefined).length;
   return t(

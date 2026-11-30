@@ -500,9 +500,23 @@ function heldForCustomer(hold) {
   });
 }
 
+// THE SAME HOLD, FOR OUR AGENT: held, the customer has been sent the QR — no amount (core/dueShare, DUE_TO_AGENTS).
+function heldForAgent(hold) {
+  return JSON.stringify({
+    placed: false,
+    paymentDue: true,
+    paymentRequest: hold.req.id,
+    qrSent: hold.qrSent,
+    why:
+      'NOT placed: the customer has an earlier payment pending, so the order is held until it is paid' +
+      (hold.qrSent ? '; the payment reminder and QR have been sent to the customer' : '') +
+      '. Tell the agent that in one or two lines and ask them to follow up the payment with the customer. NEVER say any amount — not the due, a total, a cheque sum or what is left; if they ask how much, say the accounts team has it. The order goes ahead by itself once the payment is confirmed.',
+  });
+}
+
 async function customerStuck(bot, order, ctxNow, blockedBecause = []) {
   const hold = bot && bot.holdForPayment && ctxNow.customer && ctxNow.customer.buyerId ? await bot.holdForPayment(order, ctxNow.customer, { force: true }).catch(() => null) : null;
-  if (hold && hold.due) return heldForCustomer(hold);
+  if (hold && hold.due && !require('../../core/dueShare').toCustomers()) return heldForCustomer(hold);
   // NOTHING DUE, STILL HELD (founder, 28 Oct, live, "Test whapi 2": ORD-1464
   // was refused by credit control and the chat heard "final check … order
   // number in a minute" three times). Said plainly: NOT placed, and why.
@@ -596,7 +610,10 @@ const confirmOrder = tool(
       }
       // A cheque is in but does not cover it all (founder, 29 Sep): the
       // total, the cheque and what is still to pay, all three said.
-      if (hold && !staffAsk && !hold.overCreditLimit) return heldForCustomer(hold);
+      // The figures go to the model only where core/dueShare allows: a customer with DUE_TO_CUSTOMERS=on, an agent with
+      // DUE_TO_AGENTS=on (founder, 28 Nov: "only stop sharing due balnce to customer and agent from everywhere").
+      if (hold && !staffAsk && !hold.overCreditLimit && !require('../../core/dueShare').toCustomers()) return heldForCustomer(hold);
+      if (hold && staffAsk && !hold.overCreditLimit && !require('../../core/dueShare').toAgents()) return heldForAgent(hold);
       if (hold && hold.chequeAmount > 0) {
         return JSON.stringify({
           placed: false,

@@ -172,6 +172,17 @@ Team Cartrends`,
   );
 }
 
+// The same reminder WITH the amount, for when DUE_TO_CUSTOMERS=on (core/dueShare).
+function messageWithAmount(r, t) {
+  const inv = r.invoices.length === 1 ? `invoice ${r.invoices[0].name} (${pretty(r.invoices[0].date)})` : `${r.invoices.length} invoices (${r.invoices.map((i) => i.name).join(', ')})`;
+  const cheque = r.chequeAmount ? { en: ` (after the cheque of ${rs(r.chequeAmount)} you gave us — thank you!)`, hi: ` (aapke ${rs(r.chequeAmount)} ke cheque ke baad — shukriya!)` } : { en: '', hi: '' };
+  const extra = r.totalDue && r.totalDue > r.dueAmount + 1 ? { en: `\nYour total open balance with us is ${rs(r.totalDue)}.`, hi: `\nAapka kul open balance ${rs(r.totalDue)} hai.` } : { en: '', hi: '' };
+  return t(
+    `Namaste ${r.name} ji 😊\n\nThank you for your continued trust in Cartrends — it means a lot to us.\n\nA gentle reminder: ${rs(r.dueAmount)} for ${inv} is due on *${pretty(r.collectDate)}*, in two days${cheque.en}.${extra.en}\n\nYou can pay with the QR below. Once it is sent, please share the *payment screenshot* here — it goes straight to our accounts team. If it is already on its way, please ignore this — and thank you!\n\nWarm regards,\nTeam Cartrends`,
+    `Namaste ${r.name} ji 😊\n\nCartrends par aapke bharose ke liye dil se shukriya — aapke saath kaam karke hamein hamesha khushi hoti hai.\n\nBas ek chhota sa yaad dilana tha: ${inv} ka ${rs(r.dueAmount)} *${pretty(r.collectDate)}* tak dena hai, yaani 2 din mein${cheque.hi}.${extra.hi}\n\nNeeche diye QR se pay kar sakte hain. Pay karke *payment ka screenshot* yahin bhej dijiye — seedha hamari accounts team ko chala jayega. Agar payment pehle hi bhej diya hai to is message ko ignore kar dijiye — shukriya!\n\nSaadar,\nTeam Cartrends`,
+  );
+}
+
 // Send today's reminders. `dryRun`: list them, send nothing.
 async function run(bot, { dryRun = false, now = new Date(), list: given = null } = {}) {
   const odoo = require('../integrations/odoo');
@@ -225,12 +236,14 @@ async function run(bot, { dryRun = false, now = new Date(), list: given = null }
     const t = lang.for(chatId);
     try {
       // Their 24h window is open (checked above): a plain message, free.
-      const text = message(r, t);
+      // The amount only where core/dueShare allows it (founder, 28 Nov): off for customers unless switched on.
+      const withAmount = require('./dueShare').mayShow(chatId);
+      const text = withAmount ? messageWithAmount(r, t) : message(r, t);
       const id = await bot.transport.sendToChat(chatId, text);
       if (bot.recordOutgoing) bot.recordOutgoing(chatId, id, text);
       // The QR carries no amount either: a UPI app would show it.
-      const q = await payments.qr(0, r.name + ' ' + r.invoices[0].name).catch(() => null);
-      if (q && bot.transport.sendImage) await bot.transport.sendImage(chatId, q.buffer, q.mime, t('Scan to pay', 'Scan karke pay kijiye'));
+      const q = await payments.qr(withAmount ? r.dueAmount : 0, r.name + ' ' + r.invoices[0].name).catch(() => null);
+      if (q && bot.transport.sendImage) await bot.transport.sendImage(chatId, q.buffer, q.mime, withAmount ? t(`Pay ${rs(r.dueAmount)} — scan to pay`, `${rs(r.dueAmount)} — scan karke pay kijiye`) : t('Scan to pay', 'Scan karke pay kijiye'));
       sent.set(key, Date.now());
       byPhone.set(p, { name: r.name, accountId: r.accountId, dueAmount: r.dueAmount, totalDue: r.totalDue, collectDate: r.collectDate, invoices: r.invoices.map((i) => i.name), at: Date.now() });
       done.push(r);
@@ -267,4 +280,4 @@ async function run(bot, { dryRun = false, now = new Date(), list: given = null }
   return { target: addDays(ymd(now), 2), sent: done, skipped };
 }
 
-module.exports = { run, dueSoon, message, reminderFor, byPhone, chattedRecently };
+module.exports = { run, dueSoon, message, messageWithAmount, reminderFor, byPhone, chattedRecently };

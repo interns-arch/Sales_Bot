@@ -650,7 +650,7 @@ function firstViolation(reply, messages, chatId) {
   // NO DUE AMOUNT TO A CUSTOMER (founder, 28 Nov: "why it give due balnce as i said not to tell customer" — NOIDA
   // BODY PARTS' group got "Total due ₹72,150.41 … ₹34,370.41 ka balance clear hona baaki hai"). A sentence that names
   // a balance, a due or what is pending AND carries an amount is never sent; a part's price is not one.
-  if (dueAmountSaid(reply))
+  if (!require('../core/dueShare').toCustomers() && dueAmountSaid(reply))
     return { kind: 'due_amount', log: 'it tells the customer an amount due / a balance', lesson: 'a customer never hears what is due', fix: 'it tells the customer an amount that is due, pending or their balance. Never say any due, balance, total or cheque amount to a customer — say only that an earlier payment is pending and the QR is sent, and that our accounts team will share the details' };
   // 25 Sep: "5 x ₹310 = ₹1,550" — a total the prompt forbids, from no tool.
   const invented = inventedMoney(reply, messages, memory.cartNote(chatId));

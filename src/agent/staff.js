@@ -799,6 +799,16 @@ async function handleTurn(bot, m) {
     .map((x) => (typeof x.content === 'string' ? x.content : JSON.stringify(x.content || '')));
   // Our office address (Khasra No. 648 … 110061) is a known fact too (17 Oct).
   toolSaid.push(OFFICE);
+  // NO DUE AMOUNT TO AN AGENT (core/dueShare; founder, 28 Nov: "only stop sharing due balnce to customer and agent from
+  // everywhere"): a sentence pairing a due / balance / pending word with an amount is taken out; admins and the
+  // accountants keep it.
+  if (reply && !require('../core/dueShare').mayShow(m.chatId) && require('./index')._dueAmountSaid(reply)) {
+    const kept = String(reply)
+      .split(/(?<=[.!?।])\s+|\n/)
+      .filter((x) => !require('./index')._dueAmountSaid(x));
+    store.log('staff-agent', `${m.from}: a due amount taken out of the reply (DUE_TO_AGENTS off)`);
+    reply = kept.join('\n').trim() || require('../core/lang').for(m.chatId)('The customer has an earlier payment pending — the accounts team has the details.', 'Customer ka pichla payment baaki hai — details accounts team ke paas hain.');
+  }
   if (reply && inventedFigure(reply, [...c.run.said, ...toolSaid], m.body)) {
     store.log('staff-agent', `${m.from}: reply NOT sent — it has a number the desk never gave (${inventedFigure(reply, [...c.run.said, ...toolSaid], m.body)}): "${reply.slice(0, 100)}"`);
     // THE CART WAS ALREADY CHANGED THIS TURN: the desk must not run it again

@@ -602,7 +602,8 @@ async function customerCard(row, t, { viewer = null } = {}) {
     'Agent: ' + dash(agentName),
     ...(admin ? ['Credit limit: ' + dash(full.credit_limit != null ? money(full.credit_limit) : null), `Credit days: ${dash(creditDays)} · Collection days: ${dash(collection)}`] : []),
     ...ccLines,
-    dueLine,
+    // The due only to an admin, or to agents when DUE_TO_AGENTS=on (core/dueShare; founder, 28 Nov).
+    admin || require('./dueShare').toAgents() ? dueLine : null,
     'Discount: ' + (discounts.length ? discounts.map((d) => `${d.on} ${d.percent}%${d.validTill ? ' (till ' + d.validTill + ')' : ''}`).join('; ') : 'none'),
   ];
   return lines.filter(Boolean).join('\n');

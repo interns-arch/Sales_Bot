@@ -107,10 +107,11 @@ function find(idOrNo, list) {
 }
 
 // What the desk shows for "pending enquiry".
-function listText(list, t) {
+// showDue: the amounts due, only where core/dueShare allows it (founder, 28 Nov).
+function listText(list, t, { showDue = require('./dueShare').toAgents() } = {}) {
   if (!list.length) return t('No enquiry is held on a payment right now.', 'Abhi koi enquiry payment pe ruki nahi hai.');
   const lines = list.map(
-    (h, i) => `${i + 1}. ${h.id} — ${h.customer} — ${h.items} item(s)${h.value ? ', ' + money(h.value) : ''}${h.due ? t(' — due ', ' — baaki ') + money(h.due) : ''} — ${t('held', 'ruka')} ${when(h.heldAt)}`,
+    (h, i) => `${i + 1}. ${h.id} — ${h.customer} — ${h.items} item(s)${h.value ? ', ' + money(h.value) : ''}${h.due && showDue ? t(' — due ', ' — baaki ') + money(h.due) : ''} — ${t('held', 'ruka')} ${when(h.heldAt)}`,
   );
   return (
     t(`Held on payment (${list.length}):\n`, `Payment pe ruki enquiries (${list.length}):\n`) +
@@ -242,14 +243,18 @@ function agentText(d, now = new Date(), greetName = null) {
   const name = greetName || d.agent;
   const out = [`📋 *Aapki day-end pendency — ${day.ymd}*`, `Namaste ${name} ji, aapke customers ka aaj ka hisaab:`, ''];
   out.push(`*Payment pe ruke orders: ${d.held.length}*${heldToday.length ? ` (aaj ${heldToday.length})` : ''}`);
-  for (const h of d.held) out.push(`• ${h.id} — ${h.customer} — ${h.items} item(s)${h.value ? ', ' + money(h.value) : ''}${h.due ? ' — baaki ' + money(h.due) : ''}${h.heldAt >= day.start ? ' — aaj' : ' — ' + when(h.heldAt)}`);
+  // The agent hears no due unless DUE_TO_AGENTS=on (core/dueShare; founder, 28 Nov).
+  const showDue = require('./dueShare').toAgents();
+  for (const h of d.held) out.push(`• ${h.id} — ${h.customer} — ${h.items} item(s)${h.value ? ', ' + money(h.value) : ''}${h.due && showDue ? ' — baaki ' + money(h.due) : ''}${h.heldAt >= day.start ? ' — aaj' : ' — ' + when(h.heldAt)}`);
   if (!d.held.length) out.push('• koi nahi');
   else out.push('Payment clear ho jaye to: "recall ORD-…"');
+  if (showDue) {
   out.push('');
   out.push(`*Aapke customers ka outstanding: ${money(d.due.total)}* — ${d.due.customers.length} customer(s)`);
   const top = d.due.customers.slice(0, 15);
   top.forEach((c, i) => out.push(`${i + 1}. ${c.name} — ${money(c.amount)}`));
-  if (d.due.customers.length > top.length) out.push(`… aur ${d.due.customers.length - top.length} customer(s). Kisi ka bhi: "<naam> ka ledger"`);
+  }
+  if (showDue && d.due.customers.length > 15) out.push(`… aur ${d.due.customers.length - top.length} customer(s). Kisi ka bhi: "<naam> ka ledger"`);
   let s = out.join('\n');
   if (s.length > 3900) s = s.slice(0, 3800).replace(/\n[^\n]*$/, '') + '\n…';
   return s;

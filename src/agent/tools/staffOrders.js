@@ -1225,7 +1225,8 @@ const recallEnquiry = tool(
     const payments = require('../../core/payments');
     const due = await payments.dueOf(order.portalCustomer).catch(() => null);
     if (!due) return JSON.stringify({ error: 'the balance could not be read just now — try again in a minute' });
-    if (!payments.settled(due.due)) return JSON.stringify({ held: true, owed: payments.money(due.due), note: 'it stays held until this is paid' });
+    // No amount to the agent unless DUE_TO_AGENTS=on (core/dueShare; founder, 28 Nov).
+    if (!payments.settled(due.due)) return JSON.stringify({ held: true, ...(require('../../core/dueShare').mayShow(c.chatId) ? { owed: payments.money(due.due) } : { earlierPaymentPending: true }), note: 'it stays held until the earlier payment is paid' + (require('../../core/dueShare').mayShow(c.chatId) ? '' : ' — never say an amount') });
     if (!punch) {
       // Today's stock and price, re-read, to show before it is punched.
       const fresh = await require('../../core/availability')

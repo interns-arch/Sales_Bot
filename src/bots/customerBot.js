@@ -1429,7 +1429,7 @@ Order place karun?`);
       if (PENDING_ENQ.test(said)) {
         const list = require('../core/pendency').heldFor(m.from);
         recallLists.set(m.chatId, { at: Date.now(), ids: list.map((h) => h.id) });
-        return reply(require('../core/pendency').listText(list, t));
+        return reply(require('../core/pendency').listText(list, t, { showDue: require('../core/dueShare').mayShow(m.chatId) }));
       }
       const rc = said.match(RECALL_ASK);
       if (rc) return this.handleRecall(m, rc[1], reply, t);
@@ -2932,7 +2932,7 @@ Order place karun?`);
         // until payment received"): held the same way, told gently here.
         if (!heldFor && !this.isOperator(m) && order.portalCustomer && order.portalCustomer.buyerId) {
           const hold = await this.holdForPayment(order, order.portalCustomer).catch(() => null);
-          if (hold) return reply(this.gentleDueText(order.portalCustomer, hold, t));
+          if (hold) return reply(this.gentleDueText(order.portalCustomer, hold, t, m.chatId));
         }
         if (heldFor && order.portalCustomer && order.portalCustomer.buyerId) {
           const pc = order.portalCustomer;
@@ -2941,6 +2941,16 @@ Order place karun?`);
             customerPhone: custPhone.length === 10 ? '91' + custPhone : null,
             agent: customerCreate.agentName(m.from) || null,
           }).catch(() => null);
+          // NO AMOUNT TO THE AGENT unless core/dueShare allows it (founder, 28 Nov: "only stop sharing due balnce to customer
+          // and agent from everywhere"): held, the customer has the reminder and QR, follow it up.
+          if (hold && !require('../core/dueShare').mayShow(m.chatId)) {
+            return reply(
+              t(
+                `${heldFor.name} has an earlier payment pending, so ${order.id} is on hold until it is paid${custPhone.length === 10 ? '; a gentle reminder and the payment QR went to the customer' : ''}. Please follow up the payment. Once our accountant confirms it, it goes ahead by itself and you get the order number here. The enquiry is saved: if the payment is cleared another way, send "recall ${order.id}" to punch it.`,
+                `${heldFor.name} ka pichla payment abhi baaki hai, isliye ${order.id} payment tak hold pe hai${custPhone.length === 10 ? '; customer ko vinamra reminder aur payment QR bhej diya' : ''}. Kripya payment follow up kar lijiye. Accountant ke confirm karte hi order apne aap aage jayega aur order number yahin milega. Enquiry save hai: payment kisi aur tarah clear ho to "recall ${order.id}" likhiye, punch ho jayega.`,
+              ),
+            );
+          }
           if (hold && hold.chequeAmount > 0) {
             // A cheque is in but does not cover it all: the total, the
             // cheque, and what is still to pay (founder, 29 Sep).
@@ -4473,8 +4483,8 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     store.log(this.key, `${rec.id}: cheque for ${customer.name} sent to ${names} (${sure} surely)`);
     return reply(
       t(
-        `${rec.id} — the cheque photo for ${customer.name} has gone to ${names}. Once it is entered as a PDC on the portal, you and the customer are told${due && !payments.settled(due.due) ? ` (due now ${payments.money(due.due)})` : ''}.`,
-        `${rec.id} — ${customer.name} ki cheque photo ${names} ko bhej di. Portal pe PDC entry hote hi aapko aur customer ko bata dunga${due && !payments.settled(due.due) ? ` (abhi due ${payments.money(due.due)})` : ''}.`,
+        `${rec.id} — the cheque photo for ${customer.name} has gone to ${names}. Once it is entered as a PDC on the portal, you and the customer are told${due && !payments.settled(due.due) && require('../core/dueShare').mayShow(m.chatId) ? ` (due now ${payments.money(due.due)})` : ''}.`,
+        `${rec.id} — ${customer.name} ki cheque photo ${names} ko bhej di. Portal pe PDC entry hote hi aapko aur customer ko bata dunga${due && !payments.settled(due.due) && require('../core/dueShare').mayShow(m.chatId) ? ` (abhi due ${payments.money(due.due)})` : ''}.`,
       ),
     );
   }
@@ -8588,7 +8598,7 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     const custChat = opts.customerPhone ? store.normPhone(opts.customerPhone) + '@cloud' : null;
     if (custChat) {
       const ct = lang.for(custChat);
-      const text = this.heldDueText(customer, { chequeAmount: due.chequeAmount, agent: opts.agent }, ct);
+      const text = this.heldDueText(customer, { chequeAmount: due.chequeAmount, agent: opts.agent, due: due.due, detail: due, chatId: custChat }, ct);
       try {
         await escalation.ensureWindow(this.transport, store.normPhone(opts.customerPhone), 'Payment due — details follow', customer.name);
         // THE CUSTOMER HEARS OF THE PAYMENT ONLY (founder, 15 Oct: "customer
@@ -8635,7 +8645,7 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     const chat = require('../core/groupCustomer').groupFor(customer.buyerId) || (ten.length === 10 ? '91' + ten + '@cloud' : null);
     if (!chat || chat === req.chatId) return false;
     const ct = lang.for(chat);
-    const text = this.heldDueText(customer, {}, ct);
+    const text = this.heldDueText(customer, { due: amount, chatId: chat }, ct);
     try {
       if (/@cloud$/.test(chat)) await escalation.ensureWindow(this.transport, chat.split('@')[0], 'Payment due — details follow', customer.name).catch(() => {});
       const id = await this.transport.sendToChat(chat, text);
@@ -8681,7 +8691,13 @@ Order ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''} is
     const chat = agent.phone + '@cloud';
     const t = lang.for(chat);
     const advanceLine = order.creditHold && order.creditHold.room && order.creditHold.room.why === 'advance' ? '\n\n⚠️ ' + payments.roomText(order.creditHold.room, t) : '';
-    const text = t(
+    // No amount to the agent unless core/dueShare allows it (founder, 28 Nov).
+    const text = !require('../core/dueShare').mayShow(chat)
+      ? t(
+          `📌 *Payment follow-up* — ${customer.name}${unmapped ? '\n⚠️ No agent is mapped to this customer — so it comes to you.' : ''}\nThey placed order ${order.id}, but an earlier payment is still pending, so the order is waiting for it. The payment reminder and QR have been sent to them — please follow up. The order goes ahead by itself once it is paid.`,
+          `📌 *Payment follow-up* — ${customer.name}${unmapped ? '\n⚠️ Is customer pe koi agent mapped nahi hai — isliye aapko bheja gaya hai.' : ''}\nInhone order ${order.id} lagaya hai, par pichla payment abhi baaki hai, isliye order payment tak ruka hai. Customer ko reminder aur payment QR bhej diya hai — kripya follow up kar lijiye. Payment aate hi order apne aap aage badh jayega.`,
+        )
+      : t(
       `📌 *Payment follow-up* — ${customer.name}${unmapped ? '\n⚠️ No agent is mapped to this customer — so it comes to you.' : ''}\nThey placed order ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''}, but ${payments.money(due)} from earlier is still pending, so the order is waiting for the payment. The payment QR has been sent to them — please follow up. The order goes ahead by itself once it is paid.`,
       `📌 *Payment follow-up* — ${customer.name}${unmapped ? '\n⚠️ Is customer pe koi agent mapped nahi hai — isliye aapko bheja gaya hai.' : ''}\nInhone order ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''} lagaya hai, par pichla ${payments.money(due)} abhi pending hai, isliye order payment tak ruka hai. Customer ko payment QR bhej diya hai — kripya follow up kar lijiye. Payment aate hi order apne aap aage badh jayega.`,
     );
@@ -8698,12 +8714,12 @@ Order ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''} is
   // A customer's own order held for an earlier balance: said gently.
   // The pending amount and the QR only — never the credit limit or why it
   // is stuck (founder, 15 Oct).
-  gentleDueText(customer, hold, t) {
-    return this.gentleDueBase(customer, hold, t);
+  gentleDueText(customer, hold, t, chatId = null) {
+    return this.gentleDueBase(customer, hold, t, chatId);
   }
 
-  gentleDueBase(customer, hold, t) {
-    return this.heldDueText(customer, { chequeAmount: hold.chequeAmount, qrSent: hold.qrSent }, t);
+  gentleDueBase(customer, hold, t, chatId = null) {
+    return this.heldDueText(customer, { chequeAmount: hold.chequeAmount, qrSent: hold.qrSent, due: hold.due, detail: hold.detail, chatId }, t);
   }
 
   // AN ORDER HELD FOR AN OLD DUE, AS THE CUSTOMER HEARS IT: NO AMOUNT (founder, 28 Nov: "where bot send this number
@@ -8711,13 +8727,39 @@ Order ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''} is
   // and "Total due ₹72,150.41 …"; 27 Nov: customers never hear what is due). That an earlier payment is pending, the
   // QR, and that the order goes ahead once paid — no total, no cheque sum, no balance. The agent, the admins and
   // the accountant still get the figures.
-  heldDueText(customer, { chequeAmount = 0, agent = null, qrSent = true } = {}, t) {
+  heldDueText(customer, { chequeAmount = 0, agent = null, qrSent = true, due = null, detail = null, chatId = null } = {}, t) {
+    // WITH THE FIGURES only where core/dueShare allows it (DUE_TO_CUSTOMERS=on, or an admin / accountant chat).
+    if (due != null && chatId && require('../core/dueShare').mayShow(chatId)) return this.heldDueWithAmount(customer, { chequeAmount, agent, qrSent, due, detail }, t);
     const name = customer && customer.name ? customer.name : '';
     const by = agent ? { en: ' (placed by ' + agent + ')', hi: ' (' + agent + ' ne lagaya)' } : { en: '', hi: '' };
     const cheque = chequeAmount > 0 ? { en: ' Your cheque has been received — thank you.', hi: ' Aapka cheque mil gaya hai — shukriya.' } : { en: '', hi: '' };
     return t(
       `Thank you for your order${by.en}${name ? ', ' + name : ''}.${cheque.en} A gentle reminder: an earlier payment is still pending on your account. We are keeping the order ready — it goes ahead the moment the payment is received. ${qrSent ? 'Please pay with the QR' : 'Please pay'} and send the payment screenshot here. Thank you!`,
       `Order${by.hi} ke liye shukriya${name ? ' ' + name + ' ji' : ''}.${cheque.hi} Ek vinamra yaad-dihani: aapke account mein pichla payment abhi baaki hai. Order hum taiyaar rakh rahe hain — payment milte hi turant aage badha denge. ${qrSent ? 'QR se pay karke' : 'Pay karke'} payment ka screenshot yahin bhej dijiye. Dhanyawaad!`,
+    );
+  }
+
+  // The held-order note WITH the amounts, as it was before 28 Nov — used only when core/dueShare allows it.
+  heldDueWithAmount(customer, { chequeAmount = 0, agent = null, qrSent = true, due = 0, detail = null } = {}, t) {
+    const name = customer && customer.name ? customer.name : '';
+    const by = agent ? { en: ' (placed by ' + agent + ')', hi: ' (' + agent + ' ne lagaya)' } : { en: '', hi: '' };
+    if (chequeAmount > 0 && detail) {
+      return t(
+        `Thank you for your order${by.en}${name ? ', ' + name : ''}. Your cheque has been received and counted.
+
+${payments.breakdown(detail, t)}
+
+We are keeping the order ready — it goes ahead the moment the remaining ${payments.money(due)} is received. ${qrSent ? 'The payment QR is above; p' : 'P'}lease send the payment screenshot here once paid. Thank you!`,
+        `Order${by.hi} ke liye shukriya${name ? ' ' + name + ' ji' : ''}. Aapka cheque mil gaya hai aur gin liya gaya hai.
+
+${payments.breakdown(detail, t)}
+
+Order hum taiyaar rakh rahe hain — baaki ${payments.money(due)} milte hi turant aage badha denge. ${qrSent ? 'Payment QR upar hai; ' : ''}kripya pay karke payment ka screenshot yahin bhej dijiye. Dhanyawaad!`,
+      );
+    }
+    return t(
+      `Thank you for your order${by.en}${name ? ', ' + name : ''}. A gentle reminder: ${payments.money(due)} from earlier is still pending on your account. We are keeping the order ready, and it goes ahead the moment the payment is received. ${qrSent ? 'The payment QR is above; p' : 'P'}lease send the payment screenshot here once paid. Thank you!`,
+      `Order${by.hi} ke liye shukriya${name ? ' ' + name + ' ji' : ''}. Ek vinamra yaad-dihani: aapke account mein pichla ${payments.money(due)} abhi baaki hai. Order hum taiyaar rakh rahe hain — payment milte hi turant aage badha denge. ${qrSent ? 'Payment QR upar hai; ' : ''}kripya pay karke payment ka screenshot yahin bhej dijiye. Dhanyawaad!`,
     );
   }
 
@@ -8736,7 +8778,8 @@ Order ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''} is
   async sendPaymentQr(req, amount) {
     // A customer's QR carries no amount (a UPI app would show it) and its caption names none (founder, 28 Nov); our
     // own people's keeps both.
-    const staff = this.isStaffChat(req.chatId);
+    // Figures only where core/dueShare allows (admins, accountants; customers / agents only when switched on).
+    const staff = require('../core/dueShare').mayShow(req.chatId);
     const q = await payments.qr(staff ? amount : 0, `${req.customer} ${req.id}`).catch(() => null);
     if (!q || !this.transport.sendImage) return false;
     const t = lang.for(req.chatId);
@@ -9364,7 +9407,8 @@ Order ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''} is
     }
     // In a customer's group they read it too: the plain words.
     if (own || !agent) return say(gp.receivedText());
-    return say(gp.sentText(c, info, rec.ocr, r.req.id));
+    // The portal's due only where core/dueShare allows it — not in an agent's own chat or group (founder, 28 Nov).
+    return say(gp.sentText(c, info && !require('../core/dueShare').mayShow(m.chatId, { groupName: m.chatName || '' }) ? { ...info, due: null } : info, rec.ocr, r.req.id));
   }
 
   // EVERY PAYMENT, KEPT (core/paymentRegister): its photos under its PAY- id, who sent it and where — the group's
@@ -9636,8 +9680,9 @@ Order ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''} is
     if (yes && rec.status === 'with accounts' && (await this.checkChequeSub(rec).catch(() => false))) {
       return reply(`${id} approved by ${by} — the PDC is already on the portal; ${c.name} and the agent are told the new balance.`);
     }
+    // The due only where core/dueShare allows (founder, 28 Nov): the customer with DUE_TO_CUSTOMERS=on.
     const dueLine = (en) =>
-      after == null ? '' : en ? (payments.settled(after) ? (yes ? ' After it, nothing is due.' : '') : ` ${yes ? 'After it, ' : ''}${payments.money(after)} is ${yes ? 'still ' : ''}due.`) : payments.settled(after) ? (yes ? ' Iske baad kuch baaki nahi.' : '') : ` ${yes ? 'Iske baad ' : 'Abhi '}${payments.money(after)} baaki hai.`;
+      after == null || !require('../core/dueShare').toCustomers() ? '' : en ? (payments.settled(after) ? (yes ? ' After it, nothing is due.' : '') : ` ${yes ? 'After it, ' : ''}${payments.money(after)} is ${yes ? 'still ' : ''}due.`) : payments.settled(after) ? (yes ? ' Iske baad kuch baaki nahi.' : '') : ` ${yes ? 'Iske baad ' : 'Abhi '}${payments.money(after)} baaki hai.`;
     const words = yes
       ? // ONLY WHAT CAME IN (founder, 27 Nov: "don't send remaining due balance… only say X amount is settled").
         { en: `✅ ${c.name}: your ${what.en}${no} has been received, thank you.`, hi: `✅ ${c.name}: aapka ${what.hi}${no} mil gaya hai, shukriya.` }
@@ -9646,7 +9691,7 @@ Order ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''} is
     // The agent who sent it, unless they are in the customer's group already.
     if (rec.agent && rec.agent.chatId && told !== rec.agent.chatId) {
       const at = lang.for(rec.agent.chatId);
-      const msg = at(`${yes ? '✅' : '❌'} ${id} (${c.name}) — cheque ${yes ? 'approved' : 'rejected'} by ${by}.${after != null ? ' Due ' + (yes ? 'after it' : 'now') + ': ' + payments.money(after) + '.' : ''}`, `${yes ? '✅' : '❌'} ${id} (${c.name}) — cheque ${yes ? 'approve' : 'reject'} kiya ${by} ne.${after != null ? ' ' + (yes ? 'Iske baad' : 'Abhi') + ' due: ' + payments.money(after) + '.' : ''}`);
+      const msg = at(`${yes ? '✅' : '❌'} ${id} (${c.name}) — cheque ${yes ? 'approved' : 'rejected'} by ${by}.${after != null && require('../core/dueShare').mayShow(rec.agent.chatId) ? ' Due ' + (yes ? 'after it' : 'now') + ': ' + payments.money(after) + '.' : ''}`, `${yes ? '✅' : '❌'} ${id} (${c.name}) — cheque ${yes ? 'approve' : 'reject'} kiya ${by} ne.${after != null && require('../core/dueShare').mayShow(rec.agent.chatId) ? ' ' + (yes ? 'Iske baad' : 'Abhi') + ' due: ' + payments.money(after) + '.' : ''}`);
       const mid = await this.transport.sendToChat(rec.agent.chatId, msg).catch(() => null);
       this.recordOutgoing(rec.agent.chatId, mid, msg);
     }
@@ -9695,9 +9740,13 @@ Order ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''} is
       approvalLog.record({ kind: 'payment', id: req.id, event: 'rejected', by: who, customer: req.customer, detail: 'payment not received', ocrAmount: req.ocr ? req.ocr.amount : null, dueAfter: req.due });
       await tell(
         ct(
-          // No amount to the customer (founder, 28 Nov).
-          'We have not received the payment yet — please check and let us know.',
-          'Payment abhi tak nahi aaya hai — check karke bata dijiye.',
+          // The amount only where core/dueShare allows it (founder, 28 Nov).
+          req.due != null && require('../core/dueShare').mayShow(custChat)
+            ? `We have not received the payment yet. ${payments.money(req.due)} is still due — please pay it and let us know.`
+            : 'We have not received the payment yet — please check and let us know.',
+          req.due != null && require('../core/dueShare').mayShow(custChat)
+            ? `Payment abhi tak nahi aaya hai. ${payments.money(req.due)} abhi baaki hai — pay karke bata dijiye.`
+            : 'Payment abhi tak nahi aaya hai — check karke bata dijiye.',
         ),
       );
       if (req.due > 0 && !agentsChat) await this.sendPaymentQr({ ...req, chatId: custChat }, req.due);
@@ -10029,8 +10078,8 @@ Order ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''} is
       store.log(this.key, `${m.from}: recall ${h.id} — ${h.customer} still owes ${payments.money(due.due)}, kept held`);
       return reply(
         t(
-          `${h.customer} still owes ${payments.money(due.due)}, so ${h.id} stays saved. Once it is cleared, send "recall ${h.id}" again.`,
-          `${h.customer} ka abhi bhi ${payments.money(due.due)} baaki hai, isliye ${h.id} save rahegi. Clear hote hi phir "recall ${h.id}" likhiye.`,
+          require('../core/dueShare').mayShow(m.chatId) ? `${h.customer} still owes ${payments.money(due.due)}, so ${h.id} stays saved. Once it is cleared, send "recall ${h.id}" again.` : `${h.customer} still has an earlier payment pending, so ${h.id} stays saved. Once it is cleared, send "recall ${h.id}" again.`,
+          require('../core/dueShare').mayShow(m.chatId) ? `${h.customer} ka abhi bhi ${payments.money(due.due)} baaki hai, isliye ${h.id} save rahegi. Clear hote hi phir "recall ${h.id}" likhiye.` : `${h.customer} ka pichla payment abhi baaki hai, isliye ${h.id} save rahegi. Clear hote hi phir "recall ${h.id}" likhiye.`,
         ),
       );
     }

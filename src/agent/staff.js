@@ -600,6 +600,8 @@ function oweCart(bot, chatId) {
 async function handle(bot, m) {
   const out = await handleTurn(bot, m);
   noteTurn(m, out && out.reply);
+  // The helper's next "1." answers a numbered list shown here, not a part question (core/agentMapAsk).
+  if ([config.escalationNumber, config.voiceEscalationNumber].map(store.normPhone).includes(store.normPhone(m.from))) require('../core/agentMapAsk').noteReply(m.chatId, out && out.reply);
   // A cart owed from an earlier turn: shown by this reply, or sent right after it.
   if (owedCarts.has(m.chatId) && !(out && out.silent && out.heldCart)) {
     if (out && out.reply && showsCart(out.reply)) owedCarts.delete(m.chatId);

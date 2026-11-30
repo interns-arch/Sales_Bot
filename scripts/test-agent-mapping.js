@@ -40,8 +40,9 @@ const call = async (args, body = '', from = PR) => JSON.parse(await changeCustom
 (async () => {
   const no = await call({ customer: 'Lakshmi Motor Co Ct', agent: 'Shubham', reason: 'beat change' }, '', '917355374975');
   check('someone else: refused', !no.done && /sirf Prateek Sir/.test(no.say), no);
-  const noReason = await call({ customer: 'Lakshmi Motor Co Ct', agent: 'Shubham' });
-  check('no reason: asked for it', !noReason.done && /reason/i.test(noReason.nextStep), noReason);
+  const noReason = await call({ customer: 'Lakshmi Motor Co Ct', agent: 'Shubham Maurya', reason: 'Staff request' }, 'Lakshmi Motor Co Ct ka agent shubham maurya kardo');
+  check('a reason he never gave is not used: a plain note instead', /Reason: Changed by Prateek Sir on WhatsApp/.test(noReason.show || '') && !/Staff request/.test(noReason.show || ''), noReason);
+  require('../src/agent/tools/agentMapping')._pending.delete('919999492550@cloud');
   const several = await call({ customer: 'Lakshmi', agent: 'Shubham', reason: 'beat change' });
   check('two customers fit: he is shown both, nothing changed', !several.done && several.several && several.several.length === 2 && !requested.length, several);
   const prev = await call({ accountId: 309, agent: 'shubham', reason: 'beat change' });
@@ -94,6 +95,28 @@ const call = async (args, body = '', from = PR) => JSON.parse(await changeCustom
   const idf = pf.show.match(/MAP-\d+/)[0];
   const okf = await call({ decision: 'yes', requestId: idf }, `OK ${idf}`);
   check('direct refused: a change request is raised and approved instead', okf.done && requested.length === nReq + 1, { okf, req: requested.length - nReq });
+
+  // LIVE, MAP-1: "shubham maurya" (no portal login) must never become "shubham singh rajput".
+  const realList = require('../src/core/salesAgents').list;
+  require('../src/core/salesAgents').list = () => [
+    { phone: '917355374975', name: 'Shubham Maurya', username: null, salesTeam: true },
+    { phone: '919122781913', name: 'shubham singh rajput', username: 'shubham_sales', salesTeam: true },
+    { phone: '919217030415', name: 'Ronak', username: 'ronak_sales', salesTeam: true },
+  ];
+  const nReq2 = requested.length;
+  const m1 = await call({ accountId: 309, agent: 'shubham', reason: 'Staff request' }, 'Customer testing ka agent shubham maurya kardo');
+  check('"shubham maurya" with no portal login: said so, no other Shubham picked', !m1.done && !m1.show && /Shubham Maurya ka Dealer Portal login bot ke paas nahi hai/.test(m1.say || '') && /Kisi aur ko nahi/.test(m1.say || ''), m1);
+  const m2 = await call({ accountId: 309, agent: 'shubham', reason: 'x' }, 'Customer testing ka agent shubham kardo');
+  check('just "shubham": both are shown and he picks', !m2.show && Array.isArray(m2.several) && m2.several.length === 2, m2);
+  check('...nothing requested', requested.length === nReq2);
+  require('../src/core/salesAgents').list = realList;
+  // His "1." to a numbered list the agent just showed him goes to the agent, not to his part answers.
+  const ask = require('../src/core/agentMapAsk');
+  ask.noteReply('919999492550@cloud', ['Inme se kaun sa hai?', '1. *Pitzo India (Delhi)*', '2. *Pitzo India (Mumbai)*', '3. *Pitzo Ac Purchase*'].join('\n'));
+  check('his "1." after a numbered list: to the agent', ask.asked({ chatId: '919999492550@cloud', body: '1.' }) && ask.asked({ chatId: '919999492550@cloud', body: '3' }));
+  check('...a number beyond the list, or a swipe onto a question: not', !ask.asked({ chatId: '919999492550@cloud', body: '7' }) && !ask.asked({ chatId: '919999492550@cloud', body: '1', contextId: 'q' }));
+  ask.noteReply('919999492550@cloud', 'Ho gaya.');
+  check('...no list shown last: a bare "1" stays his part answer', !ask.asked({ chatId: '919999492550@cloud', body: '1' }));
 
   approver = false;
   const na = await call({ accountId: 309, agent: 'Ronak', reason: 'x y z' });

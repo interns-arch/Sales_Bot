@@ -19,15 +19,24 @@ const pending = require('../../core/chatState').slot('agentMapping.pending', { m
 const mappers = () => String(process.env.AGENT_MAPPERS || '919999492550').split(',').map(ten).filter((p) => p.length === 10);
 const pretty = (p) => (ten(p).length === 10 ? '+91 ' + ten(p).slice(0, 5) + ' ' + ten(p).slice(5) : '');
 
-function agentMatches(name) {
+// WHO HE NAMED, among the WHOLE sales team — those with a portal login and those without (founder, 30 Nov; live,
+// MAP-1: "shubham maurya" became "shubham singh rajput", the only Shubham with a login, and Customer Testing went to
+// the wrong agent). Every word he wrote must be in the name; one fits but has no portal login -> said so, never
+// another person instead. -> { all, hits, noLogin }
+function agentMatches(name, said = '') {
   const all = require('../../core/agentChange').agents();
+  const team = require('../../core/salesAgents').list().filter((a) => a.salesTeam).map((a) => ({ phone: a.phone, name: a.name || a.username, login: a.username || null }));
   const q = String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
   if (!q) return { all, hits: [] };
   const d = q.replace(/\D/g, '');
-  const exact = all.filter((a) => String(a.name || '').toLowerCase() === q || String(a.login || '').toLowerCase() === q || (d.length >= 10 && ten(a.phone) === d.slice(-10)));
-  if (exact.length) return { all, hits: exact };
-  const words = q.split(' ').filter((w) => w.length >= 3);
-  return { all, hits: all.filter((a) => words.length && words.every((w) => `${a.name} ${a.login}`.toLowerCase().includes(w))) };
+  // The words of HIS message that name someone on the team, too: the model may pass only "shubham".
+  const fromHim = String(said || '').toLowerCase().split(/[^a-z]+/).filter((w) => w.length >= 4 && team.some((a) => String(a.name || '').toLowerCase().split(/\s+/).includes(w)));
+  const words = [...new Set([...q.split(' ').filter((w) => w.length >= 3), ...fromHim])];
+  const fits = (a) => String(a.name || '').toLowerCase() === q || String(a.login || '').toLowerCase() === q || (d.length >= 10 && ten(a.phone) === d.slice(-10)) || (words.length && words.every((w) => `${a.name} ${a.login || ''}`.toLowerCase().includes(w)));
+  const teamHits = team.filter(fits);
+  const noLogin = teamHits.filter((a) => !a.login);
+  const hits = all.filter((a) => teamHits.some((x) => ten(x.phone) === ten(a.phone)));
+  return { all, hits: noLogin.length ? [] : hits, noLogin, teamHits };
 }
 
 const changeCustomerAgent = tool(
@@ -99,15 +108,23 @@ const changeCustomerAgent = tool(
       return JSON.stringify({ done: true, say: `✅ *${p.customer}* ka agent ab *${p.agentName}* hai — Dealer Portal pe badal gaya (${sent.request.id})${p.from ? `, pehle ${p.from} the` : ''}. ${p.agentName} ko bata diya.` });
     }
 
-    // THE PREVIEW.
-    if (!reason || String(reason).trim().length < 3) return JSON.stringify({ done: false, nextStep: 'Ask him the reason for the change (the portal keeps it), then call again with it.' });
+    // THE PREVIEW. THE REASON IS HIS OWN WORDS OR NONE (founder, 30 Nov; live, MAP-1: "Staff request" was made up):
+    // a reason not in what he wrote is not used; the portal keeps a plain note instead.
+    const said = String((c.message && c.message.body) || '');
+    const own = (r) => {
+      const w = String(r || '').toLowerCase().split(/[^a-z0-9]+/).filter((x) => x.length >= 4);
+      return w.length && w.some((x) => said.toLowerCase().includes(x)) ? String(r).trim() : null;
+    };
+    reason = own(reason) || 'Changed by Prateek Sir on WhatsApp';
     await require('../../core/agentMap').ensure().catch(() => null);
     let rows = accountId ? ac.customers(String(accountId), 5).filter((x) => String(x.id) === String(accountId)) : ac.customers(customer, 8);
     if (!rows.length) return JSON.stringify({ done: false, say: `"${customer || accountId}" naam ya number ka koi customer nahi mila — poora naam ya mobile number bhejiye.` });
     if (rows.length > 1) return JSON.stringify({ done: false, several: rows.map((x, i) => ({ n: i + 1, accountId: x.id, name: x.name, phone: x.phone, city: x.city, agentNow: x.agent })), nextStep: 'Several customers fit: show them numbered (name, phone, city, agent now) and ask which; then call again with its accountId.' });
     const cust = rows[0];
-    const { all, hits } = agentMatches(agent);
-    if (!hits.length) return JSON.stringify({ done: false, agents: all.map((a) => a.name), nextStep: 'No sales agent with a portal login matches that name: show him these names and ask which.' });
+    const { all, hits, noLogin, teamHits } = agentMatches(agent, said);
+    if ((teamHits || []).length > 1) return JSON.stringify({ done: false, several: teamHits.map((a) => a.name), nextStep: 'Several of our agents fit that name: show him these names and ask which. Never pick one yourself.' });
+    if (noLogin && noLogin.length) return JSON.stringify({ done: false, say: `${noLogin.map((a) => a.name).join(', ')} ka Dealer Portal login bot ke paas nahi hai — dashboard pe Sales agents mein unka portal login daal dijiye, phir dobara bhejiye. Kisi aur ko nahi lagaya.` });
+    if (!hits.length) return JSON.stringify({ done: false, agents: all.map((a) => a.name), nextStep: 'No sales agent with a portal login matches that name: show him these names and ask which. Never pick someone else.' });
     if (hits.length > 1) return JSON.stringify({ done: false, several: hits.map((a) => a.name), nextStep: 'Several agents fit: ask which one.' });
     const a = hits[0];
     if (cust.agent && [a.name, a.login].map((x) => String(x || '').toLowerCase()).includes(String(cust.agent).toLowerCase())) return JSON.stringify({ done: false, say: `${cust.name} pehle se ${a.name} ke customer hain.` });
@@ -132,8 +149,8 @@ const changeCustomerAgent = tool(
     schema: z.object({
       customer: z.string().optional().describe("the customer as he named it: name, mobile or GST"),
       accountId: z.number().optional().describe('the portal account id, once he picked one of several'),
-      agent: z.string().optional().describe('the new agent, as he named them'),
-      reason: z.string().optional().describe('why it is changed — the portal keeps it'),
+      agent: z.string().optional().describe('the new agent, EXACTLY as he wrote it (full name, e.g. "shubham maurya") — never shortened'),
+      reason: z.string().optional().describe('why it is changed, ONLY in his own words if he gave one — never make one up'),
       requestId: z.string().optional().describe('the MAP-… id of the preview he answered'),
       decision: z.enum(['yes', 'no']).optional().describe('his answer to the preview: yes for OK MAP-…, no for NO MAP-…'),
     }),

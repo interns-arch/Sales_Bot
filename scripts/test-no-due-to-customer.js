@@ -6,7 +6,7 @@
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-for (const k of ['WHAPI_TOKEN', 'GEMINI_API_KEY', 'DATABASE_URL', 'WHATSAPP_TOKEN', 'CLOUD_API_TOKEN', 'DEALER_PORTAL_BASE_URL', 'DUE_TO_CUSTOMERS', 'DUE_TO_AGENTS']) delete process.env[k];
+for (const k of ['WHAPI_TOKEN', 'GEMINI_API_KEY', 'DATABASE_URL', 'WHATSAPP_TOKEN', 'CLOUD_API_TOKEN', 'DEALER_PORTAL_BASE_URL', 'DUE_TO_CUSTOMERS', 'DUE_TO_AGENTS', 'DUE_TO_ADMINS', 'DUE_TO_COLLECTION']) delete process.env[k];
 const config = require('../src/config');
 config.dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-nodue-'));
 config.sharedDir = path.join(config.dataDir, 'shared');
@@ -26,8 +26,11 @@ const hasAmount = (s) => /(₹|\bRs\.?)\s?\d/.test(String(s || ''));
   const share = require('../src/core/dueShare');
   const CUST = '919000000333@cloud';
   check('switches off by default: no customer, no agent', !share.mayShow(CUST) && !share.mayShow(AGENT + '@cloud'));
-  check('admins and accountants always see it', share.mayShow('919000000009@cloud') && share.mayShow('919000000008@cloud'));
-  check('a collection group sees it', share.mayShow('wag-120363000000000123@whapi', { groupName: 'CarTrend Collection ( Delhi )' }));
+  // 30 Nov: admins and the collection side are off too, unless switched on.
+  check('admins, accountants and a collection group: off by default too', !share.mayShow('919000000009@cloud') && !share.mayShow('919000000008@cloud') && !share.mayShow('wag-120363000000000123@whapi', { groupName: 'CarTrend Collection ( Delhi )' }));
+  process.env.DUE_TO_ADMINS = 'on';
+  process.env.DUE_TO_COLLECTION = 'on';
+  check('DUE_TO_ADMINS / DUE_TO_COLLECTION on: they see it', share.mayShow('919000000009@cloud') && share.mayShow('919000000008@cloud') && share.mayShow('wag-120363000000000123@whapi', { groupName: 'CarTrend Collection ( Delhi )' }));
 
   // The collection reminder: both texts are kept.
   const rem = require('../src/core/collectionReminders');
@@ -50,7 +53,16 @@ const hasAmount = (s) => /(₹|\bRs\.?)\s?\d/.test(String(s || ''));
   await bot.sendPaymentQr({ chatId: AGENT + '@cloud', customer: 'Sample Motors', id: 'PAY-T1' }, 34370.41);
   await bot.sendPaymentQr({ chatId: '919000000009@cloud', customer: 'Sample Motors', id: 'PAY-T1' }, 34370.41);
   check('QR caption: no amount to a customer group or an agent', !hasAmount(sent[0].cap) && !hasAmount(sent[1].cap), sent.slice(0, 2));
-  check('...the amount to an admin', /34,370/.test(sent[2].cap), sent[2]);
+  check('...the amount to an admin (DUE_TO_ADMINS on)', /34,370/.test(sent[2].cap), sent[2]);
+  delete process.env.DUE_TO_ADMINS;
+  delete process.env.DUE_TO_COLLECTION;
+  check('...and none to an admin with it off', !share.mayShow('919000000009@cloud') && !/34,370/.test(bot.heldDueText({ name: 'Sample Motors' }, { due: 34370.41, chatId: '919000000009@cloud' }, t)));
+  const pay = require('../src/core/payments');
+  const card = pay.accountantText({ id: 'PAY-T2', customer: 'Sample Motors', due: 34370.41 }, 'paid');
+  check('collection card: no due with DUE_TO_COLLECTION off', !/34,370/.test(card) && /PAY-T2/.test(card), card);
+  const out = require('../src/core/outstandingReport');
+  const r0 = await out.send({ transport: {} });
+  check('morning outstanding not sent with DUE_TO_ADMINS off', r0 && r0.sent === 0 && /off/.test(r0.skipped || ''), r0);
 
   // Agents: the pendency, the beat, the order tool, the staff reply guard.
   const pend = require('../src/core/pendency');

@@ -8680,7 +8680,7 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
       unmapped = true;
       await this.toApprovers(
         `📌 *Payment follow-up* — ${customer.name}
-Order ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''} is waiting for ${payments.money(due)} pending from earlier. The payment QR has been sent to them.
+Order ${order.id}${orderValue ? ' (' + payments.money(orderValue) + ')' : ''} is waiting for ${require('../core/dueShare').toAdmins() ? payments.money(due) : 'a payment'} pending from earlier. The payment QR has been sent to them.
 ⚠️ No sales agent is mapped to this customer on the portal — please follow up, or assign an agent.${order.creditHold && order.creditHold.room && order.creditHold.room.why === 'advance' ? '\n' + payments.roomText(order.creditHold.room, (en) => en) : ''}`,
         { ref: order.id },
       ).catch(() => {});
@@ -9701,6 +9701,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(due)} milte hi turan
 
   // "OK PAY-7F3K 22002" / "NO PAY-7F3K" from the accountant.
   async decidePayment(m, decision, reply, t) {
+    // What the portal still shows, said as an amount only with DUE_TO_COLLECTION=on (core/dueShare; founder, 30 Nov).
+    const leftSay = (v) => (require('../core/dueShare').toCollection() ? payments.money(v) : 'a balance');
     const req = payments.find(decision.requestId);
     if (!req) return reply(t(`${decision.requestId} not found.`, `${decision.requestId} nahi mila.`));
     if (req.status === 'settled') return reply(t(`${req.id} is already settled.`, `${req.id} pehle hi settle ho chuka hai.`));
@@ -9779,7 +9781,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(due)} milte hi turan
     // not known whether this payment is in it, so nothing is taken off: the portal's figure is
     // said as it is, and accounts check the payment is on the portal.
     if (!payments.settled(left) && decision.amount && left > req.due + 0.5) {
-      store.log(this.key, `${req.id}: portal due rose from ${payments.money(req.due)} to ${payments.money(left)} since the photo — said as it is, nothing taken off`);
+      store.log(this.key, `${req.id}: portal due rose from ${payments.money(req.due)} to ${leftSay(left)} since the photo — said as it is, nothing taken off`);
       req.status = 'settled';
       req.due = left;
       payments.save(req);
@@ -9791,8 +9793,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(due)} milte hi turan
       );
       return reply(
         t(
-          `Noted ${payments.money(decision.amount)}. The portal now shows ${payments.money(left)} due for ${req.customer} — more than when the photo came, so a new bill came in since. The customer was told only what came in. If this payment is not on the portal yet, record it there.`,
-          `${payments.money(decision.amount)} note kar liya. Portal pe ${req.customer} ka ab ${payments.money(left)} due hai — photo ke time se zyada, yaani naya bill aaya hai. Customer ko sirf payment milne ka bataya. Agar ye payment portal pe nahi chadha hai to chadha dijiye.`,
+          `Noted ${payments.money(decision.amount)}. The portal now shows ${leftSay(left)} due for ${req.customer} — more than when the photo came, so a new bill came in since. The customer was told only what came in. If this payment is not on the portal yet, record it there.`,
+          `${payments.money(decision.amount)} note kar liya. Portal pe ${req.customer} ka ab ${leftSay(left)} due hai — photo ke time se zyada, yaani naya bill aaya hai. Customer ko sirf payment milne ka bataya. Agar ye payment portal pe nahi chadha hai to chadha dijiye.`,
         ),
       );
     }
@@ -9805,8 +9807,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(due)} milte hi turan
       await tell(ct(`${payments.money(decision.amount)} received, thank you.`, `${payments.money(decision.amount)} mil gaya, shukriya.`));
       return reply(
         t(
-          `Noted ${payments.money(decision.amount)}. The portal still shows ${payments.money(left)} due for ${req.customer} — record the receipt on the portal, then send *OK ${req.id}* again.`,
-          `${payments.money(decision.amount)} note kar liya. Portal pe ${req.customer} ka abhi bhi ${payments.money(left)} due hai — receipt portal pe update karke dobara *OK ${req.id}* bhejiye.`,
+          `Noted ${payments.money(decision.amount)}. The portal still shows ${leftSay(left)} due for ${req.customer} — record the receipt on the portal, then send *OK ${req.id}* again.`,
+          `${payments.money(decision.amount)} note kar liya. Portal pe ${req.customer} ka abhi bhi ${leftSay(left)} due hai — receipt portal pe update karke dobara *OK ${req.id}* bhejiye.`,
         ),
       );
     }
@@ -9822,14 +9824,14 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(due)} milte hi turan
       if (billedSince.length) {
         store.log(this.key, `${req.id}: ${heldOrder.id}'s parts were ordered since it was held — due told, no QR`);
         if (decision.amount) await tell(ct(`${payments.money(decision.amount)} received, thank you.`, `${payments.money(decision.amount)} mil gaya, shukriya.`));
-        return reply(t(`The portal still shows ${payments.money(left)} due for ${req.customer}. The customer was told only what came in. ${heldOrder.id} is still held, though its parts were ordered since: please close it.`, `Portal pe ${req.customer} ka ${payments.money(left)} due hai. Customer ko sirf payment milne ka bataya. ${heldOrder.id} abhi bhi ruka hai, par uske parts ka order ho chuka hai: ise band kar dijiye.`));
+        return reply(t(`The portal still shows ${leftSay(left)} due for ${req.customer}. The customer was told only what came in. ${heldOrder.id} is still held, though its parts were ordered since: please close it.`, `Portal pe ${req.customer} ka ${leftSay(left)} due hai. Customer ko sirf payment milne ka bataya. ${heldOrder.id} abhi bhi ruka hai, par uske parts ka order ho chuka hai: ise band kar dijiye.`));
       }
       // Only what came in — no due, no QR (founder, 27 Nov).
       if (decision.amount) await tell(ct(`${payments.money(decision.amount)} received, thank you.`, `${payments.money(decision.amount)} mil gaya, shukriya.`));
       return reply(
         t(
-          `The portal still shows ${payments.money(left)} due for ${req.customer}. The customer was told only what came in. If the full amount has come in, record it on the portal and send *OK ${req.id}* again.`,
-          `Portal pe ${req.customer} ka abhi bhi ${payments.money(left)} due dikh raha hai. Customer ko sirf payment milne ka bataya. Agar poora amount aa gaya hai to portal pe update karke dobara *OK ${req.id}* bhejiye.`,
+          `The portal still shows ${leftSay(left)} due for ${req.customer}. The customer was told only what came in. If the full amount has come in, record it on the portal and send *OK ${req.id}* again.`,
+          `Portal pe ${req.customer} ka abhi bhi ${leftSay(left)} due dikh raha hai. Customer ko sirf payment milne ka bataya. Agar poora amount aa gaya hai to portal pe update karke dobara *OK ${req.id}* bhejiye.`,
         ),
       );
     }
@@ -9839,7 +9841,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(due)} milte hi turan
     req.due = left;
     payments.save(req);
     approvalLog.record({ kind: 'payment', id: req.id, event: 'settled', by: who, customer: req.customer, detail: 'balance settled' });
-    store.log(this.key, `${req.id}: ${req.customer} settled (portal due ${payments.money(left)}), confirmed by ${who}`);
+    store.log(this.key, `${req.id}: ${req.customer} settled (portal due ${leftSay(left)}), confirmed by ${who}`);
     const order = req.orderId ? store.orders().find((o) => o.id === req.orderId) : null;
     let next = '';
     if (order && order.status === 'awaitingPayment' && (this.isStaleHeld(order) || (await require('../core/repeatOrder').since(order).catch(() => [])).length)) {
@@ -10401,7 +10403,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(due)} milte hi turan
           `🔻 *Loss billing approval* — ${order.id}`,
           `Customer: ${custName}${phone ? ` (+${phone})` : ''}`,
           placedBy ? `Placed by: ${placedBy} (sales team)` : null,
-          due ? (payments.settled(due.due) ? 'Due balance: nil' : `⚠️ Due balance: ${payments.money(due.due)} unpaid`) : null,
+          due && require('../core/dueShare').toAdmins() ? (payments.settled(due.due) ? 'Due balance: nil' : `⚠️ Due balance: ${payments.money(due.due)} unpaid`) : null,
           '',
           `*Below our cost / margin (${loss.lines.length}):*`,
           ...lossBilling.lossRows(loss).flatMap((r, i) => (i ? ['', r] : [r])),
@@ -10425,7 +10427,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(due)} milte hi turan
       `*Order approval* — ${order.id}`,
       `Customer: ${custName}${phone ? ` (+${phone})` : ''}`,
       opts.by ? `Requested by: ${opts.by} (sales team)` : null,
-      due ? (payments.settled(due.due) ? 'Due balance: nil' : `⚠️ Due balance: ${payments.money(due.due)} unpaid`) : null,
+      due && require('../core/dueShare').toAdmins() ? (payments.settled(due.due) ? 'Due balance: nil' : `⚠️ Due balance: ${payments.money(due.due)} unpaid`) : null,
       '',
       ...rows,
       '',

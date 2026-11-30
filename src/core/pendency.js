@@ -144,11 +144,13 @@ function build(now = new Date()) {
   const heldToday = pending.filter((h) => h.heldAt >= day.start && h.heldAt < day.end);
   const released = releasedToday(day);
   const out = [`📋 *Day-end pendency — ${day.ymd}*`, ''];
+  // The dues only with DUE_TO_ADMINS=on (core/dueShare; founder, 30 Nov).
+  const showDue = require('./dueShare').toAdmins();
 
   // 1. What stalled today.
   const custToday = new Set(heldToday.map((h) => h.buyerId || h.customer)).size;
   out.push(`*1. Aaj payment na aane se ruke orders: ${heldToday.length}*${heldToday.length ? ` — ${custToday} customer(s), ${money(heldToday.reduce((s, h) => s + h.value, 0))}` : ''}`);
-  for (const h of heldToday) out.push(`• ${h.id} — ${h.customer} — ${h.items} item(s)${h.value ? ', ' + money(h.value) : ''}${h.due ? ' — baaki ' + money(h.due) : ''} — ${h.agent.name}`);
+  for (const h of heldToday) out.push(`• ${h.id} — ${h.customer} — ${h.items} item(s)${h.value ? ', ' + money(h.value) : ''}${h.due && showDue ? ' — baaki ' + money(h.due) : ''} — ${h.agent.name}`);
   if (!heldToday.length) out.push('• koi nahi');
   if (released.length) out.push(`Payment aane ke baad aaj aage gaye: ${released.map((r) => r.id + (r.soNumber ? ' → SO ' + r.soNumber : '')).join(', ')}`);
   out.push('');
@@ -165,8 +167,8 @@ function build(now = new Date()) {
     const customers = new Map();
     for (const h of list) customers.set(h.buyerId || h.customer, h);
     const due = [...customers.values()].reduce((s, h) => s + (h.due || 0), 0);
-    out.push(`*${agent}* — ${customers.size} customer(s), ${list.length} enquiry(s)${due ? ', baaki ' + money(due) : ''}`);
-    for (const h of list) out.push(`   • ${h.customer} — ${h.id}, ${h.items} item(s)${h.value ? ' ' + money(h.value) : ''}${h.due ? ', baaki ' + money(h.due) : ''}, ruka ${when(h.heldAt)}`);
+    out.push(`*${agent}* — ${customers.size} customer(s), ${list.length} enquiry(s)${due && showDue ? ', baaki ' + money(due) : ''}`);
+    for (const h of list) out.push(`   • ${h.customer} — ${h.id}, ${h.items} item(s)${h.value ? ' ' + money(h.value) : ''}${h.due && showDue ? ', baaki ' + money(h.due) : ''}, ruka ${when(h.heldAt)}`);
   }
   if (!pending.length) out.push('• koi enquiry payment pe ruki nahi hai');
   out.push('', 'Payment clear hone ke baad agent bot ko likhe: "recall ORD-…"');

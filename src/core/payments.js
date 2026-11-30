@@ -208,7 +208,8 @@ function accountantText(req, claim) {
   return [
     `*Payment check* — ${req.id}`,
     `Customer: ${req.customer}${req.phone ? ` (+${String(req.phone).replace(/^\+/, '')})` : ''}`,
-    `Due on the portal: *${money(req.due)}*`,
+    // The due only with DUE_TO_COLLECTION=on (core/dueShare; founder, 30 Nov).
+    require('./dueShare').toCollection() ? `Due on the portal: *${money(req.due)}*` : null,
     req.orderId ? `Held order: ${req.orderId} (goes for approval once this is settled)` : null,
     claim ? `Customer says: "${String(claim).slice(0, 200)}"` : 'Customer says they have paid.',
     '',
@@ -277,15 +278,16 @@ function screenshotText(req, s = {}) {
     !req.buyerId ? (s.connectAgent ? '⚠️ Customer not confirmed — please connect with the agent for the customer details' : 'As the agent wrote it — not matched to one customer on the portal') : null,
     s.alike && s.alike.length ? `Could be: ${s.alike.map((o) => o.name).join(' · ')}` : null,
     s.agent ? `Customer's agent (portal): ${s.agent}` : null,
-    r ? `Reminder sent ${new Date(r.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}: ${money(r.dueAmount)} for ${(r.invoices || []).join(', ')} — due ${when(r.collectDate)}` : null,
-    s.detail ? dueLine(s.detail, req.ocr) : req.buyerId ? 'Due on the portal: could not be read just now' : null,
-    s.detail && s.detail.owed > s.detail.due + 1 && !s.detail.chequeAmount ? `Total open balance: ${money(s.detail.owed)}` : null,
+    r ? `Reminder sent ${new Date(r.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}: ${require('./dueShare').toCollection() ? money(r.dueAmount) + ' ' : ''}for ${(r.invoices || []).join(', ')} — due ${when(r.collectDate)}` : null,
+    // The due only with DUE_TO_COLLECTION=on (core/dueShare; founder, 30 Nov: "switch off for admin and collection group also").
+    !require('./dueShare').toCollection() ? null : s.detail ? dueLine(s.detail, req.ocr) : req.buyerId ? 'Due on the portal: could not be read just now' : null,
+    require('./dueShare').toCollection() && s.detail && s.detail.owed > s.detail.due + 1 && !s.detail.chequeAmount ? `Total open balance: ${money(s.detail.owed)}` : null,
     req.orderId ? `Held order: ${req.orderId} (goes for approval once this is settled)` : null,
     req.claim && !s.sentBy ? `Customer wrote: "${String(req.claim).slice(0, 200)}"` : null,
     ocrLine(req.ocr),
     '',
     'Check the account, then tap *Approve* or *Reject* below — anyone in this group can. Or reply:',
-    `*OK ${req.id} <amount received>* — e.g. OK ${req.id} ${Math.round((req.ocr && req.ocr.amount) || (r && r.dueAmount) || req.due || 0)}`,
+    `*OK ${req.id} <amount received>* — e.g. OK ${req.id} ${Math.round((req.ocr && req.ocr.amount) || (require('./dueShare').toCollection() ? (r && r.dueAmount) || req.due : 0) || 0) || '<amount>'}`,
     `*NO ${req.id}* — nothing has come in`,
   ]
     .filter((l) => l !== null)

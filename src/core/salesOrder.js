@@ -603,7 +603,7 @@ async function customerCard(row, t, { viewer = null } = {}) {
     ...(admin ? ['Credit limit: ' + dash(full.credit_limit != null ? money(full.credit_limit) : null), `Credit days: ${dash(creditDays)} · Collection days: ${dash(collection)}`] : []),
     ...ccLines,
     // The due only to an admin, or to agents when DUE_TO_AGENTS=on (core/dueShare; founder, 28 Nov).
-    admin || require('./dueShare').toAgents() ? dueLine : null,
+    (admin ? require('./dueShare').toAdmins() : require('./dueShare').toAgents()) ? dueLine : null,
     'Discount: ' + (discounts.length ? discounts.map((d) => `${d.on} ${d.percent}%${d.validTill ? ' (till ' + d.validTill + ')' : ''}`).join('; ') : 'none'),
   ];
   return lines.filter(Boolean).join('\n');
@@ -632,7 +632,8 @@ async function customerBrief(row) {
     [place(full), agentOf(full) ? 'agent ' + agentOf(full) : null].filter(Boolean).join(' · ') || null,
     [
       full.credit_limit != null && full.credit_limit !== '' ? 'Credit ' + creditLine(money, full.credit_limit, await collectionDaysOf(full.id, full), ' / ') : null,
-      left != null && left !== '' ? (Number(left) >= 1 ? 'Due ' + money(left) : 'No dues') : null,
+      // The due only with DUE_TO_ADMINS=on (core/dueShare; founder, 30 Nov).
+      left != null && left !== '' && require('./dueShare').toAdmins() ? (Number(left) >= 1 ? 'Due ' + money(left) : 'No dues') : null,
     ]
       .filter(Boolean)
       .join(' · ') || null,

@@ -2,24 +2,30 @@
 // WHO MAY HEAR A CUSTOMER'S DUE BALANCE (founder, 28 Nov: "only stop sharing due balnce to customer and agent from
 // everywhere" — and "i don't want this to remove from code": every text that names the due stays, behind this).
 //
-//   admins (ADMIN_NUMBERS), the accountants (ACCOUNTANT_NUMBERS) and a collection group: always the figures.
+//   an admin (ADMIN_NUMBERS): only with DUE_TO_ADMINS=on.
+//   the accountants (ACCOUNTANT_NUMBERS) and a collection group: only with DUE_TO_COLLECTION=on.
 //   a customer (their number or group): only with DUE_TO_CUSTOMERS=on.
 //   a sales agent / staff chat, or any other group: only with DUE_TO_AGENTS=on.
-// Both are off unless set — no amount due, balance, total or cheque sum reaches a customer or an agent.
+// All four are off unless set (founder, 30 Nov: "switch off for admin and collection group also to see due balance")
+// — no amount due, balance, total or cheque sum reaches anyone on WhatsApp.
 const config = require('../config');
 
 const ten = (v) => String(v || '').split('@')[0].replace(/\D/g, '').slice(-10);
 const on = (name) => String(process.env[name] || 'off').trim().toLowerCase() === 'on';
 const toCustomers = () => on('DUE_TO_CUSTOMERS');
 const toAgents = () => on('DUE_TO_AGENTS');
+const toAdmins = () => on('DUE_TO_ADMINS');
+const toCollection = () => on('DUE_TO_COLLECTION');
 
-function isAdminOrAccountant(chatOrPhone) {
+function isAdmin(chatOrPhone) {
   const t = ten(chatOrPhone);
-  if (t.length !== 10) return false;
-  const admins = (config.adminNumbers || []).map(ten);
-  const accts = Object.keys((config.payments && config.payments.accountants) || {}).map(ten);
-  return admins.includes(t) || accts.includes(t);
+  return t.length === 10 && (config.adminNumbers || []).map(ten).includes(t);
 }
+function isAccountant(chatOrPhone) {
+  const t = ten(chatOrPhone);
+  return t.length === 10 && Object.keys((config.payments && config.payments.accountants) || {}).map(ten).includes(t);
+}
+const isAdminOrAccountant = (c) => isAdmin(c) || isAccountant(c);
 
 // A collection group: the configured one, or any group named "… Collection …" (Delhi, Jaipur).
 function isCollectionGroup(chatId, groupName = '') {
@@ -42,8 +48,8 @@ function isStaff(chatOrPhone) {
 
 // May this chat be told an amount due? `groupName` helps with a group the config does not list.
 function mayShow(chatId, { groupName = '' } = {}) {
-  if (isAdminOrAccountant(chatId)) return true;
-  if (isCollectionGroup(chatId, groupName)) return true;
+  if (isAdmin(chatId)) return toAdmins();
+  if (isAccountant(chatId) || isCollectionGroup(chatId, groupName)) return toCollection();
   const g = /^wag-|@g\.us$/.test(String(chatId || ''));
   // A customer's own group, or a customer's number.
   let customerGroup = false;
@@ -56,4 +62,4 @@ function mayShow(chatId, { groupName = '' } = {}) {
   return toAgents();
 }
 
-module.exports = { mayShow, toCustomers, toAgents, isAdminOrAccountant, isCollectionGroup };
+module.exports = { mayShow, toCustomers, toAgents, toAdmins, toCollection, isAdmin, isAccountant, isAdminOrAccountant, isCollectionGroup };

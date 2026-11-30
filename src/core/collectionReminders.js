@@ -257,12 +257,14 @@ async function run(bot, { dryRun = false, now = new Date(), list: given = null }
     const total = done.reduce((s, r) => s + r.dueAmount, 0);
     const quiet = skipped.filter((s) => s.why === NO_WINDOW);
     const failed = skipped.filter((s) => s.why !== 'already reminded' && s.why !== NO_WINDOW);
+    // Amounts only with DUE_TO_ADMINS=on (core/dueShare; founder, 30 Nov).
+    const amt = require('./dueShare').toAdmins();
     const text = [
       `🔔 *Payment reminders* — due ${pretty(addDays(ymd(now), 2))}`,
-      `Sent: ${done.length} customer(s), ${rs(total)}`,
-      ...done.slice(0, 25).map((r) => `• ${r.name} — ${rs(r.dueAmount)}`),
+      `Sent: ${done.length} customer(s)${amt ? ', ' + rs(total) : ''}`,
+      ...done.slice(0, 25).map((r) => `• ${r.name}${amt ? ' — ' + rs(r.dueAmount) : ''}`),
       done.length > 25 ? `…and ${done.length - 25} more` : null,
-      quiet.length ? `Not sent (not chatted with the bot in 24h, kept free): ${quiet.length} customer(s), ${rs(quiet.reduce((s, r) => s + r.dueAmount, 0))}` : null,
+      quiet.length ? `Not sent (not chatted with the bot in 24h, kept free): ${quiet.length} customer(s)${amt ? ', ' + rs(quiet.reduce((s, r) => s + r.dueAmount, 0)) : ''}` : null,
       failed.length ? `Not sent: ${failed.map((s) => s.name + ' (' + s.why + ')').slice(0, 10).join('; ')}` : null,
     ]
       .filter(Boolean)

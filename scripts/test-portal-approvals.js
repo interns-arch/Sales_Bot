@@ -41,6 +41,11 @@ global.fetch = async (url, opts = {}) => {
   const m = u.match(/approval-requests\/([^/]+)\/(approve|reject)$/);
   if (m) {
     if (reqs[m[1]].status !== 'PENDING') return json(400, { detail: 'Invalid or already processed request' });
+    // LIVE, LOSS-1 (30 Nov): the portal answers 502 and does it a little later — or not at all.
+    if (reqs[m[1]].answer502) {
+      if (reqs[m[1]].answer502 === 'late') setTimeout(() => { reqs[m[1]].status = 'APPROVED'; }, 15);
+      return json(502, { detail: 'Bad Gateway' });
+    }
     reqs[m[1]].status = m[2] === 'approve' ? 'APPROVED' : 'REJECTED';
     return json(200, { message: 'ok' });
   }
@@ -146,6 +151,23 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const n1 = sent.length;
   await pa.backup(bot);
   check('one decided on the portal while still waiting: closed quietly', pa.get('LOSS-5').status.startsWith('already rejected') && !sent.slice(n1).some((x) => /LOSS-5/.test(x.text || '')), { s: pa.get('LOSS-5'), t: sent.slice(n1) });
+
+  // LIVE, LOSS-1 (30 Nov): approve answered 502, he was told "please do it there", and the portal showed it approved.
+  pa._setRecheck([20, 20, 20]);
+  reqs['REQ-NEW2'].answer502 = 'late';
+  const n2 = sent.length;
+  reply = await pa.decide(bot, { from: PRATEEK, body: 'OK LOSS-4' });
+  check('a portal error: he is told it is being checked, not "do it there"', /agle 5 minute check karta rahunga/.test(reply || '') && !/please do it there/.test(reply || ''), reply);
+  await wait(150);
+  check('...the portal shows it approved: he is told it is done, the card closed', pa.get('LOSS-4').status === 'approved' && sent.slice(n2).some((x) => x.to === PRATEEK && /LOSS-4.*approved on the Dealer Portal/.test(x.text || '')), { s: pa.get('LOSS-4'), t: sent.slice(n2).map((x) => (x.text || '').slice(0, 80)) });
+  reqs['REQ-STUCK'] = { request_number: 'REQ-STUCK', status: 'PENDING', remarks: 'portal', answer502: 'never' };
+  await pa.backup(bot);
+  await wait(60);
+  const stuckId = ['LOSS-6', 'LOSS-7'].find((x) => pa.get(x) && pa.get(x).ref === 'REQ-STUCK');
+  const n3 = sent.length;
+  reply = await pa.decide(bot, { from: PRATEEK, body: 'OK ' + stuckId });
+  await wait(150);
+  check('...still pending after the checks: he is told to send OK again or do it there', pa.get(stuckId).status === 'open' && sent.slice(n3).some((x) => x.to === PRATEEK && /5 minute baad bhi/.test(x.text || '')), { id: stuckId, s: pa.get(stuckId), t: sent.slice(n3).map((x) => (x.text || '').slice(0, 80)) });
 
   srv.close();
   console.log(failures ? `${failures} FAILED` : 'all passed');

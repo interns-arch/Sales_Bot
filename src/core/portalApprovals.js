@@ -325,9 +325,71 @@ async function decide(bot, m) {
       pumpSoon(bot);
       return `${id} (${r.ref}) is already ${said(res.already)} on the Dealer Portal.`;
     }
-    store.log('portal-approval', `${id}: ${yes ? 'approve' : 'reject'} for ${name} not done on the portal: ${String(res.why).slice(0, 200)}`);
-    return `${id} (${r.ref}) could not be ${yes ? 'approved' : 'rejected'} on the Dealer Portal just now — please do it there.`;
+    store.log('portal-approval', `${id}: ${yes ? 'approve' : 'reject'} for ${name} not confirmed on the portal: ${String(res.why).slice(0, 200)} — checking again`);
+    // THE PORTAL ANSWERED AN ERROR — IT MAY STILL HAVE DONE IT (founder, 30 Nov: "why loss billing not approved"; live,
+    // LOSS-1 / REQ-20261130-795927: approve answered HTTP 502, he was told "please do it there", and two minutes later
+    // the portal showed it APPROVED). Looked at again for five minutes; he hears how it ended.
+    r.status = 'checking';
+    items.set(id, r);
+    store.save();
+    recheck(bot, r, id, yes, why, name, m.from, 0);
+    return `${id} (${r.ref}): Dealer Portal abhi jawab nahi de raha — main agle 5 minute check karta rahunga; ${yes ? 'approve' : 'reject'} hote hi yahin bata dunga.`;
   }
+  return finish(bot, r, id, yes, why, name, m.from, res);
+}
+
+// What the portal shows for it now: 'APPROVED' | 'REJECTED' | 'PENDING' | other | null.
+async function statusNow(r) {
+  const portal = require('../integrations/dealerPortal');
+  if (r.kind === 'loss') {
+    const st = await portal.lossApprovalStatus(r.ref, 'approver').catch(() => null);
+    return st ? st.status : null;
+  }
+  const rows = await portal.listDiscountRules().catch(() => null);
+  if (!rows) return null;
+  const refs = r.refs && r.refs.length ? r.refs : [r.ref];
+  const all = refs.map((ref) => String(((rows.find((x) => String(x.rule_id || x.id) === String(ref)) || {}).approval_status) || '').toUpperCase());
+  return all.every((s) => s === all[0]) ? all[0] || null : 'PENDING';
+}
+
+let RECHECK_MS = [30 * 1000, 90 * 1000, 180 * 1000];
+function recheck(bot, r, id, yes, why, name, from, i) {
+  const timer = setTimeout(async () => {
+    try {
+      const want = yes ? 'APPROVED' : 'REJECTED';
+      const now = await statusNow(r);
+      const tell = async (text) => {
+        await require('./escalation').ensureWindow(bot.transport, from, 'Approval update', id).catch(() => {});
+        await bot.transport.sendText(from, text).catch(() => null);
+      };
+      if (now === want) {
+        store.log('portal-approval', `${id}: the portal shows ${now} after all — done for ${name}`);
+        await tell(await finish(bot, r, id, yes, why, name, from, { done: true }));
+        return;
+      }
+      if (now && now !== 'PENDING') {
+        r.status = 'already ' + said(now) + ' on the portal';
+        items.set(id, r);
+        store.save();
+        pumpSoon(bot);
+        await tell(`${id} (${r.ref}) Dealer Portal pe ${said(now)} dikh raha hai.`);
+        return;
+      }
+      if (i + 1 < RECHECK_MS.length) return recheck(bot, r, id, yes, why, name, from, i + 1);
+      r.status = 'open';
+      items.set(id, r);
+      store.save();
+      store.log('portal-approval', `${id}: still ${now || 'not readable'} on the portal after 5 minutes — back to ${name}`);
+      await tell(`${id} (${r.ref}): 5 minute baad bhi Dealer Portal pe ${yes ? 'approve' : 'reject'} nahi hua — *${yes ? 'OK' : 'NO'} ${id}* dobara bhejiye ya portal pe kar dijiye.`);
+    } catch (e) {
+      store.log('portal-approval', `${id}: recheck failed: ` + String((e && e.message) || e).slice(0, 120));
+    }
+  }, RECHECK_MS[i]);
+  if (timer.unref) timer.unref();
+}
+
+// Done on the portal: recorded, the one who raised it told, the next card sent. -> the line for him.
+async function finish(bot, r, id, yes, why, name, from, res) {
   r.status = yes ? 'approved' : 'rejected';
   r.decidedBy = name;
   r.decidedAt = Date.now();
@@ -336,7 +398,7 @@ async function decide(bot, m) {
   store.save();
   store.log('portal-approval', `${id}: ${r.kind} ${r.ref} ${r.status} on the portal for ${name}${why ? ' (' + why.slice(0, 80) + ')' : ''}`);
   require('./approvalLog').record({ kind: r.kind === 'loss' ? 'portalLoss' : 'portalDiscount', id, event: r.status, by: `${name} (WhatsApp → Dealer Portal)`, customer: r.customer, detail: `portal ${r.kind === 'loss' ? 'request' : 'rule'} ${r.ref}` });
-  await tellRaiser(bot, r, yes, why, name, m.from);
+  await tellRaiser(bot, r, yes, why, name, from);
   pumpSoon(bot);
   if (res.partial) return `⚠️ ${id}: ${res.partial.map((x) => '#' + x).join(', ')} could not be ${yes ? 'approved' : 'rejected'} on the Dealer Portal just now — please do ${res.partial.length > 1 ? 'those' : 'that one'} there; the rest are done.`;
   const what = r.kind === 'loss' ? 'loss billing' : 'discount';
@@ -421,4 +483,4 @@ function start(bot) {
   if (timer.unref) timer.unref();
 }
 
-module.exports = { pump, checkLoss, checkDiscount, take, askSuper, decide, backup, start, isDecider, get: (id) => items.get(String(id || '').toUpperCase()) || null, _lossText: lossText, _discountText: discountText };
+module.exports = { _setRecheck: (ms) => { RECHECK_MS = ms; }, _statusNow: statusNow, pump, checkLoss, checkDiscount, take, askSuper, decide, backup, start, isDecider, get: (id) => items.get(String(id || '').toUpperCase()) || null, _lossText: lossText, _discountText: discountText };

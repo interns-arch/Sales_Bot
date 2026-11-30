@@ -4,7 +4,7 @@
 //
 // From the portal's customer-agent mapping — the screen where an account's
 // agent is set — read whole (8,413 accounts on 12 Oct, 100 a page) and kept
-// in DATA_DIR/agent-customers.json, refreshed every 6 hours. A customer is an
+// in DATA_DIR/agent-customers.json, read once a night (2 AM IST). A customer is an
 // agent's when the mapping names his portal login, or his name (display or
 // legacy agent name), or its ledger group carries his mobile ("Agent Ronak-
 // 9217030415"). One account counts once per agent however many of those match.
@@ -14,7 +14,7 @@ const config = require('../config');
 const store = require('../store');
 
 const file = () => path.join(config.dataDir, 'agent-customers.json');
-const EVERY_MS = 6 * 60 * 60 * 1000;
+
 let cache = null; // { at, total, rows: [[id, login, display, legacy, groupPhone, source, name]] }
 let loading = null;
 let timer = null;
@@ -68,12 +68,18 @@ async function refresh() {
   return loading;
 }
 
-// Read now when missing or 6 hours old, then every 6 hours. Never blocks.
-function start() {
+// ONCE A DAY, AT NIGHT (founder, 30 Nov: "bot update this in night time one time at a day"): read at 2 AM IST, when
+// the last read is 20+ hours old; on start only when never read. "Read from portal" on the dashboard still reads now.
+const NIGHT_HOUR = 2;
+const istHour = (ms) => Number(new Intl.DateTimeFormat('en-GB', { timeZone: config.tz || 'Asia/Kolkata', hour: '2-digit', hour12: false }).format(new Date(ms)));
+function nightDue(now = Date.now()) {
   const c = read();
-  if (!c || Date.now() - (c.at || 0) > EVERY_MS) refresh().catch(() => {});
+  return istHour(now) === NIGHT_HOUR && (!c || now - (c.at || 0) > 20 * 60 * 60 * 1000);
+}
+function start() {
+  if (!read()) refresh().catch(() => {});
   if (timer) return;
-  timer = setInterval(() => refresh().catch(() => {}), EVERY_MS);
+  timer = setInterval(() => { if (!loading && nightDue()) refresh().catch(() => {}); }, 10 * 60 * 1000);
   if (timer.unref) timer.unref();
 }
 
@@ -104,8 +110,8 @@ function countsFor(agents) {
 
 // EVERY CUSTOMER AND THEIR AGENT, for the Sales agents tab (founder, 30 Nov: "in same sales agent tab bot show which
 // customer has not mapped or mapped all on dashbaord it also has filter to see customer with gst, and not agent mapped
-// or no phone number, also has option to select customer with no GST"). The portal's agent mapping (read above, every
-// 6 hours) with the customer's name, mobile, GST and city from the agent map. An archived account is left out.
+// or no phone number, also has option to select customer with no GST"). The portal's agent mapping (read above, once a
+// night, 2 AM IST) with the customer's name, mobile, GST and city from the agent map. An archived account is left out.
 //   mapping: 'agent' — mapped to one of our sales agents; 'other' — the portal names an agent who is not on our sales
 //   team (e.g. "Instagram Agent"); 'none' — no agent on the portal.
 // opts: { q, mapping: all|agent|other|none|unmapped, gst: all|yes|no, phone: all|yes|no, agent: <phone>, offset, limit }
@@ -219,4 +225,4 @@ function customersOf(agent) {
   return { customers: out, at: new Date(c.at).toISOString() };
 }
 
-module.exports = { table, start, refresh, countsFor, customersOf, loginOf, _set: (c) => { cache = c; } };
+module.exports = { table, start, nightDue, refresh, countsFor, customersOf, loginOf, _set: (c) => { cache = c; } };

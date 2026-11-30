@@ -9,7 +9,7 @@ import { cn, when, fmtPhone } from '@/lib/utils';
 
 // EVERY CUSTOMER AND THEIR AGENT (founder, 30 Nov: "in same sales agent tab bot show which customer has not mapped or
 // mapped all on dashbaord it also has filter to see customer with gst, and not agent mapped or no phone number, also
-// has option to select customer with no GST"). From the Dealer Portal's agent mapping (read every 6 hours, or now).
+// has option to select customer with no GST"). From the Dealer Portal's agent mapping (read once a night at 2 AM IST, or now).
 const PAGE = 100;
 const MAPPING = [
   ['all', 'All customers'],

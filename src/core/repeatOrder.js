@@ -12,7 +12,16 @@ const norm = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 // a payment; "take confirmation to who try to punch order again"), and the one held
 // is not punched by itself if someone ordered that part meanwhile (since, below).
 const HELD = new Set(['awaitingPayment', 'awaitingCredit', 'queued', 'lossPortal', 'lossQueued', 'lossCreditHold', 'approval']);
-const when = (ms) => new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: require('../config').tz });
+// WITH THE TIME, AND HOW LONG AGO (founder, 30 Nov: "if agent or customer punch order same order again after some
+// time or instantly then bot warn ... with time"): "30 Nov, 1:51 pm (2 ghante pehle)".
+function when(ms, now = Date.now()) {
+  const tz = require('../config').tz;
+  const day = new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: tz });
+  const time = new Date(ms).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: tz }).replace(/\s+/g, ' ');
+  const min = Math.max(0, Math.round((now - ms) / 60000));
+  const ago = min < 1 ? 'abhi abhi' : min < 60 ? `${min} min pehle` : min < 48 * 60 ? `${Math.round(min / 60)} ghante pehle` : `${Math.round(min / 1440)} din pehle`;
+  return `${day}, ${time} (${ago})`;
+}
 
 // -> [{ partNo, qty, orderId, at }], newest first, one per part of the cart.
 async function find(order, now = Date.now(), customer = null) {
@@ -35,6 +44,17 @@ async function find(order, now = Date.now(), customer = null) {
     for (const l of o.lines || []) {
       const k = norm(l.partNo || l.item);
       if (wanted.has(k) && !(found.get(k) && found.get(k).at >= at)) found.set(k, { partNo: l.partNo || l.item, qty: Number(l.qty) || null, orderId: o.id, at, held: o.status });
+    }
+  }
+  // JUST PLACED BY THE BOT (founder, 30 Nov: "or instantly"): our own placed orders count at once — the portal's list
+  // may not show an order made a moment ago.
+  for (const o of require('../store').orders() || []) {
+    if (!o || o.id === order.id || o.status !== 'confirmed' || !o.soNumber || !buyer || Number(o.portalCustomer && o.portalCustomer.buyerId) !== buyer) continue;
+    const at = Date.parse(o.confirmedAt || o.createdAt || 0);
+    if (!(now - at < DAYS() * 24 * 60 * 60 * 1000)) continue;
+    for (const l of o.lines || []) {
+      const k = norm(l.partNo || l.item);
+      if (wanted.has(k) && !(found.get(k) && found.get(k).at >= at)) found.set(k, { partNo: l.partNo || l.item, qty: Number(l.qty) || null, orderId: String(o.soNumber).split(/[,\s]+/)[0], at });
     }
   }
   for (const r of rows) {

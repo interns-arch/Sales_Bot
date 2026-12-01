@@ -1,4 +1,6 @@
 'use strict';
+// How long our person's last message in a group keeps the customer's replies theirs (TEAM_TALKING_MIN, 15).
+const TEAM_TALKING_MS = () => (Number(process.env.TEAM_TALKING_MIN) > 0 ? Number(process.env.TEAM_TALKING_MIN) : 15) * 60 * 1000;
 // Customer Sales Bot — the replacement for the person currently answering
 // customer WhatsApp groups by hand.
 //
@@ -1086,6 +1088,17 @@ Order place karun?`);
         const teamHere = require('../core/teamActive').active(m.chatId) || conversation.turns(m.chatId).some((x) => x.role === 'admin' && Date.now() - (x.at || 0) < require('../core/teamActive').activeMs());
         const greeting = !m.hasMedia && agent.isGreetingOnly(words) && !teamHere;
         if (greeting) store.log(this.key, `${m.chatId}: ${m.from} greeted the group, nobody from us here in the last hour — the bot answers`);
+        // OUR TEAM IS TALKING WITH THEM (founder, 1 Dec: "check car shoppe group why bot reply when sales team
+        // messageing"; live, Car Shoppe, 10:41–10:43 IST: after "Kindly share your fresh order @…", "checking sir" and a
+        // colleague tagged, the bot answered the customer's "ॐ साईं राम जी", "has it been invoiced" and "kitna payment
+        // bacha hai"). Our person wrote here in the last 15 minutes and the bot has not spoken since: the customer is
+        // answering them. Kept for later (core/convo/live `waiting`): if nobody takes it up, the bot looks again.
+        const teamAt = require('../core/teamActive').lastAt(m.chatId);
+        const teamTalking = !m._resumed && teamAt > 0 && Date.now() - teamAt < TEAM_TALKING_MS() && teamAt > ((lastBot && lastBot.at) || 0);
+        if (teamTalking && (!m.hasMedia || (isVoiceNote && m._transcript))) {
+          await require('../core/convo/live').holdForLater(m, words);
+          return quiet(`${m.from} answering our team (wrote ${Math.round((Date.now() - teamAt) / 60000)} min ago), not the bot`, 'customer');
+        }
         if (!greeting && !m._resumed && (!m.hasMedia || (isVoiceNote && m._transcript)) && !(await gc.customerForBot(words, lastBot && lastBot.text, recent, { justAfterBot }))) {
           await require('../core/convo/live').holdForLater(m, words);
           return quiet(`${m.from} talking to a person in the group, not to the bot`, 'customer');

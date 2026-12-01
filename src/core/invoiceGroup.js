@@ -36,32 +36,49 @@ function placeOf(a) {
     .filter(Boolean)
     .join(', ')
     .replace(/\s*\(IN\)/g, '')
-    .split(',')
-    .map((x) => x.trim())
-    .filter((x) => x && !/^\d{6}$/.test(x));
+    .split(/[,;]/)
+    .map((x) => x.replace(/\s*-?\s*\d{6}\s*$/, '').trim())
+    .filter((x) => x && !/^\d+$/.test(x));
   const seen = new Set();
   const uniq = bits.filter((b) => (seen.has(b.toLowerCase()) ? false : seen.add(b.toLowerCase())));
   return uniq.slice(-3).join(', ');
 }
 
 // The caption: the bill, then the customer in brief.
-async function captionFor({ ev, so, buyerId, mine }) {
+// The account isn't always known from the dealer id (live, 1 Dec: Venkat Venky, order 4760, came out all "—"): the
+// order's own name is looked up, and only one account with exactly that name counts.
+async function accountByName(name) {
+  if (!name) return null;
+  const rows = await require('../integrations/dealerPortal').searchAccounts(name).catch(() => []);
+  const same = (rows || []).filter((r) => String(r.name || '').trim().toLowerCase() === String(name).trim().toLowerCase());
+  return same.length === 1 ? Number(same[0].id) || null : null;
+}
+
+async function captionFor({ ev, so, buyerId, mine, order = null }) {
   const portal = require('../integrations/dealerPortal');
-  const a = buyerId ? (await portal.account(buyerId).catch(() => null)) || {} : {};
-  const name = a.name || ev.customer_name || ev.buyer_name || 'Customer';
-  const branch = buyerId ? await portal.homeBranchOf(buyerId, name).catch(() => null) : null;
-  const agent = buyerId ? await require('./customerAgent').agentFor(buyerId, name).catch(() => null) : null;
-  const bill = ev.invoice_no ? `🧾 *Bill ${ev.invoice_no}*` : '🧾 *Bill*';
+  const o = order || {};
+  const orderName = ev.customer_name || ev.buyer_name || o.customer_name || o.buyer_name || '';
+  const id = buyerId || (await accountByName(orderName));
+  const a = id ? (await portal.account(id).catch(() => null)) || {} : {};
+  const name = a.name || orderName || 'Customer';
+  const branch = id ? await portal.homeBranchOf(id, name).catch(() => null) : null;
+  const agent = id ? await require('./customerAgent').agentFor(id, name).catch(() => null) : null;
+  const invoiceNo = ev.invoice_no || o.invoice_no || null;
+  const bill = invoiceNo ? `🧾 *Bill ${invoiceNo}*` : '🧾 *Bill*';
+  // A detail not known is left out, not shown as "—" (founder, 1 Dec screenshot).
+  const line = (label, v) => (dash(v) === '—' ? null : `${label}: ${dash(v)}`);
   return [
-    `${bill} — Order ${so}${ev.odoo_so_name ? ' · SO ' + ev.odoo_so_name : ''}`,
+    `${bill} — Order ${so}${ev.odoo_so_name || o.odoo_so_name ? ' · SO ' + (ev.odoo_so_name || o.odoo_so_name) : ''}`,
     `*${dash(name)}*`,
-    'Phone: ' + dash(a.mobile || a.phone),
-    'GST: ' + dash(a.gst_no),
-    'Location: ' + dash(placeOf(a)),
-    'Branch: ' + dash(branch && (branch.name || branch)),
-    'Agent: ' + dash(agent && agent.name),
+    line('Phone', a.mobile || a.phone || o.buyer_phone),
+    line('GST', a.gst_no),
+    line('Location', placeOf(a)),
+    line('Branch', (branch && (branch.name || branch)) || o.home_branch_name || o.seller_dealer_name),
+    line('Agent', agent && agent.name),
     'Order by: ' + (mine ? 'WhatsApp bot' : 'Dealer Portal'),
-  ].join('\n');
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
 // The portal's call about one order. Not waited for by the caller. -> true when posted.
@@ -83,7 +100,7 @@ async function onEvent(bot, ev, { mine = false } = {}) {
   }
   const buyerId = ev.buyer_id || (ev.buyer_dealer_id ? await require('../integrations/dealerPortal').accountIdForDealer(ev.buyer_dealer_id).catch(() => null) : null);
   trying.add(key);
-  return attempt(bot, { to, ev, so, key, buyerId, mine }, 0);
+  return attempt(bot, { to, ev, so, key, buyerId, mine, order: (o && (o.order || o)) || null }, 0);
 }
 
 async function attempt(bot, job, n) {

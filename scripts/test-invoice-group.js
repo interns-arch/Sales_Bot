@@ -42,8 +42,18 @@ const ev = (o) => ({ order_id: '4722', status: 'invoiced', invoice_no: 'CT-DL-26
   check('confirmed only: nothing', (await ig.onEvent(bot, ev({ order_id: '4800', status: 'confirmed', invoice_no: null }))) === false && posts.length === 1);
   check('an old order sent again: nothing', (await ig.onEvent(bot, ev({ order_id: '100', invoice_no: 'X/1' }))) === false && posts.length === 1);
   check("the bot's own order says so", (await ig.onEvent(bot, ev({ order_id: '4759', invoice_no: 'CT/9' }), { mine: true })) && /Order by: WhatsApp bot/.test(posts[1].caption), posts[1]);
+  // Account not known from the dealer id: found by its exact name; what is still unknown is left out, not "—".
+  portal.accountIdForDealer = async () => null;
+  portal.searchAccounts = async () => [{ id: 9, name: 'Venkat Venky' }];
+  portal.account = async (id) => (id === 9 ? { id: 9, name: 'Venkat Venky', mobile: '9811112222' } : null);
+  portal.homeBranchOf = async () => null;
+  ca.agentFor = async () => null;
+  await ig.onEvent(bot, ev({ order_id: '4760', invoice_no: null, customer_name: 'Venkat Venky' }));
+  const v = (posts[2] || {}).caption || '';
+  console.log(v.split('\n').map((l) => '      | ' + l).join('\n'));
+  check('found by name, no "—" lines', /Phone: 9811112222/.test(v) && !/: —/.test(v) && !/GST|Agent/.test(v), v);
   pdfReady = false;
-  check('PDF not made yet: not posted now (looked again later)', (await ig.onEvent(bot, ev({ order_id: '4801', invoice_no: 'CT/10' }))) === false && posts.length === 2);
+  check('PDF not made yet: not posted now (looked again later)', (await ig.onEvent(bot, ev({ order_id: '4801', invoice_no: 'CT/10' }))) === false && posts.length === 3);
   process.env.SALES_INVOICE_GROUP = 'off';
   check('SALES_INVOICE_GROUP=off: nothing', ig.groupId() === null && (await ig.onEvent(bot, ev({ order_id: '4802', invoice_no: 'CT/11' }))) === false);
 

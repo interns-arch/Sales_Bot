@@ -565,6 +565,13 @@ async function onPortalEvent(bot, ev) {
       .check(bot, { so: ev.parent_order_id || ev.order_id, podOrder: ev.order_id, podId: ev.pod_id, customer: ev.customer_name, buyerId: ev.buyer_id, dealerId: ev.buyer_dealer_id, invoiceNo: ev.invoice_no, at: ev.pod_uploaded_at || ev.at })
       .catch((e) => store.log('bill-returns', 'check failed: ' + String((e && e.message) || e).slice(0, 120)));
   }
+  // EVERY BILL TO THE "SALES INVOICE" GROUP (core/invoiceGroup, founder 1 Dec) — the bot's orders and the portal's,
+  // whether or not order updates are on. Not waited for.
+  if (ev && ev.order_id) {
+    require('./invoiceGroup')
+      .onEvent(bot, ev, { mine: Boolean(botOrderFor(ev)) })
+      .catch((e) => store.log('invoice-group', 'failed: ' + String((e && e.message) || e).slice(0, 120)));
+  }
   if (String(process.env.ORDER_UPDATES || 'true').toLowerCase() === 'false') return 0;
   const mine = botOrderFor(ev);
   // The order the bot keeps it under: the bot's own SO when it is one of the bot's, else the parent order (one row per order).

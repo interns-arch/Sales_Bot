@@ -7546,17 +7546,36 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
         .catch(() => null);
     }
     bulkDiscount.close(batch.id, 'approved');
+    // LIVE OR WAITING, AS THE PORTAL SAYS (founder, 1 Dec; live, DSB-Y1UV / DSB-6EB3: rules 6204–6206 were approved on
+    // the portal with the Super Admin login at once, and every message still said "Super Admin ke liye hain").
     const ids = done.map((x) => '#' + x.sent.ruleId).join(', ');
+    const live = done.filter((x) => x.sent.live);
+    const waiting = done.filter((x) => !x.sent.live);
+    const liveIds = live.map((x) => '#' + x.sent.ruleId).join(', ');
+    const waitIds = waiting.map((x) => '#' + x.sent.ruleId).join(', ');
     const failedLines = failed.map((x) => `• ${x.r.rule.target}: ${x.why}`).join('\n');
     superAsked = Boolean(superCard);
+    const en = [
+      live.length ? `${live.length} rule(s) approved on the Dealer Portal and live now (${liveIds}).` : '',
+      waiting.length ? `${waiting.length} rule(s) wait for the Super Admin on the Dealer Portal (${waitIds}); the discount applies once approved.` : '',
+    ].filter(Boolean).join(' ');
+    const hi = [
+      live.length ? `${live.length} rule Dealer Portal pe approve ho gaye, discount abhi se lagega (${liveIds}).` : '',
+      waiting.length ? `${waiting.length} rule Dealer Portal pe Super Admin ke approval ke liye hain (${waitIds}); approve hote hi discount lagega.` : '',
+    ].filter(Boolean).join(' ');
     await tellAgent(
       t(
-        `✅ ${who} approved bulk discount ${batch.id} for ${batch.customer}: ${done.length} rule(s) are on the Dealer Portal for the Super Admin (${ids || '—'}). The discount applies once the Super Admin approves each.${failed.length ? `\n\n${failed.length} could not be put on the portal:\n${failedLines}` : ''}`,
-        `✅ ${who} ne ${batch.customer} ka bulk discount ${batch.id} approve kar diya: ${done.length} rule Dealer Portal pe Super Admin ke liye hain (${ids || '—'}). Super Admin ke approve karte hi discount lagega.${failed.length ? `\n\n${failed.length} portal pe nahi gaye:\n${failedLines}` : ''}`,
+        `✅ ${who} approved bulk discount ${batch.id} for ${batch.customer}: ${en || '—'}${failed.length ? `\n\n${failed.length} could not be put on the portal:\n${failedLines}` : ''}`,
+        `✅ ${who} ne ${batch.customer} ka bulk discount ${batch.id} approve kar diya: ${hi || '—'}${failed.length ? `\n\n${failed.length} portal pe nahi gaye:\n${failedLines}` : ''}`,
       ),
     );
-    await notify(`✅ *Approved by ${who}* — bulk discount ${batch.id}\nCustomer: *${batch.customer}* · ${done.length} rule(s)${batch.by ? ' · asked by ' + batch.by : ''}\nOn the Dealer Portal: ${ids || '—'}\nPlease approve or reject them on the Dealer Portal (Super Admin) — customers get each discount once it is approved there.${failed.length ? `\nNot put on the portal (${failed.length}):\n${failedLines}` : ''}`);
-    return reply(t(`Approved ${batch.id}: ${done.length} rule(s) on the portal for the Super Admin${failed.length ? `, ${failed.length} failed` : ''}.`, `${batch.id} approve: ${done.length} rule portal pe Super Admin ke liye${failed.length ? `, ${failed.length} nahi gaye` : ''}.`));
+    await notify(`✅ *Approved by ${who}* — bulk discount ${batch.id}\nCustomer: *${batch.customer}* · ${done.length} rule(s)${batch.by ? ' · asked by ' + batch.by : ''}\nOn the Dealer Portal: ${ids || '—'}${live.length ? `\nApproved there with the Super Admin login — live now: ${liveIds}` : ''}${waiting.length ? `\nPlease approve or reject on the Dealer Portal (Super Admin): ${waitIds}` : ''}${failed.length ? `\nNot put on the portal (${failed.length}):\n${failedLines}` : ''}`);
+    return reply(
+      t(
+        `Approved ${batch.id}: ${[live.length ? `${live.length} live on the portal` : '', waiting.length ? `${waiting.length} waiting for the Super Admin` : ''].filter(Boolean).join(', ') || '0 on the portal'}${failed.length ? `, ${failed.length} failed` : ''}.`,
+        `${batch.id} approve: ${[live.length ? `${live.length} rule portal pe live` : '', waiting.length ? `${waiting.length} Super Admin ke liye` : ''].filter(Boolean).join(', ') || 'portal pe kuch nahi'}${failed.length ? `, ${failed.length} nahi gaye` : ''}.`,
+      ),
+    );
   }
 
   // WHO DECIDES A DISCOUNT ON WHATSAPP (config.creation.discountApprovers -

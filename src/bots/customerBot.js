@@ -11400,7 +11400,12 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(due)} milte hi turan
       `✅ ${o.customerName || 'The customer'} accepted the ETA — ${o.lines.length} part(s) of ${o.orderId} booked as advance order ${advanceOrders.soLabel(done.soNumber)} (expected ${advanceOrders.pretty(o.etaDate)}).`,
       `✅ ${o.customerName || 'Customer'} ne ETA maan li — ${o.orderId} ke ${o.lines.length} part advance order ${advanceOrders.soLabel(done.soNumber)} mein book (${advanceOrders.pretty(o.etaDate)} tak).`,
     );
-    await this.toApprovers(`📦 *Advance order* ${advanceOrders.soLabel(done.soNumber)} — ${o.customerName || chatId} accepted ETA ${advanceOrders.pretty(o.etaDate)} for ${o.orderId}:\n${o.lines.map((l) => `• ${l.partNo} × ${l.qty}`).join('\n')}`).catch(() => {});
+    // Split by the portal into two orders: each with its own parts (live, 1 Dec, 4771 + 4772).
+    const splitA = require('../integrations/dealerPortal').splitOf(done.soNumber);
+    const whatA = splitA
+      ? splitA.map((s) => `*${advanceOrders.soLabel(s.orderNo)}*\n${s.parts.map((p) => `• ${p.partNo} × ${p.qty}`).join('\n')}`).join('\n')
+      : o.lines.map((l) => `• ${l.partNo} × ${l.qty}`).join('\n');
+    await this.toApprovers(`📦 *Advance order* ${splitA ? splitA.map((s) => s.orderNo).join(' + ') : advanceOrders.soLabel(done.soNumber)} — ${o.customerName || chatId} accepted ETA ${advanceOrders.pretty(o.etaDate)} for ${o.orderId}:\n${whatA}`).catch(() => {});
     return { booked: true, orderNo: done.soNumber, offer: o };
   }
 

@@ -1504,6 +1504,20 @@ function buildConfirmRequest(order) {
 // it" for an order that exists in the portal. Guessing a field name here is the
 // most expensive kind of guess, so the documented path is tried first.
 const soNames = new Map(); // portal order id -> Odoo SO number (odooSoOf)
+// AN ADVANCE BOOKING THE PORTAL SPLIT IN TWO (live, 1 Dec, Ronak, BALAJI EXTRUSION MACHINES: three parts became
+// order 4771 / SO 238862 for two and 4772 / SO 238863 for one; the bot said "4772 · SO 238862" with all three).
+// Told number -> [{ orderNo, parts: [{ partNo, qty }] }], one per order (advanceOrders.bookedText / sendPdf).
+const splits = new Map();
+function recordSplit(result) {
+  const no = String(result.unallocatedOrderId || result.soNumber || '');
+  const lines = result.portalLines || [];
+  const parts = (onOrder) => lines.filter((l) => Boolean(l.onOrder) === onOrder && l.partNo).map((l) => ({ partNo: l.partNo, qty: l.qty }));
+  const both = [{ orderNo: String(result.soNumber), parts: parts(false) }, { orderNo: no, parts: parts(true) }].filter((x) => x.parts.length);
+  if (both.length < 2) return null;
+  splits.set(no, both);
+  store.log('portal', `advance order split by the portal: ${both.map((x) => `${x.orderNo} (${x.parts.map((p) => p.partNo).join(', ')})`).join(' + ')}`);
+  return both;
+}
 function readConfirmResponse(data) {
   const primary = data.primary_order || data.unallocated_order || null;
   const soNumber =
@@ -1551,6 +1565,7 @@ function readConfirmResponse(data) {
     // Odoo's own SO number (portal 570 -> Odoo 235917) - what the ERP SO PDF
     // is fetched by. Often not there yet at punch time; soPdf() looks it up.
     odooSoName: (primary && primary.odoo_so_name) || data.odoo_so_name || null,
+    unallocatedSoName: (extra && data.unallocated_order.odoo_so_name) || null,
   };
 }
 
@@ -3445,6 +3460,15 @@ module.exports = {
     // then bot give real so of advance order"): Odoo's SO number, read back
     // from the order when the confirm answer did not carry it (3080 -> 237677).
     const no = result.unallocatedOrderId || result.soNumber;
+    if (result.unallocatedOrderId && String(result.unallocatedOrderId) !== String(result.soNumber)) {
+      // TWO ORDERS: each keeps its own SO — the first order's is not the second's.
+      if (result.odooSoName) soNames.set(String(result.soNumber), String(result.odooSoName));
+      else await this.odooSoOf(result.soNumber, 3);
+      if (result.unallocatedSoName) soNames.set(String(no), String(result.unallocatedSoName));
+      result.odooSoName = result.unallocatedSoName || (await this.odooSoOf(no, 3));
+      recordSplit(result);
+      return result;
+    }
     if (result.odooSoName) soNames.set(String(no), String(result.odooSoName));
     else result.odooSoName = await this.odooSoOf(no, 3);
     return result;
@@ -3466,6 +3490,9 @@ module.exports = {
     return null;
   },
   soNameOf: (orderId) => soNames.get(String(orderId || '')) || null,
+  // The orders an advance booking was split into, under the number it was told by; null when one order.
+  splitOf: (orderId) => splits.get(String(orderId || '')) || null,
+  _recordSplit: recordSplit,
   // BEFORE AN ADVANCE ORDER: has this customer had these parts punched in the
   // last 45 days? (POST /purchase-orders/advance_order_analysis — the portal's
   // own check, on the root SO lines.) -> [{ partNo, orders: [{ orderId, qty,

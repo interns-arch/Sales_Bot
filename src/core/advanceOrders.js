@@ -216,19 +216,43 @@ function soLabel(so) {
   const name = so ? require('../integrations/dealerPortal').soNameOf(so) : null;
   return name && String(name) !== String(so) ? `${so} · SO ${name}` : String(so || '');
 }
-const bookedText = (o, so, t) =>
-  t(
+const bookedText = (o, so, t) => {
+  // SPLIT BY THE PORTAL INTO TWO ORDERS: each with its own parts and SO (live, 1 Dec, order 4771 + 4772).
+  const split = so ? require('../integrations/dealerPortal').splitOf(so) : null;
+  if (split) {
+    const each = split.map((s) => `*Order ${soLabel(s.orderNo)}*\n${s.parts.map((p) => `• ${p.partNo} × ${p.qty}`).join('\n')}`).join('\n\n');
+    return t(
+      `✅ Booked in advance — the portal made ${split.length} orders:\n\n${each}\n\nExpected by *${pretty(o.etaDate)}*. We will send them as soon as they arrive. Thank you!`,
+      `✅ Advance mein book ho gaya — portal ne ${split.length} order banaye:\n\n${each}\n\n*${pretty(o.etaDate)}* tak aane ki ummeed hai. Aate hi aapko bhej denge. Shukriya!`,
+    );
+  }
+  return t(
     `✅ Booked in advance — order no. ${soLabel(so)}.\n${o.lines.map((l) => `• ${l.partNo} × ${l.qty}`).join('\n')}\n\nExpected by *${pretty(o.etaDate)}*. We will send them as soon as they arrive. Thank you!`,
     `✅ Advance mein book ho gaya — order no. ${soLabel(so)}.\n${o.lines.map((l) => `• ${l.partNo} × ${l.qty}`).join('\n')}\n\n*${pretty(o.etaDate)}* tak aane ki ummeed hai. Aate hi aapko bhej denge. Shukriya!`,
   );
+};
 
 // THE ADVANCE ORDER AS A PDF, to whoever is told it is booked (founder,
 // 29 Oct). Best effort: the booking stands without it. -> true when sent.
 // draft: the same parts BEFORE booking, sent with the "advance order?"
 // question (founder, 29 Oct: "make draft of advance order before punching").
-async function sendPdf(bot, chatId, { orderNo, ref, customer, by, lines, etaDate, draft = false } = {}) {
+async function sendPdf(bot, chatId, { orderNo, ref, customer, by, lines, etaDate, draft = false, _one = false } = {}) {
   const tr = bot && bot.transport;
   if (!tr || typeof tr.sendDocument !== 'function' || !chatId || !(lines || []).length) return false;
+  // SPLIT BY THE PORTAL: one PDF per order, each with its own parts.
+  const split = !draft && !_one && orderNo ? require('../integrations/dealerPortal').splitOf(orderNo) : null;
+  if (split) {
+    const key = (x) => String(x || '').replace(/[^a-z0-9]/gi, '').toUpperCase();
+    let any = false;
+    for (const s of split) {
+      const mine = s.parts.map((p) => {
+        const l = (lines || []).find((x) => key(x.partNo || x.item) === key(p.partNo));
+        return l ? { ...l, qty: p.qty || l.qty } : { partNo: p.partNo, qty: p.qty };
+      });
+      if (await sendPdf(bot, chatId, { orderNo: s.orderNo, ref, customer, by, lines: mine, etaDate, _one: true })) any = true;
+    }
+    return any;
+  }
   try {
     if (orderNo && !draft) await require('../integrations/dealerPortal').odooSoOf(orderNo).catch(() => null);
     const buf = await require('./pdf').advanceOrderPdf({ orderNo: orderNo ? soLabel(orderNo) : orderNo, ref, customer, by, lines, etaDate, draft });

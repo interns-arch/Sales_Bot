@@ -13,6 +13,8 @@ fs.rmSync(SCRATCH, { recursive: true, force: true });
 fs.mkdirSync(SCRATCH, { recursive: true });
 fs.writeFileSync(path.join(SCRATCH, 'state.json'), '{}');
 process.env.DATA_DIR = SCRATCH;
+// Since 1 Dec the portal request goes first; this test covers the switch that brings back the WhatsApp OK first.
+process.env.LOSS_APPROVER_FIRST = 'on';
 process.env.SHARED_DIR = SCRATCH;
 for (const k of ['DATABASE_URL', 'DEALER_PORTAL_BASE_URL', 'DEALER_PORTAL_USERNAME', 'DEALER_PORTAL_PASSWORD', 'DEALER_PORTAL_TOKEN', 'GEMINI_API_KEY', 'WA_CLOUD_TOKEN', 'WA_PHONE_NUMBER_ID', 'CUSTOMER_BOT_NUMBER', 'WEBHOOK_RELAY_URL', 'ODOO_URL', 'WHAPI_TOKEN', 'WHAPI_URL']) process.env[k] = '';
 process.env.CUSTOMER_TRANSPORT = 'linked';

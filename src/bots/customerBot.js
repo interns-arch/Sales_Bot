@@ -10001,8 +10001,15 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(due)} milte hi turan
   // EVERY ORDER BELOW COST, AN AGENT'S TOO (founder, 17 Nov: "when prateek sir approve the loss billing only then bot
   // send it on dealer portal for loss billing approval"): his Approve / Reject on WhatsApp comes first (the loss
   // approvers on the dashboard, core/approvalRoutes), then the portal request, which is still approved on the portal.
+  //
+  // THE PORTAL REQUEST FIRST AGAIN (founder, 1 Dec: "bot send req no. also in this card" — ORD-2177's loss card to
+  // Ronak had no request number, because the REQ- is made only after Prateek Sir's OK; asked which way, he chose
+  // "create portal REQ first"). The Dealer Portal request is raised at once: the agent's card carries its REQ-
+  // number, and Prateek Sir's card says "Reply OK ORD-…", which approves it on the portal with his login
+  // (lossPortal.decide). LOSS_APPROVER_FIRST=on brings back his WhatsApp OK before the portal request.
   lossGoesFirst(order, opts = {}) { // eslint-disable-line no-unused-vars
     if (String(process.env.LOSS_PORTAL || 'true').toLowerCase() === 'false') return false;
+    if (!/^(on|true|1|yes)$/i.test(String(process.env.LOSS_APPROVER_FIRST || '').trim())) return false;
     return Boolean(order);
   }
 
@@ -10595,7 +10602,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(due)} milte hi turan
     const cust = (order.portalCustomer && order.portalCustomer.name) || '';
     // THE REQUEST ID ALWAYS (founder, 26 Nov: "i want sales agent also get loss billing request id" —
     // ORD-2091's notice named neither the order nor the portal request).
-    const ids = [order.id, order.lossPortal && order.lossPortal.requestNumber].filter(Boolean).join(' · ');
+    const req = order.lossPortal && order.lossPortal.requestNumber;
+    const ids = [order.id, req ? t(`Request no. ${req}`, `Request no. ${req}`) : null].filter(Boolean).join(' · ');
     const head = `🔻 *${LOSS_PART(t)}* — ${ids}${cust ? ' · ' + cust : ''}${parts ? '\n' + parts : ''}`;
     const text = t(
       `${head}\n\n${LOSS_WAIT(t)}${held ? ` The other ${held} part(s) go in the same request: once approved, the whole order is placed as ONE order and its number comes here; if it is rejected, the whole order is cancelled.` : ' The order number comes here as soon as it is approved.'}`,

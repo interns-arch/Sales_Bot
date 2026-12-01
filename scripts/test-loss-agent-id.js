@@ -30,6 +30,16 @@ fake.afterReply = (chat, fn) => fn();
   await new Promise((r) => setImmediate(r));
   check('agent loss notice names the order id', sent.length === 1 && /ORD-9091/.test(sent[0].text), sent);
 
+  // Portal request first (founder, 1 Dec): the card itself carries "Request no. REQ-…".
+  const first = { id: 'ORD-2177', chatId: '918741835695@cloud', portalCustomer: { name: 'Mahavir automobiles' }, lossDetail: { lines: [] }, lines: [], lossPortal: { requestNumber: 'REQ-20261201-AB12CD' } };
+  fake.tellAgentLoss(first);
+  await new Promise((r) => setImmediate(r));
+  check('portal request first: the loss card names "Request no. REQ-…"', sent.length === 2 && /ORD-2177 · Request no\. REQ-20261201-AB12CD · Mahavir automobiles/.test(sent[1].text), sent[1]);
+  sent.length = 1;
+  process.env.LOSS_APPROVER_FIRST = '';
+  check('portal request first by default; LOSS_APPROVER_FIRST=on brings back the WhatsApp OK first', fake.lossGoesFirst({ id: 'x' }) === false && ((process.env.LOSS_APPROVER_FIRST = 'on'), fake.lossGoesFirst({ id: 'x' }) === true));
+  process.env.LOSS_APPROVER_FIRST = '';
+
   order.lossPortal = { requestNumber: 'REQ-20261126-F380AB' };
   fake.tellAgentLossRequest(order);
   await new Promise((r) => setImmediate(r));

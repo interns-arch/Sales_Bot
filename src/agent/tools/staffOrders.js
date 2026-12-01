@@ -499,10 +499,14 @@ const takeList = tool(
     if (r.error) return JSON.stringify(r);
     if (c.message) listTurns.set(c.chatId, { id: c.message.id || c.message.body, started: true });
     const n = r.lines;
+    // THE CHECKING LINE, WORD FOR WORD (founder, 1 Dec sample): the customer's name, how many, and when.
+    const who = customer.name || 'Customer';
+    const said = require('../../core/lang').for(c.chatId)(`🔎 *${who}* — ${n} parts are being checked…\nStock and rate come here in about a minute.`, `🔎 *${who}* — ${n} parts check ho rahe hain…\nStock aur rate 1 minute mein yahin aayega.`);
     return JSON.stringify({
       started: true,
       lines: n,
-      note: `Tell them in ONE short line that you are checking all ${n} lines for ${customer.name || 'the customer'} and the complete list (part number, name, stock, price) comes here once every part is found and checked. Say nothing about any part yet, and send nothing else — the list itself is sent separately.`,
+      reply: said,
+      note: 'Send exactly the "reply" text, word for word, as your whole answer — nothing before or after it. Say nothing about any part yet; the list itself is sent separately.',
     });
   },
   {

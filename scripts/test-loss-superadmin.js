@@ -152,7 +152,8 @@ const check = (name, cond, extra) => { console.log((cond ? '  PASS ' : '  FAIL '
 
   // The notice to him names the WhatsApp way.
   const src = fs.readFileSync(path.join(__dirname, '../src/core/lossPortal.js'), 'utf8');
-  check('his notice says to reply OK / NO when the login is there', /Reply \*OK \$\{order\.id\}\*/.test(src));
+  check('his notice says to reply OK / NO when the login is there', /reply \*OK \$\{order\.id\}\*/i.test(src));
+  check('...and comes with Approve / Reject buttons (sendApproval)', /sendApproval\(p, note, order\.id\)/.test(src));
   check('decide exported', typeof lossPortal.decide === 'function');
 
   console.log(failures ? failures + ' failed' : 'all passed');

@@ -323,7 +323,7 @@ async function submit(bot, order, opts = {}) {
     okBy
       ? `Approve ${requestNumber || 'it'} on the Dealer Portal — the portal then places the order, and the agent gets its number here.`
       : require('../integrations/dealerPortal').hasApprover()
-        ? `Reply *OK ${order.id}* — the bot approves it on the Dealer Portal with your login, the portal places the order, and the agent gets its number. *NO ${order.id} reason* rejects it there. Or decide it on the portal yourself.`
+        ? `Press ✅ Approve or ❌ Reject (or reply *OK ${order.id}*) — the bot approves it on the Dealer Portal with your login, the portal places the order, and the agent gets its number. *NO ${order.id} reason* rejects it there. Or decide it on the portal yourself.`
         : 'Approve or reject it on the Dealer Portal; the portal places the order once it is approved, and the agent gets its number.',
   ]
     .filter((x) => x !== null)
@@ -333,7 +333,11 @@ async function submit(bot, order, opts = {}) {
   for (const p of Object.keys(lossBilling.approvers(order))) {
     try {
       await require('./escalation').ensureWindow(bot.transport, p, 'Loss billing — details follow', order.id).catch(() => {});
-      await bot.transport.sendText(p, note);
+      // WITH ✅ APPROVE / ❌ REJECT BUTTONS (founder, 1 Dec: "why it does not has approve and reject button"):
+      // they send "OK ORD-…" / "NO ORD-…", the same as typing it. Only when his OK can be pressed on the portal.
+      const buttons = !okBy && require('../integrations/dealerPortal').hasApprover() && typeof bot.transport.sendApproval === 'function';
+      if (buttons) await bot.transport.sendApproval(p, note, order.id);
+      else await bot.transport.sendText(p, note);
     } catch (e) {
       store.log('loss', `${order.id}: could not tell ${p}: ${String((e && e.message) || e).slice(0, 80)}`);
     }

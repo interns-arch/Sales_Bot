@@ -152,14 +152,6 @@ async function sendList(bot, job, opts = {}) {
   if ((opts.unreadable || []).length) notes.push('⚠️ *Could not read these lines* — please send them again:\n' + opts.unreadable.map((x) => `• ${x}`).join('\n'));
   await say(bot, job.chatId, card1);
   if (card2) await say(bot, job.chatId, card2);
-  // NOTHING IN STOCK: card 2 itself asks "Advance order book kar dun?", so that question is opened here for the
-  // "haan" to book it (core/etaInquiry -> customerBot.answerEtaInquiry). It was asked with nothing waiting for the
-  // answer: live, 1 Dec, Ronak, BALAJI EXTRUSION MACHINES — his "haan" went to the model and the account card came back.
-  // (With parts in stock the order is punched first and the advance order is asked after it, core/etaConsent.)
-  if (card2 && !lines.some((l) => l.source !== 'unavailable' && Math.floor(Number(l.available) || 0) > 0) && job.customer && job.customer.buyerId) {
-    const rec = require('./etaInquiry').openInline({ chatId: job.chatId, customer: job.customer, lines, bot, asker: job.phone ? store.normPhone(job.phone) : null });
-    if (!rec) store.log('list', `${job.chatId}: advance order asked on the card, but it cannot be booked from here`);
-  }
   if (notes.length) await say(bot, job.chatId, notes.join('\n\n'));
 }
 
@@ -749,4 +741,4 @@ async function overdue(bot) {
 }
 
 module.exports = {
-  _sameKind: sameKind, readsAsList, readList, start, finish, resume, overdue, fullList, looksLikeNumber, checking, _portalTick: portalTick, _jobs: jobs, _run: run , _similarByLastDigits: similarByLastDigits, toPrateek, _sendList: sendList };
+  _sameKind: sameKind, readsAsList, readList, start, finish, resume, overdue, fullList, looksLikeNumber, checking, _portalTick: portalTick, _jobs: jobs, _run: run , _similarByLastDigits: similarByLastDigits, toPrateek };

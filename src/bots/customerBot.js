@@ -360,6 +360,18 @@ function aboutOurQuestion(m, isIt) {
   if (i < 0) return false;
   return !items.slice(i + 1).some((x) => x.dir !== 'us' && x.id !== m.id);
 }
+// A NEWER QUESTION OF OURS SINCE THAT ONE (core/lastAsked; founder, 1 Dec, Ronak: "haan" to "Isi customer ka discount
+// setup karein?" booked an advance order asked 13 minutes before). Their yes / no belongs to the newer one, unless they
+// swiped onto the older question itself. -> true when the older question should leave this answer alone.
+function askedSince(m, since, isOurs) {
+  if (m.contextId) {
+    const q = quotedMsg(m.chatId, m.contextId);
+    if (q && q.dir === 'us') return !isOurs(q.text || '');
+  }
+  const newer = require('../core/lastAsked').newerThan(m.chatId, since, isOurs);
+  if (newer) store.log('customer', `${m.chatId}: "${String(m.body || '').slice(0, 40)}" left for the newer question — ${String(newer.text).split('\n').slice(-1)[0].slice(0, 80)}`);
+  return Boolean(newer);
+}
 function quotedMsg(chatId, id) {
   const row = quotable.get(chatId);
   return row && id ? row.items.find((x) => x.id === id) || null : null;
@@ -11370,6 +11382,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(due)} milte hi turan
     const said = String(m.body || '').trim();
     if (!said || said.split(/\s+/).length > 12) return false;
     if (!aboutOurQuestion(m, (x) => x.includes(rec.orderId) && /order\?/i.test(x))) return false;
+    if (askedSince(m, rec.at, (x) => /advance/i.test(x) && /\?/.test(x))) return false;
     const read = await replyReader
       .readFormReply({ flow: 'ordering out-of-stock parts on ETA', step: ADVANCE_YESNO, question: ec.text(rec, t), reply: said, phone: store.normPhone(m.from) })
       .catch(() => null);
@@ -11490,6 +11503,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(due)} milte hi turan
     if (m.isGroup && !(rec.asker && store.normPhone(m.from) === rec.asker && Date.now() - rec.at < 2 * 60 * 60 * 1000)) return false;
     const said = String(m.body || '').trim();
     if (!said || said.split(/\s+/).length > 12) return false;
+    if (askedSince(m, rec.at, (x) => /advance/i.test(x) && /\?/.test(x))) return false;
     const read = await replyReader
       .readFormReply({ flow: 'booking out-of-stock parts as an advance order', step: ADVANCE_YESNO, question: ei.text(rec, t), reply: said, phone: store.normPhone(m.from) })
       .catch(() => null);

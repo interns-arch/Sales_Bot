@@ -569,6 +569,8 @@ function watched(transport, botKey) {
           // The dashboard said "[template order_update]" for these and read as templates still going out.
           if (/^held:/.test(String(sent || ''))) text = '⏳ [held — chat closed, goes when they write] ' + String(text || '').replace(/^\[template [^\]]*\]\s*/, '');
           chatLog.outgoing(botKey, args[0], text, kind, sent, media, { admin: takeover.adminName(), ...(groupChat && !sent ? { notDelivered: 'the group service refused it' } : {}) });
+          // The bot's latest question in this chat (core/lastAsked): an older open question leaves a "haan" to a newer one.
+          if (sent && OUT_KINDS[prop] === 'text') require('../core/lastAsked').note(args[0], text);
           if (OUT_KINDS[prop] === 'text') require('./pyMirror').outbound(botKey, args[0], args[1], sent);
           require('./pyTrace').noteSend(prop, args, sent);
           return sent;

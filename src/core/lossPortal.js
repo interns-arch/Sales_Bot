@@ -217,7 +217,16 @@ async function submit(bot, order, opts = {}) {
   // and tells the agent the credit position (its "credit control" path).
   if (!opts.skipCredit) {
     const cc = await portal.creditControl(pc.buyerId).catch(() => null);
-    const value = (order.lines || []).reduce((s, l) => s + (Number(l.rate) || Number(l.price) || 0) * Math.min(Number(l.qty) || 0, Number(l.available) || Number(l.qty) || 0), 0);
+    // Only what is punched counts: a part not in stock (available 0, or "unavailable") is not in the order (live,
+    // 30 Nov, ORD-2177 Mahavir automobiles: ₹56,997 to punch, but the ₹48,002 oil not in stock was counted too —
+    // "over the credit limit (order Rs.1,04,999, credit free Rs.1,00,000)" — and the approved loss request was held).
+    const punched = (l) => {
+      const q = Number(l.qty) || 0;
+      if (l.source === 'unavailable') return 0;
+      if (l.available === undefined || l.available === null || l.available === '') return q;
+      return Math.min(q, Math.max(0, Math.floor(Number(l.available) || 0)));
+    };
+    const value = (order.lines || []).reduce((s, l) => s + (Number(l.rate) || Number(l.price) || 0) * punched(l), 0);
     const room = await require('./payments').creditRoom({ buyerId: pc.buyerId, name: pc.name }, value).catch(() => null);
     const blocked = (cc && cc.allowed === false) || (room && room.ok === false && ['limit', 'credit days', 'advance'].includes(room.why));
     if (blocked) {

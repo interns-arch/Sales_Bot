@@ -223,21 +223,7 @@ const haveOf = (l) => (l.source === 'unavailable' ? 0 : Math.max(0, Math.floor(N
 const pc = (n) => (Number(n) === Math.round(Number(n)) ? String(Math.round(Number(n))) : String(Math.round(Number(n) * 100) / 100));
 
 // One line of Card 1: what goes in now, its price and its total. -> { text, total }
-// THE NAME ONLY WHEN THEY DID NOT GIVE THE FULL NUMBER (founder, 30 Nov: "this is all available and partial available
-// card when customer or agent give complete part number. if they give incomplete part number then show part name
-// also"): `typed` = what they wrote; a part whose full number is not in it shows its name.
-function typedSet(typed) {
-  if (!typed) return null;
-  const s = new Set();
-  for (const x of typed) {
-    s.add(norm(x));
-    for (const w of String(x || '').split(/[\s,;:×xX*]+/)) if (w) s.add(norm(w));
-  }
-  return s;
-}
-const showName = (line, typed) => Boolean(typed) && !typed.has(norm(line.partNo || line.item)) && Boolean(nameOf(line));
-
-function punchRow(line, i, t, typed = null) {
+function punchRow(line, i, t) {
   const want = need(line);
   const have = Math.min(want, haveOf(line));
   const m = money(line);
@@ -247,8 +233,7 @@ function punchRow(line, i, t, typed = null) {
   const price = each
     ? `   MRP ${m.mrp ? paise(m.mrp) : '—'}${m.priced ? ' · ' + (m.pct > 0 ? `${pc(m.pct)}% off` : t('no discount', 'no discount')) : ''} · ${t('Final rate', 'Final rate')} ${paise(each)}/pc × ${have} = *${paise(total)}*`
     : `   ${t('Rate not received from the system yet', 'Rate abhi system se nahi mila')}`;
-  const name = showName(line, typed) ? `   ${nameOf(line)}\n` : '';
-  return { text: `${head}\n${name}${price}`, total, full: have >= want };
+  return { text: `${head}\n${price}`, total, full: have >= want };
 }
 
 // The ETA of what the home branch does not have: the other branch's own days, else the usual wait.
@@ -259,13 +244,12 @@ function etaOf(line, short) {
 // -> [card1, card2]: what is punched now (the home branch has it, all or some), and the advance order for the rest —
 // the rest of a partial, a part at another branch (with that branch's days), a part nowhere (the usual wait). `extra`:
 // part names / numbers settled as not available elsewhere (not in the cart).
-function punchCards(lines, t, { customer = null, extra = [], title = null, typed = null } = {}) {
+function punchCards(lines, t, { customer = null, extra = [], title = null } = {}) {
   const list = (lines || []).filter(Boolean);
-  const said = typedSet(typed);
   // Fully available first, then partial (founder's sample, 30 Nov).
   const now = [...list.filter((l) => haveOf(l) >= need(l)), ...list.filter((l) => haveOf(l) > 0 && haveOf(l) < need(l))];
   let n = 0;
-  const rows = now.map((l) => punchRow(l, ++n, t, said));
+  const rows = now.map((l) => punchRow(l, ++n, t));
   const fullTotal = rows.filter((r) => r.full).reduce((s, r) => s + r.total, 0);
   const partTotal = rows.filter((r) => !r.full).reduce((s, r) => s + r.total, 0);
   const who = customer && customer.name ? ' — ' + customer.name : '';
@@ -304,7 +288,7 @@ function punchCards(lines, t, { customer = null, extra = [], title = null, typed
     elsewhere.get(key).push({ l, q, days: b.tatDays != null ? Number(b.tatDays) : null, rest: need(l) - q });
   }
   let k = 0;
-  const line2 = (l, q) => `${++k}. ${l.partNo || l.item} × ${q}${showName(l, said) ? ' — ' + nameOf(l) : ''}`;
+  const line2 = (l, q) => `${++k}. ${l.partNo || l.item} × ${q}`;
   const blocks = [];
   if (partRest.length) blocks.push([t(`🟡 *Rest of the partial parts* — ETA ~${etaOf({}, 1)} days`, `🟡 *Partial ka baaki* — ETA ~${etaOf({}, 1)} din`), ...partRest.map(({ l, q }) => line2(l, q))].join('\n'));
   for (const [branch, items] of elsewhere) {

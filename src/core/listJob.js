@@ -127,7 +127,7 @@ async function withStock(opts, customer) {
     return opts.map((o, i) => {
       const l = lines[i] || {};
       if (l.source === 'unidentified' || l.source === 'unknown') return o;
-      return { ...o, name: o.name || l.partName || l.name || undefined, available: Math.max(0, Math.floor(Number(l.available) || 0)), ...(Number(l.mrp) > 0 ? { mrp: Number(l.mrp) } : {}), ...(l.brand ? { brand: l.brand } : {}), ...(l.pricedForCustomer && Number(l.rate) > 0 ? { rate: Number(l.rate), pct: Number(l.discountPercent) || 0 } : {}) };
+      return { ...o, name: o.name || l.partName || l.name || undefined, available: Math.max(0, Math.floor(Number(l.available) || 0)), ...(Number(l.mrp) > 0 ? { mrp: Number(l.mrp) } : {}), ...(l.brand ? { brand: l.brand } : {}) };
     });
   } catch (_) {
     return opts;
@@ -139,43 +139,14 @@ async function say(bot, chatId, text) {
   if (bot.recordOutgoing) bot.recordOutgoing(chatId, id, text);
 }
 
-// THE LIST, AS TWO CARDS (founder, 30 Nov): what goes in now (core/partCard.punchCards), then the advance order for the
-// rest; the notes that were part of the one list (waiting answers, unreadable lines) follow the cards.
-async function sendList(bot, job, opts = {}) {
-  const t = require('./lang').for(job.chatId);
-  const lines = cartLines(job.chatId);
-  const extra = [...(opts.notAvailable || []), ...(job.similarNoStock || []).map((x) => `${x.item}${x.qty > 1 ? ' × ' + x.qty : ''}`)];
-  const [card1, card2] = require('./partCard').punchCards(lines, t, { customer: job.customer, extra });
-  const notes = [];
-  if ((opts.withPrateek || []).length) notes.push((opts.theirAnswer ? '⏳ *Aapka jawab baaki hai* — upar ke sawaal ka jawab dijiye, poori list uske baad aayegi:' : '⏳ *Prateek Sir is confirming these* — the final list comes here once he answers:') + '\n' + opts.withPrateek.map((x) => `• ${x}`).join('\n'));
-  if ((opts.unreadable || []).length) notes.push('⚠️ *Could not read these lines* — please send them again:\n' + opts.unreadable.map((x) => `• ${x}`).join('\n'));
-  await say(bot, job.chatId, card1);
-  if (card2) await say(bot, job.chatId, card2);
-  if (notes.length) await say(bot, job.chatId, notes.join('\n\n'));
+async function sendList(bot, job, opts) {
+  await say(bot, job.chatId, fullList(job.chatId, job.customer, opts));
 }
 
 // ---------------------------------------------------------------- Prateek Sir
 // Every unsettled item as ONE numbered message (escalation.askGroup); his
 // answers come back to finish() together once all are in.
 async function askPrateek(bot, job, unsettled) {
-  // ONLY A CLOSE PART IN STOCK IS ASKED (founder, 30 Nov: "if similar part also not in stock then bot simply say this
-  // part is not available. but if similar part in stock then ask for part to choose"): where the options' stock was
-  // read, those with none are dropped; a part with no option in stock is "not available" (the advance order card),
-  // not a question to anyone.
-  const looked = (o) => o && o.available != null;
-  const noStock = [];
-  for (const u of unsettled || []) {
-    if (!(u.options || []).length || !u.options.every(looked)) continue;
-    const inStock = u.options.filter((o) => o.available > 0);
-    if (inStock.length) u.options = inStock;
-    else noStock.push(u);
-  }
-  if (noStock.length) {
-    job.similarNoStock = [...(job.similarNoStock || []), ...noStock.map((u) => ({ item: u.item, qty: Number(u.qty) || 1 }))];
-    unsettled = unsettled.filter((u) => !noStock.includes(u));
-    store.log('list', `${job.chatId}: ${noStock.length} part(s) with close matches none in stock — not available, not asked`);
-    if (!unsettled.length) return { asked: [], known: [] };
-  }
   // A SALES AGENT'S OWN LIST: the agent picks (core/agentPick; founder, 13
   // Oct: "agent always ask part which he not able to confirm ... to agent").
   // Only what they answer "pata nahi" goes on to Prateek Sir.

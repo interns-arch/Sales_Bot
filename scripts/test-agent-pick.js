@@ -91,8 +91,7 @@ const t = (en, hi) => hi;
   check('their "1b 2 CTFLUSH1" is taken', said === true);
   check('...the picks go in the cart at the list quantities', added.includes('CTWB-Bx2') && added.includes('CTFLUSH1x10'), added);
   check('...and are learned for next time', learned.includes('Cartrend wiper blade 14 inch=CTWB-B') && learned.includes('ABRO motor flush=CTFLUSH1'), learned);
-  // 30 Nov (founder): the list goes as two cards — Order punch (in stock now) and Advance order (the rest).
-  check('...then the list goes out once, as its cards', sent.filter((s) => /Order punch/.test(s.t)).length === 1 && sent.some((s) => /(Order punch|Advance order)/.test(s.t) && /CTWB-B/.test(s.t)), sent.map((s) => s.t.slice(0, 80)));
+  check('...then ONE complete list goes out', sent.some((s) => /Complete list/.test(s.t) && /CTWB-B/.test(s.t)), sent.map((s) => s.t.slice(0, 80)));
   check('...and the question is closed', !agentPick.get(CHAT));
 
   // ---- a single question from the staff agent; "pata nahi" goes on to Prateek Sir

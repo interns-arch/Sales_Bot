@@ -122,10 +122,9 @@ const dueNow = () => {
     listJob._portalTick(bot);
     await settle();
     const list = sent.join('\n');
-    // 30 Nov (founder): the list goes as two cards — Order punch (in stock now) and Advance order (the rest).
-    check('the real list goes', /Order punch/.test(list) && /Order total/.test(list), list.slice(0, 300));
-    check('every part with MRP, discount and final rate — no name (founder, 30 Nov)', numbers.every((n) => list.includes(n)) && !/Test Part/.test(list) && /MRP ₹100\.00/.test(list) && /Final rate ₹90\.00\/pc/.test(list), list.slice(0, 500));
-    check('a blank line between parts', /\n\n2\. \*/.test(list), list.slice(0, 500));
+    check('the real list goes', /Complete list/.test(list) && /12 in the cart/.test(list) && /12 lines received/.test(list), list.slice(0, 300));
+    check('every part with its name, MRP, rate and stock', numbers.every((n) => list.includes(n)) && /Test Part/.test(list) && /MRP ₹100/.test(list) && /₹90/.test(list) && /(stock|available)/i.test(list), list.slice(0, 500));
+    check('a blank line between parts', /\n\n\*2\. /.test(list), list.slice(0, 500));
     check('the retry asks in small batches too', batches.length >= 3 && batches.every((n) => n <= 5), batches);
     check('no file', docs.length === 0, docs);
     check('the job is closed', !listJob._jobs.get(CHAT));
@@ -170,7 +169,7 @@ const dueNow = () => {
     dueNow();
     listJob._portalTick(bot);
     await settle();
-    check('back on that customer: the list comes', /Order punch/.test(sent.join('\n')) && !listJob._jobs.get(CHAT), sent);
+    check('back on that customer: the list comes', /Complete list/.test(sent.join('\n')) && !listJob._jobs.get(CHAT), sent);
   }
 
   console.log(`\n${pass} passed, ${fail} failed`);

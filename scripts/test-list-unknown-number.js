@@ -78,15 +78,12 @@ const bot = { key: 'customer', transport: { sendToChat: async (c, t) => (sent.pu
   await new Promise((x) => setTimeout(x, 400));
   sent.forEach((m) => console.log(String(m).split('\n').map((l) => '      | ' + l).join('\n')));
   check('the search sends no card of its own', quietCalls.length > 0 && quietCalls.every(Boolean), quietCalls);
-  // 30 Nov (founder): one part at a time, on the choose card, only the close parts in stock.
-  const q = sent.filter((m) => /ye chuniye/.test(m));
-  check('one question at a time: the first of the three', q.length === 1 && /Part 1 of \d/.test(q[0] || '') && sent.filter((m) => /ke liye ye mile/.test(m)).length === 0, sent);
+  const q = sent.filter((m) => /confirm kar dijiye/.test(m));
+  check('ONE question for the three numbers', q.length === 1 && sent.filter((m) => /ke liye ye mile/.test(m)).length === 0, sent);
   const m = q[0] || '';
-  check('"Aapne *22400M76KC1* × 1 likha tha — exact number nahi mila."', /Aapne \*22400M76KC1\* × 1 likha tha — exact number nahi mila\./.test(m), m);
-  check('...only the close parts in stock, each with MRP and stock', /\*22400M76M01\*/.test(m) && /Clutch Plate \| Celerio/.test(m) && /MRP ₹369\.00/.test(m) && /✅ 6 available/.test(m) && !/22400M76A11/.test(m), m);
-  const rec = require('../src/core/agentPick').get(CHAT);
-  const brake = rec && rec.items.find((it) => it.item === '54420M76M00');
-  check('54420M76M00: the brake cables only, no bonnet hinge', !brake || ((brake.options || []).every((o) => /^5440/.test(o.partNo)) && !(brake.options || []).some((o) => o.partNo === '57420M76M00')), brake);
+  check('"Aapne *22400M76KC1* likha tha. Ye number nahi mila; sabse milta-julta:"', /Aapne \*22400M76KC1\* likha tha\. Ye number nahi mila; sabse milta-julta:/.test(m), m);
+  check('...with stock and MRP for each', /22400M76M01 — Clutch Plate \| Celerio · MRP ₹369 · ✅ 6 available/.test(m) && /22400M76A11 · MRP ₹369 · ❌ stock nahi/.test(m), m);
+  check('54420M76M00: the brake cables only, no bonnet hinge', /54401M76M00/.test(m) && /54402M76M00/.test(m) && !/57420M76M00|Bonnet/.test(m), m);
 
   console.log(`\n${pass} passed, ${fail} failed`);
   try {

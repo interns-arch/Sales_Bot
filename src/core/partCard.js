@@ -235,16 +235,7 @@ function typedSet(typed) {
   }
   return s;
 }
-// A full number they wrote — even one a digit off that they then chose a close part for (22400M76KC1 -> 22400M76M01) —
-// is no name; only a name ("parking brake cable") or an incomplete number ("5w30", "58730") shows it (founder, 30 Nov:
-// "part name only show when agent or customer ask by name and incomplete part no. like 5w30").
-function fullNumberAsked(line, typed) {
-  const p = norm(line.partNo || line.item);
-  if (!p || typed.has(p)) return true;
-  for (const w of typed) if (w.length >= p.length - 1 && w.length >= 8 && w.slice(0, 5) === p.slice(0, 5) && /\d/.test(w) && /[A-Z]/.test(w)) return true;
-  return false;
-}
-const showName = (line, typed) => Boolean(typed) && !fullNumberAsked(line, typed) && Boolean(nameOf(line));
+const showName = (line, typed) => Boolean(typed) && !typed.has(norm(line.partNo || line.item)) && Boolean(nameOf(line));
 
 function punchRow(line, i, t, typed = null) {
   const want = need(line);

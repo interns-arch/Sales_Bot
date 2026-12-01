@@ -323,23 +323,6 @@ function punchCards(lines, t, { customer = null, extra = [], title = null, typed
   }
   const noneLines = [...none.map(({ l, q }) => line2(l, q)), ...(extra || []).map((x) => `${++k}. ${x}`)];
   if (noneLines.length) blocks.push([t(`❌ *Not in stock anywhere* — ETA ~${usual} days`, `❌ *Abhi kahin stock nahi* — ETA ~${usual} din`), ...noneLines].join('\n'));
-  // NOTHING IN STOCK: ONE CARD, NOT TWO (founder, 1 Dec sample) — the empty "✅ Order punch" read as if something was
-  // punched. Where all of it waits the usual days, that block's own heading goes and the ETA sits on "Advance order".
-  if (!rows.length && blocks.length) {
-    const onlyNone = blocks.length === 1 && noneLines.length && !partRest.length && !elsewhere.size;
-    return [
-      null,
-      [
-        t(`❌ *Not in stock*${who}`, `❌ *Stock mein nahi*${who}`),
-        t('_Nothing of this list is at the home branch right now._', '_Is list ka koi part abhi apni branch mein nahi hai._'),
-        '',
-        onlyNone ? [t(`📦 *Advance order* — ETA ~${usual} days`, `📦 *Advance order* — ETA ~${usual} din`), ...noneLines.map((x) => x.replace(/^(\d+)\. (\S+)/, '$1. *$2*'))].join('\n') : [t('📦 *Advance order*', '📦 *Advance order*'), '', blocks.join('\n\n')].join('\n'),
-        '',
-        t('Book these as an advance order?', 'Advance order book kar dun?'),
-        t('👉 *yes* / *no*', '👉 *haan* / *nahi*'),
-      ].join('\n'),
-    ];
-  }
   const card2 = blocks.length
     ? [
         t('📦 *Advance order — the rest*', '📦 *Advance order — baaki parts*'),

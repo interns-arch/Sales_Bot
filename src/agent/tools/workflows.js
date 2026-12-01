@@ -365,14 +365,10 @@ const takeList = tool(
     const r = require('../../core/listJob').start(bot, { chatId: ctx.chatId, phone: ctx.phone, customer: ctx.customer, list: list.items, received: list.received, unreadable: list.unreadable, asker: ctx.customer.name || null });
     if (r.error) return JSON.stringify(r);
     if (message) customerListTurns.set(ctx.chatId, { id: message.id || message.body, started: true });
-    // THE CHECKING LINE, WORD FOR WORD (founder, 1 Dec sample).
-    const who = (ctx.customer && ctx.customer.name) || 'Aapki list';
-    const said = require('../../core/lang').for(ctx.chatId)(`🔎 *${who}* — ${r.lines} parts are being checked…\nStock and rate come here in about a minute.`, `🔎 *${who}* — ${r.lines} parts check ho rahe hain…\nStock aur rate 1 minute mein yahin aayega.`);
     return JSON.stringify({
       started: true,
       lines: r.lines,
-      reply: said,
-      note: 'Send exactly the "reply" text, word for word, as your whole answer — nothing before or after it. Say nothing about any part yet; the list itself is sent separately.',
+      note: `Tell them in ONE short line that you are checking all ${r.lines} lines and the complete list (part number, name, stock, price) comes here once every part is found and checked. Say nothing about any part yet, and send nothing else — the list itself is sent separately.`,
     });
   },
   {

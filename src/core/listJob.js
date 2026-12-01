@@ -150,7 +150,7 @@ async function sendList(bot, job, opts = {}) {
   const notes = [];
   if ((opts.withPrateek || []).length) notes.push((opts.theirAnswer ? '⏳ *Aapka jawab baaki hai* — upar ke sawaal ka jawab dijiye, poori list uske baad aayegi:' : '⏳ *Prateek Sir is confirming these* — the final list comes here once he answers:') + '\n' + opts.withPrateek.map((x) => `• ${x}`).join('\n'));
   if ((opts.unreadable || []).length) notes.push('⚠️ *Could not read these lines* — please send them again:\n' + opts.unreadable.map((x) => `• ${x}`).join('\n'));
-  if (card1) await say(bot, job.chatId, card1);
+  await say(bot, job.chatId, card1);
   if (card2) await say(bot, job.chatId, card2);
   // NOTHING IN STOCK: card 2 itself asks "Advance order book kar dun?", so that question is opened here for the
   // "haan" to book it (core/etaInquiry -> customerBot.answerEtaInquiry). It was asked with nothing waiting for the

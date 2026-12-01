@@ -7183,7 +7183,12 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
         // A NUMBER FROM THE PARTS JUST LISTED picks that part; a part's NAME
         // ("cartrend ke horn") lists the parts it matches, numbered (founder,
         // 16 Oct — Jagdish's "Cartrend ke horn" was taken as a brand).
-        const listedPart = /^\s*\d{1,2}\s*$/.test(said) && st.partOptions ? st.partOptions[Number(said) - 1] : null;
+        let listedPart = /^\s*\d{1,2}\s*$/.test(said) && st.partOptions ? st.partOptions[Number(said) - 1] : null;
+        // A PART NUMBER THE PORTAL FINDS IS TAKEN AS IT IS (live, 1 Dec, Himanshu, NAGPAL CAR ACCESSORIES:
+        // the all-digit Tata number 544554430110 is not read as a part number, so the name search listed
+        // that one part again on every reply — "1" and the number itself — and the rule was never set).
+        const samePart = (p) => p && String(p.partNo || '').replace(/[^a-z0-9]/gi, '').toUpperCase() === said.replace(/[^a-z0-9]/gi, '').toUpperCase();
+        if (!listedPart && st.partOptions) listedPart = st.partOptions.find(samePart) || null;
         const pn = listedPart ? listedPart.partNo : ai.partNumberIn(said) || said.trim();
         // A bare number with no list shown is not a part — asked again.
         if (!listedPart && /^\s*\d{1,2}\s*$/.test(said)) {
@@ -7192,12 +7197,14 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
         if (!listedPart && !ai.partNumberIn(said)) {
           const found = await portal.searchByName(said, 8).catch(() => null);
           const top = ((found && found.top) || []).filter((p) => p && p.partNo);
-          if (top.length) {
-            st.partOptions = top.map((p) => ({
-              partNo: p.partNo,
-              name: String(p.name || '').split('|').slice(0, 2).map((x) => x.trim()).filter(Boolean).join(' '),
-              mrp: p.mrp || null,
-            }));
+          const opts = top.map((p) => ({
+            partNo: p.partNo,
+            name: String(p.name || '').split('|').slice(0, 2).map((x) => x.trim()).filter(Boolean).join(' '),
+            mrp: p.mrp || null,
+          }));
+          if (opts.find(samePart)) listedPart = opts.find(samePart);
+          else if (opts.length) {
+            st.partOptions = opts;
             return next('target', t(`These parts match "${said}":\n`, `${said} ke ye parts hain:\n`) + st.partOptions.map((p, i) => `${i + 1}. ${p.partNo}${p.name ? ' — ' + p.name : ''}${p.mrp ? ' · MRP ' + money(p.mrp) : ''}`).join('\n') + '\n' + t('Which one? (send the number)', 'Kaunsa? (number bhejiye)'));
           }
         }

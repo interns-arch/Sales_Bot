@@ -49,6 +49,23 @@ const TATA = { partNo: '544554430110', name: 'TAIL LAMP LED ASSEMBLY | PUNCH 1ST
   st = await say('punch tail lamp');
   check('a name lists the parts, as before', st.step === 'target' && /ke ye parts hain/.test(asked.join('\n')) && st.partOptions && st.partOptions.length === 2, { step: st.step, asked });
 
+  // A part number with a dot (live, 3 Dec, Shree Shyam Garage): the whole word, not "GL4-75W90-2".
+  const availability = require('../src/core/availability');
+  const realResolve = availability.resolve;
+  const sent = [];
+  availability.resolve = async (lines) => lines.map((l) => { sent.push(l.item); return l.item === 'GL4-75W90-2.51-6' ? { partNo: 'GL4-75W90-2.51-6', name: 'GEAR OIL', source: 'portal' } : String(l.item).toUpperCase() === '81830M73RB3' ? { partNo: '81830M73RB3', name: 'LOCK', source: 'portal' } : { item: l.item, source: 'unidentified' }; });
+  for (const said of ['GL4-75W90-2.51-6', 'GL4-75W90-2.51-6 ye part number hai']) {
+    fresh();
+    sent.length = 0;
+    st = await say(said);
+    check(`"${said}": the whole number`, st.draft && st.draft.target === 'GL4-75W90-2.51-6' && st.step !== 'target', { step: st.step, sent, asked });
+  }
+  // "No" glued on the front: the whole word is not a part, the number inside it is.
+  fresh();
+  st = await say('No81830m73rb3');
+  check('"No81830m73rb3": the number inside it', st.draft && st.draft.target === '81830M73RB3' && st.step !== 'target', { step: st.step, sent, asked });
+  availability.resolve = realResolve;
+
   console.log(`\n${pass} passed, ${fail} failed`);
   fs.rmSync(process.env.DATA_DIR, { recursive: true, force: true });
   process.exit(fail ? 1 : 0);

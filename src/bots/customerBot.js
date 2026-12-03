@@ -7189,7 +7189,12 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
         // that one part again on every reply — "1" and the number itself — and the rule was never set).
         const samePart = (p) => p && String(p.partNo || '').replace(/[^a-z0-9]/gi, '').toUpperCase() === said.replace(/[^a-z0-9]/gi, '').toUpperCase();
         if (!listedPart && st.partOptions) listedPart = st.partOptions.find(samePart) || null;
-        const pn = listedPart ? listedPart.partNo : ai.partNumberIn(said) || said.trim();
+        // THE WHOLE WORD AS SENT (live, 3 Dec, Shree Shyam Garage: "GL4-75W90-2.51-6" was cut at the dot to
+        // "GL4-75W90-2", not on the portal, asked again three times). The word holding the number read is used;
+        // the portal's catalogue (availability.resolve) decides whether it is a part.
+        const cut = ai.partNumberIn(said);
+        const wholeWord = cut ? said.split(/\s+/).find((w) => w.toUpperCase().includes(cut.toUpperCase())) : null;
+        const pn = listedPart ? listedPart.partNo : wholeWord || cut || said.trim();
         // A bare number with no list shown is not a part — asked again.
         if (!listedPart && /^\s*\d{1,2}\s*$/.test(said)) {
           return next('target', st.lastAsked || t('Which part number?', 'Kaunsa part number?'));
@@ -7209,8 +7214,14 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
           }
         }
         // Picked from the portal's own search: it is on the portal.
-        const [line] = listedPart ? [{ partNo: listedPart.partNo, name: listedPart.name }] : await availability.resolve([{ item: pn, qty: 1 }]).catch(() => []);
-        if (!line || line.source === 'unidentified' || line.source === 'unknown') {
+        let [line] = listedPart ? [{ partNo: listedPart.partNo, name: listedPart.name }] : await availability.resolve([{ item: pn, qty: 1 }]).catch(() => []);
+        const missed = (l) => !l || l.source === 'unidentified' || l.source === 'unknown';
+        // The whole word not on the portal ("No81830m73rb3"): the number read inside it is tried.
+        if (!listedPart && missed(line) && cut && cut !== pn) {
+          const [again] = await availability.resolve([{ item: cut, qty: 1 }]).catch(() => []);
+          if (!missed(again)) line = again;
+        }
+        if (missed(line)) {
           return next('target', t(`${pn} is not on the portal. Send the part number again.`, `${pn} portal pe nahi mila. Part number dobara bhejiye.`));
         }
         delete st.partOptions;

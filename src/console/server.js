@@ -57,9 +57,15 @@ const signedIn = (req) => Boolean(config.dashboardKey) && sameSecret(cookieOf(re
 // machine, so the visitor is read from Cloudflare's own header - trusted only
 // when the connection itself is local (the tunnel), never from the open net.
 const loopback = (req) => /^(::1|127\.|::ffff:127\.)/.test(String((req.socket && req.socket.remoteAddress) || ''));
+// IN DOCKER (3 Dec, live): the tunnel reaches the console through the Docker network, so every visitor came from
+// one address (172.27.0.1) and shared one wrong-password count — a forgotten tab polling with an old key locked
+// everyone out, the right password included. The console port is bound to 127.0.0.1 on the host, so a private
+// address on that port is the tunnel too.
+const privateNet = (req) => /^(::ffff:)?(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.)/.test(String((req.socket && req.socket.remoteAddress) || ''));
+const onConsolePort = (req) => Boolean(req.socket) && req.socket.localPort === config.consolePort;
 function visitor(req) {
   const cf = req.headers['cf-connecting-ip'];
-  if (cf && loopback(req)) return String(cf).trim();
+  if (cf && (loopback(req) || (privateNet(req) && onConsolePort(req)))) return String(cf).trim();
   return (req.socket && req.socket.remoteAddress) || '?';
 }
 const overHttps = (req) => String(req.headers['x-forwarded-proto'] || '').includes('https') || /"scheme":"https"/.test(String(req.headers['cf-visitor'] || ''));
@@ -111,15 +117,19 @@ input{width:100%;height:42px;padding:0 12px;border:1px solid #dfdfdd;border-radi
 input:focus{outline:none;border-color:#b4232f;box-shadow:0 0 0 3px rgba(180,35,47,.16)}
 button{width:100%;height:42px;margin-top:14px;border:0;border-radius:6px;background:linear-gradient(135deg,#b4232f,#8f1d28);color:#fff;font:inherit;font-weight:600;cursor:pointer;transition:filter .15s}
 button:hover{filter:brightness(1.08)}
+.pw{position:relative}.pw input{padding-right:64px}
+.pw .eye{position:absolute;right:6px;top:6px;width:auto;height:30px;margin:0;padding:0 10px;border-radius:4px;background:#f3f3f2;color:#343434;font-size:12px;font-weight:500}
+.pw .eye:hover{filter:none;background:#e9e9e7}
 .err{margin-top:12px;padding:8px 10px;border-left:2px solid #b4232f;background:#f8edee;color:#8f1d28;font-size:13px}
 .foot{margin-top:18px;text-align:center;color:rgba(255,255,255,.5);font-size:12px}
 </style></head>
 <body><div class="wrap"><div class="brand"><i></i>CARTRENDS <span>AutoFlow</span></div>
 <form method="post" action="/login"><h1>Sign in</h1><p>Enter your admin or super admin password.</p>
-<label for="key">Password</label><input id="key" type="password" name="key" autofocus autocomplete="current-password" placeholder="••••••••"><input type="hidden" name="next" value="${esc(next)}">
+<label for="key">Password</label><div class="pw"><input id="key" type="password" name="key" autofocus autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="••••••••"><button type="button" class="eye" id="eye" aria-label="Show password" title="Show password">Show</button></div><input type="hidden" name="next" value="${esc(next)}">
 <button type="submit">Open</button>${msg ? `<div class="err">${esc(msg)}</div>` : ''}</form>
 <div class="foot">WhatsApp sales bot · Cartrends</div></div>
-<script>try{localStorage.removeItem('dashKey')}catch(e){}</script></body></html>`;
+<script>try{localStorage.removeItem('dashKey')}catch(e){}
+var k=document.getElementById('key'),b=document.getElementById('eye');b.onclick=function(){var s=k.type==='password';k.type=s?'text':'password';b.textContent=s?'Hide':'Show';b.setAttribute('aria-label',s?'Hide password':'Show password');b.title=b.getAttribute('aria-label');k.focus();};</script></body></html>`;
 }
 const safeNext = (n) => (typeof n === 'string' && /^\/(?!\/)[^\s]*$/.test(n) ? n : '/dashboard');
 
@@ -129,11 +139,13 @@ function mountGate(app) {
   app.post('/login', (req, res) => {
     const next = safeNext(req.body && req.body.next);
     if (tooMany(req)) return res.status(429).type('html').send(loginPage('Too many wrong passwords — wait 15 minutes.', next));
-    if (!keyOk(req.body && req.body.key)) {
+    // A phone keyboard adds a space after a word: the typed password is trimmed, as the saved one is.
+    const typed = String((req.body && req.body.key) || '').trim();
+    if (!keyOk(typed)) {
       missed(req);
       return res.status(401).type('html').send(loginPage(config.dashboardKey ? 'Wrong password.' : 'DASHBOARD_KEY is not set on the server.', next));
     }
-    signIn(res, req, req.body && req.body.key);
+    signIn(res, req, typed);
     res.redirect(303, next);
   });
   app.get('/logout', (req, res) => {

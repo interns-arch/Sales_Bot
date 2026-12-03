@@ -75,7 +75,12 @@ export default function App() {
       let key = '';
       try { key = localStorage.getItem('dashKey') || ''; } catch { /* no storage */ }
       fetch('/api/me', { credentials: 'same-origin', headers: key ? { 'x-dashboard-key': key } : {} })
-        .then((r) => (r.ok ? r.json() : null))
+        .then((r) => {
+          // A saved password the server refuses is dropped, so this minute's check stops counting as a wrong try
+          // (3 Dec: a tab left open locked everyone's sign-in).
+          if (r.status === 401 && key) { try { localStorage.removeItem('dashKey'); } catch { /* no storage */ } }
+          return r.ok ? r.json() : null;
+        })
         .then((j) => setRole(j ? j.role : null))
         .catch(() => null);
     };

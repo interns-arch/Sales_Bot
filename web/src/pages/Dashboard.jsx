@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, LayoutGroup, MotionConfig, motion, animate, useMotionValue, useTransform } from 'framer-motion';
 import {
-  Search, Download, ChevronRight, RefreshCw, AlertTriangle, KeyRound, Phone, Trash2, Plus, Loader2, X, Users, Pencil, Trophy, BarChart3, ArrowLeft, ArrowUpRight, Rows3, PieChart, FileText, MapPin, UserCog, Percent, Package,
+  Search, Download, ChevronRight, Eye, EyeOff, RefreshCw, AlertTriangle, KeyRound, Phone, Trash2, Plus, Loader2, X, Users, Pencil, Trophy, BarChart3, ArrowLeft, ArrowUpRight, Rows3, PieChart, FileText, MapPin, UserCog, Percent, Package,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -118,6 +118,7 @@ const LOGIN_BG = {
 };
 function KeyLogin({ onSubmit, error }) {
   const [k, setK] = useState('');
+  const [show, setShow] = useState(false);
   return (
     <div className="fixed inset-0 z-40 grid place-items-center overflow-auto px-4 py-6" style={LOGIN_BG}>
       <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.22, ease: 'easeOut' }} className="w-full max-w-[400px]">
@@ -135,16 +136,30 @@ function KeyLogin({ onSubmit, error }) {
             }}
           >
             <label htmlFor="dash-key" className="mb-1.5 block text-xs font-medium text-[#343434]">Password</label>
-            <input
-              id="dash-key"
-              type="password"
-              autoFocus
-              autoComplete="current-password"
-              placeholder="••••••••"
-              value={k}
-              onChange={(e) => setK(e.target.value)}
-              className="h-[42px] w-full rounded-md border border-[#dfdfdd] bg-white px-3 text-sm text-[#171717] outline-none transition-[border-color,box-shadow] duration-150 focus:border-[#b4232f] focus:shadow-[0_0_0_3px_rgba(180,35,47,0.16)]"
-            />
+            <div className="relative">
+              <input
+                id="dash-key"
+                type={show ? 'text' : 'password'}
+                autoFocus
+                autoComplete="current-password"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                placeholder="••••••••"
+                value={k}
+                onChange={(e) => setK(e.target.value)}
+                className="h-[42px] w-full rounded-md border border-[#dfdfdd] bg-white pl-3 pr-11 text-sm text-[#171717] outline-none transition-[border-color,box-shadow] duration-150 focus:border-[#b4232f] focus:shadow-[0_0_0_3px_rgba(180,35,47,0.16)]"
+              />
+              <button
+                type="button"
+                onClick={() => setShow((s) => !s)}
+                aria-label={show ? 'Hide password' : 'Show password'}
+                title={show ? 'Hide password' : 'Show password'}
+                className="absolute right-1.5 top-1/2 grid h-8 w-8 -translate-y-1/2 cursor-pointer place-items-center rounded text-[#6f6f6d] hover:bg-[#f3f3f2] hover:text-[#171717]"
+              >
+                {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
             <button type="submit" className="mt-3.5 h-[42px] w-full cursor-pointer rounded-md bg-gradient-to-br from-[#b4232f] to-[#8f1d28] text-sm font-semibold text-white transition-[filter] duration-150 hover:brightness-110">
               Open dashboard
             </button>

@@ -409,9 +409,18 @@ function mountDashboard(app, bots = {}) {
       const IST = 330 * 60 * 1000;
       const dayStart = Math.floor((Date.now() + IST) / 86400000) * 86400000 - IST;
       const isToday = (g) => g.createdAt && g.createdAt >= dayStart;
-      let hit = q ? all.filter((g) => [g.name, g.customer, g.id].join(' ').toLowerCase().includes(q)) : all;
+      // Who wrote when (founder, 3 Dec): a person's last message and messages per day, from the chat log; before the log
+      // begins, Whapi's last message when the group number did not send it.
+      const act = gm().activity();
+      const withAct = all.map((g) => {
+        const a = act.groups[g.id] || null;
+        const whapiPerson = g.lastAt && !g.lastFromBot ? g.lastAt : 0;
+        const personAt = Math.max((a && a.at) || 0, whapiPerson) || null;
+        return { ...g, personAt, personBy: a && a.at >= whapiPerson ? a.by : null, days: (a && a.days) || {} };
+      });
+      let hit = q ? withAct.filter((g) => [g.name, g.customer, g.id].join(' ').toLowerCase().includes(q)) : withAct;
       if (req.query.when === 'today') hit = hit.filter(isToday).sort((a, b) => b.createdAt - a.createdAt);
-      res.json({ total: all.length, today: all.filter(isToday).length, groups: hit });
+      res.json({ total: all.length, today: all.filter(isToday).length, logSince: act.since, at: Date.now(), groups: hit });
     } catch (e) {
       res.status(502).json({ error: 'The group list could not be read: ' + String(e.message || e).slice(0, 120) });
     }

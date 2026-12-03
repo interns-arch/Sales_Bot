@@ -99,9 +99,10 @@ const gid = (id) => String(id || '').replace(/^wag-/, '').replace(/@.*$/, '').re
 const self = () => full(whapi()._settings().self || '919217030421');
 
 let cache = { at: 0, groups: [] };
-// Every group the number is in: [{ id, name, members, botRank, customer, createdAt (ms) }], read at most every five minutes.
+// Every group the number is in: [{ id, name, members, botRank, customer, createdAt, lastAt (ms), lastFromBot }], read at
+// most once a minute (the dashboard's live numbers, 3 Dec).
 async function list({ fresh = false } = {}) {
-  if (!fresh && cache.groups.length && Date.now() - cache.at < 5 * 60 * 1000) return cache.groups;
+  if (!fresh && cache.groups.length && Date.now() - cache.at < 60 * 1000) return cache.groups;
   const out = [];
   for (let offset = 0; offset < 2000; offset += 500) {
     const d = await call('GET', `/groups?count=500&offset=${offset}`);
@@ -116,13 +117,67 @@ async function list({ fresh = false } = {}) {
       } catch (_) {
         customer = null;
       }
-      out.push({ id, name: g.name || id, members: Number(g.participants_count) || (g.participants || []).length, botRank: (me && me.rank) || null, customer, createdAt: Number(g.created_at) > 0 ? Number(g.created_at) * 1000 : null });
+      out.push({ id, name: g.name || id, members: Number(g.participants_count) || (g.participants || []).length, botRank: (me && me.rank) || null, customer,
+        createdAt: Number(g.created_at) > 0 ? Number(g.created_at) * 1000 : null,
+        // The last message of any kind, and whether the group number sent it (Whapi keeps only the last one).
+        lastAt: g.last_message && Number(g.last_message.timestamp) > 0 ? Number(g.last_message.timestamp) * 1000 : null,
+        lastFromBot: Boolean(g.last_message && g.last_message.from_me),
+      });
     }
     if (rows.length < 500) break;
   }
   out.sort((a, b) => String(a.name).localeCompare(String(b.name)));
   cache = { at: Date.now(), groups: out };
   return out;
+}
+
+// WHO WROTE IN EACH GROUP (founder, 3 Dec: active and quiet groups by day, week, month). From the chat log
+// (shared/chats.jsonl and the one before it): a person's message, never the group number's own, never a join or
+// leave notice. -> { since (ms, the first group message logged), groups: { id: { at, by, days: { 'YYYY-MM-DD' (India): n } } } }
+// Days older than 70 days are dropped. Read at most once a minute.
+let seen = { at: 0, out: null };
+const IST = 330 * 60 * 1000;
+const istDay = (ms) => new Date(ms + IST).toISOString().slice(0, 10);
+function activity() {
+  if (seen.out && Date.now() - seen.at < 60 * 1000) return seen.out;
+  const dir = require('../config').sharedDir;
+  const me = self();
+  const oldest = istDay(Date.now() - 70 * 86400000);
+  const groups = {};
+  let since = null;
+  for (const name of ['chats.1.jsonl', 'chats.jsonl']) {
+    let text = '';
+    try {
+      text = fs.readFileSync(path.join(dir, name), 'utf8');
+    } catch (_) {
+      continue;
+    }
+    for (const line of text.split('\n')) {
+      if (!line.includes('"group":true')) continue;
+      // Group messages are logged since 17 Nov: the first one says how far back "quiet" can be told.
+      if (since === null && line.startsWith('{"at":"')) since = Date.parse(line.slice(7, 31)) || null;
+      if (!line.includes('"dir":"in"')) continue;
+      let e;
+      try {
+        e = JSON.parse(line);
+      } catch (_) {
+        continue; // a torn line
+      }
+      if (e.type === 'action' || e.sender === 'admin' || full(e.phone) === me) continue;
+      const id = gid(e.chatId);
+      const at = Date.parse(e.at);
+      if (!id || !at) continue;
+      const g = groups[id] || (groups[id] = { at: 0, by: null, days: {} });
+      if (at >= g.at) {
+        g.at = at;
+        g.by = e.sender || (e.phone ? '+' + e.phone : null);
+      }
+      const d = istDay(at);
+      if (d >= oldest) g.days[d] = (g.days[d] || 0) + 1;
+    }
+  }
+  seen = { at: Date.now(), out: { since, groups } };
+  return seen.out;
 }
 
 // -> { id, name, botAdmin, members: [{ phone, name, rank, self }] }
@@ -234,4 +289,4 @@ function linkedTo(id) {
   }
 }
 
-module.exports = { linkByMembers, link, linkedTo, defaults, defaultPhones, saveDefaults, list, members, add, remove, _reset: () => { saved = undefined; cache = { at: 0, groups: [] }; } };
+module.exports = { linkByMembers, link, linkedTo, defaults, defaultPhones, saveDefaults, list, activity, members, add, remove, _reset: () => { saved = undefined; cache = { at: 0, groups: [] }; seen = { at: 0, out: null }; } };

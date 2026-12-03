@@ -606,7 +606,7 @@ const TOOLS = [
   ['ratio', PieChart, 'Customer vs agent', 'Placed orders: who placed each one'],
   ['poc', Phone, 'POC numbers', "Customers' other order numbers"],
   ['agents', Users, 'Sales agents', 'Who the bot treats as staff'],
-  ['groups', Users, 'Customer groups', 'Who joins new groups; add or remove people'],
+  ['groups', Users, 'Customer groups', 'Live: groups made, active and quiet; add or remove people'],
   ['stock', Package, "Today's stock", 'Complete stock file and brand-wise PDFs to download'],
   ['approvals', KeyRound, 'Approval categories', 'Who approves what, and who is told'],
   ['beats', MapPin, 'Beat routes', "Each agent's visit days, and when they go"],

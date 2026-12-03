@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { Input, Select } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/table';
 import { cn, fmtPhone, ymd } from '@/lib/utils';
+import { isSuperAdmin } from '@/lib/dashboard.jsx';
 
 // CUSTOMER GROUPS (founder, 19 Nov): who joins every new customer's group, and people added to or removed from any
 // group the group number is in (core/groupMembers).
@@ -254,6 +255,7 @@ function Groups({ req }) {
     return [...r].sort(by);
   }, [data, view, q, sort, made, from, act]);
 
+  const sup = isSuperAdmin();
   const row = open ? all.find((x) => x.id === open) : null;
   const openGroup = async (id) => {
     setOpen(id); setG(null); setErr(''); setMsg(''); setPhone(''); setAcc('');
@@ -415,17 +417,19 @@ function Groups({ req }) {
                     <div className="mb-2 flex items-center justify-between gap-2">
                       <div className="text-[11px] font-semibold uppercase tracking-wide text-faint">Members · {g.members.length}</div>
                     </div>
-                    {/* VIEW ONLY, SAID PLAINLY (founder, 3 Dec: "not able to add or remove"): WhatsApp lets only an admin add or
-                        remove, so the boxes stay, locked, with what to do. */}
-                    {!g.botAdmin ? (
-                      <div className="mb-2 rounded-md border border-wait/40 bg-wait-bg px-3 py-2 text-[12.5px] text-wait">
-                        <b>View only.</b> The bot's group number (+91 92170 30421) is only a member of this group, and WhatsApp lets only an admin add or remove people. Make that number an admin in the group (Group info → the number → Make group admin), then press Refresh.
-                      </div>
-                    ) : null}
-                    <div className="mb-2 flex items-center gap-1.5">
-                      <Input className="h-8 w-44 text-xs" placeholder="Mobile to add" value={phone} disabled={!g.botAdmin} onChange={(e) => setPhone(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && phone && g.botAdmin && addOne()} />
-                      <Button size="sm" className="h-8" disabled={!g.botAdmin || !phone || busy === 'add'} onClick={addOne}>{busy === 'add' ? <Loader2 className="animate-spin" /> : <Plus />}Add to group</Button>
-                    </div>
+                    {/* ADD AND REMOVE (founder, 3 Dec): the Super Admin only. Tried in every group, as the bot always did —
+                        WhatsApp says yes or no (a group can let any member add; removing needs admin), and its answer shows here. */}
+                    {!sup ? (
+                      <div className="mb-2 rounded-md border bg-muted/40 px-3 py-2 text-[12.5px] text-muted-foreground">Adding or removing people is for the <b className="text-foreground">Super Admin</b> — use Super Admin sign-in on the dashboard.</div>
+                    ) : (
+                      <>
+                        {!g.botAdmin ? <div className="mb-2 text-[11.5px] text-muted-foreground">The bot's number is not an admin here: adding works if the group lets members add people; removing needs admin.</div> : null}
+                        <div className="mb-2 flex items-center gap-1.5">
+                          <Input className="h-8 w-44 text-xs" placeholder="Mobile to add" value={phone} onChange={(e) => setPhone(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && phone && addOne()} />
+                          <Button size="sm" className="h-8" disabled={!phone || busy === 'add'} onClick={addOne}>{busy === 'add' ? <Loader2 className="animate-spin" /> : <Plus />}Add to group</Button>
+                        </div>
+                      </>
+                    )}
                     <div className="max-h-[320px] divide-y overflow-y-auto rounded-md border scroll-thin">
                       {g.members.map((m) => (
                         <div key={m.phone} className="flex items-center justify-between gap-2 px-3 py-2">
@@ -435,7 +439,7 @@ function Groups({ req }) {
                           </span>
                           <span className="flex items-center gap-1.5">
                             {/admin|creator/i.test(m.rank) ? <Badge variant="info"><Crown className="h-3 w-3" />{m.rank}</Badge> : null}
-                            {g.botAdmin && !m.self ? <Button variant="ghost" size="sm" className="h-7 text-bad hover:text-bad" disabled={busy === m.phone} onClick={() => removeOne(m)}>{busy === m.phone ? <Loader2 className="animate-spin" /> : <UserMinus />}Remove</Button> : null}
+                            {sup && !m.self ? <Button variant="ghost" size="sm" className="h-7 text-bad hover:text-bad" disabled={busy === m.phone} onClick={() => removeOne(m)}>{busy === m.phone ? <Loader2 className="animate-spin" /> : <UserMinus />}Remove</Button> : null}
                           </span>
                         </div>
                       ))}

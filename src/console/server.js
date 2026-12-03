@@ -393,7 +393,7 @@ function mountDashboard(app, bots = {}) {
   });
 
   // ---- CUSTOMER GROUPS (founder, 19 Nov): who joins a new customer's group, and people added to or removed from
-  // any group the group number is in (core/groupMembers).
+  // any group the group number is in (core/groupMembers). Adding and removing: Super Admin only (founder, 3 Dec).
   const gm = () => require('../core/groupMembers');
   app.get('/api/customer-groups/defaults', guard, (req, res) => res.json({ defaults: gm().defaults(), agents: salesAgents().list().filter((a) => a.salesTeam).map((a) => ({ phone: a.phone, name: a.name || a.username || a.phone })) }));
   app.put('/api/customer-groups/defaults', guard, express.json({ limit: '16kb' }), (req, res) => {
@@ -432,7 +432,7 @@ function mountDashboard(app, bots = {}) {
       res.status(502).json({ error: 'The group could not be read: ' + String(e.message || e).slice(0, 120) });
     }
   });
-  app.post('/api/customer-groups/:id/members', guard, express.json({ limit: '4kb' }), async (req, res) => {
+  app.post('/api/customer-groups/:id/members', guard, requireSuper, express.json({ limit: '4kb' }), async (req, res) => {
     const out = await gm().add(req.params.id, (req.body || {}).phone, { by: 'dashboard' });
     if (out.error) return res.status(400).json(out);
     res.json(await gm().members(req.params.id).catch(() => out));
@@ -442,7 +442,7 @@ function mountDashboard(app, bots = {}) {
     if (out.error) return res.status(400).json(out);
     res.json({ ...out, ...(await gm().members(req.params.id).catch(() => ({})))});
   });
-  app.delete('/api/customer-groups/:id/members/:phone', guard, async (req, res) => {
+  app.delete('/api/customer-groups/:id/members/:phone', guard, requireSuper, async (req, res) => {
     const out = await gm().remove(req.params.id, req.params.phone, { by: 'dashboard' });
     if (out.error) return res.status(400).json(out);
     res.json(await gm().members(req.params.id).catch(() => out));

@@ -82,6 +82,8 @@ const MAKER_OF = [
   [/\b(volkswagen|vw|polo|vento|ameo|taigun|virtus)\b/i, 'Volkswagen'],
   [/\b(skoda|rapid|octavia|superb|kushaq|slavia)\b/i, 'Skoda'],
   [/\b(nissan|magnite|micra|sunny|terrano|kicks)\b/i, 'Nissan'],
+  // Live, 3 Dec, INDO AUTOMOBILE: Chevrolet Cruze / Aveo / Optra parts went out for a Ford ask — no maker was seen.
+  [/\b(chevrolet|chevy|general\s+motors|cruze|aveo|optra|tavera|captiva)\b/i, 'Chevrolet'],
 ];
 function makerOf(text) {
   for (const [re, maker] of MAKER_OF) if (re.test(String(text || ''))) return maker;

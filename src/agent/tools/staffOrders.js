@@ -320,8 +320,9 @@ async function incompleteNumbers(c, customer, items, result) {
     const sent = await require('../../core/optionCard')
       .send({ bot: c.bot, chatId: c.chatId, parts: x.full, customer, staff: true, asked: x.asked })
       .catch(() => null);
-    if (sent) require('../../core/partOptions').markChoice(c.chatId, x.asked, sent.parts.map((p) => ({ partNo: p.partNo, name: p.name })));
-    out.push({ asked: x.asked, qty: x.qty, options: sent ? sent.parts : x.full.map((p, n) => ({ sno: n + 1, partNo: p })), sentByBot: Boolean(sent) });
+    const shown = sent && !sent.none ? sent : null;
+    if (shown) require('../../core/partOptions').markChoice(c.chatId, x.asked, shown.parts.map((p) => ({ partNo: p.partNo, name: p.name })));
+    out.push({ asked: x.asked, qty: x.qty, options: shown ? shown.parts : x.full.map((p, n) => ({ sno: n + 1, partNo: p })), sentByBot: Boolean(shown) });
   }
   store.log('staff-tools', `${c.chatId}: incomplete number(s) ${lost.map((x) => x.asked).join(', ')} — not in the cart; full numbers shown`);
   let base = {};

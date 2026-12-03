@@ -681,6 +681,22 @@ function lossBillingRows(events, archived = []) {
   return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
 }
 
+// "Loss billing — approved by Prateek Sir (REQ-…)" / "— waiting for approval (REQ-…)" for the Orders tab; null when
+// the order had no loss billing, or the portal saw no loss at the punch (o.approvedBy says so).
+function lossLabel(o, st) {
+  const lp = o.lossPortal || null;
+  if (!lp && !o.lossDetail && o.approvalKind !== 'loss') return null;
+  if (o.approvedBy === 'portal loss check') return null;
+  const req = lp && lp.requestNumber ? ` (${lp.requestNumber})` : '';
+  if (st === 'placed') {
+    const by = (lp && lp.decidedBy) || o.lossApprovedBy || (o.approvedBy && o.approvedBy !== 'portal loss check' ? o.approvedBy : null);
+    return `Loss billing — approved${by ? ' by ' + by : lp ? ' on the Dealer Portal' : ''}${req}`;
+  }
+  if (st === 'waiting for approval') return `Loss billing — waiting for approval${req}`;
+  if (st === 'rejected') return `Loss billing — rejected${o.rejectedBy ? ' by ' + o.rejectedBy : ''}${req}`;
+  return `Loss billing${req}`;
+}
+
 function orders(events, archived = []) {
   const logByOrder = grouped(events.filter((e) => e.kind === 'order'));
   const status = (o) =>
@@ -710,8 +726,11 @@ function orders(events, archived = []) {
       customer: pc.name || (typeof o.customer === 'string' && !/@/.test(o.customer) ? o.customer : null),
       customerId: pc.buyerId || null,
       placedBy: placedByOf(o, log),
-      // Orders placed before the approval step existed (placing was on).
-      approvedBy: o.approvedBy || (st === 'placed' ? 'placed directly (no approval step)' : null),
+      // LOSS BILLING SAID SO (founder, 3 Dec: "i want loss billing order also show in order tab" — ORD-2249, approved
+      // by Prateek Sir on WhatsApp, read "placed directly (no approval step)").
+      approvedBy: lossLabel(o, st) || o.approvedBy || (st === 'placed' ? 'placed directly (no approval step)' : null),
+      lossBilling: Boolean(o.lossPortal || o.lossDetail || o.approvalKind === 'loss'),
+      lossTotal: o.lossDetail && Number(o.lossDetail.total) > 0 ? Math.round(Number(o.lossDetail.total) * 100) / 100 : null,
       rejectedBy: o.rejectedBy || null,
       portalOrder: (o.placed || []).map((p) => p.soNumber).filter(Boolean).join(' / ') || o.soNumber || null,
       lines: (o.lines || []).map((l) => `${l.partNo || l.item} x${l.qty}`).join(', '),
@@ -1099,4 +1118,4 @@ function build(archived = []) {
   };
 }
 
-module.exports = { liveCached, build, buildLive, _placedByOf: placedByOf };
+module.exports = { liveCached, build, buildLive, _placedByOf: placedByOf, _lossLabel: lossLabel };

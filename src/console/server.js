@@ -411,7 +411,7 @@ function mountDashboard(app, bots = {}) {
       const isToday = (g) => g.createdAt && g.createdAt >= dayStart;
       let hit = q ? all.filter((g) => [g.name, g.customer, g.id].join(' ').toLowerCase().includes(q)) : all;
       if (req.query.when === 'today') hit = hit.filter(isToday).sort((a, b) => b.createdAt - a.createdAt);
-      res.json({ total: all.length, today: all.filter(isToday).length, groups: hit.slice(0, 100) });
+      res.json({ total: all.length, today: all.filter(isToday).length, groups: hit });
     } catch (e) {
       res.status(502).json({ error: 'The group list could not be read: ' + String(e.message || e).slice(0, 120) });
     }

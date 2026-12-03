@@ -99,7 +99,7 @@ const gid = (id) => String(id || '').replace(/^wag-/, '').replace(/@.*$/, '').re
 const self = () => full(whapi()._settings().self || '919217030421');
 
 let cache = { at: 0, groups: [] };
-// Every group the number is in: [{ id, name, members, botRank, customer }], read at most every five minutes.
+// Every group the number is in: [{ id, name, members, botRank, customer, createdAt (ms) }], read at most every five minutes.
 async function list({ fresh = false } = {}) {
   if (!fresh && cache.groups.length && Date.now() - cache.at < 5 * 60 * 1000) return cache.groups;
   const out = [];
@@ -116,7 +116,7 @@ async function list({ fresh = false } = {}) {
       } catch (_) {
         customer = null;
       }
-      out.push({ id, name: g.name || id, members: Number(g.participants_count) || (g.participants || []).length, botRank: (me && me.rank) || null, customer });
+      out.push({ id, name: g.name || id, members: Number(g.participants_count) || (g.participants || []).length, botRank: (me && me.rank) || null, customer, createdAt: Number(g.created_at) > 0 ? Number(g.created_at) * 1000 : null });
     }
     if (rows.length < 500) break;
   }

@@ -99,6 +99,8 @@ function Groups({ req }) {
   const [q, setQ] = useState('');
   const [list, setList] = useState(null);
   const [total, setTotal] = useState(0);
+  const [today, setToday] = useState(0);
+  const [when, setWhen] = useState('all');
   const [open, setOpen] = useState(null);
   const [g, setG] = useState(null);
   const [phone, setPhone] = useState('');
@@ -108,9 +110,9 @@ function Groups({ req }) {
   const [msg, setMsg] = useState('');
   const load = async (fresh) => {
     setErr('');
-    try { const j = await req('/api/customer-groups?q=' + encodeURIComponent(q) + (fresh ? '&fresh=1' : '')); setList(j.groups); setTotal(j.total); } catch (e) { setErr(e.message); setList([]); }
+    try { const j = await req('/api/customer-groups?q=' + encodeURIComponent(q) + (when === 'today' ? '&when=today' : '') + (fresh ? '&fresh=1' : '')); setList(j.groups); setTotal(j.total); setToday(j.today || 0); } catch (e) { setErr(e.message); setList([]); }
   };
-  useEffect(() => { const t = setTimeout(() => load(false), 300); return () => clearTimeout(t); }, [q]);
+  useEffect(() => { const t = setTimeout(() => load(false), 300); return () => clearTimeout(t); }, [q, when]);
   const openGroup = async (id) => {
     setOpen(id); setG(null); setErr(''); setMsg('');
     try { setG(await req(`/api/customer-groups/${id}/members`)); } catch (e) { setErr(e.message); }
@@ -137,7 +139,16 @@ function Groups({ req }) {
       <div className="border-b p-4">
         <div className="flex items-center justify-between gap-2">
           <div className="font-semibold">Add or remove people in a group</div>
-          <Button variant="ghost" size="sm" onClick={() => load(true)} title="Read the groups again"><RefreshCw />{total ? total + ' groups' : 'Refresh'}</Button>
+          <Button variant="ghost" size="sm" onClick={() => load(true)} title="Read the groups again"><RefreshCw />Refresh</Button>
+        </div>
+        {/* STATS (founder, 3 Dec): all groups and the ones made today; a click lists them. */}
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          {[['all', 'Customer groups', total], ['today', 'Made today', today]].map(([k, l, n]) => (
+            <button key={k} type="button" aria-pressed={when === k} onClick={() => { setWhen(k); setOpen(null); setG(null); }} className={cn('rounded-md border px-3 py-2 text-left transition-colors hover:bg-muted', when === k && 'border-primary bg-primary-soft')}>
+              <span className="num block text-2xl font-semibold leading-tight">{list === null && !total ? '…' : n}</span>
+              <span className="block text-xs text-muted-foreground">{l}</span>
+            </button>
+          ))}
         </div>
         <div className="relative mt-3">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -153,11 +164,11 @@ function Groups({ req }) {
               <button key={x.id} type="button" onClick={() => openGroup(x.id)} className={cn('flex w-full items-center justify-between gap-2 border-b px-4 py-2.5 text-left hover:bg-muted', open === x.id && 'bg-muted')}>
                 <span className="min-w-0">
                   <span className="block truncate text-sm font-medium">{x.name}</span>
-                  <span className="block truncate text-xs text-muted-foreground">{x.customer ? x.customer + ' · ' : ''}{x.members} members</span>
+                  <span className="block truncate text-xs text-muted-foreground">{x.customer ? x.customer + ' · ' : ''}{x.members} members{when === 'today' && x.createdAt ? ' · made ' + new Date(x.createdAt).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : ''}</span>
                 </span>
                 {!/admin|creator/i.test(x.botRank || '') ? <Badge variant="secondary" title="The group number is not an admin here">view only</Badge> : null}
               </button>
-            )) : <div className="p-8 text-center text-sm text-muted-foreground">No group matches.</div>}
+            )) : <div className="p-8 text-center text-sm text-muted-foreground">{when === 'today' && !q ? 'No group made today yet.' : 'No group matches.'}</div>}
         </div>
         <div className="p-4">
           {!open ? <div className="flex h-full min-h-40 flex-col items-center justify-center gap-2 text-sm text-muted-foreground"><Users className="h-6 w-6" />Pick a group to see its members.</div>

@@ -405,8 +405,13 @@ function mountDashboard(app, bots = {}) {
     try {
       const q = String(req.query.q || '').trim().toLowerCase();
       const all = await gm().list({ fresh: req.query.fresh === '1' });
-      const hit = q ? all.filter((g) => [g.name, g.customer, g.id].join(' ').toLowerCase().includes(q)) : all;
-      res.json({ total: all.length, groups: hit.slice(0, 100) });
+      // Made today (founder, 3 Dec): the count since midnight India time; ?when=today lists only those, newest first.
+      const IST = 330 * 60 * 1000;
+      const dayStart = Math.floor((Date.now() + IST) / 86400000) * 86400000 - IST;
+      const isToday = (g) => g.createdAt && g.createdAt >= dayStart;
+      let hit = q ? all.filter((g) => [g.name, g.customer, g.id].join(' ').toLowerCase().includes(q)) : all;
+      if (req.query.when === 'today') hit = hit.filter(isToday).sort((a, b) => b.createdAt - a.createdAt);
+      res.json({ total: all.length, today: all.filter(isToday).length, groups: hit.slice(0, 100) });
     } catch (e) {
       res.status(502).json({ error: 'The group list could not be read: ' + String(e.message || e).slice(0, 120) });
     }

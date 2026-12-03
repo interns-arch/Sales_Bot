@@ -179,3 +179,9 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+/* A long list you must see you can scroll (founder, 3 Dec: "unable to scroll all group"): a thumb that shows. */
+.scroll-list { scrollbar-width: auto; scrollbar-color: var(--faint) transparent; }
+.scroll-list::-webkit-scrollbar { width: 10px; }
+.scroll-list::-webkit-scrollbar-thumb { background: var(--faint); border-radius: 99px; border: 2px solid transparent; background-clip: padding-box; }
+.scroll-list::-webkit-scrollbar-thumb:hover { background: var(--muted-foreground); background-clip: padding-box; }

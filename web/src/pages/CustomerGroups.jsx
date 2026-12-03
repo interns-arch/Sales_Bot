@@ -294,7 +294,7 @@ function Groups({ req }) {
         <div className="flex items-center gap-2 text-[12px] text-muted-foreground">
           <span className="relative flex h-2 w-2"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary opacity-50" /><span className="relative inline-flex h-2 w-2 rounded-full bg-primary" /></span>
           <span>Live{data ? ' · updated ' + clock(data.at) : ''}</span>
-          <Button variant="ghost" size="sm" className="h-7" onClick={() => load(true)} title="Read WhatsApp again now">{busyLoad ? <Loader2 className="animate-spin" /> : <RefreshCw />}Refresh</Button>
+          <Button variant="ghost" size="sm" className="h-7" onClick={() => { load(true); if (open) openGroup(open); }} title="Read WhatsApp again now">{busyLoad ? <Loader2 className="animate-spin" /> : <RefreshCw />}Refresh</Button>
         </div>
       </div>
 
@@ -306,7 +306,7 @@ function Groups({ req }) {
       </div>
       {partial ? <div className="-mt-1 text-[11.5px] text-faint">Messages in groups are counted from {shortDate(logSince)}; before that only each group's last WhatsApp message is known.</div> : null}
 
-      {err ? <div className="rounded-md bg-bad-bg px-3 py-2 text-sm text-bad">{err}</div> : null}
+      {err && !open ? <div className="rounded-md bg-bad-bg px-3 py-2 text-sm text-bad">{err}</div> : null}
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
         {/* the list */}
@@ -333,7 +333,7 @@ function Groups({ req }) {
               ))}
             </div>
           </div>
-          <div className="max-h-[620px] min-h-[300px] flex-1 overflow-y-auto scroll-thin">
+          <div className="h-[calc(100vh-220px)] min-h-[320px] max-h-[760px] overflow-y-auto scroll-list" tabIndex={0} aria-label="Groups list">
             {!data ? <div className="space-y-3 p-3">{Array.from({ length: 7 }).map((_, i) => <div key={i} className="flex gap-3"><Skeleton className="h-9 w-9 rounded-full" /><div className="flex-1 space-y-2"><Skeleton className="h-3 w-2/3" /><Skeleton className="h-3 w-1/2" /></div></div>)}</div>
               : rows.length ? rows.map((x) => {
                 const on = isActive(x);
@@ -360,11 +360,11 @@ function Groups({ req }) {
                 );
               }) : <div className="p-10 text-center text-sm text-muted-foreground">{q ? 'No group matches.' : view === 'made' ? 'No group made ' + madeLabel + '.' : view === 'active' ? 'No one wrote in any group ' + actLabel + '.' : 'Nothing here.'}</div>}
           </div>
-          {data ? <div className="border-t px-3 py-2 text-[11.5px] text-faint">{rows.length.toLocaleString('en-IN')} of {counts.all.toLocaleString('en-IN')} groups</div> : null}
+          {data ? <div className="border-t px-3 py-2 text-[11.5px] text-faint">{rows.length.toLocaleString('en-IN')} of {counts.all.toLocaleString('en-IN')} groups{rows.length > 12 ? ' · scroll the list for more' : ''}</div> : null}
         </Card>
 
         {/* one group */}
-        <Card className="h-fit overflow-hidden lg:sticky lg:top-20">
+        <Card className="h-fit overflow-hidden">
           {!open ? (
             <div className="flex min-h-[360px] flex-col items-center justify-center gap-2 p-8 text-center text-sm text-muted-foreground">
               <span className="grid h-12 w-12 place-items-center rounded-full bg-primary-soft text-primary"><Users className="h-5 w-5" /></span>
@@ -384,6 +384,7 @@ function Groups({ req }) {
                 </div>
               </div>
               {msg ? <div className="border-b bg-ok-bg px-4 py-2 text-sm text-ok">{msg}</div> : null}
+              {err ? <div className="border-b bg-bad-bg px-4 py-2 text-sm text-bad">{err}</div> : null}
               {row ? (
                 <div className="grid grid-cols-3 divide-x border-b">
                   {[
@@ -413,14 +414,18 @@ function Groups({ req }) {
                   <div>
                     <div className="mb-2 flex items-center justify-between gap-2">
                       <div className="text-[11px] font-semibold uppercase tracking-wide text-faint">Members · {g.members.length}</div>
-                      {!g.botAdmin ? <span className="text-[11.5px] text-muted-foreground">The group number is not an admin here — view only</span> : null}
                     </div>
-                    {g.botAdmin ? (
-                      <div className="mb-2 flex items-center gap-1.5">
-                        <Input className="h-8 w-44 text-xs" placeholder="Mobile to add" value={phone} onChange={(e) => setPhone(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && phone && addOne()} />
-                        <Button size="sm" className="h-8" disabled={!phone || busy === 'add'} onClick={addOne}>{busy === 'add' ? <Loader2 className="animate-spin" /> : <Plus />}Add to group</Button>
+                    {/* VIEW ONLY, SAID PLAINLY (founder, 3 Dec: "not able to add or remove"): WhatsApp lets only an admin add or
+                        remove, so the boxes stay, locked, with what to do. */}
+                    {!g.botAdmin ? (
+                      <div className="mb-2 rounded-md border border-wait/40 bg-wait-bg px-3 py-2 text-[12.5px] text-wait">
+                        <b>View only.</b> The bot's group number (+91 92170 30421) is only a member of this group, and WhatsApp lets only an admin add or remove people. Make that number an admin in the group (Group info → the number → Make group admin), then press Refresh.
                       </div>
                     ) : null}
+                    <div className="mb-2 flex items-center gap-1.5">
+                      <Input className="h-8 w-44 text-xs" placeholder="Mobile to add" value={phone} disabled={!g.botAdmin} onChange={(e) => setPhone(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && phone && g.botAdmin && addOne()} />
+                      <Button size="sm" className="h-8" disabled={!g.botAdmin || !phone || busy === 'add'} onClick={addOne}>{busy === 'add' ? <Loader2 className="animate-spin" /> : <Plus />}Add to group</Button>
+                    </div>
                     <div className="max-h-[320px] divide-y overflow-y-auto rounded-md border scroll-thin">
                       {g.members.map((m) => (
                         <div key={m.phone} className="flex items-center justify-between gap-2 px-3 py-2">

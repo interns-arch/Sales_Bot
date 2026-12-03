@@ -51,7 +51,7 @@ if (process.env.PREVIEW_GROUPS !== '0') {
     });
     return { since: now - 16 * day, groups };
   };
-  gm.members = async (id) => ({ id, name: (rows.find((r) => r.id === id) || {}).name, botAdmin: true, customer: null, members: [{ phone: '919000000001', name: 'Sample person', rank: 'admin', self: false }, { phone: '919000000002', name: 'Sample person 2', rank: 'member', self: false }] });
+  gm.members = async (id) => ({ id, name: (rows.find((r) => r.id === id) || {}).name, botAdmin: (rows.find((r) => r.id === id) || {}).botRank === 'admin', customer: null, members: [{ phone: '919000000001', name: 'Sample person', rank: 'admin', self: false }, { phone: '919000000002', name: 'Sample person 2', rank: 'member', self: false }] });
 }
 const { SimTransport } = require('../src/wa/transport');
 const t = new SimTransport('customer', 'Customer Bot');

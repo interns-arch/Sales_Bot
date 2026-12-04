@@ -126,6 +126,8 @@ function block(line, t, o = {}) {
   const short = Boolean(line.qtyKnown) && have > 0 && have < qty;
   const billed = short ? have : qty;
   if (line.qtyKnown && !short) rows.splice(rows.length - 1, 0, `  ${t('You need', 'Aapko chahiye')}: ${qty} pcs`);
+  // The split, under a part asked for more than there is (core/enquirySession, founder 4 Dec).
+  if (o.split && short) rows.push(require('./enquirySession').splitLine(qty, have, t));
   const other = where.other;
   if (other) rows.push(`  📍 ${t('Other branch', 'Dusri branch mein')}: ${other}`);
   const each = m.priced ? m.rate : m.mrp;
@@ -213,4 +215,4 @@ function heldRows(lines, t, qtyOf = (l) => Math.max(1, Number(l.qty) || 1), o = 
   return (lines || []).filter(Boolean).map((l) => row({ ...l, qty: qtyOf(l) }, ++n, t, { unpriced: '—', ...o })).join('\n\n');
 }
 
-module.exports = { heldRows, sections, shortLine, vendorCode, placeName, render, row, nameOf, BLOCKS_UP_TO };
+module.exports = { block, heldRows, sections, shortLine, vendorCode, placeName, render, row, nameOf, BLOCKS_UP_TO };

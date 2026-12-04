@@ -604,6 +604,8 @@ class CustomerBot {
     require('../core/heldMessages').start(); // kept messages older than 7 days dropped, hourly
     // A cart waiting for a yes or a no in a group (core/cartNudge).
     require('../core/cartNudge').start(this);
+    // A stock enquiry summed up once the chat goes quiet (core/enquirySession; ENQUIRY_FLOW).
+    require('../core/enquirySession').start(this);
     // What waited for our person, once they go quiet (core/convo/live: only when switched on).
     require('../core/convo/live').start(this);
     // A group's long memory and how people talk in it (core/groupMemory; GROUP_MEMORY).
@@ -968,6 +970,8 @@ Order place karun?`);
   async handleMessage(m) {
     // Someone is talking in a group with a cart waiting: the count starts again (core/cartNudge).
     if (m && m.whapiGroup && !m._resumed) require('../core/cartNudge').touch(m.chatId, m.body);
+    // Still writing: the enquiry's summaries wait for the quiet (core/enquirySession).
+    if (m && m.chatId && !m._resumed) require('../core/enquirySession').touch(m.chatId);
     // An Approve / Reject in the collection group (integrations/whapi takes
     // only those from it): decided here, by whoever in it tapped or wrote it.
     if (m.collectionGroup) return require('../core/takeover').asCollection(() => this.collectionDecision(m));

@@ -82,6 +82,7 @@ const TOOLS = [
   advance.etaOffer,
   // Back in stock: their yes / no to punching the available pieces (core/restockWatch).
   require('./tools/restock').restockOffer,
+  require('./tools/enquiry').enquiryOrder,
   // Answers a pattern used to read before the agent saw them (core/agentic).
   ...require('./tools/customerChecks').TOOLS,
   ...require('./tools/askAgent').TOOLS,

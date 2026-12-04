@@ -676,6 +676,14 @@ const partDetails = tool(
     const hasOthers = new Set((family.instead || []).map((x) => String(x.asked).toUpperCase().replace(/[^A-Z0-9]/g, '')));
     const notFound = lines.map((l, i) => (!l || l.source === 'unidentified' ? wanted[i].item : null)).filter((x) => x && !hasOthers.has(String(x).toUpperCase().replace(/[^A-Z0-9]/g, '')));
     store.log('staff-tools', `${c.chatId}: part_details ${wanted.length} part(s) for ${customer ? customer.name : 'no customer yet'}`);
+    // ONE STOCK ENQUIRY FOR THE CHOSEN CUSTOMER (core/enquirySession, founder 4 Dec): summed up once the chat is quiet.
+    if (customer && customer.buyerId) {
+      try {
+        require('../../core/enquirySession').record({ chatId: c.chatId, customer, staff: true, group: false, lines: lines.map((l, i) => (l ? { ...l, qty: wanted[i] ? wanted[i].qty : 1, qtyKnown: Boolean(wanted[i] && wanted[i].qtyGiven) } : null)).filter(Boolean) });
+      } catch (e) {
+        store.log('staff-tools', `${c.chatId}: enquiry not kept: ` + String((e && e.message) || e).slice(0, 80));
+      }
+    }
     return JSON.stringify({
       show: (picked ? '✅ ' : '') + partCard.render(known, require('../../core/lang').for(c.chatId), { staff: true }),
       ...(family.found ? { sameParts: 'The number asked for is not available; the same item is available with another vendor code (shown). Say so in one line and ask if they want it; put only that one in the cart.' } : {}),

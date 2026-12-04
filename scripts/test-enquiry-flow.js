@@ -135,6 +135,46 @@ const portalLine = (l) => (l.item in stock ? { item: l.item, partNo: l.item, qty
   check('reply 3: not in stock, one line', /3\. \*P3\*.*Not Available/.test(a.show), a.show);
   check('nothing put in the cart by the replies', calls.length === n0, calls.slice(n0));
 
+  // 10. 10+ parts: a PDF and one short message, not cards.
+  const docs = [];
+  const bot2 = { transport: { sendToChat: async (to, text) => { sent.push({ to, text }); return 'w'; }, sendDocument: async (to, buf, file, mime, caption) => { docs.push({ to, buf, file, caption }); return 'd'; } } };
+  for (let i = 1; i <= 12; i++) stock['Q' + i] = i % 4 === 0 ? 0 : i % 3 === 0 ? 1 : 10;
+  const E = '919811000005@cloud';
+  const many = Array.from({ length: 12 }, (_, i) => portalLine({ item: 'Q' + (i + 1), qty: 2 }));
+  es.record({ chatId: E, customer, lines: many, notFound: [{ item: 'ZZ1', qty: 1 }] }, t0);
+  sent.length = 0;
+  await es.tick(bot2, t0 + 6 * MIN);
+  const pdf = docs.find((d) => d.to === E);
+  const txt = (sent.find((x) => x.to === E) || {}).text || '';
+  console.log(txt.split('\n').map((l) => '      | ' + l).join('\n'));
+  check('13 parts: one PDF', docs.length === 1 && pdf.buf.slice(0, 4).toString() === '%PDF' && /\.pdf$/.test(pdf.file), docs.map((d) => d.file));
+  check('...and one short message: counts, total, not-found note, punch question, no cards', sent.filter((x) => x.to === E).length === 1 && /13 parts/.test(txt) && /✅ 9 available/.test(txt) && /❌ 6 not available/.test(txt) && /🔍 1 not found/.test(txt) && /total: ₹/i.test(txt) && /order punch kar dein\?/.test(txt) && !/MRP/.test(txt), txt);
+  fs.writeFileSync(path.join(os.tmpdir(), 'enquiry-sample.pdf'), pdf.buf);
+
+  // 11. 10+ asked in one go: the PDF goes at once.
+  docs.length = 0;
+  sent.length = 0;
+  const F = '919811000006@cloud';
+  const a2 = JSON.parse(await checkStockAndPrice.invoke({ partNumbers: Array.from({ length: 11 }, (_, i) => 'Q' + (i + 1)), quantities: Array(11).fill(2) }, { configurable: { bot: bot2, chatId: F, phone: F.split('@')[0], customer, message: { id: 'mm', body: 'list' } } }));
+  check('11 parts in one ask: PDF now, the reply only points to it', docs.length === 1 && a2.sentAsPdf && /PDF/.test(a2.show) && !/Q1\b/.test(a2.show), { a2, docs: docs.length });
+  await es.tick(bot2, t0 + 60 * MIN);
+  check('...no second summary after the quiet', docs.length === 1, docs.length);
+
+  // 12. The list job (take_list): 10+ lines as a PDF.
+  const lj = require('../src/core/listJob');
+  const G2 = '919811000007@cloud';
+  orders.findDraft = (chatId) => (chatId === G2 ? { id: 'ORD-T2', lines: many.map((l) => ({ ...l, qty: 2 })) } : null);
+  docs.length = 0;
+  sent.length = 0;
+  await lj._sendList(bot2, { chatId: G2, customer }, { title: 'Complete list', received: 12 });
+  const lt = (sent.find((x) => x.to === G2) || {}).text || '';
+  check('list job, 12 parts: PDF + text without cards, still asks to order', docs.length === 1 && /PDF/.test(lt) && !/MRP/.test(lt) && /Order place kar dun\?/.test(lt), lt);
+  orders.findDraft = (chatId) => (chatId === G2 ? { id: 'ORD-T3', lines: many.slice(0, 4).map((l) => ({ ...l, qty: 2 })) } : null);
+  docs.length = 0;
+  sent.length = 0;
+  await lj._sendList(bot2, { chatId: G2, customer }, { title: 'Complete list' });
+  check('list job, 4 parts: text cards as before', !docs.length && /MRP/.test((sent[0] || {}).text || ''), sent);
+
   console.log(fails ? fails + ' FAILED' : 'all passed');
   fs.rmSync(SCRATCH, { recursive: true, force: true });
   process.exit(fails ? 1 : 0);

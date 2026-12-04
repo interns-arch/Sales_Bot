@@ -352,4 +352,67 @@ async function reportPdf(r) {
   return toBuffer(doc);
 }
 
-module.exports = { fullName, ledgerPdf, reportPdf, outstandingPdf, draftSoPdf, advanceOrderPdf, rs, table, heading, toBuffer };
+// A STOCK ENQUIRY OF 10+ PARTS AS ONE PDF (founder, 4 Dec: "build pdf for 10+ parts"): three tables, the serial
+// numbers as asked. d = { customer: { name }, title, available: [{ n, partNo, name, brand, asked, available, mrp,
+// pct, rate }], notAvailable: [{ n, partNo, name, short }], notFound: [{ n, text, qty }] }.
+async function enquiryPdf(d = {}) {
+  const c = d.customer || {};
+  const doc = new PDFDocument({ size: 'A4', margin: 36, info: { Title: `${d.title || 'Stock enquiry'} — ${c.name || ''}` } });
+  heading(doc, (d.title || 'Stock enquiry').toUpperCase(), `${c.name ? c.name + ' · ' : ''}${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}`);
+  const section = (title) => {
+    if (doc.y > doc.page.height - 140) doc.addPage();
+    doc.moveDown(0.4);
+    doc.font('Helvetica-Bold').fontSize(11).text(title);
+    doc.moveDown(0.2);
+  };
+  const av = d.available || [];
+  if (av.length) {
+    section(`Available (${av.length})`);
+    let total = 0;
+    const rows = av.map((l) => {
+      const each = Number(l.rate) || Number(l.mrp) || 0;
+      const amt = each * (Number(l.available) || 0);
+      total += amt;
+      return [l.n, l.partNo, fullName(l.name, l.partNo), l.brand || '', l.asked, l.available, l.mrp ? rs(l.mrp) : '', l.pct ? l.pct + '%' : '', each ? rs(each) : '', amt ? rs(amt) : ''];
+    });
+    rows.push(Object.assign(['', '', 'Total', '', '', '', '', '', '', rs(total)], { bold: true }));
+    table(doc, [
+      { label: '#', width: 22 },
+      { label: 'Part no.', width: 76 },
+      { label: 'Description', width: 118 },
+      { label: 'Brand', width: 50 },
+      { label: 'Asked', width: 30, align: 'right' },
+      { label: 'Avail.', width: 30, align: 'right' },
+      { label: 'MRP', width: 50, align: 'right' },
+      { label: 'Disc', width: 30, align: 'right' },
+      { label: 'Rate', width: 50, align: 'right' },
+      { label: 'Amount', width: 66, align: 'right' },
+    ], rows);
+  }
+  const na = d.notAvailable || [];
+  if (na.length) {
+    section(`Not Available (${na.length})`);
+    table(doc, [
+      { label: '#', width: 22 },
+      { label: 'Part no.', width: 100 },
+      { label: 'Description', width: 300 },
+      { label: 'Qty not there', width: 100, align: 'right' },
+    ], na.map((l) => [l.n, l.partNo || '', fullName(l.name, l.partNo), l.short == null ? '' : l.short]));
+  }
+  const nf = d.notFound || [];
+  if (nf.length) {
+    section(`Part Not Found (${nf.length})`);
+    table(doc, [
+      { label: '#', width: 22 },
+      { label: 'As sent', width: 400 },
+      { label: 'Qty', width: 100, align: 'right' },
+    ], nf.map((l) => [l.n, l.text, l.qty || '']));
+    doc.moveDown(0.3);
+    doc.font('Helvetica').fontSize(8).text('Please check these part numbers and send them again (a photo of the label helps).');
+  }
+  doc.moveDown(1);
+  doc.font('Helvetica').fontSize(7).fillColor('#666').text('Stock and rates as checked at the time above. Nothing is booked: the order is placed only after it is confirmed on WhatsApp. Rates include GST.');
+  return toBuffer(doc);
+}
+
+module.exports = { enquiryPdf, fullName, ledgerPdf, reportPdf, outstandingPdf, draftSoPdf, advanceOrderPdf, rs, table, heading, toBuffer };

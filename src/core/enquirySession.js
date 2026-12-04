@@ -85,7 +85,7 @@ function record({ chatId, customer = null, staff = false, group = null, lines = 
     const { have, status } = statusOf(l, asked);
     const m = moneyOf(l);
     const name = require('./partCard').nameOf(l);
-    put(l.partNo || l.item, { asText: l.requested || l.item || null, name, asked, qtyKnown: l.qtyKnown !== false, available: Math.min(have, asked), status, mrp: m.mrp, rate: m.rate, pct: m.pct });
+    put(l.partNo || l.item, { asText: l.requested || l.item || null, name, brand: l.brand || null, asked, qtyKnown: l.qtyKnown !== false, available: Math.min(have, asked), status, mrp: m.mrp, rate: m.rate, pct: m.pct });
   }
   for (const w of notFound) {
     const text = String((w && w.item) || w || '').trim();
@@ -167,6 +167,90 @@ async function freshen(s) {
 }
 
 // One look at every session. -> how many were summed up.
+const PDF_FROM = () => Math.max(2, Number(process.env.ENQUIRY_PDF_FROM) || 10);
+
+// 10+ PARTS: ONE PDF AND ONE SHORT MESSAGE (founder, 4 Dec: "build pdf for 10+ parts"). -> { data, counts }
+function pdfData(s) {
+  const open = s.lines.filter((l) => l.state === 'open').sort((a, b) => a.n - b.n);
+  const available = open.filter((l) => l.status === 'available' || l.status === 'partial');
+  const short = open.filter((l) => l.status === 'na' || l.status === 'partial');
+  const missing = open.filter((l) => l.status === 'notfound');
+  const total = available.reduce((n, l) => n + (Number(l.rate) || Number(l.mrp) || 0) * (Number(l.available) || 0), 0);
+  return {
+    data: {
+      customer: s.customer || {},
+      title: 'Stock enquiry',
+      available: available.map((l) => ({ n: l.n, partNo: l.partNo, name: l.name, brand: l.brand || '', asked: l.qtyKnown === false ? '' : l.asked, available: l.available, mrp: l.mrp, pct: l.pct, rate: l.rate })),
+      notAvailable: short.map((l) => ({ n: l.n, partNo: l.partNo, name: l.name, short: l.qtyKnown === false ? '' : l.asked - l.available })),
+      notFound: missing.map((l) => ({ n: l.n, text: l.asText || l.partNo, qty: l.asked })),
+    },
+    counts: { parts: open.length, available: available.length, short: short.length, missing: missing.length, total },
+  };
+}
+
+function pdfText(s, counts, t) {
+  const head = [
+    `📋 *${counts.parts} parts*`,
+    counts.available ? `✅ ${counts.available} available` : null,
+    counts.short ? `❌ ${counts.short} not available` : null,
+    counts.missing ? `🔍 ${counts.missing} not found` : null,
+  ].filter(Boolean).join(' · ');
+  const total = counts.total > 0 ? `${t('Total for the available pieces', 'Available pieces ka total')}: ${rupees(counts.total)}` : null;
+  const ask = counts.available && s.buyerId
+    ? s.staff
+      ? t('Shall I put the available pieces in the cart? (yes / no)', 'Available pieces cart mein daal dun? (haan / nahi)')
+      : t('Shall we punch the order for the available pieces? (yes / no)', 'Kya hum available pieces ka order punch kar dein? (haan / nahi)')
+    : null;
+  const nf = counts.missing ? t('Please check the parts under "Part Not Found" and send them again.', '"Part Not Found" wale part number check karke dobara bhejiye.') : null;
+  return [head, t('Details are in the PDF above.', 'Poori details upar PDF mein hain.'), total, nf, ask].filter(Boolean).join('\n\n');
+}
+
+const openCount = (s) => s.lines.filter((l) => l.state === 'open').length;
+
+// The summaries of one session, sent now. -> how many messages.
+async function summarise(bot, key, s, now = Date.now()) {
+  // Marked first: a summary is sent once for each quiet spell, whatever the send does.
+  slot.set(key, { ...s, summedAt: now });
+  await freshen(s);
+  const t = require('./lang').for(s.chatId);
+  let count = 0;
+  const send = async (text) => {
+    const id = await bot.transport.sendToChat(s.chatId, text);
+    if (bot.recordOutgoing) bot.recordOutgoing(s.chatId, id, text);
+    count++;
+  };
+  if (openCount(s) >= PDF_FROM() && bot.transport.sendDocument) {
+    const { data, counts } = pdfData(s);
+    const buf = await require('./pdf').enquiryPdf(data);
+    const day = new Date(now + 5.5 * 60 * MIN).toISOString().slice(0, 10);
+    const file = `Stock enquiry ${String((s.customer && s.customer.name) || '').replace(/[^\w .-]+/g, '').trim().slice(0, 40) || 'parts'} ${day}.pdf`.replace(/\s+/g, ' ');
+    await bot.transport.sendDocument(s.chatId, buf, file, 'application/pdf', t(`Stock enquiry — ${counts.parts} parts`, `Stock enquiry — ${counts.parts} parts`));
+    count++;
+    await send(pdfText(s, counts, t));
+  } else {
+    for (const text of summaries(s, t)) await send(text);
+  }
+  const asked = s.buyerId && s.lines.some((l) => l.state === 'open' && (l.status === 'available' || l.status === 'partial'));
+  slot.set(key, { ...s, summedAt: now, askOpen: Boolean(asked) });
+  store.log('enquiry', `${s.chatId}: summary sent (${count} message(s), ${openCount(s)} open line(s))`);
+  return count;
+}
+
+// A list of 10+ parts asked at once: its PDF now, not after the quiet. -> sent?
+async function sendNow(bot, chatId, customer, now = Date.now()) {
+  if (!on() || !bot || !bot.transport || !bot.transport.sendDocument) return false;
+  const key = keyOf(chatId, customer && customer.buyerId ? Number(customer.buyerId) : null);
+  const s = slot.get(key);
+  if (!s || openCount(s) < PDF_FROM()) return false;
+  try {
+    return (await summarise(bot, key, s, now)) > 0;
+  } catch (e) {
+    store.log('enquiry', `${chatId}: PDF not sent: ` + String((e && e.message) || e).slice(0, 100));
+    return false;
+  }
+}
+
+// One look at every session. -> how many were summed up.
 async function tick(bot, now = Date.now()) {
   if (!on() || !bot || !bot.transport) return 0;
   let sent = 0;
@@ -177,20 +261,8 @@ async function tick(bot, now = Date.now()) {
     }
     if (s.summedAt >= s.lastAt || now - s.lastAt < quietMs(s)) continue;
     if (require('./takeover').active(s.chatId)) continue;
-    // Marked first: a summary is sent once for each quiet spell, whatever the send does.
-    slot.set(key, { ...s, summedAt: now });
     try {
-      await freshen(s);
-      const t = require('./lang').for(s.chatId);
-      const texts = summaries(s, t);
-      for (const text of texts) {
-        const id = await bot.transport.sendToChat(s.chatId, text);
-        if (bot.recordOutgoing) bot.recordOutgoing(s.chatId, id, text);
-      }
-      const asked = s.buyerId && s.lines.some((l) => l.state === 'open' && (l.status === 'available' || l.status === 'partial'));
-      slot.set(key, { ...s, summedAt: now, askOpen: Boolean(asked) });
-      if (texts.length) sent++;
-      store.log('enquiry', `${s.chatId}: summary sent (${texts.length} message(s), ${s.lines.filter((l) => l.state === 'open').length} open line(s))`);
+      if (await summarise(bot, key, s, now)) sent++;
     } catch (e) {
       store.log('enquiry', `${s.chatId}: summary failed: ` + String((e && e.message) || e).slice(0, 100));
     }
@@ -223,4 +295,4 @@ function start(bot) {
   if (timer.unref) timer.unref();
 }
 
-module.exports = { on, record, touch, tick, start, summaries, splitLine, sessionFor, openFor, close, orderItems, keyOf, slot, quietMs };
+module.exports = { on, record, touch, tick, start, sendNow, pdfData, pdfText, PDF_FROM, summaries, splitLine, sessionFor, openFor, close, orderItems, keyOf, slot, quietMs };

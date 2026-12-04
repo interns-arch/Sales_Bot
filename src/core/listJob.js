@@ -59,7 +59,7 @@ function cartLines(chatId) {
   return ((order && order.lines) || []).filter((l) => l.source !== 'unidentified' && l.source !== 'unknown');
 }
 
-function fullList(chatId, customer, { withPrateek = [], theirAnswer = false, notAvailable = [], unreadable = [], received = null, title = 'Complete list' } = {}) {
+function fullList(chatId, customer, { withPrateek = [], theirAnswer = false, notAvailable = [], unreadable = [], received = null, title = 'Complete list', noCards = false } = {}) {
   const lines = cartLines(chatId);
   const eta = config.onOrderEtaDays;
   const have = (l) => Math.max(0, Number(l.available) || 0);
@@ -75,8 +75,13 @@ function fullList(chatId, customer, { withPrateek = [], theirAnswer = false, not
   ].filter(Boolean).join('\n');
   const out = [`📋 *${title}* — ${customer && customer.name ? customer.name : 'cart'}`, summary, ''];
   // A card a part, a blank line between (core/partCard.row; founder, 7 Nov).
-  lines.forEach((l, i) => out.push(...(i ? [''] : []), listLine(l, i + 1)));
-  if (notAvailable.length) out.push('', '❌ *Not available (Prateek Sir):*', ...notAvailable.map((x) => `• ${x}`));
+  if (noCards) {
+    // The PDF above holds the parts: here only the total of what can be sent.
+    const total = lines.reduce((n, l) => n + (l.pricedForCustomer && Number(l.rate) > 0 ? Number(l.rate) : Number(l.mrp) || 0) * Math.min(l.source === 'unavailable' ? 0 : Math.max(0, Number(l.available) || 0), Math.max(1, Number(l.qty) || 1)), 0);
+    out.push('📄 Poori details upar PDF mein hain.');
+    if (total > 0) out.push('', 'Available pieces ka total: ₹' + Math.round(total).toLocaleString('en-IN'));
+  } else lines.forEach((l, i) => out.push(...(i ? [''] : []), listLine(l, i + 1)));
+  if (notAvailable.length && !noCards) out.push('', '❌ *Not available (Prateek Sir):*', ...notAvailable.map((x) => `• ${x}`));
   if (withPrateek.length) out.push('', theirAnswer ? '⏳ *Aapka jawab baaki hai* — upar ke sawaal ka jawab dijiye, poori list uske baad aayegi:' : '⏳ *Prateek Sir is confirming these* — the final list comes here once he answers:', ...withPrateek.map((x) => `• ${x}`));
   if (unreadable.length) out.push('', '⚠️ *Could not read these lines* — please send them again:', ...unreadable.map((x) => `• ${x}`));
   // Nothing in the cart, nothing to place (founder, 11 Nov; live, Car Shoppe: "0 in the cart" ... "Order place kar dun?").
@@ -140,7 +145,45 @@ async function say(bot, chatId, text) {
 }
 
 async function sendList(bot, job, opts) {
+  // 10+ PARTS: THE LIST AS A PDF, the counts and the question as text (founder, 4 Dec: "build pdf for 10+ parts").
+  const lines = cartLines(job.chatId);
+  const enquiry = require('./enquirySession');
+  if (enquiry.on() && lines.length >= enquiry.PDF_FROM() && bot.transport && bot.transport.sendDocument) {
+    try {
+      const data = listPdfData(lines, job.customer, opts);
+      const buf = await require('./pdf').enquiryPdf(data);
+      const who = String((job.customer && job.customer.name) || '').replace(/[^\w .-]+/g, '').trim().slice(0, 40);
+      await bot.transport.sendDocument(job.chatId, buf, `${data.title}${who ? ' ' + who : ''}.pdf`, 'application/pdf', `${data.title} — ${lines.length} parts`);
+      await say(bot, job.chatId, fullList(job.chatId, job.customer, { ...opts, noCards: true }));
+      store.log('list', `${job.chatId}: list of ${lines.length} sent as a PDF`);
+      return;
+    } catch (e) {
+      store.log('list', `${job.chatId}: PDF not made, list as text: ` + String((e && e.message) || e).slice(0, 100));
+    }
+  }
   await say(bot, job.chatId, fullList(job.chatId, job.customer, opts));
+}
+
+// The cart's lines as the enquiry PDF's three tables (core/pdf enquiryPdf), numbered as the list.
+function listPdfData(lines, customer, opts = {}) {
+  const have = (l) => (l.source === 'unavailable' ? 0 : Math.max(0, Math.floor(Number(l.available) || 0)));
+  const need = (l) => Math.max(1, Math.floor(Number(l.qty) || 1));
+  const pct = (l) => {
+    const m = Number(l.mrp) || 0;
+    const r = l.pricedForCustomer ? Number(l.rate) || 0 : 0;
+    return Number(l.discountPercent) > 0 && r ? Number(l.discountPercent) : m && r && r < m ? Math.round((1 - r / m) * 10000) / 100 : 0;
+  };
+  const rows = lines.map((l, i) => ({ l, n: i + 1 }));
+  return {
+    customer: customer || {},
+    title: opts.title || 'Complete list',
+    available: rows.filter(({ l }) => have(l) > 0).map(({ l, n }) => ({ n, partNo: l.partNo || l.item, name: l.partName || l.name, brand: l.brand || '', asked: need(l), available: Math.min(have(l), need(l)), mrp: Number(l.mrp) || null, pct: pct(l), rate: l.pricedForCustomer ? Number(l.rate) || null : null })),
+    notAvailable: [
+      ...rows.filter(({ l }) => have(l) < need(l)).map(({ l, n }) => ({ n, partNo: l.partNo || l.item, name: l.partName || l.name, short: need(l) - have(l) })),
+      ...(opts.notAvailable || []).map((x) => ({ n: '', partNo: '', name: String(x), short: '' })),
+    ],
+    notFound: (opts.unreadable || []).map((x) => ({ n: '', text: String(x), qty: '' })),
+  };
 }
 
 // ---------------------------------------------------------------- Prateek Sir
@@ -711,4 +754,4 @@ async function overdue(bot) {
 }
 
 module.exports = {
-  _sameKind: sameKind, readsAsList, readList, start, finish, resume, overdue, fullList, looksLikeNumber, checking, _portalTick: portalTick, _jobs: jobs, _run: run , _similarByLastDigits: similarByLastDigits, toPrateek };
+  _sameKind: sameKind, readsAsList, readList, start, finish, resume, overdue, fullList, looksLikeNumber, checking, _portalTick: portalTick, _jobs: jobs, _run: run , _similarByLastDigits: similarByLastDigits, toPrateek, _sendList: sendList, _listPdfData: listPdfData };

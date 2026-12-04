@@ -307,8 +307,12 @@ const checkStockAndPrice = tool(
         return partCard.block(l, t, { unpriced: '—', n, split: true });
       });
       showText = cards.join('\n\n');
+      // 10+ PARTS AT ONCE: the PDF and its short message now, by code (core/enquirySession, founder 4 Dec).
+      const asPdf = rows.length >= enquiry.PDF_FROM() && c.bot && (await enquiry.sendNow(c.bot, ctx.chatId, hasAccount ? ctx.customer : null));
+      if (asPdf) showText = t('The full list is in the PDF above.', 'Poori list upar PDF mein hai ji.');
       extra = {
         enquiry: true,
+        ...(asPdf ? { sentAsPdf: true, pdfNote: 'The parts went as a PDF with a short message and the order question, already in the chat. Send "show" alone; ask nothing more.' } : {}),
         ...(shown.some((l) => !l.qtyKnown) ? { askQuantity: true, quantityNote: 'After "show", ask in one short line how many pieces they need; with their number, check_stock_and_price again with quantities.' } : {}),
         enquiryNote:
           'Send "show" as the whole reply (plus the quantity question if askQuantity). Do NOT ask whether to place the order, do NOT add anything to the cart and do NOT repeat parts answered earlier: a summary of the whole enquiry, with the order question, goes by itself once they are quiet for a few minutes. Their yes / haan / punch kar do — now or after that summary — is enquiry_order "accept"; a no is "decline".',

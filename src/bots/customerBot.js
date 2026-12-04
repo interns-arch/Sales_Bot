@@ -11153,6 +11153,14 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(due)} milte hi turan
     // advance order on dealer portal ... and never call procurehub bot"). The
     // parts not in stock are put to whoever placed the order; their yes books
     // the advance order on the portal. Nothing goes to ProcureHub / 30414.
+    // WHO PLACED IT, when nothing was punched first (founder, 4 Dec, ORD-2273 Amit Kumar: nothing in stock, so no
+    // draft and no punch stamped his number, and the advance order went on the shared sales login): the number of
+    // the chat it came from, so the booking goes on that agent's own portal login (dealerPortal.punchIdentity).
+    if (order && !order.punchedBy && /^\d{10,13}@cloud$/.test(String(order.chatId || ''))) {
+      order.punchedBy = String(order.chatId).split('@')[0];
+      require('../core/salesAgents').stampOrder(order);
+      store.save();
+    }
     if (opts.consented || (order.chatId && config.advanceAskFirst)) {
       // ASKED FIRST, SEPARATELY (founder, 10 Oct: "bot always ask for eta
       // order to agent/customer sepratly"). Their yes (answerEtaConsent)

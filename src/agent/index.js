@@ -80,6 +80,8 @@ const TOOLS = [
   workflows.lookupVehicle,
   workflows.myAccount,
   advance.etaOffer,
+  // Back in stock: their yes / no to punching the available pieces (core/restockWatch).
+  require('./tools/restock').restockOffer,
   // Answers a pattern used to read before the agent saw them (core/agentic).
   ...require('./tools/customerChecks').TOOLS,
   ...require('./tools/askAgent').TOOLS,

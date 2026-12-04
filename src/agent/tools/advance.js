@@ -31,7 +31,7 @@ function offerFacts(o) {
 // Whether the message the agent is answering is a yes to the advance order question. A button "yes" is; a photo or
 // file is not (its words are about it); typed words are read against the question. Not read (no model) — the fixed
 // yes/no words.
-async function saidYes(m, o, ctx) {
+async function saidYes(m, o, ctx, questionText = null) {
   if (!m) return false;
   if (m.buttonId) return advanceOrders.readReply('', m.buttonId) === 'yes';
   if (m.hasMedia && !['ptt', 'audio'].includes(m.mediaType)) return false;
@@ -39,9 +39,11 @@ async function saidYes(m, o, ctx) {
   if (!said || said.split(/\s+/).length > 12) return false;
   const read = await require('../../core/replyReader')
     .readFormReply({
-      flow: 'an offer to book out-of-stock parts in advance',
-      step: advanceOrders.YESNO_STEP,
-      question: o ? advanceOrders.offerText(o, (en) => en) : 'Order these out-of-stock parts on ETA (advance order)? haan / nahi',
+      flow: questionText ? 'back-in-stock parts: whether to punch an order for the available pieces' : 'an offer to book out-of-stock parts in advance',
+      step: questionText
+        ? 'A yes or a no: punch an order for the available pieces of the parts that have come back in stock (a no, or not wanting them, is a no). A quantity ("2pc", "1set"), a part, a photo or anything about other parts is neither yes nor no: that is "new". value: "yes" or "no".'
+        : advanceOrders.YESNO_STEP,
+      question: questionText || (o ? advanceOrders.offerText(o, (en) => en) : 'Order these out-of-stock parts on ETA (advance order)? haan / nahi'),
       reply: said,
       phone: String(m.from || ctx.chatId || '').replace(/\D/g, ''),
     })
@@ -119,4 +121,4 @@ const etaOffer = tool(
   },
 );
 
-module.exports = { etaOffer, ETA_MEANS };
+module.exports = { etaOffer, ETA_MEANS, saidYes };

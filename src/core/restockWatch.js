@@ -16,9 +16,13 @@ const store = require('../store');
 const chatState = require('./chatState');
 
 const DAY = 24 * 60 * 60 * 1000;
-const LOOK_BACK_DAYS = Number(process.env.RESTOCK_LOOK_BACK_DAYS || 30);
+// 20 DAYS (founder, 4 Dec: "agar wahi part next 15–20 days ke andar stock mein available ho jata hai").
+const LOOK_BACK_DAYS = Number(process.env.RESTOCK_LOOK_BACK_DAYS || 20);
 const MAX_PER_RUN = Number(process.env.RESTOCK_MAX_PER_RUN || 60);
 const told = chatState.slot('restock.told', { maxAgeMs: (LOOK_BACK_DAYS + 15) * DAY }); // "chatId|PARTNO" -> { at, inquiry }
+// THE QUESTION THEY WERE ASKED (founder, 4 Dec: "Kya hum aapke liye available 9 Pcs ka order punch kar dein?"): the
+// parts and the pieces offered, per chat, for their yes or no (agent/tools/restock). The latest message replaces it.
+const offers = chatState.slot('restock.offer', { maxAgeMs: 7 * DAY }); // chatId -> { at, parts: [{ partNo, name, asked, qty }] }
 
 const norm = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 const when = (iso) => new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: config.tz });
@@ -94,38 +98,50 @@ function nameFor(q, partName) {
   return q.partNo;
 }
 
-// What they read. A customer is told it has come, and how many only when there are fewer than they asked for; a number
-// we hold beyond that is not theirs to know.
-function message(q, have, t, forAgent = null, partName = null) {
+// WHAT THEY READ (founder, 4 Dec): the date they asked, the part number and name, how many they asked for, how many
+// are there now for them, and what is still short — then whether to punch the available pieces. Never more pieces
+// than they asked for: a number we hold beyond that is not theirs to know.
+const pcs = (n) => `${n} Pcs`;
+const offered = (q, have) => Math.min(Math.max(1, Number(q.qty) || 1), Math.max(0, Number(have) || 0));
+function block(q, have, t, partName, who) {
   const want = Math.max(1, Number(q.qty) || 1);
-  const short = have < want;
-  const name = nameFor(q, (forAgent && forAgent.partName) || partName);
+  const now = offered(q, have);
+  const name = nameFor(q, partName);
+  const rows = [
+    t(`Part No.: ${q.partNo}`, `Part No.: ${q.partNo}`),
+    norm(name) !== norm(q.partNo) ? t(`Part Name: ${name}`, `Part Name: ${name}`) : null,
+    who ? t(`Customer: ${who}`, `Customer: ${who}`) : null,
+    t(`Requested Qty: ${pcs(want)}`, `Original Requested Qty: ${pcs(want)}`),
+    t(`Available now: ${pcs(now)}`, `Currently Available Qty: ${pcs(now)}`),
+    now < want ? t(`Still not available: ${pcs(want - now)}`, `Remaining Not Available Qty: ${pcs(want - now)}`) : null,
+  ];
+  return rows.filter(Boolean).join('\n');
+}
+const thenText = (q, t) =>
+  q.outcome === 'partial' && Number(q.available) > 0
+    ? t(`At that time we had only ${pcs(Number(q.available))} of it`, `Us time hamare stock mein iske sirf ${pcs(Number(q.available))} the`)
+    : t('At that time it was not in our stock', 'Us time hamare stock mein ye part available nahi tha');
+function message(q, have, t, forAgent = null, partName = null) {
+  const now = offered(q, have);
   const who = forAgent && forAgent.customer;
-  const what = forAgent ? (norm(name) !== norm(q.partNo) ? `*${q.partNo}* — ${name}` : `*${q.partNo}*`) : `*${name}*`;
+  const ask = forAgent
+    ? t(`Shall I punch the available ${pcs(now)}${who ? ` for ${who}` : ''}? (yes / no)`, `Kya available ${pcs(now)} ka order${who ? ` ${who} ke liye` : ''} punch kar dein? (haan / nahi)`)
+    : t(`Shall we punch an order for the available ${pcs(now)} for you? (yes / no)`, `Kya hum aapke liye available ${pcs(now)} ka order punch kar dein? (haan / nahi)`);
   return t(
-    `Namaste 🙏\n\nSir, you had asked for ${what}${who ? ` — for *${who}*` : ''} on ${when(q.at)} — it has come in${short ? ` (${have} piece${have === 1 ? '' : 's'} now)` : ''}. How many pieces shall I bill?`,
-    `Namaste ji 🙏\n\nSir, ye ${what}${who ? ` — *${who}* ke liye` : ''} aapne ${when(q.at)} ko maanga tha — aa gaya hai${short ? ` (abhi ${have} piece ${have === 1 ? 'hai' : 'hain'})` : ''}. Kitne pieces billing kar doon?`,
+    `Namaste 🙏\n\nSir, you had enquired about this part on ${when(q.at)}. ${thenText(q, t)}, but it is available now.\n\n${block(q, have, t, (forAgent && forAgent.partName) || partName, who)}\n\n${ask}`,
+    `Namaste ji 🙏\n\nSir, aapne ${when(q.at)} ko is part ki inquiry ki thi. ${thenText(q, t)}, lekin abhi ye available ho gaya hai.\n\n${block(q, have, t, (forAgent && forAgent.partName) || partName, who)}\n\n${ask}`,
   );
 }
 
-// Several parts for one chat: ONE message, a line each (6 Oct: staff chats
+// Several parts for one chat: ONE message, a block each (6 Oct: staff chats
 // had a hundred waiting enquiries each — a message per part is a flood).
 function listMessage(items, t) {
   const shown = items.slice(0, 15);
-  const line = (x) => {
-    const want = Math.max(1, Number(x.q.qty) || 1);
-    const name = nameFor(x.q, (x.forAgent && x.forAgent.partName) || x.partName);
-    const who = x.forAgent && x.forAgent.customer;
-    const what = x.forAgent ? (norm(name) !== norm(x.q.partNo) ? `*${x.q.partNo}* — ${name}` : `*${x.q.partNo}*`) : `*${name}*`;
-    const short = x.have < want;
-    return t(
-      `• ${what}${who ? ` — for *${who}*` : ''}${short ? ` (${x.have} now)` : ''}`,
-      `• ${what}${who ? ` — *${who}* ke liye` : ''}${short ? ` (abhi ${x.have} piece)` : ''}`,
-    );
-  };
+  const one = (x) => t(`Enquired on ${when(x.q.at)}\n`, `Inquiry: ${when(x.q.at)}\n`) + block(x.q, x.have, t, (x.forAgent && x.forAgent.partName) || x.partName, x.forAgent && x.forAgent.customer);
+  const more = items.length > shown.length ? t(`\n\n…and ${items.length - shown.length} more`, `\n\n…aur ${items.length - shown.length}`) : '';
   return t(
-    `Namaste 🙏\n\nSir, the parts you had asked for have come in:\n${shown.map(line).join('\n')}${items.length > shown.length ? `\n…and ${items.length - shown.length} more` : ''}\n\nWhich ones, and how many pieces shall I bill?`,
-    `Namaste ji 🙏\n\nSir, aapne jo parts maange the, wo aa gaye hain:\n${shown.map(line).join('\n')}${items.length > shown.length ? `\n…aur ${items.length - shown.length}` : ''}\n\nKaunse aur kitne pieces billing kar doon?`,
+    `Namaste 🙏\n\nSir, you had enquired about these parts. At that time they were not in our stock, but they are available now:\n\n${shown.map(one).join('\n\n')}${more}\n\nShall we punch an order for the available pieces? (yes / no)`,
+    `Namaste ji 🙏\n\nSir, aapne in parts ki inquiry ki thi. Us time ye hamare stock mein available nahi the, lekin abhi available ho gaye hain:\n\n${shown.map(one).join('\n\n')}${more}\n\nKya hum aapke liye available pieces ka order punch kar dein? (haan / nahi)`,
   );
 }
 
@@ -145,7 +161,7 @@ function relayNumbers() {
 // founder, 7 Nov). `only` picks the enquiries a run is for, `days` how far back, `lead(chatId)` the greeting.
 const isGroup = (chatId) => /@whapi|@sensibot|@g\.us|^wag-|^sbg-/.test(String(chatId || ''));
 
-async function run(bot, { now = Date.now(), dryRun = false, resolve = null, only = null, days = LOOK_BACK_DAYS, lead = null } = {}) {
+async function run(bot, { now = Date.now(), dryRun = false, resolve = null, only = null, days = LOOK_BACK_DAYS, lead = null, portalOrders = null } = {}) {
   const relays = relayNumbers();
   const list = waiting(now, days).filter(({ q }) => !relays.includes(store.normPhone(q.customer || String(q.chatId).split('@')[0])) && (!only || only(q)));
   if (!list.length) return { checked: 0, told: [] };
@@ -206,11 +222,42 @@ async function run(bot, { now = Date.now(), dryRun = false, resolve = null, only
     }
   }
 
+  // ORDERED ON THE PORTAL SINCE (founder, 4 Dec: "agar customer ne us part ka already Advance Order ya Normal Order place
+  // kar diya hai, toh duplicate notification nahi bhejna hai") — an order punched by an agent or the portal, an advance
+  // order: its parts, per account, with the date. The bot's own orders are left out already (waiting()).
+  const portalOrdered = new Map(); // buyerId -> [{ part, at }]
+  const ordersOf = portalOrders || ((name) => require('../integrations/dealerPortal').recentOrders(name, { limit: 30 }));
+  {
+    for (const ctx of new Set([...ctxOf.values()].filter((c) => c && c.name))) {
+      if (portalOrdered.has(ctx.buyerId)) continue;
+      try {
+        const rows = await ordersOf(ctx.name);
+        const same = (a) => norm(a) === norm(ctx.name);
+        portalOrdered.set(
+          ctx.buyerId,
+          (rows || [])
+            .filter((o) => o && (same(o.customer_name) || same(o.buyer_name)) && !/cancel/i.test(String(o.status || '')))
+            .flatMap((o) => (Array.isArray(o.lines) ? o.lines : []).map((l) => ({ part: norm(l.part_no), at: Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(String(o.order_date || '')) ? o.order_date : String(o.order_date || '') + '+05:30') || 0 }))),
+        );
+      } catch (_) {
+        portalOrdered.set(ctx.buyerId, []);
+      }
+    }
+  }
+  const orderedOnPortal = (q) => {
+    const ctx = ctxOf.get(q.chatId);
+    return Boolean(ctx && (portalOrdered.get(ctx.buyerId) || []).some((r) => r.part === norm(q.partNo) && r.at > Date.parse(q.at)));
+  };
+
   // What has come in, per chat.
   const byChat = new Map();
   for (const x of list) {
     const have = stock.get(ctxKey(x.q.chatId) + '|' + norm(x.q.partNo));
     if (!have || have <= (Number(x.q.available) || 0)) continue; // nothing more than when they asked
+    if (orderedOnPortal(x.q)) {
+      told.set(x.key, { at: Date.now(), inquiry: x.q.id, have, ordered: true }); // never asked again for this enquiry
+      continue;
+    }
     if (!byChat.has(x.q.chatId)) byChat.set(x.q.chatId, []);
     byChat.get(x.q.chatId).push({ ...x, have, partName: names.get(norm(x.q.partNo)) || null, ...(isAgent(x.q) ? { forAgent: { partName: names.get(norm(x.q.partNo)) || null, customer: customerOf(x.q) } } : {}) });
   }
@@ -237,6 +284,9 @@ async function run(bot, { now = Date.now(), dryRun = false, resolve = null, only
       const id = await bot.transport.sendToChat(chatId, text);
       if (bot.recordOutgoing) bot.recordOutgoing(chatId, id, text);
       for (const x of items) told.set(x.key, { at: Date.now(), inquiry: x.q.id, have: x.have });
+      // The question stands for their yes or no — a customer's chat only (an agent picks the customer first).
+      const forCustomer = items.filter((x) => !x.forAgent);
+      if (forCustomer.length) offers.set(chatId, { at: Date.now(), parts: forCustomer.map((x) => ({ partNo: x.q.partNo, name: nameFor(x.q, x.partName), asked: Math.max(1, Number(x.q.qty) || 1), qty: offered(x.q, x.have), enquiredAt: x.q.at })) });
       done.push({ chatId, parts: items.map((x) => x.q.partNo) });
       store.log('restock', `${chatId}: told ${items.length} part(s) back in stock — ${items.map((x) => x.q.partNo + ' (' + x.have + ')').slice(0, 8).join(', ')}`);
     } catch (e) {
@@ -247,4 +297,8 @@ async function run(bot, { now = Date.now(), dryRun = false, resolve = null, only
   return { checked: parts.length, told: done };
 }
 
-module.exports = { run, waiting, message, listMessage, told, isGroup };
+// The open question for this chat, else null.
+const offerFor = (chatId) => (chatId ? offers.get(chatId) || null : null);
+const closeOffer = (chatId) => offers.delete(chatId);
+
+module.exports = { run, waiting, message, listMessage, told, offers, offerFor, closeOffer, isGroup, LOOK_BACK_DAYS };

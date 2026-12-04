@@ -366,6 +366,15 @@ function contextMiddleware({ createMiddleware, z }) {
             adv.pretty(eta.etaDate) +
             '. A yes to it (haan, ok, yes, book kar do, theek hai) — call eta_offer with action "accept". A no — action "decline". A question about it (when, what ETA means) — action "show", then answer. Never accept without a clear yes.'
           : '',
+        (() => {
+          // BACK IN STOCK, ASKED (core/restockWatch, founder 4 Dec): "haan" after it punches the available pieces.
+          const ro = chatId ? require('../core/restockWatch').offerFor(chatId) : null;
+          return ro
+            ? 'BACK IN STOCK QUESTION OPEN: we told them parts they had enquired about have come — ' +
+                ro.parts.map((p) => p.partNo + ' (' + p.qty + ' of ' + p.asked + ' pcs available)').join(', ') +
+                ' — and asked whether to punch an order for the available pieces. A yes to it (haan, ok, yes, punch kar do, bhej do) — call restock_offer "accept" (it fills the cart and sends the Draft SO). A no — "decline". A question about it — "show". A photo, a quantity or another part is a NEW request, not a yes.'
+            : '';
+        })(),
         form
           ? 'ACCOUNT FORM OPEN: this customer is part-way through opening an account' +
             (form.forSomeoneElse ? ' for someone else' : '') +

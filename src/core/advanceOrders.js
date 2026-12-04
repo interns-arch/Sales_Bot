@@ -302,4 +302,8 @@ function backfillRefusals() {
   return n;
 }
 
-module.exports = { soLabel, offer, pending, readReply, accept, decline, notPunched, withEta, offerText, bookedText, sendPdf, pretty, backfillRefusals, YES, NO, _offers: offers };
+// THE ADVANCE ORDER QUESTION, as the reply reader is given it. A quantity is neither (founder, 3 Nov, Kalra Motors:
+// "why bot punch advance order?"; live, Raju's "1set" was read as a yes and "4pise" as a no).
+const YESNO_STEP = 'A yes or a no: book these out-of-stock parts as an advance order (a no, not wanting them, or wanting only what is in stock is a no). A quantity ("1set", "4pise", "2 pcs"), a part, or anything about other parts is neither yes nor no: that is "new". value: "yes" or "no".';
+
+module.exports = { YESNO_STEP, soLabel, offer, pending, readReply, accept, decline, notPunched, withEta, offerText, bookedText, sendPdf, pretty, backfillRefusals, YES, NO, _offers: offers };

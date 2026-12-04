@@ -200,9 +200,8 @@ const albums = new Map(); // chatId -> { items: [{ m, text, attachment }], timer
 // against (core/replyReader.readFormReply). The value it pulls out is then
 // read by the step exactly as if it had been typed that way.
 const YESNO = (what) => `A yes or a no: ${what}. value: "yes" or "no".`;
-// The advance order question. A quantity is neither (founder, 3 Nov, Kalra Motors: "why bot punch
-// advance order?"; live, Raju's "1set" was read as a yes and "4pise" as a no).
-const ADVANCE_YESNO = YESNO('book these out-of-stock parts as an advance order (a no, not wanting them, or wanting only what is in stock is a no). A quantity ("1set", "4pise", "2 pcs"), a part, or anything about other parts is neither yes nor no: that is "new"');
+// The advance order question (core/advanceOrders.YESNO_STEP — the agent's eta_offer reads with the same words).
+const ADVANCE_YESNO = require('../core/advanceOrders').YESNO_STEP;
 // Their words on a photo or a file are about that photo or file, not our question.
 const captionOnly = (m) => Boolean(m.hasMedia && !['ptt', 'audio'].includes(m.mediaType));
 const DISCOUNT_STEP = {

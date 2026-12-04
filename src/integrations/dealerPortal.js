@@ -922,7 +922,7 @@ const BRAKE_STEPS_MS = [2, 5, 10].map((m) => m * 60 * 1000);
 const brake = { fails: 0, step: -1, until: 0 };
 const ANALYZE_AT_ONCE = 2;
 let analyzeRunning = 0;
-let analyzeApi = (urlPath, body) => api('POST', urlPath, body); // tests hand in their own
+let analyzeApi = (urlPath, body, as) => api('POST', urlPath, body, true, as || 'sales'); // tests hand in their own
 const analyzeWaiting = [];
 function portalFault(e) {
   if (!e) return false;
@@ -993,8 +993,24 @@ function waitForPlace(line, what) {
   });
 }
 const SLOT_MARGIN_MS = parseInt(process.env.PORTAL_SLOT_MARGIN_MS || '25000', 10);
+// ON THE ACTING AGENT'S OWN LOGIN (founder, 4 Dec: "anything happen from any agent bot always use his login … part
+// enq, everything"; core/portalActor): fn(as) runs on the login of the number whose message is being handled, when
+// the bot holds one; refused there (401/403), or nobody with a login acting, on `fallback` as before.
+async function asActor(fallback, fn) {
+  const phone = require('../core/portalActor').phone();
+  const as = phone && staffLoginFor(phone) ? punchAs(phone) : null;
+  if (!as || as === fallback) return fn(fallback);
+  try {
+    return await fn(as);
+  } catch (e) {
+    if (!(e && (e.status === 401 || e.status === 403 || /HTTP 40[13]/.test(String(e.message || ''))))) throw e;
+    store.log('portal', `${as} may not do this (${e.status || 'refused'}) — done on the ${fallback} login`);
+    return fn(fallback);
+  }
+}
+
 // One analyze / commercial-analyze call, through the brake and the 2-at-a-time gate.
-async function analyzeCall(urlPath, body) {
+async function analyzeCall(urlPath, body, as = 'sales') {
   if (brakeOn()) {
     const e = new Error(`stock checks paused until ${new Date(brake.until).toISOString().slice(11, 19)} UTC — the portal failed ${BRAKE_AFTER} times in a row`);
     e.paused = true;
@@ -1009,7 +1025,7 @@ async function analyzeCall(urlPath, body) {
       e.paused = true;
       throw e;
     }
-    const data = await slotDeadline(analyzeApi(urlPath, body), 'stock check ' + urlPath);
+    const data = await slotDeadline(analyzeApi(urlPath, body, as), 'stock check ' + urlPath);
     brakeAnswer();
     return data;
   } catch (e) {
@@ -1764,7 +1780,8 @@ module.exports = {
   _punchIdentity: (order) => punchIdentity(order),
   _brake: brake,
   _analyzeCall: (urlPath, body) => analyzeCall(urlPath, body),
-  _setAnalyzeApi: (fn) => { analyzeApi = fn || ((urlPath, body) => api('POST', urlPath, body)); },
+  _setAnalyzeApi: (fn) => { analyzeApi = fn || ((urlPath, body, as) => api('POST', urlPath, body, true, as || 'sales')); },
+  _asActor: (fallback, fn) => asActor(fallback, fn),
   setMockStock,
   setMockCustomers,
   setMockPdc,
@@ -3142,7 +3159,8 @@ module.exports = {
     if (branch) body.source_branch_dealer_id = Number(branch);
     body.customer_name = await nameForCheck(ctx);
 
-    const data = await analyzeCall('/PUSH_ORDER/commercial-analyze', body);
+    // A part enquiry: on the asking agent's own login (asActor).
+    const data = await asActor('sales', (as) => analyzeCall('/PUSH_ORDER/commercial-analyze', body, as));
     const rows = Array.isArray(data) ? data : (data && (data.items || data.data || data.results)) || [];
     if (!rows.length) return null;
     await withDiscountRules(rows, accountId, lines);
@@ -3501,10 +3519,11 @@ module.exports = {
   async advanceOrderAnalysis(buyerId, lines) {
     if (isMock() || !buyerId || !(lines || []).length) return [];
     try {
-      const data = await api('POST', '/purchase-orders/advance_order_analysis', {
+      const body = {
         selected_buyer_id: Number(buyerId),
         parts: lines.map((l) => ({ part_no: portalPartNo(l.partNo || l.item), part_name: String(l.item || '').slice(0, 120), quantity: Number(l.qty) || 1 })),
-      });
+      };
+      const data = await asActor('sales', (as) => api('POST', '/purchase-orders/advance_order_analysis', body, true, as));
       return ((data && data.matches) || [])
         .filter((x) => x && x.requires_action)
         .map((x) => ({

@@ -561,7 +561,8 @@ class CustomerBot {
   async start() {
     // pipeline/shadow watches beside the handler when AI_SHADOW=true, and
     // otherwise just calls it. It never changes what the handler returns.
-    this.transport.onMessage((m) => require('../pipeline/shadow').around(this, m, () => this.handleMessage(m)));
+    // Everything this message sets off on the Dealer Portal goes on its sender's own login, when he has one (core/portalActor).
+    this.transport.onMessage((m) => require('../core/portalActor').run(m && m.from, () => require('../pipeline/shadow').around(this, m, () => this.handleMessage(m))));
     // Payment photos waiting when the bot restarted (core/groupPayment): back in memory now, before any
     // new message, and those nobody was asked about go shortly.
     const waitingPayments = require('../core/groupPayment').loadSaved();

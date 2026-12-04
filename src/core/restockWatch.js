@@ -98,8 +98,8 @@ function nameFor(q, partName) {
   return q.partNo;
 }
 
-// WHAT THEY READ (founder, 4 Dec): the date they asked, the part number and name, how many they asked for, how many
-// are there now for them, and what is still short — then whether to punch the available pieces. Never more pieces
+// WHAT THEY READ (founder, 4 Dec): the date they asked, the part number and name, how many they asked for and how many
+// are there now for them (no "remaining" line — founder, 4 Dec) — then whether to punch the available pieces. Never more pieces
 // than they asked for: a number we hold beyond that is not theirs to know.
 const pcs = (n) => `${n} Pcs`;
 const offered = (q, have) => Math.min(Math.max(1, Number(q.qty) || 1), Math.max(0, Number(have) || 0));
@@ -113,7 +113,6 @@ function block(q, have, t, partName, who) {
     who ? t(`Customer: ${who}`, `Customer: ${who}`) : null,
     t(`Requested Qty: ${pcs(want)}`, `Original Requested Qty: ${pcs(want)}`),
     t(`Available now: ${pcs(now)}`, `Currently Available Qty: ${pcs(now)}`),
-    now < want ? t(`Still not available: ${pcs(want - now)}`, `Remaining Not Available Qty: ${pcs(want - now)}`) : null,
   ];
   return rows.filter(Boolean).join('\n');
 }

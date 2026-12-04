@@ -35,7 +35,7 @@ const noPortalOrders = async () => [];
   console.log(m.split('\n').map((l) => '      | ' + l).join('\n'));
   check('date, "not available then, available now"', /ko is part ki inquiry ki thi/.test(m) && /available nahi tha, lekin abhi ye available ho gaya hai/.test(m), m);
   check('part no. and name', /Part No\.: P15/.test(m) && /Part Name: Clutch Plate \| Eeco/.test(m) && !/#P15/.test(m), m);
-  check('15 asked, 9 available, 6 not', /Original Requested Qty: 15 Pcs/.test(m) && /Currently Available Qty: 9 Pcs/.test(m) && /Remaining Not Available Qty: 6 Pcs/.test(m), m);
+  check('15 asked, 9 available, no "remaining" line', /Original Requested Qty: 15 Pcs/.test(m) && /Currently Available Qty: 9 Pcs/.test(m) && !/Remaining/.test(m), m);
   check('asks to punch the 9', /Kya hum aapke liye available 9 Pcs ka order punch kar dein\? \(haan \/ nahi\)/.test(m), m);
   const off = rw.offerFor('sim-' + A);
   check('the question is kept for their answer', off && off.parts[0].partNo === 'P15' && off.parts[0].qty === 9 && off.parts[0].asked === 15, off);

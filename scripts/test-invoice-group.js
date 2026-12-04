@@ -42,6 +42,13 @@ const ev = (o) => ({ order_id: '4722', status: 'invoiced', invoice_no: 'CT-DL-26
   check('confirmed only: nothing', (await ig.onEvent(bot, ev({ order_id: '4800', status: 'confirmed', invoice_no: null }))) === false && posts.length === 1);
   check('an old order sent again: nothing', (await ig.onEvent(bot, ev({ order_id: '100', invoice_no: 'X/1' }))) === false && posts.length === 1);
   check("the bot's own order says so", (await ig.onEvent(bot, ev({ order_id: '4759', invoice_no: 'CT/9' }), { mine: true })) && /Order by: WhatsApp bot/.test(posts[1].caption), posts[1]);
+  // A back-order split off an old order (4 Dec, Khalsa 249800003 off 2498): its own bill, under its own id.
+  const reqd = [];
+  const pdf0 = portal.invoicePdf;
+  portal.invoicePdf = async (so) => { reqd.push(so); return Buffer.from('%PDF-1.4 bill'); };
+  check('split off an old order: posted as its own order', (await ig.onEvent(bot, ev({ order_id: '10000003', parent_order_id: '100', invoice_no: 'CT/4954' }))) === true && reqd[0] === '10000003' && /Order 10000003/.test(posts[2].name), { reqd, p: posts[2] });
+  portal.invoicePdf = pdf0;
+  posts.pop();
   // Account not known from the dealer id: found by its exact name; what is still unknown is left out, not "—".
   portal.accountIdForDealer = async () => null;
   portal.searchAccounts = async () => [{ id: 9, name: 'Venkat Venky' }];

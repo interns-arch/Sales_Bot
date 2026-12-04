@@ -86,14 +86,28 @@ async function onEvent(bot, ev, { mine = false } = {}) {
   const to = groupId();
   if (!to || !bot || !bot.transport || !ev || !ev.order_id) return false;
   if (!(ev.status === 'invoiced' || (ev.invoice_no && ['dispatched', 'delivered', 'pod'].includes(ev.status)))) return false;
-  const so = String(ev.parent_order_id || ev.order_id);
-  const key = ev.invoice_no ? 'inv:' + String(ev.invoice_no).replace(/\s+/g, '') : 'so:' + so;
-  if (sent.get(key) || sent.get('so:' + so) || trying.has(key)) return false;
+  let so = String(ev.parent_order_id || ev.order_id);
   // An old call, or an old order the portal sends again: never posted.
   if (ev.at && Date.now() - istMs(ev.at) > 2 * DAY) return false;
-  const o = await require('./portalOrderCache').read(so).catch(() => null);
-  const d = o && (o.order_date || o.created_at || (o.order && (o.order.order_date || o.order.created_at)));
-  const made = mine ? Date.now() : d ? istMs(d) : 0;
+  const cache = require('./portalOrderCache');
+  const dateOf = (x) => {
+    const d = x && (x.order_date || x.created_at || (x.order && (x.order.order_date || x.order.created_at)));
+    return d ? istMs(d) : 0;
+  };
+  let o = await cache.read(so).catch(() => null);
+  // A BACK-ORDER SPLIT OFF AN OLD ORDER IS ITS OWN ORDER (4 Dec, live: Khalsa Motors' 249800003 split off 2498 of
+  // October was read by the parent's date — "an old order", not posted). Recent split, old parent: its own id.
+  if (!mine && String(ev.order_id) !== so) {
+    const c = await cache.read(String(ev.order_id)).catch(() => null);
+    const recent = (ms) => ms && Date.now() - ms <= 14 * DAY;
+    if (recent(dateOf(c)) && !recent(dateOf(o))) {
+      so = String(ev.order_id);
+      o = c;
+    }
+  }
+  const key = ev.invoice_no ? 'inv:' + String(ev.invoice_no).replace(/\s+/g, '') : 'so:' + so;
+  if (sent.get(key) || sent.get('so:' + so) || trying.has(key)) return false;
+  const made = mine ? Date.now() : dateOf(o);
   if (!made || Date.now() - made > 14 * DAY) {
     store.log('invoice-group', `order ${so}: an old order (or its date not read) — not posted`);
     return false;

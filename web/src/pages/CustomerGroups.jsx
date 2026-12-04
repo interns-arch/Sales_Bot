@@ -46,7 +46,16 @@ function Defaults({ req }) {
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   useEffect(() => { req('/api/customer-groups/defaults').then((j) => { setSaved(j.defaults); setD(JSON.parse(JSON.stringify(j.defaults))); setAgents(j.agents || []); }).catch((e) => setErr(e.message)); }, []);
-  const dirty = useMemo(() => saved && d && JSON.stringify({ m: saved.members, a: saved.addAgent }) !== JSON.stringify({ m: d.members, a: d.addAgent }), [saved, d]);
+  const [pick, setPick] = useState('');
+  const dirty = useMemo(() => saved && d && JSON.stringify({ m: saved.members, a: saved.addAgent, s: saved.byState || {} }) !== JSON.stringify({ m: d.members, a: d.addAgent, s: d.byState || {} }), [saved, d]);
+  // People added only for a customer in that state (founder, 4 Dec).
+  const addTo = (st, p, n) => {
+    const t = String(p).replace(/\D/g, '').slice(-10);
+    if (!/^[6-9]\d{9}$/.test(t)) return setErr('Enter a 10-digit mobile number.');
+    setErr('');
+    setD((x) => ({ ...x, byState: { ...(x.byState || {}), [st]: { ...((x.byState || {})[st] || {}), ['91' + t]: n || (agents.find((a) => a.phone.endsWith(t)) || {}).name || '+91' + t } } }));
+  };
+  const dropFrom = (st, p) => setD((x) => { const s = { ...(x.byState || {}) }; const m = { ...(s[st] || {}) }; delete m[p]; if (Object.keys(m).length) s[st] = m; else delete s[st]; return { ...x, byState: s }; });
   const add = (p, n) => {
     const t = String(p).replace(/\D/g, '').slice(-10);
     if (!/^[6-9]\d{9}$/.test(t)) return setErr('Enter a 10-digit mobile number.');
@@ -57,7 +66,7 @@ function Defaults({ req }) {
   const save = async () => {
     setBusy(true); setErr(''); setMsg('');
     try {
-      const j = await req('/api/customer-groups/defaults', { method: 'PUT', body: JSON.stringify({ members: d.members, addAgent: d.addAgent }) });
+      const j = await req('/api/customer-groups/defaults', { method: 'PUT', body: JSON.stringify({ members: d.members, addAgent: d.addAgent, byState: d.byState || {} }) });
       setSaved(j.defaults); setD(JSON.parse(JSON.stringify(j.defaults)));
       setMsg('Saved — every new customer group gets these people from now.' + (j.leftOut ? ' Left out (never in groups): ' + j.leftOut.map(fmtPhone).join(', ') : ''));
     } catch (e) { setErr(e.message); }
@@ -94,6 +103,15 @@ function Defaults({ req }) {
             <input type="checkbox" checked={d.addAgent} onChange={(e) => setD((x) => ({ ...x, addAgent: e.target.checked }))} />
             Also add the customer's own sales agent (as the portal maps them)
           </label>
+          <div className="space-y-2 border-t pt-3">
+            <div className="text-sm font-medium">By state <span className="font-normal text-muted-foreground">— also added when the customer is in that state</span></div>
+            {Object.entries(d.byState || {}).map(([st, m]) => <StateRow key={st} st={st} m={m} agents={agents} addTo={addTo} dropFrom={dropFrom} />)}
+            {pick && !(d.byState || {})[pick] ? <StateRow st={pick} m={{}} agents={agents} addTo={(s, p, n) => { addTo(s, p, n); setPick(''); }} dropFrom={dropFrom} onCancel={() => setPick('')} /> : null}
+            <Select className="h-8 w-52 text-xs" value="" onChange={(e) => setPick(e.target.value)}>
+              <option value="" disabled>+ Add people for a state…</option>
+              {(d.states || []).filter((s) => !(d.byState || {})[s]).map((s) => <option key={s} value={s}>{s}</option>)}
+            </Select>
+          </div>
           {d.fromEnv && !dirty ? <div className="text-xs text-muted-foreground">Now from the server settings — saving here takes over.</div> : null}
           {err ? <div className="rounded-md bg-bad-bg px-3 py-2 text-sm text-bad">{err}</div> : null}
           {msg && !dirty ? <div className="rounded-md bg-ok-bg px-3 py-2 text-sm text-ok">{msg}</div> : null}
@@ -107,6 +125,38 @@ function Defaults({ req }) {
   );
 }
 
+function StateRow({ st, m, agents, addTo, dropFrom, onCancel }) {
+  const [phone, setPhone] = useState('');
+  const [name, setName] = useState('');
+  const go = (p, n) => { addTo(st, p, n); setPhone(''); setName(''); };
+  return (
+    <div className="rounded-md border p-2.5">
+      <div className="mb-1.5 flex items-center justify-between">
+        <b className="text-xs font-semibold">{st}</b>
+        {onCancel ? <button type="button" className="text-xs text-muted-foreground hover:underline" onClick={onCancel}>Cancel</button> : null}
+      </div>
+      <div className="mb-1.5 flex flex-wrap gap-1.5">
+        {Object.keys(m).length ? Object.entries(m).map(([p, n]) => (
+          <span key={p} className="inline-flex items-center gap-1 rounded-full border bg-ok-bg px-2.5 py-1 text-xs text-ok">
+            <b className="font-medium">{n}</b><span className="opacity-70">{fmtPhone(p)}</span>
+            <button type="button" className="ml-0.5 opacity-60 hover:opacity-100" title="Remove" onClick={() => dropFrom(st, p)}><X className="h-3 w-3" /></button>
+          </span>
+        )) : <span className="text-xs text-muted-foreground">Nobody yet — add someone below.</span>}
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Input className="h-8 w-36 text-xs" placeholder="Mobile" value={phone} onChange={(e) => setPhone(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && go(phone, name)} />
+        <Input className="h-8 w-32 text-xs" placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && go(phone, name)} />
+        <Button size="sm" variant="outline" className="h-8" onClick={() => go(phone, name)}><Plus />Add</Button>
+        {agents.length ? (
+          <Select className="h-8 w-40 text-xs" defaultValue="" onChange={(e) => { const a = agents.find((x) => x.phone === e.target.value); if (a) go(a.phone, a.name); e.target.value = ''; }}>
+            <option value="" disabled>or a sales agent…</option>
+            {agents.map((a) => <option key={a.phone} value={a.phone}>{a.name}</option>)}
+          </Select>
+        ) : null}
+      </div>
+    </div>
+  );
+}
 
 // ---------------------------------------------------------------- the groups, live
 const DAY = 86400000;

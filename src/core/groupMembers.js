@@ -9,6 +9,9 @@
 //   - Any group the group number (Whapi) is in: its members read, someone added, someone removed. Only where that
 //     number is an admin; the number itself is never removed. Whoever must never be in a group (config.neverInGroups,
 //     Prateek Sir) is never added.
+//   - BY STATE (founder, 4 Dec: "option to choose people who auto add in group according to state"): extra people
+//     for a customer in that state, on top of the members above. The state as the GSTIN, the account form or the
+//     Dealer Portal has it.
 // Saved in DATA_DIR/group-defaults.json.
 const fs = require('fs');
 const path = require('path');
@@ -38,40 +41,70 @@ function read() {
   return saved;
 }
 
-// -> { members: { phone: name }, addAgent, fromEnv }
+// The states a list can be kept for: every state and UT of a GSTIN.
+const STATES = () => [...new Set(Object.values(require('./dataEntryRequests').GST_STATES))].sort();
+const key = (s) => String(s || '').toLowerCase().replace(/&/g, 'and').replace(/\b(nct|of|state|the)\b/g, '').replace(/[^a-z]/g, '');
+// "DELHI", "NCT of Delhi", "delhi" -> "Delhi"; null when it is no state.
+function stateName(s) {
+  const k = key(s);
+  if (!k) return null;
+  return STATES().find((x) => key(x) === k) || null;
+}
+
+// -> { members: { phone: name }, addAgent, byState: { state: { phone: name } }, states: [..], fromEnv }
 function defaults() {
   const s = read();
-  if (s && s.members) return { members: s.members, addAgent: s.addAgent !== false, fromEnv: false, at: s.at || null, by: s.by || null };
+  if (s && s.members) return { members: s.members, addAgent: s.addAgent !== false, byState: s.byState || {}, states: STATES(), fromEnv: false, at: s.at || null, by: s.by || null };
   const env = String(process.env.NEW_CUSTOMER_GROUP_STAFF || '919810238966,919773900582').split(',').map(full).filter(Boolean);
-  return { members: Object.fromEntries(env.map((p) => [p, nameOf(p)])), addAgent: true, fromEnv: true };
+  return { members: Object.fromEntries(env.map((p) => [p, nameOf(p)])), addAgent: true, byState: (s && s.byState) || {}, states: STATES(), fromEnv: true };
 }
 // The staff numbers for a new group, never one barred from groups.
 function defaultPhones() {
   const ok = require('../config').notBarredFromGroups;
   return Object.keys(defaults().members).map(full).filter((p) => p && ok(p));
 }
+// The extra people for a customer in that state ([] for no state or no list).
+function statePhones(state) {
+  const n = stateName(state);
+  if (!n) return [];
+  const ok = require('../config').notBarredFromGroups;
+  return Object.keys(defaults().byState[n] || {}).map(full).filter((p) => p && ok(p));
+}
 
 // -> { ok, defaults } | { error }
 function saveDefaults(input, { by = 'dashboard' } = {}) {
-  const src = (input && input.members) || {};
-  const list = Array.isArray(src) ? src : Object.entries(src).map(([phone, name]) => ({ phone, name }));
-  const members = {};
   const barred = [];
-  for (const x of list) {
-    const p = full(x && x.phone);
-    if (!/^91[6-9]\d{9}$/.test(p)) return { error: `"${(x && x.phone) || ''}" is not a 10-digit mobile number.` };
-    if (!require('../config').notBarredFromGroups(p)) {
-      barred.push(p);
-      continue;
+  const people = (src) => {
+    const list = Array.isArray(src) ? src : Object.entries(src || {}).map(([phone, name]) => ({ phone, name }));
+    const out = {};
+    for (const x of list) {
+      const p = full(x && x.phone);
+      if (!/^91[6-9]\d{9}$/.test(p)) return { error: `"${(x && x.phone) || ''}" is not a 10-digit mobile number.` };
+      if (!require('../config').notBarredFromGroups(p)) {
+        if (!barred.includes(p)) barred.push(p);
+        continue;
+      }
+      out[p] = String((x && x.name) || '').trim().slice(0, 60) || nameOf(p);
     }
-    members[p] = String((x && x.name) || '').trim().slice(0, 60) || nameOf(p);
+    return { out };
+  };
+  const m = people((input && input.members) || {});
+  if (m.error) return { error: m.error };
+  const members = m.out;
+  const byState = {};
+  for (const [st, list] of Object.entries((input && input.byState) || {})) {
+    const n = stateName(st);
+    if (!n) return { error: `"${st}" is not a state.` };
+    const r = people(list);
+    if (r.error) return { error: `${n}: ${r.error}` };
+    if (Object.keys(r.out).length) byState[n] = { ...(byState[n] || {}), ...r.out };
   }
-  const out = { members, addAgent: input && input.addAgent !== false, at: new Date().toISOString(), by };
+  const out = { members, addAgent: input && input.addAgent !== false, byState, at: new Date().toISOString(), by };
   fs.mkdirSync(path.dirname(file()), { recursive: true });
   fs.writeFileSync(file() + '.tmp', JSON.stringify(out, null, 1));
   fs.renameSync(file() + '.tmp', file());
   saved = out;
-  store.log('group', `new-customer group members set from the ${by}: ${Object.values(members).join(', ') || 'nobody'}; customer's agent ${out.addAgent ? 'added' : 'not added'}${barred.length ? `; left out (never in groups): ${barred.join(', ')}` : ''}`);
+  store.log('group', `new-customer group members set from the ${by}: ${Object.values(members).join(', ') || 'nobody'}; customer's agent ${out.addAgent ? 'added' : 'not added'}${Object.keys(byState).length ? '; by state: ' + Object.entries(byState).map(([s, x]) => `${s} (${Object.values(x).join(', ')})`).join('; ') : ''}${barred.length ? `; left out (never in groups): ${barred.join(', ')}` : ''}`);
   return { ok: true, defaults: defaults(), ...(barred.length ? { leftOut: barred } : {}) };
 }
 
@@ -289,4 +322,4 @@ function linkedTo(id) {
   }
 }
 
-module.exports = { linkByMembers, link, linkedTo, defaults, defaultPhones, saveDefaults, list, activity, members, add, remove, _reset: () => { saved = undefined; cache = { at: 0, groups: [] }; seen = { at: 0, out: null }; } };
+module.exports = { linkByMembers, link, linkedTo, defaults, defaultPhones, statePhones, stateName, saveDefaults, list, activity, members, add, remove, _reset: () => { saved = undefined; cache = { at: 0, groups: [] }; seen = { at: 0, out: null }; } };

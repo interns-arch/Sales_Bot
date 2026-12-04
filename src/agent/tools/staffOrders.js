@@ -1526,7 +1526,8 @@ const customerGroupTool = tool(
     const existing = require('../../core/groupCustomer').groupFor(cust.buyerId) || ((store.load().customerGroups || {})[cust.buyerId] || {}).groupId;
     if (existing) return JSON.stringify({ made: false, say: `${name} ka WhatsApp group pehle se hai — dusra nahi banega.` });
     const agent = await require('../../core/customerAgent').agentFor(cust.buyerId, name).catch(() => null);
-    const members = cg.membersFor({ phone: '91' + num, createdByPhone: '91' + me, agentPhone: agent && agent.phone });
+    const state = await cg.stateFor(cust.buyerId, { gstNo: cust.gstNo });
+    const members = cg.membersFor({ phone: '91' + num, createdByPhone: '91' + me, state, agentPhone: agent && agent.phone });
     groupAsks.set(chatId, { accountId: Number(cust.buyerId), name, phone: '91' + num, branchId: cust.branchId || null, askedOn: turn, at: Date.now() });
     store.log('staff-tools', `${chatId}: customer group for ${name} (account ${cust.buyerId}, +91${num}) — shown to the admin, waiting for his ok`);
     const show = [

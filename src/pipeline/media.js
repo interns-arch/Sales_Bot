@@ -353,6 +353,14 @@ async function handleMedia(bot, m, reply, t) {
   // ("FORD PENDING LIST 1-09.xlsx") and expect an answer on it like any other
   // order. Read as a grid, not against a template — there is no agreed format.
   if (m.mediaBase64 && sheet.isSheet(m.mediaMime, m.fileName)) {
+    // OUR STAFF'S FILE IN A GROUP IS FOR THE PEOPLE THERE, as their PDF is (founder, 5 Dec; live, Orix and Everest
+    // groups, 10:09: Alam's daily "ClosingStock (40).csv", 490 lines, was read as the customer's order — two drafts
+    // of ₹1.17 lakh and dozens of searches). Only when the caption calls the bot is it read.
+    const staffFile = require('../core/staffDirectory').whoIsSync(m.from).staff || require('../core/salesOrder').isSalesPerson(m.from);
+    if (staffFile && (m.whapiGroup || m.isGroup) && !require('../core/groupCustomer').addressedToBot(m.body || '')) {
+      store.log(bot.key, `${m.chatId}: sheet "${m.fileName || 'file'}" from staff ${m.from} in a group — for the people there, not read`);
+      return true;
+    }
     const lines = sheet.parseOrderSheet(Buffer.from(m.mediaBase64, 'base64'));
     if (lines && lines.length) {
       if (await require('../core/salesOrder').analyseLines(bot, m, lines, (m.body || '').trim(), reply, t)) return true;

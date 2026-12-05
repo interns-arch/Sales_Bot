@@ -569,6 +569,31 @@ async function sendButtons(group, text, buttons, fallback) {
   }
 }
 
+// IS THIS NUMBER ON WHATSAPP? (founder, 5 Dec: the account code goes to the customer's number; a number with no
+// WhatsApp is a wrong number.) Whapi's "check phones". -> true | false | null (could not tell: carry on and send).
+async function onWhatsApp(phone) {
+  const s = settings();
+  if (!s.token) return null;
+  const digits = String(phone || '').replace(/\D/g, '');
+  try {
+    const res = await fetch(`${s.url}/contacts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + s.token },
+      body: JSON.stringify({ blocking: 'wait', force_check: false, contacts: [digits] }),
+      signal: AbortSignal.timeout(15000),
+    });
+    const data = await res.json().catch(() => ({}));
+    const row = res.ok && Array.isArray(data.contacts) ? data.contacts.find((c) => String(c.input || '').replace(/\D/g, '') === digits) || data.contacts[0] : null;
+    if (!row || !row.status) return null;
+    if (/^valid$/i.test(row.status)) return true;
+    if (/^invalid$/i.test(row.status)) return false;
+    return null;
+  } catch (e) {
+    store.log('whapi', 'number check failed: ' + String((e && e.message) || e).slice(0, 100));
+    return null;
+  }
+}
+
 async function sendDirect(phone, text) {
   const s = settings();
   const res = await fetch(`${s.url}/messages/text`, {
@@ -591,4 +616,4 @@ const alreadyPosted = (group, body) => {
   return b.length >= SAME_MIN_CHARS && Boolean(sameRecent(String(group || '').replace(/\D/g, ''), b));
 };
 
-module.exports = { deleteMessage, swipedPhoto, _docKeys: docKeys, _teamPosted: teamPosted, _notePosted: notePosted, alreadyPosted, messageMedia, personName, namesInText, quotedFor, onRefused, enabled, answers, listed, keyOk, groupOf, postToGroup, reply, fetchMedia, messagesOf, othersOf, start, ensureBaseline, createGroup, inviteLink, sendDirect, sendFile, sendButtons, groupName, replyTo, _settings: settings };
+module.exports = { deleteMessage, swipedPhoto, _docKeys: docKeys, _teamPosted: teamPosted, _notePosted: notePosted, alreadyPosted, messageMedia, personName, namesInText, quotedFor, onRefused, enabled, answers, listed, keyOk, groupOf, postToGroup, reply, fetchMedia, messagesOf, othersOf, start, ensureBaseline, createGroup, inviteLink, sendDirect, onWhatsApp, sendFile, sendButtons, groupName, replyTo, _settings: settings };

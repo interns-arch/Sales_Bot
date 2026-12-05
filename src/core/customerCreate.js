@@ -239,6 +239,15 @@ const FIELDS = [
     ],
   },
   {
+    // THE NUMBER PROVED (founder, 5 Dec): a 4-digit code goes to the number just given, from the Whapi number; the
+    // agent asks the customer and types it here. No code, no account (core/phoneOtp).
+    key: 'phoneOtp',
+    req: true,
+    type: 'otp',
+    when: (form) => form.forSomeoneElse === true,
+    ask: ['Type the 4-digit code sent to the customer.', 'Customer ko bheja 4 digit code likhiye.'],
+  },
+  {
     key: 'gstNo',
     req: true,
     type: 'gst',
@@ -743,6 +752,10 @@ const GROUP_REFUSAL = (t) =>
     'A new customer account is not opened in a group. Please open it in a one-to-one chat with this number.',
     'Group mein naya customer account nahi banta. Bot ke number par alag (1:1) chat mein account bana dijiye.',
   );
+const OWN_ONLY = [
+  'An account is opened only from its own WhatsApp number — the shop that wants one can message us from its own number.',
+  'Account sirf usi WhatsApp number se banta hai jiska account hai — jinhe account chahiye, woh apne number se humein message karein.',
+];
 function start(chatId, phone, t, opts) {
   if (inGroup(chatId)) {
     store.log('create', `${chatId}: account form refused — a group (${store.normPhone(phone) || 'someone'} asked)`);
@@ -756,6 +769,11 @@ function start(chatId, phone, t, opts) {
   // the agent's own — company SIMs saved as customer numbers is how the
   // helper's 9999492550 came to be "Fixit Auto".
   const isAgent = Boolean(config.creation.team[filler]) || require('./salesOrder').isSalesPerson(filler);
+  // A CUSTOMER OPENS AN ACCOUNT ONLY FOR THEIR OWN NUMBER (founder, 5 Dec: "Customers cann't make account for anyone").
+  if (opts && opts.forSomeoneElse && !isAgent && !isStaffNumber(filler)) {
+    store.log('create', chatId + ': a customer asked to open an account for someone else - refused');
+    return (typeof t === 'function' ? t : (en) => en)(OWN_ONLY[0], OWN_ONLY[1]);
+  }
   const forSomeoneElse = Boolean(opts && opts.forSomeoneElse) || isAgent;
   // A number on the creation team is a colleague filling this in; anyone
   // else is the customer registering themselves. Recorded because the
@@ -845,6 +863,12 @@ async function answer(chatId, m, text, t) {
 
   let said = String(text || '').trim();
   form.at = Date.now();
+
+  // THE CODE SENT TO THE CUSTOMER'S NUMBER (founder, 5 Dec).
+  if (field.key === 'phoneOtp') {
+    const byCode = await answerCode(form, m, said, t);
+    if (byCode !== undefined) return byCode;
+  }
 
   // THE CARD'S DETAILS, CONFIRMED (founder, 10 Nov).
   if (form.cardCheck && said && !(m && (m.mediaBase64 || m.location))) return answerCardCheck(form, said, t);
@@ -1221,6 +1245,9 @@ async function answer(chatId, m, text, t) {
       }
       const taken = await refuseIfTaken(form, 'phone', norm, t);
       if (taken) return taken;
+      // A CODE TO THAT NUMBER (founder, 5 Dec): a number the code cannot reach is a wrong number.
+      const sent = await require('./phoneOtp').send(form, norm);
+      if (!sent.sent && !sent.wait) return { reply: codeTrouble(sent, norm), done: false, form };
       form.answers.phone = norm;
       return advance(form, t);
     }
@@ -1705,7 +1732,7 @@ function summaryText(form, t) {
   const row = (en, hi, v) => (v ? `*${t(en, hi)}:* ${v}` : null);
   const lines = [
     row('Firm', 'Firm', a.name || '—'),
-    row('Mobile', 'Mobile', phone(a.phone)),
+    row('Mobile', 'Mobile', a.phone ? phone(a.phone) + (a.phoneVerified ? ' ✅' : '') : null),
     row('GST', 'GST', a.gstNo || t('none (account without GST)', 'nahi hai (bina GST account)')),
     row('Business type', 'Business type', cap(a.businessType)),
     row('Contact person', 'Contact person', a.contactPerson ? a.contactPerson + (a.contactPhone ? ' · ' + phone(a.contactPhone) : '') : null),
@@ -1835,10 +1862,63 @@ function takeStampedGps(form, look) {
   return g;
 }
 
+// What the agent is told when the code could not go.
+function codeTrouble(r, phone) {
+  const otp = require('./phoneOtp');
+  if (r.wrong) return otp.wrongNumber(phone);
+  if (r.tooMany) return `Is number pe ${otp.MAX_SENDS} code ja chuke hain. Customer ka sahi WhatsApp number bhejiye (10 digit).`;
+  if (r.wait) return `Code abhi bheja hai — ${r.wait} second ruk kar "dobara bhejo" likhiye.`;
+  return 'Abhi customer ko code nahi ja paaya — thodi der mein customer ka number dobara bhejiye.';
+}
+
+// The code step. undefined: not handled here (falls through to the usual reading).
+async function answerCode(form, m, said, t) {
+  const otp = require('./phoneOtp');
+  const re = (lead) => ({ reply: (lead ? lead + '\n\n' : '') + otp.ask(form), done: false, form });
+  if (!said || (m && (m.mediaBase64 || m.location))) return re();
+  if (QUIT.test(said) || (said.length <= 90 && QUIT_IN.test(said))) return undefined;
+  const backTo = () => {
+    delete form.answers.phone;
+    delete form.otp;
+    form.idx = FIELDS.findIndex((f) => f.key === 'phoneFor');
+    open.set(form.chatId, form);
+  };
+  // A NEW NUMBER at the code step: the agent is correcting it — sent like the first one.
+  const num = said.replace(/[\s-]/g, '').match(/(?<!\d)(?:\+?91)?([6-9]\d{9})(?!\d)/);
+  if (num) {
+    backTo();
+    return answer(form.chatId, m, num[1], t);
+  }
+  if (!form.otp) {
+    const r = await otp.send(form, form.answers.phone);
+    if (!r.sent) {
+      if (r.wrong || r.tooMany) backTo();
+      return { reply: codeTrouble(r, form.answers.phone), done: false, form };
+    }
+    return re();
+  }
+  const c = otp.check(form, said);
+  if (c && c.ok) {
+    const next = advance(form, t);
+    if (next.reply) next.reply = '✅ Customer ka number verify ho gaya.\n\n' + next.reply;
+    return next;
+  }
+  if (c && c.wrong) return { reply: `Ye code galat hai — ${c.left} try baaki. Customer se code dobara poochkar likhiye.`, done: false, form };
+  if ((c && (c.expired || c.locked)) || otp.RESEND.test(said)) {
+    const r = await otp.send(form, form.otp.to);
+    if (r.sent) return re(c && c.locked ? 'Code 3 baar galat — naya code bheja hai.' : c && c.expired ? 'Code ka time nikal gaya — naya code bheja hai.' : 'Naya code bheja hai.');
+    const to = form.otp.to;
+    if (r.wrong || r.tooMany) backTo();
+    return { reply: codeTrouble(r, to), done: false, form };
+  }
+  return re();
+}
+
 // A field's question — with what the GST register said, when the agent is
 // going through those details again ("same" keeps it).
 // The question as this form asks it: a sales agent is asked for a shop photo without the board (askAgent).
 function askOf(field, form, i = 1) {
+  if (field.key === 'phoneOtp') return require('./phoneOtp').ask(form);
   const own = field.askAgent && form && form.answers && form.answers.createdByPhone ? field.askAgent : field.ask;
   return own[i];
 }
@@ -1896,7 +1976,7 @@ function reviewSummary(form, t) {
     '',
     a.name ? `Firm: ${a.name}` : null,
     a.address ? `Address: ${a.address}` : null,
-    a.phone ? `Customer number: +${a.phone}` : null,
+    a.phone ? `Customer number: +${a.phone}${a.phoneVerified ? ' ✅ (code se verify)' : ''}` : null,
     form.byName ? `Agent: ${form.byName}${agentNo}` : form.forSomeoneElse ? `Bheja: +${form.phone} (kisi aur ke liye)` : 'Bheja: customer khud',
     '',
     `Problem: ${why}`,
@@ -1962,7 +2042,7 @@ function summary(form, t) {
     line('Firm', a.name),
     line('Business type', a.businessType),
     line('Contact', a.contactPerson),
-    line('Mobile', a.phone),
+    line('Mobile', a.phone ? a.phone + (a.phoneVerified ? ' ✅ (code se verify)' : '') : null),
     a.contactPhone && a.contactPhone !== a.phone ? 'Contact phone: ' + a.contactPhone : null,
     line('GSTIN', a.gstNo ? `${a.gstNo}${a.gstVerified ? ' (verified)' : ''}` : null),
     a.gstVerified === false ? (a.gstWaiver ? `GSTIN: NOT VERIFIED — waived on ${a.gstWaiver}` : 'GSTIN: NONE — account without GST') : null,
@@ -2393,6 +2473,8 @@ function existingAccountNote(req, have, approverChat = null) {
 }
 
 module.exports = {
+  OWN_ONLY,
+  isStaffNumber,
   _isOwnQuestion: (s) => isOwnQuestion(s),
   _businessTypeOf: (s) => businessTypeOf(s),
   askNewEmail,

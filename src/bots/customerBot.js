@@ -1768,6 +1768,11 @@ Order place karun?`);
       const agent = customerCreate.agentName(m.from) || (salesOrder.isSalesPerson(m.from) ? 'sales team' : null);
       const forElse = createAnswer === 'yes' || customerCreate.wantsSomeoneElse(text);
 
+      // A CUSTOMER OPENS NO ACCOUNT FOR ANYONE ELSE (founder, 5 Dec).
+      if (!agent && forElse && !customerCreate.isStaffNumber(store.normPhone(m.from))) {
+        store.log(this.key, `${m.from} asked to open an account for someone else - customers cannot`);
+        return reply(t(customerCreate.OWN_ONLY[0], customerCreate.OWN_ONLY[1]));
+      }
       if (!agent && !forElse) {
         const already = await customers.resolve(m.from).catch(() => ({ found: null }));
         // The portal being down is NOT "no account". 22 Sep, live: the
@@ -1792,11 +1797,11 @@ Order place karun?`);
           store.log(this.key, `${m.from} asked to create an account but already has one (${already.name})`);
           // Asked as a question and answered in words: "haan" or "nahi" in the
           // next few minutes is read as the answer (see createAsk above).
-          createAsk.set(m.chatId, { at: Date.now() });
+          // Not offered for someone else any more (founder, 5 Dec: customers open no account for anyone).
           return reply(
             t(
-              `You already have an account with us${already.name ? ' — ' + already.name : ''}. Is this one for someone else?`,
-              `Aapka account pehle se hai${already.name ? ' — ' + already.name : ''}. Kisi aur ke liye banana hai?`,
+              `You already have an account with us${already.name ? ' — ' + already.name : ''}. ${customerCreate.OWN_ONLY[0]}`,
+              `Aapka account pehle se hai${already.name ? ' — ' + already.name : ''}. ${customerCreate.OWN_ONLY[1]}`,
             ),
           );
         }

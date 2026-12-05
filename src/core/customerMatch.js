@@ -282,6 +282,13 @@ async function find(name, { phone } = {}) {
     const clear = a && (a.remembered || (a.score >= CLEAR_SCORE && (!b || a.score - b.score >= CLEAR_GAP)));
     const picked = a && !clear ? await modelPicks(typed, ranked.slice(0, ASK_MODEL_ROWS)) : null;
     shown = picked || (clear ? [a] : ranked.filter((x) => x.score >= OFFER_SCORE));
+    // EVERY NAME AS CLOSE AS THE BEST IS SHOWN (founder, 5 Dec: "if two or more customers have the same or similar
+    // names, the bot should display all matching customer details"; "Prince Motor" reads the same as M/S Prince Motors
+    // #352, Prince Motors #4192 and PRINCE MOTOR COMPANY #7004). The model's pick may narrow the rest, never these.
+    if (a && !clear) {
+      const twins = ranked.filter((x) => x.score >= CLEAR_SCORE && a.score - x.score < CLEAR_GAP);
+      shown = [...twins, ...shown.filter((x) => !twins.includes(x))];
+    }
   }
   shown = shown.slice(0, SHOW);
   // Their own customers first.

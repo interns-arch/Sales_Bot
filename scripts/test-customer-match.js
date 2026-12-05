@@ -97,7 +97,8 @@ const topId = (q, o) => (match.rank(q, o)[0] || { row: {} }).row.id;
   ai._model = ai.model;
   const open = await match.find('khlasa motor');
   check('close names side by side go to the model', asked === 1);
-  check('...its pick is offered, and an id we did not give it is dropped', open.top.length === 1 && open.top[0].id === 12, JSON.stringify(open.top.map((r) => r.id)));
+  // Since 5 Dec every name as close as the best is shown too (founder: "show all customers matching ... similar names").
+  check('...its pick is offered, an id we did not give it is dropped, and the twin name stays', open.top.map((r) => r.id).sort().join() === '11,12', JSON.stringify(open.top.map((r) => r.id)));
   asked = 0;
   await match.find('M/S MAX AUTOMOBILE');
   check('an exact name needs no model', asked === 0);

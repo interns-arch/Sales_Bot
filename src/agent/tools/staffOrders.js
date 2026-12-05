@@ -49,16 +49,38 @@ const maskPhone = (p) => {
   const d = String(p || '').replace(/\D/g, '').slice(-10);
   return d.length === 10 ? d.slice(0, 2) + 'xxxxxx' + d.slice(-2) : null;
 };
+// The full address of an account row, as one line: street, city, state, PIN (the PIN once).
+function fullAddress(r) {
+  const raw = r.raw || {};
+  const street = String(r.addr || r.address || raw.address || raw.addr || '').replace(/\s+/g, ' ').replace(/[,\s]+$/, '').trim();
+  const pin = String(r.pin || r.pincode || raw.pincode || raw.pin || '').replace(/\D/g, '');
+  const bits = [street];
+  for (const p of [r.city || r.city_name || raw.city, r.state || r.state_name || raw.state]) if (p && !street.toLowerCase().includes(String(p).toLowerCase())) bits.push(String(p).trim());
+  let out = bits.filter(Boolean).join(', ');
+  if (pin.length === 6 && !out.includes(pin)) out += (out ? ' – ' : '') + pin;
+  return out;
+}
+const isGroupChat = (chatId) => /@whapi|@sensibot|@g\.us/.test(String(chatId || ''));
+
 function confirmText(rows, chatId, from, fullPhones) {
   const say = t(chatId);
+  // IN A PRIVATE CHAT: THE REGISTERED PHONE AND THE FULL ADDRESS OF EACH (founder, 5 Dec: "display the registered phone
+  // number and complete address for each customer … to avoid customer confusion"). In a group, where customers read,
+  // only the name and the place, as before.
+  const group = isGroupChat(chatId);
   const line = (r) => {
     const phone = r.phone || r.mobile;
+    if (!group) {
+      const p = String(phone || '').replace(/\D/g, '').slice(-10);
+      const addr = fullAddress(r);
+      return [`*${r.name}*`, `   ${say('Phone', 'Phone No.')}: ${p.length === 10 ? p : say('not on record', 'record mein nahi')}`, `   ${say('Address', 'Address')}: ${addr || say('not on record', 'record mein nahi')}`].join('\n');
+    }
     const shown = fullPhones || customerMatch.isOwn(r, from) ? phone : maskPhone(phone);
     const place = r.city || r.city_name || r.state_name || r.state;
     return [`*${r.name}*`, place, shown].filter(Boolean).join(', ');
   };
   if (rows.length === 1) return say(`Is this the customer?\n${line(rows[0])}\n\n(yes / no)`, `Kya ye customer hai?\n${line(rows[0])}\n\n(haan / nahi)`);
-  const list = rows.map((r, i) => `${i + 1}. ${line(r)}`).join('\n');
+  const list = rows.map((r, i) => `${i + 1}. ${line(r)}`).join(group ? '\n' : '\n\n');
   return say(
     `Which one is it?\n${list}\n\nSend the number. If it is none of these, send the customer's phone number or area, or say "new account".`,
     `Inme se kaun sa hai?\n${list}\n\nNumber bhejiye. Inme nahi hai to customer ka phone number ya area bhejiye, ya "naya account" boliye.`,

@@ -30,7 +30,8 @@ const cm = require('../src/core/customerMatch');
   ai._model = async () => { asked++; return { ids: [8032, 8774] }; };
   let r = null, err = null;
   try { r = await cm.find('Tirupati motor', { phone: '919122781913' }); } catch (e) { err = e.message; }
-  check('"Tirupati motor": no error, the model is asked, both accounts offered', !err && asked === 1 && r.top.map((x) => x.id).join() === '8032,8774', err || r);
+  // Since 5 Dec every name as close as the best is shown (founder: "show all customers matching ... similar names").
+  check('"Tirupati motor": no error, the model is asked, both accounts offered first', !err && asked === 1 && r.top.slice(0, 2).map((x) => x.id).sort().join() === '8032,8774', err || r);
 
   ai._model = async () => { throw new Error('model down'); };
   err = null;

@@ -433,7 +433,7 @@ function build(withOrderTools = false) {
     tools: [desk, askPrateek, require('./tools/orders').sendPaymentQr, require('./tools/workflows').lookupVehicle, require('./tools/parts').findPart, require('./tools/parts').findParts, ...(key ? [...require('./tools/staffOrders').TOOLS, require('./tools/enquiry').enquiryOrderStaff, ...require('./tools/staffApprovals').TOOLS] : []), ...require('./tools/learning').LEARN_TOOLS, ...require('./tools/learning').TEACHER_TOOLS, ...require('./tools/creditException').TOOLS, ...require('./tools/beat').TOOLS, ...require('./tools/stockList').TOOLS, ...require('./tools/agentMapping').TOOLS],
     systemPrompt: STAFF_SYSTEM + '\n\n' + require('../core/orderReading').RULES + '\n' + (key ? ORDER_TOOLS_PROMPT : '') + require('./tools/learning').LEARNING_PROMPT,
     checkpointer: builtWith,
-    middleware: [toolCallLimitMiddleware({ runLimit: STAFF_TOOL_CALLS }), memory.contextMiddleware({ createMiddleware, z })],
+    middleware: [toolCallLimitMiddleware({ runLimit: STAFF_TOOL_CALLS }), memory.contextMiddleware({ createMiddleware, z }), require('./modelTimeout').middleware({ createMiddleware }, 'staff-agent')],
   });
   agents.set(key, agent);
   return agent;

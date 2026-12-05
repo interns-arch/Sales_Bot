@@ -174,6 +174,8 @@ function build() {
       // The checkpoint keeps every message; this only shapes what is SENT, so
       // a question paused this morning still resumes with its history.
       memory.contextMiddleware({ createMiddleware, z }),
+      // One silent model call is asked again, never left to eat the turn (agent/modelTimeout).
+      require('./modelTimeout').middleware({ createMiddleware }, 'agent'),
     ],
   });
   return agent;

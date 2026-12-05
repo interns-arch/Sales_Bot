@@ -1,0 +1,29 @@
+// The team's Order Reading Rules (founder, 5 Dec) reach the photo reader and both assistants; their spellings are in
+// the word table the catalogue search uses (Ronak's Gautam Moters photo: 8 handwritten lines, none found).
+process.env.DATA_DIR = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'orr-'));
+const fs = require('fs');
+const w = require('../src/core/partWords');
+const { RULES } = require('../src/core/orderReading');
+let fails = 0;
+const check = (name, ok, got) => { console.log((ok ? 'ok   ' : 'FAIL ') + name + (ok ? '' : ' -> ' + JSON.stringify(got))); if (!ok) fails++; };
+const cases = {
+  'Wagnor 69R staring Asb': 'wagon r 69r steering assembly',
+  'Wagnor K siriz chimta': 'wagon r k series suspension arm',
+  'Wagnor K siriz monting': 'wagon r k series mounting',
+  'cluch set 72R': 'clutch set 72r',
+  'Brizza dispad': 'brezza pad',
+  'Eritqa disped': 'ertiga pad',
+  'Dzeir mirror': 'dzire mirror',
+};
+for (const [a, b] of Object.entries(cases)) check(`"${a}" -> "${b}"`, w.inCatalogueWords(a) === b, w.inCatalogueWords(a));
+check('69R is read as model code M69R', w.modelCodeIn('Wagnor 69R staring Asb') === 'M69R', w.modelCodeIn('Wagnor 69R staring Asb'));
+check('old words unchanged: dikki ka shocker', w.inCatalogueWords('dikki ka shocker') === 'back door ka absorber', w.inCatalogueWords('dikki ka shocker'));
+for (const k of ['69R = M69R', 'chimta = suspension arm', 'NOT a part number', 'clutch plate + pressure plate', 'ARVM001595', 'NEVER change the model code']) check('rules say: ' + k, RULES.includes(k));
+const src = (p) => fs.readFileSync(require.resolve(p), 'utf8');
+check('photo reader gets the rules', /orderReading'\)\.RULES/.test(src('../src/core/ai')));
+check('staff assistant gets the rules', /orderReading'\)\.RULES/.test(src('../src/agent/staff')));
+check("customers' agent gets the rules", /orderReading'\)\.RULES/.test(src('../src/agent/index')));
+const ai = require('../src/core/ai');
+check('ai.js still loads', typeof ai.parseOrderImage === 'function');
+console.log(fails ? `${fails} FAILED` : 'all passed');
+process.exit(fails ? 1 : 0);

@@ -160,7 +160,7 @@ function build() {
       callbacks: [require('../core/llmUsage').langchainCallback('customer agent', config.agent.model)],
     }),
     tools: TOOLS,
-    systemPrompt: SYSTEM + require('./tools/learning').LEARNING_PROMPT + '\n\n' + toolIndex(TOOLS),
+    systemPrompt: SYSTEM + '\n\n' + require('../core/orderReading').RULES + '\n' + require('./tools/learning').LEARNING_PROMPT + '\n\n' + toolIndex(TOOLS),
     // The conversation, keyed on chat id. Durable, because a paused question
     // has to survive a deploy — see memory.js.
     checkpointer: builtWith,

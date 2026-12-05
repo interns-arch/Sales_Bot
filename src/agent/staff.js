@@ -431,7 +431,7 @@ function build(withOrderTools = false) {
     // Finding a part by its description, the car first (founder, 6 Oct) —
     // the same search the customers' agent uses.
     tools: [desk, askPrateek, require('./tools/orders').sendPaymentQr, require('./tools/workflows').lookupVehicle, require('./tools/parts').findPart, require('./tools/parts').findParts, ...(key ? [...require('./tools/staffOrders').TOOLS, require('./tools/enquiry').enquiryOrderStaff, ...require('./tools/staffApprovals').TOOLS] : []), ...require('./tools/learning').LEARN_TOOLS, ...require('./tools/learning').TEACHER_TOOLS, ...require('./tools/creditException').TOOLS, ...require('./tools/beat').TOOLS, ...require('./tools/stockList').TOOLS, ...require('./tools/agentMapping').TOOLS],
-    systemPrompt: STAFF_SYSTEM + (key ? ORDER_TOOLS_PROMPT : '') + require('./tools/learning').LEARNING_PROMPT,
+    systemPrompt: STAFF_SYSTEM + '\n\n' + require('../core/orderReading').RULES + '\n' + (key ? ORDER_TOOLS_PROMPT : '') + require('./tools/learning').LEARNING_PROMPT,
     checkpointer: builtWith,
     middleware: [toolCallLimitMiddleware({ runLimit: STAFF_TOOL_CALLS }), memory.contextMiddleware({ createMiddleware, z })],
   });

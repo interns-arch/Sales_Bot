@@ -831,7 +831,8 @@ const VISION_PROMPT =
   '"mounting", "siriz" -> "series"). Keep the car, model codes such as 69R or 74L, and any MRP exactly as ' +
   'written; never add a part, car or number that is not on the photo. Leave "means" out for a line with a part number. ' +
   'Reply ONLY with JSON: {"doc":str,"plate":str,"lines":[{"item":str,"qty":int,"means":str}]}. ' +
-  'If there is no part number and no part name in the photo, use an empty lines array.';
+  'If there is no part number and no part name in the photo, use an empty lines array.\n\n' +
+  require('./orderReading').RULES;
 
 // "33400M" or "33400 M COIL ASSY IGNITION": the printed half of a Maruti number.
 function visionFragment(lines) {

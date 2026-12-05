@@ -62,7 +62,7 @@ const row = (partNo) => ({ partNo, name: 'Shocker| Rear | WagonR', brand: 'MARUT
   // 2-3. Not in stock, another vendor code is.
   set({ '41800M67L02': 0, '41800M67L01': 2, '41800M67L32': 0 });
   s = await ask(['41800M67L02'], [3]);
-  check('2-3. not in stock: both shown, with the real count', /\*41800M67L02\* – Not Available/.test(s) && /\*41800M67L01\* – 2 PCS Available/.test(s), s);
+  check('2-3. not in stock: both shown, with the real count', /\*41800M67L02\*.*Not Available/.test(s) && /\*41800M67L01\* – 2 PCS Available/.test(s), s);
   check('...an alternative not in stock is not shown', !/41800M67L32/.test(s), s);
   check('...and it says so', /doosre vendor code|another vendor code/.test(s), s);
 
@@ -70,18 +70,18 @@ const row = (partNo) => ({ partNo, name: 'Shocker| Rear | WagonR', brand: 'MARUT
   set({ '41800M67L01': 4 });
   hunted.length = 0;
   s = await ask(['41800M67L02']);
-  check('not on the portal: still named, not available, with the family in stock', /\*41800M67L02\* – Not Available/.test(s) && /\*41800M67L01\* – 4 PCS Available/.test(s), s);
+  check('not on the portal: still named, not available, with the family in stock', /\*41800M67L02\*.*Not Available/.test(s) && /\*41800M67L01\* – 4 PCS Available/.test(s), s);
   check('...and not searched on the web as well', !hunted.length, hunted);
 
   // 4. More asked than there is.
   set({ '41800M67L02': 2, '41800M67L01': 9 });
   s = await ask(['41800M67L02'], [5]);
-  check('4. more asked than there is: only what there is', /2 pcs available/.test(s) && !/of 5|Partially|chahiye: 5|Qty 5/.test(s) && /Qty 2 = /.test(s) && !/41800M67L01/.test(s), s);
+  check('4. more asked than there is: only what there is', /2 pcs available/.test(s) && !/chahiye: 5|Qty 5/.test(s) && (!/Partially/.test(s) || /Requested: 5 Pcs · Available: 2 Pcs \(Partially Available\) · Remaining: 3 Pcs/.test(s)) && /Qty 2 = /.test(s) && !/41800M67L01/.test(s), s);
 
   // 5. Nothing anywhere.
   set({ '41800M67L02': 0, '41800M67L01': 0 });
   s = await ask(['41800M67L02'], [3]);
-  check('5. neither: the number they asked for, not available', /\*41800M67L02\* – Not Available/.test(s) && !/41800M67L01/.test(s) && !/vendor code/.test(s), s);
+  check('5. neither: the number they asked for, not available', /\*41800M67L02\*.*Not Available/.test(s) && !/41800M67L01/.test(s) && !/vendor code/.test(s), s);
 
   // Another maker's numbers are not a family.
   check('the family stays what comes before the last digits', fam.stemOf('41800M67L02') === '41800M67L' && fam.stemOf('77220M82P005PK') === null);

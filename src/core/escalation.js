@@ -248,6 +248,8 @@ const TEMPLATE_NAME = (process.env.ESCALATION_TEMPLATE || 'order_update').trim()
 // 'Helper' for staff; an invoice number or the customer's name for customers.
 async function ensureWindow(sender, helperPhone, headsUp = 'New customer question incoming — details follow', label = 'Helper') {
   if (!sender.sendTemplate) return; // not Cloud API
+  // No templates (founder, 30 Nov): nothing opens the chat; what follows waits for their next message (core/heldMessages).
+  if (!/^on$/i.test(String(process.env.WA_TEMPLATES || '').trim())) return;
   const norm = store.normPhone(helperPhone);
   const last = helperLastInbound.get(norm) || 0;
   if (Date.now() - last < WINDOW_MS) return; // window still open
@@ -1787,6 +1789,11 @@ async function handleReply(m) {
     const said = String(m.body || '');
     if (!m.contextId && !/^\s*#\d+/.test(said) && /\bgroup\b|\bgrp\b|ग्रुप/i.test(said) && /\b(bana|bna|banao|bnao|banana|bnana|create|kar\s*do|kardo|krdo|karo|kro|chahiye|make)\b/i.test(said)) return false;
   }
+
+  // A CUSTOMER'S AGENT CHANGE, or his OK / NO to its preview (MAP-…), is a request, never an answer (founder, 30 Nov).
+  if (require('./agentMapAsk').asked(m)) return false;
+  // A BRAND'S STOCK LIST ASKED FOR is a request to the bot (send_stock_list), never an answer (founder, 28 Nov).
+  if (require('./stockLists').askedForList(m)) return false;
 
   // HIS ANSWER TO A GROUP OF QUESTIONS (askGroup): each one through the
   // usual path, as if he had written "#<id> <answer>".

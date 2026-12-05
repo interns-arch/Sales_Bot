@@ -27,7 +27,7 @@ portal.podFor = async () => { pods++; return { found: true, buffer: Buffer.from(
 portal.accountIdForDealer = async () => 7001;
 let reads = 0;
 let answer = { marked: true, wholeBill: false, lines: [{ sr: 1, partNo: '1703AW500011N', name: 'TAIL LAMP KUV100 RH REAR', qty: 1, written: 'Return' }], invoiceNo: 'CT-DL-26-27/4681', customer: 'Noida Body Parts' };
-ai.geminiJson = async (sys, user) => { reads++; check('the bill goes to the reader as a PDF', user[1] && user[1].source && user[1].source.media_type === 'application/pdf'); return answer; };
+ai.geminiJson = async (sys, user) => { reads++; check('the bill goes to the reader as a PDF', user[1] && user[1].source && user[1].source.media_type === 'application/pdf'); if (/A first reading said/.test(user[0].text)) return { wholeBill: !!answer.wholeBill, lines: (answer.lines || []).map((l, i) => ({ n: i + 1, returned: true, seen: l.written })) }; return answer; };
 parts.brandsOf = async () => new Map([['1703AW500011N', 'MAHINDRA']]);
 agentMod.agentFor = async () => ({ phone: '919810000001', name: 'Mukesh' });
 escalation.windowOpen = (p) => String(p).endsWith('0000003');

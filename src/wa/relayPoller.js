@@ -373,6 +373,14 @@ function start(bots) {
                 whapiRun(w, { ...m, from: store.normPhone(sender || w.group), isGroup: true, sensibotGroup: undefined, collectionGroup: true, tapped: Boolean(w.tapped) }, evtDone);
                 continue;
               }
+              // A short text swiped onto a photo: that photo with those words (core/swipedPhoto).
+              if (w.quotedId && !w.kind) {
+                require('../core/swipedPhoto')
+                  .attach(w, m)
+                  .catch(() => false)
+                  .then(() => whapiBurst(w, m, evtDone));
+                continue;
+              }
               whapiBurst(w, m, evtDone);
             }
           }

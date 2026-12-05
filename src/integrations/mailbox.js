@@ -150,4 +150,4 @@ async function clickDone(url) {
   }
 }
 
-module.exports = { enabled, fetchRequests, isDone, markDone, bodyOf, accessToken, doneLink, clickDone };
+module.exports = { api, header, enabled, fetchRequests, isDone, markDone, bodyOf, accessToken, doneLink, clickDone };

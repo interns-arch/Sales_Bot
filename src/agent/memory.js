@@ -366,6 +366,25 @@ function contextMiddleware({ createMiddleware, z }) {
             adv.pretty(eta.etaDate) +
             '. A yes to it (haan, ok, yes, book kar do, theek hai) — call eta_offer with action "accept". A no — action "decline". A question about it (when, what ETA means) — action "show", then answer. Never accept without a clear yes.'
           : '',
+        (() => {
+          // ONE STOCK ENQUIRY, PART BY PART (core/enquirySession, founder 4 Dec): a yes orders its available pieces.
+          const es = chatId ? require('../core/enquirySession').openFor(chatId) : null;
+          const open = es ? es.lines.filter((l) => l.state === 'open').sort((a, b) => a.n - b.n) : [];
+          return open.length
+            ? 'STOCK ENQUIRY OPEN: the parts asked in this chat so far, each already answered by itself — ' +
+                open.map((l) => l.n + '. ' + l.partNo + (l.status === 'notfound' ? ' (not found)' : ' (' + l.available + ' of ' + l.asked + ' pcs available)')).join(', ') +
+                '. Never repeat these in a reply and never ask yourself whether to order them: a summary with that question goes by itself once they are quiet. A yes to ordering them (haan, ok, yes, punch kar do, jo available hai bhej do) — now or after the summary — call enquiry_order "accept" (it makes the cart these parts and sends the Draft SO). A no — "decline". A new part is a new enquiry line: check_stock_and_price as usual.'
+            : '';
+        })(),
+        (() => {
+          // BACK IN STOCK, ASKED (core/restockWatch, founder 4 Dec): "haan" after it punches the available pieces.
+          const ro = chatId ? require('../core/restockWatch').offerFor(chatId) : null;
+          return ro
+            ? 'BACK IN STOCK QUESTION OPEN: we told them parts they had enquired about have come — ' +
+                ro.parts.map((p) => p.partNo + ' (' + p.qty + ' of ' + p.asked + ' pcs available)').join(', ') +
+                ' — and asked whether to punch an order for the available pieces. A yes to it (haan, ok, yes, punch kar do, bhej do) — call restock_offer "accept" (it fills the cart and sends the Draft SO). A no — "decline". A question about it — "show". A photo, a quantity or another part is a NEW request, not a yes.'
+            : '';
+        })(),
         form
           ? 'ACCOUNT FORM OPEN: this customer is part-way through opening an account' +
             (form.forSomeoneElse ? ' for someone else' : '') +

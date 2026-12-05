@@ -48,6 +48,10 @@ const NOT_A_REPORT_RE = /\b(discount|disc|rate\s*kya|kitna|kitne|batao|bataiye|l
 function looksLikeReport(text) {
   const s = String(text || '');
   if (!MRP_RE.test(s)) return false;
+  // A LIST IS NOT ONE MRP REPORT (founder, 5 Dec; live, Motorrific group: Vimit's 10 lines of damaged / short / extra
+  // parts against bills, one of them "MRP Mismatch / Label Issue", went to the MRP team as MRP-0008 for "part
+  // CT-DL-26-27"). Three lines or more: the agent reads it as a whole and a person takes it, as such lists were.
+  if (s.split(/\r?\n/).filter((l) => l.trim()).length >= 3) return false;
   if (STRONG_RE.test(s)) return true;
   return WEAK_RE.test(s) && !s.includes('?') && !NOT_A_REPORT_RE.test(s);
 }

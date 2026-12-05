@@ -39,6 +39,9 @@ const STATUS_HELP =
 // Is the Dealer Portal down right now? The queue's own health check (core/portalQueue), read fresh.
 async function portalDownNow() {
   try {
+    // Stock checks paused (the portal failed just now): the parts cannot be checked — as down, so they are kept and
+    // answered by themselves when the checks go again (5 Dec, live, Chawala Motors).
+    if (require('../../integrations/dealerPortal').brakeOn()) return true;
     const pq = require('../../core/portalQueue');
     const h = pq._health;
     if (h && h.checkedAt && Date.now() - h.checkedAt < 60 * 1000) return !h.up;
@@ -244,7 +247,11 @@ const checkStockAndPrice = tool(
     const hasAccount = Boolean(ctx.customer && ctx.customer.buyerId);
     // Found in place of the number they wrote: said, and asked, before any cart (core/partOptions).
     const insteadOf = require('../../core/partOptions').takeInstead(ctx.chatId, shown.map((l) => l.partNo || l.item));
-    const allKnown = hasAccount && !family.found && !insteadOf.length && shown.length > 0 && shown.every((l) => l.qtyKnown);
+    // ONE ENQUIRY, PART BY PART (founder, 4 Dec; core/enquirySession): each part answered by itself, nothing put in
+    // the cart and nothing asked yet — the summary with the order question goes once the chat is quiet.
+    const enquiry = require('../../core/enquirySession');
+    const flow = enquiry.on() && shown.length > 0 && !family.found && !insteadOf.length && !require('../../core/groupCustomer').isStaffNumber(ctx.phone);
+    const allKnown = !flow && hasAccount && !family.found && !insteadOf.length && shown.length > 0 && shown.every((l) => l.qtyKnown);
     // WHAT IS IN STOCK GOES IN THE CART AS THEY SEND IT (founder, 3 Nov: "bot take all the
     // avilable part by adding in cart and showing customer your current available part cart,
     // as he giving one by one part and always saying order punch kardu"). Their "haan" makes
@@ -263,7 +270,7 @@ const checkStockAndPrice = tool(
     // part numbers in this", was answered "not available" for the 12 numbers they had typed).
     const theirWords = [c.message && c.message.body, ...require('../../core/conversation').turns(ctx.chatId).filter((x) => x.role === 'customer').slice(-6).map((x) => x.text)].join(' ').toUpperCase().replace(/[^A-Z0-9]/g, '');
     const typedIt = (l) => theirWords.includes(String(l.partNo || l.item || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
-    const noneThere = shown.length > 0 && !stocked.length && !before.some(offered.inStock) && shown.filter(typedIt).length < 2 && !require('../../core/groupCustomer').isStaffNumber(ctx.phone);
+    const noneThere = !flow && shown.length > 0 && !stocked.length && !before.some(offered.inStock) && shown.filter(typedIt).length < 2 && !require('../../core/groupCustomer').isStaffNumber(ctx.phone);
     if (noneThere) {
       const asks = shown.length === 1 && short.length === 1 && inq.openInline({ chatId: ctx.chatId, customer: ctx.customer, lines: shown, bot: c.bot, asker: inGroup ? store.normPhone(c.message.from) : null });
       // The days it can take — from our other branch when one holds it (agent/tools/partFacts etaFor), else the usual wait.
@@ -289,6 +296,30 @@ const checkStockAndPrice = tool(
       const others = shown.filter((l) => !inBlock.has(familyKey(l.partNo || l.item)));
       showText = [others.length ? partCard.render(others, t, { unpriced: '—' }) : null, require('../../core/partFamily').insteadText(family.instead, t)].filter(Boolean).join('\n\n');
       extra = { askWhich: true, whichNote: 'The question is already in "show": send "show" as the whole reply. Their pick: check_stock_and_price on that number alone, then go on as usual. Never put more than one of these numbers in the cart.' };
+    } else if (flow) {
+      // Not found as they wrote it, and nothing better found: kept for the "Part Not Found" summary.
+      const notFound = lines
+        .map((l, i) => (l && l.source === 'unidentified' && !haveInstead.has(familyKey(wanted[i])) && !stillSearching.has(i) && !['found', 'options', 'not_carried'].includes((searched.get(i) || {}).status) ? { item: wanted[i], qty: qtyAt(i) } : null))
+        .filter(Boolean);
+      const rows = enquiry.record({ chatId: ctx.chatId, customer: hasAccount ? ctx.customer : null, lines: shown, notFound });
+      const serial = (l) => (rows.find((r) => familyKey(r.partNo) === familyKey(l.partNo || l.item)) || {}).n;
+      const nameOf = (l) => String(l.partName || l.name || '').split('|')[0].trim().slice(0, 40);
+      const cards = shown.map((l) => {
+        const n = serial(l);
+        if (none(l)) return `${n ? n + '. ' : ''}*${l.partNo || l.item}*${nameOf(l) ? ' — ' + nameOf(l) : ''}${l.qtyKnown ? ' × ' + l.qty : ''} – ❌ Not Available`;
+        return partCard.block(l, t, { unpriced: '—', n, split: true });
+      });
+      showText = cards.join('\n\n');
+      // 10+ PARTS AT ONCE: the PDF and its short message now, by code (core/enquirySession, founder 4 Dec).
+      const asPdf = rows.length >= enquiry.PDF_FROM() && c.bot && (await enquiry.sendNow(c.bot, ctx.chatId, hasAccount ? ctx.customer : null));
+      if (asPdf) showText = t('The full list is in the PDF above.', 'Poori list upar PDF mein hai ji.');
+      extra = {
+        enquiry: true,
+        ...(asPdf ? { sentAsPdf: true, pdfNote: 'The parts went as a PDF with a short message and the order question, already in the chat. Send "show" alone; ask nothing more.' } : {}),
+        ...(shown.some((l) => !l.qtyKnown) ? { askQuantity: true, quantityNote: 'After "show", ask in one short line how many pieces they need; with their number, check_stock_and_price again with quantities.' } : {}),
+        enquiryNote:
+          'Send "show" as the whole reply (plus the quantity question if askQuantity). Do NOT ask whether to place the order, do NOT add anything to the cart and do NOT repeat parts answered earlier: a summary of the whole enquiry, with the order question, goes by itself once they are quiet for a few minutes. Their yes / haan / punch kar do — now or after that summary — is enquiry_order "accept"; a no is "decline".',
+      };
     } else if (added.doubts.length) {
       extra = {
         needsAnswer: true,

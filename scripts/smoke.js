@@ -9666,12 +9666,15 @@ async function main() {
     const CH = 'sim-919811001021';
     inq.record({ item: '12623M68PA0', partNo: '12623M68PA0', qty: 20, customer: '919811001021', chatId: CH, outcome: 'partial', available: 8 });
     inq.record({ item: 'NOSTOCK1', partNo: 'NOSTOCK1', qty: 2, customer: '919811001021', chatId: CH, outcome: 'na', available: 0 });
+    // 4 Dec: a part whose stock was never read ('unknown') is never "it has come".
+    inq.record({ item: 'UNREAD1', partNo: 'UNREAD1', qty: 20, customer: '919811001021', chatId: CH, outcome: 'unknown', available: 0 });
     const sent102 = [];
     const bot102 = { transport: { sendToChat: async (to, text) => { sent102.push({ to, text }); return 'wamid.r102'; } } };
-    const stub = async (lines) => lines.map((l) => (l.item === '12623M68PA0' ? { source: 'portal', available: 30 } : { source: 'unavailable', available: 0 }));
+    const stub = async (lines) => lines.map((l) => (l.item === '12623M68PA0' || l.item === 'UNREAD1' ? { source: 'portal', available: 30 } : { source: 'unavailable', available: 0 }));
     const r1 = await rw.run(bot102, { resolve: stub });
     const msg = (sent102[0] || {}).text || '';
-    check('a part that has come in since is told to the chat that asked, with their quantity', sent102.length === 1 && sent102[0].to === CH && /12623M68PA0/.test(msg) && /20/.test(msg) && /Bill kar doon|bill it/i.test(msg), JSON.stringify(sent102));
+    check('a part that has come in since is told to the chat that asked: date, asked / available, "order punch kar dein?"', sent102.length === 1 && sent102[0].to === CH && /12623M68PA0/.test(msg) && /available ho gaya hai|available now/.test(msg) && /Requested Qty: 20 Pcs/.test(msg) && /Available Qty: 20 Pcs|Available now: 20 Pcs/.test(msg) && /order punch kar dein|punch an order/i.test(msg), JSON.stringify(sent102));
+    check('...a part whose stock was never read is not pitched', !sent102.some((x) => /UNREAD1/.test(x.text)), msg);
     check('...a part still not in stock is not', !sent102.some((x) => /NOSTOCK1/.test(x.text)));
     check('...and the customer is not told how many we hold beyond what they asked', !/\b30\b/.test(msg), msg);
     await rw.run(bot102, { resolve: stub });
@@ -13296,13 +13299,13 @@ async function main() {
     sent.length = 0;
     await rw.run(bot, { resolve: async (l) => stock(l) });
     const l182 = (sent.find((x) => x.to === chat182) || {}).text || '';
-    check('several parts: each line has its name, and its customer when known', /RS182B\*? — Tensioner.*Kalra Motors/.test(l182) && /RS182C\*? — Tensioner/.test(l182), l182);
+    check('several parts: each has its number and name, and its customer when known', /Part No\.: RS182B\nPart Name: Tensioner[^\n]*\nCustomer: Kalra Motors/.test(l182) && /Part No\.: RS182C\nPart Name: Tensioner/.test(l182), l182);
     const cust182 = '919811000182';
     inq.record({ item: 'RS182D', partNo: 'RS182D', qty: 1, customer: cust182, chatId: 'sim-' + cust182, outcome: 'na', available: 0, forCustomer: 'Other Firm' });
     sent.length = 0;
     await rw.run(bot, { resolve: async (l) => stock(l) });
     const c182 = (sent.find((x) => x.to === 'sim-' + cust182) || {}).text || '';
-    check("a customer's own message is as before: no customer's name", /RS182D/.test(c182) && !/Other Firm/.test(c182), c182);
+    check("a customer's own message: the part's number and name, and no customer's name", /Part Name: Tensioner \| Baleno/.test(c182) && /Part No\.: RS182D/.test(c182) && !/Other Firm/.test(c182), c182);
     const so182 = require('../src/core/salesOrder');
     const was182 = so182.activeCustomer;
     so182.activeCustomer = () => ({ name: 'Picked Firm' });

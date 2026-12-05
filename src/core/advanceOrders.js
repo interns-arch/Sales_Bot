@@ -125,6 +125,7 @@ async function offer(bot, { order, res, soNumber, to, customerName, agentChat = 
     // The mobile it came from, so the booking is punched on that agent's own
     // portal login too (dealerPortal.punchIdentity).
     punchedBy: order.punchedBy || null,
+    startedBy: order.startedBy || null,
     customerName: customerName || (order.portalCustomer && order.portalCustomer.name) || null,
     lines: eta,
     etaDate,
@@ -179,7 +180,7 @@ async function accept(bot, chatId) {
   const o = pending(chatId);
   if (!o) return null;
   const portal = require('../integrations/dealerPortal');
-  const res = await portal.advanceOrder({ id: o.orderId, ctx: o.ctx, lines: o.lines, etaDate: o.etaDate, actorUserId: o.actorUserId, punchedBy: o.punchedBy || null });
+  const res = await portal.advanceOrder({ id: o.orderId, ctx: o.ctx, lines: o.lines, etaDate: o.etaDate, actorUserId: o.actorUserId, punchedBy: o.punchedBy || null, startedBy: o.startedBy || null });
   offers.delete(chatId);
   const approvalLog = require('./approvalLog');
   approvalLog.record({ kind: 'advance', id: o.orderId, event: 'booked', by: o.customerName || chatId, customer: o.customerName || null, detail: `advance order ${res.soNumber}, ETA ${o.etaDate}, ${o.lines.length} part(s)` });
@@ -215,19 +216,43 @@ function soLabel(so) {
   const name = so ? require('../integrations/dealerPortal').soNameOf(so) : null;
   return name && String(name) !== String(so) ? `${so} · SO ${name}` : String(so || '');
 }
-const bookedText = (o, so, t) =>
-  t(
+const bookedText = (o, so, t) => {
+  // SPLIT BY THE PORTAL INTO TWO ORDERS: each with its own parts and SO (live, 1 Dec, order 4771 + 4772).
+  const split = so ? require('../integrations/dealerPortal').splitOf(so) : null;
+  if (split) {
+    const each = split.map((s) => `*Order ${soLabel(s.orderNo)}*\n${s.parts.map((p) => `• ${p.partNo} × ${p.qty}`).join('\n')}`).join('\n\n');
+    return t(
+      `✅ Booked in advance — the portal made ${split.length} orders:\n\n${each}\n\nExpected by *${pretty(o.etaDate)}*. We will send them as soon as they arrive. Thank you!`,
+      `✅ Advance mein book ho gaya — portal ne ${split.length} order banaye:\n\n${each}\n\n*${pretty(o.etaDate)}* tak aane ki ummeed hai. Aate hi aapko bhej denge. Shukriya!`,
+    );
+  }
+  return t(
     `✅ Booked in advance — order no. ${soLabel(so)}.\n${o.lines.map((l) => `• ${l.partNo} × ${l.qty}`).join('\n')}\n\nExpected by *${pretty(o.etaDate)}*. We will send them as soon as they arrive. Thank you!`,
     `✅ Advance mein book ho gaya — order no. ${soLabel(so)}.\n${o.lines.map((l) => `• ${l.partNo} × ${l.qty}`).join('\n')}\n\n*${pretty(o.etaDate)}* tak aane ki ummeed hai. Aate hi aapko bhej denge. Shukriya!`,
   );
+};
 
 // THE ADVANCE ORDER AS A PDF, to whoever is told it is booked (founder,
 // 29 Oct). Best effort: the booking stands without it. -> true when sent.
 // draft: the same parts BEFORE booking, sent with the "advance order?"
 // question (founder, 29 Oct: "make draft of advance order before punching").
-async function sendPdf(bot, chatId, { orderNo, ref, customer, by, lines, etaDate, draft = false } = {}) {
+async function sendPdf(bot, chatId, { orderNo, ref, customer, by, lines, etaDate, draft = false, _one = false } = {}) {
   const tr = bot && bot.transport;
   if (!tr || typeof tr.sendDocument !== 'function' || !chatId || !(lines || []).length) return false;
+  // SPLIT BY THE PORTAL: one PDF per order, each with its own parts.
+  const split = !draft && !_one && orderNo ? require('../integrations/dealerPortal').splitOf(orderNo) : null;
+  if (split) {
+    const key = (x) => String(x || '').replace(/[^a-z0-9]/gi, '').toUpperCase();
+    let any = false;
+    for (const s of split) {
+      const mine = s.parts.map((p) => {
+        const l = (lines || []).find((x) => key(x.partNo || x.item) === key(p.partNo));
+        return l ? { ...l, qty: p.qty || l.qty } : { partNo: p.partNo, qty: p.qty };
+      });
+      if (await sendPdf(bot, chatId, { orderNo: s.orderNo, ref, customer, by, lines: mine, etaDate, _one: true })) any = true;
+    }
+    return any;
+  }
   try {
     if (orderNo && !draft) await require('../integrations/dealerPortal').odooSoOf(orderNo).catch(() => null);
     const buf = await require('./pdf').advanceOrderPdf({ orderNo: orderNo ? soLabel(orderNo) : orderNo, ref, customer, by, lines, etaDate, draft });
@@ -277,4 +302,8 @@ function backfillRefusals() {
   return n;
 }
 
-module.exports = { soLabel, offer, pending, readReply, accept, decline, notPunched, withEta, offerText, bookedText, sendPdf, pretty, backfillRefusals, YES, NO, _offers: offers };
+// THE ADVANCE ORDER QUESTION, as the reply reader is given it. A quantity is neither (founder, 3 Nov, Kalra Motors:
+// "why bot punch advance order?"; live, Raju's "1set" was read as a yes and "4pise" as a no).
+const YESNO_STEP = 'A yes or a no: book these out-of-stock parts as an advance order (a no, not wanting them, or wanting only what is in stock is a no). A quantity ("1set", "4pise", "2 pcs"), a part, or anything about other parts is neither yes nor no: that is "new". value: "yes" or "no".';
+
+module.exports = { YESNO_STEP, soLabel, offer, pending, readReply, accept, decline, notPunched, withEta, offerText, bookedText, sendPdf, pretty, backfillRefusals, YES, NO, _offers: offers };

@@ -155,7 +155,15 @@ async function readDocument(doc, fileName = '') {
 async function orderLinesFrom(doc, fileName = '') {
   if (!doc) return [];
   const read = await readDocument(doc, fileName);
-  if (read) return read.kind === 'order' ? require('./ai')._internals.sanitizeOrderLines(read.lines, null) : [];
+  if (read) {
+    if (read.kind === 'order') return require('./ai')._internals.sanitizeOrderLines(read.lines, null);
+    // A bill / invoice / SO with parts on it: not searched, but its lines ride along (core/billPdf keeps them).
+    const none = [];
+    const kept = read.lines.length ? require('./ai')._internals.sanitizeOrderLines(read.lines, null) : [];
+    if (kept && kept.length) none.billLines = kept;
+    none.kind = read.kind;
+    return none;
+  }
   return orderLinesByWords(doc);
 }
 

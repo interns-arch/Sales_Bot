@@ -49,16 +49,38 @@ const maskPhone = (p) => {
   const d = String(p || '').replace(/\D/g, '').slice(-10);
   return d.length === 10 ? d.slice(0, 2) + 'xxxxxx' + d.slice(-2) : null;
 };
+// The full address of an account row, as one line: street, city, state, PIN (the PIN once).
+function fullAddress(r) {
+  const raw = r.raw || {};
+  const street = String(r.addr || r.address || raw.address || raw.addr || '').replace(/\s+/g, ' ').replace(/[,\s]+$/, '').trim();
+  const pin = String(r.pin || r.pincode || raw.pincode || raw.pin || '').replace(/\D/g, '');
+  const bits = [street];
+  for (const p of [r.city || r.city_name || raw.city, r.state || r.state_name || raw.state]) if (p && !street.toLowerCase().includes(String(p).toLowerCase())) bits.push(String(p).trim());
+  let out = bits.filter(Boolean).join(', ');
+  if (pin.length === 6 && !out.includes(pin)) out += (out ? ' – ' : '') + pin;
+  return out;
+}
+const isGroupChat = (chatId) => /@whapi|@sensibot|@g\.us/.test(String(chatId || ''));
+
 function confirmText(rows, chatId, from, fullPhones) {
   const say = t(chatId);
+  // IN A PRIVATE CHAT: THE REGISTERED PHONE AND THE FULL ADDRESS OF EACH (founder, 5 Dec: "display the registered phone
+  // number and complete address for each customer … to avoid customer confusion"). In a group, where customers read,
+  // only the name and the place, as before.
+  const group = isGroupChat(chatId);
   const line = (r) => {
     const phone = r.phone || r.mobile;
+    if (!group) {
+      const p = String(phone || '').replace(/\D/g, '').slice(-10);
+      const addr = fullAddress(r);
+      return [`*${r.name}*`, `   ${say('Phone', 'Phone No.')}: ${p.length === 10 ? p : say('not on record', 'record mein nahi')}`, `   ${say('Address', 'Address')}: ${addr || say('not on record', 'record mein nahi')}`].join('\n');
+    }
     const shown = fullPhones || customerMatch.isOwn(r, from) ? phone : maskPhone(phone);
     const place = r.city || r.city_name || r.state_name || r.state;
     return [`*${r.name}*`, place, shown].filter(Boolean).join(', ');
   };
   if (rows.length === 1) return say(`Is this the customer?\n${line(rows[0])}\n\n(yes / no)`, `Kya ye customer hai?\n${line(rows[0])}\n\n(haan / nahi)`);
-  const list = rows.map((r, i) => `${i + 1}. ${line(r)}`).join('\n');
+  const list = rows.map((r, i) => `${i + 1}. ${line(r)}`).join(group ? '\n' : '\n\n');
   return say(
     `Which one is it?\n${list}\n\nSend the number. If it is none of these, send the customer's phone number or area, or say "new account".`,
     `Inme se kaun sa hai?\n${list}\n\nNumber bhejiye. Inme nahi hai to customer ka phone number ya area bhejiye, ya "naya account" boliye.`,
@@ -144,6 +166,9 @@ const findCustomer = tool(
       try {
         rows = (await customerMatch.find(name, { phone: from })).top || [];
       } catch (e) {
+        // Logged (founder, 28 Nov; live: Shubham Singh Rajput's "Tirupati motor" failed 5 times on a missing ai.model,
+        // and nothing in the log said so).
+        store.log('staff-tools', `${chatId}: find_customer ${name} FAILED: ${String((e && e.message) || e).slice(0, 120)}`);
         return JSON.stringify({ error: 'the customer list could not be read just now — try again in a minute' });
       }
     } else return JSON.stringify({ error: 'give a phone number, a GST number or a name' });
@@ -317,8 +342,9 @@ async function incompleteNumbers(c, customer, items, result) {
     const sent = await require('../../core/optionCard')
       .send({ bot: c.bot, chatId: c.chatId, parts: x.full, customer, staff: true, asked: x.asked })
       .catch(() => null);
-    if (sent) require('../../core/partOptions').markChoice(c.chatId, x.asked, sent.parts.map((p) => ({ partNo: p.partNo, name: p.name })));
-    out.push({ asked: x.asked, qty: x.qty, options: sent ? sent.parts : x.full.map((p, n) => ({ sno: n + 1, partNo: p })), sentByBot: Boolean(sent) });
+    const shown = sent && !sent.none ? sent : null;
+    if (shown) require('../../core/partOptions').markChoice(c.chatId, x.asked, shown.parts.map((p) => ({ partNo: p.partNo, name: p.name })));
+    out.push({ asked: x.asked, qty: x.qty, options: shown ? shown.parts : x.full.map((p, n) => ({ sno: n + 1, partNo: p })), sentByBot: Boolean(shown) });
   }
   store.log('staff-tools', `${c.chatId}: incomplete number(s) ${lost.map((x) => x.asked).join(', ')} — not in the cart; full numbers shown`);
   let base = {};
@@ -514,6 +540,24 @@ const takeList = tool(
   },
 );
 
+// THE PARTS OF A BILL PDF SENT EARLIER, ONLY WHEN ASKED (founder, 28 Nov; core/billPdf).
+const partsFromPdf = tool(
+  async (_input, config) => {
+    const c = cfgOf(config);
+    const h = c.chatId ? require('../../core/billPdf').get(c.chatId) : null;
+    if (!h) return JSON.stringify({ started: false, why: 'no bill PDF with parts has been sent in this chat lately', note: 'Say you cannot see the parts of that PDF and ask them to send it again or type the part numbers. NEVER write part numbers yourself.' });
+    store.log('staff-tools', `${c.chatId}: parts_from_pdf — ${h.lines.length} line(s) of "${h.fileName || 'the PDF'}"`);
+    const items = h.lines.map((l) => ({ text: l.item, qty: l.qty }));
+    return takeList.invoke({ items }, require('../../core/billPdf').configWithPdf(config, h));
+  },
+  {
+    name: 'parts_from_pdf',
+    description:
+      'The parts of the bill / invoice / SO PDF sent in this chat earlier, which were NOT checked when it came. Call it only when they ask about that PDF parts ("is pdf ke parts check karo", "inka stock", "ye sab order karna hai", "saare part batao"). It runs every line of the PDF as a list, exactly like take_list. Never type the PDF part numbers yourself.',
+    schema: z.object({}),
+  },
+);
+
 const finishList = listJob.finish;
 
 // THE DRAFT SO OF AN ORDER PUNCHED HERE (founder, 13 Oct: "draft give by
@@ -654,6 +698,14 @@ const partDetails = tool(
     const hasOthers = new Set((family.instead || []).map((x) => String(x.asked).toUpperCase().replace(/[^A-Z0-9]/g, '')));
     const notFound = lines.map((l, i) => (!l || l.source === 'unidentified' ? wanted[i].item : null)).filter((x) => x && !hasOthers.has(String(x).toUpperCase().replace(/[^A-Z0-9]/g, '')));
     store.log('staff-tools', `${c.chatId}: part_details ${wanted.length} part(s) for ${customer ? customer.name : 'no customer yet'}`);
+    // ONE STOCK ENQUIRY FOR THE CHOSEN CUSTOMER (core/enquirySession, founder 4 Dec): summed up once the chat is quiet.
+    if (customer && customer.buyerId) {
+      try {
+        require('../../core/enquirySession').record({ chatId: c.chatId, customer, staff: true, group: false, lines: lines.map((l, i) => (l ? { ...l, qty: wanted[i] ? wanted[i].qty : 1, qtyKnown: Boolean(wanted[i] && wanted[i].qtyGiven) } : null)).filter(Boolean) });
+      } catch (e) {
+        store.log('staff-tools', `${c.chatId}: enquiry not kept: ` + String((e && e.message) || e).slice(0, 80));
+      }
+    }
     return JSON.stringify({
       show: (picked ? '✅ ' : '') + partCard.render(known, require('../../core/lang').for(c.chatId), { staff: true }),
       ...(family.found ? { sameParts: 'The number asked for is not available; the same item is available with another vendor code (shown). Say so in one line and ask if they want it; put only that one in the cart.' } : {}),
@@ -1204,7 +1256,8 @@ const recallEnquiry = tool(
     const payments = require('../../core/payments');
     const due = await payments.dueOf(order.portalCustomer).catch(() => null);
     if (!due) return JSON.stringify({ error: 'the balance could not be read just now — try again in a minute' });
-    if (!payments.settled(due.due)) return JSON.stringify({ held: true, owed: payments.money(due.due), note: 'it stays held until this is paid' });
+    // No amount to the agent unless DUE_TO_AGENTS=on (core/dueShare; founder, 28 Nov).
+    if (!payments.settled(due.due)) return JSON.stringify({ held: true, ...(require('../../core/dueShare').mayShow(c.chatId) ? { owed: payments.money(due.due) } : { earlierPaymentPending: true }), note: 'it stays held until the earlier payment is paid' + (require('../../core/dueShare').mayShow(c.chatId) ? '' : ' — never say an amount') });
     if (!punch) {
       // Today's stock and price, re-read, to show before it is punched.
       const fresh = await require('../../core/availability')
@@ -1427,6 +1480,39 @@ const bulkDiscountTool = tool(
   },
 );
 
+// "RE TRY KRO" (5 Dec, live, Ronak, Gautam Moters): the open confirm list searched again, each line by what the model
+// understands it to mean — dealer spelling and Hindi made right ("Wagnor 69R staring Asb" -> "WagonR steering
+// assembly"). What it finds becomes that line's options; the question is shown again and the bot reads the answer.
+const searchOpenAgain = tool(
+  async ({ items }, config) => {
+    const c = cfgOf(config);
+    const agentPick = require('../../core/agentPick');
+    const rec = agentPick.get(c.chatId);
+    if (!rec) return JSON.stringify({ searched: false, why: 'no parts are waiting to be confirmed in this chat — ask them to send the photo or list again' });
+    const todo = (items || []).filter((x) => x && rec.items[Number(x.n) - 1] && rec.answers[rec.items[Number(x.n) - 1].item] === undefined && String(x.searchAs || '').trim());
+    if (!todo.length) return JSON.stringify({ searched: false, why: 'give each open line number with what it means in catalogue words' });
+    const quiet = { configurable: { ...(config && config.configurable), noCards: true } };
+    const fp = JSON.parse(await require('./parts').findParts.invoke({ items: todo.map((x) => ({ description: String(x.searchAs).trim(), qty: rec.items[Number(x.n) - 1].qty, anyCar: true })) }, quiet).catch(() => '{}'));
+    const updates = {};
+    let found = 0;
+    for (let k = 0; k < todo.length; k++) {
+      const parts = (((fp.items || [])[k] || {}).parts || []).map((p) => ({ partNo: p.partNo, name: p.name || undefined })).filter((p) => p.partNo);
+      if (!parts.length) continue;
+      updates[todo[k].n] = await require('../../core/listJob').withStock(parts, rec.customer).catch(() => parts);
+      found++;
+    }
+    store.log('agent-pick', `${c.chatId}: ${rec.id} searched again — ${found}/${todo.length} line(s) now have options`);
+    const q = agentPick.refresh(c.chatId, updates);
+    return JSON.stringify({ searched: true, linesWithOptionsNow: found, of: todo.length, show: q, showRule: 'Reply by pasting "show" exactly as it is — nothing added.' });
+  },
+  {
+    name: 'search_open_parts_again',
+    description:
+      'They ask to search the parts in the open "❓ confirm kar dijiye" question AGAIN — "retry", "re try kro", "dobara dhundo", "phir se search karo". For each line still open give its number and what it MEANS in plain catalogue words: spelling and dealer/Hindi words made right, the car named properly, model codes (69R, 74L) and MRP kept as written, nothing invented. Shows the question again with what was found.',
+    schema: z.object({ items: z.array(z.object({ n: z.number().describe('the line number in the question'), searchAs: z.string().describe('what the line means, e.g. "WagonR 69R steering assembly"') })) }),
+  },
+);
+
 // "EK EK KARKE PUCHO" (founder, 19 Oct): the parts still to confirm, asked
 // one at a time (core/agentPick).
 const oneByOne = tool(
@@ -1503,7 +1589,8 @@ const customerGroupTool = tool(
     const existing = require('../../core/groupCustomer').groupFor(cust.buyerId) || ((store.load().customerGroups || {})[cust.buyerId] || {}).groupId;
     if (existing) return JSON.stringify({ made: false, say: `${name} ka WhatsApp group pehle se hai — dusra nahi banega.` });
     const agent = await require('../../core/customerAgent').agentFor(cust.buyerId, name).catch(() => null);
-    const members = cg.membersFor({ phone: '91' + num, createdByPhone: '91' + me, agentPhone: agent && agent.phone });
+    const state = await cg.stateFor(cust.buyerId, { gstNo: cust.gstNo });
+    const members = cg.membersFor({ phone: '91' + num, createdByPhone: '91' + me, state, agentPhone: agent && agent.phone });
     groupAsks.set(chatId, { accountId: Number(cust.buyerId), name, phone: '91' + num, branchId: cust.branchId || null, askedOn: turn, at: Date.now() });
     store.log('staff-tools', `${chatId}: customer group for ${name} (account ${cust.buyerId}, +91${num}) — shown to the admin, waiting for his ok`);
     const show = [
@@ -1529,7 +1616,7 @@ const customerGroupTool = tool(
   },
 );
 
-const TOOLS = [customerGroupTool, oneByOne,findCustomer, useCustomer, takeList, partDetails, rightNumber, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, sendDraftSo, useSimilar, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, discountSetupTool, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
+const TOOLS = [customerGroupTool, oneByOne, searchOpenAgain, findCustomer, useCustomer, takeList, partsFromPdf, partDetails, rightNumber, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, sendDraftSo, useSimilar, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, discountSetupTool, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
 
 // request_discount stays for its checks (scripts/smoke); agents get discount_setup.
 module.exports = { _incompleteNumbers: incompleteNumbers, customerFirst, TOOLS, listFirst, heldAskedFor: (chatId, id) => { const h = heldAsked.get(chatId); return Boolean(h && h.id === id); }, _retired: [requestDiscount], findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };

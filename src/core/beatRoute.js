@@ -121,6 +121,8 @@ async function message(agentPhone, { day = today().day, label = today().label } 
     if (where) out.push(`   📍 ${where}`);
     if (f.missing) out.push('   ⚠️ portal pe account nahi mila');
     else if (f.error) out.push('   💰 baaki abhi padh nahi paya');
+    // The amount only with DUE_TO_AGENTS=on (core/dueShare; founder, 28 Nov): otherwise only that a payment is pending.
+    else if (f.due >= 1 && !require('./dueShare').toAgents()) out.push('   💰 Payment baaki hai');
     else if (f.due >= 1) out.push(`   💰 Baaki: ${money(f.due)}${f.chequeAmount ? ` (cheque ${money(f.chequeAmount)} mila, wo ghata ke)` : ''}`);
     else out.push(`   ✅ koi baaki nahi${f.chequeAmount ? ' (cheque se pura)' : ''}`);
     if (c.address) out.push(`   🗺️ https://maps.google.com/?q=${encodeURIComponent(c.address)}`);
@@ -128,7 +130,7 @@ async function message(agentPhone, { day = today().day, label = today().label } 
   });
   const total = rows.reduce((s, r) => s + (r.f.due || 0), 0);
   const head = `🗓️ *Aaj ka beat — ${label}*\n${first ? first + ' ji, a' : 'A'}aj ye ${rows.length} customer milne hain:`;
-  const foot = `Total baaki aaj ke beat mein: *${money(total)}*\nCustomer se payment mile to yahin screenshot bhejiye.`;
+  const foot = require('./dueShare').toAgents() ? `Total baaki aaj ke beat mein: *${money(total)}*\nCustomer se payment mile to yahin screenshot bhejiye.` : 'Customer se payment mile to yahin screenshot bhejiye.';
   // Split under WhatsApp's limit, never inside a customer.
   const chunks = [];
   let cur = head;

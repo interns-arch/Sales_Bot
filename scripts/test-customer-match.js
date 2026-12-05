@@ -4,6 +4,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+for (const k of ['GEMINI_API_KEY', 'WHAPI_TOKEN', 'WHATSAPP_TOKEN', 'CLOUD_API_TOKEN']) process.env[k] = ''; // never the real model or WhatsApp
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'custmatch-'));
 process.env.DATA_DIR = dir;
@@ -88,20 +89,25 @@ const topId = (q, o) => (match.rank(q, o)[0] || { row: {} }).row.id;
   let asked = 0;
   ai.modelAvailable = () => true;
   const model = ai.model;
+  const model_ = ai._model;
   ai.model = async () => {
     asked++;
     return { ids: [12, 999] };
   };
+  ai._model = ai.model;
   const open = await match.find('khlasa motor');
   check('close names side by side go to the model', asked === 1);
-  check('...its pick is offered, and an id we did not give it is dropped', open.top.length === 1 && open.top[0].id === 12, JSON.stringify(open.top.map((r) => r.id)));
+  // Since 5 Dec every name as close as the best is shown too (founder: "show all customers matching ... similar names").
+  check('...its pick is offered, an id we did not give it is dropped, and the twin name stays', open.top.map((r) => r.id).sort().join() === '11,12', JSON.stringify(open.top.map((r) => r.id)));
   asked = 0;
   await match.find('M/S MAX AUTOMOBILE');
   check('an exact name needs no model', asked === 0);
   ai.model = async () => { throw new Error('quota'); };
+  ai._model = ai.model;
   const noModel = await match.find('khlasa motor');
   check('no answer from the model: the closest names are still offered', noModel.top.length >= 2 && noModel.top.some((r) => r.id === 11));
   ai.model = model;
+  ai._model = model_;
   ai.modelAvailable = () => false;
 
   console.log('the spelling is remembered');

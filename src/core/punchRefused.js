@@ -122,7 +122,9 @@ async function alert(bot, info, facts, { phone, order, customerName }) {
     if (info.reasons) out.push('Portal: ' + info.reasons);
     if (info.accountId) out.push('Account: ' + [info.accountName, '#' + info.accountId].filter(Boolean).join(' '));
     if (facts) {
-      if (facts.owes) {
+      // The amounts only with DUE_TO_ADMINS=on (core/dueShare; founder, 30 Nov).
+      if (facts.owes && !require('./dueShare').toAdmins()) out.push('Payment pending' + (facts.overdueCount ? ' · ' + facts.overdueCount + ' overdue bill(s)' : ''));
+      else if (facts.owes) {
         out.push(
           'Owed: ₹' +
             money(facts.due) +
@@ -205,7 +207,7 @@ async function handle(bot, e, { phone, chatId, order, customerName, t }) {
       (info.kind === 'credit'
         ? 'credit control - ' +
           (info.reasons || 'blocked') +
-          (facts ? (facts.owes ? ' - owes ₹' + money(facts.due) : ' - nothing owed, house rule') : '')
+          (facts ? (facts.owes ? (require('./dueShare').toAdmins() ? ' - owes ₹' + money(facts.due) : ' - payment pending') : ' - nothing owed, house rule') : '')
         : info.message),
   );
   const told = await alert(bot, info, facts, { phone, order, customerName });

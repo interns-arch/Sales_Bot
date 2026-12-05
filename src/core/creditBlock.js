@@ -44,7 +44,8 @@ function explain(cc, { terms = false } = {}) {
     out.push(terms ? `Over the credit limit: limit ${rs(cc.credit_limit)}, credit free ${rs(cc.available_credit_after_pdc)}. Paying part of the due, or a smaller order, clears it.` : `Over the credit free: ${rs(cc.available_credit_after_pdc)} free. Paying part of the due, or a smaller order, clears it.`);
   }
   if (reasons.some((r) => /CREDIT_DAYS|OVERDUE/.test(r)) || cc.credit_days_blocked) {
-    out.push(`Overdue: ${rs(cc.uncovered_overdue_amount || cc.collection_overdue_amount)} pending. Payment (or an earlier-dated cheque) clears it.`);
+    // The amount only when both admins and agents may see it (core/dueShare; founder, 30 Nov) — both read this.
+    out.push(require('./dueShare').toAdmins() && require('./dueShare').toAgents() ? `Overdue: ${rs(cc.uncovered_overdue_amount || cc.collection_overdue_amount)} pending. Payment (or an earlier-dated cheque) clears it.` : 'Overdue payment pending. Payment (or an earlier-dated cheque) clears it.');
   }
   if (reasons.some((r) => /SINGLE_ORDER/.test(r)) || cc.single_order_blocked) out.push('This one order is bigger than the account allows in a single order. A smaller order clears it.');
   if (reasons.some((r) => /CONFIG/.test(r)) || cc.configuration_blocked) out.push('The account is not set up for credit on the portal (configuration). The accounts team has to fix it.');

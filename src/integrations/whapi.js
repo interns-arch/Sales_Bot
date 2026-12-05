@@ -209,6 +209,28 @@ async function postToGroup(text, { group, mentions } = {}) {
     return null;
   }
 }
+// DELETE FOR EVERYONE (founder, 5 Dec: "in superadmin dashboard … delete msg for everyone"). A message on the Whapi line —
+// one we sent, or anyone's in a group where our number is admin. WhatsApp allows it only for about two days after sending;
+// past that Whapi refuses and the reason comes back. -> { ok } | { ok: false, status, why }
+async function deleteMessage(id) {
+  const s = settings();
+  const msgId = String(id || '').trim();
+  if (!s.token) return { ok: false, why: 'the group line is not set up' };
+  if (!msgId || /^wag-d+$/.test(msgId)) return { ok: false, why: 'this message has no WhatsApp id' };
+  try {
+    const res = await fetch(`${s.url}/messages/${encodeURIComponent(msgId)}`, { method: 'DELETE', headers: { Authorization: 'Bearer ' + s.token }, signal: AbortSignal.timeout(20000) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.success === false) {
+      const why = (data.error && (data.error.message || data.error.details)) || data.message || 'HTTP ' + res.status;
+      store.log('whapi', `delete ${msgId} refused (HTTP ${res.status}): ${JSON.stringify(data).slice(0, 200)}`);
+      return { ok: false, status: res.status, why: String(why).slice(0, 160) };
+    }
+    store.log('whapi', `message ${msgId} deleted for everyone`);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, why: String((e && e.message) || e).slice(0, 160) };
+  }
+}
 const reply = (group, text) => (text && String(text).trim() ? postToGroup(text, { group }) : Promise.resolve(null));
 
 // A photo or file in the group: the link Whapi gives (auto-download on), else
@@ -241,6 +263,24 @@ async function messageMedia(id) {
   if (!link && !media.id) return null;
   const url = link || `${s.url}/media/${encodeURIComponent(media.id)}`;
   return { url, headers: link ? {} : { Authorization: 'Bearer ' + s.token }, mime: String(media.mime_type || '').split(';')[0], fileName: String(media.filename || media.file_name || '') };
+}
+
+// THE PHOTO A MESSAGE WAS SWIPED ONTO (Anil Trading Impex, 5 Dec: our person posted 16 part photos on 3 Dec and asked
+// the quantities; the customer swiped "5pc", "4pc", "10pc" … onto six of them, and the bot saw only the numbers).
+// -> the photo as fetchMedia takes it ({ id | link, mime_type }), or null: not a photo, our bot's own, or unreadable.
+async function swipedPhoto(id) {
+  const s = settings();
+  if (!s.token || !id) return null;
+  try {
+    const r = await fetch(`${s.url}/messages/${encodeURIComponent(id)}`, { headers: { Authorization: 'Bearer ' + s.token }, signal: AbortSignal.timeout(15000) });
+    if (!r.ok) return null;
+    const j = await r.json().catch(() => ({}));
+    if (!j || j.type !== 'image' || j.from_me || !j.image || typeof j.image !== 'object') return null;
+    if (!j.image.id && !/^https:\/\//.test(String(j.image.link || ''))) return null;
+    return j.image;
+  } catch (_) {
+    return null;
+  }
 }
 
 // WHO A MENTION IS (founder, 5 Nov: "show his name not random id"). WhatsApp writes "@" and an
@@ -406,6 +446,43 @@ async function inviteLink(group) {
 }
 // A FILE TO THE GROUP — the PDF, the photo, the voice note itself, not just its
 // caption. Sent inline as a data URL. -> the message id, or null; never throws.
+// THE SAME SO / BILL ALREADY POSTED BY OUR TEAM (founder, 1 Dec: "why bot not see what agent send before while it on
+// takeover and when i handback it reply which sales agent already send"; Car Shoppe: during Ronak's takeover the SO PDF
+// the bot held was posted by the agent; the bot's copy waits to go after the handback). The SO number or the bill
+// number in the file's name -> the keys a copy of it would carry. A file with neither (a draft) -> [].
+function docKeys(filename) {
+  const f = String(filename || '');
+  const n = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const bill = /^\s*Bill\s+(.+?)\s+-\s+Order\b/i.exec(f);
+  if (bill && n(bill[1]).length >= 4) return [n(bill[1])];
+  const so = /^\s*SO\s+(\d{5,})\b/i.exec(f);
+  if (so) return [so[1]];
+  return [];
+}
+// -> the team's message in this group in the last TEAM_DOC_HOURS (12) carrying the same SO / bill number, or null.
+// Whapi's own record of the group, so a file sent while the bot was held back counts too. Any doubt: null (posted).
+async function teamPosted(to, filename, s = settings()) {
+  const keys = docKeys(filename);
+  if (!keys.length || !s.token) return null;
+  try {
+    const r = await fetch(`${s.url}/messages/list/${to}@g.us?count=60`, { headers: { Authorization: 'Bearer ' + s.token }, signal: AbortSignal.timeout(8000) });
+    if (!r.ok) return null;
+    const j = await r.json().catch(() => ({}));
+    const since = Date.now() / 1000 - (Number(process.env.TEAM_DOC_HOURS) > 0 ? Number(process.env.TEAM_DOC_HOURS) : 12) * 3600;
+    const n = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    for (const m of j.messages || []) {
+      if (!m || m.from_me || !(Number(m.timestamp) >= since) || !m.document) continue;
+      // Our staff only: a customer sending the file back is no reason to hold ours.
+      if (!require('../core/groupCustomer').isStaffNumber(String(m.from || '').replace(/\D/g, ''))) continue;
+      const said = n(m.document.filename || '');
+      if (keys.some((k) => said.includes(k))) return { by: m.from_name || m.from || 'our team', name: m.document.filename || m.document.caption || '' };
+    }
+  } catch (_) {
+    /* a check, never a gate */
+  }
+  return null;
+}
+
 async function sendFile(group, buffer, mime, filename, caption, kind = 'document', opts = {}) {
   const s = settings();
   const to = String(group || '').replace(/\D/g, '');
@@ -414,11 +491,20 @@ async function sendFile(group, buffer, mime, filename, caption, kind = 'document
     return null;
   }
   if (!s.token || !to || !buffer) return caption ? reply(group, caption) : null;
-  const type = kind === 'image' ? 'image' : kind === 'audio' ? 'audio' : kind === 'video' ? 'video' : 'document';
+  if ((kind || 'document') === 'document' && !opts.plain) {
+    const had = await teamPosted(to, filename, s);
+    if (had) {
+      // Counted as delivered, so no caller tries it again.
+      store.log('whapi', `file not posted — ${had.by} already posted it in group ${to}: ${String(had.name).slice(0, 80)}`);
+      return 'team-posted-' + Date.now();
+    }
+  }
+  // A VOICE NOTE (the green mic bubble) is "voice"; "audio" is an audio file (founder, 5 Dec: dashboard voice notes).
+  const type = kind === 'image' ? 'image' : kind === 'voice' ? 'voice' : kind === 'audio' ? 'audio' : kind === 'video' ? 'video' : 'document';
   const m = String(mime || 'application/octet-stream').split(';')[0];
   const name = filename ? `;name=${encodeURIComponent(String(filename))}` : '';
   const body = { to: to + '@g.us', media: `data:${m}${name};base64,${Buffer.from(buffer).toString('base64')}` };
-  if (caption && type !== 'audio') body.caption = String(caption).slice(0, 1000);
+  if (caption && type !== 'audio' && type !== 'voice') body.caption = String(caption).slice(0, 1000);
   if (opts.mentions && opts.mentions.length) body.mentions = opts.mentions;
   // opts.quoted: the message this file answers, however old. Whapi may refuse an old one: then plain.
   const quoted = opts.plain ? null : opts.quoted || quotedFor(to);
@@ -483,6 +569,31 @@ async function sendButtons(group, text, buttons, fallback) {
   }
 }
 
+// IS THIS NUMBER ON WHATSAPP? (founder, 5 Dec: the account code goes to the customer's number; a number with no
+// WhatsApp is a wrong number.) Whapi's "check phones". -> true | false | null (could not tell: carry on and send).
+async function onWhatsApp(phone) {
+  const s = settings();
+  if (!s.token) return null;
+  const digits = String(phone || '').replace(/\D/g, '');
+  try {
+    const res = await fetch(`${s.url}/contacts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + s.token },
+      body: JSON.stringify({ blocking: 'wait', force_check: false, contacts: [digits] }),
+      signal: AbortSignal.timeout(8000),
+    });
+    const data = await res.json().catch(() => ({}));
+    const row = res.ok && Array.isArray(data.contacts) ? data.contacts.find((c) => String(c.input || '').replace(/\D/g, '') === digits) || data.contacts[0] : null;
+    if (!row || !row.status) return null;
+    if (/^valid$/i.test(row.status)) return true;
+    if (/^invalid$/i.test(row.status)) return false;
+    return null;
+  } catch (e) {
+    store.log('whapi', 'number check failed: ' + String((e && e.message) || e).slice(0, 100));
+    return null;
+  }
+}
+
 async function sendDirect(phone, text) {
   const s = settings();
   const res = await fetch(`${s.url}/messages/text`, {
@@ -505,4 +616,4 @@ const alreadyPosted = (group, body) => {
   return b.length >= SAME_MIN_CHARS && Boolean(sameRecent(String(group || '').replace(/\D/g, ''), b));
 };
 
-module.exports = { _notePosted: notePosted, alreadyPosted, messageMedia, personName, namesInText, quotedFor, onRefused, enabled, answers, listed, keyOk, groupOf, postToGroup, reply, fetchMedia, messagesOf, othersOf, start, ensureBaseline, createGroup, inviteLink, sendDirect, sendFile, sendButtons, groupName, replyTo, _settings: settings };
+module.exports = { deleteMessage, swipedPhoto, _docKeys: docKeys, _teamPosted: teamPosted, _notePosted: notePosted, alreadyPosted, messageMedia, personName, namesInText, quotedFor, onRefused, enabled, answers, listed, keyOk, groupOf, postToGroup, reply, fetchMedia, messagesOf, othersOf, start, ensureBaseline, createGroup, inviteLink, sendDirect, onWhatsApp, sendFile, sendButtons, groupName, replyTo, _settings: settings };

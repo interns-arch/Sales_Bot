@@ -30,18 +30,32 @@ function staff() {
 const nameFor = (firm) => `${String(firm || 'Customer').replace(/\s+/g, ' ').trim().slice(0, 80)} X Cartrends`;
 
 // Who goes in: the customer's number, their contact (POC) number, the staff,
-// the customer's agent (agentPhone; else the agent who opened it) — once
-// each, never the group number itself.
+// the staff kept for the customer's state (a.state; founder, 4 Dec), the
+// customer's agent (agentPhone; else the agent who opened it) — once each,
+// never the group number itself.
 function membersFor(answers) {
   const a = answers || {};
   const own = full((require('../integrations/whapi')._settings().self) || '919217030421');
-  const withAgent = require('./groupMembers').defaults().addAgent;
-  const list = [a.phone, a.contactPhone, ...(Array.isArray(a.pocNumbers) ? a.pocNumbers : []), ...staff(), withAgent ? a.agentPhone || a.createdByPhone : null].map(full).filter(Boolean);
+  const gm = require('./groupMembers');
+  const withAgent = gm.defaults().addAgent;
+  const list = [a.phone, a.contactPhone, ...(Array.isArray(a.pocNumbers) ? a.pocNumbers : []), ...staff(), ...gm.statePhones(a.state), withAgent ? a.agentPhone || a.createdByPhone : null].map(full).filter(Boolean);
   return [...new Set(list)].filter((p) => p !== own && require('../config').notBarredFromGroups(p));
 }
 
 // THE FIRST MESSAGE IN THE GROUP (founder, 29 Oct: "when bot created group bot
 // also send greeting msg"). The words are the founder's own (30 Oct).
+// THE CUSTOMER'S STATE, for the people kept by state: the account form's, else its GSTIN's, else the Dealer Portal's
+// account. -> a state name or null. Never throws.
+async function stateFor(accountId, answers) {
+  const a = answers || {};
+  const gm = require('./groupMembers');
+  const n = gm.stateName(a.state) || gm.stateName(require('./dataEntryRequests').stateFromGst(a.gstNo || a.gst));
+  if (n) return n;
+  if (!accountId) return null;
+  const acc = await require('../integrations/dealerPortal').account(Number(accountId)).catch(() => null);
+  return (acc && (gm.stateName(acc.state_name) || gm.stateName(require('./dataEntryRequests').stateFromGst(acc.gst_no)))) || null;
+}
+
 function greetingText() {
   return 'Jai Jinendra! Thank you for becoming a Valuable Part of the Cartrends family. This is our Cateloge https://catalogue.cartrends.co.in';
 }
@@ -67,7 +81,8 @@ async function create(bot, { accountId, firm, answers, branchId } = {}) {
   if (had && had.groupId) return { skipped: 'already has a group', ...had };
   // THE CUSTOMER'S AGENT, as the portal maps the account (founder, 29 Oct).
   const agent = await require('./customerAgent').agentFor(accountId, firm).catch(() => null);
-  const members = membersFor({ ...(answers || {}), agentPhone: agent && agent.phone });
+  const state = await stateFor(accountId, answers);
+  const members = membersFor({ ...(answers || {}), state, agentPhone: agent && agent.phone });
   let groupId;
   let link;
   try {
@@ -84,7 +99,7 @@ async function create(bot, { accountId, firm, answers, branchId } = {}) {
       failed: why,
       failedAt: Date.now(),
       tries,
-      retry: { firm, branchId: branchId || null, answers: { phone: a.phone || null, contactPhone: a.contactPhone || null, pocNumbers: Array.isArray(a.pocNumbers) ? a.pocNumbers : [], createdByPhone: a.createdByPhone || null } },
+      retry: { firm, branchId: branchId || null, answers: { state: state || null, phone: a.phone || null, contactPhone: a.contactPhone || null, pocNumbers: Array.isArray(a.pocNumbers) ? a.pocNumbers : [], createdByPhone: a.createdByPhone || null } },
     };
     store.save();
     store.log('group', `${firm}: customer group NOT made (try ${tries}) — ${why}${tries < MAX_TRIES ? ' — tried again by itself' : ' — given up; ask the bot "<number> iska group bana do"'}`);
@@ -94,7 +109,7 @@ async function create(bot, { accountId, firm, answers, branchId } = {}) {
   store.save();
   // The group is this customer from the first message.
   require('./groupCustomer').set(`wag-${groupId}@whapi`, { found: true, buyerId: accountId, branchId: branchId || null, name: firm }, 'account opened', (answers || {}).phone);
-  store.log('group', `${firm}: group "${nameFor(firm)}" made (${groupId}) with ${members.length} member(s)`);
+  store.log('group', `${firm}: group "${nameFor(firm)}" made (${groupId}) with ${members.length} member(s)${state ? ' — state ' + state : ''}`);
   // The greeting, first thing in the group. Best effort: the group stands without it.
   const greeted = await whapi.postToGroup(greetingText(), { group: groupId }).catch(() => null);
   if (greeted) require('./chatLog').groupMessage({ group: groupId, dir: 'out', text: greetingText(), id: greeted });
@@ -161,4 +176,4 @@ function start(bot) {
   if (timer.unref) timer.unref();
 }
 
-module.exports = { create, retryFailed, start, MAX_TRIES, membersFor, nameFor, greetingText, _staff: staff };
+module.exports = { create, retryFailed, start, MAX_TRIES, membersFor, stateFor, nameFor, greetingText, _staff: staff };

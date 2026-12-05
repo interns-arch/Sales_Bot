@@ -295,6 +295,10 @@ const findPart = tool(
           store.log('option-card', `${ctx.chatId}: not sent: ${String((e && e.message) || e).slice(0, 100)}`);
           return null;
         });
+      // NONE FOR THE CAR THEY NAMED (live, 3 Dec, INDO AUTOMOBILE: a Ford ask got Chevrolet / Honda / Mahindra parts).
+      if (sent && sent.none) {
+        return JSON.stringify({ result: 'nothing', searched: tried, forCar: sent.maker, nextStep: `None of the parts found are for a ${sent.maker} car, and none was sent. Do not list any part and do not search again: ask_a_person now (what they asked, for a ${sent.maker} car), and tell them in one line that we are checking it for them.` });
+      }
       if (sent && sent.parts.length === 1) {
         return JSON.stringify({ result: 'options', optionsAlreadySent: true, parts: sent.parts, searched: tried, nextStep: 'The closest part has ALREADY been sent to them by the bot, with its stock and MRP, asking if it is the one. Do not write it again: reply exactly (no reply). Do NOT search again and do NOT ask a person now. Their "haan" / "1" is that part: ask how many pieces. Only if they say it is not the part, ask_a_person.' });
       }

@@ -57,9 +57,15 @@ const signedIn = (req) => Boolean(config.dashboardKey) && sameSecret(cookieOf(re
 // machine, so the visitor is read from Cloudflare's own header - trusted only
 // when the connection itself is local (the tunnel), never from the open net.
 const loopback = (req) => /^(::1|127\.|::ffff:127\.)/.test(String((req.socket && req.socket.remoteAddress) || ''));
+// IN DOCKER (3 Dec, live): the tunnel reaches the console through the Docker network, so every visitor came from
+// one address (172.27.0.1) and shared one wrong-password count — a forgotten tab polling with an old key locked
+// everyone out, the right password included. The console port is bound to 127.0.0.1 on the host, so a private
+// address on that port is the tunnel too.
+const privateNet = (req) => /^(::ffff:)?(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.)/.test(String((req.socket && req.socket.remoteAddress) || ''));
+const onConsolePort = (req) => Boolean(req.socket) && req.socket.localPort === config.consolePort;
 function visitor(req) {
   const cf = req.headers['cf-connecting-ip'];
-  if (cf && loopback(req)) return String(cf).trim();
+  if (cf && (loopback(req) || (privateNet(req) && onConsolePort(req)))) return String(cf).trim();
   return (req.socket && req.socket.remoteAddress) || '?';
 }
 const overHttps = (req) => String(req.headers['x-forwarded-proto'] || '').includes('https') || /"scheme":"https"/.test(String(req.headers['cf-visitor'] || ''));
@@ -111,15 +117,19 @@ input{width:100%;height:42px;padding:0 12px;border:1px solid #dfdfdd;border-radi
 input:focus{outline:none;border-color:#b4232f;box-shadow:0 0 0 3px rgba(180,35,47,.16)}
 button{width:100%;height:42px;margin-top:14px;border:0;border-radius:6px;background:linear-gradient(135deg,#b4232f,#8f1d28);color:#fff;font:inherit;font-weight:600;cursor:pointer;transition:filter .15s}
 button:hover{filter:brightness(1.08)}
+.pw{position:relative}.pw input{padding-right:64px}
+.pw .eye{position:absolute;right:6px;top:6px;width:auto;height:30px;margin:0;padding:0 10px;border-radius:4px;background:#f3f3f2;color:#343434;font-size:12px;font-weight:500}
+.pw .eye:hover{filter:none;background:#e9e9e7}
 .err{margin-top:12px;padding:8px 10px;border-left:2px solid #b4232f;background:#f8edee;color:#8f1d28;font-size:13px}
 .foot{margin-top:18px;text-align:center;color:rgba(255,255,255,.5);font-size:12px}
 </style></head>
 <body><div class="wrap"><div class="brand"><i></i>CARTRENDS <span>AutoFlow</span></div>
 <form method="post" action="/login"><h1>Sign in</h1><p>Enter your admin or super admin password.</p>
-<label for="key">Password</label><input id="key" type="password" name="key" autofocus autocomplete="current-password" placeholder="••••••••"><input type="hidden" name="next" value="${esc(next)}">
+<label for="key">Password</label><div class="pw"><input id="key" type="password" name="key" autofocus autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="••••••••"><button type="button" class="eye" id="eye" aria-label="Show password" title="Show password">Show</button></div><input type="hidden" name="next" value="${esc(next)}">
 <button type="submit">Open</button>${msg ? `<div class="err">${esc(msg)}</div>` : ''}</form>
 <div class="foot">WhatsApp sales bot · Cartrends</div></div>
-<script>try{localStorage.removeItem('dashKey')}catch(e){}</script></body></html>`;
+<script>try{localStorage.removeItem('dashKey')}catch(e){}
+var k=document.getElementById('key'),b=document.getElementById('eye');b.onclick=function(){var s=k.type==='password';k.type=s?'text':'password';b.textContent=s?'Hide':'Show';b.setAttribute('aria-label',s?'Hide password':'Show password');b.title=b.getAttribute('aria-label');k.focus();};</script></body></html>`;
 }
 const safeNext = (n) => (typeof n === 'string' && /^\/(?!\/)[^\s]*$/.test(n) ? n : '/dashboard');
 
@@ -129,11 +139,13 @@ function mountGate(app) {
   app.post('/login', (req, res) => {
     const next = safeNext(req.body && req.body.next);
     if (tooMany(req)) return res.status(429).type('html').send(loginPage('Too many wrong passwords — wait 15 minutes.', next));
-    if (!keyOk(req.body && req.body.key)) {
+    // A phone keyboard adds a space after a word: the typed password is trimmed, as the saved one is.
+    const typed = String((req.body && req.body.key) || '').trim();
+    if (!keyOk(typed)) {
       missed(req);
       return res.status(401).type('html').send(loginPage(config.dashboardKey ? 'Wrong password.' : 'DASHBOARD_KEY is not set on the server.', next));
     }
-    signIn(res, req, req.body && req.body.key);
+    signIn(res, req, typed);
     res.redirect(303, next);
   });
   app.get('/logout', (req, res) => {
@@ -286,6 +298,31 @@ function mountDashboard(app, bots = {}) {
       res.status(500).json({ error: 'not read: ' + String((e && e.message) || e).slice(0, 120) });
     }
   });
+  // EVERY CUSTOMER AND THEIR AGENT (core/agentCustomers.table; founder, 30 Nov): mapped / not mapped, GST, phone.
+  //   GET /api/agents/customers?q=&mapping=all|agent|other|none|unmapped&gst=all|yes|no&phone=all|yes|no&agent=&offset=&limit=
+  //   &format=csv -> the whole filtered list as a CSV file.
+  app.get('/api/agents/customers', guard, (req, res) => {
+    const qy = req.query || {};
+    const csv = qy.format === 'csv';
+    const t = require('../core/agentCustomers').table({ ...qy, limit: csv ? 'all' : qy.limit });
+    if (!t) return res.json({ rows: [], matched: 0, counts: null, at: null, loading: true });
+    if (!csv) return res.json(t);
+    const cell = (v) => {
+      const s = v == null ? '' : String(v);
+      return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    };
+    const label = { agent: 'Mapped to sales agent', other: 'Agent not on sales team', none: 'Not mapped' };
+    const lines = [['Account', 'Customer', 'Mobile', 'GST', 'City', 'State', 'Mapping', 'Sales agent', 'Portal agent'].join(',')];
+    for (const r of t.rows) lines.push([r.id, r.name, r.phone, r.gst, r.city, r.state, label[r.mapping], r.agent, r.portalAgentName || r.portalAgent].map(cell).join(','));
+    res.set('Content-Type', 'text/csv; charset=utf-8');
+    res.set('Content-Disposition', 'attachment; filename="customers-agent-mapping.csv"');
+    res.send('﻿' + lines.join('\r\n'));
+  });
+  app.post('/api/agents/customers/refresh', guard, async (req, res) => {
+    const ac = require('../core/agentCustomers');
+    ac.refresh().catch(() => {});
+    res.json({ ok: true, refreshing: true });
+  });
   app.post('/api/agents/assign', guard, express.json({ limit: '4kb' }), async (req, res) => {
     const b = req.body || {};
     const out = await require('../core/agentAssign')
@@ -334,8 +371,29 @@ function mountDashboard(app, bots = {}) {
     res.json({ ok: true, ...withCounts(salesAgents().list()) });
   });
 
+  // ---- TODAY'S STOCK (founder, 28 Nov: "also show the todays stock on dashboard which has complete stock file and brand
+  // wise file it also downloadable"): the warehouse report's file and its brand PDFs (core/stockLists).
+  const stockLists = () => require('../core/stockLists');
+  app.get('/api/stock-lists', guard, (req, res) => res.json(stockLists().summary()));
+  app.get('/api/stock-lists/full', guard, (req, res) => {
+    const f = stockLists().fullFile();
+    if (!f) return res.status(404).json({ error: "Today's stock list is not in yet." });
+    res.set('Content-Disposition', `attachment; filename="${String(f.name).replace(/[^A-Za-z0-9._ -]+/g, '_')}"`);
+    res.set('Cache-Control', 'no-store');
+    res.type('text/csv').sendFile(f.path);
+  });
+  app.get('/api/stock-lists/brand/:brand', guard, (req, res) => {
+    const xl = String(req.query.format || '').toLowerCase() === 'xlsx';
+    const brand = String(req.params.brand || '').toUpperCase();
+    const pdf = xl ? stockLists().excelOf(brand) : stockLists().pdfOf(brand);
+    if (!pdf) return res.status(404).json({ error: 'No stock list for that brand today.' });
+    res.set('Content-Disposition', `attachment; filename="${pdf.filename.replace(/[^A-Za-z0-9._ -]+/g, '_')}"`);
+    res.set('Cache-Control', 'no-store');
+    res.type(xl ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'application/pdf').send(pdf.buffer);
+  });
+
   // ---- CUSTOMER GROUPS (founder, 19 Nov): who joins a new customer's group, and people added to or removed from
-  // any group the group number is in (core/groupMembers).
+  // any group the group number is in (core/groupMembers). Adding and removing: Super Admin only (founder, 3 Dec).
   const gm = () => require('../core/groupMembers');
   app.get('/api/customer-groups/defaults', guard, (req, res) => res.json({ defaults: gm().defaults(), agents: salesAgents().list().filter((a) => a.salesTeam).map((a) => ({ phone: a.phone, name: a.name || a.username || a.phone })) }));
   app.put('/api/customer-groups/defaults', guard, express.json({ limit: '16kb' }), (req, res) => {
@@ -347,8 +405,22 @@ function mountDashboard(app, bots = {}) {
     try {
       const q = String(req.query.q || '').trim().toLowerCase();
       const all = await gm().list({ fresh: req.query.fresh === '1' });
-      const hit = q ? all.filter((g) => [g.name, g.customer, g.id].join(' ').toLowerCase().includes(q)) : all;
-      res.json({ total: all.length, groups: hit.slice(0, 100) });
+      // Made today (founder, 3 Dec): the count since midnight India time; ?when=today lists only those, newest first.
+      const IST = 330 * 60 * 1000;
+      const dayStart = Math.floor((Date.now() + IST) / 86400000) * 86400000 - IST;
+      const isToday = (g) => g.createdAt && g.createdAt >= dayStart;
+      // Who wrote when (founder, 3 Dec): a person's last message and messages per day, from the chat log; before the log
+      // begins, Whapi's last message when the group number did not send it.
+      const act = gm().activity();
+      const withAct = all.map((g) => {
+        const a = act.groups[g.id] || null;
+        const whapiPerson = g.lastAt && !g.lastFromBot ? g.lastAt : 0;
+        const personAt = Math.max((a && a.at) || 0, whapiPerson) || null;
+        return { ...g, personAt, personBy: a && a.at >= whapiPerson ? a.by : null, days: (a && a.days) || {} };
+      });
+      let hit = q ? withAct.filter((g) => [g.name, g.customer, g.id].join(' ').toLowerCase().includes(q)) : withAct;
+      if (req.query.when === 'today') hit = hit.filter(isToday).sort((a, b) => b.createdAt - a.createdAt);
+      res.json({ total: all.length, today: all.filter(isToday).length, logSince: act.since, at: Date.now(), groups: hit });
     } catch (e) {
       res.status(502).json({ error: 'The group list could not be read: ' + String(e.message || e).slice(0, 120) });
     }
@@ -360,7 +432,7 @@ function mountDashboard(app, bots = {}) {
       res.status(502).json({ error: 'The group could not be read: ' + String(e.message || e).slice(0, 120) });
     }
   });
-  app.post('/api/customer-groups/:id/members', guard, express.json({ limit: '4kb' }), async (req, res) => {
+  app.post('/api/customer-groups/:id/members', guard, requireSuper, express.json({ limit: '4kb' }), async (req, res) => {
     const out = await gm().add(req.params.id, (req.body || {}).phone, { by: 'dashboard' });
     if (out.error) return res.status(400).json(out);
     res.json(await gm().members(req.params.id).catch(() => out));
@@ -370,7 +442,7 @@ function mountDashboard(app, bots = {}) {
     if (out.error) return res.status(400).json(out);
     res.json({ ...out, ...(await gm().members(req.params.id).catch(() => ({})))});
   });
-  app.delete('/api/customer-groups/:id/members/:phone', guard, async (req, res) => {
+  app.delete('/api/customer-groups/:id/members/:phone', guard, requireSuper, async (req, res) => {
     const out = await gm().remove(req.params.id, req.params.phone, { by: 'dashboard' });
     if (out.error) return res.status(400).json(out);
     res.json(await gm().members(req.params.id).catch(() => out));
@@ -606,6 +678,40 @@ function mountNotify(app, bots) {
       for (const c of checked) if (!c.error) await ou.onPortalEvent(bot, c.ev).catch((e) => store.log('order-status-api', `order ${c.ev.order_id}: failed — ` + String((e && e.message) || e).slice(0, 150)));
     })();
   });
+
+  // LOSS BILLING AND DISCOUNT REQUESTS RAISED ON THE DEALER PORTAL (founder, 30 Nov: "i want diffrent api for loss
+  // billing and discount approval" -> "build it"). The same key as the order status. The bot answers at once; a minute
+  // later Prateek Sir gets the request (LOSS-n / DISC-n) and his OK or NO is pressed on the portal with the Super Admin
+  // login (core/portalApprovals). Each request once; one the bot raised itself is left to its own flow.
+  //   POST /api/portal/loss-approval      { "request_number": "REQ-…", "customer_name": "…", "lines": [ … ], ... }
+  //   POST /api/portal/discount-approval  { "rule_id": 6191, "customer_name": "…", "discount_percent": 12, ... }
+  //   (or { "events": [ … ] })  -> 200 { ok: true, results: [{ ref, accepted, already?, why? }] } | 400 / 401 / 429 / 503
+  for (const [route, kind] of [['/api/portal/loss-approval', 'loss'], ['/api/portal/discount-approval', 'discount']]) {
+    app.post(route, express.json({ limit: '256kb' }), (req, res) => {
+      const key = (config.portalStatus || {}).apiKey;
+      if (!key) return res.status(503).json({ ok: false, error: 'this API is not switched on here' });
+      if (tooMany(req)) return res.status(429).json({ ok: false, error: 'too many wrong keys — wait 15 minutes' });
+      if (!sameSecret(req.get('x-api-key') || '', key)) {
+        missed(req);
+        return res.status(401).json({ ok: false, error: 'wrong or missing x-api-key' });
+      }
+      const body = req.body || {};
+      const events = Array.isArray(body.events) ? body.events : Array.isArray(body) ? body : [body];
+      if (!events.length || events.length > 50) return res.status(400).json({ ok: false, error: 'send one request, or "events" with 1 to 50' });
+      const pa = require('../core/portalApprovals');
+      const checked = events.map((e) => (kind === 'loss' ? pa.checkLoss(e) : pa.checkDiscount(e)));
+      const bad = checked.find((c) => c.error);
+      if (bad && events.length === 1) return res.status(400).json({ ok: false, error: bad.error });
+      store.log('portal-approval', `${route} ${events.length} — ${caller(req)}: ` + checked.map((c) => (c.error ? 'bad (' + c.error + ')' : c.ev.ref)).join(', ').slice(0, 300));
+      const bot = bots && bots.customer;
+      const results = checked.map((c) => {
+        if (c.error) return { ref: null, accepted: false, why: c.error };
+        const t = pa.take(bot, c.ev, { source: 'api' });
+        return { ref: c.ev.ref, accepted: true, ...(t.already ? { already: true } : {}) };
+      });
+      res.json({ ok: true, results });
+    });
+  }
 
   // A PAYMENT FINANCE APPROVED ON THE PORTAL (founder, 24 Nov): card, UPI, bank, cash or cheque. The same key as the
   // order status. The customer's group hears it, else the customer and their agent (core/portalPayments), once.
@@ -1125,10 +1231,36 @@ function start(bots) {
         const groupId = e.id || e.wamid || e.ref;
         const mediaUrl = e.media && onDisk.has(e.media) ? '/api/media/' + encodeURIComponent(e.media) : hasFile && groupChat && groupId ? '/api/chat-media/' + encodeURIComponent(groupId) : null;
         const text = e.group || groupChat ? await whapiNames().namesInText(e.text) : e.text;
-        return { ...e, text, mediaUrl };
+        const del = groupChat && msgIdOf(e) ? deletedMsgs.get(e.chatId + '|' + msgIdOf(e)) : null;
+        return { ...e, text, mediaUrl, msgId: groupChat && msgIdOf(e) && !/^wag-d+$/.test(msgIdOf(e)) ? msgIdOf(e) : null, ...(del ? { deletedBy: del.by, deletedAt: del.at } : {}) };
       }),
     );
   };
+  // DELETE FOR EVERYONE, SUPER ADMIN ONLY (founder, 5 Dec). Only on the Whapi line (groups): Meta's WhatsApp Cloud API,
+  // which carries the one-to-one chats, has no way to delete a message once sent. Kept: who, when, and the words.
+  const deletedMsgs = require('../core/chatState').slot('console.deletedMsgs', { maxAgeMs: 400 * 24 * 60 * 60 * 1000 });
+  const msgIdOf = (e) => String((e && (e.id || e.wamid)) || '');
+  const canDelete = (chatId) => /@whapi$/.test(String(chatId || ''));
+  app.post('/api/chats/:id/delete-message', requireSuper, express.json({ limit: '4kb' }), async (req, res) => {
+    const chatId = req.params.id;
+    const by = String((req.body && req.body.by) || '').trim().slice(0, 40);
+    const msgId = String((req.body && req.body.msgId) || '').trim();
+    if (!by) return res.status(400).json({ ok: false, error: 'your name is needed — it goes in the audit' });
+    if (!msgId) return res.status(400).json({ ok: false, error: 'which message?' });
+    if (!canDelete(chatId)) return res.status(400).json({ ok: false, error: 'WhatsApp does not let the business number delete a message in a one-to-one chat once it is sent — only group messages can be deleted' });
+    const all = await chatLog.historyMessages(chatId, { limit: 5000 }).catch(() => chatLog.messages(chatId, { limit: 400 }));
+    const m = all.find((e) => msgIdOf(e) === msgId);
+    if (!m) return res.status(404).json({ ok: false, error: 'that message is not in this chat' });
+    if (deletedMsgs.get(chatId + '|' + msgId)) return res.json({ ok: true, already: true });
+    const r = await require('../integrations/whapi').deleteMessage(msgId);
+    if (!r.ok) return res.status(502).json({ ok: false, error: 'WhatsApp did not delete it: ' + r.why + (r.status === 400 || r.status === 403 ? ' (only for about 2 days after sending, and another person’s message only where our number is a group admin)' : '') });
+    deletedMsgs.set(chatId + '|' + msgId, { by, at: new Date().toISOString() });
+    const words = String(m.text || '').replace(/s+/g, ' ').slice(0, 80);
+    chatLog.note('customer', chatId, m.phone, `🗑 ${by} deleted a message for everyone${words ? ': "' + words + '"' : ''}`);
+    store.log('console', `${by} deleted message ${msgId} in ${chatId} for everyone`);
+    res.json({ ok: true });
+  });
+
   // A group's photo, voice note or file, from the group service. Only what a browser can show
   // safely opens in the page; anything else downloads.
   app.get('/api/chat-media/:id', async (req, res) => {
@@ -1298,6 +1430,59 @@ function start(bots) {
       // Not sent: nothing pending is marked answered.
       const why = String((e && e.message) || e);
       store.log('takeover', `${takeover().key(chatId)}: ${by}'s reply NOT sent — ${why.slice(0, 160)}`);
+      res.status(502).json({ sent: false, error: /131047|24 ?hour|re-engagement/i.test(why) ? 'Not delivered — more than 24 hours since the customer last wrote; WhatsApp allows only a template now.' : 'Not sent: ' + why.replace(/^CloudAPI:\s*/, '').slice(0, 160), state: takeover().view(req.params.id) });
+    }
+  });
+
+  // A PHOTO, VIDEO, FILE OR VOICE NOTE BY HAND (founder, 5 Dec: "on ai takeover add option to send photo, file, voice
+  // note in group like whatsapp do"). The same rules as a typed reply: Human Takeover on, a group only for the Super
+  // Admin. A voice note recorded in the browser is put in WhatsApp's Ogg box first (core/oggOpus).
+  const MEDIA_MAX = 16 * 1024 * 1024;
+  app.post('/api/chats/:id/send-media', express.json({ limit: '24mb' }), async (req, res) => {
+    const by = adminOf(req);
+    const b = req.body || {};
+    const kind = String(b.kind || '');
+    const caption = String(b.caption || '').trim().slice(0, 1000);
+    const mime = String(b.mime || '').split(';')[0].trim().toLowerCase() || 'application/octet-stream';
+    const name = String(b.name || '').replace(/[\\/:*?"<>|\r\n]+/g, ' ').trim().slice(0, 120) || 'file';
+    if (!by) return res.status(400).json({ sent: false, error: 'your name is needed' });
+    if (!['photo', 'video', 'file', 'voice'].includes(kind)) return res.status(400).json({ sent: false, error: 'photo, video, file or voice note' });
+    const buf = Buffer.from(String(b.data || '').replace(/^data:[^,]*,/, ''), 'base64');
+    if (!buf.length) return res.status(400).json({ sent: false, error: 'the file is empty' });
+    if (buf.length > MEDIA_MAX) return res.status(413).json({ sent: false, error: 'too big — WhatsApp takes up to 16 MB' });
+    if (kind === 'photo' && !/^image\/(jpeg|png|webp)$/.test(mime)) return res.status(400).json({ sent: false, error: 'a photo must be JPG, PNG or WEBP — send it as a file instead' });
+    if (kind === 'video' && !/^video\/(mp4|3gpp)$/.test(mime)) return res.status(400).json({ sent: false, error: 'a video must be MP4 — send it as a file instead' });
+    if (takeover().isGroup(req.params.id) && !isSuper(req)) return res.status(403).json({ sent: false, error: 'Only the Super Admin replies by hand in a group' });
+    if (!takeover().active(req.params.id)) return res.status(409).json({ sent: false, error: 'turn Human Takeover on first — the bot is answering this chat', state: takeover().view(req.params.id) });
+    const transport = bots.customer && bots.customer.transport;
+    if (!transport) return res.status(503).json({ sent: false, error: 'the WhatsApp line is not running' });
+    const chatId = String(req.params.id).includes('@') ? req.params.id : takeover().key(req.params.id) + '@cloud';
+    let voice = null;
+    if (kind === 'voice') {
+      try {
+        voice = require('../core/oggOpus').toOgg(buf);
+      } catch (e) {
+        return res.status(400).json({ sent: false, error: 'the recording could not be read: ' + String((e && e.message) || e).slice(0, 100) });
+      }
+    }
+    const said = kind === 'voice' ? '[voice note]' : `[${kind}] ${kind === 'file' ? name : ''}${caption ? ' ' + caption : ''}`.trim();
+    try {
+      const id = await takeover().asAdmin(by, () =>
+        kind === 'photo'
+          ? transport.sendImage(chatId, buf, mime, caption || null)
+          : kind === 'video'
+            ? transport.sendMedia(chatId, buf, mime, caption || null, 'video')
+            : kind === 'voice'
+              ? transport.sendMedia(chatId, voice, 'audio/ogg; codecs=opus', null, 'voice')
+              : transport.sendDocument(chatId, buf, name, mime, caption || null),
+      );
+      if (!id) throw new Error('the group service refused it');
+      require('../core/conversation').record(chatId, 'admin', said, by);
+      store.log('takeover', `${takeover().key(chatId)}: ${by} sent ${said.slice(0, 80)} by hand (${Math.round(buf.length / 1024)} KB)`);
+      res.json({ sent: true, id, state: takeover().view(req.params.id) });
+    } catch (e) {
+      const why = String((e && e.message) || e);
+      store.log('takeover', `${takeover().key(chatId)}: ${by}'s ${kind} NOT sent — ${why.slice(0, 160)}`);
       res.status(502).json({ sent: false, error: /131047|24 ?hour|re-engagement/i.test(why) ? 'Not delivered — more than 24 hours since the customer last wrote; WhatsApp allows only a template now.' : 'Not sent: ' + why.replace(/^CloudAPI:\s*/, '').slice(0, 160), state: takeover().view(req.params.id) });
     }
   });

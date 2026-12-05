@@ -102,7 +102,8 @@ function accountsText(rec) {
     `Customer: *${rec.customer.name}*${rec.customer.phone ? ' (+' + rec.customer.phone + ')' : ''}${rec.customer.buyerId ? ' · account ' + rec.customer.buyerId : ''}`,
     mapped && mapped.agent ? `Customer's agent (portal): ${mapped.agent}` : null,
     `Sent by agent: ${rec.agent.name || '+' + rec.agent.phone}${rec.agent.name ? ' (+' + rec.agent.phone + ')' : ''}`,
-    rec.dueAtSend != null ? `Due now: ${money(rec.dueAtSend)}` : null,
+    // The due only with DUE_TO_COLLECTION=on (core/dueShare; founder, 30 Nov).
+    rec.dueAtSend != null && require('./dueShare').toCollection() ? `Due now: ${money(rec.dueAtSend)}` : null,
     rec.caption ? `Agent wrote: "${String(rec.caption).slice(0, 300)}"` : null,
     require('./payments').ocrLine(rec.ocr),
     '',

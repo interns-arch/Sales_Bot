@@ -239,6 +239,15 @@ const FIELDS = [
     ],
   },
   {
+    // THE NUMBER PROVED (founder, 5 Dec): a 4-digit code goes to the number just given, from the Whapi number; the
+    // agent asks the customer and types it here. No code, no account (core/phoneOtp).
+    key: 'phoneOtp',
+    req: true,
+    type: 'otp',
+    when: (form) => form.forSomeoneElse === true,
+    ask: ['Type the 4-digit code sent to the customer.', 'Customer ko bheja 4 digit code likhiye.'],
+  },
+  {
     key: 'gstNo',
     req: true,
     type: 'gst',
@@ -264,11 +273,17 @@ const FIELDS = [
     req: true,
     // The category the founder reads on every new account (6 Oct).
     ask: ['Business type? (retailer / wholesaler / workshop / mechanic / fleet)', 'Business type? (retailer / wholesaler / workshop / mechanic / fleet)'],
+    // ONE OF THE CHOICES, IN CODE (founder, 30 Nov: "if wrong value came then why bot accept that value?"; live,
+    // WA-MX357BMG: "Aur kuch batana hai? (optional…)" was saved as RAWAT MOTOR PARTS' business type).
+    check: (v) => (businessTypeOf(v) ? null : 'Business type inme se ek hona chahiye: retailer / wholesaler / workshop / mechanic / fleet. Kaunsa hai?'),
+    clean: (v) => businessTypeOf(v),
   },
   {
     key: 'contactPerson',
     req: true,
     ask: ['Contact person ka naam?', 'Contact person ka naam?'],
+    // A name is not a question (live, WA-MX357BMG: "Bank details? Account number…" was saved as the contact person).
+    check: (v) => (/\?/.test(String(v || '')) || String(v || '').trim().length < 2 ? 'Contact person ka naam bhejiye (jaise "Hemant").' : null),
   },
   {
     key: 'contactPhone',
@@ -328,6 +343,8 @@ const FIELDS = [
       'Shop ke saamne ki photo bhejiye — board/banner dikhna chahiye. (GPS camera wali photo ho to location alag se nahi poochenge.)',
       'Shop ke saamne ki photo bhejiye — shop ka board ya banner dikhna chahiye. (GPS camera wali photo ho to location alag se nahi poochenge.)',
     ],
+    // A sales agent opening it: the shop is enough, no board asked for (founder, 5 Dec).
+    askAgent: ['Please send a photo of the shop. (Taken with a GPS camera app, it also gives us the location.)', 'Shop ki photo bhejiye. (GPS camera wali photo ho to location alag se nahi poochenge.)'],
   },
   {
     key: 'location',
@@ -388,6 +405,26 @@ const FIELDS = [
   },
   { key: 'remarks', req: false, ask: ['Anything else to add? (optional, "skip" is fine)', 'Aur kuch batana hai? (optional, "skip" chalega)'] },
 ];
+
+// THE BUSINESS TYPE, as one of its choices (null when it is none of them).
+function businessTypeOf(v) {
+  const s = String(v || '').toLowerCase().replace(/[^a-z ]+/g, ' ').trim();
+  if (!s || s.split(/\s+/).length > 4) return null;
+  const pairs = [['retail', 'retailer'], ['wholesale', 'wholesaler'], ['distribut', 'wholesaler'], ['workshop', 'workshop'], ['garage', 'workshop'], ['mechanic', 'mechanic'], ['fleet', 'fleet']];
+  const hit = pairs.find(([k]) => s.includes(k));
+  return hit ? hit[1] : null;
+}
+// Is this text one of the form's own questions (either language), sent back? Compared without punctuation and case.
+const flat = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+function isOwnQuestion(said) {
+  const s = flat(said);
+  if (s.length < 12) return false;
+  return FIELDS.some((f) => (f.ask || []).some((q) => {
+    const fq = flat(q);
+    const core = flat(String(q).replace(/\(optional[^)]*\)/i, ''));
+    return s === fq || s === core || (core.length >= 12 && s.startsWith(core) && s.length <= fq.length + 4);
+  }));
+}
 
 // What a CUSTOMER is never asked. These are the Sales Head's to set, and
 // they are filled from config so the request is complete when it reaches
@@ -715,6 +752,10 @@ const GROUP_REFUSAL = (t) =>
     'A new customer account is not opened in a group. Please open it in a one-to-one chat with this number.',
     'Group mein naya customer account nahi banta. Bot ke number par alag (1:1) chat mein account bana dijiye.',
   );
+const OWN_ONLY = [
+  'An account is opened only from its own WhatsApp number — the shop that wants one can message us from its own number.',
+  'Account sirf usi WhatsApp number se banta hai jiska account hai — jinhe account chahiye, woh apne number se humein message karein.',
+];
 function start(chatId, phone, t, opts) {
   if (inGroup(chatId)) {
     store.log('create', `${chatId}: account form refused — a group (${store.normPhone(phone) || 'someone'} asked)`);
@@ -728,6 +769,11 @@ function start(chatId, phone, t, opts) {
   // the agent's own — company SIMs saved as customer numbers is how the
   // helper's 9999492550 came to be "Fixit Auto".
   const isAgent = Boolean(config.creation.team[filler]) || require('./salesOrder').isSalesPerson(filler);
+  // A CUSTOMER OPENS AN ACCOUNT ONLY FOR THEIR OWN NUMBER (founder, 5 Dec: "Customers cann't make account for anyone").
+  if (opts && opts.forSomeoneElse && !isAgent && !isStaffNumber(filler)) {
+    store.log('create', chatId + ': a customer asked to open an account for someone else - refused');
+    return (typeof t === 'function' ? t : (en) => en)(OWN_ONLY[0], OWN_ONLY[1]);
+  }
   const forSomeoneElse = Boolean(opts && opts.forSomeoneElse) || isAgent;
   // A number on the creation team is a colleague filling this in; anyone
   // else is the customer registering themselves. Recorded because the
@@ -766,7 +812,7 @@ function start(chatId, phone, t, opts) {
   const lead = forSomeoneElse
     ? 'Theek hai — unka account bana dete hain. Kuch details chahiye, ek ek karke poochta hoon.'
     : 'Account banane ke liye kuch details chahiye — ek ek karke poochta hoon.';
-  return t(lead + '\n\n' + first.ask[1], lead + '\n\n' + first.ask[1]);
+  return t(lead + '\n\n' + askOf(first, form), lead + '\n\n' + askOf(first, form));
 }
 
 // WHAT EACH FIELD WANTS, for Gemini to read a typed reply against.
@@ -818,6 +864,12 @@ async function answer(chatId, m, text, t) {
   let said = String(text || '').trim();
   form.at = Date.now();
 
+  // THE CODE SENT TO THE CUSTOMER'S NUMBER (founder, 5 Dec).
+  if (field.key === 'phoneOtp') {
+    const byCode = await answerCode(form, m, said, t);
+    if (byCode !== undefined) return byCode;
+  }
+
   // THE CARD'S DETAILS, CONFIRMED (founder, 10 Nov).
   if (form.cardCheck && said && !(m && (m.mediaBase64 || m.location))) return answerCardCheck(form, said, t);
   // A VISITING CARD OR SHOP BOARD at any step but the shop photo and the location (founder, 10 Nov). A GST
@@ -861,7 +913,7 @@ async function answer(chatId, m, text, t) {
     read = await require('./replyReader').readFormReply({
       flow: form.byName ? `opening a new customer account, filled in by sales agent ${form.byName}` : 'a customer opening their own account',
       step: fieldWants(field, form),
-      question: field.ask[1],
+      question: askOf(field, form),
       reply: said,
       phone: store.normPhone((m && m.from) || form.phone),
     });
@@ -871,7 +923,7 @@ async function answer(chatId, m, text, t) {
       store.log('create', `${chatId}: "${said.slice(0, 50)}" is not an answer to ${field.key} (Gemini) - passed on, form waits`);
       return null;
     }
-    if (read.intent === 'unclear') return { reply: read.say || field.ask[1], done: false, form };
+    if (read.intent === 'unclear') return { reply: read.say || askOf(field, form), done: false, form };
     // "ZAROORI HAI?" — told kindly whether this detail is needed, then the
     // same question again (founder, 16 Oct).
     if (read.intent === 'help') return { reply: (read.say ? read.say + '\n\n' : '') + askFor(field, form), done: false, form };
@@ -905,7 +957,9 @@ async function answer(chatId, m, text, t) {
     store.log('create', `${chatId}: no ${field.type === 'photo' ? 'shop photo' : 'location'} offered ("${said.slice(0, 60)}") — it is required, asked again`);
     return {
       reply:
-        field.type === 'photo'
+        field.type === 'photo' && form.answers && form.answers.createdByPhone
+          ? t('The shop photo is required — the account cannot be approved without it. Please send a photo of the shop.', 'Shop ki photo zaroori hai — iske bina account approve nahi hota. Shop ki photo bhejiye.')
+          : field.type === 'photo'
           ? t(
               'The shop photo is required — the account cannot be approved without it. Please send a photo of the shop front with the signboard visible. (Taken with a GPS camera app, it also gives us the location, so we will not ask for it separately.)',
               'Shop ki photo zaroori hai — iske bina account approve nahi hota. Shop ke saamne ki photo bhejiye, board dikhna chahiye. (GPS camera wali photo ho to location alag se nahi maangenge.)',
@@ -995,7 +1049,7 @@ async function answer(chatId, m, text, t) {
       return escalate(form, 'no-gst', t);
     }
     if (field.req && field.type !== 'location' && field.type !== 'photo') {
-      return { reply: t('Ye chhod nahi sakte sir — ' + field.ask[1], 'Ye chhod nahi sakte sir — ' + field.ask[1]), done: false, form };
+      return { reply: t('Ye chhod nahi sakte sir — ' + askOf(field, form), 'Ye chhod nahi sakte sir — ' + askOf(field, form)), done: false, form };
     }
     if (!field.req) return advance(form, t);
   }
@@ -1038,9 +1092,15 @@ async function answer(chatId, m, text, t) {
   }
 
   if (field.type === 'photo') {
+    // A SALES AGENT OPENING IT: A PHOTO OF THE SHOP IS ENOUGH, THE BOARD IS NOT ASKED FOR (founder, 5 Dec: "when sales
+    // agent making customer then bot remove restriction of having confirm shop board only shop photo is required board
+    // you can ignore"). A customer registering themselves is still asked for the board.
+    const byAgent = Boolean(form.answers && form.answers.createdByPhone);
     if (!m || !m.mediaBase64 || !/^image\//.test(m.mediaMime || '')) {
       return {
-        reply: t('Photo bhejiye sir — shop ke saamne ki, board dikhna chahiye.', 'Photo bhejiye sir — shop ke saamne ki, board dikhna chahiye.'),
+        reply: byAgent
+          ? t('Please send a photo of the shop.', 'Shop ki photo bhejiye sir.')
+          : t('Photo bhejiye sir — shop ke saamne ki, board dikhna chahiye.', 'Photo bhejiye sir — shop ke saamne ki, board dikhna chahiye.'),
         done: false,
         form,
       };
@@ -1067,14 +1127,16 @@ async function answer(chatId, m, text, t) {
     if (look && !look.isShop) {
       form.photoTries = (form.photoTries || 0) + 1;
       return {
-        reply: t(
-          'That does not look like a shop. Please send a photo of the shop front, with the signboard visible — the account cannot be opened without it.',
-          'Ye shop ki photo nahi lag rahi. Shop ke saamne ki photo bhejiye, jisme board dikhe — iske bina account nahi khul sakta.',
-        ),
+        reply: byAgent
+          ? t('That does not look like a shop. Please send a photo of the shop — the account cannot be opened without it.', 'Ye shop ki photo nahi lag rahi. Shop ki photo bhejiye — iske bina account nahi khul sakta.')
+          : t(
+              'That does not look like a shop. Please send a photo of the shop front, with the signboard visible — the account cannot be opened without it.',
+              'Ye shop ki photo nahi lag rahi. Shop ke saamne ki photo bhejiye, jisme board dikhe — iske bina account nahi khul sakta.',
+            ),
         done: false,
         form,
       };
-    } else if (look && look.isShop && !look.hasBanner) {
+    } else if (look && look.isShop && !look.hasBanner && !byAgent) {
       form.photoTries = (form.photoTries || 0) + 1;
       if (form.photoTries < 2) {
         return {
@@ -1130,7 +1192,7 @@ async function answer(chatId, m, text, t) {
   }
 
   if (!said) {
-    return { reply: t(field.ask[1], field.ask[1]), done: false, form };
+    return { reply: t(askOf(field, form), askOf(field, form)), done: false, form };
   }
 
   // THE CONTACT PERSON'S PHONE. Usually the number they are typing from,
@@ -1183,6 +1245,9 @@ async function answer(chatId, m, text, t) {
       }
       const taken = await refuseIfTaken(form, 'phone', norm, t);
       if (taken) return taken;
+      // A CODE TO THAT NUMBER (founder, 5 Dec): a number the code cannot reach is a wrong number.
+      const sent = await require('./phoneOtp').send(form, norm);
+      if (!sent.sent && !sent.wait) return { reply: codeTrouble(sent, norm), done: false, form };
       form.answers.phone = norm;
       return advance(form, t);
     }
@@ -1195,6 +1260,12 @@ async function answer(chatId, m, text, t) {
       if (taken) return taken;
     }
     return advance(form, t);
+  }
+  // OUR OWN QUESTION IS NEVER AN ANSWER (founder, 30 Nov; live, WA-MX357BMG: Nirmal's messages carried two of the
+  // bot's own questions word for word, and both were saved as answers): the question asked again, plainly.
+  if (isOwnQuestion(said)) {
+    store.log('create', `${form.chatId}: ${field.key} — the reply is one of our own questions ("${String(said).slice(0, 60)}"), asked again`);
+    return { reply: t(`That is my question, not the answer — ${askOf(field, form, 0)}`, `Ye to mera sawal hai, jawab nahi — ${askOf(field, form)}`), done: false, form };
   }
   if (field.check) {
     const problem = field.check(said);
@@ -1661,7 +1732,7 @@ function summaryText(form, t) {
   const row = (en, hi, v) => (v ? `*${t(en, hi)}:* ${v}` : null);
   const lines = [
     row('Firm', 'Firm', a.name || '—'),
-    row('Mobile', 'Mobile', phone(a.phone)),
+    row('Mobile', 'Mobile', a.phone ? phone(a.phone) + (a.phoneVerified ? ' ✅' : '') : null),
     row('GST', 'GST', a.gstNo || t('none (account without GST)', 'nahi hai (bina GST account)')),
     row('Business type', 'Business type', cap(a.businessType)),
     row('Contact person', 'Contact person', a.contactPerson ? a.contactPerson + (a.contactPhone ? ' · ' + phone(a.contactPhone) : '') : null),
@@ -1774,7 +1845,7 @@ async function answerCheck(form, m, said, t) {
     form.idx = FIELDS.findIndex((f) => f.key === key);
     open.set(form.chatId, form);
     store.log('create', `${form.chatId}: agent changes ${key} at the summary`);
-    return { reply: FIELDS[form.idx].ask[1], done: false, form };
+    return { reply: askOf(FIELDS[form.idx], form), done: false, form };
   }
   return null;
 }
@@ -1791,11 +1862,72 @@ function takeStampedGps(form, look) {
   return g;
 }
 
+// What the agent is told when the code could not go.
+function codeTrouble(r, phone) {
+  const otp = require('./phoneOtp');
+  if (r.wrong) return otp.wrongNumber(phone);
+  if (r.tooMany) return `Is number pe ${otp.MAX_SENDS} code ja chuke hain. Customer ka sahi WhatsApp number bhejiye (10 digit).`;
+  if (r.wait) return `Code abhi bheja hai — ${r.wait} second ruk kar "dobara bhejo" likhiye.`;
+  return 'Abhi customer ko code nahi ja paaya — thodi der mein customer ka number dobara bhejiye.';
+}
+
+// The code step. undefined: not handled here (falls through to the usual reading).
+async function answerCode(form, m, said, t) {
+  const otp = require('./phoneOtp');
+  const re = (lead) => ({ reply: (lead ? lead + '\n\n' : '') + otp.ask(form), done: false, form });
+  if (!said || (m && (m.mediaBase64 || m.location))) return re();
+  if (QUIT.test(said) || (said.length <= 90 && QUIT_IN.test(said))) return undefined;
+  const backTo = () => {
+    delete form.answers.phone;
+    // form.otp stays: the same number typed again keeps its code (phoneOtp.send counts sends per number).
+    form.idx = FIELDS.findIndex((f) => f.key === 'phoneFor');
+    open.set(form.chatId, form);
+  };
+  // A NEW NUMBER at the code step: the agent is correcting it — sent like the first one.
+  const num = said.replace(/[\s-]/g, '').match(/(?<!\d)(?:\+?91)?([6-9]\d{9})(?!\d)/);
+  // A code next to a number ("4821, number 98765 00001") is the code; the same number again is "send it again".
+  const codeToo = otp.codeIn(said.replace(/\+?\d[\d\s-]{8,}\d/g, ' '));
+  const again = num && form.otp && '91' + num[1] === form.otp.to;
+  if (num && !codeToo && !again) {
+    backTo();
+    return answer(form.chatId, m, num[1], t);
+  }
+  if (!form.otp) {
+    const r = await otp.send(form, form.answers.phone);
+    if (!r.sent) {
+      if (r.wrong || r.tooMany) backTo();
+      return { reply: codeTrouble(r, form.answers.phone), done: false, form };
+    }
+    return re();
+  }
+  const c = codeToo ? otp.check(form, codeToo[1]) : null;
+  if (c && c.ok) {
+    const next = advance(form, t);
+    if (next.reply) next.reply = '✅ Customer ka number verify ho gaya.\n\n' + next.reply;
+    return next;
+  }
+  if (c && c.wrong) return { reply: `Ye code galat hai — ${c.left} try baaki. Customer se code dobara poochkar likhiye.`, done: false, form };
+  if ((c && (c.expired || c.locked)) || again || otp.RESEND.test(said)) {
+    const r = await otp.send(form, form.otp.to);
+    if (r.sent) return re(c && c.locked ? 'Code 3 baar galat — naya code bheja hai.' : c && c.expired ? 'Code ka time nikal gaya — naya code bheja hai.' : 'Naya code bheja hai.');
+    const to = form.otp.to;
+    if (r.wrong || r.tooMany) backTo();
+    return { reply: codeTrouble(r, to), done: false, form };
+  }
+  return re();
+}
+
 // A field's question — with what the GST register said, when the agent is
 // going through those details again ("same" keeps it).
+// The question as this form asks it: a sales agent is asked for a shop photo without the board (askAgent).
+function askOf(field, form, i = 1) {
+  if (field.key === 'phoneOtp') return require('./phoneOtp').ask(form);
+  const own = field.askAgent && form && form.answers && form.answers.createdByPhone ? field.askAgent : field.ask;
+  return own[i];
+}
 function askFor(field, form) {
   const was = form && form.gstFound && form.gstFound[field.key];
-  return field.ask[1] + (was !== undefined ? `\n(GST pe: ${was} — sahi hai to "same" likhiye)` : '');
+  return askOf(field, form) + (was !== undefined ? `\n(GST pe: ${was} — sahi hai to "same" likhiye)` : '');
 }
 
 function advance(form, t) {
@@ -1847,7 +1979,7 @@ function reviewSummary(form, t) {
     '',
     a.name ? `Firm: ${a.name}` : null,
     a.address ? `Address: ${a.address}` : null,
-    a.phone ? `Customer number: +${a.phone}` : null,
+    a.phone ? `Customer number: +${a.phone}${a.phoneVerified ? ' ✅ (code se verify)' : ''}` : null,
     form.byName ? `Agent: ${form.byName}${agentNo}` : form.forSomeoneElse ? `Bheja: +${form.phone} (kisi aur ke liye)` : 'Bheja: customer khud',
     '',
     `Problem: ${why}`,
@@ -1892,7 +2024,7 @@ function resumeWithoutGst(req, t) {
   form.idx = FIELDS.findIndex((f) => (!f.when || f.when(form)) && form.answers[f.key] === undefined);
   open.set(req.chatId, form);
   store.log('create', req.chatId + ': GST waived on ' + req.answers.requestId + ' — form reopened');
-  return t(FIELDS[form.idx].ask[1], FIELDS[form.idx].ask[1]);
+  return t(askOf(FIELDS[form.idx], form), askOf(FIELDS[form.idx], form));
 }
 
 // What the approver reads. Every field, in the order of the paper form, so
@@ -1913,7 +2045,7 @@ function summary(form, t) {
     line('Firm', a.name),
     line('Business type', a.businessType),
     line('Contact', a.contactPerson),
-    line('Mobile', a.phone),
+    line('Mobile', a.phone ? a.phone + (a.phoneVerified ? ' ✅ (code se verify)' : '') : null),
     a.contactPhone && a.contactPhone !== a.phone ? 'Contact phone: ' + a.contactPhone : null,
     line('GSTIN', a.gstNo ? `${a.gstNo}${a.gstVerified ? ' (verified)' : ''}` : null),
     a.gstVerified === false ? (a.gstWaiver ? `GSTIN: NOT VERIFIED — waived on ${a.gstWaiver}` : 'GSTIN: NONE — account without GST') : null,
@@ -2344,6 +2476,10 @@ function existingAccountNote(req, have, approverChat = null) {
 }
 
 module.exports = {
+  OWN_ONLY,
+  isStaffNumber,
+  _isOwnQuestion: (s) => isOwnQuestion(s),
+  _businessTypeOf: (s) => businessTypeOf(s),
   askNewEmail,
   onEmailFixed,
   approversForAgent,

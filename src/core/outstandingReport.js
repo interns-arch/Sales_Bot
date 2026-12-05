@@ -62,6 +62,12 @@ function text(r) {
 }
 
 async function send(bot, now = new Date(), opts = {}) {
+  // The whole report is dues: sent only with DUE_TO_ADMINS=on (core/dueShare; founder, 30 Nov: "switch off for admin
+  // and collection group also to see due balance").
+  if (!require('./dueShare').toAdmins()) {
+    store.log('outstanding', 'morning outstanding not sent — DUE_TO_ADMINS is off');
+    return { sent: 0, skipped: 'DUE_TO_ADMINS off' };
+  }
   const escalation = require('./escalation');
   const r = await build(now, opts);
   const msg = text(r);

@@ -419,7 +419,7 @@ async function relatedOnPortal(phrase, vehicle) {
   const wanted = makerOf(phrase) || makerOf(vehicle || '');
   // The car's model as they wrote it ("dzire"), else its maker.
   const carWords = String(phrase + ' ' + (vehicle || '')).toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2 && makerOf(w));
-  const car = carWords.find((w) => !/^(maruti|suzuki|hyundai|tata|mahindra|kia|toyota|honda|renault|ford|volkswagen|skoda|nissan)$/.test(w)) || carWords[0] || '';
+  const car = carWords.find((w) => !/^(maruti|suzuki|hyundai|tata|mahindra|kia|toyota|honda|renault|ford|volkswagen|skoda|nissan|chevrolet|chevy)$/.test(w)) || carWords[0] || '';
   const plain = [mine.join(' '), words.inCatalogueWords(mine.join(' ')), ...(mine.length > 1 ? [mine.slice(0, 2).join(' ')] : [])];
   const withCar = car ? [car + ' ' + mine.join(' '), ...mine.map((w) => car + ' ' + w)] : [];
   const asks = [...new Set([...withCar, ...plain].map((q) => String(q || '').trim()).filter(Boolean))];

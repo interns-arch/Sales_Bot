@@ -168,6 +168,7 @@ function describeAttachment(a) {
   if (a.kind === 'document') {
     const name = a.fileName ? ` "${clip(a.fileName, 60)}"` : '';
     if (a.lines && a.lines.length) return `[Sent a document${name}. It lists ${a.lines.length} order line(s):\n${listed(a.lines)}]`;
+    if (a.billParts) return `[Sent a document${name}: a bill / invoice with ${a.billParts} part line(s) on it. Do NOT check those parts on your own. Only if they ask about its parts (stock, availability, price, order them): parts_from_pdf. Otherwise ask what they want done with it]`;
     return `[Sent a document${name}; nothing in it could be read as an order${a.note ? ' (' + a.note + ')' : ''}]`;
   }
   return '[Sent an attachment]';

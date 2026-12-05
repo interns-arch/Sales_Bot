@@ -25,6 +25,14 @@ const GRAPH = 'https://graph.facebook.com/v23.0';
 // A file upload to Meta has a time limit (21 Nov: it had none, and a stuck upload held its chat).
 const MEDIA_UPLOAD_MS = parseInt(process.env.CLOUD_MEDIA_UPLOAD_TIMEOUT_MS || '90000', 10);
 const FILE_RETRY_MS = 2000;
+// Paid templates only when WA_TEMPLATES=on (founder, 30 Nov: "stop sending template"); a template's words, as text.
+const templatesOn = () => /^on$/i.test(String(process.env.WA_TEMPLATES || '').trim());
+const templateWords = (components) =>
+  (components || [])
+    .filter((c) => c && c.type === 'body')
+    .flatMap((c) => (c.parameters || []).map((p) => (p && p.type === 'text' ? String(p.text || '').trim() : '')))
+    .filter(Boolean)
+    .join('\n');
 
 // The parts of an inbound message that are not plain text, as Meta documents
 // them (developers.facebook.com, "messages webhook reference", read 24 Sep).
@@ -134,6 +142,15 @@ class CloudTransport {
     (this.statusHandlers = this.statusHandlers || []).push(fn);
   }
 
+  // A CLOSED CHAT: the message waits for their next message instead (core/heldMessages; founder, 30 Nov: "stop
+  // sending template and bot store the msg in queue for 30 days"). -> 'held:<id>', or null when it can go now.
+  _holdIfClosed(to, item) {
+    const held = require('../core/heldMessages');
+    if (!held.enabled() || !/^\d{8,15}$/.test(String(to || ''))) return null;
+    if (require('../core/escalation').windowOpen(to)) return null;
+    return held.hold(this.botKey, to, item);
+  }
+
   async _post(path, body) {
     const res = await fetch(`${GRAPH}/${path}`, {
       // A send that hangs holds the chat's queue (QA review, 7 Oct).
@@ -179,6 +196,8 @@ class CloudTransport {
     const sbg = require('../integrations/sensibot').groupOf(number);
     if (sbg) return require('../integrations/sensibot').reply(sbg, text);
     const to = store.normPhone(number);
+    const held = this._holdIfClosed(to, { kind: 'text', text });
+    if (held) return held;
     // WhatsApp refuses a text over 4096 characters; a 30-part analysis is
     // more. It goes as several messages, cut between lines. The id returned is
     // the last one's, the message a reply would swipe onto.
@@ -229,6 +248,8 @@ class CloudTransport {
     const to = store.normPhone(number);
     const list = (choices || []).slice(0, 10);
     if (!list.length) return this.sendText(to, text);
+    const held = this._holdIfClosed(to, { kind: 'choices', text, choices: list, button });
+    if (held) return held;
     const body = { text: String(text || '').slice(0, 1024) || 'Choose one:' };
     const interactive =
       list.length <= 3
@@ -254,6 +275,8 @@ class CloudTransport {
     text = clean(text);
     const to = store.normPhone(number);
     const id = String(requestId || '').toUpperCase();
+    const held = this._holdIfClosed(to, { kind: 'approval', text, requestId: id, titles });
+    if (held) return held;
     let body = String(text || '');
     let firstId = null;
     if (body.length > 1000) {
@@ -296,6 +319,8 @@ class CloudTransport {
     const sbg = require('../integrations/sensibot').groupOf(chatId);
     if (sbg) return require('../integrations/sensibot').reply(sbg, caption || null);
     const to = String(chatId || '').split('@')[0];
+    const held = this._holdIfClosed(to, { kind: 'document', buffer, filename, mime, caption });
+    if (held) return held;
     const form = new FormData();
     form.append('messaging_product', 'whatsapp');
     form.append('type', mime);
@@ -357,8 +382,10 @@ class CloudTransport {
     const sbg = require('../integrations/sensibot').groupOf(chatId);
     if (sbg) return require('../integrations/sensibot').reply(sbg, caption || null);
     const to = String(chatId || '').split('@')[0];
-    const type = kind || 'image';
-    const name = type === 'audio' ? 'voice.ogg' : 'photo.jpg';
+    const held = this._holdIfClosed(to, { kind: 'media', buffer, mime: mime || 'image/jpeg', caption, mediaKind: kind || 'image' });
+    if (held) return held;
+    const type = kind === 'voice' ? 'audio' : kind || 'image';
+    const name = type === 'audio' ? 'voice.ogg' : type === 'video' ? 'video.mp4' : 'photo.jpg';
     const form = new FormData();
     form.append('messaging_product', 'whatsapp');
     form.append('type', mime || 'image/jpeg');
@@ -479,6 +506,7 @@ class CloudTransport {
   // template with a DOCUMENT header carries a file). The PDF is uploaded as
   // for sendDocument, then named in the header.
   async sendDocumentTemplate(number, templateName, langCode, buffer, filename, bodyTexts) {
+    if (!templatesOn()) return this.sendDocument(store.normPhone(number) + '@cloud', buffer, filename, 'application/pdf', (bodyTexts || []).map(String).filter(Boolean).join('\n') || null);
     const form = new FormData();
     form.append('messaging_product', 'whatsapp');
     form.append('type', 'application/pdf');
@@ -494,6 +522,8 @@ class CloudTransport {
 
   async sendTemplate(number, templateName, langCode, components) {
     const to = store.normPhone(number);
+    // NO TEMPLATES (founder, 30 Nov): its words go as a plain message — now if their chat is open, else when they write.
+    if (!templatesOn()) return this.sendText(to, templateWords(components));
     const data = await this._post(`${config.cloud.phoneNumberId}/messages`, {
       messaging_product: 'whatsapp',
       to,

@@ -20,7 +20,7 @@ const DIRECT = '919000090003@cloud';
 const inquiries = [
   { id: 'INQ-1', partNo: 'X100', item: 'X100', qty: 2, available: 0, outcome: 'na', chatId: G1, customer: '919000090001', at: iso(NOW - 2 * 24 * H) },
   { id: 'INQ-2', partNo: 'X200', item: 'X200', qty: 4, available: 1, outcome: 'partial', chatId: G1, customer: '919000090001', at: iso(NOW - 3 * 24 * H) },
-  { id: 'INQ-3', partNo: 'X300', item: 'X300', qty: 1, available: 0, outcome: 'na', chatId: G1, customer: '919000090001', at: iso(NOW - 9 * 24 * H) }, // older than 7 days
+  { id: 'INQ-3', partNo: 'X300', item: 'X300', qty: 1, available: 0, outcome: 'na', chatId: G1, customer: '919000090001', at: iso(NOW - 25 * 24 * H) }, // older than 20 days (founder, 4 Dec: 15–20 days)
   { id: 'INQ-4', partNo: 'X400', item: 'X400', qty: 1, available: 0, outcome: 'na', chatId: G1, customer: '919000090001', at: iso(NOW - 24 * H) }, // still not in
   { id: 'INQ-5', partNo: 'X500', item: 'X500', qty: 1, available: 0, outcome: 'na', chatId: DIRECT, customer: '919000090003', at: iso(NOW - 24 * H) },
 ];
@@ -87,7 +87,7 @@ async function main() {
   g2.forEach(show);
   check('group 1: ONE message, opening with their greeting', g1.length === 1 && /^Jai Mata Di 🙏/.test(g1[0]), g1);
   check('...the parts not in stock then, in now: X100 and X200', /X100/.test(g1[0]) && /X200/.test(g1[0]), g1[0]);
-  check('...not one asked 9 days ago, nor one still not in', !/X300/.test(g1[0]) && !/X400/.test(g1[0]), g1[0]);
+  check('...not one asked 25 days ago, nor one still not in', !/X300/.test(g1[0]) && !/X400/.test(g1[0]), g1[0]);
   check('...and not today\'s cart', !/Y200/.test(g1.join('\n')));
   check('group 2: greeting, then "Kal aapne is part ka enquiry kiya tha", the part, and the ask', g2.length === 1 && /^Good morning ji 🙏\n\nKal aapne is part ka enquiry kiya tha:\n• \*Y100\* × 2/.test(g2[0]) && /Ek baar bata dijiye, kya ye chahiye\? \(haan \/ nahi\)$/.test(g2[0]), g2);
   check('a direct chat is not told at nine (its 11:00 run still does)', !bot.sent.some((s) => s.c === DIRECT) && !asked.includes('X500'), asked);

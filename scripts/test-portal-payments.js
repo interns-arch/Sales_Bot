@@ -71,7 +71,8 @@ esc.windowOpen = (p) => p === '919811100002';
   check('settled: their held orders go on at once, taken as settled', s1.released === 1 && held[0].onlyBuyer === 2 && held[0].settledByPortal === true, held);
   out.length = 0; held.length = 0;
   await pp.onSettled(bot, pp.checkSettled({ payment_id: 'S2', account_id: 2, amount: 3000, mode: 'cash', balance_after: 2000 }).ev);
-  check('part paid (balance left): told what is left, held orders checked but not taken as settled', out.some((x) => /Abhi baaki: ₹2,000/.test(x.t)) && held[0].settledByPortal === false, [out, held]);
+  // 28 Nov (core/dueShare): the agent hears no amount unless DUE_TO_AGENTS=on.
+  check('part paid (balance left): nobody is told what is left, held orders checked but not taken as settled', !out.some((x) => /Abhi baaki/.test(x.t)) && out.length > 0 && held[0].settledByPortal === false, [out, held]);
   fs.rmSync(D, { recursive: true, force: true });
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

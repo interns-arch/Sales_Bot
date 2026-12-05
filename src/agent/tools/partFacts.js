@@ -33,6 +33,8 @@ function etaFor(line, short) {
 function stockOf(line, qty) {
   const src = line.source || 'unknown';
   if (src === 'unidentified') return { status: 'not_recognised_by_portal', say: 'Not recognised by the portal — checking.' };
+  // On the portal twice (dealerPortal.analyze): said as it is, not "being confirmed" for ever (founder, 28 Nov).
+  if (line.portalDuplicate) return { status: 'portal_duplicate', say: 'Dealer Portal pe ye part do baar hai — portal team ke theek karne tak stock aur rate nahi dikh sakta.' };
   if (src === 'unknown') return { status: 'not_confirmed_yet', say: 'Stock being confirmed.' };
   const have = Math.max(0, Number(line.available) || 0);
   const eta = etaFor(line, Math.max(1, qty - have));

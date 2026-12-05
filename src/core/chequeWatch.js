@@ -52,7 +52,7 @@ async function tell(bot, c) {
     `Cheque${c.pdc_number ? ' no. ' + c.pdc_number : ''} · ${money(c.pdc_amount)}${c.cheque_date ? ' · dated ' + c.cheque_date : ''}${c.bank_name ? ' · ' + c.bank_name : ''}`,
     c.created_user_name ? `Collected by: ${c.created_user_name}` : null,
     '',
-    `It no longer counts as paid: the bot now shows this customer ${money(c.pdc_amount)} more due, and holds their next order until it is paid.`,
+    require('./dueShare').toAdmins() ? `It no longer counts as paid: the bot now shows this customer ${money(c.pdc_amount)} more due, and holds their next order until it is paid.` : 'It no longer counts as paid: their next order is held until it is paid.',
   ]
     .filter((l) => l !== null)
     .join('\n');

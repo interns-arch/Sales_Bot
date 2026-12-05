@@ -216,7 +216,7 @@ async function inEnglishLetters(typed) {
   const ai = require('./ai');
   if (!ai.modelAvailable()) return typed;
   const got = await ai
-    .model('Write this Indian shop or person name in plain English letters, as it would be spelt on a business account. Reply as JSON: {"name":"..."}.', typed, { timeoutMs: 8000, feature: 'customer search' })
+    ._model('Write this Indian shop or person name in plain English letters, as it would be spelt on a business account. Reply as JSON: {"name":"..."}.', typed, { timeoutMs: 8000, feature: 'customer search' })
     .catch(() => null);
   return (got && String(got.name || '').trim()) || typed;
 }
@@ -229,7 +229,7 @@ async function modelPicks(typed, close30) {
   const system =
     'A sales agent in India typed a customer name on WhatsApp, often misspelt, sometimes with the shop\'s area. From the accounts listed, choose the ones it could really be: at most 5, the likeliest first. ' +
     'Words every shop has (auto, motors, parts, spare, traders) say little: the distinctive word decides. If the text is not a shop or person name, or none could be it, choose none. Reply as JSON: {"ids":[123,456]}.';
-  const got = await ai.model(system, `Typed: ${typed}\n\nAccounts:\n${lines}`, { timeoutMs: 8000, feature: 'customer search' }).catch((e) => {
+  const got = await ai._model(system, `Typed: ${typed}\n\nAccounts:\n${lines}`, { timeoutMs: 8000, feature: 'customer search' }).catch((e) => {
     store.log('sales', 'customer search: the model could not be asked: ' + String((e && e.message) || e).slice(0, 80));
     return null;
   });
@@ -282,6 +282,13 @@ async function find(name, { phone } = {}) {
     const clear = a && (a.remembered || (a.score >= CLEAR_SCORE && (!b || a.score - b.score >= CLEAR_GAP)));
     const picked = a && !clear ? await modelPicks(typed, ranked.slice(0, ASK_MODEL_ROWS)) : null;
     shown = picked || (clear ? [a] : ranked.filter((x) => x.score >= OFFER_SCORE));
+    // EVERY NAME AS CLOSE AS THE BEST IS SHOWN (founder, 5 Dec: "if two or more customers have the same or similar
+    // names, the bot should display all matching customer details"; "Prince Motor" reads the same as M/S Prince Motors
+    // #352, Prince Motors #4192 and PRINCE MOTOR COMPANY #7004). The model's pick may narrow the rest, never these.
+    if (a && !clear) {
+      const twins = ranked.filter((x) => x.score >= CLEAR_SCORE && a.score - x.score < CLEAR_GAP);
+      shown = [...twins, ...shown.filter((x) => !twins.includes(x))];
+    }
   }
   shown = shown.slice(0, SHOW);
   // Their own customers first.

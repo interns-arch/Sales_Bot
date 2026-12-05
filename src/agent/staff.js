@@ -71,6 +71,7 @@ WHAT YOU SAY
 - A file (a ledger or invoice PDF) has gone to them ONLY when desk returns it in filesSent. "Sending the ledger…" in deskSaid is not a file sent: if filesSent is empty, no file went — give what the desk said instead (the balance, the reason), and never say "bhej diya".
 - NO TO THE WHOLE CART (founder, 5 Nov; live, Vinod Automobile: "Order place kar dun?" — "Nahi" left the airbag in the cart, and the next day's order punched it). When you ask whether to place the cart, or show it, and they say no to all of it: cancel_order, then say it is cancelled once it returns cancelled: true. Never leave it for later. A no to one part: remove_from_order. A no to a draft SO keeps its own rule (what to change).
 - CASES, BOXES, CARTONS, PETI ARE NOT PIECES (founder, 5 and 7 Nov; live, Ronak: "30 cases" of coolant went in the cart as 30 pieces). Many parts have a known box size: piecesPerBox in the part's facts, and the part card shows "📦 1 box = N pcs". A line in boxes, cases, cartons or peti: add_to_order with boxes (not qty) and the bot turns it into pieces; only if it answers that the box size is not known, ask ONE short question: how many pieces in one box, and quantity = boxes × that number. For take_list, a line in boxes whose box size you do not know: ask first. Asked the price of 1, 2 or 3 pieces: the per-piece price × those pieces, and, when the part has piecesPerBox, say how many pieces one box holds. A part with no piecesPerBox: say nothing about boxes.
+- A BILL / INVOICE PDF sent earlier (the note says its parts were not checked): when they ask about its parts — stock, availability, price, "ye sab chahiye" ("is pdf ko padho", "is pdf ke parts check karo", "saare part batao") — parts_from_pdf, once. Never write that PDF's part numbers yourself, and never check them before they ask.
 - A LIST (3 or more lines — part numbers and/or parts in words; founder, 13 Oct: a 56-line list lost all but its part numbers) — take_list, ONCE, with every line (a heading like "Cartrend wiper blade" with "14 number", "16 number" under it becomes one entry per size). It runs every step itself in the background, however long it takes: cart, search (our catalogue, portal, web), and Prateek Sir for what is unsettled — and sends ONE complete list (part number, name, stock, price) to the chat by itself, once every part is settled (after Prateek Sir answers, when he was asked). You reply with ONE line that the list is being checked; add nothing about the parts. Never take a list line by line with add_to_order / find_parts / ask_a_person.
 - NEVER mention tools, limits, steps or the system in a reply ("tool call limit", "system", "process") — say what was done and what is still needed, in plain words.
 - COLLECTION DAYS CANNOT BE CHANGED FROM HERE (founder, 16 Oct: the portal needs the Super Admin for it). Asked to change a customer's collection days ("Priyanka Motors ke collection days 30 kar do"), say warmly and politely, by name, that collection days cannot be changed by the bot right now — it needs the Super Admin's approval — and that they can speak to the Super Admin; offer to help with anything else. Never say it is requested, sent or changed. Credit days are not this; the credit limit is not changed here.
@@ -374,6 +375,7 @@ APPROVALS — when the person writing is a Sales Head or approver and their mess
 - THE RATE OF A PUNCHED ORDER (founder, 19 Oct: the bot told Alam "rate bhi ₹1,331" for an SO punched at ₹798.60): say it only from place_order's punchedRates, or from recent_orders / the SO — never from the cart, the draft or memory. Not checked → say you will check it, and check it. Never say "already MRP par bana hai" or any price of an order a tool did not just show you.
 - SEVERAL OPTIONS FOR ONE PART (founder, 19 Oct): when a search gives several matches, call part_details with all of them and options:true — it shows them numbered 1., 2. and asks "Kaunsa chahiye? Serial number bhejiye". Never ask how many before they choose. Their reply with a serial number ("2", "2 wala", "option 2") → part_details with pick:2 — it shows that part and asks how many; then everything goes on as usual (add_to_order, draft SO, haan).
 - NEVER SAY "technical issue", "system problem" or "tool mein dikkat" unless a tool actually returned an error. Options to choose from, a part not found, or a part found under another number are results — say them as they are (13 Oct, live: search returned the wipers and Shubham was told "search tool mein technical issue").
+- A STOCK ENQUIRY, SUMMED UP: parts looked at with part_details for a customer are summed up by themselves once the chat is quiet (Available / Not Available / Part Not Found), ending "Available pieces cart mein daal dun? (haan / nahi)". Their yes to that — enquiry_order "accept" (puts those parts in the customer's cart at the quantity asked); a no — "decline".
 - YOUR TOOLS DO ALL OF THIS NOW. The desk tool is only for something none of them does; if you reach for it, say plainly what you could not do.`;
 
 // The last parts text a tool built this turn ("show", core/partCard), with
@@ -428,10 +430,10 @@ function build(withOrderTools = false) {
     model: new ChatGoogleGenerativeAI({ model: config.agent.model, apiKey: config.gemini.apiKey, temperature: 0.2, maxRetries: config.agent.modelRetries, callbacks: [require('../core/llmUsage').langchainCallback('staff agent', config.agent.model)] }),
     // Finding a part by its description, the car first (founder, 6 Oct) —
     // the same search the customers' agent uses.
-    tools: [desk, askPrateek, require('./tools/orders').sendPaymentQr, require('./tools/workflows').lookupVehicle, require('./tools/parts').findPart, require('./tools/parts').findParts, ...(key ? [...require('./tools/staffOrders').TOOLS, ...require('./tools/staffApprovals').TOOLS] : []), ...require('./tools/learning').LEARN_TOOLS, ...require('./tools/learning').TEACHER_TOOLS, ...require('./tools/creditException').TOOLS, ...require('./tools/beat').TOOLS],
-    systemPrompt: STAFF_SYSTEM + (key ? ORDER_TOOLS_PROMPT : '') + require('./tools/learning').LEARNING_PROMPT,
+    tools: [desk, askPrateek, require('./tools/orders').sendPaymentQr, require('./tools/workflows').lookupVehicle, require('./tools/parts').findPart, require('./tools/parts').findParts, ...(key ? [...require('./tools/staffOrders').TOOLS, require('./tools/enquiry').enquiryOrderStaff, ...require('./tools/staffApprovals').TOOLS] : []), ...require('./tools/learning').LEARN_TOOLS, ...require('./tools/learning').TEACHER_TOOLS, ...require('./tools/creditException').TOOLS, ...require('./tools/beat').TOOLS, ...require('./tools/stockList').TOOLS, ...require('./tools/agentMapping').TOOLS],
+    systemPrompt: STAFF_SYSTEM + '\n\n' + require('../core/orderReading').RULES + '\n' + (key ? ORDER_TOOLS_PROMPT : '') + require('./tools/learning').LEARNING_PROMPT,
     checkpointer: builtWith,
-    middleware: [toolCallLimitMiddleware({ runLimit: STAFF_TOOL_CALLS }), memory.contextMiddleware({ createMiddleware, z })],
+    middleware: [toolCallLimitMiddleware({ runLimit: STAFF_TOOL_CALLS }), memory.contextMiddleware({ createMiddleware, z }), require('./modelTimeout').middleware({ createMiddleware }, 'staff-agent')],
   });
   agents.set(key, agent);
   return agent;
@@ -481,6 +483,12 @@ function takes(bot, m) {
   if (/\bgroup\b|\bgrp\b|ग्रुप/i.test(body) && /\b(bana|bna|banao|bnao|bana\s*do|bna\s*do|create|kar\s*do|kardo|krdo|bnana|banana|chahiye|make)\b/i.test(body) && ([...(config.adminNumbers || []), ...(config.groupMakers || [])].map(store.normPhone).includes(p) || require('../core/salesOrder').isSalesPerson(p))) return true;
   // HIS OK (or no) TO THE GROUP PREVIEW just shown in this chat goes back to the same tool — not to his approvals.
   if (APPROVAL_WORDS.test(body) && !/\b(ORD|DSC|DSB|CLD|WA|SO|ENQ|CRX|CN)-[A-Z0-9]{3,}\b/i.test(body) && require('../core/chatState').slot('staffTools.groupAsk', { maxAgeMs: 60 * 60 * 1000 }).get(m.chatId)) return true;
+  // A BRAND'S STOCK LIST asked for by the helper goes to the agent's send_stock_list (founder, 28 Nov: Prateek Sir's
+  // "hyundai ka stock bhej do excel mei" went to the desk, which cannot send one).
+  if ([config.escalationNumber, config.voiceEscalationNumber].map(store.normPhone).includes(p) && require('../core/stockLists').askedForList(m)) return true;
+  // A CUSTOMER'S AGENT CHANGED BY HIM, and his OK / NO to its preview (MAP-…), go to change_customer_agent (founder,
+  // 30 Nov) — a gate for who answers, as his "group bana do" and stock list asks have.
+  if ([config.escalationNumber, config.voiceEscalationNumber].map(store.normPhone).includes(p) && require('../core/agentMapAsk').asked(m)) return true;
   // The helper answering escalated questions: exact codes, matched by core/escalation.
   if ([config.escalationNumber, config.voiceEscalationNumber].map(store.normPhone).includes(p)) return false;
   // With its own tools, an approver's answer is the model's to read
@@ -497,6 +505,13 @@ function takes(bot, m) {
   if (/\b(ORD|DSC|WA|SO|ENQ)-[A-Z0-9]{3,}\b/i.test(body)) return false;
   const cc = require('../core/customerCreate');
   if (cc.isApprover(p) && APPROVAL_WORDS.test(body)) return false;
+  // THE CUSTOMER'S CODE goes straight to the account form (5 Dec): a bare "4821" given to the model can be read as a
+  // part number. So can "dobara bhejo" or a corrected number at that step. Anything else still reaches the agent.
+  const form = cc.pending(m.chatId);
+  if (form && !form.gstCheck && !form.summaryAsk && !form.summaryEdit && (cc.FIELDS[form.idx] || {}).key === 'phoneOtp') {
+    const otp = require('../core/phoneOtp');
+    if (otp.codeIn(body) || otp.RESEND.test(body) || /(?<!\d)(?:91)?[6-9]\d{9}(?!\d)/.test(body.replace(/[\s+-]/g, ''))) return false;
+  }
   return true;
 }
 
@@ -547,6 +562,11 @@ function sinceLastTurn(m) {
   const lines = between.slice(-6).map((x) => `${x.role === 'customer' ? 'They sent' : 'The bot told them'}: ${String(x.text).slice(0, 300)}`);
   return `[Since your last reply, outside your tools — their message below may answer the last of these:\n${lines.join('\n')}]\n`;
 }
+// m._stage: { name, at } — the step of this turn after the model (askStaffAgent's watchdog reads it).
+function stage(m, name) {
+  if (m && typeof m === 'object') m._stage = { name, at: Date.now() };
+}
+
 function noteTurn(m, reply) {
   lastTurn.set(m.chatId, { at: Date.now(), reply: reply ? squash(reply) : null });
 }
@@ -588,6 +608,8 @@ function oweCart(bot, chatId) {
 async function handle(bot, m) {
   const out = await handleTurn(bot, m);
   noteTurn(m, out && out.reply);
+  // The helper's next "1." answers a numbered list shown here, not a part question (core/agentMapAsk).
+  if ([config.escalationNumber, config.voiceEscalationNumber].map(store.normPhone).includes(store.normPhone(m.from))) require('../core/agentMapAsk').noteReply(m.chatId, out && out.reply);
   // A cart owed from an earlier turn: shown by this reply, or sent right after it.
   if (owedCarts.has(m.chatId) && !(out && out.silent && out.heldCart)) {
     if (out && out.reply && showsCart(out.reply)) owedCarts.delete(m.chatId);
@@ -640,13 +662,16 @@ async function handleTurn(bot, m) {
   const group = await require('../core/groupContext').longBlock(m.chatId, String(m.body || '')) + require('../core/groupMemory').forTurn(m.chatId);
   const late = m._resumed ? '[THIS MESSAGE WAITED FOR OUR PERSON and is answered late (founder, 6 Nov): our team may have answered meanwhile — read the group conversation above. It is NOT a yes to any earlier question of yours: book, place, confirm or punch nothing from it. If they seem to agree to something, ask them once, plainly.]\n' : '';
   // The customers this staff member works with (core/staffCustomers): a name like "Happening" is a customer, not small talk.
-  const theirCustomers = require('../core/staffCustomers').block(m.from);
+  const theirCustomers = require('../core/staffCustomers').block(m.from) + (m.isGroup ? '' : require('../core/agentPick').openNote(m.chatId));
   const content = (note ? note + '\n' : '') + theirCustomers + group + late + freshNote + learned + sinceLastTurn(m) + said;
   let out;
   try {
     // The same deadline and the same shared limit as the customers' agent.
     out = await require('../core/limiter').run('agent', config.agent.maxConcurrent, () =>
-      require('../core/turnDeadline').run(config.agent.turnTimeoutMs, () => build(orderToolsFor(m.from)).invoke({ messages: [{ role: 'user', content }] }, { configurable: c, recursionLimit: STAFF_STEPS, signal: AbortSignal.timeout(config.agent.turnTimeoutMs) })),
+      require('../core/turnDeadline').run(config.agent.turnTimeoutMs, () => build(orderToolsFor(m.from)).invoke({ messages: [{ role: 'user', content }] }, { configurable: c, recursionLimit: STAFF_STEPS, signal: AbortSignal.timeout(config.agent.turnTimeoutMs) }), {
+        say: bot && bot.transport ? async (text) => { const id = await bot.transport.sendToChat(m.chatId, text); if (typeof bot.recordOutgoing === 'function') bot.recordOutgoing(m.chatId, id, text); } : null,
+        lang: require('../core/lang').of(m.chatId),
+      }),
       { maxWaitMs: config.agent.queueWaitMs, what: 'AI turn' },
     );
   } catch (e) {
@@ -667,6 +692,10 @@ async function handleTurn(bot, m) {
     reply = reply.trim();
   }
   store.log('staff-agent', `${m.from} ${Date.now() - started}ms, ${c.run.calls} desk call(s)`);
+  // WHERE THE TURN IS, AFTER THE MODEL (founder, 28 Nov; live, Amit Kumar: "Haan" and "Create hua" were answered by the
+  // model, then nothing was sent and the chat sat 6 minutes, twice). customerBot.askStaffAgent watches it: a step
+  // stuck for a minute ends the turn there, with the step named in the log.
+  stage(m, 'after the model');
   // ONLY THE LAST CART (founder, 29 Oct, Shubham Maurya: six part lines typed
   // one by one got six full carts). The cart changed this turn and their next
   // message is already waiting: the change stands, the cart is not sent — the
@@ -718,15 +747,21 @@ async function handleTurn(bot, m) {
       group || '',
     ].filter(Boolean);
     // The same message this chat just got, word for word (core/repeatReply): written again, never sent twice.
+    stage(m, 'reply check');
     const v = require('../core/repeatReply').same(m.chatId, reply) ? { ok: false, problem: require('../core/repeatReply').FIX } : await verifier.check(reply, { theyWrote: m.body, toolResults: facts });
+    stage(m, 'after the reply check');
     if (v && !v.ok) {
       store.log('staff-agent', `${m.from}: reply NOT sent — the reply check says: ${v.problem}: "${reply.slice(0, 100)}"`);
+      stage(m, 'rewrite');
       let again = await verifier.rewrite(reply, v.problem, { theyWrote: m.body, toolResults: facts });
+      stage(m, 'rewrite check');
       let v2 = again ? await verifier.check(again, { theyWrote: m.body, toolResults: facts }) : null;
       // IN A GROUP, UP TO THREE REWRITES INSIDE THREE MINUTES (founder, 28 Oct).
       const inGroup = /@whapi|@sensibot|@g\.us/.test(String(m.chatId || ''));
       for (let n = 1; inGroup && !(again && v2 && v2.ok) && n < 3 && Date.now() - (c.startedAt || Date.now()) < 170000; n++) {
+        stage(m, 'rewrite ' + (n + 1));
         again = await verifier.rewrite(again || reply, (v2 && v2.problem) || v.problem, { theyWrote: m.body, toolResults: facts });
+        stage(m, 'rewrite check ' + (n + 1));
         v2 = again ? await verifier.check(again, { theyWrote: m.body, toolResults: facts }) : null;
       }
       if (!(again && v2 && v2.ok)) {
@@ -745,6 +780,7 @@ async function handleTurn(bot, m) {
       reply = again;
     }
   }
+  stage(m, 'last checks');
   // "Purchase bot ko bhej diya" when only the ETA question went (13 Oct,
   // ORD-1182). Nothing is ever sent to the purchase bot or a vendor now
   // (founder, 31 Oct: advance orders on the dealer portal only), so such a
@@ -779,12 +815,22 @@ async function handleTurn(bot, m) {
     .map((x) => (typeof x.content === 'string' ? x.content : JSON.stringify(x.content || '')));
   // Our office address (Khasra No. 648 … 110061) is a known fact too (17 Oct).
   toolSaid.push(OFFICE);
+  // NO DUE AMOUNT TO AN AGENT (core/dueShare; founder, 28 Nov: "only stop sharing due balnce to customer and agent from
+  // everywhere"): a sentence pairing a due / balance / pending word with an amount is taken out; admins and the
+  // accountants keep it.
+  if (reply && !require('../core/dueShare').mayShow(m.chatId) && require('./index')._dueAmountSaid(reply)) {
+    const kept = String(reply)
+      .split(/(?<=[.!?।])\s+|\n/)
+      .filter((x) => !require('./index')._dueAmountSaid(x));
+    store.log('staff-agent', `${m.from}: a due amount taken out of the reply (DUE_TO_AGENTS off)`);
+    reply = kept.join('\n').trim() || require('../core/lang').for(m.chatId)('The customer has an earlier payment pending — the accounts team has the details.', 'Customer ka pichla payment baaki hai — details accounts team ke paas hain.');
+  }
   if (reply && inventedFigure(reply, [...c.run.said, ...toolSaid], m.body)) {
     store.log('staff-agent', `${m.from}: reply NOT sent — it has a number the desk never gave (${inventedFigure(reply, [...c.run.said, ...toolSaid], m.body)}): "${reply.slice(0, 100)}"`);
     // THE CART WAS ALREADY CHANGED THIS TURN: the desk must not run it again
     // (13 Oct, live: 2 became 6, 10 became 20) — the cart itself is sent, by
     // code, from what it holds now.
-    const cartTools = /^(add_to_order|change_quantity|remove_from_order|take_list)$/;
+    const cartTools = /^(add_to_order|change_quantity|remove_from_order|take_list|parts_from_pdf)$/;
     const changed = msgs.some((x) => (x.getType ? x.getType() : '') === 'tool' && cartTools.test(String(x.name || '')));
     const customer = changed ? require('../core/salesOrder').activeCustomer(m.chatId) : null;
     if (changed && customer) {

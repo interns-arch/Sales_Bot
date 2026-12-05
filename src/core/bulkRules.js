@@ -153,7 +153,15 @@ async function approve(id, who) {
     store.log('discount', `${rec.id}: approved by ${who} but the portal did not take it — ${why}`);
     return { ok: false, why };
   }
-  require('./approvalLog').record({ kind: 'discount', id: rec.id, event: 'sent to portal', by: who, customer: 'All customers', detail: `rule #${rec.ruleId || '?'} ${rec.replaceRuleId ? 'changed' : 'created'} — waiting for the Super Admin` });
+  // With the Super Admin login set, approved on the portal at once on the WhatsApp OK (founder, 28 Nov).
+  let live = false;
+  if (rec.ruleId && portal.hasApprover()) {
+    const r = await portal.approveDiscountRule({ rule_id: rec.ruleId, approval_status: 'PENDING' }).catch((e) => ({ approved: false, why: String((e && e.message) || e) }));
+    live = Boolean(r.approved);
+    store.log('discount', `${rec.id}: rule ${rec.ruleId} ${live ? 'approved on the portal with the Super Admin login' : 'NOT approved on the portal — ' + String(r.why || '').slice(0, 160)}`);
+  }
+  rec.liveOnPortal = live;
+  require('./approvalLog').record({ kind: 'discount', id: rec.id, event: 'sent to portal', by: who, customer: 'All customers', detail: `rule #${rec.ruleId || '?'} ${rec.replaceRuleId ? 'changed' : 'created'} — ${live ? 'approved on the portal (Super Admin login)' : 'waiting for the Super Admin'}` });
   rec.step = 'on the portal';
   rec.approvedBy = who;
   rec.approvedAt = new Date().toISOString();

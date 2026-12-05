@@ -30,6 +30,17 @@ function keep(accountId, name, agent, phone) {
 }
 
 // One account: set its group, unless it already has one. -> 'set' | 'had' | 'refused' | 'failed'
+// Our sales agent by portal login ("ronak_sales") or by name: { name, phone, login } | null.
+function ourAgent({ login, name, phone } = {}) {
+  const fw = (s) => String(s || '').trim().split(/[\s_]+/)[0].toLowerCase();
+  const team = require('./salesAgents').list().filter((a) => a.salesTeam);
+  const a =
+    (login && team.find((x) => String(x.username || '').toLowerCase() === String(login).toLowerCase())) ||
+    (phone && team.find((x) => last10(x.phone) === last10(phone))) ||
+    (name && team.find((x) => fw(x.name) === fw(name)));
+  return a ? { name: a.name || a.username, phone: last10(a.phone), login: a.username || null } : null;
+}
+
 async function tryOne(accountId, e) {
   const portal = require('../integrations/dealerPortal');
   const map = await portal.agentMappingOf(accountId, e.name).catch(() => null);
@@ -37,8 +48,35 @@ async function tryOne(accountId, e) {
     pending.delete(String(accountId));
     return 'had';
   }
+  // THE LABEL FOLLOWS THE PORTAL'S AGENT AS IT IS NOW (founder, 30 Nov): an account kept here for weeks may have
+  // another agent since (Prateek Sir's change, the portal) — the Agent column is left as it is and the label names
+  // that agent. No Agent yet: the one kept here, by their login. An Agent not on our sales team: left alone.
+  const nowLogin = map && String(map.Agent || '').trim();
+  let who = null;
+  if (nowLogin) {
+    who = ourAgent({ login: nowLogin });
+    if (!who) {
+      pending.delete(String(accountId));
+      store.log('agents', `account ${accountId} ${e.name}: its Agent on the portal is ${nowLogin}, not one of our sales team — group label left alone`);
+      return 'had';
+    }
+    if (who.login !== (ourAgent({ name: e.agent, phone: e.phone }) || {}).login) store.log('agents', `account ${accountId} ${e.name}: kept for ${e.agent}, but the portal's Agent is now ${who.name} — labelled ${who.name}`);
+  } else {
+    who = ourAgent({ name: e.agent, phone: e.phone }) || { name: e.agent, phone: e.phone, login: null };
+    if (!who.login) {
+      pending.set(String(accountId), { ...e, tries: (e.tries || 0) + 1, lastError: `${e.agent} has no portal login on the sales agents list` });
+      return 'failed';
+    }
+  }
   try {
-    await portal.setAgentGroup(accountId, e.agent, e.phone);
+    await portal.setAgentGroup(accountId, who.name, who.phone, { login: nowLogin || who.login });
+    // Read back: the label is there, and the Agent is the one meant.
+    const after = await portal.agentMappingOf(accountId, e.name).catch(() => null);
+    if (after && !String(after.GroupName || '').trim()) {
+      pending.set(String(accountId), { ...e, tries: (e.tries || 0) + 1, lastError: 'the portal took it but shows no group' });
+      return 'failed';
+    }
+    e = { ...e, agent: who.name, phone: who.phone };
     pending.delete(String(accountId));
     try {
       require('./agentMap').note(accountId, e.agent, e.phone);

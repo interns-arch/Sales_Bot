@@ -26,7 +26,7 @@ const idxOf = (key) => customerCreate.FIELDS.findIndex((f) => f.key === key);
     staffAgent.handle = async () => { if (moveTo != null) customerCreate.pending(chatId).idx = idxOf(moveTo); return res; };
     return Bot.prototype.askStaffAgent.call(fake, { chatId, from: '919000000001', body: 'Skip', id: 'w1' });
   };
-  customerCreate.start(chatId, '919000000001', t, { forSomeoneElse: true });
+  customerCreate.start(chatId, '919000000001', t, {}); // a customer's own account (5 Dec: never for someone else)
   const form = customerCreate.pending(chatId);
   check('a form is open', Boolean(form));
 

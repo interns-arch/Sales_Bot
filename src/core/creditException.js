@@ -54,7 +54,8 @@ function text(r) {
     `💳 *${r.id} — order over the credit limit*\n` +
     `Customer: *${r.customer}*${r.customerPhone ? ' (+' + r.customerPhone + ')' : ''}\n` +
     `Asked by: ${r.byName || '+' + r.by}${r.reason ? `\nWhy: "${r.reason}"` : ''}\n\n` +
-    `Due now: ${money(r.due || 0)}\n` +
+    // The due only with DUE_TO_ADMINS=on (core/dueShare; founder, 30 Nov).
+    (require('./dueShare').toAdmins() ? `Due now: ${money(r.due || 0)}\n` : '') +
     `Credit limit: ${money(c.limit || 0)} · free: ${money(Math.max(0, c.available || 0))} · credit days: ${c.creditDays ?? '-'}\n` +
     `This order: ${money(c.orderValue || r.value || 0)} — *${money(c.excess || 0)} over the free credit*\n\n` +
     `Parts (${r.lines.length}):\n` +

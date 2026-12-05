@@ -56,7 +56,40 @@ async function read(buffer, mime) {
     }))
     .filter((l) => l.partNo || l.name)
     .slice(0, 40);
-  return { marked: Boolean(r.marked) && (lines.length > 0 || Boolean(r.wholeBill)), wholeBill: Boolean(r.wholeBill), lines, invoiceNo: r.invoiceNo ? String(r.invoiceNo).slice(0, 40) : null, customer: r.customer ? String(r.customer).slice(0, 80) : null };
+  const out = { marked: Boolean(r.marked) && (lines.length > 0 || Boolean(r.wholeBill)), wholeBill: Boolean(r.wholeBill), lines, invoiceNo: r.invoiceNo ? String(r.invoiceNo).slice(0, 40) : null, customer: r.customer ? String(r.customer).slice(0, 80) : null };
+  return out.marked ? confirm(buffer, mime, out) : out;
+}
+
+// A SECOND LOOK BEFORE ANYONE IS TOLD (founder, 5 Dec; live, ATUL TRADING CO, CT-DL-26-27/4984: the warehouse's ticks
+// beside each line and a circled "Box-3" were read as "R/T" on all 4 lines, and Prateek Sir was told of a return that
+// was never written). Only what the first read found is asked about, one line at a time: is a return word really
+// handwritten there? Only the lines seen again are kept. The second look failing: nobody is told on a guess.
+const CONFIRM_PROMPT = (found) => `This is a signed delivery bill of Cartrend Auto Parts. A first reading said these lines are MARKED AS RETURNED by hand:
+${found.wholeBill ? '- THE WHOLE BILL ("full return" written)\n' : ''}${found.lines.map((l, i) => `${i + 1}. ${l.partNo || ''} ${l.name || ''} — read as "${l.written || 'return'}"`).join('\n')}
+
+Look again, slowly, at each of them. Say a line is returned ONLY if a RETURN WORD is really handwritten beside it or on it:
+"return", "returned", "RTN", "R/T", "wapas" or "vapas" (in any hand, any case). NOT a return: a tick or check mark, a
+circle or underline alone, a number, a quantity, a box / packing note ("Box-3", "B-2", "ctn"), a signature, a stamp, a date,
+"OK", "received". When you cannot clearly read a return word there, it is NOT a return.
+
+Reply with JSON only:
+{"wholeBill": true|false, "lines": [{"n": <the number above>, "returned": true|false, "seen": "<the handwriting you actually see there>"}]}`;
+async function confirm(buffer, mime, found) {
+  const r = await require('./ai')
+    .geminiJson(null, [{ type: 'text', text: CONFIRM_PROMPT(found) }, { type: 'image', source: { media_type: mime || 'application/pdf', data: Buffer.from(buffer).toString('base64') } }], { feature: 'signed bill return check (second look)', timeoutMs: 60000 })
+    .catch((e) => {
+      store.log('bill-returns', 'second look failed: ' + String((e && e.message) || e).slice(0, 120));
+      return null;
+    });
+  if (!r) return null; // not read: looked at again on the next event, never told on the first read alone
+  const said = new Map((Array.isArray(r.lines) ? r.lines : []).map((x) => [Number(x && x.n), x || {}]));
+  const kept = found.lines.filter((l, i) => said.get(i + 1) && said.get(i + 1).returned === true);
+  const dropped = found.lines.filter((l) => !kept.includes(l));
+  const wholeBill = Boolean(found.wholeBill && r.wholeBill === true);
+  if (dropped.length || (found.wholeBill && !wholeBill)) {
+    store.log('bill-returns', `second look: ${dropped.length ? 'not a return — ' + dropped.map((l, i) => `${l.partNo} (seen: "${String((said.get(found.lines.indexOf(l) + 1) || {}).seen || '').slice(0, 30)}")`).join(', ') : ''}${found.wholeBill && !wholeBill ? ' whole bill not confirmed' : ''}`);
+  }
+  return { ...found, wholeBill, lines: kept, marked: kept.length > 0 || wholeBill };
 }
 
 function text({ customer, invoiceNo, so, found }) {

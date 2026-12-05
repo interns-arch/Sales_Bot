@@ -569,6 +569,16 @@ async function apiCall(method, urlPath, body, retry = true, as = 'sales', timeou
 
 // The same door for a PDF: bytes, not JSON. Anything that is not a PDF (an
 // error page, a JSON "detail") is an error, never a file sent to someone.
+// AN ODOO PRINT WITHOUT ITS LAYOUT: Odoo's styled print sets its text in Lato (with the logo and the company header);
+// when its styling does not load it falls back to the plain NimbusSans / Helvetica, with no header (5 Dec). Only a
+// PDF that names fonts and none of them Lato is called plain; anything unsure is taken as fine.
+function unstyledPdf(buffer) {
+  const s = Buffer.isBuffer(buffer) ? buffer.toString('latin1') : '';
+  if (!/\/BaseFont/.test(s)) return false;
+  return !/\/BaseFont\s*\/(?:[A-Z]{6}\+)?Lato/.test(s) && /\/BaseFont\s*\/(?:[A-Z]{6}\+)?(?:NimbusSans|Helvetica|Arial)/.test(s);
+}
+let SO_RESTYLE_WAITS_MS = [20 * 1000, 60 * 1000];
+
 async function apiPdf(urlPath, retry = true, as = 'sales') {
   const s = sessionFor(as);
   // Safety-net expiry check (same as api()).
@@ -922,7 +932,7 @@ const BRAKE_STEPS_MS = [2, 5, 10].map((m) => m * 60 * 1000);
 const brake = { fails: 0, step: -1, until: 0 };
 const ANALYZE_AT_ONCE = 2;
 let analyzeRunning = 0;
-let analyzeApi = (urlPath, body) => api('POST', urlPath, body); // tests hand in their own
+let analyzeApi = (urlPath, body, as) => api('POST', urlPath, body, true, as || 'sales'); // tests hand in their own
 const analyzeWaiting = [];
 function portalFault(e) {
   if (!e) return false;
@@ -993,8 +1003,24 @@ function waitForPlace(line, what) {
   });
 }
 const SLOT_MARGIN_MS = parseInt(process.env.PORTAL_SLOT_MARGIN_MS || '25000', 10);
+// ON THE ACTING AGENT'S OWN LOGIN (founder, 4 Dec: "anything happen from any agent bot always use his login … part
+// enq, everything"; core/portalActor): fn(as) runs on the login of the number whose message is being handled, when
+// the bot holds one; refused there (401/403), or nobody with a login acting, on `fallback` as before.
+async function asActor(fallback, fn) {
+  const phone = require('../core/portalActor').phone();
+  const as = phone && staffLoginFor(phone) ? punchAs(phone) : null;
+  if (!as || as === fallback) return fn(fallback);
+  try {
+    return await fn(as);
+  } catch (e) {
+    if (!(e && (e.status === 401 || e.status === 403 || /HTTP 40[13]/.test(String(e.message || ''))))) throw e;
+    store.log('portal', `${as} may not do this (${e.status || 'refused'}) — done on the ${fallback} login`);
+    return fn(fallback);
+  }
+}
+
 // One analyze / commercial-analyze call, through the brake and the 2-at-a-time gate.
-async function analyzeCall(urlPath, body) {
+async function analyzeCall(urlPath, body, as = 'sales') {
   if (brakeOn()) {
     const e = new Error(`stock checks paused until ${new Date(brake.until).toISOString().slice(11, 19)} UTC — the portal failed ${BRAKE_AFTER} times in a row`);
     e.paused = true;
@@ -1009,7 +1035,7 @@ async function analyzeCall(urlPath, body) {
       e.paused = true;
       throw e;
     }
-    const data = await slotDeadline(analyzeApi(urlPath, body), 'stock check ' + urlPath);
+    const data = await slotDeadline(analyzeApi(urlPath, body, as), 'stock check ' + urlPath);
     brakeAnswer();
     return data;
   } catch (e) {
@@ -1421,6 +1447,16 @@ async function staffUserForMobile(phone) {
 async function punchIdentity(order) {
   const phone = order.punchedBy || null;
   const login = staffLoginFor(phone);
+  // Prateek Sir's number (config.dealerPortal.superAdminPunchers): on the Super Admin login, as him — only an order
+  // HE started (startedBy, kept once by salesAgents.stampOrder). An agent's or another admin's order he only answers
+  // or edits stays on its own login (founder, 30 Nov: "never use super admin login for other agent admin order punch").
+  const p10 = String(phone || '').replace(/\D/g, '').slice(-10);
+  const started = String(order.startedBy || '').replace(/\D/g, '').slice(-10);
+  if (p10 && started === p10 && (dp.superAdminPunchers || []).includes(p10) && dp.approverUsername) {
+    const userId = await userIdForLogin(dp.approverUsername).catch(() => null);
+    if (userId) return { as: 'approver', userId, actorUserId: userId };
+    store.log('portal', `${order.id}: the Super Admin login is not among the portal's users — punching on the sales account`);
+  }
   // Who punched it, for the portal's "by" (actor_user_id): his own login's
   // user, or his staff user on the portal when the bot holds no login.
   if (!login) {
@@ -1494,6 +1530,20 @@ function buildConfirmRequest(order) {
 // it" for an order that exists in the portal. Guessing a field name here is the
 // most expensive kind of guess, so the documented path is tried first.
 const soNames = new Map(); // portal order id -> Odoo SO number (odooSoOf)
+// AN ADVANCE BOOKING THE PORTAL SPLIT IN TWO (live, 1 Dec, Ronak, BALAJI EXTRUSION MACHINES: three parts became
+// order 4771 / SO 238862 for two and 4772 / SO 238863 for one; the bot said "4772 · SO 238862" with all three).
+// Told number -> [{ orderNo, parts: [{ partNo, qty }] }], one per order (advanceOrders.bookedText / sendPdf).
+const splits = new Map();
+function recordSplit(result) {
+  const no = String(result.unallocatedOrderId || result.soNumber || '');
+  const lines = result.portalLines || [];
+  const parts = (onOrder) => lines.filter((l) => Boolean(l.onOrder) === onOrder && l.partNo).map((l) => ({ partNo: l.partNo, qty: l.qty }));
+  const both = [{ orderNo: String(result.soNumber), parts: parts(false) }, { orderNo: no, parts: parts(true) }].filter((x) => x.parts.length);
+  if (both.length < 2) return null;
+  splits.set(no, both);
+  store.log('portal', `advance order split by the portal: ${both.map((x) => `${x.orderNo} (${x.parts.map((p) => p.partNo).join(', ')})`).join(' + ')}`);
+  return both;
+}
 function readConfirmResponse(data) {
   const primary = data.primary_order || data.unallocated_order || null;
   const soNumber =
@@ -1541,6 +1591,7 @@ function readConfirmResponse(data) {
     // Odoo's own SO number (portal 570 -> Odoo 235917) - what the ERP SO PDF
     // is fetched by. Often not there yet at punch time; soPdf() looks it up.
     odooSoName: (primary && primary.odoo_so_name) || data.odoo_so_name || null,
+    unallocatedSoName: (extra && data.unallocated_order.odoo_so_name) || null,
   };
 }
 
@@ -1708,7 +1759,24 @@ function mockAnalyze(lines) {
 
 // ------------------------------------------------------------------- public
 
+// A WAREHOUSE STOCK FILE named in the warehouse's stock mail (core/stockLists; founder, 28 Nov): the row's
+// "Integration API" link, read with the admin login and the Cloudflare service token. Only that one path on the
+// portal's own host is read — never a link to anywhere else. -> the file's text
+async function stockFile(url) {
+  const u = new URL(String(url || ''));
+  let home = null;
+  try { home = new URL(dp.baseUrl).origin; } catch (_) { /* no portal set: nothing is read */ }
+  if (!home || u.origin !== home || !u.pathname.startsWith('/api/v1/stock/warehouse-stocks/download/')) throw new Error('not a portal stock file link');
+  await ensureToken('admin');
+  const res = await fetch(u.href, { headers: { Authorization: 'Bearer ' + sessions.admin.token, ...cfHeaders() }, signal: AbortSignal.timeout(Math.max(dp.timeoutMs, 120000)) });
+  if (!res.ok) throw new Error('stock file: HTTP ' + res.status);
+  const text = await res.text();
+  if (/^\s*</.test(text)) throw new Error('stock file: a page, not the file');
+  return text;
+}
+
 module.exports = {
+  stockFile,
   enabled,
   get isMock() {
     return isMock();
@@ -1721,8 +1789,14 @@ module.exports = {
   },
   _punchIdentity: (order) => punchIdentity(order),
   _brake: brake,
+  // THE PORTAL IS BACK: stock checks go again at once (core/portalQueue, on its down -> up; founder, 5 Dec).
+  liftBrake: () => {
+    if (brake.step >= 0 || brake.fails) brakeAnswer();
+  },
+  brakeOn: () => brakeOn(),
   _analyzeCall: (urlPath, body) => analyzeCall(urlPath, body),
-  _setAnalyzeApi: (fn) => { analyzeApi = fn || ((urlPath, body) => api('POST', urlPath, body)); },
+  _setAnalyzeApi: (fn) => { analyzeApi = fn || ((urlPath, body, as) => api('POST', urlPath, body, true, as || 'sales')); },
+  _asActor: (fallback, fn) => asActor(fallback, fn),
   setMockStock,
   setMockCustomers,
   setMockPdc,
@@ -1739,6 +1813,8 @@ module.exports = {
   // one who finds out it takes 84 seconds.
   forgetStaffLogin,
   _punchIdentity: punchIdentity,
+  _unstyledPdf: unstyledPdf,
+  _setSoRestyleWaits: (ms) => { SO_RESTYLE_WAITS_MS = ms; },
   _setUsers: (rows) => { portalUsers = { at: Date.now(), rows, loading: null }; },
   _homeAllocations: homeAllocations,
   _toHomeBranch: toHomeBranch,
@@ -1986,14 +2062,21 @@ module.exports = {
     // (config.dealerPortal.approverUsername), used for this call and nothing
     // else, so the Sales Head's "OK DSC-…" puts the rule live at once.
     const as = hasApprover() ? 'approver' : 'admin';
-    const tries = decision === 'approve' ? ['approve', 'APPROVE', 'APPROVED'] : ['reject', 'REJECT', 'REJECTED'];
+    // AS THE PORTAL'S OWN PAGE DOES IT (found 28 Nov in its website code: review?action=APPROVE | REJECT, body {}).
+    // "approve" in small letters was answered without an error and changed nothing (live, rule 6191, DSC-BRVJ: told
+    // "live", still PENDING). So the rule is read back after each try: only the portal's own status says it is done.
+    const tries = decision === 'approve' ? ['APPROVE', 'approve', 'APPROVED'] : ['REJECT', 'reject', 'REJECTED'];
+    const want = decision === 'approve' ? 'APPROVED' : 'REJECTED';
     let last;
     for (const action of tries) {
       try {
-        const data = await api('POST', `/discount-rules/${encodeURIComponent(ruleId)}/review?action=${action}`, null, true, as);
+        const data = await api('POST', `/discount-rules/${encodeURIComponent(ruleId)}/review?action=${action}`, {}, true, as);
         forgetDiscountRules();
-        store.log('portal', `discount rule ${ruleId} reviewed: ${action} (as ${as})`);
-        return data;
+        const now = await module.exports.listDiscountRules().then((rows) => rows.find((r) => String(r.rule_id || r.id) === String(ruleId))).catch(() => null);
+        const status = String((now && now.approval_status) || (data && data.approval_status) || '').toUpperCase();
+        store.log('portal', `discount rule ${ruleId} review ${action} (as ${as}) -> ${status || 'status unknown'}`);
+        if (status === want) return { ...(data || {}), ...(now || {}), approval_status: status };
+        last = Object.assign(new Error(`the portal still shows rule ${ruleId} as ${status || 'unknown'}`), { status: 0, stillStatus: status || null });
       } catch (e) {
         last = e;
         if (e && e.status && e.status !== 400 && e.status !== 422) break;
@@ -2013,7 +2096,8 @@ module.exports = {
     if (!id || status === 'APPROVED') return { approved: true };
     try {
       const done = await module.exports.reviewDiscountRule(id, 'approve');
-      const now = String((done && done.approval_status) || 'APPROVED').toUpperCase();
+      // Only what the portal shows: no status is not APPROVED.
+      const now = String((done && done.approval_status) || 'UNKNOWN').toUpperCase();
       return now === 'APPROVED' ? { approved: true } : { approved: false, why: 'the portal still has it ' + now };
     } catch (e) {
       return { approved: false, superAdminNeeded: Boolean(e && e.superAdminNeeded), why: String((e && e.message) || e).slice(0, 300) };
@@ -2327,6 +2411,48 @@ module.exports = {
     return { status: /CANCEL|WITHDRAW|VOID/.test(s) ? 'CANCELLED' : /APPROV/.test(s) ? 'APPROVED' : /REJECT|DECLIN/.test(s) ? 'REJECTED' : 'PENDING', why: row.rejection_reason || row.remarks_by_approver || row.reject_reason || (/CANCEL/.test(s) ? row.remarks : null) || null, raw: row };
   },
 
+  // A LOSS REQUEST APPROVED OR REJECTED ON THE PORTAL, AS THE SUPER ADMIN (founder, 28 Nov: "if i give bot super admin
+  // login of prateek sir and as prateek sir approve loss billing … using super admin login bot do the task"). Prateek
+  // Sir says yes or no on WhatsApp; this is the portal's own button for it: POST /finance/approval-requests/{id}/approve
+  // or /reject (found 28 Nov: both answer 405 to a GET, and "Invalid or already processed request" for an unknown id
+  // with no body). Only on the approver login — never the sales or admin one. -> the portal's answer; throws.
+  async reviewLossRequest(requestNumber, decision = 'approve', reason = '') {
+    if (!requestNumber) throw new Error('no request number');
+    if (isMock()) return { mock: true, request_id: requestNumber, status: decision === 'approve' ? 'APPROVED' : 'REJECTED' };
+    if (!hasApprover()) {
+      const e = new Error('no Super Admin login is set for the bot');
+      e.superAdminNeeded = true;
+      throw e;
+    }
+    const why = String(reason || '').slice(0, 300);
+    // The portal's own page sends {} (found 28 Nov in its website code); a reject keeps the reason beside it.
+    const body = decision === 'approve' ? {} : why ? { reason: why, remarks: why, rejection_reason: why } : {};
+    const route = `/finance/approval-requests/${encodeURIComponent(requestNumber)}/${decision === 'approve' ? 'approve' : 'reject'}`;
+    let data;
+    try {
+      data = await api('POST', route, body, false, 'approver');
+    } catch (e) {
+      // A reject whose reason fields the portal will not take (its page sends {}): sent again as the page does.
+      if (decision !== 'approve' && e && e.status === 422 && body && Object.keys(body).length) {
+        store.log('portal', `loss request ${requestNumber}: reject with a reason refused (422) — sent as the portal page does, {}`);
+        data = await api('POST', route, {}, false, 'approver');
+      } else throw e;
+    }
+    store.log('portal', `loss request ${requestNumber}: ${decision} on the portal (as approver)`);
+    return data;
+  },
+  // Every loss request the portal lists (the 100 newest), read on the Super Admin login — for core/portalApprovals'
+  // backup read. -> rows | throws
+  async pendingLossRequests() {
+    if (isMock()) return [];
+    const data = await api('GET', '/finance/approval-requests/?limit=100', null, true, hasApprover() ? 'approver' : 'sales');
+    return Array.isArray(data) ? data : (data && (data.items || data.data || data.results || data.requests)) || [];
+  },
+  // Is the Super Admin login there, for the loss and discount approvals?
+  hasApprover() {
+    return hasApprover();
+  },
+
   // The loss request the bot raised for an order, found by the order id in its
   // remarks ("Loss billing on ORD-1270 …") -> its number, or null.
   async lossRequestFor(orderId, as = 'sales') {
@@ -2369,17 +2495,47 @@ module.exports = {
     if (isMock()) return { id: 'mock-' + accountId, status: 'PENDING' };
     return api('POST', '/masterpurchase/data-change-requests', { entity_type: 'CUSTOMER_AGENT', record_key: String(accountId), changes: { agent_name: String(agentLogin) }, reason: String(reason || '').slice(0, 300) }, false, 'admin', 30000);
   },
+  // A DATA CHANGE REQUEST APPROVED (or rejected) ON THE SUPER ADMIN LOGIN, as the portal's own page does it (found in its
+  // website code: POST /masterpurchase/data-change-requests/{id}/review { action, remark }). The caller reads the
+  // result back; "approve" spellings are tried in turn as for discount rules. -> the portal's answer; throws.
+  async reviewAgentChange(requestId, decision = 'approve', remark = '') {
+    if (!requestId) throw new Error('no request id');
+    if (isMock()) return { mock: true, status: decision === 'approve' ? 'APPROVED' : 'REJECTED' };
+    if (!hasApprover()) {
+      const e = new Error('no Super Admin login is set for the bot');
+      e.superAdminNeeded = true;
+      throw e;
+    }
+    const tries = decision === 'approve' ? ['APPROVE', 'approve', 'APPROVED'] : ['REJECT', 'reject', 'REJECTED'];
+    let last;
+    for (const action of tries) {
+      try {
+        const data = await api('POST', `/masterpurchase/data-change-requests/${encodeURIComponent(requestId)}/review`, { action, remark: String(remark || '').slice(0, 300) }, false, 'approver', 30000);
+        store.log('portal', `data change request ${requestId}: review ${action} (as approver)`);
+        return { ...(data || {}), _action: action };
+      } catch (e) {
+        last = e;
+        if (!(e && (e.status === 400 || e.status === 422))) break;
+      }
+    }
+    throw last;
+  },
   // The data change requests in one status (PENDING / APPROVED / REJECTED). -> [rows]
   async agentChangeRequests(status) {
     if (isMock()) return [];
     const d = await api('GET', '/masterpurchase/data-change-requests?status=' + encodeURIComponent(status), null, true, 'admin', 30000);
     return Array.isArray(d) ? d : (d && (d.items || d.data || d.results || d.requests)) || [];
   },
-  async setAgentGroup(accountId, agentName, phone) {
+  // THE GROUP LABEL ("Agent Ronak- 9217030415") and the agent, as the mapping row has them. agent_name is the agent's
+  // portal LOGIN (opts.login) — the Agent column — never a display name. On the Super Admin login when it is set: the
+  // admin login is refused ("Only Super Admin can manage mapping approvals"; founder, 30 Nov: "fix the group label with
+  // super admin login").
+  async setAgentGroup(accountId, agentName, phone, opts = {}) {
     const group = this.agentGroupName(agentName, phone);
     if (isMock()) return { ok: true, mock: true, group };
-    await api('PATCH', '/account/update/customer-agent-mapping/' + encodeURIComponent(accountId), { agent_name: String(agentName).trim(), group_name: group }, true, 'admin');
-    store.log('portal', `account ${accountId}: agent group set to "${group}"`);
+    const as = hasApprover() ? 'approver' : 'admin';
+    await api('PATCH', '/account/update/customer-agent-mapping/' + encodeURIComponent(accountId), { agent_name: String(opts.login || agentName).trim(), group_name: group }, true, as);
+    store.log('portal', `account ${accountId}: agent group set to "${group}" (agent ${opts.login || agentName}, as ${as})`);
     return { ok: true, group };
   },
 
@@ -2495,7 +2651,16 @@ module.exports = {
       name = ((o && o.data) || o || {}).odoo_so_name || null;
     }
     if (!name) return null;
-    const buffer = await apiPdf('/odoo/documents/so/pdf?odoo_ref=' + encodeURIComponent(name));
+    let buffer = await apiPdf('/odoo/documents/so/pdf?odoo_ref=' + encodeURIComponent(name));
+    // PRINTED WITHOUT ITS LAYOUT (founder, 5 Dec; live, 09:23–10:51: Odoo printed SO 238998, 239000, 239001 with no
+    // logo, no company header and plain fonts): fetched again, after a pause, before anyone gets it. Still plain after
+    // that: sent as it is — the order is right, only its look is not.
+    for (let i = 0; i < SO_RESTYLE_WAITS_MS.length && unstyledPdf(buffer); i++) {
+      store.log('portal', `SO PDF ${name} came back without its layout — fetched again in ${Math.round(SO_RESTYLE_WAITS_MS[i] / 1000)} s`);
+      await new Promise((r) => setTimeout(r, SO_RESTYLE_WAITS_MS[i]));
+      buffer = await apiPdf('/odoo/documents/so/pdf?odoo_ref=' + encodeURIComponent(name)).catch(() => buffer);
+    }
+    if (unstyledPdf(buffer)) store.log('portal', `SO PDF ${name} still without its layout after ${SO_RESTYLE_WAITS_MS.length + 1} tries — sent as it is`);
     // The endpoint reads a bare number as an Odoo ID, not a name: asking
     // it for "632" (a PORTAL order id) came back with another customer's
     // SO 234866 on 12 Sep. A document that does not carry the number we
@@ -3020,7 +3185,8 @@ module.exports = {
     if (branch) body.source_branch_dealer_id = Number(branch);
     body.customer_name = await nameForCheck(ctx);
 
-    const data = await analyzeCall('/PUSH_ORDER/commercial-analyze', body);
+    // A part enquiry: on the asking agent's own login (asActor).
+    const data = await asActor('sales', (as) => analyzeCall('/PUSH_ORDER/commercial-analyze', body, as));
     const rows = Array.isArray(data) ? data : (data && (data.items || data.data || data.results)) || [];
     if (!rows.length) return null;
     await withDiscountRules(rows, accountId, lines);
@@ -3168,6 +3334,27 @@ module.exports = {
       return out;
     } catch (e) {
       rejected = invalidPartsFrom(e);
+      // ONE PART ON THE PORTAL TWICE REFUSES THE WHOLE CART (founder, 28 Nov: "why bot not responding on these number
+      // also check shubham maurya msg log"; live: 51000M82P10 is two ERP products, HTTP 409, so 43511M55K10 and
+      // CT5W30SS50L beside it showed "Name: — · MRP: — · Stock being confirmed" for an hour, cart after cart). That
+      // part is set aside — the admins are told of it (convo/live) — and the rest are checked without it.
+      const dup = !rejected.length && String((e && e.message) || e).match(/Duplicate active ERP products exist for part ([A-Za-z0-9][A-Za-z0-9\-\/.]*)/i);
+      const dupSlots = dup ? slots.filter((p) => same(dup[1].replace(/[.]+$/, ''), p.partNo)) : [];
+      if (dupSlots.length) {
+        require('../core/convo/live').portalRefused({ error: e, parts: dupSlots.map((p) => p.partNo) });
+        store.log('portal', `analyze: ${dup[1]} is on the portal twice — set aside, the other ${slots.length - dupSlots.length} part(s) checked without it`);
+        dupSlots.forEach((p) => {
+          out[p.slot] = { ...failed(p.line, 'unknown'), eta: 'on the Dealer Portal twice — the portal team must merge it', portalDuplicate: true };
+        });
+        const rest = slots.filter((p) => !dupSlots.includes(p));
+        if (rest.length) {
+          const got = await module.exports.analyze(rest.map((p) => p.line), ctx);
+          rest.forEach((p, k) => {
+            out[p.slot] = got[k];
+          });
+        }
+        return out;
+      }
       if (!rejected.length) {
         if (!e.paused) store.log('portal', 'analyze failed: ' + String(e.message || e).slice(0, 160));
         // Refused is not down: it will not come right by asking again, and a person must know.
@@ -3317,6 +3504,15 @@ module.exports = {
     // then bot give real so of advance order"): Odoo's SO number, read back
     // from the order when the confirm answer did not carry it (3080 -> 237677).
     const no = result.unallocatedOrderId || result.soNumber;
+    if (result.unallocatedOrderId && String(result.unallocatedOrderId) !== String(result.soNumber)) {
+      // TWO ORDERS: each keeps its own SO — the first order's is not the second's.
+      if (result.odooSoName) soNames.set(String(result.soNumber), String(result.odooSoName));
+      else await this.odooSoOf(result.soNumber, 3);
+      if (result.unallocatedSoName) soNames.set(String(no), String(result.unallocatedSoName));
+      result.odooSoName = result.unallocatedSoName || (await this.odooSoOf(no, 3));
+      recordSplit(result);
+      return result;
+    }
     if (result.odooSoName) soNames.set(String(no), String(result.odooSoName));
     else result.odooSoName = await this.odooSoOf(no, 3);
     return result;
@@ -3338,6 +3534,9 @@ module.exports = {
     return null;
   },
   soNameOf: (orderId) => soNames.get(String(orderId || '')) || null,
+  // The orders an advance booking was split into, under the number it was told by; null when one order.
+  splitOf: (orderId) => splits.get(String(orderId || '')) || null,
+  _recordSplit: recordSplit,
   // BEFORE AN ADVANCE ORDER: has this customer had these parts punched in the
   // last 45 days? (POST /purchase-orders/advance_order_analysis — the portal's
   // own check, on the root SO lines.) -> [{ partNo, orders: [{ orderId, qty,
@@ -3346,10 +3545,11 @@ module.exports = {
   async advanceOrderAnalysis(buyerId, lines) {
     if (isMock() || !buyerId || !(lines || []).length) return [];
     try {
-      const data = await api('POST', '/purchase-orders/advance_order_analysis', {
+      const body = {
         selected_buyer_id: Number(buyerId),
         parts: lines.map((l) => ({ part_no: portalPartNo(l.partNo || l.item), part_name: String(l.item || '').slice(0, 120), quantity: Number(l.qty) || 1 })),
-      });
+      };
+      const data = await asActor('sales', (as) => api('POST', '/purchase-orders/advance_order_analysis', body, true, as));
       return ((data && data.matches) || [])
         .filter((x) => x && x.requires_action)
         .map((x) => ({
@@ -3382,6 +3582,7 @@ function advanceOf(order, lines) {
     etaDate: a.etaDate || null,
     actorUserId: order.actorUserId || null,
     punchedBy: order.punchedBy || null,
+    startedBy: order.startedBy || null,
     remarks: a.remarks || undefined,
   };
 }

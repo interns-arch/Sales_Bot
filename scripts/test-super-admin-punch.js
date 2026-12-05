@@ -1,0 +1,54 @@
+'use strict';
+// Prateek Sir's own orders go on the Super Admin login (founder, 30 Nov: "Yes, set it up").
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+for (const k of ['WHAPI_TOKEN', 'GEMINI_API_KEY', 'DATABASE_URL', 'WHATSAPP_TOKEN', 'CLOUD_API_TOKEN', 'DEALER_PORTAL_APPROVER_TOKEN', 'DEALER_PORTAL_TOKEN', 'DEALER_PORTAL_ADMIN_TOKEN', 'CF_ACCESS_CLIENT_ID', 'CF_ACCESS_CLIENT_SECRET', 'DEALER_PORTAL_STAFF_LOGINS']) process.env[k] = '';
+process.env.DEALER_PORTAL_BASE_URL = 'https://portal.example.test/api/v1';
+process.env.DEALER_PORTAL_USERNAME = 'test.sales';
+process.env.DEALER_PORTAL_PASSWORD = 'test-only';
+process.env.DEALER_PORTAL_APPROVER_USERNAME = 'test.super';
+process.env.DEALER_PORTAL_APPROVER_PASSWORD = 'test-only';
+const config = require('../src/config');
+config.dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-sa-punch-'));
+config.sharedDir = path.join(config.dataDir, 'shared');
+const dp = config.dealerPortal;
+const PRATEEK = '919999492550';
+let users = [{ user_id: 77, username: 'test.super', user_type: 'SUPER_ADMIN', phone: '9999492550' }, { user_id: 5, username: 'test.sales', user_type: 'SALES', phone: '9000000999' }];
+global.fetch = async (url, opts = {}) => {
+  const u = String(url);
+  const body = opts.body ? JSON.parse(opts.body) : null;
+  const json = (status, data) => ({ ok: status < 300, status, headers: { get: () => 'application/json' }, json: async () => data, text: async () => JSON.stringify(data) });
+  if (/login/.test(u)) return json(200, { access_token: 'tok-' + (body && body.username), expires_in: 3600 });
+  if (/\/users\/\?limit/.test(u)) return json(200, users);
+  return json(404, { detail: 'Not Found' });
+};
+let failures = 0;
+const check = (name, cond, extra) => { console.log((cond ? '  PASS ' : '  FAIL ') + name + (cond ? '' : ' ' + JSON.stringify(extra))); if (!cond) failures++; };
+(async () => {
+  const portal = require('../src/integrations/dealerPortal');
+  check('only his number, fixed', JSON.stringify(dp.superAdminPunchers) === '["9999492550"]', dp.superAdminPunchers);
+  const sa = require('../src/core/salesAgents');
+  const mine = { id: 'ORD-T1', punchedBy: '+91 99994 92550' };
+  sa.stampOrder(mine);
+  let on = await portal._punchIdentity(mine);
+  check('his own order goes on the Super Admin login', on.as === 'approver' && on.userId === 77 && on.actorUserId === 77, on);
+  const agents = { id: 'ORD-T2', punchedBy: '919000000222' };
+  sa.stampOrder(agents);
+  on = await portal._punchIdentity(agents);
+  check('an agent order stays on sales', on.as === 'sales', on);
+  agents.punchedBy = PRATEEK; // he answers / edits the agent's draft
+  sa.stampOrder(agents);
+  on = await portal._punchIdentity(agents);
+  check('agent order he only touched stays off the Super Admin login', on.as !== 'approver' && agents.startedBy === '9000000222', { on, s: agents.startedBy });
+  on = await portal._punchIdentity({ id: 'ORD-T4', punchedBy: PRATEEK });
+  check('an order with no record of who started it -> not Super Admin', on.as !== 'approver', on);
+  process.env.SUPER_ADMIN_PUNCH = 'off';
+  delete require.cache[require.resolve('../src/config')];
+  check('SUPER_ADMIN_PUNCH=off -> none', require('../src/config').dealerPortal.superAdminPunchers.length === 0);
+  dp.approverUsername = '';
+  on = await portal._punchIdentity(mine);
+  check('no Super Admin login set -> sales', on.as === 'sales', on);
+  console.log(failures ? `${failures} FAILED` : 'all passed');
+  process.exit(failures ? 1 : 0);
+})();

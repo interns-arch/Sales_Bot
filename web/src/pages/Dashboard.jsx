@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, LayoutGroup, MotionConfig, motion, animate, useMotionValue, useTransform } from 'framer-motion';
 import {
-  Search, Download, ChevronRight, RefreshCw, AlertTriangle, KeyRound, Phone, Trash2, Plus, Loader2, X, Users, Pencil, Trophy, BarChart3, ArrowLeft, ArrowUpRight, Rows3, PieChart, FileText, MapPin, UserCog, Percent,
+  Search, Download, ChevronRight, Eye, EyeOff, RefreshCw, AlertTriangle, KeyRound, Phone, Trash2, Plus, Loader2, X, Users, Pencil, Trophy, BarChart3, ArrowLeft, ArrowUpRight, Rows3, PieChart, FileText, MapPin, UserCog, Percent, Package,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -17,9 +17,11 @@ import RecordStats from '@/pages/RecordStats.jsx';
 import Report, { openReport } from '@/pages/Report.jsx';
 import Approvals from '@/pages/Approvals.jsx';
 import CustomerGroups from '@/pages/CustomerGroups.jsx';
+import StockLists from '@/pages/StockLists.jsx';
 import AgentChange from '@/pages/AgentChange.jsx';
 import Beats from '@/pages/Beats.jsx';
 import BulkDiscount from '@/pages/BulkDiscount.jsx';
+import AgentCustomers from '@/pages/AgentCustomers.jsx';
 
 const PAGE = 100;
 const saveKey = (k) => { try { k ? localStorage.setItem('dashKey', k) : localStorage.removeItem('dashKey'); } catch { /* ignore */ } };
@@ -116,6 +118,7 @@ const LOGIN_BG = {
 };
 function KeyLogin({ onSubmit, error }) {
   const [k, setK] = useState('');
+  const [show, setShow] = useState(false);
   return (
     <div className="fixed inset-0 z-40 grid place-items-center overflow-auto px-4 py-6" style={LOGIN_BG}>
       <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.22, ease: 'easeOut' }} className="w-full max-w-[400px]">
@@ -133,16 +136,30 @@ function KeyLogin({ onSubmit, error }) {
             }}
           >
             <label htmlFor="dash-key" className="mb-1.5 block text-xs font-medium text-[#343434]">Password</label>
-            <input
-              id="dash-key"
-              type="password"
-              autoFocus
-              autoComplete="current-password"
-              placeholder="••••••••"
-              value={k}
-              onChange={(e) => setK(e.target.value)}
-              className="h-[42px] w-full rounded-md border border-[#dfdfdd] bg-white px-3 text-sm text-[#171717] outline-none transition-[border-color,box-shadow] duration-150 focus:border-[#b4232f] focus:shadow-[0_0_0_3px_rgba(180,35,47,0.16)]"
-            />
+            <div className="relative">
+              <input
+                id="dash-key"
+                type={show ? 'text' : 'password'}
+                autoFocus
+                autoComplete="current-password"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                placeholder="••••••••"
+                value={k}
+                onChange={(e) => setK(e.target.value)}
+                className="h-[42px] w-full rounded-md border border-[#dfdfdd] bg-white pl-3 pr-11 text-sm text-[#171717] outline-none transition-[border-color,box-shadow] duration-150 focus:border-[#b4232f] focus:shadow-[0_0_0_3px_rgba(180,35,47,0.16)]"
+              />
+              <button
+                type="button"
+                onClick={() => setShow((s) => !s)}
+                aria-label={show ? 'Hide password' : 'Show password'}
+                title={show ? 'Hide password' : 'Show password'}
+                className="absolute right-1.5 top-1/2 grid h-8 w-8 -translate-y-1/2 cursor-pointer place-items-center rounded text-[#6f6f6d] hover:bg-[#f3f3f2] hover:text-[#171717]"
+              >
+                {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
             <button type="submit" className="mt-3.5 h-[42px] w-full cursor-pointer rounded-md bg-gradient-to-br from-[#b4232f] to-[#8f1d28] text-sm font-semibold text-white transition-[filter] duration-150 hover:brightness-110">
               Open dashboard
             </button>
@@ -196,7 +213,7 @@ export default function Dashboard({ mode = 'records', path = location.pathname, 
   const { key, data, state, error, busy, load, signIn } = useDashboard();
   const health = useHealth(key, state === 'ready');
   const seg = (path.match(/^\/dashboard\/records\/([^/?#]+)/) || [])[1];
-  const tab = mode === 'records' && seg && (TABS[seg] || ['ratio', 'poc', 'agents', 'board', 'report', 'approvals', 'groups', 'beats', 'mapping', 'bulkdiscount'].includes(seg)) ? seg : null;
+  const tab = mode === 'records' && seg && (TABS[seg] || ['ratio', 'poc', 'agents', 'board', 'report', 'approvals', 'groups', 'stock', 'beats', 'mapping', 'bulkdiscount'].includes(seg)) ? seg : null;
   const nav = navigate || ((to) => { history.pushState(null, '', to); dispatchEvent(new PopStateEvent('popstate')); });
   const [filter, setFilter] = useState('all');
   const [view, setView] = useState(() => store.get('dashView', 'records'));
@@ -364,7 +381,7 @@ export default function Dashboard({ mode = 'records', path = location.pathname, 
 
                   {!T ? (
                     <div className="p-3 sm:p-4">
-                      {tab === 'ratio' ? <OrderStats orders={data.orders || []} /> : tab === 'poc' ? <Poc dashKey={key} /> : tab === 'agents' ? <Agents dashKey={key} /> : tab === 'groups' ? <CustomerGroups dashKey={key} /> : tab === 'approvals' ? (data.superAdmin ? <Approvals dashKey={key} /> : <Card className="p-10 text-center text-sm text-muted-foreground">Approval categories are for the Super Admin only — use <b>Super Admin sign-in</b> on the dashboard.</Card>) : tab === 'report' ? <Report key={location.search} data={data} dashKey={key} /> : tab === 'bulkdiscount' ? (data.superAdmin ? <BulkDiscount dashKey={key} /> : <Card className="p-10 text-center text-sm text-muted-foreground">Bulk discount is for the Super Admin only — use <b>Super Admin sign-in</b> on the dashboard.</Card>) : tab === 'mapping' ? (data.superAdmin ? <AgentChange dashKey={key} /> : <Card className="p-10 text-center text-sm text-muted-foreground">Agent mapping requests are for the Super Admin only — use <b>Super Admin sign-in</b> on the dashboard.</Card>) : tab === 'beats' ? (data.superAdmin ? <Beats dashKey={key} /> : <Card className="p-10 text-center text-sm text-muted-foreground">Beat routes are for the Super Admin only — use <b>Super Admin sign-in</b> on the dashboard.</Card>) : <AgentBoard dashKey={key} />}
+                      {tab === 'ratio' ? <OrderStats orders={data.orders || []} /> : tab === 'poc' ? <Poc dashKey={key} /> : tab === 'agents' ? <Agents dashKey={key} /> : tab === 'groups' ? <CustomerGroups dashKey={key} /> : tab === 'stock' ? <StockLists dashKey={key} /> : tab === 'approvals' ? (data.superAdmin ? <Approvals dashKey={key} /> : <Card className="p-10 text-center text-sm text-muted-foreground">Approval categories are for the Super Admin only — use <b>Super Admin sign-in</b> on the dashboard.</Card>) : tab === 'report' ? <Report key={location.search} data={data} dashKey={key} /> : tab === 'bulkdiscount' ? (data.superAdmin ? <BulkDiscount dashKey={key} /> : <Card className="p-10 text-center text-sm text-muted-foreground">Bulk discount is for the Super Admin only — use <b>Super Admin sign-in</b> on the dashboard.</Card>) : tab === 'mapping' ? (data.superAdmin ? <AgentChange dashKey={key} /> : <Card className="p-10 text-center text-sm text-muted-foreground">Agent mapping requests are for the Super Admin only — use <b>Super Admin sign-in</b> on the dashboard.</Card>) : tab === 'beats' ? (data.superAdmin ? <Beats dashKey={key} /> : <Card className="p-10 text-center text-sm text-muted-foreground">Beat routes are for the Super Admin only — use <b>Super Admin sign-in</b> on the dashboard.</Card>) : <AgentBoard dashKey={key} />}
                     </div>
                   ) : (
                     <>
@@ -589,7 +606,8 @@ const TOOLS = [
   ['ratio', PieChart, 'Customer vs agent', 'Placed orders: who placed each one'],
   ['poc', Phone, 'POC numbers', "Customers' other order numbers"],
   ['agents', Users, 'Sales agents', 'Who the bot treats as staff'],
-  ['groups', Users, 'Customer groups', 'Who joins new groups; add or remove people'],
+  ['groups', Users, 'Customer groups', 'Live: groups made, active and quiet; add or remove people'],
+  ['stock', Package, "Today's stock", 'Complete stock file and brand-wise PDFs to download'],
   ['approvals', KeyRound, 'Approval categories', 'Who approves what, and who is told'],
   ['beats', MapPin, 'Beat routes', "Each agent's visit days, and when they go"],
   ['mapping', UserCog, 'Agent mapping requests', "Change a customer's agent — sent to the Super Admin"],
@@ -1031,6 +1049,7 @@ function Agents({ dashKey }) {
       </Card>
     </div>
     <Unassigned dashKey={dashKey} />
+    <AgentCustomers dashKey={dashKey} agents={rows} />
     </div>
   );
 }

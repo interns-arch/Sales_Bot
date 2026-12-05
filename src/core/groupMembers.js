@@ -9,6 +9,9 @@
 //   - Any group the group number (Whapi) is in: its members read, someone added, someone removed. Only where that
 //     number is an admin; the number itself is never removed. Whoever must never be in a group (config.neverInGroups,
 //     Prateek Sir) is never added.
+//   - BY STATE (founder, 4 Dec: "option to choose people who auto add in group according to state"): extra people
+//     for a customer in that state, on top of the members above. The state as the GSTIN, the account form or the
+//     Dealer Portal has it.
 // Saved in DATA_DIR/group-defaults.json.
 const fs = require('fs');
 const path = require('path');
@@ -38,40 +41,70 @@ function read() {
   return saved;
 }
 
-// -> { members: { phone: name }, addAgent, fromEnv }
+// The states a list can be kept for: every state and UT of a GSTIN.
+const STATES = () => [...new Set(Object.values(require('./dataEntryRequests').GST_STATES))].sort();
+const key = (s) => String(s || '').toLowerCase().replace(/&/g, 'and').replace(/\b(nct|of|state|the)\b/g, '').replace(/[^a-z]/g, '');
+// "DELHI", "NCT of Delhi", "delhi" -> "Delhi"; null when it is no state.
+function stateName(s) {
+  const k = key(s);
+  if (!k) return null;
+  return STATES().find((x) => key(x) === k) || null;
+}
+
+// -> { members: { phone: name }, addAgent, byState: { state: { phone: name } }, states: [..], fromEnv }
 function defaults() {
   const s = read();
-  if (s && s.members) return { members: s.members, addAgent: s.addAgent !== false, fromEnv: false, at: s.at || null, by: s.by || null };
+  if (s && s.members) return { members: s.members, addAgent: s.addAgent !== false, byState: s.byState || {}, states: STATES(), fromEnv: false, at: s.at || null, by: s.by || null };
   const env = String(process.env.NEW_CUSTOMER_GROUP_STAFF || '919810238966,919773900582').split(',').map(full).filter(Boolean);
-  return { members: Object.fromEntries(env.map((p) => [p, nameOf(p)])), addAgent: true, fromEnv: true };
+  return { members: Object.fromEntries(env.map((p) => [p, nameOf(p)])), addAgent: true, byState: (s && s.byState) || {}, states: STATES(), fromEnv: true };
 }
 // The staff numbers for a new group, never one barred from groups.
 function defaultPhones() {
   const ok = require('../config').notBarredFromGroups;
   return Object.keys(defaults().members).map(full).filter((p) => p && ok(p));
 }
+// The extra people for a customer in that state ([] for no state or no list).
+function statePhones(state) {
+  const n = stateName(state);
+  if (!n) return [];
+  const ok = require('../config').notBarredFromGroups;
+  return Object.keys(defaults().byState[n] || {}).map(full).filter((p) => p && ok(p));
+}
 
 // -> { ok, defaults } | { error }
 function saveDefaults(input, { by = 'dashboard' } = {}) {
-  const src = (input && input.members) || {};
-  const list = Array.isArray(src) ? src : Object.entries(src).map(([phone, name]) => ({ phone, name }));
-  const members = {};
   const barred = [];
-  for (const x of list) {
-    const p = full(x && x.phone);
-    if (!/^91[6-9]\d{9}$/.test(p)) return { error: `"${(x && x.phone) || ''}" is not a 10-digit mobile number.` };
-    if (!require('../config').notBarredFromGroups(p)) {
-      barred.push(p);
-      continue;
+  const people = (src) => {
+    const list = Array.isArray(src) ? src : Object.entries(src || {}).map(([phone, name]) => ({ phone, name }));
+    const out = {};
+    for (const x of list) {
+      const p = full(x && x.phone);
+      if (!/^91[6-9]\d{9}$/.test(p)) return { error: `"${(x && x.phone) || ''}" is not a 10-digit mobile number.` };
+      if (!require('../config').notBarredFromGroups(p)) {
+        if (!barred.includes(p)) barred.push(p);
+        continue;
+      }
+      out[p] = String((x && x.name) || '').trim().slice(0, 60) || nameOf(p);
     }
-    members[p] = String((x && x.name) || '').trim().slice(0, 60) || nameOf(p);
+    return { out };
+  };
+  const m = people((input && input.members) || {});
+  if (m.error) return { error: m.error };
+  const members = m.out;
+  const byState = {};
+  for (const [st, list] of Object.entries((input && input.byState) || {})) {
+    const n = stateName(st);
+    if (!n) return { error: `"${st}" is not a state.` };
+    const r = people(list);
+    if (r.error) return { error: `${n}: ${r.error}` };
+    if (Object.keys(r.out).length) byState[n] = { ...(byState[n] || {}), ...r.out };
   }
-  const out = { members, addAgent: input && input.addAgent !== false, at: new Date().toISOString(), by };
+  const out = { members, addAgent: input && input.addAgent !== false, byState, at: new Date().toISOString(), by };
   fs.mkdirSync(path.dirname(file()), { recursive: true });
   fs.writeFileSync(file() + '.tmp', JSON.stringify(out, null, 1));
   fs.renameSync(file() + '.tmp', file());
   saved = out;
-  store.log('group', `new-customer group members set from the ${by}: ${Object.values(members).join(', ') || 'nobody'}; customer's agent ${out.addAgent ? 'added' : 'not added'}${barred.length ? `; left out (never in groups): ${barred.join(', ')}` : ''}`);
+  store.log('group', `new-customer group members set from the ${by}: ${Object.values(members).join(', ') || 'nobody'}; customer's agent ${out.addAgent ? 'added' : 'not added'}${Object.keys(byState).length ? '; by state: ' + Object.entries(byState).map(([s, x]) => `${s} (${Object.values(x).join(', ')})`).join('; ') : ''}${barred.length ? `; left out (never in groups): ${barred.join(', ')}` : ''}`);
   return { ok: true, defaults: defaults(), ...(barred.length ? { leftOut: barred } : {}) };
 }
 
@@ -99,9 +132,10 @@ const gid = (id) => String(id || '').replace(/^wag-/, '').replace(/@.*$/, '').re
 const self = () => full(whapi()._settings().self || '919217030421');
 
 let cache = { at: 0, groups: [] };
-// Every group the number is in: [{ id, name, members, botRank, customer }], read at most every five minutes.
+// Every group the number is in: [{ id, name, members, botRank, customer, createdAt, lastAt (ms), lastFromBot }], read at
+// most once a minute (the dashboard's live numbers, 3 Dec).
 async function list({ fresh = false } = {}) {
-  if (!fresh && cache.groups.length && Date.now() - cache.at < 5 * 60 * 1000) return cache.groups;
+  if (!fresh && cache.groups.length && Date.now() - cache.at < 60 * 1000) return cache.groups;
   const out = [];
   for (let offset = 0; offset < 2000; offset += 500) {
     const d = await call('GET', `/groups?count=500&offset=${offset}`);
@@ -116,13 +150,67 @@ async function list({ fresh = false } = {}) {
       } catch (_) {
         customer = null;
       }
-      out.push({ id, name: g.name || id, members: Number(g.participants_count) || (g.participants || []).length, botRank: (me && me.rank) || null, customer });
+      out.push({ id, name: g.name || id, members: Number(g.participants_count) || (g.participants || []).length, botRank: (me && me.rank) || null, customer,
+        createdAt: Number(g.created_at) > 0 ? Number(g.created_at) * 1000 : null,
+        // The last message of any kind, and whether the group number sent it (Whapi keeps only the last one).
+        lastAt: g.last_message && Number(g.last_message.timestamp) > 0 ? Number(g.last_message.timestamp) * 1000 : null,
+        lastFromBot: Boolean(g.last_message && g.last_message.from_me),
+      });
     }
     if (rows.length < 500) break;
   }
   out.sort((a, b) => String(a.name).localeCompare(String(b.name)));
   cache = { at: Date.now(), groups: out };
   return out;
+}
+
+// WHO WROTE IN EACH GROUP (founder, 3 Dec: active and quiet groups by day, week, month). From the chat log
+// (shared/chats.jsonl and the one before it): a person's message, never the group number's own, never a join or
+// leave notice. -> { since (ms, the first group message logged), groups: { id: { at, by, days: { 'YYYY-MM-DD' (India): n } } } }
+// Days older than 70 days are dropped. Read at most once a minute.
+let seen = { at: 0, out: null };
+const IST = 330 * 60 * 1000;
+const istDay = (ms) => new Date(ms + IST).toISOString().slice(0, 10);
+function activity() {
+  if (seen.out && Date.now() - seen.at < 60 * 1000) return seen.out;
+  const dir = require('../config').sharedDir;
+  const me = self();
+  const oldest = istDay(Date.now() - 70 * 86400000);
+  const groups = {};
+  let since = null;
+  for (const name of ['chats.1.jsonl', 'chats.jsonl']) {
+    let text = '';
+    try {
+      text = fs.readFileSync(path.join(dir, name), 'utf8');
+    } catch (_) {
+      continue;
+    }
+    for (const line of text.split('\n')) {
+      if (!line.includes('"group":true')) continue;
+      // Group messages are logged since 17 Nov: the first one says how far back "quiet" can be told.
+      if (since === null && line.startsWith('{"at":"')) since = Date.parse(line.slice(7, 31)) || null;
+      if (!line.includes('"dir":"in"')) continue;
+      let e;
+      try {
+        e = JSON.parse(line);
+      } catch (_) {
+        continue; // a torn line
+      }
+      if (e.type === 'action' || e.sender === 'admin' || full(e.phone) === me) continue;
+      const id = gid(e.chatId);
+      const at = Date.parse(e.at);
+      if (!id || !at) continue;
+      const g = groups[id] || (groups[id] = { at: 0, by: null, days: {} });
+      if (at >= g.at) {
+        g.at = at;
+        g.by = e.sender || (e.phone ? '+' + e.phone : null);
+      }
+      const d = istDay(at);
+      if (d >= oldest) g.days[d] = (g.days[d] || 0) + 1;
+    }
+  }
+  seen = { at: Date.now(), out: { since, groups } };
+  return seen.out;
 }
 
 // -> { id, name, botAdmin, members: [{ phone, name, rank, self }] }
@@ -234,4 +322,4 @@ function linkedTo(id) {
   }
 }
 
-module.exports = { linkByMembers, link, linkedTo, defaults, defaultPhones, saveDefaults, list, members, add, remove, _reset: () => { saved = undefined; cache = { at: 0, groups: [] }; } };
+module.exports = { linkByMembers, link, linkedTo, defaults, defaultPhones, statePhones, stateName, saveDefaults, list, activity, members, add, remove, _reset: () => { saved = undefined; cache = { at: 0, groups: [] }; seen = { at: 0, out: null }; } };

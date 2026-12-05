@@ -112,7 +112,8 @@ async function run(bot, { now = Date.now(), dryRun = false, resolve = null, rows
       now,
       dryRun,
       resolve,
-      days: LOOK_BACK_DAYS,
+      // Groups too hear of a part asked about in the last 20 days (founder, 4 Dec: "next 15–20 days ke andar").
+      days: require('./restockWatch').LOOK_BACK_DAYS,
       only: (q) => isGroup(q.chatId) && !takeover.active(q.chatId),
       lead,
     });

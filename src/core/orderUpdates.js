@@ -518,6 +518,12 @@ function botOrderFor(ev) {
 }
 const whoseOrder = (ev) => (botOrderFor(ev) ? 'bot' : 'portal');
 const istMs = (iso) => Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(String(iso || '')) ? iso : String(iso || '') + '+05:30') || 0;
+// When a portal order was made (ms), 0 when not read.
+async function madeAt(id) {
+  const o = await require('./portalOrderCache').read(String(id)).catch(() => null);
+  const d = o && (o.order_date || o.created_at || (o.order && (o.order.order_date || o.order.created_at)));
+  return d ? istMs(d) : 0;
+}
 
 // The SO PDF for an order just punched. Odoo often has no SO yet at that moment: looked for again after 2 and 10
 // minutes, then left. -> 1 when it went somewhere, else 0.
@@ -565,10 +571,25 @@ async function onPortalEvent(bot, ev) {
       .check(bot, { so: ev.parent_order_id || ev.order_id, podOrder: ev.order_id, podId: ev.pod_id, customer: ev.customer_name, buyerId: ev.buyer_id, dealerId: ev.buyer_dealer_id, invoiceNo: ev.invoice_no, at: ev.pod_uploaded_at || ev.at })
       .catch((e) => store.log('bill-returns', 'check failed: ' + String((e && e.message) || e).slice(0, 120)));
   }
+  // EVERY BILL TO THE "SALES INVOICE" GROUP (core/invoiceGroup, founder 1 Dec) — the bot's orders and the portal's,
+  // whether or not order updates are on. Not waited for.
+  if (ev && ev.order_id) {
+    require('./invoiceGroup')
+      .onEvent(bot, ev, { mine: Boolean(botOrderFor(ev)) })
+      .catch((e) => store.log('invoice-group', 'failed: ' + String((e && e.message) || e).slice(0, 120)));
+  }
   if (String(process.env.ORDER_UPDATES || 'true').toLowerCase() === 'false') return 0;
   const mine = botOrderFor(ev);
   // The order the bot keeps it under: the bot's own SO when it is one of the bot's, else the parent order (one row per order).
-  const so = mine ? String(mine.soNumber).split(/[,\s]+/).find((x) => x === ev.order_id || x === ev.parent_order_id) : ev.parent_order_id || ev.order_id;
+  let so = mine ? String(mine.soNumber).split(/[,\s]+/).find((x) => x === ev.order_id || x === ev.parent_order_id) : ev.parent_order_id || ev.order_id;
+  // A BACK-ORDER SPLIT OFF AN OLD ORDER IS ITS OWN ORDER (4 Dec, live: Khalsa Motors' 249800003 of 2 Dec, split off
+  // order 2498 of October, and Happening's 380800001/2 off 3808 of 14 Nov — invoiced 3 Dec, read by the old parent's
+  // date as "an old event", no bill went). When the split is recent and its parent is not, it is kept under its own id.
+  if (!mine && ev.parent_order_id && ev.order_id && String(ev.order_id) !== String(ev.parent_order_id)) {
+    const [pMs, cMs] = await Promise.all([madeAt(ev.parent_order_id), madeAt(ev.order_id)]);
+    const recent = (ms) => ms && Date.now() - ms <= WINDOW_DAYS * DAY_MS;
+    if (recent(cMs) && !recent(pMs)) so = String(ev.order_id);
+  }
   let order = mine;
   if (!order) {
     if (String(process.env.ORDER_UPDATES_PORTAL || 'false').toLowerCase() === 'false') {

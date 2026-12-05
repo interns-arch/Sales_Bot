@@ -27,7 +27,7 @@ const OUR_PEOPLE = ['admin', 'sales_head', 'agent', 'accounts', 'staff'];
 
 const enabled = () => config.conversationEngine.orderStatus === 'shadow';
 
-const BOT_STAGE = { draft: 'cart', awaitingPayment: 'payment_held', awaitingCredit: 'credit_held', queued: 'being_placed', approval: 'approval_pending', lossPortal: 'loss_approval_pending', lossQueued: 'loss_approval_pending', lossCreditHold: 'loss_approval_pending', lossFailed: 'loss_approval_pending', 'eta-offered': 'advance_offered', cancelled: 'cancelled', expired: 'expired', rejected: 'rejected' };
+const BOT_STAGE = { draft: 'cart', awaitingPayment: 'payment_held', awaitingCredit: 'credit_held', queued: 'being_placed', approval: 'approval_pending', lossPortal: 'loss_approval_pending', lossQueued: 'loss_approval_pending', vendorShort: 'loss_approval_pending', lossCreditHold: 'loss_approval_pending', lossFailed: 'loss_approval_pending', 'eta-offered': 'advance_offered', cancelled: 'cancelled', expired: 'expired', rejected: 'rejected' };
 
 const TEXT = {
   cart: 'a cart, not confirmed yet',

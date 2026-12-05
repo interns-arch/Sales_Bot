@@ -30,13 +30,25 @@ const voiceNote = require('../core/voiceNote');
 // go through the long-list run (core/listJob) — every part checked in the
 // background, the ones it cannot confirm put to the agent, and ONE complete
 // list (with an Excel copy) once all are settled. -> true when it took it.
+// A bill / invoice PDF with parts on it: its lines are kept for parts_from_pdf, never searched now. -> count | 0
+function keepBill(m, lines) {
+  const bill = lines && lines.billLines;
+  if (!bill || !bill.length || !m || !m.chatId) return 0;
+  require('../core/billPdf').remember(m.chatId, { fileName: m.fileName || null, lines: bill, kind: lines.kind });
+  store.log('doc', `${m.chatId}: bill PDF "${m.fileName || 'file'}" — ${bill.length} part line(s) kept, not searched until asked`);
+  return bill.length;
+}
+
 async function staffList(bot, m, lines, reply, t, from) {
   const salesOrder = require('../core/salesOrder');
   if (m.isGroup || !salesOrder.isSalesPerson(m.from) || !lines || lines.length < 3) return false;
   const customer = salesOrder.activeCustomer(m.chatId);
   if (!customer || !customer.buyerId) return false;
   const list = lines
-    .map((l) => ({ text: String(l.partNo || l.item || '').trim(), qty: Math.max(1, parseInt(l.qty, 10) || 1) }))
+    // WHAT IS SEARCHED (5 Dec, live, Ronak for Shree Radhey Motors: "46201M67L01 - 2pc." went to the name search
+    // with its "- 2pc." and was not found, 5 lines of 19): the part number in the line on its own; a line in words,
+    // what it means in catalogue words (ai VISION_PROMPT "means"), else as written.
+    .map((l) => ({ text: String(l.partNo || ai.partNumberIn(l.item) || l.means || l.item || '').trim(), qty: Math.max(1, parseInt(l.qty, 10) || 1) }))
     .filter((x) => x.text);
   if (list.length < 3) return false;
   let who = null;
@@ -106,7 +118,8 @@ async function readForAgent(bot, m) {
       }
       documents.cleanupRendered(doc.images);
     }
-    return { text: caption, attachment: { kind: 'document', fileName: m.fileName || null, lines, note: doc ? null : 'the PDF could not be opened' } };
+    const billParts = keepBill(m, lines);
+    return { text: caption, attachment: { kind: 'document', fileName: m.fileName || null, lines, billParts, note: doc ? null : 'the PDF could not be opened' } };
   }
 
   if (sheet.isSheet(m.mediaMime, m.fileName)) {
@@ -266,6 +279,7 @@ async function handleMedia(bot, m, reply, t) {
       }
       documents.cleanupRendered(doc.images);
     }
+    const billParts = keepBill(m, lines);
     if (lines.length) {
       store.log(bot.key, `pdf "${m.fileName || 'file'}": ${lines.length} line(s) via ${doc.how}`);
       if (await require('../core/salesOrder').analyseLines(bot, m, lines, (m.body || '').trim(), reply, t)) return true;
@@ -301,6 +315,14 @@ async function handleMedia(bot, m, reply, t) {
     }
     if (fromStaff) {
       store.log(bot.key, `pdf "${m.fileName || 'file'}" from staff ${m.from}: no order in it — asked them, nobody else`);
+      if (billParts) {
+        return reply(
+          t(
+            `I got ${m.fileName || 'the PDF'} — it is a bill with ${billParts} part line(s), so I have not checked them. Say "check these parts" if you want their stock and price.`,
+            `${m.fileName || 'PDF'} mil gaya — ye bill hai, isme ${billParts} parts hain, maine check nahi kiye. Inka stock / rate dekhna ho to bol dijiye "ye parts check karo".`,
+          ),
+        );
+      }
       return reply(
         t(
           `I got ${m.fileName || 'the PDF'}, but there is no new order in it — it looks like one of our own SOs or bills. What should I do with it? (e.g. send it to a customer, or the part numbers to order)`,
@@ -334,6 +356,14 @@ async function handleMedia(bot, m, reply, t) {
   // ("FORD PENDING LIST 1-09.xlsx") and expect an answer on it like any other
   // order. Read as a grid, not against a template — there is no agreed format.
   if (m.mediaBase64 && sheet.isSheet(m.mediaMime, m.fileName)) {
+    // OUR STAFF'S FILE IN A GROUP IS FOR THE PEOPLE THERE, as their PDF is (founder, 5 Dec; live, Orix and Everest
+    // groups, 10:09: Alam's daily "ClosingStock (40).csv", 490 lines, was read as the customer's order — two drafts
+    // of ₹1.17 lakh and dozens of searches). Only when the caption calls the bot is it read.
+    const staffFile = require('../core/staffDirectory').whoIsSync(m.from).staff || require('../core/salesOrder').isSalesPerson(m.from);
+    if (staffFile && (m.whapiGroup || m.isGroup) && !require('../core/groupCustomer').addressedToBot(m.body || '')) {
+      store.log(bot.key, `${m.chatId}: sheet "${m.fileName || 'file'}" from staff ${m.from} in a group — for the people there, not read`);
+      return true;
+    }
     const lines = sheet.parseOrderSheet(Buffer.from(m.mediaBase64, 'base64'));
     if (lines && lines.length) {
       if (await require('../core/salesOrder').analyseLines(bot, m, lines, (m.body || '').trim(), reply, t)) return true;
@@ -601,4 +631,4 @@ async function handleMedia(bot, m, reply, t) {
   return NOT_MEDIA;
 }
 
-module.exports = { handleMedia, readForAgent, NOT_MEDIA, _gstFromDoc: gstFromDoc, _staffToCustomerGroup: staffToCustomerGroup };
+module.exports = { handleMedia, readForAgent, NOT_MEDIA, _gstFromDoc: gstFromDoc, _staffToCustomerGroup: staffToCustomerGroup, _staffList: staffList };

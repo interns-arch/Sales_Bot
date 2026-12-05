@@ -227,6 +227,12 @@ const config = {
     // A number not listed here punches exactly as before.
     staffLogins: staffLogins(process.env.DEALER_PORTAL_STAFF_LOGINS),
 
+    // PRATEEK SIR'S OWN ORDERS ON THE SUPER ADMIN LOGIN (founder, 30 Nov: "using super admin login can prateek
+    // sir punch order by it own number?" -> "Yes, set it up"; then "makesure bot never use super admin login for
+    // other agent admin order punch"). ONLY his number, fixed here: SUPER_ADMIN_PUNCH=off switches it off, and no
+    // setting can add another number.
+    superAdminPunchers: /^off$/i.test(String(process.env.SUPER_ADMIN_PUNCH || '').trim()) ? [] : ['9999492550'],
+
     // Token lifecycle: the portal's access_token expires; these control
     // proactive refresh so no customer request ever hits an expired token.
     tokenLifetimeMs: parseFloat(process.env.DEALER_PORTAL_TOKEN_LIFETIME_HOURS || '8') * 60 * 60 * 1000,
@@ -741,7 +747,8 @@ const config = {
     // 90 s: a list of parts searched on the web, one by one in parallel,
     // needs it (8 Oct, live test: six parts ran past 60 s). The customer has
     // had "ek minute" at 15 s.
-    turnTimeoutMs: parseInt(process.env.AGENT_TURN_TIMEOUT_MS || '90000', 10),
+    // 150 s (was 90): room for the price check's second 45 s when the portal is slow (founder, 30 Nov).
+    turnTimeoutMs: parseInt(process.env.AGENT_TURN_TIMEOUT_MS || '150000', 10),
     modelRetries: parseInt(process.env.AGENT_MODEL_RETRIES || '2', 10),
     // How many agent turns (customer + staff) run at once on this box; the
     // rest wait their turn (each chat already runs one at a time).

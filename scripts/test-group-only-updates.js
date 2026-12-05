@@ -40,7 +40,7 @@ const bot = { transport: {
   const R = require('../src/core/collectionReminders');
   const due = (accountId, name, phone) => ({ name, phone, accountId, dueAmount: 44846, totalDue: 44846, collectDate: '2026-11-25', invoices: [{ name: 'CT-DL-26-27/4000' }] });
   const r = await R.run(bot, { list: [due(343, 'M/S Khalsa Motors', '919811106540'), due(500, 'No Group Motors', '919811100000')] });
-  check('a customer with a group: the reminder goes to the group, though they have not written in 24 h', out.some((x) => x.chat === GROUP && /44,846/.test(x.text || '')) && out.some((x) => x.chat === GROUP && x.image), out);
+  check('a customer with a group: the reminder goes to the group, though they have not written in 24 h — the bill, no amount (28 Nov)', out.some((x) => x.chat === GROUP && String(x.text || '').includes('CT-DL-26-27/4000') && !/44,846/.test(x.text || '')) && out.some((x) => x.chat === GROUP && x.image), out);
   check('...nothing to their own number', !out.some((x) => String(x.chat).includes('9811106540')), out);
   check('a customer with no group, not written in 24 h: skipped as before', !out.some((x) => String(x.chat).includes('9811100000')) && (r.skipped || []).some((s) => s.name === 'No Group Motors'), r.skipped);
 

@@ -34,15 +34,26 @@ function ourOwn(phone) {
   const mine = Object.values(require('../config').bots || {}).map((b) => String((b && b.number) || '').replace(/\D/g, '').slice(-10));
   return t.length === 10 && mine.includes(t);
 }
+// A name -> that agent's number on our sales team. The whole name first; the first name only when ONE agent has it
+// (founder, 30 Nov: with three Shubhams on the team, "shubham" was always Shubham Maurya — Customer Testing's card
+// named him while the portal's Agent was shubham_sales, Shubham Singh Rajput's login).
 function teamNumberOf(name) {
-  const want = String(name || '').trim().split(/\s+/)[0].toLowerCase();
+  const norm = (s) => String(s || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const whole = norm(name);
+  const want = whole.split(' ')[0];
   if (!want) return null;
   const staff = require('./staffDirectory');
+  const firsts = [];
   for (const p of require('../config').salesTeamNumbers || []) {
+    if (ourOwn(p)) continue;
     const who = staff.whoIsSync(p);
-    if (who && who.name && String(who.name).trim().split(/\s+/)[0].toLowerCase() === want && !ourOwn(p)) return '91' + String(p).replace(/\D/g, '').slice(-10);
+    if (!who || !who.name) continue;
+    const full = norm(who.name);
+    const num = '91' + String(p).replace(/\D/g, '').slice(-10);
+    if (full === whole) return num;
+    if (full.split(' ')[0] === want && !firsts.includes(num)) firsts.push(num);
   }
-  return null;
+  return firsts.length === 1 ? firsts[0] : null;
 }
 
 // THE AGENT COLUMN FIRST (founder, 6 Nov: "in dealer portal ashish motor has agent bhupendra but in chat it
@@ -55,6 +66,17 @@ function loginAgent(login) {
   const raw = String(login || '').trim();
   if (!raw || raw.toLowerCase() === 'null') return null;
   const staff = require('./staffDirectory');
+  // THE LOGIN ITSELF FIRST: the agent whose portal login the bot holds (the dashboard's sales agents) is that login's agent.
+  let held = null;
+  try {
+    held = require('./salesAgents').list().find((a) => a.salesTeam && a.username && a.username.toLowerCase() === raw.toLowerCase() && !ourOwn(a.phone));
+  } catch (_) {
+    /* the list is a convenience */
+  }
+  if (held) {
+    const who = staff.whoIsSync(held.phone);
+    return { agent: (who && who.name) || held.name || raw, agentPhone: '91' + String(held.phone).replace(/\D/g, '').slice(-10) };
+  }
   const name = (staff._nameFromUsername ? staff._nameFromUsername(raw) : null) || raw;
   const phone = teamNumberOf(name);
   if (!phone) return null;

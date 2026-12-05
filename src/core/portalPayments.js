@@ -42,7 +42,9 @@ async function textFor(p, { forAgent = false, firm = '' } = {}) {
   // The balance the portal gave with it, when it did (balance-settled call): that, not a second read.
   if (p.balanceAfter != null && Number.isFinite(Number(p.balanceAfter))) left = Number(p.balanceAfter);
   // The customer hears only what came in (founder, 27 Nov: "don't send remaining due balance"); the agent still sees the due.
-  const due = !forAgent ? (p.settled && (left == null || left < 1) ? 'Balance settle ho gaya.' : null) : left == null ? null : left >= 1 ? `Abhi baaki: ${money(left)}` : p.settled ? 'Balance settle ho gaya — ab kuch baaki nahi.' : 'Ab kuch baaki nahi.';
+  // ...and the agent too, unless core/dueShare (DUE_TO_AGENTS=on) allows it (founder, 28 Nov).
+  const agentSees = forAgent && require('./dueShare').toAgents();
+  const due = !agentSees ? (p.settled && (left == null || left < 1) ? 'Balance settle ho gaya.' : null) : left == null ? null : left >= 1 ? `Abhi baaki: ${money(left)}` : p.settled ? 'Balance settle ho gaya — ab kuch baaki nahi.' : 'Ab kuch baaki nahi.';
   const head = forAgent ? `✅ *${firm || 'Customer'}* ka payment approve ho gaya — ${money(p.amount)}` : `✅ Payment mil gaya — ${money(p.amount)}`;
   return [head, line(p), due, forAgent ? null : 'Shukriya! 🙏'].filter(Boolean).join('\n');
 }

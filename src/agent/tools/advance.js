@@ -28,6 +28,30 @@ function offerFacts(o) {
   };
 }
 
+// Whether the message the agent is answering is a yes to the advance order question. A button "yes" is; a photo or
+// file is not (its words are about it); typed words are read against the question. Not read (no model) — the fixed
+// yes/no words.
+async function saidYes(m, o, ctx, questionText = null, about = null) {
+  if (!m) return false;
+  if (m.buttonId) return advanceOrders.readReply('', m.buttonId) === 'yes';
+  if (m.hasMedia && !['ptt', 'audio'].includes(m.mediaType)) return false;
+  const said = String(m.body || '').trim();
+  if (!said || said.split(/\s+/).length > 12) return false;
+  const read = await require('../../core/replyReader')
+    .readFormReply({
+      flow: about ? about.flow : questionText ? 'back-in-stock parts: whether to punch an order for the available pieces' : 'an offer to book out-of-stock parts in advance',
+      step: about ? about.step : questionText
+        ? 'A yes or a no: punch an order for the available pieces of the parts that have come back in stock (a no, or not wanting them, is a no). A quantity ("2pc", "1set"), a part, a photo or anything about other parts is neither yes nor no: that is "new". value: "yes" or "no".'
+        : advanceOrders.YESNO_STEP,
+      question: questionText || (o ? advanceOrders.offerText(o, (en) => en) : 'Order these out-of-stock parts on ETA (advance order)? haan / nahi'),
+      reply: said,
+      phone: String(m.from || ctx.chatId || '').replace(/\D/g, ''),
+    })
+    .catch(() => null);
+  if (read) return read.intent === 'answer' && String(read.value).toLowerCase() === 'yes';
+  return advanceOrders.readReply(said, null) === 'yes';
+}
+
 const etaOffer = tool(
   async ({ action }, config) => {
     // A message that waited for our person books nothing (founder, 6 Nov; Samrat Motors, order 3501).
@@ -37,6 +61,14 @@ const etaOffer = tool(
     const ctx = contextFrom(config);
     const bot = config && config.configurable && config.configurable.bot;
     const o = ctx.chatId ? advanceOrders.pending(ctx.chatId) : null;
+    // THEIR OWN WORDS MUST SAY YES (4 Dec, live: Kalra Motors sent a part photo with "2pc" on 3 Dec — the model called
+    // "accept" and advance order 4898 was booked for 5 parts they had never said yes to; on 2 Dec they had asked for
+    // the available items only). The message is read against the question as the fixed path reads it: a photo, a
+    // quantity or other parts is not a yes.
+    if (action === 'accept' && (o || (ctx.chatId && require('../../core/etaConsent').get(ctx.chatId)))) {
+      const yes = await saidYes(config && config.configurable && config.configurable.message, o, ctx);
+      if (!yes) return JSON.stringify({ booked: false, notAYes: true, note: 'Nothing was booked: their message is not a yes to the advance order (a photo, a quantity or another part is a new request). Answer what they asked now. Do not book it.' });
+    }
     // THE ETA QUESTION ("ETA pe mangwaun? haan / nahi", core/etaConsent): their
     // yes in the agent's hands opens the advance order exactly as a typed
     // "haan" does (founder, 13 Oct: "when customer say confirm eta order then
@@ -89,4 +121,4 @@ const etaOffer = tool(
   },
 );
 
-module.exports = { etaOffer, ETA_MEANS };
+module.exports = { etaOffer, ETA_MEANS, saidYes };

@@ -168,6 +168,7 @@ async function contextBlock(chatId, { repo = null } = {}) {
 
 // STEP 9: SWIPED ON OUR PERSON'S MESSAGE. Kept in the database first: a restart must not lose it, and what
 // cannot be kept is not held. -> true when it waits. Never throws.
+const SWIPED_PHOTO_FRESH_MS = 2 * 60 * 60 * 1000;
 async function holdForDecision(m, { repo = null, now = Date.now() } = {}) {
   try {
     if (!isLive('decide') || !m || m._resumed || !m.contextId || !m.id) return false;
@@ -182,6 +183,30 @@ async function holdForDecision(m, { repo = null, now = Date.now() } = {}) {
     if (!q) return false;
     const ourPerson = q.dir === 'out' ? q.sender_kind === 'admin' : q.sender_kind === 'staff' || q.sender_kind === 'admin';
     if (!ourPerson) return false;
+    // A swipe onto our person's PHOTO from hours ago (core/swipedPhoto; Anil Trading Impex, 5 Dec: photos of 3 Dec)
+    // is a new enquiry, not an answer in a talk going on now: the bot reads it with the photo. Held, it would come back
+    // as bare words (resumed messages carry no photo).
+    const qAt = Date.parse(q.at) || Number(q.at) || 0;
+    if (m.swipedPhoto && qAt && now - qAt > SWIPED_PHOTO_FRESH_MS) {
+      store.log('convo-live', `${m.chatId}: swiped onto ${q.sender_name || 'our person'}'s photo of ${Math.round((now - qAt) / 3600000)} h ago — the bot reads it now`);
+      return false;
+    }
+    // KALRA MOTORS: THEIR "OK" PUNCHES (founder, 5 Dec; core/cartDraft.directPunch). Live 18:39: our person asked "yeh
+    // punch krna hai?", the customer swiped "Ok" onto it and it waited here for that person. In a direct-punch group a
+    // short answer while a cart is open goes to the bot; the punch check reads whether it is a real go-ahead.
+    if (require('../cartDraft').directPunch(m.chatId) && String(m.body || '').trim().length <= 40) {
+      const open = (() => {
+        try {
+          return require('../orders').findDraft(m.chatId);
+        } catch (_) {
+          return null;
+        }
+      })();
+      if (open && (open.lines || []).length) {
+        store.log('convo-live', `${m.chatId}: swiped onto ${q.sender_name || 'our person'}'s message with ${open.id} open — direct-punch group, the bot answers`);
+        return false;
+      }
+    }
     const kept = await within(r.holdMessage({ msg_id: String(m.id), chat_key: chatKey, group_id: group, phone: String(m.from || ''), name: m.profileName || null, body: String(m.body || ''), why: `swiped on ${q.sender_name || 'our person'}'s message`, at: now }));
     if (!kept) return false;
     store.log('convo-live', `${m.chatId}: waits for ${q.sender_name || 'our person'}, whose message they swiped on`);

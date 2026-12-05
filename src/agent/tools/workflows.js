@@ -381,4 +381,21 @@ const takeList = tool(
   },
 );
 
-module.exports = { _photoList: photoList, customerListFirst, takeList, resolveOrderList, accountForm, lookupVehicle, myAccount };
+// THE PARTS OF A BILL PDF SENT EARLIER, ONLY WHEN ASKED (founder, 28 Nov; core/billPdf).
+const partsFromPdf = tool(
+  async (_input, config) => {
+    const ctx = contextFrom(config);
+    const h = ctx.chatId ? require('../../core/billPdf').get(ctx.chatId) : null;
+    if (!h) return JSON.stringify({ started: false, why: 'no bill PDF with parts has been sent in this chat lately', note: 'Say you cannot see the parts of that PDF and ask them to send it again or type the part numbers. NEVER write part numbers yourself.' });
+    store.log('agent', `${ctx.chatId}: parts_from_pdf — ${h.lines.length} line(s) of "${h.fileName || 'the PDF'}"`);
+    return takeList.invoke({ items: h.lines.map((l) => ({ text: l.item, qty: l.qty })) }, require('../../core/billPdf').configWithPdf(config, h));
+  },
+  {
+    name: 'parts_from_pdf',
+    description:
+      'The parts of the bill / invoice PDF they sent in this chat earlier, which were NOT checked when it came. Call it only when they ask about that PDF parts (availability, stock, price, "ye sab chahiye"). It runs every line of the PDF as a list, like take_list. Never type the PDF part numbers yourself.',
+    schema: z.object({}),
+  },
+);
+
+module.exports = { _photoList: photoList, customerListFirst, takeList, partsFromPdf, resolveOrderList, accountForm, lookupVehicle, myAccount };

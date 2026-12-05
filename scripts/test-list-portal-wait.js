@@ -123,10 +123,9 @@ const dueNow = () => {
     await settle();
     const list = sent.join('\n');
     check('the real list goes', /Complete list/.test(list) && /12 in the cart/.test(list) && /12 lines received/.test(list), list.slice(0, 300));
-    check('every part with its name, MRP, rate and stock', numbers.every((n) => list.includes(n)) && /Test Part/.test(list) && /MRP ₹100/.test(list) && /₹90/.test(list) && /(stock|available)/i.test(list), list.slice(0, 500));
-    check('a blank line between parts', /\n\n\*2\. /.test(list), list.slice(0, 500));
+    // 12 parts: the parts go as a PDF (founder, 4 Dec: "build pdf for 10+ parts"); the text keeps the counts and the question.
+    check('12 parts: one PDF, the text with the counts, the total and the question', docs.length === 1 && /\.pdf$/.test(docs[0]) && /PDF/.test(list) && /Available pieces ka total: ₹1,080/.test(list) && /Order place kar dun\?/.test(list), { list: list.slice(0, 500), docs });
     check('the retry asks in small batches too', batches.length >= 3 && batches.every((n) => n <= 5), batches);
-    check('no file', docs.length === 0, docs);
     check('the job is closed', !listJob._jobs.get(CHAT));
   }
 

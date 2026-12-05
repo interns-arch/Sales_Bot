@@ -334,6 +334,8 @@ const FIELDS = [
       'Shop ke saamne ki photo bhejiye — board/banner dikhna chahiye. (GPS camera wali photo ho to location alag se nahi poochenge.)',
       'Shop ke saamne ki photo bhejiye — shop ka board ya banner dikhna chahiye. (GPS camera wali photo ho to location alag se nahi poochenge.)',
     ],
+    // A sales agent opening it: the shop is enough, no board asked for (founder, 5 Dec).
+    askAgent: ['Please send a photo of the shop. (Taken with a GPS camera app, it also gives us the location.)', 'Shop ki photo bhejiye. (GPS camera wali photo ho to location alag se nahi poochenge.)'],
   },
   {
     key: 'location',
@@ -792,7 +794,7 @@ function start(chatId, phone, t, opts) {
   const lead = forSomeoneElse
     ? 'Theek hai — unka account bana dete hain. Kuch details chahiye, ek ek karke poochta hoon.'
     : 'Account banane ke liye kuch details chahiye — ek ek karke poochta hoon.';
-  return t(lead + '\n\n' + first.ask[1], lead + '\n\n' + first.ask[1]);
+  return t(lead + '\n\n' + askOf(first, form), lead + '\n\n' + askOf(first, form));
 }
 
 // WHAT EACH FIELD WANTS, for Gemini to read a typed reply against.
@@ -887,7 +889,7 @@ async function answer(chatId, m, text, t) {
     read = await require('./replyReader').readFormReply({
       flow: form.byName ? `opening a new customer account, filled in by sales agent ${form.byName}` : 'a customer opening their own account',
       step: fieldWants(field, form),
-      question: field.ask[1],
+      question: askOf(field, form),
       reply: said,
       phone: store.normPhone((m && m.from) || form.phone),
     });
@@ -897,7 +899,7 @@ async function answer(chatId, m, text, t) {
       store.log('create', `${chatId}: "${said.slice(0, 50)}" is not an answer to ${field.key} (Gemini) - passed on, form waits`);
       return null;
     }
-    if (read.intent === 'unclear') return { reply: read.say || field.ask[1], done: false, form };
+    if (read.intent === 'unclear') return { reply: read.say || askOf(field, form), done: false, form };
     // "ZAROORI HAI?" — told kindly whether this detail is needed, then the
     // same question again (founder, 16 Oct).
     if (read.intent === 'help') return { reply: (read.say ? read.say + '\n\n' : '') + askFor(field, form), done: false, form };
@@ -931,7 +933,9 @@ async function answer(chatId, m, text, t) {
     store.log('create', `${chatId}: no ${field.type === 'photo' ? 'shop photo' : 'location'} offered ("${said.slice(0, 60)}") — it is required, asked again`);
     return {
       reply:
-        field.type === 'photo'
+        field.type === 'photo' && form.answers && form.answers.createdByPhone
+          ? t('The shop photo is required — the account cannot be approved without it. Please send a photo of the shop.', 'Shop ki photo zaroori hai — iske bina account approve nahi hota. Shop ki photo bhejiye.')
+          : field.type === 'photo'
           ? t(
               'The shop photo is required — the account cannot be approved without it. Please send a photo of the shop front with the signboard visible. (Taken with a GPS camera app, it also gives us the location, so we will not ask for it separately.)',
               'Shop ki photo zaroori hai — iske bina account approve nahi hota. Shop ke saamne ki photo bhejiye, board dikhna chahiye. (GPS camera wali photo ho to location alag se nahi maangenge.)',
@@ -1021,7 +1025,7 @@ async function answer(chatId, m, text, t) {
       return escalate(form, 'no-gst', t);
     }
     if (field.req && field.type !== 'location' && field.type !== 'photo') {
-      return { reply: t('Ye chhod nahi sakte sir — ' + field.ask[1], 'Ye chhod nahi sakte sir — ' + field.ask[1]), done: false, form };
+      return { reply: t('Ye chhod nahi sakte sir — ' + askOf(field, form), 'Ye chhod nahi sakte sir — ' + askOf(field, form)), done: false, form };
     }
     if (!field.req) return advance(form, t);
   }
@@ -1064,9 +1068,15 @@ async function answer(chatId, m, text, t) {
   }
 
   if (field.type === 'photo') {
+    // A SALES AGENT OPENING IT: A PHOTO OF THE SHOP IS ENOUGH, THE BOARD IS NOT ASKED FOR (founder, 5 Dec: "when sales
+    // agent making customer then bot remove restriction of having confirm shop board only shop photo is required board
+    // you can ignore"). A customer registering themselves is still asked for the board.
+    const byAgent = Boolean(form.answers && form.answers.createdByPhone);
     if (!m || !m.mediaBase64 || !/^image\//.test(m.mediaMime || '')) {
       return {
-        reply: t('Photo bhejiye sir — shop ke saamne ki, board dikhna chahiye.', 'Photo bhejiye sir — shop ke saamne ki, board dikhna chahiye.'),
+        reply: byAgent
+          ? t('Please send a photo of the shop.', 'Shop ki photo bhejiye sir.')
+          : t('Photo bhejiye sir — shop ke saamne ki, board dikhna chahiye.', 'Photo bhejiye sir — shop ke saamne ki, board dikhna chahiye.'),
         done: false,
         form,
       };
@@ -1093,14 +1103,16 @@ async function answer(chatId, m, text, t) {
     if (look && !look.isShop) {
       form.photoTries = (form.photoTries || 0) + 1;
       return {
-        reply: t(
-          'That does not look like a shop. Please send a photo of the shop front, with the signboard visible — the account cannot be opened without it.',
-          'Ye shop ki photo nahi lag rahi. Shop ke saamne ki photo bhejiye, jisme board dikhe — iske bina account nahi khul sakta.',
-        ),
+        reply: byAgent
+          ? t('That does not look like a shop. Please send a photo of the shop — the account cannot be opened without it.', 'Ye shop ki photo nahi lag rahi. Shop ki photo bhejiye — iske bina account nahi khul sakta.')
+          : t(
+              'That does not look like a shop. Please send a photo of the shop front, with the signboard visible — the account cannot be opened without it.',
+              'Ye shop ki photo nahi lag rahi. Shop ke saamne ki photo bhejiye, jisme board dikhe — iske bina account nahi khul sakta.',
+            ),
         done: false,
         form,
       };
-    } else if (look && look.isShop && !look.hasBanner) {
+    } else if (look && look.isShop && !look.hasBanner && !byAgent) {
       form.photoTries = (form.photoTries || 0) + 1;
       if (form.photoTries < 2) {
         return {
@@ -1156,7 +1168,7 @@ async function answer(chatId, m, text, t) {
   }
 
   if (!said) {
-    return { reply: t(field.ask[1], field.ask[1]), done: false, form };
+    return { reply: t(askOf(field, form), askOf(field, form)), done: false, form };
   }
 
   // THE CONTACT PERSON'S PHONE. Usually the number they are typing from,
@@ -1226,7 +1238,7 @@ async function answer(chatId, m, text, t) {
   // bot's own questions word for word, and both were saved as answers): the question asked again, plainly.
   if (isOwnQuestion(said)) {
     store.log('create', `${form.chatId}: ${field.key} — the reply is one of our own questions ("${String(said).slice(0, 60)}"), asked again`);
-    return { reply: t(`That is my question, not the answer — ${field.ask[0]}`, `Ye to mera sawal hai, jawab nahi — ${field.ask[1]}`), done: false, form };
+    return { reply: t(`That is my question, not the answer — ${askOf(field, form, 0)}`, `Ye to mera sawal hai, jawab nahi — ${askOf(field, form)}`), done: false, form };
   }
   if (field.check) {
     const problem = field.check(said);
@@ -1806,7 +1818,7 @@ async function answerCheck(form, m, said, t) {
     form.idx = FIELDS.findIndex((f) => f.key === key);
     open.set(form.chatId, form);
     store.log('create', `${form.chatId}: agent changes ${key} at the summary`);
-    return { reply: FIELDS[form.idx].ask[1], done: false, form };
+    return { reply: askOf(FIELDS[form.idx], form), done: false, form };
   }
   return null;
 }
@@ -1825,9 +1837,14 @@ function takeStampedGps(form, look) {
 
 // A field's question — with what the GST register said, when the agent is
 // going through those details again ("same" keeps it).
+// The question as this form asks it: a sales agent is asked for a shop photo without the board (askAgent).
+function askOf(field, form, i = 1) {
+  const own = field.askAgent && form && form.answers && form.answers.createdByPhone ? field.askAgent : field.ask;
+  return own[i];
+}
 function askFor(field, form) {
   const was = form && form.gstFound && form.gstFound[field.key];
-  return field.ask[1] + (was !== undefined ? `\n(GST pe: ${was} — sahi hai to "same" likhiye)` : '');
+  return askOf(field, form) + (was !== undefined ? `\n(GST pe: ${was} — sahi hai to "same" likhiye)` : '');
 }
 
 function advance(form, t) {
@@ -1924,7 +1941,7 @@ function resumeWithoutGst(req, t) {
   form.idx = FIELDS.findIndex((f) => (!f.when || f.when(form)) && form.answers[f.key] === undefined);
   open.set(req.chatId, form);
   store.log('create', req.chatId + ': GST waived on ' + req.answers.requestId + ' — form reopened');
-  return t(FIELDS[form.idx].ask[1], FIELDS[form.idx].ask[1]);
+  return t(askOf(FIELDS[form.idx], form), askOf(FIELDS[form.idx], form));
 }
 
 // What the approver reads. Every field, in the order of the paper form, so

@@ -691,6 +691,8 @@ class CustomerBot {
           if (order.chatId) await pq.say(bot, item, `${order.id}: loss billing request roka hai — ${String(lp.why || '').replace(/^credit control:\s*/, 'customer ka credit control: ')}. Ye clear hone ke baad order dobara confirm kijiye.`);
           return;
         }
+        // The supplier is short (core/vendorShort): the agent is asked; no more tries.
+        if (await require('../core/vendorShort').ask(bot, order, lp.why).catch(() => false)) return;
         // THE PORTAL'S REASON, KEPT (24 Oct, live, ORD-1394: three retries
         // refused and nobody could say why).
         store.log('loss', `${order.id}: loss request not taken on try ${item.tries} — ${String(lp.why || 'no reason given').slice(0, 400)}`);
@@ -1292,6 +1294,8 @@ Order place karun?`);
     // yes to the bot's advance order question of 09:52). No question of ours is answered by it here.
     const late = Boolean(m._resumed);
     if (!late && (await this.answerEtaOffer(m, reply, t))) return true;
+    // Their yes/no to "supplier ke paas sirf N hain — N ka book karun?" (core/vendorShort).
+    if (!late && !m.isGroup && (await this.answerVendorShort(m, reply, t))) return true;
     // Their yes/no to "ETA order?" (core/etaConsent).
     if (!viaAgent && !late && (await this.answerEtaConsent(m, reply, t))) return true;
     // A sales agent's picks for the parts the bot could not confirm (core/agentPick).
@@ -10489,6 +10493,11 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(due)} milte hi turan
       // Sir is told for information, the agent hears it is on its way. Only
       // when portal loss requests are switched off on purpose (LOSS_PORTAL=
       // false) does the old WhatsApp approval below remain.
+      // THE SUPPLIER HAS FEWER THAN ASKED (core/vendorShort): no retry passes that — the agent is asked to book what there is.
+      if (await require('../core/vendorShort').ask(this, order, lp.why).catch(() => false)) {
+        this.askRestOnEta(order);
+        return 1;
+      }
       if (lp.why !== 'switched off') {
       store.log(this.key, `${order.id}: loss billing request not taken by the portal yet (${lp.why}) — queued, Prateek Sir told for information`);
       order.status = 'lossQueued';
@@ -11594,6 +11603,19 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(due)} milte hi turan
   // and for a customer while the agent cannot run. A customer's reply
   // otherwise goes to the agent, which calls eta_offer itself. true when it
   // was one.
+  // "SIRF 3 HAIN — 3 KA BOOK KARUN?" (core/vendorShort): the agent's yes/no, read by the model like the advance offer.
+  async answerVendorShort(m, reply, t) {
+    if (m && m._resumed) return false; // a message that waited for our person answers no question of ours
+    const vs = require('../core/vendorShort');
+    const order = vs.pending(m.chatId);
+    if (!order || captionOnly(m)) return false;
+    const said = String(m.body || '').trim();
+    if (!said || said.split(/s+/).length > 12) return false;
+    const yn = await replyReader.readYesNo({ question: vs.question(order, order.vendorShort), reply: said, options: { yes: 'book only what the supplier has', no: 'do not book it' }, phone: store.normPhone(m.from) });
+    if (yn !== 'yes' && yn !== 'no') return false;
+    return reply(vs.answer(this, order, yn === 'yes'));
+  }
+
   async answerEtaOffer(m, reply, t) {
     if (m && m._resumed) return false; // a message that waited for our person answers no question of ours
     const o = advanceOrders.pending(m.chatId);

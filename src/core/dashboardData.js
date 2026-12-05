@@ -700,7 +700,7 @@ function lossLabel(o, st) {
 function orders(events, archived = []) {
   const logByOrder = grouped(events.filter((e) => e.kind === 'order'));
   const status = (o) =>
-    ({ confirmed: 'placed', approval: 'waiting for approval', lossPortal: 'waiting for approval', lossQueued: 'waiting for approval', lossFailed: 'not placed — request could not go', awaitingPayment: 'waiting for payment', queued: 'waiting for portal', rejected: 'rejected' })[o.status] || null;
+    ({ confirmed: 'placed', approval: 'waiting for approval', lossPortal: 'waiting for approval', lossQueued: 'waiting for approval', vendorShort: 'waiting for the agent — supplier has fewer', lossFailed: 'not placed — request could not go', awaitingPayment: 'waiting for payment', queued: 'waiting for portal', rejected: 'rejected' })[o.status] || null;
   const out = [];
   // Live orders and the closed ones moved to the archive (core/orderArchive).
   const live = store.orders();

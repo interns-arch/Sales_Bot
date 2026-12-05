@@ -265,6 +265,24 @@ async function messageMedia(id) {
   return { url, headers: link ? {} : { Authorization: 'Bearer ' + s.token }, mime: String(media.mime_type || '').split(';')[0], fileName: String(media.filename || media.file_name || '') };
 }
 
+// THE PHOTO A MESSAGE WAS SWIPED ONTO (Anil Trading Impex, 5 Dec: our person posted 16 part photos on 3 Dec and asked
+// the quantities; the customer swiped "5pc", "4pc", "10pc" … onto six of them, and the bot saw only the numbers).
+// -> the photo as fetchMedia takes it ({ id | link, mime_type }), or null: not a photo, our bot's own, or unreadable.
+async function swipedPhoto(id) {
+  const s = settings();
+  if (!s.token || !id) return null;
+  try {
+    const r = await fetch(`${s.url}/messages/${encodeURIComponent(id)}`, { headers: { Authorization: 'Bearer ' + s.token }, signal: AbortSignal.timeout(15000) });
+    if (!r.ok) return null;
+    const j = await r.json().catch(() => ({}));
+    if (!j || j.type !== 'image' || j.from_me || !j.image || typeof j.image !== 'object') return null;
+    if (!j.image.id && !/^https:\/\//.test(String(j.image.link || ''))) return null;
+    return j.image;
+  } catch (_) {
+    return null;
+  }
+}
+
 // WHO A MENTION IS (founder, 5 Nov: "show his name not random id"). WhatsApp writes "@" and an
 // id that is not a phone number; Whapi knows whose it is. Kept 30 days; not found, asked again
 // after a day. -> a name, or ''. Only for the dashboard: nothing sent to anyone uses it.
@@ -573,4 +591,4 @@ const alreadyPosted = (group, body) => {
   return b.length >= SAME_MIN_CHARS && Boolean(sameRecent(String(group || '').replace(/\D/g, ''), b));
 };
 
-module.exports = { deleteMessage, _docKeys: docKeys, _teamPosted: teamPosted, _notePosted: notePosted, alreadyPosted, messageMedia, personName, namesInText, quotedFor, onRefused, enabled, answers, listed, keyOk, groupOf, postToGroup, reply, fetchMedia, messagesOf, othersOf, start, ensureBaseline, createGroup, inviteLink, sendDirect, sendFile, sendButtons, groupName, replyTo, _settings: settings };
+module.exports = { deleteMessage, swipedPhoto, _docKeys: docKeys, _teamPosted: teamPosted, _notePosted: notePosted, alreadyPosted, messageMedia, personName, namesInText, quotedFor, onRefused, enabled, answers, listed, keyOk, groupOf, postToGroup, reply, fetchMedia, messagesOf, othersOf, start, ensureBaseline, createGroup, inviteLink, sendDirect, sendFile, sendButtons, groupName, replyTo, _settings: settings };

@@ -133,8 +133,25 @@ async function accountPhone(buyerId) {
 
 // THE ONE CALL. doc: { key, buyerId, firm, customerPhone, make, label,
 // have: [chat ids / phones that already have it], content? }. -> where it went ([]).
+// ONE AT A TIME PER DOCUMENT (Kalra Motors, 5 Dec: SO 239007 went to the group twice, 0.5 s apart — the staff punch
+// and the portal's status push both shared it while the first was still posting). A second call while one is in
+// flight waits for it and sends nothing.
+const inFlight = new Map(); // key -> promise
 async function share(bot, doc) {
   if (!bot || !bot.transport || !doc || !doc.key || !doc.make) return [];
+  if (inFlight.has(doc.key)) {
+    await inFlight.get(doc.key).catch(() => null);
+    return [];
+  }
+  const p = shareOnce(bot, doc);
+  inFlight.set(doc.key, p);
+  try {
+    return await p;
+  } finally {
+    inFlight.delete(doc.key);
+  }
+}
+async function shareOnce(bot, doc) {
   const was = sent.get(doc.key);
   if (was) return [];
   // NOBODY TO SEND IT TO — no group, no customer number, no agent on the

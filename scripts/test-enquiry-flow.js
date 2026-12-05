@@ -64,7 +64,28 @@ const portalLine = (l) => (l.item in stock ? { item: l.item, partNo: l.item, qty
   await es.tick(bot, t0 + 27 * MIN);
   check('...they wrote at 24: still waiting at 27', !sent.length, sent);
   await es.tick(bot, t0 + 30 * MIN);
-  check('...then the summary with every open line, 1 to 5', sent.length === 3 && /5\. \*P5\*/.test(sent[0].text) && /1\. \*P15\*/.test(sent[0].text), sent);
+  check('...then Available again with every available line, 1 to 5 (the question covers them all)', /5\. \*P5\*/.test(sent[0].text) && /1\. \*P15\*/.test(sent[0].text), sent);
+  check('...Not Available and Not Found already told: not repeated (Kalra, 5 Dec)', sent.length === 1, sent.map((x) => x.text.slice(0, 30)));
+  sent.length = 0;
+  es.touch(A, t0 + 31 * MIN);
+  await es.tick(bot, t0 + 40 * MIN);
+  check('...they only wrote, no new part: no summary again', !sent.length, sent);
+  // Kalra Motors, 5 Dec: parts all Not Available, asked one by one with quiet between: each summary only the new one.
+  const K = 'wag-1203630220347902@whapi';
+  stock.K1 = 0;
+  stock.K2 = 0;
+  es.record({ chatId: K, customer, lines: [portalLine({ item: 'K1', qty: 2 })] }, t0);
+  await es.tick(bot, t0 + 11 * MIN);
+  check('Kalra: first summary lists K1', sent.length === 1 && /1\. \*K1\*/.test(sent[0].text), sent);
+  sent.length = 0;
+  es.record({ chatId: K, customer, lines: [portalLine({ item: 'K2', qty: 1 })] }, t0 + 20 * MIN);
+  await es.tick(bot, t0 + 31 * MIN);
+  check('Kalra: next summary only K2, K1 not repeated', sent.length === 1 && /2\. \*K2\*/.test(sent[0].text) && !/K1/.test(sent[0].text), sent);
+  sent.length = 0;
+  stock.K1 = 5;
+  es.record({ chatId: K, customer, lines: [portalLine({ item: 'K2', qty: 1 })] }, t0 + 40 * MIN);
+  await es.tick(bot, t0 + 51 * MIN);
+  check('Kalra: K1 came in stock: told as Available with the question', sent.some((x) => /Available\*/.test(x.text) && /1\. \*K1\*/.test(x.text) && /haan/.test(x.text)), sent);
   sent.length = 0;
 
   // 5. A group waits 10 minutes.

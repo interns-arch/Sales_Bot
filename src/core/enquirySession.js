@@ -114,12 +114,20 @@ function splitLine(asked, have, t) {
   return t(`  Requested: ${pcs(asked)} · Available: ${pcs(have)} (Partially Available) · Remaining: ${pcs(asked - have)} (Not Available)`, `  Requested: ${pcs(asked)} · Available: ${pcs(have)} (Partially Available) · Remaining: ${pcs(asked - have)} (Not Available)`);
 }
 
-// The three summaries of a session's open lines, in serial order. -> [text] (none empty).
+// What a line was when a summary last told it; a line told just so is not told again (Kalra Motors, 5 Dec: the same
+// Not Available list went to the group three times, once for each new part asked).
+const toldAs = (l) => [l.status, l.asked, l.available].join('/');
+const isNew = (l) => l.told !== toldAs(l);
+
+// The three summaries of a session's open lines, in serial order. -> [text] (none empty). Available: every open
+// available line (the punch question is about all of them), sent only when one of them is new. Not Available and
+// Part Not Found: only the lines not told before.
 function summaries(s, t) {
   const open = s.lines.filter((l) => l.state === 'open').sort((a, b) => a.n - b.n);
-  const avail = open.filter((l) => l.status === 'available' || l.status === 'partial');
-  const short = open.filter((l) => l.status === 'na' || l.status === 'partial');
-  const missing = open.filter((l) => l.status === 'notfound');
+  const availAll = open.filter((l) => l.status === 'available' || l.status === 'partial');
+  const avail = availAll.some(isNew) ? availAll : [];
+  const short = open.filter((l) => (l.status === 'na' || l.status === 'partial') && isNew(l));
+  const missing = open.filter((l) => l.status === 'notfound' && isNew(l));
   const head = (l) => `${l.n}. *${l.partNo}*${l.name ? ' — ' + l.name : ''}`;
   const out = [];
   if (avail.length) {
@@ -212,6 +220,10 @@ async function summarise(bot, key, s, now = Date.now()) {
   // Marked first: a summary is sent once for each quiet spell, whatever the send does.
   slot.set(key, { ...s, summedAt: now });
   await freshen(s);
+  if (!s.lines.some((l) => l.state === 'open' && isNew(l))) {
+    store.log('enquiry', `${s.chatId}: nothing new since the last summary — not sent again`);
+    return 0;
+  }
   const t = require('./lang').for(s.chatId);
   let count = 0;
   const send = async (text) => {
@@ -231,6 +243,7 @@ async function summarise(bot, key, s, now = Date.now()) {
     for (const text of summaries(s, t)) await send(text);
   }
   const asked = s.buyerId && s.lines.some((l) => l.state === 'open' && (l.status === 'available' || l.status === 'partial'));
+  for (const l of s.lines) if (l.state === 'open') l.told = toldAs(l);
   slot.set(key, { ...s, summedAt: now, askOpen: Boolean(asked) });
   store.log('enquiry', `${s.chatId}: summary sent (${count} message(s), ${openCount(s)} open line(s))`);
   return count;

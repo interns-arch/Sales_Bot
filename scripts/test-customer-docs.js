@@ -161,6 +161,25 @@ async function main() {
     check('once told, not again', sends.length === 0, sends);
   }
 
+  console.log('\n[6] Kalra Motors, 5 Dec: the staff punch and the portal push share the same SO at once');
+  {
+    reset();
+    const G = 'wag-120363022034790269@whapi';
+    gc.groupFor = () => G;
+    const slow = bot.transport.sendDocument;
+    bot.transport.sendDocument = async (...a) => {
+      await new Promise((r) => setTimeout(r, 300)); // the group post takes a moment
+      return slow(...a);
+    };
+    const so = { key: 'so:4978', make: { kind: 'so' }, noGroup: false, have: [] };
+    const [a, b] = await Promise.all([docs.share(bot, doc(so)), docs.share(bot, doc({ ...so, have: ['919289015770'] }))]);
+    bot.transport.sendDocument = slow;
+    gc.groupFor = () => null;
+    check('the group gets the PDF once', sends.filter((s) => s.kind === 'file' && s.to === G).length === 1, sends);
+    check('...the first call says where it went, the second nothing', a.join() === G && b.length === 0, { a, b });
+    docs._sent.delete('so:4978');
+  }
+
   console.log(`\n${failures ? '❌ ' + failures + ' FAILED' : '✅ all passed'} (${passes} passed)`);
   process.exit(failures ? 1 : 0);
 }

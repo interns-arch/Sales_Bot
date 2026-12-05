@@ -44,7 +44,7 @@ function isSpecToken(tok) {
 const GROUPS = [
   ['maruti', 'suzuki', 'msil'],
   ['absorber', 'shocker', 'shockers', 'shock', 'strut'],
-  ['back door', 'dikki', 'diggi', 'dicky', 'dickey', 'boot', 'trunk', 'tailgate'],
+  ['back door', 'dikki', 'diggi', 'dicky', 'dickey', 'diki', 'boot', 'trunk', 'tailgate'],
   ['muffler', 'silencer', 'saylencer'],
   ['hood', 'bonnet', 'bonut', 'bonat'],
   ['fender', 'mudguard', 'mud guard', 'fendar'],
@@ -77,6 +77,11 @@ const GROUPS = [
   ['series', 'siriz', 'siries', 'sirij'],
   ['brezza', 'brizza', 'breza', 'brezaa'],
   ['ertiga', 'eritga', 'eritqa', 'artiga', 'ertica'],
+  // From the team's "Order Reading Guide — Parts & Lubricants" (founder, 5 Dec).
+  ['heater hose', 'heater pipe', 'heater pip'],
+  ['stabilizer bush', 'jumping rod bush', 'jumping rod bushing', 'stabiliser bush'],
+  ['fire stopper', 'fire cylinder'],
+  ['ecstar', 'ec star', 'eco star'],
   ['belt', 'patta', 'patti'],
   ['seal', 'oil seal'],
   ['coolant', 'radiator water', 'antifreeze'],

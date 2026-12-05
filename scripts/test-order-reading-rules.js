@@ -14,11 +14,17 @@ const cases = {
   'Brizza dispad': 'brezza pad',
   'Eritqa disped': 'ertiga pad',
   'Dzeir mirror': 'dzire mirror',
+  // "Order Reading Guide — Parts & Lubricants" (founder, 5 Dec).
+  'heater pipe 74L': 'heater hose 74l',
+  '72R jumping rod bush': '72r stabilizer bush',
+  'fire cylinder': 'fire stopper',
+  'Ec star 1 peti': 'ecstar 1 peti',
+  'diki latch': 'back door latch',
 };
 for (const [a, b] of Object.entries(cases)) check(`"${a}" -> "${b}"`, w.inCatalogueWords(a) === b, w.inCatalogueWords(a));
 check('69R is read as model code M69R', w.modelCodeIn('Wagnor 69R staring Asb') === 'M69R', w.modelCodeIn('Wagnor 69R staring Asb'));
 check('old words unchanged: dikki ka shocker', w.inCatalogueWords('dikki ka shocker') === 'back door ka absorber', w.inCatalogueWords('dikki ka shocker'));
-for (const k of ['69R = M69R', 'chimta = suspension arm', 'NOT a part number', 'clutch plate + pressure plate', 'ARVM001595', 'NEVER change the model code']) check('rules say: ' + k, RULES.includes(k));
+for (const k of ['69R = M69R', 'chimta = suspension arm', 'NOT a part number', 'clutch plate + pressure plate', 'ARVM001595', 'NEVER change the model code', '48500M74L', '13780 air filter', '17871', 'Vendor change A0→A1', 'never for Hyundai', '5W40', 'NO fixed box size', '16510M65L10 box = 50', 'CTCOOLBLUE1L', 'Plain "clutch" = clutch plate only']) check('rules say: ' + k, RULES.includes(k));
 const src = (p) => fs.readFileSync(require.resolve(p), 'utf8');
 check('photo reader gets the rules', /orderReading'\)\.RULES/.test(src('../src/core/ai')));
 check('staff assistant gets the rules', /orderReading'\)\.RULES/.test(src('../src/agent/staff')));

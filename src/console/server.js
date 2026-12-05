@@ -1434,6 +1434,59 @@ function start(bots) {
     }
   });
 
+  // A PHOTO, VIDEO, FILE OR VOICE NOTE BY HAND (founder, 5 Dec: "on ai takeover add option to send photo, file, voice
+  // note in group like whatsapp do"). The same rules as a typed reply: Human Takeover on, a group only for the Super
+  // Admin. A voice note recorded in the browser is put in WhatsApp's Ogg box first (core/oggOpus).
+  const MEDIA_MAX = 16 * 1024 * 1024;
+  app.post('/api/chats/:id/send-media', express.json({ limit: '24mb' }), async (req, res) => {
+    const by = adminOf(req);
+    const b = req.body || {};
+    const kind = String(b.kind || '');
+    const caption = String(b.caption || '').trim().slice(0, 1000);
+    const mime = String(b.mime || '').split(';')[0].trim().toLowerCase() || 'application/octet-stream';
+    const name = String(b.name || '').replace(/[\\/:*?"<>|\r\n]+/g, ' ').trim().slice(0, 120) || 'file';
+    if (!by) return res.status(400).json({ sent: false, error: 'your name is needed' });
+    if (!['photo', 'video', 'file', 'voice'].includes(kind)) return res.status(400).json({ sent: false, error: 'photo, video, file or voice note' });
+    const buf = Buffer.from(String(b.data || '').replace(/^data:[^,]*,/, ''), 'base64');
+    if (!buf.length) return res.status(400).json({ sent: false, error: 'the file is empty' });
+    if (buf.length > MEDIA_MAX) return res.status(413).json({ sent: false, error: 'too big — WhatsApp takes up to 16 MB' });
+    if (kind === 'photo' && !/^image\/(jpeg|png|webp)$/.test(mime)) return res.status(400).json({ sent: false, error: 'a photo must be JPG, PNG or WEBP — send it as a file instead' });
+    if (kind === 'video' && !/^video\/(mp4|3gpp)$/.test(mime)) return res.status(400).json({ sent: false, error: 'a video must be MP4 — send it as a file instead' });
+    if (takeover().isGroup(req.params.id) && !isSuper(req)) return res.status(403).json({ sent: false, error: 'Only the Super Admin replies by hand in a group' });
+    if (!takeover().active(req.params.id)) return res.status(409).json({ sent: false, error: 'turn Human Takeover on first — the bot is answering this chat', state: takeover().view(req.params.id) });
+    const transport = bots.customer && bots.customer.transport;
+    if (!transport) return res.status(503).json({ sent: false, error: 'the WhatsApp line is not running' });
+    const chatId = String(req.params.id).includes('@') ? req.params.id : takeover().key(req.params.id) + '@cloud';
+    let voice = null;
+    if (kind === 'voice') {
+      try {
+        voice = require('../core/oggOpus').toOgg(buf);
+      } catch (e) {
+        return res.status(400).json({ sent: false, error: 'the recording could not be read: ' + String((e && e.message) || e).slice(0, 100) });
+      }
+    }
+    const said = kind === 'voice' ? '[voice note]' : `[${kind}] ${kind === 'file' ? name : ''}${caption ? ' ' + caption : ''}`.trim();
+    try {
+      const id = await takeover().asAdmin(by, () =>
+        kind === 'photo'
+          ? transport.sendImage(chatId, buf, mime, caption || null)
+          : kind === 'video'
+            ? transport.sendMedia(chatId, buf, mime, caption || null, 'video')
+            : kind === 'voice'
+              ? transport.sendMedia(chatId, voice, 'audio/ogg; codecs=opus', null, 'voice')
+              : transport.sendDocument(chatId, buf, name, mime, caption || null),
+      );
+      if (!id) throw new Error('the group service refused it');
+      require('../core/conversation').record(chatId, 'admin', said, by);
+      store.log('takeover', `${takeover().key(chatId)}: ${by} sent ${said.slice(0, 80)} by hand (${Math.round(buf.length / 1024)} KB)`);
+      res.json({ sent: true, id, state: takeover().view(req.params.id) });
+    } catch (e) {
+      const why = String((e && e.message) || e);
+      store.log('takeover', `${takeover().key(chatId)}: ${by}'s ${kind} NOT sent — ${why.slice(0, 160)}`);
+      res.status(502).json({ sent: false, error: /131047|24 ?hour|re-engagement/i.test(why) ? 'Not delivered — more than 24 hours since the customer last wrote; WhatsApp allows only a template now.' : 'Not sent: ' + why.replace(/^CloudAPI:\s*/, '').slice(0, 160), state: takeover().view(req.params.id) });
+    }
+  });
+
   // A CUSTOMER'S OBSERVED HABITS (core/behavior): the profile counted from
   // their events, and the latest events it rests on. Signed in, like the chats.
   app.get('/api/behavior/:phone', async (req, res) => {

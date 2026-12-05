@@ -481,11 +481,12 @@ async function sendFile(group, buffer, mime, filename, caption, kind = 'document
       return 'team-posted-' + Date.now();
     }
   }
-  const type = kind === 'image' ? 'image' : kind === 'audio' ? 'audio' : kind === 'video' ? 'video' : 'document';
+  // A VOICE NOTE (the green mic bubble) is "voice"; "audio" is an audio file (founder, 5 Dec: dashboard voice notes).
+  const type = kind === 'image' ? 'image' : kind === 'voice' ? 'voice' : kind === 'audio' ? 'audio' : kind === 'video' ? 'video' : 'document';
   const m = String(mime || 'application/octet-stream').split(';')[0];
   const name = filename ? `;name=${encodeURIComponent(String(filename))}` : '';
   const body = { to: to + '@g.us', media: `data:${m}${name};base64,${Buffer.from(buffer).toString('base64')}` };
-  if (caption && type !== 'audio') body.caption = String(caption).slice(0, 1000);
+  if (caption && type !== 'audio' && type !== 'voice') body.caption = String(caption).slice(0, 1000);
   if (opts.mentions && opts.mentions.length) body.mentions = opts.mentions;
   // opts.quoted: the message this file answers, however old. Whapi may refuse an old one: then plain.
   const quoted = opts.plain ? null : opts.quoted || quotedFor(to);

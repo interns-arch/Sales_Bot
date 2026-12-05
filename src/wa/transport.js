@@ -534,7 +534,7 @@ function watched(transport, botKey) {
             prop === 'sendChoices'
               ? [args[1], ...(args[2] || []).slice(0, 10).map((c, i) => `[${i + 1}. ${c && c.title}]`)].filter(Boolean).join('\n')
               : prop === 'sendMedia'
-                ? (args[4] === 'audio' ? '[voice note]' : '[photo] ' + (args[3] || ''))
+                ? (args[4] === 'audio' || args[4] === 'voice' ? '[voice note]' : (args[4] === 'video' ? '[video] ' : '[photo] ') + (args[3] || ''))
                 : prop === 'sendTemplate'
                   ? `[template ${args[1]}] ` + bodyOf(args[3])
                   : prop === 'sendDocumentTemplate'
@@ -552,7 +552,7 @@ function watched(transport, botKey) {
               : prop === 'sendImage' || prop === 'sendAudio' || prop === 'sendMedia'
                 ? { buffer: args[1], mime: args[2] }
                 : null;
-          const kind = prop === 'sendMedia' && args[4] === 'audio' ? 'voice' : OUT_KINDS[prop];
+          const kind = prop === 'sendMedia' && (args[4] === 'audio' || args[4] === 'voice') ? 'voice' : prop === 'sendMedia' && args[4] === 'video' ? 'file' : OUT_KINDS[prop];
           // A SEND THAT DID NOT GO is logged as one (31 Oct: two days of group
           // replies the group service refused showed on the dashboard as
           // sent). A Cloud API refusal throws; a group post (Whapi, SensiBot)

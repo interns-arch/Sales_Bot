@@ -384,8 +384,8 @@ class CloudTransport {
     const to = String(chatId || '').split('@')[0];
     const held = this._holdIfClosed(to, { kind: 'media', buffer, mime: mime || 'image/jpeg', caption, mediaKind: kind || 'image' });
     if (held) return held;
-    const type = kind || 'image';
-    const name = type === 'audio' ? 'voice.ogg' : 'photo.jpg';
+    const type = kind === 'voice' ? 'audio' : kind || 'image';
+    const name = type === 'audio' ? 'voice.ogg' : type === 'video' ? 'video.mp4' : 'photo.jpg';
     const form = new FormData();
     form.append('messaging_product', 'whatsapp');
     form.append('type', mime || 'image/jpeg');

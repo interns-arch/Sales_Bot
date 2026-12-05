@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   MessagesSquare, Bot, FlaskConical, Megaphone, ScrollText, Package, Search, ArrowDown, Radio, Pause, ArrowLeft,
-  FileText, Image as ImageIcon, Mic, Send, Loader2, Users, X, Sparkles, Hand, UserRound, MessageSquarePlus, BookOpen, ExternalLink, Gauge, RefreshCw, Trash2,
+  FileText, Image as ImageIcon, Mic, Send, Loader2, Users, X, Sparkles, Hand, UserRound, MessageSquarePlus, BookOpen, ExternalLink, Gauge, RefreshCw, Trash2, Paperclip, Square,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -744,14 +744,76 @@ function TakeoverBar({ tk }) {
     );
   return null;
 }
+// A FILE AS base64 for the JSON body.
+const asBase64 = (blob) =>
+  new Promise((ok, no) => {
+    const r = new FileReader();
+    r.onload = () => ok(String(r.result).replace(/^data:[^,]*,/, ''));
+    r.onerror = () => no(new Error('the file could not be read'));
+    r.readAsDataURL(blob);
+  });
+const kb = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
+const kindOfFile = (f) => (/^image\/(jpeg|png|webp)$/.test(f.type) ? 'photo' : /^video\/(mp4|3gpp)$/.test(f.type) ? 'video' : 'file');
+const mmss = (s) => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+
+// THE ADMIN'S REPLY BOX: words, and a photo, video, file or voice note as on WhatsApp (founder, 5 Dec).
 function AdminComposer({ id, onSent }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [ok, setOk] = useState('');
+  const [file, setFile] = useState(null); // { file, kind, url }
+  const [rec, setRec] = useState(null); // { started, secs }
+  const picker = useRef(null);
+  const recorder = useRef(null);
+  const tick = useRef(null);
+  useEffect(() => () => { clearInterval(tick.current); if (recorder.current && recorder.current.state !== 'inactive') { recorder.current.onstop = null; recorder.current.stop(); } }, []);
+  const done = (r, what) => {
+    setOk(what + ' ✓');
+    setTimeout(() => setOk(''), 3000);
+    onSent(r.state);
+  };
+  const sendMedia = async (kind, blob, name, mime, caption) => {
+    const by = askAdminName();
+    if (!by) return false;
+    setBusy(true);
+    setErr('');
+    setOk('');
+    try {
+      if (blob.size > 16 * 1024 * 1024) throw new Error('too big — WhatsApp takes up to 16 MB');
+      const r = await post('/api/chats/' + encodeURIComponent(id) + '/send-media', { kind, name, mime, caption, by, data: await asBase64(blob) });
+      done(r, kind === 'voice' ? 'Voice note sent' : 'Sent');
+      return true;
+    } catch (e) {
+      setErr(e.message);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  const pick = (f) => {
+    if (!f) return;
+    if (file && file.url) URL.revokeObjectURL(file.url);
+    const kind = kindOfFile(f);
+    setFile({ file: f, kind, url: kind === 'photo' ? URL.createObjectURL(f) : null });
+    setErr('');
+  };
+  const clearFile = () => {
+    if (file && file.url) URL.revokeObjectURL(file.url);
+    setFile(null);
+    if (picker.current) picker.current.value = '';
+  };
   const send = async () => {
+    if (busy) return;
     const t = text.trim();
-    if (!t || busy) return;
+    if (file) {
+      if (await sendMedia(file.kind, file.file, file.file.name, file.file.type || 'application/octet-stream', t)) {
+        clearFile();
+        setText('');
+      }
+      return;
+    }
+    if (!t) return;
     const by = askAdminName();
     if (!by) return;
     setBusy(true);
@@ -760,35 +822,110 @@ function AdminComposer({ id, onSent }) {
     try {
       const r = await post('/api/chats/' + encodeURIComponent(id) + '/send', { text: t, by });
       setText('');
-      setOk('Sent ✓');
-      setTimeout(() => setOk(''), 3000);
-      onSent(r.state);
+      done(r, 'Sent');
     } catch (e) {
       setErr(e.message);
     } finally {
       setBusy(false);
     }
   };
+  // A VOICE NOTE: tap the mic, speak, tap send (or the bin to throw it away).
+  const startRec = async () => {
+    setErr('');
+    if (!navigator.mediaDevices || !window.MediaRecorder) return setErr('this browser cannot record — use Chrome or Edge');
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (_) {
+      return setErr('the microphone is blocked — allow it for this site in the browser');
+    }
+    const type = ['audio/ogg;codecs=opus', 'audio/webm;codecs=opus'].find((t) => MediaRecorder.isTypeSupported(t));
+    if (!type) {
+      stream.getTracks().forEach((t) => t.stop());
+      return setErr('this browser cannot record Opus — use Chrome, Edge or Firefox');
+    }
+    const parts = [];
+    const r = new MediaRecorder(stream, { mimeType: type, audioBitsPerSecond: 32000 });
+    r.ondataavailable = (e) => e.data && e.data.size && parts.push(e.data);
+    r.onstop = () => {
+      stream.getTracks().forEach((t) => t.stop());
+      if (r._send) sendMedia('voice', new Blob(parts, { type }), 'voice', type, '');
+    };
+    recorder.current = r;
+    r.start(250);
+    const started = Date.now();
+    setRec({ started, secs: 0 });
+    tick.current = setInterval(() => {
+      const secs = (Date.now() - started) / 1000;
+      setRec({ started, secs });
+      if (secs >= 300) stopRec(true); // WhatsApp-sized: 5 minutes at most
+    }, 250);
+  };
+  const stopRec = (sendIt) => {
+    clearInterval(tick.current);
+    const r = recorder.current;
+    if (r && r.state !== 'inactive') {
+      r._send = sendIt;
+      r.stop();
+    }
+    recorder.current = null;
+    setRec(null);
+  };
   return (
     <div className="border-t bg-card px-3 py-2.5">
       {err ? <div className="mb-1.5 text-xs text-bad">Not sent — {err}</div> : null}
-      <div className="flex items-end gap-2">
-        <Textarea
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault();
-              send();
-            }
-          }}
-          rows={2}
-          placeholder="Reply as Cartrends (sent from the bot’s WhatsApp number)…"
-          className="min-h-[44px] flex-1 resize-none"
-        />
-        <Button onClick={send} disabled={busy || !text.trim()}>{busy ? <Loader2 className="animate-spin" /> : <Send />}Send</Button>
-      </div>
-      <div className="mt-1 text-[10px] text-muted-foreground">{ok || `Enter to send · Shift+Enter for a new line · as ${adminName() || 'you'}`}</div>
+      {file ? (
+        <div className="mb-2 flex items-center gap-2.5 rounded-md border bg-muted/40 p-2 text-[13px]">
+          {file.url ? <img src={file.url} alt="" className="h-12 w-12 rounded object-cover" /> : <div className="grid h-12 w-12 place-items-center rounded bg-background"><FileText className="h-5 w-5 text-primary" /></div>}
+          <div className="min-w-0 flex-1">
+            <div className="truncate font-medium">{file.file.name}</div>
+            <div className="text-[11px] text-muted-foreground">{file.kind === 'photo' ? 'Photo' : file.kind === 'video' ? 'Video' : 'File'} · {kb(file.file.size)}{file.kind === 'voice' ? '' : ' · the text below goes as its caption'}</div>
+          </div>
+          <Button variant="ghost" size="icon" onClick={clearFile} title="Remove" disabled={busy}><X /></Button>
+        </div>
+      ) : null}
+      {rec ? (
+        <div className="flex items-center gap-2">
+          <Button variant="ghost" size="icon" onClick={() => stopRec(false)} title="Throw it away"><Trash2 /></Button>
+          <div className="flex flex-1 items-center gap-2 rounded-md border px-3 py-2.5 text-sm">
+            <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-bad" />
+            <span className="num font-medium">{mmss(rec.secs)}</span>
+            <span className="text-muted-foreground">Recording…</span>
+          </div>
+          <Button onClick={() => stopRec(true)} title="Stop and send"><Square />Send</Button>
+        </div>
+      ) : (
+        <div className="flex items-end gap-2">
+          <input ref={picker} type="file" className="hidden" onChange={(e) => pick(e.target.files && e.target.files[0])} />
+          <Button variant="ghost" size="icon" onClick={() => picker.current && picker.current.click()} title="Photo, video or file" aria-label="Attach a photo, video or file" disabled={busy}><Paperclip /></Button>
+          <Textarea
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onPaste={(e) => {
+              const f = [...((e.clipboardData && e.clipboardData.files) || [])][0];
+              if (f) {
+                e.preventDefault();
+                pick(f);
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                send();
+              }
+            }}
+            rows={2}
+            placeholder={file ? 'Caption (optional)…' : 'Reply as Cartrends (sent from the bot’s WhatsApp number)…'}
+            className="min-h-[44px] flex-1 resize-none"
+          />
+          {text.trim() || file ? (
+            <Button onClick={send} disabled={busy}>{busy ? <Loader2 className="animate-spin" /> : <Send />}Send</Button>
+          ) : (
+            <Button variant="secondary" onClick={startRec} disabled={busy} title="Record a voice note" aria-label="Record a voice note">{busy ? <Loader2 className="animate-spin" /> : <Mic />}</Button>
+          )}
+        </div>
+      )}
+      <div className="mt-1 text-[10px] text-muted-foreground">{ok || `Enter to send · Shift+Enter for a new line · 📎 photo / file · 🎤 voice note · as ${adminName() || 'you'}`}</div>
     </div>
   );
 }

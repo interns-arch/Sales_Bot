@@ -72,9 +72,22 @@ const clear = (chatId) => {
   require('./offeredParts').forget(chatId);
 };
 
+// NO DRAFT SO IN THESE GROUPS (founder, 5 Dec: "on kalra group only when customer say ok for any order punch directly
+// . this rule is only for kalra motor"; live, ORD-2352: the "Ok" brought a draft SO nobody answered). Their "ok" to the
+// cart punches at once; the punch check (core/punchCheck) still reads that it is a real go-ahead. DIRECT_PUNCH_GROUPS
+// (group ids, comma-separated) replaces the list; empty switches it off.
+const DIRECT_PUNCH = String(process.env.DIRECT_PUNCH_GROUPS != null ? process.env.DIRECT_PUNCH_GROUPS : '120363022034790269') // Kalra Motors
+  .split(/[,\s]+/)
+  .map((g) => g.replace(/\D/g, ''))
+  .filter(Boolean);
+function directPunch(chatId) {
+  const d = String(chatId || '').replace(/\D/g, '');
+  return Boolean(d) && DIRECT_PUNCH.includes(d);
+}
+
 // Was this exact cart shown as a draft in this chat?
 function seen(chatId, order) {
-  return Boolean(module.exports._testSkip) || shown(chatId, order); // scripts/smoke: the older checks punch on the first yes
+  return Boolean(module.exports._testSkip) || directPunch(chatId) || shown(chatId, order); // scripts/smoke: the older checks punch on the first yes
 }
 
 // THEIR YES CAME AFTER THE DRAFT (founder, 16 Nov: "why bot don't take confirmation on draft so and punch order
@@ -82,7 +95,7 @@ function seen(chatId, order) {
 // then read as the yes to that draft — punched 2 s later, nobody had seen it). Only a message that arrived after the
 // draft went out answers it. No time on either side: as before.
 function answeredAfter(chatId, message) {
-  if (module.exports._testSkip) return true;
+  if (module.exports._testSkip || directPunch(chatId)) return true;
   const s = get(chatId);
   const raw = message && message.receivedAt;
   const t = typeof raw === 'number' ? raw : Date.parse(raw || '') || null;
@@ -273,4 +286,4 @@ function askAfterReaction(order, message, now = Date.now()) {
   return TEXT.reactionAsk(emoji);
 }
 
-module.exports = { answeredAfter, agree, agreed, askAfterReaction, labelOf, send, seen, shown, get, clear, no, afterPunch, hashOf, linesOf, offerAdvance, TEXT };
+module.exports = { answeredAfter, directPunch, agree, agreed, askAfterReaction, labelOf, send, seen, shown, get, clear, no, afterPunch, hashOf, linesOf, offerAdvance, TEXT };

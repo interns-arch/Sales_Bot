@@ -706,7 +706,8 @@ const confirmOrder = tool(
 
     // Nothing owed and nothing held: the draft SO of this cart first, and the
     // punch only on their "haan" to that same cart.
-    if (selfOrder && !cartDraft.agreed(order) && (answer !== 'yes' || !cartDraft.seen(ctxNow.chatId, order))) {
+    // Kalra Motors' group (core/cartDraft.directPunch): no draft — their message goes straight to the punch check.
+    if (selfOrder && !cartDraft.agreed(order) && !cartDraft.directPunch(ctxNow.chatId) && (answer !== 'yes' || !cartDraft.seen(ctxNow.chatId, order))) {
       const d = await cartDraft.send(bot, ctxNow.chatId, order, { customer: ctxNow.customer });
       if (d.empty && (await cartDraft.offerAdvance(bot, ctxNow.chatId, order)))
         return JSON.stringify({ placed: false, draftSent: false, advanceAsked: true, formSays: cartDraft.TEXT.advanceAsked, note: 'No part of the cart is in stock, so no SO. The "advance order?" question goes as its own message right after your reply. Say formSays (in their language if they do not write Hinglish); add nothing about the parts.' });

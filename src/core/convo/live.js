@@ -191,6 +191,22 @@ async function holdForDecision(m, { repo = null, now = Date.now() } = {}) {
       store.log('convo-live', `${m.chatId}: swiped onto ${q.sender_name || 'our person'}'s photo of ${Math.round((now - qAt) / 3600000)} h ago — the bot reads it now`);
       return false;
     }
+    // KALRA MOTORS: THEIR "OK" PUNCHES (founder, 5 Dec; core/cartDraft.directPunch). Live 18:39: our person asked "yeh
+    // punch krna hai?", the customer swiped "Ok" onto it and it waited here for that person. In a direct-punch group a
+    // short answer while a cart is open goes to the bot; the punch check reads whether it is a real go-ahead.
+    if (require('../cartDraft').directPunch(m.chatId) && String(m.body || '').trim().length <= 40) {
+      const open = (() => {
+        try {
+          return require('../orders').findDraft(m.chatId);
+        } catch (_) {
+          return null;
+        }
+      })();
+      if (open && (open.lines || []).length) {
+        store.log('convo-live', `${m.chatId}: swiped onto ${q.sender_name || 'our person'}'s message with ${open.id} open — direct-punch group, the bot answers`);
+        return false;
+      }
+    }
     const kept = await within(r.holdMessage({ msg_id: String(m.id), chat_key: chatKey, group_id: group, phone: String(m.from || ''), name: m.profileName || null, body: String(m.body || ''), why: `swiped on ${q.sender_name || 'our person'}'s message`, at: now }));
     if (!kept) return false;
     store.log('convo-live', `${m.chatId}: waits for ${q.sender_name || 'our person'}, whose message they swiped on`);

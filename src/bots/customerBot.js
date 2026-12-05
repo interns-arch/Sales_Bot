@@ -2866,7 +2866,7 @@ Order place karun?`);
         // chat line - and the "ok" at 14:23, answering THOSE, punched all ten
         // lines as SO 687. Once the bot has said anything else since asking, a
         // yes is answered by showing the list and asking again.
-        if (order.confirmAskedAt && !cartDraft.agreed(order) && !cartDraft.shown(m.chatId, order)) {
+        if (order.confirmAskedAt && !cartDraft.agreed(order) && !cartDraft.shown(m.chatId, order) && !cartDraft.directPunch(m.chatId)) {
           const askedAt = Date.parse(order.confirmAskedAt);
           const since = conversation
             .turns(m.chatId)

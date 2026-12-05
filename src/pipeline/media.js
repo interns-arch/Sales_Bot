@@ -45,7 +45,10 @@ async function staffList(bot, m, lines, reply, t, from) {
   const customer = salesOrder.activeCustomer(m.chatId);
   if (!customer || !customer.buyerId) return false;
   const list = lines
-    .map((l) => ({ text: String(l.partNo || l.item || '').trim(), qty: Math.max(1, parseInt(l.qty, 10) || 1) }))
+    // WHAT IS SEARCHED (5 Dec, live, Ronak for Shree Radhey Motors: "46201M67L01 - 2pc." went to the name search
+    // with its "- 2pc." and was not found, 5 lines of 19): the part number in the line on its own; a line in words,
+    // what it means in catalogue words (ai VISION_PROMPT "means"), else as written.
+    .map((l) => ({ text: String(l.partNo || ai.partNumberIn(l.item) || l.means || l.item || '').trim(), qty: Math.max(1, parseInt(l.qty, 10) || 1) }))
     .filter((x) => x.text);
   if (list.length < 3) return false;
   let who = null;
@@ -628,4 +631,4 @@ async function handleMedia(bot, m, reply, t) {
   return NOT_MEDIA;
 }
 
-module.exports = { handleMedia, readForAgent, NOT_MEDIA, _gstFromDoc: gstFromDoc, _staffToCustomerGroup: staffToCustomerGroup };
+module.exports = { handleMedia, readForAgent, NOT_MEDIA, _gstFromDoc: gstFromDoc, _staffToCustomerGroup: staffToCustomerGroup, _staffList: staffList };

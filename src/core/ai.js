@@ -759,6 +759,7 @@ function sanitizeOrderLines(lines, rawText) {
     // ASSY,IGNITION" reached the portal as a NAME and the customer was asked
     // "Which vehicle?" about a part number sitting in the photo.
     .map((l) => (l && l.item ? { ...l, item: joinSpacedPartNumbers(l.item) } : l))
+    .map((l) => (l && l.means != null ? { ...l, means: String(l.means).replace(/\s+/g, ' ').trim().slice(0, 120) || undefined } : l))
     // A photo of a box label carries a part number and no quantity at all.
     // Dropping those lines threw the part away; the quantity is the thing
     // that is missing, and the bot asks for it.
@@ -821,7 +822,15 @@ const VISION_PROMPT =
   'look like DL7CW1692, HR 26 DQ 5551, MH12AB1234. Give it in "plate", with no spaces. A chassis or ' +
   'engine number on a VIN plate is NOT a registration number: leave "plate" out for those. Never ' +
   'guess a plate that is not legible. ' +
-  'Reply ONLY with JSON: {"doc":str,"plate":str,"lines":[{"item":str,"qty":int}]}. ' +
+  // HANDWRITTEN NAMES IN DEALER SPELLING (5 Dec, live: Ronak's photo for Gautam Moters, "Wagnor 69R staring Asb",
+  // "Eritqa 2199 MRP Disped", "Wagnor K siriz monting" — all 8 lines searched as written, none found). The model
+  // says what the line MEANS in catalogue words; the search uses that, the agent still sees what was written.
+  'A line that names a part in WORDS (no part number): also give "means" — the same part in plain ' +
+  'catalogue English, spelling and dealer/Hindi words made right (e.g. "Wagnor 69R staring Asb" -> ' +
+  '"WagonR 69R steering assembly", "Eritqa 2199 MRP Disped" -> "Ertiga disc pad MRP 2199", "monting" -> ' +
+  '"mounting", "siriz" -> "series"). Keep the car, model codes such as 69R or 74L, and any MRP exactly as ' +
+  'written; never add a part, car or number that is not on the photo. Leave "means" out for a line with a part number. ' +
+  'Reply ONLY with JSON: {"doc":str,"plate":str,"lines":[{"item":str,"qty":int,"means":str}]}. ' +
   'If there is no part number and no part name in the photo, use an empty lines array.';
 
 // "33400M" or "33400 M COIL ASSY IGNITION": the printed half of a Maruti number.

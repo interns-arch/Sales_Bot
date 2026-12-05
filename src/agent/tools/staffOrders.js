@@ -1458,6 +1458,39 @@ const bulkDiscountTool = tool(
   },
 );
 
+// "RE TRY KRO" (5 Dec, live, Ronak, Gautam Moters): the open confirm list searched again, each line by what the model
+// understands it to mean — dealer spelling and Hindi made right ("Wagnor 69R staring Asb" -> "WagonR steering
+// assembly"). What it finds becomes that line's options; the question is shown again and the bot reads the answer.
+const searchOpenAgain = tool(
+  async ({ items }, config) => {
+    const c = cfgOf(config);
+    const agentPick = require('../../core/agentPick');
+    const rec = agentPick.get(c.chatId);
+    if (!rec) return JSON.stringify({ searched: false, why: 'no parts are waiting to be confirmed in this chat — ask them to send the photo or list again' });
+    const todo = (items || []).filter((x) => x && rec.items[Number(x.n) - 1] && rec.answers[rec.items[Number(x.n) - 1].item] === undefined && String(x.searchAs || '').trim());
+    if (!todo.length) return JSON.stringify({ searched: false, why: 'give each open line number with what it means in catalogue words' });
+    const quiet = { configurable: { ...(config && config.configurable), noCards: true } };
+    const fp = JSON.parse(await require('./parts').findParts.invoke({ items: todo.map((x) => ({ description: String(x.searchAs).trim(), qty: rec.items[Number(x.n) - 1].qty, anyCar: true })) }, quiet).catch(() => '{}'));
+    const updates = {};
+    let found = 0;
+    for (let k = 0; k < todo.length; k++) {
+      const parts = (((fp.items || [])[k] || {}).parts || []).map((p) => ({ partNo: p.partNo, name: p.name || undefined })).filter((p) => p.partNo);
+      if (!parts.length) continue;
+      updates[todo[k].n] = await require('../../core/listJob').withStock(parts, rec.customer).catch(() => parts);
+      found++;
+    }
+    store.log('agent-pick', `${c.chatId}: ${rec.id} searched again — ${found}/${todo.length} line(s) now have options`);
+    const q = agentPick.refresh(c.chatId, updates);
+    return JSON.stringify({ searched: true, linesWithOptionsNow: found, of: todo.length, show: q, showRule: 'Reply by pasting "show" exactly as it is — nothing added.' });
+  },
+  {
+    name: 'search_open_parts_again',
+    description:
+      'They ask to search the parts in the open "❓ confirm kar dijiye" question AGAIN — "retry", "re try kro", "dobara dhundo", "phir se search karo". For each line still open give its number and what it MEANS in plain catalogue words: spelling and dealer/Hindi words made right, the car named properly, model codes (69R, 74L) and MRP kept as written, nothing invented. Shows the question again with what was found.',
+    schema: z.object({ items: z.array(z.object({ n: z.number().describe('the line number in the question'), searchAs: z.string().describe('what the line means, e.g. "WagonR 69R steering assembly"') })) }),
+  },
+);
+
 // "EK EK KARKE PUCHO" (founder, 19 Oct): the parts still to confirm, asked
 // one at a time (core/agentPick).
 const oneByOne = tool(
@@ -1561,7 +1594,7 @@ const customerGroupTool = tool(
   },
 );
 
-const TOOLS = [customerGroupTool, oneByOne,findCustomer, useCustomer, takeList, partsFromPdf, partDetails, rightNumber, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, sendDraftSo, useSimilar, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, discountSetupTool, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
+const TOOLS = [customerGroupTool, oneByOne, searchOpenAgain, findCustomer, useCustomer, takeList, partsFromPdf, partDetails, rightNumber, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, sendDraftSo, useSimilar, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, discountSetupTool, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
 
 // request_discount stays for its checks (scripts/smoke); agents get discount_setup.
 module.exports = { _incompleteNumbers: incompleteNumbers, customerFirst, TOOLS, listFirst, heldAskedFor: (chatId, id) => { const h = heldAsked.get(chatId); return Boolean(h && h.id === id); }, _retired: [requestDiscount], findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };

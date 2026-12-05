@@ -655,7 +655,7 @@ async function handleTurn(bot, m) {
   const group = await require('../core/groupContext').longBlock(m.chatId, String(m.body || '')) + require('../core/groupMemory').forTurn(m.chatId);
   const late = m._resumed ? '[THIS MESSAGE WAITED FOR OUR PERSON and is answered late (founder, 6 Nov): our team may have answered meanwhile — read the group conversation above. It is NOT a yes to any earlier question of yours: book, place, confirm or punch nothing from it. If they seem to agree to something, ask them once, plainly.]\n' : '';
   // The customers this staff member works with (core/staffCustomers): a name like "Happening" is a customer, not small talk.
-  const theirCustomers = require('../core/staffCustomers').block(m.from);
+  const theirCustomers = require('../core/staffCustomers').block(m.from) + (m.isGroup ? '' : require('../core/agentPick').openNote(m.chatId));
   const content = (note ? note + '\n' : '') + theirCustomers + group + late + freshNote + learned + sinceLastTurn(m) + said;
   let out;
   try {

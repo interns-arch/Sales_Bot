@@ -208,4 +208,27 @@ function learn(picked, who) {
   }
 }
 
-module.exports = { isAgentChat, ask, answer, read, learn, text, oneByOne, oneText, get, _picks: picks };
+// SEARCHED AGAIN ("re try kro", 5 Dec, live, Ronak: 8 handwritten lines for Gautam Moters, all "kuch close nahi mila",
+// and the assistant answered about a bill it could not find). New options for lines still unanswered; answered ones
+// stay. updates: { n: options[] }. -> the question again, or null when nothing is open.
+function refresh(chatId, updates) {
+  const rec = get(chatId);
+  if (!rec) return null;
+  for (const [n, opts] of Object.entries(updates || {})) {
+    const it = rec.items[Number(n) - 1];
+    if (!it || rec.answers[it.item] !== undefined || !Array.isArray(opts) || !opts.length) continue;
+    it.options = opts.filter((o, i, all) => o && o.partNo && all.findIndex((y) => y.partNo === o.partNo) === i).slice(0, 10);
+  }
+  picks.set(chatId, rec);
+  return rec.oneByOne ? oneText(rec, require('./lang').for(chatId)) : text(rec, require('./lang').for(chatId));
+}
+// The open question, for the staff assistant's context. -> '' when none.
+function openNote(chatId) {
+  const rec = get(chatId);
+  if (!rec) return '';
+  const open = rec.items.map((it, i) => ({ it, n: i + 1 })).filter((x) => rec.answers[x.it.item] === undefined);
+  if (!open.length) return '';
+  return `[OPEN IN THIS CHAT: the "❓ confirm kar dijiye" parts question${rec.customer && rec.customer.name ? ' for ' + rec.customer.name : ''} — still unanswered: ${open.map((x) => `${x.n}. "${x.it.item}"${(x.it.options || []).length ? ' (' + x.it.options.length + ' options)' : ' (nothing found)'}`).join('; ')}. "retry", "re try kro", "dobara dhundo/search karo" means search these again: call search_open_parts_again.]\n`;
+}
+
+module.exports = { isAgentChat, ask, answer, read, learn, text, oneByOne, oneText, get, refresh, openNote, _picks: picks };

@@ -26,7 +26,7 @@ function summaryOf(id) {
   if (id.startsWith('WA-')) {
     const p = customerCreate.parked(id);
     const a = (p && p.answers) || {};
-    return { requestId: id, kind: a.kind === 'gst-review' ? 'account without verified GST' : 'new customer account', customer: a.name || (a.phone ? '+' + a.phone : null), by: (p && p.byName) || 'the customer' };
+    return { requestId: id, kind: a.kind === 'gst-review' ? 'account without verified GST' : a.kind === 'board-review' ? 'shop with no board — OK to carry on the form' : 'new customer account', customer: a.name || (a.phone ? '+' + a.phone : null), by: (p && p.byName) || 'the customer' };
   }
   if (id.startsWith('DSB-')) {
     const b = require('../../core/bulkDiscount').get(id) || {};

@@ -5007,7 +5007,10 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
       try {
         // Outside the 24h window a plain text is silently dropped (escalation.ensureWindow).
         await escalation.ensureWindow(this.transport, phone, 'Account approval coming — details follow');
-        const sentId = await this.sendForApproval(phone, text, form.answers.requestId);
+        // A shop with no board (customerCreate.boardReview): the photo the agent sent goes with it, the text as its caption.
+        const photo = step.photo && this.transport.sendImage ? step.photo : null;
+        const sentId = photo ? await this.transport.sendImage(phone, Buffer.from(photo.b64, 'base64'), photo.mime, text) : await this.sendForApproval(phone, text, form.answers.requestId);
+        if (photo) customerCreate.noteSummary(await this.sendApprovalButtons(phone, form.answers.requestId, form.answers.name), form.answers.requestId);
         customerCreate.noteSummary(sentId, form.answers.requestId);
         deliveryWatch.track(sentId, { ref: form.answers.requestId, to: phone, requesterChat: this.isOperator(m) ? m.chatId : null });
       } catch (e) {
@@ -5055,6 +5058,35 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
         }
         return reply(t(`${decision.requestId} is closed — +${req.answers.phone} already has an account: ${have.name}. Nothing more to do.`, `${decision.requestId} band kar diya — +${req.answers.phone} ka account pehle se hai: ${have.name}. Aur kuch nahi karna.`));
       }
+    }
+
+    // A SHOP WITH NO BOARD (founder, 5 Dec; customerCreate.boardReview): OK carries the agent's form on where it
+    // stopped, with no board asked; NO stops the form. Nothing is created either way here.
+    if (req.answers.kind === 'board-review') {
+      customerCreate.unpark(decision.requestId);
+      const formChat = req.chatId || req.answers.phone;
+      const firm = req.answers.name || (req.answers.phone ? '+' + req.answers.phone : decision.requestId);
+      const ft = lang.for(formChat);
+      const toAgent = async (text) => {
+        try {
+          const id = await this.transport.sendToChat(formChat, text);
+          this.recordOutgoing(formChat, id, text);
+        } catch (e) {
+          store.log(this.key, `${decision.requestId}: could not tell ${formChat}: ${String((e && e.message) || e).slice(0, 80)}`);
+        }
+      };
+      if (!decision.yes) {
+        const why = decision.why ? ': ' + decision.why : '';
+        store.log(this.key, `${decision.requestId} (no shop board) rejected by ${who} — form stopped`);
+        approvalLog.record({ kind: 'account', id: decision.requestId, event: 'rejected', by: who, note: 'no shop board' + why, ...approvalLog.accountFacts(req.answers) });
+        await toAgent(ft(`❌ ${firm} (${decision.requestId}) — ${who} did not OK the account without a shop board${why}. The customer form is stopped.`, `❌ ${firm} (${decision.requestId}) — ${who} ne bina board ke account ka OK nahi diya${why}. Customer form band kar diya.`));
+        return reply(t('Rejected — the customer form is stopped and the agent is told.', 'Reject kar diya — customer form band, agent ko bata diya.'));
+      }
+      const next = customerCreate.resumeAfterBoard(req, who, ft);
+      store.log(this.key, `${decision.requestId} (no shop board) OK'd by ${who}`);
+      approvalLog.record({ kind: 'account', id: decision.requestId, event: 'no board OK', by: who, ...approvalLog.accountFacts(req.answers) });
+      await toAgent(ft(`✅ ${who} has OK'd ${firm} without a shop board (${decision.requestId}). Let us carry on —`, `✅ ${who} ne ${firm} ka account bina board ke OK kar diya (${decision.requestId}). Form aage badhate hain —`) + (next ? '\n\n' + next : ''));
+      return reply(t(`Done — ${req.byName || 'the agent'} carries on the form without a board.`, `Ho gaya — ${req.byName || 'agent'} ka form bina board ke aage badhega.`));
     }
 
     // A GST REVIEW, not a finished form. There is nothing to create yet:
@@ -6489,7 +6521,7 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     if (/^WA-/.test(rid)) {
       const p = customerCreate.parked(rid);
       const a = (p && p.answers) || {};
-      return (a.kind === 'gst-review' ? 'GST waiver: ' : 'New customer: ') + (a.name || a.phone || rid);
+      return (a.kind === 'gst-review' ? 'GST waiver: ' : a.kind === 'board-review' ? 'No shop board: ' : 'New customer: ') + (a.name || a.phone || rid);
     }
     if (rid.startsWith('DSB-')) {
       const b = bulkDiscount.get(rid);

@@ -343,8 +343,13 @@ const FIELDS = [
       'Shop ke saamne ki photo bhejiye — board/banner dikhna chahiye. (GPS camera wali photo ho to location alag se nahi poochenge.)',
       'Shop ke saamne ki photo bhejiye — shop ka board ya banner dikhna chahiye. (GPS camera wali photo ho to location alag se nahi poochenge.)',
     ],
-    // A sales agent opening it: the shop is enough, no board asked for (founder, 5 Dec).
-    askAgent: ['Please send a photo of the shop. (Taken with a GPS camera app, it also gives us the location.)', 'Shop ki photo bhejiye. (GPS camera wali photo ho to location alag se nahi poochenge.)'],
+    // A sales agent opening it: the board is required; a shop with no board goes to the approver (founder, 5 Dec).
+    askAgent: [
+      'Please send a photo of the shop front with the signboard visible. If the shop has no board, say so. (Taken with a GPS camera app, it also gives us the location.)',
+      'Shop ke saamne ki photo bhejiye — board dikhna chahiye. Shop pe board nahi hai to bata dijiye. (GPS camera wali photo ho to location alag se nahi poochenge.)',
+    ],
+    // After the approver's OK to a shop with no board.
+    askBoardOk: ['Please send a photo of the shop (no board needed — approved).', 'Shop ki photo bhejiye (board ki zarurat nahi — OK mil gaya hai).'],
   },
   {
     key: 'location',
@@ -839,7 +844,9 @@ const WANTS = {
 };
 function fieldWants(field, form) {
   const w = WANTS[field.key] || `The ${field.key}. value: as written.`;
-  return `${w}${field.req ? ' (Necessary — the account cannot go without it.)' : ' (Optional.)'}${form.forSomeoneElse ? ' The sender is opening this account for someone else.' : ''}`;
+  // THE SHOP HAS NO BOARD (founder, 5 Dec): read for its meaning, in any words, and sent to the approver.
+  const noBoard = field.type === 'photo' && boardRequired(form) ? ' If the sender says the shop has NO signboard / board / banner (in any words: "board nahi hai", "board nhi laga", "no board"), that is intent "answer" with value "NO_BOARD".' : '';
+  return `${w}${noBoard}${field.req ? ' (Necessary — the account cannot go without it.)' : ' (Optional.)'}${form.forSomeoneElse ? ' The sender is opening this account for someone else.' : ''}`;
 }
 
 // One answer. `m` is the whole message, so a photo or a dropped pin can be
@@ -930,6 +937,8 @@ async function answer(chatId, m, text, t) {
     if (read.intent === 'skip') said = 'skip';
     if (read.intent === 'answer') said = read.value;
   }
+  // AN AGENT SAYS THE SHOP HAS NO BOARD: the agent's account approver is asked (founder, 5 Dec).
+  if (field.type === 'photo' && boardRequired(form) && String(said).trim().toUpperCase() === 'NO_BOARD') return boardReview(form, t);
   // "same" keeps what the GST register said for this detail.
   if (form.gstFound && form.gstFound[field.key] !== undefined && /^(same|sahi|sahi hai|wahi|wohi|haan|ha|ok|theek)$/i.test(said)) said = String(form.gstFound[field.key]);
 
@@ -958,7 +967,9 @@ async function answer(chatId, m, text, t) {
     return {
       reply:
         field.type === 'photo' && form.answers && form.answers.createdByPhone
-          ? t('The shop photo is required — the account cannot be approved without it. Please send a photo of the shop.', 'Shop ki photo zaroori hai — iske bina account approve nahi hota. Shop ki photo bhejiye.')
+          ? boardRequired(form)
+            ? t('The shop photo is required — the account cannot be approved without it. Please send a photo of the shop front with the board visible. If the shop has no board, say so.', 'Shop ki photo zaroori hai — iske bina account approve nahi hota. Shop ke saamne ki photo bhejiye, board dikhna chahiye. Shop pe board nahi hai to bata dijiye.')
+            : t('The shop photo is required — the account cannot be approved without it. Please send a photo of the shop.', 'Shop ki photo zaroori hai — iske bina account approve nahi hota. Shop ki photo bhejiye.')
           : field.type === 'photo'
           ? t(
               'The shop photo is required — the account cannot be approved without it. Please send a photo of the shop front with the signboard visible. (Taken with a GPS camera app, it also gives us the location, so we will not ask for it separately.)',
@@ -1092,14 +1103,17 @@ async function answer(chatId, m, text, t) {
   }
 
   if (field.type === 'photo') {
-    // A SALES AGENT OPENING IT: A PHOTO OF THE SHOP IS ENOUGH, THE BOARD IS NOT ASKED FOR (founder, 5 Dec: "when sales
-    // agent making customer then bot remove restriction of having confirm shop board only shop photo is required board
-    // you can ignore"). A customer registering themselves is still asked for the board.
-    const byAgent = Boolean(form.answers && form.answers.createdByPhone);
+    // A SALES AGENT OPENING IT: THE BOARD IS REQUIRED (founder, 5 Dec, replacing the same day's "board you can ignore"):
+    // a shop with no board goes to the agent's account approver — OK carries the form on without it, NO stops it.
+    // `byAgent` here is an agent's form after that OK (no board asked); boardRequired(form) is one still owing a board.
+    const byAgent = Boolean(form.answers && form.answers.createdByPhone) && !boardRequired(form);
+    const needBoard = boardRequired(form);
     if (!m || !m.mediaBase64 || !/^image\//.test(m.mediaMime || '')) {
       return {
         reply: byAgent
           ? t('Please send a photo of the shop.', 'Shop ki photo bhejiye sir.')
+          : needBoard
+          ? t('Please send a photo of the shop front with the board visible. If the shop has no board, say so.', 'Shop ke saamne ki photo bhejiye sir, board dikhna chahiye. Shop pe board nahi hai to bata dijiye.')
           : t('Photo bhejiye sir — shop ke saamne ki, board dikhna chahiye.', 'Photo bhejiye sir — shop ke saamne ki, board dikhna chahiye.'),
         done: false,
         form,
@@ -1133,6 +1147,21 @@ async function answer(chatId, m, text, t) {
               'That does not look like a shop. Please send a photo of the shop front, with the signboard visible — the account cannot be opened without it.',
               'Ye shop ki photo nahi lag rahi. Shop ke saamne ki photo bhejiye, jisme board dikhe — iske bina account nahi khul sakta.',
             ),
+        done: false,
+        form,
+      };
+    } else if (look && look.isShop && !look.hasBanner && needBoard) {
+      // An agent's photo with no board: kept (it goes to the approver if they say there is none), and asked again —
+      // every time; the form never goes on without a board or the approver's OK.
+      form._noBoardPhoto = { b64: m.mediaBase64, mime: m.mediaMime };
+      form.photoTries = (form.photoTries || 0) + 1;
+      open.set(form.chatId, form);
+      store.log('create', `${form.chatId}: agent's shop photo shows no board — asked again`);
+      return {
+        reply: t(
+          'I cannot see the shop board in this photo. Please send one with the board. If the shop has no board at all, say so — I will ask the approver.',
+          'Is photo mein shop ka board nahi dikh raha. Board ke saath photo bhejiye. Shop pe board hi nahi hai to bata dijiye — approver se OK le lenge.',
+        ),
         done: false,
         form,
       };
@@ -1446,6 +1475,86 @@ function escalate(form, why, t) {
     review: true,
     form,
   };
+}
+
+// THE SHOP HAS NO BOARD (founder, 5 Dec: "if sales agent say board nhi … bot send agents customer creation approver
+// … if the approver approve the shop without board then bot continue the customer creation form like before, if
+// approver reject then bot stop the customer creation form"). The form is kept whole and waits; the approver gets the
+// photo the agent sent (if any) and OK / NO. -> a step with review: true (customerBot.reviewNewCustomer sends it).
+function boardReview(form, t) {
+  const rid = 'WA-' + Date.now().toString(36).toUpperCase();
+  const photo = form._noBoardPhoto || null;
+  if (photo) require('./shopPhotos').save(rid, photo.b64, photo.mime);
+  const snap = JSON.parse(JSON.stringify({ ...form, _photo: undefined, _noBoardPhoto: undefined, snap: undefined }));
+  form.snap = snap;
+  form.answers.requestId = rid;
+  form.answers.kind = 'board-review';
+  store.log('create', `${form.chatId}: agent says the shop has no board — ${rid} to the account approver`);
+  const who = noGstApprover(form, t);
+  return {
+    reply: t(
+      `Noted — the shop has no board. An account without a shop board needs ${who}'s OK, so I have asked ${who} (${rid}). As soon as ${who} says OK, the form carries on here.`,
+      `Theek hai — shop pe board nahi hai. Bina board ke account ke liye ${who} ka OK chahiye, maine ${who} ko bhej diya hai (${rid}). OK aate hi form yahin aage badhega.`,
+    ),
+    done: false,
+    review: true,
+    photo,
+    form,
+  };
+}
+
+// What the approver reads for a shop with no board.
+function boardSummary(form, t) {
+  const a = form.answers;
+  const agentNo = a.createdByPhone ? ' (+' + a.createdByPhone + ')' : '';
+  return [
+    `*Shop pe board nahi hai — OK chahiye* — ${a.requestId}`,
+    '',
+    a.name ? `Firm: ${a.name}` : null,
+    [a.address, a.city, a.state, a.pin].filter(Boolean).length ? `Address: ${[a.address, a.city, a.state, a.pin].filter(Boolean).join(', ')}` : null,
+    a.phone ? `Customer number: +${a.phone}${a.phoneVerified ? ' ✅ (code se verify)' : ''}` : null,
+    a.gstNo ? `GST: ${a.gstNo}` : null,
+    `Agent: ${form.byName || a.createdByName || 'sales agent'}${agentNo}`,
+    '',
+    `${form.byName || a.createdByName || 'The agent'} is opening this customer's account, but the shop has no board.${form._noBoardPhoto ? ' The shop photo is above.' : ''}`,
+    '',
+    t(
+      `Swipe this message and reply *OK* to carry on without a board, or *NO* to stop the form. (Or type *OK ${a.requestId}* / *NO ${a.requestId}*.)`,
+      `Is message pe swipe karke *OK* likhiye to bina board ke form aage badhega, ya *NO* — form band ho jayega. (Ya *OK ${a.requestId}* / *NO ${a.requestId}* likhiye.)`,
+    ),
+  ]
+    .filter((l) => l !== null)
+    .join('\n');
+}
+
+// The approver's OK: the agent's form, open again where it stopped, with no board asked. The photo the agent sent is
+// taken as the shop photo; with none, the photo (without a board) is asked. -> the next question, or null.
+function resumeAfterBoard(req, who, t) {
+  const snap = req && req.snap;
+  if (!snap || !snap.answers) return null;
+  const form = JSON.parse(JSON.stringify(snap));
+  const rid = req.answers.requestId;
+  delete form.answers.kind;
+  delete form.answers.requestId;
+  form.boardOk = true;
+  form.at = Date.now();
+  form.answers.boardWaiver = rid;
+  form.answers.photoNote = `no shop board — OK by ${who} (${rid})`;
+  const found = require('./shopPhotos').savedFor(rid);
+  if (found) {
+    try {
+      const b64 = require('fs').readFileSync(found.file).toString('base64');
+      form._photo = b64;
+      form.answers.shopPhoto = { mime: found.mime, bytes: b64.length };
+    } catch (_) {
+      /* the photo is asked again */
+    }
+  }
+  const field = fieldAt(form.idx);
+  store.log('create', `${req.chatId}: no shop board OK'd by ${who} (${rid}) — form reopened${form.answers.shopPhoto ? ', its photo taken' : ''}`);
+  if (form.answers.shopPhoto && field && field.type === 'photo') return advance(form, t).reply;
+  open.set(req.chatId, form);
+  return field ? askFor(field, form) : null;
 }
 
 // A GSTIN that did not verify. Either ask again, or — once the tries are
@@ -1919,12 +2028,16 @@ async function answerCode(form, m, said, t) {
 
 // A field's question — with what the GST register said, when the agent is
 // going through those details again ("same" keeps it).
-// The question as this form asks it: a sales agent is asked for a shop photo without the board (askAgent).
+// The question as this form asks it: a sales agent's shop photo question (askAgent), or, after the approver's OK to a
+// shop with no board, the photo without it (askBoardOk).
 function askOf(field, form, i = 1) {
   if (field.key === 'phoneOtp') return require('./phoneOtp').ask(form);
-  const own = field.askAgent && form && form.answers && form.answers.createdByPhone ? field.askAgent : field.ask;
+  const byAgent = form && form.answers && form.answers.createdByPhone;
+  const own = field.askBoardOk && form && form.boardOk ? field.askBoardOk : field.askAgent && byAgent ? field.askAgent : field.ask;
   return own[i];
 }
+// An agent's form: the shop board is required until an approver says OK to a shop without one.
+const boardRequired = (form) => Boolean(form && form.answers && form.answers.createdByPhone && !form.boardOk);
 function askFor(field, form) {
   const was = form && form.gstFound && form.gstFound[field.key];
   return askOf(field, form) + (was !== undefined ? `\n(GST pe: ${was} — sahi hai to "same" likhiye)` : '');
@@ -2032,6 +2145,7 @@ function resumeWithoutGst(req, t) {
 function summary(form, t) {
   const a = form.answers;
   if (a.kind === 'gst-review') return reviewSummary(form, t);
+  if (a.kind === 'board-review') return boardSummary(form, t);
   const line = (label, v) => (v === undefined || v === null || v === '' ? null : `${label}: ${v}`);
   // NO GST, SAID FIRST (founder, 8 Oct): the approver sees before anything else
   // that this firm has no (verified) GST and wants an account without it.
@@ -2196,7 +2310,7 @@ function approverName(phone) {
 const awaiting = chatState.slot('customerCreate.awaiting', { maxAgeMs: 365 * 24 * 60 * 60 * 1000 });
 
 function park(form) {
-  awaiting.set(form.answers.requestId, { at: Date.now(), chatId: form.chatId, phone: form.phone, answers: form.answers, byName: form.byName });
+  awaiting.set(form.answers.requestId, { at: Date.now(), chatId: form.chatId, phone: form.phone, answers: form.answers, byName: form.byName, ...(form.snap ? { snap: form.snap } : {}) });
   open.delete(form.chatId);
 }
 // WHAT AN APPROVAL HAS DONE SO FAR, kept on the waiting request (founder, 18 Nov: a restart at 15:15 cut Prateek Sir's
@@ -2280,7 +2394,7 @@ const EDITABLE = {
 // -> { fields: [{ key, label, value }], edits: [...] } | null when it is not waiting.
 function editableOf(requestId) {
   const form = parked(requestId);
-  if (!form || !form.answers || form.answers.kind === 'gst-review') return null;
+  if (!form || !form.answers || form.answers.kind === 'gst-review' || form.answers.kind === 'board-review') return null;
   return {
     id: String(requestId).toUpperCase(),
     fields: Object.entries(EDITABLE).map(([key, label]) => ({ key, label, value: form.answers[key] == null ? '' : String(form.answers[key]) })),
@@ -2477,6 +2591,9 @@ function existingAccountNote(req, have, approverChat = null) {
 
 module.exports = {
   OWN_ONLY,
+  boardReview,
+  resumeAfterBoard,
+  boardRequired,
   isStaffNumber,
   _isOwnQuestion: (s) => isOwnQuestion(s),
   _businessTypeOf: (s) => businessTypeOf(s),

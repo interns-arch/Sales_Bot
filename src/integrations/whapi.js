@@ -580,7 +580,7 @@ async function onWhatsApp(phone) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + s.token },
       body: JSON.stringify({ blocking: 'wait', force_check: false, contacts: [digits] }),
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(8000),
     });
     const data = await res.json().catch(() => ({}));
     const row = res.ok && Array.isArray(data.contacts) ? data.contacts.find((c) => String(c.input || '').replace(/\D/g, '') === digits) || data.contacts[0] : null;

@@ -505,6 +505,13 @@ function takes(bot, m) {
   if (/\b(ORD|DSC|WA|SO|ENQ)-[A-Z0-9]{3,}\b/i.test(body)) return false;
   const cc = require('../core/customerCreate');
   if (cc.isApprover(p) && APPROVAL_WORDS.test(body)) return false;
+  // THE CUSTOMER'S CODE goes straight to the account form (5 Dec): a bare "4821" given to the model can be read as a
+  // part number. So can "dobara bhejo" or a corrected number at that step. Anything else still reaches the agent.
+  const form = cc.pending(m.chatId);
+  if (form && !form.gstCheck && !form.summaryAsk && !form.summaryEdit && (cc.FIELDS[form.idx] || {}).key === 'phoneOtp') {
+    const otp = require('../core/phoneOtp');
+    if (otp.codeIn(body) || otp.RESEND.test(body) || /(?<!\d)(?:91)?[6-9]\d{9}(?!\d)/.test(body.replace(/[\s+-]/g, ''))) return false;
+  }
   return true;
 }
 

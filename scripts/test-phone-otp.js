@@ -78,9 +78,9 @@ const at = (chat) => cc.FIELDS[cc.pending(chat).idx].key;
   r = await cc.answer(C2, msg, '9876500002', t);
   check('the agent is told the number is wrong and asked for the right one', /galat/.test(r.reply) && /sahi WhatsApp number/.test(r.reply), r.reply);
   check('...nothing sent, the number not taken, still asking for it', sent.length === before && !cc.pending(C2).answers.phone && at(C2) === 'phoneFor');
-  sendFails = 'Whapi HTTP 400: bad number';
+  sendFails = 'HTTP 404 {"error":"Channel not found"}';
   r = await cc.answer(C2, msg, '9876500003', t);
-  check('Whapi refusing the number (4xx): a wrong number too', /galat/.test(r.reply) && at(C2) === 'phoneFor', r.reply);
+  check('Whapi itself down (404 Channel not found, 5 Dec): "try again", NOT "wrong number"', /dobara/.test(r.reply) && !/galat/.test(r.reply) && at(C2) === 'phoneFor', r.reply);
   sendFails = 'Whapi HTTP 503';
   r = await cc.answer(C2, msg, '9876500003', t);
   check('Whapi down: "try again shortly", not "wrong number"', /dobara/.test(r.reply) && !/galat/.test(r.reply) && at(C2) === 'phoneFor', r.reply);
@@ -122,6 +122,55 @@ const at = (chat) => cc.FIELDS[cc.pending(chat).idx].key;
   check('a customer cannot open an account for someone else', !cc.pending(CUST + '@cloud') && /apne number se/.test(r), r);
   r = cc.start(CUST + '@cloud', CUST, t, {});
   check('their own account: no number, no code asked', cc.pending(CUST + '@cloud') && !['phoneFor', 'phoneOtp'].includes(at(CUST + '@cloud')) && cc.pending(CUST + '@cloud').answers.phone === CUST, at(CUST + '@cloud'));
+
+  console.log('\n[7] Trying to break it (5 Dec)');
+  const fresh = async (chat, num) => {
+    cc.start(chat, AGENT, t, {});
+    await cc.answer(chat, msg, num, t);
+    return code();
+  };
+  let k = await fresh('919000088001@b1', '9876500011');
+  now += 5 * 60 * 1000;
+  r = await cc.answer('919000088001@b1', msg, k, t);
+  check('the right code typed 5 minutes later is accepted (the form clock moving broke it)', /verify ho gaya/.test(r.reply), r.reply);
+  for (const [said, how] of [[(c) => `${c.slice(0, 2)} ${c.slice(2)}`, '"48 21"'], [(c) => c.split('').join(' '), '"4 8 2 1"'], [(c) => c.replace(/\d/g, (d) => String.fromCharCode(0x0966 + Number(d))), 'Hindi digits'], [(c) => `Cartrends: aapka account verification code *${c}* hai.`, 'the customer\'s message forwarded'], [(c) => `code ${c} hai, number 98765 00012`, 'code with the number in the same message']]) {
+    const chat = '919000088001@b' + how.length;
+    k = await fresh(chat, '9876500012');
+    now += 61 * 1000;
+    r = await cc.answer(chat, msg, said(k), t);
+    check(`code typed as ${how}: accepted`, /verify ho gaya/.test(r.reply), r.reply);
+  }
+  const B3 = '919000088001@b3';
+  await fresh(B3, '9876500013');
+  const n0 = sent.length;
+  r = await cc.answer(B3, msg, '9876500013', t);
+  check('the same number again within a minute: "wait", no new code', sent.length === n0 && /second ruk/.test(r.reply), r.reply);
+  now += 61 * 1000;
+  await cc.answer(B3, msg, '98765 00013', t);
+  now += 61 * 1000;
+  await cc.answer(B3, msg, 'dobara bhejo', t);
+  now += 61 * 1000;
+  r = await cc.answer(B3, msg, '9876500013', t);
+  check('...and the 3-codes limit holds however the number is retyped', /3 code ja chuke/.test(r.reply) && sent.filter((s) => s.to === '919876500013').length === 3, r.reply);
+  now += 61 * 1000;
+  r = await cc.answer(B3, msg, '9876500013', t);
+  check('...even typed again at the number question', /3 code ja chuke/.test(r.reply) && sent.filter((s) => s.to === '919876500013').length === 3, r.reply);
+  const B4 = '919000088001@b4';
+  await fresh(B4, '9876500014');
+  r = await cc.answer(B4, msg, 'cancel', t);
+  check('"cancel" at the code step closes the form', r && r.quit && !cc.pending(B4), r);
+  check('the customer is told not to reply on that number', /reply na karein/.test(sent[sent.length - 1].text));
+  const staff = require('../src/agent/staff');
+  const B5 = '919000088001@b5';
+  await fresh(B5, '9876500015');
+  const takes = (body) => staff.takes({}, { chatId: B5, from: AGENT, body, mediaType: 'text' });
+  // The staff AI switched on for this check only (no AI call is made: takes() only decides who reads it).
+  const conf = require('../src/config');
+  Object.assign(conf.agent, { staffEnabled: true, enabled: true });
+  conf.gemini.apiKey = 'test-only';
+  check('at the code step, the code goes to the form, not the staff AI', takes('4821') === false && takes('48 21') === false && takes('dobara bhejo') === false && takes('98765 00016') === false);
+  check('...anything else still reaches the staff AI', takes('brake pad swift ka rate?') === true);
+  conf.gemini.apiKey = '';
 
   console.log('\n[6] The code is never written to the logs');
   const codes = sent.map((s) => s.text.match(/\*(\d{4})\*/)[1]);

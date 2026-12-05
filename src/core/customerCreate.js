@@ -1879,13 +1879,16 @@ async function answerCode(form, m, said, t) {
   if (QUIT.test(said) || (said.length <= 90 && QUIT_IN.test(said))) return undefined;
   const backTo = () => {
     delete form.answers.phone;
-    delete form.otp;
+    // form.otp stays: the same number typed again keeps its code (phoneOtp.send counts sends per number).
     form.idx = FIELDS.findIndex((f) => f.key === 'phoneFor');
     open.set(form.chatId, form);
   };
   // A NEW NUMBER at the code step: the agent is correcting it — sent like the first one.
   const num = said.replace(/[\s-]/g, '').match(/(?<!\d)(?:\+?91)?([6-9]\d{9})(?!\d)/);
-  if (num) {
+  // A code next to a number ("4821, number 98765 00001") is the code; the same number again is "send it again".
+  const codeToo = otp.codeIn(said.replace(/\+?\d[\d\s-]{8,}\d/g, ' '));
+  const again = num && form.otp && '91' + num[1] === form.otp.to;
+  if (num && !codeToo && !again) {
     backTo();
     return answer(form.chatId, m, num[1], t);
   }
@@ -1897,14 +1900,14 @@ async function answerCode(form, m, said, t) {
     }
     return re();
   }
-  const c = otp.check(form, said);
+  const c = codeToo ? otp.check(form, codeToo[1]) : null;
   if (c && c.ok) {
     const next = advance(form, t);
     if (next.reply) next.reply = '✅ Customer ka number verify ho gaya.\n\n' + next.reply;
     return next;
   }
   if (c && c.wrong) return { reply: `Ye code galat hai — ${c.left} try baaki. Customer se code dobara poochkar likhiye.`, done: false, form };
-  if ((c && (c.expired || c.locked)) || otp.RESEND.test(said)) {
+  if ((c && (c.expired || c.locked)) || again || otp.RESEND.test(said)) {
     const r = await otp.send(form, form.otp.to);
     if (r.sent) return re(c && c.locked ? 'Code 3 baar galat — naya code bheja hai.' : c && c.expired ? 'Code ka time nikal gaya — naya code bheja hai.' : 'Naya code bheja hai.');
     const to = form.otp.to;

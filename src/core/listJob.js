@@ -579,10 +579,18 @@ function modelsWording(text, parsed, modelItems) {
 }
 
 // Three lines or more, each read as a part: a list, whichever tool the agent reached for.
+// A LIST CARRIES QUANTITIES OR PART NUMBERS (founder, 5 Dec; live, Nirmal: "Ha sir peti me 288 pcs h / Ishka do peti ka
+// so bnega / Yani / 288×2=576 pcs total" — his answer about one part's quantity — was forced into a 4-"part" list, all
+// "kuch close nahi mila"). At least half its lines, and two or more, must say how many or give a part number;
+// sentences go to the assistant as they are.
 function readsAsList(body, least = 3) {
   const text = String(body || '');
   if (text.split(/\n/).filter((l) => l.trim()).length < least) return false;
-  return require('./listParse').parseList(text).items.length >= least;
+  const items = require('./listParse').parseList(text).items;
+  if (items.length < least) return false;
+  const ai = require('./ai');
+  const partish = items.filter((x) => !x.qtyMissing || looksLikeNumber(x.text) || ai.partNumberIn(x.text)).length;
+  return partish >= Math.max(2, Math.ceil(items.length / 2));
 }
 
 // -> { started, lines } | { error }

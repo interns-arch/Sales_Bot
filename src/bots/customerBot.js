@@ -4764,12 +4764,13 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     const issue = mrpIssues.file({ chatId: m.chatId, from: m.from, reporterName: reporterName || m.profileName || null, staff, partNo, text, photo, portalMrp });
     approvalLog.record({ kind: 'mrp', id: issue.id, event: 'reported', by: issue.reporterName || issue.from, part: issue.partNo, portalMrp, detail: issue.text.slice(0, 160) });
     const sure = await this.sendMrpToTeam(issue, photo);
-    const names = mrpIssues.team().map((x) => x.name).join(', ');
+    // Our people by name to our own staff only; a customer hears "our MRP team" (founder: no staff names to customers).
+    const names = staff ? mrpIssues.team().map((x) => x.name).join(', ') : '';
     return reply(
       sure
         ? t(
-            `Thank you — noted as ${issue.id}${partNo ? ' (' + partNo + ')' : ''}. Our team (${names}) will check the MRP and correct it; you will hear here once it is done.`,
-            `Shukriya — ${issue.id}${partNo ? ' (' + partNo + ')' : ''} note kar liya. Hamari team (${names}) MRP check karke theek karegi; ho jaate hi aapko yahin bata dunga.`,
+            `Thank you — noted as ${issue.id}${partNo ? ' (' + partNo + ')' : ''}. ${names ? `Our team (${names})` : 'Our MRP team'} will check the MRP and correct it; you will hear here once it is done.`,
+            `Shukriya — ${issue.id}${partNo ? ' (' + partNo + ')' : ''} note kar liya. ${names ? `Hamari team (${names})` : 'Hamari MRP team'} MRP check karke theek karegi; ho jaate hi aapko yahin bata dunga.`,
           )
         : t(
             `Thank you — noted as ${issue.id}${partNo ? ' (' + partNo + ')' : ''}. Our MRP team is not reachable this moment; it goes to them as soon as they are, and you will hear here once it is checked.`,

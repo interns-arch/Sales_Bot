@@ -49,6 +49,25 @@ const check = (n, ok, extra) => { if (ok) { pass++; console.log('  ok   ' + n); 
     r3 = JSON.parse(await commerce.checkStockAndPrice.invoke({ partNumbers: ['ZZ999'] }, { configurable: { chatId: 'x@cloud' } }));
   } catch (e) { r3 = { crashed: String(e) }; }
   check('portal up: an unknown part is not called a system problem', !r3.portalDown, r3);
+
+  // STOCK CHECKS PAUSED, the portal answering searches (5 Dec, live, Chawala Motors): kept like down, not left vague.
+  const dp = require('../src/integrations/dealerPortal');
+  const G = 'wag-120363405102327543@whapi';
+  Object.assign(dp._brake, { step: 1, fails: 0, until: Date.now() + 5 * 60 * 1000 });
+  availability.resolve = async (items) => items.map((x) => ({ item: x.item, source: 'unknown' }));
+  const r4 = JSON.parse(await commerce.checkStockAndPrice.invoke({ partNumbers: ['71711M76M00'], quantities: [1] }, { configurable: { chatId: G, message: { from: '919810266244', isGroup: true, whapiGroup: '120363405102327543', body: '71711m76m00' } } }));
+  check('checks paused, health up: the part is kept to be answered by itself', r4.portalDown && pq.list().some((x) => x.key === 'partRecheck:' + G), r4);
+  // The portal comes back (down -> up): the pause is lifted at once.
+  pq._health.up = false;
+  pq.checkHealth = require('../src/core/portalQueue').checkHealth;
+  const real = require('../src/core/portalQueue');
+  delete require.cache[require.resolve('../src/core/portalQueue')];
+  const pq2 = require('../src/core/portalQueue');
+  pq2._health.up = false;
+  dp.searchByName = async () => ({ top: [] });
+  const healthy = await pq2.checkHealth().catch((e) => 'threw ' + e);
+  check('portal back: the stock-check pause is lifted', healthy === true && !dp.brakeOn(), { healthy, brake: dp._brake });
+  void real;
   fs.rmSync(process.env.DATA_DIR, { recursive: true, force: true });
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

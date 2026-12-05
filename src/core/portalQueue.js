@@ -97,6 +97,16 @@ async function checkHealth() {
     health.since = Date.now();
     // Back up: everything waiting is due now.
     if (up) for (const item of list()) item.nextAt = Date.now();
+    // ...and the stock checks paused while it was down go again now, not after the rest of their pause (5 Dec, live,
+    // Chawala Motors: the portal was back at 10:35 IST, the pause ran to 10:39, and three part questions in between
+    // got "confirm karke batata hoon" with nothing kept to answer them).
+    if (up) {
+      try {
+        require('../integrations/dealerPortal').liftBrake();
+      } catch (_) {
+        /* only the pause */
+      }
+    }
   }
   return up;
 }

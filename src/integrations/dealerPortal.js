@@ -1779,6 +1779,11 @@ module.exports = {
   },
   _punchIdentity: (order) => punchIdentity(order),
   _brake: brake,
+  // THE PORTAL IS BACK: stock checks go again at once (core/portalQueue, on its down -> up; founder, 5 Dec).
+  liftBrake: () => {
+    if (brake.step >= 0 || brake.fails) brakeAnswer();
+  },
+  brakeOn: () => brakeOn(),
   _analyzeCall: (urlPath, body) => analyzeCall(urlPath, body),
   _setAnalyzeApi: (fn) => { analyzeApi = fn || ((urlPath, body, as) => api('POST', urlPath, body, true, as || 'sales')); },
   _asActor: (fallback, fn) => asActor(fallback, fn),

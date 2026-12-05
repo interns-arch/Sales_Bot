@@ -39,6 +39,9 @@ const STATUS_HELP =
 // Is the Dealer Portal down right now? The queue's own health check (core/portalQueue), read fresh.
 async function portalDownNow() {
   try {
+    // Stock checks paused (the portal failed just now): the parts cannot be checked — as down, so they are kept and
+    // answered by themselves when the checks go again (5 Dec, live, Chawala Motors).
+    if (require('../../integrations/dealerPortal').brakeOn()) return true;
     const pq = require('../../core/portalQueue');
     const h = pq._health;
     if (h && h.checkedAt && Date.now() - h.checkedAt < 60 * 1000) return !h.up;

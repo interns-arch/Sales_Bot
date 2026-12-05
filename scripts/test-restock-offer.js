@@ -93,6 +93,12 @@ const noPortalOrders = async () => [];
   rw.offers.set('sim-' + B, { at: Date.now(), parts: [{ partNo: 'PFULL', name: 'x', asked: 4, qty: 4 }] });
   r = await restockOffer.invoke({ action: 'decline' }, { configurable: { chatId: 'sim-' + B, phone: B, message: { body: 'nahi' } } }).then(JSON.parse);
   check('"nahi": declined, nothing added, question closed', r.declined && calls.length === 2 && !rw.offerFor('sim-' + B), r);
+  // NO DRAFT WENT (founder, 5 Dec; live, Nagender Kundu): the answer says so and passes on what confirm_order said.
+  const NODRAFT = '919811000099';
+  rw.offers.set('sim-' + NODRAFT, { at: Date.now(), parts: [{ partNo: 'PDUE', name: 'x', asked: 1, qty: 1 }] });
+  ordersTools.confirmOrder.invoke = async () => JSON.stringify({ placed: false, paymentDue: true, why: 'balance pending' });
+  r = await restockOffer.invoke({ action: 'accept' }, { configurable: { chatId: 'sim-' + NODRAFT, phone: NODRAFT, message: { chatId: 'sim-' + NODRAFT, from: NODRAFT, body: 'haan' } } }).then(JSON.parse);
+  check('no Draft SO went: said as not sent, confirm_order\'s answer passed on', r.added && r.draftSent === false && r.draft.paymentDue && /NO Draft SO went/.test(r.note), r);
 
   console.log(fails ? fails + ' FAILED' : 'all passed');
   fs.rmSync(SCRATCH, { recursive: true, force: true });

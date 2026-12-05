@@ -36,7 +36,12 @@ const restockOffer = tool(
     if (!added || !added.addedToCart) return JSON.stringify({ added: false, cart: added, note: 'The parts could not be put in the cart: say so in a line and ask them to send the part numbers again.' });
     // The Draft SO with the price, as for every order; their "haan" to it punches.
     const draft = JSON.parse(await confirmOrder.invoke({}, config));
-    return JSON.stringify({ added: true, ...facts(o), draft, note: 'The available pieces are in the cart and the Draft SO has gone to them. Say in one line that the draft is above for them to check, and that their "haan" punches it. It is NOT placed yet.' });
+    // WHAT REALLY HAPPENED, said as it is (founder, 5 Dec; live, Nagender Kundu group: his "Yes" put the 2 parts in the
+    // cart, no Draft SO went, yet the note said it had — the model showed the parts again and asked once more).
+    const sent = Boolean(draft && draft.draftSent);
+    require('../../store').log('restock', `${ctx.chatId}: yes to back in stock — ${items.map((i) => i.partNumber + ' x' + i.qty).join(', ')} in the cart; ${sent ? 'Draft SO sent' : 'no Draft SO: ' + JSON.stringify(draft).slice(0, 200)}`);
+    if (!sent) return JSON.stringify({ added: true, draftSent: false, ...facts(o), draft, note: 'The available pieces are in the cart, but NO Draft SO went: do exactly what "draft" says (its formSays / why / note), nothing else. Never show the parts again and never ask "order punch kar dun?" yourself. It is NOT placed.' });
+    return JSON.stringify({ added: true, draftSent: true, ...facts(o), draft, note: 'The available pieces are in the cart and the Draft SO (with the rate and total) has gone to them. Say in one line that the Draft SO is above for them to check, and that their "haan" punches it. Do not list the parts again. It is NOT placed yet.' });
   },
   {
     name: 'restock_offer',

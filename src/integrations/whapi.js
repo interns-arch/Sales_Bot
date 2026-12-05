@@ -209,6 +209,28 @@ async function postToGroup(text, { group, mentions } = {}) {
     return null;
   }
 }
+// DELETE FOR EVERYONE (founder, 5 Dec: "in superadmin dashboard … delete msg for everyone"). A message on the Whapi line —
+// one we sent, or anyone's in a group where our number is admin. WhatsApp allows it only for about two days after sending;
+// past that Whapi refuses and the reason comes back. -> { ok } | { ok: false, status, why }
+async function deleteMessage(id) {
+  const s = settings();
+  const msgId = String(id || '').trim();
+  if (!s.token) return { ok: false, why: 'the group line is not set up' };
+  if (!msgId || /^wag-d+$/.test(msgId)) return { ok: false, why: 'this message has no WhatsApp id' };
+  try {
+    const res = await fetch(`${s.url}/messages/${encodeURIComponent(msgId)}`, { method: 'DELETE', headers: { Authorization: 'Bearer ' + s.token }, signal: AbortSignal.timeout(20000) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.success === false) {
+      const why = (data.error && (data.error.message || data.error.details)) || data.message || 'HTTP ' + res.status;
+      store.log('whapi', `delete ${msgId} refused (HTTP ${res.status}): ${JSON.stringify(data).slice(0, 200)}`);
+      return { ok: false, status: res.status, why: String(why).slice(0, 160) };
+    }
+    store.log('whapi', `message ${msgId} deleted for everyone`);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, why: String((e && e.message) || e).slice(0, 160) };
+  }
+}
 const reply = (group, text) => (text && String(text).trim() ? postToGroup(text, { group }) : Promise.resolve(null));
 
 // A photo or file in the group: the link Whapi gives (auto-download on), else
@@ -550,4 +572,4 @@ const alreadyPosted = (group, body) => {
   return b.length >= SAME_MIN_CHARS && Boolean(sameRecent(String(group || '').replace(/\D/g, ''), b));
 };
 
-module.exports = { _docKeys: docKeys, _teamPosted: teamPosted, _notePosted: notePosted, alreadyPosted, messageMedia, personName, namesInText, quotedFor, onRefused, enabled, answers, listed, keyOk, groupOf, postToGroup, reply, fetchMedia, messagesOf, othersOf, start, ensureBaseline, createGroup, inviteLink, sendDirect, sendFile, sendButtons, groupName, replyTo, _settings: settings };
+module.exports = { deleteMessage, _docKeys: docKeys, _teamPosted: teamPosted, _notePosted: notePosted, alreadyPosted, messageMedia, personName, namesInText, quotedFor, onRefused, enabled, answers, listed, keyOk, groupOf, postToGroup, reply, fetchMedia, messagesOf, othersOf, start, ensureBaseline, createGroup, inviteLink, sendDirect, sendFile, sendButtons, groupName, replyTo, _settings: settings };

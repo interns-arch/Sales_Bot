@@ -1231,10 +1231,36 @@ function start(bots) {
         const groupId = e.id || e.wamid || e.ref;
         const mediaUrl = e.media && onDisk.has(e.media) ? '/api/media/' + encodeURIComponent(e.media) : hasFile && groupChat && groupId ? '/api/chat-media/' + encodeURIComponent(groupId) : null;
         const text = e.group || groupChat ? await whapiNames().namesInText(e.text) : e.text;
-        return { ...e, text, mediaUrl };
+        const del = groupChat && msgIdOf(e) ? deletedMsgs.get(e.chatId + '|' + msgIdOf(e)) : null;
+        return { ...e, text, mediaUrl, msgId: groupChat && msgIdOf(e) && !/^wag-d+$/.test(msgIdOf(e)) ? msgIdOf(e) : null, ...(del ? { deletedBy: del.by, deletedAt: del.at } : {}) };
       }),
     );
   };
+  // DELETE FOR EVERYONE, SUPER ADMIN ONLY (founder, 5 Dec). Only on the Whapi line (groups): Meta's WhatsApp Cloud API,
+  // which carries the one-to-one chats, has no way to delete a message once sent. Kept: who, when, and the words.
+  const deletedMsgs = require('../core/chatState').slot('console.deletedMsgs', { maxAgeMs: 400 * 24 * 60 * 60 * 1000 });
+  const msgIdOf = (e) => String((e && (e.id || e.wamid)) || '');
+  const canDelete = (chatId) => /@whapi$/.test(String(chatId || ''));
+  app.post('/api/chats/:id/delete-message', requireSuper, express.json({ limit: '4kb' }), async (req, res) => {
+    const chatId = req.params.id;
+    const by = String((req.body && req.body.by) || '').trim().slice(0, 40);
+    const msgId = String((req.body && req.body.msgId) || '').trim();
+    if (!by) return res.status(400).json({ ok: false, error: 'your name is needed — it goes in the audit' });
+    if (!msgId) return res.status(400).json({ ok: false, error: 'which message?' });
+    if (!canDelete(chatId)) return res.status(400).json({ ok: false, error: 'WhatsApp does not let the business number delete a message in a one-to-one chat once it is sent — only group messages can be deleted' });
+    const all = await chatLog.historyMessages(chatId, { limit: 5000 }).catch(() => chatLog.messages(chatId, { limit: 400 }));
+    const m = all.find((e) => msgIdOf(e) === msgId);
+    if (!m) return res.status(404).json({ ok: false, error: 'that message is not in this chat' });
+    if (deletedMsgs.get(chatId + '|' + msgId)) return res.json({ ok: true, already: true });
+    const r = await require('../integrations/whapi').deleteMessage(msgId);
+    if (!r.ok) return res.status(502).json({ ok: false, error: 'WhatsApp did not delete it: ' + r.why + (r.status === 400 || r.status === 403 ? ' (only for about 2 days after sending, and another person’s message only where our number is a group admin)' : '') });
+    deletedMsgs.set(chatId + '|' + msgId, { by, at: new Date().toISOString() });
+    const words = String(m.text || '').replace(/s+/g, ' ').slice(0, 80);
+    chatLog.note('customer', chatId, m.phone, `🗑 ${by} deleted a message for everyone${words ? ': "' + words + '"' : ''}`);
+    store.log('console', `${by} deleted message ${msgId} in ${chatId} for everyone`);
+    res.json({ ok: true });
+  });
+
   // A group's photo, voice note or file, from the group service. Only what a browser can show
   // safely opens in the page; anything else downloads.
   app.get('/api/chat-media/:id', async (req, res) => {

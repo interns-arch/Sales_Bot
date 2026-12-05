@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   MessagesSquare, Bot, FlaskConical, Megaphone, ScrollText, Package, Search, ArrowDown, Radio, Pause, ArrowLeft,
-  FileText, Image as ImageIcon, Mic, Send, Loader2, Users, X, Sparkles, Hand, UserRound, MessageSquarePlus, BookOpen, ExternalLink, Gauge, RefreshCw,
+  FileText, Image as ImageIcon, Mic, Send, Loader2, Users, X, Sparkles, Hand, UserRound, MessageSquarePlus, BookOpen, ExternalLink, Gauge, RefreshCw, Trash2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -544,7 +544,7 @@ function Thread({ id, chat, live, onBack }) {
                 const sep = d && d !== dayOf(msgs[i - 1] && msgs[i - 1].at);
                 return [
                   sep ? <DaySep key={'d' + d + i} at={m.at} /> : null,
-                  <Bubble key={msgKey(m, i)} m={m} tail={!!sep || !msgs[i - 1] || msgs[i - 1].dir !== m.dir || msgs[i - 1].dir === 'note'} />,
+                  <Bubble key={msgKey(m, i)} m={m} onDelete={superAdmin && group ? () => deleteForEveryone(id, m, load) : null} tail={!!sep || !msgs[i - 1] || msgs[i - 1].dir !== m.dir || msgs[i - 1].dir === 'note'} />,
                 ];
               })}
             </AnimatePresence>
@@ -837,7 +837,25 @@ function Habits({ phone }) {
   );
 }
 
-function Bubble({ m, tail = true }) {
+// DELETE FOR EVERYONE, SUPER ADMIN, GROUPS (founder, 5 Dec). Asked once, with the words; WhatsApp's answer is shown.
+async function deleteForEveryone(chatId, m, reload) {
+  const words = String(m.text || '').replace(/s+/g, ' ').slice(0, 120);
+  if (!window.confirm(`Delete this message for everyone in the group?
+
+${words || '(photo / file)'}
+
+WhatsApp allows it only for about 2 days after sending.`)) return;
+  const by = askAdminName();
+  if (!by) return;
+  try {
+    await post('/api/chats/' + encodeURIComponent(chatId) + '/delete-message', { msgId: m.msgId, by });
+    reload && reload();
+  } catch (e) {
+    window.alert(String((e && e.message) || e));
+  }
+}
+
+function Bubble({ m, tail = true, onDelete = null }) {
   if (m.dir === 'note')
     return (
       <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="my-3 text-center">
@@ -857,7 +875,7 @@ function Bubble({ m, tail = true }) {
     >
       <div
         className={cn(
-          'relative max-w-[85%] rounded-lg px-2.5 pb-1.5 pt-1.5 text-[14px] leading-[1.4] text-foreground shadow-[0_1px_0.5px_rgb(11_20_26/0.13)] sm:max-w-[65%]',
+          'group/bubble relative max-w-[85%] rounded-lg px-2.5 pb-1.5 pt-1.5 text-[14px] leading-[1.4] text-foreground shadow-[0_1px_0.5px_rgb(11_20_26/0.13)] sm:max-w-[65%]',
           out ? cn('bg-bubble-out', tail && 'rounded-tr-none', m.sender === 'admin' && 'ring-1 ring-wait/60') : cn('bg-bubble-in', tail && 'rounded-tl-none'),
         )}
       >
@@ -878,12 +896,18 @@ function Bubble({ m, tail = true }) {
         ) : ['photo', 'voice', 'file'].includes(m.kind) ? (
           <div className="mb-1 rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">File not saved — it came before all files were kept</div>
         ) : null}
-        {m.text ? <span className="whitespace-pre-wrap break-words">{m.text}</span> : null}
+        {m.deletedBy ? <div className="mb-0.5 text-[11.5px] italic text-muted-foreground">🚫 Deleted for everyone · {m.deletedBy}</div> : null}
+        {m.text ? <span className={cn('whitespace-pre-wrap break-words', m.deletedBy && 'text-muted-foreground line-through')}>{m.text}</span> : null}
         {/* the time sits inside the last line, as on WhatsApp */}
         <span className="float-right ml-3 mt-1.5 flex translate-y-0.5 items-center gap-1 text-[10.5px] leading-none text-muted-foreground">
           {m.kind === 'photo' ? <ImageIcon className="h-3 w-3" /> : m.kind === 'voice' ? <Mic className="h-3 w-3" /> : null}
           <span className={cn(out && m.sender === 'admin' && 'font-medium text-wait')}>{out ? (m.sender === 'admin' ? 'Admin' + (m.admin ? ' · ' + m.admin : '') : 'Bot') : m.group ? '' : 'They'}</span>
           <span className="num" title={when(m.at)}>{clock(m.at)}</span>
+          {onDelete && m.msgId && !m.deletedBy ? (
+            <button type="button" onClick={onDelete} title="Delete for everyone (Super Admin)" aria-label="Delete for everyone" className="ml-0.5 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:bg-black/10 hover:text-bad group-hover/bubble:opacity-100 focus:opacity-100 cursor-pointer">
+              <Trash2 className="h-3 w-3" />
+            </button>
+          ) : null}
         </span>
       </div>
     </motion.div>

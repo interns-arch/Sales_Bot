@@ -569,6 +569,16 @@ async function apiCall(method, urlPath, body, retry = true, as = 'sales', timeou
 
 // The same door for a PDF: bytes, not JSON. Anything that is not a PDF (an
 // error page, a JSON "detail") is an error, never a file sent to someone.
+// AN ODOO PRINT WITHOUT ITS LAYOUT: Odoo's styled print sets its text in Lato (with the logo and the company header);
+// when its styling does not load it falls back to the plain NimbusSans / Helvetica, with no header (5 Dec). Only a
+// PDF that names fonts and none of them Lato is called plain; anything unsure is taken as fine.
+function unstyledPdf(buffer) {
+  const s = Buffer.isBuffer(buffer) ? buffer.toString('latin1') : '';
+  if (!/\/BaseFont/.test(s)) return false;
+  return !/\/BaseFont\s*\/(?:[A-Z]{6}\+)?Lato/.test(s) && /\/BaseFont\s*\/(?:[A-Z]{6}\+)?(?:NimbusSans|Helvetica|Arial)/.test(s);
+}
+let SO_RESTYLE_WAITS_MS = [20 * 1000, 60 * 1000];
+
 async function apiPdf(urlPath, retry = true, as = 'sales') {
   const s = sessionFor(as);
   // Safety-net expiry check (same as api()).
@@ -1803,6 +1813,8 @@ module.exports = {
   // one who finds out it takes 84 seconds.
   forgetStaffLogin,
   _punchIdentity: punchIdentity,
+  _unstyledPdf: unstyledPdf,
+  _setSoRestyleWaits: (ms) => { SO_RESTYLE_WAITS_MS = ms; },
   _setUsers: (rows) => { portalUsers = { at: Date.now(), rows, loading: null }; },
   _homeAllocations: homeAllocations,
   _toHomeBranch: toHomeBranch,
@@ -2639,7 +2651,16 @@ module.exports = {
       name = ((o && o.data) || o || {}).odoo_so_name || null;
     }
     if (!name) return null;
-    const buffer = await apiPdf('/odoo/documents/so/pdf?odoo_ref=' + encodeURIComponent(name));
+    let buffer = await apiPdf('/odoo/documents/so/pdf?odoo_ref=' + encodeURIComponent(name));
+    // PRINTED WITHOUT ITS LAYOUT (founder, 5 Dec; live, 09:23–10:51: Odoo printed SO 238998, 239000, 239001 with no
+    // logo, no company header and plain fonts): fetched again, after a pause, before anyone gets it. Still plain after
+    // that: sent as it is — the order is right, only its look is not.
+    for (let i = 0; i < SO_RESTYLE_WAITS_MS.length && unstyledPdf(buffer); i++) {
+      store.log('portal', `SO PDF ${name} came back without its layout — fetched again in ${Math.round(SO_RESTYLE_WAITS_MS[i] / 1000)} s`);
+      await new Promise((r) => setTimeout(r, SO_RESTYLE_WAITS_MS[i]));
+      buffer = await apiPdf('/odoo/documents/so/pdf?odoo_ref=' + encodeURIComponent(name)).catch(() => buffer);
+    }
+    if (unstyledPdf(buffer)) store.log('portal', `SO PDF ${name} still without its layout after ${SO_RESTYLE_WAITS_MS.length + 1} tries — sent as it is`);
     // The endpoint reads a bare number as an Odoo ID, not a name: asking
     // it for "632" (a PORTAL order id) came back with another customer's
     // SO 234866 on 12 Sep. A document that does not carry the number we

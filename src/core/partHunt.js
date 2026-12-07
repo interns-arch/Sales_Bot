@@ -178,6 +178,19 @@ async function numberSources(phrase) {
   for (const n of near) if (n.lookalike && !alike.some((a) => normNo(a.partNo) === normNo(n.partNo))) alike.push({ partNo: n.partNo, name: n.name, how: n.how });
   if (alike.length === 1) return { confidence: 'high', candidates: alike };
   if (alike.length > 1) return { confidence: 'medium', candidates: alike.slice(0, OPTIONS_MAX) };
+  // A SHORT NUMBER WITH A LOOK-ALIKE READ WRONG (founder, 7 Dec; live, NOIDA BODY PARTS: a photo list read "71712MS5T",
+  // "71721MS5T", "71711MS5R" — the S is a 5 and the last two characters were not written; all three were "not found").
+  // Each look-alike reading is a stem: the catalogue numbers starting with it are for them to choose, never auto-picked.
+  if (partsIndex.enabled() && want.length >= 8 && /[ODQILSBZG]/.test(want.slice(5))) {
+    const pre = [];
+    for (const r of lookalike.readings(want).slice(1)) {
+      const hits = (await partsIndex.family(r).catch(() => null)) || [];
+      for (const h of hits) {
+        if (h.partNo && normNo(h.partNo).startsWith(r) && !pre.some((p) => normNo(p.partNo) === normNo(h.partNo))) pre.push({ partNo: h.partNo, name: h.name || null, how: `the number starting ${r} (${lookalike.swaps(want, r)} read differently)` });
+      }
+    }
+    if (pre.length && pre.length <= OPTIONS_MAX) return { confidence: 'medium', candidates: pre };
+  }
   const close = rows
     .filter((r) => r.partNo && Math.abs(normNo(r.partNo).length - want.length) <= 2 && distance(normNo(r.partNo), want) <= closeEdits(want))
     .map((r) => ({ partNo: r.partNo, name: r.name || null, how: 'a close part number on the portal' }));

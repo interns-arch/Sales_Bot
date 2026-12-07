@@ -43,15 +43,104 @@ function isMonthEnd(now = new Date()) {
   return ymOf(now.getTime()) !== ymOf(now.getTime() + 24 * 60 * 60 * 1000);
 }
 
+// THE PORTAL'S ORDERS, GENTLY (founder, 7 Dec: "for part trend if bot need to call dealer portal only then call per
+// hour"; heavy work after 12 am). The full read (the last MONTHLY_TREND_ORDERS orders, slow) runs at night
+// (nightRead, MONTHLY_TREND_NIGHT, 00:30 IST), never in the day. In the day, only when the
+// trend is wanted and at most once an hour, a light read of the newest MONTHLY_TREND_RECENT orders, merged in by order
+// id. Kept in DATA_DIR/trend-orders.json, so a restart reads nothing. Tests pass their own portal and skip all this.
+const HOUR = 60 * 60 * 1000;
+const KEEP_MS = 130 * 24 * HOUR; // the page and the PDF look back three months at most
+const kept = { rows: null, fullAt: 0, lightAt: 0, triedAt: 0, error: null, loaded: false, busy: null };
+const keptFile = () => require('path').join(config.dataDir, 'trend-orders.json');
+const slimLine = (l) => {
+  const o = {};
+  for (const k of ['part_no', 'partNo', 'item_code', 'part_name', 'description', 'name', 'final_quantity', 'quantity', 'qty']) if (l && l[k] != null) o[k] = l[k];
+  return o;
+};
+const slimOrder = (r) => {
+  const o = {};
+  for (const k of ['order_id', 'parent_order_id', 'is_internal_transfer', 'is_inter_branch', 'status', 'order_date', 'customer_name', 'buyer_name', 'company_name']) if (r && r[k] != null) o[k] = r[k];
+  o.lines = ((r && r.lines) || []).map(slimLine);
+  return o;
+};
+function keptLoad() {
+  if (kept.loaded) return;
+  kept.loaded = true;
+  try {
+    const d = JSON.parse(require('fs').readFileSync(keptFile(), 'utf8'));
+    if (Array.isArray(d.rows)) Object.assign(kept, { rows: d.rows, fullAt: d.fullAt || 0, lightAt: d.lightAt || 0, triedAt: d.triedAt || 0 });
+  } catch (_) {
+    /* nothing kept yet */
+  }
+}
+function keptSave() {
+  try {
+    const f = keptFile();
+    require('fs').writeFileSync(f + '.tmp', JSON.stringify({ fullAt: kept.fullAt, lightAt: kept.lightAt, triedAt: kept.triedAt, rows: kept.rows }));
+    require('fs').renameSync(f + '.tmp', f);
+  } catch (e) {
+    store.log('report', 'part trend: orders not kept on disk: ' + String((e && e.message) || e).slice(0, 80));
+  }
+}
+function keptMerge(list, now) {
+  const by = new Map();
+  for (const r of kept.rows || []) by.set(String(r.order_id), r);
+  for (const r of list || []) if (r && r.order_id != null) by.set(String(r.order_id), slimOrder(r));
+  kept.rows = [...by.values()].filter((r) => !r.order_date || now - Date.parse(r.order_date) <= KEEP_MS);
+}
+// One read of the portal: 'full' or 'light'. Never two at once; a failure still counts for the hour.
+async function keptRead(kind, now) {
+  if (kept.busy) return kept.busy;
+  kept.busy = (async () => {
+    const portal = require('../integrations/dealerPortal');
+    kept.triedAt = now;
+    try {
+      const n = kind === 'full' ? Number(process.env.MONTHLY_TREND_ORDERS || 6000) : Number(process.env.MONTHLY_TREND_RECENT || 500);
+      const list = await portal.ordersList(n);
+      if (kind === 'full') kept.rows = null;
+      keptMerge(list, now);
+      if (kind === 'full') kept.fullAt = now;
+      kept.lightAt = now;
+      kept.error = null;
+    } catch (e) {
+      kept.error = String((e && e.message) || e).slice(0, 100);
+    }
+    keptSave();
+  })().finally(() => {
+    kept.busy = null;
+  });
+  return kept.busy;
+}
+async function keptOrders(now = Date.now()) {
+  keptLoad();
+  if (kept.busy) await kept.busy;
+  if (now - kept.triedAt >= HOUR) await keptRead('light', now);
+  return { rows: kept.rows, error: kept.error };
+}
+// The night's full read (scheduler, after 12 am).
+async function nightRead(now = Date.now()) {
+  keptLoad();
+  await keptRead('full', now);
+  store.log('report', `part trend: night read of portal orders — ${kept.error ? 'failed: ' + kept.error : (kept.rows || []).length + ' kept'}`);
+  return { rows: (kept.rows || []).length, error: kept.error };
+}
+const _kept = () => kept;
+
 // Every Dealer Portal order in these months: [{ ym, at, customer, lines: [{ partNo, name, qty }] }]. Cancelled orders and
 // stock transfers are left out; an order split in parts is counted once (its own lines, else its parts').
-async function portalOrders(months, portal = require('../integrations/dealerPortal')) {
-  if (!portal.ordersList) return { orders: [], error: 'not available' };
+async function portalOrders(months, portal = null, at = Date.now()) {
   let list;
-  try {
-    list = await portal.ordersList(Number(process.env.MONTHLY_TREND_ORDERS || 6000));
-  } catch (e) {
-    return { orders: [], error: String((e && e.message) || e).slice(0, 100) };
+  if (portal) {
+    if (!portal.ordersList) return { orders: [], error: 'not available' };
+    try {
+      list = await portal.ordersList(Number(process.env.MONTHLY_TREND_ORDERS || 6000));
+    } catch (e) {
+      return { orders: [], error: String((e && e.message) || e).slice(0, 100) };
+    }
+  } else {
+    const c = await keptOrders(at);
+    if (!c.rows) return { orders: [], error: c.error || 'not read yet' };
+    list = c.rows;
   }
   const kids = new Map();
   for (const r of list || []) if (r && r.parent_order_id != null) kids.set(String(r.parent_order_id), [...(kids.get(String(r.parent_order_id)) || []), r]);
@@ -129,7 +218,7 @@ async function build(now = new Date(), { portal, from = null } = {}) {
     }
   }
   // Orders punched.
-  const po = await portalOrders(months, portal);
+  const po = await portalOrders(months, portal, now.getTime ? now.getTime() : Date.now());
   let orders = 0;
   for (const o of po.orders) {
     if (inStats(o.ym)) orders++;
@@ -256,4 +345,4 @@ async function send(bot, now = new Date()) {
   return { parts: r.parts.length, sent };
 }
 
-module.exports = { build, pdf, caption, send, isMonthEnd, monthsTo, monthsFrom, _portalOrders: portalOrders };
+module.exports = { build, pdf, caption, send, isMonthEnd, monthsTo, monthsFrom, nightRead, _portalOrders: portalOrders, _keptOrders: keptOrders, _kept };

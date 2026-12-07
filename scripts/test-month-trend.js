@@ -77,6 +77,35 @@ const check = (name, ok, got) => { console.log((ok ? '  PASS ' : '  FAIL ') + na
   const src = fs.readFileSync(path.join(__dirname, '../src/core/scheduler.js'), 'utf8');
   check('the scheduler runs it', /monthlyTrend: \(\) => require\('\.\/monthTrend'\)\.send/.test(src));
 
+  // The portal, gently (founder, 7 Dec): full read at night only, at most one light read an hour, kept on disk.
+  const calls = [];
+  const order = (id, date, part, qty) => ({ order_id: id, order_date: date, customer_name: 'TEST CUSTOMER', status: 'confirmed', lines: [{ part_no: part, quantity: qty }] });
+  let portalList = [order(1, '2026-12-01T10:00:00', 'CCC333', 2), order(2, '2026-12-02T10:00:00', 'CCC333', 3)];
+  const portalPath = require.resolve('../src/integrations/dealerPortal');
+  require.cache[portalPath] = { id: portalPath, filename: portalPath, loaded: true, exports: { ordersList: async (n) => { calls.push(n); return portalList.slice(0, n); } } };
+  const T = Date.parse('2026-12-07T12:00:00Z');
+  let k = await mt._keptOrders(T);
+  check('nothing kept, daytime → still only a light read (full one is at night)', calls.length === 1 && calls[0] === 500 && k.rows.length === 2, calls);
+  await mt._keptOrders(T + 10 * 60 * 1000);
+  await mt._keptOrders(T + 59 * 60 * 1000);
+  check('inside the hour → no portal call', calls.length === 1, calls);
+  portalList = [order(3, '2026-12-07T11:00:00', 'CCC333', 5), ...portalList];
+  k = await mt._keptOrders(T + 61 * 60 * 1000);
+  check('after an hour → one light read, merged by order id', calls.length === 2 && calls[1] === 500 && k.rows.length === 3, calls);
+  check('kept on disk', fs.existsSync(path.join(tmp, 'trend-orders.json')) && JSON.parse(fs.readFileSync(path.join(tmp, 'trend-orders.json'), 'utf8')).rows.length === 3);
+  const bt = await mt.build(new Date(T + 62 * 60 * 1000), { from: '2026-12' });
+  const cc = bt.parts.find((p) => p.part === 'CCC333');
+  check('the page reads the kept orders, no call', calls.length === 2 && cc && cc.ordered['2026-12'] === 10, cc);
+  await mt.nightRead(T + 13 * 60 * 60 * 1000);
+  check('night read is the full one', calls.length === 3 && calls[2] === 6000, calls);
+  const busy = { n: 0 };
+  require.cache[portalPath].exports.ordersList = async () => { busy.n++; throw new Error('portal down'); };
+  await mt._keptOrders(T + 15 * 60 * 60 * 1000);
+  await mt._keptOrders(T + 15 * 60 * 60 * 1000 + 60 * 1000);
+  const after = await mt._keptOrders(T + 15 * 60 * 60 * 1000 + 30 * 60 * 1000);
+  check('a failed read still waits the hour, old orders still used', busy.n === 1 && after.rows.length === 3, busy);
+  check('the scheduler runs the night read after 12 am', /'00:30', \(\) => require\('\.\/monthTrend'\)\.nightRead\(\)/.test(src));
+
   console.log(fails ? fails + ' FAILED' : 'all passed');
   fs.rmSync(tmp, { recursive: true, force: true });
   process.exit(fails ? 1 : 0);

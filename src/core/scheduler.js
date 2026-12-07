@@ -32,6 +32,8 @@ function start({ bots, admin }) {
   // nightly, and once a few minutes after a start.
   schedule('03:15', () => require('./orderArchive').run(), 'order archive');
   setTimeout(() => run(() => require('./orderArchive').run(), 'order archive (after start)'), 5 * 60 * 1000).unref();
+  // Part trend: the portal's order list is read in full only at night (core/monthTrend; founder, 7 Dec).
+  schedule(/^\d{1,2}:\d{2}$/.test(process.env.MONTHLY_TREND_NIGHT || '') ? process.env.MONTHLY_TREND_NIGHT : '00:30', () => require('./monthTrend').nightRead(), 'part trend night read');
   // Inventory Intelligence daily chain (core/inventoryIntelligence/orchestrator):
   // only with INVENTORY_INTELLIGENCE_ENABLED on. After the 10:30 stock mail. Advice only.
   if (require('./inventoryIntelligence/config').enabled()) {

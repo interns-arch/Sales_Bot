@@ -111,3 +111,19 @@ Supplier names are not part of the position.
 For 2 and 3, a policy `order_to_dispatch_days` (same scopes) is **added** to the mean and the result covers order → receipt; without it the result covers transit only and says so.
 
 **Policies** (`inv_policies`): the highest version of a (scope, key) is in force; scopes `part:<KEY>`, `supplier:<NAME>`, `brand:<BRAND>`, `class:<A|AX…>` (AX falls back to A), `global`; most specific wins. There are no built-in numbers.
+
+## M12 — Safety stock (`src/core/inventoryIntelligence/safetyStock.js`, `npm run test:inv-safetystock`)
+
+**Protection interval** P = L + R, in weeks. L = lead time mean from M11 (days ÷ 7). R = policy `review_days` ÷ 7; none entered → R = 0 (continuous review), warning.
+
+**Service level** = policy `service_level` (part → supplier → brand → class `AX`/`A` → global), a fraction strictly between 0.5 and 1. None entered or out of range → **no safety stock**, warning. z = inverse normal of the service level (Acklam; 0.95 → 1.6449, 0.98 → 2.0537).
+
+**X / Y parts (and Z parts with < 8 weeks) — normal formula**:
+SS = z × √(P·σd² + d²·σL²)
+- d = forecast per week (M9); σd = the forecast's one-step RMSE (M9). No RMSE → sample sd of the weekly series, warning; < 2 weeks → no SS.
+- σL = lead-time sd (M11) in weeks; unknown → 0, warning (only demand variation counted).
+- Example: z 1.6449, d 10, σd 4, L 2 wk, σL 1 wk → 1.6449 × √(2·16 + 100·1) = **18.90**.
+
+**Z parts with ≥ 8 weeks — bootstrap**: 2,000 draws; each draws a protection time (N(P, σL), floored at 0, when σL is known, else P), then adds that many past weeks picked at random with replacement (a part-week counts its fraction). SS = the service-level quantile of the totals (nearest rank) − d × P, floored at 0. Seed fixed per part (FNV-1a of the part key ⊕ 20261207): the same input always gives the same SS.
+
+**No SS** when: no service level, lead time unknown, or no measure of spread. **SS = 0** when there is no demand at all (`no_demand`). SS is never negative. Every result carries its inputs (z, P, L, σL, d, σd and its basis) and its warnings.

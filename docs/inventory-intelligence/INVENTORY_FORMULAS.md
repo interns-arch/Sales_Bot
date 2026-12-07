@@ -141,3 +141,16 @@ SS = z × √(P·σd² + d²·σL²)
 **Order-by date** = stockout date − lead time (days, rounded up). Past → `late`: an order placed today arrives after the stockout, said so. Lead time unknown → no order-by date. A lead time covering transit only (M11, no `order_to_dispatch_days` policy) is said to make this date possibly too late.
 
 Nothing is stored here; M19 turns these into recommendations.
+
+## M14 — Target stock (`src/core/inventoryIntelligence/targetStock.js`, `npm run test:inv-target`)
+
+**Order-up-to level**: S = ROP + d × cover, where cover = policy `order_cover_weeks` (weeks of demand one order carries beyond the reorder point). No cover entered → cover 0, S = ROP (the order only brings stock back to the reorder point; with a review period that is the usual periodic order-up-to), said so.
+- `min_stock` policy (pcs always kept) raises S to at least that.
+- `max_cover_weeks` policy caps S at d × that many weeks, never below the ROP; ignored when d = 0.
+- Policies use the usual scope order (part → supplier → brand → class → global); a value that is not a number ≥ 0 is ignored, said so.
+- Example: ROP 19, d 7, cover 2 → S = 19 + 14 = **33**.
+
+**Raw quantity** (before MOQ / pack / budget, M15): qty_if_now = ⌈S − position⌉, never below 0. `raw_qty` = that when M13 says reorder, otherwise 0. `over_target` = position − S (> 0: stock above target, for M16).
+- Example: position 15, S 33 → order **18**.
+
+No ROP → no target. Stock unknown → target only, no quantity. No economic order quantity: holding and ordering costs are not approved (Plan §9 q4).

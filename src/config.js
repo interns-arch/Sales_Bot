@@ -407,6 +407,8 @@ const config = {
   dayReportTime: (process.env.DAY_REPORT_TIME || '21:00').trim(),
   dayReportTo: nameMap(process.env.DAY_REPORT_TO || '919999492550:Prateek Sir,919773900582:Arun Sir'),
   weeklyDemandTime: (process.env.WEEKLY_DEMAND_TIME || '09:00').trim(),
+  // The month's part trend (core/monthTrend), on the last day of the month.
+  monthlyTrendTime: (process.env.MONTHLY_TREND_TIME || '20:00').trim(),
   outstandingReportTo: nameMap(process.env.OUTSTANDING_REPORT_TO || '919999492550:Prateek Sir,919773900582:Arun Sir'),
   // Payment reminders, two days before the collection date (core/collectionReminders).
   // REMINDER_TIME=off turns them off.

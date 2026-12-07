@@ -234,7 +234,11 @@ function recordPlaced(order) {
     /* a record, never a gate */
   }
   // Inventory Intelligence demand event (off unless INVENTORY_DEMAND_CAPTURE_ENABLED; never throws).
-  require('./inventoryIntelligence/events').onOrderConfirmed(order);
+  try {
+    require('./inventoryIntelligence/events').onOrderConfirmed(order);
+  } catch (_) {
+    /* a record, never a gate */
+  }
 }
 
 function cancel(order) {
@@ -242,7 +246,11 @@ function cancel(order) {
   order.cancelledAt = new Date().toISOString(); // "recall ORD-…" brings it back the same day (customerBot.cancelledToday)
   if (order.chatId) require('./offeredParts').forget(order.chatId);
   store.save();
-  require('./inventoryIntelligence/events').onOrderCancelled(order);
+  try {
+    require('./inventoryIntelligence/events').onOrderCancelled(order);
+  } catch (_) {
+    /* a record, never a gate */
+  }
 }
 
 // One line per item, the way a counter salesman answers: part, qty, what the

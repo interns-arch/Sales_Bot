@@ -65,6 +65,12 @@ function record({ item, partNo, qty, customer, chatId, outcome, available, forCu
   } catch (_) {
     /* a record, never a gate */
   }
+  // Inventory Intelligence demand event (off unless INVENTORY_DEMAND_CAPTURE_ENABLED; never throws).
+  try {
+    require('./inventoryIntelligence/events').onEnquiry(row);
+  } catch (_) {
+    /* a record, never a gate */
+  }
   return row;
 }
 

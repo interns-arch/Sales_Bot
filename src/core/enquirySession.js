@@ -293,7 +293,11 @@ function close(chatId, buyerId, state, now = Date.now()) {
   slot.set(key, { ...s, askOpen: false, lastAt: s.lastAt });
   const answered = done.filter((l) => l.status !== 'notfound');
   // Inventory Intelligence demand event (off unless INVENTORY_DEMAND_CAPTURE_ENABLED; never throws).
-  require('./inventoryIntelligence/events').onAnswered({ chatId, buyerId, state, lines: answered, at: now, phone: s.customer && s.customer.phone });
+  try {
+    require('./inventoryIntelligence/events').onAnswered({ chatId, buyerId, state, lines: answered, at: now, phone: s.customer && s.customer.phone });
+  } catch (_) {
+    /* a record, never a gate */
+  }
   return answered;
 }
 

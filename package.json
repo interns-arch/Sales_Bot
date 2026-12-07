@@ -58,6 +58,7 @@
     "test:inv-orchestrator": "node scripts/test-inventory-orchestrator.js",
     "test:inv-api": "node scripts/test-inventory-api.js",
     "test:inv-reports": "node scripts/test-inventory-reports.js",
+    "test:inv-tools": "node scripts/test-inventory-tools.js",
     "test:placed-by": "node scripts/test-placed-by.js",
     "test:payment-confirm": "node scripts/test-payment-confirm.js",
     "test:option-card": "node scripts/test-option-card.js",

@@ -267,3 +267,21 @@ No new numbers: the plan PDF prints M19's latest stored rows, the same as the Re
 - Every page: "Advice only - nothing here is an order. Staff only: supplier names are internal; never share with customers." and page x of y. Built on request for a signed-in admin; never sent anywhere by itself.
 - Built-in PDF fonts only: arrows, ≤, ≥, dashes and × are written as ->, <=, >=, - and x; other characters outside the font are dropped.
 
+## M23 — Staff WhatsApp tools (`src/core/inventoryIntelligence/tools.js`, `planRead.js`, `npm run test:inv-tools`)
+
+No new numbers: the same stored plan as the page and the PDF (`planRead.js` is now shared by the API and these tools).
+
+Admins (ADMIN_NUMBERS), one-to-one chat with any bot line, behind INVENTORY_INTELLIGENCE_ENABLED + INVENTORY_WHATSAPP_ENABLED:
+
+| Message | Answer |
+|---|---|
+| `STOCK PLAN` | the latest plan as the M22 PDF; caption "Stock plan of <day>: N urgent, M to order. Advice only." |
+| `STOCK GUIDE` | the one-page staff guide PDF |
+| `REORDER <part no>` | one part in a few lines: advice (and qty, URGENT), on hand, coming, reorder at, target, runs out, order by, supplier and on-time share, why, check, a decision already taken. An alias finds its part. |
+| `STOCK HELP` | the commands |
+
+- Read only: nothing is ordered or decided on WhatsApp; decisions stay on the Replenishment page.
+- Exact shapes only ("stock plan bhejo" is not taken). Anyone not an admin, a group, or a switch off: not taken, and the message goes on to the bot as before.
+- Problems are answered in plain words (not available / not set up yet / could not read); the detail goes to the log only.
+- Attached in `src/index.js` next to `core/admin`; customer paths never load it.
+

@@ -4,7 +4,7 @@ Read this first when resuming. Plan: `IMPLEMENTATION_PLAN.md`.
 
 ## Next exact task
 
-**M23 — Staff WhatsApp tools**: let admins / approvers ask the bot for the plan on WhatsApp ("stock plan", "reorder <part>") — the plan PDF (M22) and a part's working in short text, staff numbers only, never customers or agents, behind its own switch; no ordering from WhatsApp. Before anything runs live: founder's OK to apply 022 by hand, then the switches.
+**M24 — Evaluation**: once plans have run for some weeks, compare what was advised and decided with what happened — forecast vs actual demand per part per week (inv_evaluations, append-only), stockouts that the plan did or did not warn of, accepted / changed / rejected and how those turned out; a weekly summary on the page and in the plan PDF. Measured numbers only. Before anything runs live: founder's OK to apply 022 by hand, then the switches.
 
 ## Status
 
@@ -33,7 +33,7 @@ Read this first when resuming. Plan: `IMPLEMENTATION_PLAN.md`.
 | 20 | Orchestrator | ✅ built (7 Dec), **off** | orchestrator.js; 9-line hook in core/scheduler.js (only when the switch is on) | `npm run test:inv-orchestrator` (18 checks, fakes); whole chain twice in PGlite (7 steps ok, then weekly steps skipped, re-sweep wrote no duplicates, order qty matches hand maths) | stock → incoming → sweep → history → classify / forecast (weekly) → recommend; failed step blocks what needs it, skipped doesn't; one `daily` run row; needs 022 applied; one at a time; INVENTORY_DAILY_TIME (11:30) |
 | 21 | API + dashboard | ✅ built (7 Dec), **off** | console/inventoryRoutes.js (+1 mount line in console/server.js); web/src/pages/Replenishment.jsx (+ tab in Dashboard.jsx); app rebuilt | `npm run test:inv-api` (22 checks: switch, sign-in, Super Admin, decision checks, plain errors); page checked in the browser on a local preview (made-up TEST parts in PGlite through the real chain): list, filters, working, a changed-qty decision saved | read for signed-in admins; accept / change / reject Super Admin only → inv_decisions; behind INVENTORY_DASHBOARD_ENABLED |
 | 22 | PDFs (guide + report) | ✅ built (7 Dec), **off** | inventoryIntelligence/reports.js; 2 routes in console/inventoryRoutes.js; 2 buttons on the Replenishment page; app rebuilt | `npm run test:inv-reports` (14 checks, made-up TEST rows: sections, supplier groups, no money words, footer on every page, empty plan, guide one page); `test:inv-api` +3 (PDF download, switch off → 404); sample PDFs looked at | plan PDF = latest stored run; guide = one page; staff only, on request only, behind INVENTORY_DASHBOARD_ENABLED |
-| 23 | Staff WhatsApp tools | ⏳ | — | — | |
+| 23 | Staff WhatsApp tools | ✅ built (7 Dec), **off** | inventoryIntelligence/tools.js + planRead.js (plan reading moved out of console/inventoryRoutes.js, now shared); 1 line in src/index.js; INVENTORY_WHATSAPP_ENABLED in inventoryIntelligence/config.js | `npm run test:inv-tools` (24 checks, fake database and sends: switches, admins only, DM only, exact commands, PDFs, part text, alias, plain errors, read only); `test:inv-api` still passes after the move | admins only; STOCK PLAN / STOCK GUIDE / REORDER <part> / STOCK HELP; read only |
 | 24 | Evaluation | ⏳ | — | — | |
 
 ## Blockers / open questions
@@ -42,6 +42,7 @@ See Plan §9. Biggest: no goods-receipt data (lead time can't be measured), no r
 
 ## Log
 
+- 7 Dec 2026 — M23 built (staff WhatsApp tools, read only). Not tried on a real WhatsApp line: needs 022 applied and the switches on.
 - 7 Dec 2026 — M22 built (plan PDF + staff guide PDF). Looking at the sample caught a blank last page (the footer written below the margin started a page) and part number and name run together; both fixed before commit.
 - 7 Dec 2026 — M21 built (API + Replenishment page). The preview caught an M19 bug: a part missing from the stock file (out of stock) got no position and showed "not enough data"; recommend.run now loads positions for every forecast part. Fixed before commit.
 

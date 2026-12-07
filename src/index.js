@@ -58,6 +58,7 @@ async function main() {
   // admin-over-WhatsApp registers FIRST so admin commands outrank bot roles
   const admin = require('./core/admin');
   admin.attach(bots);
+  require('./core/inventoryIntelligence/tools').attach(bots); // M23: staff stock-plan commands; off unless INVENTORY_WHATSAPP_ENABLED
   require('./core/escalation').attach(bots); // helper replies claim before roles
 
   consoleServer.start(bots); // dev/testing console — production runs headless

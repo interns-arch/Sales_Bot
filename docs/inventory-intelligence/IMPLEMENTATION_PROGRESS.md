@@ -4,7 +4,7 @@ Read this first when resuming. Plan: `IMPLEMENTATION_PLAN.md`.
 
 ## Next exact task
 
-**M17 — supplier ranking**: blocked on supplier evidence (Plan §9). What can be measured now from M5/M11 per supplier: lines, on-time share (received by ETA), transit mean/sd, overdue lines, damaged share. Build `suppliers.js` with those measured scores only — no price or quality score until data exists, and no single "best supplier" without at least policy `min_supplier_lines` lines. If skipped for now: M19 (recommendation engine) next.
+**M18 — profit optimiser**: blocked on a cost basis and margin policy (Plan §9 q4) — nothing to build without inventing costs. Skip to **M19 — recommendation engine**: `recommend.js` joins M10–M17 per part into one advisory row (action: order / expedite / hold / review-dead / review-excess / none, qty from M15, reason, warnings, inputs + versions) and writes `inv_recommendations` tied to an `inv_runs` row. Advisory only; nothing sent or ordered.
 Before anything runs live: founder's OK to apply 022 by hand; daily jobs need M20; service levels are Plan §9 q5.
 
 ## Status
@@ -28,7 +28,7 @@ Before anything runs live: founder's OK to apply 022 by hand; daily jobs need M2
 | 14 | Target stock | ✅ built (7 Dec) | targetStock.js | `npm run test:inv-target` (18 checks, hand-worked; M10 → M13 → M14 together) | S = ROP + d × `order_cover_weeks` (none → S = ROP, said so); `min_stock` floor, `max_cover_weeks` cap never below ROP; raw qty = ⌈S − position⌉ when M13 says reorder. No EOQ (no approved costs) |
 | 15 | Purchase quantity | ✅ built (7 Dec) | purchaseQty.js | `npm run test:inv-purchaseqty` (24 checks, hand-worked; M14 → M15 together) | raw → MOQ → whole packs (policies `moq`, `pack_size`); `do_not_reorder` → 0; heavy round-up flagged over `max_round_up_share`; per-supplier totals. No prices / budget; advice only |
 | 16 | Stock health | ✅ built (7 Dec) | stockHealth.js | `npm run test:inv-health` (19 checks, hand-worked) | one status per part: unknown / out / short / dead / reorder / excess / ok, with the reason; dead and excess only with `dead_weeks` / `excess_weeks` entered; pcs only, no rupee value yet |
-| 17 | Supplier ranking | ⏳ | — | — | blocked on supplier evidence |
+| 17 | Supplier scorecard | ✅ built (7 Dec), measured only | suppliers.js | `npm run test:inv-suppliers` (17 checks, hand-worked); `load` against real tables in PGlite | per supplier: on-time share, ETA bias, transit mean/sd, overdue lines/pcs, damaged share; ranked plainly (on time → transit → damage) only with `min_supplier_lines` entered. No price / quality / overall score — no data |
 | 18 | Profit optimiser | ⏳ | — | — | blocked on cost basis + policies |
 | 19 | Recommendation engine | ⏳ | — | — | |
 | 20 | Orchestrator | ⏳ | — | — | |
@@ -42,6 +42,8 @@ Before anything runs live: founder's OK to apply 022 by hand; daily jobs need M2
 See Plan §9. Biggest: no goods-receipt data (lead time can't be measured), no reserved-stock field, no MOQ/pack/landed cost, and the cost basis needs a decision.
 
 ## Log
+
+- 7 Dec 2026 — M17 built as a measured scorecard (suppliers.js). Price and quality scores wait for data (Plan §9); min_supplier_lines still to be entered.
 
 - 7 Dec 2026 — M16 built (stockHealth.js). dead_weeks / excess_weeks still to be entered.
 

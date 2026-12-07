@@ -188,3 +188,23 @@ Shown with it: weeks_of_cover = position ÷ d; over_target_pcs = position − ta
 - Example: target 33, d 7, excess_weeks 4 → limit 61; position 70 → **excess 9**; position 50 → ok, 17 over target.
 
 No `dead_weeks` entered → no part is dead; no `excess_weeks` → no part is excess (pcs over target still shown); both said so. `summary` counts parts and on-hand pcs per status. Pcs only — rupee value waits for an approved cost basis (Plan §9 q4).
+
+## M17 — Supplier scorecard (`src/core/inventoryIntelligence/suppliers.js`, `npm run test:inv-suppliers`)
+
+Measured only, from incoming-shipment lines (M5), per supplier (names trimmed and upper-cased):
+
+| Measure | How |
+|---|---|
+| lines, parts, pcs | count, distinct parts, sum of dispatched qty |
+| on-time share | lines received (observed date) on or before their ETA ÷ observed lines with an ETA |
+| ETA bias | mean of received day − ETA (+ = later than promised) |
+| transit | first seen → received, mean and sample sd — the same samples as M11 (tracking-start lines left out) |
+| overdue | lines with qty still to come and ETA before today; their pcs |
+| damaged share | damaged pcs ÷ dispatched pcs |
+| received before tracking | lines already received when first seen (no date, not in the above) |
+
+Example: ACME received 3 lines vs ETA −2, 0, +4 days → on time 2 / 3 = **0.67**, bias **+0.67** days; transit 8, 10, 14 → mean **10.67**, sd **3.06**.
+
+**Ranking** — plain, stated order: higher on-time share, then shorter mean transit, then lower damaged share, then name. Only suppliers with at least policy `min_supplier_lines` on-time checks are ranked; none entered → nothing ranked, said so. Lines without a supplier name are shown apart, never ranked.
+
+No price, quality or overall score: there is no cost or quality data and any weighting would be made up (Plan §9). Supplier names are internal — staff screens only, never customers.

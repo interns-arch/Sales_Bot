@@ -46,6 +46,7 @@
     "test:inv-history": "node scripts/test-inventory-history.js",
     "test:inv-classify": "node scripts/test-inventory-classify.js",
     "test:inv-forecast": "node scripts/test-inventory-forecast.js",
+    "test:inv-position": "node scripts/test-inventory-position.js",
     "test:placed-by": "node scripts/test-placed-by.js",
     "test:payment-confirm": "node scripts/test-payment-confirm.js",
     "test:option-card": "node scripts/test-option-card.js",

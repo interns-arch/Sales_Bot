@@ -78,3 +78,20 @@ All cut-offs are policy values (`classify.POLICY`). Each run stores one `inv_par
 **Confidence**: high if ≥ 26 weeks and WAPE < 0.3; medium if ≥ 13 weeks and WAPE < 0.6; otherwise low (always low when WAPE can't be computed).
 
 **Stored** (`inv_forecasts`, one row per part per run): method, per_week, MAE, WAPE, bias, RMSE (M12 uses it), weeks, confidence; `params` holds the constants, test-week count, pattern and every candidate tried with its score.
+
+## M10 — Inventory position (`src/core/inventoryIntelligence/position.js`, `npm run test:inv-position`)
+
+**position = on hand + incoming − reserved (known only)**. Computed when needed; nothing stored.
+
+**On hand** — the latest daily warehouse file (`stock_csv`) on or before today, policy warehouses only (default `BIJWASAN WAREHOUSE`; Plan §9 q6 open):
+- part in the file → sum of its rows in those warehouses (basis `file`)
+- part not in the file → 0 (basis `absent_from_file`), because the file lists only stock above 0 — **only if** the file has at least 50 % of the previous file's rows; a shorter file → `unknown` (position NULL), never a made-up 0
+- no file at all → the latest live portal total (all warehouses together), basis `live_only`, with a warning
+- a live reading on or after the file's day that differs from it → shown as a warning; the file stays the basis
+- file older than 2 days → warning with its age
+
+**Incoming** — portal incoming-shipment lines (M5) with remaining qty > 0, each with its ETA; past its ETA and not received → `overdue`, still counted, with a warning; no ETA → counted, with a warning. Part-status PO lines have no outstanding qty and are not counted. `incomingBy(pos, day)` = remaining qty with ETA ≤ day (M13 counts only what lands before the stockout).
+
+**Reserved** — no source (Plan §9 q3): NULL, nothing taken off, always said in a warning. Unallocated customer orders: no source either.
+
+Supplier names are not part of the position.

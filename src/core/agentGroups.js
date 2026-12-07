@@ -23,9 +23,9 @@ const last10 = (p) => String(p || '').replace(/\D/g, '').slice(-10);
 let timer = null;
 let lastRefusal = null;
 // A REFUSAL THAT WILL NOT CHANGE IS NOT TRIED AGAIN (founder, 7 Dec: 103 accounts refused "Parent dealer in GroupName
-// was not found" were written again at every start and every six hours, up to 748 times each). Such an account stays
+// was not found" or "Customer account name is duplicated" were written again at every start and every six hours, up to 748 times each). Such an account stays
 // listed (waiting(), gaveUp) for someone to fix on the portal; an agent opening it again still tries it once.
-const permanent = (msg) => /HTTP 400\b[\s\S]*not found/i.test(String(msg || ''));
+const permanent = (msg) => /HTTP 400\b/.test(String(msg || '')); // the portal refused the data itself (not found, duplicated name ...)
 const gaveUp = (e) => !!(e && (e.gaveUp || permanent(e.lastError)));
 
 function keep(accountId, name, agent, phone) {

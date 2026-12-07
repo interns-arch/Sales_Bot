@@ -73,7 +73,7 @@ const ag = require('../src/core/agentGroups');
   check('retry: nothing read or written for it', !calls.slice(before).some((c) => /\/104$|No%20Parent/.test(c.u)) && out.given_up === 1, out);
   const w = ag.waiting().find((e) => e.id === '104');
   check('still listed, marked given up', w && w.gaveUp === true, w);
-  check('an older entry with the same refusal counts as given up', ag._permanent('Dealer Portal PATCH /account/update/customer-agent-mapping/8406 -> HTTP 400 {"detail":"Parent dealer in GroupName was not found"}') && !ag._permanent('HTTP 403 Only Super Admin'));
+  check('an older entry with the same refusal counts as given up', ag._permanent('Dealer Portal PATCH /account/update/customer-agent-mapping/8406 -> HTTP 400 {"detail":"Parent dealer in GroupName was not found"}') && ag._permanent('PATCH x -> HTTP 400 {"detail":"Customer account name is duplicated"}') && !ag._permanent('HTTP 403 Only Super Admin') && !ag._permanent('HTTP 502 Bad Gateway'));
 
   console.log(`\n${pass} passed, ${fail} failed`);
   fs.rmSync(D, { recursive: true, force: true });

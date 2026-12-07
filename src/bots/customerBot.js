@@ -1016,12 +1016,17 @@ Order place karun?`);
         conversation.record(m.chatId, role, String(words || ''), m.profileName || m.from);
         return true;
       };
+      // AN AGENT'S NUMBER IS NEVER THE CUSTOMER (founder, 7 Dec, SAI CAR DECOR: Himanshu's old …9429 posted part
+      // photos and was answered as the customer). An old agent number, or one on NEVER_REPLY_NUMBERS, gets nothing;
+      // any other agent number is our staff here, not the customer.
+      if (gc.neverReply(m.from)) return quiet(`${m.from} is an old agent number (never answered in a group)`, 'admin');
+      const ours = this.isOperator(m) || gc.isStaffNumber(m.from);
       // A REACTION (founder, 2 Nov, Kalra Motors): only a customer's, on what the bot wrote;
       // or anyone's answer to the question about their own payment.
       if (m.reaction) {
         if ((await this.groupPaymentPhoto(m)) === true) return true;
         const on = quotedMsg(m.chatId, m.reaction.messageId);
-        if (!on || on.dir !== 'us' || this.isOperator(m)) {
+        if (!on || on.dir !== 'us' || ours) {
           store.log(this.key, `${m.chatId}: ${m.from} reacted ${m.reaction.emoji} — not a customer on our message, no reply`);
           return true;
         }
@@ -1058,8 +1063,8 @@ Order place karun?`);
       if (!gc.get(m.chatId) && /@whapi$/.test(String(m.chatId || ''))) {
         await require('../core/groupMembers').linkByMembers(m.chatId).catch((e) => store.log(this.key, `${m.chatId}: linking by members failed: ` + String((e && e.message) || e).slice(0, 100)));
       }
-      if (!partPhoto && !afterBot && this.isOperator(m) && !gc.get(m.chatId) && !listedGroup && !salesOrder.activeCustomer(m.chatId) && !gc.addressedToBot(words)) return quiet(`staff ${m.from} in a group with no customer, not calling the bot`, 'admin');
-      if (this.isOperator(m)) {
+      if (!partPhoto && !afterBot && ours && !gc.get(m.chatId) && !listedGroup && !salesOrder.activeCustomer(m.chatId) && !gc.addressedToBot(words)) return quiet(`staff ${m.from} in a group with no customer, not calling the bot`, 'admin');
+      if (ours) {
         // Our team is talking here: the cart reminders wait (core/teamActive).
         require('../core/teamActive').note(m.chatId);
         // A PHOTO OR A MESSAGE THAT TAGS A COLLEAGUE OR THE CUSTOMER is for them (founder, 11 Nov; live, Car Shoppe,
@@ -1085,11 +1090,11 @@ Order place karun?`);
       }
       // Their no to an advance order on its way (core/advanceNo), before they are taken to be
       // talking to a person (live, 3 Nov: N Kalra's "No, Leave" under "Advance mein book ho gaya").
-      if (!this.isOperator(m) && (!m.hasMedia || isVoiceNote) && (await require('../core/advanceNo').read(this, m, words))) {
+      if (!ours && (!m.hasMedia || isVoiceNote) && (await require('../core/advanceNo').read(this, m, words))) {
         conversation.record(m.chatId, 'customer', String(words || ''), m.profileName || m.from);
         return true;
       }
-      if (!this.isOperator(m) && !listedGroup) {
+      if (!ours && !listedGroup) {
         // Still no customer: a vendor, or someone with no account - not called by name, not answered.
         if (!gc.get(m.chatId) && !gc.addressedToBot(words)) return quiet(`${m.from} in a group with no customer account, not calling the bot`, 'customer');
         // FIX 2 (founder, 29 Oct, group review): the customer talking to one of our

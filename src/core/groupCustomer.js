@@ -44,6 +44,13 @@ const isStaffNumber = (p) => {
   const ten = String(p || '').replace(/\D/g, '').slice(-10);
   return ten.length === 10 && (Boolean(require('./staffDirectory').whoIsSync('91' + ten).staff) || isAgentNumber(ten));
 };
+// NEVER ANSWERED IN A GROUP (founder, 7 Dec): the NEVER_REPLY_NUMBERS list, and every agent's old number.
+const neverReply = (p) => {
+  const ten = String(p || '').replace(/\D/g, '').slice(-10);
+  if (ten.length !== 10) return false;
+  if ((require('../config').neverReplyNumbers || []).some((x) => String(x).slice(-10) === ten)) return true;
+  return require('./salesAgents').movedAway(ten);
+};
 // A LINK MADE ONLY BECAUSE STAFF PICKED A CUSTOMER THERE IS NOT ONE (founder, 2 Nov:
 // "CarTrends Sales Order" — our staff's own group, for every customer — stood linked to
 // Gams Auto since one order on 29 Oct, so a Jyoti Lubricants cheque there was ignored,
@@ -198,4 +205,4 @@ function notePhone(chatId, phone) {
   return true;
 }
 
-module.exports = { isAgentNumber, isStaffNumber, isInternal, dropStaffLinks, get, set, groupFor, forBot, notePhone, addressedToBot, tagsSomeoneElse, customerForBot };
+module.exports = { isAgentNumber, isStaffNumber, neverReply, isInternal, dropStaffLinks, get, set, groupFor, forBot, notePhone, addressedToBot, tagsSomeoneElse, customerForBot };

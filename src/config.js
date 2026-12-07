@@ -343,6 +343,9 @@ const config = {
   // nothing else: no cart, no "confirm?", no order. Founder's line — "vo
   // kabhi order karenge hi nahi, to unka draft bhi mat banana."
   inquiryOnlyNumbers: list(process.env.INQUIRY_ONLY_NUMBERS).map(digits).filter(Boolean),
+  // Numbers the bot never answers in a group (founder, 7 Dec: Himanshu's old …9429 in SAI CAR DECOR). An agent's
+  // number the portal moved to a new one is on it by itself (salesAgents.movedAway).
+  neverReplyNumbers: list(process.env.NEVER_REPLY_NUMBERS).map(digits).filter(Boolean),
   // Salesmen: the numbers that may order FOR a customer ("Kalra Motors ka SO
   // bana do"). Written 91XXXXXXXXXX - normPhone() never adds the prefix.
   salesTeamNumbers: list(process.env.SALES_TEAM_NUMBERS).map(digits).filter(Boolean),

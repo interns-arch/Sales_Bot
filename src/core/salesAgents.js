@@ -56,6 +56,14 @@ function write() {
   fs.renameSync(file() + '.tmp', file());
 }
 
+// An agent's OLD number: the portal sync moved him to a new one (founder, 7 Dec: Himanshu still posts from …9429 in
+// SAI CAR DECOR; with no agent there any more he was answered as the customer).
+function movedAway(phone) {
+  const t = ten(phone);
+  const a = t.length === 10 ? read()[t] : null;
+  return Boolean(a && a.movedTo);
+}
+
 // One of ours now or before: on the .env list, or on the dashboard, removed or not.
 // (Live, 2 Nov: Amit Kumar, removed on the dashboard, still works from his number, which
 // is also the portal's "Amit (Sample)" account.)
@@ -349,4 +357,4 @@ function load() {
   if (n) store.log('agents', `sales agents: ${n} change(s) from the dashboard applied over .env`);
 }
 
-module.exports = { everAgent, nameOf, numbersOf, stampOrder, stampAllOrders, load, list, save, remove, syncFromPortal, _reset: () => { base = null; kept = null; applied = false; } };
+module.exports = { everAgent, movedAway, nameOf, numbersOf, stampOrder, stampAllOrders, load, list, save, remove, syncFromPortal, _reset: () => { base = null; kept = null; applied = false; } };

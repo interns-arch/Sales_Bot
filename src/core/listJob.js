@@ -200,7 +200,31 @@ function listPdfData(lines, customer, opts = {}) {
       ...(opts.outOfStock || []).map((x) => ({ n: '', partNo: '', name: String(x).split('*').join(''), short: '' })),
     ],
     notFound: (opts.unreadable || []).map((x) => ({ n: '', text: String(x), qty: '' })),
+    confirming: (opts.confirming || []).map((x) => ({ text: String(x.text || x), qty: x.qty > 1 ? x.qty : '' })),
   };
+}
+
+// THE LIST SO FAR, AT ONCE (founder, 7 Dec: "why bot not send pdf in response" -> "Yes, send at once"; live, NOIDA
+// BODY PARTS: 68 lines, 25 left to settle with the customer and an agent whose chat was shut, and the PDF never came).
+// 10+ parts: what is known goes now as a PDF, the parts still open in a "Being confirmed" table; the complete list
+// still follows once they are settled (finish()). -> true when sent.
+async function sendSoFar(bot, job, open) {
+  const lines = cartLines(job.chatId);
+  const enquiry = require('./enquirySession');
+  if (!enquiry.on() || lines.length + open.length < enquiry.PDF_FROM() || !bot.transport || !bot.transport.sendDocument) return false;
+  try {
+    const confirming = open.map((x) => ({ text: x, qty: (job.qty || {})[x] || 1 }));
+    const data = listPdfData(lines, job.customer, { title: 'List so far', unreadable: job.unreadable || [], outOfStock: job.outOfStock || [], confirming });
+    const buf = await require('./pdf').enquiryPdf(data);
+    const who = String((job.customer && job.customer.name) || '').replace(/[^\w .-]+/g, '').trim().slice(0, 40);
+    const id = await bot.transport.sendDocument(job.chatId, buf, `${data.title}${who ? ' ' + who : ''}.pdf`, 'application/pdf', `${data.title} — ${lines.length + open.length} parts (${open.length} being confirmed)`);
+    if (!id) return false;
+    store.log('list', `${job.chatId}: list so far sent as a PDF — ${lines.length} settled, ${open.length} being confirmed`);
+    return true;
+  } catch (e) {
+    store.log('list', `${job.chatId}: list-so-far PDF not made: ` + String((e && e.message) || e).slice(0, 100));
+    return false;
+  }
 }
 
 // ---------------------------------------------------------------- Prateek Sir
@@ -562,7 +586,9 @@ async function steps(bot, job) {
       // A customer: their choice question is already in the chat; the parts
       // not found are named in plain words (no names of our people).
       const nf = (job.notFoundAsked || []).map((x) => `• "${x}"${(job.qty || {})[x] > 1 ? ' ×' + job.qty[x] : ''}`);
-      if (nf.length) await say(bot, job.chatId, `Ye part note kar liye hain — confirm karke batata hoon:\n${nf.join('\n')}\n\nBaaki sab confirm hote hi poori list yahin bhej dunga.`);
+      if (await sendSoFar(bot, job, job.withPrateek || [])) {
+        await say(bot, job.chatId, `📄 Ab tak ki list upar PDF mein hai. ${items.length} part confirm ho rahe hain${nf.length ? ':\n' + nf.join('\n') : ''}\n\nConfirm hote hi updated list yahin bhej dunga.`);
+      } else if (nf.length) await say(bot, job.chatId, `Ye part note kar liye hain — confirm karke batata hoon:\n${nf.join('\n')}\n\nBaaki sab confirm hote hi poori list yahin bhej dunga.`);
       job.waitingSince = Date.now();
     } else if (items.length && job.askedAgent) {
       job.waitingSince = Date.now(); // the agent's own numbered question is already in the chat

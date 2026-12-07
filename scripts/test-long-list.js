@@ -153,7 +153,8 @@ const raw = shubham + '\n' + extra + '\n16510M65L10 5 pcs';
   await new Promise((x) => setTimeout(x, 500));
   check("phase 6: a customer's list runs the same way — read from the message, all lines", cr.started === true && cr.lines === 125 && batches.reduce((a, n) => a + n, 0) >= 110, cr);
   check("...its parts not found go to Prateek Sir under the customer's name", created.length >= 1 && created.every((a) => a.customerName === 'Customer Self Motors' && a.chatId === chat3), created.map((a) => a.customerName));
-  check("...and the customer chooses the rest, and is told the list comes once every part is settled", sent.some((x) => /Inme se kaunsa chahiye/.test(x)) && sent.some((x) => /poori list yahin bhej dunga/.test(x)));
+  check("...and the customer chooses the rest, and gets the list so far now, the rest once settled (7 Dec)", sent.some((x) => /Inme se kaunsa chahiye/.test(x)) && sent.some((x) => /poori list yahin bhej dunga|updated list yahin bhej dunga/.test(x)));
+  check("...the list so far goes at once as a PDF, open parts under \"Being confirmed\" (7 Dec)", docs.some((d) => d.c === chat3 && /^List so far/.test(d.name)), docs.map((d) => d.name));
   const nc = JSON.parse(await custTakeList.invoke({ items: [{ text: 'a' }, { text: 'b' }, { text: 'c' }] }, { configurable: { chatId: '91777@cloud', bot, customer: null } }));
   check('...a number with no portal account is not started', Boolean(nc.error));
 

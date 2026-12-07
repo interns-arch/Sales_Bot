@@ -410,6 +410,18 @@ async function enquiryPdf(d = {}) {
     doc.moveDown(0.3);
     doc.font('Helvetica').fontSize(8).text('Please check these part numbers and send them again (a photo of the label helps).');
   }
+  // Parts still being settled when the list is sent early (founder, 7 Dec: NOIDA BODY PARTS waited hours for a 68-part list).
+  const cf = d.confirming || [];
+  if (cf.length) {
+    section(`Being confirmed (${cf.length})`);
+    table(doc, [
+      { label: '#', width: 22 },
+      { label: 'As sent', width: 400 },
+      { label: 'Qty', width: 100, align: 'right' },
+    ], cf.map((l, i) => [i + 1, l.text, l.qty || '']));
+    doc.moveDown(0.3);
+    doc.font('Helvetica').fontSize(8).text('These are being checked. An updated list comes once they are settled.');
+  }
   doc.moveDown(1);
   doc.font('Helvetica').fontSize(7).fillColor('#666').text('Stock and rates as checked at the time above. Nothing is booked: the order is placed only after it is confirmed on WhatsApp. Rates include GST.');
   return toBuffer(doc);

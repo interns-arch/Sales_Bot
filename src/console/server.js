@@ -229,6 +229,8 @@ function mountDashboard(app, bots = {}) {
   // and how they ended, portal latency and errors, crashes — last N hours.
   // On the dashboard's own port too, behind the same key.
   app.get('/api/metrics', guard, (req, res) => res.json(require('../core/metrics').summary(Math.min(720, Math.max(1, Number(req.query.hours) || 24)))));
+  // Parts bought before, now in stock: what was worked out per chat (REPEAT_SUGGEST dry or on; core/repeatSuggest).
+  app.get('/api/repeat-suggest', guard, (req, res) => res.json({ mode: require('../core/repeatSuggest').mode(), previews: require('../core/repeatSuggest').previews(Number(req.query.limit) || 300) }));
   // LLM CALLS: how many, the tokens, and what they cost — priced by LiteLLM
   // (core/llmUsage, scripts/llm/llm_cost.py). Founder, 8 Oct.
   const llm = () => require('../core/llmUsage');

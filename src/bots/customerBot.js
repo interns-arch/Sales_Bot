@@ -614,6 +614,8 @@ class CustomerBot {
     require('../core/cartNudge').start(this);
     // A stock enquiry summed up once the chat goes quiet (core/enquirySession; ENQUIRY_FLOW).
     require('../core/enquirySession').start(this);
+    // Parts they bought before, now in stock, every few days (core/repeatSuggest; REPEAT_SUGGEST off | dry | on).
+    require('../core/repeatSuggest').start(this);
     // What waited for our person, once they go quiet (core/convo/live: only when switched on).
     require('../core/convo/live').start(this);
     // A group's long memory and how people talk in it (core/groupMemory; GROUP_MEMORY).

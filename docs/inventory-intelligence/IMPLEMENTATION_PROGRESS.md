@@ -4,7 +4,7 @@ Read this first when resuming. Plan: `IMPLEMENTATION_PLAN.md`.
 
 ## Next exact task
 
-**M15 — purchase quantity**: `purchaseQty.js`, pure. From M14 raw qty: round up to MOQ (`moq` policy) and to whole packs (`pack_size` policy); none entered → raw qty kept, said so (Plan §9 q6/MOQ open). Flag when the rounding adds more than a set share (policy `max_round_up_share`). No costs, no budget until a cost basis is approved. Then M16 (stock health: dead, excess, short).
+**M16 — stock health**: `stockHealth.js`, pure. Per part from M10–M14: `short` (stockout before a new order can land), `reorder` (position ≤ ROP), `ok`, `excess` (position above target + policy `excess_weeks` of demand), `dead` (stock and no demand in policy `dead_weeks`), `unknown` (no stock or no forecast). Pcs over target and weeks of cover shown; value only once a cost basis is approved. Then M17 (supplier ranking — blocked on supplier evidence).
 Before anything runs live: founder's OK to apply 022 by hand; daily jobs need M20; service levels are Plan §9 q5.
 
 ## Status
@@ -26,7 +26,7 @@ Before anything runs live: founder's OK to apply 022 by hand; daily jobs need M2
 | 12 | Safety stock | ✅ built (7 Dec) | safetyStock.js | `npm run test:inv-safetystock` (39 checks, hand-worked numbers) | normal z × √(P·σd² + d²·σL²) for X/Y; bootstrap quantile (2,000 draws, fixed seed per part) for Z with ≥ 8 weeks; P = lead + review; no service level / lead time → no SS, never a built-in level |
 | 13 | ROP + stockout date | ✅ built (7 Dec) | reorder.js | `npm run test:inv-reorder` (25 checks, hand-worked dates; M10 → M12 → M13 together) | ROP = d × P + SS; reorder when position ≤ ROP; stockout day walks on hand + incoming by ETA (overdue / no-ETA lines left out of the date, kept in the position); order-by = stockout − lead, late flagged. Nothing stored |
 | 14 | Target stock | ✅ built (7 Dec) | targetStock.js | `npm run test:inv-target` (18 checks, hand-worked; M10 → M13 → M14 together) | S = ROP + d × `order_cover_weeks` (none → S = ROP, said so); `min_stock` floor, `max_cover_weeks` cap never below ROP; raw qty = ⌈S − position⌉ when M13 says reorder. No EOQ (no approved costs) |
-| 15 | Purchase quantity | ⏳ | — | — | MOQ / pack from policy table |
+| 15 | Purchase quantity | ✅ built (7 Dec) | purchaseQty.js | `npm run test:inv-purchaseqty` (24 checks, hand-worked; M14 → M15 together) | raw → MOQ → whole packs (policies `moq`, `pack_size`); `do_not_reorder` → 0; heavy round-up flagged over `max_round_up_share`; per-supplier totals. No prices / budget; advice only |
 | 16 | Stock health | ⏳ | — | — | |
 | 17 | Supplier ranking | ⏳ | — | — | blocked on supplier evidence |
 | 18 | Profit optimiser | ⏳ | — | — | blocked on cost basis + policies |
@@ -42,6 +42,8 @@ Before anything runs live: founder's OK to apply 022 by hand; daily jobs need M2
 See Plan §9. Biggest: no goods-receipt data (lead time can't be measured), no reserved-stock field, no MOQ/pack/landed cost, and the cost basis needs a decision.
 
 ## Log
+
+- 7 Dec 2026 — M15 built (purchaseQty.js). MOQ and pack sizes still to be entered (Plan §9); until then the raw quantity is kept and said so.
 
 - 7 Dec 2026 — M14 built (targetStock.js). Needs policies order_cover_weeks / min_stock / max_cover_weeks entered; until then S = ROP.
 

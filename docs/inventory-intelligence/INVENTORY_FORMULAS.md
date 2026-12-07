@@ -154,3 +154,18 @@ Nothing is stored here; M19 turns these into recommendations.
 - Example: position 15, S 33 → order **18**.
 
 No ROP → no target. Stock unknown → target only, no quantity. No economic order quantity: holding and ordering costs are not approved (Plan §9 q4).
+
+## M15 — Purchase quantity (`src/core/inventoryIntelligence/purchaseQty.js`, `npm run test:inv-purchaseqty`)
+
+From M14's raw quantity, in this order:
+1. policy `do_not_reorder` true → **0**, flagged (discontinued / blocked).
+2. raw 0 → 0 (MOQ is not applied to nothing).
+3. q = max(raw, `moq`).
+4. q = ⌈q ÷ `pack_size`⌉ × `pack_size` (a whole number ≥ 1).
+- Example: raw 18, MOQ 25, pack 10 → 25 → **30**.
+
+Policies use the usual scope order (part → supplier → brand → class → global); a value of the wrong kind is ignored, said so. No MOQ / pack entered → raw kept, said so.
+
+**Shown with it**: rounded_by = q − raw; round_share = rounded_by ÷ raw; adds_weeks = q ÷ d; cover_after_weeks = (position + q) ÷ d. Over policy `max_round_up_share` → flag `heavy_round_up` (look before ordering). d = 0 (order only from `min_stock`) → flag `no_forecast_demand`.
+
+`bySupplier` totals lines, pcs and flagged lines per supplier (unknown supplier named as such). No prices or budget: purchase cost is not approved (Plan §9 q4). Advice only — nothing drafts or places a purchase order.

@@ -11264,6 +11264,68 @@ async function main() {
       portal.setMockStock([]);
     }
   }
+  // 7 Dec, live, Amit Kumar (Shreem Automobiles): "CT002 THROTTLE BODY 500ML 25pcs" went in as CT002, the
+  // 150 ml can; and "Throttle body 500ml cartrend" was told 500 ml is not made, with two 500 ml cans on the portal.
+  console.log('\n[127b] a spaced number from the agent\'s own line is used whole; a name search keeps the size asked');
+  {
+    const idx = require('../src/core/parts');
+    const so = require('../src/agent/tools/staffOrders');
+    const exWas = idx.exactNumbers;
+    idx.exactNumbers = async (xs) => new Map((xs || []).filter((x) => /^CT002\s*THROTTLE\s*BODY\s*500ML$/i.test(x)).map(() => ['CT002THROTTLEBODY500ML', 'CT002 THROTTLE BODY 500ML']));
+    try {
+      const a = await so._wholeNumbersAsWritten([{ partNumber: 'CT002', qty: 25 }], 'CT002 THROTTLE BODY 500ML 25pcs');
+      check('"CT002" from "CT002 THROTTLE BODY 500ML 25pcs" is added as CT002 THROTTLE BODY 500ML', a[0].partNumber === 'CT002 THROTTLE BODY 500ML' && a[0].qty === 25, JSON.stringify(a));
+      const b = await so._wholeNumbersAsWritten([{ partNumber: 'CT002', qty: 25 }], 'Ct002 Throttle body 500ml 25pcs');
+      check('...written in small letters too', b[0].partNumber === 'CT002 THROTTLE BODY 500ML', JSON.stringify(b));
+      const c2 = await so._wholeNumbersAsWritten([{ partNumber: 'CT002', qty: 10 }], 'CT002 10pc\nCT001 GREEN 20pc');
+      check('...plain "CT002 10pc" stays CT002', c2[0].partNumber === 'CT002', JSON.stringify(c2));
+      idx.exactNumbers = async (xs) => new Map((xs || []).map((x) => [x.toUpperCase().replace(/[^A-Z0-9]/g, ''), x]));
+      const d = await so._wholeNumbersAsWritten([{ partNumber: 'CT00335', qty: 1 }], 'CT00335 1');
+      check('...and a quantity is never joined to the number ("CT00335 1" is not CT003351)', d[0].partNumber === 'CT00335', JSON.stringify(d));
+    } finally {
+      idx.exactNumbers = exWas;
+    }
+
+    const ph = require('../src/core/partHunt');
+    const enWas = idx.enabled;
+    const findWas = idx.find;
+    const recallWas = idx.recall;
+    idx.enabled = () => true;
+    idx.recall = async () => null;
+    // What the index and the portal answered live, 7 Dec.
+    idx.find = async () => ({
+      partNo: null,
+      candidates: [
+        { part_no: 'CT003342', name: 'Throttle Body Cleaner | All Cars | All Variants' },
+        { part_no: 'CT002', name: 'Throttle Body Cleaner | 150 Ml | All Cars | All Variants' },
+        { part_no: '5111', name: 'Pro Line Throttle Valve Cleaner | 400ML' },
+        { part_no: 'TBCLEANER150ML', name: 'Throttle Body Cleaner | 150 Ml | All Cars | All Variants' },
+        { part_no: 'CT003389', name: 'Throttle Body Cleaner 12X400ML | Universal' },
+      ],
+    });
+    const av127 = require('../src/core/availability');
+    const byNameWas = av127.byName;
+    av127.byName = async () => ({
+      total: 2,
+      top: [
+        { partNo: 'CT002 THROTTLE BODY 500ML', name: 'Throttle Body Cleaner | 500 Ml | All Cars | All Variants' },
+        { partNo: 'CTTBCLEAN500ML', name: 'Throttle Body Cleaner | Cartrends| 500ml' },
+      ],
+    });
+    try {
+      const h = await ph.hunt({ chatId: 'sim-919000001275', phrase: 'Throttle body 500ml cartrend', webSearch: async () => 'NOT FOUND', sleep: async () => {} });
+      const nos = (h.candidates || []).map((x) => x.partNo);
+      check('"Throttle body 500ml cartrend" offers the 500 ml cans, not the 150 ml', nos.includes('CT002 THROTTLE BODY 500ML') && nos.includes('CTTBCLEAN500ML') && !nos.includes('CT002'), JSON.stringify(h));
+      const h2 = await ph.hunt({ chatId: 'sim-919000001276', phrase: 'Throttle body 150ml cartrend', webSearch: async () => 'NOT FOUND', sleep: async () => {} });
+      const nos2 = (h2.candidates || []).map((x) => x.partNo);
+      check('...while "150ml" still gets the 150 ml cans from the index', nos2.includes('CT002') && !nos2.includes('CT002 THROTTLE BODY 500ML'), JSON.stringify(h2));
+    } finally {
+      idx.enabled = enWas;
+      idx.find = findWas;
+      idx.recall = recallWas;
+      av127.byName = byNameWas;
+    }
+  }
   // Founder, 8 Oct: "measure the cost of LLM calls and the number of LLM calls
   // ... use the litellm library ... make function in python".
   console.log('\n[128] every LLM call is counted and priced (LiteLLM, in Python)');

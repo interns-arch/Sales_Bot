@@ -270,6 +270,11 @@ async function ourSources(phrase, vehicle) {
     if (hit && hit.partNo) return sameKind({ partNo: hit.partNo, name: hit.name || null, how: 'catalogue index' }, (byName && byName.top) || null);
     if (hit && (hit.candidates || []).length) {
       const fitting = hit.candidates.filter((r) => fits(phrase, r));
+      // THE SIZE THEY NAMED, FROM THE PORTAL WHEN THE INDEX HAS NONE OF IT (founder, 7 Dec; live, Amit
+      // Kumar: "Throttle body 500ml cartrend" got the index's 150 ml and 400 ml cans, the portal's two
+      // 500 ml cans were never looked at, and he was told 500 ml is not made). Those come first.
+      const sized = ofSizeAsked(phrase, ((byName && byName.top) || []).filter((r) => r.partNo && fits(phrase, r)));
+      if (sized.length && !ofSizeAsked(phrase, fitting).length) return many([...sized, ...fitting], 'portal catalogue, the size asked');
       if (fitting.length) return many(fitting, 'catalogue index');
       close.push(...hit.candidates.slice(0, OPTIONS_MAX).map((r) => ({ partNo: r.partNo || r.part_no, name: r.name || null, how: 'catalogue index, a near match' })));
     }
@@ -392,6 +397,20 @@ function otherMaker(wanted, row) {
 // words that name something ("takeoff", "eco", "20w40", "900ml" — not "ka",
 // "chahiye", "pcs") appear in its name, number or brand; dealers spell by ear,
 // so the first four letters are enough ("cartend" / "cartrends").
+// The rows of the pack size named in `asked` ("500ml", "23 inch") — read as core/packSize reads it.
+// [] when no size is named, or none has it.
+function ofSizeAsked(asked, rows) {
+  const packSize = require('./packSize');
+  const litres = packSize.litresOf(asked);
+  const size = litres || packSize.inchesOf(asked);
+  if (!size) return [];
+  const read = litres ? packSize.litresOf : packSize.inchesOf;
+  return (rows || []).filter((r) => {
+    const s = read([r.name, r.partNo || r.part_no].filter(Boolean).join(' '));
+    return s && Math.abs(s - size) < 0.001;
+  });
+}
+
 function fits(asked, row) {
   const availability = require('./availability');
   const theirs = [...new Set(availability.distinctiveWords(asked))];

@@ -283,6 +283,41 @@ function chosenLongAgo(chatId) {
   return Date.now() - Math.max(chosenAt, touchedAt) > STALE_MS;
 }
 
+// A CATALOGUE NUMBER WITH SPACES IN IT, AS THEY WROTE IT (founder, 7 Dec; live, Amit Kumar, Shreem
+// Automobiles: "CT002 THROTTLE BODY 500ML 25pcs" went in as CT002, the 150 ml can, three times — the
+// agent passed only the first word). When their own line holds a longer number that the catalogue has
+// whole (core/parts exactNumbers), that number is used. A quantity is never part of it: "CT00335 1"
+// must not become CT003351, another oil.
+const isQtyWord = (w) => /^\d+(pcs?|pc|pieces?|nos?|qty)?$/i.test(w);
+async function wholeNumbersAsWritten(items, body) {
+  const list = items || [];
+  const norm = require('../../core/parts/parse').normPartNo;
+  const lines = String(body || '').split('\n').map((l) => l.trim().split(/\s+/).filter(Boolean));
+  const longer = new Map(); // item index -> the longer spellings on their line, longest first
+  list.forEach((it, i) => {
+    const want = norm(it && it.partNumber);
+    if (want.length < 3) return;
+    const texts = [];
+    for (const words of lines) {
+      const at = words.findIndex((w) => norm(w) === want);
+      if (at < 0) continue;
+      let end = at + 1;
+      while (end < words.length && !isQtyWord(words[end])) end++;
+      for (let e = end; e > at + 1; e--) texts.push(words.slice(at, e).join(' '));
+    }
+    if (texts.length) longer.set(i, texts);
+  });
+  if (!longer.size) return list;
+  const known = await require('../../core/parts').exactNumbers([...longer.values()].flat()).catch(() => null);
+  if (!known || !known.size) return list;
+  return list.map((it, i) => {
+    const whole = (longer.get(i) || []).map((t) => known.get(norm(t))).find(Boolean);
+    if (!whole || norm(whole) === norm(it.partNumber)) return it;
+    store.log('staff-tools', `"${it.partNumber}" is "${whole}" as they wrote it — the whole catalogue number used`);
+    return { ...it, partNumber: whole };
+  });
+}
+
 // A LIST GOES THROUGH take_list, WHATEVER TOOL THE AGENT REACHED FOR (founder, 4 Nov; live,
 // Bhupendra: 8 lines taken line by line, the horn known but never added, and the reply said
 // Prateek Sir had it). add_to_order and ask_a_person hand such a message back once, to be sent
@@ -367,6 +402,7 @@ async function incompleteNumbers(c, customer, items, result) {
 const addToOrder = tool(
   async (input, config) => {
     const c = cfgOf(config);
+    input = { ...(input || {}), items: await wholeNumbersAsWritten((input || {}).items, (c.message || {}).body) };
     const customer = c.chatId ? salesOrder.activeCustomer(c.chatId) : null;
     if (customer && !input.forThisCustomer) {
       if (chosenLongAgo(c.chatId)) {
@@ -1619,4 +1655,4 @@ const customerGroupTool = tool(
 const TOOLS = [customerGroupTool, oneByOne, searchOpenAgain, findCustomer, useCustomer, takeList, partsFromPdf, partDetails, rightNumber, showCart, addToOrder, changeQuantity, removeFromOrder, reduceDiscount, sendDraftSo, useSimilar, cancelOrder, placeOrder, sendLedger, listInvoices, sendInvoice, recentOrders, sendSignedBill, discountSetupTool, requestCreditNote, pendingEnquiries, recallEnquiry, require('./web').shopifyImage, newAccount, bulkDiscountTool];
 
 // request_discount stays for its checks (scripts/smoke); agents get discount_setup.
-module.exports = { _incompleteNumbers: incompleteNumbers, customerFirst, TOOLS, listFirst, heldAskedFor: (chatId, id) => { const h = heldAsked.get(chatId); return Boolean(h && h.id === id); }, _retired: [requestDiscount], findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };
+module.exports = { _incompleteNumbers: incompleteNumbers, _wholeNumbersAsWritten: wholeNumbersAsWritten, customerFirst, TOOLS, listFirst, heldAskedFor: (chatId, id) => { const h = heldAsked.get(chatId); return Boolean(h && h.id === id); }, _retired: [requestDiscount], findCustomer, useCustomer, placeOrder, takeList, finishList, _looksLikeNumber: listJob.looksLikeNumber, _fullList: listJob.fullList, _found: found, _leftOut: leftOut };

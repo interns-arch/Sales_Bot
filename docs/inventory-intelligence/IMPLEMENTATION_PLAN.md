@@ -195,6 +195,7 @@ All tables are prefixed `inv_`. Key points (full DDL in `DATABASE_SCHEMA.md` whe
 | `inv_purchase_lines` | PO no., supplier, part, qty, po_date, eta, source, received_at/qty (nullable) | unique (source, po_no, part_key) |
 | `inv_policies` | versioned policy rows (service level by class, review period, MOQ/pack/cost per part or brand) | PK (scope, key, version) |
 | `inv_runs` | each job run: kind, started, finished, status, counts, error, input hash | — |
+| `inv_part_classes` | per run per part: ABC, XYZ, pattern + ADI, CV², CV, MRP, value | append-only, unique (run, part) |
 | `inv_forecasts` | per run per part: method, params, forecast, MAE/WAPE/bias, coverage, version | append-only |
 | `inv_recommendations` | per run per part: every number in §19 of the brief + reasons + warnings + inputs JSON | append-only, FK run |
 | `inv_decisions` | human decision on a recommendation: accepted/rejected/modified, qty, reason, who | append-only |

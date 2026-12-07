@@ -4,7 +4,7 @@ Read this first when resuming. Plan: `IMPLEMENTATION_PLAN.md`.
 
 ## Next exact task
 
-**M8 — ABC / XYZ**: `classify.js`, pure, over M7's weekly `demand` series (zero-filled with `history.series`): XYZ by share of zero weeks + CV² (Syntetos–Boylan 1.32 / 0.49, configurable), ABC on 12-month demand × MRP (latest `inv_stock_snapshots.mrp`) until a cost basis is approved. Too little history → 'insufficient', not a class. Formulas go in `INVENTORY_FORMULAS.md`.
+**M9 — forecasting**: `forecast/` (ma.js, ses.js, holt.js, croston.js with SBA and TSB, select.js), pure. Candidates by M8 pattern (smooth/erratic: MA, SES, Holt; intermittent/lumpy: Croston, SBA, TSB); pick by walk-forward WAPE/MAE on the last k weeks; < 8 weeks → 'insufficient' with a floor forecast, low confidence. Writes `inv_forecasts`. Formulas in `INVENTORY_FORMULAS.md`.
 Before anything runs live: founder's OK to apply 022 by hand; daily jobs need M20.
 
 ## Status
@@ -19,7 +19,7 @@ Before anything runs live: founder's OK to apply 022 by hand; daily jobs need M2
 | 4 | Inventory collector | ✅ built (7 Dec), **off** | inventory.js | `npm run test:inv-stock` (25 checks); 9,000-row run in PGlite (0.8 s, rerun idempotent); parser run read-only on the live 7 Dec file | daily file → `inv_stock_snapshots` (source stock_csv, per warehouse), duplicates summed, higher MRP kept + clash counted; a part absent from the file is NOT written as 0 (M10 decides); `reserved` always NULL; live `partStatus` for ≤50 parts → warehouse `ALL`, source portal_live; each daily run in `inv_runs`. Not scheduled yet (M20) |
 | 5 | Purchase / supplier collector | ✅ built (7 Dec), **off** | purchases.js; 022 `inv_purchase_lines` reshaped (consignment, received/damaged/remaining qty, received_at_source) | `npm run test:inv-purchases` (21 checks); received-date logic over 4 simulated days in PGlite; live parse read-only | incoming shipments → one row per PO × consignment × part; receipt date = first day received qty seen > 0 ('observed'), already-received on first sight = 'before_tracking' (no date); partStatus POs (no PO no.) keyed 'date:<po_date>', shortlist ≤50; no cost stored. Needs a daily run (M20) |
 | 7 | Demand history | ✅ built (7 Dec) | history.js; 022 `inv_demand_buckets` reshaped (so_qty, fulfilled NULL, lost_pending, demand…); INVENTORY_FORMULAS.md | `npm run test:inv-history` (33 checks); rebuild end to end in PGlite with M2's writer (rerun stable, stale rows removed) | demand = net SO qty + qualified lost (14-day window, same customer, repeats once); unconverted and pending never demand; no-customer asks not counted by default. Real engine caught a DELETE+INSERT-in-one-statement bug the fake could not |
-| 8 | ABC / XYZ | ⏳ | — | — | |
+| 8 | ABC / XYZ | ✅ built (7 Dec) | classify.js; 022 `inv_part_classes` added | `npm run test:inv-classify` (21 checks, hand-worked numbers); events → history → classify end to end in PGlite | pattern by Syntetos–Boylan (ADI 1.32 / CV² 0.49), XYZ by CV of the whole series (0.5 / 1.0), ABC on demand × latest MRP (80/95 %); unpriced and insufficient never guessed; series starts when capture began |
 | 9 | Forecasting | ⏳ | — | — | |
 | 10 | Inventory position | ⏳ | — | — | |
 | 11 | Lead time | ⏳ | — | — | dispatch→receipt observed from switch-on (M5); PO→receipt still estimated |
@@ -42,6 +42,8 @@ Before anything runs live: founder's OK to apply 022 by hand; daily jobs need M2
 See Plan §9. Biggest: no goods-receipt data (lead time can't be measured), no reserved-stock field, no MOQ/pack/landed cost, and the cost basis needs a decision.
 
 ## Log
+
+- 7 Dec 2026 — M8 built (classify.js). New table `inv_part_classes` in 022 (still not applied anywhere). ABC uses MRP until a cost basis is approved (Plan §9 q4).
 
 - 7 Dec 2026 — M7 built (history.js + INVENTORY_FORMULAS.md). No fulfilment source, so the bucket table now says what it holds: net SO qty, fulfilled NULL. Rebuild first written as DELETE+INSERT in one statement; PGlite showed Postgres can't free keys that way → upsert + stale delete. 022 still not applied anywhere.
 

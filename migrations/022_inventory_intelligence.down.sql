@@ -5,6 +5,7 @@ DROP TABLE IF EXISTS inv_evaluations;
 DROP TABLE IF EXISTS inv_decisions;
 DROP TABLE IF EXISTS inv_recommendations;
 DROP TABLE IF EXISTS inv_forecasts;
+DROP TABLE IF EXISTS inv_part_classes;
 DROP TABLE IF EXISTS inv_runs;
 DROP TABLE IF EXISTS inv_policies;
 DROP TABLE IF EXISTS inv_purchase_lines;

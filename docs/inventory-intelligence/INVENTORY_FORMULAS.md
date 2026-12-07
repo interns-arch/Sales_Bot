@@ -31,3 +31,25 @@ Every number the engine shows is computed by code from stored rows, never by the
 **Never counted as demand:** unconverted asks, pending asks, outcome `unknown`, a cancel with no confirm (reported as `orphanCancels`).
 
 **Rebuild**: `rebuild({ from, to })` reads events from the start of `from`'s week to `to` + W, and replaces that week range in one statement (upsert + delete of rows no longer produced). Each rebuild is an `inv_runs` row (`demand_history`) with its counts.
+
+## M8 — ABC / XYZ / demand pattern (`src/core/inventoryIntelligence/classify.js`, `npm run test:inv-classify`)
+
+**Input**: each part's weekly `demand` (M7), zeros filled, over the last 52 weeks — or from the week capture began, if later (weeks before that are unknown, not zero). MRP = the part's latest `inv_stock_snapshots.mrp`.
+
+**Too little history**: fewer than 8 weeks, or fewer than 2 weeks with demand → `insufficient` (pattern and XYZ). No demand at all → `none`.
+
+**Demand pattern** (Syntetos–Boylan; picks forecasting candidates in M9):
+- ADI = weeks ÷ weeks with demand
+- CV² = (population sd ÷ mean)² of the **non-zero** weeks
+- smooth: ADI < 1.32 and CV² < 0.49 · erratic: ADI < 1.32, CV² ≥ 0.49 · intermittent: ADI ≥ 1.32, CV² < 0.49 · lumpy: both ≥. A value equal to a cut-off falls in the upper class.
+
+**XYZ** (variability; M12 uses it for safety stock — Z by bootstrap):
+- CV = population sd ÷ mean of the **whole** series, zeros included
+- X: CV < 0.5 · Y: 0.5 ≤ CV < 1.0 · Z: CV ≥ 1.0
+
+**ABC** (value; on MRP until a cost basis is approved — purchase cost is confidential):
+- value = demand over the period × MRP; parts ranked by value, ties by part key
+- A part is A if the cumulative share of the parts **before** it is < 80 %, B if < 95 %, else C (so the part crossing 80 % is A, and the top part is always A)
+- no known MRP → `unpriced` (left out of the ranking, never guessed) · no demand → `N`
+
+All cut-offs are policy values (`classify.POLICY`). Each run stores one `inv_part_classes` row per part with the numbers behind its class.

@@ -178,6 +178,31 @@ CREATE TABLE IF NOT EXISTS inv_runs (
 );
 CREATE INDEX IF NOT EXISTS inv_runs_kind_idx ON inv_runs (kind, started_at DESC);
 
+-- M8: ABC / XYZ / demand pattern per run per part. Append-only.
+-- abc on demand × MRP (no approved cost basis yet); 'unpriced' when no MRP is
+-- known, 'N' when no demand. xyz / pattern 'insufficient' with too little history.
+CREATE TABLE IF NOT EXISTS inv_part_classes (
+  id             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  run_id         BIGINT      NOT NULL REFERENCES inv_runs (id),
+  part_key       TEXT        NOT NULL,
+  abc            TEXT        NOT NULL,          -- 'A','B','C','N','unpriced'
+  xyz            TEXT        NOT NULL,          -- 'X','Y','Z','insufficient','none'
+  pattern        TEXT        NOT NULL,          -- 'smooth','erratic','intermittent','lumpy','insufficient','none'
+  weeks          INT         NOT NULL,
+  nonzero_weeks  INT         NOT NULL,
+  total_demand   NUMERIC(14,2) NOT NULL,
+  mean_week      NUMERIC(14,4),
+  cv             NUMERIC(10,4),
+  adi            NUMERIC(10,4),
+  cv2            NUMERIC(10,4),
+  mrp            NUMERIC(12,2),
+  value          NUMERIC(16,2),
+  value_share    NUMERIC(8,6),
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (run_id, part_key)
+);
+CREATE INDEX IF NOT EXISTS inv_part_classes_part_idx ON inv_part_classes (part_key, created_at DESC);
+
 -- M9: forecasts per run per part. Append-only.
 CREATE TABLE IF NOT EXISTS inv_forecasts (
   id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

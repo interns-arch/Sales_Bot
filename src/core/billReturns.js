@@ -25,6 +25,10 @@ Find every line the customer or the delivery person MARKED AS RETURNED by hand: 
 or "return" written over a line. A plain signature, a stamp, "received", "OK", a date, a tick alone or a circle alone are NOT returns.
 A mark belongs to the line it is beside, circles, underlines or points to — only that line. Look at which printed row the
 circle, arrow or line touches: a "return" in the margin with a circle round one part number is that ONE line, not the bill.
+A note written in the empty space BELOW the printed lines (not beside one row) belongs to the line it NAMES: by part name
+("air filter", "brake pad"), by part number, or by its quantity ("6 PC return" = the line whose printed Qty is 6, not
+another line). Read the printed Qty column of every line before you decide. When the note still fits no single line,
+give ONE entry with partNo "" and name "not clear which line", and "written" as it reads.
 wholeBill is true ONLY when the writing clearly says the whole bill goes back ("full return", "all return", "sab return",
 "pura return", the whole bill crossed out with "return"); a single "return" mark is never the whole bill.
 
@@ -34,7 +38,8 @@ Reply with JSON only:
  "lines": [{"sr": <line number on the bill or null>, "partNo": "<the part / UPC code printed on that line, exactly>", "name": "<its particulars, short>", "qty": <the quantity printed on that line, or the returned quantity if one is written>, "written": "<what is written by hand, as it reads>", "where": "<how the mark points to this line: circled part number / arrow / beside the row>"}],
  "invoiceNo": "<the invoice number printed on the bill, or null>",
  "customer": "<the customer name printed on the bill, or null>"}
-Only lines that are really marked. Copy part numbers exactly as printed. If unsure whether it says return, leave the line out.`;
+Only lines that are really marked. Copy part numbers exactly as printed, character by character (they mix letters and
+digits: 0 and O, 5 and S, 1 and I are different; copy what is printed). If unsure whether it says return, leave the line out.`;
 
 // -> { marked, wholeBill, lines: [...], invoiceNo, customer } | null (not read)
 async function read(buffer, mime) {

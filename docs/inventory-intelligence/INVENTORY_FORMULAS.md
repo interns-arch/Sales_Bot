@@ -95,3 +95,19 @@ All cut-offs are policy values (`classify.POLICY`). Each run stores one `inv_par
 **Reserved** — no source (Plan §9 q3): NULL, nothing taken off, always said in a warning. Unallocated customer orders: no source either.
 
 Supplier names are not part of the position.
+
+## M11 — Lead time (`src/core/inventoryIntelligence/leadTime.js`, `policies.js`, `npm run test:inv-leadtime`)
+
+**What can be measured**: a shipment line's first-seen day (the daily sync sees it when the supplier dispatches) and the day its received qty first goes above 0 (M5). That is **dispatch → receipt** (transit). Order → dispatch cannot be measured (PO dates don't join to shipments). Every result says which span it `covers`.
+
+**Samples**: per incoming line, days = received day (observed) − first-seen day, both India dates; and, separately, ETA − first-seen day. Lines first seen on the first day of tracking are left out (they were already on the way). Lines received before tracking (`before_tracking`) have no date and are not used.
+
+**Order of preference** (first that applies):
+1. **Policy** `lead_days` (part → supplier → brand → class → global; number or `{mean, sd}`) — basis `policy`, covers order → receipt, confidence medium. No sd given → variation not counted, warning.
+2. **Observed** transit with ≥ 3 samples — the part's own, else its supplier's (supplier = the one on its latest shipment line), else all suppliers. Mean and sample sd (n − 1). Confidence medium at ≥ 5 samples on part/supplier level, otherwise low.
+3. **Estimated from ETAs** (≥ 3 samples, same levels) — basis `estimated_eta`, low, warning.
+4. Nothing → basis `unknown`, no number (M13 then cannot set a reorder point).
+
+For 2 and 3, a policy `order_to_dispatch_days` (same scopes) is **added** to the mean and the result covers order → receipt; without it the result covers transit only and says so.
+
+**Policies** (`inv_policies`): the highest version of a (scope, key) is in force; scopes `part:<KEY>`, `supplier:<NAME>`, `brand:<BRAND>`, `class:<A|AX…>` (AX falls back to A), `global`; most specific wins. There are no built-in numbers.

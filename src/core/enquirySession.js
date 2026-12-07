@@ -210,7 +210,7 @@ function pdfText(s, counts, t) {
       : t('Shall we punch the order for the available pieces? (yes / no)', 'Kya hum available pieces ka order punch kar dein? (haan / nahi)')
     : null;
   const nf = counts.missing ? t('Please check the parts under "Part Not Found" and send them again.', '"Part Not Found" wale part number check karke dobara bhejiye.') : null;
-  return [head, t('Details are in the PDF above.', 'Poori details upar PDF mein hain.'), total, nf, ask].filter(Boolean).join('\n\n');
+  return [head, total, nf, ask].filter(Boolean).join('\n\n');
 }
 
 const openCount = (s) => s.lines.filter((l) => l.state === 'open').length;
@@ -236,9 +236,16 @@ async function summarise(bot, key, s, now = Date.now()) {
     const buf = await require('./pdf').enquiryPdf(data);
     const day = new Date(now + 5.5 * 60 * MIN).toISOString().slice(0, 10);
     const file = `Stock enquiry ${String((s.customer && s.customer.name) || '').replace(/[^\w .-]+/g, '').trim().slice(0, 40) || 'parts'} ${day}.pdf`.replace(/\s+/g, ' ');
-    await bot.transport.sendDocument(s.chatId, buf, file, 'application/pdf', t(`Stock enquiry — ${counts.parts} parts`, `Stock enquiry — ${counts.parts} parts`));
+    // ONE MESSAGE: the PDF with the summary as its caption (founder, 7 Dec: "pdf summary, easy to view in one
+    // message"). A file the group service refused goes again as text, so the question is never lost.
+    const text = pdfText(s, counts, t);
+    const id = await bot.transport.sendDocument(s.chatId, buf, file, 'application/pdf', text);
     count++;
-    await send(pdfText(s, counts, t));
+    if (!id) await send(text);
+    else {
+      if (bot.recordOutgoing) bot.recordOutgoing(s.chatId, id, text);
+      require('./lastAsked').note(s.chatId, text);
+    }
   } else {
     for (const text of summaries(s, t)) await send(text);
   }

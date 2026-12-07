@@ -166,10 +166,10 @@ const portalLine = (l) => (l.item in stock ? { item: l.item, partNo: l.item, qty
   sent.length = 0;
   await es.tick(bot2, t0 + 6 * MIN);
   const pdf = docs.find((d) => d.to === E);
-  const txt = (sent.find((x) => x.to === E) || {}).text || '';
+  const txt = (pdf && pdf.caption) || ''; // one message: the summary is the PDF's caption (founder, 7 Dec)
   console.log(txt.split('\n').map((l) => '      | ' + l).join('\n'));
   check('13 parts: one PDF', docs.length === 1 && pdf.buf.slice(0, 4).toString() === '%PDF' && /\.pdf$/.test(pdf.file), docs.map((d) => d.file));
-  check('...and one short message: counts, total, not-found note, punch question, no cards', sent.filter((x) => x.to === E).length === 1 && /13 parts/.test(txt) && /✅ 9 available/.test(txt) && /❌ 6 not available/.test(txt) && /🔍 1 not found/.test(txt) && /total: ₹/i.test(txt) && /order punch kar dein\?/.test(txt) && !/MRP/.test(txt), txt);
+  check('...in the same message (its caption): counts, total, not-found note, punch question, no cards', sent.filter((x) => x.to === E).length === 0 && /13 parts/.test(txt) && /✅ 9 available/.test(txt) && /❌ 6 not available/.test(txt) && /🔍 1 not found/.test(txt) && /total: ₹/i.test(txt) && /order punch kar dein\?/.test(txt) && !/MRP/.test(txt), txt);
   fs.writeFileSync(path.join(os.tmpdir(), 'enquiry-sample.pdf'), pdf.buf);
 
   // 11. 10+ asked in one go: the PDF goes at once.
@@ -188,8 +188,8 @@ const portalLine = (l) => (l.item in stock ? { item: l.item, partNo: l.item, qty
   docs.length = 0;
   sent.length = 0;
   await lj._sendList(bot2, { chatId: G2, customer }, { title: 'Complete list', received: 12 });
-  const lt = (sent.find((x) => x.to === G2) || {}).text || '';
-  check('list job, 12 parts: PDF + text without cards, still asks to order', docs.length === 1 && /PDF/.test(lt) && !/MRP/.test(lt) && /Order place kar dun\?/.test(lt), lt);
+  const lt = (docs[0] && docs[0].caption) || '';
+  check('list job, 12 parts: one PDF, its caption the summary without cards, still asks to order', docs.length === 1 && !sent.some((x) => x.to === G2) && !/MRP/.test(lt) && /Order place kar dun\?/.test(lt), lt);
   orders.findDraft = (chatId) => (chatId === G2 ? { id: 'ORD-T3', lines: many.slice(0, 4).map((l) => ({ ...l, qty: 2 })) } : null);
   docs.length = 0;
   sent.length = 0;

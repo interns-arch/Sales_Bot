@@ -79,8 +79,7 @@ function fullList(chatId, customer, { withPrateek = [], theirAnswer = false, not
   if (noCards) {
     // The PDF above holds the parts: here only the total of what can be sent.
     const total = lines.reduce((n, l) => n + (l.pricedForCustomer && Number(l.rate) > 0 ? Number(l.rate) : Number(l.mrp) || 0) * Math.min(l.source === 'unavailable' ? 0 : Math.max(0, Number(l.available) || 0), Math.max(1, Number(l.qty) || 1)), 0);
-    out.push('📄 Poori details upar PDF mein hain.');
-    if (total > 0) out.push('', 'Available pieces ka total: ₹' + Math.round(total).toLocaleString('en-IN'));
+    if (total > 0) out.push('Available pieces ka total: ₹' + Math.round(total).toLocaleString('en-IN'));
   } else lines.forEach((l, i) => out.push(...(i ? [''] : []), listLine(l, i + 1)));
   if (notAvailable.length && !noCards) out.push('', '❌ *Not available (Prateek Sir):*', ...notAvailable.map((x) => `• ${x}`));
   if (outOfStock.length && !noCards) out.push('', '❌ *Not Available:*', ...outOfStock.map((x) => `• ${x} – Not Available`));
@@ -169,8 +168,16 @@ async function sendList(bot, job, opts) {
       const data = listPdfData(lines, job.customer, opts);
       const buf = await require('./pdf').enquiryPdf(data);
       const who = String((job.customer && job.customer.name) || '').replace(/[^\w .-]+/g, '').trim().slice(0, 40);
-      await bot.transport.sendDocument(job.chatId, buf, `${data.title}${who ? ' ' + who : ''}.pdf`, 'application/pdf', `${data.title} — ${lines.length} parts`);
-      await say(bot, job.chatId, fullList(job.chatId, job.customer, { ...opts, noCards: true }));
+      // ONE MESSAGE: the PDF with the summary as its caption (founder, 7 Dec: "pdf summary, easy to view in one
+      // message"). A caption too long for WhatsApp, or a file the group refused, goes as text after it, as before.
+      const text = fullList(job.chatId, job.customer, { ...opts, noCards: true });
+      const short = text.length <= 1000;
+      const id = await bot.transport.sendDocument(job.chatId, buf, `${data.title}${who ? ' ' + who : ''}.pdf`, 'application/pdf', short ? text : `${data.title} — ${lines.length} parts`);
+      if (!id || !short) await say(bot, job.chatId, text);
+      else {
+        if (bot.recordOutgoing) bot.recordOutgoing(job.chatId, id, text);
+        require('./lastAsked').note(job.chatId, text);
+      }
       store.log('list', `${job.chatId}: list of ${lines.length} sent as a PDF`);
       return;
     } catch (e) {

@@ -95,7 +95,7 @@ const raw = shubham + '\n' + extra + '\n16510M65L10 5 pcs';
   escalation.askGroup = async (b, ids) => (askedGroup = ids);
   const sent = [];
   const docs = [];
-  const bot = { transport: { sendToChat: async (c, t) => (sent.push(t), 'w'), sendDocument: async (c, buf, name) => (docs.push({ c, buf, name }), 'd') }, recordOutgoing: () => {} };
+  const bot = { transport: { sendToChat: async (c, t) => (sent.push(t), 'w'), sendDocument: async (c, buf, name, mime, caption) => (docs.push({ c, buf, name, caption }), 'd') }, recordOutgoing: () => {} };
   const { takeList } = require('../src/agent/tools/staffOrders');
   const r = JSON.parse(await takeList.invoke({ items: [{ text: 'only what the model copied', qty: 1 }] }, { configurable: { chatId: '917355374975@cloud', phone: '917355374975', bot, message: { body: raw } } }));
   check('take_list answers at once', r.started === true, r);
@@ -118,7 +118,7 @@ const raw = shubham + '\n' + extra + '\n16510M65L10 5 pcs';
   docs.length = 0;
   const answers = Object.fromEntries(group.items.map((it, i) => [it, i === 0 ? 'not available' : 'CTWB-A']));
   await listJob.finish({ bot, chatId: group.chatId, phone: group.phone, items: group.items, answers });
-  const list = sent[0] || '';
+  const list = sent[0] || (docs[0] && docs[0].caption) || '';
   check('the complete list goes out once he answers — every line accounted for', /Complete list/.test(list) && /125 lines received/.test(list) && /in the cart/.test(list) && /Not available \(Prateek Sir\)/.test(list) && !/with Prateek Sir/.test(list), list.slice(0, 300));
   check('...and names each part in full: number, name, MRP, discount, stock (founder, 14 Oct)', /\*17000M10K00\* · Part 17000M10K00 · MRP /.test(list) && /(In stock|Partially available|Not available)/.test(list), list.slice(300, 700));
   check('no Excel file: the list is text only (founder, 11 Nov)', docs.length === 0, docs.map((d) => d.name));
@@ -126,8 +126,9 @@ const raw = shubham + '\n' + extra + '\n16510M65L10 5 pcs';
 
   // ---- Prateek Sir silent for 4 hours: the list so far goes out once
   sent.length = 0;
+  docs.length = 0;
   listJob._jobs.set('919999900009@cloud', { chatId: '919999900009@cloud', customer: { buyerId: 1, name: 'Late Motors' }, list: [{ text: 'x', qty: 1 }], received: 1, withPrateek: ['Horn'], step: 'waiting', waitingSince: Date.now() - 5 * 3600000, startedAt: Date.now() - 5 * 3600000 });
-  check('Prateek Sir silent 4 hours: the list so far goes out, once', (await listJob.overdue(bot)) === 1 && /List so far/.test(sent[0] || '') && (await listJob.overdue(bot)) === 0);
+  check('Prateek Sir silent 4 hours: the list so far goes out, once', (await listJob.overdue(bot)) === 1 && /List so far/.test(sent[0] || (docs[0] && docs[0].caption) || '') && (await listJob.overdue(bot)) === 0);
   listJob._jobs.delete('919999900009@cloud');
 
   // ---- phase 5: a restart in the middle picks up at the batch it stopped at
@@ -139,7 +140,7 @@ const raw = shubham + '\n' + extra + '\n16510M65L10 5 pcs';
   check('phase 5: resume() picks up a job that had not finished', listJob.resume(bot) === 1);
   await new Promise((x) => setTimeout(x, 300));
   check('...from batch 3 — the first 60 part numbers are not searched again', batches.length === 1 && batches[0] === 10, batches);
-  check('...and its list is sent', sent.some((x) => /Complete list/.test(x)) && !listJob._jobs.get(chat2));
+  check('...and its list is sent', (sent.some((x) => /Complete list/.test(x)) || docs.some((d) => /Complete list/.test(d.caption || ''))) && !listJob._jobs.get(chat2));
   listJob._jobs.set('919999900002@cloud', { chatId: '919999900002@cloud', customer: { buyerId: 1 }, list: [], step: 'numbers', startedAt: Date.now() - 2 * 86400000 });
   check('...a day-old job is let go, not run', listJob.resume(bot) === 0 && !listJob._jobs.get('919999900002@cloud'));
 

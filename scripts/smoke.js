@@ -13645,6 +13645,50 @@ async function main() {
       gc182.forBot = was182.staffForBot;
     }
   }
+  // [180c] Founder, 7 Dec, Nirmal, ORD-2422: "Ok" to the advance order question was unclear, went to the assistant
+  // ("cart abhi khali hai"), a "Ha" was cut by a deploy, and the next "Ha" no longer answered the question.
+  console.log('\n[180c] an unclear reply to the advance order question asks it again; a cut message does not stand in the way');
+  {
+    const ai183 = require('../src/core/ai');
+    const ec183 = require('../src/core/etaConsent');
+    const CH = '919000018301@cloud';
+    const order = { id: 'ORD-18301', chatId: CH, status: 'eta-offered', createdAt: new Date().toISOString(), lines: [{ partNo: 'P183', qty: 1000 }] };
+    store.orders().push(order);
+    let answer = { intent: 'unclear', say: 'Ji, book kar dun?' };
+    ai183._setModel(async () => answer);
+    const offerWas = customer.offerEta;
+    const offered = [];
+    customer.offerEta = async (o, res, so, opts) => (offered.push(opts), { bookingFailed: true });
+    const said = [];
+    const rep = async (x) => (said.push(x), true);
+    const en = (a) => a;
+    try {
+      const rec = ec183.open(CH, { order, res: { skipped: order.lines, short: [] }, so: null, customerChat: null, lines: order.lines });
+      customer.recordOutgoing(CH, 'q-18301', ec183.text(rec, en));
+      let r = await customer.answerEtaConsent({ chatId: CH, from: '919000018301', id: 'm1', body: 'Ok' }, rep, en);
+      check('an unclear reply asks the advance order question again, nothing booked', r === true && offered.length === 0 && /Advance order\?/.test(said[0] || '') && /ORD-18301/.test(said[0] || '') && Boolean(ec183.get(CH)), JSON.stringify(said));
+      customer.recordOutgoing(CH, 'q-18301b', said[0]);
+      r = await customer.answerEtaConsent({ chatId: CH, from: '919000018301', id: 'm2', body: 'hmm' }, rep, en);
+      check('...only once: the next unclear reply goes on as usual', r === false && said.length === 1 && Boolean(ec183.get(CH)));
+      const note = ec183.openNote(CH);
+      check('the staff agent is told the question is open, and how to answer it', /ORD-18301/.test(note) && /eta_offer "accept"/.test(note) && /P183 x1000/.test(note), note);
+      // A "Ha" cut by a restart is not kept between the question and the "Ha" sent again.
+      const quot183 = require('../src/core/chatState').slot('quotable');
+      const row = quot183.get(CH);
+      quot183.set(CH, { ...row, items: [...row.items, { id: 'cut-18301', dir: 'customer', text: 'Ha', at: Date.now() }] });
+      const { CloudTransport } = require('../src/wa/cloudTransport');
+      await CloudTransport.prototype._cutOff.call({ botKey: 'customer', sendText: async () => 'id' }, { id: 'cut-18301', from: '919000018301', text: { body: 'Ha' } });
+      check('a message cut by a restart is dropped from what they said', !quot183.get(CH).items.some((x) => x.id === 'cut-18301'));
+      answer = { intent: 'answer', value: 'yes' };
+      r = await customer.answerEtaConsent({ chatId: CH, from: '919000018301', id: 'm3', body: 'Ha' }, rep, en);
+      check('...so the "Ha" sent again answers the question and books it', r === true && offered.length === 1 && offered[0].consented === true && !ec183.get(CH), JSON.stringify(offered));
+    } finally {
+      customer.offerEta = offerWas;
+      ai183._setModel(null);
+      ec183.close(CH);
+    }
+  }
+
   // [181] Founder, 3 Nov, Seema Pandey, ORD-1629: a cancel reaches an order waiting for approval.
   console.log('\n[180b] an advance order nobody agreed to; our cost is never told to a customer');
   {

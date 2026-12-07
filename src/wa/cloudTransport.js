@@ -584,6 +584,16 @@ class CloudTransport {
     if (msg.group_id || msg.group || (msg.context && msg.context.group_id)) return;
     const chatId = store.normPhone(msg.from) + '@cloud';
     const words = msg.text && msg.text.body ? String(msg.text.body).replace(/\s+/g, ' ').trim().slice(0, 60) : '';
+    // THE CUT MESSAGE IS SENT AGAIN, SO IT IS NOT KEPT AS ONE THEY SAID (founder, 7 Dec; live, Nirmal, ORD-2422: a "Ha"
+    // cut by a deploy stayed between our advance order question and the "Ha" he sent again, which then no longer
+    // counted as the answer). Their resent message takes its place.
+    try {
+      const q = require('../core/chatState').slot('quotable');
+      const row = q.get(chatId);
+      if (row && (row.items || []).some((x) => x.id === msg.id)) q.set(chatId, { ...row, items: row.items.filter((x) => x.id !== msg.id) });
+    } catch (_) {
+      /* the question is only matched less often */
+    }
     const t = require('../core/lang').for(chatId);
     const text = t(
       `Your message${words ? ` "${words}"` : ''} stopped half way on our side. Please check the last message from us and send it again.`,

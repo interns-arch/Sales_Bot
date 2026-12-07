@@ -28,4 +28,24 @@ function text(rec, t) {
   );
 }
 
-module.exports = { open, get, close, text };
+// THE QUESTION AGAIN, SHORT (customerBot.answerEtaConsent, once, on a reply that is neither yes nor no). It starts as
+// the question does ("📦 *Advance order?*" and the order id), so a yes to it answers the same question.
+function again(rec, t) {
+  const parts = rec.lines.map((l) => `${l.partNo || l.item} × ${l.qty}`).join(', ');
+  return t(`📦 *Advance order?* — ${rec.orderId}: ${parts}. Shall I book it as an advance order? (yes / no)`, `📦 *Advance order?* — ${rec.orderId}: ${parts}. Advance order mein book kar dun? (haan / nahi)`);
+}
+function askedAgain(chatId) {
+  const rec = asks.get(chatId);
+  if (rec) asks.set(chatId, { ...rec, askedAgain: Date.now() });
+}
+
+// FOR THE STAFF AGENT (agent/staff): the question still waiting in this chat, so a yes to it is not answered with
+// "the cart is empty" (founder, 7 Dec; live, Nirmal, ORD-2422).
+function openNote(chatId) {
+  const rec = get(chatId);
+  if (!rec) return '';
+  const parts = (rec.lines || []).map((l) => `${l.partNo || l.item} x${l.qty}`).join(', ');
+  return `[OPEN IN THIS CHAT: the "📦 Advance order?" question for ${rec.orderId} (${parts}) is waiting for their yes or no — the cart is empty because these parts went to that question. Their yes to it: call eta_offer "accept"; their no: eta_offer "decline". Never answer it with "the cart is empty".]\n`;
+}
+
+module.exports = { open, get, close, text, again, askedAgain, openNote };

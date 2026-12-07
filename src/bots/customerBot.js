@@ -11515,6 +11515,15 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(due)} milte hi turan
     // uses (founder, 18 Nov; live, Shubham Maurya: "haan" to ORD-1960's advance order — the model timed out, the yes
     // was dropped, and the assistant said the parts could not be ordered).
     const v = !read ? advanceOrders.readReply(said, m.buttonId) : read.intent === 'answer' ? String(read.value).toLowerCase() : read.intent === 'quit' ? 'no' : null;
+    // A REPLY TO THE QUESTION THAT IS NEITHER YES NOR NO IS ASKED BACK, ONCE (founder, 7 Dec; live, Nirmal, ORD-2422:
+    // his "Ok" to "advance order mein book kar dun?" was read as unclear and went on to the assistant, which said the
+    // cart was empty; his next "Ha" no longer counted as the answer, and the advance order was never booked). The
+    // question goes again, short, as the newest thing on his screen, so his next yes or no answers it.
+    if (v !== 'yes' && v !== 'no' && read && read.intent === 'unclear' && !rec.askedAgain) {
+      ec.askedAgain(m.chatId);
+      store.log(this.key, `${rec.orderId}: "${said.slice(0, 40)}" is not a clear yes or no — the advance order question asked again`);
+      return reply(ec.again(rec, t));
+    }
     if (v !== 'yes' && v !== 'no') return false;
     ec.close(m.chatId);
     if (v === 'no') {

@@ -13,6 +13,9 @@ const SCRATCH = path.join(os.tmpdir(), 'autoflow-team-quiet-' + process.pid);
 fs.mkdirSync(SCRATCH, { recursive: true });
 fs.writeFileSync(path.join(SCRATCH, 'state.json'), '{}');
 Object.assign(process.env, { DATA_DIR: SCRATCH, SHARED_DIR: SCRATCH, DEALER_PORTAL_BASE_URL: '', GEMINI_API_KEY: '', DATABASE_URL: '', WA_CLOUD_TOKEN: '', WA_PHONE_NUMBER_ID: '', WHAPI_SELF_IDS: '', CUSTOMER_TRANSPORT: 'linked' });
+// The 4 Nov reminder schedule (5 min, 30 min, 3 h, 12 h, 7 days); the 7 Dec default is tested in test-cart-nudge.
+process.env.CART_NUDGE_STEPS_MIN = '5,30,180,720';
+process.env.CART_NUDGE_MAX_DAYS = '7';
 global.fetch = async () => {
   throw new Error('nothing leaves this test');
 };

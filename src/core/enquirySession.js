@@ -77,6 +77,8 @@ function record({ chatId, customer = null, staff = false, group = null, lines = 
       s.lines.push(row);
     }
     Object.assign(row, fields, { at: new Date(now).toISOString(), state: 'open', replied: true });
+    // What the part's own answer told them (summarise: one part told so already is not told again).
+    row.answeredAs = toldAs(row);
     touched.push(row);
   };
   for (const l of lines) {
@@ -222,6 +224,17 @@ async function summarise(bot, key, s, now = Date.now()) {
   await freshen(s);
   if (!s.lines.some((l) => l.state === 'open' && isNew(l))) {
     store.log('enquiry', `${s.chatId}: nothing new since the last summary — not sent again`);
+    return 0;
+  }
+  // ONE PART, ALREADY ANSWERED JUST SO, IS NOT SUMMED UP (founder, 7 Dec, "Fix 1–4"; live, Car Place 16100M68P01,
+  // the Celerio bumper, the Creta bumper: "❌ Not Available" at once, then the same part as a "❌ *Not Available*" card
+  // 10–11 minutes later). The summary gathers several parts; for a single not-available part, already told, it
+  // only repeats itself.
+  const fresh = s.lines.filter((l) => l.state === 'open' && isNew(l));
+  if (fresh.length === 1 && fresh[0].status === 'na' && fresh[0].answeredAs === toldAs(fresh[0])) {
+    for (const l of s.lines) if (l.state === 'open') l.told = toldAs(l);
+    slot.set(key, { ...s, summedAt: now });
+    store.log('enquiry', `${s.chatId}: one part, not available, already answered — no summary`);
     return 0;
   }
   const t = require('./lang').for(s.chatId);

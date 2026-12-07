@@ -13,6 +13,9 @@ fs.rmSync(SCRATCH, { recursive: true, force: true });
 fs.mkdirSync(SCRATCH, { recursive: true });
 fs.writeFileSync(path.join(SCRATCH, 'state.json'), '{}');
 process.env.DATA_DIR = SCRATCH;
+// The 4 Nov reminder schedule (5 min, 30 min, 3 h, 12 h, 7 days); the 7 Dec default is tested in test-cart-nudge.
+process.env.CART_NUDGE_STEPS_MIN = '5,30,180,720';
+process.env.CART_NUDGE_MAX_DAYS = '7';
 process.env.SHARED_DIR = SCRATCH;
 for (const k of ['DATABASE_URL', 'DEALER_PORTAL_BASE_URL', 'DEALER_PORTAL_USERNAME', 'DEALER_PORTAL_PASSWORD', 'GEMINI_API_KEY', 'WA_CLOUD_TOKEN', 'WA_PHONE_NUMBER_ID', 'CUSTOMER_BOT_NUMBER', 'WEBHOOK_RELAY_URL', 'WHAPI_URL', 'WHAPI_TOKEN', 'SENSIBOT_API_KEY']) process.env[k] = '';
 global.fetch = async () => {

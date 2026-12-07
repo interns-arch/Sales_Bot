@@ -76,11 +76,20 @@ const portalLine = (l) => (l.item in stock ? { item: l.item, partNo: l.item, qty
   stock.K2 = 0;
   es.record({ chatId: K, customer, lines: [portalLine({ item: 'K1', qty: 2 })] }, t0);
   await es.tick(bot, t0 + 11 * MIN);
-  check('Kalra: first summary lists K1', sent.length === 1 && /1\. \*K1\*/.test(sent[0].text), sent);
+  // One part, not available, already answered as it was asked: no card repeating it (founder, 7 Dec, "Fix 1–4").
+  check('Kalra: K1 alone, already told not available: no summary repeating it', sent.length === 0, sent);
   sent.length = 0;
   es.record({ chatId: K, customer, lines: [portalLine({ item: 'K2', qty: 1 })] }, t0 + 20 * MIN);
   await es.tick(bot, t0 + 31 * MIN);
-  check('Kalra: next summary only K2, K1 not repeated', sent.length === 1 && /2\. \*K2\*/.test(sent[0].text) && !/K1/.test(sent[0].text), sent);
+  check('Kalra: K2 alone the same: nothing, and K1 not repeated', sent.length === 0, sent);
+  sent.length = 0;
+  // Two new not-available parts in one quiet spell: still summed up together.
+  const K3 = 'wag-1203630220347903@whapi';
+  stock.K3 = 0;
+  stock.K4 = 0;
+  es.record({ chatId: K3, customer, lines: [portalLine({ item: 'K3', qty: 1 }), portalLine({ item: 'K4', qty: 1 })] }, t0);
+  await es.tick(bot, t0 + 11 * MIN);
+  check('two parts not available: one summary lists both', sent.length === 1 && /K3/.test(sent[0].text) && /K4/.test(sent[0].text), sent);
   sent.length = 0;
   stock.K1 = 5;
   es.record({ chatId: K, customer, lines: [portalLine({ item: 'K2', qty: 1 })] }, t0 + 40 * MIN);

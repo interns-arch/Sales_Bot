@@ -195,6 +195,14 @@ const replyReader = require('../core/replyReader');
 // the last one to wait for another. 0 answers each photo on its own.
 const albumWaitMs = () => parseInt(process.env.PHOTO_ALBUM_WAIT_MS == null ? '8000' : process.env.PHOTO_ALBUM_WAIT_MS, 10) || 0;
 const albums = new Map(); // chatId -> { items: [{ m, text, attachment }], timer, reply, t }
+// AN ALBUM WAITS FOR ITS LAST PHOTO (founder, 7 Dec, "Fix 1–4"; live, RAHUL CAR SHINGAR, 11:13: seven photos were
+// read one by one, each read took longer than the 8 s wait, and they were answered as four albums — four answers
+// and four "check kar raha hoon"). While a photo of the same chat is still on its way in (wa/relayPoller counts
+// them, core/mediaPending), the album waits; never more than ALBUM_MAX_WAIT_MS (3 min) from its first photo.
+const albumMaxMs = () => Math.max(10000, Number(process.env.ALBUM_MAX_WAIT_MS) || 180000);
+// "Ji, check kar raha hoon" once per chat in this long (minutes), whatever number of turns run.
+const holdingOnceMs = () => Math.max(1, Number(process.env.HOLDING_ONCE_MIN) || 10) * 60 * 1000;
+const holdingSaid = new Map(); // chatId -> when the "one moment" line last went
 
 // WHAT EACH STEP OF THE DISCOUNT SETUP WANTS, for Gemini to read the reply
 // against (core/replyReader.readFormReply). The value it pulls out is then
@@ -971,7 +979,13 @@ Order place karun?`);
 
   async handleMessage(m) {
     // Someone is talking in a group with a cart waiting: the count starts again (core/cartNudge).
-    if (m && m.whapiGroup && !m._resumed) require('../core/cartNudge').touch(m.chatId, m.body);
+    // The customer's side wrote (not our staff, not a reaction): their message waits for our answer, and no reminder
+    // goes until we give one (founder, 7 Dec, "Fix 1–4").
+    if (m && m.whapiGroup && !m._resumed) {
+      const gcn = require('../core/groupCustomer');
+      const customerSide = Boolean((m.body || m.hasMedia) && !m.reaction && !this.isOperator(m) && !gcn.isStaffNumber(m.from) && !gcn.neverReply(m.from));
+      require('../core/cartNudge').touch(m.chatId, m.body, Date.now(), { customer: customerSide });
+    }
     // Still writing: the enquiry's summaries wait for the quiet (core/enquirySession).
     if (m && m.chatId && !m._resumed) require('../core/enquirySession').touch(m.chatId);
     // An Approve / Reject in the collection group (integrations/whapi takes
@@ -1020,7 +1034,10 @@ Order place karun?`);
       // photos and was answered as the customer). An old agent number, or one on NEVER_REPLY_NUMBERS, gets nothing;
       // any other agent number is our staff here, not the customer.
       if (gc.neverReply(m.from)) return quiet(`${m.from} is an old agent number (never answered in a group)`, 'admin');
-      const ours = this.isOperator(m) || gc.isStaffNumber(m.from);
+      // In the groups of several different customers: one of our people, even on no list (core/groupMembers).
+      const manyGroups = !this.isOperator(m) && !gc.isStaffNumber(m.from) && (await require('../core/groupMembers').inManyCustomerGroups(m.from).catch(() => false));
+      if (manyGroups) store.log(this.key, `${m.chatId}: ${m.from} is in the groups of several customers — taken as our team`);
+      const ours = this.isOperator(m) || gc.isStaffNumber(m.from) || manyGroups;
       // A REACTION (founder, 2 Nov, Kalra Motors): only a customer's, on what the bot wrote;
       // or anyone's answer to the question about their own payment.
       if (m.reaction) {
@@ -5847,17 +5864,26 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
   collectPhoto(m, text, attachment, reply, t) {
     let a = albums.get(m.chatId);
     if (!a) {
-      a = { items: [] };
+      a = { items: [], first: Date.now() };
       albums.set(m.chatId, a);
     }
     a.items.push({ m, text, attachment });
     a.reply = reply;
     a.t = t;
     clearTimeout(a.timer);
-    a.timer = setTimeout(() => {
-      this.flushAlbum(m.chatId).catch((e) => store.log(this.key, `photo album for ${m.chatId} failed: ${String((e && e.message) || e).slice(0, 100)}`));
-    }, albumWaitMs());
-    if (a.timer.unref) a.timer.unref();
+    const arm = () => {
+      a.timer = setTimeout(() => {
+        // Another photo of this chat still being fetched or read: wait for it (bounded by albumMaxMs).
+        const coming = require('../core/mediaPending').count(m.chatId);
+        if (coming > 0 && Date.now() - (a.first || 0) < albumMaxMs() && albums.get(m.chatId) === a) {
+          store.log(this.key, `${m.chatId}: album waits — ${coming} more photo(s) on the way`);
+          return arm();
+        }
+        this.flushAlbum(m.chatId).catch((e) => store.log(this.key, `photo album for ${m.chatId} failed: ${String((e && e.message) || e).slice(0, 100)}`));
+      }, albumWaitMs());
+      if (a.timer.unref) a.timer.unref();
+    };
+    arm();
     store.log(this.key, `${m.chatId}: photo ${a.items.length} held for the album (${(attachment.lines || []).length} line(s) read)`);
     return true;
   }
@@ -6238,6 +6264,17 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     // went out 17 times, often a second before the answer - only when slow.
     const holdMs = m.whapiGroup ? Math.max(config.agent.holdingAfterMs, Number(process.env.GROUP_HOLDING_AFTER_MS || 45000)) : config.agent.holdingAfterMs;
     const hold = holdMs > 0 ? setTimeout(() => {
+      // ONCE, NOT ONCE PER TURN (founder, 7 Dec, "Fix 1–4"; live, GUPTA, RAHUL CAR SHINGAR, NATIONAL: four or five
+      // "check kar raha hoon" in a row, one for every photo's turn). A chat that heard it in the last
+      // HOLDING_ONCE_MIN (10) minutes, or got any answer from us in the last minute, is not told again.
+      const said = holdingSaid.get(m.chatId) || 0;
+      const lastUs = [...conversation.turns(m.chatId)].reverse().find((x) => x.role === 'us');
+      if (Date.now() - said < holdingOnceMs() || (lastUs && Date.now() - (lastUs.at || 0) < 60 * 1000)) {
+        store.log(this.key, `${m.chatId}: still working after ${Math.round(holdMs / 1000)}s — "one moment" already said, not again`);
+        return;
+      }
+      holdingSaid.set(m.chatId, Date.now());
+      if (holdingSaid.size > 2000) holdingSaid.delete(holdingSaid.keys().next().value);
       store.log(this.key, `${m.chatId}: still working after ${Math.round(holdMs / 1000)}s — "one moment" sent`);
       // In a group the answer is checked before it goes and may take minutes
       // (founder, 28 Oct): said once, so nobody waits wondering.

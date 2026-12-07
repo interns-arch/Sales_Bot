@@ -8,14 +8,27 @@
 // due then goes at nine. A taken-over group is left alone, and resumes when handed back. After 12 hours
 // it goes on every 12 hours, up to CART_NUDGE_MAX_DAYS, because a group must not hear this for ever.
 // Kept in chatState: a deploy does not lose the count.
+//
+// AS A SALESPERSON FOLLOWS UP (founder, 7 Dec, "Fix 1–4", all-groups review): the 5-minute, 30-minute and 3-hour
+// reminders, started again by every message, read as spam — SAI CAR DECOR, NAGPAL, RAHUL CAR SHINGAR heard
+// "⏰ Aapke order mein ye item rok rakha hai" at 11:21, 11:52, 12:18 and 14:47; Technic heard it after "Rate galat
+// hai". Now one reminder after 2 hours and one more 8 hours on (CART_NUDGE_STEPS_MIN, minutes; "5,30,180,720" is the
+// 4 Nov schedule), for 3 days at most (CART_NUDGE_MAX_DAYS); and NONE while the customer's last message has had no
+// answer from us — a question, a rate dispute, a word to our people: nobody nudges a customer they owe a reply.
 const store = require('../store');
 const config = require('../config');
 const chatState = require('./chatState');
 
 const MIN = 60 * 1000;
-const STEPS = [5 * MIN, 30 * MIN, 180 * MIN, 720 * MIN];
+const steps = () => {
+  const raw = String(process.env.CART_NUDGE_STEPS_MIN || '')
+    .split(',')
+    .map((x) => Number(x.trim()))
+    .filter((n) => n > 0);
+  return (raw.length ? raw : [120, 480]).map((n) => n * MIN);
+};
 const REPEAT = 720 * MIN;
-const MAX_DAYS = () => Math.max(1, Number(process.env.CART_NUDGE_MAX_DAYS) || 7);
+const MAX_DAYS = () => Math.max(1, Number(process.env.CART_NUDGE_MAX_DAYS) || 3);
 const FROM_HOUR = 9;
 const TO_HOUR = 21;
 const slot = chatState.slot('cartNudge', { maxAgeMs: 30 * 24 * 60 * MIN }); // chatId -> { orderId, kind, from, step, firstAt }
@@ -27,20 +40,32 @@ const isGroup = (chatId) => /@whapi/.test(String(chatId || ''));
 function arm(chatId, orderId, kind = 'cart', now = Date.now()) {
   if (!on() || !isGroup(chatId) || !orderId) return;
   const was = slot.get(chatId);
-  slot.set(chatId, { orderId, kind, from: now, step: 0, firstAt: was && was.orderId === orderId ? was.firstAt : now });
+  // Armed as the bot shows the cart: we spoke last.
+  slot.set(chatId, { orderId, kind, from: now, step: 0, firstAt: was && was.orderId === orderId ? was.firstAt : now, outAt: now });
 }
 const drop = (chatId) => slot.delete(chatId);
 const get = (chatId) => slot.get(chatId) || null;
 
-// Someone wrote in the group. A no ends it; anything else starts the count again.
-function touch(chatId, text, now = Date.now()) {
+// Someone wrote in the group. A no ends it; anything else starts the count again. `customer`: the customer's side
+// wrote (not our staff) — their message now waits for our answer.
+function touch(chatId, text, now = Date.now(), { customer = false } = {}) {
   const row = slot.get(chatId);
   if (!row) return;
   if (require('./advanceOrders').readReply(text) === 'no') return void slot.delete(chatId);
-  slot.set(chatId, { ...row, from: now, step: 0 });
+  slot.set(chatId, { ...row, from: now, step: 0, ...(customer ? { inAt: now } : {}) });
 }
 
+// The bot posted in the group (wa/cloudTransport): whatever the customer said last has had an answer.
+function spoke(chatId, now = Date.now()) {
+  const row = slot.get(chatId);
+  if (row) slot.set(chatId, { ...row, outAt: now });
+}
+
+// The customer wrote after our last message, and we have not answered it.
+const owed = (row) => Boolean(row && row.inAt && !(Number(row.outAt) >= Number(row.inAt)));
+
 function dueAfter(step) {
+  const STEPS = steps();
   return step < STEPS.length ? STEPS[step] : STEPS[STEPS.length - 1] + REPEAT * (step - STEPS.length + 1);
 }
 
@@ -159,6 +184,7 @@ async function tick(bot, now = Date.now()) {
     // OUR TEAM IS ON IT (founder, 11 Nov; live, Car Shoppe: three reminders while Ronak was talking to the customer):
     // nothing while one of our people wrote here in the last hour; the reminders go on after.
     if (require('./teamActive').active(chatId, now)) continue;
+    if (owed(row)) continue;
     // A CART FROM AN EARLIER DAY waits for the morning (founder, 7 Nov: followed for its day, then, after the
     // morning's greeting, "kal aapne ye part ka enquiry kiya tha ek baar bta do kya ye chaiye?" — core/morningFollowup).
     if (/^\d{1,2}:\d{2}$/.test(config.morningFollowupTime) && dayOf(row.from) < dayOf(now)) continue;
@@ -184,7 +210,7 @@ async function tick(bot, now = Date.now()) {
       }
     }
     // Held back overnight: the next one still waits its 12 hours.
-    if (row.step >= STEPS.length && row.lastAt && now - row.lastAt < REPEAT) continue;
+    if (row.step >= steps().length && row.lastAt && now - row.lastAt < REPEAT) continue;
     const hour = hourIn(now);
     if (hour < FROM_HOUR || hour >= TO_HOUR) continue;
     slot.set(chatId, { ...row, step: row.step + 1, lastAt: now });
@@ -219,4 +245,23 @@ function start(bot) {
   if (timer.unref) timer.unref();
 }
 
-module.exports = { arm, drop, touch, get, tick, start, textOf, freshText, freshen, dueAfter, dayOf, STEPS, _slot: slot, MAX_DAYS };
+module.exports = {
+  arm,
+  drop,
+  touch,
+  spoke,
+  owed,
+  get,
+  tick,
+  start,
+  textOf,
+  freshText,
+  freshen,
+  dueAfter,
+  dayOf,
+  get STEPS() {
+    return steps();
+  },
+  _slot: slot,
+  MAX_DAYS,
+};

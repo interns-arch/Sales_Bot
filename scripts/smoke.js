@@ -13752,6 +13752,58 @@ async function main() {
     }
   }
 
+  // [180f] Founder, 7 Dec, all customer groups ("Fix 1–4"): seven photos answered as four albums, four or five
+  // "check kar raha hoon" in a row, and a staff phone on no list read as the customer in 15 groups.
+  console.log('\n[180f] photos on their way are one album; "check kar raha hoon" once; a number in many customers\' groups is ours');
+  {
+    // 1. The album waits while photos of the chat are still on their way in (wa/relayPoller counts them).
+    const pend186 = require('../src/core/mediaPending');
+    process.env.PHOTO_ALBUM_WAIT_MS = '40';
+    const ab186 = new CustomerBot();
+    const asked186 = [];
+    ab186.answerRead = async (m, text, att) => (asked186.push(att), true);
+    const chat186 = 'wag-120363000000186000@whapi';
+    const mm186 = (n) => ({ chatId: chat186, from: '919811100186', id: 'p186-' + n });
+    pend186.add(chat186, 2);
+    ab186.collectPhoto(mm186(1), '', { kind: 'photo', lines: [{ item: 'A186', qty: 1 }] }, async () => true, (en) => en);
+    await new Promise((r) => setTimeout(r, 140));
+    check('the album waits while two more photos are still on their way', asked186.length === 0, asked186);
+    pend186.done(chat186);
+    ab186.collectPhoto(mm186(2), '', { kind: 'photo', lines: [{ item: 'B186', qty: 1 }] }, async () => true, (en) => en);
+    pend186.done(chat186);
+    ab186.collectPhoto(mm186(3), '', { kind: 'photo', lines: [{ item: 'C186', qty: 1 }] }, async () => true, (en) => en);
+    await new Promise((r) => setTimeout(r, 160));
+    check('...then all three answered once, together', asked186.length === 1 && asked186[0].album === 3 && pend186.count(chat186) === 0, asked186);
+    process.env.PHOTO_ALBUM_WAIT_MS = '0';
+
+    // 2. "Ek minute" once per chat, however many slow turns run.
+    const ag186 = require('../src/agent');
+    const cfg186 = require('../src/config');
+    const was186 = { handle: ag186.handle, hold: cfg186.agent.holdingAfterMs };
+    cfg186.agent.holdingAfterMs = 20;
+    ag186.handle = async () => (await new Promise((r) => setTimeout(r, 70)), { handled: true });
+    const said186 = [];
+    try {
+      const turn = (chat) => ab186.askAgent({ chatId: chat, from: chat.split('@')[0], id: null, body: 'skid plate', receivedAt: Date.now() }, 'skid plate', async (x) => (said186.push({ chat, x }), true), (en, hi) => hi);
+      await turn('919811100187@cloud');
+      await turn('919811100187@cloud');
+      await turn('919811100188@cloud');
+    } finally {
+      ag186.handle = was186.handle;
+      cfg186.agent.holdingAfterMs = was186.hold;
+    }
+    const holds186 = said186.filter((s) => /check kar raha hoon/.test(s.x));
+    check('"Ek minute ji, check kar raha hoon" once for a chat, not once per slow turn', holds186.filter((s) => s.chat === '919811100187@cloud').length === 1, said186);
+    check('...another chat still hears it', holds186.some((s) => s.chat === '919811100188@cloud'), said186);
+
+    // 3. A number in the groups of four or more customers is our team, on no list or not.
+    const gm186 = require('../src/core/groupMembers');
+    gm186._team({ 9811100190: 4, 9811100191: 1 });
+    check('in the groups of 4 customers: ours', (await gm186.inManyCustomerGroups('919811100190')) === true);
+    check('...in one customer\'s group: the customer', (await gm186.inManyCustomerGroups('919811100191')) === false);
+    gm186._reset();
+  }
+
   // [181] Founder, 3 Nov, Seema Pandey, ORD-1629: a cancel reaches an order waiting for approval.
   console.log('\n[180b] an advance order nobody agreed to; our cost is never told to a customer');
   {

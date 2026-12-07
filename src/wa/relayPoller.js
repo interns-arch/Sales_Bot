@@ -258,7 +258,16 @@ function start(bots) {
     whapiBursts.delete(k);
     const media = h.items.filter((x) => x.w.kind);
     const texts = h.items.filter((x) => !x.w.kind);
-    for (const x of media) whapiRun(x.w, x.m, x.done);
+    // Counted until each is handed to the bot: its photo album waits for the last one (core/mediaPending).
+    const pend = require('../core/mediaPending');
+    for (const x of media) {
+      const chat = x.m.chatId || `wag-${x.w.group}@whapi`;
+      pend.add(chat);
+      whapiRun(x.w, x.m, () => {
+        pend.done(chat);
+        x.done();
+      });
+    }
     if (texts.length) {
       const last = texts[texts.length - 1];
       // Whapi hands each message over twice, seconds apart (live, 2 Nov: "New Durga | New

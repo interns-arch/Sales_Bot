@@ -137,6 +137,7 @@ let cache = { at: 0, groups: [] };
 async function list({ fresh = false } = {}) {
   if (!fresh && cache.groups.length && Date.now() - cache.at < 60 * 1000) return cache.groups;
   const out = [];
+  const accounts = new Map(); // ten digits -> Set of customer accounts whose groups they are in
   for (let offset = 0; offset < 2000; offset += 500) {
     const d = await call('GET', `/groups?count=500&offset=${offset}`);
     const rows = (d && d.groups) || [];
@@ -147,6 +148,14 @@ async function list({ fresh = false } = {}) {
       try {
         const c = require('./groupCustomer').get(`wag-${id}@whapi`);
         customer = c ? c.name || null : null;
+        if (c && c.buyerId) {
+          for (const p of g.participants || []) {
+            const k = String(p.id || '').replace(/\D/g, '').slice(-10);
+            if (k.length !== 10) continue;
+            if (!accounts.has(k)) accounts.set(k, new Set());
+            accounts.get(k).add(Number(c.buyerId));
+          }
+        }
       } catch (_) {
         customer = null;
       }
@@ -161,7 +170,38 @@ async function list({ fresh = false } = {}) {
   }
   out.sort((a, b) => String(a.name).localeCompare(String(b.name)));
   cache = { at: Date.now(), groups: out };
+  team = { at: Date.now(), counts: new Map([...accounts].map(([k, s]) => [k, s.size])) };
   return out;
+}
+
+// IN MANY CUSTOMERS' GROUPS = OUR TEAM (founder, 7 Dec, "Fix 1–4"; live, 11:12 and 11:45: a staff phone on no list
+// posted the same skid-plate photos into about 20 customer groups, and in 15 the bot took them for that customer's
+// order — carts, Draft SOs, reminders until 14:47). A customer sits in their own group; a number in the groups of
+// TEAM_MIN_ACCOUNTS (4) or more different customer accounts is one of our people, whatever list it is missing from.
+// Read from the group list (above), at most every 10 minutes; a list not read yet is waited for 5 s at most.
+let team = { at: 0, counts: new Map() };
+let teamReading = null;
+const teamMin = () => Math.max(2, Number(process.env.TEAM_MIN_ACCOUNTS) || 4);
+async function inManyCustomerGroups(phone, { now = Date.now() } = {}) {
+  const k = String(phone || '').replace(/\D/g, '').slice(-10);
+  if (k.length !== 10) return false;
+  const stale = !team.at || now - team.at > 10 * 60 * 1000;
+  if (stale && !whapi()._settings().token) return (team.counts.get(k) || 0) >= teamMin();
+  if (stale) {
+    if (!teamReading) {
+      teamReading = list({ fresh: true })
+        .catch((e) => store.log('group', 'group list not read for the team check: ' + String((e && e.message) || e).slice(0, 100)))
+        .finally(() => {
+          teamReading = null;
+        });
+    }
+    if (!team.at) {
+      let to;
+      await Promise.race([teamReading, new Promise((r) => (to = setTimeout(r, 5000)))]);
+      clearTimeout(to);
+    }
+  }
+  return (team.counts.get(k) || 0) >= teamMin();
 }
 
 // WHO WROTE IN EACH GROUP (founder, 3 Dec: active and quiet groups by day, week, month). From the chat log
@@ -322,4 +362,4 @@ function linkedTo(id) {
   }
 }
 
-module.exports = { linkByMembers, link, linkedTo, defaults, defaultPhones, statePhones, stateName, saveDefaults, list, activity, members, add, remove, _reset: () => { saved = undefined; cache = { at: 0, groups: [] }; seen = { at: 0, out: null }; } };
+module.exports = { linkByMembers, link, linkedTo, defaults, defaultPhones, statePhones, stateName, saveDefaults, list, activity, members, add, remove, inManyCustomerGroups, _team: (counts) => { team = { at: Date.now(), counts: new Map(Object.entries(counts || {})) }; }, _reset: () => { saved = undefined; cache = { at: 0, groups: [] }; seen = { at: 0, out: null }; team = { at: 0, counts: new Map() }; } };

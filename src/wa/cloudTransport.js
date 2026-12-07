@@ -18,6 +18,17 @@ const pyTrace = require('./pyTrace');
 const { clean } = require('../core/safeText');
 // And a customer never reads our people's names: their department (core/teamNames).
 const forReader = (text, to) => require('../core/teamNames').forReader(text, to);
+// Something we posted in a Whapi group: the customer's last word there has had an answer (core/cartNudge). -> id
+const spokeIn = (chatId, id) => {
+  if (id) {
+    try {
+      require('../core/cartNudge').spoke(chatId);
+    } catch (_) {
+      /* a reminder's bookkeeping only */
+    }
+  }
+  return id;
+};
 // "Namaste" once a day to a chat, then the words as a person says them (core/greetOnce).
 const greetOnce = (text, to) => require('../core/greetOnce').once(text, to);
 
@@ -317,7 +328,7 @@ class CloudTransport {
     const wag = require('../integrations/whapi').groupOf(chatId);
     // opts.strict: the file or nothing — a refused file is not replaced by its caption alone (core/cartDraft: a caption
     // saying "Draft SO bhej diya" with no PDF, founder, 7 Dec, Bansal Auto Parts review).
-    if (wag) return require('../integrations/whapi').sendFile(wag, buffer, mime, filename, caption, 'document', { ...(replyTo ? { quoted: replyTo } : {}), strict: Boolean(opts.strict) });
+    if (wag) return spokeIn(chatId, await require('../integrations/whapi').sendFile(wag, buffer, mime, filename, caption, 'document', { ...(replyTo ? { quoted: replyTo } : {}), strict: Boolean(opts.strict) }));
     const sbg = require('../integrations/sensibot').groupOf(chatId);
     if (sbg) return opts.strict ? null : require('../integrations/sensibot').reply(sbg, caption || null);
     const to = String(chatId || '').split('@')[0];
@@ -444,7 +455,7 @@ class CloudTransport {
     // A SensiBot group chat (integrations/sensibot): posted there instead.
     // A Whapi group chat (integrations/whapi) — before SensiBot, which knows the same group ids.
     const wag = require('../integrations/whapi').groupOf(chatId);
-    if (wag) return require('../integrations/whapi').reply(wag, text);
+    if (wag) return spokeIn(chatId, await require('../integrations/whapi').reply(wag, text));
     const sbg = require('../integrations/sensibot').groupOf(chatId);
     if (sbg) return require('../integrations/sensibot').reply(sbg, text);
     const id = String(chatId || '');

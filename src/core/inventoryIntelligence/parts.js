@@ -21,7 +21,9 @@ function partKey(raw) {
   if (raw == null) return null;
   const k = String(raw).toUpperCase().replace(/[^A-Z0-9]+/g, '');
   if (k.length < MIN_LEN) return null;
-  if (!/\d/.test(k)) return null; // a word ("BUMPER") is not a part number
+  // No digit rule: the catalogue has real codes without one (MBULB, FLB HONDA,
+  // JBAROMAT — 19 in the 7 Dec stock file). Callers pass part numbers the
+  // portal or catalogue gave, never a customer's free text.
   return k;
 }
 

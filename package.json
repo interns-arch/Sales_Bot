@@ -41,6 +41,7 @@
     "test:promises": "node scripts/test-promises.js",
     "test:inv-parts": "node scripts/test-inventory-parts.js",
     "test:inv-events": "node scripts/test-inventory-events.js",
+    "test:inv-stock": "node scripts/test-inventory-stock.js",
     "test:placed-by": "node scripts/test-placed-by.js",
     "test:payment-confirm": "node scripts/test-payment-confirm.js",
     "test:option-card": "node scripts/test-option-card.js",

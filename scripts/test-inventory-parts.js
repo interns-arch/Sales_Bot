@@ -26,7 +26,7 @@ const check = (name, ok, got) => {
   check('spaces, dashes, case → one key', P.partKey(' ct-wb 0012 ') === 'CTWB0012', P.partKey(' ct-wb 0012 '));
   check('same key as core/inquiries', P.partKey('arvm001595/96') === 'ARVM00159596');
   check('too short → null', P.partKey('A1') === null);
-  check('a word is not a part number', P.partKey('Bumper') === null);
+  check('catalogue code without digits kept (FLB HONDA)', P.partKey('FLB HONDA') === 'FLBHONDA');
   check('empty / null → null', P.partKey('') === null && P.partKey(null) === null && P.partKey(undefined) === null);
   check('number input works', P.partKey(13780) === '13780');
   check('look-alikes stay apart', P.partKey('55810MS0500') !== P.partKey('55810M55T00'));
@@ -44,7 +44,7 @@ const check = (name, ok, got) => {
   check('alias that would loop refused', P.checkAlias('NEW1', 'OLD1', al).reason === 'would make a loop', P.checkAlias('NEW1', 'OLD1', al));
   const ok = P.checkAlias('SUP-9', 'OLD1', al);
   check('alias points at the newest part', ok.ok && ok.alias_key === 'SUP9' && ok.part_key === 'NEW1', ok);
-  check('non-number refused', P.checkAlias('wiper', 'NEW1', al).ok === false);
+  check('too short refused', P.checkAlias('ab', 'NEW1', al).ok === false);
 
   console.log('merging sightings');
   const a = P.mergePart(null, { partNo: 'ct-wb 0012', name: 'Wiper blade', brand: 'ct', at: '2026-11-01' });
@@ -73,7 +73,7 @@ const check = (name, ok, got) => {
   const repo = P.createRepo(fake);
   check('notePart returns key', (await repo.notePart({ partNo: 'ct-wb 0012', brand: 'ct' })) === 'CTWB0012');
   check('notePart params', calls[0].params[0] === 'CTWB0012' && calls[0].params[1] === 'CT-WB 0012' && calls[0].params[3] === 'CT', calls[0].params);
-  check('notePart skips non-numbers', (await repo.notePart({ partNo: 'bumper' })) === null && calls.length === 1);
+  check('notePart skips too-short numbers', (await repo.notePart({ partNo: 'b-1' })) === null && calls.length === 1);
   const added = await repo.addAlias({ aliasNo: 'SUP-9', partNo: 'OLD1', source: 'manual', by: 'test' });
   const ins = calls.find((x) => /INSERT INTO inv_part_aliases/.test(x.sql));
   check('alias saved against newest part', added.ok && ins && ins.params[0] === 'SUP9' && ins.params[1] === 'NEW1', ins && ins.params);

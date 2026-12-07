@@ -4,8 +4,8 @@ Read this first when resuming. Plan: `IMPLEMENTATION_PLAN.md`.
 
 ## Next exact task
 
-**M4 — inventory collector**: `inventory.js` writing a daily `inv_stock_snapshots` row per part from the daily stock CSV (core/stockLists), `reserved` left NULL; on-demand `partStatus` only for a shortlist. Then M5 (purchase lines adapter).
-Before any of M2 runs live: founder's OK to apply 022 by hand, then switch capture on, then run the backfill dry-run with `until` = the switch-on time.
+**M5 — purchase lines adapter**: `purchases.js` reading `partStatus.purchase_orders` (qty, date) and `incomingShipments` (po_no, supplier, ETA) into `inv_purchase_lines`, receipts left NULL, ETA source labelled. Shortlist only, like M4's live stock.
+Before anything runs live: founder's OK to apply 022 by hand; then the daily snapshot needs a schedule (M20), after core/stockLists builds the file (~10:30 IST) and before the 10:29 wipe next day.
 
 ## Status
 
@@ -13,10 +13,10 @@ Before any of M2 runs live: founder's OK to apply 022 by hand, then switch captu
 |---|---|---|---|---|---|
 | 0 | Audit + plan | ✅ done (7 Dec) | docs/inventory-intelligence/IMPLEMENTATION_PLAN.md | — | data sources mapped with file refs |
 | 6 | Schema (migration 022) | ✅ built, **not applied** (7 Dec) | migrations/022_inventory_intelligence(.down).sql | checked in PGlite: up ×2, constraints, down, up | 13 `inv_*` tables. Nothing applies it at boot. Live `_migrations` drift: apply 022 alone, by hand, only on the founder's OK |
-| 1 | Part master / normalisation | ✅ built (7 Dec) | src/core/inventoryIntelligence/parts.js, config.js | `npm run test:inv-parts` (32 checks); repo SQL also run in PGlite | key = same as core/inquiries; needs a digit and ≥3 chars; aliases only by a person/portal, chains resolved, loops refused; phrases stay in `bot_part_aliases` |
+| 1 | Part master / normalisation | ✅ built (7 Dec) | src/core/inventoryIntelligence/parts.js, config.js | `npm run test:inv-parts` (31 checks); repo SQL also run in PGlite | key = same as core/inquiries; ≥3 letters/digits (no digit rule: 19 real catalogue codes have none, e.g. MBULB, FLB HONDA); aliases only by a person/portal, chains resolved, loops refused; phrases stay in `bot_part_aliases` |
 | 2 | Demand event collector + backfill | ✅ built (7 Dec), **off** | events.js, backfill.js; hooks in core/inquiries.record, core/enquirySession.close, core/orders.recordPlaced + cancel | `npm run test:inv-events` (40 checks); INSERT checked in PGlite | queue → `inv_demand_events`, idem keys, capped (5,000), retries then drops, never throws. Other confirm paths (portal queue, loss billing, advance) caught by `botOrderEvents` sweep (same keys) — to run nightly in M20. Backfill dry-run by default; `until` required. Agent enquiries with no account chosen were never in `bot_customer_events` |
 | 3 | Enquiry → SO matcher | ⏳ | — | — | needs order id stored on the enquiry session close (small change in live code) |
-| 4 | Inventory collector | ⏳ | — | — | daily CSV snapshots from day 1; reserved stock unavailable |
+| 4 | Inventory collector | ✅ built (7 Dec), **off** | inventory.js | `npm run test:inv-stock` (25 checks); 9,000-row run in PGlite (0.8 s, rerun idempotent); parser run read-only on the live 7 Dec file | daily file → `inv_stock_snapshots` (source stock_csv, per warehouse), duplicates summed, higher MRP kept + clash counted; a part absent from the file is NOT written as 0 (M10 decides); `reserved` always NULL; live `partStatus` for ≤50 parts → warehouse `ALL`, source portal_live; each daily run in `inv_runs`. Not scheduled yet (M20) |
 | 5 | Purchase / supplier collector | ⏳ | — | — | adapter only; receipts source unknown |
 | 7 | Demand history | ⏳ | — | — | |
 | 8 | ABC / XYZ | ⏳ | — | — | |
@@ -42,6 +42,8 @@ Before any of M2 runs live: founder's OK to apply 022 by hand, then switch captu
 See Plan §9. Biggest: no goods-receipt data (lead time can't be measured), no reserved-stock field, no MOQ/pack/landed cost, and the cost basis needs a decision.
 
 ## Log
+
+- 7 Dec 2026 — M4 built (inventory.js). Live file profile (read-only): 8,924 rows, one warehouse (BIJWASAN WAREHOUSE), qty > 0 only, 3 parts listed twice (1 with two MRPs), 19 codes without digits → M1 digit rule removed. Parsed result: 8,921 parts, 151,360 pcs. Not scheduled, not deployed.
 
 - 7 Dec 2026 — M2 built: events.js (builders, queue, writer), backfill.js (bot_customer_events before `until`, bot orders, portal order list minus the bot's own), 4 one-line hooks behind INVENTORY_DEMAND_CAPTURE_ENABLED (off). Existing tests that load the hooked files give the same results as on HEAD (6 already failing there: bhupendra-fixes, escalation, group-bugs, list-first, long-list, part-aliases). Not deployed.
 

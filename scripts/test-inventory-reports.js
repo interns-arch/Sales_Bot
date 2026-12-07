@@ -89,7 +89,7 @@ const run = { id: 9, started_at: '2026-12-07T06:00:00Z' };
   check('no money anywhere', !/\bRs\.|₹/.test(t) && !/\b(price|cost|margin)s?\b/i.test(t));
   {
     const empty = await REP.planPdf([], null);
-    check('no plan yet → a one-page PDF that says so', /No plan yet/.test(textOf(empty)) && pages(empty) === 1);
+    check('no plan yet → a one-page PDF that says so, footer too', /No plan yet/.test(textOf(empty)) && /Staff only/.test(textOf(empty).split('No plan yet')[1] || '') && pages(empty) === 1);
   }
 
   console.log('guide PDF');

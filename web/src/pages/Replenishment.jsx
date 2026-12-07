@@ -225,7 +225,76 @@ export default function Replenishment({ dashKey }) {
           )}
         </Card>
       ) : null}
+      {run ? <HowItDid api={api} /> : null}
     </div>
+  );
+}
+
+// M24: how the plan did — forecast against what sold, stockouts warned of, decisions. Measured counts only.
+const pct = (v) => (v == null ? '–' : `${Math.round(v * 100)}%`);
+const dayOf = (d) => {
+  const [y, m, dd] = String(d || '').slice(0, 10).split('-');
+  return y && m && dd ? new Date(Date.UTC(+y, +m - 1, +dd)).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', timeZone: 'UTC' }) : '–';
+};
+const DEC_LABEL = { accepted: 'Accepted', modified: 'Quantity changed', rejected: 'Rejected' };
+const VERDICT_LABEL = { missed: 'Missed', no_advice: 'No advice' };
+function HowItDid({ api }) {
+  const [ev, setEv] = useState(null);
+  const [fail, setFail] = useState('');
+  useEffect(() => {
+    api('/api/inventory/evaluation').then(setEv, (e) => setFail(e.message || 'Could not read it'));
+  }, []);
+  if (fail) return <Card className="p-4 text-sm text-muted-foreground">How the plan did: {fail}</Card>;
+  if (!ev) return <Skeleton className="h-28 w-full" />;
+  const f = ev.forecast || {};
+  const so = ev.stockouts || { total: 0, list: [] };
+  const acc = (label, a, note) => (
+    <div className="rounded-md border p-3">
+      <div className="text-xs text-muted-foreground">{label}</div>
+      {a && a.weeks ? (
+        <div className="mt-1 text-sm">
+          <span className="text-lg font-semibold">{pct(a.wape)}</span> off <span className="text-muted-foreground">(WAPE)</span> · bias {pct(a.bias)}
+          <div className="text-xs text-muted-foreground">{a.parts} parts, {a.weeks} part-weeks · forecast {a.forecast} vs sold {a.actual}{note ? ` · ${note}` : ''}</div>
+        </div>
+      ) : (
+        <div className="mt-1 text-sm text-muted-foreground">No weeks to compare yet</div>
+      )}
+    </div>
+  );
+  const decs = Object.entries(ev.decisions || {});
+  const notWarned = (so.list || []).filter((x) => x.verdict !== 'warned').slice(0, 8);
+  return (
+    <Card className="space-y-3 p-4">
+      <div>
+        <div className="font-semibold">How the plan did</div>
+        <div className="text-sm text-muted-foreground">Complete weeks starting {dayOf(ev.fromWeek)} to {dayOf(ev.toWeek)}. WAPE = total miss ÷ total sold; bias above 0 means the forecast was too high.</div>
+      </div>
+      <div className="grid gap-3 md:grid-cols-3">
+        {acc('Forecast vs sold — settled weeks', f.settled)}
+        {acc('Forecast vs sold — newer weeks', f.provisional, 'may still change')}
+        <div className="rounded-md border p-3">
+          <div className="text-xs text-muted-foreground">Stockouts</div>
+          <div className="mt-1 text-sm">
+            <span className="text-lg font-semibold">{so.warned || 0}</span> of {so.total} warned of
+            <div className="text-xs text-muted-foreground">missed {so.missed || 0} · no advice {so.no_advice || 0}</div>
+          </div>
+        </div>
+      </div>
+      <div className="text-sm">
+        <span className="text-muted-foreground">Decisions: </span>
+        {decs.length ? decs.map(([k, v]) => `${DEC_LABEL[k] || k} ${v.n} (ran out later: ${v.ran_out_after})`).join(' · ') : 'none yet'}
+      </div>
+      {notWarned.length ? (
+        <div className="text-sm">
+          <div className="mb-1 text-xs text-muted-foreground">Stockouts the plan did not warn of</div>
+          <div className="flex flex-wrap gap-1.5">
+            {notWarned.map((x) => (
+              <Badge key={x.part_key + x.day} variant="bad">{x.part_key} · {dayOf(x.day)} · {VERDICT_LABEL[x.verdict] || x.verdict}</Badge>
+            ))}
+          </div>
+        </div>
+      ) : null}
+    </Card>
   );
 }
 

@@ -13,6 +13,7 @@
 //   GET  /api/inventory/health                 counts per health status in the latest run
 //   GET  /api/inventory/suppliers              measured scorecard (M17)
 //   GET  /api/inventory/plan.pdf | guide.pdf   the plan as a PDF (M22), the staff guide
+//   GET  /api/inventory/evaluation?weeks=8     how the plan did (M24): forecast vs actual, stockouts warned, decisions
 //   POST /api/inventory/recommendations/:id/decision   { decision, qty?, reason? }
 
 const cfg = require('../core/inventoryIntelligence/config');
@@ -143,11 +144,21 @@ function mount(app, { guard, requireSuper, isSuper, query = liveQuery } = {}) {
     on,
     safe(async (req, q, res) => {
       const { run, rows } = await latestPlan(q);
-      const buf = await require('../core/inventoryIntelligence/reports').planPdf(rows, run);
+      const evaluation = run ? await require('../core/inventoryIntelligence/evaluate').reportOrNull({ query: q }) : null;
+      const buf = await require('../core/inventoryIntelligence/reports').planPdf(rows, run, { evaluation });
       const day = runDay(run);
       res.set('Content-Disposition', `attachment; filename="Stock plan ${day}.pdf"`);
       res.set('Cache-Control', 'no-store');
       res.type('application/pdf').send(buf);
+    }),
+  );
+  app.get(
+    '/api/inventory/evaluation',
+    guard,
+    on,
+    safe(async (req, q) => {
+      const w = Number.parseInt(req.query.weeks, 10);
+      return require('../core/inventoryIntelligence/evaluate').report({ query: q, ...(w >= 1 && w <= 52 ? { weeks: w } : {}) });
     }),
   );
   app.get('/api/inventory/guide.pdf', guard, on, async (req, res) => {

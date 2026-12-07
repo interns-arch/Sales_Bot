@@ -62,7 +62,77 @@ const ORDER_COLS = [
 ];
 const orderRow = (r) => [partCell(r), num(r.rec_qty), num(r.numbers.on_hand), r.numbers.incoming ? num(r.numbers.incoming) : '-', num(r.numbers.rop), dmy(r.numbers.stockout_day), dmy(r.numbers.order_by), r.confidence || '-', why(r)];
 
-async function planPdf(rows, run, { now = Date.now() } = {}) {
+const pct = (v) => (v == null ? '-' : `${Math.round(v * 100)} %`);
+const ADVICE = { order: 'Order', hold: 'Hold', watch: 'Watch', reduce: 'Reduce', insufficient_data: 'Not enough data', none: 'Nothing to do' };
+const VERDICT = { warned: 'Warned', missed: 'Missed', no_advice: 'No advice' };
+const DEC = { accepted: 'Accepted', modified: 'Quantity changed', rejected: 'Rejected' };
+
+// M24: how the plan did, from evaluate.report(). Measured counts only.
+function evalSection(doc, ev) {
+  const f = ev.forecast || {};
+  const so = ev.stockouts || { total: 0, list: [] };
+  section(doc, `How the plan did (weeks ${dmy(ev.fromWeek)} - ${dmy(ev.toWeek)})`, 'Forecast error: WAPE = total miss / total sold; bias above 0 = forecast too high. Settled weeks are stored and no longer change; newer weeks may still change.');
+  const accRow = (label, a) => [label, a && a.weeks ? num(a.parts) : '-', a && a.weeks ? num(a.weeks) : '-', a && a.weeks ? num(a.forecast) : '-', a && a.weeks ? num(a.actual) : '-', a && a.weeks ? num(a.mae) : '-', pct(a && a.wape), pct(a && a.bias)];
+  table(
+    doc,
+    [
+      { label: 'Forecast vs sold', width: 200 },
+      { label: 'Parts', width: 60, align: 'right' },
+      { label: 'Part-weeks', width: 70, align: 'right' },
+      { label: 'Forecast', width: 80, align: 'right' },
+      { label: 'Sold', width: 80, align: 'right' },
+      { label: 'Avg miss / wk', width: 90, align: 'right' },
+      { label: 'WAPE', width: 70, align: 'right' },
+      { label: 'Bias', width: 70, align: 'right' },
+    ],
+    [accRow('Settled weeks', f.settled), accRow('Newer weeks (may change)', f.provisional)],
+  );
+  doc.moveDown(0.4);
+  const decs = Object.entries(ev.decisions || {});
+  doc
+    .font('Helvetica')
+    .fontSize(9)
+    .text(
+      plain(
+        `Stockouts: ${so.total}  (warned ${so.warned || 0}, missed ${so.missed || 0}, no advice ${so.no_advice || 0}).   Decisions: ` +
+          (decs.length ? decs.map(([k, v]) => `${DEC[k] || k} ${v.n} (ran out later: ${v.ran_out_after})`).join(', ') : 'none yet') +
+          '.',
+      ),
+    );
+  const list = (so.list || []).filter((x) => x.verdict !== 'warned').slice(0, 10);
+  if (list.length) {
+    doc.moveDown(0.3);
+    table(
+      doc,
+      [
+        { label: 'Stockout not warned of', width: 230 },
+        { label: 'Ran out', width: 90 },
+        { label: 'Advice before', width: 140 },
+        { label: 'Advice day', width: 90 },
+        { label: 'Result', width: 230 },
+      ],
+      list.map((x) => [plain(x.part_key), dmy(x.day), plain(x.advice ? ADVICE[x.advice] || x.advice : 'none'), dmy(x.advice_day), VERDICT[x.verdict] || x.verdict]),
+    );
+  }
+}
+
+// Page numbers and the staff-only line on every page.
+function footers(doc) {
+  const range = doc.bufferedPageRange();
+  for (let i = range.start; i < range.start + range.count; i++) {
+    doc.switchToPage(i);
+    // Written inside the bottom margin: lift the margin for this line, or pdfkit starts a new page.
+    const bottom = doc.page.margins.bottom;
+    const y = doc.page.height - bottom + 10;
+    doc.page.margins.bottom = 0;
+    doc.font('Helvetica').fontSize(7).fillColor('#777');
+    doc.text(`${FOOT}   Page ${i + 1} of ${range.count}`, doc.page.margins.left, y, { width: doc.page.width - doc.page.margins.left - doc.page.margins.right, align: 'center', lineBreak: false });
+    doc.fillColor('#000');
+    doc.page.margins.bottom = bottom;
+  }
+}
+
+async function planPdf(rows, run, { now = Date.now(), evaluation = null } = {}) {
   const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 30, bufferPages: true, info: { Title: 'Stock plan', Author: 'Cartrends AutoFlow' } });
   const all = rows || [];
   const by = (a) => all.filter((r) => r.action === a);
@@ -92,7 +162,9 @@ async function planPdf(rows, run, { now = Date.now() } = {}) {
   doc.font('Helvetica-Oblique').fontSize(8).fillColor('#8f1d28').text(FOOT, { align: 'center' }).fillColor('#000');
 
   if (!all.length) {
-    doc.moveDown(2).font('Helvetica').fontSize(11).text('No plan yet: the daily run has not made one.', { align: 'center' });
+    doc.moveDown(2).font('Helvetica').fontSize(11).text(run ? 'The latest plan has no parts in it.' : 'No plan yet: the daily run has not made one.', { align: 'center' });
+    if (evaluation) evalSection(doc, evaluation);
+    footers(doc);
     return toBuffer(doc);
   }
 
@@ -164,19 +236,9 @@ async function planPdf(rows, run, { now = Date.now() } = {}) {
     );
   }
 
-  // Page numbers and the staff-only line on every page.
-  const range = doc.bufferedPageRange();
-  for (let i = range.start; i < range.start + range.count; i++) {
-    doc.switchToPage(i);
-    // Written inside the bottom margin: lift the margin for this line, or pdfkit starts a new page.
-    const bottom = doc.page.margins.bottom;
-    const y = doc.page.height - bottom + 10;
-    doc.page.margins.bottom = 0;
-    doc.font('Helvetica').fontSize(7).fillColor('#777');
-    doc.text(`${FOOT}   Page ${i + 1} of ${range.count}`, doc.page.margins.left, y, { width: doc.page.width - doc.page.margins.left - doc.page.margins.right, align: 'center', lineBreak: false });
-    doc.fillColor('#000');
-    doc.page.margins.bottom = bottom;
-  }
+  if (evaluation) evalSection(doc, evaluation);
+
+  footers(doc);
   return toBuffer(doc);
 }
 
@@ -208,7 +270,7 @@ const GUIDE = [
   ['How to decide', [
     'Read "Why" and "Check" first. A warning such as "no MOQ entered" or "lead time covers transit only" means the number may be off.',
     'Accept: you agree with the quantity. Change quantity: give the new quantity and the reason (e.g. supplier pack is 25). Reject: give the reason (e.g. part discontinued).',
-    'Your decisions are kept and later compared with what happened, so the plan can be checked and improved.',
+    'Your decisions are kept and later compared with what happened. The end of the plan PDF shows how the plan did: forecast against what sold, stockouts it warned of or missed, and parts that ran out after a decision.',
   ]],
   ['Settings that change the plan (entered by the Super Admin)', [
     'Service level, review period, lead time, order cover weeks, min stock, max cover weeks, MOQ, pack size, do-not-reorder, dead weeks, excess weeks, minimum supplier lines. None has a built-in value: until one is entered the plan says so.',

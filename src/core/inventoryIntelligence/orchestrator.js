@@ -12,6 +12,7 @@
 //   classify   M8  weekly: when the last ok run is 6+ days old
 //   forecast   M9  weekly, after classify
 //   recommend  M19 advisory rows for every part
+//   evaluate   M24 forecast vs actual for settled weeks → inv_evaluations (needs history)
 //
 // A step that FAILS stops the steps that need it (they are 'blocked', said
 // so); a step that is skipped (switched off, no file today) does not — the
@@ -31,6 +32,7 @@ const NEEDS = {
   classify: ['history'],
   forecast: ['history', 'classify'],
   recommend: ['history', 'classify', 'forecast'],
+  evaluate: ['history'],
 };
 const STEPS = Object.keys(NEEDS);
 const POLICY = { historyWeeks: 8, sweepDays: 30, weeklyDays: 6 };
@@ -118,6 +120,8 @@ async function runChain({ query, portal = null, orders = null, sellerId = null, 
       const r = await require('./recommend').run({ query, asOf: now });
       return { runId: r.runId, ...r.counts };
     },
+    // M24: forecast vs actual for weeks the history rebuild no longer touches.
+    evaluate: async () => require('./evaluate').run({ query, asOf: now }),
   };
 
   for (const name of STEPS) {
@@ -162,6 +166,8 @@ function summary(name, r) {
       return { parts: r.parts };
     case 'recommend':
       return { parts: r.parts, action: r.action, urgent: r.urgent };
+    case 'evaluate':
+      return { settledThrough: r.settledThrough, written: r.written };
     default:
       return {};
   }

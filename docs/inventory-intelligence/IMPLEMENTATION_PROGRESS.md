@@ -4,7 +4,11 @@ Read this first when resuming. Plan: `IMPLEMENTATION_PLAN.md`.
 
 ## Next exact task
 
-**M24 — Evaluation**: once plans have run for some weeks, compare what was advised and decided with what happened — forecast vs actual demand per part per week (inv_evaluations, append-only), stockouts that the plan did or did not warn of, accepted / changed / rejected and how those turned out; a weekly summary on the page and in the plan PDF. Measured numbers only. Before anything runs live: founder's OK to apply 022 by hand, then the switches.
+**All modules M1–M24 except M3 and M18 are built and switched off.** Next, in this order, only on the founder's word:
+1. Apply migration 022 on the live database by hand (founder's OK; `migrate up` is not run automatically).
+2. Switch on INVENTORY_INTELLIGENCE_ENABLED, then the daily chain runs at 11:30; enter the policies the plan asks for (service level, lead time, order cover weeks …; Plan §9).
+3. After a week of plans: INVENTORY_DASHBOARD_ENABLED, then INVENTORY_WHATSAPP_ENABLED.
+Still open: M3 (enquiry → SO matcher; see its row for what it needs) and M18 (profit, blocked on an approved cost basis).
 
 ## Status
 
@@ -34,7 +38,7 @@ Read this first when resuming. Plan: `IMPLEMENTATION_PLAN.md`.
 | 21 | API + dashboard | ✅ built (7 Dec), **off** | console/inventoryRoutes.js (+1 mount line in console/server.js); web/src/pages/Replenishment.jsx (+ tab in Dashboard.jsx); app rebuilt | `npm run test:inv-api` (22 checks: switch, sign-in, Super Admin, decision checks, plain errors); page checked in the browser on a local preview (made-up TEST parts in PGlite through the real chain): list, filters, working, a changed-qty decision saved | read for signed-in admins; accept / change / reject Super Admin only → inv_decisions; behind INVENTORY_DASHBOARD_ENABLED |
 | 22 | PDFs (guide + report) | ✅ built (7 Dec), **off** | inventoryIntelligence/reports.js; 2 routes in console/inventoryRoutes.js; 2 buttons on the Replenishment page; app rebuilt | `npm run test:inv-reports` (14 checks, made-up TEST rows: sections, supplier groups, no money words, footer on every page, empty plan, guide one page); `test:inv-api` +3 (PDF download, switch off → 404); sample PDFs looked at | plan PDF = latest stored run; guide = one page; staff only, on request only, behind INVENTORY_DASHBOARD_ENABLED |
 | 23 | Staff WhatsApp tools | ✅ built (7 Dec), **off** | inventoryIntelligence/tools.js + planRead.js (plan reading moved out of console/inventoryRoutes.js, now shared); 1 line in src/index.js; INVENTORY_WHATSAPP_ENABLED in inventoryIntelligence/config.js | `npm run test:inv-tools` (24 checks, fake database and sends: switches, admins only, DM only, exact commands, PDFs, part text, alias, plain errors, read only); `test:inv-api` still passes after the move | admins only; STOCK PLAN / STOCK GUIDE / REORDER <part> / STOCK HELP; read only |
-| 24 | Evaluation | ⏳ | — | — | |
+| 24 | Evaluation | ✅ built (7 Dec), **off** | inventoryIntelligence/evaluate.js; `evaluate` step in orchestrator.js; GET /api/inventory/evaluation; "How the plan did" card on the Replenishment page; section at the end of the plan PDF; app rebuilt | `npm run test:inv-evaluate` (23 checks, hand-worked numbers); `test:inv-orchestrator` (new step, blocked when history fails); `test:inv-api` +1; PGlite with made-up TEST parts (settled pairs written once, second run writes none, stockouts warned / missed, short file skipped, whole chain ok); card checked in the browser preview | forecast vs sold (settled stored, newer shown), stockouts warned / missed, decisions and later stockouts; measured only |
 
 ## Blockers / open questions
 
@@ -42,6 +46,7 @@ See Plan §9. Biggest: no goods-receipt data (lead time can't be measured), no r
 
 ## Log
 
+- 7 Dec 2026 — M24 built (how the plan did). The PGlite run caught "written 0" (PGlite counts inserted rows as affectedRows, pg as rowCount; both read now). The sample PDF caught an M22 gap: an empty plan had no staff-only footer; fixed.
 - 7 Dec 2026 — M23 built (staff WhatsApp tools, read only). Not tried on a real WhatsApp line: needs 022 applied and the switches on.
 - 7 Dec 2026 — M22 built (plan PDF + staff guide PDF). Looking at the sample caught a blank last page (the footer written below the margin started a page) and part number and name run together; both fixed before commit.
 - 7 Dec 2026 — M21 built (API + Replenishment page). The preview caught an M19 bug: a part missing from the stock file (out of stock) got no position and showed "not enough data"; recommend.run now loads positions for every forecast part. Fixed before commit.

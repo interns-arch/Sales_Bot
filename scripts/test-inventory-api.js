@@ -92,6 +92,10 @@ const call = (server, method, path, { body, signed = true, sup = false } = {}) =
       const r = await call(server, 'GET', '/api/inventory/status', { sup: true });
       check('status: tables, last daily and recommend runs, super flag', r.status === 200 && r.body.tables && r.body.daily.id === 7 && r.body.recommend.id === 9 && r.body.superAdmin === true, r.body);
     }
+    {
+      const r = await call(server, 'GET', '/api/inventory/evaluation?weeks=4');
+      check('evaluation: 200 with forecast, stockouts and decisions', r.status === 200 && r.body.forecast && r.body.stockouts && r.body.decisions, { status: r.status, body: r.body });
+    }
     for (const [path, name] of [['/api/inventory/plan.pdf', 'Stock plan '], ['/api/inventory/guide.pdf', 'Stock plan - staff guide']]) {
       const r = await call(server, 'GET', path);
       check(`${path} → a PDF download`, r.status === 200 && /application\/pdf/.test(r.type) && r.raw.slice(0, 5).toString() === '%PDF-', { status: r.status, type: r.type, body: r.body });

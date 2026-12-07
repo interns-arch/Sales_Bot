@@ -87,7 +87,7 @@ async function handle(m, deps) {
       if (!run) return say('No stock plan has been made yet.');
       const urgent = rows.filter((r) => r.action === 'order' && r.urgent).length;
       const orders = rows.filter((r) => r.action === 'order').length;
-      await deps.sendDoc(m.chatId, await reports.planPdf(rows, run), `Stock plan ${planRead.runDay(run)}.pdf`, `Stock plan of ${day(run.started_at)}: ${urgent} urgent, ${orders} to order. Advice only.`);
+      await deps.sendDoc(m.chatId, await reports.planPdf(rows, run, { evaluation: await require('./evaluate').reportOrNull({ query: q }) }), `Stock plan ${planRead.runDay(run)}.pdf`, `Stock plan of ${day(run.started_at)}: ${urgent} urgent, ${orders} to order. Advice only.`);
       return true;
     }
     // REORDER <part>: the part number, or an alias of it.

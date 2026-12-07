@@ -285,3 +285,19 @@ Admins (ADMIN_NUMBERS), one-to-one chat with any bot line, behind INVENTORY_INTE
 - Problems are answered in plain words (not available / not set up yet / could not read); the detail goes to the log only.
 - Attached in `src/index.js` next to `core/admin`; customer paths never load it.
 
+## M24 — How the plan did (`src/core/inventoryIntelligence/evaluate.js`, `npm run test:inv-evaluate`)
+
+Measured checks only; nothing here changes the advice.
+
+**Forecast vs sold.** A forecast (M9) speaks for the weeks from the week it was made until the part's next forecast (two in one week: the later one). Each complete, built week is one pair: forecast `per_week` vs that week's `demand` bucket (no bucket = sold 0).
+
+- MAE = Σ|f − a| / part-weeks; WAPE = Σ|f − a| / Σa; bias = Σ(f − a) / Σa (above 0 = forecast too high). WAPE and bias are empty when nothing sold.
+- **Settled** weeks are older than the daily history rebuild (orchestrator `historyWeeks`, 8: the current week and the 7 before it). Only settled pairs are written to `inv_evaluations` (append-only, `ON CONFLICT DO NOTHING`), so a stored row never goes stale. Newer complete weeks are worked out when asked and shown as "may still change".
+- Worked example (test): forecasts 10/wk then 6/wk against sold 8, 12, 6, 3, plus 4/wk against 0, 2, 0, 0 → Σ|f − a| = 21, Σa = 31, Σf = 48 → MAE 2.625, WAPE 67.7 %, bias +54.8 %.
+
+**Stockouts warned of.** A stockout starts on a day with a complete warehouse file (M10 rule: at least `minFileShare` of the file before; short files are skipped, never read as 0) where the part has 0 in the policy warehouses, after a complete day with stock (or on the first day looked at). Its verdict comes from the part's latest advice made BEFORE that day (a plan made the same day already saw the 0): order or watch → **warned**; hold, reduce or nothing to do → **missed**; not enough data, or no advice → **no advice**.
+
+**Decisions.** Accepted / quantity changed / rejected, each with how many parts ran out on a later day: a count to look at, not a verdict on the person.
+
+Window: the last 8 complete weeks by default (`?weeks=1..52` on the API). The daily chain runs `evaluate` after `recommend` (needs `history`); it only writes settled pairs. Shown in a "How the plan did" card on the Replenishment page (`GET /api/inventory/evaluation`) and at the end of the plan PDF (left out, not an error, when it cannot be read).
+

@@ -80,12 +80,12 @@ const now = Date.parse('2026-12-07T06:00:00Z');
     const db = fakeDb({ historyFails: true });
     const r = await O.daily({ query: db.q, force: true, portal, orders, stockLists: noFile, now });
     const st = (k) => r.steps[k].status;
-    check('order: stock, incoming, sweep, history, classify, forecast, recommend', Object.keys(r.steps).join() === O.STEPS.join() && O.STEPS.join() === 'stock,incoming,sweep,history,classify,forecast,recommend');
+    check('order: stock, incoming, sweep, history, classify, forecast, recommend, evaluate', Object.keys(r.steps).join() === O.STEPS.join() && O.STEPS.join() === 'stock,incoming,sweep,history,classify,forecast,recommend,evaluate');
     check('stock: no file → skipped (does not block)', st('stock') === 'skipped' && r.steps.stock.why === 'no stock file today', r.steps.stock);
     check('incoming ok, 1 line', st('incoming') === 'ok' && r.steps.incoming.lines === 1, r.steps.incoming);
     check('sweep ok: 1 order in 30 days, 1 event', st('sweep') === 'ok' && r.steps.sweep.orders === 1 && r.steps.sweep.events === 1, r.steps.sweep);
     check('history failed with the error', st('history') === 'failed' && r.steps.history.error === 'boom', r.steps.history);
-    check('classify, forecast, recommend blocked', st('classify') === 'blocked' && st('forecast') === 'blocked' && st('recommend') === 'blocked' && /history failed/.test(r.steps.classify.why), r.steps);
+    check('classify, forecast, recommend, evaluate blocked', st('evaluate') === 'blocked' && st('classify') === 'blocked' && st('forecast') === 'blocked' && st('recommend') === 'blocked' && /history failed/.test(r.steps.classify.why), r.steps);
     check('daily run: partial, error names the step', r.status === 'partial' && db.runs.get(r.runId).kind === 'daily' && db.runs.get(r.runId).error === 'history: boom', db.runs.get(r.runId));
     check('no recommendation query ran', !db.seen.some((s) => /inv_recommendations/.test(s)));
   }

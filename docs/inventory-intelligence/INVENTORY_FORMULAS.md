@@ -34,7 +34,7 @@ Every number the engine shows is computed by code from stored rows, never by the
 
 ## M8 — ABC / XYZ / demand pattern (`src/core/inventoryIntelligence/classify.js`, `npm run test:inv-classify`)
 
-**Input**: each part's weekly `demand` (M7), zeros filled, over the last 52 weeks — or from the week capture began, if later (weeks before that are unknown, not zero). MRP = the part's latest `inv_stock_snapshots.mrp`.
+**Input**: each part's weekly `demand` (M7), zeros filled, over the last 52 **complete** weeks (the current week is still filling and would read as a dip) — or from the week capture began, if later (weeks before that are unknown, not zero). MRP = the part's latest `inv_stock_snapshots.mrp`.
 
 **Too little history**: fewer than 8 weeks, or fewer than 2 weeks with demand → `insufficient` (pattern and XYZ). No demand at all → `none`.
 
@@ -53,3 +53,28 @@ Every number the engine shows is computed by code from stored rows, never by the
 - no known MRP → `unpriced` (left out of the ranking, never guessed) · no demand → `N`
 
 All cut-offs are policy values (`classify.POLICY`). Each run stores one `inv_part_classes` row per part with the numbers behind its class.
+
+## M9 — Forecast per week (`src/core/inventoryIntelligence/forecast/`, `npm run test:inv-forecast`)
+
+**Input**: the same weekly series as M8 (complete weeks, from capture start, ≤ 52) and the part's M8 pattern.
+
+**Methods** (`methods.js`; fitted[t] uses weeks before t only; never negative):
+- MA(n): mean of the last n weeks (n = 3, 6, 12)
+- SES(α): level ← α·y + (1−α)·level; starts at week 0; forecast = level
+- Holt, damped: forecast = level + φ·trend; level ← α·y + (1−α)(level + φ·trend); trend ← β(level − previous level) + (1−β)·φ·trend; φ = 0.9; trend starts at week1 − week0
+- Croston(α): only in weeks with demand — size z ← z + α(y − z), interval p ← p + α(q − p), q = weeks since the last demand; first demand sets z = y, p = weeks from the start; forecast = z / p
+- SBA: Croston × (1 − α/2)
+- TSB(α, β): every week d ← d + β(1[y>0] − d); in weeks with demand z ← z + α(y − z); first demand sets z = y, d = 1 / (weeks to it); forecast = d·z (falls when a part stops selling)
+
+**Candidates by pattern** (`select.js`):
+- smooth: MA3, MA6, SES α 0.1/0.2/0.3/0.5, Holt α 0.2/0.3 (β 0.1)
+- erratic: MA3, MA6, MA12, SES α 0.1/0.2/0.3
+- intermittent, lumpy: MA6, Croston α 0.1/0.2, SBA α 0.1/0.2, TSB (α, β) = (0.1, 0.05), (0.1, 0.1), (0.2, 0.2)
+
+**Choice**: test weeks k = ⌊n/3⌋, kept between 4 and 13 — the last k weeks. Each candidate's one-step forecasts there give MAE = mean |f − y|, RMSE = √mean (f − y)², bias = mean (f − y), WAPE = Σ|f − y| ÷ Σy. Lowest WAPE wins; if the test weeks had no demand, lowest MAE; a tie goes to the candidate listed first (simpler). The method and its constant are picked on the same weeks, so the score is a little optimistic; M24 measures the real error later.
+
+**Not enough to test**: fewer than 8 weeks, or pattern `insufficient` → `mean_floor` = total ÷ weeks, confidence low. No demand → `none`, 0.
+
+**Confidence**: high if ≥ 26 weeks and WAPE < 0.3; medium if ≥ 13 weeks and WAPE < 0.6; otherwise low (always low when WAPE can't be computed).
+
+**Stored** (`inv_forecasts`, one row per part per run): method, per_week, MAE, WAPE, bias, RMSE (M12 uses it), weeks, confidence; `params` holds the constants, test-week count, pattern and every candidate tried with its score.

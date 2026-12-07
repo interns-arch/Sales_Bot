@@ -203,7 +203,8 @@ CREATE TABLE IF NOT EXISTS inv_part_classes (
 );
 CREATE INDEX IF NOT EXISTS inv_part_classes_part_idx ON inv_part_classes (part_key, created_at DESC);
 
--- M9: forecasts per run per part. Append-only.
+-- M9: forecasts per run per part. Append-only. params holds the test window,
+-- the pattern and every candidate tried with its score.
 CREATE TABLE IF NOT EXISTS inv_forecasts (
   id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   run_id      BIGINT      NOT NULL REFERENCES inv_runs (id),
@@ -214,6 +215,7 @@ CREATE TABLE IF NOT EXISTS inv_forecasts (
   mae         NUMERIC(12,4),
   wape        NUMERIC(8,4),
   bias        NUMERIC(12,4),
+  rmse        NUMERIC(12,4),                    -- one-step error spread on the test weeks (M12)
   weeks       INT,
   confidence  TEXT,
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),

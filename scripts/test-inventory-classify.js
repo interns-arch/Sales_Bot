@@ -70,16 +70,16 @@ const near = (a, b, e = 1e-4) => a != null && Math.abs(a - b) < e;
     if (/INSERT INTO inv_runs/.test(sql)) return { rows: [{ id: 3 }] };
     if (/min\(week\)/.test(sql)) return { rows: [{ w: '2026-10-26' }] };
     if (/FROM inv_demand_buckets/.test(sql))
-      return { rows: [{ part_key: 'P1', week: '2026-11-02', demand: '4' }, { part_key: 'P1', week: '2026-11-16', demand: '4' }, { part_key: 'P2', week: '2026-12-07', demand: '1' }] };
+      return { rows: [{ part_key: 'P1', week: '2026-11-02', demand: '4' }, { part_key: 'P1', week: '2026-11-16', demand: '4' }, { part_key: 'P2', week: '2026-11-23', demand: '1' }] };
     if (/FROM inv_stock_snapshots/.test(sql)) return { rows: [{ part_key: 'P1', mrp: '120.00' }] };
     return { rows: [], rowCount: 1 };
   };
   const out = await C.run({ query: q, asOf: '2026-12-09T06:00:00Z' });
   const bq = sent.find((x) => /FROM inv_demand_buckets WHERE/.test(x.sql));
-  check('series starts when capture began, not 52 weeks back', bq.params[0] === '2026-10-26' && bq.params[1] === '2026-12-07', bq.params);
+  check('series: from capture start to the last complete week', bq.params[0] === '2026-10-26' && bq.params[1] === '2026-11-30', bq.params);
   const ins = JSON.parse(sent.find((x) => /INSERT INTO inv_part_classes/.test(x.sql)).params[1]);
   const p1 = ins.find((r) => r.part_key === 'P1');
-  check('7 weeks of history → insufficient, but ABC still made', out.parts === 2 && p1.weeks === 7 && p1.pattern === 'insufficient' && p1.abc === 'A' && p1.value === 960, p1);
+  check('6 weeks of history → insufficient, but ABC still made', out.parts === 2 && p1.weeks === 6 && p1.pattern === 'insufficient' && p1.abc === 'A' && p1.value === 960, p1);
   check('no MRP for P2 → unpriced', ins.find((r) => r.part_key === 'P2').abc === 'unpriced');
   check('run counts recorded', sent.some((x) => /UPDATE inv_runs SET status = 'ok'/.test(x.sql) && JSON.parse(x.params[1]).abc.A === 1));
 

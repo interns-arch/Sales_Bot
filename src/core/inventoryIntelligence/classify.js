@@ -108,13 +108,14 @@ function classifyAll(seriesByPart, mrpByPart, policy = {}) {
 
 const { series, weekOf, addWeeks } = require('./history');
 
-// Classify every part with demand in the last `weeks` weeks ending `asOf`'s
-// week. History before `historyStart` (the day capture began) is not zeros we
+// Classify every part with demand in the last `weeks` complete weeks before
+// `asOf`'s week. History before `historyStart` (the day capture began) is not zeros we
 // know about, so the series starts at the later of the two.
 // deps: { query, asOf?, weeks?, historyStart?, policy? } -> { runId, parts, counts }
 async function run({ query, asOf = Date.now(), weeks = 52, historyStart = null, policy = {} } = {}) {
   if (typeof query !== 'function') throw new Error('classify needs a query function');
-  const toWeek = weekOf(asOf);
+  // The last COMPLETE week: the current one is still filling and would read as a dip.
+  const toWeek = addWeeks(weekOf(asOf), -1);
   let fromWeek = addWeeks(toWeek, -(weeks - 1));
   const r0 = await query("INSERT INTO inv_runs (kind) VALUES ('classify') RETURNING id", []);
   const runId = r0 && r0.rows && r0.rows[0] ? r0.rows[0].id : null;

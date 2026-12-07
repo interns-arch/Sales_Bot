@@ -4,7 +4,7 @@ Read this first when resuming. Plan: `IMPLEMENTATION_PLAN.md`.
 
 ## Next exact task
 
-**M9 — forecasting**: `forecast/` (ma.js, ses.js, holt.js, croston.js with SBA and TSB, select.js), pure. Candidates by M8 pattern (smooth/erratic: MA, SES, Holt; intermittent/lumpy: Croston, SBA, TSB); pick by walk-forward WAPE/MAE on the last k weeks; < 8 weeks → 'insufficient' with a floor forecast, low confidence. Writes `inv_forecasts`. Formulas in `INVENTORY_FORMULAS.md`.
+**M10 — inventory position**: `position.js`, pure: on hand (latest `stock_csv` snapshot per warehouse, its date and age; a part absent from a complete file → 0 with the reason said), incoming = `inv_purchase_lines` remaining qty with ETA, reserved NULL (unknown), open customer orders not yet given a source → 0 with a warning. Position = on hand + incoming − reserved(known only). Then M11 (lead time), M12 (safety stock, uses M9 RMSE and M8 XYZ).
 Before anything runs live: founder's OK to apply 022 by hand; daily jobs need M20.
 
 ## Status
@@ -20,7 +20,7 @@ Before anything runs live: founder's OK to apply 022 by hand; daily jobs need M2
 | 5 | Purchase / supplier collector | ✅ built (7 Dec), **off** | purchases.js; 022 `inv_purchase_lines` reshaped (consignment, received/damaged/remaining qty, received_at_source) | `npm run test:inv-purchases` (21 checks); received-date logic over 4 simulated days in PGlite; live parse read-only | incoming shipments → one row per PO × consignment × part; receipt date = first day received qty seen > 0 ('observed'), already-received on first sight = 'before_tracking' (no date); partStatus POs (no PO no.) keyed 'date:<po_date>', shortlist ≤50; no cost stored. Needs a daily run (M20) |
 | 7 | Demand history | ✅ built (7 Dec) | history.js; 022 `inv_demand_buckets` reshaped (so_qty, fulfilled NULL, lost_pending, demand…); INVENTORY_FORMULAS.md | `npm run test:inv-history` (33 checks); rebuild end to end in PGlite with M2's writer (rerun stable, stale rows removed) | demand = net SO qty + qualified lost (14-day window, same customer, repeats once); unconverted and pending never demand; no-customer asks not counted by default. Real engine caught a DELETE+INSERT-in-one-statement bug the fake could not |
 | 8 | ABC / XYZ | ✅ built (7 Dec) | classify.js; 022 `inv_part_classes` added | `npm run test:inv-classify` (21 checks, hand-worked numbers); events → history → classify end to end in PGlite | pattern by Syntetos–Boylan (ADI 1.32 / CV² 0.49), XYZ by CV of the whole series (0.5 / 1.0), ABC on demand × latest MRP (80/95 %); unpriced and insufficient never guessed; series starts when capture began |
-| 9 | Forecasting | ⏳ | — | — | |
+| 9 | Forecasting | ✅ built (7 Dec) | forecast/methods.js, select.js, index.js; 022 `inv_forecasts.rmse` | `npm run test:inv-forecast` (29 checks: hand-worked values, no-peeking for every method, choice rules); events → history → classify → forecast end to end in PGlite | MA / SES / damped Holt / Croston / SBA / TSB by pattern; lowest WAPE on the last ⌊n/3⌋ (4–13) weeks, MAE if those weeks had no demand; < 8 weeks → mean floor, low. Series now end at the last complete week (M8 too) |
 | 10 | Inventory position | ⏳ | — | — | |
 | 11 | Lead time | ⏳ | — | — | dispatch→receipt observed from switch-on (M5); PO→receipt still estimated |
 | 12 | Safety stock | ⏳ | — | — | |
@@ -42,6 +42,8 @@ Before anything runs live: founder's OK to apply 022 by hand; daily jobs need M2
 See Plan §9. Biggest: no goods-receipt data (lead time can't be measured), no reserved-stock field, no MOQ/pack/landed cost, and the cost basis needs a decision.
 
 ## Log
+
+- 7 Dec 2026 — M9 built (forecast/). A test showed the current unfinished week was read as a zero week; M8 and M9 now end at the last complete week. 022 gains `inv_forecasts.rmse` (still not applied anywhere).
 
 - 7 Dec 2026 — M8 built (classify.js). New table `inv_part_classes` in 022 (still not applied anywhere). ABC uses MRP until a cost basis is approved (Plan §9 q4).
 

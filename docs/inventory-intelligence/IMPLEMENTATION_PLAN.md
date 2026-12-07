@@ -134,7 +134,7 @@ src/core/inventoryIntelligence/
   purchases.js         M5  portal PO / incoming adapter; receipts adapter (empty until a source exists)
   history.js           M7  monthly/weekly demand buckets per part
   classify.js          M8  ABC / XYZ
-  forecast/            M9  ma.js, ses.js, holt.js, croston.js (SBA, TSB), select.js (walk-forward)
+  forecast/            M9  methods.js (MA, SES, damped Holt, Croston, SBA, TSB), select.js (walk-forward), index.js (run)
   position.js          M10
   leadTime.js          M11
   safetyStock.js       M12

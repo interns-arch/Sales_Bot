@@ -103,24 +103,37 @@ CREATE TABLE IF NOT EXISTS inv_stock_snapshots (
   PRIMARY KEY (part_key, warehouse, day)
 );
 
--- M5: purchase order lines as the portal reports them. Receipt columns stay
--- NULL until a receipts source exists; lead time is then measured, not before.
+-- M5: purchase lines as the portal reports them.
+--   source 'portal_incoming': one row per PO × consignment × part, from the
+--     incoming-shipments list (dispatched / received / damaged / remaining qty
+--     per part, supplier, ETA). The portal gives no receipt DATE, so
+--     received_at is the day received_qty was first SEEN above 0
+--     (received_at_source 'observed'); a line already received when first
+--     seen has received_at NULL and received_at_source 'before_tracking'.
+--   source 'portal_part_status': partStatus.purchase_orders (qty and date, no
+--     PO number — po_no is 'date:<po_date>', consignment_no '').
 CREATE TABLE IF NOT EXISTS inv_purchase_lines (
-  id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  source        TEXT        NOT NULL,
-  po_no         TEXT        NOT NULL,
-  part_key      TEXT        NOT NULL,
-  supplier      TEXT,
-  qty           NUMERIC(12,2),
-  po_date       DATE,
-  eta           DATE,
-  eta_source    TEXT,                            -- 'portal', 'policy', NULL
-  received_at   DATE,
-  received_qty  NUMERIC(12,2),
-  unit_cost     NUMERIC(12,2),                   -- confidential
-  raw           JSONB       NOT NULL DEFAULT '{}'::jsonb,
-  seen_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
-  UNIQUE (source, po_no, part_key)
+  id                  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  source              TEXT        NOT NULL,
+  po_no               TEXT        NOT NULL,
+  consignment_no      TEXT        NOT NULL DEFAULT '',
+  part_key            TEXT        NOT NULL,
+  supplier            TEXT,                      -- internal only, never to customers
+  qty                 NUMERIC(12,2),             -- ordered (part_status) or dispatched (incoming)
+  po_date             DATE,
+  eta                 DATE,
+  eta_source          TEXT,                      -- 'portal', 'policy', NULL
+  status              TEXT,
+  received_qty        NUMERIC(12,2),
+  damaged_qty         NUMERIC(12,2),
+  remaining_qty       NUMERIC(12,2),
+  received_at         DATE,
+  received_at_source  TEXT,                      -- 'observed', 'before_tracking', NULL
+  unit_cost           NUMERIC(12,2),             -- confidential
+  raw                 JSONB       NOT NULL DEFAULT '{}'::jsonb,
+  first_seen_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  seen_at             TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (source, po_no, consignment_no, part_key)
 );
 CREATE INDEX IF NOT EXISTS inv_purchase_lines_part_idx ON inv_purchase_lines (part_key, po_date);
 

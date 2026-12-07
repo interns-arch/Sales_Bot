@@ -105,12 +105,12 @@ Only a partial link exists. When a customer says yes, `agent/tools/enquiry.js:53
 | Out-of-stock enquiries | ✅ verified | enquiry `outcome` na/partial; portal `shortages()` |
 | Physical stock | ⚠️ partial | daily CSV (one warehouse, qty > 0 only); per-part live calls |
 | Reserved / blocked stock | ❌ unavailable | adapter; treated as unknown, not zero |
-| Incoming supply | ⚠️ partial | `incomingShipments` (header only), `partStatus.purchase_orders` (qty, date, no ETA per line) |
+| Incoming supply | ✅ verified (7 Dec) | `incomingShipments` items per part: dispatched / received / damaged / remaining qty, status; header: PO, consignment, supplier, ETA. `partStatus.purchase_orders`: qty + date, no PO number |
 | Stock history | ❌ unavailable | **start snapshots from the daily CSV** on day 1 |
 | PO number, supplier, qty, date | ⚠️ partial | `partStatus` (qty + date), `incomingShipments` (po_no, supplier) |
 | Purchase price | ⚠️ partial | `base_price` in analyze responses (confidential) |
 | Landed cost, MOQ, pack size, payment terms | ❌ unavailable | policy table, entered by staff; never guessed |
-| Actual receipt date / received qty | ❌ unavailable | adapter; **lead time cannot be measured until this exists** |
+| Actual receipt date / received qty | ⚠️ partial (7 Dec) | received qty per part ✅ (incoming items); **no receipt date** → recorded as the day received qty is first seen above 0 (daily sync). Dispatch→receipt measurable from switch-on; PO→receipt still not (PO date can't be joined) |
 | Supplier performance | ❌ unavailable | derived only once receipts exist |
 
 **Consequence:** Phases 1–3 (demand, forecasting, inventory position, ROP, target, purchase quantity) can be built on real data.
@@ -244,8 +244,8 @@ The tab is shown only when `INVENTORY_DASHBOARD_ENABLED` is on. Purchase cost, p
 
 ## 9. Missing information (needs the founder or another team)
 
-1. **Goods receipts**: is there a portal endpoint for GRN / received qty and date per PO line? Without it, lead time is estimated only.
-2. **Incoming PO lines**: does `incomingShipments` have a per-part detail endpoint?
+1. **Goods receipts**: incoming shipments give received qty per part (found 7 Dec) but no receipt date. Is there a GRN endpoint with the date? Until then the date is observed daily (to the day).
+2. **Incoming PO lines**: ✅ answered 7 Dec — `incomingShipments` carries `items` per part. Open: can `partStatus` POs (voucher_no null) be tied to a PO number, so PO date → receipt can be measured?
 3. **Reserved stock**: does the portal reserve stock against confirmed-but-undispatched SOs? Is the CSV quantity before or after reservations?
 4. **Purchase cost basis**: may `base_price` be stored in AutoFlow's database (super admin only)? Or should ABC use MRP?
 5. **Policies**: target service level per class, review period (weekly?), budget limit, holding-cost rate. Needed before purchase quantities are shown.

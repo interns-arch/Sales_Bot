@@ -4,8 +4,8 @@ Read this first when resuming. Plan: `IMPLEMENTATION_PLAN.md`.
 
 ## Next exact task
 
-**M5 — purchase lines adapter**: `purchases.js` reading `partStatus.purchase_orders` (qty, date) and `incomingShipments` (po_no, supplier, ETA) into `inv_purchase_lines`, receipts left NULL, ETA source labelled. Shortlist only, like M4's live stock.
-Before anything runs live: founder's OK to apply 022 by hand; then the daily snapshot needs a schedule (M20), after core/stockLists builds the file (~10:30 IST) and before the 10:29 wipe next day.
+**M7 — demand history**: `history.js`, pure: events (+ M3 links when built) → weekly buckets per part (consumption, open SO, qualified lost, unconverted, cancelled), Monday weeks in IST, rebuildable into `inv_demand_buckets`. M3 (matcher) can follow; M7's bucket rules don't need it for SO-based consumption.
+Before anything runs live: founder's OK to apply 022 by hand; daily jobs (stock snapshot, incoming sync) need M20.
 
 ## Status
 
@@ -17,12 +17,12 @@ Before anything runs live: founder's OK to apply 022 by hand; then the daily sna
 | 2 | Demand event collector + backfill | ✅ built (7 Dec), **off** | events.js, backfill.js; hooks in core/inquiries.record, core/enquirySession.close, core/orders.recordPlaced + cancel | `npm run test:inv-events` (40 checks); INSERT checked in PGlite | queue → `inv_demand_events`, idem keys, capped (5,000), retries then drops, never throws. Other confirm paths (portal queue, loss billing, advance) caught by `botOrderEvents` sweep (same keys) — to run nightly in M20. Backfill dry-run by default; `until` required. Agent enquiries with no account chosen were never in `bot_customer_events` |
 | 3 | Enquiry → SO matcher | ⏳ | — | — | needs order id stored on the enquiry session close (small change in live code) |
 | 4 | Inventory collector | ✅ built (7 Dec), **off** | inventory.js | `npm run test:inv-stock` (25 checks); 9,000-row run in PGlite (0.8 s, rerun idempotent); parser run read-only on the live 7 Dec file | daily file → `inv_stock_snapshots` (source stock_csv, per warehouse), duplicates summed, higher MRP kept + clash counted; a part absent from the file is NOT written as 0 (M10 decides); `reserved` always NULL; live `partStatus` for ≤50 parts → warehouse `ALL`, source portal_live; each daily run in `inv_runs`. Not scheduled yet (M20) |
-| 5 | Purchase / supplier collector | ⏳ | — | — | adapter only; receipts source unknown |
+| 5 | Purchase / supplier collector | ✅ built (7 Dec), **off** | purchases.js; 022 `inv_purchase_lines` reshaped (consignment, received/damaged/remaining qty, received_at_source) | `npm run test:inv-purchases` (21 checks); received-date logic over 4 simulated days in PGlite; live parse read-only | incoming shipments → one row per PO × consignment × part; receipt date = first day received qty seen > 0 ('observed'), already-received on first sight = 'before_tracking' (no date); partStatus POs (no PO no.) keyed 'date:<po_date>', shortlist ≤50; no cost stored. Needs a daily run (M20) |
 | 7 | Demand history | ⏳ | — | — | |
 | 8 | ABC / XYZ | ⏳ | — | — | |
 | 9 | Forecasting | ⏳ | — | — | |
 | 10 | Inventory position | ⏳ | — | — | |
-| 11 | Lead time | ⏳ | — | — | estimated until receipts exist |
+| 11 | Lead time | ⏳ | — | — | dispatch→receipt observed from switch-on (M5); PO→receipt still estimated |
 | 12 | Safety stock | ⏳ | — | — | |
 | 13 | ROP + stockout date | ⏳ | — | — | |
 | 14 | Target stock | ⏳ | — | — | |
@@ -42,6 +42,8 @@ Before anything runs live: founder's OK to apply 022 by hand; then the daily sna
 See Plan §9. Biggest: no goods-receipt data (lead time can't be measured), no reserved-stock field, no MOQ/pack/landed cost, and the cost basis needs a decision.
 
 ## Log
+
+- 7 Dec 2026 — M5 built (purchases.js). Found: incoming shipments carry per-part items with received/damaged/remaining qty (Plan §2, §9 q1–2 updated). Live 7 Dec (read-only): 21 shipments → 135 lines, 110 parts, 13 suppliers, 3,086 pcs to come, 111 lines already received (no date). partStatus POs have no PO number (voucher_no null). 022 changed before being applied anywhere.
 
 - 7 Dec 2026 — M4 built (inventory.js). Live file profile (read-only): 8,924 rows, one warehouse (BIJWASAN WAREHOUSE), qty > 0 only, 3 parts listed twice (1 with two MRPs), 19 codes without digits → M1 digit rule removed. Parsed result: 8,921 parts, 151,360 pcs. Not scheduled, not deployed.
 

@@ -32,6 +32,15 @@ function start({ bots, admin }) {
   // nightly, and once a few minutes after a start.
   schedule('03:15', () => require('./orderArchive').run(), 'order archive');
   setTimeout(() => run(() => require('./orderArchive').run(), 'order archive (after start)'), 5 * 60 * 1000).unref();
+  // Inventory Intelligence daily chain (core/inventoryIntelligence/orchestrator):
+  // only with INVENTORY_INTELLIGENCE_ENABLED on. After the 10:30 stock mail. Advice only.
+  if (require('./inventoryIntelligence/config').enabled()) {
+    const t = /^\d{1,2}:\d{2}$/.test(process.env.INVENTORY_DAILY_TIME || '') ? process.env.INVENTORY_DAILY_TIME : '11:30';
+    schedule(t, async () => {
+      const r = await require('./inventoryIntelligence/orchestrator').dailyLive();
+      store.log('inv', 'daily chain: ' + (r.skipped ? 'skipped, ' + r.skipped : r.status + ' ' + Object.entries(r.steps).map(([k, v]) => k + '=' + v.status).join(' ')));
+    }, 'inventory daily chain');
+  }
   if (admin && bots && config.adminNumbers.length && /^\d{1,2}:\d{2}$/.test(config.dailyReportTime)) {
     schedule(config.dailyReportTime, () => admin.sendDailyReport(bots), 'daily admin report');
   }

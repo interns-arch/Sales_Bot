@@ -4,7 +4,7 @@ Read this first when resuming. Plan: `IMPLEMENTATION_PLAN.md`.
 
 ## Next exact task
 
-**M20 — orchestrator**: `orchestrator.js` runs the daily chain in order — stock snapshot (M4), incoming + part-status sync (M5), event sweep + history rebuild (M2/M7), classify (M8, weekly), forecast (M9, weekly), recommend (M19) — each step its own `inv_runs` row, one failing step stops the ones that need it and is reported; scheduled only behind INVENTORY_INTELLIGENCE_ENABLED (off). Not scheduled on EC2 until 022 is applied with the founder's OK. M18 stays blocked on a cost basis (Plan §9 q4).
+**M21 — API + dashboard**: read-only `/api/inventory/*` (latest recommendations sorted, one part's working, health summary, supplier scorecard, last daily run) behind INVENTORY_DASHBOARD_ENABLED and the console's existing staff login; a Replenishment view on the console; accept / reject / change qty writes `inv_decisions` (who, when, why). Never shown to customers; supplier names and costs stay staff-only. Before anything runs live: founder's OK to apply 022 by hand, then the switch.
 Before anything runs live: founder's OK to apply 022 by hand; daily jobs need M20; service levels are Plan §9 q5.
 
 ## Status
@@ -31,7 +31,7 @@ Before anything runs live: founder's OK to apply 022 by hand; daily jobs need M2
 | 17 | Supplier scorecard | ✅ built (7 Dec), measured only | suppliers.js | `npm run test:inv-suppliers` (17 checks, hand-worked); `load` against real tables in PGlite | per supplier: on-time share, ETA bias, transit mean/sd, overdue lines/pcs, damaged share; ranked plainly (on time → transit → damage) only with `min_supplier_lines` entered. No price / quality / overall score — no data |
 | 18 | Profit optimiser | ⏳ | — | — | blocked on cost basis + policies |
 | 19 | Recommendation engine | ✅ built (7 Dec) | recommend.js | `npm run test:inv-recommend` (20 checks, hand-worked); `run` end to end in PGlite (classify + forecast runs, buckets, stock, incoming, policies → 3 rows, numbers match) | chain M12→M16 per part, one action: order (urgent when out/short, chase overdue) / hold / reduce / watch / insufficient_data / none, with every number, reason, warning and input run id in `inv_recommendations`. Advice only |
-| 20 | Orchestrator | ⏳ | — | — | |
+| 20 | Orchestrator | ✅ built (7 Dec), **off** | orchestrator.js; 9-line hook in core/scheduler.js (only when the switch is on) | `npm run test:inv-orchestrator` (18 checks, fakes); whole chain twice in PGlite (7 steps ok, then weekly steps skipped, re-sweep wrote no duplicates, order qty matches hand maths) | stock → incoming → sweep → history → classify / forecast (weekly) → recommend; failed step blocks what needs it, skipped doesn't; one `daily` run row; needs 022 applied; one at a time; INVENTORY_DAILY_TIME (11:30) |
 | 21 | API + dashboard | ⏳ | — | — | |
 | 22 | PDFs (guide + report) | ⏳ | — | — | |
 | 23 | Staff WhatsApp tools | ⏳ | — | — | |
@@ -42,6 +42,8 @@ Before anything runs live: founder's OK to apply 022 by hand; daily jobs need M2
 See Plan §9. Biggest: no goods-receipt data (lead time can't be measured), no reserved-stock field, no MOQ/pack/landed cost, and the cost basis needs a decision.
 
 ## Log
+
+- 7 Dec 2026 — M20 built (orchestrator.js). core/scheduler.js gains one block that schedules the chain only when INVENTORY_INTELLIGENCE_ENABLED is on at start-up (it is off on EC2). Not deployed.
 
 - 7 Dec 2026 — M19 built (recommend.js). A part with stock but no reorder point (no service level entered) says insufficient_data, not none. M18 skipped: no cost basis.
 

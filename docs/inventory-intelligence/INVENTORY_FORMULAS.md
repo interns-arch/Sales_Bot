@@ -229,3 +229,21 @@ Example (SS 14.80, ROP 28.80, target 42.80, pack 10): position 15 → **order 30
 **Stored** (`run`): one `inv_recommendations` row per part under an `inv_runs` row (kind `recommend`): action, rec_qty, numbers (every figure: d, on hand, incoming, position, SS and method, ROP, target, raw and final qty with steps, cover, stockout, order-by, health, lead days, flags, urgent), reasons, warnings, inputs (forecast and class run ids, lead basis, stock basis and file day, supplier, its on-time share and rank). Reads the latest ok classify and forecast runs. Sorted for display: urgent orders, orders, hold, watch, reduce, insufficient, none; earlier stockout first.
 
 Advice only: nothing is ordered, drafted or sent, and nothing here reaches a customer. A person's decision goes in `inv_decisions` (M21 / M23).
+
+## M20 — Daily chain (`src/core/inventoryIntelligence/orchestrator.js`, `npm run test:inv-orchestrator`)
+
+No new numbers — the order things run in, and what stops what:
+
+| Step | Module | Runs | Needs |
+|---|---|---|---|
+| stock | M4 snapshot of today's warehouse file | daily | — |
+| incoming | M5 incoming shipments | daily | — |
+| sweep | M2 bot orders of the last 30 days → events (same idem keys as the hooks: no double count) | daily | — |
+| history | M7 rebuild the last 8 weeks (from the first event, up to 52 weeks, the first time) | daily | — |
+| classify | M8 | weekly: last ok run 6+ days old | history |
+| forecast | M9 | after classify runs, else weekly | history, classify |
+| recommend | M19 | daily | history, classify, forecast |
+
+A **failed** step marks the steps that need it `blocked`. A **skipped** step (switched off, no file today, not due) blocks nothing — later steps use the last good data, and their warnings say how old it is (e.g. M10's stale-file warning). One `inv_runs` row of kind `daily` keeps every step's status, timing and counts; status `ok`, `partial` (some failed or blocked) or `failed`; the error names the step.
+
+Runs only with INVENTORY_INTELLIGENCE_ENABLED on, only when the `inv_` tables exist (022 applied), one at a time. Scheduled by core/scheduler.js at `INVENTORY_DAILY_TIME` (default 11:30, after the 10:30 stock mail) — and only scheduled when the switch is on at start-up.

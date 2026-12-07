@@ -83,6 +83,8 @@ const TOOLS = [
   // Back in stock: their yes / no to punching the available pieces (core/restockWatch).
   require('./tools/restock').restockOffer,
   require('./tools/enquiry').enquiryOrder,
+  // "Aap ye part aksar lete hain — bhej dun?": their yes / no (core/repeatSuggest).
+  require('./tools/repeatOffer').repeatOffer,
   // Answers a pattern used to read before the agent saw them (core/agentic).
   ...require('./tools/customerChecks').TOOLS,
   ...require('./tools/askAgent').TOOLS,

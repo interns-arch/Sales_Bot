@@ -13,7 +13,8 @@
 //
 //   REPEAT_SUGGEST        off (default) | dry (worked out and kept for the dashboard, nothing sent) | on
 //   REPEAT_SUGGEST_DAYS   days between two sets for one customer (3)
-//   REPEAT_SUGGEST_MAX    parts in one set (10); REPEAT_SUGGEST_MIN fewest worth sending (3)
+//   REPEAT_SUGGEST_MAX    parts in one pitch (2: "one or two part at once", founder 7 Dec); REPEAT_SUGGEST_MIN fewest (1)
+//   REPEAT_SUGGEST_FRESH_DAYS  a part bought within this many days is not pitched (14)
 //   REPEAT_SUGGEST_HOURS  IST hours it may send, "11-18"
 //   REPEAT_SUGGEST_SKIP   portal account ids never sent to, comma separated
 const fs = require('fs');
@@ -32,8 +33,9 @@ const mode = () => {
   return v === 'on' || v === 'dry' ? v : 'off';
 };
 const everyMs = () => Math.max(1, Number(process.env.REPEAT_SUGGEST_DAYS) || 3) * DAY;
-const MAX = () => Math.min(10, Math.max(1, Number(process.env.REPEAT_SUGGEST_MAX) || 10));
-const MIN_SET = () => Math.max(1, Number(process.env.REPEAT_SUGGEST_MIN) || 3);
+const MAX = () => Math.min(10, Math.max(1, Number(process.env.REPEAT_SUGGEST_MAX) || 2)); // one or two at once (founder, 7 Dec)
+const FRESH_DAYS = () => Math.max(1, Number(process.env.REPEAT_SUGGEST_FRESH_DAYS) || 14); // not bought in this many days
+const MIN_SET = () => Math.max(1, Number(process.env.REPEAT_SUGGEST_MIN) || 1);
 const CHECK_CAP = 30; // parts looked up for one customer at most, per set
 const skipIds = () => String(process.env.REPEAT_SUGGEST_SKIP || '').split(',').map((x) => Number(x.trim())).filter(Boolean);
 function hours() {
@@ -132,19 +134,41 @@ function shortName(name, partNo) {
 }
 
 // ---------------------------------------------------------------- one customer's set
-// -> { lines:[{ partNo, name, qty }], looked, why } — the next parts not shown yet that are in stock now.
-async function nextSet(customer, { odooPartnerId = null, now = Date.now() } = {}) {
+// THE BOT'S OWN KNOWLEDGE, ON TOP OF THE HISTORY (founder, 7 Dec: "bot use this dump only for history, after that bot
+// store their own knowledge … merge"): orders it placed for them (before Odoo has billed them), parts in their cart now,
+// and what they said to earlier pitches. -> { recent:Set, inCart:Set }
+function ownKnowledge(buyerId, chatId, now) {
+  const recent = new Set();
+  const since = now - FRESH_DAYS() * DAY;
+  for (const o of store.orders() || []) {
+    const who = (o.portalCustomer && o.portalCustomer.buyerId) || (o.customer && o.customer.buyerId);
+    if (Number(who) !== Number(buyerId) || o.status !== 'confirmed' || !(Date.parse(o.confirmedAt) >= since)) continue;
+    for (const l of o.lines || []) recent.add(normNo(l.partNo || l.item));
+  }
+  const draft = chatId ? require('./orders').findDraft(chatId) : null;
+  const inCart = new Set(((draft && draft.lines) || []).map((l) => normNo(l.partNo || l.item)));
+  return { recent, inCart };
+}
+
+// -> { lines:[{ partNo, name, qty, usual }], looked, why } — the next parts not pitched yet that are in stock now.
+async function nextSet(customer, { odooPartnerId = null, now = Date.now(), chatId = null } = {}) {
   const { parts, matched } = partsOf({ name: customer.name, odooPartnerId });
   if (!parts.length) return { lines: [], looked: 0, why: matched.csv || matched.odoo ? 'no parts in their history' : 'name not found in the sales history', matched };
   const st = slot.get(String(customer.buyerId)) || { shown: [], sets: 0 };
-  // Bought in the last 7 days: they have it; not suggested yet.
-  const fresh = new Date(now - 7 * DAY).toISOString().slice(0, 10);
-  const pool = parts.filter((p) => !(p.last && p.last >= fresh));
+  // NOT BOUGHT IN THE LAST TWO WEEKS (founder, 7 Dec: "pitch a part which customer at least not buy in last two week"),
+  // by the bills or by an order the bot placed; never a part already in their cart; a part they said no to rests 30 days.
+  const fresh = new Date(now - FRESH_DAYS() * DAY).toISOString().slice(0, 10);
+  const own = ownKnowledge(customer.buyerId, chatId, now);
+  const declined = st.declined || {};
+  const pool = parts.filter((p) => {
+    const k = normNo(p.partNo);
+    return !(p.last && p.last >= fresh) && !own.recent.has(k) && !own.inCart.has(k) && !(declined[k] && now - declined[k] < 30 * DAY);
+  });
   let shown = new Set((st.shown || []).map(normNo));
   let order = pool.filter((p) => !shown.has(normNo(p.partNo)));
   let restarted = false;
   if (!order.length && pool.length) {
-    // All shown: a new round, the last set left out.
+    // All pitched: a new round, the last set left out.
     shown = new Set((st.lastSet || []).map(normNo));
     order = pool.filter((p) => !shown.has(normNo(p.partNo)));
     restarted = true;
@@ -158,36 +182,56 @@ async function nextSet(customer, { odooPartnerId = null, now = Date.now() } = {}
       looked++;
       const s = await stockAt(p.partNo, customer.branchId);
       if (!s || s.qty <= 0) continue;
-      lines.push({ partNo: p.partNo, name: shortName(s.name || p.name, p.partNo), qty: s.qty });
+      // What they usually take on one bill, never more than we have.
+      const usual = Math.max(1, Math.min(s.qty, Math.round((Number(p.qty) || 1) / Math.max(1, Number(p.bills) || 1))));
+      lines.push({ partNo: p.partNo, name: shortName(s.name || p.name, p.partNo), qty: s.qty, usual });
     }
   };
   await take(order);
-  // TOO FEW NOT SHOWN YET IN STOCK: a new round fills the set — first the parts not in the last set, and only if
-  // that is still too few, those too (a customer with a dozen parts in stock will see some again).
-  if (lines.length < MAX() && !restarted) {
+  // NONE NOT PITCHED YET IN STOCK: a new round — first the parts not in the last pitch, and only then those too.
+  if (!lines.length && !restarted) {
     const last = new Set((st.lastSet || []).map(normNo));
-    const before = lines.length;
     await take(pool.filter((p) => !last.has(normNo(p.partNo))));
-    if (lines.length < MIN_SET()) await take(pool);
-    if (lines.length > before) restarted = true;
+    if (!lines.length) await take(pool);
+    if (lines.length) restarted = true;
   }
-  return { lines, looked, restarted, matched, why: lines.length ? null : 'none of their parts is in stock at their branch' };
+  return { lines, looked, restarted, matched, why: lines.length ? null : 'none of their parts is in stock at their branch (or all bought in the last 2 weeks)' };
 }
 
+// THE PITCH (founder, 7 Dec: "sir aap ye part aksar lete hai to kya mai aapko ye part de du"). Stock: more than 10 →
+// "available"; 10 or fewer → the count. Their "haan" puts these parts, at the usual quantity, in the cart (agent tool
+// repeat_offer "accept").
 function messageFor(customer, lines) {
-  const stock = (q) => (q > 10 ? '✅ Stock mein available' : `✅ Sirf ${q} pcs available`);
+  const stock = (q) => (q > 10 ? 'abhi stock mein available hai' : `abhi stock mein sirf ${q} pcs hain`);
+  const pcs = (n) => `${n} pcs`;
   if (lines.length === 1) {
     const l = lines[0];
-    return `Namaste 🙏 Sir, aap *${l.name || l.partNo}* (${l.partNo}) pehle humse purchase kar chuke hain. Abhi hamare stock mein ye item available hai${l.qty <= 10 ? ` (${l.qty} pcs)` : ''}. Batayein, aapke liye kitne pcs ka bill kar dein?`;
+    return `Namaste 🙏 Sir, aap *${l.name || l.partNo}* (${l.partNo}) aksar humse lete hain — ${stock(l.qty)}.\nKya main aapke liye *${pcs(l.usual)}* bhej dun? (haan / nahi)`;
   }
   return [
-    `Namaste 🙏${customer.name ? ' *' + customer.name + '*' : ''}`,
-    'Ye parts aap pehle humse purchase kar chuke hain — abhi hamare stock mein available hain:',
+    'Namaste 🙏 Sir, ye parts aap aksar humse lete hain:',
     '',
-    ...lines.map((l, i) => `${i + 1}. *${l.partNo}*${l.name ? ' — ' + l.name : ''}\n   ${stock(l.qty)}`),
+    ...lines.map((l, i) => `${i + 1}. *${l.name || l.partNo}* (${l.partNo}) — ${stock(l.qty)}`),
     '',
-    'Batayein, kis part ke kitne pcs ka bill kar dein?',
+    `Kya main aapke liye ye bhej dun — ${lines.map((l) => `${l.partNo} × ${l.usual}`).join(', ')}? (haan / nahi)`,
   ].join('\n');
+}
+
+// THE OPEN PITCH of a chat, for the customer's answer (agent/tools/repeatOffer; agent/memory shows it). Until the next
+// pitch, a yes, a no, or 3 days.
+const offers = chatState.slot('repeatSuggest.offer', { maxAgeMs: 3 * DAY });
+const offerFor = (chatId) => (chatId ? offers.get(chatId) || null : null);
+function closeOffer(chatId, outcome, now = Date.now()) {
+  const o = offerFor(chatId);
+  if (!o) return null;
+  offers.delete(chatId);
+  const st = slot.get(String(o.buyerId)) || { shown: [], sets: 0 };
+  const key = outcome === 'declined' ? 'declined' : 'accepted';
+  const map = { ...(st[key] || {}) };
+  for (const p of o.parts) map[normNo(p.partNo)] = now;
+  slot.set(String(o.buyerId), { ...st, [key]: map });
+  store.log('repeat', `${chatId}: pitch ${outcome} — ${o.parts.map((p) => p.partNo).join(', ')}`);
+  return o;
 }
 
 // ---------------------------------------------------------------- who
@@ -254,7 +298,7 @@ async function tick(bot, now = Date.now(), { perTick = 12 } = {}) {
       if (!t.group && t.lastInAt && now - t.lastInAt > 23 * 60 * MIN) continue;
       if (busy(t.chatId, now)) continue;
       const acc = await require('../integrations/dealerPortal').account(id).catch(() => null);
-      const set = await nextSet({ ...t.customer, name: (acc && (acc.name || acc.customer_name)) || t.customer.name }, { odooPartnerId: acc && acc.odoo_partner_id, now });
+      const set = await nextSet({ ...t.customer, name: (acc && (acc.name || acc.customer_name)) || t.customer.name }, { odooPartnerId: acc && acc.odoo_partner_id, now, chatId: t.chatId });
       done++;
       const text = set.lines.length >= Math.min(MIN_SET(), MAX()) ? messageFor(t.customer, set.lines) : null;
       preview.set(t.chatId, { at: new Date(now).toISOString(), mode: m, buyerId: id, customer: t.customer.name, group: t.group, matched: set.matched, looked: set.looked, lines: set.lines, text, why: text ? null : set.why || `only ${set.lines.length} in stock (fewer than ${MIN_SET()})` });
@@ -267,7 +311,10 @@ async function tick(bot, now = Date.now(), { perTick = 12 } = {}) {
       if (!sentId) continue;
       if (bot.recordOutgoing) bot.recordOutgoing(t.chatId, sentId, text);
       const shownNow = set.restarted ? set.lines.map((l) => l.partNo) : [...(st.shown || []), ...set.lines.map((l) => l.partNo)];
-      slot.set(String(id), { shown: shownNow.slice(-500), lastSet: set.lines.map((l) => l.partNo), lastAt: now, sets: (st.sets || 0) + 1 });
+      slot.set(String(id), { ...st, shown: shownNow.slice(-500), lastSet: set.lines.map((l) => l.partNo), lastAt: now, sets: (st.sets || 0) + 1 });
+      // Open for their answer: "haan" puts these in the cart (agent/tools/repeatOffer).
+      offers.set(t.chatId, { buyerId: id, customer: t.customer.name, at: now, parts: set.lines.map((l) => ({ partNo: l.partNo, name: l.name, qty: l.usual, stock: l.qty })) });
+      require('./lastAsked').note(t.chatId, text);
       store.log('repeat', `${t.chatId} ${t.customer.name}: sent ${set.lines.length} part(s) bought before — ${set.lines.map((l) => l.partNo).join(', ')}`);
     }
   } finally {
@@ -341,4 +388,4 @@ function previews(limit = 300) {
   return [...preview.entries()].map(([chatId, p]) => ({ chatId, ...p })).sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, limit);
 }
 
-module.exports = { mode, normName, partsOf, nextSet, messageFor, targets, tick, syncOdoo, start, previews, stockAt, shortName, _slot: slot, _reset: () => (cache = { csv: null, csvAt: 0, odoo: null, odooAt: 0 }) };
+module.exports = { offerFor, closeOffer, offers, mode, normName, partsOf, nextSet, messageFor, targets, tick, syncOdoo, start, previews, stockAt, shortName, _slot: slot, _reset: () => (cache = { csv: null, csvAt: 0, odoo: null, odooAt: 0 }) };

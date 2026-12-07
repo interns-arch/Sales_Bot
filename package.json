@@ -54,6 +54,7 @@
     "test:inv-purchaseqty": "node scripts/test-inventory-purchaseqty.js",
     "test:inv-health": "node scripts/test-inventory-health.js",
     "test:inv-suppliers": "node scripts/test-inventory-suppliers.js",
+    "test:inv-recommend": "node scripts/test-inventory-recommend.js",
     "test:placed-by": "node scripts/test-placed-by.js",
     "test:payment-confirm": "node scripts/test-payment-confirm.js",
     "test:option-card": "node scripts/test-option-card.js",

@@ -208,3 +208,24 @@ Example: ACME received 3 lines vs ETA −2, 0, +4 days → on time 2 / 3 = **0.6
 **Ranking** — plain, stated order: higher on-time share, then shorter mean transit, then lower damaged share, then name. Only suppliers with at least policy `min_supplier_lines` on-time checks are ranked; none entered → nothing ranked, said so. Lines without a supplier name are shown apart, never ranked.
 
 No price, quality or overall score: there is no cost or quality data and any weighting would be made up (Plan §9). Supplier names are internal — staff screens only, never customers.
+
+## M19 — Recommendations (`src/core/inventoryIntelligence/recommend.js`, `npm run test:inv-recommend`)
+
+Per part: M12 safety stock → M13 ROP / stockout → M14 target → M15 quantity → M16 health, then one action:
+
+| Action | When |
+|---|---|
+| `insufficient_data` | health unknown; or health ok but no reorder point (service level, lead time or forecast missing) |
+| `order` | health out / short / reorder and M15 qty > 0 — `urgent` when out or short; overdue shipment lines add "chase N lines, X pcs" |
+| `hold` | out / short / reorder but nothing to order: do_not_reorder, already at target, or no qty — the reason says which |
+| `reduce` | health dead or excess: stop buying, review clearing stock |
+| `watch` | ok, but the order-by date falls within the next review period (`review_days`; none → never) |
+| `none` | ok |
+
+Example (SS 14.80, ROP 28.80, target 42.80, pack 10): position 15 → **order 30**; 3 on hand, nothing coming → stockout before an order can land → **urgent order 40**.
+
+**Confidence** = the lowest of forecast confidence, lead-time confidence, and low when stock is unknown.
+
+**Stored** (`run`): one `inv_recommendations` row per part under an `inv_runs` row (kind `recommend`): action, rec_qty, numbers (every figure: d, on hand, incoming, position, SS and method, ROP, target, raw and final qty with steps, cover, stockout, order-by, health, lead days, flags, urgent), reasons, warnings, inputs (forecast and class run ids, lead basis, stock basis and file day, supplier, its on-time share and rank). Reads the latest ok classify and forecast runs. Sorted for display: urgent orders, orders, hold, watch, reduce, insufficient, none; earlier stockout first.
+
+Advice only: nothing is ordered, drafted or sent, and nothing here reaches a customer. A person's decision goes in `inv_decisions` (M21 / M23).

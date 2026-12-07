@@ -4,7 +4,7 @@ Read this first when resuming. Plan: `IMPLEMENTATION_PLAN.md`.
 
 ## Next exact task
 
-**M18 — profit optimiser**: blocked on a cost basis and margin policy (Plan §9 q4) — nothing to build without inventing costs. Skip to **M19 — recommendation engine**: `recommend.js` joins M10–M17 per part into one advisory row (action: order / expedite / hold / review-dead / review-excess / none, qty from M15, reason, warnings, inputs + versions) and writes `inv_recommendations` tied to an `inv_runs` row. Advisory only; nothing sent or ordered.
+**M20 — orchestrator**: `orchestrator.js` runs the daily chain in order — stock snapshot (M4), incoming + part-status sync (M5), event sweep + history rebuild (M2/M7), classify (M8, weekly), forecast (M9, weekly), recommend (M19) — each step its own `inv_runs` row, one failing step stops the ones that need it and is reported; scheduled only behind INVENTORY_INTELLIGENCE_ENABLED (off). Not scheduled on EC2 until 022 is applied with the founder's OK. M18 stays blocked on a cost basis (Plan §9 q4).
 Before anything runs live: founder's OK to apply 022 by hand; daily jobs need M20; service levels are Plan §9 q5.
 
 ## Status
@@ -30,7 +30,7 @@ Before anything runs live: founder's OK to apply 022 by hand; daily jobs need M2
 | 16 | Stock health | ✅ built (7 Dec) | stockHealth.js | `npm run test:inv-health` (19 checks, hand-worked) | one status per part: unknown / out / short / dead / reorder / excess / ok, with the reason; dead and excess only with `dead_weeks` / `excess_weeks` entered; pcs only, no rupee value yet |
 | 17 | Supplier scorecard | ✅ built (7 Dec), measured only | suppliers.js | `npm run test:inv-suppliers` (17 checks, hand-worked); `load` against real tables in PGlite | per supplier: on-time share, ETA bias, transit mean/sd, overdue lines/pcs, damaged share; ranked plainly (on time → transit → damage) only with `min_supplier_lines` entered. No price / quality / overall score — no data |
 | 18 | Profit optimiser | ⏳ | — | — | blocked on cost basis + policies |
-| 19 | Recommendation engine | ⏳ | — | — | |
+| 19 | Recommendation engine | ✅ built (7 Dec) | recommend.js | `npm run test:inv-recommend` (20 checks, hand-worked); `run` end to end in PGlite (classify + forecast runs, buckets, stock, incoming, policies → 3 rows, numbers match) | chain M12→M16 per part, one action: order (urgent when out/short, chase overdue) / hold / reduce / watch / insufficient_data / none, with every number, reason, warning and input run id in `inv_recommendations`. Advice only |
 | 20 | Orchestrator | ⏳ | — | — | |
 | 21 | API + dashboard | ⏳ | — | — | |
 | 22 | PDFs (guide + report) | ⏳ | — | — | |
@@ -42,6 +42,8 @@ Before anything runs live: founder's OK to apply 022 by hand; daily jobs need M2
 See Plan §9. Biggest: no goods-receipt data (lead time can't be measured), no reserved-stock field, no MOQ/pack/landed cost, and the cost basis needs a decision.
 
 ## Log
+
+- 7 Dec 2026 — M19 built (recommend.js). A part with stock but no reorder point (no service level entered) says insufficient_data, not none. M18 skipped: no cost basis.
 
 - 7 Dec 2026 — M17 built as a measured scorecard (suppliers.js). Price and quality scores wait for data (Plan §9); min_supplier_lines still to be entered.
 

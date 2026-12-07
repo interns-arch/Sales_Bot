@@ -24,6 +24,15 @@ if (require('fs').existsSync(saved)) {
     return { text: JSON.stringify(o), at: Date.now() };
   };
 }
+// The part trend tab: a saved trend.json in the preview folder (real figures pulled from the server) is shown.
+const savedTrend = path.join(process.env.DATA_DIR, 'trend.json');
+if (require('fs').existsSync(savedTrend)) {
+  const mt = require('../src/core/monthTrend');
+  mt.build = async () => {
+    const j = JSON.parse(require('fs').readFileSync(savedTrend, 'utf8'));
+    return { months: j.months, ym: j.months[j.months.length - 1], span: true, partMonth: j.partMonth, upTo: Date.parse(j.at), parts: j.rows, enquiries: j.enquiries, orders: j.orders, ordersError: j.ordersError };
+  };
+}
 // Made-up "Sample group" rows for the Customer groups tab (Whapi is blanked above), for layout only.
 if (process.env.PREVIEW_GROUPS !== '0') {
   const gm = require('../src/core/groupMembers');

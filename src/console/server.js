@@ -371,6 +371,67 @@ function mountDashboard(app, bots = {}) {
     res.json({ ok: true, ...withCounts(salesAgents().list()) });
   });
 
+  // ---- PART TREND, LIVE (founder, 7 Dec: "make a tab in dashboard which show live trend report and it has filter"):
+  // core/monthTrend over a period ending today, every part as a row; the page filters it. Kept 10 minutes (the Dealer
+  // Portal's order list is slow to read); ?refresh=1 makes it again.
+  const trendCache = new Map(); // from -> { at, rows, meta }
+  const trendMonths = () => {
+    const out = [];
+    const d = new Date();
+    for (let i = 0; i < 3; i++) {
+      const x = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - i, 1));
+      out.push(`${x.getUTCFullYear()}-${String(x.getUTCMonth() + 1).padStart(2, '0')}`);
+    }
+    return out; // this month first; enquiries are kept 90 days
+  };
+  const trendOf = async (from, refresh) => {
+    const hit = trendCache.get(from);
+    if (hit && !refresh && Date.now() - hit.at < 10 * 60 * 1000) return hit;
+    const mt = require('../core/monthTrend');
+    const r = await mt.build(new Date(), { from });
+    const rows = r.parts.map((e) => ({
+      part: e.part,
+      name: e.name || '',
+      asked: e.asked,
+      ordered: e.ordered,
+      customers: e.customers,
+      notInStock: e.notInStock,
+      orders: e.orders,
+      trend: e.trend,
+      minStock: e.minStock,
+    }));
+    const out = { at: Date.now(), rows, meta: { from, months: r.months, enquiries: r.enquiries, orders: r.orders, partMonth: r.partMonth, ordersError: r.ordersError }, raw: r };
+    trendCache.set(from, out);
+    return out;
+  };
+  const trendFrom = (q) => {
+    const ok = trendMonths();
+    return ok.includes(String(q || '')) ? String(q) : ok[1];
+  };
+  app.get('/api/part-trend', guard, async (req, res) => {
+    try {
+      const t = await trendOf(trendFrom(req.query.from), req.query.refresh === '1');
+      res.set('Cache-Control', 'no-store');
+      res.json({ ...t.meta, at: new Date(t.at).toISOString(), choices: trendMonths(), rows: t.rows });
+    } catch (e) {
+      res.status(500).json({ error: 'The trend could not be made: ' + String((e && e.message) || e).slice(0, 120) });
+    }
+  });
+  // The PDF of what the page shows: the same period, only the parts it lists (?parts=A,B,…, at most 2,000).
+  app.post('/api/part-trend/pdf', guard, express.json({ limit: '512kb' }), async (req, res) => {
+    try {
+      const t = await trendOf(trendFrom(req.body && req.body.from), false);
+      const want = Array.isArray(req.body && req.body.parts) ? new Set(req.body.parts.slice(0, 2000).map(String)) : null;
+      const r = { ...t.raw, parts: want ? t.raw.parts.filter((p) => want.has(String(p.part))) : t.raw.parts };
+      const buf = await require('../core/monthTrend').pdf(r);
+      res.set('Content-Disposition', `attachment; filename="Cartrends part trend ${t.meta.months[0]} to ${t.meta.months[t.meta.months.length - 1]}.pdf"`);
+      res.set('Cache-Control', 'no-store');
+      res.type('application/pdf').send(buf);
+    } catch (e) {
+      res.status(500).json({ error: 'The PDF could not be made: ' + String((e && e.message) || e).slice(0, 120) });
+    }
+  });
+
   // ---- TODAY'S STOCK (founder, 28 Nov: "also show the todays stock on dashboard which has complete stock file and brand
   // wise file it also downloadable"): the warehouse report's file and its brand PDFs (core/stockLists).
   const stockLists = () => require('../core/stockLists');

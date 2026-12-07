@@ -1534,7 +1534,7 @@ const searchOpenAgain = tool(
     for (let k = 0; k < todo.length; k++) {
       const parts = (((fp.items || [])[k] || {}).parts || []).map((p) => ({ partNo: p.partNo, name: p.name || undefined })).filter((p) => p.partNo);
       if (!parts.length) continue;
-      updates[todo[k].n] = await require('../../core/listJob').withStock(parts, rec.customer).catch(() => parts);
+      updates[todo[k].n] = await require('../../core/listJob').withStock(parts, rec.customer, rec.items[Number(todo[k].n) - 1].qty).catch(() => parts);
       found++;
     }
     store.log('agent-pick', `${c.chatId}: ${rec.id} searched again — ${found}/${todo.length} line(s) now have options`);

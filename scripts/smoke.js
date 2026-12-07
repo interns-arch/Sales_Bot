@@ -11366,6 +11366,52 @@ async function main() {
       own._set(null);
     }
   }
+  // 7 Dec, live, Amit Kumar (Shreem Automobiles): "1 and 2" to two lines of one option each was not taken; his "1a"
+  // got "Noted. Abhi baaki: 2." three times, never saying what 2 was; the card said "✅ 1 available" of 385.
+  console.log('\n[127d] the agent\'s confirm card: "1 and 2", what is still open, stock for the quantity asked');
+  {
+    const ap = require('../src/core/agentPick');
+    const mk = () => ({
+      id: 'AP-T127D',
+      items: [
+        { item: 'Cartrend throttle body 500 ml', qty: 28, options: [{ partNo: 'CT002 THROTTLE BODY 500ML', name: 'Throttle Body Cleaner | 500 Ml', available: 28, asked: 28, mrp: 495 }] },
+        { item: 'Cartrend rust off 500ml', qty: 6, options: [{ partNo: 'CTRUSTOFF500ML', name: 'Rust Off | 500 ML', available: 6, asked: 6, mrp: 495 }] },
+      ],
+      answers: {},
+      customer: { name: 'Shreem Automobiles' },
+      at: Date.now(),
+    });
+    const both = ap.read(mk(), '1 and 2');
+    check('"1 and 2" picks the one option of each line', both && both[1] === 'CT002 THROTTLE BODY 500ML' && both[2] === 'CTRUSTOFF500ML', JSON.stringify(both));
+    check('..."1 aur 2", "1,2" and "dono 1 2" too', ['1 aur 2', '1,2', 'dono 1 2'].every((x) => { const r = ap.read(mk(), x); return r && r[1] && r[2]; }));
+    check('..."1a 2" still works', (() => { const r = ap.read(mk(), '1a 2'); return r && r[1] === 'CT002 THROTTLE BODY 500ML' && r[2] === 'CTRUSTOFF500ML'; })());
+    check('a sentence with a number is not a pick ("2 piece aur bhejo")', ap.read(mk(), '2 piece aur bhejo') === null);
+    const two = mk();
+    two.items[0].options.push({ partNo: 'CTTBCLEAN500ML', name: 'Throttle Body Cleaner 500ml', available: 0 });
+    const r2 = ap.read(two, '1 and 2');
+    check('a line with two options is not picked by its number alone', r2 && r2[1] === undefined && r2[2] === 'CTRUSTOFF500ML', JSON.stringify(r2));
+    const CH = 'sim-919000001278';
+    ap._picks.set(CH, mk());
+    const a1 = ap.answer(CH, '1a');
+    check('"1a" with line 2 open shows line 2 and its option again', a1 && !a1.done && /rust off/i.test(a1.next || '') && /CTRUSTOFF500ML/.test(a1.next || '') && /2a/.test(a1.next || '') && !/throttle/i.test(a1.next || ''), a1 && a1.next);
+    const a2 = ap.answer(CH, '2a');
+    check('...and "2a" then finishes it', a2 && a2.done && a2.picked.length === 2);
+    const card = ap.text(mk(), (e, h) => h);
+    check('the card says in stock for the 28 asked, not "1 available"', /✅ stock mein/.test(card) && !/✅ 1 available/.test(card), card);
+    const short = mk();
+    short.items[1].options[0].available = 3;
+    check('...and "6 mein se 3" when short', /🟡 6 mein se 3/.test(ap.text(short, (e, h) => h)));
+    const av = require('../src/core/availability');
+    const was = av.resolve;
+    let qtys = null;
+    av.resolve = async (lines) => { qtys = lines.map((l) => l.qty); return lines.map(() => ({ source: 'available', available: 28, mrp: 495 })); };
+    try {
+      const opts = await require('../src/core/listJob').withStock([{ partNo: 'CT002 THROTTLE BODY 500ML' }], null, 28);
+      check('stock is looked up for the quantity asked (28), not 1', qtys && qtys[0] === 28 && opts[0].asked === 28 && opts[0].available === 28, JSON.stringify({ qtys, opts }));
+    } finally {
+      av.resolve = was;
+    }
+  }
   // Founder, 8 Oct: "measure the cost of LLM calls and the number of LLM calls
   // ... use the litellm library ... make function in python".
   console.log('\n[128] every LLM call is counted and priced (LiteLLM, in Python)');

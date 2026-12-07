@@ -125,15 +125,17 @@ function sameKind(asked, opts) {
   return [...group.filter((o) => norm(o.partNo).startsWith(head[1])), ...group.filter((o) => !norm(o.partNo).startsWith(head[1]))];
 }
 
-// The options with their stock and MRP, as the single part's card shows them.
-async function withStock(opts, customer) {
+// The options with their stock and MRP, as the single part's card shows them. Looked up for the quantity asked: the
+// portal answers at most what is asked, so a check for 1 said "1 available" of 385 (founder, 7 Dec; live, Amit Kumar).
+async function withStock(opts, customer, qty) {
   if (!(opts || []).length) return opts || [];
+  const asked = Math.max(1, Math.floor(Number(qty) || 1));
   try {
-    const lines = await require('./availability').resolve(opts.map((o) => ({ item: o.partNo, qty: 1 })), customer || null);
+    const lines = await require('./availability').resolve(opts.map((o) => ({ item: o.partNo, qty: asked })), customer || null);
     return opts.map((o, i) => {
       const l = lines[i] || {};
       if (l.source === 'unidentified' || l.source === 'unknown') return o;
-      return { ...o, name: o.name || l.partName || l.name || undefined, available: Math.max(0, Math.floor(Number(l.available) || 0)), ...(Number(l.mrp) > 0 ? { mrp: Number(l.mrp) } : {}), ...(l.brand ? { brand: l.brand } : {}) };
+      return { ...o, name: o.name || l.partName || l.name || undefined, available: Math.max(0, Math.floor(Number(l.available) || 0)), asked, ...(Number(l.mrp) > 0 ? { mrp: Number(l.mrp) } : {}), ...(l.brand ? { brand: l.brand } : {}) };
     });
   } catch (_) {
     return opts;
@@ -472,7 +474,7 @@ async function steps(bot, job) {
         const parts = it.parts || [];
         if (it.result === 'found' && parts[0]) found.push({ partNumber: parts[0].partNo, qty: Number(it.qty) || 1, asked: it.asked });
         else {
-          const offer = inStockOnly(require('./askedBrand').keep(it.asked, await withStock(it.result === 'options' ? parts.map((p) => ({ partNo: p.partNo, name: p.name || undefined })) : [], job.customer)).items);
+          const offer = inStockOnly(require('./askedBrand').keep(it.asked, await withStock(it.result === 'options' ? parts.map((p) => ({ partNo: p.partNo, name: p.name || undefined })) : [], job.customer, Number(it.qty) || 1)).items);
           if (offer.allOut) outOfStock.push(outLine(it.asked, Number(it.qty) || 1));
           else unsettled.push({ item: it.asked, qty: Number(it.qty) || 1, options: offer.options });
         }
@@ -518,7 +520,7 @@ async function steps(bot, job) {
         else {
           // THE NUMBER THEY WROTE IS NOT ON THE PORTAL: said so, and only the same kind of part as the closest.
           const near = sameKind(x.description, it.result === 'options' ? parts.map((p) => ({ partNo: p.partNo, name: p.name || undefined })) : []);
-          const offer = inStockOnly(require('./askedBrand').keep(x.description, await withStock(near, job.customer)).items);
+          const offer = inStockOnly(require('./askedBrand').keep(x.description, await withStock(near, job.customer, x.qty)).items);
           if (offer.allOut) outOfStock.push(outLine(x.description, x.qty));
           else unsettled.push({ item: x.description, qty: x.qty, notOnPortal: true, options: offer.options });
         }

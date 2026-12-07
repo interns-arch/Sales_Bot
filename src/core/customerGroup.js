@@ -57,7 +57,7 @@ async function stateFor(accountId, answers) {
 }
 
 function greetingText() {
-  return 'Jai Jinendra! Thank you for becoming a Valuable Part of the Cartrends family. This is our Cateloge https://catalogue.cartrends.co.in';
+  return 'Jai Jinendra! Thank you for becoming a Valuable Part of the Cartrends family. This is our Catalogue https://catalogue.cartrends.co.in';
 }
 
 function inviteText(firm, link, t) {

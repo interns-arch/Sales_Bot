@@ -31,5 +31,20 @@ check('staff assistant gets the rules', /orderReading'\)\.RULES/.test(src('../sr
 check("customers' agent gets the rules", /orderReading'\)\.RULES/.test(src('../src/agent/index')));
 const ai = require('../src/core/ai');
 check('ai.js still loads', typeof ai.parseOrderImage === 'function');
-console.log(fails ? `${fails} FAILED` : 'all passed');
-process.exit(fails ? 1 : 0);
+// 7 Dec, live: Ronak's handwritten list came back with every "item" empty and the name only in "means" — all six dropped.
+(async () => {
+  ai._setModel(async () => ({ doc: 'order', plate: '', lines: [
+    { item: '', qty: 5, means: 'Thar fender cladding' },
+    { item: '', qty: 20, means: 'WagonR side mirror' },
+    { item: 'Scorpio N Cladding', qty: 4, means: 'Scorpio N cladding' },
+    { item: '', qty: 2 },
+  ] }));
+  const got = await ai.parseOrderImage(Buffer.from('x').toString('base64'), 'image/jpeg');
+  ai._setModel(null);
+  const items = (got || []).map((l) => l.item + ' x' + l.qty);
+  check('a line with only "means" is kept, its meaning as the item', items.includes('Thar fender cladding x5') && items.includes('WagonR side mirror x20'), items);
+  check('a line with what was written keeps it', items.includes('Scorpio N Cladding x4'), items);
+  check('a line with neither is still dropped', items.length === 3, items);
+  console.log(fails ? `${fails} FAILED` : 'all passed');
+  process.exit(fails ? 1 : 0);
+})();

@@ -760,6 +760,10 @@ function sanitizeOrderLines(lines, rawText) {
     // "Which vehicle?" about a part number sitting in the photo.
     .map((l) => (l && l.item ? { ...l, item: joinSpacedPartNumbers(l.item) } : l))
     .map((l) => (l && l.means != null ? { ...l, means: String(l.means).replace(/\s+/g, ' ').trim().slice(0, 120) || undefined } : l))
+    // A NAME GIVEN ONLY AS "means" (7 Dec, live: Ronak's handwritten list, "Thar fender Gliding - 5 set" and five more —
+    // the model left every "item" empty and put the name in "means", so all six were dropped and he was told no part
+    // number was found). The meaning stands in for what was written.
+    .map((l) => (l && !String(l.item || '').trim() && l.means ? { ...l, item: l.means } : l))
     // A photo of a box label carries a part number and no quantity at all.
     // Dropping those lines threw the part away; the quantity is the thing
     // that is missing, and the bot asks for it.
@@ -825,6 +829,7 @@ const VISION_PROMPT =
   // HANDWRITTEN NAMES IN DEALER SPELLING (5 Dec, live: Ronak's photo for Gautam Moters, "Wagnor 69R staring Asb",
   // "Eritqa 2199 MRP Disped", "Wagnor K siriz monting" — all 8 lines searched as written, none found). The model
   // says what the line MEANS in catalogue words; the search uses that, the agent still sees what was written.
+  '"item" is ALWAYS what is written on the line — the part number, or the part name in the words written — never empty. ' +
   'A line that names a part in WORDS (no part number): also give "means" — the same part in plain ' +
   'catalogue English, spelling and dealer/Hindi words made right (e.g. "Wagnor 69R staring Asb" -> ' +
   '"WagonR 69R steering assembly", "Eritqa 2199 MRP Disped" -> "Ertiga disc pad MRP 2199", "monting" -> ' +

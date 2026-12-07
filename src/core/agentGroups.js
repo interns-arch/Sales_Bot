@@ -22,6 +22,11 @@ const EVERY_MS = 6 * 60 * 60 * 1000;
 const last10 = (p) => String(p || '').replace(/\D/g, '').slice(-10);
 let timer = null;
 let lastRefusal = null;
+// A REFUSAL THAT WILL NOT CHANGE IS NOT TRIED AGAIN (founder, 7 Dec: 103 accounts refused "Parent dealer in GroupName
+// was not found" were written again at every start and every six hours, up to 748 times each). Such an account stays
+// listed (waiting(), gaveUp) for someone to fix on the portal; an agent opening it again still tries it once.
+const permanent = (msg) => /HTTP 400\b[\s\S]*not found/i.test(String(msg || ''));
+const gaveUp = (e) => !!(e && (e.gaveUp || permanent(e.lastError)));
 
 function keep(accountId, name, agent, phone) {
   if (!accountId || !agent || !last10(phone)) return;
@@ -86,7 +91,9 @@ async function tryOne(accountId, e) {
     store.log('agents', `account ${accountId} ${e.name}: mapped to ${e.agent}`);
     return 'set';
   } catch (err) {
-    pending.set(String(accountId), { ...e, tries: (e.tries || 0) + 1, lastError: String((err && err.message) || err).slice(0, 160) });
+    const msg = String((err && err.message) || err).slice(0, 160);
+    pending.set(String(accountId), { ...e, tries: (e.tries || 0) + 1, lastError: msg, gaveUp: permanent(msg) || undefined });
+    if (permanent(msg)) return 'given_up';
     if (err && err.status === 403) {
       lastRefusal = String(err.message || '').slice(0, 200);
       return 'refused';
@@ -125,6 +132,10 @@ async function retryAll() {
   const portal = require('../integrations/dealerPortal');
   const out = { set: 0, had: 0, refused: 0, failed: 0, left: 0 };
   for (const [key, e] of [...pending.entries()]) {
+    if (gaveUp(e)) {
+      out.given_up = (out.given_up || 0) + 1;
+      continue;
+    }
     let id = key;
     if (key.startsWith('name:')) {
       const rows = await portal.searchAccounts(e.name).catch(() => []);
@@ -160,6 +171,6 @@ function start() {
   if (timer.unref) timer.unref();
 }
 
-const waiting = () => [...pending.entries()].map(([id, e]) => ({ id, ...e }));
+const waiting = () => [...pending.entries()].map(([id, e]) => ({ id, ...e, gaveUp: gaveUp(e) }));
 
-module.exports = { assign, retryAll, seedFromLog, start, waiting, lastRefusal: () => lastRefusal };
+module.exports = { assign, retryAll, seedFromLog, start, waiting, lastRefusal: () => lastRefusal, _permanent: permanent };

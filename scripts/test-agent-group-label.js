@@ -18,7 +18,7 @@ process.env.DEALER_PORTAL_APPROVER_PASSWORD = 'test-only';
 let pass = 0, fail = 0;
 const check = (n, ok, extra) => { if (ok) { pass++; console.log('  ok   ' + n); } else { fail++; console.log('  FAIL ' + n, extra === undefined ? '' : JSON.stringify(extra).slice(0, 400)); } };
 
-const rows = { 101: { id: 101, Agent: 'shubham_maurya_sales', GroupName: '' }, 102: { id: 102, Agent: '', GroupName: '' }, 103: { id: 103, Agent: 'instagram_agent', GroupName: '' } };
+const rows = { 101: { id: 101, Agent: 'shubham_maurya_sales', GroupName: '' }, 102: { id: 102, Agent: '', GroupName: '' }, 103: { id: 103, Agent: 'instagram_agent', GroupName: '' }, 104: { id: 104, Agent: '', GroupName: '' } };
 const calls = [];
 let tokenOf = {};
 global.fetch = async (url, opts = {}) => {
@@ -31,6 +31,7 @@ global.fetch = async (url, opts = {}) => {
   const pm = u.match(/^\/account\/update\/customer-agent-mapping\/(\d+)$/);
   if (pm && opts.method === 'PATCH') {
     if (who !== 'test.super') return json(403, { detail: 'Only Super Admin can manage mapping approvals.' });
+    if (pm[1] === '104') return json(400, { detail: 'Parent dealer in GroupName was not found' });
     rows[pm[1]] = { ...rows[pm[1]], Agent: body.agent_name, GroupName: body.group_name };
     return json(200, { ok: true });
   }
@@ -63,6 +64,16 @@ const ag = require('../src/core/agentGroups');
   const n = calls.filter((c) => c.method === 'PATCH').length;
   const r4 = await ag.assign(101, 'Old Account', 'Ronak', '9217030415');
   check('already labelled: nothing written', r4 === null || r4 === 'had' ? calls.filter((c) => c.method === 'PATCH').length === n : false, r4);
+
+  // A refusal that will not change (founder, 7 Dec): not tried again, still listed.
+  const r5 = await ag.assign(104, 'No Parent Dealer', 'Ronak', '9217030415');
+  check('portal says "not found": given up', r5 === 'given_up', r5);
+  const before = calls.length;
+  const out = await ag.retryAll();
+  check('retry: nothing read or written for it', !calls.slice(before).some((c) => /\/104$|No%20Parent/.test(c.u)) && out.given_up === 1, out);
+  const w = ag.waiting().find((e) => e.id === '104');
+  check('still listed, marked given up', w && w.gaveUp === true, w);
+  check('an older entry with the same refusal counts as given up', ag._permanent('Dealer Portal PATCH /account/update/customer-agent-mapping/8406 -> HTTP 400 {"detail":"Parent dealer in GroupName was not found"}') && !ag._permanent('HTTP 403 Only Super Admin'));
 
   console.log(`\n${pass} passed, ${fail} failed`);
   fs.rmSync(D, { recursive: true, force: true });

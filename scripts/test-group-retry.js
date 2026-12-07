@@ -39,8 +39,21 @@ const check = (n, ok, extra) => { if (ok) { pass++; console.log('  ok   ' + n); 
   check('a group already there is never made twice', (await cg.retryFailed(bot, Date.now() + 99 * 60 * 1000)) === 0 && made === 1);
   // Given up after MAX_TRIES.
   refuse = true;
-  store.load().customerGroups[1] = { failed: 'x', failedAt: 0, tries: cg.MAX_TRIES, retry: { firm: 'Old', answers: {} } };
-  check('after the last try: left alone', (await cg.retryFailed(bot, Date.now() + 999 * 60 * 1000)) === 0);
+  let tried = 0;
+  const realCreate = whapi.createGroup;
+  whapi.createGroup = async (...a) => { tried++; return realCreate(...a); };
+  store.load().customerGroups[1] = { failed: 'x', failedAt: Date.now() + 1000, tries: cg.MAX_TRIES, retry: { firm: 'Old', answers: {} } };
+  check('after the last try: left alone while nothing has been made since', (await cg.retryFailed(bot, Date.now() + 999 * 60 * 1000)) === 0 && tried === 0, tried);
+  // GIVEN UP IN AN OUTAGE, WHAPI BACK (founder, 7 Dec; live, Ashoka Automotives Ct): a group made after its last failure -> one more round.
+  const madeAt = Date.parse(store.load().customerGroups[8794].at);
+  store.load().customerGroups[46] = { failed: 'group not made (HTTP 404): Channel not found', failedAt: madeAt - 3600000, tries: cg.MAX_TRIES, retry: { firm: 'Ashoka Automotives Ct', answers: { phone: '9811100046' } } };
+  check('given up before a later group was made: tried once more; refused again -> kept, its failure time moves on', (await cg.retryFailed(bot, Date.now() + 2000)) === 0 && tried === 1 && store.load().customerGroups[46].failedAt > madeAt, { tried, g: store.load().customerGroups[46] });
+  check('...and not again until another group is made', (await cg.retryFailed(bot, Date.now() + 999 * 60 * 1000)) === 0 && tried === 1, tried);
+  refuse = false;
+  await new Promise((r) => setTimeout(r, 5));
+  await cg.create(bot, { accountId: 7777, firm: 'Another New', answers: { phone: '9811177777' } });
+  const n2 = await cg.retryFailed(bot, Date.now() + 3000);
+  check('another group made -> the one given up before it is made, invites sent', n2 === 1 && store.load().customerGroups[46].groupId && sent.includes('919811100046'), { n2, g46: store.load().customerGroups[46] });
   fs.rmSync(D, { recursive: true, force: true });
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

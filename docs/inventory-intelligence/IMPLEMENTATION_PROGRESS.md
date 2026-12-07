@@ -4,11 +4,11 @@ Read this first when resuming. Plan: `IMPLEMENTATION_PLAN.md`.
 
 ## Next exact task
 
-**All modules M1–M24 except M18 are built and switched off.** Next, in this order, only on the founder's word:
-1. Apply migration 022 on the live database by hand (founder's OK; `migrate up` is not run automatically).
+**All modules M1–M24 are built and switched off.** Next, in this order, only on the founder's word:
+1. Apply migrations 022, then 023, on the live database by hand (founder's OK; `migrate up` is not run automatically).
 2. Switch on INVENTORY_INTELLIGENCE_ENABLED, then the daily chain runs at 11:30; enter the policies the plan asks for (service level, lead time, order cover weeks …; Plan §9).
 3. After a week of plans: INVENTORY_DASHBOARD_ENABLED, then INVENTORY_WHATSAPP_ENABLED.
-Still open: M18 (profit, blocked on an approved cost basis).
+4. INVENTORY_COST_CAPTURE_ENABLED to start keeping the portal cost from the bot's priced checks; the Super Admin enters landed %, holding/capital/obsolescence %, emergency %, minimum margin and the purchase budget on the money check.
 
 ## Status
 
@@ -32,7 +32,7 @@ Still open: M18 (profit, blocked on an approved cost basis).
 | 15 | Purchase quantity | ✅ built (7 Dec) | purchaseQty.js | `npm run test:inv-purchaseqty` (24 checks, hand-worked; M14 → M15 together) | raw → MOQ → whole packs (policies `moq`, `pack_size`); `do_not_reorder` → 0; heavy round-up flagged over `max_round_up_share`; per-supplier totals. No prices / budget; advice only |
 | 16 | Stock health | ✅ built (7 Dec) | stockHealth.js | `npm run test:inv-health` (19 checks, hand-worked) | one status per part: unknown / out / short / dead / reorder / excess / ok, with the reason; dead and excess only with `dead_weeks` / `excess_weeks` entered; pcs only, no rupee value yet |
 | 17 | Supplier scorecard | ✅ built (7 Dec), measured only | suppliers.js | `npm run test:inv-suppliers` (17 checks, hand-worked); `load` against real tables in PGlite | per supplier: on-time share, ETA bias, transit mean/sd, overdue lines/pcs, damaged share; ranked plainly (on time → transit → damage) only with `min_supplier_lines` entered. No price / quality / overall score — no data |
-| 18 | Profit optimiser | ⏳ | — | — | blocked on cost basis + policies |
+| 18 | Profit optimiser | ✅ built (7 Dec), **off** | migration 023 (inv_part_costs, inv_profit); costs.js (hook in dealerPortal.commercialAnalyze, no extra call); profit.js; `profit` step after recommend; events.js keeps the sold rate on bot orders; GET /api/inventory/profit, GET/POST …/money-settings (Super Admin only); money check card; app rebuilt | `npm run test:inv-profit` (hand-worked numbers, made-up parts); PGlite with 022+023: same figures, inv_runs counts only | cost = portal base_price (founder 7 Dec), a cost a person enters wins; sell price = average rate sold on bot orders. Missing settings add nothing and are named; no cost → not_costed, never estimated |
 | 19 | Recommendation engine | ✅ built (7 Dec) | recommend.js | `npm run test:inv-recommend` (20 checks, hand-worked); `run` end to end in PGlite (classify + forecast runs, buckets, stock, incoming, policies → 3 rows, numbers match) | chain M12→M16 per part, one action: order (urgent when out/short, chase overdue) / hold / reduce / watch / insufficient_data / none, with every number, reason, warning and input run id in `inv_recommendations`. Advice only |
 | 20 | Orchestrator | ✅ built (7 Dec), **off** | orchestrator.js; 9-line hook in core/scheduler.js (only when the switch is on) | `npm run test:inv-orchestrator` (18 checks, fakes); whole chain twice in PGlite (7 steps ok, then weekly steps skipped, re-sweep wrote no duplicates, order qty matches hand maths) | stock → incoming → sweep → history → classify / forecast (weekly) → recommend; failed step blocks what needs it, skipped doesn't; one `daily` run row; needs 022 applied; one at a time; INVENTORY_DAILY_TIME (11:30) |
 | 21 | API + dashboard | ✅ built (7 Dec), **off** | console/inventoryRoutes.js (+1 mount line in console/server.js); web/src/pages/Replenishment.jsx (+ tab in Dashboard.jsx); app rebuilt | `npm run test:inv-api` (22 checks: switch, sign-in, Super Admin, decision checks, plain errors); page checked in the browser on a local preview (made-up TEST parts in PGlite through the real chain): list, filters, working, a changed-qty decision saved | read for signed-in admins; accept / change / reject Super Admin only → inv_decisions; behind INVENTORY_DASHBOARD_ENABLED |
@@ -46,6 +46,7 @@ See Plan §9. Biggest: no goods-receipt data (lead time can't be measured), no r
 
 ## Log
 
+- 7 Dec 2026 — M18 built (money check). Cost is kept only from priced checks the bot already makes: every priced portal call adds an enquiry row on the portal, so no calls are made just to learn costs. Parts nobody asked about have no cost until one is entered. Money stays out of inv_runs, the staff PDF and the WhatsApp tools.
 - 7 Dec 2026 — M3 built (enquiry → order links). Found while building: enquiries are keyed by the number and bot orders by the account, so history's own "same customer ordered" check missed those orders and counted the ask as lost AND the order as sold; links fix it. Card not seen in the browser (the preview has no links to check).
 - 7 Dec 2026 — M24 built (how the plan did). The PGlite run caught "written 0" (PGlite counts inserted rows as affectedRows, pg as rowCount; both read now). The sample PDF caught an M22 gap: an empty plan had no staff-only footer; fixed.
 - 7 Dec 2026 — M23 built (staff WhatsApp tools, read only). Not tried on a real WhatsApp line: needs 022 applied and the switches on.

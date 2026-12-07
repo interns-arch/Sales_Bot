@@ -227,6 +227,7 @@ export default function Replenishment({ dashKey }) {
       ) : null}
       {run ? <HowItDid api={api} /> : null}
       {status && status.tables ? <LinkReview api={api} sup={sup} /> : null}
+      {run && sup ? <MoneyCheck api={api} /> : null}
     </div>
   );
 }
@@ -349,6 +350,146 @@ function LinkReview({ api, sup }) {
       </div>
       {!sup ? <div className="text-xs text-muted-foreground">Links are confirmed by the Super Admin.</div> : null}
     </Card>
+  );
+}
+
+// M18: the money check of the order lines — SUPER ADMIN ONLY (purchase cost, margin, order value). Advice only.
+const rs = (v) => (v == null ? '–' : '₹' + Number(v).toLocaleString('en-IN', { maximumFractionDigits: 0 }));
+const MONEY_LABEL = {
+  purchase_budget: ['Purchase budget (₹ per plan)', 'Orders are fitted to it: urgent first, then most profit per rupee'],
+  min_margin_pct: ['Minimum margin %', 'Lines below it are flagged'],
+  landed_cost_pct: ['Landed cost %', 'Freight etc. on top of the purchase cost'],
+  holding_cost_pct: ['Holding cost % / year', 'Storage, handling, insurance'],
+  capital_cost_pct: ['Capital cost % / year', 'Money tied up in stock'],
+  obsolescence_pct: ['Obsolescence % / year', 'Stock that dies on the shelf'],
+  emergency_cost_pct: ['Emergency buy extra %', 'Shown on urgent lines'],
+  sell_price_weeks: ['Sold-rate weeks', 'How far back the average sold rate looks (blank: all)'],
+};
+const BUDGET_LABEL = { in_budget: ['In budget', 'ok'], over_budget: ['Over budget', 'bad'], no_budget: ['No budget set', 'wait'], not_costed: ['No cost', 'wait'] };
+const FLAG_LABEL = { loss: 'Sells below cost', low_margin: 'Low margin', net_negative: 'Costs more to hold than it earns', no_price: 'Never sold: no rate' };
+function MoneyCheck({ api }) {
+  const [d, setD] = useState(null);
+  const [set, setSet] = useState(null);
+  const [fail, setFail] = useState('');
+  const [edit, setEdit] = useState(false);
+  const [vals, setVals] = useState({});
+  const [cost, setCost] = useState({});
+  const [msg, setMsg] = useState('');
+  const load = async () => {
+    try {
+      const [p, s] = await Promise.all([api('/api/inventory/profit'), api('/api/inventory/money-settings')]);
+      setD(p);
+      setSet(s);
+      setVals(Object.fromEntries(s.keys.map((k) => [k, s.settings[k] ? String(s.settings[k].value) : ''])));
+    } catch (e) {
+      setFail(e.message || 'Could not read it');
+    }
+  };
+  useEffect(() => {
+    load();
+  }, []);
+  const save = async (body) => {
+    setMsg('');
+    try {
+      await api('/api/inventory/money-settings', { method: 'POST', body: JSON.stringify(body) });
+      return true;
+    } catch (e) {
+      setMsg(e.message || 'Could not save');
+      return false;
+    }
+  };
+  const saveAll = async () => {
+    for (const k of set.keys) {
+      const was = set.settings[k] ? String(set.settings[k].value) : '';
+      if (vals[k] !== '' && vals[k] !== was && !(await save({ key: k, value: Number(vals[k]) }))) return;
+    }
+    setEdit(false);
+    setMsg('Saved. The next daily run uses it.');
+    load();
+  };
+  if (fail) return <Card className="p-4 text-sm text-muted-foreground">Money check: {fail}</Card>;
+  if (!d || !set) return <Skeleton className="h-28 w-full" />;
+  const t = d.totals;
+  return (
+    <Card className="space-y-3 p-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <div className="flex items-center gap-2 font-semibold">Money check <Badge variant="bad">Super Admin only</Badge></div>
+          <div className="text-sm text-muted-foreground">What the order lines cost and earn. Cost: the portal's purchase cost from price checks, or one you enter. Sold rate: the average rate we actually sold at. Quantities are not changed here.</div>
+        </div>
+        <Button size="sm" variant="outline" onClick={() => setEdit(!edit)}><Pencil />Settings</Button>
+      </div>
+      {msg ? <div className="rounded-md bg-muted px-3 py-2 text-sm">{msg}</div> : null}
+      {edit ? (
+        <div className="grid gap-2 rounded-md border p-3 md:grid-cols-2">
+          {set.keys.map((k) => (
+            <label key={k} className="text-sm">
+              <div className="font-medium">{MONEY_LABEL[k][0]}</div>
+              <div className="text-xs text-muted-foreground">{MONEY_LABEL[k][1]}</div>
+              <Input className="mt-1" inputMode="decimal" value={vals[k]} onChange={(e) => setVals({ ...vals, [k]: e.target.value.replace(/[^0-9.]/g, '') })} placeholder="not entered" />
+            </label>
+          ))}
+          <div className="md:col-span-2"><Button size="sm" onClick={saveAll}><Check />Save settings</Button></div>
+        </div>
+      ) : null}
+      {!d.run ? (
+        <div className="text-sm text-muted-foreground">No money check yet: it runs with the daily plan.</div>
+      ) : (
+        <>
+          <div className="grid gap-3 md:grid-cols-4">
+            <Stat label="Order value" value={rs(t.order_value)} />
+            <Stat label="In budget" value={rs(t.in_budget)} />
+            <Stat label="Over budget" value={rs(t.over_budget)} />
+            <Stat label="Earns when sold (net)" value={rs(t.net)} sub={`contribution ${rs(t.contribution)}`} />
+          </div>
+          <div className="overflow-x-auto rounded-md border">
+            <table className="w-full text-sm">
+              <thead className="bg-muted text-xs text-muted-foreground">
+                <tr>{['Part', 'Qty', 'Cost / pc', 'Sold at', 'Margin', 'Order value', 'Net', 'Budget', ''].map((h) => <th key={h} className="px-2 py-1.5 text-left font-medium">{h}</th>)}</tr>
+              </thead>
+              <tbody>
+                {d.rows.map((r) => {
+                  const x = r.numbers;
+                  const b = BUDGET_LABEL[r.budget] || [r.budget, 'wait'];
+                  return (
+                    <tr key={r.id} className="border-t align-top">
+                      <td className="px-2 py-1.5"><div className="font-medium">{r.part_no}{x.urgent ? <Badge variant="bad" className="ml-1">Urgent</Badge> : null}</div><div className="text-xs text-muted-foreground">{r.name}</div></td>
+                      <td className="px-2 py-1.5">{n(x.qty)}</td>
+                      <td className="px-2 py-1.5">
+                        {x.unit_cost != null ? <><div>{rs(x.unit_cost)}</div><div className="text-xs text-muted-foreground">{x.cost_source === 'entered' ? 'entered' : `portal ${dayOf(x.cost_day)}`}</div></> : (
+                          <div className="flex gap-1">
+                            <Input className="h-7 w-20" inputMode="decimal" placeholder="₹" value={cost[r.part_key] || ''} onChange={(e) => setCost({ ...cost, [r.part_key]: e.target.value.replace(/[^0-9.]/g, '') })} />
+                            <Button size="sm" variant="ghost" disabled={!(Number(cost[r.part_key]) > 0)} onClick={async () => { if (await save({ part: r.part_key, unit_cost: Number(cost[r.part_key]) })) setMsg(`Cost saved for ${r.part_no}. The next daily run uses it.`); }}><Check /></Button>
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-2 py-1.5">{rs(x.sell_price)}</td>
+                      <td className="px-2 py-1.5">{x.margin_pct == null ? '–' : `${Math.round(x.margin_pct)}%`}</td>
+                      <td className="px-2 py-1.5">{rs(x.order_value)}{x.emergency_extra != null ? <div className="text-xs text-muted-foreground">+{rs(x.emergency_extra)} if bought late</div> : null}</td>
+                      <td className="px-2 py-1.5">{rs(x.net)}</td>
+                      <td className="px-2 py-1.5"><Badge variant={b[1]}>{b[0]}</Badge></td>
+                      <td className="px-2 py-1.5 text-xs">
+                        {r.flags.filter((f) => FLAG_LABEL[f]).map((f) => <div key={f} className="text-bad">{FLAG_LABEL[f]}</div>)}
+                        {r.warnings.length ? <div className="text-muted-foreground" title={r.warnings.join('\n')}>{r.warnings.length} note{r.warnings.length > 1 ? 's' : ''}</div> : null}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </Card>
+  );
+}
+function Stat({ label, value, sub }) {
+  return (
+    <div className="rounded-md border p-3">
+      <div className="text-xs text-muted-foreground">{label}</div>
+      <div className="text-lg font-semibold">{value}</div>
+      {sub ? <div className="text-xs text-muted-foreground">{sub}</div> : null}
+    </div>
   );
 }
 

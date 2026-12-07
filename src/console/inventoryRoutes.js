@@ -14,6 +14,8 @@
 //   GET  /api/inventory/suppliers              measured scorecard (M17)
 //   GET  /api/inventory/plan.pdf | guide.pdf   the plan as a PDF (M22), the staff guide
 //   GET  /api/inventory/evaluation?weeks=8     how the plan did (M24): forecast vs actual, stockouts warned, decisions
+//   GET  /api/inventory/profit                 money check of the order lines (M18) — SUPER ADMIN ONLY (cost, margin, value)
+//   GET|POST /api/inventory/money-settings     the M18 settings and a part's own cost (unit_cost) — SUPER ADMIN ONLY
 //   GET  /api/inventory/links?status=review    enquiry → order links (M3); POST /api/inventory/links/:id/decision { decision: confirmed | rejected }
 //   POST /api/inventory/recommendations/:id/decision   { decision, qty?, reason? }
 
@@ -261,6 +263,85 @@ function mount(app, { guard, requireSuper, isSuper, query = liveQuery } = {}) {
       const u = await q('UPDATE inv_demand_links SET status = $2, decided_by = $3, updated_at = now() WHERE id = $1 RETURNING id, status', [id, decision, by]);
       if (!(u && u.rows && u.rows[0])) return void res.status(404).json({ error: 'Unknown link' });
       return { ok: true, id, status: decision, by };
+    }),
+  );
+  mountMoney(app, { guard, requireSuper, on, safe });
+}
+
+// M18 money: Super Admin only — purchase cost, margin and order value never reach anyone else.
+const MONEY_KEYS = ['landed_cost_pct', 'holding_cost_pct', 'capital_cost_pct', 'obsolescence_pct', 'emergency_cost_pct', 'min_margin_pct', 'purchase_budget', 'sell_price_weeks'];
+function mountMoney(app, { guard, requireSuper, on, safe }) {
+  const express = require('express');
+  app.get(
+    '/api/inventory/profit',
+    guard,
+    on,
+    requireSuper,
+    safe(async (req, q) => {
+      const run = await q("SELECT id, started_at, counts FROM inv_runs WHERE kind = 'profit' AND status = 'ok' ORDER BY id DESC LIMIT 1", []);
+      const r = run && run.rows && run.rows[0];
+      if (!r) return { run: null, rows: [], totals: null };
+      const x = await q(
+        `SELECT f.recommendation_id, f.part_key, p.part_no, p.name, f.budget_status, f.numbers, f.flags, f.warnings
+           FROM inv_profit f LEFT JOIN inv_parts p ON p.part_key = f.part_key WHERE f.run_id = $1`,
+        [r.id],
+      );
+      const rows = ((x && x.rows) || []).map((y) => ({ id: Number(y.recommendation_id), part_key: y.part_key, part_no: y.part_no || y.part_key, name: y.name || null, budget: y.budget_status, numbers: y.numbers || {}, flags: y.flags || [], warnings: y.warnings || [] }));
+      const BO = { in_budget: 0, no_budget: 1, over_budget: 2, not_costed: 3 };
+      rows.sort((a, b) => Number(b.numbers.urgent) - Number(a.numbers.urgent) || BO[a.budget] - BO[b.budget] || (b.numbers.net || 0) - (a.numbers.net || 0));
+      const sum = (f, k) => Math.round(rows.filter(f).reduce((t, y) => t + (Number(y.numbers[k]) || 0), 0) * 100) / 100;
+      return {
+        run: { id: Number(r.id), started_at: r.started_at, counts: r.counts },
+        totals: { order_value: sum(() => true, 'order_value'), in_budget: sum((y) => y.budget === 'in_budget', 'order_value'), over_budget: sum((y) => y.budget === 'over_budget', 'order_value'), contribution: sum(() => true, 'contribution'), net: sum(() => true, 'net') },
+        rows,
+      };
+    }),
+  );
+  app.get(
+    '/api/inventory/money-settings',
+    guard,
+    on,
+    requireSuper,
+    safe(async (req, q) => {
+      const r = await q("SELECT key, value, version, created_by, created_at FROM inv_policies WHERE scope = 'global' AND key = ANY($1::text[]) ORDER BY key, version DESC", [MONEY_KEYS]);
+      const now = {};
+      for (const y of (r && r.rows) || []) if (!now[y.key]) now[y.key] = { value: Number(y.value && typeof y.value === 'object' ? y.value.value : y.value), by: y.created_by || null, at: y.created_at };
+      return { keys: MONEY_KEYS, settings: now };
+    }),
+  );
+  // { key, value } for a global setting, or { part, unit_cost } for one part's own cost. New version each time; nothing overwritten.
+  app.post(
+    '/api/inventory/money-settings',
+    guard,
+    on,
+    requireSuper,
+    express.json({ limit: '2kb' }),
+    safe(async (req, q, res) => {
+      const b = req.body || {};
+      const by = String(b.by || '').trim().slice(0, 60) || 'Super Admin';
+      let scope;
+      let key;
+      const value = Number(b.part ? b.unit_cost : b.value);
+      if (b.part) {
+        const k = String(b.part).toUpperCase().replace(/[^A-Z0-9]/g, '');
+        if (k.length < 3) return void res.status(400).json({ error: 'Give a part number' });
+        if (!(value > 0 && value < 1e8)) return void res.status(400).json({ error: 'Give the cost of one piece' });
+        scope = 'part:' + k;
+        key = 'unit_cost';
+      } else {
+        key = String(b.key || '');
+        if (!MONEY_KEYS.includes(key)) return void res.status(400).json({ error: 'Unknown setting' });
+        const max = key === 'purchase_budget' ? 1e10 : key === 'sell_price_weeks' ? 520 : 100;
+        if (!(Number.isFinite(value) && value >= 0 && value <= max)) return void res.status(400).json({ error: 'Give a number in range' });
+        scope = 'global';
+      }
+      const r = await q(
+        `INSERT INTO inv_policies (scope, key, version, value, note, created_by)
+         SELECT $1, $2, COALESCE(max(version), 0) + 1, $3::jsonb, $4, $5 FROM inv_policies WHERE scope = $1 AND key = $2
+         RETURNING version`,
+        [scope, key, JSON.stringify(value), String(b.note || '').slice(0, 200) || null, by],
+      );
+      return { ok: true, scope, key, value, version: r && r.rows && r.rows[0] ? Number(r.rows[0].version) : null };
     }),
   );
 }

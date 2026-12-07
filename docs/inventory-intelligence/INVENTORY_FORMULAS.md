@@ -321,3 +321,16 @@ Ties an enquiry to the order that came of it, with the evidence, in `inv_demand_
 
 Daily chain: `match` runs after `sweep` and before `history`, over the last 8 weeks (all events the first time).
 
+## M18 — Money check (`src/core/inventoryIntelligence/profit.js`, `costs.js`, `npm run test:inv-profit`)
+
+Super Admin only. Advisory; nothing is bought.
+
+- **Unit cost**: part-scope policy `unit_cost` (entered) wins; else the newest portal `base_price` for the part (qty-weighted over allocations, highest when no qty). None → `not_costed`, never estimated.
+- **Sell price**: Σ(rate × qty) / Σqty over bot orders (`so_confirmed`, attrs `rate`, `rate_qty`), optionally the last `sell_price_weeks`. None → `no_price`.
+- landed = cost × (1 + landed_cost_pct/100); order_value = landed × qty
+- margin_pct = (price − landed) / price × 100; contribution = (price − landed) × qty
+- cover_weeks = qty / d_per_week; carrying = order_value/2 × (holding + capital + obsolescence)% × cover_weeks/52
+- net = contribution − carrying; emergency_extra (urgent lines only) = order_value × emergency_cost_pct/100 — what buying late would add
+- Flags: loss (price < landed), low_margin (< min_margin_pct), net_negative, no_cost, no_price. Every setting not entered counts as 0 and is named in warnings.
+- **Budget** (`purchase_budget`): urgent lines first, then by net / order_value; first fit → `in_budget`, else `over_budget`. No budget → `no_budget`.
+- Settings resolve part → supplier → brand → class (AX → A) → global; no built-in values.

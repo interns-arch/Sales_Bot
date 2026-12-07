@@ -154,8 +154,14 @@ function perPart(lines, qtyOf) {
     const no = l && (l.partNo || l.part_no || l.item_code);
     const k = partKey(no);
     if (!k) continue;
-    const prev = m.get(k) || { partNo: no, qty: 0, flags: {} };
+    const prev = m.get(k) || { partNo: no, qty: 0, flags: {}, value: 0, pricedQty: 0 };
     prev.qty += num(qtyOf(l));
+    // The customer's rate on the line (M18 selling price): summed with its qty, lines without a rate left out.
+    const rate = num(l.rate || l.price);
+    if (rate > 0 && num(qtyOf(l)) > 0) {
+      prev.value += rate * num(qtyOf(l));
+      prev.pricedQty += num(qtyOf(l));
+    }
     if (l.partial) prev.flags.partial = true;
     if (l.source === 'unavailable') prev.flags.unavailable = true;
     m.set(k, prev);
@@ -189,7 +195,7 @@ function confirmedEvents(order) {
         partNo: p.partNo,
         customer,
         qty: p.qty,
-        attrs: { so: ids, via: facts.via || null, ...(phoneRef && phoneRef !== customer ? { phone_ref: phoneRef } : {}), ...p.flags },
+        attrs: { so: ids, via: facts.via || null, ...(phoneRef && phoneRef !== customer ? { phone_ref: phoneRef } : {}), ...(p.pricedQty > 0 ? { rate: Math.round((p.value / p.pricedQty) * 100) / 100, rate_qty: p.pricedQty } : {}), ...p.flags },
         at: order.confirmedAt || order.createdAt,
       }),
     )

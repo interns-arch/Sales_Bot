@@ -3190,6 +3190,8 @@ module.exports = {
     const rows = Array.isArray(data) ? data : (data && (data.items || data.data || data.results)) || [];
     if (!rows.length) return null;
     await withDiscountRules(rows, accountId, lines);
+    // Inventory M18: our purchase cost from this answer, kept for the Super Admin's profit check (no extra call; off unless INVENTORY_COST_CAPTURE_ENABLED; never throws).
+    require('../core/inventoryIntelligence/costs').seen(rows);
 
     // Matched by part number, never by position: a reordered reply must not
     // hand one customer's line another line's price.

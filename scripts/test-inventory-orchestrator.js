@@ -80,7 +80,7 @@ const now = Date.parse('2026-12-07T06:00:00Z');
     const db = fakeDb({ historyFails: true });
     const r = await O.daily({ query: db.q, force: true, portal, orders, stockLists: noFile, now });
     const st = (k) => r.steps[k].status;
-    check('order: stock, incoming, sweep, match, history, classify, forecast, recommend, evaluate', Object.keys(r.steps).join() === O.STEPS.join() && O.STEPS.join() === 'stock,incoming,sweep,match,history,classify,forecast,recommend,evaluate');
+    check('order: stock, incoming, sweep, match, history, classify, forecast, recommend, profit, evaluate', Object.keys(r.steps).join() === O.STEPS.join() && O.STEPS.join() === 'stock,incoming,sweep,match,history,classify,forecast,recommend,profit,evaluate');
     check('stock: no file → skipped (does not block)', st('stock') === 'skipped' && r.steps.stock.why === 'no stock file today', r.steps.stock);
     check('incoming ok, 1 line', st('incoming') === 'ok' && r.steps.incoming.lines === 1, r.steps.incoming);
     check('sweep ok: 1 order in 30 days, 1 event', st('sweep') === 'ok' && r.steps.sweep.orders === 1 && r.steps.sweep.events === 1, r.steps.sweep);

@@ -248,7 +248,7 @@ The tab is shown only when `INVENTORY_DASHBOARD_ENABLED` is on. Purchase cost, p
 1. **Goods receipts**: incoming shipments give received qty per part (found 7 Dec) but no receipt date. Is there a GRN endpoint with the date? Until then the date is observed daily (to the day).
 2. **Incoming PO lines**: ✅ answered 7 Dec — `incomingShipments` carries `items` per part. Open: can `partStatus` POs (voucher_no null) be tied to a PO number, so PO date → receipt can be measured?
 3. **Reserved stock**: does the portal reserve stock against confirmed-but-undispatched SOs? Is the CSV quantity before or after reservations?
-4. **Purchase cost basis**: may `base_price` be stored in AutoFlow's database (super admin only)? Or should ABC use MRP?
+4. **Purchase cost basis**: may `base_price` be stored in AutoFlow's database (super admin only)? Or should ABC use MRP? — *Answered 7 Dec (founder): yes, kept from the portal answer, Super Admin only, a staff-entered cost overrides; sell price = average actual rate. ABC stays on MRP.*
 5. **Policies**: target service level per class, review period (weekly?), budget limit, holding-cost rate. Needed before purchase quantities are shown.
 6. **Warehouses**: Bijwasan only, or more?
 7. **MOQ / pack size / supplier terms**: who will enter them, and where?

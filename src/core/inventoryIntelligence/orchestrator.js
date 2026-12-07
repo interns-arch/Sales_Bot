@@ -13,6 +13,7 @@
 //   classify   M8  weekly: when the last ok run is 6+ days old
 //   forecast   M9  weekly, after classify
 //   recommend  M19 advisory rows for every part
+//   profit     M18 money check of the order lines (Super Admin only; counts only in this row)
 //   evaluate   M24 forecast vs actual for settled weeks → inv_evaluations (needs history)
 //
 // A step that FAILS stops the steps that need it (they are 'blocked', said
@@ -34,6 +35,7 @@ const NEEDS = {
   classify: ['history'],
   forecast: ['history', 'classify'],
   recommend: ['history', 'classify', 'forecast'],
+  profit: ['recommend'],
   evaluate: ['history'],
 };
 const STEPS = Object.keys(NEEDS);
@@ -134,6 +136,11 @@ async function runChain({ query, portal = null, orders = null, sellerId = null, 
       const r = await require('./recommend').run({ query, asOf: now });
       return { runId: r.runId, ...r.counts };
     },
+    profit: async () => {
+      const has = await query("SELECT to_regclass('inv_profit') IS NOT NULL AS ok", []);
+      if (!(has && has.rows && has.rows[0] && has.rows[0].ok)) return { skipped: 'cost tables not set up (migration 023)' };
+      return require('./profit').run({ query, asOf: now });
+    },
     // M24: forecast vs actual for weeks the history rebuild no longer touches.
     evaluate: async () => require('./evaluate').run({ query, asOf: now }),
   };
@@ -182,6 +189,8 @@ function summary(name, r) {
       return { parts: r.parts };
     case 'recommend':
       return { parts: r.parts, action: r.action, urgent: r.urgent };
+    case 'profit':
+      return { lines: r.lines, in_budget: r.in_budget, over_budget: r.over_budget, not_costed: r.not_costed };
     case 'evaluate':
       return { settledThrough: r.settledThrough, written: r.written };
     default:

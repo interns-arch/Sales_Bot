@@ -291,7 +291,35 @@ function close(chatId, buyerId, state, now = Date.now()) {
   const done = s.lines.filter((l) => l.state === 'open');
   for (const l of done) Object.assign(l, { state: l.status === 'notfound' ? 'dropped' : state, answeredAt: new Date(now).toISOString() });
   slot.set(key, { ...s, askOpen: false, lastAt: s.lastAt });
-  return done.filter((l) => l.status !== 'notfound');
+  const answered = done.filter((l) => l.status !== 'notfound');
+  // Inventory Intelligence demand event (off unless INVENTORY_DEMAND_CAPTURE_ENABLED; never throws).
+  require('./inventoryIntelligence/events').onAnswered({ chatId, buyerId, state, lines: answered, at: now, phone: s.customer && s.customer.phone });
+  return answered;
+}
+
+// AN ORDER PUNCHED ANY OTHER WAY (founder, 7 Dec; live, Kalra Motors: 82202M74LA3 punched as order 5051 by the
+// agent's own add_to_order, then the 12- and 14-part enquiry PDFs still listed it as available and asked again
+// "Kya hum available pieces ka order punch kar dein?"). The parts of a confirmed order are no longer open in that
+// chat's enquiry, for that customer. -> the lines closed.
+function ordered(chatId, buyerId, partNos, now = Date.now()) {
+  if (!chatId) return [];
+  const want = new Set((partNos || []).map(norm).filter(Boolean));
+  if (!want.size) return [];
+  const done = [];
+  for (const [key, s] of slot.entries()) {
+    if (s.chatId !== chatId) continue;
+    if (buyerId && s.buyerId && Number(s.buyerId) !== Number(buyerId)) continue;
+    let hit = false;
+    for (const l of s.lines) {
+      if (l.state !== 'open' || l.status === 'notfound' || !want.has(norm(l.partNo))) continue;
+      Object.assign(l, { state: 'ordered', answeredAt: new Date(now).toISOString() });
+      done.push(l);
+      hit = true;
+    }
+    if (hit) slot.set(key, { ...s, askOpen: s.lines.some((l) => l.state === 'open' && (l.status === 'available' || l.status === 'partial')) && Boolean(s.askOpen) });
+  }
+  if (done.length) store.log('enquiry', `${chatId}: ${done.map((l) => '#' + l.n + ' ' + l.partNo).join(', ')} ordered — off the open list`);
+  return done;
 }
 
 // What a yes orders: each open line at the quantity asked, in serial order (not-found lines never).
@@ -308,4 +336,4 @@ function start(bot) {
   if (timer.unref) timer.unref();
 }
 
-module.exports = { on, record, touch, tick, start, sendNow, pdfData, pdfText, PDF_FROM, summaries, splitLine, sessionFor, openFor, close, orderItems, keyOf, slot, quietMs };
+module.exports = { on, record, touch, tick, start, sendNow, pdfData, pdfText, PDF_FROM, summaries, splitLine, sessionFor, openFor, close, ordered, orderItems, keyOf, slot, quietMs };

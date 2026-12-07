@@ -13689,6 +13689,34 @@ async function main() {
     }
   }
 
+  // [180d] Founder, 7 Dec, Anil Trading Impex review: a message deleted while it waits is not answered; "portal" never
+  // reaches a customer.
+  console.log('\n[180d] a deleted group message is not answered; a customer reads "system", not "portal"');
+  {
+    const wh = require('../src/integrations/whapi');
+    const was = { g: process.env.WHAPI_GROUP_ID, t: process.env.WHAPI_TOKEN };
+    process.env.WHAPI_GROUP_ID = '120363000000184000';
+    process.env.WHAPI_TOKEN = 'smoke';
+    const got = wh.messagesOf({ messages: [{ id: 'del1', from: '919000018401', from_name: 'Anil', chat_id: '120363000000184000@g.us', type: 'action', action: { type: 'delete', target: 'msgYeChahiye' } }] });
+    process.env.WHAPI_GROUP_ID = was.g === undefined ? '' : was.g;
+    process.env.WHAPI_TOKEN = was.t === undefined ? '' : was.t;
+    check("Whapi's delete comes through, with the message deleted", got.length === 1 && got[0].deleted === 'msgYeChahiye' && got[0].sender === '919000018401', JSON.stringify(got));
+    const drop = require('../src/wa/relayPoller')._dropFromBurst;
+    let done = 0;
+    const bursts = new Map([['g~a', { items: [{ w: { id: 'm1' }, done: () => done++ }, { w: { id: 'msgYeChahiye' }, done: () => done++ }], first: Date.now(), timer: null }]]);
+    const gone = drop(bursts, 'g~a', 'msgYeChahiye');
+    check('...it leaves the wait, the rest stays', gone && gone.w.id === 'msgYeChahiye' && bursts.get('g~a').items.length === 1 && bursts.get('g~a').items[0].w.id === 'm1');
+    const last = drop(bursts, 'g~a', 'm1');
+    check('...the last one out ends the wait', last && !bursts.has('g~a') && drop(bursts, 'g~a', 'nope') === null);
+    const tn = require('../src/core/teamNames');
+    const GRP = 'wag-120363000000184001@whapi';
+    const card = '🔁 *Similar part no. found* — not on the portal as written\n❌ *Portal pe nahi mila*\nDealer Portal abhi jawab nahi de raha';
+    const toCustomer = tn.forReader(card, GRP);
+    check('a customer group reads "system", never "portal"', !/portal/i.test(toCustomer) && /not on the system as written/.test(toCustomer) && /System pe nahi mila/.test(toCustomer), toCustomer);
+    const STAFF = (config.salesTeamNumbers || [])[0];
+    check('...our own people still read "portal"', !STAFF || tn.forReader(card, STAFF + '@cloud') === card);
+  }
+
   // [181] Founder, 3 Nov, Seema Pandey, ORD-1629: a cancel reaches an order waiting for approval.
   console.log('\n[180b] an advance order nobody agreed to; our cost is never told to a customer');
   {

@@ -126,6 +126,14 @@ function isOurs(to) {
   return known().numbers.has(ten) || (config.adminNumbers || []).some((p) => digitsOf(p) === ten) || require('./groupCustomer').isStaffNumber(ten);
 }
 
-const forReader = (text, to) => (isOurs(to) ? text : withoutCost(tidied(toDepartments(text)), to));
+// THE PORTAL IS OURS, NOT THE CUSTOMER'S (founder, 15 Oct: a customer never hears of the portal; 7 Dec, Anil Trading Impex
+// review: "portal" still reached customer groups — "Similar part no. found — not on the portal as written", "portal par
+// clutch set nahi mila"). Texts written for our team say "portal"; a customer reads "system".
+function withoutBackend(text) {
+  if (typeof text !== 'string') return text;
+  return text.replace(/\b(?:dealer\s*)?(portal)\b/gi, (all, word) => (word[0] === 'P' ? 'System' : 'system'));
+}
 
-module.exports = { forReader, toDepartments, namesOurPerson, tidied, isOurs, COST_TALK, _reset: () => { built = null; } };
+const forReader = (text, to) => (isOurs(to) ? text : withoutCost(withoutBackend(tidied(toDepartments(text))), to));
+
+module.exports = { forReader, toDepartments, namesOurPerson, tidied, isOurs, COST_TALK, withoutBackend, _reset: () => { built = null; } };

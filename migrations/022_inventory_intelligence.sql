@@ -76,15 +76,30 @@ CREATE TABLE IF NOT EXISTS inv_demand_links (
 );
 CREATE INDEX IF NOT EXISTS inv_demand_links_so_idx ON inv_demand_links (so_id);
 
--- M7: weekly demand per part. Derived and rebuilt from events, never edited.
+-- M7: weekly demand per part. Derived and rebuilt from events, never edited
+-- (core/inventoryIntelligence/history.js; rules in docs/inventory-intelligence).
+--   so_qty          confirmed SO qty minus what was cancelled, in the confirm week
+--   cancelled       SO qty cancelled (by confirm week)
+--   fulfilled       NULL until a per-line fulfilment source exists
+--   qualified_lost  short enquiries with no SO from the same customer for the
+--                   part within the window, capped at the shortfall
+--   lost_pending    short enquiries still inside the window (may yet convert)
+--   unconverted     enquiries that had stock and were not ordered — pipeline, NOT demand
+--   demand          so_qty + qualified_lost: the forecasting series
 CREATE TABLE IF NOT EXISTS inv_demand_buckets (
   part_key        TEXT        NOT NULL,
   week            DATE        NOT NULL,          -- Monday, Asia/Kolkata
-  consumption     NUMERIC(12,2) NOT NULL DEFAULT 0,
-  open_so         NUMERIC(12,2) NOT NULL DEFAULT 0,
-  qualified_lost  NUMERIC(12,2) NOT NULL DEFAULT 0,
-  unconverted     NUMERIC(12,2) NOT NULL DEFAULT 0,
+  enquired        NUMERIC(12,2) NOT NULL DEFAULT 0,
+  so_qty          NUMERIC(12,2) NOT NULL DEFAULT 0,
   cancelled       NUMERIC(12,2) NOT NULL DEFAULT 0,
+  fulfilled       NUMERIC(12,2),
+  qualified_lost  NUMERIC(12,2) NOT NULL DEFAULT 0,
+  lost_pending    NUMERIC(12,2) NOT NULL DEFAULT 0,
+  unconverted     NUMERIC(12,2) NOT NULL DEFAULT 0,
+  demand          NUMERIC(12,2) NOT NULL DEFAULT 0,
+  enquiries_n     INT         NOT NULL DEFAULT 0,
+  orders_n        INT         NOT NULL DEFAULT 0,
+  customers_n     INT         NOT NULL DEFAULT 0,
   built_run_id    BIGINT,
   PRIMARY KEY (part_key, week)
 );

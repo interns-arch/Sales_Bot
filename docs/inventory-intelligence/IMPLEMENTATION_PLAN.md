@@ -190,7 +190,7 @@ All tables are prefixed `inv_`. Key points (full DDL in `DATABASE_SCHEMA.md` whe
 | `inv_part_aliases` | alias → part_key (from `bot_part_aliases` + learned) | unique alias |
 | `inv_demand_events` | immutable events: `event_type` (enquiry, enquiry_answered, so_confirmed, so_cancelled, so_fulfilled, stockout), source, source_id, part_key, customer_ref, qty, warehouse, occurred_at, recorded_at | **unique `idem_key`**; index (part_key, occurred_at) |
 | `inv_demand_links` | enquiry event ↔ SO event, `linked_qty`, `method` (session / order-id / evidence-score), `score`, `status` (auto / review / confirmed / rejected) | unique (enquiry_id, so_id) |
-| `inv_demand_buckets` | per part per week: consumption, open SO, qualified lost, unconverted, cancelled | PK (part_key, week) — rebuilt, not appended |
+| `inv_demand_buckets` | per part per week: enquired, net SO qty, cancelled, fulfilled (NULL: no source), qualified lost, lost pending, unconverted, demand | PK (part_key, week) — rebuilt, not appended |
 | `inv_stock_snapshots` | per part per warehouse per day: on_hand, source, captured_at | PK (part_key, warehouse, day) |
 | `inv_purchase_lines` | PO no., supplier, part, qty, po_date, eta, source, received_at/qty (nullable) | unique (source, po_no, part_key) |
 | `inv_policies` | versioned policy rows (service level by class, review period, MOQ/pack/cost per part or brand) | PK (scope, key, version) |
@@ -225,7 +225,7 @@ The existing `/api/part-trend` stays unchanged until the new tab replaces its vi
 
 ## 7. Algorithm design (summary; formulas in `INVENTORY_FORMULAS.md`)
 
-- **Demand basis** = fulfilled + open SO + qualified lost demand, by week. Unconverted enquiries are a separate pipeline figure, never added to history.
+- **Demand basis** = net confirmed SO qty + qualified lost demand, by week (fulfilment per line has no source; see `INVENTORY_FORMULAS.md` M7). Unconverted enquiries are a separate pipeline figure, never added to history.
   - *Qualified lost demand*: an enquiry with outcome `na`/`partial` that was **not** followed by an SO for the same customer and part within N days (policy, default 14), capped at the shortfall.
 - **Matching (M3)**, in order of evidence: (1) enquiry session closed `ordered` → the order that the same chat confirmed next (exact); (2) same customer + part, SO within window, qty ≤ enquiry qty (scored); (3) otherwise unmatched. Scores below a threshold go to review; same part number alone never links.
 - **XYZ** on weekly demand: share of zero weeks and CV² (Syntetos–Boylan cut-offs 1.32 / 0.49, configurable). **ABC** on 12-month consumption value at MRP, until a cost basis is approved (cost is confidential).

@@ -55,6 +55,20 @@ const check = (name, ok, got) => { console.log((ok ? '  PASS ' : '  FAIL ') + na
   check('the PDF is made', buf.length > 1500 && buf.slice(0, 4).toString() === '%PDF', buf.length);
   check('the caption names the month and the top part', /Monthly part trend — Dec 26/.test(mt.caption(r)) && /AAA111/.test(mt.caption(r)), mt.caption(r));
 
+  // A period: November to December (founder, 7 Dec).
+  const sp = await mt.build(now, { portal, from: '2026-11' });
+  const sa = sp.parts.find((p) => p.part === 'AAA111');
+  check('period: months Nov and Dec', JSON.stringify(sp.months) === '["2026-11","2026-12"]' && sp.span, sp.months);
+  check('period: enquiries and orders over both months (4 enq, 3 orders)', sp.enquiries === 4 && sp.orders === 3, { e: sp.enquiries, o: sp.orders });
+  check('period: min stock over Nov and Dec ((4+12)/2 -> 8)', sa && sa.minStock === 8, sa && sa.minStock);
+  const spb = await mt.pdf(sp);
+  check('period: the PDF is made', spb.slice(0, 4).toString() === '%PDF');
+  check('period: caption says Nov to Dec', /Part trend — Nov 26 to Dec 26/.test(mt.caption(sp)), mt.caption(sp));
+  // A month not over: counted at its pace so far (7 days of December as a whole month).
+  const mid = await mt.build(new Date('2026-12-07T06:00:00Z'), { portal, from: '2026-11' });
+  const ma = mid.parts.find((p) => p.part === 'AAA111');
+  check('mid-month: December projected for trend and min stock (Dec 12 pcs in 7 days -> ~53/month, Up)', ma && mid.partMonth && ma.trend === 'Up' && ma.minStock > 20, ma);
+
   // Scheduling: on the dashboard's report list, due only on the last day.
   check('listed with the other reports', rr.all().monthlyTrend && /Last day/.test(rr.all().monthlyTrend.days));
   const due = (d) => rr.due(d).map((x) => x.key);

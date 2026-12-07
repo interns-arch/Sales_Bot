@@ -72,9 +72,37 @@ async function portalOrders(months, portal = require('../integrations/dealerPort
 }
 
 // -> { months, ym, parts: [...], enquiries, orders, ordersError }
-async function build(now = new Date(), { portal } = {}) {
-  const months = monthsTo(now);
-  const ym = months[2];
+// The months from `from` ('YYYY-MM') to this one.
+function monthsFrom(from, now) {
+  const end = ymOf(now.getTime());
+  const out = [];
+  let [y, m] = String(from).split('-').map(Number);
+  while (out.length < 24) {
+    const ym = `${y}-${String(m).padStart(2, '0')}`;
+    out.push(ym);
+    if (ym >= end) break;
+    m++;
+    if (m > 12) {
+      m = 1;
+      y++;
+    }
+  }
+  return out;
+}
+// A month not over yet, as a whole month: how many times its days so far go into it (India time).
+function fullMonthFactor(now) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: config.tz || 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now).map((x) => [x.type, x.value]));
+  const days = new Date(Date.UTC(Number(p.year), Number(p.month), 0)).getUTCDate();
+  return days / Math.max(1, Number(p.day));
+}
+
+// `from` ('YYYY-MM'): A PERIOD instead of the month (founder, 7 Dec: "i want november to dec report") — every month from
+// it to this one, each with its enquired and ordered pieces; customers, out of stock and orders over the whole period.
+async function build(now = new Date(), { portal, from = null } = {}) {
+  const months = from ? monthsFrom(from, now) : monthsTo(now);
+  const ym = months[months.length - 1];
+  const span = Boolean(from);
+  const inStats = (m) => (span ? months.includes(m) : m === ym);
   const by = new Map();
   const row = (k, partNo, name) => {
     let e = by.get(k);
@@ -94,7 +122,7 @@ async function build(now = new Date(), { portal } = {}) {
     if (!k) continue;
     const e = row(k, r.partNo || r.item, r.partName);
     e.asked[m] += Number(r.qty) || 1;
-    if (m === ym) {
+    if (inStats(m)) {
       enquiries++;
       if (r.customer || r.chatId) e.who.add(r.customer || r.chatId);
       if (r.outcome === 'na' || r.outcome === 'partial') e.notInStock++;
@@ -104,39 +132,45 @@ async function build(now = new Date(), { portal } = {}) {
   const po = await portalOrders(months, portal);
   let orders = 0;
   for (const o of po.orders) {
-    if (o.ym === ym) orders++;
+    if (inStats(o.ym)) orders++;
     const seen = new Set();
     for (const l of o.lines) {
       const k = keyOf(l.partNo);
       const e = row(k, l.partNo, l.name);
       e.ordered[o.ym] += l.qty;
-      if (o.ym === ym && !seen.has(k)) {
+      if (inStats(o.ym) && !seen.has(k)) {
         e.orders++;
         if (o.customer) e.who.add('o:' + o.customer.toLowerCase());
         seen.add(k);
       }
     }
   }
-  // Trend and the suggested minimum stock.
+  // Trend and the suggested minimum stock. A month not over yet counts as a whole month at the pace so far (7 Dec: one
+  // week of December read "Down" against all of November).
+  const partMonth = !isMonthEnd(now);
+  const factor = partMonth ? fullMonthFactor(now) : 1;
+  const last = months.length - 1;
   const parts = [...by.values()].map((e) => {
-    const demand = months.map((m) => Math.max(e.asked[m], e.ordered[m]));
-    const had = demand.filter((d, i) => d > 0 || i === 2);
+    const demand = months.map((m, i) => Math.max(e.asked[m], e.ordered[m]) * (i === last ? factor : 1));
+    const had = demand.filter((d, i) => d > 0 || i === last);
     const avg = had.reduce((s, d) => s + d, 0) / (had.length || 1);
-    const before = demand.slice(0, 2).filter((d) => d > 0);
+    const before = demand.slice(0, last).filter((d) => d > 0);
     const prev = before.length ? before.reduce((s, d) => s + d, 0) / before.length : 0;
-    const cur = demand[2];
+    const cur = demand[last];
     const trend = !prev ? (cur ? 'New' : '—') : cur >= prev * 1.25 ? 'Up' : cur <= prev * 0.75 ? 'Down' : 'Steady';
-    return { ...e, customers: e.who.size, demand: cur, minStock: Math.ceil(avg), trend };
+    return { ...e, customers: e.who.size, demand: Math.max(e.asked[ym], e.ordered[ym]), minStock: Math.ceil(avg), trend };
   });
   // MOST CUSTOMERS FIRST (7 Dec, the first real run: one wholesaler's 31,200 pcs of PVC cable topped the list): a part
   // many customers want is what needs a minimum stock; one bulk order is not.
   parts.sort((a, b) => b.customers - a.customers || b.demand - a.demand || b.minStock - a.minStock);
-  return { months, ym, partMonth: !isMonthEnd(now), upTo: now.getTime(), parts: parts.filter((p) => p.minStock > 0), enquiries, orders, ordersError: po.error || null };
+  return { months, ym, span, partMonth, upTo: now.getTime(), parts: parts.filter((p) => p.minStock > 0), enquiries, orders, ordersError: po.error || null };
 }
 
 async function pdf(r) {
   const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 30, info: { Title: `Part trend — ${label(r.ym)}` } });
   const [m0, m1, m2] = r.months;
+  const upTo = new Intl.DateTimeFormat('en-IN', { timeZone: config.tz || 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(r.upTo));
+  if (r.span) return spanPdf(doc, r, upTo);
   heading(
     doc,
     `MONTHLY PART TREND — ${label(m2).toUpperCase()}${r.partMonth ? ' (SO FAR, TO ' + new Intl.DateTimeFormat('en-IN', { timeZone: config.tz || 'Asia/Kolkata', day: '2-digit', month: '2-digit' }).format(new Date(r.upTo)) + ')' : ''}`,
@@ -146,7 +180,7 @@ async function pdf(r) {
     .font('Helvetica-Oblique')
     .fontSize(8)
     .fillColor('#555')
-    .text((r.partMonth ? 'This month is not over: its figures are so far, so the trend reads Down against full months. ' : '') + 'Customers = customers who asked for it or ordered it this month (the list is sorted by this). Enquired = pieces asked for (bot). Ordered = pieces punched on the Dealer Portal (bot + portal). Not in stock = times it was asked for and we did not have it. Min stock = average monthly demand (the larger of enquired and ordered) over the months shown, rounded up — a starting figure for purchase.')
+    .text((r.partMonth ? 'This month is not over: its figures are so far; for the trend and min stock it counts as a whole month at the pace so far. ' : '') + 'Customers = customers who asked for it or ordered it this month (the list is sorted by this). Enquired = pieces asked for (bot). Ordered = pieces punched on the Dealer Portal (bot + portal). Not in stock = times it was asked for and we did not have it. Min stock = average monthly demand (the larger of enquired and ordered) over the months shown, rounded up — a starting figure for purchase.')
     .fillColor('#000')
     .font('Helvetica')
     .moveDown(0.4);
@@ -174,13 +208,43 @@ async function pdf(r) {
   return toBuffer(doc);
 }
 
+// A period (build's `from`): each month's enquired and ordered pieces side by side.
+const NOTE =
+  'Enq = pieces asked for (bot). Ord = pieces punched on the Dealer Portal (bot + portal; cancelled orders and branch transfers left out). Customers = who asked for it or ordered it in the period (the list is sorted by this). Not in stock = times it was asked for and we did not have it. Min stock = average monthly demand (the larger of Enq and Ord), rounded up — a starting figure for purchase; big bulk orders push it up.';
+function spanPdf(doc, r, upTo) {
+  const first = r.months[0];
+  heading(doc, `PART TREND — ${label(first).toUpperCase()} TO ${label(r.ym).toUpperCase()}`, `01/${first.slice(5)}/${first.slice(0, 4)} to ${upTo} · ${r.parts.length} part(s) · ${r.enquiries} enquiry(ies) · ${r.orders} order(s) punched${r.ordersError ? ' · Dealer Portal orders could not be read: ' + r.ordersError : ''}`);
+  doc
+    .font('Helvetica-Oblique')
+    .fontSize(8)
+    .fillColor('#555')
+    .text((r.partMonth ? `${label(r.ym)} is not over (to ${upTo}): its columns are so far; for the trend and min stock it counts as a whole month at the pace so far. ` : '') + NOTE)
+    .fillColor('#000')
+    .font('Helvetica')
+    .moveDown(0.4);
+  const w = r.months.length > 3 ? 36 : 44;
+  const cols = [{ label: '#', width: 24, align: 'right' }, { label: 'Part', width: 95 }, { label: 'Name', width: Math.max(120, 782 - 24 - 95 - r.months.length * 2 * w - 45 - 45 - 38 - 40 - 45) }];
+  for (const m of r.months) cols.push({ label: `Enq ${label(m)}`, width: w, align: 'right' }, { label: `Ord ${label(m)}`, width: w, align: 'right' });
+  cols.push({ label: 'Customers', width: 45, align: 'right' }, { label: 'Not in stock', width: 45, align: 'right' }, { label: 'Orders', width: 38, align: 'right' }, { label: 'Trend', width: 40 }, { label: 'Min stock', width: 45, align: 'right' });
+  if (!r.parts.length) doc.fontSize(9).text('No enquiries or orders in this period.');
+  else
+    table(
+      doc,
+      cols,
+      r.parts.slice(0, Number(process.env.MONTHLY_TREND_ROWS || 400)).map((e, i) => [i + 1, clean(e.part, 24), partName(e.name), ...r.months.flatMap((m) => [e.asked[m], e.ordered[m]]), e.customers, e.notInStock, e.orders, e.trend, e.minStock]),
+      { fontSize: 7.5 },
+    );
+  return toBuffer(doc);
+}
+
 function caption(r) {
   const top = r.parts
     .slice(0, 5)
     .map((e, i) => `${i + 1}. ${e.part}${e.name ? ' — ' + partName(e.name).slice(0, 35) : ''}: ${e.customers} customers, min stock ${e.minStock} (${e.trend})`)
     .join('\n');
   const short = r.parts.filter((e) => e.notInStock > 0).length;
-  return `📈 *Monthly part trend — ${label(r.ym)}${r.partMonth ? ' (so far)' : ''}*\n${r.parts.length} part(s), ${r.enquiries} enquiry(ies), ${r.orders} order(s) punched; ${short} part(s) were out of stock when asked${top ? '\n\n' + top : ''}`;
+  const title = r.span ? `Part trend — ${label(r.months[0])} to ${label(r.ym)}` : `Monthly part trend — ${label(r.ym)}`;
+  return `📈 *${title}${r.partMonth ? ' (so far)' : ''}*\n${r.parts.length} part(s), ${r.enquiries} enquiry(ies), ${r.orders} order(s) punched; ${short} part(s) were out of stock when asked${top ? '\n\n' + top : ''}`;
 }
 
 async function send(bot, now = new Date()) {
@@ -192,4 +256,4 @@ async function send(bot, now = new Date()) {
   return { parts: r.parts.length, sent };
 }
 
-module.exports = { build, pdf, caption, send, isMonthEnd, monthsTo, _portalOrders: portalOrders };
+module.exports = { build, pdf, caption, send, isMonthEnd, monthsTo, monthsFrom, _portalOrders: portalOrders };

@@ -44,7 +44,7 @@ const check = (name, ok, got) => { console.log((ok ? '  PASS ' : '  FAIL ') + na
   const a = r.parts.find((p) => p.part === 'AAA111');
   const c = r.parts.find((p) => p.part === 'CCC333');
   check('enquired per month (Sep left out)', a && a.asked['2026-10'] === 4 && a.asked['2026-11'] === 4 && a.asked['2026-12'] === 12, a && a.asked);
-  check('customers and not-in-stock this month', a && a.customers === 2 && a.notInStock === 2, a);
+  check('customers (asked or ordered) and not-in-stock this month', a && a.customers === 3 && a.notInStock === 2, a);
   check('ordered: cancelled and transfers out, a split order counted from its part', a && a.ordered['2026-12'] === 8 && a.orders === 2, a && a.ordered);
   check('trend up (12 against 4)', a && a.trend === 'Up', a && a.trend);
   check('min stock = average demand rounded up: (4+4+12)/3 -> 7', a && a.minStock === 7, a && a.minStock);

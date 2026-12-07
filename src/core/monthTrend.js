@@ -112,6 +112,7 @@ async function build(now = new Date(), { portal } = {}) {
       e.ordered[o.ym] += l.qty;
       if (o.ym === ym && !seen.has(k)) {
         e.orders++;
+        if (o.customer) e.who.add('o:' + o.customer.toLowerCase());
         seen.add(k);
       }
     }
@@ -127,8 +128,10 @@ async function build(now = new Date(), { portal } = {}) {
     const trend = !prev ? (cur ? 'New' : '—') : cur >= prev * 1.25 ? 'Up' : cur <= prev * 0.75 ? 'Down' : 'Steady';
     return { ...e, customers: e.who.size, demand: cur, minStock: Math.ceil(avg), trend };
   });
-  parts.sort((a, b) => b.demand - a.demand || b.minStock - a.minStock || b.customers - a.customers);
-  return { months, ym, parts: parts.filter((p) => p.minStock > 0), enquiries, orders, ordersError: po.error || null };
+  // MOST CUSTOMERS FIRST (7 Dec, the first real run: one wholesaler's 31,200 pcs of PVC cable topped the list): a part
+  // many customers want is what needs a minimum stock; one bulk order is not.
+  parts.sort((a, b) => b.customers - a.customers || b.demand - a.demand || b.minStock - a.minStock);
+  return { months, ym, partMonth: !isMonthEnd(now), upTo: now.getTime(), parts: parts.filter((p) => p.minStock > 0), enquiries, orders, ordersError: po.error || null };
 }
 
 async function pdf(r) {
@@ -136,14 +139,14 @@ async function pdf(r) {
   const [m0, m1, m2] = r.months;
   heading(
     doc,
-    `MONTHLY PART TREND — ${label(m2).toUpperCase()}`,
+    `MONTHLY PART TREND — ${label(m2).toUpperCase()}${r.partMonth ? ' (SO FAR, TO ' + new Intl.DateTimeFormat('en-IN', { timeZone: config.tz || 'Asia/Kolkata', day: '2-digit', month: '2-digit' }).format(new Date(r.upTo)) + ')' : ''}`,
     `${r.parts.length} part(s) · ${r.enquiries} enquiry(ies) · ${r.orders} order(s) punched this month${r.ordersError ? ' · Dealer Portal orders could not be read: ' + r.ordersError : ''}`,
   );
   doc
     .font('Helvetica-Oblique')
     .fontSize(8)
     .fillColor('#555')
-    .text('Enquired = pieces asked for (bot). Ordered = pieces punched on the Dealer Portal (bot + portal). Not in stock = times it was asked for and we did not have it. Min stock = average monthly demand (the larger of enquired and ordered) over the months shown, rounded up — a starting figure for purchase.')
+    .text((r.partMonth ? 'This month is not over: its figures are so far, so the trend reads Down against full months. ' : '') + 'Customers = customers who asked for it or ordered it this month (the list is sorted by this). Enquired = pieces asked for (bot). Ordered = pieces punched on the Dealer Portal (bot + portal). Not in stock = times it was asked for and we did not have it. Min stock = average monthly demand (the larger of enquired and ordered) over the months shown, rounded up — a starting figure for purchase.')
     .fillColor('#000')
     .font('Helvetica')
     .moveDown(0.4);
@@ -174,10 +177,10 @@ async function pdf(r) {
 function caption(r) {
   const top = r.parts
     .slice(0, 5)
-    .map((e, i) => `${i + 1}. ${e.part}${e.name ? ' — ' + partName(e.name).slice(0, 35) : ''}: min stock ${e.minStock} (${e.trend})`)
+    .map((e, i) => `${i + 1}. ${e.part}${e.name ? ' — ' + partName(e.name).slice(0, 35) : ''}: ${e.customers} customers, min stock ${e.minStock} (${e.trend})`)
     .join('\n');
   const short = r.parts.filter((e) => e.notInStock > 0).length;
-  return `📈 *Monthly part trend — ${label(r.ym)}*\n${r.parts.length} part(s), ${r.enquiries} enquiry(ies), ${r.orders} order(s) punched; ${short} part(s) were out of stock when asked${top ? '\n\n' + top : ''}`;
+  return `📈 *Monthly part trend — ${label(r.ym)}${r.partMonth ? ' (so far)' : ''}*\n${r.parts.length} part(s), ${r.enquiries} enquiry(ies), ${r.orders} order(s) punched; ${short} part(s) were out of stock when asked${top ? '\n\n' + top : ''}`;
 }
 
 async function send(bot, now = new Date()) {

@@ -57,7 +57,7 @@ require('../src/agent/tools/parts').findParts = {
     JSON.stringify({ items: items.map((i) => (NEAR[i.description] ? { asked: i.description, qty: i.qty, result: 'options', parts: NEAR[i.description].map((p) => ({ partNo: p, name: NAMES[p] })) } : { asked: i.description, qty: i.qty, result: 'nothing', parts: [] })) })
   ),
 };
-require('../src/core/availability').resolve = async (ls) => ls.map((l) => ({ item: l.item, partNo: l.item, available: l.item === '22400M76A11' ? 0 : 6, mrp: 369, source: 'portal' }));
+require('../src/core/availability').resolve = async (ls) => ls.map((l) => ({ item: l.item, partNo: l.item, available: l.item === '22400M76A11' || /^72321/.test(l.item) ? 0 : 6, mrp: 369, source: 'portal' }));
 const escalation = require('../src/core/escalation');
 escalation.create = async () => 901;
 escalation.openStaffGroup = () => {};
@@ -79,10 +79,14 @@ const bot = { key: 'customer', transport: { sendToChat: async (c, t) => (sent.pu
   sent.forEach((m) => console.log(String(m).split('\n').map((l) => '      | ' + l).join('\n')));
   check('the search sends no card of its own', quietCalls.length > 0 && quietCalls.every(Boolean), quietCalls);
   const q = sent.filter((m) => /confirm kar dijiye/.test(m));
-  check('ONE question for the three numbers', q.length === 1 && sent.filter((m) => /ke liye ye mile/.test(m)).length === 0, sent);
+  check('ONE question for the two numbers with a close part in stock', q.length === 1 && /Ye 2 parts/.test(q[0] || '') && sent.filter((m) => /ke liye ye mile/.test(m)).length === 0, sent);
   const m = q[0] || '';
   check('"Aapne *22400M76KC1* likha tha. Ye number nahi mila; sabse milta-julta:"', /Aapne \*22400M76KC1\* likha tha\. Ye number nahi mila; sabse milta-julta:/.test(m), m);
-  check('...with stock and MRP for each', /22400M76M01 — Clutch Plate \| Celerio · MRP ₹369 · ✅ 6 available/.test(m) && /22400M76A11 · MRP ₹369 · ❌ stock nahi/.test(m), m);
+  check('...with stock and MRP for each', /22400M76M01 — Clutch Plate \| Celerio · MRP ₹369 · ✅ 6 available/.test(m) && !/22400M76A11/.test(m) && !/stock nahi/.test(m), m);
+  // ONLY PARTS IN STOCK ARE OFFERED (founder, 7 Dec): 72321M81P00's close parts are all out of stock — not asked, Not Available.
+  check('72321M81P00: nothing close in stock — not in the question', !/72321/.test(m), m);
+  const na = sent.find((x) => /^❌ \*Not Available:\*/.test(x)) || '';
+  check('...said as Not Available beside the question', /• \*72321M81P00\* – Not Available/.test(na), sent);
   check('54420M76M00: the brake cables only, no bonnet hinge', /54401M76M00/.test(m) && /54402M76M00/.test(m) && !/57420M76M00|Bonnet/.test(m), m);
 
   console.log(`\n${pass} passed, ${fail} failed`);

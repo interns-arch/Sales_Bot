@@ -182,8 +182,10 @@ async function nextSet(customer, { odooPartnerId = null, now = Date.now(), chatI
       looked++;
       const s = await stockAt(p.partNo, customer.branchId);
       if (!s || s.qty <= 0) continue;
-      // What they usually take on one bill, never more than we have.
-      const usual = Math.max(1, Math.min(s.qty, Math.round((Number(p.qty) || 1) / Math.max(1, Number(p.bills) || 1))));
+      // WHAT THEY USUALLY TAKE ON ONE BILL, IN FULL (founder, 7 Dec: "2 pcs bhej dun? don't reduce number" -> their usual
+      // quantity, never lowered to the stock). Pieces per bill, rounded up. Short stock: the cart takes what is there and
+      // the rest is offered as an advance order, as for every order.
+      const usual = Math.max(1, Math.ceil((Number(p.qty) || 1) / Math.max(1, Number(p.bills) || 1)));
       lines.push({ partNo: p.partNo, name: shortName(s.name || p.name, p.partNo), qty: s.qty, usual });
     }
   };

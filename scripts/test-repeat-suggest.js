@@ -21,6 +21,7 @@ const ago = (days) => new Date(noon - days * DAY).toISOString().slice(0, 10);
 // History: Kalra Motors bought 10 parts (P01 most often); the file writes the name differently from the portal.
 const parts = {};
 for (let i = 1; i <= 10; i++) parts['P' + String(i).padStart(2, '0')] = { name: 'PART ' + i + ' | SWIFT | #P' + i, bills: 30 - i, qty: (30 - i) * 2, last: ago(40) };
+parts.P04.qty = 260; // usually 10 a bill, only 4 in stock
 parts.P02.last = ago(10); // bought 10 days ago: not pitched (2 weeks)
 fs.writeFileSync(path.join(D, 'purchase-history.json'), JSON.stringify({ upTo: '2026-12-07', customers: { 'M/S. KALRA MOTORS': { name: 'M/S. KALRA MOTORS', parts }, 'Twin A': { name: 'Twin & Co', parts: { X1: { bills: 1, qty: 1, last: '2026-01-01' } } }, 'Twin B': { name: 'TWIN AND CO.', parts: { X2: { bills: 1, qty: 1, last: '2026-01-01' } } } } }));
 fs.writeFileSync(path.join(D, 'purchase-history-odoo.json'), JSON.stringify({ upTo: '2026-12-07', partners: { 501: { name: 'Kalra Motors', parts: { P15: { name: 'Odoo Part', bills: 40, qty: 120, last: ago(30) } } } } }));
@@ -44,7 +45,7 @@ portal.account = async (id) => (Number(id) === 102 ? { name: 'Kalra Motors', odo
   const kalra = { buyerId: 102, branchId: 23, name: 'Kalra Motors' };
   const s1 = await rs.nextSet(kalra, { odooPartnerId: 501, now: noon });
   check('two parts at once, the most bought, in stock at their branch', s1.lines.map((l) => l.partNo).join() === 'P15,P01', s1.lines);
-  check('the usual quantity: pieces per bill, never more than the stock', s1.lines[0].usual === 3 && s1.lines[1].usual === 2, s1.lines);
+  check('the usual quantity: pieces per bill, rounded up', s1.lines[0].usual === 3 && s1.lines[1].usual === 2, s1.lines);
 
   const one = rs.messageFor(kalra, [{ partNo: 'P04', name: 'Door Latch', qty: 4, usual: 2 }]);
   check('one part, the founder\'s words: aksar lete hain, bhej dun; 10 or fewer: the count', /aap \*Door Latch\* \(P04\) aksar humse lete hain — abhi stock mein sirf 4 pcs hain\.\nKya main aapke liye \*2 pcs\* bhej dun\? \(haan \/ nahi\)/.test(one), one);
@@ -89,7 +90,7 @@ portal.account = async (id) => (Number(id) === 102 ? { name: 'Kalra Motors', odo
   await rs.tick(bot, noon + DAY);
   check('not again before 3 days', sent.length === 1, sent.length);
   await rs.tick(bot, noon + 3 * DAY + 1000);
-  check('after 3 days: different parts (P02 bought 10 days ago is skipped, P03 out of stock)', sent.length === 2 && /\(P04\)/.test(sent[1].t) && /\(P05\)/.test(sent[1].t) && !/P15|P01\)|P02|P03/.test(sent[1].t), sent[1] && sent[1].t);
+  check('after 3 days: different parts (P02 bought 10 days ago is skipped, P03 out of stock); P04 at their full 10 though only 4 in stock', sent.length === 2 && /\(P04\)/.test(sent[1].t) && /P04 × 10/.test(sent[1].t) && /\(P05\)/.test(sent[1].t) && !/P15|P01\)|P02|P03/.test(sent[1].t), sent[1] && sent[1].t);
   // A no: those parts rest 30 days.
   r = JSON.parse(await tool.invoke({ action: 'decline' }, cfg));
   check('nahi: pitch closed, nothing added', r.declined && !rs.offerFor('wag-111@whapi'));

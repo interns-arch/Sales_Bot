@@ -151,6 +151,26 @@ async function share(bot, doc) {
     inFlight.delete(doc.key);
   }
 }
+// A SEND OF THE SAME DOCUMENT MADE OUTSIDE share() (the SO in the chat it was punched from, core/soReview) takes the
+// same turn (founder, 7 Dec, Kalra Motors: Order 5051's SO posted by the portal's status push, then again 5 s later by
+// the punch's own send — the 5 Dec lock covered only share()). Waits for anything in flight, then runs fn.
+async function exclusive(key, fn) {
+  while (inFlight.has(key)) await inFlight.get(key).catch(() => null);
+  const p = Promise.resolve().then(fn);
+  inFlight.set(key, p);
+  try {
+    return await p;
+  } finally {
+    if (inFlight.get(key) === p) inFlight.delete(key);
+  }
+}
+// Has this chat already got the document? (a group by its id, a person by ten digits)
+function hasIt(key, chatId) {
+  const was = sent.get(key);
+  if (!was || !Array.isArray(was.to)) return false;
+  const k = String(chatId || '').includes('@whapi') ? String(chatId) : ten(String(chatId || '').split('@')[0]);
+  return was.to.includes(k);
+}
 async function shareOnce(bot, doc) {
   const was = sent.get(doc.key);
   if (was) return [];
@@ -225,4 +245,4 @@ async function deliverHeld(bot, chatId, from) {
   return n;
 }
 
-module.exports = { share, deliverHeld, ourOwn, accountPhone, _sent: sent, _held: held, _nowhere: nowhere, _told: told };
+module.exports = { share, exclusive, hasIt, deliverHeld, ourOwn, accountPhone, _sent: sent, _held: held, _nowhere: nowhere, _told: told };

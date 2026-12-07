@@ -106,7 +106,16 @@ async function sendPdfs(bot, chatId, s, t, stage) {
     // 29 Oct: the PDF went out with no portal order id). Odoo's PDF itself
     // does not carry it, so its name and caption do.
     const title = (stage === 'confirmed' ? 'SO ' : 'Draft SO ') + pdf.name + ' - Order ' + id + (who ? ' - ' + who : '');
-    await tr.sendDocument(chatId, pdf.buffer, title + '.pdf', 'application/pdf', title);
+    // The confirmed SO once per chat: the portal's status push may have posted it here already (core/customerDocs).
+    const docs = require('./customerDocs');
+    const posted = stage !== 'confirmed'
+      ? (await tr.sendDocument(chatId, pdf.buffer, title + '.pdf', 'application/pdf', title), true)
+      : await docs.exclusive('so:' + id, async () => {
+          if (docs.hasIt('so:' + id, chatId)) return false;
+          await tr.sendDocument(chatId, pdf.buffer, title + '.pdf', 'application/pdf', title);
+          return true;
+        });
+    if (!posted) store.log('so', 'SO ' + id + ': already in ' + chatId + ' — not sent again');
     sent++;
     // THE CONFIRMED SO, ALSO TO THE CUSTOMER'S GROUP — else to them and their
     // agent (founder, 30 Oct; core/customerDocs). Once per order.

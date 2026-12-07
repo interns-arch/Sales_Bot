@@ -166,7 +166,10 @@ async function run({ query, asOf = Date.now(), weeks = 52, partKeys = null } = {
 
     const positions = await require('./position').load({ query, asOf, partKeys });
     const keys = partKeys ? [...new Set(partKeys)] : [...new Set([...forecasts.keys(), ...positions.keys()])].sort();
-    if (partKeys) for (const k of keys) if (!positions.has(k)) positions.set(k, require('./position').build({ partKey: k, asOf, file: null, incoming: [] }));
+    // A forecast part with no stock row and nothing coming is NOT unknown: absent from a complete
+    // file means 0 on hand (M10). Found in the M21 preview: out-of-stock parts showed 'not enough data'.
+    const missing = keys.filter((k) => !positions.has(k));
+    if (missing.length) for (const [k, v] of await require('./position').load({ query, asOf, partKeys: missing })) positions.set(k, v);
 
     const toWeek = addWeeks(weekOf(asOf), -1);
     const fromWeek = addWeeks(toWeek, -(weeks - 1));

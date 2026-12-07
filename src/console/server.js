@@ -455,6 +455,9 @@ function mountDashboard(app, bots = {}) {
     res.type(xl ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'application/pdf').send(pdf.buffer);
   });
 
+  // ---- REPLENISHMENT (Inventory Intelligence M21): advisory stock plan, staff only, behind INVENTORY_DASHBOARD_ENABLED.
+  require('./inventoryRoutes').mount(app, { guard, requireSuper, isSuper });
+
   // ---- CUSTOMER GROUPS (founder, 19 Nov): who joins a new customer's group, and people added to or removed from
   // any group the group number is in (core/groupMembers). Adding and removing: Super Admin only (founder, 3 Dec).
   const gm = () => require('../core/groupMembers');

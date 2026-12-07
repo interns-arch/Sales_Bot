@@ -4,7 +4,7 @@ Read this first when resuming. Plan: `IMPLEMENTATION_PLAN.md`.
 
 ## Next exact task
 
-**M21 — API + dashboard**: read-only `/api/inventory/*` (latest recommendations sorted, one part's working, health summary, supplier scorecard, last daily run) behind INVENTORY_DASHBOARD_ENABLED and the console's existing staff login; a Replenishment view on the console; accept / reject / change qty writes `inv_decisions` (who, when, why). Never shown to customers; supplier names and costs stay staff-only. Before anything runs live: founder's OK to apply 022 by hand, then the switch.
+**M22 — PDFs**: (a) a one-page staff guide to the Replenishment page (what each advice and number means, how to decide); (b) the daily plan as a PDF report (urgent orders first, then orders grouped by supplier, then reduce) with the same numbers as the page — built from inv_recommendations, staff only, never to customers, not sent anywhere automatically. Before anything runs live: founder's OK to apply 022 by hand, then the switches.
 Before anything runs live: founder's OK to apply 022 by hand; daily jobs need M20; service levels are Plan §9 q5.
 
 ## Status
@@ -32,7 +32,7 @@ Before anything runs live: founder's OK to apply 022 by hand; daily jobs need M2
 | 18 | Profit optimiser | ⏳ | — | — | blocked on cost basis + policies |
 | 19 | Recommendation engine | ✅ built (7 Dec) | recommend.js | `npm run test:inv-recommend` (20 checks, hand-worked); `run` end to end in PGlite (classify + forecast runs, buckets, stock, incoming, policies → 3 rows, numbers match) | chain M12→M16 per part, one action: order (urgent when out/short, chase overdue) / hold / reduce / watch / insufficient_data / none, with every number, reason, warning and input run id in `inv_recommendations`. Advice only |
 | 20 | Orchestrator | ✅ built (7 Dec), **off** | orchestrator.js; 9-line hook in core/scheduler.js (only when the switch is on) | `npm run test:inv-orchestrator` (18 checks, fakes); whole chain twice in PGlite (7 steps ok, then weekly steps skipped, re-sweep wrote no duplicates, order qty matches hand maths) | stock → incoming → sweep → history → classify / forecast (weekly) → recommend; failed step blocks what needs it, skipped doesn't; one `daily` run row; needs 022 applied; one at a time; INVENTORY_DAILY_TIME (11:30) |
-| 21 | API + dashboard | ⏳ | — | — | |
+| 21 | API + dashboard | ✅ built (7 Dec), **off** | console/inventoryRoutes.js (+1 mount line in console/server.js); web/src/pages/Replenishment.jsx (+ tab in Dashboard.jsx); app rebuilt | `npm run test:inv-api` (22 checks: switch, sign-in, Super Admin, decision checks, plain errors); page checked in the browser on a local preview (made-up TEST parts in PGlite through the real chain): list, filters, working, a changed-qty decision saved | read for signed-in admins; accept / change / reject Super Admin only → inv_decisions; behind INVENTORY_DASHBOARD_ENABLED |
 | 22 | PDFs (guide + report) | ⏳ | — | — | |
 | 23 | Staff WhatsApp tools | ⏳ | — | — | |
 | 24 | Evaluation | ⏳ | — | — | |
@@ -42,6 +42,8 @@ Before anything runs live: founder's OK to apply 022 by hand; daily jobs need M2
 See Plan §9. Biggest: no goods-receipt data (lead time can't be measured), no reserved-stock field, no MOQ/pack/landed cost, and the cost basis needs a decision.
 
 ## Log
+
+- 7 Dec 2026 — M21 built (API + Replenishment page). The preview caught an M19 bug: a part missing from the stock file (out of stock) got no position and showed "not enough data"; recommend.run now loads positions for every forecast part. Fixed before commit.
 
 - 7 Dec 2026 — M20 built (orchestrator.js). core/scheduler.js gains one block that schedules the chain only when INVENTORY_INTELLIGENCE_ENABLED is on at start-up (it is off on EC2). Not deployed.
 

@@ -1,0 +1,311 @@
+import { Fragment, useEffect, useMemo, useState } from 'react';
+import { RefreshCw, Search, Info, ChevronDown, ChevronRight, Loader2, Check, X, Pencil, AlertTriangle } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
+import { Input } from '@/components/ui/input';
+import { Skeleton } from '@/components/ui/table';
+import { cn } from '@/lib/utils';
+
+// REPLENISHMENT (Inventory Intelligence M21): the daily stock plan, one row per part — what to order, hold or reduce,
+// with every number and the reason. ADVICE ONLY: nothing here places an order. Accept / change / reject is recorded
+// (Super Admin) so later runs can be checked against what people decided. Staff only; never shown to customers.
+
+const ACTIONS = [
+  ['order', 'Order'],
+  ['hold', 'Hold'],
+  ['watch', 'Watch'],
+  ['reduce', 'Reduce'],
+  ['insufficient_data', 'Not enough data'],
+  ['none', 'Nothing to do'],
+];
+const LABEL = Object.fromEntries(ACTIONS);
+const VARIANT = { order: 'bad', hold: 'wait', watch: 'wait', reduce: 'info', insufficient_data: 'secondary', none: 'ok' };
+const HEALTH = { out: 'Out of stock', short: 'Runs out before an order can land', reorder: 'At reorder point', dead: 'Dead stock', excess: 'Excess', ok: 'OK', unknown: 'Unknown' };
+const DECIDED = { accepted: 'Accepted', rejected: 'Rejected', modified: 'Changed' };
+
+const dmy = (iso) => {
+  const [y, m, d] = String(iso || '').slice(0, 10).split('-');
+  return y && m && d ? `${d}/${m}/${y}` : '—';
+};
+const when = (iso) => {
+  try {
+    return new Date(iso).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+  } catch {
+    return '';
+  }
+};
+const n = (v) => (v == null || v === '' ? '—' : Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 }));
+
+function useApi(dashKey) {
+  const headers = dashKey ? { 'x-dashboard-key': dashKey } : {};
+  return async (url, opts = {}) => {
+    const r = await fetch(url, { credentials: 'same-origin', ...opts, headers: { ...headers, ...(opts.body ? { 'content-type': 'application/json' } : {}) } });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const e = new Error(j.error || j.why || 'Something went wrong');
+      e.status = r.status;
+      throw e;
+    }
+    return j;
+  };
+}
+
+export default function Replenishment({ dashKey }) {
+  const api = useApi(dashKey);
+  const [status, setStatus] = useState(null);
+  const [data, setData] = useState(null);
+  const [err, setErr] = useState(null);
+  const [action, setAction] = useState('');
+  const [typed, setTyped] = useState('');
+  const [open, setOpen] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      const s = await api('/api/inventory/status');
+      setStatus(s);
+      if (s.tables) setData(await api('/api/inventory/recommendations?limit=2000'));
+      else setData({ rows: [], counts: {}, run: null });
+    } catch (e) {
+      setErr(e);
+      setData({ rows: [], counts: {}, run: null });
+    }
+    setBusy(false);
+  };
+  useEffect(() => {
+    load();
+  }, []);
+
+  const q = typed.trim().toUpperCase();
+  const rows = useMemo(() => (data ? data.rows.filter((r) => (!action || r.action === action) && (!q || `${r.part_no} ${r.part_key} ${r.name || ''} ${r.brand || ''}`.toUpperCase().includes(q))) : []), [data, action, q]);
+
+  if (!data && !err) return <div className="space-y-3"><Skeleton className="h-28 w-full" /><Skeleton className="h-96 w-full" /></div>;
+
+  if (err && (err.status === 404 || err.status === 503)) {
+    return (
+      <Card className="p-8 text-center">
+        <div className="mx-auto max-w-lg space-y-2">
+          <div className="font-semibold">{err.status === 404 ? 'Stock planning is switched off' : err.message}</div>
+          <div className="text-sm text-muted-foreground">
+            {err.status === 404
+              ? 'This page shows the daily stock plan — what to order, hold or reduce for each part. It opens once inventory planning is switched on for the dashboard.'
+              : 'The daily stock plan cannot be read right now. Try again in a few minutes.'}
+          </div>
+          <Button variant="ghost" size="sm" onClick={load}><RefreshCw />Try again</Button>
+        </div>
+      </Card>
+    );
+  }
+
+  const run = data && data.run;
+  const counts = (data && data.counts) || {};
+  const total = Object.values(counts).reduce((s, x) => s + x, 0);
+  const daily = status && status.daily;
+  const sup = Boolean(status && status.superAdmin);
+
+  return (
+    <div className="space-y-4">
+      <Card className="space-y-3 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2 font-semibold">
+              Replenishment
+              {run ? <Badge variant="ok">Plan of {when(run.started_at)}</Badge> : <Badge variant="wait">No plan yet</Badge>}
+              {daily && daily.status !== 'ok' ? <Badge variant="bad">Last daily run: {daily.status}</Badge> : null}
+            </div>
+            <div className="text-sm text-muted-foreground">
+              {run ? `${total.toLocaleString('en-IN')} parts · worked out from stock, incoming shipments, demand and lead times` : status && !status.tables ? 'The stock planning tables are not set up yet.' : 'The daily run has not made a plan yet.'}
+            </div>
+          </div>
+          <Button variant="ghost" size="sm" onClick={load} disabled={busy}>{busy ? <Loader2 className="animate-spin" /> : <RefreshCw />}Refresh</Button>
+        </div>
+        <div className="flex w-full items-start gap-2 rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">
+          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          Advice only — nothing here places an order. {sup ? 'Accept, change or reject a line to record your decision.' : 'Decisions are recorded by the Super Admin.'} Supplier details on this page are for staff only.
+        </div>
+        {err ? <div className="rounded-md bg-bad-bg px-3 py-2 text-sm text-bad">{err.message}</div> : null}
+      </Card>
+
+      {run ? (
+        <Card className="overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b p-3">
+            <div className="flex flex-wrap gap-1.5">
+              <Chip on={!action} onClick={() => setAction('')}>All <span className="text-muted-foreground">{total}</span></Chip>
+              {ACTIONS.filter(([k]) => counts[k]).map(([k, label]) => (
+                <Chip key={k} on={action === k} onClick={() => setAction(action === k ? '' : k)}>{label} <span className="text-muted-foreground">{counts[k]}</span></Chip>
+              ))}
+            </div>
+            <div className="relative w-full sm:w-64">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Input className="h-9 pl-8" placeholder="Part number, name or brand" value={typed} onChange={(e) => setTyped(e.target.value)} />
+            </div>
+          </div>
+          {rows.length ? (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
+                  <tr>
+                    <th className="w-6 px-2 py-2" />
+                    <th className="px-3 py-2 font-medium">Part</th>
+                    <th className="px-3 py-2 font-medium">Advice</th>
+                    <th className="px-3 py-2 text-right font-medium">Qty</th>
+                    <th className="px-3 py-2 text-right font-medium">On hand</th>
+                    <th className="px-3 py-2 text-right font-medium">Incoming</th>
+                    <th className="px-3 py-2 text-right font-medium">Reorder at</th>
+                    <th className="px-3 py-2 font-medium">Runs out</th>
+                    <th className="px-3 py-2 font-medium">Order by</th>
+                    <th className="px-3 py-2 font-medium">Decision</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.slice(0, 500).map((r) => (
+                    <Fragment key={r.id}>
+                      <tr className={cn('cursor-pointer border-b hover:bg-accent/50', open === r.id && 'bg-accent/40')} onClick={() => setOpen(open === r.id ? null : r.id)}>
+                        <td className="px-2 py-2 text-muted-foreground">{open === r.id ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}</td>
+                        <td className="px-3 py-2">
+                          <div className="font-medium">{r.part_no}</div>
+                          <div className="max-w-[22rem] truncate text-xs text-muted-foreground">{[r.name, r.brand].filter(Boolean).join(' · ') || '—'}</div>
+                        </td>
+                        <td className="px-3 py-2">
+                          <div className="flex items-center gap-1.5">
+                            <Badge variant={VARIANT[r.action]}>{LABEL[r.action] || r.action}</Badge>
+                            {r.urgent ? <span className="inline-flex items-center gap-1 text-xs font-medium text-bad"><AlertTriangle className="h-3 w-3" />Urgent</span> : null}
+                          </div>
+                          <div className="text-xs text-muted-foreground">{HEALTH[r.numbers.health] || ''}{r.confidence ? ` · ${r.confidence} confidence` : ''}</div>
+                        </td>
+                        <td className="px-3 py-2 text-right font-medium tabular-nums">{r.rec_qty == null ? '—' : n(r.rec_qty)}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{n(r.numbers.on_hand)}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{r.numbers.incoming ? n(r.numbers.incoming) : '—'}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{n(r.numbers.rop)}</td>
+                        <td className="px-3 py-2 tabular-nums">{dmy(r.numbers.stockout_day)}</td>
+                        <td className="px-3 py-2 tabular-nums">{dmy(r.numbers.order_by)}</td>
+                        <td className="px-3 py-2 text-xs">{r.decision ? <span>{DECIDED[r.decision.decision]}{r.decision.qty != null ? ` · ${n(r.decision.qty)}` : ''}<span className="block text-muted-foreground">{r.decision.by}, {when(r.decision.at)}</span></span> : <span className="text-muted-foreground">—</span>}</td>
+                      </tr>
+                      {open === r.id ? (
+                        <tr className="border-b bg-accent/20">
+                          <td />
+                          <td colSpan={9} className="px-3 py-3"><Working r={r} sup={sup} api={api} onDone={load} /></td>
+                        </tr>
+                      ) : null}
+                    </Fragment>
+                  ))}
+                </tbody>
+              </table>
+              {rows.length > 500 ? <div className="p-3 text-center text-xs text-muted-foreground">Showing the first 500 of {rows.length.toLocaleString('en-IN')} — search or pick an advice to narrow it.</div> : null}
+            </div>
+          ) : (
+            <div className="p-8 text-center text-sm text-muted-foreground">No part matches.</div>
+          )}
+        </Card>
+      ) : null}
+    </div>
+  );
+}
+
+function Chip({ on, children, ...props }) {
+  return (
+    <button type="button" className={cn('inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors', on ? 'border-primary bg-primary/10 text-foreground' : 'border-border text-muted-foreground hover:bg-accent')} {...props}>
+      {children}
+    </button>
+  );
+}
+
+// One part's working: every number with its meaning, the reasons, the warnings, and the decision.
+function Working({ r, sup, api, onDone }) {
+  const x = r.numbers || {};
+  const i = r.inputs || {};
+  const cells = [
+    ['Demand per week', n(x.d_per_week)],
+    ['On hand', n(x.on_hand)],
+    ['Incoming', n(x.incoming)],
+    ['Position (on hand + incoming)', n(x.position)],
+    ['Safety stock', x.ss == null ? '—' : `${n(x.ss)}${x.ss_method ? ` (${x.ss_method})` : ''}`],
+    ['Reorder point', n(x.rop)],
+    ['Target stock', n(x.target)],
+    ['Needed', n(x.raw_qty)],
+    ['Lead time (days)', n(x.lead_days)],
+    ['Weeks of cover', n(x.weeks_of_cover)],
+    ['Runs out', dmy(x.stockout_day)],
+    ['Order by', dmy(x.order_by)],
+  ];
+  return (
+    <div className="space-y-3">
+      <div className="grid grid-cols-2 gap-x-6 gap-y-1.5 sm:grid-cols-3 lg:grid-cols-4">
+        {cells.map(([k, v]) => (
+          <div key={k} className="flex justify-between gap-3 border-b border-dashed py-0.5 text-xs">
+            <span className="text-muted-foreground">{k}</span>
+            <span className="font-medium tabular-nums">{v}</span>
+          </div>
+        ))}
+      </div>
+      {(x.qty_steps || []).length ? <div className="text-xs"><span className="text-muted-foreground">Quantity: </span>{x.qty_steps.join(' → ')}</div> : null}
+      {r.reasons.length ? (
+        <div className="text-xs">
+          <div className="font-semibold uppercase tracking-wide text-muted-foreground">Why</div>
+          <ul className="mt-1 list-disc space-y-0.5 pl-5">{r.reasons.map((t, k) => <li key={k}>{t}</li>)}</ul>
+        </div>
+      ) : null}
+      {r.warnings.length ? (
+        <div className="text-xs">
+          <div className="font-semibold uppercase tracking-wide text-muted-foreground">Check</div>
+          <ul className="mt-1 list-disc space-y-0.5 pl-5 text-muted-foreground">{r.warnings.map((t, k) => <li key={k}>{t}</li>)}</ul>
+        </div>
+      ) : null}
+      <div className="text-xs text-muted-foreground">
+        Worked out from: forecast {i.forecast ? `${i.forecast.method || '—'} (${i.forecast.confidence || '—'})` : 'none'} · class {i.class ? `${i.class.abc}${i.class.xyz && i.class.xyz.length === 1 ? i.class.xyz : ''} ${i.class.pattern || ''}` : '—'} · lead time {i.lead ? i.lead.basis : '—'} · stock {i.stock && i.stock.file_day ? `file of ${dmy(i.stock.file_day)}` : (i.stock && i.stock.basis) || '—'}
+        {i.supplier ? ` · supplier ${i.supplier}${i.supplier_on_time != null ? ` (${Math.round(i.supplier_on_time * 100)} % on time)` : ''}` : ''}
+      </div>
+      {sup ? <Decide r={r} api={api} onDone={onDone} /> : null}
+    </div>
+  );
+}
+
+function Decide({ r, api, onDone }) {
+  const [mode, setMode] = useState(null);
+  const [qty, setQty] = useState(r.rec_qty == null ? '' : String(r.rec_qty));
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const send = async (decision) => {
+    setBusy(true);
+    setMsg('');
+    try {
+      await api(`/api/inventory/recommendations/${r.id}/decision`, { method: 'POST', body: JSON.stringify({ decision, qty: decision === 'modified' ? Number(qty) : undefined, reason }) });
+      setMode(null);
+      onDone();
+    } catch (e) {
+      setMsg(e.message);
+    }
+    setBusy(false);
+  };
+  return (
+    <div className="flex flex-wrap items-end gap-2 border-t pt-3" onClick={(e) => e.stopPropagation()}>
+      {!mode ? (
+        <>
+          {r.action === 'order' ? <Button size="sm" onClick={() => send('accepted')} disabled={busy}>{busy ? <Loader2 className="animate-spin" /> : <Check />}Accept {n(r.rec_qty)}</Button> : null}
+          <Button size="sm" variant="outline" onClick={() => setMode('modified')}><Pencil />Change quantity</Button>
+          <Button size="sm" variant="ghost" onClick={() => setMode('rejected')}><X />Reject</Button>
+        </>
+      ) : (
+        <>
+          {mode === 'modified' ? (
+            <label className="text-xs">
+              <span className="mb-1 block text-muted-foreground">Quantity</span>
+              <Input className="h-8 w-24" type="number" min="0" value={qty} onChange={(e) => setQty(e.target.value)} />
+            </label>
+          ) : null}
+          <label className="min-w-[16rem] flex-1 text-xs">
+            <span className="mb-1 block text-muted-foreground">{mode === 'rejected' ? 'Why reject?' : 'Why change it?'}</span>
+            <Input className="h-8" value={reason} onChange={(e) => setReason(e.target.value)} placeholder={mode === 'rejected' ? 'e.g. part discontinued' : 'e.g. supplier pack is 25'} />
+          </label>
+          <Button size="sm" onClick={() => send(mode)} disabled={busy}>{busy ? <Loader2 className="animate-spin" /> : <Check />}Save</Button>
+          <Button size="sm" variant="ghost" onClick={() => { setMode(null); setMsg(''); }}>Cancel</Button>
+        </>
+      )}
+      {msg ? <div className="w-full text-xs text-bad">{msg}</div> : null}
+    </div>
+  );
+}

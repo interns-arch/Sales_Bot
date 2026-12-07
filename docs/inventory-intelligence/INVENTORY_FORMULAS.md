@@ -247,3 +247,13 @@ No new numbers — the order things run in, and what stops what:
 A **failed** step marks the steps that need it `blocked`. A **skipped** step (switched off, no file today, not due) blocks nothing — later steps use the last good data, and their warnings say how old it is (e.g. M10's stale-file warning). One `inv_runs` row of kind `daily` keeps every step's status, timing and counts; status `ok`, `partial` (some failed or blocked) or `failed`; the error names the step.
 
 Runs only with INVENTORY_INTELLIGENCE_ENABLED on, only when the `inv_` tables exist (022 applied), one at a time. Scheduled by core/scheduler.js at `INVENTORY_DAILY_TIME` (default 11:30, after the 10:30 stock mail) — and only scheduled when the switch is on at start-up.
+
+## M21 — Dashboard (`src/console/inventoryRoutes.js`, `web/src/pages/Replenishment.jsx`, `npm run test:inv-api`)
+
+No new numbers: it shows M19's rows as they were stored. Dashboard → Records → **Replenishment**.
+
+- Rows sorted: urgent orders, orders, hold, watch, reduce, not enough data, nothing to do; earlier stockout first. Filter by advice, search by part number, name or brand.
+- A row opens to its working: demand, on hand, incoming, position, safety stock (and method), reorder point, target, needed, lead time, cover, runs out, order by, the quantity steps (raw → MOQ → pack), the reasons, the warnings, and what it was worked out from (forecast method, class, lead-time basis, stock file day, supplier and its on-time share).
+- **Decisions** (Super Admin only) go to `inv_decisions`: accept (the recommended qty), change quantity (new qty + reason required), reject (reason required); who and when kept. Nothing is ordered.
+
+API (signed-in dashboard, INVENTORY_DASHBOARD_ENABLED): `GET /api/inventory/status | recommendations | part/:key | health | suppliers`, `POST /api/inventory/recommendations/:id/decision`. Switch off → 404 "switched off"; no database → 503; tables missing → 503 "not set up yet"; any other error → 500 "could not read" (logged, no SQL in the answer).

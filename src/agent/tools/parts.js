@@ -204,6 +204,8 @@ const findPart = tool(
     if (held) return held;
     const { contextFrom } = require('../context');
     const ctx = contextFrom(cfg);
+    // Searched in their words, not in a name the assistant guessed (core/ownWords).
+    description = require('../../core/ownWords').forSearch(description, { chatId: ctx.chatId, body: (((cfg && cfg.configurable) || {}).message || {}).body });
     const cars = require('../../core/vehicle');
     const hunt = require('../../core/partHunt');
     // The car they named is this chat's car from now on (asked once a chat).

@@ -11338,6 +11338,34 @@ async function main() {
       av127.byName = byNameWas;
     }
   }
+  // 7 Dec, founder: "make ai handle everyone equally". Amit's "8000 perfomax 5w40 3.5lt" was searched as
+  // "Motul 8000 X-cess 5W40 3.5L"; Shubham's "5w40 3.5ltr motul" as he wrote it.
+  console.log('\n[127c] a part search keeps to what the person wrote, whoever writes');
+  {
+    const own = require('../src/core/ownWords');
+    const cat = new Map([['motul', 91], ['xcess', 1], ['perfomax', 5], ['blade', 1232], ['inch', 153], ['wiper', 1974], ['cartrends', 192]]);
+    const a = own.keep('Motul 8000 X-cess 5W40 3.5L', '8000 perfomax 5w40 3.5lt 4pcs', cat);
+    check('Amit: "X-cess", which he never wrote, is taken out; the rest stays', a.text === 'Motul 8000 5W40 3.5L' && a.dropped.join() === 'X-cess', JSON.stringify(a));
+    const s = own.keep('Motul 5W40 3.5L', '5w40 3.5ltr motul 4pcs', cat);
+    check('Shubham: his words go as they are', s.text === 'Motul 5W40 3.5L' && !s.dropped.length, JSON.stringify(s));
+    const w = own.keep('Cartrend wiper blade 16 inch', '2 set 16 no cartrend wiper', cat);
+    check('common catalogue words the assistant adds still help ("blade", "inch")', w.text === 'Cartrend wiper blade 16 inch', JSON.stringify(w));
+    const n = own.keep('0101BS202440N COVER ASSY WHL HOUSE FRT LH', 'ye photo wale parts bhejo', cat);
+    check('a list read off a photo goes as it was (part number, RH/LH kept)', n.text === '0101BS202440N COVER ASSY WHL HOUSE FRT LH' && !n.dropped.length, JSON.stringify(n));
+    const r = own.keep('Motul 8000 X-cess 5W40 RH', '8000 5w40 motul', cat);
+    check('numbers and short words are never taken out', r.text === 'Motul 8000 5W40 RH', JSON.stringify(r));
+    const all = own.keep('Xcess', 'kuch bhi', cat);
+    check('...and a search with nothing of theirs in it goes as it was', all.text === 'Xcess', JSON.stringify(all));
+    check('without the catalogue\'s words, nothing is changed', own.keep('Motul 8000 X-cess', '8000 perfomax', null).text === 'Motul 8000 X-cess');
+    const conv = require('../src/core/conversation');
+    conv.record('sim-919000001277', 'customer', '8000 perfomax 5w40 3.5lt 4pcs');
+    own._set(cat);
+    try {
+      check('the words of earlier messages in the chat count as theirs', own.forSearch('Motul 8000 X-cess 5W40 3.5L', { chatId: 'sim-919000001277', body: '5w403.5Ltr Motul 4pcs' }) === 'Motul 8000 5W40 3.5L');
+    } finally {
+      own._set(null);
+    }
+  }
   // Founder, 8 Oct: "measure the cost of LLM calls and the number of LLM calls
   // ... use the litellm library ... make function in python".
   console.log('\n[128] every LLM call is counted and priced (LiteLLM, in Python)');

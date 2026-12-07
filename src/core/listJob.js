@@ -639,7 +639,11 @@ function modelsWording(text, parsed, modelItems) {
   if (items.length > parsed.items.length || items.length < parsed.items.filter((x) => !x.qtyMissing).length) return null;
   const written = text.toUpperCase().replace(/[^A-Z0-9]/g, '');
   const invented = items.some((x) => looksLikeNumber(x.text) && !written.includes(x.text.toUpperCase().replace(/[^A-Z0-9]/g, '')));
-  return invented ? null : items;
+  if (invented) return null;
+  // A name the assistant guessed is taken out of its wording (core/ownWords; founder, 7 Dec: "8000 perfomax
+  // 5w40" became "Motul 8000 X-cess 5W40").
+  const own = require('./ownWords');
+  return items.map((x) => (looksLikeNumber(x.text) ? x : { ...x, text: own.keep(x.text, text).text }));
 }
 
 // Three lines or more, each read as a part: a list, whichever tool the agent reached for.

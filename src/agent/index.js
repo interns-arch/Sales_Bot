@@ -152,7 +152,7 @@ function build() {
       // Near-zero. This is a salesman reading a catalogue, not a copywriter;
       // the variation we want is in WHICH tool it picks, not in how creatively
       // it words a part number.
-      temperature: 0.2,
+      temperature: 0,
       // LangChain retries a failed call six times by default; with no
       // deadline that held a chat for minutes (QA review, 7 Oct).
       maxRetries: config.agent.modelRetries,

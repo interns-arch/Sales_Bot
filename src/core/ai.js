@@ -560,6 +560,8 @@ async function geminiJson(system, user, { modelName, tools, timeoutMs, feature: 
           systemInstruction: system ? { parts: [{ text: String(system) }] } : undefined,
           contents: [{ parts }],
           ...(tools ? { tools } : {}),
+          // The same message is read the same way each time (founder, 7 Dec).
+          generationConfig: { temperature: 0 },
         }),
         signal: AbortSignal.timeout(timeoutMs || g.timeoutMs),
       });
@@ -1021,7 +1023,7 @@ async function readContactCard(base64, mediaType) {
     const res = await fetch(url + '?key=' + encodeURIComponent(g.apiKey), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ contents: [{ parts: [{ text: CARD_PHOTO_PROMPT }, { inline_data: { mime_type: mediaType || 'image/jpeg', data: base64 } }] }] }),
+      body: JSON.stringify({ contents: [{ parts: [{ text: CARD_PHOTO_PROMPT }, { inline_data: { mime_type: mediaType || 'image/jpeg', data: base64 } }] }], generationConfig: { temperature: 0 } }),
       signal: AbortSignal.timeout(g.timeoutMs),
     });
     if (!res.ok) {
@@ -1058,6 +1060,7 @@ async function readGstPhoto(base64, mediaType) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           contents: [{ parts: [{ text: GST_PHOTO_PROMPT }, { inline_data: { mime_type: mediaType || 'image/jpeg', data: base64 } }] }],
+          generationConfig: { temperature: 0 },
         }),
         signal: AbortSignal.timeout(g.timeoutMs),
       });
@@ -1101,6 +1104,7 @@ async function readShopPhoto(base64, mediaType) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           contents: [{ parts: [{ text: SHOP_PHOTO_PROMPT }, { inline_data: { mime_type: mediaType || 'image/jpeg', data: base64 } }] }],
+          generationConfig: { temperature: 0 },
         }),
         signal: AbortSignal.timeout(g.timeoutMs),
       });
@@ -1171,7 +1175,7 @@ async function readPaymentPhoto(base64, mediaType) {
       res = await fetch(url + '?key=' + encodeURIComponent(g.apiKey), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ contents: [{ parts: [{ text: PAYMENT_PHOTO_PROMPT }, { inline_data: { mime_type: mediaType || 'image/jpeg', data: base64 } }] }] }),
+        body: JSON.stringify({ contents: [{ parts: [{ text: PAYMENT_PHOTO_PROMPT }, { inline_data: { mime_type: mediaType || 'image/jpeg', data: base64 } }] }], generationConfig: { temperature: 0 } }),
         signal: AbortSignal.timeout(g.timeoutMs),
       });
       if (res.ok || !RETRY_ON.has(res.status)) break;

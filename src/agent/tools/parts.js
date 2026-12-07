@@ -347,7 +347,7 @@ const findPart = tool(
       'Find a part the customer DESCRIBED or named, when you do not already have its exact part number. ONE PART PER CALL: a message asking for several parts ("alloys for Fronx, Baleno and Scorpio, steering and parcel tray") is several calls, one per part and car, made together in the same turn — never the whole list in one description. One call runs the whole search: what our team taught, the web (its part numbers checked on the portal, by number and by name), then our catalogue. ' +
       'Returns "need_vehicle" (ask which car first — registration number, else make, model, year), "found", "options" (several — they choose), "not_carried", "unverified" (the portal could not be checked — never say unavailable), or "nothing". ALWAYS call this before ask_a_person for any part question: the specialist is only reachable after it, and only when it found nothing or the customer has said what it found is not theirs.',
     schema: z.object({
-      description: z.string().describe('what the customer is after, in their own words, e.g. "Brezza 2019 ka cabin filter"'),
+      description: z.string().describe('what the customer is after, in their own words, e.g. "Brezza 2019 ka cabin filter". Never a name they did not write: "8000 perfomax 5w40" stays "8000 perfomax 5w40", never "8000 X-cess"'),
       vehicle: z.string().optional().describe('the car and year if they said, e.g. "Swift 2018 petrol"'),
       carUnknown: z.boolean().optional().describe('true only when they have said they do not know the car / cannot tell'),
     }),
@@ -391,7 +391,7 @@ const findParts = tool(
     description:
       'Search SEVERAL described items at once — every line of a list that names a part in words instead of a part number ("ABRO oil treatment", "Cartrend wiper blade 14 number", "16 number", …). One call for all of them; never one find_part per line. A list\'s part numbers do not go here: they go straight into add_to_order (staff) or resolve_order_list (customers), all in one call.',
     schema: z.object({
-      items: z.array(z.object({ description: z.string().describe('the item in their words, with its brand and size, e.g. "Cartrend wiper blade 14 inch"'), qty: z.number().optional(), anyCar: z.boolean().optional().describe('true when it fits any car — car care, additives, oils, cleaners, a wiper or bulb by size, a horn') })).describe('every described item of the list'),
+      items: z.array(z.object({ description: z.string().describe('the item in their words, with its brand and size, e.g. "Cartrend wiper blade 14 inch" — never a name they did not write ("perfomax" never becomes "X-cess")'), qty: z.number().optional(), anyCar: z.boolean().optional().describe('true when it fits any car — car care, additives, oils, cleaners, a wiper or bulb by size, a horn') })).describe('every described item of the list'),
       vehicle: z.string().optional().describe('the car, if the whole list is for one car'),
     }),
   },

@@ -11319,6 +11319,18 @@ async function main() {
       const h2 = await ph.hunt({ chatId: 'sim-919000001276', phrase: 'Throttle body 150ml cartrend', webSearch: async () => 'NOT FOUND', sleep: async () => {} });
       const nos2 = (h2.candidates || []).map((x) => x.partNo);
       check('...while "150ml" still gets the 150 ml cans from the index', nos2.includes('CT002') && !nos2.includes('CT002 THROTTLE BODY 500ML'), JSON.stringify(h2));
+      // Same day, Amit: "8000 perfomax 5w40 3.5lt" was offered a 4000 Protec 15W40 5 L — "5w40" sits inside "15W40".
+      idx.find = async () => ({ partNo: null, candidates: [{ part_no: 'P001054', name: '4000 PROTEC | 15W40 | (4 X 5 LTR)' }, { part_no: 'P001053', name: '4000 PROTEC ENGINE OIL 15W40 (1X7LTR) | PUNCH/ALTROZ/SAFARI/HARRIER' }] });
+      av127.byName = async () => ({ total: 1, top: [{ partNo: '5W403.5LTR MOTUL', name: 'Car Engine Oil| Motul | 8000 Perfomax 5w40 3.5 Ltrs Pack | All Variants' }] });
+      const o = await ph._ourSources('Motul 8000 X-cess 5W40 3.5L');
+      const oNos = ((o && o.candidates) || []).map((x) => x.partNo);
+      check('a 15W40 oil is not offered for "5W40"', oNos.includes('5W403.5LTR MOTUL') && !oNos.includes('P001054') && !oNos.includes('P001053'), JSON.stringify(o));
+      av127.byName = async () => ({ total: 1, top: [{ partNo: 'X5W40', name: 'Car Engine Oil | Motul | 5W-40 | 3.5 Ltrs Pack' }] });
+      idx.find = async () => ({ partNo: null, candidates: [] });
+      const o2 = await ph._ourSources('motul 5w40 3.5l');
+      check('...while "5W-40" written with a dash is still 5W40', ((o2 && o2.candidates) || []).some((x) => x.partNo === 'X5W40'), JSON.stringify(o2));
+      check('"motul 5w40" is not carried by a Motul 15w40', !ph._carriesEveryWord('motul 5w40', { partNo: 'P1', name: 'Motul 4000 Protec 15w40 5 Ltrs' }) && ph._carriesEveryWord('motul 5w40', { partNo: 'P2', name: 'Motul 8000 Perfomax 5w40 3.5 Ltrs' }));
+      check('...and a 15W40 does not fit "5W40" either', !ph._fits('Motul 8000 X-cess 5W40 3.5L', { partNo: 'P001054', name: 'Motul | 4000 PROTEC | 15W40 | (4 X 5 LTR)' }));
     } finally {
       idx.enabled = enWas;
       idx.find = findWas;

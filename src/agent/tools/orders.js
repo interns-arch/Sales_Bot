@@ -715,7 +715,7 @@ const confirmOrder = tool(
       return JSON.stringify({
         placed: false,
         draftSent: d.sent,
-        formSays: d.sent ? cartDraft.TEXT.draftAbove : d.lines.map((l, i) => `${i + 1}. ${l.partNo} × ${l.qty}`).join('\n') + '\n\n' + cartDraft.TEXT.draft(d.again),
+        formSays: d.sent ? cartDraft.TEXT.draftAbove : d.lines.map((l, i) => `${i + 1}. ${l.partNo} × ${l.qty}`).join('\n') + '\n\n' + cartDraft.TEXT.inWords(d.again),
         note: 'NOTHING is punched yet — this is only the draft SO. Say formSays (in their language if they do not write Hinglish). Their "haan" → confirm_order answer "yes" (punches and confirms); "nahi" → answer "no"; "cancel" → answer "cancel".',
       });
     }

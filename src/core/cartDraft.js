@@ -136,8 +136,12 @@ async function send(bot, chatId, order, { customer, by } = {}) {
       const title = `Draft SO - ${who}${again ? ' (naya)' : ''}`;
       // The question goes ON the PDF: a restart cannot leave one without the other
       // (4 Nov, live, ORD-1661: the PDF went, the question never did).
-      await tr.sendDocument(chatId, buf, title + '.pdf', 'application/pdf', `${title}\n\n${TEXT.draft(again)}`);
-      sent = true;
+      // SENT ONLY WHEN THE PDF WENT (founder, 7 Dec, Bansal Auto Parts review: on 29 Oct Whapi refused the PDF, its
+      // caption went alone — "Draft SO bhej diya" with nothing above it — and the bot then said "Draft SO upar bheja
+      // hai"). Refused: nothing goes, and the caller sends the lines in words (TEXT.inWords).
+      const id = await tr.sendDocument(chatId, buf, title + '.pdf', 'application/pdf', `${title}\n\n${TEXT.draft(again)}`, { strict: true });
+      sent = Boolean(id);
+      if (!sent) store.log('so', `${order.id}: draft SO PDF refused — the lines go in words`);
     }
   } catch (e) {
     store.log('so', `${order.id}: draft SO PDF not sent: ${String((e && e.message) || e).slice(0, 120)}`);
@@ -245,6 +249,8 @@ const TEXT = {
       : '📝 Draft SO bhej diya — abhi order punch nahi hua.\nCheck kar lijiye. Sahi hai? (haan / nahi)',
   // Said after the PDF, whose caption already asks.
   draftAbove: 'Draft SO upar bheja hai 👆',
+  // Under the lines in words, when the PDF did not go: nothing says it was sent.
+  inWords: (again) => (again ? '📝 Naya draft SO — abhi punch nahi hua. Sahi hai? (haan / nahi)' : '📝 Draft SO — abhi order punch nahi hua.\nCheck kar lijiye. Sahi hai? (haan / nahi)'),
   whatToChange: 'Theek hai — kya badalna hai?\n(jaise: "2 hata do", "16 inch 20 pcs", ya naya part number)',
   changeOrCancel: 'Aur kuch badalna hai, ya poora cart cancel kar dun?\n(badlo / cancel)',
   empty: 'Is cart mein abhi koi part stock mein confirm nahi hai, isliye draft SO nahi bana. Stock check ho jaane ke baad "cart dikhao" bolein, phir order karein.',

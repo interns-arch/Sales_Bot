@@ -315,9 +315,11 @@ class CloudTransport {
     // THE FILE ITSELF, in a Whapi group (founder, 28 Oct: "in group bot send
     // all the pdf image which he sending … in one o one msg").
     const wag = require('../integrations/whapi').groupOf(chatId);
-    if (wag) return require('../integrations/whapi').sendFile(wag, buffer, mime, filename, caption, 'document', replyTo ? { quoted: replyTo } : {});
+    // opts.strict: the file or nothing — a refused file is not replaced by its caption alone (core/cartDraft: a caption
+    // saying "Draft SO bhej diya" with no PDF, founder, 7 Dec, Bansal Auto Parts review).
+    if (wag) return require('../integrations/whapi').sendFile(wag, buffer, mime, filename, caption, 'document', { ...(replyTo ? { quoted: replyTo } : {}), strict: Boolean(opts.strict) });
     const sbg = require('../integrations/sensibot').groupOf(chatId);
-    if (sbg) return require('../integrations/sensibot').reply(sbg, caption || null);
+    if (sbg) return opts.strict ? null : require('../integrations/sensibot').reply(sbg, caption || null);
     const to = String(chatId || '').split('@')[0];
     const held = this._holdIfClosed(to, { kind: 'document', buffer, filename, mime, caption });
     if (held) return held;

@@ -435,7 +435,7 @@ async function main() {
   ]);
   const docs6 = [];
   const hadDoc6 = customer.transport.sendDocument;
-  customer.transport.sendDocument = async (chatId, buf, name) => { docs6.push(name); };
+  customer.transport.sendDocument = async (chatId, buf, name) => (docs6.push(name), 'doc-6'); // a real send returns its id
   await dm(customer, REV, 'Brake Pad - 2\nOil Filter - 1');
   markAsked('sim-' + REV);
   customer.transport.outbox.length = 0;
@@ -3219,7 +3219,7 @@ async function main() {
   // confirm vala") - the file the team used to download by hand.
   const docs21 = [];
   const hadDoc21 = customer.transport.sendDocument;
-  customer.transport.sendDocument = async (chatId, buf, name, mime) => { docs21.push({ name, mime, head: buf.slice(0, 5).toString('latin1') }); };
+  customer.transport.sendDocument = async (chatId, buf, name, mime) => (docs21.push({ name, mime, head: buf.slice(0, 5).toString('latin1') }), 'doc-21'); // a real send returns its id
   // Since 17 Oct the draft is the bot's own, BEFORE the punch (core/cartDraft):
   // the yes brings it, the haan punches and confirms, the confirmed SO follows.
   require('../src/core/cartDraft')._testSkip = false;
@@ -13715,6 +13715,41 @@ async function main() {
     check('a customer group reads "system", never "portal"', !/portal/i.test(toCustomer) && /not on the system as written/.test(toCustomer) && /System pe nahi mila/.test(toCustomer), toCustomer);
     const STAFF = (config.salesTeamNumbers || [])[0];
     check('...our own people still read "portal"', !STAFF || tn.forReader(card, STAFF + '@cloud') === card);
+  }
+
+  // [180e] Founder, 7 Dec, Bansal Auto Parts review: on 29 Oct Whapi refused the Draft SO PDF, its caption went alone
+  // ("Draft SO bhej diya" with no PDF) and the bot then said "Draft SO upar bheja hai".
+  console.log('\n[180e] "Draft SO bhej diya" only when the PDF went');
+  {
+    const cd185 = require('../src/core/cartDraft');
+    const order = { id: 'ORD-18501', chatId: 'wag-120363000000185000@whapi', lines: [{ partNo: 'P185', qty: 2, available: 5, rate: 100, mrp: 150, source: 'portal' }] };
+    store.orders().push(order);
+    const posted = [];
+    const refuses = { transport: { sendDocument: async (to, buf, name, mime, caption, opts) => (posted.push({ caption, opts }), null) } };
+    let d = await cd185.send(refuses, order.chatId, order, { customer: { name: 'Sample 185' } });
+    check('a refused PDF is not "sent", and the file is asked for strictly (no caption alone)', d.lines.length === 1 && d.sent === false && posted[0] && posted[0].opts && posted[0].opts.strict === true, JSON.stringify({ d, posted }));
+    check('...the lines in words never say it was sent', !/bhej diya|upar bheja/i.test(cd185.TEXT.inWords(false) + cd185.TEXT.inWords(true)) && /Sahi hai\?/.test(cd185.TEXT.inWords(false)));
+    const goes = { transport: { sendDocument: async () => 'wamid-185' } };
+    d = await cd185.send(goes, order.chatId, order, { customer: { name: 'Sample 185' } });
+    check('...a PDF that went is sent', d.sent === true);
+    // Whapi itself: refused with strict, nothing else goes; without it, the words at least.
+    const wh185 = require('../src/integrations/whapi');
+    const was185 = { g: process.env.WHAPI_GROUP_ID, t: process.env.WHAPI_TOKEN, f: global.fetch };
+    process.env.WHAPI_GROUP_ID = '120363000000185000';
+    process.env.WHAPI_TOKEN = 'smoke';
+    const calls = [];
+    global.fetch = async (u) => (calls.push(String(u)), { ok: false, status: 402, json: async () => ({ error: 'trial limit' }) });
+    try {
+      const strictId = await wh185.sendFile('120363000000185000', Buffer.from('pdf'), 'application/pdf', 'Draft SO - Sample 185.pdf', 'Draft SO bhej diya', 'document', { strict: true, plain: true });
+      const strictCalls = calls.length;
+      calls.length = 0;
+      await wh185.sendFile('120363000000185000', Buffer.from('pdf'), 'application/pdf', 'Draft SO - Sample 185.pdf', 'Draft SO bhej diya', 'document', { plain: true });
+      check('Whapi: a refused file with strict posts nothing else', strictId === null && strictCalls === 1 && calls.some((u) => /messages\/text/.test(u)), JSON.stringify({ strictId, strictCalls, calls }));
+    } finally {
+      global.fetch = was185.f;
+      process.env.WHAPI_GROUP_ID = was185.g === undefined ? '' : was185.g;
+      process.env.WHAPI_TOKEN = was185.t === undefined ? '' : was185.t;
+    }
   }
 
   // [181] Founder, 3 Nov, Seema Pandey, ORD-1629: a cancel reaches an order waiting for approval.

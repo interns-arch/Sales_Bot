@@ -516,7 +516,7 @@ async function sendFile(group, buffer, mime, filename, caption, kind = 'document
   // opts.quoted: the message this file answers, however old. Whapi may refuse an old one: then plain.
   const quoted = opts.plain ? null : opts.quoted || quotedFor(to);
   if (quoted) body.quoted = quoted;
-  const plainAgain = () => sendFile(group, buffer, mime, filename, caption, kind, { plain: true, mentions: opts.mentions });
+  const plainAgain = () => sendFile(group, buffer, mime, filename, caption, kind, { plain: true, mentions: opts.mentions, strict: opts.strict });
   if (type === 'document' && filename) body.filename = String(filename);
   try {
     const res = await fetch(`${s.url}/messages/${type}`, {
@@ -530,14 +530,14 @@ async function sendFile(group, buffer, mime, filename, caption, kind = 'document
       store.log('whapi', `${type} to group ${to} refused (HTTP ${res.status}): ${JSON.stringify(data).slice(0, 200)}`);
       if (opts.quoted) return plainAgain();
       refused(res.status, data);
-      return caption ? reply(group, caption) : null; // the words at least
+      return caption && !opts.strict ? reply(group, caption) : null; // the words at least, unless the file or nothing
     }
     store.log('whapi', `${type} posted to group ${to}: ${filename || m} (${Math.round(buffer.length / 1024)} KB)`);
     return (data.message && data.message.id) || 'wag-' + Date.now();
   } catch (e) {
     store.log('whapi', `${type} to group ${to} failed: ` + String((e && e.message) || e).slice(0, 120));
     if (opts.quoted) return plainAgain();
-    return caption ? reply(group, caption) : null;
+    return caption && !opts.strict ? reply(group, caption) : null;
   }
 }
 

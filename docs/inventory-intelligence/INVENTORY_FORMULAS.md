@@ -127,3 +127,17 @@ SS = z × √(P·σd² + d²·σL²)
 **Z parts with ≥ 8 weeks — bootstrap**: 2,000 draws; each draws a protection time (N(P, σL), floored at 0, when σL is known, else P), then adds that many past weeks picked at random with replacement (a part-week counts its fraction). SS = the service-level quantile of the totals (nearest rank) − d × P, floored at 0. Seed fixed per part (FNV-1a of the part key ⊕ 20261207): the same input always gives the same SS.
 
 **No SS** when: no service level, lead time unknown, or no measure of spread. **SS = 0** when there is no demand at all (`no_demand`). SS is never negative. Every result carries its inputs (z, P, L, σL, d, σd and its basis) and its warnings.
+
+## M13 — Reorder point and stockout date (`src/core/inventoryIntelligence/reorder.js`, `npm run test:inv-reorder`)
+
+**Reorder point**: ROP = d × P + SS — d = forecast per week (M9), P = lead + review in weeks and SS from M12. No SS → no ROP, said so.
+
+**Reorder now** when position (M10: on hand + all incoming, overdue lines included) ≤ ROP. `gap` = ROP − position (> 0: that far below). Stock unknown → no call.
+
+**Stockout date**: start with on hand today, use d ÷ 7 a day, add each incoming line on its ETA in ETA order. A line lands only if stock is still above 0 the day before its ETA; a line landing the day stock reaches 0 is too late. Lines past their ETA or without one are **not** counted for the date (said so) — they still count in the position. Stockout day = last arrival day (or today) + ⌊stock ÷ daily demand⌋.
+- Example: 10 on hand, 1 a day, 5 arriving 10 Dec (3 days) → 7 left + 5 = 12 → 12 more days → **22 Dec**.
+- No forecast demand → no stockout date. `days_of_cover` = on hand ÷ daily demand (incoming not counted).
+
+**Order-by date** = stockout date − lead time (days, rounded up). Past → `late`: an order placed today arrives after the stockout, said so. Lead time unknown → no order-by date. A lead time covering transit only (M11, no `order_to_dispatch_days` policy) is said to make this date possibly too late.
+
+Nothing is stored here; M19 turns these into recommendations.

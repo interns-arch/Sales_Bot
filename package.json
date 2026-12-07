@@ -49,6 +49,7 @@
     "test:inv-position": "node scripts/test-inventory-position.js",
     "test:inv-leadtime": "node scripts/test-inventory-leadtime.js",
     "test:inv-safetystock": "node scripts/test-inventory-safetystock.js",
+    "test:inv-reorder": "node scripts/test-inventory-reorder.js",
     "test:placed-by": "node scripts/test-placed-by.js",
     "test:payment-confirm": "node scripts/test-payment-confirm.js",
     "test:option-card": "node scripts/test-option-card.js",

@@ -4,7 +4,7 @@ Read this first when resuming. Plan: `IMPLEMENTATION_PLAN.md`.
 
 ## Next exact task
 
-**M13 — reorder point + stockout date**: `reorder.js`, pure. ROP = d × P + SS (M9, M11, M12); reorder when position (M10: on hand + incoming due within P − backorders) ≤ ROP. Stockout date = today + on hand ÷ daily demand, with incoming added on its ETA (overdue lines not counted, said so). Any input unknown → no ROP / date, said so. Then M14 (target stock).
+**M14 — target stock**: `targetStock.js`, pure. Order-up-to level S = d × (P + cover weeks) + SS, cover / review from policy (`target_cover_weeks`; none → S = ROP + one review period of demand, said so). Suggested qty before MOQ/pack = max(0, S − position). Then M15 (purchase quantity: MOQ, pack, budget from policy).
 Before anything runs live: founder's OK to apply 022 by hand; daily jobs need M20; service levels are Plan §9 q5.
 
 ## Status
@@ -24,7 +24,7 @@ Before anything runs live: founder's OK to apply 022 by hand; daily jobs need M2
 | 10 | Inventory position | ✅ built (7 Dec) | position.js | `npm run test:inv-position` (20 checks); `load` against real tables in PGlite fed by M4/M5 writers | on hand from the latest complete file (policy warehouses), absent → 0 only if the file is ≥ 50 % of the previous one, else unknown; live total only as cross-check or when no file; incoming = remaining qty with ETA, overdue flagged; reserved NULL + warning. Nothing stored |
 | 11 | Lead time | ✅ built (7 Dec) | leadTime.js, policies.js (shared policy reader) | `npm run test:inv-leadtime` (19 checks); `load` against real tables in PGlite | policy `lead_days` first; else observed transit (≥3: part → supplier → all), else ETA estimate (low), else unknown. Transit only unless `order_to_dispatch_days` policy is entered — every result says what it covers. Tracking-day lines excluded |
 | 12 | Safety stock | ✅ built (7 Dec) | safetyStock.js | `npm run test:inv-safetystock` (39 checks, hand-worked numbers) | normal z × √(P·σd² + d²·σL²) for X/Y; bootstrap quantile (2,000 draws, fixed seed per part) for Z with ≥ 8 weeks; P = lead + review; no service level / lead time → no SS, never a built-in level |
-| 13 | ROP + stockout date | ⏳ | — | — | |
+| 13 | ROP + stockout date | ✅ built (7 Dec) | reorder.js | `npm run test:inv-reorder` (25 checks, hand-worked dates; M10 → M12 → M13 together) | ROP = d × P + SS; reorder when position ≤ ROP; stockout day walks on hand + incoming by ETA (overdue / no-ETA lines left out of the date, kept in the position); order-by = stockout − lead, late flagged. Nothing stored |
 | 14 | Target stock | ⏳ | — | — | |
 | 15 | Purchase quantity | ⏳ | — | — | MOQ / pack from policy table |
 | 16 | Stock health | ⏳ | — | — | |
@@ -42,6 +42,8 @@ Before anything runs live: founder's OK to apply 022 by hand; daily jobs need M2
 See Plan §9. Biggest: no goods-receipt data (lead time can't be measured), no reserved-stock field, no MOQ/pack/landed cost, and the cost basis needs a decision.
 
 ## Log
+
+- 7 Dec 2026 — M13 built (reorder.js). Pure; no table.
 
 - 7 Dec 2026 — M12 built (safetyStock.js). Service levels and review period still to be entered (Plan §9 q5); until then every part says "no service level entered".
 

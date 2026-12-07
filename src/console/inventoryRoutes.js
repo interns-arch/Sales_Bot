@@ -14,6 +14,7 @@
 //   GET  /api/inventory/suppliers              measured scorecard (M17)
 //   GET  /api/inventory/plan.pdf | guide.pdf   the plan as a PDF (M22), the staff guide
 //   GET  /api/inventory/evaluation?weeks=8     how the plan did (M24): forecast vs actual, stockouts warned, decisions
+//   GET  /api/inventory/links?status=review    enquiry → order links (M3); POST /api/inventory/links/:id/decision { decision: confirmed | rejected }
 //   POST /api/inventory/recommendations/:id/decision   { decision, qty?, reason? }
 
 const cfg = require('../core/inventoryIntelligence/config');
@@ -201,6 +202,69 @@ function mount(app, { guard, requireSuper, isSuper, query = liveQuery } = {}) {
       return { ok: true, id: out ? Number(out.id) : null, decision, qty, reason, by, at: out ? out.decided_at : null };
     }),
   );
+
+  // M3: enquiry → order links a person should look at (score below the line), newest first.
+  app.get(
+    '/api/inventory/links',
+    guard,
+    on,
+    safe(async (req, q) => {
+      const status = LINK_STATUS.includes(String(req.query.status)) ? String(req.query.status) : 'review';
+      const r = await q(
+        `SELECT l.id, l.method, l.score, l.status, l.linked_qty, l.evidence, l.decided_by, l.updated_at,
+                e.part_key, p.part_no, p.name, e.customer_ref, e.qty AS asked, e.occurred_at AS asked_at,
+                s.qty AS ordered, s.occurred_at AS ordered_at, s.source_id AS order_ref
+           FROM inv_demand_links l
+           JOIN inv_demand_events e ON e.id = l.enquiry_id
+           JOIN inv_demand_events s ON s.id = l.so_id
+           LEFT JOIN inv_parts p ON p.part_key = e.part_key
+          WHERE l.status = $1 ORDER BY e.occurred_at DESC LIMIT 200`,
+        [status],
+      );
+      const c = await q('SELECT status, count(*)::int AS n FROM inv_demand_links GROUP BY status', []);
+      return {
+        status,
+        counts: Object.fromEntries(((c && c.rows) || []).map((x) => [x.status, Number(x.n)])),
+        rows: ((r && r.rows) || []).map((x) => ({
+          id: Number(x.id),
+          method: x.method,
+          score: num(x.score),
+          status: x.status,
+          linked_qty: num(x.linked_qty),
+          evidence: x.evidence || {},
+          decided_by: x.decided_by || null,
+          part_key: x.part_key,
+          part_no: x.part_no || x.part_key,
+          name: x.name || null,
+          customer: x.customer_ref || null,
+          asked: num(x.asked),
+          asked_at: x.asked_at,
+          ordered: num(x.ordered),
+          ordered_at: x.ordered_at,
+          order_ref: x.order_ref || null,
+        })),
+      };
+    }),
+  );
+  app.post(
+    '/api/inventory/links/:id/decision',
+    guard,
+    on,
+    requireSuper,
+    express.json({ limit: '2kb' }),
+    safe(async (req, q, res) => {
+      const id = Number(req.params.id);
+      const decision = String((req.body || {}).decision || '');
+      if (!Number.isInteger(id) || id < 1) return void res.status(400).json({ error: 'Unknown link' });
+      if (!['confirmed', 'rejected'].includes(decision)) return void res.status(400).json({ error: 'Choose confirm or reject' });
+      const by = String((req.body || {}).by || '').trim().slice(0, 60) || 'Super Admin';
+      const u = await q('UPDATE inv_demand_links SET status = $2, decided_by = $3, updated_at = now() WHERE id = $1 RETURNING id, status', [id, decision, by]);
+      if (!(u && u.rows && u.rows[0])) return void res.status(404).json({ error: 'Unknown link' });
+      return { ok: true, id, status: decision, by };
+    }),
+  );
 }
+
+const LINK_STATUS = ['review', 'auto', 'confirmed', 'rejected'];
 
 module.exports = { mount, rowOut, sortRows };

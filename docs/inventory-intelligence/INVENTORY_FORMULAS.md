@@ -301,3 +301,23 @@ Measured checks only; nothing here changes the advice.
 
 Window: the last 8 complete weeks by default (`?weeks=1..52` on the API). The daily chain runs `evaluate` after `recommend` (needs `history`); it only writes settled pairs. Shown in a "How the plan did" card on the Replenishment page (`GET /api/inventory/evaluation`) and at the end of the plan PDF (left out, not an error, when it cannot be read).
 
+## M3 — Enquiry → order links (`src/core/inventoryIntelligence/matcher.js`, `npm run test:inv-matcher`)
+
+Ties an enquiry to the order that came of it, with the evidence, in `inv_demand_links`. History (M7) counts a linked enquiry (status auto or confirmed) as ordered, so it is never also counted as lost demand.
+
+**Who is who.** Enquiries are keyed by the customer's number (`ph:91…`), bot orders by the portal account (`acct:…`) when one was chosen. They are tied only by what the events say: an order or an answered enquiry that has both (M2 now keeps `attrs.phone_ref` on new order and answer events; older answers give the number from the chat they came in). A number tied to more than one account is ambiguous. **The same part number alone never links**: an ask with no customer is not linked.
+
+**Methods**
+- `session`: the customer said "order" on the enquiry (enquiry_answered, outcome ordered). The first order of that part by the same customer at or after the answer, within the window (14 days, history's), is the one; their asks for the part in the window before the answer link to it. Score 1, auto.
+- `evidence`: otherwise, the first order of the part by the same customer after the ask, within the window. Score = who × when × qty:
+  - who: 1 same key, 0.9 tied through their number, 0.6 ambiguous;
+  - when: 1 − 0.5 × days / 14 (0.5 … 1);
+  - qty: 1 when ordered ≤ asked (or no qty asked), else asked ÷ ordered, at least 0.5.
+  - Score ≥ 0.7 → auto; below → review (a person decides on the Replenishment page: "Same order" / "Not related", Super Admin).
+  - Worked: same account, ordered 3 of 4 asked, 2 days later → 1 × 0.9286 × 1 = 0.9286 auto. Through their number, 7 days → 0.9 × 0.75 = 0.675 review.
+- `order_id`: kept for an exact enquiry → order id; nothing records one yet.
+
+`linked_qty` = the smaller of asked and ordered (ordered when no qty was asked). A fully cancelled order links nothing. Links are only added (`ON CONFLICT DO NOTHING`), so a person's confirmed / rejected is never overwritten. A rejected link stops counting, but history's own rule (same customer key, order in the window) still applies.
+
+Daily chain: `match` runs after `sweep` and before `history`, over the last 8 weeks (all events the first time).
+

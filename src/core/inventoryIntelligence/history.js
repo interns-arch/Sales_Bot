@@ -63,7 +63,8 @@ function build(events, opts = {}) {
   const policy = { ...POLICY, ...opts };
   const asOf = ms(policy.asOf == null ? Date.now() : policy.asOf);
   const windowMs = policy.windowDays * DAY;
-  const links = policy.links instanceof Set ? policy.links : new Set(policy.links || []);
+  // Ids as text: pg gives BIGINT as a string, PGlite and tests as a number.
+  const links = new Set([...(policy.links || [])].map(String));
   const report = { events: 0, orphanCancels: 0, lostNoCustomer: 0, unknownOutcome: 0, enquiriesConverted: 0, ignored: 0 };
   const buckets = new Map();
   const bucket = (part, week) => {
@@ -171,7 +172,7 @@ function build(events, opts = {}) {
       report.unknownOutcome += cluster.length;
       return;
     }
-    const linked = cluster.some((e) => e.id != null && links.has(e.id));
+    const linked = cluster.some((e) => e.id != null && links.has(String(e.id)));
     const ordered = customer
       ? (ordersOf.get(customer + '|' + first.part_key) || []).filter((o) => o.at >= first.at && o.at <= end).reduce((n, o) => n + o.qty, 0)
       : 0;
@@ -234,7 +235,15 @@ async function rebuild({ query, from, to = Date.now(), asOf = Date.now(), policy
          FROM inv_demand_events WHERE occurred_at >= $1 AND occurred_at < $2 ORDER BY occurred_at, id`,
       [new Date(fromMs).toISOString(), readTo],
     );
-    const { buckets, report } = build((res && res.rows) || [], { ...p, asOf });
+    // M3: enquiries a link (auto or confirmed by a person) ties to an order are not lost demand.
+    let links = [];
+    try {
+      const l = await query("SELECT enquiry_id FROM inv_demand_links WHERE status IN ('auto', 'confirmed')", []);
+      links = ((l && l.rows) || []).map((x) => String(x.enquiry_id));
+    } catch (_) {
+      links = []; // no links table read: the customer-and-window rule alone, as before M3
+    }
+    const { buckets, report } = build((res && res.rows) || [], { ...p, asOf, links });
     const rows = buckets.filter((b) => b.week >= fromWeek && b.week <= toWeek).map((b) => ({ ...b, built_run_id: runId }));
     // One statement: upsert the new rows (CTE), and delete the range's rows that
     // are no longer produced. (A DELETE-then-INSERT in one statement does not

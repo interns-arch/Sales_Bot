@@ -96,6 +96,12 @@ const call = (server, method, path, { body, signed = true, sup = false } = {}) =
       const r = await call(server, 'GET', '/api/inventory/evaluation?weeks=4');
       check('evaluation: 200 with forecast, stockouts and decisions', r.status === 200 && r.body.forecast && r.body.stockouts && r.body.decisions, { status: r.status, body: r.body });
     }
+    {
+      const r = await call(server, 'GET', '/api/inventory/links');
+      check('links to check: 200, review by default', r.status === 200 && r.body.status === 'review' && Array.isArray(r.body.rows), { status: r.status, body: r.body });
+      check('link decision: not Super Admin → 403', (await call(server, 'POST', '/api/inventory/links/3/decision', { body: { decision: 'confirmed' } })).status === 403);
+      check('link decision: only confirm or reject', (await call(server, 'POST', '/api/inventory/links/3/decision', { body: { decision: 'auto' }, sup: true })).status === 400);
+    }
     for (const [path, name] of [['/api/inventory/plan.pdf', 'Stock plan '], ['/api/inventory/guide.pdf', 'Stock plan - staff guide']]) {
       const r = await call(server, 'GET', path);
       check(`${path} → a PDF download`, r.status === 200 && /application\/pdf/.test(r.type) && r.raw.slice(0, 5).toString() === '%PDF-', { status: r.status, type: r.type, body: r.body });

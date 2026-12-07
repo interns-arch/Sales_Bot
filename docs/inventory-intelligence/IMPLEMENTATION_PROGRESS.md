@@ -4,11 +4,11 @@ Read this first when resuming. Plan: `IMPLEMENTATION_PLAN.md`.
 
 ## Next exact task
 
-**All modules M1–M24 except M3 and M18 are built and switched off.** Next, in this order, only on the founder's word:
+**All modules M1–M24 except M18 are built and switched off.** Next, in this order, only on the founder's word:
 1. Apply migration 022 on the live database by hand (founder's OK; `migrate up` is not run automatically).
 2. Switch on INVENTORY_INTELLIGENCE_ENABLED, then the daily chain runs at 11:30; enter the policies the plan asks for (service level, lead time, order cover weeks …; Plan §9).
 3. After a week of plans: INVENTORY_DASHBOARD_ENABLED, then INVENTORY_WHATSAPP_ENABLED.
-Still open: M3 (enquiry → SO matcher; see its row for what it needs) and M18 (profit, blocked on an approved cost basis).
+Still open: M18 (profit, blocked on an approved cost basis).
 
 ## Status
 
@@ -18,7 +18,7 @@ Still open: M3 (enquiry → SO matcher; see its row for what it needs) and M18 (
 | 6 | Schema (migration 022) | ✅ built, **not applied** (7 Dec) | migrations/022_inventory_intelligence(.down).sql | checked in PGlite: up ×2, constraints, down, up | 13 `inv_*` tables. Nothing applies it at boot. Live `_migrations` drift: apply 022 alone, by hand, only on the founder's OK |
 | 1 | Part master / normalisation | ✅ built (7 Dec) | src/core/inventoryIntelligence/parts.js, config.js | `npm run test:inv-parts` (31 checks); repo SQL also run in PGlite | key = same as core/inquiries; ≥3 letters/digits (no digit rule: 19 real catalogue codes have none, e.g. MBULB, FLB HONDA); aliases only by a person/portal, chains resolved, loops refused; phrases stay in `bot_part_aliases` |
 | 2 | Demand event collector + backfill | ✅ built (7 Dec), **off** | events.js, backfill.js; hooks in core/inquiries.record, core/enquirySession.close, core/orders.recordPlaced + cancel | `npm run test:inv-events` (40 checks); INSERT checked in PGlite | queue → `inv_demand_events`, idem keys, capped (5,000), retries then drops, never throws. Other confirm paths (portal queue, loss billing, advance) caught by `botOrderEvents` sweep (same keys) — to run nightly in M20. Backfill dry-run by default; `until` required. Agent enquiries with no account chosen were never in `bot_customer_events` |
-| 3 | Enquiry → SO matcher | ⏳ | — | — | needs order id stored on the enquiry session close (small change in live code) |
+| 3 | Enquiry → SO matcher | ✅ built (7 Dec), **off** | inventoryIntelligence/matcher.js; `match` step in orchestrator.js; history.js reads links; events.js keeps the customer's number on new order / answer events; GET /api/inventory/links + POST …/links/:id/decision; "to check" card on the Replenishment page; app rebuilt | `npm run test:inv-matcher` (20 checks, made-up customers); `test:inv-api` +3; PGlite: links written once, a confirmed link survives a rerun, history no longer counts a linked ask as lost | session (said "order") → score 1; else evidence score, below 0.7 to review; part number alone never links. No live-code change: the order id on session close (`order_id` method) is not needed for this |
 | 4 | Inventory collector | ✅ built (7 Dec), **off** | inventory.js | `npm run test:inv-stock` (25 checks); 9,000-row run in PGlite (0.8 s, rerun idempotent); parser run read-only on the live 7 Dec file | daily file → `inv_stock_snapshots` (source stock_csv, per warehouse), duplicates summed, higher MRP kept + clash counted; a part absent from the file is NOT written as 0 (M10 decides); `reserved` always NULL; live `partStatus` for ≤50 parts → warehouse `ALL`, source portal_live; each daily run in `inv_runs`. Not scheduled yet (M20) |
 | 5 | Purchase / supplier collector | ✅ built (7 Dec), **off** | purchases.js; 022 `inv_purchase_lines` reshaped (consignment, received/damaged/remaining qty, received_at_source) | `npm run test:inv-purchases` (21 checks); received-date logic over 4 simulated days in PGlite; live parse read-only | incoming shipments → one row per PO × consignment × part; receipt date = first day received qty seen > 0 ('observed'), already-received on first sight = 'before_tracking' (no date); partStatus POs (no PO no.) keyed 'date:<po_date>', shortlist ≤50; no cost stored. Needs a daily run (M20) |
 | 7 | Demand history | ✅ built (7 Dec) | history.js; 022 `inv_demand_buckets` reshaped (so_qty, fulfilled NULL, lost_pending, demand…); INVENTORY_FORMULAS.md | `npm run test:inv-history` (33 checks); rebuild end to end in PGlite with M2's writer (rerun stable, stale rows removed) | demand = net SO qty + qualified lost (14-day window, same customer, repeats once); unconverted and pending never demand; no-customer asks not counted by default. Real engine caught a DELETE+INSERT-in-one-statement bug the fake could not |
@@ -46,6 +46,7 @@ See Plan §9. Biggest: no goods-receipt data (lead time can't be measured), no r
 
 ## Log
 
+- 7 Dec 2026 — M3 built (enquiry → order links). Found while building: enquiries are keyed by the number and bot orders by the account, so history's own "same customer ordered" check missed those orders and counted the ask as lost AND the order as sold; links fix it. Card not seen in the browser (the preview has no links to check).
 - 7 Dec 2026 — M24 built (how the plan did). The PGlite run caught "written 0" (PGlite counts inserted rows as affectedRows, pg as rowCount; both read now). The sample PDF caught an M22 gap: an empty plan had no staff-only footer; fixed.
 - 7 Dec 2026 — M23 built (staff WhatsApp tools, read only). Not tried on a real WhatsApp line: needs 022 applied and the switches on.
 - 7 Dec 2026 — M22 built (plan PDF + staff guide PDF). Looking at the sample caught a blank last page (the footer written below the margin started a page) and part number and name run together; both fixed before commit.

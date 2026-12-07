@@ -226,6 +226,7 @@ export default function Replenishment({ dashKey }) {
         </Card>
       ) : null}
       {run ? <HowItDid api={api} /> : null}
+      {status && status.tables ? <LinkReview api={api} sup={sup} /> : null}
     </div>
   );
 }
@@ -294,6 +295,59 @@ function HowItDid({ api }) {
           </div>
         </div>
       ) : null}
+    </Card>
+  );
+}
+
+// M3: enquiries tied to an order on weak evidence — a person confirms or rejects. Shown only when there are some.
+function LinkReview({ api, sup }) {
+  const [d, setD] = useState(null);
+  const [busy, setBusy] = useState(0);
+  const [msg, setMsg] = useState('');
+  const load = () => api('/api/inventory/links?status=review').then(setD, () => setD(null));
+  useEffect(() => {
+    load();
+  }, []);
+  if (!d || !d.rows.length) return null;
+  const decide = async (id, decision) => {
+    setBusy(id);
+    setMsg('');
+    try {
+      await api(`/api/inventory/links/${id}/decision`, { method: 'POST', body: JSON.stringify({ decision }) });
+      await load();
+    } catch (e) {
+      setMsg(e.message || 'Could not save');
+    }
+    setBusy(0);
+  };
+  return (
+    <Card className="space-y-3 p-4">
+      <div>
+        <div className="font-semibold">Enquiries tied to an order — to check <Badge variant="wait">{d.rows.length}</Badge></div>
+        <div className="text-sm text-muted-foreground">
+          The same customer asked for the part and later ordered it, but the match is not certain. A confirmed link counts the enquiry as ordered (not lost demand) from the next daily run.
+        </div>
+      </div>
+      {msg ? <div className="rounded-md bg-bad-bg px-3 py-2 text-sm text-bad">{msg}</div> : null}
+      <div className="divide-y rounded-md border">
+        {d.rows.slice(0, 50).map((l) => (
+          <div key={l.id} className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm">
+            <div className="min-w-0">
+              <div className="font-medium">{l.part_no}{l.name ? <span className="text-muted-foreground"> · {l.name}</span> : null}</div>
+              <div className="text-xs text-muted-foreground">
+                Asked {n(l.asked)} on {when(l.asked_at)} · ordered {n(l.ordered)} on {when(l.ordered_at)} · {l.evidence.who || 'same customer'} · match {Math.round(l.score * 100)}%
+              </div>
+            </div>
+            {sup ? (
+              <div className="flex gap-2">
+                <Button size="sm" variant="outline" disabled={busy === l.id} onClick={() => decide(l.id, 'confirmed')}><Check />Same order</Button>
+                <Button size="sm" variant="ghost" disabled={busy === l.id} onClick={() => decide(l.id, 'rejected')}><X />Not related</Button>
+              </div>
+            ) : null}
+          </div>
+        ))}
+      </div>
+      {!sup ? <div className="text-xs text-muted-foreground">Links are confirmed by the Super Admin.</div> : null}
     </Card>
   );
 }

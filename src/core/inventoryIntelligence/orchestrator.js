@@ -8,6 +8,7 @@
 //   incoming   M5  incoming shipments → inv_purchase_lines (gives receipts a date)
 //   sweep      M2  bot orders of the last 30 days → demand events (same idem keys
 //                  as the hooks, so nothing is counted twice)
+//   match      M3  enquiry → order links (last 8 weeks; all of them the first time); history reads them
 //   history    M7  rebuild the last 8 weeks of buckets (all of them the first time)
 //   classify   M8  weekly: when the last ok run is 6+ days old
 //   forecast   M9  weekly, after classify
@@ -28,6 +29,7 @@ const NEEDS = {
   stock: [],
   incoming: [],
   sweep: [],
+  match: [],
   history: [],
   classify: ['history'],
   forecast: ['history', 'classify'],
@@ -99,6 +101,18 @@ async function runChain({ query, portal = null, orders = null, sellerId = null, 
       for (let i = 0; i < rows.length; i += 200) written += await ev.writeBatch(query, rows.slice(i, i + 200));
       return { orders: list.length, events: rows.length, written };
     },
+    match: async () => {
+      const has = await query('SELECT 1 FROM inv_demand_links LIMIT 1', []);
+      let from;
+      if (has && has.rows && has.rows.length) from = Date.parse(addWeeks(weekOf(now), -(p.historyWeeks - 1)) + 'T00:00:00+05:30');
+      else {
+        const first = await query('SELECT min(occurred_at) AS t FROM inv_demand_events', []);
+        const t0 = first && first.rows && first.rows[0] && first.rows[0].t;
+        if (!t0) return { skipped: 'no demand events yet' };
+        from = Math.max(new Date(t0).getTime(), now - 52 * 7 * 24 * 3600 * 1000);
+      }
+      return require('./matcher').run({ query, from, to: now });
+    },
     history: async () => {
       const has = await query('SELECT 1 FROM inv_demand_buckets LIMIT 1', []);
       let from;
@@ -159,6 +173,8 @@ function summary(name, r) {
       return { lines: r.lines, written: r.written };
     case 'sweep':
       return { orders: r.orders, events: r.events, written: r.written };
+    case 'match':
+      return { links: r.links, written: r.written, review: r.report && r.report.review };
     case 'history':
       return { fromWeek: r.fromWeek, toWeek: r.toWeek, written: r.written, removed: r.removed };
     case 'classify':

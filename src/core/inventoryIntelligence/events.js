@@ -111,6 +111,7 @@ function answeredEvents({ chatId, buyerId, state, lines, at, phone }) {
   if (!['ordered', 'declined'].includes(state)) return [];
   const when = iso(at);
   const customer = customerRef({ accountId: buyerId, phone: phone || chatId });
+  const phoneRef = customerRef({ phone: phone || chatId });
   return (lines || [])
     .map((l) =>
       makeEvent({
@@ -123,7 +124,8 @@ function answeredEvents({ chatId, buyerId, state, lines, at, phone }) {
         qty: l.asked,
         qtyKnown: l.qtyKnown !== false,
         outcome: state,
-        attrs: { available: num(l.available), status: l.status || null },
+        // phone_ref: the customer's own number beside the account, so M3 can tie phone-keyed enquiries to account-keyed orders.
+        attrs: { available: num(l.available), status: l.status || null, ...(phoneRef && phoneRef !== customer ? { phone_ref: phoneRef } : {}) },
         at: l.answeredAt || when,
       }),
     )
@@ -172,6 +174,7 @@ function confirmedEvents(order) {
     facts = {};
   }
   const customer = customerRef({ accountId: facts.accountId, phone: facts.phone });
+  const phoneRef = customerRef({ phone: facts.phone });
   const ids = soIds(order);
   return perPart(
     (order.lines || []).filter((l) => l.source !== 'unidentified'),
@@ -186,7 +189,7 @@ function confirmedEvents(order) {
         partNo: p.partNo,
         customer,
         qty: p.qty,
-        attrs: { so: ids, via: facts.via || null, ...p.flags },
+        attrs: { so: ids, via: facts.via || null, ...(phoneRef && phoneRef !== customer ? { phone_ref: phoneRef } : {}), ...p.flags },
         at: order.confirmedAt || order.createdAt,
       }),
     )

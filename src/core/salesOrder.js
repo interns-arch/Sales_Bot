@@ -490,6 +490,24 @@ function label(row) {
 // the limit told nobody anything; the days a bill may stay unpaid are the
 // collection days, on the account's credit control. Kept an hour.
 const collectionCache = new Map(); // accountId -> { at, days }
+
+// Does the customer read this chat? A Whapi group that is one customer's (core/groupCustomer), not one of ours.
+function customerReads(chatId) {
+  if (!chatId || !/@whapi$|^wag-/.test(String(chatId))) return false;
+  try {
+    const gc = require('./groupCustomer');
+    return Boolean(gc.get(chatId)) && !gc.isInternal(chatId);
+  } catch (_) {
+    return false;
+  }
+}
+
+// The account as its owner may read it: who it is, nothing of ours.
+function publicCard(full) {
+  const dash = (v) => (v === null || v === undefined || String(v).trim() === '' ? '—' : String(v).trim());
+  return [`*${dash(full && full.name)}*`, 'GST: ' + dash(full && full.gst_no), 'Phone: ' + dash(full && (full.phone || full.mobile)), 'Location: ' + dash(place(full || {}))].join('\n');
+}
+
 async function collectionDaysOf(accountId, row) {
   if (row && row.collection_days != null && row.collection_days !== '') return Number(row.collection_days);
   const id = String(accountId == null ? '' : accountId).replace(/\D/g, '');
@@ -514,7 +532,12 @@ const creditLine = (money, limit, days, sep = ' · ') => `${money(limit)}${days 
 // in from the name search. The discounts are the ones that apply today.
 // CREDIT TERMS ARE FOR ADMINS (founder, 4 Nov: credit limit, credit days and
 // collection days not to the customer or the agent, anywhere). viewer = who reads it.
-async function customerCard(row, t, { viewer = null } = {}) {
+//
+// IN A CUSTOMER'S OWN GROUP THE CUSTOMER READS IT (founder, 7 Dec, "Fix 8"; live, Technic Automobiles, 4 Dec 14:10:
+// our person's "Rate galat hai" started a discount setup, and the group read "Agent: Accounts Team", "⚠️ Credit
+// control: BLOCKED", "Overdue payment pending"). chatId: where it goes. A Whapi group that is a customer's gets only
+// who the account is — no agent, credit control, due or discount.
+async function customerCard(row, t, { viewer = null, chatId = null } = {}) {
   const admin = Boolean(viewer) && (config.adminNumbers || []).includes(store.normPhone(viewer));
   const portal = require('../integrations/dealerPortal');
   let full = row;
@@ -522,6 +545,7 @@ async function customerCard(row, t, { viewer = null } = {}) {
     const rows = await portal.searchAccounts(row.name).catch(() => []);
     full = { ...row, ...(rows.find((r) => Number(r.id) === Number(row.id)) || {}) };
   }
+  if (customerReads(chatId)) return publicCard(full);
   const money = (v) => (v === null || v === undefined || v === '' ? null : '₹' + Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 }));
   const discounts = await portal.activeDiscounts(full.id).catch(() => []);
   // The warehouse their orders go from (founder, 28 Oct: "add customer home branch").
@@ -1470,7 +1494,7 @@ function menuText(name, t) {
 const ORDER_Q = (t) => t('Is the order for this customer? (yes / no)', 'Order isi customer ke liye hai? (haan / nahi)');
 // The card, then the menu — or, with parts already sent, the order question.
 async function cardAndAsk(m, row, reply, t, { items = null } = {}) {
-  const card = await customerCard(row, t, { viewer: m.from });
+  const card = await customerCard(row, t, { viewer: m.from, chatId: m.chatId });
   if (items && items.length) return reply(card + '\n\n' + ORDER_Q(t));
   const s = sessions.get(m.chatId);
   if (s && s.stage === 'choose') sessions.set(m.chatId, { ...s, menu: true });
@@ -2115,7 +2139,7 @@ async function handle(bot, m, text, reply, t) {
     store.log('sales', m.from + ' asked for an order for ' + what + ': ' + rows.length + ' account(s)');
     if (rows.length === 1) {
       start(m.chatId, rows, items);
-      const card = await customerCard(rows[0], t, { viewer: m.from });
+      const card = await customerCard(rows[0], t, { viewer: m.from, chatId: m.chatId });
       return orderFor(bot, m, await choose(m.chatId, 0), reply, t, card);
     }
     start(m.chatId, rows.slice(0, MAX_CANDIDATES), items);
@@ -2747,7 +2771,7 @@ async function handle(bot, m, text, reply, t) {
   start(m.chatId, found.top, req.items || takeItems(m.chatId));
   store.log('sales', m.from + ' asked to order for "' + req.customer + '": ' + found.total + ' match(es)');
   if (found.top.length === 1) {
-    const card = await customerCard(found.top[0], t, { viewer: m.from });
+    const card = await customerCard(found.top[0], t, { viewer: m.from, chatId: m.chatId });
     return reply(card + '\n\n' + t('Is the order for this customer? (yes / no)', 'Order isi customer ke liye hai? (haan / nahi)'));
   }
   const listed = found.top.map((r, i) => i + 1 + '. ' + label(r)).join('\n');

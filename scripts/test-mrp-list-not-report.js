@@ -12,6 +12,6 @@ const vimit = ['CT-DL-26-27/4945\tDamaged\tT97690762\t1', 'CT-DL-26-27/4978\tDam
 ok(!mrp.looksLikeReport(vimit), 'the damaged / short / MRP list: not one MRP report');
 ok(!mrp.looksLikeReport(vimit.replace(/\n/g, '\r\n')), 'the same list with CRLF line ends');
 const src = fs.readFileSync(require.resolve('../src/bots/customerBot'), 'utf8');
-ok(/const names = staff \? mrpIssues\.team\(\)/.test(src) && /'Hamari MRP team'/.test(src), 'customers hear "MRP team", staff the names');
+ok(/const names = staff && !theirGroup \? mrpIssues\.team\(\)/.test(src) && /'Hamari MRP team'/.test(src), 'customers (and staff in a customer group) hear "MRP team", staff the names');
 console.log(fail ? `❌ ${fail} FAILED` : 'all passed');
 process.exit(fail ? 1 : 0);

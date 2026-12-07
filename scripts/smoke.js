@@ -13804,6 +13804,28 @@ async function main() {
     gm186._reset();
   }
 
+  // [180g] Founder, 7 Dec, "Fix 8": the Technic group read our account card (agent, "Credit control: BLOCKED",
+  // overdue); Motorrific read "Hamari team (Accounts Team,, Ujjwal)"; every Hinglish chat read "comes in about 7 days".
+  console.log('\n[180g] a customer\'s group never reads our account card; stock lines in Hinglish');
+  {
+    const gc187 = require('../src/core/groupCustomer');
+    const so187 = require('../src/core/salesOrder');
+    const G187 = 'wag-120363000000187000@whapi';
+    gc187.set(G187, { found: true, buyerId: 18701, name: 'Sample Motors 187', phone: '919811100187' }, 'smoke');
+    const row187 = { id: 18701, name: 'Sample Motors 187', gst_no: '07AAAAA0000A1Z5', phone: '9811100187', address: 'Shop 1, Karol Bagh, Delhi', credit_limit: 50000, credit_days: 7, balance: 12000 };
+    const card187 = await so187.customerCard(row187, (en, hi) => hi, { viewer: '919800000777', chatId: G187 });
+    check('in the customer\'s own group: who the account is, nothing of ours', /\*Sample Motors 187\*/.test(card187) && /GST: 07AAAAA0000A1Z5/.test(card187) && !/Credit|Agent|Due|Discount|BLOCKED|Overdue|Home branch/i.test(card187), card187);
+    const staffCard187 = await so187.customerCard(row187, (en, hi) => hi, { viewer: '919800000777', chatId: '919800000777@cloud' });
+    check('...to our person in their own chat: the full card as before', /Agent:/.test(staffCard187) && /Credit control/.test(staffCard187), staffCard187);
+    const rw187 = require('../src/core/readerWords');
+    check('"comes in about 7 days" reads in Hinglish', rw187.hinglish('1. *X1* — ❌ Not available — comes in about 7 days. — MRP Rs.1550', G187) === '1. *X1* — ❌ Abhi stock mein nahi — lagbhag 7 din mein aa jayega. — MRP Rs.1550');
+    check('...and the partial line, the same numbers', rw187.hinglish('🟡 Partially available — 3 of 5 in stock now, the other 2 in about 7 days.', G187) === '🟡 5 mein se 3 abhi stock mein, baaki 2 lagbhag 7 din mein.');
+    process.env.ALWAYS_HINGLISH = 'false';
+    require('../src/core/lang').set('919811100188@cloud', 'en');
+    check('...an English chat keeps the English', /comes in about 7 days/.test(rw187.hinglish('❌ Not available — comes in about 7 days.', '919811100188@cloud')));
+    delete process.env.ALWAYS_HINGLISH;
+  }
+
   // [181] Founder, 3 Nov, Seema Pandey, ORD-1629: a cancel reaches an order waiting for approval.
   console.log('\n[180b] an advance order nobody agreed to; our cost is never told to a customer');
   {

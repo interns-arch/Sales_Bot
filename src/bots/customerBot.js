@@ -4796,7 +4796,10 @@ Baaki ${payments.money(hold.due)} pay hone tak ${order.id} hold pe hai${custPhon
     approvalLog.record({ kind: 'mrp', id: issue.id, event: 'reported', by: issue.reporterName || issue.from, part: issue.partNo, portalMrp, detail: issue.text.slice(0, 160) });
     const sure = await this.sendMrpToTeam(issue, photo);
     // Our people by name to our own staff only; a customer hears "our MRP team" (founder: no staff names to customers).
-    const names = staff ? mrpIssues.team().map((x) => x.name).join(', ') : '';
+    // In a customer's group the customer reads the reply whoever asked (founder, 7 Dec, "Fix 8"; live, Motorrific,
+    // 5 Dec: "Hamari team (Accounts Team,, Ujjwal)") — no names there.
+    const theirGroup = Boolean(m.whapiGroup && require('../core/groupCustomer').get(m.chatId));
+    const names = staff && !theirGroup ? mrpIssues.team().map((x) => x.name).join(', ') : '';
     return reply(
       sure
         ? t(
@@ -6714,7 +6717,7 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
         st.row = rows[0];
         st.step = 'confirmCustomer';
         discountSetup.save(m.chatId, st);
-        const card = await salesOrder.customerCard(rows[0], t, { viewer: m.from });
+        const card = await salesOrder.customerCard(rows[0], t, { viewer: m.from, chatId: m.chatId });
         store.log(this.key, `${m.from}: discount for ${rows[0].name}, named by number in the request`);
         return this.answerDiscount({ ...m, body: 'haan', buttonId: 'DSC_YES' }, 'haan', (x) => reply(card + '\n\n' + x), t);
       }
@@ -6751,7 +6754,7 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     st.row = row;
     st.step = 'confirmCustomer';
     discountSetup.save(m.chatId, st);
-    const card = await salesOrder.customerCard(row, t, { viewer: m.from });
+    const card = await salesOrder.customerCard(row, t, { viewer: m.from, chatId: m.chatId });
     return reply(card + '\n\n' + t('Set up the discount for this customer? (yes / no)', 'Isi customer ka discount setup karein? (haan / nahi)'));
   }
 

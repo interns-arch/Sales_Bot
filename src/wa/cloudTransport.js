@@ -17,7 +17,8 @@ const pyTrace = require('./pyTrace');
 // Every outgoing word passes through this: no backend code reaches a person (core/safeText).
 const { clean } = require('../core/safeText');
 // And a customer never reads our people's names: their department (core/teamNames).
-const forReader = (text, to) => require('../core/teamNames').forReader(text, to);
+// Our fixed stock lines in the chat's own words (core/readerWords).
+const forReader = (text, to) => require('../core/readerWords').hinglish(require('../core/teamNames').forReader(text, to), to);
 // Something we posted in a Whapi group: the customer's last word there has had an answer (core/cartNudge). -> id
 const spokeIn = (chatId, id) => {
   if (id) {

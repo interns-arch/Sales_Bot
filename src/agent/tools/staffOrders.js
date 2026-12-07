@@ -136,7 +136,7 @@ async function openRow(row, last, config, { learn = true } = {}) {
     let card = null;
     if (!inTheirGroup) {
       try {
-        card = await salesOrder.customerCard(row, t(chatId), { viewer: (cfgOf(config) || {}).phone });
+        card = await salesOrder.customerCard(row, t(chatId), { viewer: (cfgOf(config) || {}).phone, chatId });
       } catch (_) {
         card = null;
       }

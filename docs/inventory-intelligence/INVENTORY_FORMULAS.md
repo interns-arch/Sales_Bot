@@ -169,3 +169,22 @@ Policies use the usual scope order (part → supplier → brand → class → gl
 **Shown with it**: rounded_by = q − raw; round_share = rounded_by ÷ raw; adds_weeks = q ÷ d; cover_after_weeks = (position + q) ÷ d. Over policy `max_round_up_share` → flag `heavy_round_up` (look before ordering). d = 0 (order only from `min_stock`) → flag `no_forecast_demand`.
 
 `bySupplier` totals lines, pcs and flagged lines per supplier (unknown supplier named as such). No prices or budget: purchase cost is not approved (Plan §9 q4). Advice only — nothing drafts or places a purchase order.
+
+## M16 — Stock health (`src/core/inventoryIntelligence/stockHealth.js`, `npm run test:inv-health`)
+
+One status per part, the first that applies:
+
+| Status | When |
+|---|---|
+| `unknown` | stock unknown (M10); or stock known, no forecast, and not dead |
+| `out` | nothing on hand and the part has demand: forecast > 0, or demand within the last `dead_weeks` (any demand if no `dead_weeks`) |
+| `short` | M13 `late`: an order placed now lands after the stockout date |
+| `dead` | stock on hand and no demand in the last `dead_weeks` (policy) weeks; needs at least that many weeks of history |
+| `reorder` | position ≤ ROP (M13) |
+| `excess` | position > target (M14) + d × `excess_weeks` (policy) |
+| `ok` | none of the above |
+
+Shown with it: weeks_of_cover = position ÷ d; over_target_pcs = position − target (≥ 0); excess_pcs = position − (target + d × excess_weeks); last_demand_week and weeks_since_demand (M7 series, ending at the last complete week); the reason in words.
+- Example: target 33, d 7, excess_weeks 4 → limit 61; position 70 → **excess 9**; position 50 → ok, 17 over target.
+
+No `dead_weeks` entered → no part is dead; no `excess_weeks` → no part is excess (pcs over target still shown); both said so. `summary` counts parts and on-hand pcs per status. Pcs only — rupee value waits for an approved cost basis (Plan §9 q4).

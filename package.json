@@ -52,6 +52,7 @@
     "test:inv-reorder": "node scripts/test-inventory-reorder.js",
     "test:inv-target": "node scripts/test-inventory-target.js",
     "test:inv-purchaseqty": "node scripts/test-inventory-purchaseqty.js",
+    "test:inv-health": "node scripts/test-inventory-health.js",
     "test:placed-by": "node scripts/test-placed-by.js",
     "test:payment-confirm": "node scripts/test-payment-confirm.js",
     "test:option-card": "node scripts/test-option-card.js",

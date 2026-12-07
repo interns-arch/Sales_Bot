@@ -4,7 +4,7 @@ Read this first when resuming. Plan: `IMPLEMENTATION_PLAN.md`.
 
 ## Next exact task
 
-**M16 — stock health**: `stockHealth.js`, pure. Per part from M10–M14: `short` (stockout before a new order can land), `reorder` (position ≤ ROP), `ok`, `excess` (position above target + policy `excess_weeks` of demand), `dead` (stock and no demand in policy `dead_weeks`), `unknown` (no stock or no forecast). Pcs over target and weeks of cover shown; value only once a cost basis is approved. Then M17 (supplier ranking — blocked on supplier evidence).
+**M17 — supplier ranking**: blocked on supplier evidence (Plan §9). What can be measured now from M5/M11 per supplier: lines, on-time share (received by ETA), transit mean/sd, overdue lines, damaged share. Build `suppliers.js` with those measured scores only — no price or quality score until data exists, and no single "best supplier" without at least policy `min_supplier_lines` lines. If skipped for now: M19 (recommendation engine) next.
 Before anything runs live: founder's OK to apply 022 by hand; daily jobs need M20; service levels are Plan §9 q5.
 
 ## Status
@@ -27,7 +27,7 @@ Before anything runs live: founder's OK to apply 022 by hand; daily jobs need M2
 | 13 | ROP + stockout date | ✅ built (7 Dec) | reorder.js | `npm run test:inv-reorder` (25 checks, hand-worked dates; M10 → M12 → M13 together) | ROP = d × P + SS; reorder when position ≤ ROP; stockout day walks on hand + incoming by ETA (overdue / no-ETA lines left out of the date, kept in the position); order-by = stockout − lead, late flagged. Nothing stored |
 | 14 | Target stock | ✅ built (7 Dec) | targetStock.js | `npm run test:inv-target` (18 checks, hand-worked; M10 → M13 → M14 together) | S = ROP + d × `order_cover_weeks` (none → S = ROP, said so); `min_stock` floor, `max_cover_weeks` cap never below ROP; raw qty = ⌈S − position⌉ when M13 says reorder. No EOQ (no approved costs) |
 | 15 | Purchase quantity | ✅ built (7 Dec) | purchaseQty.js | `npm run test:inv-purchaseqty` (24 checks, hand-worked; M14 → M15 together) | raw → MOQ → whole packs (policies `moq`, `pack_size`); `do_not_reorder` → 0; heavy round-up flagged over `max_round_up_share`; per-supplier totals. No prices / budget; advice only |
-| 16 | Stock health | ⏳ | — | — | |
+| 16 | Stock health | ✅ built (7 Dec) | stockHealth.js | `npm run test:inv-health` (19 checks, hand-worked) | one status per part: unknown / out / short / dead / reorder / excess / ok, with the reason; dead and excess only with `dead_weeks` / `excess_weeks` entered; pcs only, no rupee value yet |
 | 17 | Supplier ranking | ⏳ | — | — | blocked on supplier evidence |
 | 18 | Profit optimiser | ⏳ | — | — | blocked on cost basis + policies |
 | 19 | Recommendation engine | ⏳ | — | — | |
@@ -42,6 +42,8 @@ Before anything runs live: founder's OK to apply 022 by hand; daily jobs need M2
 See Plan §9. Biggest: no goods-receipt data (lead time can't be measured), no reserved-stock field, no MOQ/pack/landed cost, and the cost basis needs a decision.
 
 ## Log
+
+- 7 Dec 2026 — M16 built (stockHealth.js). dead_weeks / excess_weeks still to be entered.
 
 - 7 Dec 2026 — M15 built (purchaseQty.js). MOQ and pack sizes still to be entered (Plan §9); until then the raw quantity is kept and said so.
 

@@ -5716,6 +5716,17 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     // batata hoon"). A photo is read at once but answered only when no more
     // come for PHOTO_ALBUM_WAIT_MS (8 s) - then all of them together, in one reply.
     const att = read.attachment;
+    // A PHOTO OF OUR OWN BILL from a customer (core/billReturns.fromPhoto, 7 Dec — Goel Auto Spares): a return written
+    // on it goes to the returns people; a bill with nothing written is asked about. Never read as a new order.
+    if (att && att.kind === 'photo' && att.docType === 'invoice' && m.mediaBase64 && !(this.isOperator(m) || salesOrder.isSalesPerson(m.from) || customerCreate.agentName(m.from))) {
+      const bill = await require('../core/billReturns')
+        .fromPhoto(this, { buffer: Buffer.from(m.mediaBase64, 'base64'), mime: m.mediaMime, chatId: m.chatId, caption: m.body }, t)
+        .catch((e) => (store.log(this.key, `${m.chatId}: bill photo not checked for a return: ${String((e && e.message) || e).slice(0, 100)}`), null));
+      if (bill && bill.reply) {
+        if (albums.has(m.chatId)) await this.flushAlbum(m.chatId);
+        return reply(bill.reply);
+      }
+    }
     if (att && att.kind === 'photo' && !att.forForm && albumWaitMs() > 0) return this.collectPhoto(m, text, att, reply, t);
     // Anything else while photos are being collected: they are answered first,
     // so nothing is answered out of order.

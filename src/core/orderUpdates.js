@@ -54,6 +54,9 @@ async function sendBill(bot, phone, b, chat) {
 // write (a file outside the window is refused). -> true when told either way.
 const billRetrying = new Set(); // orders whose bill waits for a retry in the group
 async function tellBill(bot, phone, b) {
+  return require('./takeover').asOrderDocs(() => tellBillNow(bot, phone, b));
+}
+async function tellBillNow(bot, phone, b) {
   if (!bot || !bot.transport) return false;
   // THE CUSTOMER'S OWN GROUP, WHEN THEY HAVE ONE (founder, 29 Oct: "bot send
   // invoice pdf too"): the group number posts a file at any hour, so the PDF
@@ -318,6 +321,9 @@ async function tellAgentToo(bot, buyerId, firm, customerPhone, so, stage, s, ext
 }
 
 async function tellGroupDelivered(bot, group, so, d, odoo) {
+  return require('./takeover').asOrderDocs(() => tellGroupDeliveredNow(bot, group, so, d, odoo));
+}
+async function tellGroupDeliveredNow(bot, group, so, d, odoo) {
   if (!bot || !bot.transport || !group) return false;
   const portal = require('../integrations/dealerPortal');
   // The signed bill is a must: without it nothing is sent, and it is looked for again next round.
@@ -529,6 +535,9 @@ async function madeAt(id) {
 // minutes, then left. -> 1 when it went somewhere, else 0.
 const SO_RETRY_MS = [2 * 60 * 1000, 10 * 60 * 1000];
 async function sendSoPdf(bot, order, so, ev, attempt) {
+  return require('./takeover').asOrderDocs(() => sendSoPdfNow(bot, order, so, ev, attempt));
+}
+async function sendSoPdfNow(bot, order, so, ev, attempt) {
   const pc = order.portalCustomer || {};
   const firm = pc.name || ev.customer_name || '';
   const to = await require('./customerDocs').share(bot, {

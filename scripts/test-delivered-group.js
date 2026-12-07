@@ -66,6 +66,26 @@ const check = (n, ok, extra) => { if (ok) { pass++; console.log('  ok   ' + n); 
   await ou.runOnce(bot);
   check('next round: not sent again', !out.length, out);
 
+  // A GROUP UNDER TAKEOVER still gets the delivered message and the signed bill (founder, 7 Dec: "Yes, let them go").
+  const takeover = require('../src/core/takeover');
+  takeover.set(GROUP, true, { by: 'test' });
+  const tr = bot.transport;
+  const held = { sendToChat: tr.sendToChat, sendImage: tr.sendImage };
+  tr.sendToChat = async (chat, text) => (takeover.blocks(chat) ? null : held.sendToChat(chat, text));
+  tr.sendImage = async (chat, ...a) => (takeover.blocks(chat) ? null : held.sendImage(chat, ...a));
+  check('a taken-over group blocks an ordinary bot send', takeover.blocks(GROUP) === true);
+  check('...but not an order document\'s', (await takeover.asOrderDocs(async () => takeover.blocks(GROUP))) === false);
+  ou._seen.set('3863', { stage: 'dispatched', at: Date.now(), sent: { bill: 1, dispatched: 1 } });
+  out.length = 0;
+  portal._setMockLookups({ dispatches: [row3863], pods: { 3863: { found: true, orderId: 3863, podId: 1891, buffer: Buffer.from('x'), mime: 'image/jpeg', invoiceNo: 'CT-DL-26-27/4540', outcome: 'delivered' } } });
+  await ou.runOnce(bot);
+  check('taken-over group: the delivered message still goes', out.some((x) => x.chat === GROUP && /deliver ho gaya/.test(x.text || '')), out);
+  check('...with the signed bill', out.some((x) => x.chat === GROUP && x.image), out);
+  check('...and the takeover stays on', takeover.active(GROUP) === true);
+  takeover.set(GROUP, false, { by: 'test' });
+  tr.sendToChat = held.sendToChat;
+  tr.sendImage = held.sendImage;
+
   // A rejection POD is no delivery.
   ou._seen.set('3863', { stage: 'dispatched', at: Date.now(), sent: { bill: 1, dispatched: 1 } });
   out.length = 0;

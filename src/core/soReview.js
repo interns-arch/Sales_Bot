@@ -114,8 +114,9 @@ async function sendPdfs(bot, chatId, s, t, stage) {
       const order = store.orders().find((o) => String(o.soNumber || '').split(/[,\s]+/).includes(String(id))) || null;
       const pc = (order && order.portalCustomer) || s.portalCustomer || {};
       const raw = pc.raw || {};
-      require('./customerDocs')
-        .share(bot, {
+      // Into a taken-over group too (core/takeover asOrderDocs; founder, 7 Dec).
+      require('./takeover')
+        .asOrderDocs(() => require('./customerDocs').share(bot, {
           key: 'so:' + id,
           buyerId: pc.buyerId || null,
           firm: pc.name || s.customerName || '',
@@ -124,7 +125,7 @@ async function sendPdfs(bot, chatId, s, t, stage) {
           label: 'SO ' + pdf.name + ' (Order ' + id + ')',
           have: [chatId],
           content: { buffer: pdf.buffer, filename: title + '.pdf', caption: title },
-        })
+        }))
         .catch((e) => store.log('so', 'SO ' + id + ' not shared with the customer: ' + String((e && e.message) || e).slice(0, 110)));
     }
   }

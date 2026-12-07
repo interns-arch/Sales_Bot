@@ -12,6 +12,7 @@
 //   GET  /api/inventory/part/:key              one part: latest row in full, its last 10 rows, decisions
 //   GET  /api/inventory/health                 counts per health status in the latest run
 //   GET  /api/inventory/suppliers              measured scorecard (M17)
+//   GET  /api/inventory/plan.pdf | guide.pdf   the plan as a PDF (M22), the staff guide
 //   POST /api/inventory/recommendations/:id/decision   { decision, qty?, reason? }
 
 const cfg = require('../core/inventoryIntelligence/config');
@@ -170,6 +171,32 @@ function mount(app, { guard, requireSuper, isSuper, query = liveQuery } = {}) {
     on,
     safe(async (req, q) => require('../core/inventoryIntelligence/suppliers').load({ query: q })),
   );
+
+  // M22: the latest plan as a PDF (same rows as the page), and the staff guide.
+  app.get(
+    '/api/inventory/plan.pdf',
+    guard,
+    on,
+    safe(async (req, q, res) => {
+      const run = await latestRun(q);
+      const r = run ? await q(`${SELECT} WHERE r.run_id = $1`, [run.id]) : { rows: [] };
+      const rows = sortRows(((r && r.rows) || []).map(rowOut));
+      const buf = await require('../core/inventoryIntelligence/reports').planPdf(rows, run);
+      const day = run ? new Date(new Date(run.started_at).getTime() + 5.5 * 3600e3).toISOString().slice(0, 10) : 'none';
+      res.set('Content-Disposition', `attachment; filename="Stock plan ${day}.pdf"`);
+      res.set('Cache-Control', 'no-store');
+      res.type('application/pdf').send(buf);
+    }),
+  );
+  app.get('/api/inventory/guide.pdf', guard, on, async (req, res) => {
+    try {
+      const buf = await require('../core/inventoryIntelligence/reports').guidePdf();
+      res.set('Content-Disposition', 'attachment; filename="Stock plan - staff guide.pdf"');
+      res.type('application/pdf').send(buf);
+    } catch (_) {
+      res.status(500).json({ error: 'Could not make the guide' });
+    }
+  });
 
   app.post(
     '/api/inventory/recommendations/:id/decision',

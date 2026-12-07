@@ -61,9 +61,13 @@ const call = (server, method, path, { body, signed = true, sup = false } = {}) =
     const req = http.request(
       { host: '127.0.0.1', port: server.address().port, method, path, headers: { ...(signed ? { 'x-test-signed': '1' } : {}), ...(sup ? { 'x-test-super': '1' } : {}), ...(data ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) } : {}) } },
       (res) => {
-        let s = '';
-        res.on('data', (c) => (s += c));
-        res.on('end', () => resolve({ status: res.statusCode, body: s ? JSON.parse(s) : null }));
+        const parts = [];
+        res.on('data', (c) => parts.push(c));
+        res.on('end', () => {
+          const buf = Buffer.concat(parts);
+          const type = res.headers['content-type'] || '';
+          resolve({ status: res.statusCode, type, raw: buf, body: /json/.test(type) && buf.length ? JSON.parse(buf.toString()) : null });
+        });
       },
     );
     req.on('error', reject);
@@ -81,11 +85,16 @@ const call = (server, method, path, { body, signed = true, sup = false } = {}) =
       const r = await call(server, 'GET', '/api/inventory/status');
       check('switch off → 404 in plain words', r.status === 404 && r.body.error === 'Inventory planning is switched off', r);
     }
+    check('plan PDF, switch off → 404', (await call(server, 'GET', '/api/inventory/plan.pdf')).status === 404);
     process.env.INVENTORY_INTELLIGENCE_ENABLED = 'on';
     process.env.INVENTORY_DASHBOARD_ENABLED = 'on';
     {
       const r = await call(server, 'GET', '/api/inventory/status', { sup: true });
       check('status: tables, last daily and recommend runs, super flag', r.status === 200 && r.body.tables && r.body.daily.id === 7 && r.body.recommend.id === 9 && r.body.superAdmin === true, r.body);
+    }
+    for (const [path, name] of [['/api/inventory/plan.pdf', 'Stock plan '], ['/api/inventory/guide.pdf', 'Stock plan - staff guide']]) {
+      const r = await call(server, 'GET', path);
+      check(`${path} → a PDF download`, r.status === 200 && /application\/pdf/.test(r.type) && r.raw.slice(0, 5).toString() === '%PDF-', { status: r.status, type: r.type, body: r.body });
     }
     dbUp = false;
     check('no database → 503 in plain words', (await call(server, 'GET', '/api/inventory/status')).body.error === 'The database is not reachable right now');

@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
-import { RefreshCw, Search, Info, ChevronDown, ChevronRight, Loader2, Check, X, Pencil, AlertTriangle } from 'lucide-react';
+import { RefreshCw, Search, Info, ChevronDown, ChevronRight, Loader2, Check, X, Pencil, AlertTriangle, FileText, BookOpen } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -60,6 +60,26 @@ export default function Replenishment({ dashKey }) {
   const [typed, setTyped] = useState('');
   const [open, setOpen] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [dl, setDl] = useState('');
+  // A PDF from the API, saved under the name the server gives it.
+  const download = async (url, name, id) => {
+    setDl(id);
+    try {
+      const r = await fetch(url, { credentials: 'same-origin', headers: dashKey ? { 'x-dashboard-key': dashKey } : {} });
+      if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || 'Could not download'); }
+      const cd = r.headers.get('Content-Disposition') || '';
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(await r.blob());
+      a.download = (cd.match(/filename="([^"]+)"/) || [])[1] || name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    } catch (e) {
+      alert(e.message);
+    }
+    setDl('');
+  };
 
   const load = async () => {
     setBusy(true);
@@ -120,7 +140,11 @@ export default function Replenishment({ dashKey }) {
               {run ? `${total.toLocaleString('en-IN')} parts · worked out from stock, incoming shipments, demand and lead times` : status && !status.tables ? 'The stock planning tables are not set up yet.' : 'The daily run has not made a plan yet.'}
             </div>
           </div>
-          <Button variant="ghost" size="sm" onClick={load} disabled={busy}>{busy ? <Loader2 className="animate-spin" /> : <RefreshCw />}Refresh</Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="ghost" size="sm" onClick={load} disabled={busy}>{busy ? <Loader2 className="animate-spin" /> : <RefreshCw />}Refresh</Button>
+            <Button variant="outline" size="sm" onClick={() => download('/api/inventory/guide.pdf', 'Stock plan - staff guide.pdf', 'guide')} disabled={dl === 'guide'}>{dl === 'guide' ? <Loader2 className="animate-spin" /> : <BookOpen />}How to read it</Button>
+            {run ? <Button size="sm" onClick={() => download('/api/inventory/plan.pdf', 'Stock plan.pdf', 'plan')} disabled={dl === 'plan'}>{dl === 'plan' ? <Loader2 className="animate-spin" /> : <FileText />}Plan PDF</Button> : null}
+          </div>
         </div>
         <div className="flex w-full items-start gap-2 rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">
           <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />

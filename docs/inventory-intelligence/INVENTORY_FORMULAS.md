@@ -257,3 +257,13 @@ No new numbers: it shows M19's rows as they were stored. Dashboard → Records �
 - **Decisions** (Super Admin only) go to `inv_decisions`: accept (the recommended qty), change quantity (new qty + reason required), reject (reason required); who and when kept. Nothing is ordered.
 
 API (signed-in dashboard, INVENTORY_DASHBOARD_ENABLED): `GET /api/inventory/status | recommendations | part/:key | health | suppliers`, `POST /api/inventory/recommendations/:id/decision`. Switch off → 404 "switched off"; no database → 503; tables missing → 503 "not set up yet"; any other error → 500 "could not read" (logged, no SQL in the answer).
+
+## M22 — PDFs (`src/core/inventoryIntelligence/reports.js`, `npm run test:inv-reports`)
+
+No new numbers: the plan PDF prints M19's latest stored rows, the same as the Replenishment page.
+
+- **Stock plan PDF** (`GET /api/inventory/plan.pdf`, page button "Plan PDF"): A4 landscape. Counts line, then Urgent (order now), Orders grouped by supplier (supplier = the one on the part's latest incoming shipment, with its measured on-time share; "Supplier not known" last), Hold / watch, Reduce (dead / excess), Not enough data (what is missing). "Nothing to do" parts are counted, not listed. No prices, costs or margins.
+- **Staff guide PDF** (`GET /api/inventory/guide.pdf`, page button "How to read it"): one page; each advice, each number, how to decide, which settings change the plan.
+- Every page: "Advice only - nothing here is an order. Staff only: supplier names are internal; never share with customers." and page x of y. Built on request for a signed-in admin; never sent anywhere by itself.
+- Built-in PDF fonts only: arrows, ≤, ≥, dashes and × are written as ->, <=, >=, - and x; other characters outside the font are dropped.
+

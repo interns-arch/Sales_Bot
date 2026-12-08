@@ -637,6 +637,30 @@ function keepEnquiries(job, outAsked = []) {
   }
 }
 
+// PARTS SETTLED AFTER THE LIST (founder, 8 Dec): what Prateek Sir answered or the customer picked was not in the cart when
+// the list was done, so it is kept here — the part put in the cart with the portal's answer, and "not available" as na.
+// Once per asked item (a second call for the same item keeps nothing).
+const settledKept = require('./chatState').slot('listSettledKept', { maxAgeMs: 7 * 24 * 60 * 60 * 1000 }); // chatId -> [item]
+function keepSettled(chatId, phone, items, add, notAvailable) {
+  try {
+    const done = new Set(settledKept.get(chatId) || []);
+    const fresh = (items || []).filter((it) => !done.has(String(it)));
+    if (!fresh.length) return 0;
+    const freshSet = new Set(fresh.map(String));
+    const wanted = new Set((add || []).map((a) => String(a.partNumber).toUpperCase()));
+    const order = orders.findDraft(chatId);
+    const lines = ((order && order.lines) || []).filter((l) => wanted.has(String(l.partNo || l.item || '').toUpperCase()));
+    const na = (notAvailable || []).filter((it) => freshSet.has(String(it))).map((it) => ({ item: String(it), qty: 1, source: 'unavailable', available: 0 }));
+    const all = [...lines, ...na];
+    if (all.length) require('./inquiries').recordMany(all, { customer: phone, chatId });
+    settledKept.set(chatId, [...done, ...fresh.map(String)].slice(-500));
+    return all.length;
+  } catch (e) {
+    store.log('list', `${chatId}: settled parts not kept as enquiries: ` + String((e && e.message) || e).slice(0, 80));
+    return 0;
+  }
+}
+
 // THE LIST, FROM THE MESSAGE ITSELF (phase 1): at 100+ lines a model's copy
 // drops or garbles lines, so a message of 3+ lines is read by code
 // (core/listParse); the model's items are the fallback.
@@ -731,6 +755,7 @@ async function finish({ bot, chatId, phone, items, answers, part = null }) {
     else add.push({ partNumber: pn[0].toUpperCase(), qty: Number(((job && job.qty) || {})[it]) || 1 });
   }
   if (add.length) await require('./patience').run(() => cart().addToOrder.invoke({ items: add, confirmed: true }, cfg)).catch(() => null);
+  keepSettled(chatId, (job && job.phone) || phone, items, add, notAvailable);
   if (job && part && Array.isArray(job.pendingParts)) {
     job.pendingParts = job.pendingParts.filter((p) => p !== part);
     job.notAvailable = (job.notAvailable || []).concat(notAvailable);
@@ -858,4 +883,5 @@ async function overdue(bot) {
 
 module.exports = {
   _keepEnquiries: keepEnquiries,
+  _keepSettled: keepSettled,
   _sameKind: sameKind, readsAsList, readList, start, finish, resume, overdue, fullList, looksLikeNumber, checking, _portalTick: portalTick, _jobs: jobs, _run: run , _similarByLastDigits: similarByLastDigits, toPrateek, _sendList: sendList, _listPdfData: listPdfData, withStock };

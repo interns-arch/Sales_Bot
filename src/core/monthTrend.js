@@ -49,7 +49,7 @@ function isMonthEnd(now = new Date()) {
 // trend is wanted and at most once an hour, a light read of the newest MONTHLY_TREND_RECENT orders, merged in by order
 // id. Kept in DATA_DIR/trend-orders.json, so a restart reads nothing. Tests pass their own portal and skip all this.
 const HOUR = 60 * 60 * 1000;
-const KEEP_MS = 130 * 24 * HOUR; // the page and the PDF look back three months at most
+const KEEP_MS = 400 * 24 * HOUR; // kept a year and more: the trend looks back further as this grows (founder, 8 Dec)
 const kept = { rows: null, fullAt: 0, lightAt: 0, triedAt: 0, error: null, loaded: false, busy: null };
 const keptFile = () => require('path').join(config.dataDir, 'trend-orders.json');
 const slimLine = (l) => {
@@ -97,7 +97,6 @@ async function keptRead(kind, now) {
     try {
       const n = kind === 'full' ? Number(process.env.MONTHLY_TREND_ORDERS || 6000) : Number(process.env.MONTHLY_TREND_RECENT || 500);
       const list = await portal.ordersList(n);
-      if (kind === 'full') kept.rows = null;
       keptMerge(list, now);
       if (kind === 'full') kept.fullAt = now;
       kept.lightAt = now;
@@ -185,6 +184,30 @@ function fullMonthFactor(now) {
   return days / Math.max(1, Number(p.day));
 }
 
+// Enquiries in these months: the ones in state.json and the older ones archived (core/inquiries), each once.
+function enquiryRows(months) {
+  const first = months[0];
+  const [y, m] = String(first).split('-').map(Number);
+  const since = Date.UTC(y, m - 1, 1) - 24 * HOUR; // a day early: months are India time
+  const inq = require('./inquiries');
+  const seen = new Set();
+  const out = [];
+  for (const r of [...(inq.archived ? inq.archived(since) : []), ...((store.load() || {}).inquiries || [])]) {
+    const id = r && (r.id || r.at + '|' + r.item);
+    if (!r || seen.has(id)) continue;
+    seen.add(id);
+    out.push(r);
+  }
+  return out;
+}
+function isStaff(phone) {
+  try {
+    return require('./behavior/events').isStaff(phone);
+  } catch (_) {
+    return false;
+  }
+}
+
 // `from` ('YYYY-MM'): A PERIOD instead of the month (founder, 7 Dec: "i want november to dec report") — every month from
 // it to this one, each with its enquired and ordered pieces; customers, out of stock and orders over the whole period.
 async function build(now = new Date(), { portal, from = null } = {}) {
@@ -204,16 +227,21 @@ async function build(now = new Date(), { portal, from = null } = {}) {
   };
   // Enquiries.
   let enquiries = 0;
-  for (const r of (store.load() || {}).inquiries || []) {
+  for (const r of enquiryRows(months)) {
     const m = ymOf(msOf(r.at));
     if (!months.includes(m)) continue;
+    // AN AGENT'S ASK COUNTS FOR THE CUSTOMER IT IS FOR (founder, 8 Dec): one busy agent is not one customer asking a
+    // hundred times. An ask by our staff with no customer chosen is a look-up, not demand.
+    const byStaff = r.customer && isStaff(r.customer);
+    if (byStaff && !r.forCustomer) continue;
     const k = r.key || keyOf(r.partNo || r.item);
     if (!k) continue;
     const e = row(k, r.partNo || r.item, r.partName);
     e.asked[m] += Number(r.qty) || 1;
     if (inStats(m)) {
       enquiries++;
-      if (r.customer || r.chatId) e.who.add(r.customer || r.chatId);
+      if (r.forCustomer) e.who.add('o:' + String(r.forCustomer).toLowerCase());
+      else if (r.customer || r.chatId) e.who.add(r.customer || r.chatId);
       if (r.outcome === 'na' || r.outcome === 'partial') e.notInStock++;
     }
   }
@@ -311,7 +339,7 @@ function spanPdf(doc, r, upTo) {
     .fillColor('#000')
     .font('Helvetica')
     .moveDown(0.4);
-  const w = r.months.length > 3 ? 36 : 44;
+  const w = r.months.length > 3 ? Math.max(26, Math.min(36, Math.floor(330 / (2 * r.months.length)))) : 44; // six months fit the page
   const cols = [{ label: '#', width: 24, align: 'right' }, { label: 'Part', width: 95 }, { label: 'Name', width: Math.max(120, 782 - 24 - 95 - r.months.length * 2 * w - 45 - 45 - 38 - 40 - 45) }];
   for (const m of r.months) cols.push({ label: `Enq ${label(m)}`, width: w, align: 'right' }, { label: `Ord ${label(m)}`, width: w, align: 'right' });
   cols.push({ label: 'Customers', width: 45, align: 'right' }, { label: 'Not in stock', width: 45, align: 'right' }, { label: 'Orders', width: 38, align: 'right' }, { label: 'Trend', width: 40 }, { label: 'Min stock', width: 45, align: 'right' });

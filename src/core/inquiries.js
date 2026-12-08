@@ -17,6 +17,38 @@ function bucket() {
   return s.inquiries;
 }
 
+// OLDER ENQUIRIES ARE KEPT, NOT LOST (founder, 8 Dec: Part trend could look back only 3 months). What leaves state.json
+// (90 days, 5,000 rows) is added to DATA_DIR/inquiries-archive.jsonl, one row a line; core/monthTrend reads both.
+const archiveFile = () => require('path').join(require('../config').dataDir, 'inquiries-archive.jsonl');
+function archive(rows) {
+  if (!rows || !rows.length) return;
+  try {
+    require('fs').appendFileSync(archiveFile(), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  } catch (e) {
+    store.log('inquiry', 'older enquiries not archived: ' + String((e && e.message) || e).slice(0, 80));
+  }
+}
+// The archive's rows since `sinceMs` (oldest first).
+function archived(sinceMs = 0) {
+  let text = '';
+  try {
+    text = require('fs').readFileSync(archiveFile(), 'utf8');
+  } catch (_) {
+    return [];
+  }
+  const out = [];
+  for (const line of text.split('\n')) {
+    if (!line) continue;
+    try {
+      const r = JSON.parse(line);
+      if (!sinceMs || new Date(r.at || 0).getTime() >= sinceMs) out.push(r);
+    } catch (_) {
+      /* a half-written line */
+    }
+  }
+  return out;
+}
+
 function keyFor(item, partNo) {
   return String(partNo || item || '')
     .toUpperCase()
@@ -51,11 +83,13 @@ function record({ item, partNo, qty, customer, chatId, outcome, available, forCu
   const KEEP_DAYS = 90;
   const cutoff = Date.now() - KEEP_DAYS * 24 * 60 * 60 * 1000;
   let dropped = 0;
+  const gone = [];
   while (all.length && new Date(all[0].at || 0).getTime() < cutoff) {
-    all.shift();
+    gone.push(all.shift());
     dropped++;
   }
-  if (all.length > 5000) all.splice(0, all.length - 5000);
+  if (all.length > 5000) gone.push(...all.splice(0, all.length - 5000));
+  archive(gone);
   store.save();
   if (outcome === 'na') {
     store.log('inquiry', `SALE LOSS: "${row.item}" x${row.qty} for ${row.customer || 'customer'} — not available`);
@@ -146,4 +180,4 @@ function recent(limit = 100) {
   return [...bucket()].reverse().slice(0, limit);
 }
 
-module.exports = { record, recordMany, lostSales, lostSalesMessage, recent };
+module.exports = { record, recordMany, lostSales, lostSalesMessage, recent, archived };

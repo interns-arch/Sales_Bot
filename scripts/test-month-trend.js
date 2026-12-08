@@ -7,7 +7,7 @@ const os = require('os');
 const path = require('path');
 const fs = require('fs');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'monthtrend-'));
-Object.assign(process.env, { DATA_DIR: tmp, SHARED_DIR: tmp, WA_CLOUD_TOKEN: '', DEALER_PORTAL_BASE_URL: '', GEMINI_API_KEY: '', DATABASE_URL: '', WHAPI_TOKEN: '' });
+Object.assign(process.env, { BEHAVIOR_SKIP_NUMBERS: '919000000099', DATA_DIR: tmp, SHARED_DIR: tmp, WA_CLOUD_TOKEN: '', DEALER_PORTAL_BASE_URL: '', GEMINI_API_KEY: '', DATABASE_URL: '', WHAPI_TOKEN: '' });
 const store = require('../src/store');
 const mt = require('../src/core/monthTrend');
 const rr = require('../src/core/reportRecipients');
@@ -68,6 +68,34 @@ const check = (name, ok, got) => { console.log((ok ? '  PASS ' : '  FAIL ') + na
   const mid = await mt.build(new Date('2026-12-07T06:00:00Z'), { portal, from: '2026-11' });
   const ma = mid.parts.find((p) => p.part === 'AAA111');
   check('mid-month: December projected for trend and min stock (Dec 12 pcs in 7 days -> ~53/month, Up)', ma && mid.partMonth && ma.trend === 'Up' && ma.minStock > 20, ma);
+
+  // Older enquiries from the archive; an agent's ask counts for its customer, a staff look-up not at all (founder, 8 Dec).
+  {
+    const saved = store.load().inquiries;
+    fs.writeFileSync(path.join(tmp, 'inquiries-archive.jsonl'), JSON.stringify({ id: 'INQ-OLD1', key: 'DDD444', partNo: 'DDD444', item: 'DDD444', qty: 3, customer: '919000000005', outcome: 'na', at: '2026-07-10T06:00:00Z' }) + '\n');
+    store.load().inquiries = [
+      { id: 'INQ-S1', key: 'DDD444', partNo: 'DDD444', item: 'DDD444', qty: 50, customer: '919000000099', outcome: 'available', at: '2026-12-03T06:00:00Z' },
+      { id: 'INQ-S2', key: 'DDD444', partNo: 'DDD444', item: 'DDD444', qty: 2, customer: '919000000099', forCustomer: 'Test Motors', outcome: 'available', at: '2026-12-04T06:00:00Z' },
+      { id: 'INQ-S3', key: 'DDD444', partNo: 'DDD444', item: 'DDD444', qty: 1, customer: '919000000099', forCustomer: 'Test Motors', outcome: 'available', at: '2026-12-05T06:00:00Z' },
+    ];
+    const old = await mt.build(new Date('2026-12-07T06:00:00Z'), { portal: { ordersList: async () => [] }, from: '2026-07' });
+    const d = old.parts.find((p) => p.part === 'DDD444');
+    check('July read from the archive (6 months back)', old.months.length === 6 && d && d.asked['2026-07'] === 3, d && d.asked);
+    check('staff look-up with no customer not counted; asks for a customer are', d && d.asked['2026-12'] === 3, d && d.asked);
+    check("the agent's two asks are one customer (Test Motors), not the agent", d && d.customers === 2, d && d.customers);
+    store.load().inquiries = saved;
+  }
+  // Enquiries leaving state.json go to the archive.
+  {
+    const inq = require('../src/core/inquiries');
+    fs.rmSync(path.join(tmp, 'inquiries-archive.jsonl'), { force: true });
+    const saved = store.load().inquiries;
+    store.load().inquiries = [{ id: 'INQ-AGED', item: 'EEE555', partNo: 'EEE555', qty: 1, at: new Date(Date.now() - 120 * 24 * 3600 * 1000).toISOString() }];
+    inq.record({ item: 'FFF666', partNo: 'FFF666', qty: 1, customer: '919000000006', outcome: 'available' });
+    const a = inq.archived();
+    check('a row older than 90 days moves to the archive, not lost', a.length === 1 && a[0].id === 'INQ-AGED' && store.load().inquiries.every((r) => r.id !== 'INQ-AGED'), a);
+    store.load().inquiries = saved;
+  }
 
   // Scheduling: on the dashboard's report list, due only on the last day.
   check('listed with the other reports', rr.all().monthlyTrend && /Last day/.test(rr.all().monthlyTrend.days));

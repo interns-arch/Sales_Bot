@@ -380,11 +380,11 @@ function mountDashboard(app, bots = {}) {
   const trendMonths = () => {
     const out = [];
     const d = new Date();
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 6; i++) {
       const x = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - i, 1));
       out.push(`${x.getUTCFullYear()}-${String(x.getUTCMonth() + 1).padStart(2, '0')}`);
     }
-    return out; // this month first; enquiries are kept 90 days
+    return out; // this month first; six months back (older enquiries are archived, orders kept a year — founder, 8 Dec)
   };
   const trendOf = async (from, refresh) => {
     const hit = trendCache.get(from);

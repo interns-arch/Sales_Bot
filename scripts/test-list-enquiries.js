@@ -54,6 +54,15 @@ check('named item with nothing in stock → na', by('test mirror glass') && by('
 check('quantity and customer kept', by('TEST1001').qty === 4 && by('TEST1001').customer === '919000095101', by('TEST1001'));
 check('a resumed list does not count again', listJob._keepEnquiries(job, []) === 0 && store.load().inquiries.length === 5);
 
+// Parts settled after the list (Prateek Sir's answers, the customer's picks).
+store.orders()[0].lines.push({ item: 'TEST2001', partNo: 'TEST2001', qty: 2, available: 7, source: 'portal' });
+const s1 = listJob._keepSettled(CHAT, '919000095101', ['test horn', 'test wiper'], [{ partNumber: 'TEST2001', qty: 2 }], ['test wiper']);
+const s2 = listJob._keepSettled(CHAT, '919000095101', ['test horn', 'test wiper'], [{ partNumber: 'TEST2001', qty: 2 }], ['test wiper']);
+const after = store.load().inquiries;
+check("Prateek Sir's part kept with the portal's answer, his 'not available' as na", s1 === 2 && after.some((r) => r.partNo === 'TEST2001' && r.outcome === 'available') && after.some((r) => r.item === 'test wiper' && r.outcome === 'na'), after.slice(5));
+check('the same answers again keep nothing', s2 === 0 && after.length === 7, after.length);
+check('finish() keeps them', /keepSettled\(chatId, \(job && job\.phone\) \|\| phone, items, add, notAvailable\)/.test(fs.readFileSync(path.join(__dirname, '../src/core/listJob.js'), 'utf8')));
+
 const src = fs.readFileSync(path.join(__dirname, '../src/core/listJob.js'), 'utf8');
 check('called when the list is done', /keepEnquiries\(job, outAsked\);\s*\n\s*store\.log\('list', `\$\{job\.chatId\}: list done/.test(src.replace(/\r/g, '')));
 check('the cart before the list is noted at the start', /cartBefore: /.test(src));

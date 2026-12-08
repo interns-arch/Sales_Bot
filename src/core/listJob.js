@@ -466,6 +466,7 @@ async function steps(bot, job) {
     const found = [];
     const unsettled = [];
     const outOfStock = [];
+    const outAsked = []; // the same lines, for the enquiry record
     // ONE QUESTION FOR THE LIST, not a card per line as well (founder, 7 Nov).
     const quiet = { configurable: { ...cfg.configurable, noCards: true } };
     if (words.length) {
@@ -475,7 +476,7 @@ async function steps(bot, job) {
         if (it.result === 'found' && parts[0]) found.push({ partNumber: parts[0].partNo, qty: Number(it.qty) || 1, asked: it.asked });
         else {
           const offer = inStockOnly(require('./askedBrand').keep(it.asked, await withStock(it.result === 'options' ? parts.map((p) => ({ partNo: p.partNo, name: p.name || undefined })) : [], job.customer, Number(it.qty) || 1)).items);
-          if (offer.allOut) outOfStock.push(outLine(it.asked, Number(it.qty) || 1));
+          if (offer.allOut) outOfStock.push(outLine(it.asked, Number(it.qty) || 1)) && outAsked.push({ item: it.asked, qty: Number(it.qty) || 1 });
           else unsettled.push({ item: it.asked, qty: Number(it.qty) || 1, options: offer.options });
         }
       }
@@ -502,7 +503,7 @@ async function steps(bot, job) {
       const near = await similarByLastDigits(asked).catch(() => null);
       // Only the variants in stock are offered; none in stock: Not Available (founder, 7 Dec).
       const stocked = near ? (near.variants || [near]).filter((v) => Number(v.available) > 0) : [];
-      if (near && !stocked.length) outOfStock.push(outLine(asked, Number(l.qty) || 1));
+      if (near && !stocked.length) outOfStock.push(outLine(asked, Number(l.qty) || 1)) && outAsked.push({ item: asked, qty: Number(l.qty) || 1 });
       else if (near) similar.push({ asked, qty: Number(l.qty) || 1, ...near, ...stocked[0], variants: stocked });
       else toHunt.push({ description: asked, qty: Number(l.qty) || 1 });
     }
@@ -521,7 +522,7 @@ async function steps(bot, job) {
           // THE NUMBER THEY WROTE IS NOT ON THE PORTAL: said so, and only the same kind of part as the closest.
           const near = sameKind(x.description, it.result === 'options' ? parts.map((p) => ({ partNo: p.partNo, name: p.name || undefined })) : []);
           const offer = inStockOnly(require('./askedBrand').keep(x.description, await withStock(near, job.customer, x.qty)).items);
-          if (offer.allOut) outOfStock.push(outLine(x.description, x.qty));
+          if (offer.allOut) outOfStock.push(outLine(x.description, x.qty)) && outAsked.push({ item: x.description, qty: x.qty });
           else unsettled.push({ item: x.description, qty: x.qty, notOnPortal: true, options: offer.options });
         }
       }
@@ -609,7 +610,30 @@ async function steps(bot, job) {
     job.step = items.length ? 'waiting' : 'done';
     save();
     if (job.step === 'done') jobs.delete(job.chatId);
+    keepEnquiries(job, outAsked);
     store.log('list', `${job.chatId}: list done — ${numbers.length} part no(s), ${(job.found || []).length} found by name, ${(job.withPrateek || []).length} with Prateek Sir`);
+  }
+}
+
+// A LIST'S PARTS ARE ENQUIRIES TOO (founder, 8 Dec: Part trend counted a part asked one by one, never a part on a
+// list). Once per list, when it is done: every cart line the list added (not one in the cart before), with what the
+// portal said, and the named items with nothing in stock as not available. Never a gate.
+function keepEnquiries(job, outAsked = []) {
+  if (job.enquiriesKept) return 0;
+  job.enquiriesKept = true;
+  try {
+    const before = new Set(job.cartBefore || []);
+    const order = orders.findDraft(job.chatId);
+    const lines = ((order && order.lines) || [])
+      .filter((l) => !before.has(String(l.partNo || l.item || '').toUpperCase()))
+      .map((l) => ({ ...l, source: l.source === 'unidentified' ? 'unknown' : l.source }));
+    const out = (outAsked || []).filter((x) => x && x.item).map((x) => ({ item: String(x.item), qty: x.qty, source: 'unavailable', available: 0 }));
+    const all = [...lines, ...out];
+    if (all.length) require('./inquiries').recordMany(all, { customer: job.phone, chatId: job.chatId });
+    return all.length;
+  } catch (e) {
+    store.log('list', `${job.chatId}: enquiries not kept: ` + String((e && e.message) || e).slice(0, 80));
+    return 0;
   }
 }
 
@@ -677,6 +701,7 @@ function start(bot, { chatId, phone, customer, list, received = null, unreadable
     asker: asker || customer.name || 'customer',
     step: 'numbers',
     nextBatch: 0,
+    cartBefore: (((orders.findDraft(chatId) || {}).lines) || []).map((l) => String(l.partNo || l.item || '').toUpperCase()),
     startedAt: Date.now(),
   };
   jobs.set(chatId, job);
@@ -832,4 +857,5 @@ async function overdue(bot) {
 }
 
 module.exports = {
+  _keepEnquiries: keepEnquiries,
   _sameKind: sameKind, readsAsList, readList, start, finish, resume, overdue, fullList, looksLikeNumber, checking, _portalTick: portalTick, _jobs: jobs, _run: run , _similarByLastDigits: similarByLastDigits, toPrateek, _sendList: sendList, _listPdfData: listPdfData, withStock };

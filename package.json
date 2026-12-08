@@ -62,6 +62,7 @@
     "test:inv-evaluate": "node scripts/test-inventory-evaluate.js",
     "test:inv-matcher": "node scripts/test-inventory-matcher.js",
     "test:inv-profit": "node scripts/test-inventory-profit.js",
+    "test:list-enquiries": "node scripts/test-list-enquiries.js",
     "test:placed-by": "node scripts/test-placed-by.js",
     "test:payment-confirm": "node scripts/test-payment-confirm.js",
     "test:option-card": "node scripts/test-option-card.js",

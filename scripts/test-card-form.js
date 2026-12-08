@@ -82,6 +82,34 @@ const photo = { mediaBase64: 'aGVsbG8=', mediaMime: 'image/jpeg', mediaType: 'im
   check('a customer: the number is left out, not whose it is', !/Sharma Auto Parts pehle se/.test(r.reply) && /Card ka phone number pehle se kisi account pe registered hai/.test(r.reply) && cc.pending(C5).answers.contactPhone === undefined && cc.pending(C5).answers.name === 'Sharma Auto Parts', r.reply);
   check('...said before "Sahi hai?"', /registered hai, isliye nahi liya\.\)\n\nSahi hai\?/.test(r.reply), r.reply);
 
+  console.log('\n[6] The answer to the question asked, sent as a photo (founder, 8 Dec; live, Anil Kumar Sahani: the email as a photo)');
+  CARD = { kind: 'other' };
+  let ANSWER = null;
+  let asked = null;
+  ai.readAnswerPhoto = async (b64, mime, o) => ((asked = o), ANSWER);
+  const C6 = '919000077006@cloud';
+  cc.start(C6, '919000077006', t, {});
+  const toEmail = () => {
+    const f = cc.pending(C6);
+    f.idx = cc.FIELDS.findIndex((x) => x.key === 'email');
+  };
+  toEmail();
+  ANSWER = { found: true, value: 'Dheeraj727221@gmail.com' };
+  r = await cc.answer(C6, { ...photo, from: '919000077006' }, '', t);
+  check('the email is read off the photo and taken, the next question asked', cc.pending(C6).answers.email === 'dheeraj727221@gmail.com' && /Photo se liya: Dheeraj727221@gmail.com/.test(r.reply) && cc.FIELDS[cc.pending(C6).idx].key !== 'email', { r: r && r.reply, a: cc.pending(C6).answers });
+  check('...the reader was asked our question', asked && /email/i.test(asked.question + asked.wants), asked);
+  delete cc.pending(C6).answers.email;
+  toEmail();
+  ANSWER = { found: false, value: '' };
+  r = await cc.answer(C6, { ...photo, from: '919000077006' }, '', t);
+  check('not in the photo: told so, asked to type it, still at email, photo kept', /photo mein email nahi mila/i.test(r.reply) && cc.FIELDS[cc.pending(C6).idx].key === 'email' && (cc.pending(C6)._extra || []).length === 1, { r: r && r.reply });
+  ANSWER = { found: true, value: 'not an email' };
+  r = await cc.answer(C6, { ...photo, from: '919000077006' }, '', t);
+  check('a value that fails the field check is not taken', cc.pending(C6).answers.email === undefined && cc.FIELDS[cc.pending(C6).idx].key === 'email', { r: r && r.reply });
+  ANSWER = null;
+  r = await cc.answer(C6, { ...photo, from: '919000077006' }, '', t);
+  check('no AI answer at all: as before (passed on)', r === null && cc.FIELDS[cc.pending(C6).idx].key === 'email', r);
+
   console.log(`\n${failures ? failures + ' failed' : 'all passed'}, ${passes} passed`);
   process.exit(failures ? 1 : 0);
 })().catch((e) => {

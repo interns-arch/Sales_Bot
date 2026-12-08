@@ -1042,6 +1042,44 @@ async function readContactCard(base64, mediaType) {
   }
 }
 
+// THE ANSWER TO OUR QUESTION, IN A PHOTO (founder, 8 Dec: "if bot ask any question and agent/customer give answer in
+// image ... bot read and find the answer ... if he not find then tell"; live, Anil Kumar Sahani: the customer's email
+// came as a photo and was passed over). -> { found, value } or null when the model could not be asked.
+async function readAnswerPhoto(base64, mediaType, { question, wants }) {
+  const g = config.gemini;
+  if (!g.apiKey || !base64) return null;
+  const prompt =
+    'We asked this question: "' + String(question || '').slice(0, 300) + '"\n' +
+    'What the answer must be: ' + String(wants || '').slice(0, 600) + '\n' +
+    'The reply came as this image (a screenshot, a photo of a paper, a card, a chat). Find the answer to OUR question in it, written exactly as it appears. ' +
+    'Do not guess or make up anything: if the image does not clearly show it, it is not found. ' +
+    'Reply with JSON only: {"found": true|false, "value": "the answer exactly as written, or empty"}';
+  try {
+    const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(g.visionModel) + ':generateContent';
+    const res = await fetch(url + '?key=' + encodeURIComponent(g.apiKey), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: mediaType || 'image/jpeg', data: base64 } }] }], generationConfig: { temperature: 0 } }),
+      signal: AbortSignal.timeout(g.timeoutMs),
+    });
+    if (!res.ok) {
+      require('./llmUsage').record({ feature: 'answer photo', model: g.visionModel, ok: false });
+      throw new Error('HTTP ' + res.status);
+    }
+    const data = await res.json();
+    require('./llmUsage').record({ feature: 'answer photo', model: g.visionModel, ...require('./llmUsage').fromGemini(data) });
+    const text = (((data.candidates || [])[0] || {}).content?.parts || []).map((p) => p.text || '').join('');
+    const json = text.match(/\{[\s\S]*\}/);
+    if (!json) throw new Error('no JSON in the reply');
+    const r = JSON.parse(json[0]);
+    const value = String((r && r.value) || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+    return { found: Boolean(r && r.found && value), value };
+  } catch (e) {
+    store.log('ai', 'answer photo read failed: ' + String((e && e.message) || e).slice(0, 100));
+    return null;
+  }
+}
+
 async function readGstPhoto(base64, mediaType) {
   const g = config.gemini;
   const photoKind = 'GST photo';
@@ -1227,7 +1265,7 @@ module.exports = {
   // What the gate chain decided is noted for the shadow log (pipeline/shadow).
   // The result is returned untouched.
   parseCustomerMessage: (...args) => parseCustomerMessage(...args).then((r) => require('../pipeline/shadow').noteGate(r)),
-  parseVendorStock, parseOrderImage, parseLinesBlock, readShopPhoto, readGstPhoto, readContactCard, readPaymentPhoto, matchCatalog, CONFIRM_RE, partNumberIn,
+  parseVendorStock, parseOrderImage, parseLinesBlock, readShopPhoto, readGstPhoto, readContactCard, readAnswerPhoto, readPaymentPhoto, matchCatalog, CONFIRM_RE, partNumberIn,
   _chequeNoOf: chequeNoOf,
   // why the last photo could not be read - written into the chat as a note
   imageNote,

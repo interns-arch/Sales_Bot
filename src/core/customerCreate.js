@@ -887,6 +887,25 @@ async function answer(chatId, m, text, t) {
   if (!form.preGst && field.type !== 'photo' && field.type !== 'location' && m && m.mediaBase64 && /^image\//.test(m.mediaMime || 'image/jpeg')) {
     const viaCard = await answerCardPhoto(form, m, t);
     if (viaCard) return viaCard;
+    // NOT A CARD: THE ANSWER TO THIS QUESTION LOOKED FOR IN IT (founder, 8 Dec; live, Anil Kumar Sahani: the email came
+    // as a photo, was kept as an extra photo and the question asked again). Found: taken as if typed, through the
+    // field's own checks. Not found: they are told so, and asked to type it. GST keeps its own reader below.
+    if (field.type !== 'gst' && field.type !== 'otp' && !form.cardCheck) {
+      const got = await require('./ai').readAnswerPhoto(m.mediaBase64, m.mediaMime, { question: askOf(field, form), wants: fieldWants(field, form) }).catch(() => null);
+      if (got && got.found) {
+        store.log('create', `${chatId}: ${field.key} read off a photo`);
+        const r = await answer(chatId, { ...m, mediaBase64: null, mediaMime: null, mediaType: 'text', body: got.value }, got.value, t);
+        if (r && r.reply) r.reply = t(`📷 From the photo: ${got.value}`, `📷 Photo se liya: ${got.value}`) + '\n\n' + r.reply;
+        return r;
+      }
+      if (got) {
+        store.log('create', `${chatId}: no ${field.key} found in the photo — told, asked to type it`);
+        const what = CARD_LABEL[field.key] ? CARD_LABEL[field.key].toLowerCase() : t('the answer', 'jawab');
+        // Still kept with the form for the approver, as any other photo.
+        keepExtraPhoto(chatId, m);
+        return { reply: t(`I could not find the ${what} in this photo (kept with the form) — please type it.`, `Is photo mein ${what} nahi mila (photo form ke saath rakh li hai) — ${what} likh ke bhej dijiye.`) + '\n\n' + askOf(field, form), done: false, form };
+      }
+    }
   }
 
   // NO GST: THE BASICS ASKED BEFORE THE APPROVAL (founder, 7 Oct) — firm

@@ -349,8 +349,8 @@ const FIELDS = [
       'Please send a photo of the shop front with the signboard visible. If the shop has no board, say so. (Taken with a GPS camera app, it also gives us the location.)',
       'Shop ke saamne ki photo bhejiye — board dikhna chahiye. Shop pe board nahi hai to bata dijiye. (GPS camera wali photo ho to location alag se nahi poochenge.)',
     ],
-    // After the approver's OK to a shop with no board.
-    askBoardOk: ['Please send a photo of the shop (no board needed — approved).', 'Shop ki photo bhejiye (board ki zarurat nahi — OK mil gaya hai).'],
+    // A shop with no board (founder, 8 Dec: like no GST, the form carries on and the one approval at the end says so).
+    askBoardOk: ['Please send a photo of the shop (no board needed).', 'Shop ki photo bhejiye (board ki zarurat nahi).'],
   },
   {
     key: 'location',
@@ -959,8 +959,10 @@ async function answer(chatId, m, text, t) {
     if (read.intent === 'skip') said = 'skip';
     if (read.intent === 'answer') said = read.value;
   }
-  // AN AGENT SAYS THE SHOP HAS NO BOARD: the agent's account approver is asked (founder, 5 Dec).
-  if (field.type === 'photo' && boardRequired(form) && String(said).trim().toUpperCase() === 'NO_BOARD') return boardReview(form, t);
+  // AN AGENT SAYS THE SHOP HAS NO BOARD (founder, 8 Dec, replacing 5 Dec's approval first): like no GST, marked
+  // "Without Shop Board" and the rest of the form asked; the one approval at the end says so.
+  // NO_BOARD_EARLY_APPROVAL=true restores the approval before the rest of the form.
+  if (field.type === 'photo' && boardRequired(form) && String(said).trim().toUpperCase() === 'NO_BOARD') return noBoardFullForm() ? withoutBoard(form, t) : boardReview(form, t);
   // "same" keeps what the GST register said for this detail.
   if (form.gstFound && form.gstFound[field.key] !== undefined && /^(same|sahi|sahi hai|wahi|wohi|haan|ha|ok|theek)$/i.test(said)) said = String(form.gstFound[field.key]);
 
@@ -1181,8 +1183,8 @@ async function answer(chatId, m, text, t) {
       store.log('create', `${form.chatId}: agent's shop photo shows no board — asked again`);
       return {
         reply: t(
-          'I cannot see the shop board in this photo. Please send one with the board. If the shop has no board at all, say so — I will ask the approver.',
-          'Is photo mein shop ka board nahi dikh raha. Board ke saath photo bhejiye. Shop pe board hi nahi hai to bata dijiye — approver se OK le lenge.',
+          'I cannot see the shop board in this photo. Please send one with the board. If the shop has no board at all, just say so.',
+          'Is photo mein shop ka board nahi dikh raha. Board ke saath photo bhejiye. Shop pe board hi nahi hai to bata dijiye.',
         ),
         done: false,
         form,
@@ -1202,6 +1204,8 @@ async function answer(chatId, m, text, t) {
       form.answers.photoNote = 'no signboard visible';
     }
     if (look && look.bannerText) form.answers.bannerText = look.bannerText;
+    // An agent's shop photo taken with its board: "With Shop Board" (founder, 8 Dec).
+    if (needBoard) form.answers.shopBoard = 'With Shop Board';
 
     // The bytes are NOT kept in state.json: it is rewritten whole on every
     // save and a photo in it would be copied on every write. It is kept on
@@ -1526,6 +1530,36 @@ function boardReview(form, t) {
     photo,
     form,
   };
+}
+
+// THE SHOP HAS NO BOARD, THE WHOLE FORM FIRST (founder, 8 Dec: "The Shop Board flow should work exactly like the GST
+// flow … Do not send the approval request immediately … Once all applicable customer details have been collected,
+// send the complete customer creation request to the approver"). Marked "Without Shop Board"; a photo the agent
+// already sent (shop, no board) is kept as the shop photo, else a shop photo is asked without a board.
+const noBoardFullForm = () => String(process.env.NO_BOARD_EARLY_APPROVAL || 'false').toLowerCase() !== 'true';
+function withoutBoard(form, t) {
+  form.boardOk = true; // the board is not asked again
+  form.answers.shopBoard = 'Without Shop Board';
+  form.answers.photoNote = 'no shop board';
+  const photo = form._noBoardPhoto;
+  delete form._noBoardPhoto;
+  if (photo && photo.b64) {
+    form._photo = photo.b64;
+    form.answers.shopPhoto = { mime: photo.mime, bytes: photo.b64.length };
+  }
+  store.log('create', `${form.chatId}: agent says the shop has no board — Without Shop Board, the rest of the form, one approval at the end`);
+  const who = noGstApprover(form, t);
+  const lead = t(
+    `Noted — the shop has no board (Without Shop Board). Let us fill the rest of the form; when it is complete it goes to ${who} for approval.`,
+    `Theek hai — shop pe board nahi hai (Without Shop Board). Baaki form bhar lete hain; poora hone par ${who} ko approval ke liye jayega.`,
+  );
+  const field = fieldAt(form.idx);
+  if (!form.answers.shopPhoto && field && field.type === 'photo') {
+    open.set(form.chatId, form);
+    return { reply: lead + '\n\n' + askFor(field, form), done: false, form };
+  }
+  const next = advance(form, t);
+  return { ...next, reply: next.reply ? lead + '\n\n' + next.reply : lead };
 }
 
 // What the approver reads for a shop with no board.
@@ -1868,6 +1902,7 @@ function summaryText(form, t) {
     row('Firm', 'Firm', a.name || '—'),
     row('Mobile', 'Mobile', a.phone ? phone(a.phone) + (a.phoneVerified ? ' ✅' : '') : null),
     row('GST', 'GST', a.gstNo || t('none (account without GST)', 'nahi hai (bina GST account)')),
+    row('Shop board', 'Shop board', a.shopBoard),
     row('Business type', 'Business type', cap(a.businessType)),
     row('Contact person', 'Contact person', a.contactPerson ? a.contactPerson + (a.contactPhone ? ' · ' + phone(a.contactPhone) : '') : null),
     row('Email', 'Email', a.email),
@@ -2184,6 +2219,8 @@ function summary(form, t) {
   return [
     noGst ? `*⚠️ NO GST — ${a.name || 'this firm'} wants to become a customer WITHOUT GST* — ${a.requestId}` : `*New customer* — ${a.requestId}`,
     noGst ? `Why: ${whyNoGst}${a.gstTried && a.gstTried.length ? ' (tried: ' + a.gstTried.join(', ') + ')' : ''}. OK opens the account without GST.` : null,
+    // NO SHOP BOARD, SAID FIRST too (founder, 8 Dec): the approver's OK opens it without a board.
+    a.shopBoard === 'Without Shop Board' ? '*⚠️ WITHOUT SHOP BOARD — the shop has no board.* OK opens the account without it.' : null,
     form.byName ? `Bheja: ${form.byName}` : form.forSomeoneElse ? `Bheja: ${form.phone} (kisi aur ke liye)` : `Bheja: customer khud (${a.phone})`,
     '',
     line('Firm', a.name),
@@ -2211,6 +2248,7 @@ function summary(form, t) {
     })(),
     a.lat ? `Location: ${a.lat}, ${a.lng} — https://maps.google.com/?q=${a.lat},${a.lng}` : a.locationNote ? 'Location: ' + a.locationNote : null,
     '',
+    a.shopBoard ? 'Shop board: ' + a.shopBoard : null,
     a.bannerText ? 'Board reads: ' + a.bannerText : null,
     a.photoNote ? 'Photo: ' + a.photoNote : null,
     a.locationFrom === 'photo' ? 'Location: read from the photo EXIF' : null,
@@ -2690,5 +2728,5 @@ module.exports = {
   requestIdIn,
   saysAlreadyExists,
   FIELDS,
-  _internals: { saysNoGst, GSTIN_RE, PAN_RE, PIN_RE, commercialDefaults, MAX_GST_TRIES, notAnAnswer },
+  _internals: { withoutBoard, saysNoGst, GSTIN_RE, PAN_RE, PIN_RE, commercialDefaults, MAX_GST_TRIES, notAnAnswer },
 };

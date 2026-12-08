@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 'use strict';
-// A SALES AGENT OPENING AN ACCOUNT: THE SHOP BOARD IS REQUIRED (founder, 5 Dec). "Board nahi hai" sends the agent's
-// account approver an OK / NO: OK carries the form on where it stopped (the photo taken, no board asked), NO stops it.
+// A SALES AGENT OPENING AN ACCOUNT: THE SHOP BOARD (founder, 8 Dec, like no GST). A photo with the board is "With Shop
+// Board"; "board nahi hai" is "Without Shop Board" and the rest of the form is asked — one approval at the end.
+// NO_BOARD_EARLY_APPROVAL=true restores 5 Dec's approver-first OK / NO.
 // A customer registering themselves is asked for the board as before. Offline: the photo and reply readers are stubbed.
 //   node scripts/test-agent-shop-photo.js
 const os = require('os');
@@ -52,42 +53,45 @@ const text = (chatId, body) => ({ chatId, from: chatId.replace(/@.*/, ''), body,
   r = await cc.answer(A, photo(A, 'NOBOARD2'), '', t);
   ok(/board nahi dikh/i.test(r.reply || '') && !cc.pending(A).answers.shopPhoto, '...every time, not let through after two tries', r.reply);
 
-  // 2. "board nahi hai": to the approver, the form waits.
+  // 2. "board nahi hai" (founder, 8 Dec — like no GST): marked Without Shop Board, NOT sent for approval; the form
+  //    carries on with the last photo taken as the shop photo.
   r = await cc.answer(A, text(A, 'sir board nhi hai shop pe'), 'sir board nhi hai shop pe', t);
   ok(/NO_BOARD/.test(lastStep), 'the reader is told what a "no board" answer means');
-  ok(r && r.review && r.form.answers.kind === 'board-review' && /board nahi hai/i.test(r.reply), 'agent says no board — sent for the approver', r && r.reply);
-  ok(r.photo && r.photo.b64 === 'NOBOARD2', '...with the last photo the agent sent', r.photo);
-  const rid = r.form.answers.requestId;
-  const sum = cc.summary(r.form, t);
-  ok(/board nahi hai — OK chahiye/i.test(sum) && sum.includes(rid) && /Test Agent/.test(sum) && /OK|NO/.test(sum), 'the approver reads who, which shop, and OK / NO', sum);
-  cc.park(r.form);
-  ok(!cc.pending(A), 'the form waits (closed in the chat) until the decision');
-  const req = cc.parked(rid);
-  ok(req && req.snap && req.answers.kind === 'board-review', 'the whole form is kept with the request');
-
-  // 3. OK: the form goes on where it stopped, the photo taken, no board asked.
-  const next = cc.resumeAfterBoard(req, 'Arun Sir', t);
   f = cc.pending(A);
-  ok(f && f.boardOk && f.answers.shopPhoto && /OK by Arun Sir/.test(f.answers.photoNote || ''), 'OK: the form is open again with the photo taken and the OK noted', f && f.answers);
-  ok(f && cc.FIELDS[f.idx].key !== 'shopPhoto' && typeof next === 'string' && next.length > 0, '...at the next question', next);
-  ok(f.answers.name === 'TEST MOTORS' && f.answers.gstNo === '07AAAAA0000A1Z5' && !f.answers.kind && !f.answers.requestId, '...with everything filled before kept', f.answers);
+  ok(r && !r.review && !r.done && f && f.answers.shopBoard === 'Without Shop Board', 'agent says no board — Without Shop Board, no approval yet', r && r.reply);
+  ok(/Without Shop Board/.test(r.reply) && /Baaki form/.test(r.reply), '...told the rest of the form follows', r.reply);
+  ok(f.answers.shopPhoto && f.answers.shopPhoto.bytes === 'NOBOARD2'.length && cc.FIELDS[f.idx].key !== 'shopPhoto', '...the last photo taken, on to the next question', f.answers);
+  ok(f.boardOk && !cc.boardRequired(f) && !f.answers.kind && !f.answers.requestId, '...the board not asked again, no request made', f.answers);
+  f.answers.requestId = 'WA-TEST1';
+  let sum = cc.summary(f, t);
+  ok(/WITHOUT SHOP BOARD/.test(sum) && /Shop board: Without Shop Board/.test(sum) && /New customer/.test(sum), 'the one approval at the end says Without Shop Board', sum);
+  delete f.answers.requestId;
   cc.cancel ? cc.cancel(A) : null;
 
-  // 3b. OK with no photo sent: the photo is asked, without the board.
+  // 3. "board nahi hai" with no photo sent yet: the shop photo is asked, without the board, then taken.
   f = openAtPhoto(A, AGENT);
   r = await cc.answer(A, text(A, 'board nahi hai'), 'board nahi hai', t);
-  ok(r && r.review && !r.photo, 'no board, no photo yet: sent for the approver all the same');
+  ok(r && !r.review && /board ki zarurat nahi/i.test(r.reply || ''), 'no board, no photo: the shop photo asked, no board needed', r && r.reply);
+  r = await cc.answer(A, photo(A, 'NOBOARD3'), '', t);
+  f = cc.pending(A);
+  ok(f && f.answers.shopPhoto && f.answers.shopBoard === 'Without Shop Board', '...and a photo without a board is taken, still Without Shop Board', f && f.answers);
+  cc.cancel ? cc.cancel(A) : null;
+
+  // 3b. NO_BOARD_EARLY_APPROVAL=true restores the approver first (5 Dec).
+  process.env.NO_BOARD_EARLY_APPROVAL = 'true';
+  f = openAtPhoto(A, AGENT);
+  r = await cc.answer(A, text(A, 'board nahi hai'), 'board nahi hai', t);
+  ok(r && r.review && r.form.answers.kind === 'board-review', 'switch on: sent for the approver first, as before', r && r.reply);
   cc.park(r.form);
   const ask = cc.resumeAfterBoard(cc.parked(r.form.answers.requestId), 'Arun Sir', t);
-  ok(/board ki zarurat nahi/i.test(ask || ''), 'OK: the shop photo is asked, no board', ask);
-  r = await cc.answer(A, photo(A, 'NOBOARD3'), '', t);
-  ok(cc.pending(A) && cc.pending(A).answers.shopPhoto, '...and a photo without a board is taken now', r && r.reply);
+  ok(/board ki zarurat nahi/i.test(ask || ''), '...OK: the shop photo is asked, no board', ask);
+  delete process.env.NO_BOARD_EARLY_APPROVAL;
   cc.cancel ? cc.cancel(A) : null;
 
   // 4. A board in the photo: taken at once, as ever.
   f = openAtPhoto(A, AGENT);
   r = await cc.answer(A, photo(A, 'BOARD1'), '', t);
-  ok(cc.pending(A) && cc.pending(A).answers.shopPhoto, 'agent: a photo with the board is taken at once', r && r.reply);
+  ok(cc.pending(A) && cc.pending(A).answers.shopPhoto && cc.pending(A).answers.shopBoard === 'With Shop Board', 'agent: a photo with the board is taken at once, With Shop Board', r && r.reply);
   cc.cancel ? cc.cancel(A) : null;
 
   // 5. Not a shop: asked again.

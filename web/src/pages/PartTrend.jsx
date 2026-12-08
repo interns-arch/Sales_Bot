@@ -30,6 +30,9 @@ const TREND_TIP = {
 // advice and on hand per part, a row opens the plan's working; parts only the plan has (stock, no demand) are listed
 // when an advice is picked.
 const keyOf = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]+/g, '');
+// In stock now (the plan's on hand) and how many short of the min stock to hold; null when the plan has no figure.
+const onHand = (r) => (r.plan && r.plan.numbers && r.plan.numbers.on_hand != null ? Number(r.plan.numbers.on_hand) : null);
+const shortBy = (r) => (r.planOnly || onHand(r) == null ? null : Math.max(0, Math.ceil(Number(r.minStock) || 0) - onHand(r)));
 const RANK = { order: 1, hold: 2, watch: 3, reduce: 4, insufficient_data: 5, none: 6 };
 const rankOf = (r) => (r.plan ? (r.plan.action === 'order' && r.plan.urgent ? 0 : RANK[r.plan.action] || 7) : 8);
 const SORTS = [
@@ -37,6 +40,7 @@ const SORTS = [
   ['advice', 'Needs buying first'],
   ['demand', 'Most demand this month'],
   ['minStock', 'Highest min stock'],
+  ['short', 'Most short of min stock'],
   ['notInStock', 'Most often out of stock'],
   ['orders', 'Most orders'],
 ];
@@ -44,6 +48,7 @@ const PAGE = 100;
 
 export default function PartTrend({ dashKey, plan = null, reloadPlan = null, api = null }) {
   const [advice, setAdvice] = useState('all');
+  const [below, setBelow] = useState(false);
   const [open, setOpen] = useState(null);
   const [from, setFrom] = useState('');
   const [d, setD] = useState(null);
@@ -77,7 +82,7 @@ export default function PartTrend({ dashKey, plan = null, reloadPlan = null, api
       .finally(() => setBusy(false));
   };
   useEffect(() => load(false), [from]);
-  useEffect(() => setShown(PAGE), [q, trend, stockOut, minCust, source, sort, from, advice]);
+  useEffect(() => setShown(PAGE), [q, trend, stockOut, minCust, source, sort, from, advice, below]);
 
   const months = (d && d.months) || [];
   const cur = months[months.length - 1];
@@ -124,7 +129,8 @@ export default function PartTrend({ dashKey, plan = null, reloadPlan = null, api
     for (const r of searched) if (r.plan) c[r.plan.action] = (c[r.plan.action] || 0) + 1;
     return c;
   }, [searched]);
-  const base = useMemo(() => (advice === 'all' ? searched.filter((r) => !r.planOnly && r.customers >= Number(minCust || 0)) : searched.filter((r) => r.plan && r.plan.action === advice)), [searched, advice, minCust]);
+  const base = useMemo(() => (advice === 'all' ? searched.filter((r) => !r.planOnly && r.customers >= Number(minCust || 0)) : searched.filter((r) => r.plan && r.plan.action === advice)).filter((r) => !below || shortBy(r) > 0), [searched, advice, minCust, below]);
+  const belowCount = useMemo(() => searched.filter((r) => !r.planOnly && r.customers >= Number(minCust || 0) && shortBy(r) > 0).length, [searched, minCust]);
   const trendCount = useMemo(() => {
     const c = Object.fromEntries(TRENDS.map((t) => [t, 0]));
     for (const r of base) if (r.trend) c[trendOf(r)] = (c[trendOf(r)] || 0) + 1;
@@ -133,11 +139,11 @@ export default function PartTrend({ dashKey, plan = null, reloadPlan = null, api
   const rows = useMemo(() => {
     const out = trend === 'all' ? [...base] : base.filter((r) => trendOf(r) === trend);
     if (sort === 'advice') return out.sort((a, b) => rankOf(a) - rankOf(b) || (Number(b.plan && b.plan.rec_qty) || 0) - (Number(a.plan && a.plan.rec_qty) || 0) || b.customers - a.customers);
-    const key = { customers: (r) => r.customers, demand: demandNow, minStock: (r) => r.minStock, notInStock: (r) => r.notInStock, orders: (r) => r.orders }[sort];
+    const key = { customers: (r) => r.customers, demand: demandNow, minStock: (r) => r.minStock, short: (r) => shortBy(r) || 0, notInStock: (r) => r.notInStock, orders: (r) => r.orders }[sort];
     return out.sort((a, b) => key(b) - key(a) || b.customers - a.customers || demandNow(b) - demandNow(a));
   }, [base, trend, sort, cur]);
 
-  const filtered = q || trend !== 'all' || stockOut !== 'all' || minCust !== '1' || source !== 'all' || advice !== 'all';
+  const filtered = q || trend !== 'all' || stockOut !== 'all' || minCust !== '1' || source !== 'all' || advice !== 'all' || below;
   const clear = () => {
     setQ('');
     setTrend('all');
@@ -145,6 +151,7 @@ export default function PartTrend({ dashKey, plan = null, reloadPlan = null, api
     setMinCust('1');
     setSource('all');
     setAdvice('all');
+    setBelow(false);
   };
   const [dl, setDl] = useState('');
   const planPdf = async (url, name, id) => {
@@ -265,11 +272,12 @@ export default function PartTrend({ dashKey, plan = null, reloadPlan = null, api
         {/* Totals, then the trend as filter chips */}
         {d ? (
           <div className="space-y-2">
-            <div className={cn('grid grid-cols-2 gap-2', run ? 'sm:grid-cols-5' : 'sm:grid-cols-4')}>
+            <div className={cn('grid grid-cols-2 gap-2', run ? 'sm:grid-cols-3 lg:grid-cols-6' : 'sm:grid-cols-4')}>
               <Tile label="Parts" value={n(d.rows.length)} />
               <Tile label="Enquiries" value={n(d.enquiries)} />
               <Tile label="Orders" value={n(d.orders)} />
               <Tile label="Out of stock when asked" value={n(outCount)} tone={outCount ? 'bad' : null} active={stockOut === 'yes'} onClick={() => setStockOut(stockOut === 'yes' ? 'all' : 'yes')} title="Show only these parts" />
+              {run ? <Tile label="Below min stock" value={n(belowCount)} tone={belowCount ? 'bad' : null} active={below} onClick={() => setBelow(!below)} title="In stock now is less than the min stock to hold" /> : null}
               {run ? <Tile label="Needs buying (plan)" value={n(adviceCount.order || 0)} tone={adviceCount.order ? 'bad' : null} active={advice === 'order'} onClick={() => setAdvice(advice === 'order' ? 'all' : 'order')} title="Parts the stock plan says to order" /> : null}
             </div>
             {run ? (
@@ -339,12 +347,12 @@ export default function PartTrend({ dashKey, plan = null, reloadPlan = null, api
             <li>Customers = different customers who asked for it or ordered it in the period. An agent's ask counts for the customer it was for.</li>
             <li>Out of stock = times it was asked for and we did not have it (or not enough).</li>
             <li>
-              Min stock = average monthly demand (the larger of asked and ordered), rounded up — a starting figure for purchase; one big bulk order pushes it up.
+              Min stock to hold = average monthly demand (the larger of asked and ordered), rounded up — a starting figure for purchase; one big bulk order pushes it up.
               {d && d.partMonth ? ` ${label(cur)} is not over, so it counts as a whole month at the pace so far.` : ''}
             </li>
             {run ? (
               <li>
-                Advice = the daily stock plan (order / hold / watch / reduce), worked out from stock on hand, incoming, demand and lead time — advice only. Tap a part to see its working{sup ? ' and accept, change or reject it' : ''}. Picking an advice also lists parts with stock but no enquiry or order.
+                Advice = the daily stock plan (order / hold / watch / reduce), worked out from stock on hand, incoming, demand and lead time — advice only. Tap a part to see its working{sup ? ' and accept, change or reject it' : ''}. In stock = stock on hand in the daily plan; Short by = min stock to hold minus in stock (OK when there is enough). Picking an advice also lists parts with stock but no enquiry or order.
               </li>
             ) : null}
           </ul>
@@ -372,11 +380,12 @@ export default function PartTrend({ dashKey, plan = null, reloadPlan = null, api
                 <th className="px-2 py-2 text-right font-medium" title="Different customers in the period">Customers</th>
                 <th className="whitespace-nowrap px-2 py-2 text-right font-medium" title="Times asked when we did not have it">Out of stock</th>
                 <th className="px-2 py-2 text-left font-medium">Trend</th>
-                <th className="whitespace-nowrap px-2 py-2 text-right font-medium" title="Suggested minimum stock">Min stock</th>
+                <th className="whitespace-nowrap px-2 py-2 text-right font-medium" title="Minimum stock to hold: a month of demand (average of the months shown)">Min stock<div className="text-[10px] font-normal text-muted-foreground">to hold</div></th>
                 {run ? (
                   <>
+                    <th className="whitespace-nowrap px-2 py-2 text-right font-medium" title="Stock on hand now (stock file in the daily plan)">In stock</th>
+                    <th className="whitespace-nowrap px-2 py-2 text-right font-medium" title="Min stock to hold minus in stock">Short by</th>
                     <th className="px-2 py-2 text-left font-medium" title="The daily stock plan's advice, and how many to order">Advice</th>
-                    <th className="whitespace-nowrap px-2 py-2 text-right font-medium" title="Stock on hand in the plan">On hand</th>
                   </>
                 ) : null}
                 {months.map((m) => (
@@ -412,6 +421,8 @@ export default function PartTrend({ dashKey, plan = null, reloadPlan = null, api
                     <td className="px-2 py-2 text-right tabular-nums font-semibold">{r.planOnly ? <span className="font-normal text-muted-foreground">–</span> : n(r.minStock)}</td>
                     {run ? (
                       <>
+                        <td className="px-2 py-2 text-right tabular-nums text-xs">{p && p.numbers && p.numbers.on_hand != null ? n(p.numbers.on_hand) : <span className="text-muted-foreground">–</span>}</td>
+                        <td className="px-2 py-2 text-right tabular-nums">{shortBy(r) == null ? <span className="text-muted-foreground">–</span> : shortBy(r) > 0 ? <span className="font-semibold text-bad">{n(shortBy(r))}</span> : <span className="text-ok">OK</span>}</td>
                         <td className="whitespace-nowrap px-2 py-2" title={p ? HEALTH[p.numbers && p.numbers.health] || '' : 'Not in the stock plan'}>
                           {p ? (
                             <div className="flex items-center gap-1.5">
@@ -423,7 +434,7 @@ export default function PartTrend({ dashKey, plan = null, reloadPlan = null, api
                             <span className="text-muted-foreground">–</span>
                           )}
                         </td>
-                        <td className="px-2 py-2 text-right tabular-nums text-xs">{p && p.numbers && p.numbers.on_hand != null ? n(p.numbers.on_hand) : <span className="text-muted-foreground">–</span>}</td>
+                        
                       </>
                     ) : null}
                     {months.map((m) => {
@@ -446,7 +457,7 @@ export default function PartTrend({ dashKey, plan = null, reloadPlan = null, api
                   </tr>
                   {isOpen ? (
                     <tr className="border-b bg-muted/20">
-                      <td colSpan={5 + 2 + months.length} className="px-3 py-3">
+                      <td colSpan={5 + 3 + months.length} className="px-3 py-3">
                         <div className="sticky left-3" style={{ maxWidth: 'min(56rem, calc(100vw - 6rem))' }}>
                           <Working r={p} sup={sup} api={api} onDone={reloadPlan || (() => {})} />
                         </div>

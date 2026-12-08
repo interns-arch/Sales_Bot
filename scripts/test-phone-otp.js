@@ -177,6 +177,21 @@ const at = (chat) => cc.FIELDS[cc.pending(chat).idx].key;
   const leak = logged.find((l) => codes.some((c) => new RegExp(`(?<!\\d)${c}(?!\\d)`).test(l)));
   check('no code in any log line', !leak, leak);
 
+  console.log('\n[7] PHONE_OTP=off (founder, 8 Dec: "stop otp verification for now"): no code, the form goes on');
+  const C7 = '919000088001@c7';
+  const C8 = '919000088001@c8';
+  cc.start(C8, AGENT, t, {});
+  await cc.answer(C8, msg, '98765 00008', t);
+  check('(a form already waiting at the code)', at(C8) === 'phoneOtp');
+  process.env.PHONE_OTP = 'off';
+  cc.start(C7, AGENT, t, {});
+  const before7 = sent.length;
+  r = await cc.answer(C7, msg, '98765 00007', t);
+  check('off: no code sent, number taken, the next question asked', sent.length === before7 && cc.pending(C7).answers.phone === '919876500007' && at(C7) !== 'phoneOtp' && at(C7) !== 'phoneFor', { r: r.reply, at: at(C7) });
+  r = await cc.answer(C8, msg, 'ok', t);
+  check('off: the form waiting at the code goes on', at(C8) !== 'phoneOtp', { r: r && r.reply, at: at(C8) });
+  delete process.env.PHONE_OTP;
+
   console.log(`\n${passes} passed, ${failures} failed`);
   process.exit(failures ? 1 : 0);
 })().catch((e) => {

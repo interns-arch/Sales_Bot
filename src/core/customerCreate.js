@@ -244,7 +244,8 @@ const FIELDS = [
     key: 'phoneOtp',
     req: true,
     type: 'otp',
-    when: (form) => form.forSomeoneElse === true,
+    // PHONE_OTP=off stops the code for now (founder, 8 Dec: "stop otp verification for now").
+    when: (form) => form.forSomeoneElse === true && otpOn(),
     ask: ['Type the 4-digit code sent to the customer.', 'Customer ko bheja 4 digit code likhiye.'],
   },
   {
@@ -872,6 +873,8 @@ async function answer(chatId, m, text, t) {
   form.at = Date.now();
 
   // THE CODE SENT TO THE CUSTOMER'S NUMBER (founder, 5 Dec).
+  // A form already waiting at the code when it was switched off goes on to the next question.
+  if (field.key === 'phoneOtp' && !otpOn()) return advance(form, t);
   if (field.key === 'phoneOtp') {
     const byCode = await answerCode(form, m, said, t);
     if (byCode !== undefined) return byCode;
@@ -1275,8 +1278,11 @@ async function answer(chatId, m, text, t) {
       const taken = await refuseIfTaken(form, 'phone', norm, t);
       if (taken) return taken;
       // A CODE TO THAT NUMBER (founder, 5 Dec): a number the code cannot reach is a wrong number.
-      const sent = await require('./phoneOtp').send(form, norm);
-      if (!sent.sent && !sent.wait) return { reply: codeTrouble(sent, norm), done: false, form };
+      // Not while PHONE_OTP=off.
+      if (otpOn()) {
+        const sent = await require('./phoneOtp').send(form, norm);
+        if (!sent.sent && !sent.wait) return { reply: codeTrouble(sent, norm), done: false, form };
+      }
       form.answers.phone = norm;
       return advance(form, t);
     }
@@ -1969,6 +1975,11 @@ function takeStampedGps(form, look) {
   if (g.address) form.answers.stampAddress = g.address;
   store.log('create', `${form.chatId}: location read off the photo's GPS stamp (${g.lat}, ${g.lng})`);
   return g;
+}
+
+// The code to the customer's number (core/phoneOtp): on unless PHONE_OTP=off.
+function otpOn() {
+  return (process.env.PHONE_OTP || 'on').trim().toLowerCase() !== 'off';
 }
 
 // What the agent is told when the code could not go.

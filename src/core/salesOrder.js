@@ -717,10 +717,21 @@ async function enrich(ctx, row) {
   if (!ctx.branchFrom) {
     if (ctx.branchId) ctx.branchFrom = 'record';
     else {
-      const { branchFor } = require('./dataEntryRequests');
-      ctx.branchId = branchFor({ state: row.state_name || '', city: '', address: row.address || '' });
-      ctx.branchFrom = 'rule';
+      // THE PORTAL'S BRANCH MAPPING BEFORE THE RULE (founder, 8 Dec: "if servan has home branch mansorver then why bot
+      // punch order on delhi branch?"): Shravan Enterprises has no phone, so the lookup above never ran, and the rule
+      // put a Gurgaon customer on Bijwasan; the portal's mapping says Mansarovar (ORD-2460, SO 5113).
+      try {
+        const hb = await require('../integrations/dealerPortal').homeBranchOf(row.id, row.name);
+        if (hb && hb.id) Object.assign(ctx, { branchId: hb.id, branchFrom: 'mapping' });
+      } catch (e) {
+        store.log('sales', 'branch mapping not read for ' + row.name + ': ' + String((e && e.message) || e).slice(0, 100));
+      }
     }
+  }
+  if (!ctx.branchFrom) {
+    const { branchFor } = require('./dataEntryRequests');
+    ctx.branchId = branchFor({ state: row.state_name || '', city: '', address: row.address || '' });
+    ctx.branchFrom = 'rule';
   }
   store.log('sales', 'branch for ' + ctx.name + ': ' + ctx.branchId + ' (' + ctx.branchFrom + ')');
   return ctx;
@@ -2802,6 +2813,8 @@ function askToOpen(m, what, key, t) {
 }
 
 module.exports = {
+  _enrich: enrich,
+  _ctxFor: ctxFor,
   _words: words,
   _editDistance: editDistance,
   _isGenericWord: isGenericWord,

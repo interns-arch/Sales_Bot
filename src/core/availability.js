@@ -614,6 +614,11 @@ function describe(line, chatId) {
 // `notFound`: [{ asked, near: [part numbers] }]. -> { text, next } (`next`
 // = the number the following group should start from).
 const rupees = (n) => '₹' + Math.round(Number(n)).toLocaleString('en-IN');
+// One piece's price with paise when it has them (founder, 8 Dec: ₹6.83 was shown as ₹7); totals stay whole.
+const piece = (n) => {
+  const v = Math.round(Number(n) * 100) / 100;
+  return '₹' + (Number.isInteger(v) ? v.toLocaleString('en-IN') : v.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+};
 function moneyLine(line, t) {
   const rate = Number(line.rate);
   const mrp = Number(line.mrp);
@@ -624,8 +629,8 @@ function moneyLine(line, t) {
   const pc = qty > 1 ? '/pc' : '';
   const total = (n) => (qty > 1 ? [`total *${rupees(Number(n) * qty)}*`] : []);
   if (line.pricedForCustomer && Number.isFinite(rate) && rate > 0) {
-    if (Number.isFinite(mrp) && mrp > rate) bits.push(`MRP ${rupees(mrp)}${pc}`, ...(pct > 0 ? [`${pct}% off → *${rupees(rate)}*${pc}`] : [`*${rupees(rate)}*${pc}`]));
-    else bits.push(`*${rupees(rate)}*${pc}`);
+    if (Number.isFinite(mrp) && mrp > rate) bits.push(`MRP ${rupees(mrp)}${pc}`, ...(pct > 0 ? [`${pct}% off → *${piece(rate)}*${pc}`] : [`*${piece(rate)}*${pc}`]));
+    else bits.push(`*${piece(rate)}*${pc}`);
     bits.push(...total(rate));
   } else if (Number.isFinite(mrp) && mrp > 0) bits.push(`MRP ${rupees(mrp)}${pc}`, ...total(mrp));
   return bits;

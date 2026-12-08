@@ -39,7 +39,7 @@ const cards = text.split('\n\n');
 check('a card a part, a blank line between', cards.length === lines.length, cards.length);
 check('first line: number and quantity', cards[0].split('\n')[0] === '*1. 22400M83K02* × 3', cards[0]);
 check('the name in short, no empty "| |" pieces', /^   Clutch Cable · Maruti Swift 2nd Gen/.test(cards[1].split('\n')[1]) && !/\|/.test(cards[1]), cards[1]);
-check('price line: MRP, discount → rate, total', /MRP ₹1,190\/pc · 12% → ₹1,047\/pc · Total ₹3,142/.test(cards[0]), cards[0]);
+check('price line: MRP, discount → rate, total', /MRP ₹1,190\/pc · 12% → ₹1,047\.20\/pc · Total ₹3,142/.test(cards[0]), cards[0]);
 check('stock on its own line', /\n   ❌ /.test(cards[5]) && /\n   ✅ /.test(cards[0]), cards[5]);
 check('no run-on line', text.split('\n').every((l) => l.length <= 100), text.split('\n').filter((l) => l.length > 100));
 check('unpriced: no "—" piece', !/· —/.test(partCard.render(lines, t, { unpriced: '—' })));

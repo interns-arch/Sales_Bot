@@ -459,7 +459,7 @@ export default function PartTrend({ dashKey, plan = null, reloadPlan = null, api
                     <tr className="border-b bg-muted/20">
                       <td colSpan={5 + 3 + months.length} className="px-3 py-3">
                         <div className="sticky left-3" style={{ maxWidth: 'min(56rem, calc(100vw - 6rem))' }}>
-                          <Working r={p} sup={sup} api={api} onDone={reloadPlan || (() => {})} />
+                          <PartWorking p={p} sup={sup} api={api} onDone={reloadPlan || (() => {})} />
                         </div>
                       </td>
                     </tr>
@@ -490,6 +490,27 @@ export default function PartTrend({ dashKey, plan = null, reloadPlan = null, api
       </Card>
     </div>
   );
+}
+
+// One part's full working, read when its row is opened (the table holds the plan's light rows).
+function PartWorking({ p, sup, api, onDone }) {
+  const [full, setFull] = useState(p.lite ? null : p);
+  const [fail, setFail] = useState('');
+  const read = () =>
+    api('/api/inventory/part/' + encodeURIComponent(p.part_key))
+      .then((j) => setFull(j.latest))
+      .catch((e) => setFail(e.message || 'Could not read the working'));
+  useEffect(() => {
+    if (p.lite) read();
+  }, [p.part_key]);
+  if (fail) return <div className="text-xs text-bad">{fail}</div>;
+  if (!full)
+    return (
+      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <Loader2 className="size-3 animate-spin" /> Reading the working…
+      </div>
+    );
+  return <Working r={full} sup={sup} api={api} onDone={() => { onDone(); if (p.lite) read(); }} />;
 }
 
 function Tile({ label, value, tone = null, active = false, onClick = null, title }) {

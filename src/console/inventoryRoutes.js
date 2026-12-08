@@ -117,6 +117,40 @@ function mount(app, { guard, requireSuper, isSuper, query = liveQuery } = {}) {
     }),
   );
 
+  // THE WHOLE PLAN, LIGHT (founder, 8 Dec, Parts & stock tab): every part of the latest run with only its advice, qty,
+  // on hand and health — the trend table joins it on the part. /recommendations stops at 2,000 of ~12,000 parts, so
+  // most trend parts showed no stock; a row's full working comes from /api/inventory/part/:key when opened.
+  app.get(
+    '/api/inventory/plan-lite',
+    guard,
+    on,
+    safe(async (req, q) => {
+      const run = await latestRun(q);
+      if (!run) return { run: null, rows: [], counts: {} };
+      const res = await q(
+        `SELECT r.id, r.part_key, p.part_no, p.name, p.brand, r.action, r.rec_qty, r.numbers->>'on_hand' AS on_hand, r.numbers->>'health' AS health, r.numbers->>'urgent' AS urgent,
+                (SELECT x.decision FROM inv_decisions x WHERE x.recommendation_id = r.id ORDER BY x.decided_at DESC, x.id DESC LIMIT 1) AS decision
+           FROM inv_recommendations r LEFT JOIN inv_parts p ON p.part_key = r.part_key WHERE r.run_id = $1`,
+        [run.id],
+      );
+      const rows = ((res && res.rows) || []).map((x) => ({
+        id: Number(x.id),
+        part_key: x.part_key,
+        part_no: x.part_no || x.part_key,
+        name: x.name || null,
+        brand: x.brand || null,
+        action: x.action,
+        rec_qty: num(x.rec_qty),
+        urgent: x.urgent === 'true',
+        numbers: { on_hand: x.on_hand == null || x.on_hand === '' ? null : Number(x.on_hand), health: x.health || null },
+        decided: x.decision || null,
+        lite: true,
+      }));
+      const counts = rows.reduce((c, r) => ((c[r.action] = (c[r.action] || 0) + 1), c), {});
+      return { run, rows, counts };
+    }),
+  );
+
   app.get(
     '/api/inventory/health',
     guard,

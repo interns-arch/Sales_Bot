@@ -14,7 +14,7 @@ export default function PartsStock({ dashKey }) {
   const load = async () => {
     try {
       const status = await api('/api/inventory/status');
-      const data = status.tables ? await api('/api/inventory/recommendations?limit=2000') : { rows: [], counts: {}, run: null };
+      const data = status.tables ? await api('/api/inventory/plan-lite') : { rows: [], counts: {}, run: null };
       setPlan({ status, data });
     } catch (e) {
       setPlan(e.status === 404 ? { off: true } : { error: e.message || 'The stock plan could not be read just now' });

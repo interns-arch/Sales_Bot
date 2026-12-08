@@ -64,6 +64,23 @@ const TATA = { partNo: '544554430110', name: 'TAIL LAMP LED ASSEMBLY | PUNCH 1ST
   fresh();
   st = await say('No81830m73rb3');
   check('"No81830m73rb3": the number inside it', st.draft && st.draft.target === '81830M73RB3' && st.step !== 'target', { step: st.step, sent, asked });
+  // A name with a number inside it (live, 8 Dec: "Auto cool Motul1 ltr" was cut to "Motul1" and refused three times;
+  // the portal's part number is "AUTO COOL MOTUL1 LTR").
+  const MOTUL = { partNo: 'AUTO COOL MOTUL1 LTR', name: 'Coolant| Motul | Autocool Green Color 1ltr', mrp: 450 };
+  hits = [MOTUL];
+  for (const said of ['Auto cool Motul1 ltr', 'AUTO COOL MOTUL1 LTR']) {
+    fresh();
+    st = await say(said);
+    check(`"${said}": found by name`, st.draft && st.draft.target === 'AUTO COOL MOTUL1 LTR' && st.step !== 'target', { step: st.step, asked });
+  }
+  hits = [MOTUL, { partNo: '507361', name: 'AUTOCHAMP COOLMAX COOLANT 1L', mrp: 300 }];
+  fresh();
+  st = await say('motul1 coolant');
+  check('"motul1 coolant": the matches listed', st.step === 'target' && /ke ye parts hain/.test(asked.join('\n')) && st.partOptions && st.partOptions.length === 2, { step: st.step, asked });
+  hits = [];
+  fresh();
+  st = await say('xyz9 nothing');
+  check('nothing found: asked again', st.step === 'target' && /portal pe nahi mila/.test(asked.join('\n')), { step: st.step, asked });
   availability.resolve = realResolve;
 
   console.log(`\n${pass} passed, ${fail} failed`);

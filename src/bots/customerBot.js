@@ -7303,7 +7303,8 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
         if (!listedPart && /^\s*\d{1,2}\s*$/.test(said)) {
           return next('target', st.lastAsked || t('Which part number?', 'Kaunsa part number?'));
         }
-        if (!listedPart && !ai.partNumberIn(said)) {
+        // THE PART'S NAME searched on the portal: an exact part number is taken, else the matches are listed.
+        const byName = async () => {
           const found = await portal.searchByName(said, 8).catch(() => null);
           const top = ((found && found.top) || []).filter((p) => p && p.partNo);
           const opts = top.map((p) => ({
@@ -7311,11 +7312,15 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
             name: String(p.name || '').split('|').slice(0, 2).map((x) => x.trim()).filter(Boolean).join(' '),
             mrp: p.mrp || null,
           }));
-          if (opts.find(samePart)) listedPart = opts.find(samePart);
-          else if (opts.length) {
-            st.partOptions = opts;
-            return next('target', t(`These parts match "${said}":\n`, `${said} ke ye parts hain:\n`) + st.partOptions.map((p, i) => `${i + 1}. ${p.partNo}${p.name ? ' — ' + p.name : ''}${p.mrp ? ' · MRP ' + money(p.mrp) : ''}`).join('\n') + '\n' + t('Which one? (send the number)', 'Kaunsa? (number bhejiye)'));
-          }
+          if (opts.find(samePart)) return { part: opts.find(samePart) };
+          if (!opts.length) return null;
+          st.partOptions = opts;
+          return { ask: next('target', t(`These parts match "${said}":\n`, `${said} ke ye parts hain:\n`) + st.partOptions.map((p, i) => `${i + 1}. ${p.partNo}${p.name ? ' — ' + p.name : ''}${p.mrp ? ' · MRP ' + money(p.mrp) : ''}`).join('\n') + '\n' + t('Which one? (send the number)', 'Kaunsa? (number bhejiye)')) };
+        };
+        if (!listedPart && !ai.partNumberIn(said)) {
+          const r = await byName();
+          if (r && r.ask) return r.ask;
+          if (r && r.part) listedPart = r.part;
         }
         // Picked from the portal's own search: it is on the portal.
         let [line] = listedPart ? [{ partNo: listedPart.partNo, name: listedPart.name }] : await availability.resolve([{ item: pn, qty: 1 }]).catch(() => []);
@@ -7324,6 +7329,13 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
         if (!listedPart && missed(line) && cut && cut !== pn) {
           const [again] = await availability.resolve([{ item: cut, qty: 1 }]).catch(() => []);
           if (!missed(again)) line = again;
+        }
+        // A NUMBER READ INSIDE A NAME, not on the portal (live, 8 Dec: "Auto cool Motul1 ltr" was cut to "Motul1";
+        // the portal's own part number is "AUTO COOL MOTUL1 LTR"): the whole text is searched by name.
+        if (!listedPart && missed(line) && ai.partNumberIn(said) && /\s/.test(said.trim())) {
+          const r = await byName();
+          if (r && r.ask) return r.ask;
+          if (r && r.part) [line] = [{ partNo: r.part.partNo, name: r.part.name }];
         }
         if (missed(line)) {
           return next('target', t(`${pn} is not on the portal. Send the part number again.`, `${pn} portal pe nahi mila. Part number dobara bhejiye.`));

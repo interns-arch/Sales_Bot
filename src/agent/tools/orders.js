@@ -219,17 +219,20 @@ const addToOrder = tool(
     const msg = ((config && config.configurable) || {}).message || null;
     const body = String((msg && msg.body) || '');
     const auto0 = Boolean(((config && config.configurable) || {}).autoCart);
-    if (!auto0 && body && ctx.phone && require('../../core/salesOrder').isSalesPerson(ctx.phone) && !wanted.some((i) => Number(i.boxes) > 0)) {
-      const k = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-      const allNamed = wanted.every((i) => k(i.partNumber).length >= 4 && k(body).includes(k(i.partNumber)));
-      let rest = body;
-      for (const i of wanted) {
-        const pn = String(i.partNumber).trim();
-        const loose = pn.split('').map((ch) => (/[a-z0-9]/i.test(ch) ? ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : '')).filter(Boolean).join('[^A-Za-z0-9]*');
-        if (loose) rest = rest.replace(new RegExp(loose, 'gi'), ' ');
-      }
-      const qtySaid = /\d/.test(rest) || /\b(ek|teen|chaa?r|paa?nch|chh?e|saat|aath|nau|das|one|two|three|four|five|six|seven|eight|nine|ten|dozen|pcs?|pieces?|nos?|qty|peti|box(es)?|cases?|cartons?|set)\b/i.test(rest);
-      if (allNamed && !qtySaid) {
+    const noQty = !auto0 && !wanted.some((i) => Number(i.boxes) > 0) && require('../../core/qtySaid').noQuantity(body, wanted.map((i) => i.partNumber));
+    // A CUSTOMER TOO (founder, 8 Dec: "bot not use default one it ask part qty if they not give already").
+    if (noQty && !(ctx.phone && require('../../core/salesOrder').isSalesPerson(ctx.phone))) {
+      store.log('agent', `${ctx.phone}: ${wanted.map((i) => i.partNumber).join(', ')} sent with no quantity — nothing added, how many asked`);
+      return JSON.stringify({
+        added: false,
+        addedToCart: false,
+        noQuantitySaid: true,
+        needsQuantity: wanted.map((i) => String(i.partNumber).trim()),
+        nextStep: 'NOTHING was added: they sent only the part number, no quantity — never take 1 for them. Ask in ONE short line how many pieces they need ("Kitne piece chahiye?"). With their number, check_stock_and_price again with quantities.',
+      });
+    }
+    if (noQty && ctx.phone) {
+      {
         store.log('agent', `${ctx.phone}: ${wanted.map((i) => i.partNumber).join(', ')} sent with no quantity — nothing added, stock shown and how many asked`);
         const details = await require('./staffOrders').partDetails.invoke({ items: wanted.map((i) => ({ partNumber: String(i.partNumber).trim() })) }, config).catch(() => null);
         let d = {};

@@ -67,7 +67,19 @@ const check = (name, cond, detail) => {
 
   const D = '919000000555@cloud';
   r = await add({ items: ITEM }, cfg(D, '919000000555', 'J9008562'));
-  check('a customer (not staff): as before, added', r.addedToCart === true && qty(D) === 1, { r, q: qty(D) });
+  check('a customer, "J9008562" alone: nothing added, how many asked', r.added === false && r.noQuantitySaid === true && !qty(D), { r, q: qty(D) });
+  r = await add({ items: [{ partNumber: 'J9008562', qty: 4 }] }, cfg(D, '919000000555', '4'));
+  check('...their "4": added 4', r.addedToCart === true && qty(D) === 4, { r, q: qty(D) });
+  const D2 = '919000000556@cloud';
+  r = await add({ items: [{ partNumber: 'J9008562', qty: 2 }] }, cfg(D2, '919000000556', 'J9008562 2 pcs chahiye'));
+  check('a customer, "J9008562 2 pcs chahiye": added 2', r.addedToCart === true && qty(D2) === 2, { r, q: qty(D2) });
+
+  const q = require('../src/core/qtySaid');
+  check('qtySaid: "J9008562 ka rate?" has no quantity', q.noQuantity('J9008562 ka rate?', ['J9008562']) === true);
+  check('qtySaid: "haan" is not judged', q.noQuantity('haan', ['J9008562']) === false);
+  check('qtySaid: "J9008562 x5" has one', q.noQuantity('J9008562 x5', ['J9008562']) === false);
+  check('qtySaid: "45201-M55-R00 ek piece" has one', q.noQuantity('45201-M55-R00 ek piece', ['45201M55R00']) === false);
+  check('qtySaid: "45201-M55-R00" written with dashes, none', q.noQuantity('45201-M55-R00', ['45201M55R00']) === true);
 
   const E = 'wag-120363000000000903@whapi';
   r = await add({ items: ITEM, confirmed: true }, cfg(E, STAFF, 'J9008562'));

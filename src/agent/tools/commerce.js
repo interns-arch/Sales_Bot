@@ -96,6 +96,15 @@ const checkStockAndPrice = tool(
     const ctx = contextFrom(config);
     const wanted = (partNumbers || []).map((p) => String(p || '').trim()).filter(Boolean);
     if (!wanted.length) return JSON.stringify({ error: 'no part numbers were given' });
+    // NO QUANTITY IN THEIR MESSAGE, NONE TAKEN (founder, 8 Dec: "bot not use default one it ask part qty if they not
+    // give already"): a 1 the model filled in by itself is dropped, so the whole stock is shown and how many is asked.
+    {
+      const said = ((config && config.configurable) || {}).message || null;
+      if (quantities && quantities.length && require('../../core/qtySaid').noQuantity(said && said.body, wanted)) {
+        store.log('agent', `${ctx.phone}: ${wanted.join(', ')} — no quantity in their message, the model's ${quantities.join(', ')} dropped`);
+        quantities = undefined;
+      }
+    }
 
     let lines = [];
     try {

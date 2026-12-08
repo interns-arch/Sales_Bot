@@ -213,6 +213,39 @@ const addToOrder = tool(
     for (const i of wanted) if (Number(i.boxes) > 0 && already(i)) i._replace = true;
     const checkQty = (i) => (Number(i.qty) || 1) + (!i._replace && already(i) ? Number(already(i).qty) || 0 : 0);
 
+    // OUR STAFF SENT ONLY THE PART NUMBER (founder, 8 Dec; live, Ronak, J9008562: the model put 1 piece in the cart
+    // and the card said "In stock (1)" with 3 there — the prompt's "never put 1 in for them" was not kept). Nothing
+    // goes in: the part's details with its actual stock, and how many is asked.
+    const msg = ((config && config.configurable) || {}).message || null;
+    const body = String((msg && msg.body) || '');
+    const auto0 = Boolean(((config && config.configurable) || {}).autoCart);
+    if (!auto0 && body && ctx.phone && require('../../core/salesOrder').isSalesPerson(ctx.phone) && !wanted.some((i) => Number(i.boxes) > 0)) {
+      const k = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const allNamed = wanted.every((i) => k(i.partNumber).length >= 4 && k(body).includes(k(i.partNumber)));
+      let rest = body;
+      for (const i of wanted) {
+        const pn = String(i.partNumber).trim();
+        const loose = pn.split('').map((ch) => (/[a-z0-9]/i.test(ch) ? ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : '')).filter(Boolean).join('[^A-Za-z0-9]*');
+        if (loose) rest = rest.replace(new RegExp(loose, 'gi'), ' ');
+      }
+      const qtySaid = /\d/.test(rest) || /\b(ek|teen|chaa?r|paa?nch|chh?e|saat|aath|nau|das|one|two|three|four|five|six|seven|eight|nine|ten|dozen|pcs?|pieces?|nos?|qty|peti|box(es)?|cases?|cartons?|set)\b/i.test(rest);
+      if (allNamed && !qtySaid) {
+        store.log('agent', `${ctx.phone}: ${wanted.map((i) => i.partNumber).join(', ')} sent with no quantity — nothing added, stock shown and how many asked`);
+        const details = await require('./staffOrders').partDetails.invoke({ items: wanted.map((i) => ({ partNumber: String(i.partNumber).trim() })) }, config).catch(() => null);
+        let d = {};
+        try {
+          d = JSON.parse(typeof details === 'string' ? details : (details && details.content) || '{}');
+        } catch (_) {}
+        return JSON.stringify({
+          added: false,
+          addedToCart: false,
+          noQuantitySaid: true,
+          ...d,
+          nextStep: 'NOTHING was added: they sent only the part number, no quantity. Paste "show" exactly (its stock is the actual count), then ask in ONE line how many pieces ("Kitne piece chahiye?"). Add only after they say, with that quantity.',
+        });
+      }
+    }
+
     let resolved = [];
     try {
       resolved = await availability.resolve(

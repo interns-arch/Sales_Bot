@@ -1,17 +1,16 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
-import { RefreshCw, Search, Info, ChevronDown, ChevronRight, Loader2, Check, X, Pencil, AlertTriangle, FileText, BookOpen } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Loader2, Check, X, Pencil } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/table';
-import { cn } from '@/lib/utils';
 
-// REPLENISHMENT (Inventory Intelligence M21): the daily stock plan, one row per part — what to order, hold or reduce,
-// with every number and the reason. ADVICE ONLY: nothing here places an order. Accept / change / reject is recorded
-// (Super Admin) so later runs can be checked against what people decided. Staff only; never shown to customers.
+// THE STOCK PLAN'S PIECES (Inventory Intelligence M21), shown inside the Parts & stock tab (PartsStock.jsx; founder,
+// 8 Dec: Part trend and Replenishment merged). ADVICE ONLY: nothing here places an order. Accept / change / reject is
+// recorded (Super Admin). Staff only; never shown to customers.
 
-const ACTIONS = [
+export const ACTIONS = [
   ['order', 'Order'],
   ['hold', 'Hold'],
   ['watch', 'Watch'],
@@ -19,16 +18,16 @@ const ACTIONS = [
   ['insufficient_data', 'Not enough data'],
   ['none', 'Nothing to do'],
 ];
-const LABEL = Object.fromEntries(ACTIONS);
-const VARIANT = { order: 'bad', hold: 'wait', watch: 'wait', reduce: 'info', insufficient_data: 'secondary', none: 'ok' };
-const HEALTH = { out: 'Out of stock', short: 'Runs out before an order can land', reorder: 'At reorder point', dead: 'Dead stock', excess: 'Excess', ok: 'OK', unknown: 'Unknown' };
-const DECIDED = { accepted: 'Accepted', rejected: 'Rejected', modified: 'Changed' };
+export const LABEL = Object.fromEntries(ACTIONS);
+export const VARIANT = { order: 'bad', hold: 'wait', watch: 'wait', reduce: 'info', insufficient_data: 'secondary', none: 'ok' };
+export const HEALTH = { out: 'Out of stock', short: 'Runs out before an order can land', reorder: 'At reorder point', dead: 'Dead stock', excess: 'Excess', ok: 'OK', unknown: 'Unknown' };
+export const DECIDED = { accepted: 'Accepted', rejected: 'Rejected', modified: 'Changed' };
 
 const dmy = (iso) => {
   const [y, m, d] = String(iso || '').slice(0, 10).split('-');
   return y && m && d ? `${d}/${m}/${y}` : '—';
 };
-const when = (iso) => {
+export const when = (iso) => {
   try {
     return new Date(iso).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' });
   } catch {
@@ -37,7 +36,7 @@ const when = (iso) => {
 };
 const n = (v) => (v == null || v === '' ? '—' : Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 }));
 
-function useApi(dashKey) {
+export function useApi(dashKey) {
   const headers = dashKey ? { 'x-dashboard-key': dashKey } : {};
   return async (url, opts = {}) => {
     const r = await fetch(url, { credentials: 'same-origin', ...opts, headers: { ...headers, ...(opts.body ? { 'content-type': 'application/json' } : {}) } });
@@ -51,187 +50,6 @@ function useApi(dashKey) {
   };
 }
 
-export default function Replenishment({ dashKey }) {
-  const api = useApi(dashKey);
-  const [status, setStatus] = useState(null);
-  const [data, setData] = useState(null);
-  const [err, setErr] = useState(null);
-  const [action, setAction] = useState('');
-  const [typed, setTyped] = useState('');
-  const [open, setOpen] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const [dl, setDl] = useState('');
-  // A PDF from the API, saved under the name the server gives it.
-  const download = async (url, name, id) => {
-    setDl(id);
-    try {
-      const r = await fetch(url, { credentials: 'same-origin', headers: dashKey ? { 'x-dashboard-key': dashKey } : {} });
-      if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || 'Could not download'); }
-      const cd = r.headers.get('Content-Disposition') || '';
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(await r.blob());
-      a.download = (cd.match(/filename="([^"]+)"/) || [])[1] || name;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-    } catch (e) {
-      alert(e.message);
-    }
-    setDl('');
-  };
-
-  const load = async () => {
-    setBusy(true);
-    setErr(null);
-    try {
-      const s = await api('/api/inventory/status');
-      setStatus(s);
-      if (s.tables) setData(await api('/api/inventory/recommendations?limit=2000'));
-      else setData({ rows: [], counts: {}, run: null });
-    } catch (e) {
-      setErr(e);
-      setData({ rows: [], counts: {}, run: null });
-    }
-    setBusy(false);
-  };
-  useEffect(() => {
-    load();
-  }, []);
-
-  const q = typed.trim().toUpperCase();
-  const rows = useMemo(() => (data ? data.rows.filter((r) => (!action || r.action === action) && (!q || `${r.part_no} ${r.part_key} ${r.name || ''} ${r.brand || ''}`.toUpperCase().includes(q))) : []), [data, action, q]);
-
-  if (!data && !err) return <div className="space-y-3"><Skeleton className="h-28 w-full" /><Skeleton className="h-96 w-full" /></div>;
-
-  if (err && (err.status === 404 || err.status === 503)) {
-    return (
-      <Card className="p-8 text-center">
-        <div className="mx-auto max-w-lg space-y-2">
-          <div className="font-semibold">{err.status === 404 ? 'Stock planning is switched off' : err.message}</div>
-          <div className="text-sm text-muted-foreground">
-            {err.status === 404
-              ? 'This page shows the daily stock plan — what to order, hold or reduce for each part. It opens once inventory planning is switched on for the dashboard.'
-              : 'The daily stock plan cannot be read right now. Try again in a few minutes.'}
-          </div>
-          <Button variant="ghost" size="sm" onClick={load}><RefreshCw />Try again</Button>
-        </div>
-      </Card>
-    );
-  }
-
-  const run = data && data.run;
-  const counts = (data && data.counts) || {};
-  const total = Object.values(counts).reduce((s, x) => s + x, 0);
-  const daily = status && status.daily;
-  const sup = Boolean(status && status.superAdmin);
-
-  return (
-    <div className="space-y-4">
-      <Card className="space-y-3 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2 font-semibold">
-              Replenishment
-              {run ? <Badge variant="ok">Plan of {when(run.started_at)}</Badge> : <Badge variant="wait">No plan yet</Badge>}
-              {daily && daily.status !== 'ok' ? <Badge variant="bad">Last daily run: {daily.status}</Badge> : null}
-            </div>
-            <div className="text-sm text-muted-foreground">
-              {run ? `${total.toLocaleString('en-IN')} parts · worked out from stock, incoming shipments, demand and lead times` : status && !status.tables ? 'The stock planning tables are not set up yet.' : 'The daily run has not made a plan yet.'}
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="ghost" size="sm" onClick={load} disabled={busy}>{busy ? <Loader2 className="animate-spin" /> : <RefreshCw />}Refresh</Button>
-            <Button variant="outline" size="sm" onClick={() => download('/api/inventory/guide.pdf', 'Stock plan - staff guide.pdf', 'guide')} disabled={dl === 'guide'}>{dl === 'guide' ? <Loader2 className="animate-spin" /> : <BookOpen />}How to read it</Button>
-            {run ? <Button size="sm" onClick={() => download('/api/inventory/plan.pdf', 'Stock plan.pdf', 'plan')} disabled={dl === 'plan'}>{dl === 'plan' ? <Loader2 className="animate-spin" /> : <FileText />}Plan PDF</Button> : null}
-          </div>
-        </div>
-        <div className="flex w-full items-start gap-2 rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">
-          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          Advice only — nothing here places an order. {sup ? 'Accept, change or reject a line to record your decision.' : 'Decisions are recorded by the Super Admin.'} Supplier details on this page are for staff only.
-        </div>
-        {err ? <div className="rounded-md bg-bad-bg px-3 py-2 text-sm text-bad">{err.message}</div> : null}
-      </Card>
-
-      {run ? (
-        <Card className="overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b p-3">
-            <div className="flex flex-wrap gap-1.5">
-              <Chip on={!action} onClick={() => setAction('')}>All <span className="text-muted-foreground">{total}</span></Chip>
-              {ACTIONS.filter(([k]) => counts[k]).map(([k, label]) => (
-                <Chip key={k} on={action === k} onClick={() => setAction(action === k ? '' : k)}>{label} <span className="text-muted-foreground">{counts[k]}</span></Chip>
-              ))}
-            </div>
-            <div className="relative w-full sm:w-64">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input className="h-9 pl-8" placeholder="Part number, name or brand" value={typed} onChange={(e) => setTyped(e.target.value)} />
-            </div>
-          </div>
-          {rows.length ? (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
-                  <tr>
-                    <th className="w-6 px-2 py-2" />
-                    <th className="px-3 py-2 font-medium">Part</th>
-                    <th className="px-3 py-2 font-medium">Advice</th>
-                    <th className="px-3 py-2 text-right font-medium">Qty</th>
-                    <th className="px-3 py-2 text-right font-medium">On hand</th>
-                    <th className="px-3 py-2 text-right font-medium">Incoming</th>
-                    <th className="px-3 py-2 text-right font-medium">Reorder at</th>
-                    <th className="px-3 py-2 font-medium">Runs out</th>
-                    <th className="px-3 py-2 font-medium">Order by</th>
-                    <th className="px-3 py-2 font-medium">Decision</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.slice(0, 500).map((r) => (
-                    <Fragment key={r.id}>
-                      <tr className={cn('cursor-pointer border-b hover:bg-accent/50', open === r.id && 'bg-accent/40')} onClick={() => setOpen(open === r.id ? null : r.id)}>
-                        <td className="px-2 py-2 text-muted-foreground">{open === r.id ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}</td>
-                        <td className="px-3 py-2">
-                          <div className="font-medium">{r.part_no}</div>
-                          <div className="max-w-[22rem] truncate text-xs text-muted-foreground">{[r.name, r.brand].filter(Boolean).join(' · ') || '—'}</div>
-                        </td>
-                        <td className="px-3 py-2">
-                          <div className="flex items-center gap-1.5">
-                            <Badge variant={VARIANT[r.action]}>{LABEL[r.action] || r.action}</Badge>
-                            {r.urgent ? <span className="inline-flex items-center gap-1 text-xs font-medium text-bad"><AlertTriangle className="h-3 w-3" />Urgent</span> : null}
-                          </div>
-                          <div className="text-xs text-muted-foreground">{HEALTH[r.numbers.health] || ''}{r.confidence ? ` · ${r.confidence} confidence` : ''}</div>
-                        </td>
-                        <td className="px-3 py-2 text-right font-medium tabular-nums">{r.rec_qty == null ? '—' : n(r.rec_qty)}</td>
-                        <td className="px-3 py-2 text-right tabular-nums">{n(r.numbers.on_hand)}</td>
-                        <td className="px-3 py-2 text-right tabular-nums">{r.numbers.incoming ? n(r.numbers.incoming) : '—'}</td>
-                        <td className="px-3 py-2 text-right tabular-nums">{n(r.numbers.rop)}</td>
-                        <td className="px-3 py-2 tabular-nums">{dmy(r.numbers.stockout_day)}</td>
-                        <td className="px-3 py-2 tabular-nums">{dmy(r.numbers.order_by)}</td>
-                        <td className="px-3 py-2 text-xs">{r.decision ? <span>{DECIDED[r.decision.decision]}{r.decision.qty != null ? ` · ${n(r.decision.qty)}` : ''}<span className="block text-muted-foreground">{r.decision.by}, {when(r.decision.at)}</span></span> : <span className="text-muted-foreground">—</span>}</td>
-                      </tr>
-                      {open === r.id ? (
-                        <tr className="border-b bg-accent/20">
-                          <td />
-                          <td colSpan={9} className="px-3 py-3"><Working r={r} sup={sup} api={api} onDone={load} /></td>
-                        </tr>
-                      ) : null}
-                    </Fragment>
-                  ))}
-                </tbody>
-              </table>
-              {rows.length > 500 ? <div className="p-3 text-center text-xs text-muted-foreground">Showing the first 500 of {rows.length.toLocaleString('en-IN')} — search or pick an advice to narrow it.</div> : null}
-            </div>
-          ) : (
-            <div className="p-8 text-center text-sm text-muted-foreground">No part matches.</div>
-          )}
-        </Card>
-      ) : null}
-      {run ? <HowItDid api={api} /> : null}
-      {status && status.tables ? <LinkReview api={api} sup={sup} /> : null}
-      {run && sup ? <MoneyCheck api={api} /> : null}
-    </div>
-  );
-}
-
 // M24: how the plan did — forecast against what sold, stockouts warned of, decisions. Measured counts only.
 const pct = (v) => (v == null ? '–' : `${Math.round(v * 100)}%`);
 const dayOf = (d) => {
@@ -240,7 +58,7 @@ const dayOf = (d) => {
 };
 const DEC_LABEL = { accepted: 'Accepted', modified: 'Quantity changed', rejected: 'Rejected' };
 const VERDICT_LABEL = { missed: 'Missed', no_advice: 'No advice' };
-function HowItDid({ api }) {
+export function HowItDid({ api }) {
   const [ev, setEv] = useState(null);
   const [fail, setFail] = useState('');
   useEffect(() => {
@@ -301,7 +119,7 @@ function HowItDid({ api }) {
 }
 
 // M3: enquiries tied to an order on weak evidence — a person confirms or rejects. Shown only when there are some.
-function LinkReview({ api, sup }) {
+export function LinkReview({ api, sup, always = false }) {
   const [d, setD] = useState(null);
   const [busy, setBusy] = useState(0);
   const [msg, setMsg] = useState('');
@@ -309,7 +127,7 @@ function LinkReview({ api, sup }) {
   useEffect(() => {
     load();
   }, []);
-  if (!d || !d.rows.length) return null;
+  if (!d || !d.rows.length) return always ? <Card className="p-6 text-center text-sm text-muted-foreground">{d ? 'No enquiry–order links to check.' : 'Could not read the links just now.'}</Card> : null;
   const decide = async (id, decision) => {
     setBusy(id);
     setMsg('');
@@ -367,7 +185,7 @@ const MONEY_LABEL = {
 };
 const BUDGET_LABEL = { in_budget: ['In budget', 'ok'], over_budget: ['Over budget', 'bad'], no_budget: ['No budget set', 'wait'], not_costed: ['No cost', 'wait'] };
 const FLAG_LABEL = { loss: 'Sells below cost', low_margin: 'Low margin', net_negative: 'Costs more to hold than it earns', no_price: 'Never sold: no rate' };
-function MoneyCheck({ api }) {
+export function MoneyCheck({ api }) {
   const [d, setD] = useState(null);
   const [set, setSet] = useState(null);
   const [fail, setFail] = useState('');
@@ -493,16 +311,8 @@ function Stat({ label, value, sub }) {
   );
 }
 
-function Chip({ on, children, ...props }) {
-  return (
-    <button type="button" className={cn('inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors', on ? 'border-primary bg-primary/10 text-foreground' : 'border-border text-muted-foreground hover:bg-accent')} {...props}>
-      {children}
-    </button>
-  );
-}
-
 // One part's working: every number with its meaning, the reasons, the warnings, and the decision.
-function Working({ r, sup, api, onDone }) {
+export function Working({ r, sup, api, onDone }) {
   const x = r.numbers || {};
   const i = r.inputs || {};
   const cells = [

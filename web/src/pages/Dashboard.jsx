@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, LayoutGroup, MotionConfig, motion, animate, useMotionValue, useTransform } from 'framer-motion';
 import {
-  Search, Download, ChevronRight, Eye, EyeOff, RefreshCw, AlertTriangle, KeyRound, Phone, Trash2, Plus, Loader2, X, Users, Pencil, Trophy, BarChart3, ArrowLeft, ArrowUpRight, Rows3, PieChart, FileText, MapPin, UserCog, Percent, Package, TrendingUp, PackageCheck,
+  Search, Download, ChevronRight, Eye, EyeOff, RefreshCw, AlertTriangle, KeyRound, Phone, Trash2, Plus, Loader2, X, Users, Pencil, Trophy, BarChart3, ArrowLeft, ArrowUpRight, Rows3, PieChart, FileText, MapPin, UserCog, Percent, Package, TrendingUp,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -18,8 +18,7 @@ import Report, { openReport } from '@/pages/Report.jsx';
 import Approvals from '@/pages/Approvals.jsx';
 import CustomerGroups from '@/pages/CustomerGroups.jsx';
 import StockLists from '@/pages/StockLists.jsx';
-import PartTrend from '@/pages/PartTrend.jsx';
-import Replenishment from '@/pages/Replenishment.jsx';
+import PartsStock from '@/pages/PartsStock.jsx';
 import AgentChange from '@/pages/AgentChange.jsx';
 import Beats from '@/pages/Beats.jsx';
 import BulkDiscount from '@/pages/BulkDiscount.jsx';
@@ -383,7 +382,7 @@ export default function Dashboard({ mode = 'records', path = location.pathname, 
 
                   {!T ? (
                     <div className="p-3 sm:p-4">
-                      {tab === 'ratio' ? <OrderStats orders={data.orders || []} /> : tab === 'poc' ? <Poc dashKey={key} /> : tab === 'agents' ? <Agents dashKey={key} /> : tab === 'groups' ? <CustomerGroups dashKey={key} /> : tab === 'stock' ? <StockLists dashKey={key} /> : tab === 'trend' ? <PartTrend dashKey={key} /> : tab === 'replenish' ? <Replenishment dashKey={key} /> : tab === 'approvals' ? (data.superAdmin ? <Approvals dashKey={key} /> : <Card className="p-10 text-center text-sm text-muted-foreground">Approval categories are for the Super Admin only — use <b>Super Admin sign-in</b> on the dashboard.</Card>) : tab === 'report' ? <Report key={location.search} data={data} dashKey={key} /> : tab === 'bulkdiscount' ? (data.superAdmin ? <BulkDiscount dashKey={key} /> : <Card className="p-10 text-center text-sm text-muted-foreground">Bulk discount is for the Super Admin only — use <b>Super Admin sign-in</b> on the dashboard.</Card>) : tab === 'mapping' ? (data.superAdmin ? <AgentChange dashKey={key} /> : <Card className="p-10 text-center text-sm text-muted-foreground">Agent mapping requests are for the Super Admin only — use <b>Super Admin sign-in</b> on the dashboard.</Card>) : tab === 'beats' ? (data.superAdmin ? <Beats dashKey={key} /> : <Card className="p-10 text-center text-sm text-muted-foreground">Beat routes are for the Super Admin only — use <b>Super Admin sign-in</b> on the dashboard.</Card>) : <AgentBoard dashKey={key} />}
+                      {tab === 'ratio' ? <OrderStats orders={data.orders || []} /> : tab === 'poc' ? <Poc dashKey={key} /> : tab === 'agents' ? <Agents dashKey={key} /> : tab === 'groups' ? <CustomerGroups dashKey={key} /> : tab === 'stock' ? <StockLists dashKey={key} /> : tab === 'trend' || tab === 'replenish' ? <PartsStock dashKey={key} /> : tab === 'approvals' ? (data.superAdmin ? <Approvals dashKey={key} /> : <Card className="p-10 text-center text-sm text-muted-foreground">Approval categories are for the Super Admin only — use <b>Super Admin sign-in</b> on the dashboard.</Card>) : tab === 'report' ? <Report key={location.search} data={data} dashKey={key} /> : tab === 'bulkdiscount' ? (data.superAdmin ? <BulkDiscount dashKey={key} /> : <Card className="p-10 text-center text-sm text-muted-foreground">Bulk discount is for the Super Admin only — use <b>Super Admin sign-in</b> on the dashboard.</Card>) : tab === 'mapping' ? (data.superAdmin ? <AgentChange dashKey={key} /> : <Card className="p-10 text-center text-sm text-muted-foreground">Agent mapping requests are for the Super Admin only — use <b>Super Admin sign-in</b> on the dashboard.</Card>) : tab === 'beats' ? (data.superAdmin ? <Beats dashKey={key} /> : <Card className="p-10 text-center text-sm text-muted-foreground">Beat routes are for the Super Admin only — use <b>Super Admin sign-in</b> on the dashboard.</Card>) : <AgentBoard dashKey={key} />}
                     </div>
                   ) : (
                     <>
@@ -610,8 +609,7 @@ const TOOLS = [
   ['agents', Users, 'Sales agents', 'Who the bot treats as staff'],
   ['groups', Users, 'Customer groups', 'Live: groups made, active and quiet; add or remove people'],
   ['stock', Package, "Today's stock", 'Complete stock file and brand-wise PDFs to download'],
-  ['trend', TrendingUp, 'Part trend', 'Live: enquiries and orders by month, out of stock, min stock — with filters'],
-  ['replenish', PackageCheck, 'Replenishment', 'Daily stock plan: what to order, hold or reduce, with the working (advice only)'],
+  ['trend', TrendingUp, 'Parts & stock', 'Live part trend with the daily stock plan: enquiries and orders by month, out of stock, what to order — with filters'],
   ['approvals', KeyRound, 'Approval categories', 'Who approves what, and who is told'],
   ['beats', MapPin, 'Beat routes', "Each agent's visit days, and when they go"],
   ['mapping', UserCog, 'Agent mapping requests', "Change a customer's agent — sent to the Super Admin"],

@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Download, Loader2, RefreshCw, Search, Info, X, ChevronDown } from 'lucide-react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Download, Loader2, RefreshCw, Search, Info, X, ChevronDown, ChevronRight, AlertTriangle, FileText, BookOpen } from 'lucide-react';
+import { ACTIONS, LABEL, VARIANT, HEALTH, when, Working } from '@/pages/Replenishment.jsx';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -25,8 +26,15 @@ const TREND_TIP = {
   Down: 'This month is at least 25% below the months before',
   'None yet': 'Asked or ordered before, nothing yet this month (the month is not over)',
 };
+// 8 Dec ("can we merge both?"): inside Parts & stock (PartsStock.jsx) the daily stock plan sits next to the trend —
+// advice and on hand per part, a row opens the plan's working; parts only the plan has (stock, no demand) are listed
+// when an advice is picked.
+const keyOf = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]+/g, '');
+const RANK = { order: 1, hold: 2, watch: 3, reduce: 4, insufficient_data: 5, none: 6 };
+const rankOf = (r) => (r.plan ? (r.plan.action === 'order' && r.plan.urgent ? 0 : RANK[r.plan.action] || 7) : 8);
 const SORTS = [
   ['customers', 'Most customers'],
+  ['advice', 'Needs buying first'],
   ['demand', 'Most demand this month'],
   ['minStock', 'Highest min stock'],
   ['notInStock', 'Most often out of stock'],
@@ -34,7 +42,9 @@ const SORTS = [
 ];
 const PAGE = 100;
 
-export default function PartTrend({ dashKey }) {
+export default function PartTrend({ dashKey, plan = null, reloadPlan = null, api = null }) {
+  const [advice, setAdvice] = useState('all');
+  const [open, setOpen] = useState(null);
   const [from, setFrom] = useState('');
   const [d, setD] = useState(null);
   const [err, setErr] = useState('');
@@ -67,50 +77,96 @@ export default function PartTrend({ dashKey }) {
       .finally(() => setBusy(false));
   };
   useEffect(() => load(false), [from]);
-  useEffect(() => setShown(PAGE), [q, trend, stockOut, minCust, source, sort, from]);
+  useEffect(() => setShown(PAGE), [q, trend, stockOut, minCust, source, sort, from, advice]);
 
   const months = (d && d.months) || [];
   const cur = months[months.length - 1];
   const demandNow = (r) => Math.max(Number(r.asked[cur]) || 0, Number(r.ordered[cur]) || 0);
   // A month not over with nothing in it yet is not "Down" — it is too early to say.
-  const trendOf = (r) => (d && d.partMonth && r.trend === 'Down' && !demandNow(r) ? 'None yet' : r.trend);
+  const trendOf = (r) => (r.trend && d && d.partMonth && r.trend === 'Down' && !demandNow(r) ? 'None yet' : r.trend);
 
-  const base = useMemo(() => {
+  const run = plan && plan.data && plan.data.run;
+  const sup = Boolean(plan && plan.status && plan.status.superAdmin);
+  // The trend's rows with the plan's row for the same part; then the parts only the plan has.
+  const all = useMemo(() => {
+    if (!d) return [];
+    const byKey = new Map(((run && plan.data.rows) || []).map((p) => [p.part_key || keyOf(p.part_no), p]));
+    const out = d.rows.map((r) => {
+      const k = keyOf(r.part);
+      const p = byKey.get(k) || null;
+      if (p) byKey.delete(k);
+      return { ...r, plan: p };
+    });
+    for (const p of byKey.values()) out.push({ part: p.part_no || p.part_key, name: [p.name, p.brand].filter(Boolean).join(' · '), asked: {}, ordered: {}, customers: 0, notInStock: 0, orders: 0, trend: null, minStock: 0, plan: p, planOnly: true });
+    return out;
+  }, [d, plan]);
+
+  const searched = useMemo(() => {
     if (!d) return [];
     const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const sum = (o) => months.reduce((s, m) => s + (Number(o[m]) || 0), 0);
-    return d.rows.filter((r) => {
+    return all.filter((r) => {
       if (words.length) {
         const hay = (r.part + ' ' + r.name).toLowerCase();
         if (!words.every((w) => hay.includes(w))) return false;
       }
       if (stockOut === 'yes' && !(r.notInStock > 0)) return false;
       if (stockOut === 'no' && r.notInStock > 0) return false;
-      if (r.customers < Number(minCust || 0)) return false;
       if (source === 'asked' && !sum(r.asked)) return false;
       if (source === 'ordered' && !sum(r.ordered)) return false;
       if (source === 'askedNotOrdered' && !(sum(r.asked) && !sum(r.ordered))) return false;
       return true;
     });
-  }, [d, q, stockOut, minCust, source]);
+  }, [all, q, stockOut, source]);
+  // Advice picked: every part with that advice (the plan's own parts too); none picked: the trend's parts, by customers.
+  const adviceCount = useMemo(() => {
+    const c = {};
+    for (const r of searched) if (r.plan) c[r.plan.action] = (c[r.plan.action] || 0) + 1;
+    return c;
+  }, [searched]);
+  const base = useMemo(() => (advice === 'all' ? searched.filter((r) => !r.planOnly && r.customers >= Number(minCust || 0)) : searched.filter((r) => r.plan && r.plan.action === advice)), [searched, advice, minCust]);
   const trendCount = useMemo(() => {
     const c = Object.fromEntries(TRENDS.map((t) => [t, 0]));
-    for (const r of base) c[trendOf(r)] = (c[trendOf(r)] || 0) + 1;
+    for (const r of base) if (r.trend) c[trendOf(r)] = (c[trendOf(r)] || 0) + 1;
     return c;
   }, [base]);
   const rows = useMemo(() => {
     const out = trend === 'all' ? [...base] : base.filter((r) => trendOf(r) === trend);
+    if (sort === 'advice') return out.sort((a, b) => rankOf(a) - rankOf(b) || (Number(b.plan && b.plan.rec_qty) || 0) - (Number(a.plan && a.plan.rec_qty) || 0) || b.customers - a.customers);
     const key = { customers: (r) => r.customers, demand: demandNow, minStock: (r) => r.minStock, notInStock: (r) => r.notInStock, orders: (r) => r.orders }[sort];
     return out.sort((a, b) => key(b) - key(a) || b.customers - a.customers || demandNow(b) - demandNow(a));
   }, [base, trend, sort, cur]);
 
-  const filtered = q || trend !== 'all' || stockOut !== 'all' || minCust !== '1' || source !== 'all';
+  const filtered = q || trend !== 'all' || stockOut !== 'all' || minCust !== '1' || source !== 'all' || advice !== 'all';
   const clear = () => {
     setQ('');
     setTrend('all');
     setStockOut('all');
     setMinCust('1');
     setSource('all');
+    setAdvice('all');
+  };
+  const [dl, setDl] = useState('');
+  const planPdf = async (url, name, id) => {
+    setDl(id);
+    try {
+      const r = await fetch(url, { credentials: 'same-origin', headers });
+      if (!r.ok) {
+        const j = await r.json().catch(() => ({}));
+        throw new Error(j.error || 'Could not download');
+      }
+      const cd = r.headers.get('Content-Disposition') || '';
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(await r.blob());
+      a.download = (cd.match(/filename="([^"]+)"/) || [])[1] || name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    } catch (e) {
+      setErr(e.message);
+    }
+    setDl('');
   };
 
   const pdf = async () => {
@@ -154,13 +210,28 @@ export default function PartTrend({ dashKey }) {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2 font-semibold">
-              Part trend
+              {plan ? 'Parts & stock' : 'Part trend'}
               {d && d.partMonth ? <Badge variant="wait">{label(cur)} so far</Badge> : null}
             </div>
             {d ? (
               <div className="mt-0.5 text-xs text-muted-foreground">
                 {label(months[0])} – {label(cur)} · updated {updated}
                 {d.ordersError ? <span className="text-bad"> · Dealer Portal orders could not be read just now — enquiries only</span> : null}
+              </div>
+            ) : null}
+            {plan ? (
+              <div className="mt-0.5 text-xs text-muted-foreground">
+                {run ? (
+                  <>
+                    Stock plan of {when(run.started_at)} · advice only, nothing here places an order{plan.status && plan.status.daily && plan.status.daily.status !== 'ok' ? <span className="text-bad"> · last daily run: {plan.status.daily.status}</span> : null}
+                  </>
+                ) : plan.off ? (
+                  'Stock plan is switched off — trend only'
+                ) : plan.error ? (
+                  <span className="text-bad">{plan.error} — trend only</span>
+                ) : (
+                  'No stock plan yet — trend only'
+                )}
               </div>
             ) : null}
           </div>
@@ -176,20 +247,42 @@ export default function PartTrend({ dashKey }) {
               {busy ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />} Refresh
             </Button>
             <Button size="sm" onClick={pdf} disabled={pdfBusy || !rows.length} title={rows.length > 2000 ? 'The first 2,000 parts shown, in this order' : 'The parts shown, in this order'}>
-              {pdfBusy ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />} Download PDF
+              {pdfBusy ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />} Trend PDF
             </Button>
+            {run ? (
+              <>
+                <Button variant="outline" size="sm" onClick={() => planPdf('/api/inventory/plan.pdf', 'Stock plan.pdf', 'plan')} disabled={dl === 'plan'} title="The daily stock plan">
+                  {dl === 'plan' ? <Loader2 className="size-4 animate-spin" /> : <FileText className="size-4" />} Plan PDF
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => planPdf('/api/inventory/guide.pdf', 'Stock plan - staff guide.pdf', 'guide')} disabled={dl === 'guide'} title="Staff guide to the stock plan">
+                  {dl === 'guide' ? <Loader2 className="size-4 animate-spin" /> : <BookOpen className="size-4" />} Plan guide
+                </Button>
+              </>
+            ) : null}
           </div>
         </div>
 
         {/* Totals, then the trend as filter chips */}
         {d ? (
           <div className="space-y-2">
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className={cn('grid grid-cols-2 gap-2', run ? 'sm:grid-cols-5' : 'sm:grid-cols-4')}>
               <Tile label="Parts" value={n(d.rows.length)} />
               <Tile label="Enquiries" value={n(d.enquiries)} />
               <Tile label="Orders" value={n(d.orders)} />
               <Tile label="Out of stock when asked" value={n(outCount)} tone={outCount ? 'bad' : null} active={stockOut === 'yes'} onClick={() => setStockOut(stockOut === 'yes' ? 'all' : 'yes')} title="Show only these parts" />
+              {run ? <Tile label="Needs buying (plan)" value={n(adviceCount.order || 0)} tone={adviceCount.order ? 'bad' : null} active={advice === 'order'} onClick={() => setAdvice(advice === 'order' ? 'all' : 'order')} title="Parts the stock plan says to order" /> : null}
             </div>
+            {run ? (
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <span className="mr-1 text-muted-foreground">Advice</span>
+                <Chip active={advice === 'all'} onClick={() => setAdvice('all')}>All</Chip>
+                {ACTIONS.filter(([k]) => adviceCount[k]).map(([k, t]) => (
+                  <Chip key={k} active={advice === k} onClick={() => setAdvice(advice === k ? 'all' : k)} dot={k === 'order' ? 'bg-bad' : k === 'none' ? 'bg-ok' : k === 'hold' || k === 'watch' ? 'bg-wait' : 'bg-faint'}>
+                    {t} {n(adviceCount[k])}
+                  </Chip>
+                ))}
+              </div>
+            ) : null}
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
               <span className="mr-1 text-muted-foreground">Trend</span>
               <Chip active={trend === 'all'} onClick={() => setTrend('all')}>All {n(base.length)}</Chip>
@@ -249,6 +342,11 @@ export default function PartTrend({ dashKey }) {
               Min stock = average monthly demand (the larger of asked and ordered), rounded up — a starting figure for purchase; one big bulk order pushes it up.
               {d && d.partMonth ? ` ${label(cur)} is not over, so it counts as a whole month at the pace so far.` : ''}
             </li>
+            {run ? (
+              <li>
+                Advice = the daily stock plan (order / hold / watch / reduce), worked out from stock on hand, incoming, demand and lead time — advice only. Tap a part to see its working{sup ? ' and accept, change or reject it' : ''}. Picking an advice also lists parts with stock but no enquiry or order.
+              </li>
+            ) : null}
           </ul>
         ) : null}
       </Card>
@@ -275,6 +373,12 @@ export default function PartTrend({ dashKey }) {
                 <th className="whitespace-nowrap px-2 py-2 text-right font-medium" title="Times asked when we did not have it">Out of stock</th>
                 <th className="px-2 py-2 text-left font-medium">Trend</th>
                 <th className="whitespace-nowrap px-2 py-2 text-right font-medium" title="Suggested minimum stock">Min stock</th>
+                {run ? (
+                  <>
+                    <th className="px-2 py-2 text-left font-medium" title="The daily stock plan's advice, and how many to order">Advice</th>
+                    <th className="whitespace-nowrap px-2 py-2 text-right font-medium" title="Stock on hand in the plan">On hand</th>
+                  </>
+                ) : null}
                 {months.map((m) => (
                   <th key={m} className={cn('whitespace-nowrap px-2 py-2 text-right font-medium', m === cur && 'text-foreground')} title="Asked / ordered pieces">
                     {label(m)}
@@ -286,20 +390,42 @@ export default function PartTrend({ dashKey }) {
             <tbody>
               {rows.slice(0, shown).map((r) => {
                 const t = trendOf(r);
+                const p = r.plan;
+                const isOpen = Boolean(p) && open === r.part;
                 return (
-                  <tr key={r.part} className="group border-b last:border-0 hover:bg-muted/40">
+                  <Fragment key={r.part}>
+                  <tr className={cn('group border-b last:border-0 hover:bg-muted/40', p && 'cursor-pointer', isOpen && 'bg-muted/40')} onClick={p ? () => setOpen(isOpen ? null : r.part) : undefined}>
                     <td className="sticky left-0 z-10 max-w-[8.5rem] bg-card px-3 py-2 group-hover:bg-muted sm:max-w-[18rem]">
-                      <div className="truncate font-mono text-xs font-medium" title={r.part}>{r.part}</div>
+                      <div className="flex items-center gap-1 truncate font-mono text-xs font-medium" title={r.part}>
+                        {run ? (p ? isOpen ? <ChevronDown className="size-3 shrink-0 text-muted-foreground" /> : <ChevronRight className="size-3 shrink-0 text-muted-foreground" /> : <span className="inline-block w-3 shrink-0" />) : null}
+                        <span className="truncate">{r.part}</span>
+                      </div>
                       <div className="truncate text-xs text-muted-foreground" title={nameOf(r.name)}>
                         {nameOf(r.name) || '—'}
                       </div>
                     </td>
                     <td className="px-2 py-2 text-right tabular-nums font-medium">{r.customers}</td>
                     <td className="px-2 py-2 text-right tabular-nums">{r.notInStock ? <span className="text-bad">{r.notInStock}</span> : <span className="text-muted-foreground">–</span>}</td>
-                    <td className="whitespace-nowrap px-2 py-2" title={TREND_TIP[t]}>
-                      <Badge variant={t === 'Up' ? 'ok' : t === 'Down' ? 'bad' : t === 'New' ? 'wait' : 'info'}>{t}</Badge>
+                    <td className="whitespace-nowrap px-2 py-2" title={t ? TREND_TIP[t] : 'No enquiry or order in the period'}>
+                      {t ? <Badge variant={t === 'Up' ? 'ok' : t === 'Down' ? 'bad' : t === 'New' ? 'wait' : 'info'}>{t}</Badge> : <span className="text-muted-foreground">–</span>}
                     </td>
-                    <td className="px-2 py-2 text-right tabular-nums font-semibold">{n(r.minStock)}</td>
+                    <td className="px-2 py-2 text-right tabular-nums font-semibold">{r.planOnly ? <span className="font-normal text-muted-foreground">–</span> : n(r.minStock)}</td>
+                    {run ? (
+                      <>
+                        <td className="whitespace-nowrap px-2 py-2" title={p ? HEALTH[p.numbers && p.numbers.health] || '' : 'Not in the stock plan'}>
+                          {p ? (
+                            <div className="flex items-center gap-1.5">
+                              <Badge variant={VARIANT[p.action]}>{LABEL[p.action] || p.action}</Badge>
+                              {p.action === 'order' && p.rec_qty != null ? <span className="tabular-nums text-xs font-semibold">{n(p.rec_qty)}</span> : null}
+                              {p.urgent ? <AlertTriangle className="size-3 text-bad" /> : null}
+                            </div>
+                          ) : (
+                            <span className="text-muted-foreground">–</span>
+                          )}
+                        </td>
+                        <td className="px-2 py-2 text-right tabular-nums text-xs">{p && p.numbers && p.numbers.on_hand != null ? n(p.numbers.on_hand) : <span className="text-muted-foreground">–</span>}</td>
+                      </>
+                    ) : null}
                     {months.map((m) => {
                       const a = Number(r.asked[m]) || 0;
                       const o = Number(r.ordered[m]) || 0;
@@ -318,6 +444,16 @@ export default function PartTrend({ dashKey }) {
                       );
                     })}
                   </tr>
+                  {isOpen ? (
+                    <tr className="border-b bg-muted/20">
+                      <td colSpan={5 + 2 + months.length} className="px-3 py-3">
+                        <div className="sticky left-3" style={{ maxWidth: 'min(56rem, calc(100vw - 6rem))' }}>
+                          <Working r={p} sup={sup} api={api} onDone={reloadPlan || (() => {})} />
+                        </div>
+                      </td>
+                    </tr>
+                  ) : null}
+                  </Fragment>
                 );
               })}
             </tbody>

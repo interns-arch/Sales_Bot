@@ -466,7 +466,7 @@ async function steps(bot, job) {
     const found = [];
     const unsettled = [];
     const outOfStock = [];
-    const outAsked = []; // the same lines, for the enquiry record
+    const outAsked = (job.outAsked = []); // the same lines, for the enquiry record (kept on the job: the record is made in step 5)
     // ONE QUESTION FOR THE LIST, not a card per line as well (founder, 7 Nov).
     const quiet = { configurable: { ...cfg.configurable, noCards: true } };
     if (words.length) {
@@ -610,7 +610,7 @@ async function steps(bot, job) {
     job.step = items.length ? 'waiting' : 'done';
     save();
     if (job.step === 'done') jobs.delete(job.chatId);
-    keepEnquiries(job, outAsked);
+    keepEnquiries(job, job.outAsked || []);
     store.log('list', `${job.chatId}: list done — ${numbers.length} part no(s), ${(job.found || []).length} found by name, ${(job.withPrateek || []).length} with Prateek Sir`);
   }
 }

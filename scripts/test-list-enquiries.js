@@ -22,7 +22,7 @@ const listJob = require('../src/core/listJob');
 
 let failures = 0;
 const check = (name, ok, got) => {
-  console.log(`  ${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : ' — ' + JSON.stringify(got).slice(0, 400)}`);
+  console.log(`  ${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : ' — ' + String(JSON.stringify(got)).slice(0, 400)}`);
   if (!ok) failures++;
 };
 
@@ -64,7 +64,7 @@ check('the same answers again keep nothing', s2 === 0 && after.length === 7, aft
 check('finish() keeps them', /keepSettled\(chatId, \(job && job\.phone\) \|\| phone, items, add, notAvailable\)/.test(fs.readFileSync(path.join(__dirname, '../src/core/listJob.js'), 'utf8')));
 
 const src = fs.readFileSync(path.join(__dirname, '../src/core/listJob.js'), 'utf8');
-check('called when the list is done', /keepEnquiries\(job, outAsked\);\s*\n\s*store\.log\('list', `\$\{job\.chatId\}: list done/.test(src.replace(/\r/g, '')));
+check('called when the list is done, from the job (step 5 is outside the block that fills it; live 8 Dec: "outAsked is not defined" after every list)', /keepEnquiries\(job, job\.outAsked \|\| \[\]\);\s*\n\s*store\.log\('list', `\$\{job\.chatId\}: list done/.test(src.replace(/\r/g, '')) && /const outAsked = \(job\.outAsked = \[\]\)/.test(src) && !/keepEnquiries\(job, outAsked\)/.test(src));
 check('the cart before the list is noted at the start', /cartBefore: /.test(src));
 
 console.log(failures ? `\n${failures} FAILED` : '\nall passed');

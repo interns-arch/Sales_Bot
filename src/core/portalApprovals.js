@@ -190,7 +190,12 @@ async function handle(bot, ev, key, source) {
 // answers, or when the one with him is decided on the portal by hand. Nothing is dropped or closed for waiting.
 // A card that could not reach him stays first in line and is tried again at the next backup read.
 const waiting = () => [...items.entries()].filter(([, r]) => r && r.queued && r.status === 'queued').sort((a, b) => (a[1].at || 0) - (b[1].at || 0) || (parseInt(a[0].split('-')[1], 10) || 0) - (parseInt(b[0].split('-')[1], 10) || 0));
-const withHim = () => [...items.entries()].find(([, r]) => r && r.queued && r.status === 'open') || null;
+// NO QUEUE ANY MORE (founder, 9 Dec: "bot not hold in queue approval from dealer portal, bot sent all one by one even
+// prateek sir approve or not" — Arun Sir's OK on Kamla Motors, DISC-22, waited behind three unanswered loss cards).
+// Every card goes as it comes; his OK / NO on any open card works. PORTAL_APPROVAL_ONE_BY_ONE=true brings the
+// 30 Nov queue back.
+const oneByOne = () => /^(1|true|on|yes)$/i.test(String(process.env.PORTAL_APPROVAL_ONE_BY_ONE || ''));
+const withHim = () => (oneByOne() ? [...items.entries()].find(([, r]) => r && r.queued && r.status === 'open') || null : null);
 let pumping = null;
 function pump(bot) {
   if (pumping) return pumping.then(() => (withHim() || !waiting().length ? null : pump(bot)));
@@ -201,15 +206,19 @@ function pump(bot) {
       if (withHim()) return null;
       const next = waiting()[0];
       if (!next) return null;
-      const [id, r] = next;
-      const more = waiting().length - 1;
-      const sent = await sendCard(bot, r, more);
-      if (!sent) return null;
-      r.status = 'open';
-      r.sentAt = Date.now();
-      items.set(id, r);
-      store.save();
-      return id;
+      const batch = oneByOne() ? [next] : waiting();
+      let first = null;
+      for (const [id, r] of batch) {
+        const more = oneByOne() ? waiting().length - 1 : 0;
+        const sent = await sendCard(bot, r, more);
+        if (!sent) continue; // stays queued, tried again at the next backup read
+        r.status = 'open';
+        r.sentAt = Date.now();
+        items.set(id, r);
+        store.save();
+        first = first || id;
+      }
+      return first;
     } finally {
       if (pumping === run) pumping = null;
     }

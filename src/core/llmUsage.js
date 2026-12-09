@@ -106,9 +106,24 @@ function ask(req) {
 }
 
 // USD for a call, by LiteLLM. -> { costUsd, pricedBy } (costUsd null: unpriced).
-async function price(model, inputTokens, outputTokens) {
-  const r = await ask({ op: 'cost', model, prompt_tokens: inputTokens || 0, completion_tokens: outputTokens || 0 });
-  return { costUsd: r && r.ok ? Number(r.cost_usd) : null, pricedBy: (r && r.priced_by) || 'unavailable' };
+// CACHED INPUT AT THE CACHE PRICE (founder, 9 Dec: "fix it" — the tab is to match the Google bill): Google bills the
+// part of the prompt it served from its cache at about a tenth of the input price; it was all priced at full.
+// THE HELPER DOWN OR SLOW: priced from the bot's own table (config.llmUsage.prices) instead of left at ₹0 — 1,144
+// calls in 30 days had no price (9 Dec).
+async function price(model, inputTokens, outputTokens, cachedTokens = 0) {
+  const r = await ask({ op: 'cost', model, prompt_tokens: inputTokens || 0, completion_tokens: outputTokens || 0, cached_tokens: cachedTokens || 0 });
+  if (r && r.ok) return { costUsd: Number(r.cost_usd), pricedBy: r.priced_by || 'litellm' };
+  const own = tablePrice(model, inputTokens, outputTokens, cachedTokens);
+  return own == null ? { costUsd: null, pricedBy: (r && r.priced_by) || 'unavailable' } : { costUsd: own, pricedBy: 'bot table' };
+}
+
+// USD from the bot's own price table (USD per 1M tokens); null for a model not in it.
+function tablePrice(model, inputTokens, outputTokens, cachedTokens = 0) {
+  const p = (config.llmUsage.prices || {})[String(model || '').replace(/^.*\//, '')];
+  if (!p) return null;
+  const cached = Math.min(Number(cachedTokens) || 0, Number(inputTokens) || 0);
+  const fresh = (Number(inputTokens) || 0) - cached;
+  return (fresh * Number(p.input || 0) + cached * Number(p.cached == null ? p.input || 0 : p.cached) + (Number(outputTokens) || 0) * Number(p.output || 0)) / 1e6;
 }
 
 // Tokens in a text, by LiteLLM's counter. -> { tokens, countedBy }
@@ -141,12 +156,28 @@ async function ensureTable() {
        ok            boolean NOT NULL DEFAULT true,
        chat          text
      );
-     CREATE INDEX IF NOT EXISTS bot_llm_calls_at ON bot_llm_calls (at DESC);`,
+     CREATE INDEX IF NOT EXISTS bot_llm_calls_at ON bot_llm_calls (at DESC);
+     ALTER TABLE bot_llm_calls ADD COLUMN IF NOT EXISTS cached_tokens integer NOT NULL DEFAULT 0;
+     ALTER TABLE bot_llm_calls ADD COLUMN IF NOT EXISTS search_queries integer NOT NULL DEFAULT 0;`,
     undefined,
     null,
   );
   tableReady = Boolean(r);
+  if (tableReady) fillUnpriced().catch(() => {});
   return tableReady;
+}
+
+// CALLS LEFT WITHOUT A PRICE (the helper was down): priced once from the bot's own table, marked so.
+async function fillUnpriced() {
+  const r = await db().query('SELECT id, model, input_tokens, output_tokens, cached_tokens FROM bot_llm_calls WHERE cost_usd IS NULL AND (input_tokens > 0 OR output_tokens > 0) ORDER BY id LIMIT 20000', [], null);
+  let n = 0;
+  for (const x of (r && r.rows) || []) {
+    const c = tablePrice(x.model, x.input_tokens, x.output_tokens, x.cached_tokens);
+    if (c == null) continue;
+    await db().query("UPDATE bot_llm_calls SET cost_usd = $1, priced_by = 'bot table (filled later)' WHERE id = $2 AND cost_usd IS NULL", [c, x.id], null);
+    n++;
+  }
+  if (n) store.log('llm', `${n} call(s) without a price priced from the bot's table`);
 }
 
 function fileFor(d = new Date()) {
@@ -156,8 +187,8 @@ function fileFor(d = new Date()) {
 async function save(row) {
   if (await ensureTable()) {
     const r = await db().query(
-      'INSERT INTO bot_llm_calls (at, feature, model, input_tokens, output_tokens, cost_usd, priced_by, ms, ok, chat) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
-      [row.at, row.feature, row.model, row.inputTokens, row.outputTokens, row.costUsd, row.pricedBy, row.ms, row.ok, row.chat],
+      'INSERT INTO bot_llm_calls (at, feature, model, input_tokens, output_tokens, cost_usd, priced_by, ms, ok, chat, cached_tokens, search_queries) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)',
+      [row.at, row.feature, row.model, row.inputTokens, row.outputTokens, row.costUsd, row.pricedBy, row.ms, row.ok, row.chat, row.cachedTokens, row.searchQueries],
       null,
     );
     if (r) return;
@@ -182,6 +213,8 @@ function record(call) {
     model: call.model ? String(call.model).slice(0, 80) : null,
     inputTokens: Math.max(0, Math.round(Number(call.inputTokens) || 0)),
     outputTokens: Math.max(0, Math.round(Number(call.outputTokens) || 0)),
+    cachedTokens: Math.max(0, Math.round(Number(call.cachedTokens) || 0)),
+    searchQueries: Math.max(0, Math.round(Number(call.searchQueries) || 0)),
     ms: call.ms == null ? null : Math.round(Number(call.ms)),
     ok: call.ok !== false,
     chat: call.chat ? String(call.chat).slice(0, 60) : null,
@@ -191,18 +224,22 @@ function record(call) {
   if (testSink) return testSink(row);
   Promise.resolve()
     .then(async () => {
-      if (row.inputTokens || row.outputTokens) Object.assign(row, await price(row.model, row.inputTokens, row.outputTokens));
+      if (row.inputTokens || row.outputTokens) Object.assign(row, await price(row.model, row.inputTokens, row.outputTokens, row.cachedTokens));
       await save(row);
     })
     .catch(() => {});
 }
 
-// Gemini's usageMetadata -> { inputTokens, outputTokens }.
+// Gemini's usageMetadata -> { inputTokens, outputTokens, cachedTokens, searchQueries }. inputTokens includes the
+// cached part; searchQueries = the Google searches a grounded call ran (billed per query, beyond a free allowance).
 function fromGemini(data) {
   const u = (data && (data.usageMetadata || data.usage_metadata)) || {};
+  const searches = ((data && data.candidates) || []).reduce((s, c) => s + (((c && c.groundingMetadata) || {}).webSearchQueries || []).length, 0);
   return {
     inputTokens: Number(u.promptTokenCount || u.input_tokens || 0),
     outputTokens: Number(u.candidatesTokenCount || u.output_tokens || 0) + Number(u.thoughtsTokenCount || 0),
+    cachedTokens: Number(u.cachedContentTokenCount || 0),
+    searchQueries: searches,
   };
 }
 
@@ -226,7 +263,10 @@ function langchainCallback(feature, model, chat) {
         feature,
         model,
         inputTokens: u.input_tokens || u.promptTokens || 0,
-        outputTokens: u.output_tokens || u.completionTokens || 0,
+        // THINKING TOKENS (9 Dec): LangChain's output_tokens is Gemini's candidatesTokenCount only — the model's
+        // thinking, billed as output, is left out; Gemini's total (prompt + answer + thinking) carries it.
+        outputTokens: Math.max(u.output_tokens || u.completionTokens || 0, (Number(u.total_tokens) || 0) - (Number(u.input_tokens) || 0)),
+        cachedTokens: (u.input_token_details && u.input_token_details.cache_read) || 0,
         ms: t0 ? Date.now() - t0 : null,
         ok: true,
         chat: typeof chat === 'function' ? chat() : chat,
@@ -250,17 +290,29 @@ async function summary(days = 7) {
   let rows = null;
   if (await ensureTable()) {
     const q = (sql) => db().query(sql, [since], null);
-    const [tot, feat, mod, day] = await Promise.all([
-      q(`SELECT count(*)::int calls, count(*) FILTER (WHERE NOT ok)::int failed, COALESCE(sum(input_tokens),0)::bigint input_tokens, COALESCE(sum(output_tokens),0)::bigint output_tokens, COALESCE(sum(cost_usd),0) cost_usd FROM bot_llm_calls WHERE at >= $1`),
-      q(`SELECT feature, count(*)::int calls, COALESCE(sum(input_tokens),0)::bigint input_tokens, COALESCE(sum(output_tokens),0)::bigint output_tokens, COALESCE(sum(cost_usd),0) cost_usd, round(avg(ms))::int avg_ms FROM bot_llm_calls WHERE at >= $1 GROUP BY feature ORDER BY cost_usd DESC, calls DESC`),
+    const [tot, feat, mod, day, search] = await Promise.all([
+      q(`SELECT count(*)::int calls, count(*) FILTER (WHERE NOT ok)::int failed, COALESCE(sum(input_tokens),0)::bigint input_tokens, COALESCE(sum(output_tokens),0)::bigint output_tokens, COALESCE(sum(cached_tokens),0)::bigint cached_tokens, COALESCE(sum(cost_usd),0) cost_usd, count(*) FILTER (WHERE cost_usd IS NULL AND (input_tokens > 0 OR output_tokens > 0))::int unpriced FROM bot_llm_calls WHERE at >= $1`),
+      q(`SELECT feature, count(*)::int calls, COALESCE(sum(input_tokens),0)::bigint input_tokens, COALESCE(sum(output_tokens),0)::bigint output_tokens, COALESCE(sum(cached_tokens),0)::bigint cached_tokens, COALESCE(sum(search_queries),0)::int search_queries, COALESCE(sum(cost_usd),0) cost_usd, round(avg(ms))::int avg_ms FROM bot_llm_calls WHERE at >= $1 GROUP BY feature ORDER BY cost_usd DESC, calls DESC`),
       q(`SELECT model, count(*)::int calls, COALESCE(sum(input_tokens),0)::bigint input_tokens, COALESCE(sum(output_tokens),0)::bigint output_tokens, COALESCE(sum(cost_usd),0) cost_usd FROM bot_llm_calls WHERE at >= $1 GROUP BY model ORDER BY cost_usd DESC`),
       q(`SELECT to_char(at AT TIME ZONE 'Asia/Kolkata','YYYY-MM-DD') AS day, count(*)::int calls, COALESCE(sum(input_tokens+output_tokens),0)::bigint tokens, COALESCE(sum(cost_usd),0) cost_usd FROM bot_llm_calls WHERE at >= $1 GROUP BY 1 ORDER BY 1`),
+      // GOOGLE SEARCH QUERIES, and the ones past the month's free allowance (counted from the start of each month).
+      db().query(
+        `WITH s AS (SELECT at, search_queries q, sum(search_queries) OVER (PARTITION BY date_trunc('month', at AT TIME ZONE 'Asia/Kolkata') ORDER BY at, id) cum
+                     FROM bot_llm_calls WHERE search_queries > 0 AND at >= (date_trunc('month', $1::timestamptz AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'))
+         SELECT COALESCE(sum(q),0)::int queries, COALESCE(sum(GREATEST(0, LEAST(q, cum - $2))),0)::int paid FROM s WHERE at >= $1`,
+        [since, config.llmUsage.searchFreePerMonth],
+        null,
+      ),
     ]);
     if (tot && feat && mod && day) {
       const n = (x) => Number(x || 0);
+      const sq = (search && search.rows[0]) || { queries: 0, paid: 0 };
+      const searchCostUsd = usd((n(sq.paid) * config.llmUsage.searchUsdPer1k) / 1000);
+      const tokenCostUsd = usd(tot.rows[0].cost_usd);
       return shape(d, since, {
-        totals: { calls: n(tot.rows[0].calls), failed: n(tot.rows[0].failed), inputTokens: n(tot.rows[0].input_tokens), outputTokens: n(tot.rows[0].output_tokens), costUsd: usd(tot.rows[0].cost_usd) },
-        byFeature: feat.rows.map((r) => ({ feature: r.feature, calls: n(r.calls), inputTokens: n(r.input_tokens), outputTokens: n(r.output_tokens), costUsd: usd(r.cost_usd), avgMs: r.avg_ms == null ? null : n(r.avg_ms) })),
+        totals: { calls: n(tot.rows[0].calls), failed: n(tot.rows[0].failed), unpriced: n(tot.rows[0].unpriced), inputTokens: n(tot.rows[0].input_tokens), outputTokens: n(tot.rows[0].output_tokens), cachedTokens: n(tot.rows[0].cached_tokens), searchQueries: n(sq.queries), searchQueriesPaid: n(sq.paid), searchCostUsd, tokenCostUsd, costUsd: usd(tokenCostUsd + searchCostUsd) },
+        search: { usdPer1k: config.llmUsage.searchUsdPer1k, freePerMonth: config.llmUsage.searchFreePerMonth },
+        byFeature: feat.rows.map((r) => ({ feature: r.feature, calls: n(r.calls), inputTokens: n(r.input_tokens), outputTokens: n(r.output_tokens), cachedTokens: n(r.cached_tokens), searchQueries: n(r.search_queries), costUsd: usd(r.cost_usd), avgMs: r.avg_ms == null ? null : n(r.avg_ms) })),
         byModel: mod.rows.map((r) => ({ model: r.model, calls: n(r.calls), inputTokens: n(r.input_tokens), outputTokens: n(r.output_tokens), costUsd: usd(r.cost_usd) })),
         byDay: day.rows.map((r) => ({ day: r.day, calls: n(r.calls), tokens: n(r.tokens), costUsd: usd(r.cost_usd) })),
         source: 'postgres',
@@ -271,8 +323,27 @@ async function summary(days = 7) {
   return shape(d, since, aggregate(rows));
 }
 
-function shape(days, since, body) {
-  return { from: since, to: new Date().toISOString(), days, usdToInr: config.llmUsage.usdToInr, ...body, totals: { ...body.totals, costInr: Math.round(body.totals.costUsd * config.llmUsage.usdToInr * 100) / 100 } };
+// THE DAY'S DOLLAR RATE (9 Dec: ₹ was a fixed 84): ECB's USD→INR from frankfurter.app, read once a day; the .env
+// figure (LLM_USD_TO_INR) when it cannot be read.
+let rateMemo = { at: 0, rate: null, day: null };
+async function inrRate() {
+  if (rateMemo.rate && Date.now() - rateMemo.at < 12 * 3600000) return rateMemo;
+  try {
+    const r = await fetch('https://api.frankfurter.app/latest?from=USD&to=INR', { signal: AbortSignal.timeout(5000) });
+    const j = r.ok ? await r.json() : null;
+    const v = j && j.rates && Number(j.rates.INR);
+    if (v > 50 && v < 200) rateMemo = { at: Date.now(), rate: v, day: j.date || null };
+  } catch (_) {
+    /* the .env figure below */
+  }
+  if (!rateMemo.rate) rateMemo = { at: Date.now() - 11 * 3600000, rate: null, day: null }; // try again in an hour
+  return rateMemo;
+}
+
+async function shape(days, since, body) {
+  const live = await inrRate();
+  const rate = live.rate || config.llmUsage.usdToInr;
+  return { from: since, to: new Date().toISOString(), days, usdToInr: rate, rateFrom: live.rate ? `ECB ${live.day || ''}`.trim() : 'fixed (.env)', ...body, totals: { ...body.totals, costInr: Math.round(body.totals.costUsd * rate * 100) / 100 } };
 }
 
 function readFiles(days) {
@@ -318,8 +389,8 @@ function aggregate(rows) {
 async function recent(limit = 100) {
   const n = Math.max(1, Math.min(500, Number(limit) || 100));
   if (await ensureTable()) {
-    const r = await db().query('SELECT at, feature, model, input_tokens, output_tokens, cost_usd, priced_by, ms, ok, chat FROM bot_llm_calls ORDER BY at DESC LIMIT $1', [n], null);
-    if (r) return r.rows.map((x) => ({ at: x.at, feature: x.feature, model: x.model, inputTokens: x.input_tokens, outputTokens: x.output_tokens, costUsd: x.cost_usd == null ? null : usd(x.cost_usd), pricedBy: x.priced_by, ms: x.ms, ok: x.ok, chat: x.chat }));
+    const r = await db().query('SELECT at, feature, model, input_tokens, output_tokens, cost_usd, priced_by, ms, ok, chat, cached_tokens, search_queries FROM bot_llm_calls ORDER BY at DESC LIMIT $1', [n], null);
+    if (r) return r.rows.map((x) => ({ at: x.at, feature: x.feature, model: x.model, inputTokens: x.input_tokens, outputTokens: x.output_tokens, costUsd: x.cost_usd == null ? null : usd(x.cost_usd), pricedBy: x.priced_by, ms: x.ms, ok: x.ok, chat: x.chat, cachedTokens: x.cached_tokens, searchQueries: x.search_queries }));
   }
   return readFiles(2).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, n);
 }
@@ -360,6 +431,7 @@ module.exports = {
   fromGemini,
   langchainCallback,
   price,
+  tablePrice,
   countTokens,
   ping,
   summary,

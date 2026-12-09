@@ -834,7 +834,22 @@ const config = {
   // scripts/llm/llm_cost.py). LLM_PRICES (JSON, USD per 1M tokens) prices a
   // model LiteLLM does not know yet; LLM_USD_TO_INR shows the cost in rupees.
   llmUsage: {
+    // Fallback only: the day's rate is read from frankfurter.app (ECB) once a day (core/llmUsage.inrRate).
     usdToInr: Number(process.env.LLM_USD_TO_INR || 84),
+    // The bot's own price table (USD per 1M tokens), used when the LiteLLM helper does not answer (9 Dec); LLM_PRICES
+    // adds or overrides models. "cached" = prompt tokens served from Google's cache.
+    prices: (() => {
+      const base = { 'gemini-3.5-flash-lite': { input: 0.3, output: 2.5, cached: 0.03 }, 'gemini-embedding-001': { input: 0.15, output: 0 } };
+      try {
+        return { ...base, ...JSON.parse(process.env.LLM_PRICES || '{}') };
+      } catch (_) {
+        return base;
+      }
+    })(),
+    // GOOGLE SEARCH IN A GROUNDED CALL (web search tool): billed per search query beyond a free monthly allowance.
+    // Google's rates for this model were not confirmed (9 Dec) — set both in .env when the bill shows them.
+    searchUsdPer1k: Number(process.env.LLM_SEARCH_USD_PER_1K || 14),
+    searchFreePerMonth: Number(process.env.LLM_SEARCH_FREE_PER_MONTH || 5000),
   },
 
   kb: {

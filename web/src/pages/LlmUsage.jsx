@@ -8,6 +8,9 @@ import { cn } from '@/lib/utils';
 // LLM CALLS — how many, the tokens, what they cost (founder, 8 Oct). Priced by
 // LiteLLM on the server (core/llmUsage, scripts/llm/llm_cost.py). Same key as
 // the dashboard.
+// 9 Dec ("fix it" — to match the Google bill): cached prompt tokens at the cache price, the agents' thinking tokens
+// counted, calls the pricer missed priced from the bot's table, Google Search queries and their fee past the free
+// allowance, and ₹ at the day's rate.
 const key = () => {
   try {
     return localStorage.getItem('dashKey') || '';
@@ -128,9 +131,20 @@ export default function LlmUsage() {
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat i={0} icon={Hash} title="LLM calls" value={num(t.calls)} sub={`${num(t.failed)} failed`} />
-        <Stat i={1} icon={Coins} title="Cost" value={inr(t.costUsd, rate)} sub={`${usd(t.costUsd)} · avg ${usd(avg)} / call`} />
-        <Stat i={2} icon={Cpu} title="Tokens in / out" value={`${num(t.inputTokens)} / ${num(t.outputTokens)}`} sub="input / output" />
+        <Stat i={1} icon={Coins} title="Cost" value={inr(t.costUsd, rate)} sub={`${usd(t.costUsd)} · avg ${usd(avg)} / call${t.searchCostUsd ? ` · search ${usd(t.searchCostUsd)}` : ''}`} />
+        <Stat i={2} icon={Cpu} title="Tokens in / out" value={`${num(t.inputTokens)} / ${num(t.outputTokens)}`} sub={t.cachedTokens ? `${num(t.cachedTokens)} input from Google's cache (${t.inputTokens ? Math.round((100 * t.cachedTokens) / t.inputTokens) : 0}%)` : 'input / output (output includes thinking)'} />
         <Stat i={3} icon={AlertTriangle} title="Failed calls" value={num(t.failed)} sub={t.calls ? ((100 * t.failed) / t.calls).toFixed(1) + '% of calls' : '—'} />
+      </div>
+
+      <div className="rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">
+        Prices: Google's list rate per model (LiteLLM){s.totals && s.totals.unpriced ? ` · ${num(s.totals.unpriced)} call(s) still unpriced` : ''} · cached prompt tokens at the cache rate · output includes thinking ·
+        ₹ at {Number(rate).toFixed(2)} / $ ({s.rateFrom || 'fixed'})
+        {s.search ? (
+          <>
+            {' '}· Google Search: {num(t.searchQueries)} queries, {num(t.searchQueriesPaid)} past the free {num(s.search.freePerMonth)} a month, at ${s.search.usdPer1k} / 1,000
+          </>
+        ) : null}
+        . Cached tokens and search queries are counted from 9 Dec; earlier days are priced without the cache discount. The Google bill is the final word.
       </div>
 
       <Card className="p-4">
@@ -156,7 +170,11 @@ export default function LlmUsage() {
                 <TR key={f.feature}>
                   <TD>{f.feature}</TD>
                   <TD className="text-right tabular-nums">{num(f.calls)}</TD>
-                  <TD className="text-right tabular-nums">{num(f.inputTokens)} / {num(f.outputTokens)}</TD>
+                  <TD className="text-right tabular-nums">
+                    {num(f.inputTokens)} / {num(f.outputTokens)}
+                    {f.cachedTokens ? <div className="text-[11px] text-muted-foreground">{num(f.cachedTokens)} cached</div> : null}
+                    {f.searchQueries ? <div className="text-[11px] text-muted-foreground">{num(f.searchQueries)} searches</div> : null}
+                  </TD>
                   <TD className="text-right tabular-nums">{inr(f.costUsd, rate)} <span className="text-xs text-muted-foreground">{usd(f.costUsd)}</span></TD>
                   <TD className="text-right tabular-nums">{ms(f.avgMs)}</TD>
                 </TR>

@@ -604,6 +604,31 @@ async function customerCard(row, t, { viewer = null, chatId = null } = {}) {
       ];
     if (block.advanceOnly(cc))
       return [t(`⚠️ Credit control: ADVANCE-ONLY — only orders up to the unused advance of Rs.${cc.unused_advance_amount} go through.`, `⚠️ Credit control: ADVANCE-ONLY — sirf Rs.${cc.unused_advance_amount} ke unused advance tak ka order jayega.`)];
+    // THE SAME RULE AS THE ORDER HOLD (founder, 9 Dec, live, CARIGARI
+    // AUTOMOBILE: the card said "✅ clear", the punch held the order — a
+    // Rs.9,005 bill 37 days past its 1 credit day). The portal allows it; the
+    // bot's hold (payments.creditRoom, credit days) does not, so the card says
+    // what the punch will do. Amounts and terms only to admins.
+    const holdDays = (() => {
+      if (!config.payments.creditRoom) return null;
+      const overdue = Number(cc.uncovered_overdue_amount) || 0;
+      const tol = cc.balance_tolerance != null && cc.balance_tolerance !== '' ? Number(cc.balance_tolerance) : 10;
+      // nothing owed: the punch never asks (it holds only when money is due)
+      const owedNow = left != null ? Number(left) : Number(cc.net_receivable_amount) || 0;
+      if (!(owedNow >= 1)) return null;
+      if (!(Number(cc.credit_limit) > 0)) return 'no limit';
+      if (!(Number(cc.credit_days) > 0)) return 'no days';
+      if (overdue > tol || cc.credit_days_blocked === true) return { overdue, bills: (cc.overdue_invoices || []).length };
+      return null;
+    })();
+    if (holdDays && typeof holdDays === 'object')
+      return [
+        admin
+          ? t(`⚠️ Credit control: HOLD — ${money(holdDays.overdue)} overdue past the credit days (${holdDays.bills} bill(s)); a new order waits for payment`, `⚠️ Credit control: HOLD — ${money(holdDays.overdue)} credit days se upar overdue (${holdDays.bills} bill); naya order payment ke baad jayega`)
+          : t('⚠️ Credit control: HOLD — a bill is past its credit days; a new order waits for payment', '⚠️ Credit control: HOLD — ek bill credit days se upar hai; naya order payment ke baad jayega'),
+      ];
+    if (holdDays)
+      return [t('⚠️ Credit control: HOLD — no credit on this account; a new order goes once the balance is paid', '⚠️ Credit control: HOLD — is account pe credit nahi hai; balance clear hone par naya order jayega')];
     return ['Credit control: ✅ clear'];
   })();
   const dueLine = (() => {

@@ -552,7 +552,7 @@ function bubbles(text) {
 
 // A LOSS ORDER, IN THE FOUNDER'S WORDS (31 Oct, REQ-20261031-4677F7: "Chamge this Language"), for
 // our sales team: no portal, no "loss billing", no names. A customer never hears this.
-const LOSS_PART = (t) => t('The company makes a loss on this part', 'Company ko loss hora hai is Part Pe');
+const LOSS_PART = (t, loss) => { const p = require('../core/lossBilling').partLine(loss); return t(p.en, p.hi); };
 const LOSS_WAIT = (t) => t('Please wait, this needs approval from the Finance Department. I am asking them.', 'Rukiye Finance Department se approval lena hoga, puchta hoon unse.');
 
 class CustomerBot {
@@ -798,7 +798,7 @@ Order place karun?`);
               if (staffChat) {
                 if (order.lossNoticeAt) return null; // the "🔻 Loss billing" notice is on its way (tellAgentLoss)
                 const said = bot.lossSaid ? bot.lossSaid(order, t) : null;
-                return pq.say(bot, item, said || `${order.id}: ${LOSS_PART(t)}. ${LOSS_WAIT(t)} Approve hote hi order number yahin aayega.`);
+                return pq.say(bot, item, said || `${order.id}: ${LOSS_PART(t, res.loss || order.lossDetail)}. ${LOSS_WAIT(t)} Approve hote hi order number yahin aayega.`);
               }
               return pq.say(bot, item, 'Aapka order ek aakhri check ke baad place hoga — order number yahin bhej denge.');
             }
@@ -819,7 +819,7 @@ Order place karun?`);
               const lp = await require('../core/lossPortal').submit(bot, order, { loss, refusal: e }).catch(() => ({ sent: false }));
               if (lp.sent) {
                 const said = bot.lossSaid ? bot.lossSaid(order, t) : null;
-                return pq.say(bot, item, said || `${order.id}${who ? ' (' + who + ')' : ''}: ${LOSS_PART(t)}. ${LOSS_WAIT(t)} Approve hote hi order number yahin aayega.`);
+                return pq.say(bot, item, said || `${order.id}${who ? ' (' + who + ')' : ''}: ${LOSS_PART(t, loss || order.lossDetail)}. ${LOSS_WAIT(t)} Approve hote hi order number yahin aayega.`);
               }
             }
             order.punchRefused = { at: new Date().toISOString(), why: 'portal: ' + require('../core/portalWhy').portalWhy(e).en, by: 'queue retry' };
@@ -10628,8 +10628,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(due)} milte hi turan
       if (order.chatId) {
         const at = lang.for(order.chatId);
         const msg = at(
-          `${order.id}: ${LOSS_PART(at)}. It needs approval from the Finance Department. The approval request has not gone yet, so there is no request number yet — the bot sends it again by itself and the request number comes here once it is made.`,
-          `${order.id}: ${LOSS_PART(at)}. Finance Department se approval lena hoga. Approval request abhi nahi gayi, isliye abhi koi request number nahi bana — bot khud dobara bhejega, request number bante hi yahin bataunga.`,
+          `${order.id}: ${LOSS_PART(at, opts.loss)}. It needs approval from the Finance Department. The approval request has not gone yet, so there is no request number yet — the bot sends it again by itself and the request number comes here once it is made.`,
+          `${order.id}: ${LOSS_PART(at, opts.loss)}. Finance Department se approval lena hoga. Approval request abhi nahi gayi, isliye abhi koi request number nahi bana — bot khud dobara bhejega, request number bante hi yahin bataunga.`,
         );
         await this.transport.sendToChat(order.chatId, msg).then((id) => this.recordOutgoing(order.chatId, id, msg)).catch(() => null);
       }
@@ -10743,7 +10743,7 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(due)} milte hi turan
     // ORD-2091's notice named neither the order nor the portal request).
     const req = order.lossPortal && order.lossPortal.requestNumber;
     const ids = [order.id, req ? t(`Request no. ${req}`, `Request no. ${req}`) : null].filter(Boolean).join(' · ');
-    const head = `🔻 *${LOSS_PART(t)}* — ${ids}${cust ? ' · ' + cust : ''}${parts ? '\n' + parts : ''}`;
+    const head = `🔻 *${LOSS_PART(t, d)}* — ${ids}${cust ? ' · ' + cust : ''}${parts ? '\n' + parts : ''}`;
     const text = t(
       `${head}\n\n${LOSS_WAIT(t)}${held ? ` The other ${held} part(s) go in the same request: once approved, the whole order is placed as ONE order and its number comes here; if it is rejected, the whole order is cancelled.` : ' The order number comes here as soon as it is approved.'}`,
       `${head}\n\n${LOSS_WAIT(t)}${held ? ` Baaki ${held} part bhi isi request mein hain: approve hote hi poora order ek hi order mein punch hoga aur order number yahin aayega; reject hua to poora order cancel.` : ' Approve hote hi order number yahin aayega.'}`,
@@ -10802,8 +10802,8 @@ Order hum taiyaar rakh rahe hain — baaki ${payments.money(due)} milte hi turan
     // THE PARTS THAT CAUSE IT (founder, 13 Oct: "also tell agent which part cause the loss billing").
     const parts = order.lossDetail && order.lossDetail.lines && order.lossDetail.lines.length ? '\n' + lossBilling.agentRows(order.lossDetail).join('\n') : '';
     return t(
-      `${order.id}${req}: ${LOSS_PART(t)}${parts}\n${LOSS_WAIT(t)} You get the order number here as soon as it is approved — nothing is punched yet.`,
-      `${order.id}${req}: ${LOSS_PART(t)}${parts}\n${LOSS_WAIT(t)} Approve hote hi order number yahin milega — abhi punch nahi hua.`,
+      `${order.id}${req}: ${LOSS_PART(t, order.lossDetail)}${parts}\n${LOSS_WAIT(t)} You get the order number here as soon as it is approved — nothing is punched yet.`,
+      `${order.id}${req}: ${LOSS_PART(t, order.lossDetail)}${parts}\n${LOSS_WAIT(t)} Approve hote hi order number yahin milega — abhi punch nahi hua.`,
     );
   }
 

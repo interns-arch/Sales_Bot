@@ -1961,28 +1961,22 @@ async function answerCheck(form, m, said, t) {
   }
   if (form.summaryAsk) {
     const q = summaryText(form, t);
-    const read = await reader.readFormReply({ flow, step: 'Whether to send this new account for approval now. value: "yes" or "no" (a no means they want to change something). Necessary.', question: q, reply: said, phone });
+    // "skip" is the form's own word ("skip" chalega): never a no here, whatever the model reads (live: it read a no).
+    if (/^skip$/i.test(said.trim())) return sendSummary(form, t);
+    // "SKIP" / "KUCH NAHI" HERE MEANS NOTHING TO CHANGE — SEND IT (founder, 9 Dec; live, Anil, Kamla motors: "Skip" at
+    // the summary was read as no, and at "kaunsi detail badalni hai?" there was no way out but naming a detail).
+    const read = await reader.readFormReply({
+      flow,
+      step: 'Whether to send this new account for approval now. value: "yes" or "no". "yes" also when they say there is nothing to change or add — "skip", "kuch nahi", "kuch nahi badalna", "sab sahi hai", "bhej do", "theek hai". "no" ONLY when they want to change a detail. Necessary.',
+      question: q,
+      reply: said,
+      phone,
+    });
     if (read && read.intent === 'new') return null;
     if (read && read.intent === 'help') return { reply: (read.say ? read.say + '\n\n' : '') + q, done: false, form };
     if (read && read.intent === 'quit') return null;
-    const v = read && read.intent === 'answer' ? String(read.value).toLowerCase() : /^(haan|ha|han|yes|ok|bhej|sahi)/i.test(said) ? 'yes' : /^(nahi|nhi|no|na)/i.test(said) ? 'no' : '';
-    if (v.startsWith('yes')) {
-      // THE EMAIL NOT CHECKED WHEN IT WAS GIVEN (the portal slow, a restart — 19 Nov, WA-MWNI9YCK): asked again now,
-      // before it goes for approval; another account's -> the email question once more.
-      if (form.answers.email && (form.notChecked || []).includes('email')) {
-        form.notChecked = form.notChecked.filter((k) => k !== 'email');
-        const taken = await refuseIfTaken(form, 'email', form.answers.email, t);
-        if (taken) {
-          delete form.summaryAsk;
-          form.idx = FIELDS.findIndex((f) => f.key === 'email');
-          open.set(form.chatId, form);
-          return taken;
-        }
-      }
-      delete form.summaryAsk;
-      form.summaryOk = true;
-      return advance(form, t);
-    }
+    const v = read && read.intent === 'skip' ? 'yes' : read && read.intent === 'answer' ? String(read.value).toLowerCase() : /^(haan|ha|han|yes|ok|bhej|sahi|skip)/i.test(said) ? 'yes' : /^(nahi|nhi|no|na)/i.test(said) ? 'no' : '';
+    if (v.startsWith('yes')) return sendSummary(form, t);
     if (!v.startsWith('no')) return { reply: (read && read.say) || q, done: false, form };
     delete form.summaryAsk;
     form.summaryEdit = true;
@@ -1991,14 +1985,21 @@ async function answerCheck(form, m, said, t) {
   }
   if (form.summaryEdit) {
     const q = t('Which detail should change? (e.g. email, city, credit limit)', 'Kaunsi detail badalni hai? (jaise: email, city, credit limit)');
+    if (/^skip$/i.test(said.trim())) return (delete form.summaryEdit, sendSummary(form, t));
     const read = await reader.readFormReply({
       flow,
-      step: `Which one detail of the account form they want to change. value: exactly one of these keys: ${Object.entries(FIELD_WORDS).map(([k, w]) => `${k} (${w})`).join(', ')}.`,
+      step: `Which one detail of the account form they want to change. value: exactly one of these keys: ${Object.entries(FIELD_WORDS).map(([k, w]) => `${k} (${w})`).join(', ')}. Or value NONE when they say nothing needs changing — "skip", "kuch nahi", "sab sahi hai", "bhej do", "theek hai, bhej do".`,
       question: q,
       reply: said,
       phone,
     });
     if (read && read.intent === 'help') return { reply: (read.say ? read.say + '\n\n' : '') + q, done: false, form };
+    // NOTHING TO CHANGE ("skip", "kuch nahi" — founder, 9 Dec): the summary as it stands goes for approval.
+    if ((read && (read.intent === 'skip' || (read.intent === 'answer' && /^none$/i.test(String(read.value).trim())))) || (!read && /^skip$/i.test(said.trim()))) {
+      delete form.summaryEdit;
+      store.log('create', `${form.chatId}: nothing to change at the summary — sent as it is`);
+      return sendSummary(form, t);
+    }
     let key = read && read.intent === 'answer' ? String(read.value).trim() : null;
     if (!FIELD_WORDS[key]) key = Object.keys(FIELD_WORDS).find((k) => said.toLowerCase().includes(FIELD_WORDS[k].split(' ')[0].toLowerCase())) || null;
     if (!key) return { reply: (read && read.say) || q, done: false, form };
@@ -2017,6 +2018,26 @@ async function answerCheck(form, m, said, t) {
     return { reply: askOf(FIELDS[form.idx], form), done: false, form };
   }
   return null;
+}
+
+// The agent's yes at the summary (or "nothing to change"): sent for approval.
+async function sendSummary(form, t) {
+  // THE EMAIL NOT CHECKED WHEN IT WAS GIVEN (the portal slow, a restart — 19 Nov, WA-MWNI9YCK): asked again now,
+  // before it goes for approval; another account's -> the email question once more.
+  if (form.answers.email && (form.notChecked || []).includes('email')) {
+    form.notChecked = form.notChecked.filter((k) => k !== 'email');
+    const taken = await refuseIfTaken(form, 'email', form.answers.email, t);
+    if (taken) {
+      delete form.summaryAsk;
+      form.idx = FIELDS.findIndex((f) => f.key === 'email');
+      open.set(form.chatId, form);
+      return taken;
+    }
+  }
+  delete form.summaryAsk;
+  delete form.summaryEdit;
+  form.summaryOk = true;
+  return advance(form, t);
 }
 
 // A GPS stamp read off the photo goes on the form, once.

@@ -261,6 +261,14 @@ const findPart = tool(
     const written = words.filter((w) => require('../../core/partish').isPartNumber(w));
     const sameNo = (a, b) => String(a || '').toUpperCase().replace(/[^A-Z0-9]/g, '') === String(b || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
     const packed = require('../../core/partish').packNumberIn(description);
+    // THE WHOLE TEXT IS THE PART NUMBER (founder, 11 Dec; live 10 Dec, Surender: "CT002 THROTTLE BODY 500ML" is the
+    // portal's number for the 500 ml can, "CT002" alone the 150 ml one — the code in it won, three times).
+    if (written.length >= 1 && words.length > 1) {
+      const whole = String(description).trim();
+      const rows = ((await require('../../integrations/dealerPortal').searchByName(whole, 3).catch(() => null)) || {}).top || [];
+      const exact = rows.find((r) => sameNo(r.partNo, whole));
+      if (exact) return JSON.stringify({ result: 'found', parts: [{ partNo: exact.partNo, name: exact.name, how: 'the number they wrote' }], nextStep: `This is the number they wrote, whole, and it is on the portal as "${String(exact.name || '').slice(0, 80)}". Call check_stock_and_price on "${exact.partNo}" exactly as written, spaces and all.` });
+    }
     if ((written.length === 1 && words.length > 1) || (packed && words.length > 1)) {
       const asNumber = packed || written[0];
       const rows = ((await require('../../integrations/dealerPortal').searchByName(asNumber, 3).catch(() => null)) || {}).top || [];

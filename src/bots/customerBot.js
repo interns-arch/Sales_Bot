@@ -240,6 +240,8 @@ const DISCOUNT_STEP = {
   maxAmount: () => 'Optional. The maximum order amount in rupees the discount applies to, if any (none is a skip). value: the number only.',
   duration: () =>
     'How long the rule lasts from approval. value: like "30 days", "3 months", "1 year" (a bare number is days), or "always" for no end date.',
+  bulkDuration: () =>
+    'How long ONE discount rule (named in the question) lasts from approval. value: like "30 days", "3 months", "1 year" (a bare number is days), or "always" for no end date. A part order, a price or stock question, or anything else is "new".',
   confirm: () => YESNO('send this discount rule to the Dealer Portal for approval (a no starts the rule again)'),
   more: () => YESNO('set up another discount rule for this customer (a no means finished)'),
 };
@@ -6760,6 +6762,273 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     return reply(card + '\n\n' + t('Set up the discount for this customer? (yes / no)', 'Isi customer ka discount setup karein? (haan / nahi)'));
   }
 
+  // ONE MESSAGE, ONE CARD (founder, 11 Dec: "after customer selection agent can simply say … maruti pe 10% discount
+  // set kardo then bot skip the default value and make confirmation card … same goes with part-wise discount if bot
+  // find exact part no."). The customer already chosen; a brand the portal knows exactly, or a part number it finds
+  // exactly; the % given. Min qty 1, no max, no amount limits, no end date — the card shows them, and the agent's own
+  // haan sends it (the 'confirm' step, gated as ever). A rule the customer already has on it becomes a change, shown
+  // and sent the same way. -> { quick: true } with the card sent, or { quick: false, why, brandOptions? } and nothing.
+  async quickDiscount(m, row, want, reply, t) {
+    const money = discountSetup.money;
+    // SEVERAL IN ONE MESSAGE ("maruti 10%, hyundai 8%, milex 33%") — one card, one haan, one batch (founder, 11 Dec).
+    const many = Array.isArray(want && want.rules) ? want.rules.filter((x) => x && x.target) : [];
+    if (many.length > 1) return this.quickDiscountBatch(m, row, many, want.duration, t);
+    if (many.length === 1) want = { ...many[0], duration: want.duration || many[0].duration };
+    // A SALE PRICE IN ₹ for a part (founder, 11 Dec: "add ₹ price too") — turned into a % against the portal's MRP.
+    const price = want && want.salePrice != null && want.salePrice !== '' ? Number(want.salePrice) : null;
+    let pct = Number(want && want.percent);
+    if (price == null && !(pct > 0 && pct < 100)) return { quick: false, why: 'the discount must be a % between 0 and 100' };
+    if (!row || !row.id) return { quick: false, why: 'no customer is chosen' };
+    const kind = want.kind === 'part' ? 'part' : 'brand';
+    if (price != null && kind === 'brand') return { quick: false, why: 'a brand takes a % only, not a price in ₹' };
+    const asked = String(want.target || '').trim();
+    if (!asked) return { quick: false, why: `which ${kind} was not said` };
+    const norm = (x) => String(x || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const d = { kind, value: pct, minQty: 1, maxQty: null, minAmount: null, maxAmount: null };
+    if (kind === 'brand') {
+      const brands = await portal.listBrands(asked).catch(() => []);
+      const pick = brands.find((b) => norm(b) === norm(asked)) || (brands.length === 1 ? brands[0] : null);
+      if (!pick) return brands.length ? { quick: false, why: `"${asked}" matches more than one brand`, brandOptions: brands.slice(0, 9) } : { quick: false, why: `"${asked}" is not a brand on the portal` };
+      d.target = pick;
+    } else {
+      const [line] = await availability.resolve([{ item: asked, qty: 1 }]).catch(() => []);
+      const found = line && line.source !== 'unidentified' && line.source !== 'unknown' && line.partNo;
+      if (!found || norm(line.partNo) !== norm(asked)) return { quick: false, why: `part number "${asked}" is not found exactly on the portal` };
+      d.target = line.partNo;
+      d.partName = discountSetup.partNameOf(line, d.target) || null;
+      const mrp = await this.mrpOf(d.target, Number(row.id));
+      if (mrp) d.mrp = mrp;
+      if (price != null) {
+        if (!d.mrp) return { quick: false, why: `the portal has no MRP for ${d.target}, so a price in ₹ cannot be turned into a % — give a % instead` };
+        const p = discountSetup.pctFromPrice(d.mrp, price);
+        if (p === null) return { quick: false, why: `the price ₹${price} must be below the MRP (₹${d.mrp})` };
+        pct = p;
+        d.value = p;
+        d.minPrice = price;
+      }
+    }
+    const accountId = Number(row.id);
+    const dl = await portal.dealerIdForAccount(accountId, row).catch((e) => ({ dealerId: null, why: require('../core/portalWhy').plainWhy(e).en }));
+    if (!dl.dealerId) return { quick: false, why: `a discount cannot be set for ${row.name}: ${dl.why}` };
+    const agent = customerCreate.agentName(m.from);
+    const st = {
+      mode: 'change',
+      step: 'confirm',
+      draft: d,
+      count: 0,
+      quick: true,
+      setBy: agent || m.profileName || m.from,
+      customer: row.name,
+      accountId,
+      dealerId: dl.dealerId,
+      odooPartnerId: dl.odooPartnerId || null,
+      lookedUpRow: { ...row },
+    };
+    st.rules = await this.loadDiscountRules(st);
+    d.ruleName = discountSetup.ruleName(st.customer, d.target, d.value);
+    salesOrder.rememberLookedUp(m.chatId, row);
+    const same = this.sameRuleOf(st, d);
+    // HOW LONG IS ALWAYS ASKED unless the message said it (founder, 11 Dec: "duration questions is mandatory if its not
+    // in message then bot ask this question"). A change keeps its rule's own dates, so it is not asked there.
+    const dur = want.duration && this.durationSaid(m, want.duration) ? this.saneDuration(want.duration) : null;
+    if (want.duration && !dur) store.log(this.key, `${m.chatId}: quick discount — duration "${want.duration}" not taken (not in the agent's own words, or out of range); asking`);
+    if (!same && !dur) {
+      st.step = 'duration';
+      discountSetup.save(m.chatId, st);
+      store.log(this.key, `${m.chatId}: quick discount ${d.kind} ${d.target} ${pct}% for ${st.customer} — asking how long`);
+      await this.askDiscount(
+        m,
+        t(`${d.target} — ${pct}% for ${st.customer}.\nFor how long? (e.g. 30 days, 3 months, 1 year, or "always")`, `${d.target} — ${pct}% (${st.customer}).\nKitne time ke liye? (jaise 30 din, 3 mahine, 1 saal, ya "hamesha")`),
+        undefined,
+        t,
+      );
+      return { quick: true, askedDuration: true };
+    }
+    if (dur) {
+      d.days = dur.days;
+      d.durationLabel = dur.label;
+    }
+    if (same) {
+      st.rule = same;
+      st.step = 'confirmChange';
+      discountSetup.save(m.chatId, st);
+      store.log(this.key, `${m.chatId}: quick discount ${d.target} ${pct}% for ${st.customer} — already has rule #${same.id} at ${same.value}%, shown as a change`);
+      const priced = d.mrp ? `\nMRP ${money(d.mrp)}: ${money(discountSetup.priceAt(d.mrp, same.value))} → ${money(discountSetup.priceAt(d.mrp, pct))}` : '';
+      await this.askDiscount(
+        m,
+        t(
+          `${st.customer} already has a ${d.target} rule: ${same.value}%. There can be only one, so this changes it to *${pct}%*.${priced}\n\nSend this change for approval?`,
+          `${st.customer} ka ${d.target} pe pehle se ${same.value}% ka rule hai. Ek ${kind === 'part' ? 'part' : 'brand'} pe ek hi rule hota hai — isi ko *${pct}%* kar dete hain.${priced}\n\nYe change approval ke liye bhejun?`,
+        ),
+        [
+          { id: 'DSC_YES', title: t('Yes', 'Haan') },
+          { id: 'DSC_NO', title: t('No', 'Nahi') },
+        ],
+        t,
+      );
+      return { quick: true, change: true };
+    }
+    discountSetup.save(m.chatId, st);
+    store.log(this.key, `${m.chatId}: quick discount ${d.kind} ${d.target} ${pct}% for ${st.customer} — defaults taken, card shown`);
+    const priced = d.mrp ? `\nMRP ${money(d.mrp)} → ${money(discountSetup.priceAt(d.mrp, d.value))}` : '';
+    await this.askDiscount(m, discountSetup.describe(d, t) + priced + '\n\n' + t('Send this rule to the Dealer Portal for approval?', 'Ye rule Dealer Portal pe approval ke liye bhejun?'), [
+      { id: 'DSC_YES', title: t('Yes', 'Haan') },
+      { id: 'DSC_NO', title: t('No, start again', 'Nahi, dobara') },
+    ], t);
+    return { quick: true };
+  }
+
+  // Several brands / exact parts with their % in one message: each checked as one rule (core/discountCheck — the
+  // portal's brand, the part and its MRP, a rule already there becomes a change); a part not found EXACTLY is left
+  // out and said so, never swapped for a near one. How long is asked once for the new rules unless the message said
+  // it; then ONE card, and the agent's own haan sends them as one batch (bulkDiscountSend: OK DSB-… decides all).
+  async quickDiscountBatch(m, row, wants, duration, t) {
+    if (!row || !row.id) return { quick: false, why: 'no customer is chosen' };
+    const accountId = Number(row.id);
+    const dl = await portal.dealerIdForAccount(accountId, row).catch((e) => ({ dealerId: null, why: require('../core/portalWhy').plainWhy(e).en }));
+    if (!dl.dealerId) return { quick: false, why: `a discount cannot be set for ${row.name}: ${dl.why}` };
+    const norm = (x) => String(x || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const input = wants.slice(0, 20).map((w, i) => ({ row: i + 1, kind: w.kind === 'part' ? 'part' : 'brand', target: String(w.target).trim(), percent: w.percent, salePrice: w.kind === 'part' ? w.salePrice : undefined }));
+    // A brand given a price in ₹: left out and said so (a brand takes a % only).
+    const brandPriced = wants.slice(0, 20).map((w, i) => ({ w, row: i + 1 })).filter((x) => x.w.kind !== 'part' && x.w.salePrice != null && x.w.salePrice !== '' && !(Number(x.w.percent) > 0));
+    const checked = await bulkDiscount.checkAll(input, { row: { id: accountId, name: row.name }, dealer: { dealerId: dl.dealerId }, bot: this });
+    const asked = (x) => input.find((r) => r.row === x.row) || {};
+    const ok = [];
+    const bad = checked.bad.filter((b) => !brandPriced.some((x) => x.row === b.row)).map((b) => ({ target: b.target, why: String(b.why).replace(/is already in this sheet above/, 'is said twice — the first one is taken') }));
+    for (const w of wants.slice(20)) bad.push({ target: w.target, why: 'only 20 rules at a time — send this one again after' });
+    for (const x of brandPriced) bad.push({ target: x.w.target, why: 'a brand takes a % only, not a price in ₹' });
+    for (const x of checked.ok) {
+      const a = asked(x);
+      if (x.d.kind === 'part' && norm(x.d.target) !== norm(a.target)) bad.push({ target: a.target, why: 'not found exactly as a part number' });
+      else ok.push(x);
+    }
+    if (!ok.length) return { quick: false, why: 'none of them can be set: ' + bad.map((b) => `${b.target} — ${b.why}`).join('; ') };
+    const st = {
+      mode: 'change',
+      step: 'bulkConfirm',
+      draft: {},
+      count: 0,
+      quick: true,
+      setBy: customerCreate.agentName(m.from) || m.profileName || m.from,
+      customer: row.name,
+      accountId,
+      dealerId: dl.dealerId,
+      odooPartnerId: dl.odooPartnerId || null,
+      lookedUpRow: { ...row },
+      bulk: { ok, bad, by: 'message' },
+    };
+    salesOrder.rememberLookedUp(m.chatId, row);
+    const dur = duration && this.durationSaid(m, duration) ? this.saneDuration(duration) : null;
+    const needsDuration = ok.some((x) => !x.change);
+    if (needsDuration && !dur) {
+      // ONE BY ONE (founder, 11 Dec: "bot ask one by one duration question for each brand").
+      st.step = 'bulkDuration';
+      discountSetup.save(m.chatId, st);
+      store.log(this.key, `${m.chatId}: quick discount batch for ${row.name} — ${ok.length} ready, ${bad.length} not; asking how long, rule by rule`);
+      const list = ok.map((x, i) => `${i + 1}. ${bulkDiscount.ruleLine(x)}`).join('\n');
+      await this.askDiscount(m, `*${row.name}*\n${list}\n\n` + this.batchDurationAsk(st, t), undefined, t);
+      return { quick: true, askedDuration: true, ready: ok.length, notTaken: bad };
+    }
+    if (dur) this.setBatchDuration(st, dur);
+    discountSetup.save(m.chatId, st);
+    store.log(this.key, `${m.chatId}: quick discount batch for ${row.name} — ${ok.length} ready, ${bad.length} not; card shown`);
+    await this.askDiscount(m, this.quickBatchCard(st, t), [
+      { id: 'DSC_YES', title: t('Yes', 'Haan') },
+      { id: 'DSC_NO', title: t('No', 'Nahi') },
+    ], t);
+    return { quick: true, ready: ok.length, notTaken: bad };
+  }
+
+  // A duration read from words, within reason: up to 5 years, or none ("16510M68K10 ke 5 pc" is not 16510 days).
+  saneDuration(text) {
+    const dur = discountSetup.readDuration(text);
+    if (!dur) return null;
+    if (dur.days != null && (dur.days < 1 || dur.days > 1825)) return null;
+    return dur;
+  }
+
+  // Did the agent himself say this duration? Its number(s), or an "always" word, in his own message. Outside the
+  // assistant (no _said) it is his own by definition.
+  durationSaid(m, dur) {
+    const own = String((m && m._said) || '').toLowerCase();
+    if (!m || !m._said) return true;
+    const nums = String(dur || '').match(/\d+(?:\.\d+)?/g);
+    // A number counts only with a time word after it ("30 din", "3 mahine") — or as his whole reply to the duration
+    // question ("30"). The 10 of "maruti 10%" is not 10 days.
+    const unit = '\\s*(din|dino|day|days|d|mahin\\w*|month\\w*|mon|mth|saal|sal|year\\w*|yr\\w*|varsh|haft\\w*|week\\w*|wk)\\b';
+    if (nums) return nums.every((n) => new RegExp('^\\s*' + n.replace('.', '\\.') + '\\s*$').test(own) || new RegExp('(^|[^0-9.])' + n.replace('.', '\\.') + unit).test(own));
+    return /(hamesha|always|forever|no end|unlimited|koi limit|lifetime|permanent|skip)/.test(own);
+  }
+
+  // The new rules of a batch still without a duration given, in order (a change keeps its own dates).
+  batchNeedsDuration(st) {
+    return st.bulk.ok.filter((x) => !x.change && !x.durSet);
+  }
+
+  // "(1/3) MILEX — 33%: kitne time ke liye?" — the next rule without a duration.
+  batchDurationAsk(st, t) {
+    const all = st.bulk.ok.filter((x) => !x.change);
+    const x = this.batchNeedsDuration(st)[0];
+    if (!x) return '';
+    const n = all.indexOf(x) + 1;
+    const how = x.d.minPrice ? `₹${x.d.minPrice}` : `${x.d.value}%`;
+    return t(
+      `(${n}/${all.length}) *${x.d.target}* — ${how}: for how long? (e.g. 30 days, 3 months, 1 year, or "always")`,
+      `(${n}/${all.length}) *${x.d.target}* — ${how}: kitne time ke liye? (jaise 30 din, 3 mahine, 1 saal, ya "hamesha")`,
+    );
+  }
+
+  // How long, on every NEW rule of the batch (a change keeps its rule's own dates).
+  setBatchDuration(st, dur) {
+    for (const x of st.bulk.ok) {
+      if (x.change) continue;
+      x.d.days = dur.days;
+      x.d.durationLabel = dur.label;
+      x.durSet = true;
+    }
+    st.bulk.durationLabel = dur.label;
+  }
+
+  // The one card for a batch from one message: every rule, its validity, and what was left out.
+  quickBatchCard(st, t) {
+    const { ok, bad } = st.bulk;
+    const labels = [...new Set(ok.filter((x) => !x.change).map((x) => x.d.durationLabel))];
+    const durationLabel = labels.length === 1 ? labels[0] : null;
+    const lines = ok.map((x, i) => `${i + 1}. ${bulkDiscount.ruleLine(x)}`);
+    return [
+      `*${st.customer}* — ${t(`${ok.length} discount rule(s)`, `${ok.length} discount rule`)}`,
+      ...lines,
+      t('Min qty 1 each · valid from approval', 'Har rule: min qty 1 · approval ke din se') + (durationLabel ? `, ${durationLabel}` : ''),
+      ...(bad.length ? ['', t('NOT taken:', 'Ye nahi liye:'), ...bad.map((b) => `• ${b.target}: ${b.why}`)] : []),
+      '',
+      t(`Send these ${ok.length} for approval?`, `Ye ${ok.length} approval ke liye bhej dun?`),
+    ].join('\n');
+  }
+
+  // The customer's approved, unexpired rules on the portal, as the setup keeps them (showDiscountRules, quickDiscount).
+  async loadDiscountRules(st) {
+    let rules = [];
+    try {
+      rules = (await portal.listDiscountRules()).filter((r) => Number(r.dealer_id) === Number(st.dealerId) && r.is_active !== false);
+    } catch (e) {
+      store.log(this.key, 'discount rules could not be read: ' + String((e && e.message) || e).slice(0, 80));
+    }
+    rules = rules.filter((r) => String(r.approval_status || '').toUpperCase() === 'APPROVED' && !(r.valid_to && new Date(r.valid_to).getTime() < Date.now()));
+    return rules.slice(0, 9).map((r) => ({
+      id: r.rule_id || r.id,
+      name: r.rule_name,
+      type: r.rule_type,
+      brand: r.brand,
+      partNo: r.part_no,
+      value: Number(r.discount_value),
+      mode: r.discount_mode,
+      minQty: r.min_qty || null,
+      maxQty: r.max_qty || null,
+      validFrom: r.valid_from || null,
+      validTo: r.valid_to || null,
+    }));
+  }
+
   async showDiscountRules(m, st, reply, t) {
     let rules = [];
     try {
@@ -6919,12 +7188,25 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     // template; then one yes sends them all for approval as one batch.
     if (['type', 'target', 'bulkConfirm'].includes(st.step) && bulkDiscount.isSheetFile(m)) return this.bulkDiscountFile(m, st, reply, t);
     if (['type', 'target'].includes(st.step) && ['format', 'template', 'sample', 'excel format', 'excel template', 'bulk', 'excel'].includes(String(said || '').trim().toLowerCase())) return this.sendBulkTemplate(m, st, reply, t);
-    if (st.step === 'bulkConfirm') {
-      if (discountSetup.YES.test(said) || m.buttonId === 'DSC_YES') return this.bulkDiscountSend(m, st, reply, t);
-      if (discountSetup.NO.test(said) || discountSetup.LATER.test(said)) {
+    // The card of several rules from one message (quickDiscountBatch): read like the single card — a bare yes or no,
+    // else the model; a message of its own ("16510M68K10 ke 5 pc") is not an answer and goes on, the card waits.
+    if (st.step === 'bulkConfirm' && st.bulk && st.bulk.by === 'message' && !m.buttonId && !/^(haan+|han|ha|yes|ok|okay|ji|bhej do|bhejo|send)[\s.!]*$/i.test(said) && !/^(nahi+|nhi|no|na|mat bhejo|cancel)[\s.!]*$/i.test(said)) {
+      const { answer: ans, say } = await this.readDiscountYesNo(m, said, st.lastAsked || '', { yes: 'send these rules for approval', no: 'do not send them' });
+      if (ans === 'new') return null;
+      if (ans === 'yes') return this.bulkDiscountSend(m, st, reply, t);
+      if (ans === 'no') {
         discountSetup.cancel(m.chatId);
         return reply(t('Okay — nothing sent.', 'Theek hai — kuch nahi bheja.'));
       }
+      return next('bulkConfirm', say || t(`Send these ${st.bulk.ok.length} for approval? Yes or no.`, `Ye ${st.bulk.ok.length} approval ke liye bhej dun? Haan ya Nahi.`));
+    }
+    if (st.step === 'bulkConfirm') {
+      if (discountSetup.YES.test(said) || m.buttonId === 'DSC_YES') return this.bulkDiscountSend(m, st, reply, t);
+      if (discountSetup.NO.test(said) || discountSetup.LATER.test(said) || m.buttonId === 'DSC_NO') {
+        discountSetup.cancel(m.chatId);
+        return reply(t('Okay — nothing sent.', 'Theek hai — kuch nahi bheja.'));
+      }
+      if (st.bulk && st.bulk.by === 'message') return next('bulkConfirm', t(`Send these ${st.bulk.ok.length} for approval? Yes or no.`, `Ye ${st.bulk.ok.length} approval ke liye bhej dun? Haan ya Nahi.`));
       return reply(t('Send these for approval? (yes / no) — or send a corrected file.', 'Ye approval ke liye bhej dun? (haan / nahi) — ya theek ki hui file bhejiye.'));
     }
 
@@ -7021,6 +7303,30 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     // A price question or a part order in the middle is not an answer here.
     // (Only when Gemini did not read it: it tells a question from an answer.)
     if (!read && !m.buttonId && /\b(kitne|kitna|rate|stock|hai kya)\b|\?\s*$/i.test(said) && !['confirm', 'confirmChange'].includes(st.step)) return null;
+
+    // Several rules from one message (quickDiscountBatch): how long, ONE RULE AT A TIME (founder, 11 Dec). Read by the
+    // model above like every step — an order or a question here goes on (intent "new"), never taken as days.
+    if (st.step === 'bulkDuration') {
+      // The agent's own words, not the assistant's: a duration he did not write is not taken.
+      if (m._viaTool && m._said && !this.durationSaid(m, said)) said = m._said;
+      if (discountSetup.NO.test(said) || discountSetup.LATER.test(said)) {
+        discountSetup.cancel(m.chatId);
+        return reply(t('Okay — nothing sent.', 'Theek hai — kuch nahi bheja.'));
+      }
+      const dur = this.saneDuration(said);
+      if (!dur) return next('bulkDuration', t('Like 30 days, 3 months, 1 year — or "always".', 'Jaise 30 din, 3 mahine, 1 saal — ya "hamesha".') + '\n' + this.batchDurationAsk(st, t));
+      const x = this.batchNeedsDuration(st)[0];
+      if (x) {
+        x.d.days = dur.days;
+        x.d.durationLabel = dur.label;
+        x.durSet = true;
+      }
+      if (this.batchNeedsDuration(st).length) return next('bulkDuration', this.batchDurationAsk(st, t));
+      return next('bulkConfirm', this.quickBatchCard(st, t), [
+        { id: 'DSC_YES', title: t('Yes', 'Haan') },
+        { id: 'DSC_NO', title: t('No', 'Nahi') },
+      ]);
+    }
 
     // The request, filed and sent to ARUN SIR for approval on WhatsApp
     // (founder, 30 Sep). On his OK it goes to the Dealer Portal and Prateek

@@ -45,7 +45,7 @@ const check = (n, ok, extra) => { if (ok) { pass++; console.log('  ok   ' + n); 
   toAgent.length = 0;
   discountSetup.save(AGENT + '@cloud', { step: 'confirm', draft: { kind: 'brand', target: 'MARUTI', value: 10 }, customer: 'X' });
   await bot.handleMessage(voice('v2', 'Maruti pe 12% discount karna hai')).catch((e) => console.log('threw', e.message));
-  check('with a setup already open, a spoken one is not sent to the assistant here (the open setup reads it first)', toAgent.length === 0, toAgent);
+  check('with a setup already open, a spoken one is heard and goes to the assistant (it can change the card) — never read as empty', toAgent.length === 1 && /12%/.test(toAgent[0].body), toAgent);
   discountSetup.cancel(AGENT + '@cloud');
 
   toAgent.length = 0;

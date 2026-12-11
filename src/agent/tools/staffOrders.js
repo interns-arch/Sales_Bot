@@ -1408,7 +1408,7 @@ const newAccount = tool(
 // answerDiscount) asks them one by one; this tool drives it and hands back
 // its words, which go to the agent as they are.
 const discountSetupTool = tool(
-  async ({ action, answer, kind, target, percent, salePrice, duration, rules }, config) => {
+  async ({ action, answer, kind, target, percent, salePrice, duration, rules, which, remove, minQty }, config) => {
     const c = cfgOf(config);
     const bot = c.bot;
     const chatId = chatOf(config);
@@ -1449,6 +1449,15 @@ const discountSetupTool = tool(
       }
       return JSON.stringify({ quick: true, inProgress: true, ...(r.notTaken && r.notTaken.length ? { notTaken: r.notTaken } : {}), formSays: said.join('\n\n') || null, note: 'send formSays EXACTLY as it is; their reply to it (how long, then haan / nahi) goes to action "answer"' });
     }
+    // CHANGING THE CARD (founder, 11 Dec: "understand the msg do what agent saying with guardrails"): "ford nahi maruti
+    // kar do", "8% kar do", "30 din", "2 number hata do", "hyundai 5% bhi add karo". Checked again as when first asked.
+    if (action === 'edit') {
+      if (!open) return JSON.stringify({ edited: false, note: 'no discount is being set up — use quick (or start)' });
+      const r = await bot.editDiscount(m, { which, remove, kind, target, percent, salePrice, duration, minQty }, tt);
+      store.log('staff-tools', `${chatId}: discount_setup edit ${JSON.stringify({ which, remove, kind, target, percent, salePrice, duration, minQty }).slice(0, 140)} -> ${r.ok ? 'card shown' : 'refused: ' + r.why}`);
+      if (!r.ok) return JSON.stringify({ edited: false, why: r.why, ...(r.brandOptions ? { brandOptions: r.brandOptions } : {}), formStillAsks: (ds.get(chatId) || {}).lastAsked || null, note: 'nothing changed — tell them why in one plain line; the card as it was still waits' });
+      return JSON.stringify({ edited: true, inProgress: Boolean(ds.get(chatId)), formSays: said.join('\n\n') || null, note: 'send formSays EXACTLY; only their own haan to it, in a later message, sends it' });
+    }
     if (action === 'start') {
       if (open) return JSON.stringify({ inProgress: true, formSays: open.lastAsked || null, note: 'a discount setup is already open — use answer with what they say' });
       await bot.startDiscountChange({ ...m, body: 'discount set karna hai' }, 'discount set karna hai', capture, tt);
@@ -1470,9 +1479,9 @@ const discountSetupTool = tool(
   {
     name: 'discount_setup',
     description:
-      'Set up or change a discount rule for a customer — every time a staff member wants a discount ("discount set karna hai", "isko 10% de do", "discount badhao"). ONE MESSAGE WITH THE BRAND OR EXACT PART NUMBER AND THE %, a customer already chosen ("maruti pe 10% discount set kardo", "16510M68K10 pe 5% kar do"): action "quick" with kind, target (the brand or part number as they wrote it) and percent (several in one message: all of them in rules, ONE call — never one call per brand) — min qty, max qty and amounts take their defaults (1, none, none); how long is asked unless their message says it (pass it as duration only then); then the confirmation card; each reply of theirs goes to "answer". A part with a ₹ sale price ("16510M68K10 120 rs mein") is quick too, with salePrice instead of percent (a brand takes a % only). Without a brand/part AND a % or ₹ price, or a part name rather than its number: action "start"; then "answer" with each thing they say, exactly as they wrote it, while it is open (also after new_account, which opens it by itself for the new customer); "cancel" if they drop it; "status" for the question it waits on. It returns formSays: send it to them EXACTLY as it is — every question, one at a time, nothing skipped, nothing answered for them. If they ask about a question ("zaroori hai?", "ye kya hai?"), pass that too: the form answers it politely and asks again.',
+      'Set up or change a discount rule for a customer — every time a staff member wants a discount ("discount set karna hai", "isko 10% de do", "discount badhao"). ONE MESSAGE WITH THE BRAND OR EXACT PART NUMBER AND THE %, a customer already chosen ("maruti pe 10% discount set kardo", "16510M68K10 pe 5% kar do"): A CHANGE TO THE CARD on screen ("ford nahi maruti kar do", "8% kar do", "30 din kar do", "min qty 5", "2 number hata do", "hyundai 5% bhi add karo"): action "edit" with only what changes (which, for a card of several) — never "answer", never a new "quick". action "quick" with kind, target (the brand or part number as they wrote it) and percent (several in one message: all of them in rules, ONE call — never one call per brand) — min qty, max qty and amounts take their defaults (1, none, none); how long is asked unless their message says it (pass it as duration only then); then the confirmation card; each reply of theirs goes to "answer". A part with a ₹ sale price ("16510M68K10 120 rs mein") is quick too, with salePrice instead of percent (a brand takes a % only). Without a brand/part AND a % or ₹ price, or a part name rather than its number: action "start"; then "answer" with each thing they say, exactly as they wrote it, while it is open (also after new_account, which opens it by itself for the new customer); "cancel" if they drop it; "status" for the question it waits on. It returns formSays: send it to them EXACTLY as it is — every question, one at a time, nothing skipped, nothing answered for them. If they ask about a question ("zaroori hai?", "ye kya hai?"), pass that too: the form answers it politely and asks again.',
     schema: z.object({
-      action: z.enum(['quick', 'start', 'answer', 'cancel', 'status']),
+      action: z.enum(['quick', 'edit', 'start', 'answer', 'cancel', 'status']),
       answer: z.string().optional().describe('their reply, exactly as they wrote it'),
       kind: z.enum(['brand', 'part']).optional().describe('quick: brand-wise or part-wise'),
       target: z.string().optional().describe('quick: the brand name or the part number, as they wrote it'),
@@ -1482,6 +1491,9 @@ const discountSetupTool = tool(
         .array(z.object({ kind: z.enum(['brand', 'part']), target: z.string(), percent: z.number().optional(), salePrice: z.number().optional().describe('a part sold at this ₹ price, instead of a %') }))
         .optional()
         .describe('quick, TWO OR MORE brands/parts in one message ("maruti 10%, hyundai 8%"): every one of them here, instead of kind/target/percent — one card, one haan sends all'),
+      which: z.union([z.number(), z.string()]).optional().describe('edit, on a card of several: the rule to change — its number on the card, or its brand / part'),
+      remove: z.boolean().optional().describe('edit, on a card of several: true drops that rule'),
+      minQty: z.number().optional().describe('quick / edit: minimum quantity, only if they say it'),
       duration: z.string().optional().describe('quick: how long, ONLY if their message says it ("30 din", "3 mahine", "1 saal", "hamesha") — never filled in otherwise'),
     }),
   },

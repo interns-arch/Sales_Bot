@@ -1609,7 +1609,10 @@ Order place karun?`);
 
     // THE AGENT SETTING UP THE NEW ACCOUNT'S DISCOUNT. Checked before media
     // and the order parser: "12" here is a percentage, not a quantity.
-    if (discountSetup.pending(m.chatId)) {
+    // A VOICE NOTE waits for its words (live, 11 Dec, Shubham Maurya: "Brand ford nahi rahega, usko Maruti kar do" and
+    // "Nahi mat bhejo" at the card were read here as empty, before they were heard — "Haan ya Nahi?" three times).
+    const isVoice = m.hasMedia && ['ptt', 'audio'].includes(String(m.mediaType));
+    if (discountSetup.pending(m.chatId) && !isVoice) {
       const said = String(m.body || '').trim();
       const done = await this.answerDiscount(m, said, reply, t);
       if (done) return done;
@@ -1624,12 +1627,19 @@ Order place karun?`);
     // spoken "Maruti pe 10% discount karna hai 90 din ke liye" for Customer Testing went to the old step-by-step setup
     // here — "discount setup karein?", then the rules list — not the one-message card). Only this: other voice notes
     // stay with the desk (agent/staff: media is left out on purpose).
-    if (!viaAgent && m._fromVoice && !m.isGroup && discountSetup.wantsSetup(String(m.body || '')) && !discountSetup.pending(m.chatId)) {
+    // With a discount setup open, the spoken words are its answer or its change — to the assistant too (it can edit
+    // the card), else to the setup itself, as typed.
+    const dscOpen = discountSetup.pending(m.chatId);
+    if (!viaAgent && m._fromVoice && !m.isGroup && (dscOpen || discountSetup.wantsSetup(String(m.body || '')))) {
       const asText = Object.assign(m, { hasMedia: false, mediaType: 'text' });
       if (staffAgent.takes(this, asText)) {
-        store.log(this.key, `${m.from}: spoken discount request to the staff assistant: "${String(m.body).slice(0, 60)}"`);
+        store.log(this.key, `${m.from}: spoken discount ${dscOpen ? 'reply' : 'request'} to the staff assistant: "${String(m.body).slice(0, 60)}"`);
         const done = await this.askStaffAgent(asText);
         if (done !== null) return done;
+      }
+      if (dscOpen) {
+        const done = await this.answerDiscount(asText, String(m.body || '').trim(), reply, t);
+        if (done) return done;
       }
     }
 
@@ -6804,7 +6814,9 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     const asked = String(want.target || '').trim();
     if (!asked) return { quick: false, why: `which ${kind} was not said` };
     const norm = (x) => String(x || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-    const d = { kind, value: pct, minQty: 1, maxQty: null, minAmount: null, maxAmount: null };
+    const minQ = Number(want.minQty);
+    if (want.minQty != null && !(minQ >= 1 && minQ <= 100000)) return { quick: false, why: 'the minimum quantity must be a whole number, 1 or more' };
+    const d = { kind, value: pct, minQty: minQ >= 1 ? Math.round(minQ) : 1, maxQty: null, minAmount: null, maxAmount: null };
     if (kind === 'brand') {
       const brands = await portal.listBrands(asked).catch(() => []);
       const pick = brands.find((b) => norm(b) === norm(asked)) || (brands.length === 1 ? brands[0] : null);
@@ -6850,7 +6862,8 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     const same = this.sameRuleOf(st, d);
     // HOW LONG IS ALWAYS ASKED unless the message said it (founder, 11 Dec: "duration questions is mandatory if its not
     // in message then bot ask this question"). A change keeps its rule's own dates, so it is not asked there.
-    const dur = want.duration && this.durationSaid(m, want.duration) ? this.saneDuration(want.duration) : null;
+    // want.durationKnown: the duration already agreed on the card being edited (editDiscount) — kept, not asked again.
+    const dur = want.durationKnown || (want.duration && this.durationSaid(m, want.duration) ? this.saneDuration(want.duration) : null);
     if (want.duration && !dur) store.log(this.key, `${m.chatId}: quick discount — duration "${want.duration}" not taken (not in the agent's own words, or out of range); asking`);
     if (!same && !dur) {
       st.step = 'duration';
@@ -6957,6 +6970,121 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
       { id: 'DSC_NO', title: t('No', 'Nahi') },
     ], t);
     return { quick: true, ready: ok.length, notTaken: bad };
+  }
+
+  // CHANGING THE CARD (founder, 11 Dec: "bot should be agentic and understand the msg do what agent saying with
+  // guardrails"; live, Shubham Maurya at the FORD 7% card: "Brand ford nahi rahega, usko Maruti kar do"). What the
+  // agent changes — brand or part, %, ₹ price, how long, min qty; on a card of several, which one, or removing / adding
+  // one — is put through the same checks as when it was first asked (the portal's brand, the exact part, 0–100%, a
+  // price below MRP, a duration in his own words, one rule per brand or part). A change that fails keeps the old card.
+  // The new card is shown, and only his own haan after it sends.
+  // ch: { which?, remove?, kind?, target?, percent?, salePrice?, duration?, minQty? }
+  // -> { ok: true, card shown } | { ok: false, why } (nothing changed)
+  async editDiscount(m, ch, t) {
+    const st = discountSetup.get(m.chatId);
+    if (!st) return { ok: false, why: 'no discount is being set up' };
+    ch = ch || {};
+    if (st.bulk && st.bulk.by === 'message' && ['bulkDuration', 'bulkConfirm'].includes(st.step)) return this.editDiscountBatch(m, st, ch, t);
+    const d = st.draft || {};
+    if (!['confirm', 'confirmChange', 'duration', 'valueMode', 'value', 'minQty', 'maxQty', 'minAmount', 'maxAmount'].includes(st.step) || !d.target || !st.accountId) {
+      return { ok: false, why: 'there is no rule on a card to change yet — answer the question the setup is on' };
+    }
+    if (ch.remove) return { ok: false, why: 'one rule only — to drop it, say no (nothing is sent)' };
+    const kind = ch.kind || d.kind;
+    const target = ch.target || d.target;
+    const sameThing = String(target).toUpperCase().replace(/[^A-Z0-9]/g, '') === String(d.target).toUpperCase().replace(/[^A-Z0-9]/g, '') && kind === d.kind;
+    const want = { kind, target, minQty: ch.minQty != null ? ch.minQty : d.minQty || 1 };
+    if (ch.percent != null) want.percent = ch.percent;
+    else if (ch.salePrice != null) want.salePrice = ch.salePrice;
+    else if (d.minPrice && sameThing && kind === 'part') want.salePrice = d.minPrice;
+    else want.percent = d.value;
+    if (ch.duration) want.duration = ch.duration;
+    else if (d.durationLabel) want.durationKnown = { days: d.days == null ? null : d.days, label: d.durationLabel };
+    const row = st.lookedUpRow && st.lookedUpRow.id ? st.lookedUpRow : { id: st.accountId, name: st.customer };
+    const before = JSON.parse(JSON.stringify(st));
+    discountSetup.cancel(m.chatId);
+    const r = await this.quickDiscount(m, row, want, null, t).catch((e) => ({ quick: false, why: String((e && e.message) || e).slice(0, 120) }));
+    if (!r.quick) {
+      discountSetup.save(m.chatId, before);
+      store.log(this.key, `${m.chatId}: discount card change refused (${r.why}) — the card stays as it was`);
+      return { ok: false, why: r.why, ...(r.brandOptions ? { brandOptions: r.brandOptions } : {}) };
+    }
+    if (ch.duration && !want.durationKnown && r.askedDuration) store.log(this.key, `${m.chatId}: discount card change — "${ch.duration}" not in his own words, how long asked`);
+    store.log(this.key, `${m.chatId}: discount card changed: ${JSON.stringify(ch).slice(0, 160)}`);
+    return { ok: true, askedDuration: Boolean(r.askedDuration), change: Boolean(r.change) };
+  }
+
+  // The same, on a card of several (quickDiscountBatch). which: the rule's number on the card, or its brand / part.
+  async editDiscountBatch(m, st, ch, t) {
+    const norm = (x) => String(x || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const ok = st.bulk.ok;
+    let i = -1;
+    if (ch.which != null && /^\d+$/.test(String(ch.which).trim())) i = Number(ch.which) - 1;
+    else if (ch.which) i = ok.findIndex((x) => norm(x.d.target) === norm(ch.which));
+    if (i < 0 && ch.target && !ch.which) i = ok.findIndex((x) => norm(x.d.target) === norm(ch.target));
+    const adding = i < 0 && ch.target && !ch.which && !ch.remove;
+    if (!adding && (i < 0 || i >= ok.length)) return { ok: false, why: `which rule? say its number on the card (1 to ${ok.length}) or its brand / part` };
+    const before = JSON.parse(JSON.stringify(st));
+    const fail = (why) => (discountSetup.save(m.chatId, before), { ok: false, why });
+    if (ch.remove) {
+      const gone = ok.splice(i, 1)[0];
+      if (!ok.length) {
+        discountSetup.cancel(m.chatId);
+        store.log(this.key, `${m.chatId}: discount batch — the last rule removed, nothing left, closed`);
+        await this.askDiscount(m, t('Removed — no rule left, so nothing will be sent.', 'Hata diya — koi rule nahi bacha, kuch nahi bhejenge.'), undefined, t);
+        return { ok: true, closed: true };
+      }
+      store.log(this.key, `${m.chatId}: discount batch — ${gone.d.target} removed`);
+    } else {
+      const old = adding ? null : ok[i];
+      const kind = ch.kind || (old ? old.d.kind : 'brand');
+      const target = ch.target || (old && old.d.target);
+      if (adding && ch.percent == null && ch.salePrice == null) return fail(`how much for ${ch.target}? a % (or a ₹ price for a part)`);
+      const input = { row: 1, kind, target };
+      if (ch.percent != null) input.percent = ch.percent;
+      else if (ch.salePrice != null) input.salePrice = ch.salePrice;
+      else if (old && old.d.minPrice && kind === 'part') input.salePrice = old.d.minPrice;
+      else input.percent = old.d.value;
+      if (ch.minQty != null) input.minQty = ch.minQty;
+      else if (old) input.minQty = old.d.minQty;
+      const checked = await bulkDiscount.checkAll([input], { row: { id: st.accountId, name: st.customer }, dealer: { dealerId: st.dealerId }, bot: this });
+      const x = checked.ok[0];
+      if (!x) return fail((checked.bad[0] && checked.bad[0].why) || 'that cannot be set');
+      if (x.d.kind === 'part' && norm(x.d.target) !== norm(target)) return fail(`part number "${target}" is not found exactly on the portal`);
+      if (ok.some((y, j) => j !== i && y.d.kind === x.d.kind && norm(y.d.target) === norm(x.d.target))) return fail(`${x.d.target} is already on the card`);
+      const sameThing = old && norm(old.d.target) === norm(x.d.target);
+      if (sameThing && old.durSet && !ch.duration) {
+        x.d.days = old.d.days;
+        x.d.durationLabel = old.d.durationLabel;
+        x.durSet = true;
+      }
+      if (adding) ok.push(x);
+      else ok[i] = x;
+    }
+    if (ch.duration && !ch.remove) {
+      const x = adding ? ok[ok.length - 1] : ok[i];
+      const dur = this.durationSaid(m, ch.duration) ? this.saneDuration(ch.duration) : null;
+      if (dur && !x.change) {
+        x.d.days = dur.days;
+        x.d.durationLabel = dur.label;
+        x.durSet = true;
+      } else if (!dur) store.log(this.key, `${m.chatId}: discount batch change — "${ch.duration}" not in his own words or out of range, asked`);
+    }
+    store.log(this.key, `${m.chatId}: discount batch card changed: ${JSON.stringify(ch).slice(0, 160)}`);
+    if (this.batchNeedsDuration(st).length) {
+      st.step = 'bulkDuration';
+      discountSetup.save(m.chatId, st);
+      const list = ok.map((x, k) => `${k + 1}. ${bulkDiscount.ruleLine(x)}`).join('\n');
+      await this.askDiscount(m, `*${st.customer}*\n${list}\n\n` + this.batchDurationAsk(st, t), undefined, t);
+      return { ok: true, askedDuration: true };
+    }
+    st.step = 'bulkConfirm';
+    discountSetup.save(m.chatId, st);
+    await this.askDiscount(m, this.quickBatchCard(st, t), [
+      { id: 'DSC_YES', title: t('Yes', 'Haan') },
+      { id: 'DSC_NO', title: t('No', 'Nahi') },
+    ], t);
+    return { ok: true };
   }
 
   // A duration read from words, within reason: up to 5 years, or none ("16510M68K10 ke 5 pc" is not 16510 days).
@@ -7743,6 +7871,13 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
           no: 'do not send it, start the rule again',
         });
         if (ans === 'no') {
+          // A card from one message (quickDiscount): no is "don't send" — closed, not the old questions from the start
+          // (live, 11 Dec, Shubham Maurya: "Nahi" at FORD 7% got "dobara — Brand wise ya Part wise?").
+          if (st.quick) {
+            discountSetup.cancel(m.chatId);
+            store.log(this.key, `${m.chatId}: quick discount ${d.target} ${d.value}% — not sent (his no)`);
+            return reply(t('Okay — not sent. Tell me what to change and I will make the card again.', 'Theek hai — nahi bheja. Kuch badalna ho to bataiye, card dobara bana deta hoon.'));
+          }
           st.draft = {};
           return next('type', t('Again, then — brand-wise or part-wise?', 'Theek hai, dobara — Brand wise ya Part wise?'), this.discountTypeButtons(t));
         }

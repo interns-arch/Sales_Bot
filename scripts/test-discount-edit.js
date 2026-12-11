@@ -1,0 +1,161 @@
+'use strict';
+// CHANGING THE DISCOUNT CARD (founder, 11 Dec: "bot should be agentic and understand the msg do what agent saying with
+// guardrails"; live, Shubham Maurya at FORD 7%: "Brand ford nahi rahega, usko Maruti kar do", then "Nahi mat bhejo",
+// each by voice, each answered "Haan ya Nahi?"). Offline: portal, part lookup, approver stubbed; no Gemini.
+//   node scripts/test-discount-edit.js
+const path = require('path');
+const os = require('os');
+const fs = require('fs');
+for (const k of ['WHAPI_TOKEN', 'GEMINI_API_KEY', 'DATABASE_URL', 'DEALER_PORTAL_BASE_URL', 'WHATSAPP_TOKEN', 'CLOUD_API_TOKEN', 'WA_CLOUD_TOKEN']) process.env[k] = '';
+const config = require('../src/config');
+config.dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-dsc-edit-'));
+config.sharedDir = path.join(config.dataDir, 'shared');
+fs.writeFileSync(path.join(config.dataDir, 'sales-agents.json'), JSON.stringify({ agents: { '7355374975': { name: 'Shubham Maurya' } } }));
+require('../src/core/salesAgents')._reset();
+const store = require('../src/store');
+const CustomerBot = require('../src/bots/customerBot');
+const Bot = CustomerBot.CustomerBot || CustomerBot;
+const discountSetup = require('../src/core/discountSetup');
+const portal = require('../src/integrations/dealerPortal');
+const availability = require('../src/core/availability');
+const route = require('../src/pipeline/route');
+const staffAgent = require('../src/agent/staff');
+const salesOrder = require('../src/core/salesOrder');
+
+let pass = 0, fail = 0;
+const check = (n, ok, extra) => { if (ok) { pass++; console.log('  ok   ' + n); } else { fail++; console.log('  FAIL ' + n, extra === undefined ? '' : JSON.stringify(extra).slice(0, 500)); } };
+const t = (en, hi) => hi || en;
+
+(async () => {
+  const bot = Object.create(Bot.prototype);
+  bot.key = 'customer';
+  const asked = [];
+  bot.askDiscount = async function (m, text) {
+    const st = discountSetup.get(m.chatId);
+    if (st) { st.lastAsked = text; if (['confirm', 'confirmChange', 'bulkConfirm'].includes(st.step)) st.askedOn = String(m.id || ''); discountSetup.save(m.chatId, st); }
+    asked.push(text);
+    return true;
+  };
+  const last = () => asked[asked.length - 1] || '';
+  const approvals = [];
+  bot.discountToApprover = async (req) => (approvals.push(req), { ok: true, approvers: 'Arun Sir' });
+  bot.discountSentText = () => 'Approval ke liye bhej diya.';
+  const changes = [];
+  bot.sendDiscountChange = async (m, st) => (changes.push({ rule: st.rule.id, value: st.draft.value }), discountSetup.cancel(m.chatId), true);
+  bot.mrpOf = async (pn) => (pn === '16510M68K10' ? 132 : null);
+  portal._setMockBrands(['MARUTI', 'MARUTI ACCESSORIES', 'MILEX', 'HYUNDAI', 'FORD', 'TATA']);
+  portal.dealerIdForAccount = async () => ({ dealerId: 8895, odooPartnerId: 1 });
+  let rules = [];
+  portal.listDiscountRules = async () => rules;
+  availability.resolve = async ([x]) => (String(x.item).toUpperCase().replace(/[^A-Z0-9]/g, '') === '16510M68K10' ? [{ partNo: '16510M68K10', name: 'Oil Filter', source: 'portal' }] : [{ item: x.item, source: 'unidentified' }]);
+  const chatId = '917355374975@cloud';
+  const row = { id: 8366, name: 'Customer Testing' };
+  let n = 0;
+  const msg = (said) => ({ chatId, from: '917355374975', id: 'w' + ++n, body: said, _viaTool: true, _said: said });
+  const rep = [];
+  const reply = async (x) => (rep.push(x), true);
+  const st = () => discountSetup.get(chatId);
+
+  console.log('\nShubham\'s chat, replayed');
+  await bot.quickDiscount(msg('Customer testing ke liye Ford brand pe 7% discount set kar do 15 din'), row, { kind: 'brand', target: 'Ford', percent: 7, duration: '15 din' }, reply, t);
+  check('FORD 7%, 15 days: the card', st().step === 'confirm' && /Brand: FORD/.test(last()) && /15 days/.test(last()), last());
+  let r = await bot.editDiscount(msg('Brand ford nahi rahega, usko Maruti kar do.'), { target: 'Maruti' }, t);
+  check('"ford nahi, Maruti kar do": the card is MARUTI 7%, 15 days kept (not asked again)', r.ok && st().step === 'confirm' && st().draft.target === 'MARUTI' && st().draft.value === 7 && /Brand: MARUTI/.test(last()) && /15 days/.test(last()), { r, last: last() });
+  const editId = 'w' + n;
+  await bot.answerDiscount({ ...msg('Brand ford nahi rahega, usko Maruti kar do.'), id: editId }, 'haan', reply, t); // the same message as the edit
+  check('...the assistant\'s haan in that same message sends nothing', approvals.length === 0);
+  r = await bot.editDiscount(msg('8% kar do'), { percent: 8 }, t);
+  check('"8% kar do": MARUTI 8%', r.ok && st().draft.value === 8 && /Discount: 8%/.test(last()) && /15 days/.test(last()), last());
+  r = await bot.editDiscount(msg('30 din kar do'), { duration: '30 din' }, t);
+  check('"30 din kar do": 30 days', r.ok && st().draft.days === 30 && /30 days/.test(last()), last());
+  r = await bot.editDiscount(msg('ok'), { duration: '1 saal' }, t);
+  check('a "1 saal" he never said is not taken — how long asked', r.ok && r.askedDuration && st().step === 'duration', { r, step: st().step });
+  await bot.answerDiscount(msg('2 mahine'), '2 mahine', reply, t);
+  check('...his "2 mahine" -> the card, 60 days', st().step === 'confirm' && /2 months/.test(last()), last());
+  r = await bot.editDiscount(msg('min qty 5 kar do'), { minQty: 5 }, t);
+  check('"min qty 5": on the card, rest kept', r.ok && st().draft.minQty === 5 && st().draft.value === 8 && /Min qty: 5/.test(last()) && /2 months/.test(last()), last());
+
+  console.log('\nChanges that must not go through (the card stays)');
+  const keep = JSON.stringify(st().draft);
+  r = await bot.editDiscount(msg('150% kar do'), { percent: 150 }, t);
+  check('150%: refused, card unchanged', !r.ok && JSON.stringify(st().draft) === keep && st().step === 'confirm', r);
+  r = await bot.editDiscount(msg('oil filter pe kar do'), { kind: 'part', target: 'oil filter' }, t);
+  check('a part name, not an exact number: refused, card unchanged', !r.ok && /not found exactly/.test(r.why) && JSON.stringify(st().draft) === keep, r);
+  r = await bot.editDiscount(msg('mar kar do'), { target: 'mar' }, t);
+  check('"mar" (two brands): refused with the options', !r.ok && r.brandOptions && r.brandOptions.length === 2 && JSON.stringify(st().draft) === keep, r);
+  r = await bot.editDiscount(msg('16510M68K10 pe 200 rs'), { kind: 'part', target: '16510M68K10', salePrice: 200 }, t);
+  check('₹200 above the MRP ₹132: refused', !r.ok && /below the MRP/.test(r.why) && JSON.stringify(st().draft) === keep, r);
+  r = await bot.editDiscount(msg('milex ka 120 rs'), { target: 'MILEX', salePrice: 120 }, t);
+  check('a brand given ₹: refused', !r.ok && /% only/.test(r.why), r);
+  r = await bot.editDiscount(msg('min qty 0'), { minQty: 0 }, t);
+  check('min qty 0: refused', !r.ok, r);
+
+  console.log('\nTo a part, and onto a rule already there');
+  r = await bot.editDiscount(msg('maruti nahi, part 16510M68K10 pe 120 rs'), { kind: 'part', target: '16510M68K10', salePrice: 120 }, t);
+  check('to the part at ₹120: card with MRP ₹132 → ₹120, 9.09%', r.ok && st().draft.kind === 'part' && st().draft.minPrice === 120 && /MRP ₹132 → ₹120/.test(last()), last());
+  rules = [{ rule_id: 6100, rule_type: 'BRAND', brand: 'TATA', dealer_id: 8895, discount_mode: 'PERCENT', discount_value: 2, approval_status: 'APPROVED' }];
+  r = await bot.editDiscount(msg('tata pe 4% kar do'), { kind: 'brand', target: 'tata', percent: 4 }, t);
+  check('to TATA, which has 2%: shown as a change 2% → 4%', r.ok && r.change && st().step === 'confirmChange' && /pehle se 2%/.test(last()) && /\*4%\*/.test(last()), last());
+  await bot.answerDiscount(msg('haan'), 'haan', reply, t);
+  check('...his haan sends the change on rule 6100', changes.length === 1 && changes[0].rule === 6100 && changes[0].value === 4, changes);
+  rules = [];
+
+  console.log('\nNo, and the sending');
+  await bot.quickDiscount(msg('ford 7% 15 din'), row, { kind: 'brand', target: 'ford', percent: 7, duration: '15 din' }, reply, t);
+  bot.readDiscountYesNo = async (m, said) => ({ answer: /^nahi|mat bhejo/i.test(said) ? 'no' : /^haan/i.test(said) ? 'yes' : 'unclear' });
+  await bot.answerDiscount(msg('Nahi mat bhejo'), 'Nahi mat bhejo', reply, t);
+  check('"Nahi mat bhejo" at a quick card: closed, nothing sent — not the old questions', !st() && approvals.length === 0 && /nahi bheja/.test(rep[rep.length - 1] || '') && !/Brand wise ya Part wise/.test(rep[rep.length - 1] || ''), rep[rep.length - 1]);
+  await bot.quickDiscount(msg('maruti 7% 15 din'), row, { kind: 'brand', target: 'maruti', percent: 7, duration: '15 din' }, reply, t);
+  await bot.editDiscount(msg('8% kar do'), { percent: 8 }, t);
+  await bot.answerDiscount(msg('haan'), 'haan', reply, t);
+  check('edited card, his haan next message: sent as MARUTI 8%, 15 days', approvals.length === 1 && approvals[0].rule.target === 'MARUTI' && approvals[0].rule.value === 8 && approvals[0].rule.days === 15, approvals[0] && approvals[0].rule);
+
+  console.log('\nA card of several');
+  bot.discountApproverNumbers = () => ['919999999999'];
+  bot.approverNames = () => ({ '919999999999': 'Arun Sir' });
+  const sent = [];
+  bot.sendForApproval = async (p, text, id) => (sent.push({ id, text }), 'wamid');
+  bot.transport = { sendText: async () => 'x', sendToChat: async () => 'x' };
+  await bot.quickDiscount(msg('maruti 10, milex 33, 16510M68K10 5 sab 3 mahine'), row, { rules: [{ kind: 'brand', target: 'maruti', percent: 10 }, { kind: 'brand', target: 'milex', percent: 33 }, { kind: 'part', target: '16510M68K10', percent: 5 }], duration: '3 mahine' }, reply, t);
+  check('three on one card', st().step === 'bulkConfirm' && st().bulk.ok.length === 3);
+  r = await bot.editDiscount(msg('2 number 30% kar do'), { which: 2, percent: 30 }, t);
+  check('"2 number 30% kar do": MILEX 30%, its 3 months kept', r.ok && st().bulk.ok[1].d.target === 'MILEX' && st().bulk.ok[1].d.value === 30 && st().bulk.ok[1].d.days === 90 && /MILEX — 30%/.test(last()), last());
+  r = await bot.editDiscount(msg('maruti hata do'), { which: 'MARUTI', remove: true }, t);
+  check('"maruti hata do": removed, 2 left', r.ok && st().bulk.ok.length === 2 && !/MARUTI —/.test(last()) && /2 approval ke liye/.test(last()), last());
+  r = await bot.editDiscount(msg('hyundai 5% bhi add karo'), { target: 'hyundai', percent: 5 }, t);
+  check('"hyundai 5% bhi add karo": added, and its duration asked (not guessed)', r.ok && r.askedDuration && st().step === 'bulkDuration' && /\*HYUNDAI\* — 5%/.test(last()), last());
+  await bot.answerDiscount(msg('6 mahine'), '6 mahine', reply, t);
+  check('...his "6 mahine" -> the card of 3', st().step === 'bulkConfirm' && /3 approval ke liye/.test(last()) && /HYUNDAI — 5% · 180 days/.test(last()), last());
+  r = await bot.editDiscount(msg('milex dobara add karo 20%'), { target: 'milex', percent: 20, which: null }, t);
+  check('MILEX again by name: changed in place, never on the card twice', r.ok && st().bulk.ok.filter((x) => x.d.target === 'MILEX').length === 1 && st().bulk.ok.find((x) => x.d.target === 'MILEX').d.value === 20, st().bulk.ok.map((x) => [x.d.target, x.d.value]));
+  r = await bot.editDiscount(msg('5 number hata do'), { which: 5, remove: true }, t);
+  check('a number not on the card: refused, card unchanged', !r.ok && st().bulk.ok.length === 3, r);
+  const cardBefore = JSON.stringify(st().bulk.ok.map((x) => [x.d.target, x.d.value, x.d.days]));
+  r = await bot.editDiscount(msg('2 number oil filter kar do'), { which: 2, kind: 'part', target: 'oil filter' }, t);
+  check('a part name in place of one: refused, card unchanged', !r.ok && JSON.stringify(st().bulk.ok.map((x) => [x.d.target, x.d.value, x.d.days])) === cardBefore, r);
+  await bot.answerDiscount(msg('haan'), 'haan', reply, t);
+  check('his haan: one batch of the 3 as edited', sent.length === 1 && /3 rule\(s\)/.test(sent[0].text) && /MILEX — 20%/.test(sent[0].text) && /HYUNDAI — 5% · 180 days/.test(sent[0].text), sent[0] && sent[0].text);
+  await bot.quickDiscount(msg('maruti 10, milex 33 hamesha'), row, { rules: [{ kind: 'brand', target: 'maruti', percent: 10 }, { kind: 'brand', target: 'milex', percent: 33 }], duration: 'hamesha' }, reply, t);
+  await bot.editDiscount(msg('1 hata do'), { which: 1, remove: true }, t);
+  r = await bot.editDiscount(msg('ye bhi hata do'), { which: 1, remove: true }, t);
+  check('removing the last: closed, nothing sent', r.ok && r.closed && !st() && sent.length === 1, r);
+
+  console.log('\nNothing to edit');
+  r = await bot.editDiscount(msg('8% kar do'), { percent: 8 }, t);
+  check('no setup open: refused', !r.ok, r);
+
+  console.log('\nBy voice, with the card open');
+  route.forBot = () => true;
+  const real = new CustomerBot();
+  const toAgent = [];
+  real.askStaffAgent = async (m) => (toAgent.push(m.body), true);
+  real.transport = { sendToChat: async () => 'x', sendText: async () => 'x' };
+  staffAgent.takes = (b, m) => !m.hasMedia && ['text', 'chat'].includes(String(m.mediaType));
+  discountSetup.save(chatId, { step: 'confirm', quick: true, draft: { kind: 'brand', target: 'FORD', value: 7, minQty: 1, days: 15, durationLabel: '15 days' }, customer: 'Customer Testing', accountId: 8366, dealerId: 8895 });
+  await real.handleMessage({ from: '917355374975', chatId, isGroup: false, id: 'v1', body: '', hasMedia: true, mediaType: 'audio', mediaMime: 'audio/ogg', mediaBase64: 'AAAA', _transcript: 'Brand ford nahi rahega, usko Maruti kar do.', buttonId: null, sentAt: Date.now() }).catch((e) => toAgent.push('threw ' + e.message));
+  check('a voice note at the open card is heard and goes to the assistant (which can edit)', toAgent.length === 1 && /Maruti kar do/.test(toAgent[0]), toAgent);
+  check('...and is not read as an empty answer ("Haan ya Nahi?")', st() && st().step === 'confirm');
+
+  console.log(`\n${pass} passed, ${fail} failed`);
+  process.exit(fail ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });

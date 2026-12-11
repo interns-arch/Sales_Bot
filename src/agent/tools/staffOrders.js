@@ -1491,7 +1491,7 @@ const discountSetupTool = tool(
         .array(z.object({ kind: z.enum(['brand', 'part']), target: z.string(), percent: z.number().optional(), salePrice: z.number().optional().describe('a part sold at this ₹ price, instead of a %') }))
         .optional()
         .describe('quick, TWO OR MORE brands/parts in one message ("maruti 10%, hyundai 8%"): every one of them here, instead of kind/target/percent — one card, one haan sends all'),
-      which: z.union([z.number(), z.string()]).optional().describe('edit, on a card of several: the rule to change — its number on the card, or its brand / part'),
+      which: z.string().optional().describe('edit, on a card of several: the rule to change — its number on the card ("2"), or its brand / part'),
       remove: z.boolean().optional().describe('edit, on a card of several: true drops that rule'),
       minQty: z.number().optional().describe('quick / edit: minimum quantity, only if they say it'),
       duration: z.string().optional().describe('quick: how long, ONLY if their message says it ("30 din", "3 mahine", "1 saal", "hamesha") — never filled in otherwise'),

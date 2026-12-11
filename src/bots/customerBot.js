@@ -6570,11 +6570,15 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     return st.rules.find((r) => String(r.type || '').toUpperCase() === type && norm(type === 'BRAND' ? r.brand : r.partNo) === norm(d.target) && String(r.mode || '').toUpperCase() !== 'FLAT') || null;
   }
 
-  async conflictingRule(req) {
+  // opts.current: only a rule still in force (not rejected, end date not past) — 11 Dec, live, Ronak: Customer Testing's
+  // MARUTI 10% and FORD 2% had ended on 3 Dec, and the card offered "MARUTI — 10% → 10%", a change that keeps the
+  // old, past end date (the portal takes a new rule beside an ended one).
+  async conflictingRule(req, opts = {}) {
     const r = req.rule || {};
     const norm = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
     const rules = await portal.listDiscountRules();
-    const mine = rules.filter((x) => Number(x.dealer_id) === Number(req.dealerId));
+    const ended = (x) => x.valid_to && new Date(x.valid_to).getTime() < Date.now();
+    const mine = rules.filter((x) => Number(x.dealer_id) === Number(req.dealerId) && (!opts.current || (String(x.approval_status || '').toUpperCase() !== 'REJECTED' && !ended(x))));
     const kind = (x) => String(x.rule_type || '').toUpperCase();
     if (r.kind === 'part') return mine.find((x) => kind(x) === 'ITEM' && norm(x.part_no) === norm(r.target)) || null;
     if (r.kind === 'brand') return mine.find((x) => kind(x) === 'BRAND' && norm(x.brand) === norm(r.target)) || null;
@@ -6800,6 +6804,31 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
   // and sent the same way. -> { quick: true } with the card sent, or { quick: false, why, brandOptions? } and nothing.
   async quickDiscount(m, row, want, reply, t) {
     const money = discountSetup.money;
+    // ADDING TO THE CARD THAT IS OPEN (founder, 11 Dec; live, Ronak: MARUTI 10% + FORD 10% on the card, then "HighQ pe
+    // 30% 90 din ke liye aur Easy Star 1350" — the new card had only HI-Q and the oil, MARUTI and FORD gone). Rules
+    // asked while a quick card for the same customer is open go onto it: one said again takes its new value, the
+    // others keep theirs and the duration agreed. Removing or changing one is "edit"; "nahi" / cancel closes the card.
+    {
+      const open = discountSetup.get(m.chatId);
+      const norm = (x) => String(x || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (open && open.quick && row && Number(open.accountId) === Number(row.id) && ['confirm', 'confirmChange', 'duration', 'bulkConfirm', 'bulkDuration'].includes(open.step)) {
+        const prior = /^bulk/.test(open.step) ? (open.bulk && open.bulk.ok) || [] : open.draft && open.draft.target ? [{ d: open.draft, durSet: open.step !== 'duration' }] : [];
+        const fresh = (Array.isArray(want && want.rules) && want.rules.length ? want.rules : [want]).filter((x) => x && x.target);
+        const key = (k, x) => (k === 'part' ? 'P' : 'B') + norm(x);
+        const said = new Set(fresh.map((x) => key(x.kind === 'part' ? 'part' : 'brand', x.target)));
+        // Said again (a new % or ₹ for one on the card): its duration stays unless this message gives one.
+        const was = (x) => prior.find((p) => key(p.d.kind, p.d.target) === key(x.kind === 'part' ? 'part' : 'brand', x.target)) || null;
+        const freshW = fresh.map((x) => (was(x) ? { ...x, _was: was(x) } : x));
+        const kept = prior.filter((x) => !said.has(key(x.d.kind, x.d.target))).map((x) => ({ kind: x.d.kind, target: x.d.target, percent: x.d.minPrice ? undefined : x.d.value, salePrice: x.d.minPrice || undefined, minQty: x.d.minQty, _prior: x }));
+        if (fresh.length && (kept.length || (/^bulk/.test(open.step) && freshW.some((x) => x._was)))) {
+          store.log(this.key, `${m.chatId}: ${fresh.length} rule(s) for ${row.name} onto the open card (${kept.length} kept)`);
+          return this.quickDiscountBatch(m, row, [...freshW, ...kept], want.duration, t);
+        }
+        // The one rule on a single card said again (a new % or ₹): the single card, its duration kept unless said anew.
+        const same = fresh.length === 1 && freshW[0]._was;
+        if (same && same.durSet && same.d.durationLabel && !want.durationKnown && !(want.duration && this.durationSaid(m, want.duration))) want = { ...fresh[0], durationKnown: { days: same.d.days || null, label: same.d.durationLabel } };
+      }
+    }
     // SEVERAL IN ONE MESSAGE ("maruti 10%, hyundai 8%, milex 33%") — one card, one haan, one batch (founder, 11 Dec).
     const many = Array.isArray(want && want.rules) ? want.rules.filter((x) => x && x.target) : [];
     if (many.length > 1) return this.quickDiscountBatch(m, row, many, want.duration, t);
@@ -6818,10 +6847,10 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     if (want.minQty != null && !(minQ >= 1 && minQ <= 100000)) return { quick: false, why: 'the minimum quantity must be a whole number, 1 or more' };
     const d = { kind, value: pct, minQty: minQ >= 1 ? Math.round(minQ) : 1, maxQty: null, minAmount: null, maxAmount: null };
     if (kind === 'brand') {
-      const brands = await portal.listBrands(asked).catch(() => []);
-      const pick = brands.find((b) => norm(b) === norm(asked)) || (brands.length === 1 ? brands[0] : null);
-      if (!pick) return brands.length ? { quick: false, why: `"${asked}" matches more than one brand`, brandOptions: brands.slice(0, 9) } : { quick: false, why: `"${asked}" is not a brand on the portal` };
-      d.target = pick;
+      const f = await require('../core/discountCheck').findBrand(asked);
+      if (f.options) return { quick: false, why: `"${asked}" matches more than one brand`, brandOptions: f.options.slice(0, 9) };
+      if (!f.pick) return { quick: false, why: `"${asked}" is not a brand on the portal${f.near && f.near.length ? ' — did you mean ' + f.near.slice(0, 4).join(' / ') + '? ask them' : ''}`, brandOptions: f.near && f.near.length ? f.near : undefined };
+      d.target = f.pick;
     } else {
       const [line] = await availability.resolve([{ item: asked, qty: 1 }]).catch(() => []);
       const found = line && line.source !== 'unidentified' && line.source !== 'unknown' && line.partNo;
@@ -6860,6 +6889,7 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     d.ruleName = discountSetup.ruleName(st.customer, d.target, d.value);
     salesOrder.rememberLookedUp(m.chatId, row);
     const same = this.sameRuleOf(st, d);
+    if (same && Number(same.value) === Number(pct)) return { quick: false, why: `${st.customer} already has ${d.target} at ${pct}% — nothing to change` };
     // HOW LONG IS ALWAYS ASKED unless the message said it (founder, 11 Dec: "duration questions is mandatory if its not
     // in message then bot ask this question"). A change keeps its rule's own dates, so it is not asked there.
     // want.durationKnown: the duration already agreed on the card being edited (editDiscount) — kept, not asked again.
@@ -6921,19 +6951,30 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     const dl = await portal.dealerIdForAccount(accountId, row).catch((e) => ({ dealerId: null, why: require('../core/portalWhy').plainWhy(e).en }));
     if (!dl.dealerId) return { quick: false, why: `a discount cannot be set for ${row.name}: ${dl.why}` };
     const norm = (x) => String(x || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-    const input = wants.slice(0, 20).map((w, i) => ({ row: i + 1, kind: w.kind === 'part' ? 'part' : 'brand', target: String(w.target).trim(), percent: w.percent, salePrice: w.kind === 'part' ? w.salePrice : undefined }));
+    const input = wants.slice(0, 20).map((w, i) => ({ row: i + 1, kind: w.kind === 'part' ? 'part' : 'brand', target: String(w.target).trim(), percent: w.percent, salePrice: w.kind === 'part' ? w.salePrice : undefined, minQty: w.minQty }));
+    const priorOf = (r) => (wants[r - 1] && wants[r - 1]._prior) || null;
+    const wasOf = (r) => (wants[r - 1] && wants[r - 1]._was) || null;
+    const durSaid = duration && this.durationSaid(m, duration) ? this.saneDuration(duration) : null;
     // A brand given a price in ₹: left out and said so (a brand takes a % only).
     const brandPriced = wants.slice(0, 20).map((w, i) => ({ w, row: i + 1 })).filter((x) => x.w.kind !== 'part' && x.w.salePrice != null && x.w.salePrice !== '' && !(Number(x.w.percent) > 0));
     const checked = await bulkDiscount.checkAll(input, { row: { id: accountId, name: row.name }, dealer: { dealerId: dl.dealerId }, bot: this });
     const asked = (x) => input.find((r) => r.row === x.row) || {};
     const ok = [];
-    const bad = checked.bad.filter((b) => !brandPriced.some((x) => x.row === b.row)).map((b) => ({ target: b.target, why: String(b.why).replace(/is already in this sheet above/, 'is said twice — the first one is taken') }));
+    // One already on the open card and said again under another name (HighQ / HI-Q): the new one counts, quietly.
+    const bad = checked.bad.filter((b) => !brandPriced.some((x) => x.row === b.row) && !(priorOf(b.row) && /already in this sheet above/.test(String(b.why)))).map((b) => ({ target: b.target, why: String(b.why).replace(/is already in this sheet above/, 'is said twice — the first one is taken') }));
     for (const w of wants.slice(20)) bad.push({ target: w.target, why: 'only 20 rules at a time — send this one again after' });
     for (const x of brandPriced) bad.push({ target: x.w.target, why: 'a brand takes a % only, not a price in ₹' });
     for (const x of checked.ok) {
       const a = asked(x);
       if (x.d.kind === 'part' && norm(x.d.target) !== norm(a.target)) bad.push({ target: a.target, why: 'not found exactly as a part number' });
-      else ok.push(x);
+      else {
+        // From the open card, at the same value: its duration stays as agreed.
+        // From the open card: its duration stays as agreed — also when only its % / ₹ was said again, unless this
+        // message gives a new one (11 Dec, live, Ronak: "Easy Star 1390 rupaye karna hai" asked "kitne time?" again).
+        const p = priorOf(x.row) || (!durSaid && wasOf(x.row));
+        if (p && !x.change && p.durSet) Object.assign(x, { durSet: true }), Object.assign(x.d, { days: p.d.days, durationLabel: p.d.durationLabel });
+        ok.push(x);
+      }
     }
     if (!ok.length) return { quick: false, why: 'none of them can be set: ' + bad.map((b) => `${b.target} — ${b.why}`).join('; ') };
     const st = {
@@ -6952,8 +6993,9 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     };
     salesOrder.rememberLookedUp(m.chatId, row);
     const dur = duration && this.durationSaid(m, duration) ? this.saneDuration(duration) : null;
-    const needsDuration = ok.some((x) => !x.change);
-    if (needsDuration && !dur) {
+    // The duration in this message is for the rules said in it — one already on the open card keeps its own, or is asked.
+    if (dur) this.setBatchDuration(st, dur, true, (x) => !priorOf(x.row));
+    if (this.batchNeedsDuration(st).length) {
       // ONE BY ONE (founder, 11 Dec: "bot ask one by one duration question for each brand").
       st.step = 'bulkDuration';
       discountSetup.save(m.chatId, st);
@@ -6962,7 +7004,6 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
       await this.askDiscount(m, `*${row.name}*\n${list}\n\n` + this.batchDurationAsk(st, t), undefined, t);
       return { quick: true, askedDuration: true, ready: ok.length, notTaken: bad };
     }
-    if (dur) this.setBatchDuration(st, dur);
     discountSetup.save(m.chatId, st);
     store.log(this.key, `${m.chatId}: quick discount batch for ${row.name} — ${ok.length} ready, ${bad.length} not; card shown`);
     await this.askDiscount(m, this.quickBatchCard(st, t), [
@@ -7127,9 +7168,10 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
   }
 
   // How long, on every NEW rule of the batch (a change keeps its rule's own dates).
-  setBatchDuration(st, dur) {
+  // onlyMissing: the rules that have none yet (those kept from an open card keep theirs).
+  setBatchDuration(st, dur, onlyMissing = false, only = null) {
     for (const x of st.bulk.ok) {
-      if (x.change) continue;
+      if (x.change || (onlyMissing && x.durSet) || (only && !only(x))) continue;
       x.d.days = dur.days;
       x.d.durationLabel = dur.label;
       x.durSet = true;
@@ -8467,6 +8509,15 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
       for (const k of keep) if (now[k] !== undefined) body[k] = now[k];
       body.discount_value = req.rule.value;
       body.valid_from = discountSetup.opensFrom(now.valid_from);
+      // A RULE WHOSE END DATE HAS PASSED (the portal refused a second rule, so this one is changed instead): it runs
+      // again from today for what was approved — its days, or no end — never kept at the old, past date.
+      if (now.valid_to && new Date(now.valid_to).getTime() < Date.now()) {
+        const end = req.rule.days ? new Date(Date.now() + req.rule.days * 24 * 60 * 60 * 1000) : null;
+        if (end) end.setHours(23, 59, 59, 0);
+        body.valid_to = end ? new Date(end.getTime() - end.getTimezoneOffset() * 60000).toISOString().slice(0, 19) : null;
+        body.valid_from = discountSetup.opensFrom(undefined);
+        store.log(this.key, `${req.id}: rule ${req.ruleId} had ended (${String(now.valid_to).slice(0, 10)}) — runs again ${end ? 'till ' + body.valid_to.slice(0, 10) : 'with no end date'}`);
+      }
       body.rule_name = discountSetup.ruleName(req.customer, req.rule.target, req.rule.value, req.by);
       // setBy: the agent who asked (the dashboard's "created by"); the
       // WhatsApp approver beside it.

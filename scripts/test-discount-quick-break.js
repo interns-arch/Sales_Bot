@@ -172,7 +172,8 @@ const t = (en, hi) => hi || en;
   await bot.quickDiscount(msg('maruti 10%, milex 33%'), row, { rules: [{ kind: 'brand', target: 'maruti', percent: 10 }, { kind: 'brand', target: 'milex', percent: 33 }] }, reply, t);
   await bot.quickDiscount(msg('tata pe 7% 1 saal'), row, { kind: 'brand', target: 'tata', percent: 7, duration: '1 saal' }, reply, t);
   st = discountSetup.get(chatId);
-  check('the newer request replaces the open one (no mixing)', st.step === 'confirm' && st.draft.target === 'TATA' && !st.bulk, st);
+  // 11 Dec (founder, Ronak's MARUTI + FORD "forgotten"): more rules for the same customer go onto the open card.
+  check('the newer request for the same customer is added to the open card (TATA 1 year; MARUTI, MILEX still asked)', st.bulk && st.bulk.ok.length === 3 && st.bulk.ok.some((x) => x.d.target === 'TATA' && x.d.days === 365) && st.step === 'bulkDuration', st);
 
   // ---- THE TOOL, AS THE STAFF ASSISTANT CALLS IT ----
   console.log('\nThe discount_setup tool');

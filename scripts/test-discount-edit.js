@@ -43,7 +43,7 @@ const t = (en, hi) => hi || en;
   const changes = [];
   bot.sendDiscountChange = async (m, st) => (changes.push({ rule: st.rule.id, value: st.draft.value }), discountSetup.cancel(m.chatId), true);
   bot.mrpOf = async (pn) => (pn === '16510M68K10' ? 132 : null);
-  portal._setMockBrands(['MARUTI', 'MARUTI ACCESSORIES', 'MILEX', 'HYUNDAI', 'FORD', 'TATA']);
+  portal._setMockBrands(['MARUTI', 'MARUTI ACCESSORIES', 'MILEX', 'HYUNDAI', 'FORD', 'TATA', 'HI-Q']);
   portal.dealerIdForAccount = async () => ({ dealerId: 8895, odooPartnerId: 1 });
   let rules = [];
   portal.listDiscountRules = async () => rules;
@@ -143,6 +143,68 @@ const t = (en, hi) => hi || en;
   console.log('\nNothing to edit');
   r = await bot.editDiscount(msg('8% kar do'), { percent: 8 }, t);
   check('no setup open: refused', !r.ok, r);
+
+  console.log('\nRonak (11 Dec): more rules while the card is open are added, never replace it');
+  discountSetup.cancel(chatId);
+  const past = '2026-12-03T23:59:59', later = '2027-03-01T23:59:59';
+  rules = [
+    { rule_id: 5997, rule_type: 'BRAND', brand: 'MARUTI', dealer_id: 8895, discount_mode: 'PERCENT', discount_value: 10, approval_status: 'APPROVED', valid_to: past },
+    { rule_id: 5996, rule_type: 'BRAND', brand: 'FORD', dealer_id: 8895, discount_mode: 'PERCENT', discount_value: 2, approval_status: 'APPROVED', valid_to: past },
+    { rule_id: 6192, rule_type: 'BRAND', brand: 'TATA', dealer_id: 8895, discount_mode: 'PERCENT', discount_value: 2, approval_status: 'APPROVED', valid_to: later },
+    { rule_id: 6124, rule_type: 'BRAND', brand: 'HYUNDAI', dealer_id: 8895, discount_mode: 'PERCENT', discount_value: 2, approval_status: 'REJECTED', valid_to: null },
+  ];
+  await bot.quickDiscount(msg('discount set karna hai maruti pe 10 percent 30 din ke liye'), row, { kind: 'brand', target: 'maruti', percent: 10, duration: '30 din' }, reply, t);
+  check('MARUTI 10% (its old rule ended 3 Dec): a new rule, 30 days — not "10% → 10%"', st().step === 'confirm' && st().draft.target === 'MARUTI' && st().draft.days === 30 && !/→/.test(last()), last());
+  await bot.quickDiscount(msg('Are Ford ke liye bhi 10 percent kar do aap 30 din ke liye.'), row, { kind: 'brand', target: 'Ford', percent: 10, duration: '30 din' }, reply, t);
+  check('"Ford ke liye bhi": one card of MARUTI and FORD, both new, both 30 days', st().step === 'bulkConfirm' && st().bulk.ok.length === 2 && st().bulk.ok.every((x) => !x.change && x.d.days === 30) && /MARUTI — 10% · 30 days/.test(last()) && /FORD — 10% · 30 days/.test(last()), last());
+  await bot.quickDiscount(msg('HighQ pe 30% kar do 90 din ke liye aur 16510M68K10 120 ka kar do'), row, { rules: [{ kind: 'brand', target: 'HI-Q', percent: 30 }, { kind: 'part', target: '16510M68K10', salePrice: 120 }], duration: '90 din' }, reply, t);
+  const tg = () => st().bulk.ok.map((x) => x.d.target + ':' + x.d.days);
+  check('"aur HighQ 30%, part ₹120, 90 din": added — 4 on the card, MARUTI and FORD kept at 30 days, the new at 90', st().step === 'bulkConfirm' && st().bulk.ok.length === 4 && ['MARUTI:30', 'FORD:30', 'HI-Q:90', '16510M68K10:90'].every((k) => tg().includes(k)), tg());
+  await bot.quickDiscount(msg('milex 20% bhi'), row, { kind: 'brand', target: 'milex', percent: 20 }, reply, t);
+  check('one more with no duration: 5 on the card, how long asked only for MILEX', st().step === 'bulkDuration' && st().bulk.ok.length === 5 && /\*MILEX\* — 20%/.test(last()) && bot.batchNeedsDuration(st()).length === 1, { step: st().step, last: last() });
+  await bot.answerDiscount(msg('3 mahine'), '3 mahine', reply, t);
+  check('...his "3 mahine": the card of 5, MILEX 90 days, the rest as they were', st().step === 'bulkConfirm' && tg().includes('MILEX:90') && tg().includes('MARUTI:30'), tg());
+  await bot.quickDiscount(msg('maruti 12% kar do 60 din'), row, { kind: 'brand', target: 'maruti', percent: 12, duration: '60 din' }, reply, t);
+  check('MARUTI said again at 12%, 60 din: its value and days change, still 5 on the card, not twice', st().bulk.ok.length === 5 && st().bulk.ok.filter((x) => x.d.target === 'MARUTI').length === 1 && tg().includes('MARUTI:60') && st().bulk.ok.find((x) => x.d.target === 'MARUTI').d.value === 12, tg());
+  const before = sent.length;
+  await bot.answerDiscount(msg('haan'), 'haan', reply, t);
+  check('his haan: one batch of all 5', sent.length === before + 1 && /5 rule\(s\)/.test(sent[sent.length - 1].text), sent[sent.length - 1] && sent[sent.length - 1].text.slice(0, 300));
+  await bot.quickDiscount(msg('tata 2% kar do'), row, { kind: 'brand', target: 'tata', percent: 2 }, reply, t);
+  r = await bot.quickDiscount(msg('tata 2% kar do'), row, { kind: 'brand', target: 'tata', percent: 2 }, reply, t);
+  check('TATA 2% when TATA is 2% now: "already 2% — nothing to change", nothing opened', r && r.quick === false && /already/.test(r.why) && !st(), r);
+  await bot.quickDiscount(msg('hyundai 5% 30 din, tata 2%'), row, { rules: [{ kind: 'brand', target: 'hyundai', percent: 5 }, { kind: 'brand', target: 'tata', percent: 2 }], duration: '30 din' }, reply, t);
+  check('HYUNDAI (its rule rejected) is new; TATA 2% left out as already 2%', st() && st().bulk.ok.length === 1 && st().bulk.ok[0].d.target === 'HYUNDAI' && !st().bulk.ok[0].change && st().bulk.bad.some((b) => /already 2%/.test(b.why)), st() && st().bulk);
+  discountSetup.cancel(chatId);
+  await bot.quickDiscount(msg('maruti 10% 30 din'), row, { kind: 'brand', target: 'maruti', percent: 10, duration: '30 din' }, reply, t);
+  await bot.quickDiscount(msg('maruti 10% 30 din, other customer'), { id: 9999, name: 'Other Customer' }, { kind: 'brand', target: 'ford', percent: 5, duration: '30 din' }, reply, t);
+  check('another customer: a new card, the first customer\'s not mixed in', st().customer === 'Other Customer' && st().step === 'confirm' && st().draft.target === 'FORD', { c: st().customer, step: st().step });
+  discountSetup.cancel(chatId);
+
+  console.log('\nRonak again (16:54): brand by an exact word, "did you mean", a price said again');
+  rules = [];
+  await bot.quickDiscount(msg('HI-Q pe 25% 100 din, 16510M68K10 1350 me 90 din'), row, { rules: [{ kind: 'brand', target: 'Sati Hi-Q', percent: 25 }, { kind: 'part', target: '16510M68K10', salePrice: 120 }] , duration: '90 din' }, reply, t);
+  check('"Sati Hi-Q": one word is exactly the brand HI-Q — taken', st() && st().bulk.ok.some((x) => x.d.target === 'HI-Q'), st() && st().bulk);
+  const partDays = () => (st().bulk.ok.find((x) => x.d.target === '16510M68K10') || { d: {} }).d.days;
+  await bot.quickDiscount(msg('16510M68K10 110 rupaye karna hai'), row, { kind: 'part', target: '16510M68K10', salePrice: 110 }, reply, t);
+  check('"…110 rupaye karna hai": the part now ₹110, its 90 days kept, not asked again, HI-Q still there', st().step === 'bulkConfirm' && st().bulk.ok.length === 2 && partDays() === 90 && /₹110/.test(last()) && st().bulk.ok.some((x) => x.d.target === 'HI-Q'), { step: st().step, last: last() });
+  discountSetup.cancel(chatId);
+  r = await bot.quickDiscount(msg('Hiq pe 30%'), row, { kind: 'brand', target: 'Hiq', percent: 30, duration: '30 din' }, reply, t);
+  check('"Hiq" (no brand, nothing exact): not taken', r && r.quick === false && !st(), r);
+  r = await bot.quickDiscount(msg('sati hi pe 30%'), row, { kind: 'brand', target: 'sati marut', percent: 30, duration: '30 din' }, reply, t);
+  check('"sati marut": "did you mean MARUTI / …" offered, nothing picked', r && r.quick === false && /did you mean/.test(r.why) && /MARUTI/.test(r.why) && !st(), r);
+  discountSetup.cancel(chatId);
+
+  console.log('\nA change to a rule that had ended runs again from today');
+  const realBot = new CustomerBot();
+  let put = null;
+  portal.listDiscountRules = async () => [{ rule_id: 5997, rule_type: 'BRAND', brand: 'MARUTI', dealer_id: 8895, discount_mode: 'PERCENT', discount_value: 10, approval_status: 'APPROVED', valid_from: '2026-11-02T00:00:00', valid_to: past }];
+  portal.updateDiscountRule = async (id, body) => ((put = body), { approval_status: 'APPROVED' });
+  realBot.transport = { sendText: async () => 'x', sendToChat: async () => 'x' };
+  r = await realBot.discountToPortal({ id: 'DSC-T1', type: 'change', ruleId: 5997, oldValue: 10, rule: { kind: 'brand', target: 'MARUTI', value: 12, days: 30 }, customer: 'Customer Testing', accountId: 8366, dealerId: 8895 }, 'Arun Sir');
+  const until = put && put.valid_to ? new Date(put.valid_to) : null;
+  check('ended 3 Dec, changed to 12% for 30 days: ends about 30 days from today, not 3 Dec', r.ok && until && Math.abs((until - Date.now()) / 86400000 - 30) < 1.5, { r, valid_to: put && put.valid_to });
+  rules = [];
+  portal.listDiscountRules = async () => rules;
 
   console.log('\nBy voice, with the card open');
   route.forBot = () => true;

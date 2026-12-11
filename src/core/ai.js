@@ -242,7 +242,9 @@ function looksLikeList(text) {
 function parseLinesBlock(rawText) {
   // Applied to TYPED messages too, not only to what came off a photo:
   // customers copy the spaced form straight off the label into a message.
-  const text = joinSpacedPartNumbers(rawText);
+  // "PART=10 pc" / "PART =2PC": "=" between a part and its quantity reads as a space, like "-" and "x"
+  // (founder, 11 Dec; live, Seema's Bhatia Auto list: every "=" quantity became 1).
+  const text = joinSpacedPartNumbers(String(rawText == null ? '' : rawText).replace(/([A-Za-z0-9])\s*=\s*(?=\d)/g, '$1 '));
   // Scan tokens when a line holds two or more part numbers (the line parser
   // would glue them into one nonsense item), or when a quantity is written
   // BEFORE the part ("10pcs timing seal 16141M68K00") — the line parser reads

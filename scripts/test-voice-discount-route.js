@@ -16,6 +16,11 @@ const store = require('../src/store');
 const CustomerBot = require('../src/bots/customerBot');
 const staffAgent = require('../src/agent/staff');
 const discountSetup = require('../src/core/discountSetup');
+const route = require('../src/pipeline/route');
+const salesOrder = require('../src/core/salesOrder');
+const portal = require('../src/integrations/dealerPortal');
+// Which chats the bot listens to comes from .env; here every one (the test is about what happens after).
+route.forBot = () => true;
 
 let pass = 0, fail = 0;
 const check = (n, ok, extra) => { if (ok) { pass++; console.log('  ok   ' + n); } else { fail++; console.log('  FAIL ' + n, extra === undefined ? '' : JSON.stringify(extra).slice(0, 400)); } };
@@ -48,6 +53,32 @@ const check = (n, ok, extra) => { if (ok) { pass++; console.log('  ok   ' + n); 
   check('other voice notes stay with the desk (not the assistant)', toAgent.length === 0, toAgent);
 
   staffAgent.takes = realTakes;
+
+  // THE CUSTOMER ALREADY CHOSEN is not asked about again (founder, 11 Dec).
+  const realStart = CustomerBot.prototype.startDiscountChange;
+  const said = [];
+  const reply = async (x) => (said.push(x), true);
+  const realActive = salesOrder.activeCustomer;
+  salesOrder.activeCustomer = () => ({ buyerId: 8366, name: 'Customer Testing', raw: { id: 8366, name: 'Customer Testing' } });
+  portal.dealerIdForAccount = async () => ({ dealerId: 8895, odooPartnerId: 1 });
+  portal.listDiscountRules = async () => [];
+  bot.askDiscount = CustomerBot.prototype.askDiscount;
+  const asked = [];
+  bot.transport = { sendToChat: async (c, x) => (asked.push(x), 'x'), sendText: async () => 'x' };
+  const tt = (en, hi) => hi || en;
+  await realStart.call(bot, { from: AGENT, chatId: AGENT + '@cloud', id: 'd1', body: 'discount set karna hai' }, 'discount set karna hai', reply, tt);
+  const all = [...said, ...asked].join('\n');
+  const st = discountSetup.get(AGENT + '@cloud');
+  check('customer already chosen: no "…ka discount setup karein?"', !/discount setup karein/.test(all), all);
+  check('...straight to the rule (brand or part wise)', st && st.step === 'type' && st.customer === 'Customer Testing' && st.dealerId === 8895 && /Brand wise ya Part wise/.test(all), { st, all });
+  discountSetup.cancel(AGENT + '@cloud');
+  salesOrder.activeCustomer = () => null;
+  salesOrder.lastLookedUp = () => ({ id: 8366, name: 'Customer Testing' });
+  said.length = 0; asked.length = 0;
+  await realStart.call(bot, { from: AGENT, chatId: AGENT + '@cloud', id: 'd2', body: 'discount set karna hai' }, 'discount set karna hai', reply, tt);
+  check('only looked up, not chosen: still asked', /discount setup karein/.test([...said, ...asked].join('\n')), [...said, ...asked]);
+  discountSetup.cancel(AGENT + '@cloud');
+  salesOrder.activeCustomer = realActive;
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

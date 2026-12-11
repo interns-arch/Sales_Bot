@@ -6749,9 +6749,16 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     }
     // The customer the desk is already on - being ordered for, or just looked
     // up - is offered, with one yes/no, instead of asking for the number again.
+    // THE CUSTOMER THE AGENT CHOSE is taken as it is, with no "…ka discount setup karein?" (founder, 11 Dec: "if agent
+    // select customer then why bot again for confirmation fix this"; live, Ronak: Customer Testing chosen, then asked
+    // that twice). Only one looked up and not chosen is still asked.
     const picked = salesOrder.activeCustomer(m.chatId);
     if (picked && picked.buyerId) {
-      return this.confirmDiscountCustomer(m, st, { ...(picked.raw || {}), id: picked.buyerId, name: picked.name }, reply, t);
+      st.row = { ...(picked.raw || {}), id: picked.buyerId, name: picked.name };
+      st.step = 'confirmCustomer';
+      discountSetup.save(m.chatId, st);
+      store.log(this.key, `${m.from}: discount for ${picked.name}, the customer already chosen — not asked again`);
+      return this.answerDiscount({ ...m, body: 'haan', buttonId: 'DSC_YES' }, 'haan', reply, t);
     }
     const known = salesOrder.lastLookedUp(m.chatId);
     if (known && known.id) return this.confirmDiscountCustomer(m, st, known, reply, t);

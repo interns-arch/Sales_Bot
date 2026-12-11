@@ -229,6 +229,7 @@ async function handleMedia(bot, m, reply, t) {
         transcript,
       });
       store.log(bot.key, `voice note read as text: "${transcript.slice(0, 60)}"`);
+      m._fromVoice = true;
       return NOT_MEDIA;
     }
     const asked = m.mediaBase64

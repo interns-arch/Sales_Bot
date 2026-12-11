@@ -1620,6 +1620,19 @@ Order place karun?`);
     const media = await handleMedia(this, m, reply, t);
     if (media !== NOT_MEDIA) return media;
 
+    // A STAFF VOICE NOTE ASKING FOR A DISCOUNT goes to the staff assistant, as if typed (live, 11 Dec, Ronak: his
+    // spoken "Maruti pe 10% discount karna hai 90 din ke liye" for Customer Testing went to the old step-by-step setup
+    // here — "discount setup karein?", then the rules list — not the one-message card). Only this: other voice notes
+    // stay with the desk (agent/staff: media is left out on purpose).
+    if (!viaAgent && m._fromVoice && !m.isGroup && discountSetup.wantsSetup(String(m.body || '')) && !discountSetup.pending(m.chatId)) {
+      const asText = Object.assign(m, { hasMedia: false, mediaType: 'text' });
+      if (staffAgent.takes(this, asText)) {
+        store.log(this.key, `${m.from}: spoken discount request to the staff assistant: "${String(m.body).slice(0, 60)}"`);
+        const done = await this.askStaffAgent(asText);
+        if (done !== null) return done;
+      }
+    }
+
     // "26300_02752 40 pcs", "16510m68k10.48 pcs" - straightened out once, here,
     // so every reader below (DM, group, sales desk) sees the same order line.
     if (m.body) m.body = ai.normalizeOrderText(m.body);

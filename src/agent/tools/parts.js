@@ -198,6 +198,45 @@ function partsInList(description) {
 // runs the whole hunt (core/partHunt): our own knowledge, then — when that
 // cannot understand it — the web, three rounds at most, a round with no
 // signal ending it early. The expert is only reachable afterwards.
+// A CODE'S VARIANTS, BY THE WORDS WRITTEN BESIDE IT (founder, 11 Dec). Variants are the portal numbers that are the code
+// itself or the code, a space / dash / #, then words ("CT002", "CT002 THROTTLE BODY 500ML") — never a longer number that
+// only starts with it ("CT002128" is another part). A size written ("500 ml", "3.5 ltr", "16 inch") must be in the
+// variant; a variant with a different size is out. The winner must fit their words better than the bare code does.
+// -> the row, or null (the bare code, or nothing clear).
+const SIZE_RE = /(\d+(?:\.\d+)?)\s*(ml|ltrs?|litres?|liters?|l|kg|kgs|gms?|g|mm|inch(?:es)?|in)\b/gi;
+const UNIT = (u) => { u = u.toLowerCase(); if (/^(l|ltrs?|litres?|liters?)$/.test(u)) return 'L'; if (/^(gms?|g)$/.test(u)) return 'G'; if (/^kgs?$/.test(u)) return 'KG'; if (/^(inch(es)?|in)$/.test(u)) return 'IN'; return u.toUpperCase(); };
+const sizesIn = (t) => [...String(t || '').matchAll(SIZE_RE)].map((m) => Number(m[1]) + UNIT(m[2]));
+function bestVariant(code, description, rows) {
+  const norm = (x) => String(x || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const c = norm(code);
+  const fam = (rows || []).filter((r) => {
+    const p = String(r.partNo || '').toUpperCase().trim();
+    if (norm(p) === c) return true;
+    const i = p.indexOf(String(code).toUpperCase().trim());
+    return i === 0 && /^[\s\-#_/]/.test(p.slice(String(code).trim().length));
+  });
+  if (fam.length < 2) return null;
+  const at = String(description || '').toUpperCase().indexOf(String(code).toUpperCase().trim());
+  const rest = at < 0 ? String(description || '') : String(description).slice(0, at) + ' ' + String(description).slice(at + String(code).trim().length);
+  const want = sizesIn(rest);
+  const words = rest.replace(SIZE_RE, ' ').toUpperCase().split(/[^A-Z0-9]+/).filter((w) => w.length >= 3);
+  const score = (r) => {
+    const text = String(r.partNo || '') + ' ' + String(r.name || '');
+    const has = sizesIn(text);
+    if (want.length && has.length && !want.some((w) => has.includes(w))) return -1; // a different size
+    const sizeHit = want.filter((w) => has.includes(w)).length;
+    const hay = norm(text);
+    return sizeHit * 10 + words.filter((w) => hay.includes(w)).length;
+  };
+  const ranked = fam.map((r) => ({ r, s: score(r) })).sort((a, b) => b.s - a.s);
+  const bare = ranked.find((x) => norm(x.r.partNo) === c);
+  const top = ranked[0];
+  if (!top || top.s <= 0 || norm(top.r.partNo) === c) return null;
+  if (ranked[1] && ranked[1].s === top.s) return null; // two fit as well: not clear
+  if (bare && bare.s >= top.s) return null;
+  return top.r;
+}
+
 const findPart = tool(
   async ({ description, vehicle, carUnknown }, cfg) => {
     const held = require('./staffOrders').customerFirst(cfg);
@@ -271,7 +310,13 @@ const findPart = tool(
     }
     if ((written.length === 1 && words.length > 1) || (packed && words.length > 1)) {
       const asNumber = packed || written[0];
-      const rows = ((await require('../../integrations/dealerPortal').searchByName(asNumber, 3).catch(() => null)) || {}).top || [];
+      const rows = ((await require('../../integrations/dealerPortal').searchByName(asNumber, 15).catch(() => null)) || {}).top || [];
+      // THE VARIANT THEIR WORDS NAME (founder, 11 Dec: "don't make this fix only for this part — whenever anyone gives a
+      // part name like this, bot know"). The portal keeps variants of one code as "<code> <words>" ("CT002" 150 ml,
+      // "CT002 THROTTLE BODY 500ML" 500 ml). When the words written beside the code ("CT002 500 ml") fit one variant
+      // better than the bare code — a size they wrote that the bare code does not have — that variant is their part.
+      const variant = bestVariant(asNumber, description, rows);
+      if (variant) return JSON.stringify({ result: 'found', parts: [{ partNo: variant.partNo, name: variant.name, how: 'the variant of the code their words name' }], nextStep: `They wrote ${asNumber} with "${String(description).slice(0, 60)}"; the portal's variant that fits those words is "${variant.partNo}" (${String(variant.name || '').slice(0, 80)}). Call check_stock_and_price on "${variant.partNo}" exactly as written, spaces and all.` });
       const exact = rows.find((r) => sameNo(r.partNo, asNumber));
       if (exact) return JSON.stringify({ result: 'found', parts: [{ partNo: exact.partNo, name: exact.name, how: 'the number they wrote' }], nextStep: `This is the number they wrote, and it is on the portal as "${String(exact.name || '').slice(0, 80)}". Call check_stock_and_price on it. If what they called it ("${String(description).slice(0, 60)}") does not fit that name, say so in one line and ask if it is their part.` });
     }

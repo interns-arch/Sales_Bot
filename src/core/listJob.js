@@ -59,8 +59,29 @@ function cartLines(chatId) {
   return ((order && order.lines) || []).filter((l) => l.source !== 'unidentified' && l.source !== 'unknown');
 }
 
-function fullList(chatId, customer, { withPrateek = [], theirAnswer = false, notAvailable = [], outOfStock = [], unreadable = [], received = null, title = 'Complete list', noCards = false } = {}) {
-  const lines = cartLines(chatId);
+// ONLY WHAT THEY JUST ASKED, FOR A CUSTOMER (founder, 12 Dec; live, Vinod Automobile Reg group: "stock reply proper line
+// by line nhi jaa rha" — two part numbers got a "Complete list" of all eleven cart lines, then a PDF). A customer's list
+// shows the cart lines this message added or named, numbered as in the cart, and says how many more are in it; staff
+// see the whole cart as before. -> { lines, nos, rest } (nos: each shown line's cart number).
+function shownLines(chatId, only) {
+  const all = cartLines(chatId);
+  if (!only) return { lines: all, nos: all.map((_, i) => i + 1), rest: 0 };
+  const picked = all.map((l, i) => ({ l, n: i + 1 })).filter(({ l }) => only(l));
+  if (!picked.length) return { lines: all, nos: all.map((_, i) => i + 1), rest: 0 };
+  return { lines: picked.map((x) => x.l), nos: picked.map((x) => x.n), rest: all.length - picked.length };
+}
+function onlyThisList(job) {
+  if (!job || require('./agentPick').isAgentChat(job.phone)) return null;
+  const key = (x) => String(x || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const before = new Set((job.cartBefore || []).map(key));
+  if (!before.size) return null;
+  const named = new Set((job.list || []).map((x) => key(x && x.text)).filter(Boolean));
+  return (l) => !before.has(key(l.partNo || l.item)) || named.has(key(l.partNo || l.item));
+}
+
+function fullList(chatId, customer, { withPrateek = [], theirAnswer = false, notAvailable = [], outOfStock = [], unreadable = [], received = null, title = 'Complete list', noCards = false, only = null } = {}) {
+  const shown = shownLines(chatId, only);
+  const lines = shown.lines;
   const eta = config.onOrderEtaDays;
   const have = (l) => Math.max(0, Number(l.available) || 0);
   const inStock = lines.filter((l) => have(l) >= (Number(l.qty) || 1)).length;
@@ -68,7 +89,8 @@ function fullList(chatId, customer, { withPrateek = [], theirAnswer = false, not
   const none = lines.length - inStock - partial;
   const summary = [
     received ? `${received} line${received === 1 ? '' : 's'} received` : null,
-    `${lines.length} in the cart (✅ ${inStock} in stock · 🟡 ${partial} partial · ❌ ${none} not available, ~${eta} days)`,
+    `${lines.length} ${shown.rest ? 'checked now' : 'in the cart'} (✅ ${inStock} in stock · 🟡 ${partial} partial · ❌ ${none} not available, ~${eta} days)`,
+    shown.rest ? `🛒 ${shown.rest} aur part pehle se cart mein hain` : null,
     withPrateek.length ? (theirAnswer ? `⏳ ${withPrateek.length} waiting for your answer` : `⏳ ${withPrateek.length} with Prateek Sir`) : null,
     notAvailable.length ? `❌ ${notAvailable.length} not available (Prateek Sir)` : null,
     outOfStock.length ? `❌ ${outOfStock.length} not available (no close part in stock)` : null,
@@ -80,7 +102,7 @@ function fullList(chatId, customer, { withPrateek = [], theirAnswer = false, not
     // The PDF above holds the parts: here only the total of what can be sent.
     const total = lines.reduce((n, l) => n + (l.pricedForCustomer && Number(l.rate) > 0 ? Number(l.rate) : Number(l.mrp) || 0) * Math.min(l.source === 'unavailable' ? 0 : Math.max(0, Number(l.available) || 0), Math.max(1, Number(l.qty) || 1)), 0);
     if (total > 0) out.push('Available pieces ka total: ₹' + Math.round(total).toLocaleString('en-IN'));
-  } else lines.forEach((l, i) => out.push(...(i ? [''] : []), listLine(l, i + 1)));
+  } else lines.forEach((l, i) => out.push(...(i ? [''] : []), listLine(l, shown.nos[i])));
   if (notAvailable.length && !noCards) out.push('', '❌ *Not available (Prateek Sir):*', ...notAvailable.map((x) => `• ${x}`));
   if (outOfStock.length && !noCards) out.push('', '❌ *Not Available:*', ...outOfStock.map((x) => `• ${x} – Not Available`));
   if (withPrateek.length) out.push('', theirAnswer ? '⏳ *Aapka jawab baaki hai* — upar ke sawaal ka jawab dijiye, poori list uske baad aayegi:' : '⏳ *Prateek Sir is confirming these* — the final list comes here once he answers:', ...withPrateek.map((x) => `• ${x}`));
@@ -163,7 +185,9 @@ async function say(bot, chatId, text) {
 async function sendList(bot, job, opts) {
   if ((job.outOfStock || []).length && !opts.outOfStock) opts = { ...opts, outOfStock: job.outOfStock };
   // 10+ PARTS: THE LIST AS A PDF, the counts and the question as text (founder, 4 Dec: "build pdf for 10+ parts").
-  const lines = cartLines(job.chatId);
+  const only = onlyThisList(job);
+  if (only && !opts.only) opts = { ...opts, only };
+  const lines = shownLines(job.chatId, opts.only).lines;
   const enquiry = require('./enquirySession');
   if (enquiry.on() && lines.length >= enquiry.PDF_FROM() && bot.transport && bot.transport.sendDocument) {
     try {

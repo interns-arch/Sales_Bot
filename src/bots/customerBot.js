@@ -1095,6 +1095,21 @@ Order place karun?`);
           conversation.record(m.chatId, 'admin', String(words || ''), m.profileName || m.from);
           return true;
         }
+        // OUR OWN WORDS, PASTED FOR THE CUSTOMER (founder, 12 Dec; live 11 Dec, Vinod Automobile Reg group: Seema pasted
+        // the cart the bot had given her in her own chat, and the bot answered it with the customer card and the part
+        // again). A staff message that is a copy of what the bot sent that person in the last 6 hours is her answer to
+        // the customer, never a request.
+        const flat = (x) => String(x || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+        const pasted = flat(words);
+        if (!partPhoto && pasted.length >= 40) {
+          const own = conversation.turns(store.normPhone(m.from) + '@cloud').filter((x) => x.role === 'us' && Date.now() - (x.at || 0) < 6 * 60 * 60 * 1000);
+          const head = pasted.slice(0, 120);
+          if (own.some((x) => { const t = flat(x.text); return t.length >= 40 && (t.includes(head) || pasted.includes(t.slice(0, 120))); })) {
+            store.log(this.key, `${m.chatId}: staff ${m.from} pasted what the bot sent them, for the customer — no reply`);
+            conversation.record(m.chatId, 'admin', String(words || ''), m.profileName || m.from);
+            return true;
+          }
+        }
         const lastBot = [...conversation.turns(m.chatId)].reverse().find((x) => x.role === 'us');
         if (!partPhoto && !(await gc.forBot(words, lastBot && lastBot.text, require('../core/groupContext').recentLines(m.chatId, words).join(' | ')))) {
           store.log(this.key, `${m.chatId}: staff ${m.from} talking in the group, not to the bot — no reply`);

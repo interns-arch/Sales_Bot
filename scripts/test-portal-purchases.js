@@ -74,7 +74,60 @@ const check = (name, ok, got) => { console.log((ok ? '  PASS ' : '  FAIL ') + na
   r = await post(good);
   check('API key not set on the server → 503 (off)', r.status === 503, r);
   config.portalStatus.apiKey = 'test-key-123';
+
+  console.log('\n[MRP and brand in the body]');
+  r = await post({ customers: [{ buyer_id: 9010, parts: [
+    { part_no: 'M1', times_bought: 3, total_qty: 6, mrp: 2210, brand: 'MARUTI' },
+    { part_no: 'M2', times_bought: 1, mrp: '950.50' },
+    { part_no: 'M3', times_bought: 1, mrp: 0 },
+    { part_no: 'M4', times_bought: 1, mrp: 'abc' },
+    { part_no: 'M5', times_bought: 1 },
+  ] }] });
+  const m9010 = Object.fromEntries(pp.partsFor(9010).parts.map((p) => [p.partNo, p]));
+  check('mrp and brand kept', m9010.M1 && m9010.M1.mrp === 2210 && m9010.M1.brand === 'MARUTI', m9010.M1);
+  check('mrp as text "950.50" read as 950.5', m9010.M2 && m9010.M2.mrp === 950.5, m9010.M2);
+  check('mrp 0 or not a number → that row skipped, with the reason', !m9010.M3 && !m9010.M4 && r.body.results[0].skipped.filter((x) => /mrp/.test(x.why)).length === 2, r.body);
+  check('no mrp → kept, mrp empty', m9010.M5 && m9010.M5.mrp === null, m9010.M5);
+
   srv.close();
+
+  console.log('\n[their discount on the part]');
+  {
+    const dp = require('../src/integrations/dealerPortal');
+    const realD = dp.dealerIdForAccount, realA = dp.activeDiscounts;
+    const far = new Date(Date.now() + 864e5 * 30).toISOString();
+    dp.dealerIdForAccount = async () => ({ dealerId: 55 });
+    dp.activeDiscounts = async () => [
+      { rule_id: 1, dealer_id: 55, rule_type: 'BRAND', brand: 'MARUTI', discount_value: 15, approval_status: 'APPROVED', valid_to: far },
+      { rule_id: 2, dealer_id: 55, rule_type: 'ITEM', part_no: 'X-9', discount_value: 22, approval_status: 'APPROVED', valid_to: far },
+    ];
+    const lines = [
+      { partNo: 'A1', mrp: 2210, brand: 'Maruti', usual: 2 },
+      { partNo: 'X9', mrp: 1000, brand: 'MARUTI', usual: 1 },
+      { partNo: 'B1', mrp: 500, brand: 'BOSCH', usual: 1 },
+      { partNo: 'C1', mrp: null, brand: 'MARUTI', usual: 1 },
+    ];
+    await repeat.priced(7741, lines);
+    check('brand rule: MARUTI 15% → MRP 2210 = ₹1,878.50', lines[0].pct === 15 && lines[0].rate === 1878.5, lines[0]);
+    check('the part\'s own rule beats the brand one: 22%', lines[1].pct === 22 && lines[1].rate === 780, lines[1]);
+    check('a part no rule covers: 0%, rate = MRP', lines[2].pct === 0 && lines[2].rate === 500, lines[2]);
+    check('no MRP sent: no price worked out', lines[3].priceKnown === undefined && lines[3].rate === undefined, lines[3]);
+    check('the pitch line: "MRP ₹2,210 · Discount 15% → ₹1,878.50/pc"', repeat.priceLine(lines[0]) === 'MRP ₹2,210 · Discount 15% → ₹1,878.50/pc', repeat.priceLine(lines[0]));
+    check('no discount: "MRP ₹500/pc"', repeat.priceLine(lines[2]) === 'MRP ₹500/pc', repeat.priceLine(lines[2]));
+    const one1 = repeat.messageFor({ name: 'X' }, [{ ...lines[0], name: 'Shocker', qty: 4 }]);
+    check('one-part pitch carries the price line', /\nMRP ₹2,210 · Discount 15% → ₹1,878.50\/pc\nKya main/.test(one1), one1);
+    const two = repeat.messageFor({ name: 'X' }, [{ ...lines[0], name: 'Shocker', qty: 40 }, { ...lines[3], name: 'Mat', qty: 3 }]);
+    check('two-part pitch: price under the part that has one, none under the other', /Shocker\* \(A1\) — abhi stock mein available hai\n    MRP ₹2,210/.test(two) && !/Mat\* \(C1\)[^\n]*\n    MRP/.test(two), two);
+    dp.activeDiscounts = async () => { throw new Error('portal down'); };
+    const l2 = [{ partNo: 'A1', mrp: 2210, brand: 'MARUTI', usual: 1 }];
+    await repeat.priced(7741, l2);
+    check('rules cannot be read → no price shown at all (never MRP as if no discount)', repeat.priceLine(l2[0]) === null && l2[0].priceKnown === false, l2[0]);
+    dp.dealerIdForAccount = async () => ({ dealerId: null });
+    const l3 = [{ partNo: 'A1', mrp: 2210, brand: 'MARUTI', usual: 1 }];
+    await repeat.priced(7741, l3);
+    check('customer with no dealer on the portal (no rules) → MRP only', repeat.priceLine(l3[0]) === 'MRP ₹2,210/pc', l3[0]);
+    dp.dealerIdForAccount = realD; dp.activeDiscounts = realA;
+  }
 
   console.log('\n[the pitch reads only the portal]');
   fs.writeFileSync(path.join(tmp, 'purchase-history.json'), JSON.stringify({ customers: { x: { name: 'Vinod Automobile Reg', parts: { ZZ999: { bills: 99, qty: 99, last: '2026-01-01' } } } } }));

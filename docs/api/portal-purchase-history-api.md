@@ -2,7 +2,11 @@
 
 The Dealer Portal sends the bot **which parts each customer usually buys from Cartrends**. The bot uses this list to remind customers on WhatsApp about parts they buy often, when those parts are in stock at their branch:
 
-> Sir, ye parts aap aksar humse lete hain … Kya main aapke liye ye bhej dun? (haan / nahi)
+> Namaste 🙏 Sir, aap *Shocker* (41601M78L10) aksar humse lete hain — abhi stock mein available hai.
+> MRP ₹2,210 · Discount 15% → ₹1,878.50/pc
+> Kya main aapke liye *2 pcs* bhej dun? (haan / nahi)
+
+The bot works out the discount itself, using the customer's discount rules on the portal that apply today. A rule for that part comes first, then a rule for its brand, then a rule for all parts. The rate is the MRP minus that discount, with GST included, the same as the MRP.
 
 If the customer says "haan", the bot punches the order at once.
 
@@ -25,8 +29,8 @@ x-api-key: <the same key as the order status API>
       "buyer_id": 7741,
       "customer_name": "Vinod Automobile Reg",
       "parts": [
-        { "part_no": "42420M69R00", "part_name": "Link Rod", "times_bought": 12, "total_qty": 30, "last_bought": "2026-11-20" },
-        { "part_no": "16510M68K00", "times_bought": 5, "total_qty": 10, "last_bought": "2026-10-01" }
+        { "part_no": "42420M69R00", "part_name": "Link Rod", "brand": "MARUTI", "mrp": 535, "times_bought": 12, "total_qty": 30, "last_bought": "2026-11-20" },
+        { "part_no": "16510M68K00", "brand": "MARUTI", "mrp": 1150, "times_bought": 5, "total_qty": 10, "last_bought": "2026-10-01" }
       ]
     }
   ]
@@ -40,6 +44,8 @@ x-api-key: <the same key as the order status API>
 | `parts` | **yes** | The parts this customer buys. Send an empty list `[]` to clear the customer. |
 | `parts[].part_no` | **yes** | The part number. |
 | `parts[].part_name` | optional | The part's name. |
+| `parts[].mrp` | **yes, to show a price** | The MRP of one piece in rupees, GST included, as on the portal, for example `2210` or `950.50`. Without it, the reminder shows no price. If it is 0 or not a number, that part is skipped. |
+| `parts[].brand` | recommended | The brand as the portal writes it, for example `MARUTI`. Without it, a brand discount (for example "all MARUTI parts 15%") can't be applied to the part. A rule for the part itself, or for all parts, still applies. |
 | `parts[].times_bought` | recommended | How many bills the part was on. The bot offers the most-bought parts first. If missing, it counts as 1. |
 | `parts[].total_qty` | recommended | Total pieces bought. The bot offers the usual pieces per bill, which is `total_qty` ÷ `times_bought`, rounded up. |
 | `parts[].last_bought` | recommended | The last date the part was bought, as `YYYY-MM-DD`. The bot doesn't offer a part bought in the last 14 days. |
@@ -76,5 +82,5 @@ Errors, all as `{ "ok": false, "error": "…" }`:
 ```
 curl -X POST http://52.66.83.8:3011/api/portal/purchase-history \
   -H "Content-Type: application/json" -H "x-api-key: <key>" \
-  -d '{"customers":[{"buyer_id":7741,"parts":[{"part_no":"42420M69R00","times_bought":12,"total_qty":30,"last_bought":"2026-11-20"}]}]}'
+  -d '{"customers":[{"buyer_id":7741,"parts":[{"part_no":"42420M69R00","brand":"MARUTI","mrp":535,"times_bought":12,"total_qty":30,"last_bought":"2026-11-20"}]}]}'
 ```

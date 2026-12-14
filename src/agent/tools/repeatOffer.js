@@ -9,7 +9,8 @@ const { z } = require('zod');
 const repeat = require('../../core/repeatSuggest');
 const { contextFrom } = require('../context');
 
-const facts = (o) => ({ parts: o.parts.map((p) => ({ partNo: p.partNo, name: p.name, usualQty: p.qty, inStock: p.stock > 10 ? 'more than 10' : p.stock })) });
+// With the MRP and their rate when the pitch showed them (core/repeatSuggest.priced), for "rate kya hai?".
+const facts = (o) => ({ parts: o.parts.map((p) => ({ partNo: p.partNo, name: p.name, usualQty: p.qty, inStock: p.stock > 10 ? 'more than 10' : p.stock, ...(p.mrp ? { mrp: p.mrp, discountPercent: p.discountPercent || 0, ratePerPiece: p.rate } : {}) })) });
 const ABOUT = {
   flow: 'a pitch of parts this customer usually buys from us, in stock now: whether to send them',
   step: 'A yes or a no: send these parts (at the quantity they usually take). A no, or not needing them now, is a no. A different quantity ("5 pcs"), another part, a photo or a question is neither yes nor no: that is "new". value: "yes" or "no".',

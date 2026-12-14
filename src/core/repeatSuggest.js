@@ -200,7 +200,7 @@ async function nextSet(customer, { odooPartnerId = null, now = Date.now(), chatI
       // quantity, never lowered to the stock). Pieces per bill, rounded up. Short stock: the cart takes what is there and
       // the rest is offered as an advance order, as for every order.
       const usual = Math.max(1, Math.ceil((Number(p.qty) || 1) / Math.max(1, Number(p.bills) || 1)));
-      lines.push({ partNo: p.partNo, name: shortName(s.name || p.name, p.partNo), qty: s.qty, usual });
+      lines.push({ partNo: p.partNo, name: shortName(s.name || p.name, p.partNo), qty: s.qty, usual, mrp: Number(p.mrp) > 0 ? Number(p.mrp) : null, brand: p.brand || null });
     }
   };
   await take(order);
@@ -211,7 +211,43 @@ async function nextSet(customer, { odooPartnerId = null, now = Date.now(), chatI
     if (!lines.length) await take(pool);
     if (lines.length) restarted = true;
   }
+  if (lines.length) await priced(customer.buyerId, lines);
   return { lines, looked, restarted, matched, why: lines.length ? null : 'none of their parts is in stock at their branch (or all bought in the last 2 weeks)' };
+}
+
+// THEIR RATE ON EACH PART (founder, 14 Dec: "also i want mrp in body of api, and bot should calculate customer discount
+// we give on that part"). The MRP the portal sent; the customer's discount from their portal rules that count today —
+// that part's own rule first, then its brand, then "all parts" (core/discountSetup.ruleFor, as every price the bot
+// quotes); rate = MRP less it, GST included like the MRP. Rules that cannot be read now: no price is shown at all
+// (never an MRP that reads as "no discount"). Each line gets { mrp, pct, rate } or priceKnown: false.
+async function priced(buyerId, lines, { now = new Date() } = {}) {
+  const withMrp = lines.filter((l) => l.mrp > 0);
+  if (!withMrp.length) return lines;
+  let rules = null;
+  let dealerId = null;
+  try {
+    const dp = require('../integrations/dealerPortal');
+    dealerId = (await dp.dealerIdForAccount(buyerId)).dealerId || null;
+    rules = dealerId ? await dp.activeDiscounts(buyerId) : [];
+  } catch (e) {
+    store.log('repeat', `account ${buyerId}: discount rules not read — no price in the pitch: ${String((e && e.message) || e).slice(0, 80)}`);
+    for (const l of withMrp) l.priceKnown = false;
+    return lines;
+  }
+  const { ruleFor } = require('./discountSetup');
+  for (const l of withMrp) {
+    const rule = dealerId ? ruleFor(rules, { dealerId, partNo: l.partNo, brand: l.brand, qty: l.usual || 1, now }) : null;
+    l.pct = rule ? Number(rule.discount_value) || 0 : 0;
+    l.rate = Math.round(l.mrp * (1 - l.pct / 100) * 100) / 100;
+    l.priceKnown = true;
+  }
+  return lines;
+}
+const rupees = (v) => '₹' + Number(v).toLocaleString('en-IN', { minimumFractionDigits: Number(v) % 1 ? 2 : 0, maximumFractionDigits: 2 });
+// "MRP ₹2,210 · Discount 15% → ₹1,878.50/pc" | "MRP ₹2,210/pc" | null
+function priceLine(l) {
+  if (!(l.mrp > 0) || l.priceKnown !== true) return null;
+  return l.pct > 0 ? `MRP ${rupees(l.mrp)} · Discount ${l.pct}% → ${rupees(l.rate)}/pc` : `MRP ${rupees(l.mrp)}/pc`;
 }
 
 // THE PITCH (founder, 7 Dec: "sir aap ye part aksar lete hai to kya mai aapko ye part de du"). Stock: more than 10 →
@@ -222,12 +258,13 @@ function messageFor(customer, lines) {
   const pcs = (n) => `${n} pcs`;
   if (lines.length === 1) {
     const l = lines[0];
-    return `Namaste 🙏 Sir, aap *${l.name || l.partNo}* (${l.partNo}) aksar humse lete hain — ${stock(l.qty)}.\nKya main aapke liye *${pcs(l.usual)}* bhej dun? (haan / nahi)`;
+    const price = priceLine(l);
+    return `Namaste 🙏 Sir, aap *${l.name || l.partNo}* (${l.partNo}) aksar humse lete hain — ${stock(l.qty)}.${price ? '\n' + price : ''}\nKya main aapke liye *${pcs(l.usual)}* bhej dun? (haan / nahi)`;
   }
   return [
     'Namaste 🙏 Sir, ye parts aap aksar humse lete hain:',
     '',
-    ...lines.map((l, i) => `${i + 1}. *${l.name || l.partNo}* (${l.partNo}) — ${stock(l.qty)}`),
+    ...lines.map((l, i) => `${i + 1}. *${l.name || l.partNo}* (${l.partNo}) — ${stock(l.qty)}` + (priceLine(l) ? '\n    ' + priceLine(l) : '')),
     '',
     `Kya main aapke liye ye bhej dun — ${lines.map((l) => `${l.partNo} × ${l.usual}`).join(', ')}? (haan / nahi)`,
   ].join('\n');
@@ -329,7 +366,7 @@ async function tick(bot, now = Date.now(), { perTick = 12 } = {}) {
       const shownNow = set.restarted ? set.lines.map((l) => l.partNo) : [...(st.shown || []), ...set.lines.map((l) => l.partNo)];
       slot.set(String(id), { ...st, shown: shownNow.slice(-500), lastSet: set.lines.map((l) => l.partNo), lastAt: now, sets: (st.sets || 0) + 1 });
       // Open for their answer: "haan" puts these in the cart (agent/tools/repeatOffer).
-      offers.set(t.chatId, { buyerId: id, customer: t.customer.name, at: now, parts: set.lines.map((l) => ({ partNo: l.partNo, name: l.name, qty: l.usual, stock: l.qty })) });
+      offers.set(t.chatId, { buyerId: id, customer: t.customer.name, at: now, parts: set.lines.map((l) => ({ partNo: l.partNo, name: l.name, qty: l.usual, stock: l.qty, ...(l.priceKnown ? { mrp: l.mrp, discountPercent: l.pct, rate: l.rate } : {}) })) });
       require('./lastAsked').note(t.chatId, text);
       store.log('repeat', `${t.chatId} ${t.customer.name}: sent ${set.lines.length} part(s) bought before — ${set.lines.map((l) => l.partNo).join(', ')}`);
     }
@@ -404,4 +441,4 @@ function previews(limit = 300) {
   return [...preview.entries()].map(([chatId, p]) => ({ chatId, ...p })).sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, limit);
 }
 
-module.exports = { source, offerFor, closeOffer, offers, mode, normName, partsOf, nextSet, messageFor, targets, tick, syncOdoo, start, previews, stockAt, shortName, _slot: slot, _reset: () => (cache = { csv: null, csvAt: 0, odoo: null, odooAt: 0 }) };
+module.exports = { source, priced, priceLine, offerFor, closeOffer, offers, mode, normName, partsOf, nextSet, messageFor, targets, tick, syncOdoo, start, previews, stockAt, shortName, _slot: slot, _reset: () => (cache = { csv: null, csvAt: 0, odoo: null, odooAt: 0 }) };

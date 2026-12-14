@@ -7,7 +7,7 @@
 //
 // One customer's list in a call REPLACES what the portal sent for them before (the portal sends the whole picture).
 // Kept in DATA_DIR/purchase-history-portal.json: { customers: { "<buyer_id>": { name, parts: { "<PARTNO>": {...} },
-// receivedAt } }, updatedAt }.
+// receivedAt } }, updatedAt }. Each part: { partNo, name, bills, qty, last, mrp, brand }.
 const fs = require('fs');
 const path = require('path');
 const config = require('../config');
@@ -64,9 +64,15 @@ function checkCustomer(c) {
     const bills = whole(p && (p.times_bought != null ? p.times_bought : p.bills));
     const qty = whole(p && (p.total_qty != null ? p.total_qty : p.qty));
     const last = p && (p.last_bought || p.last);
+    // THE MRP, AND THE BRAND FOR A BRAND DISCOUNT (founder, 14 Dec: "also i want mrp in body of api, and bot should
+    // calculate customer discount we give on that part"). MRP per piece in rupees, GST included, as on the portal.
+    const mrpRaw = p && (p.mrp != null ? p.mrp : p.MRP);
+    const mrp = mrpRaw === undefined || mrpRaw === null || mrpRaw === '' ? null : Number(mrpRaw);
+    const brand = String((p && p.brand) || '').trim().slice(0, 60) || null;
     if (!k) { skipped.push({ part_no: partNo || null, why: 'part_no missing' }); continue; }
     if (Number.isNaN(bills) || Number.isNaN(qty)) { skipped.push({ part_no: partNo, why: 'times_bought / total_qty must be whole numbers, 0 or more' }); continue; }
     if (last != null && last !== '' && !isDate(last)) { skipped.push({ part_no: partNo, why: 'last_bought must be a date, YYYY-MM-DD' }); continue; }
+    if (mrp !== null && !(Number.isFinite(mrp) && mrp > 0 && mrp < 10000000)) { skipped.push({ part_no: partNo, why: 'mrp must be a number of rupees above 0' }); continue; }
     const cur = parts[k];
     // The same part twice in one list: added together.
     parts[k] = {
@@ -75,6 +81,8 @@ function checkCustomer(c) {
       bills: ((cur && cur.bills) || 0) + (bills == null ? 1 : bills),
       qty: ((cur && cur.qty) || 0) + (qty == null ? 0 : qty),
       last: [cur && cur.last, last ? String(last).slice(0, 10) : null].filter(Boolean).sort().pop() || null,
+      mrp: mrp !== null ? Math.round(mrp * 100) / 100 : (cur && cur.mrp) || null,
+      brand: brand || (cur && cur.brand) || null,
     };
   }
   return { buyerId, name: String(c.customer_name || c.name || '').trim().slice(0, 200) || null, parts, skipped };

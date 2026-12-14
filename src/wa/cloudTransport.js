@@ -131,6 +131,7 @@ class CloudTransport {
     this.handlers = [];
     this.roles = [botKey];
     this.qrDataUrl = null; 
+    require('../core/resendFailed').attach(this);
   }
 
   async start() {
@@ -178,6 +179,12 @@ class CloudTransport {
     if (!res.ok) {
       const err = (data.error && (data.error.message + (data.error.error_data ? ' | ' + JSON.stringify(data.error.error_data) : ''))) || 'HTTP ' + res.status;
       throw new Error('CloudAPI: ' + err);
+    }
+    // An approver's message, kept to go again if WhatsApp fails it later (core/resendFailed, 14 Dec).
+    try {
+      require('../core/resendFailed').remember(data && data.messages && data.messages[0] && data.messages[0].id, path, body);
+    } catch (_) {
+      /* keeping it is a help only */
     }
     return data;
   }

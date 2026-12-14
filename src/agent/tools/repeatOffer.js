@@ -35,9 +35,19 @@ const repeatOffer = tool(
     repeat.closeOffer(ctx.chatId, 'accepted');
     const items = o.parts.map((p) => ({ partNumber: p.partNo, qty: p.qty }));
     const { addToOrder, confirmOrder } = require('./orders');
+    // THEIR YES PUNCHES (founder, 14 Dec: "if send nudge customer reply bot should proceed and punch on their yes"): a
+    // cart that holds only the pitched parts goes straight to the punch (the punch check still reads their yes; credit
+    // and payment holds as for any order). A cart that already had other parts gets the Draft SO first, as before —
+    // a yes to two pitched parts never punches parts they did not answer for.
+    const before = require('../../core/orders').findDraft(ctx.chatId);
+    const onlyPitch = !(before && (before.lines || []).length);
     const added = JSON.parse(await addToOrder.invoke({ items, confirmed: true }, config));
     if (!added || !added.addedToCart) return JSON.stringify({ added: false, cart: added, note: 'The parts could not be put in the cart: say so in a line and ask them to send the part numbers again.' });
-    const draft = JSON.parse(await confirmOrder.invoke({}, config));
+    const draft = JSON.parse(await confirmOrder.invoke(onlyPitch ? { answer: 'yes' } : {}, onlyPitch ? { ...config, configurable: { ...cfg, pitchYes: true } } : config));
+    if (draft && draft.placed) {
+      require('../../store').log('repeat', `${ctx.chatId}: yes to the pitch — ${items.map((i) => i.partNumber + ' x' + i.qty).join(', ')} punched`);
+      return JSON.stringify({ added: true, placed: true, ...facts(o), order: draft, note: 'Their yes punched it: the order is placed. Say what "order" says (its formSays, in their language if they do not write Hinglish) — nothing more.' });
+    }
     const sent = Boolean(draft && draft.draftSent);
     require('../../store').log('repeat', `${ctx.chatId}: yes to the pitch — ${items.map((i) => i.partNumber + ' x' + i.qty).join(', ')} in the cart; ${sent ? 'Draft SO sent' : 'no Draft SO: ' + JSON.stringify(draft).slice(0, 200)}`);
     if (!sent) return JSON.stringify({ added: true, draftSent: false, ...facts(o), draft, note: 'The parts are in the cart, but NO Draft SO went: do exactly what "draft" says (its formSays / why / note), nothing else. Never show the parts again. It is NOT placed.' });
@@ -46,7 +56,7 @@ const repeatOffer = tool(
   {
     name: 'repeat_offer',
     description:
-      'We pitched one or two parts this customer usually buys from us ("aap ye part aksar lete hain — bhej dun?"). "accept": they said yes / haan / ok / bhej do — puts exactly those parts, at their usual quantity, in the cart and sends the Draft SO. "decline": no / nahi chahiye / abhi nahi. "show": the parts, for a question about them. Only when a USUAL-PARTS PITCH is open (it says so in your instructions). Never accept without their clear yes.',
+      'We pitched one or two parts this customer usually buys from us ("aap ye part aksar lete hain — bhej dun?"). "accept": they said yes / haan / ok / bhej do — puts exactly those parts, at their usual quantity, in the cart and punches them (a cart that already had other parts gets the Draft SO first). "decline": no / nahi chahiye / abhi nahi. "show": the parts, for a question about them. Only when a USUAL-PARTS PITCH is open (it says so in your instructions). Never accept without their clear yes.',
     schema: z.object({ action: z.enum(['show', 'accept', 'decline']) }),
   },
 );

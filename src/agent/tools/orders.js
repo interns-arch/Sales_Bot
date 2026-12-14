@@ -743,7 +743,10 @@ const confirmOrder = tool(
     // Nothing owed and nothing held: the draft SO of this cart first, and the
     // punch only on their "haan" to that same cart.
     // Kalra Motors' group (core/cartDraft.directPunch): no draft — their message goes straight to the punch check.
-    if (selfOrder && !cartDraft.agreed(order) && !cartDraft.directPunch(ctxNow.chatId) && (answer !== 'yes' || !cartDraft.seen(ctxNow.chatId, order))) {
+    // THEIR YES TO A "YOU USUALLY BUY THIS" PITCH (founder, 14 Dec: "if send nudge customer reply bot should proceed and
+    // punch on their yes"; agent/tools/repeatOffer, a cart of only the pitched parts): the same — no draft first.
+    const pitchYes = Boolean(((config && config.configurable) || {}).pitchYes);
+    if (selfOrder && !cartDraft.agreed(order) && !cartDraft.directPunch(ctxNow.chatId) && !pitchYes && (answer !== 'yes' || !cartDraft.seen(ctxNow.chatId, order))) {
       const d = await cartDraft.send(bot, ctxNow.chatId, order, { customer: ctxNow.customer });
       if (d.empty && (await cartDraft.offerAdvance(bot, ctxNow.chatId, order)))
         return JSON.stringify({ placed: false, draftSent: false, advanceAsked: true, formSays: cartDraft.TEXT.advanceAsked, note: 'No part of the cart is in stock, so no SO. The "advance order?" question goes as its own message right after your reply. Say formSays (in their language if they do not write Hinglish); add nothing about the parts.' });
@@ -757,7 +760,7 @@ const confirmOrder = tool(
     }
 
     // THE DRAFT WENT AFTER THEIR MESSAGE (founder, 16 Nov; core/cartDraft.answeredAfter): that message is not its yes.
-    if (selfOrder && !cartDraft.agreed(order) && !cartDraft.answeredAfter(ctxNow.chatId, ((config && config.configurable) || {}).message)) {
+    if (selfOrder && !cartDraft.agreed(order) && !pitchYes && !cartDraft.answeredAfter(ctxNow.chatId, ((config && config.configurable) || {}).message)) {
       store.log('tools', `${ctxNow.chatId}: confirm_order ${order.id} — their message came before the draft SO; not taken as its yes, nothing punched`);
       return JSON.stringify({ placed: false, draftSent: true, formSays: cartDraft.TEXT.draftAbove, note: 'NOTHING is punched. The draft SO went out just now, after their last message, so that message is NOT their answer to the draft. Say formSays (in their language if they do not write Hinglish) and wait for their reply; do not call confirm_order again this turn.' });
     }

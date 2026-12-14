@@ -1,0 +1,154 @@
+#!/usr/bin/env node
+'use strict';
+// THE PORTAL'S PURCHASE HISTORY AND THE PITCH THAT PUNCHES (founder, 14 Dec: "create a post api for dealer portal where
+// they give information what usually customer bought from us and using that data bot nudge to customer like i give you
+// data of customer stop that from now" + "if send nudge customer reply bot should proceed and punch on their yes").
+// Offline: the AI model, the portal and the punch are stubbed.   node scripts/test-portal-purchases.js
+const os = require('os');
+const path = require('path');
+const fs = require('fs');
+const http = require('http');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'portalbuys-'));
+Object.assign(process.env, { DATA_DIR: tmp, SHARED_DIR: tmp, WA_CLOUD_TOKEN: '', DEALER_PORTAL_BASE_URL: '', GEMINI_API_KEY: '', DATABASE_URL: '', WHAPI_TOKEN: '', ODOO_URL: '', PORTAL_STATUS_API_KEY: 'test-key-123' });
+delete process.env.REPEAT_SOURCE;
+let fails = 0;
+const check = (name, ok, got) => { console.log((ok ? '  PASS ' : '  FAIL ') + name + (ok ? '' : '  ' + JSON.stringify(got === undefined ? '' : got).slice(0, 300))); if (!ok) fails++; };
+
+(async () => {
+  const config = require('../src/config');
+  config.portalStatus = { ...(config.portalStatus || {}), apiKey: 'test-key-123' };
+  const store = require('../src/store');
+  const pp = require('../src/core/portalPurchases');
+  const repeat = require('../src/core/repeatSuggest');
+
+  console.log('\n[the API]');
+  const express = require('express');
+  const app = express();
+  require('../src/console/server')._mountNotify(app, {});
+  const srv = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
+  const port = srv.address().port;
+  const post = (body, key = 'test-key-123') => new Promise((resolve) => {
+    const data = typeof body === 'string' ? body : JSON.stringify(body);
+    const req = http.request({ host: '127.0.0.1', port, path: '/api/portal/purchase-history', method: 'POST', headers: { 'content-type': 'application/json', ...(key ? { 'x-api-key': key } : {}) } }, (res) => {
+      let t = ''; res.on('data', (c) => (t += c)); res.on('end', () => { let j; try { j = JSON.parse(t); } catch (_) { j = t; } resolve({ status: res.statusCode, body: j }); });
+    });
+    req.end(data);
+  });
+  const good = { customers: [{ buyer_id: 7741, customer_name: 'Vinod Automobile Reg', parts: [
+    { part_no: '42420M69R00', part_name: 'Link Rod', times_bought: 12, total_qty: 30, last_bought: '2026-11-20' },
+    { part_no: '16510-M68K00', times_bought: 5, total_qty: 10, last_bought: '2026-10-01' },
+  ] }] };
+  let r = await post(good, null);
+  check('no key → 401', r.status === 401, r);
+  r = await post(good, 'wrong');
+  check('wrong key → 401', r.status === 401, r);
+  r = await post(good);
+  check('good call → 200, kept, 2 parts', r.status === 200 && r.body.ok && r.body.results[0].accepted && r.body.results[0].parts === 2, r);
+  check('...the answer says what is stored', r.body.stored && r.body.stored.customers === 1 && r.body.stored.parts === 2, r.body.stored);
+  r = await post({ customers: [] });
+  check('empty list → 400', r.status === 400, r);
+  r = await post({ customers: [{ parts: [] }] });
+  check('no buyer_id → 400 with the reason', r.status === 400 && /buyer_id/.test(r.body.error), r);
+  r = await post({ customers: [{ buyer_id: 1, parts: 'x' }] });
+  check('parts not a list → 400', r.status === 400, r);
+  r = await post('{not json');
+  check('broken JSON → 400 with a plain reason, nothing kept', r.status === 400 && r.body.error === 'the body is not valid JSON' && pp.stats().customers === 1, r);
+  r = await post({ customers: [{ buyer_id: 'abc', parts: [] }, { buyer_id: 9001, parts: [{ part_no: 'A1', times_bought: 2 }] }] });
+  check('one bad customer in many → the good one kept, the bad one said why', r.status === 200 && !r.body.results[0].accepted && r.body.results[1].accepted, r.body);
+  r = await post({ customers: [{ buyer_id: 9002, parts: [{ part_no: '', times_bought: 1 }, { part_no: 'B1', times_bought: -3 }, { part_no: 'B2', last_bought: '20/11/2026' }, { part_no: 'B3', times_bought: 2, total_qty: 4 }] }] });
+  check('bad part rows skipped with reasons, the good one kept', r.body.results[0].parts === 1 && r.body.results[0].skipped.length === 3, r.body);
+  r = await post({ customers: [{ buyer_id: 9003, parts: [{ part_no: 'C1', times_bought: 2, total_qty: 4, last_bought: '2026-01-01' }, { part_no: 'c-1', times_bought: 3, total_qty: 6, last_bought: '2026-05-01' }] }] });
+  const c1 = pp.partsFor(9003).parts[0];
+  check('the same part twice (any spelling) → added together, latest date', c1 && c1.bills === 5 && c1.qty === 10 && c1.last === '2026-05-01', c1);
+  await post({ customers: [{ buyer_id: 9003, parts: [{ part_no: 'D9', times_bought: 1 }] }] });
+  check('a new list for a customer replaces the old one', pp.partsFor(9003).parts.map((p) => p.partNo).join() === 'D9', pp.partsFor(9003));
+  await post({ customers: [{ buyer_id: 9003, parts: [] }] });
+  check('an empty list clears them', pp.partsFor(9003).found && !pp.partsFor(9003).parts.length);
+  r = await post({ customers: Array.from({ length: 501 }, (_, i) => ({ buyer_id: i + 1, parts: [] })) });
+  check('more than 500 customers in one call → 400', r.status === 400, r.body);
+  r = await post({ buyer_id: 9004, parts: [{ part_no: 'E1', times_bought: 1 }] });
+  check('a single customer without "customers" around it → kept', r.status === 200 && pp.partsFor(9004).found, r.body);
+  pp._reset();
+  check('kept on disk: read back after a restart', pp.partsFor(7741).parts.length === 2);
+  delete config.portalStatus.apiKey;
+  r = await post(good);
+  check('API key not set on the server → 503 (off)', r.status === 503, r);
+  config.portalStatus.apiKey = 'test-key-123';
+  srv.close();
+
+  console.log('\n[the pitch reads only the portal]');
+  fs.writeFileSync(path.join(tmp, 'purchase-history.json'), JSON.stringify({ customers: { x: { name: 'Vinod Automobile Reg', parts: { ZZ999: { bills: 99, qty: 99, last: '2026-01-01' } } } } }));
+  repeat._reset();
+  let pr = repeat.partsOf({ name: 'Vinod Automobile Reg', buyerId: 7741 });
+  check('source is the portal by default', repeat.source() === 'portal');
+  check('their parts come from the portal, most bought first', pr.parts.map((p) => p.partNo).join() === '42420M69R00,16510-M68K00' && pr.matched.portal, pr);
+  check('...your sales-report file is no longer read', !pr.parts.some((p) => p.partNo === 'ZZ999'));
+  pr = repeat.partsOf({ name: 'Somebody', buyerId: 123456 });
+  check('a customer the portal sent nothing for → no parts', !pr.parts.length && !pr.matched.portal);
+  const ns = await repeat.nextSet({ buyerId: 123456, name: 'Somebody', branchId: 1 });
+  check('...and the reason says the portal sent nothing', /portal has sent no purchase data/.test(ns.why), ns);
+  process.env.REPEAT_SOURCE = 'files';
+  repeat._reset();
+  pr = repeat.partsOf({ name: 'Vinod Automobile Reg', buyerId: 7741 });
+  check('REPEAT_SOURCE=files → the old files again (the way back)', pr.parts.some((p) => p.partNo === 'ZZ999'), pr);
+  delete process.env.REPEAT_SOURCE;
+
+  console.log('\n[their yes to the pitch punches]');
+  const ai = require('../src/core/ai');
+  const yesish = (u) => /haan|han\b|bhej do|ok|yes|kar do/i.test(u.split('\n').slice(-3).join(' ')) && !/nahi|rate/i.test(u.split('\n').slice(-3).join(' '));
+  ai._setModel(async (sys, user) => (yesish(String(user)) ? { intent: 'answer', value: 'yes', decision: 'yes', why: 'yes' } : { intent: 'answer', value: 'no', decision: 'no', why: 'no' }));
+  const orders = require('../src/core/orders');
+  const availability = require('../src/core/availability');
+  const punched = [];
+  orders.confirm = async (o) => { punched.push(o.lines.map((l) => l.partNo + 'x' + l.qty).join(',')); o.status = 'confirmed'; o.soNumber = 'SO-P' + punched.length; store.save(); return { soNumber: o.soNumber, placed: [{ soNumber: o.soNumber }], backordered: [], skipped: [], short: [], punchedLines: [] }; };
+  // add_to_order's portal lookup, stubbed: every part found, in stock.
+  const realResolve = availability.resolve;
+  availability.resolve = async (items) => items.map((it) => ({ source: 'portal', item: it.partNumber || it.item, partNo: it.partNumber || it.item, requested: it.partNumber, qty: it.qty, available: 10, rate: 400, mrp: 500, discountPercent: 15, name: 'Part' }));
+  const { repeatOffer } = require('../src/agent/tools/repeatOffer');
+  const CUST = { buyerId: 7741, name: 'Vinod Automobile Reg', phone: '919205806808', found: true, branchId: 1 };
+  const sent = [];
+  const bot = { key: 'customer', transport: { sendToChat: async (c, x) => (sent.push(String(x)), 'id'), sendDocument: async () => (sent.push('[doc]'), 'd') }, recordOutgoing() {} };
+  let n = 0;
+  const pitch = (chatId, parts) => {
+    const slot = require('../src/core/chatState').slot('repeatSuggest.offer', { maxAgeMs: 3 * 864e5 });
+    slot.set(chatId, { buyerId: 7741, customer: CUST.name, at: Date.now(), parts: parts.map((p) => ({ partNo: p[0], name: 'Part', qty: p[1], stock: 10 })) });
+  };
+  const say = async (chatId, body, extra = {}) => {
+    punched.length = 0; sent.length = 0;
+    const m = { id: 'p' + ++n, chatId, from: '919205806808', body, receivedAt: Date.now(), ...extra };
+    const out = await repeatOffer.invoke({ action: 'accept' }, { configurable: { chatId, thread_id: chatId, phone: m.from, customer: CUST, bot, message: m } });
+    try { return JSON.parse(out); } catch (_) { return { raw: out }; }
+  };
+  const DM = '919205806808@cloud';
+  pitch(DM, [['PA0001', 2], ['PA0002', 1]]);
+  let res = await say(DM, 'haan bhej do');
+  check('own chat: "haan bhej do" to the pitch → punched at once, no Draft SO', res.placed === true && punched.length === 1 && punched[0] === 'PA0001x2,PA0002x1' && !sent.some((x) => /Draft SO/.test(x)), { res, punched, sent });
+  const GROUP = 'wag-120363412070802334@whapi';
+  require('../src/core/groupCustomer').set(GROUP, CUST, 'test');
+  pitch(GROUP, [['PA0003', 3]]);
+  res = await say(GROUP, 'Han ji', { whapiGroup: '120363412070802334' });
+  check('customer group: "Han ji" → punched at once', res.placed === true && punched.length === 1, { res, punched });
+  pitch(DM, [['PA0004', 1]]);
+  res = await say(DM, '', { hasMedia: true, mediaType: 'ptt', mediaBase64: 'AAAA', _transcript: 'haan bhai bhej do' });
+  check('voice note "haan bhai bhej do" → punched', res.placed === true && punched.length === 1, { res, punched });
+  pitch(DM, [['PA0005', 1]]);
+  res = await say(DM, 'nahi abhi nahi');
+  check('"nahi abhi nahi" → nothing added, nothing punched', !res.placed && punched.length === 0, res);
+  pitch(DM, [['PA0006', 1]]);
+  res = await say(DM, 'haan', { _resumed: true });
+  check('a message that waited for our person → nothing punched', !res.placed && punched.length === 0 && res.waitedMessage, res);
+  // A cart that already had other parts: the Draft SO first — their yes was only to the two pitched parts.
+  const other = orders.getOrCreateDraft(DM, CUST);
+  other.portalCustomer = CUST;
+  other.lines = [{ source: 'portal', item: 'OTHER1', partNo: 'OTHER1', qty: 4, available: 4, rate: 100, mrp: 120 }];
+  other.quotedAt = new Date().toISOString();
+  store.save();
+  pitch(DM, [['PA0007', 1]]);
+  res = await say(DM, 'haan');
+  check('cart already had another part → Draft SO first, nothing punched', !res.placed && punched.length === 0 && (res.draftSent || /draft/i.test(JSON.stringify(res))), { res, punched });
+  availability.resolve = realResolve;
+
+  console.log(fails ? `\n${fails} FAILED` : '\nall passed');
+  fs.rmSync(tmp, { recursive: true, force: true });
+  process.exit(fails ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });

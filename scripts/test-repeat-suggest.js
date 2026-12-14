@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 'use strict';
+process.env.REPEAT_SOURCE = 'files'; // the sales-report file + Odoo, as before 14 Dec (scripts/test-portal-purchases tests the portal source)
 // "AAP YE PART AKSAR LETE HAIN — BHEJ DUN?" (founder, 7 Dec). Portal, Odoo, the model and WhatsApp are stubbed;
 // nothing is sent.   node scripts/test-repeat-suggest.js
 const path = require('path');

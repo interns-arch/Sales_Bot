@@ -745,6 +745,36 @@ function mountNotify(app, bots) {
     })();
   });
 
+  // WHAT A CUSTOMER USUALLY BUYS, FROM THE DEALER PORTAL (founder, 14 Dec: "create a post api for dealer portal where
+  // they give information what usually customer bought from us and using that data bot nudge to customer"). The same
+  // key as the order status. Each customer's list replaces the last one sent for them; the repeat pitch
+  // (core/repeatSuggest) reads only this. docs/portal-purchase-history-api.md.
+  //   POST /api/portal/purchase-history  { "customers": [ { "buyer_id": 7741, "parts": [ { "part_no": "…", "times_bought": 12,
+  //        "total_qty": 30, "last_bought": "2026-12-01" } ] } ] }
+  //   -> 200 { ok: true, results: [{ buyer_id, accepted, parts, skipped?, why? }], stored } | 400 / 401 / 429 / 503 { ok: false, error }
+  const readJson = express.json({ limit: '5mb' });
+  app.post('/api/portal/purchase-history', (req, res, next) => readJson(req, res, (e) => (e ? res.status(e.status === 413 ? 413 : 400).json({ ok: false, error: e.status === 413 ? 'too large — at most 5 MB in one call; send the customers in parts' : 'the body is not valid JSON' }) : next())), (req, res) => {
+    const key = (config.portalStatus || {}).apiKey;
+    if (!key) return res.status(503).json({ ok: false, error: 'the portal API is not switched on here' });
+    if (tooMany(req)) return res.status(429).json({ ok: false, error: 'too many wrong keys — wait 15 minutes' });
+    if (!sameSecret(req.get('x-api-key') || '', key)) {
+      missed(req);
+      return res.status(401).json({ ok: false, error: 'wrong or missing x-api-key' });
+    }
+    const pp = require('../core/portalPurchases');
+    let r;
+    try {
+      r = pp.receive(req.body);
+    } catch (e) {
+      store.log('purchase-history-api', `not kept — ${String((e && e.message) || e).slice(0, 150)}`);
+      return res.status(500).json({ ok: false, error: 'could not be kept just now — send it again' });
+    }
+    if (r.error) return res.status(400).json({ ok: false, error: r.error });
+    const ok = r.results.filter((x) => x.accepted);
+    store.log('purchase-history-api', `${r.results.length} customer(s), ${ok.length} kept (${ok.reduce((n, x) => n + x.parts, 0)} part rows) — ${caller(req)}`);
+    res.json({ ok: true, results: r.results, stored: pp.stats() });
+  });
+
   // LOSS BILLING AND DISCOUNT REQUESTS RAISED ON THE DEALER PORTAL (founder, 30 Nov: "i want diffrent api for loss
   // billing and discount approval" -> "build it"). The same key as the order status. The bot answers at once; a minute
   // later Prateek Sir gets the request (LOSS-n / DISC-n) and his OK or NO is pressed on the portal with the Super Admin

@@ -25,7 +25,7 @@ const check = (name, ok, got) => { console.log((ok ? '  PASS ' : '  FAIL ') + na
   check('another group: draft first, as before', !cartDraft.seen(OTHER, order));
   check('Kalra: their message answers it', cartDraft.answeredAfter(KALRA, { receivedAt: 1 }));
   const src = fs.readFileSync(path.join(__dirname, '../src/agent/tools/orders.js'), 'utf8');
-  check('confirm_order skips the draft in a direct-punch group', /!cartDraft\.directPunch\(ctxNow\.chatId\) && \(answer !== 'yes'/.test(src));
+  check('confirm_order skips the draft in a direct-punch group', /!cartDraft\.directPunch\(ctxNow\.chatId\) && !pitchYes && \(answer !== 'yes'/.test(src));
   check('...and still runs the punch check', /punchCheck'\)\.check/.test(src));
 
   // The swipe hold: Kalra's short "Ok" onto our person's message, with a cart open, goes to the bot.

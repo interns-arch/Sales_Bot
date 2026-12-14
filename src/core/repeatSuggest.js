@@ -17,6 +17,12 @@
 //   REPEAT_SUGGEST_FRESH_DAYS  a part bought within this many days is not pitched (14)
 //   REPEAT_SUGGEST_HOURS  IST hours it may send, "11-18"
 //   REPEAT_SUGGEST_SKIP   portal account ids never sent to, comma separated
+//   REPEAT_SOURCE         portal (default since 14 Dec) | files (the sales-report file + Odoo bills, as before)
+//
+// FROM THE PORTAL ONLY (founder, 14 Dec: "create a post api for dealer portal where they give information what usually
+// customer bought from us and using that data bot nudge to customer like i give you data of customer stop that from
+// now"): what a customer usually buys comes from POST /api/portal/purchase-history (core/portalPurchases), by their
+// portal buyer id. The files below are not read, and the nightly Odoo read stops, unless REPEAT_SOURCE=files.
 const fs = require('fs');
 const path = require('path');
 const config = require('../config');
@@ -93,8 +99,16 @@ function history() {
   return cache;
 }
 
-// One customer's parts, both sources together. -> [{ partNo, name, bills, qty, last }] best first.
-function partsOf({ name, odooPartnerId }) {
+const source = () => (String(process.env.REPEAT_SOURCE || 'portal').trim().toLowerCase() === 'files' ? 'files' : 'portal');
+// "Top" = bought on the most bills, then the most pieces, then the latest.
+const best = (a, b) => b.bills - a.bills || b.qty - a.qty || (b.last > a.last ? 1 : b.last < a.last ? -1 : 0);
+
+// One customer's parts. -> { matched, parts: [{ partNo, name, bills, qty, last }] } best first.
+function partsOf({ name, odooPartnerId, buyerId }) {
+  if (source() === 'portal') {
+    const r = require('./portalPurchases').partsFor(buyerId);
+    return { matched: { portal: r.found }, parts: r.parts.map((p) => ({ ...p, last: p.last || '' })).sort(best) };
+  }
   const h = history();
   const out = new Map();
   const add = (partNo, p) => {
@@ -113,7 +127,7 @@ function partsOf({ name, odooPartnerId }) {
   const fromOdoo = odooPartnerId && h.odoo && h.odoo.partners ? h.odoo.partners[String(odooPartnerId)] : null;
   if (fromOdoo) for (const [no, p] of Object.entries(fromOdoo.parts || {})) add(no, p);
   // "Top" = bought on the most bills, then the most pieces, then the latest.
-  return { matched: { csv: Boolean(fromCsv), odoo: Boolean(fromOdoo) }, parts: [...out.values()].sort((a, b) => b.bills - a.bills || b.qty - a.qty || (b.last > a.last ? 1 : b.last < a.last ? -1 : 0)) };
+  return { matched: { csv: Boolean(fromCsv), odoo: Boolean(fromOdoo) }, parts: [...out.values()].sort(best) };
 }
 
 // ---------------------------------------------------------------- stock
@@ -152,8 +166,8 @@ function ownKnowledge(buyerId, chatId, now) {
 
 // -> { lines:[{ partNo, name, qty, usual }], looked, why } — the next parts not pitched yet that are in stock now.
 async function nextSet(customer, { odooPartnerId = null, now = Date.now(), chatId = null } = {}) {
-  const { parts, matched } = partsOf({ name: customer.name, odooPartnerId });
-  if (!parts.length) return { lines: [], looked: 0, why: matched.csv || matched.odoo ? 'no parts in their history' : 'name not found in the sales history', matched };
+  const { parts, matched } = partsOf({ name: customer.name, odooPartnerId, buyerId: customer.buyerId });
+  if (!parts.length) return { lines: [], looked: 0, why: matched.portal || matched.csv || matched.odoo ? 'no parts in their history' : source() === 'portal' ? 'the portal has sent no purchase data for them' : 'name not found in the sales history', matched };
   const st = slot.get(String(customer.buyerId)) || { shown: [], sets: 0 };
   // NOT BOUGHT IN THE LAST TWO WEEKS (founder, 7 Dec: "pitch a part which customer at least not buy in last two week"),
   // by the bills or by an order the bot placed; never a part already in their cart; a part they said no to rests 30 days.
@@ -285,7 +299,7 @@ async function tick(bot, now = Date.now(), { perTick = 12 } = {}) {
   const [from, to] = hours();
   const h = istHour(now);
   if (h < from || h >= to) return 0;
-  if (!history().csv && !history().odoo) return 0;
+  if (source() === 'portal' ? !require('./portalPurchases').stats().customers : !history().csv && !history().odoo) return 0;
   running = true;
   let done = 0;
   try {
@@ -299,7 +313,7 @@ async function tick(bot, now = Date.now(), { perTick = 12 } = {}) {
       if (now - last < everyMs()) continue;
       if (!t.group && t.lastInAt && now - t.lastInAt > 23 * 60 * MIN) continue;
       if (busy(t.chatId, now)) continue;
-      const acc = await require('../integrations/dealerPortal').account(id).catch(() => null);
+      const acc = source() === 'files' ? await require('../integrations/dealerPortal').account(id).catch(() => null) : null;
       const set = await nextSet({ ...t.customer, name: (acc && (acc.name || acc.customer_name)) || t.customer.name }, { odooPartnerId: acc && acc.odoo_partner_id, now, chatId: t.chatId });
       done++;
       const text = set.lines.length >= Math.min(MIN_SET(), MAX()) ? messageFor(t.customer, set.lines) : null;
@@ -376,7 +390,7 @@ function start(bot) {
     const now = Date.now();
     if (mode() === 'off') return;
     const day = new Date(now + 5.5 * 60 * MIN).toISOString().slice(0, 10);
-    if (istHour(now) === 2 && lastSyncDay !== day) {
+    if (source() === 'files' && istHour(now) === 2 && lastSyncDay !== day) {
       lastSyncDay = day;
       syncOdoo(now).catch((e) => store.log('repeat', 'Odoo read failed: ' + String((e && e.message) || e).slice(0, 100)));
     }
@@ -390,4 +404,4 @@ function previews(limit = 300) {
   return [...preview.entries()].map(([chatId, p]) => ({ chatId, ...p })).sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, limit);
 }
 
-module.exports = { offerFor, closeOffer, offers, mode, normName, partsOf, nextSet, messageFor, targets, tick, syncOdoo, start, previews, stockAt, shortName, _slot: slot, _reset: () => (cache = { csv: null, csvAt: 0, odoo: null, odooAt: 0 }) };
+module.exports = { source, offerFor, closeOffer, offers, mode, normName, partsOf, nextSet, messageFor, targets, tick, syncOdoo, start, previews, stockAt, shortName, _slot: slot, _reset: () => (cache = { csv: null, csvAt: 0, odoo: null, odooAt: 0 }) };

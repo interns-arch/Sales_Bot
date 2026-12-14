@@ -80,9 +80,22 @@ const DIRECT_PUNCH = String(process.env.DIRECT_PUNCH_GROUPS != null ? process.en
   .split(/[,\s]+/)
   .map((g) => g.replace(/\D/g, ''))
   .filter(Boolean);
+// EVERY CUSTOMER'S GROUP TOO (founder, 14 Dec: "on group if customer say haan, bill kardo, kardo, on part bot directly
+// punch the available item part"; live, Anil Trading Impex 13 Dec and Vinod Automobile Reg 11 Dec: "haan" / "Kar
+// dijiye" brought a draft SO and a second "Sahi hai?"). A group linked to a customer (core/groupCustomer, never one of
+// ours) is a direct-punch group: their go-ahead punches the in-stock lines at once; the punch check still reads that it is
+// one. DIRECT_PUNCH_CUSTOMER_GROUPS=off goes back to the draft SO first (Kalra's list above stays either way).
+const allCustomerGroups = () => String(process.env.DIRECT_PUNCH_CUSTOMER_GROUPS || 'on').toLowerCase() !== 'off';
 function directPunch(chatId) {
   const d = String(chatId || '').replace(/\D/g, '');
-  return Boolean(d) && DIRECT_PUNCH.includes(d);
+  if (!d) return false;
+  if (DIRECT_PUNCH.includes(d)) return true;
+  if (!allCustomerGroups() || !/^wag-|@g\.us$/.test(String(chatId))) return false;
+  try {
+    return Boolean(require('./groupCustomer').get(chatId));
+  } catch (_) {
+    return false;
+  }
 }
 
 // Was this exact cart shown as a draft in this chat?

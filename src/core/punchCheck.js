@@ -16,7 +16,7 @@ const store = require('../store');
 const SYSTEM = `You guard the moment a sales order is punched (placed and confirmed) on the company's dealer portal. A draft sales order was sent to the person below on WhatsApp with the question "Sahi hai? (haan / nahi)" — is it correct, shall we punch it. Read what they sent back and decide what it MEANS, as a careful human sales coordinator would. They write in Hindi, Hinglish or English, often short, with typos and slang.
 
 Decide one of:
-- "yes": a clear go-ahead to punch exactly this order now (e.g. "haan", "ha ji", "yes", "ok", "theek hai", "kar do", "punch karo", "done", "sahi hai", a positive emoji reaction to the draft question).
+- "yes": a clear go-ahead to punch exactly this order now (e.g. "haan", "ha ji", "yes", "ok", "theek hai", "kar do", "kardo", "kar dijiye", "bill kar do", "bill kar dijiye", "bill bana do", "punch karo", "done", "sahi hai", a positive emoji reaction to the draft question).
 - "no": they say it is not right / do not punch, without naming a change.
 - "cancel": they want to drop this order entirely.
 - "change": they want something in it different first — a part, a quantity, a price, a discount.

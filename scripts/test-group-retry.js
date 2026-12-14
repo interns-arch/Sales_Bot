@@ -1,121 +1,60 @@
 'use strict';
-// core/groupRetry (14 Dec): group posts the group number refused (Whapi 401, logged out 10:00–11:45) are kept and
-// sent once it works again — bills, dispatched / delivered messages, SO PDFs, Sales Invoice copies.
-// node scripts/test-group-retry.js
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grpretry-'));
-process.env.DATA_DIR = dir;
-process.env.SHARED_DIR = dir;
-process.env.DEALER_PORTAL_URL = '';
-process.env.WA_TOKEN = '';
-process.env.SALES_INVOICE_GROUP = '120363430505171361';
-
-let pass = 0;
-let fail = 0;
-const check = (name, ok, extra) => {
-  if (ok) pass++;
-  else fail++;
-  console.log(`${ok ? '✅' : '❌'} ${name}${!ok && extra !== undefined ? ' — ' + JSON.stringify(extra) : ''}`);
-};
-
-const portal = require('../src/integrations/dealerPortal');
-portal.invoicePdf = async () => Buffer.from('%PDF bill');
-portal.podFor = async () => ({ found: true, mime: 'application/pdf', buffer: Buffer.from('%PDF pod'), invoiceNo: 'CT-DL-26-27/5202', customer: 'Deep Motors' });
-portal.account = async () => ({ name: 'Motorrific Private Limited' });
-portal.homeBranchOf = async () => null;
-require('../src/core/customerAgent').agentFor = async () => null;
-const gc = require('../src/core/groupCustomer');
-gc.groupFor = (id) => (Number(id) === 404 ? 'wag-120363421293979801@whapi' : null);
-
-let down = true;
-const calls = [];
-const transport = {
-  sendToChat: async (to, text) => (calls.push({ to, text }), down ? null : 'id' + calls.length),
-  sendDocument: async (to, buf, name, mime, caption) => (calls.push({ to, name, caption }), down ? null : 'id' + calls.length),
-};
-const bot = { transport, recordOutgoing: () => {} };
-
-const retry = require('../src/core/groupRetry');
-const ou = require('../src/core/orderUpdates');
-const ig = require('../src/core/invoiceGroup');
-
+// A customer group Whapi would not make is tried again by itself (founder, 20 Nov; live, RAJ MOTORS(ROYAL
+// AUTOMOBILES): "need channel authorization for create group" once, and no second try).
+const path = require('path'), os = require('os'), fs = require('fs');
+const D = path.join(os.tmpdir(), 'ct-gretry-' + process.pid);
+fs.rmSync(D, { recursive: true, force: true });
+fs.mkdirSync(D, { recursive: true });
+fs.writeFileSync(path.join(D, 'state.json'), '{}');
+process.env.DATA_DIR = D;
+process.env.SHARED_DIR = D;
+for (const k of ['GEMINI_API_KEY', 'DATABASE_URL', 'DEALER_PORTAL_BASE_URL']) process.env[k] = '';
+process.env.WHAPI_TOKEN = 'test';
+const store = require('../src/store');
+const whapi = require('../src/integrations/whapi');
+require('../src/core/customerAgent').agentFor = async () => ({ name: 'Bhupendra', phone: '917303100510' });
+require('../src/core/groupCustomer').set = () => {};
+let made = 0;
+let refuse = true;
+whapi.createGroup = async () => { if (refuse) throw new Error('group not made (HTTP 401): need channel authorization for create group'); made++; return '120363000000009999'; };
+whapi.inviteLink = async () => 'https://chat.whatsapp.com/x';
+whapi.postToGroup = async () => 'p1';
+whapi.sendDirect = async () => 'd1';
+const sent = [];
+const bot = { transport: { sendText: async (p, t) => { sent.push(p); return 'w'; } } };
+require('../src/core/escalation').ensureWindow = async () => true;
+const cg = require('../src/core/customerGroup');
+let pass = 0, fail = 0;
+const check = (n, ok, extra) => { if (ok) { pass++; console.log('  ok   ' + n); } else { fail++; console.log('  FAIL ' + n, extra === undefined ? '' : JSON.stringify(extra).slice(0, 400)); } };
 (async () => {
-  // 1. A dispatched message refused -> kept.
-  ou._seen.set('5347', { stage: 'dispatched', sent: { bill: 1 } });
-  const tellD = ou._tellGroupDispatched;
-  await tellD(bot, 'wag-120363431775218092@whapi', '5347', { stage: 'dispatched', on: '14 Dec', invoiceNo: 'CT-DL-26-27/5198' }, { odoo: '239286' });
-  check('dispatched refused -> kept', retry.list().some((x) => x.key === 'dispatched:5347'), retry.list());
-
-  // 2. A delivered message refused -> kept.
-  ou._seen.set('5351', { stage: 'delivered', sent: { bill: 1 } });
-  await ou._tellGroupDelivered(bot, 'wag-120363413149871315@whapi', '5351', { invoice_no: 'CT-DL-26-27/5202', customer_name: 'Deep Motors' }, '239289');
-  check('delivered refused -> kept', retry.list().some((x) => x.key === 'delivered:5351'));
-
-  // 3. A bill refused 3 times -> kept (no 1:1).
-  ou._seen.set('5383', { stage: 'packed', sent: {} });
-  await ou._tellBill(bot, '', { so: '5383', invoiceNo: 'CT-DL-26-27/5219', odoo: '239317', buyerId: 404, _tries: 3 });
-  check('bill refused after its 3 tries -> kept', retry.list().some((x) => x.key === 'bill:5383'));
-  check('bill: nothing sent 1:1', !calls.some((c) => !String(c.to).includes('@whapi')), calls.map((c) => c.to));
-
-  // 4. A Sales Invoice copy refused -> kept.
-  await ig.onEvent(bot, { order_id: '5373', status: 'invoiced', invoice_no: 'CT-DL-26-27/5218', odoo_so_name: '239309', buyer_id: 1, customer_name: 'Anil rebello' }, { mine: true });
-  check('Sales Invoice copy refused -> kept', retry.list().some((x) => x.kind === 'invoice'));
-
-  // 5. Still down: a round tries one and stops.
-  const firstAt = retry.list().find((x) => x.key === 'dispatched:5347').at;
-  const before = calls.length;
-  let r = await retry.runOnce(bot);
-  check('still down: one try, round stops', r.failed === 1 && r.sent === 0 && calls.length - before <= 2, { r, n: calls.length - before });
-  check('still down: all 4 still kept', retry.list().length === 4, retry.list().map((x) => x.key));
-  const again = retry.list().find((x) => x.key === 'dispatched:5347');
-  check('refused again: kept with its first time', again && again.at === firstAt && again.tries === 1, again);
-
-  // 6. Back up: every one goes in one round, each marked sent.
-  down = false;
-  const mark = calls.length;
-  r = await retry.runOnce(bot);
-  check('back up: all 4 sent in one round', r.sent === 4 && retry.list().length === 0, { r, left: retry.list() });
-  const now = calls.slice(mark);
-  check('dispatched text posted to its group', now.some((c) => c.to === 'wag-120363431775218092@whapi' && /dispatch ho gaya/.test(c.text || '')), now);
-  check('delivered + signed bill posted', now.some((c) => c.to === 'wag-120363413149871315@whapi' && /deliver ho gaya/.test(c.text || '')) && now.some((c) => c.to === 'wag-120363413149871315@whapi' && /Signed bill/.test(c.caption || '')));
-  check('bill PDF posted to the customer group', now.some((c) => c.to === 'wag-120363421293979801@whapi' && /5383/.test(c.name || '')));
-  check('Sales Invoice copy posted', now.some((c) => /120363430505171361/.test(c.to) && /5373/.test(c.name || '')));
-  check('dispatched marked sent', ou._seen.get('5347').sent.dispatched > 0);
-  check('delivered marked sent', ou._seen.get('5351').sent.delivered > 0);
-  check('bill marked sent', ou._seen.get('5383').sent.bill > 0);
-
-  // 7. Nothing twice: a round now sends nothing.
-  const n2 = calls.length;
-  await retry.runOnce(bot);
-  check('next round sends nothing', calls.length === n2);
-
-  // 8. Sent some other way meanwhile -> dropped without a send.
-  retry.add('dispatched:5347', 'dispatched', { group: 'wag-x@whapi', so: '5347', s: { stage: 'dispatched' }, extra: {} }, 'again');
-  const n3 = calls.length;
-  r = await retry.runOnce(bot);
-  check('already sent -> dropped, nothing posted', calls.length === n3 && retry.list().length === 0 && r.sent === 1);
-
-  // 9. Older than 3 days -> dropped.
-  retry.add('dispatched:9999', 'dispatched', { group: 'wag-y@whapi', so: '9999', s: { stage: 'dispatched' }, extra: {} }, 'old');
-  const st = require('../src/store').load();
-  const slot = st.chatState && st.chatState['groupRetry.waiting'];
-  const rec = slot && (slot['dispatched:9999'] || {});
-  if (rec && rec.value) rec.value.at = Date.now() - 4 * 86400000;
-  else if (rec) rec.at = Date.now() - 4 * 86400000;
-  const n4 = calls.length;
-  r = await retry.runOnce(bot);
-  check('older than 3 days -> dropped, not sent', calls.length === n4 && retry.list().length === 0, { r, left: retry.list() });
-
-  // 10. Switch off.
-  process.env.GROUP_RETRY = 'off';
-  retry.add('dispatched:1', 'dispatched', {}, 'x');
-  check('GROUP_RETRY=off keeps nothing', retry.list().length === 0);
-
-  console.log(`\n${fail ? '❌' : '✅'} ${pass} passed, ${fail} failed`);
+  const r = await cg.create(bot, { accountId: 8794, firm: 'RAJ MOTORS(ROYAL AUTOMOBILES)', answers: { phone: '9911122323', createdByPhone: '917303100510' }, branchId: 23 });
+  const g = store.load().customerGroups[8794];
+  check('Whapi refuses: kept to try again, with what it needs', r.failed && g && g.retry && g.retry.firm === 'RAJ MOTORS(ROYAL AUTOMOBILES)' && g.retry.answers.phone === '9911122323' && g.tries === 1, g);
+  check('not tried again before 15 minutes', (await cg.retryFailed(bot, Date.now() + 60 * 1000)) === 0 && made === 0);
+  refuse = false;
+  const n = await cg.retryFailed(bot, Date.now() + 16 * 60 * 1000);
+  const g2 = store.load().customerGroups[8794];
+  check('after 15 minutes: made', n === 1 && made === 1 && g2.groupId === '120363000000009999' && !g2.retry, g2);
+  check('...and the invite went to the customer', sent.includes('919911122323'), sent);
+  check('a group already there is never made twice', (await cg.retryFailed(bot, Date.now() + 99 * 60 * 1000)) === 0 && made === 1);
+  // Given up after MAX_TRIES.
+  refuse = true;
+  let tried = 0;
+  const realCreate = whapi.createGroup;
+  whapi.createGroup = async (...a) => { tried++; return realCreate(...a); };
+  store.load().customerGroups[1] = { failed: 'x', failedAt: Date.now() + 1000, tries: cg.MAX_TRIES, retry: { firm: 'Old', answers: {} } };
+  check('after the last try: left alone while nothing has been made since', (await cg.retryFailed(bot, Date.now() + 999 * 60 * 1000)) === 0 && tried === 0, tried);
+  // GIVEN UP IN AN OUTAGE, WHAPI BACK (founder, 7 Dec; live, Ashoka Automotives Ct): a group made after its last failure -> one more round.
+  const madeAt = Date.parse(store.load().customerGroups[8794].at);
+  store.load().customerGroups[46] = { failed: 'group not made (HTTP 404): Channel not found', failedAt: madeAt - 3600000, tries: cg.MAX_TRIES, retry: { firm: 'Ashoka Automotives Ct', answers: { phone: '9811100046' } } };
+  check('given up before a later group was made: tried once more; refused again -> kept, its failure time moves on', (await cg.retryFailed(bot, Date.now() + 2000)) === 0 && tried === 1 && store.load().customerGroups[46].failedAt > madeAt, { tried, g: store.load().customerGroups[46] });
+  check('...and not again until another group is made', (await cg.retryFailed(bot, Date.now() + 999 * 60 * 1000)) === 0 && tried === 1, tried);
+  refuse = false;
+  await new Promise((r) => setTimeout(r, 5));
+  await cg.create(bot, { accountId: 7777, firm: 'Another New', answers: { phone: '9811177777' } });
+  const n2 = await cg.retryFailed(bot, Date.now() + 3000);
+  check('another group made -> the one given up before it is made, invites sent', n2 === 1 && store.load().customerGroups[46].groupId && sent.includes('919811100046'), { n2, g46: store.load().customerGroups[46] });
+  fs.rmSync(D, { recursive: true, force: true });
+  console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
-})().catch((e) => {
-  console.log('threw', e);
-  process.exit(1);
-});
+})().catch((e) => { console.log('CRASH', e.stack); process.exit(1); });

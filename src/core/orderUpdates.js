@@ -90,7 +90,12 @@ async function tellBillNow(bot, phone, b) {
       store.log('order-updates', `SO ${b.so}: bill not posted in the group yet — tried again there in ${wait} min, nothing sent 1:1`);
     } else {
       billRetrying.delete(String(b.so));
-      store.log('order-updates', `SO ${b.so}: bill still not posted in the group after 3 tries — nothing sent 1:1`);
+      // Kept and sent once the group number works again (core/groupRetry, 14 Dec).
+      if (!b._retry) {
+        store.log('order-updates', `SO ${b.so}: bill still not posted in the group after 3 tries — nothing sent 1:1, kept to post when the group number works`);
+        const { _tries, _retry, ...keep } = b;
+        require('./groupRetry').add('bill:' + b.so, 'bill', { phone, b: keep }, `SO ${b.so}: bill ${b.invoiceNo || ''} to ${group}`);
+      }
     }
     return false;
   }
@@ -296,7 +301,8 @@ async function tellGroupDispatched(bot, group, so, s, extra = {}) {
   const text = `🚚 Aapka Order ${so}${extra.odoo ? ' · SO ' + extra.odoo : ''} ${lineFor('dispatched', s, extra)}.`;
   const id = await bot.transport.sendToChat(group, text).catch(() => null);
   if (!id) {
-    store.log('order-updates', `SO ${so}: dispatched NOT posted in the group ${group} — tried again next round`);
+    store.log('order-updates', `SO ${so}: dispatched NOT posted in the group ${group} — kept to post when the group number works`);
+    require('./groupRetry').add('dispatched:' + so, 'dispatched', { group, so, s, extra }, `SO ${so}: dispatched message to ${group}`);
     return false;
   }
   if (bot.recordOutgoing) bot.recordOutgoing(group, id, text);
@@ -337,7 +343,8 @@ async function tellGroupDeliveredNow(bot, group, so, d, odoo) {
   }
   const id = await bot.transport.sendToChat(group, deliveredText(so, d, odoo)).catch(() => null);
   if (!id) {
-    store.log('order-updates', `SO ${so}: delivered message NOT posted in the group ${group} — tried again next round`);
+    store.log('order-updates', `SO ${so}: delivered message NOT posted in the group ${group} — kept to post when the group number works`);
+    require('./groupRetry').add('delivered:' + so, 'delivered', { group, so, d, odoo }, `SO ${so}: delivered message + signed bill to ${group}`);
     return false;
   }
   if (bot.recordOutgoing) bot.recordOutgoing(group, id, deliveredText(so, d, odoo));
@@ -746,8 +753,34 @@ async function deliverHeld(bot, chatId, from) {
   return true;
 }
 
+// THE REFUSED GROUP POSTS, SENT AGAIN BY core/groupRetry (14 Dec). Each marks the order as the first send would have;
+// one already sent some other way since (a later stage, a person) is done.
+function markSent(so, part) {
+  const rec = seen.get(String(so));
+  if (rec) seen.set(String(so), { ...rec, sent: { ...(rec.sent || {}), [part]: Date.now(), ...(part === 'delivered' ? { dispatched: (rec.sent && rec.sent.dispatched) || Date.now() } : {}) } });
+}
+const sentAlready = (so, part) => Boolean(((seen.get(String(so)) || {}).sent || {})[part]);
+const groupRetry = require('./groupRetry');
+groupRetry.handle('bill', async (bot, { phone, b }) => sentAlready(b.so, 'bill') || tellBill(bot, phone, { ...b, _tries: 3, _retry: true }));
+groupRetry.handle('dispatched', async (bot, { group, so, s, extra }) => {
+  if (sentAlready(so, 'dispatched')) return true;
+  const ok = await tellGroupDispatched(bot, group, so, s, extra);
+  if (ok) markSent(so, 'dispatched');
+  return ok;
+});
+groupRetry.handle('delivered', async (bot, { group, so, d, odoo }) => {
+  if (sentAlready(so, 'delivered')) return true;
+  const ok = await tellGroupDelivered(bot, group, so, d, odoo);
+  if (ok) markSent(so, 'delivered');
+  return ok;
+});
+
 function start(bot) {
   if (timer || process.env.NODE_ENV === 'test') return;
+  // Refused group posts (core/groupRetry), whatever the 15-minute read below: their modules loaded so each kind is known.
+  require('./invoiceGroup');
+  require('./customerDocs');
+  groupRetry.start(bot);
   // THE 15-MINUTE READ CAN BE SWITCHED OFF (founder, 20 Nov: "the bot asks the portal every 15 minutes … stop this
   // now"): the Dealer Portal now tells the bot itself (POST /api/portal/order-status, onPortalEvent), so the bot does
   // not ask. ORDER_UPDATES_POLL=off in .env; anything else (or unset) keeps the read.
@@ -760,4 +793,4 @@ function start(bot) {
   setTimeout(() => runOnce(bot).catch(() => 0), 60 * 1000).unref?.();
 }
 
-module.exports = { onPortalEvent, checkPortalEvent, whoseOrder, _portalWatched: portalWatched, start, runOnce, agentSummaries, summaryFor, deliverHeld, _seen: seen, _lineFor: lineFor, _tellBill: tellBill, _deliveredText: deliveredText, _stageFromDispatch: stageFromDispatch, _whenIst: whenIst };
+module.exports = { onPortalEvent, checkPortalEvent, whoseOrder, _portalWatched: portalWatched, start, runOnce, agentSummaries, summaryFor, deliverHeld, _seen: seen, _lineFor: lineFor, _tellBill: tellBill, _tellGroupDispatched: tellGroupDispatched, _tellGroupDelivered: tellGroupDelivered, _deliveredText: deliveredText, _stageFromDispatch: stageFromDispatch, _whenIst: whenIst };

@@ -214,7 +214,10 @@ async function shareOnce(bot, doc) {
     else {
       // A customer with a group hears only there (founder, 23 Nov): not sent 1:1 instead; not marked, so the caller's
       // next try (the SO PDF looks again after 2 and 10 minutes) posts it in the group.
-      store.log('customer-docs', `${doc.key}: the group ${group} refused it — not sent 1:1, tried again later`);
+      store.log('customer-docs', `${doc.key}: the group ${group} refused it — not sent 1:1, kept to post when the group number works`);
+      // Sent again by core/groupRetry (14 Dec): the document is made again then, not kept.
+      const { content, ...keep } = doc;
+      require('./groupRetry').add('doc:' + doc.key, 'doc', { doc: keep }, `${doc.key}${doc.firm ? ' (' + doc.firm + ')' : ''} to ${group}`);
       return [];
     }
   }
@@ -244,5 +247,8 @@ async function deliverHeld(bot, chatId, from) {
   }
   return n;
 }
+
+// A document the group refused (core/groupRetry): posted once the number works again; one sent since is done.
+require('./groupRetry').handle('doc', async (bot, { doc }) => Boolean(sent.get(doc.key)) || (await share(bot, doc)).length > 0);
 
 module.exports = { share, exclusive, hasIt, deliverHeld, ourOwn, accountPhone, _sent: sent, _held: held, _nowhere: nowhere, _told: told };

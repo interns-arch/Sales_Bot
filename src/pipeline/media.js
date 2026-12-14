@@ -91,6 +91,9 @@ async function readForAgent(bot, m) {
     if (!m.mediaBase64) return { text: caption, attachment: { kind: 'voice', transcript: null } };
     // Already read when the credit note desk looked at it (customerBot.handleCreditNote).
     const transcript = m._transcript !== undefined ? m._transcript : await speech.transcribe(m.mediaBase64, m.mediaMime).catch(() => null);
+    // Kept on the message: the tools that read the message itself (core/punchCheck's "haan kar do") hear it too
+    // (founder, 14 Dec: "also voice note work" — a spoken go-ahead in a group was read as no words, never punched).
+    m._transcript = transcript || null;
     // Held, so that if the agent asks a person about it, the recording goes too.
     voiceNote.hold(m.chatId, { base64: m.mediaBase64, mime: m.mediaMime || 'audio/ogg', transcript: transcript || undefined });
     if (transcript) lang.note(m.chatId, transcript);

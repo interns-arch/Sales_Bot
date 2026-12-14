@@ -47,6 +47,8 @@ function replyText(message) {
   if (message.reaction && message.reaction.emoji) bits.push(`(Reacted ${message.reaction.emoji} to our message)`);
   const words = String(message.text || message.body || message.caption || '').trim();
   if (words) bits.push(words.slice(0, 1200));
+  // A VOICE NOTE: its words, as written down by machine (founder, 14 Dec: "also voice note work").
+  else if (message._transcript) bits.push(`(Voice note, written down by machine:) ${String(message._transcript).trim().slice(0, 1200)}`);
   return bits.join('\n');
 }
 

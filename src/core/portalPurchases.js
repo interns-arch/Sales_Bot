@@ -106,6 +106,15 @@ function receive(body, { now = Date.now() } = {}) {
   if (results.some((r) => r.accepted)) {
     data.updatedAt = at;
     save(data);
+    // Their pitch is not held back by a wait from a check that had nothing to send (core/repeatSuggest.dataArrived).
+    for (const r of results) {
+      if (!r.accepted || !r.parts) continue;
+      try {
+        require('./repeatSuggest').dataArrived(r.buyer_id);
+      } catch (_) {
+        /* the data is kept either way */
+      }
+    }
   }
   return { results };
 }

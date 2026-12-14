@@ -362,6 +362,19 @@ function busy(chatId, now) {
   return null;
 }
 
+// NEW PURCHASE DATA FROM THE PORTAL (core/portalPurchases.receive): a customer never pitched yet is looked at again in
+// the next round, not after the 3-day wait a check with nothing to send started (founder, 14 Dec: Customer Testing's
+// parts came at 12:43, the wait from a check the day before held them to 16 Dec). After a real pitch the 3 days stand.
+function dataArrived(buyerId) {
+  const k = String(Number(buyerId));
+  const st = slot.get(k);
+  if (!st || Number(st.sets) > 0 || st.sentAt) return false;
+  if (!st.lastAt && !st.previewAt) return false;
+  slot.set(k, { ...st, lastAt: 0, previewAt: 0 });
+  store.log('repeat', `account ${k}: new purchase data from the portal — looked at in the next round`);
+  return true;
+}
+
 // ---------------------------------------------------------------- the round
 let running = false;
 async function tick(bot, now = Date.now(), { perTick = 12 } = {}) {
@@ -379,6 +392,9 @@ async function tick(bot, now = Date.now(), { perTick = 12 } = {}) {
       if (done >= perTick) break;
       const id = Number(t.customer.buyerId);
       if (skip.has(id) || !t.customer.branchId) continue;
+      // NO PORTAL DATA FOR THEM: not looked at, no wait started, no turn of this round used — the pitch can go as soon
+      // as the portal sends their parts (founder, 14 Dec: "check why customer testing not get msg").
+      if (source() === 'portal' && !require('./portalPurchases').partsFor(id).found) continue;
       const st = slot.get(String(id)) || { shown: [], sets: 0 };
       const last = m === 'dry' ? st.previewAt || 0 : st.lastAt || 0;
       if (now - last < everyMs()) continue;
@@ -398,7 +414,7 @@ async function tick(bot, now = Date.now(), { perTick = 12 } = {}) {
       if (!sentId) continue;
       if (bot.recordOutgoing) bot.recordOutgoing(t.chatId, sentId, text);
       const shownNow = set.restarted ? set.lines.map((l) => l.partNo) : [...(st.shown || []), ...set.lines.map((l) => l.partNo)];
-      slot.set(String(id), { ...st, shown: shownNow.slice(-500), lastSet: set.lines.map((l) => l.partNo), lastAt: now, sets: (st.sets || 0) + 1 });
+      slot.set(String(id), { ...st, shown: shownNow.slice(-500), lastSet: set.lines.map((l) => l.partNo), lastAt: now, sentAt: now, sets: (st.sets || 0) + 1 });
       // Open for their answer: "haan" puts these in the cart (agent/tools/repeatOffer).
       offers.set(t.chatId, { buyerId: id, customer: t.customer.name, at: now, parts: set.lines.map((l) => ({ partNo: l.partNo, name: l.name, qty: l.usual, stock: l.qty, ...(l.priceKnown ? { mrp: l.mrp, discountPercent: l.pct, rate: l.rate } : {}) })) });
       require('./lastAsked').note(t.chatId, text);
@@ -475,4 +491,4 @@ function previews(limit = 300) {
   return [...preview.entries()].map(([chatId, p]) => ({ chatId, ...p })).sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, limit);
 }
 
-module.exports = { changeOffer, changedText, source, priced, priceLine, offerFor, closeOffer, offers, mode, normName, partsOf, nextSet, messageFor, targets, tick, syncOdoo, start, previews, stockAt, shortName, _slot: slot, _reset: () => (cache = { csv: null, csvAt: 0, odoo: null, odooAt: 0 }) };
+module.exports = { changeOffer, changedText, source, dataArrived, priced, priceLine, offerFor, closeOffer, offers, mode, normName, partsOf, nextSet, messageFor, targets, tick, syncOdoo, start, previews, stockAt, shortName, _slot: slot, _reset: () => (cache = { csv: null, csvAt: 0, odoo: null, odooAt: 0 }) };

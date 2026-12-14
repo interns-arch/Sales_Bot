@@ -146,6 +146,45 @@ const check = (name, ok, got) => { console.log((ok ? '  PASS ' : '  FAIL ') + na
   check('REPEAT_SOURCE=files → the old files again (the way back)', pr.parts.some((p) => p.partNo === 'ZZ999'), pr);
   delete process.env.REPEAT_SOURCE;
 
+  console.log('\n[new data clears the wait — Customer Testing, 14 Dec]');
+  {
+    const slot = require('../src/core/chatState').slot('repeatSuggest', { maxAgeMs: 120 * 864e5 });
+    const day = 864e5;
+    const t0 = Date.parse('2026-12-14T06:30:00Z'); // 12:00 IST
+    slot.set('8366', { shown: [], sets: 0, previewAt: t0 - day, lastAt: t0 - day }); // checked yesterday, nothing to send
+    slot.set('8367', { shown: ['P1'], sets: 1, lastAt: t0 - day, sentAt: t0 - day }); // really pitched yesterday
+    const pp2 = require('../src/core/portalPurchases');
+    pp2.receive({ customers: [
+      { buyer_id: 8366, parts: [{ part_no: '71791M85S005PK', brand: 'MARUTI', mrp: 705, times_bought: 8, total_qty: 16, last_bought: '2026-11-10' }] },
+      { buyer_id: 8367, parts: [{ part_no: 'P2', times_bought: 2 }] },
+    ] }, { now: t0 });
+    check('never pitched, checked yesterday with no data → the wait is cleared', slot.get('8366').lastAt === 0 && slot.get('8366').previewAt === 0, slot.get('8366'));
+    check('pitched yesterday → the 3 days stand', slot.get('8367').lastAt === t0 - day, slot.get('8367'));
+    // The next round: Customer Testing's group gets the pitch; a group with no portal data uses no turn.
+    const gc2 = require('../src/core/groupCustomer');
+    const TEST = 'wag-120363413512342173@whapi';
+    for (let i = 0; i < 14; i++) gc2.set('wag-1203630000000000' + String(i).padStart(2, '0') + '@whapi', { buyerId: 50000 + i, name: 'No Data ' + i, branchId: 23 }, 'test');
+    gc2.set(TEST, { buyerId: 8366, name: 'Customer Testing', branchId: 23 }, 'test');
+    const dp = require('../src/integrations/dealerPortal');
+    const realS = dp.searchByName, realD = dp.dealerIdForAccount, realA = dp.activeDiscounts;
+    dp.searchByName = async (q) => ({ top: [{ partNo: q, name: 'BUMPER | ERTIGA/SWIFT | FRONT LOWER', dealers: [{ dealerId: 23, qty: 17 }] }] });
+    dp.dealerIdForAccount = async () => ({ dealerId: 55 });
+    dp.activeDiscounts = async () => [{ rule_id: 1, dealer_id: 55, rule_type: 'BRAND', brand: 'MARUTI', discount_value: 15, approval_status: 'APPROVED' }];
+    process.env.REPEAT_SUGGEST = 'on';
+    const out = [];
+    const bot2 = { transport: { sendToChat: async (c, x) => (out.push({ c, x }), 'id' + out.length) }, recordOutgoing() {} };
+    const done = await repeat.tick(bot2, t0 + 60000, { perTick: 12 });
+    const toTest = out.find((o) => o.c === TEST);
+    check('next round: Customer Testing gets the pitch, 14 groups with no data before it used no turn', toTest && done === 1, { done, out: out.map((o) => o.c) });
+    check('...with the MRP and their 15% rate', toTest && /MRP ₹705 · Discount 15% → ₹599.25\/pc/.test(toTest.x), toTest && toTest.x);
+    check('...and after it the 3 days stand', slot.get('8366').sentAt === t0 + 60000 && slot.get('8366').sets === 1, slot.get('8366'));
+    pp2.receive({ customers: [{ buyer_id: 8366, parts: [{ part_no: 'X1', times_bought: 1 }] }] }, { now: t0 + 120000 });
+    check('new data after a real pitch does not clear the wait', slot.get('8366').lastAt === t0 + 60000, slot.get('8366'));
+    dp.searchByName = realS; dp.dealerIdForAccount = realD; dp.activeDiscounts = realA;
+    delete process.env.REPEAT_SUGGEST;
+    require('../src/core/chatState').slot('repeatSuggest.offer', { maxAgeMs: 3 * 864e5 }).delete(TEST);
+  }
+
   console.log('\n[their yes to the pitch punches]');
   const ai = require('../src/core/ai');
   const yesish = (u) => /haan|han\b|bhej do|ok|yes|kar do/i.test(u.split('\n').slice(-3).join(' ')) && !/nahi|rate/i.test(u.split('\n').slice(-3).join(' '));

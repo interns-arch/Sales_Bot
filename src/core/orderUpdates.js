@@ -406,6 +406,12 @@ async function processOne(bot, order, so, row, opts = {}) {
     if (inv && inv.invoice_no) s.invoiceNo = inv.invoice_no;
   }
   const was = seen.get(so);
+  // NEVER BACK TO PACKED (founder, 14 Dec: Happening order 3063, delivered 2 Nov, read as packed again on 29 Nov and listed
+  // in Shubham's 6 pm summary every day since). An order dispatched or delivered stays so; cancelled / returned still count.
+  const DONE = ['dispatched', 'delivered'];
+  if (was && ['pending', 'packed'].includes(s.stage) && (DONE.includes(was.stage) || (was.sent && (was.sent.dispatched || was.sent.delivered)))) {
+    s.stage = DONE.includes(was.stage) ? was.stage : was.sent.delivered ? 'delivered' : 'dispatched';
+  }
   const rec = { ...(was || {}), stage: s.stage, at: Date.now(), orderId: order.id, agent: order.punchedBy && isAgent(order.punchedBy) ? order.punchedBy : (was && was.agent) || null, customer: (order.portalCustomer && order.portalCustomer.name) || '', invoiceNo: s.invoiceNo || null, on: s.on || null, odoo: o.odoo_so_name || (was && was.odoo) || null, sent: (was && was.sent) || {} };
   if (!was) {
     // First sight: noted only — nothing already delivered is announced,
@@ -695,13 +701,15 @@ async function runOnce(bot) {
   return told;
 }
 
+const WAITING_DAYS = Number(process.env.ORDER_SUMMARY_PACKED_DAYS || 7);
 // 6 pm: each agent's orders — dispatched and delivered today, packed and waiting.
 function summaryFor(agentPhone) {
   const dayOf = (ms) => new Date(ms).toLocaleDateString('en-CA', { timeZone: config.tz || 'Asia/Kolkata' });
   const todayIs = dayOf(Date.now());
   const mine = [...seen.entries()].filter(([, r]) => r && ten(r.agent) === ten(agentPhone));
   const today = mine.filter(([, r]) => ['dispatched', 'delivered'].includes(r.stage) && r.changedAt && dayOf(r.changedAt) === todayIs);
-  const waiting = mine.filter(([, r]) => r.stage === 'packed');
+  // Packed and waiting: not one already dispatched / delivered, and not one packed over 7 days ago (14 Dec: 206 such).
+  const waiting = mine.filter(([, r]) => r.stage === 'packed' && !(r.sent && (r.sent.dispatched || r.sent.delivered)) && Date.now() - (r.changedAt || r.firstSeen || r.at || 0) <= WAITING_DAYS * DAY_MS);
   if (!today.length && !waiting.length) return null;
   const who = (require('./staffDirectory').whoIsSync(agentPhone) || {}).name || '';
   const lines = [

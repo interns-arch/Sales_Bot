@@ -15,24 +15,44 @@ const ABOUT = {
   flow: 'a pitch of parts this customer usually buys from us, in stock now: whether to send them',
   step: 'A yes or a no: send these parts (at the quantity they usually take). A no, or not needing them now, is a no. A different quantity ("5 pcs"), another part, a photo or a question is neither yes nor no: that is "new". value: "yes" or "no".',
 };
+// THEIR OWN QUANTITY, AND WHETHER THE SAME MESSAGE SAYS "SEND" (founder, 14 Dec: "if customer want to change quantity
+// then can bot do this"). "CT001 GREEN 20 bhej do" changes and goes; "CT001 GREEN 10" / "10 kar do" only changes.
+const ABOUT_CHANGE = {
+  flow: 'a pitch of parts this customer usually buys from us; they have just given their own quantity for some of them',
+  step: 'Does this same message ALSO tell us to go ahead and send / bill them now (bhej do, bhejo, de do, bill kar do, punch kar do, haan, ok, yes)? A quantity alone ("CT001 GREEN 10", "10 pcs", "5 kar do", "horn nahi chahiye") is NOT a go-ahead: that is "new". value: "yes" or "no".',
+};
 
 const repeatOffer = tool(
-  async ({ action }, config) => {
+  async ({ action, parts }, config) => {
     const cfg = (config && config.configurable) || {};
     if (cfg.message && cfg.message._resumed && action === 'accept') {
       return JSON.stringify({ added: false, waitedMessage: true, note: 'Nothing was added: this message waited for our person. Ask them once, plainly, whether to send these parts.' });
     }
     const ctx = contextFrom(config);
-    const o = repeat.offerFor(ctx.chatId);
+    let o = repeat.offerFor(ctx.chatId);
     if (!o) return JSON.stringify({ open: false, note: 'no "you usually buy this" pitch is open in this chat — nothing to accept or decline' });
-    if (action === 'show') return JSON.stringify({ open: true, ...facts(o), note: 'Answer their question from these facts. To order, they say yes; then repeat_offer "accept". A different quantity is a normal order: add_to_order with their quantity.' });
+    if (action === 'show') return JSON.stringify({ open: true, ...facts(o), note: 'Answer their question from these facts. To order, they say yes; then repeat_offer "accept". Their own quantity for a pitched part: repeat_offer "change".' });
     if (action === 'decline') {
       repeat.closeOffer(ctx.chatId, 'declined');
       return JSON.stringify({ declined: true, note: 'Nothing was ordered. Say that is fine in one short line.' });
     }
-    const question = `Sir, aap ${o.parts.map((p) => p.partNo).join(', ')} aksar humse lete hain — kya main aapke liye bhej dun? (haan / nahi)`;
-    const yes = await require('./advance').saidYes(cfg.message, null, ctx, question, ABOUT);
-    if (!yes) return JSON.stringify({ added: false, notAYes: true, note: 'Nothing was added: their message is not a yes to the pitch. Answer what they asked now (a quantity of their own is a normal order).' });
+    let goAhead = false;
+    if (action === 'change') {
+      if (!(parts || []).length) return JSON.stringify({ changed: false, note: 'Pass "parts": each pitched part number with the quantity they want (0 takes it out).' });
+      const r = repeat.changeOffer(ctx.chatId, parts);
+      if (r.empty) {
+        repeat.closeOffer(ctx.chatId, 'declined');
+        return JSON.stringify({ declined: true, note: 'They took every pitched part out: nothing was ordered. Say that is fine in one short line.' });
+      }
+      if (!r.changed.length) return JSON.stringify({ changed: false, unknown: r.unknown, ...facts(o), note: 'Those part numbers are not in the pitch. A part of their own is a normal order (check_stock_and_price); the pitch stays open.' });
+      o = r.offer;
+      const said = `Sir, ${o.parts.map((p) => `${p.partNo} × ${p.qty}`).join(', ')} — bhej dun? (haan / nahi)`;
+      goAhead = !(cfg.message && cfg.message._resumed) && (await require('./advance').saidYes(cfg.message, null, ctx, said, ABOUT_CHANGE));
+      if (!goAhead) return JSON.stringify({ changed: true, ...facts(o), say: repeat.changedText(o), note: 'Their quantities are noted, nothing is ordered yet. Send exactly "say", nothing else. Their "haan" to it: repeat_offer "accept".' });
+    }
+    const question = `Sir, aap ${o.parts.map((p) => `${p.partNo} × ${p.qty}`).join(', ')} aksar humse lete hain — kya main aapke liye bhej dun? (haan / nahi)`;
+    const yes = goAhead || (await require('./advance').saidYes(cfg.message, null, ctx, question, ABOUT));
+    if (!yes) return JSON.stringify({ added: false, notAYes: true, note: 'Nothing was added: their message is not a yes to the pitch. Answer what they asked now (their own quantity for a pitched part: repeat_offer "change").' });
     repeat.closeOffer(ctx.chatId, 'accepted');
     const items = o.parts.map((p) => ({ partNumber: p.partNo, qty: p.qty }));
     const { addToOrder, confirmOrder } = require('./orders');
@@ -57,8 +77,14 @@ const repeatOffer = tool(
   {
     name: 'repeat_offer',
     description:
-      'We pitched one or two parts this customer usually buys from us ("aap ye part aksar lete hain — bhej dun?"). "accept": they said yes / haan / ok / bhej do — puts exactly those parts, at their usual quantity, in the cart and punches them (a cart that already had other parts gets the Draft SO first). "decline": no / nahi chahiye / abhi nahi. "show": the parts, for a question about them. Only when a USUAL-PARTS PITCH is open (it says so in your instructions). Never accept without their clear yes.',
-    schema: z.object({ action: z.enum(['show', 'accept', 'decline']) }),
+      'We pitched one or two parts this customer usually buys from us ("aap ye part aksar lete hain — bhej dun?"). "accept": they said yes / haan / ok / bhej do — puts exactly those parts, at their usual quantity, in the cart and punches them (a cart that already had other parts gets the Draft SO first). "decline": no / nahi chahiye / abhi nahi. "change": their own quantity for pitched parts ("CT001 GREEN 10", "horn 2", "coolant nahi chahiye" = 0) — pass parts; it asks once more, or sends at once when the same message says bhej do / haan. "show": the parts, for a question about them. Only when a USUAL-PARTS PITCH is open (it says so in your instructions). Never accept without their clear yes.',
+    schema: z.object({
+      action: z.enum(['show', 'accept', 'decline', 'change']),
+      parts: z
+        .array(z.object({ partNo: z.string().describe('a pitched part number'), qty: z.number().describe('pieces they want; 0 takes it out') }))
+        .optional()
+        .describe('for "change": each pitched part with their quantity'),
+    }),
   },
 );
 

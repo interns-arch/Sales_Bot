@@ -382,7 +382,7 @@ function contextMiddleware({ createMiddleware, z }) {
           return po
             ? 'USUAL-PARTS PITCH OPEN: we told them they usually buy ' +
                 po.parts.map((p) => p.partNo + ' (' + p.qty + ' pcs)').join(', ') +
-                ' from us, it is in stock now, and asked whether to send it. A yes to it (haan, ok, yes, bhej do, de do) — call repeat_offer "accept" (it fills the cart and sends the Draft SO). A no — "decline". A question about it — "show". A different quantity or another part is a NEW request: order it as usual.'
+                ' from us, it is in stock now, and asked whether to send it. A yes to it (haan, ok, yes, bhej do, de do) — call repeat_offer "accept" (it fills the cart and sends the Draft SO). A no — "decline". A question about it — "show". Their own quantity for a pitched part ("CT001 GREEN 10", "horn nahi chahiye") — repeat_offer "change" with parts. Another part is a NEW request: order it as usual.'
             : '';
         })(),
         (() => {

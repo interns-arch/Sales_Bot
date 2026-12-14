@@ -259,16 +259,50 @@ function messageFor(customer, lines) {
   if (lines.length === 1) {
     const l = lines[0];
     const price = priceLine(l);
-    return `Namaste 🙏 Sir, aap *${l.name || l.partNo}* (${l.partNo}) aksar humse lete hain — ${stock(l.qty)}.${price ? '\n' + price : ''}\nKya main aapke liye *${pcs(l.usual)}* bhej dun? (haan / nahi)`;
+    return `Namaste 🙏 Sir, aap *${l.name || l.partNo}* (${l.partNo}) aksar humse lete hain — ${stock(l.qty)}.${price ? '\n' + price : ''}\nKya main aapke liye *${pcs(l.usual)}* bhej dun? (haan / nahi)\n${CHANGE_HINT(l.partNo)}`;
   }
   return [
     'Namaste 🙏 Sir, ye parts aap aksar humse lete hain:',
     '',
-    ...lines.map((l, i) => `${i + 1}. *${l.name || l.partNo}* (${l.partNo}) — ${stock(l.qty)}` + (priceLine(l) ? '\n    ' + priceLine(l) : '')),
+    // A BLANK LINE BETWEEN PARTS (founder, 14 Dec: "make line space between parts").
+    ...lines.flatMap((l, i) => [...(i ? [''] : []), `${i + 1}. *${l.name || l.partNo}* (${l.partNo}) — ${stock(l.qty)}` + (priceLine(l) ? '\n    ' + priceLine(l) : '')]),
     '',
     `Kya main aapke liye ye bhej dun — ${lines.map((l) => `${l.partNo} × ${l.usual}`).join(', ')}? (haan / nahi)`,
+    CHANGE_HINT(lines[lines.length - 1].partNo),
   ].join('\n');
 }
+// THEIR OWN QUANTITY (founder, 14 Dec: "if customer want to change quantity then can bot do this"): said in the pitch,
+// read by agent/tools/repeatOffer "change".
+const CHANGE_HINT = (partNo) => `Quantity badalni ho to likhiye, jaise "${partNo} 10".`;
+
+// A quantity of their own for pitched parts: [{ partNo, qty }] — qty 0 takes the part out. Parts not in the pitch are
+// left out (-> unknown). -> { offer, changed, unknown, empty } | null when no pitch is open.
+function changeOffer(chatId, changes) {
+  const o = offerFor(chatId);
+  if (!o) return null;
+  const parts = o.parts.map((p) => ({ ...p }));
+  const changed = [];
+  const unknown = [];
+  for (const c of changes || []) {
+    const p = parts.find((x) => normNo(x.partNo) === normNo(c && c.partNo));
+    const q = Math.floor(Number(c && c.qty));
+    if (!p || !(q >= 0)) {
+      unknown.push(String((c && c.partNo) || ''));
+      continue;
+    }
+    p.qty = q;
+    changed.push({ partNo: p.partNo, qty: q });
+  }
+  const left = parts.filter((p) => p.qty > 0);
+  if (!changed.length) return { offer: o, changed, unknown, empty: false };
+  if (!left.length) return { offer: { ...o, parts: [] }, changed, unknown, empty: true };
+  const next = { ...o, parts: left, changedAt: Date.now() };
+  offers.set(chatId, next);
+  store.log('repeat', `${chatId}: pitch quantities changed — ${left.map((p) => p.partNo + ' x' + p.qty).join(', ')}`);
+  return { offer: next, changed, unknown, empty: false };
+}
+// The pitch again with their quantities: "CTHNKAM889WP × 5, CT001 GREEN × 10 — bhej dun? (haan / nahi)".
+const changedText = (o) => `Theek hai ji 🙏 — ${o.parts.map((p) => `${p.partNo} × ${p.qty}`).join(', ')}. Bhej dun? (haan / nahi)`;
 
 // THE OPEN PITCH of a chat, for the customer's answer (agent/tools/repeatOffer; agent/memory shows it). Until the next
 // pitch, a yes, a no, or 3 days.
@@ -441,4 +475,4 @@ function previews(limit = 300) {
   return [...preview.entries()].map(([chatId, p]) => ({ chatId, ...p })).sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, limit);
 }
 
-module.exports = { source, priced, priceLine, offerFor, closeOffer, offers, mode, normName, partsOf, nextSet, messageFor, targets, tick, syncOdoo, start, previews, stockAt, shortName, _slot: slot, _reset: () => (cache = { csv: null, csvAt: 0, odoo: null, odooAt: 0 }) };
+module.exports = { changeOffer, changedText, source, priced, priceLine, offerFor, closeOffer, offers, mode, normName, partsOf, nextSet, messageFor, targets, tick, syncOdoo, start, previews, stockAt, shortName, _slot: slot, _reset: () => (cache = { csv: null, csvAt: 0, odoo: null, odooAt: 0 }) };

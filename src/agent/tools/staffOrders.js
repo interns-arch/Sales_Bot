@@ -1413,6 +1413,7 @@ const discountSetupTool = tool(
     const bot = c.bot;
     const chatId = chatOf(config);
     if (!chatId || !bot) return JSON.stringify({ error: 'no chat to set a discount in' });
+    if (action === 'answer' && target && !kind) kind = /\d/.test(String(target)) ? 'part' : 'brand';
     const ds = require('../../core/discountSetup');
     if (action === 'cancel') {
       ds.cancel(chatId);
@@ -1430,6 +1431,16 @@ const discountSetupTool = tool(
     const m = { ...(c.message || {}), chatId, from: c.phone, _capture: (x) => said.push(String(x)), _viaTool: true, _said: String((c.message && c.message.body) || '') };
     const tt = t(chatId);
     const open = ds.get(chatId);
+    // EVERYTHING IN A REPLY TO THE OPEN FORM (founder, 15 Dec, GOODWILL MOTORS: "discount set krna hai", then
+    // "*CT5W30SS50L* es item ko 13000 main sale krna hia 30 days ke liye" — the form took the part and asked % or ₹,
+    // the rate and so on again): a new rule's form, not yet at its card, answered with the brand/part AND a % or ₹
+    // price is taken as one message — the card at once, as "quick".
+    const EARLY = ['type', 'target', 'price', 'valueMode', 'saleRate', 'value'];
+    const priced = (x) => x && (Number(x.percent) > 0 || Number(x.salePrice) > 0);
+    if (action === 'answer' && open && !open.bulk && EARLY.includes(open.step) && ((target && priced({ percent, salePrice })) || (rules && rules.length && rules.every(priced)))) {
+      store.log('staff-tools', `${chatId}: discount_setup answer at "${open.step}" carries ${rules && rules.length ? rules.length + ' rules' : target} with a price — taken as quick`);
+      action = 'quick';
+    }
     // ONE MESSAGE (founder, 11 Dec): "maruti pe 10% set kardo" for the chosen customer -> the confirmation card at once.
     if (action === 'quick') {
       const row = chosenRow(config);
@@ -1479,7 +1490,7 @@ const discountSetupTool = tool(
   {
     name: 'discount_setup',
     description:
-      'Set up or change a discount rule for a customer — every time a staff member wants a discount ("discount set karna hai", "isko 10% de do", "discount badhao"). ONE MESSAGE WITH THE BRAND OR EXACT PART NUMBER AND THE %, a customer already chosen ("maruti pe 10% discount set kardo", "16510M68K10 pe 5% kar do"): A CHANGE TO THE CARD on screen ("ford nahi maruti kar do", "8% kar do", "30 din kar do", "min qty 5", "2 number hata do", "hyundai 5% bhi add karo"): action "edit" with only what changes (which, for a card of several) — never "answer", never a new "quick". action "quick" with kind, target (the brand or part number as they wrote it) and percent (several in one message: all of them in rules, ONE call — never one call per brand) — min qty, max qty and amounts take their defaults (1, none, none); how long is asked unless their message says it (pass it as duration only then); then the confirmation card; each reply of theirs goes to "answer". A part with a ₹ sale price ("16510M68K10 120 rs mein") is quick too, with salePrice instead of percent (a brand takes a % only). Without a brand/part AND a % or ₹ price, or a part name rather than its number: action "start"; then "answer" with each thing they say, exactly as they wrote it, while it is open (also after new_account, which opens it by itself for the new customer); "cancel" if they drop it; "status" for the question it waits on. It returns formSays: send it to them EXACTLY as it is — every question, one at a time, nothing skipped, nothing answered for them. If they ask about a question ("zaroori hai?", "ye kya hai?"), pass that too: the form answers it politely and asks again.',
+      'Set up or change a discount rule for a customer — every time a staff member wants a discount ("discount set karna hai", "isko 10% de do", "discount badhao"). ONE MESSAGE WITH THE BRAND OR EXACT PART NUMBER AND THE %, a customer already chosen ("maruti pe 10% discount set kardo", "16510M68K10 pe 5% kar do"): A CHANGE TO THE CARD on screen ("ford nahi maruti kar do", "8% kar do", "30 din kar do", "min qty 5", "2 number hata do", "hyundai 5% bhi add karo"): action "edit" with only what changes (which, for a card of several) — never "answer", never a new "quick". action "quick" with kind, target (the brand or part number as they wrote it) and percent (several in one message: all of them in rules, ONE call — never one call per brand) — min qty, max qty and amounts take their defaults (1, none, none); how long is asked unless their message says it (pass it as duration only then); then the confirmation card; each reply of theirs goes to "answer". A REPLY TO AN OPEN FORM THAT ALREADY GIVES THE BRAND OR PART NUMBER AND THE % OR ₹ PRICE (and maybe how long) — "CT5W30SS50L es item ko 13000 main sale krna hai 30 days ke liye", "maruti 10%": action "quick" with them (it replaces the form; never one question at a time for what they already said). A part with a ₹ sale price ("16510M68K10 120 rs mein") is quick too, with salePrice instead of percent (a brand takes a % only). Without a brand/part AND a % or ₹ price, or a part name rather than its number: action "start"; then "answer" with each thing they say, exactly as they wrote it, while it is open (also after new_account, which opens it by itself for the new customer); "cancel" if they drop it; "status" for the question it waits on. It returns formSays: send it to them EXACTLY as it is — every question, one at a time, nothing skipped, nothing answered for them. If they ask about a question ("zaroori hai?", "ye kya hai?"), pass that too: the form answers it politely and asks again.',
     schema: z.object({
       action: z.enum(['quick', 'edit', 'start', 'answer', 'cancel', 'status']),
       answer: z.string().optional().describe('their reply, exactly as they wrote it'),

@@ -206,6 +206,28 @@ const t = (en, hi) => hi || en;
   check('tool: both answered -> the card', /2 approval ke liye bhej dun/.test(out.formSays || '') && /Ye nahi liye/.test(out.formSays || ''), out);
   out = await call('haan', { action: 'answer', answer: 'haan' });
   check('tool: his haan -> one batch', approvals.some((x) => x.batch) && !discountSetup.get(chatId), { out, approvals });
+
+  // 15 Dec, GOODWILL MOTORS: "dicsount set krna hai" opened the form, then everything came in one reply.
+  console.log('\nEverything in a reply to the open form (GOODWILL MOTORS, 15 Dec)');
+  reset();
+  out = await call('dicsount set krna hai', { action: 'start' });
+  check('form opened: brand or part asked', out.inProgress && /Brand wise ya Part wise/i.test(out.formSays || ''), out);
+  out = await call('*16510M68K10* es item ko 120 main sale krna hia 30 days ke liye', { action: 'answer', answer: '*16510M68K10* es item ko 120 main sale krna hia 30 days ke liye', kind: 'part', target: '16510M68K10', salePrice: 120, duration: '30 days' });
+  check('part + ₹ + 30 days in the reply -> the card at once, no "% or ₹?" / rate asked', out.quick && /16510M68K10/.test(out.formSays || '') && /30 days/.test(out.formSays || '') && !/Percentage|Sale rate kitna/i.test(out.formSays || '') && discountSetup.get(chatId).step === 'confirm', out);
+  out = await call('haan', { action: 'answer', answer: 'haan' });
+  check('...his haan sends it, at ₹120 (9.1% of MRP ₹132)', approvals.length === 1 && approvals[0].single && approvals[0].single.rule.target === '16510M68K10', { out, approvals });
+  reset();
+  await call('dicsount set krna hai', { action: 'start' });
+  out = await call('*16510M68K10* 120 rs', { action: 'answer', answer: '*16510M68K10* 120 rs', target: '16510M68K10', salePrice: 120 });
+  check('no kind passed, a part number -> still the card; how long asked (not said)', out.quick && discountSetup.get(chatId).step === 'duration', out);
+  reset();
+  await call('dicsount set krna hai', { action: 'start' });
+  out = await call('maruti 10%', { action: 'answer', answer: 'maruti 10%', kind: 'brand', target: 'maruti', percent: 10, duration: '1 saal' });
+  check('brand + % in the reply -> straight to how long; an invented "1 saal" not taken', out.quick && /MARUTI — 10%/.test(out.formSays || '') && discountSetup.get(chatId).step === 'duration', out);
+  reset();
+  await call('dicsount set krna hai', { action: 'start' });
+  out = await call('part wise', { action: 'answer', answer: 'part wise' });
+  check('just "part wise" -> the form goes on step by step', !out.quick && discountSetup.get(chatId) && discountSetup.get(chatId).step !== 'confirm', out);
   salesOrder.activeCustomer = realActive;
 
   console.log(`\n${pass} passed, ${fail} failed`);

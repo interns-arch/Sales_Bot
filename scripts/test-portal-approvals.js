@@ -186,11 +186,23 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
   // 15 Dec, live: ORD-2633's request, raised by the bot but sent again by hand after the bot gave up — no order waits on
   // it, so it is a card for Prateek Sir, not left to an approval flow that is not following it.
-  reqs['REQ-ORPHAN'] = { request_number: 'REQ-ORPHAN', status: 'PENDING', remarks: 'Loss billing on ORD-2633 (WhatsApp bot): …' };
+  reqs['REQ-ORPHAN'] = { request_number: 'REQ-ORPHAN', request_id: 'REQ-ORPHAN', status: 'PENDING', remarks: 'Loss billing on ORD-2633 (WhatsApp bot): …', dealer_name: 'Hare Krishna Hardware', sales_agent_name: 'Nirmal', order_lines: [{ part_no: 'M31-24X25-48-288', part_name: 'Masking Tape', qty: 576, mrp: 46, invoice_unit_price_incl_gst: 24.3, sale_price_ex_tax: 20.59, tax_percent: 18, purchase_price: 21.77, margin_percent: -5.4, minimum_allowed_unit_price: 25.7 }] };
+  const realOrders2 = store.orders;
+  store.orders = () => [...realOrders2(), { id: 'ORD-2633', status: 'lossFailed', chatId: '919000000555@cloud', punchedBy: '919000000555', portalCustomer: { name: 'Hare Krishna Hardware' } }];
   await post('/api/portal/loss-approval', { request_number: 'REQ-ORPHAN', remarks: 'Loss billing on ORD-2633 (WhatsApp bot): …' });
   await wait(80);
   const orphan = Array.from({ length: 30 }, (_, i) => pa.get('LOSS-' + (i + 1))).find((x) => x && x.ref === 'REQ-ORPHAN');
   check('a bot request no order waits on: a card is made for it', Boolean(orphan), orphan);
+  // (one-by-one in this test: the card may still be queued — its text is checked as it will be sent)
+  const oc = orphan && { text: pa._lossText(orphan) };
+  check('a card the portal sent bare is completed: customer, part, MRP, sale, cost, total loss, who raised it', oc && /Hare Krishna Hardware/.test(oc.text) && /M31-24X25-48-288/.test(oc.text) && /Masking Tape/.test(oc.text) && /× 576/.test(oc.text) && /Total loss/.test(oc.text) && /Nirmal/.test(oc.text) && /ORD-2633/.test(oc.text), oc && oc.text);
+  for (let i = 1; i <= 30; i++) { const x = pa.get('LOSS-' + i) || pa.get('DISC-' + i); if (x && x !== orphan && x.status === 'open') x.status = 'closed'; }
+  orphan.status = 'open';
+  const n9 = sent.length;
+  await pa.decide(bot, { from: PRATEEK, body: 'OK ' + orphan.id });
+  await wait(50);
+  check('his OK: the agent who punched ORD-2633 is told (no mobile came from the portal)', sent.slice(n9).some((x) => x.to === '919000000555' && /ORD-2633/.test(x.text) && /approve/.test(x.text)), sent.slice(n9));
+  store.orders = realOrders2;
 
   srv.close();
   console.log(failures ? `${failures} FAILED` : 'all passed');

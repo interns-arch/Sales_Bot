@@ -204,12 +204,22 @@ async function runQueue(bot, { now = Date.now() } = {}) {
     for (const k of Object.keys(r.made)) if (k < dayOf(now - 7 * DAY)) delete r.made[k];
     while (r.queue.length && (r.made[today] || 0) < perDay()) {
       const q = r.queue[0];
+      // ONLY WHAT COMES IN NOW (founder, 15 Dec evening, after 11 groups were made from old bills: "when any msg or
+      // invoice come in … check that customer group is not made then make"): one queued from the earlier bills is dropped.
+      if (/earlier bills/.test(String(q.from || '')) && process.env.AUTO_GROUPS_BACKFILL !== 'on') {
+        r.queue.shift();
+        store.log('auto-group', `${q.name} (${q.accountId}): from an old bill — dropped, not made`);
+        store.save();
+        continue;
+      }
       // Linked meanwhile (a group made by hand, "iska group bana do"): nothing to make.
       if (require('./groupCustomer').groupFor(q.accountId)) {
         r.queue.shift();
         store.save();
         continue;
       }
+      // One group at a time, a gap between (Whapi answered "too many requests" on the 11th in a row).
+      if (out.length && module.exports._gapMs) await new Promise((ok) => setTimeout(ok, module.exports._gapMs));
       const res = await require('./customerGroup').create(bot, { accountId: q.accountId, firm: q.name, answers: { phone: q.phone }, branchId: q.branchId || null });
       r.queue.shift();
       if (res && res.groupId) {
@@ -267,14 +277,37 @@ async function backfill() {
   return n;
 }
 
+// A GROUP FROM AN OLD BILL THAT FAILED is not tried again (15 Dec: Kwality Motors 304 got "too many requests" in the
+// old-bill run, and customerGroup.retryFailed would have made it later). Once.
+function dropOldBillRetries() {
+  try {
+    const st = store.load();
+    const r = root();
+    if (r.oldRetriesDropped || !r.backfilledAt || process.env.AUTO_GROUPS_BACKFILL === 'on') return;
+    r.oldRetriesDropped = Date.now();
+    const until = r.backfilledAt + 3 * 60 * 60 * 1000;
+    for (const [id, g] of Object.entries(st.customerGroups || {})) {
+      if (!g || g.groupId || !g.retry || !(r.seen[id] && r.seen[id].at >= r.backfilledAt && r.seen[id].at <= until)) continue;
+      delete g.retry;
+      store.log('auto-group', `${g.firm || id}: from an old bill, failed — not tried again`);
+    }
+    store.save();
+  } catch (e) {
+    store.log('auto-group', 'old retries: ' + String((e && e.message) || e).slice(0, 100));
+  }
+}
+
 let timer = null;
 function start(bot) {
   module.exports._bot = bot;
+  dropOldBillRetries();
   if (timer || !on()) return;
   timer = setInterval(() => runQueue(bot).catch((e) => store.log('auto-group', 'queue: ' + String((e && e.message) || e).slice(0, 100))), 5 * 60 * 1000);
   if (timer.unref) timer.unref();
+  // The earlier bills only when told (AUTO_GROUPS_BACKFILL=on): the founder wants only new bills and messages.
+  if (process.env.AUTO_GROUPS_BACKFILL !== 'on') return;
   const t = setTimeout(() => backfill().catch((e) => store.log('auto-group', 'earlier bills: ' + String((e && e.message) || e).slice(0, 100))), 2 * 60 * 1000);
   if (t.unref) t.unref();
 }
 
-module.exports = { consider, fromText, isFieldSales, runQueue, backfill, start, dummyPhone, _bot: null, _setGroups: (byPhone) => { groups = { at: Date.now(), byPhone }; }, _ist: { dayOf, hourOf } };
+module.exports = { consider, fromText, isFieldSales, runQueue, backfill, start, dummyPhone, _bot: null, _gapMs: 60 * 1000, _setGroups: (byPhone) => { groups = { at: Date.now(), byPhone }; }, _ist: { dayOf, hourOf } };

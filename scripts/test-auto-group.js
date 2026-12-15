@@ -38,6 +38,7 @@ require('../src/integrations/whapi').postToGroup = async (text, { group }) => (g
 require('../src/core/chatLog').groupMessage = () => {};
 
 const ag = require('../src/core/autoGroup');
+ag._gapMs = 0;
 const g = (id, name, members) => ({ id, name, size: members.length, members });
 ag._setGroups(new Map([
   ['9811000103', [g('5550103', 'CARTRENDS🤝NOIDA BUMPER REPAIR', ['9811000103', '9810238966'])]],
@@ -92,6 +93,13 @@ const at = (day, hh, mm = 0) => Date.UTC(2026, 11, day, hh, mm) - 5.5 * 3600 * 1
   check('field sales message: the phone in it is found and handled', out.length === 1 && ['made', 'queued'].includes(out[0]), out);
   check('field sales group is told apart from others', ag.isFieldSales('wag-120363431298128298@whapi') && !ag.isFieldSales('120363430505171361'));
   check('dummy phones told apart', ag.dummyPhone('9800000013') && ag.dummyPhone('9999999999') && ag.dummyPhone('9300000022') && !ag.dummyPhone('9811255220') && !ag.dummyPhone('9910561996'));
+
+  // Only new bills / messages (founder, 15 Dec evening): one queued from the old bills is dropped, never made.
+  store.load().autoGroups.queue.push({ accountId: 400, name: 'Old Bill Dealer', phone: '9811000400', from: 'Sales Invoice (earlier bills)', at: 0 });
+  accounts[400] = { name: 'Old Bill Dealer', phone: '9811000400', agent: true };
+  await ag.runQueue(null, { now: at(17, 10) });
+  check('a customer queued from an old bill: dropped, no group made', !made.includes(400) && !store.load().autoGroups.queue.length, made.slice(-2));
+  check('start() does not look at the old bills (no AUTO_GROUPS_BACKFILL=on)', /AUTO_GROUPS_BACKFILL !== 'on'\) return;/.test(require('fs').readFileSync(require('path').join(__dirname, '../src/core/autoGroup.js'), 'utf8')));
 
   process.env.AUTO_GROUPS = 'off';
   accounts[302] = { name: 'Off Dealer', phone: '9811000302', agent: true };

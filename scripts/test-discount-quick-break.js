@@ -266,8 +266,15 @@ const t = (en, hi) => hi || en;
   check('...he picks 1: the card at ₹50, and the "30 days" he said a minute before is taken (not asked again)', out.quick && discountSetup.get(chatId).step === 'confirm' && discountSetup.get(chatId).draft.days === 30, out);
   reset();
   cv.clear && cv.clear(chatId);
+  cv.record(chatId, 'customer', 'abro engine flush iska sale rate 50 rkhna hai', 'Ronak'); // the ₹50 his, no time said
   out = await call('1', { action: 'quick', kind: 'part', target: 'MF390300ML32', salePrice: 50, duration: '30 days' });
   check('...a "30 days" he never wrote is still asked', out.quick && discountSetup.get(chatId).step === 'duration', out);
+  reset();
+  cv.clear && cv.clear(chatId);
+  out = await call('1', { action: 'quick', kind: 'part', target: 'MF390300ML32', salePrice: 13000 });
+  check('a ₹ price he never wrote (another chat\'s 13000): refused, nothing shown', out.quick === false && /not a figure they wrote/.test(out.why || '') && !discountSetup.get(chatId), out);
+  out = await call('maruti 8 percent', { action: 'quick', kind: 'brand', target: 'maruti', percent: 8, duration: '30 days' });
+  check('...a % he did write is taken', out.quick !== false || !/not a figure/.test(out.why || ''), out);
   portal.searchByName = realSearch;
   availability.resolve = realResolve;
   reset();

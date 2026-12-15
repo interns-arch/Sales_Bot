@@ -50,7 +50,7 @@ const withSaid = (m, extra) => ({ ...m, _said: m._said + ' ' + extra });
   let r = await bot.quickDiscount(m1, row, { kind: 'brand', target: 'milex', percent: 33 }, async () => true, t);
   let st = discountSetup.get(chatId);
   check('brand + %, no duration: how long is asked, no card yet', r.quick && r.askedDuration && st.step === 'duration' && /Kitne time ke liye/.test(asked[asked.length - 1] || '') && /MILEX — 33%/.test(asked[asked.length - 1] || ''), { r, step: st && st.step, a: asked[asked.length - 1] });
-  await bot.answerDiscount({ ...m1, id: 'w0', body: '3 mahine' }, '3 mahine', async () => true, t);
+  await bot.answerDiscount({ ...m1, id: 'w0', body: '3 mahine', _said: '3 mahine' }, '3 mahine', async () => true, t);
   st = discountSetup.get(chatId);
   const card = asked[asked.length - 1] || '';
   check('"3 mahine" -> the card', st && st.step === 'confirm', { step: st && st.step });

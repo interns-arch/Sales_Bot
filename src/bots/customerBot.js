@@ -1637,11 +1637,12 @@ Order place karun?`);
       // assistant reads all of it: part/brand + % or ₹ (+ how long) is the card at once (discount_setup quick); a bare
       // answer goes back to the form as typed. No assistant for this chat, or it gives nothing: the form, as before.
       const st0 = discountSetup.get(m.chatId);
-      const EARLY = ['type', 'target', 'price', 'valueMode', 'saleRate', 'value'];
+      const EARLY = ['confirmCustomer', 'type', 'target', 'price', 'valueMode', 'saleRate', 'value'];
       // A ONE-WORD REPLY ("2", "13000/-", "53.50%", a part number alone) is the form's own answer: no assistant turn for
       // it (live 15 Dec 16:59, Rajeev: his "2" to "% ya ₹?" went to the assistant, its reply check hung a minute, and he
       // got "dobara bhejiye").
-      const oneWord = said.split(/\s+/).filter(Boolean).length <= 1;
+      // At "Isi customer ka discount setup karein?" only a reply with a figure in it (the rule itself): "haan ji" stays here.
+      const oneWord = said.split(/\s+/).filter(Boolean).length <= 1 || (st0 && st0.step === 'confirmCustomer' && !/\d/.test(said));
       if (!viaAgent && !m._viaTool && !m.buttonId && said && !oneWord && st0 && !st0.bulk && EARLY.includes(st0.step) && process.env.DISCOUNT_REPLY_TO_AGENT !== 'off' && staffAgent.takes(this, m)) {
         store.log(this.key, `${m.chatId}: discount reply at "${st0.step}" to the staff assistant: "${said.slice(0, 60)}"`);
         const done = await this.askStaffAgent(m);
@@ -7515,6 +7516,19 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
       }
     }
 
+    // HOW LONG, SAID BEFORE IT IS ASKED (15 Dec, real-model run: "15 din" to "Brand wise ya Part wise?" got "Arre 15 din
+    // nahi ji"): kept for the duration question (which is then not asked), and the same question asked again.
+    if (said && !m.buttonId && ['type', 'target', 'valueMode', 'value', 'price', 'saleRate'].includes(st.step)
+      && /^\s*(\d+(\.\d+)?\s*(din|dino|days?|hafte|hafta|weeks?|mahin[ae]|months?|saal|years?)|hamesha|always)(\s+(ke liye|k liye|tak|ji))*\s*$/i.test(said)) {
+      const early = discountSetup.readDuration(said);
+      if (early !== undefined) {
+        d.earlyDuration = early;
+        discountSetup.save(m.chatId, st);
+        store.log(this.key, `${m.chatId}: discount "${said}" at ${st.step} is how long — kept, asked again`);
+        return next(st.step, t(`Noted: ${early.label}.\n`, `Time noted: ${early.label}.\n`) + (st.lastAsked || t('Brand-wise or part-wise?', 'Brand wise ya Part wise?')));
+      }
+    }
+
     // GEMINI READS THE REPLY (founder, 29 Sep): against what this step wants
     // and the chat so far. What it makes of it replaces the patterns below;
     // the value it pulls out goes through each step's own checks, as typed.
@@ -7679,7 +7693,12 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
           yes: `this is the right customer, go on with the discount setup for ${st.row.name}`,
           no: 'wrong customer, or do not set it up',
         });
-        if (ans === 'no') {
+        // THE RULE ITSELF IS NEVER A "NO" (15 Dec, real-model run: "CT5W30SS50L es item ko 13000 main sale krna hia 30 days
+        // ke liye" to "Isi customer ka discount setup karein?" was read as no, and the right customer was asked again).
+        // A reply with a figure and more than a word goes on with this customer.
+        const ruleSaid = /\d/.test(said) && said.split(/\s+/).filter(Boolean).length >= 2 && !/\b(nahi|nhi|no|galat|wrong|mat)\b/i.test(said);
+        if (ans === 'no' && ruleSaid) store.log(this.key, `${m.chatId}: "${said.slice(0, 40)}" read as no at confirmCustomer, but it is a rule — not taken as no`);
+        if (ans === 'no' && !ruleSaid) {
           delete st.row;
           return next(
             'customer',
@@ -7945,31 +7964,75 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
         return next('minQty', sells + t('Minimum quantity? (default 1 — "skip" if none)', 'Minimum quantity? (default 1 — nahi hai to "skip")'));
       }
       case 'minQty': {
+        // A TIME AT A QUANTITY OR AMOUNT STEP (15 Dec, real-model run: "15 din" became "Min qty: 15"): kept as how long,
+        // and the same question asked again — never read as the number asked for.
+        if (/\b(din|dino|days?|hafte|hafta|weeks?|mahin[ae]|months?|saal|years?|hamesha|always)\b/i.test(said)) {
+          const early = discountSetup.readDuration(said);
+          if (early !== undefined) d.earlyDuration = early;
+          store.log(this.key, `${m.chatId}: discount "${said.slice(0, 30)}" at ${st.step} is a time${early !== undefined ? ' — kept as how long' : ''}, asked again`);
+          return next(st.step, (early !== undefined ? t(`Noted: ${early.label}.\n`, `Time noted: ${early.label}.\n`) : '') + (st.lastAsked || t('A number, or "skip".', 'Number mein, ya "skip".')));
+        }
         const v = discountSetup.SKIP.test(said) ? 1 : discountSetup.readNumber(said);
         if (!v || v < 1) return next('minQty', t('Minimum quantity as a number, or "skip" for 1.', 'Minimum quantity number mein, ya 1 ke liye "skip".'));
         d.minQty = Math.round(v);
         return next('maxQty', t('Maximum quantity?', 'Maximum quantity?') + skipHint);
       }
       case 'maxQty': {
+        // A TIME AT A QUANTITY OR AMOUNT STEP (15 Dec, real-model run: "15 din" became "Min qty: 15"): kept as how long,
+        // and the same question asked again — never read as the number asked for.
+        if (/\b(din|dino|days?|hafte|hafta|weeks?|mahin[ae]|months?|saal|years?|hamesha|always)\b/i.test(said)) {
+          const early = discountSetup.readDuration(said);
+          if (early !== undefined) d.earlyDuration = early;
+          store.log(this.key, `${m.chatId}: discount "${said.slice(0, 30)}" at ${st.step} is a time${early !== undefined ? ' — kept as how long' : ''}, asked again`);
+          return next(st.step, (early !== undefined ? t(`Noted: ${early.label}.\n`, `Time noted: ${early.label}.\n`) : '') + (st.lastAsked || t('A number, or "skip".', 'Number mein, ya "skip".')));
+        }
         const v = discountSetup.SKIP.test(said) ? null : discountSetup.readNumber(said);
         if (!discountSetup.SKIP.test(said) && (!v || v < d.minQty)) return next('maxQty', t(`A number of at least ${d.minQty}, or "skip".`, `Kam se kam ${d.minQty}, ya "skip".`));
         d.maxQty = v ? Math.round(v) : null;
         return next('minAmount', t('Minimum order amount (₹)?', 'Minimum order amount (₹)?') + skipHint);
       }
       case 'minAmount': {
+        // A TIME AT A QUANTITY OR AMOUNT STEP (15 Dec, real-model run: "15 din" became "Min qty: 15"): kept as how long,
+        // and the same question asked again — never read as the number asked for.
+        if (/\b(din|dino|days?|hafte|hafta|weeks?|mahin[ae]|months?|saal|years?|hamesha|always)\b/i.test(said)) {
+          const early = discountSetup.readDuration(said);
+          if (early !== undefined) d.earlyDuration = early;
+          store.log(this.key, `${m.chatId}: discount "${said.slice(0, 30)}" at ${st.step} is a time${early !== undefined ? ' — kept as how long' : ''}, asked again`);
+          return next(st.step, (early !== undefined ? t(`Noted: ${early.label}.\n`, `Time noted: ${early.label}.\n`) : '') + (st.lastAsked || t('A number, or "skip".', 'Number mein, ya "skip".')));
+        }
         const v = discountSetup.SKIP.test(said) ? null : discountSetup.readNumber(said);
         if (!discountSetup.SKIP.test(said) && !v) return next('minAmount', t('An amount in ₹, or "skip".', 'Amount ₹ mein, ya "skip".'));
         d.minAmount = v || null;
         return next('maxAmount', t('Maximum order amount (₹)?', 'Maximum order amount (₹)?') + skipHint);
       }
       case 'maxAmount': {
+        // A TIME AT A QUANTITY OR AMOUNT STEP (15 Dec, real-model run: "15 din" became "Min qty: 15"): kept as how long,
+        // and the same question asked again — never read as the number asked for.
+        if (/\b(din|dino|days?|hafte|hafta|weeks?|mahin[ae]|months?|saal|years?|hamesha|always)\b/i.test(said)) {
+          const early = discountSetup.readDuration(said);
+          if (early !== undefined) d.earlyDuration = early;
+          store.log(this.key, `${m.chatId}: discount "${said.slice(0, 30)}" at ${st.step} is a time${early !== undefined ? ' — kept as how long' : ''}, asked again`);
+          return next(st.step, (early !== undefined ? t(`Noted: ${early.label}.\n`, `Time noted: ${early.label}.\n`) : '') + (st.lastAsked || t('A number, or "skip".', 'Number mein, ya "skip".')));
+        }
         const v = discountSetup.SKIP.test(said) ? null : discountSetup.readNumber(said);
         if (!discountSetup.SKIP.test(said) && (!v || (d.minAmount && v < d.minAmount))) return next('maxAmount', t('An amount in ₹ above the minimum, or "skip".', 'Minimum se zyada amount ₹ mein, ya "skip".'));
         d.maxAmount = v || null;
+        // How long already said at an earlier step: taken, no question.
+        if (d.earlyDuration) {
+          const e = d.earlyDuration;
+          delete d.earlyDuration;
+          st.step = 'duration';
+          discountSetup.save(m.chatId, st);
+          return this.answerDiscount({ ...m, _viaTool: false, _desk: false, _said: undefined, buttonId: null }, e.days == null ? 'hamesha' : `${e.days} din`, reply, t);
+        }
         return next('duration', t('For how long? (e.g. 30 days, 3 months, 1 year, or "always")', 'Kitne time ke liye? (jaise 30 din, 3 mahine, 1 saal, ya "hamesha")'));
       }
       case 'duration': {
-        const dur = discountSetup.readDuration(said);
+        // How long is the agent's own word, never the assistant's (15 Dec, real-model run: "hamesha" the agent never
+        // wrote made a rule with no end date). Not in what he wrote: asked again.
+        const notTheirs = (m._viaTool || m._desk) && m._said && !this.durationSaid(m, said);
+        if (notTheirs) store.log(this.key, `${m.chatId}: discount duration "${String(said).slice(0, 30)}" not in the agent's own words — asked again`);
+        const dur = notTheirs ? undefined : discountSetup.readDuration(said);
         if (dur === undefined) return next('duration', t('Like 30 days, 3 months, 1 year — or "always".', 'Jaise 30 din, 3 mahine, 1 saal — ya "hamesha".'));
         d.days = dur.days;
         d.durationLabel = dur.label;

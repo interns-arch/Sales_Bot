@@ -1636,7 +1636,11 @@ Order place karun?`);
       // answer goes back to the form as typed. No assistant for this chat, or it gives nothing: the form, as before.
       const st0 = discountSetup.get(m.chatId);
       const EARLY = ['type', 'target', 'price', 'valueMode', 'saleRate', 'value'];
-      if (!viaAgent && !m._viaTool && !m.buttonId && said && st0 && !st0.bulk && EARLY.includes(st0.step) && process.env.DISCOUNT_REPLY_TO_AGENT !== 'off' && staffAgent.takes(this, m)) {
+      // A ONE-WORD REPLY ("2", "13000/-", "53.50%", a part number alone) is the form's own answer: no assistant turn for
+      // it (live 15 Dec 16:59, Rajeev: his "2" to "% ya ₹?" went to the assistant, its reply check hung a minute, and he
+      // got "dobara bhejiye").
+      const oneWord = said.split(/\s+/).filter(Boolean).length <= 1;
+      if (!viaAgent && !m._viaTool && !m.buttonId && said && !oneWord && st0 && !st0.bulk && EARLY.includes(st0.step) && process.env.DISCOUNT_REPLY_TO_AGENT !== 'off' && staffAgent.takes(this, m)) {
         store.log(this.key, `${m.chatId}: discount reply at "${st0.step}" to the staff assistant: "${said.slice(0, 60)}"`);
         const done = await this.askStaffAgent(m);
         if (done !== null) return done;

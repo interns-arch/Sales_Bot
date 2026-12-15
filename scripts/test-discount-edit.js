@@ -293,6 +293,17 @@ const t = (en, hi) => hi || en;
     await typed('part wise');
     await typed('16510M68K10');
     check('F. part given alone -> "% ya ₹?"', st() && ['valueMode', 'price', 'value'].includes(st().step), { step: st() && st().step });
+    {
+      // 15 Dec 16:59, Rajeev: a one-word answer is the form's own — the assistant is not asked.
+      const saved = JSON.stringify(st());
+      const logs2 = [];
+      const realLog2 = store.log;
+      store.log = (tag, x) => (logs2.push(String(x)), realLog2(tag, x));
+      await typed('2');
+      store.log = realLog2;
+      check('...a one-word "2" goes straight to the form (not handed to the assistant first), which asks the sale rate', !logs2.some((x) => /discount reply at/.test(x)) && st() && st().step === 'saleRate', { step: st() && st().step });
+      discountSetup.save(chatId, JSON.parse(saved)); // back to "% ya ₹?" for the next case
+    }
     plan = () => ({ action: 'answer', answer: 'x', salePrice: 120, duration: '30 din' });
     await typed('120 rs 30 din');
     check('...then "120 rs 30 din" -> the card, with the form\'s part', st() && st().step === 'confirm' && st().draft.target === '16510M68K10' && st().draft.days === 30, { step: st() && st().step, out });

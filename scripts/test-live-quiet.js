@@ -89,6 +89,11 @@ async function main() {
     check('a part number: answered, not held (5 Nov, Car Shoppe)', (await held(msg(CUST, '71731M68P00.  02pcs\nBracket'))) === false);
     check('...on any line of it', (await held(msg(CUST, 'Request you to please confirm\n16510M65L10.    10pcs\nOil Filter'))) === false);
     check('...an invoice request still waits for our person', (await held(msg(CUST, 'Request you to please generate invoice of all the available items'))) === true);
+    // 15 Dec (founder, Kalra Motor: "Bot answers them"): a swipe onto our person's message is the bot's.
+    check('15 Dec: "Bill item 9 8 6 4 1" swiped onto our person\'s message — the bot answers', (await held({ ...msg(CUST, 'Bill item 9 8 6 4 1'), contextId: 'A2' })) === false);
+    process.env.SWIPE_ON_STAFF_WAITS = 'on';
+    check('...SWIPE_ON_STAFF_WAITS=on: the swipe waits for our person, as before', (await held({ ...msg(CUST, 'Bill item 9 8 6 4 1'), contextId: 'A2' })) === true);
+    delete process.env.SWIPE_ON_STAFF_WAITS;
     now += 31 * MIN;
     check('after the quiet time: the bot answers', (await held(msg(CUST, 'hello?'))) === false);
   }

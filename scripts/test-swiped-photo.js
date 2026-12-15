@@ -76,8 +76,14 @@ const check = (n, ok, d) => { console.log((ok ? '  PASS ' : '  FAIL ') + n + (ok
   if (!isOn) console.log('  (Step 9 is off in this setup: the hold rule is checked only where it is on)');
   else {
     check('our person\'s photo of 2 days ago: not held, the bot reads it now', (await live.holdForDecision({ ...base, swipedPhoto: 'pWZyuaRnc' }, { repo: repo(41 * 3600 * 1000), now })) === false && !held.length, held);
-    check('our person\'s photo of 10 minutes ago: held for them, as before', (await live.holdForDecision({ ...base, swipedPhoto: 'pWZyuaRnc' }, { repo: repo(10 * 60 * 1000), now })) === true, held);
-    check('a text of our person\'s, 2 days old: held, as before (only photos changed)', (await live.holdForDecision({ ...base, id: 'x2' }, { repo: repo(41 * 3600 * 1000), now })) === true);
+    // Since 15 Dec (founder, Kalra Motor: "Bot answers them") a swipe onto our person's message is the bot's.
+    held.length = 0;
+    check('15 Dec: "Available?" swiped onto Cartrend\'s photo of 10 minutes ago — the bot answers, not held', (await live.holdForDecision({ ...base, body: 'Available?', swipedPhoto: 'pWZyuaRnc' }, { repo: repo(10 * 60 * 1000), now })) === false && !held.length, held);
+    check('15 Dec: "Bill item 9 8 6 4 1" swiped onto Cartrend\'s text — the bot answers', (await live.holdForDecision({ ...base, id: 'x3', body: 'Bill item 9 8 6 4 1' }, { repo: repo(3 * 60 * 1000), now })) === false && !held.length, held);
+    process.env.SWIPE_ON_STAFF_WAITS = 'on';
+    check('SWIPE_ON_STAFF_WAITS=on: our person\'s photo of 10 minutes ago: held for them, as before', (await live.holdForDecision({ ...base, swipedPhoto: 'pWZyuaRnc' }, { repo: repo(10 * 60 * 1000), now })) === true, held);
+    check('SWIPE_ON_STAFF_WAITS=on: a text of our person\'s, 2 days old: held, as before', (await live.holdForDecision({ ...base, id: 'x2' }, { repo: repo(41 * 3600 * 1000), now })) === true);
+    delete process.env.SWIPE_ON_STAFF_WAITS;
   }
 
   console.log(fails ? fails + ' FAILED' : 'all passed');

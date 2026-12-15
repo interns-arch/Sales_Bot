@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 'use strict';
+process.env.SWIPE_ON_STAFF_WAITS = 'on'; // the wait for our person (since 15 Dec the bot answers swipes; this checks the wait kept behind the switch)
 // KALRA MOTORS: THEIR "OK" PUNCHES, NO DRAFT SO (founder, 5 Dec; core/cartDraft.directPunch); every customer's group since 14 Dec.
 //   node scripts/test-direct-punch.js
 const os = require('os');

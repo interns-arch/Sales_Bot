@@ -342,6 +342,12 @@ function start(bots) {
                 /* the log is a record, never a gate */
               }
             }
+          // A phone or GST number written in the field sales group: that customer's own group, linked or made
+          // (core/autoGroup, 15 Dec). Not waited on.
+          if (whapi.keyOk(b._relayKey)) {
+            const ag = require('../core/autoGroup');
+            for (const o of whapi.othersOf(b, [])) if (o.dir === 'in' && ag.isFieldSales(o.group)) ag.fromText(o.text).catch(() => {});
+          }
           // KEPT UNTIL ANSWERED (founder, 28 Oct, "Test whapi 2": a "KRDO" that
           // came 7 s before a restart was lost). Acknowledged only once every
           // message in it is answered; a restart before that and the relay

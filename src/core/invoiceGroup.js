@@ -148,6 +148,10 @@ async function attempt(bot, job, n) {
     sent.set(key, Date.now());
     sent.set('so:' + so, Date.now());
     store.log('invoice-group', `order ${so}: bill ${ev.invoice_no || ''} posted to the Sales Invoice group`);
+    // The customer's own WhatsApp group: linked, or made (core/autoGroup, 15 Dec). Not waited on.
+    const phone = (/Phone:\s*\+?(\d{10,12})/.exec(caption) || [])[1];
+    const gst = (/GST:\s*([0-9A-Z]{15})/.exec(caption) || [])[1];
+    require('./autoGroup').consider({ accountId: job.buyerId || null, phone, gst }, 'Sales Invoice').catch(() => {});
     return true;
   } catch (e) {
     trying.delete(key);

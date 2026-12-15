@@ -1,0 +1,280 @@
+'use strict';
+// EVERY DEALER CUSTOMER IN A WHATSAPP GROUP, BY ITSELF (founder, 15 Dec: "bot check both group msg and find customer
+// … if there has any customer whose group is not created bot made automatically without asking for permission but
+// maximum 15 group per day … next morning 9 am … if customer has group but not linked then link customer and send one
+// time greeting … show bot not do extra work").
+//
+// Where customers come from: every bill the bot posts to the Sales Invoice group (core/invoiceGroup — its account id),
+// that group's earlier bills once, and phone / GST numbers written in CARTRENDS_FIELD_SALES (wa/relayPoller).
+//
+// Each customer is settled at the first step that answers, cheapest first, and remembered, so nothing is done twice:
+//   1. looked at in the last 7 days, or a dummy phone (9000000001…)            -> stop
+//   2. a group already linked to the account                                    -> stop
+//   3. no sales agent mapped on the portal (online / retail buyers)             -> stop
+//   4. a group with their own number in it (the group list, read once an hour)  -> link it, greet once
+//   5. none                                                                     -> make one (core/customerGroup.create):
+//      at most AUTO_GROUPS_PER_DAY (15) a day, between 9 am and 9 pm IST; the rest wait in a queue made from 9 am.
+// A number in several groups (our own staff, a team phone) never decides a link, and neither does a group with more
+// than one customer's number, or a big one: then nothing is linked and nothing is made — a person looks.
+//
+//   AUTO_GROUPS=off            nothing is looked at, linked or made
+//   AUTO_GROUPS_PER_DAY        new groups a day (15)
+//   FIELD_SALES_GROUP_ID       the field sales group (120363431298128298)
+const store = require('../store');
+
+const DAY = 24 * 60 * 60 * 1000;
+const RECHECK = 7 * DAY;
+const LIST_MS = 60 * 60 * 1000;
+const BIG_GROUP = 40;
+const SALES_INVOICE = '120363430505171361';
+const on = () => String(process.env.AUTO_GROUPS || '').toLowerCase() !== 'off';
+const perDay = () => Math.max(0, Number(process.env.AUTO_GROUPS_PER_DAY) || 15);
+const fieldSalesGroup = () => String(process.env.FIELD_SALES_GROUP_ID || '120363431298128298').replace(/\D/g, '');
+const ten = (v) => String(v || '').replace(/\D/g, '').slice(-10);
+const gid = (v) => String(v || '').replace(/^wag-/, '').replace(/@.*$/, '').replace(/\D/g, '');
+
+// India time: the date (for the day's count) and the hour.
+const ist = (now) => new Date(now + 5.5 * 60 * 60 * 1000);
+const dayOf = (now) => ist(now).toISOString().slice(0, 10);
+const hourOf = (now) => ist(now).getUTCHours();
+const workingHours = (now) => hourOf(now) >= 9 && hourOf(now) < 21;
+
+// A placeholder number the portal holds for an online buyer: 9000000001, 9800000013, 9999999999.
+function dummyPhone(p) {
+  const t = ten(p);
+  if (t.length !== 10) return true;
+  return /^(\d)\1{9}$/.test(t) || /0{4,}/.test(t.slice(2)) || /^(\d)\1{5}/.test(t.slice(1));
+}
+
+function root() {
+  const st = store.load();
+  if (!st.autoGroups || typeof st.autoGroups !== 'object') st.autoGroups = {};
+  const r = st.autoGroups;
+  r.seen = r.seen || {}; // account -> { at, result }
+  r.queue = r.queue || []; // [{ accountId, name, phone, from, at }]
+  r.made = r.made || {}; // 'YYYY-MM-DD' -> count
+  r.greeted = r.greeted || {}; // group id -> at
+  return r;
+}
+function remember(accountId, result) {
+  root().seen[accountId] = { at: Date.now(), result };
+  store.save();
+}
+
+// THE GROUP LIST WITH WHO IS IN EACH, read at most once an hour: ten-digit number -> [{ id, name, size }].
+let groups = { at: 0, byPhone: new Map() };
+async function groupsByPhone() {
+  if (Date.now() - groups.at < LIST_MS) return groups.byPhone;
+  const s = require('../integrations/whapi')._settings();
+  if (!s.token) return new Map();
+  const byPhone = new Map();
+  for (let offset = 0; offset < 5000; offset += 500) {
+    const r = await fetch(`${s.url}/groups?count=500&offset=${offset}`, { headers: { Authorization: 'Bearer ' + s.token }, signal: AbortSignal.timeout(30000) });
+    if (!r.ok) throw new Error('group list HTTP ' + r.status);
+    const page = (await r.json()).groups || [];
+    for (const g of page) {
+      const id = gid(g.id);
+      const size = (g.participants || []).length;
+      for (const p of g.participants || []) {
+        const k = ten(p.id);
+        if (k.length !== 10) continue;
+        if (!byPhone.has(k)) byPhone.set(k, []);
+        byPhone.get(k).push({ id, name: g.name || id, size, members: (g.participants || []).map((x) => ten(x.id)) });
+      }
+    }
+    if (page.length < 500) break;
+  }
+  groups = { at: Date.now(), byPhone };
+  return byPhone;
+}
+
+// The customer's own group among those their number is in, or a reason there is none to link.
+// -> { group } | { none } | { unsure: why }
+async function ownGroup(phone, accountId) {
+  const gc = require('./groupCustomer');
+  const k = ten(phone);
+  if (gc.isStaffNumber(k)) return { unsure: 'their number is a staff number' };
+  const all = ((await groupsByPhone()).get(k) || []).filter((g) => g.id !== SALES_INVOICE && g.id !== fieldSalesGroup() && !gc.isInternal(`wag-${g.id}@whapi`));
+  // In many groups: a team phone, not one customer's.
+  if (all.length >= 3) return { unsure: `their number is in ${all.length} groups` };
+  const fit = all.filter((g) => {
+    if (g.size > BIG_GROUP) return false;
+    const other = gc.get(`wag-${g.id}@whapi`);
+    return !other || Number(other.buyerId) === Number(accountId);
+  });
+  if (!fit.length) return all.length ? { unsure: 'their only group is big or another customer\'s' } : { none: true };
+  if (fit.length > 1) return { unsure: `their number is in ${fit.length} groups` };
+  return { group: fit[0] };
+}
+
+// The one-time greeting, in the founder's words (core/customerGroup). Never twice in a group, also after a restart.
+async function greetOnce(groupId, name) {
+  const r = root();
+  if (r.greeted[groupId]) return false;
+  r.greeted[groupId] = Date.now();
+  store.save();
+  const whapi = require('../integrations/whapi');
+  const text = require('./customerGroup').greetingText();
+  const id = await whapi.postToGroup(text, { group: groupId }).catch(() => null);
+  if (id) require('./chatLog').groupMessage({ group: groupId, dir: 'out', text, id });
+  store.log('auto-group', `${name}: greeting ${id ? 'posted' : 'NOT posted'} in ${groupId}`);
+  return Boolean(id);
+}
+
+// The account for a phone or GST number written somewhere, or null.
+async function accountOf({ phone, gst }) {
+  if (ten(phone).length === 10 && !dummyPhone(phone)) {
+    const who = await require('./customers').resolve(ten(phone)).catch(() => null);
+    if (who && who.found && who.buyerId) return { accountId: Number(who.buyerId), name: who.name || '', phone: ten(phone), branchId: who.branchId || null };
+  }
+  if (gst) {
+    const rows = require('./customerMatch').byKey({ gst });
+    if (rows.length === 1 && rows[0].id) return { accountId: Number(rows[0].id), name: rows[0].name || '', phone: ten(rows[0].phone), branchId: rows[0].branchId || null };
+  }
+  return null;
+}
+
+// ONE CUSTOMER SEEN. -> what was decided: 'off' | 'recent' | 'dummy' | 'linked' | 'no agent' | 'linked now' | 'unsure' |
+// 'queued' | 'made' | 'no account'. Never throws.
+async function consider(c, from, { now = Date.now() } = {}) {
+  if (!on()) return 'off';
+  try {
+    let who = c && c.accountId ? { accountId: Number(c.accountId), name: c.name || '', phone: ten(c.phone), branchId: c.branchId || null } : null;
+    if (!who) who = await accountOf(c || {});
+    if (!who) return 'no account';
+    const id = who.accountId;
+    const r = root();
+    // 1. Already looked at this week, or waiting in the queue.
+    const seen = r.seen[id];
+    if (seen && now - seen.at < RECHECK) return 'recent';
+    if (r.queue.some((q) => Number(q.accountId) === id)) return 'recent';
+    // 2. A group already linked.
+    const gc = require('./groupCustomer');
+    if (gc.groupFor(id)) return remember(id, 'linked'), 'linked';
+    // The account's own number, from the portal, when the message gave none.
+    const portal = require('../integrations/dealerPortal');
+    const acct = !who.phone || !who.name ? await portal.account(id).catch(() => null) : null;
+    if (acct) {
+      who.name = who.name || acct.name || '';
+      who.phone = who.phone || ten(acct.phone || acct.mobile);
+    }
+    if (dummyPhone(who.phone)) return remember(id, 'dummy'), 'dummy';
+    // 3. A dealer: a sales agent mapped on the portal. Online / retail buyers have none.
+    const agent = await require('./customerAgent').agentFor(id, who.name).catch(() => null);
+    if (!agent) {
+      store.log('auto-group', `${who.name} (${id}, from ${from}): no sales agent on the portal — no group`);
+      return remember(id, 'no agent'), 'no agent';
+    }
+    // A group made for the account before and never linked (a restart mid-way).
+    const made = (store.load().customerGroups || {})[id];
+    let own = made && made.groupId ? { group: { id: String(made.groupId), name: made.name || made.groupId } } : null;
+    // 4. A group their number is in.
+    if (!own) own = await ownGroup(who.phone, id);
+    if (own.group) {
+      gc.set(`wag-${own.group.id}@whapi`, { found: true, buyerId: id, branchId: who.branchId, name: who.name }, 'auto group (member)', who.phone);
+      store.log('auto-group', `${who.name} (${id}, from ${from}): linked to their group "${own.group.name}" (${own.group.id})`);
+      if (!(made && made.groupId)) await greetOnce(own.group.id, who.name);
+      return remember(id, 'linked now'), 'linked now';
+    }
+    if (own.unsure) {
+      store.log('auto-group', `${who.name} (${id}, from ${from}): not linked, no group made — ${own.unsure}`);
+      return remember(id, 'unsure'), 'unsure';
+    }
+    // 5. No group: made now within the day's count and working hours, else queued for 9 am.
+    r.queue.push({ accountId: id, name: who.name, phone: who.phone, branchId: who.branchId, from, at: now });
+    store.save();
+    store.log('auto-group', `${who.name} (${id}, from ${from}): no group — queued`);
+    const done = await runQueue(module.exports._bot, { now });
+    return done.includes(id) ? 'made' : 'queued';
+  } catch (e) {
+    store.log('auto-group', `${(c && (c.name || c.accountId || c.phone)) || '?'}: not looked at — ` + String((e && e.message) || e).slice(0, 120));
+    return 'error';
+  }
+}
+
+// THE QUEUE, oldest first, while today's count allows and it is 9 am – 9 pm IST. -> the accounts made.
+let running = false;
+async function runQueue(bot, { now = Date.now() } = {}) {
+  if (running || !on() || !workingHours(now)) return [];
+  running = true;
+  const out = [];
+  try {
+    const r = root();
+    const today = dayOf(now);
+    for (const k of Object.keys(r.made)) if (k < dayOf(now - 7 * DAY)) delete r.made[k];
+    while (r.queue.length && (r.made[today] || 0) < perDay()) {
+      const q = r.queue[0];
+      // Linked meanwhile (a group made by hand, "iska group bana do"): nothing to make.
+      if (require('./groupCustomer').groupFor(q.accountId)) {
+        r.queue.shift();
+        store.save();
+        continue;
+      }
+      const res = await require('./customerGroup').create(bot, { accountId: q.accountId, firm: q.name, answers: { phone: q.phone }, branchId: q.branchId || null });
+      r.queue.shift();
+      if (res && res.groupId) {
+        r.made[today] = (r.made[today] || 0) + 1;
+        r.greeted[String(res.groupId)] = Date.now(); // create() posts the greeting itself
+        r.seen[q.accountId] = { at: Date.now(), result: 'made' };
+        out.push(Number(q.accountId));
+        store.log('auto-group', `${q.name} (${q.accountId}): group made (${r.made[today]}/${perDay()} today)`);
+      } else {
+        // create() keeps a failed one and tries it again itself (customerGroup.retryFailed).
+        r.seen[q.accountId] = { at: Date.now(), result: (res && (res.skipped || res.failed)) || 'not made' };
+        store.log('auto-group', `${q.name} (${q.accountId}): group not made — ${(res && (res.skipped || res.failed)) || '?'}`);
+      }
+      store.save();
+    }
+    if (r.queue.length && (r.made[today] || 0) >= perDay()) store.log('auto-group', `${perDay()} groups made today — ${r.queue.length} wait for 9 am`);
+  } finally {
+    running = false;
+  }
+  return out;
+}
+
+// A MESSAGE IN THE FIELD SALES GROUP: each phone or GST number in it.
+async function fromText(text, from = 'field sales') {
+  const t = String(text || '');
+  const phones = [...new Set((t.match(/(?:\+?91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}/g) || []).map(ten))];
+  const gsts = [...new Set(t.toUpperCase().match(/\b\d{2}[A-Z]{5}\d{4}[A-Z][0-9A-Z]Z[0-9A-Z]\b/g) || [])];
+  const out = [];
+  for (const phone of phones) out.push(await consider({ phone }, from));
+  for (const gst of gsts) out.push(await consider({ gst }, from));
+  return out;
+}
+const isFieldSales = (group) => gid(group) === fieldSalesGroup();
+
+// THE SALES INVOICE GROUP'S EARLIER BILLS, once: the phone and GST in each caption.
+async function backfill() {
+  const r = root();
+  if (r.backfilledAt) return 0;
+  r.backfilledAt = Date.now();
+  store.save();
+  const msgs = await require('./chatLog').historyMessages(`wag-${SALES_INVOICE}@whapi`).catch(() => []);
+  const seen = new Set();
+  let n = 0;
+  for (const m of msgs || []) {
+    const t = String(m.text || '');
+    const phone = (/Phone:\s*\+?(\d{10,12})/.exec(t) || [])[1];
+    const gst = (/GST:\s*([0-9A-Z]{15})/.exec(t) || [])[1];
+    const key = ten(phone) || gst;
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    await consider({ phone, gst }, 'Sales Invoice (earlier bills)');
+    n++;
+  }
+  store.log('auto-group', `Sales Invoice: ${n} earlier customers looked at`);
+  return n;
+}
+
+let timer = null;
+function start(bot) {
+  module.exports._bot = bot;
+  if (timer || !on()) return;
+  timer = setInterval(() => runQueue(bot).catch((e) => store.log('auto-group', 'queue: ' + String((e && e.message) || e).slice(0, 100))), 5 * 60 * 1000);
+  if (timer.unref) timer.unref();
+  const t = setTimeout(() => backfill().catch((e) => store.log('auto-group', 'earlier bills: ' + String((e && e.message) || e).slice(0, 100))), 2 * 60 * 1000);
+  if (t.unref) t.unref();
+}
+
+module.exports = { consider, fromText, isFieldSales, runQueue, backfill, start, dummyPhone, _bot: null, _setGroups: (byPhone) => { groups = { at: Date.now(), byPhone }; }, _ist: { dayOf, hourOf } };

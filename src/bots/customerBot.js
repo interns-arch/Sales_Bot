@@ -906,6 +906,8 @@ Order place karun?`);
       require('../core/portalPayments').start(this);
       // A customer group Whapi would not make is tried again by itself (core/customerGroup, 20 Nov).
       require('../core/customerGroup').start(this);
+      // Every dealer customer in their own group: linked, or made, 15 a day (core/autoGroup, 15 Dec).
+      require('../core/autoGroup').start(this);
     }
     // A cheque an agent sent: looked for on the portal while accounts enter it.
     this.startChequeSubWatch();

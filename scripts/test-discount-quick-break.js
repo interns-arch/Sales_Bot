@@ -283,6 +283,25 @@ const t = (en, hi) => hi || en;
   check('a made-up example in brackets is taken out, the question stays', staffMod._withoutInvented(ex, [], 'disount set krna hai') === 'Discount kis brand ya part number par set karna hai aur kitna percent ya price rakhna hai?', staffMod._withoutInvented(ex, [], 'disount set krna hai'));
   check('a reply that is all made-up figures comes out empty (the old fallback, as before)', staffMod._withoutInvented('Rate ₹4500 hai. Stock 20 hai.', [], 'x') === '');
   check('a figure a tool gave stays', staffMod._withoutInvented('Rate ₹4500 hai.', ['4500'], 'x') === 'Rate ₹4500 hai.');
+  // ---- THE TWO REAL-MODEL FAILURES OF 15 DEC (cases 4 and 5), as the model's tool calls ----
+  console.log('\nReal-model cases 4 and 5, offline');
+  reset();
+  const turnOf = (body) => { const cfg = { bot, chatId, phone: '919217030415', message: { id: 'w' + ++turn, body } }; return async (args) => JSON.parse(await dsTool.invoke(args, { configurable: cfg })); };
+  // Case 4: "bosch 8%" sent while the account was being picked; the model picks the account, then answers again.
+  discountSetup.save(chatId, { step: 'type', row, customer: row.name, accountId: 50, dealerId: 498, draft: {}, lastAsked: 'Brand wise ya Part wise?' });
+  let t4 = turnOf('bosch 8%');
+  await t4({ action: 'answer', answer: '2' });
+  discountSetup.save(chatId, { ...discountSetup.get(chatId), step: 'type', draft: {}, lastAsked: 'Brand wise ya Part wise?' }); // the pick took us here
+  out = await t4({ action: 'answer', answer: 'brand' });
+  st = discountSetup.get(chatId);
+  check('case 4: "bosch 8%" after the account pick, same turn: their words go to the form — BOSCH 8%, next question', st && st.draft.target === 'BOSCH' && st.draft.value === 8 && st.step !== 'type', { out, st: st && { step: st.step, d: st.draft } });
+  // Case 5: "discount lagana hai goodwill motors" — the model calls quick with a brand they never named.
+  reset();
+  tools._found.set(chatId, { rows: [row], chosen: row, at: Date.now() });
+  const t5 = turnOf('discount lagana hai goodwill motors');
+  out = await t5({ action: 'quick', kind: 'brand', target: 'Maruti', percent: 5 });
+  check('case 5: a brand and % they never wrote ("Maruti", 5%): refused, no card', out.quick === false && /not a brand or part they wrote|not a figure they wrote/.test(out.why || '') && !discountSetup.get(chatId), out);
+
   salesOrder.activeCustomer = realActive;
 
   console.log(`\n${pass} passed, ${fail} failed`);

@@ -43,8 +43,16 @@ const lookupKnownPart = tool(
     if (!asked) return none('nothing was asked for');
 
     // 1. a phrase somebody already taught us, or a size out of a learned range
+    // A LEARNED ANSWER IS HELD TO WHAT THEY ASK (founder, 15 Dec; live: "Cartrend engine oil 5w30 3.5 ltr" answered with
+    // the IDEMITSU oil an agent had picked the day before). Brand, grade, size or MRP not matching: not used, searched.
+    const spec = require('../../core/partSpec');
     const alias = knowledge.lookupAlias(asked);
-    if (alias) return found(alias, null, 'learned earlier');
+    if (alias) {
+      const off = await spec.verifyPart(asked, alias).catch(() => null);
+      if (!off) return found(alias, null, 'learned earlier');
+      store.log('part-spec', `"${asked.slice(0, 50)}": learned ${alias} not used — ${spec.whyNot(off.wrong)}`);
+      return none('what was learned for these words does not match what they asked (' + spec.whyNot(off.wrong) + ') — search with find_part');
+    }
 
     // 2. a learned range that needs the size naming — "Cartend wiper blade"
     //    with no number. Shown, never guessed at.
@@ -73,6 +81,11 @@ const lookupKnownPart = tool(
     //    customer named.
     const recalled = await partsIndex.recall(asked).catch(() => null);
     if (recalled && recalled.partNo) {
+      const off = await require('../../core/partSpec').verifyPart(asked, recalled.partNo, recalled.name).catch(() => null);
+      if (off) {
+        store.log('part-spec', `"${asked.slice(0, 50)}": recalled ${recalled.partNo} not used — ${require('../../core/partSpec').whyNot(off.wrong)}`);
+        return none('the closest thing taught before does not match what they asked — search with find_part');
+      }
       // Taught under this wording too, so the next one is the free exact hit
       // at step 1 rather than another embedding call.
       knowledge.learnAlias(asked, recalled.partNo, 'memory', { partName: recalled.name });
@@ -330,7 +343,33 @@ const findPart = tool(
         return JSON.stringify({ result: 'options', parts: list.map((c, i) => ({ sno: i + 1, ...c })), searched: 'the portal', totalFound: pieces.matches + pieces.more, nextStep: list.length >= 2 ? OPTIONS_STEP : ONE_STEP });
       }
     }
-    const res = await hunt.hunt({ chatId: ctx.chatId, phrase: description, vehicle, customer: ctx.customer });
+    // THE ASK READ IN DETAIL FIRST (founder, 15 Dec: "normalize the part … search on dealer portal … match with that
+    // normalize part … check product variant, brand, qty, mrp"). Gemini reads brand / grade / size / qty / MRP; the portal
+    // is searched with it and only parts that match are kept. None match: the usual hunt, its answers held to the same
+    // check — a part of another brand, grade, size or MRP is never offered as theirs.
+    const partSpec = require('../../core/partSpec');
+    const spec = await partSpec.read(description).catch(() => null);
+    const specHeld = partSpec.checkable(spec);
+    let res = null;
+    let notMatching = [];
+    if (specHeld) {
+      const good = await partSpec.search(spec).catch(() => []);
+      if (good.length) {
+        res = { status: 'found', candidates: good.slice(0, 6).map((r) => ({ partNo: r.partNo, name: r.name, how: 'matches ' + partSpec.describe(spec) })), rounds: [{ round: 0, source: 'portal, read as ' + partSpec.describe(spec), confidence: 'high' }], webCandidates: [] };
+        store.log('part-spec', `"${String(description).slice(0, 50)}": ${good.length} matching on the portal — ${good.slice(0, 3).map((r) => r.partNo).join(', ')}`);
+      }
+    }
+    if (!res) {
+      res = await hunt.hunt({ chatId: ctx.chatId, phrase: description, vehicle, customer: ctx.customer });
+      if (specHeld && res.candidates.length) {
+        const k = await partSpec.keepMatching(spec, res.candidates).catch(() => ({ kept: res.candidates, dropped: [] }));
+        if (k.dropped.length) {
+          notMatching = k.dropped.map((d) => ({ partNo: d.partNo, name: d.name, differs: partSpec.whyNot(d.wrong) }));
+          store.log('part-spec', `"${String(description).slice(0, 50)}": dropped ${notMatching.map((d) => d.partNo + ' (' + d.differs + ')').join('; ').slice(0, 250)}`);
+          res = { ...res, candidates: k.kept, status: k.kept.length ? res.status : 'nothing' };
+        }
+      }
+    }
     if (written.length === 1 && res.candidates.length && !res.candidates.some((c) => sameNo(c.partNo, written[0]))) require('../../core/partOptions').noteInstead(ctx.chatId, res.candidates.map((c) => c.partNo), written[0]);
     const tried =res.rounds.map((r) => `round ${r.round}: ${r.source} — ${r.confidence}`).join('; ');
     const list = res.candidates.map((c) => ({ partNo: c.partNo, name: c.name, how: c.how }));
@@ -388,6 +427,15 @@ const findPart = tool(
     }
     if (res.status === 'not_carried') {
       return JSON.stringify({ result: 'not_carried', searched: tried, nextStep: 'We were told before that we do not carry this. Tell them so, politely; no person needs asking.' });
+    }
+    if (notMatching.length) {
+      return JSON.stringify({
+        result: 'nothing',
+        askedFor: partSpec.describe(spec),
+        searched: tried,
+        closestButDifferent: notMatching,
+        nextStep: 'Nothing on the portal matches what they asked (' + partSpec.describe(spec) + '). Do NOT add any part. Tell them in one line what we do have and how it differs (the brand, grade, size or MRP in closestButDifferent), and ask if they want that instead; if they do not, ask_a_person.',
+      });
     }
     return JSON.stringify({
       result: 'nothing',

@@ -6881,10 +6881,18 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
     } else {
       const [line] = await availability.resolve([{ item: asked, qty: 1 }]).catch(() => []);
       const found = line && line.source !== 'unidentified' && line.source !== 'unknown' && line.partNo;
-      if (!found || norm(line.partNo) !== norm(asked)) return { quick: false, why: `part number "${asked}" is not found exactly on the portal` };
+      if (!found || norm(line.partNo) !== norm(asked)) {
+        // A PART NAMED, NOT NUMBERED (live 15 Dec, Ronak: "abro engine flush iska sale rate 50 rkhna hai 30 days" — Abro
+        // calls it "Motor Flush"): the portal's closest parts, for them to pick one; quick again with its number.
+        const partOptions = await this.discountPartOptions(asked).catch(() => []);
+        return { quick: false, why: `part number "${asked}" is not found exactly on the portal`, ...(partOptions.length ? { partOptions } : {}) };
+      }
       d.target = line.partNo;
       d.partName = discountSetup.partNameOf(line, d.target) || null;
-      const mrp = await this.mrpOf(d.target, Number(row.id));
+      // MRP: the price call, else the MRP the part search just gave, else the price call once more (live 15 Dec, Ronak,
+      // GOODWILL MOTORS: "CT5W30SS50L … 13000 ka sale rate" refused "no MRP" while the search had MRP ₹27,958 — one
+      // price call failed; the same call worked two minutes later).
+      const mrp = (await this.mrpOf(d.target, Number(row.id))) || (Number(line.mrp) > 0 ? Number(line.mrp) : null) || (await this.mrpOf(d.target, Number(row.id)));
       if (mrp) d.mrp = mrp;
       if (price != null) {
         if (!d.mrp) return { quick: false, why: `the portal has no MRP for ${d.target}, so a price in ₹ cannot be turned into a % — give a % instead` };
@@ -7166,14 +7174,29 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
   // Did the agent himself say this duration? Its number(s), or an "always" word, in his own message. Outside the
   // assistant (no _said) it is his own by definition.
   durationSaid(m, dur) {
-    const own = String((m && m._said) || '').toLowerCase();
     if (!m || !m._said) return true;
+    // Their own words: this message, and what they wrote in this chat in the last 15 minutes (live 15 Dec, Ronak: "…13000
+    // ka sale rate … 30 days ke liye" was refused for the MRP, then his "53.50%" alone — and "30 days" was asked again).
+    const earlier = (() => {
+      try {
+        const since = Date.now() - 15 * 60 * 1000;
+        return conversation
+          .turns(m.chatId)
+          .filter((x) => x && x.role !== 'us' && x.at >= since)
+          .map((x) => x.text)
+          .join('\n');
+      } catch (_) {
+        return '';
+      }
+    })();
+    const own = String(m._said).toLowerCase();
+    const ownAll = (own + '\n' + earlier).toLowerCase();
     const nums = String(dur || '').match(/\d+(?:\.\d+)?/g);
     // A number counts only with a time word after it ("30 din", "3 mahine") — or as his whole reply to the duration
     // question ("30"). The 10 of "maruti 10%" is not 10 days.
     const unit = '\\s*(din|dino|day|days|d|mahin\\w*|month\\w*|mon|mth|saal|sal|year\\w*|yr\\w*|varsh|haft\\w*|week\\w*|wk)\\b';
-    if (nums) return nums.every((n) => new RegExp('^\\s*' + n.replace('.', '\\.') + '\\s*$').test(own) || new RegExp('(^|[^0-9.])' + n.replace('.', '\\.') + unit).test(own));
-    return /(hamesha|always|forever|no end|unlimited|koi limit|lifetime|permanent|skip)/.test(own);
+    if (nums) return nums.every((n) => new RegExp('^\\s*' + n.replace('.', '\\.') + '\\s*$').test(own) || new RegExp('(^|[^0-9.])' + n.replace('.', '\\.') + unit).test(ownAll));
+    return /(hamesha|always|forever|no end|unlimited|koi limit|lifetime|permanent|skip)/.test(ownAll);
   }
 
   // The new rules of a batch still without a duration given, in order (a change keeps its own dates).
@@ -7320,6 +7343,23 @@ Customer ka apna email bhejiye — bhejte hi account khul jayega.`,
   }
 
   // The portal's MRP for a part, for the price question.
+  // Parts the portal has for words a staff member used instead of a part number: the whole phrase, then each word, ranked
+  // by how many of their words the part's name and number hold (a brand word counts). -> [{ partNo, name }], at most 6.
+  async discountPartOptions(asked) {
+    const words = String(asked || '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
+    if (!words.length) return [];
+    const seen = new Map();
+    const add = (r) => {
+      for (const x of (r && r.top) || []) if (x && x.partNo && !seen.has(x.partNo)) seen.set(x.partNo, { partNo: x.partNo, name: String(x.name || '').split('|').map((y) => y.trim()).filter(Boolean).join(' · ').slice(0, 90) });
+    };
+    add(await portal.searchByName(String(asked)).catch(() => null));
+    for (const w of words) add(await portal.searchByName(w).catch(() => null));
+    const score = (o) => words.filter((w) => (o.name + ' ' + o.partNo).toLowerCase().includes(w)).length;
+    const all = [...seen.values()].map((o) => ({ ...o, hits: score(o) })).filter((o) => o.hits > 0);
+    const best = Math.max(0, ...all.map((o) => o.hits));
+    return all.filter((o) => o.hits === best).slice(0, 6).map(({ partNo, name }) => ({ partNo, name }));
+  }
+
   async mrpOf(partNo, accountId) {
     try {
       const got = await rates.prices([partNo], { ctx: accountId ? { buyerId: accountId } : null });

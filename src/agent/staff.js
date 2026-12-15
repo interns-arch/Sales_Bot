@@ -837,6 +837,18 @@ async function handleTurn(bot, m) {
       const text = require('../core/listJob').fullList(m.chatId, customer, { title: 'Cart' });
       return { handled: true, reply: text, deskCalls: c.run.calls, deskSaid: c.run.said };
     }
+    // ONLY AN EXAMPLE WAS MADE UP (live 15 Dec, Ronak: "disount set krna hai" -> "Discount kis brand ya part number par set
+    // karna hai …? (Jaise: "16510M68K10 pe 5%")" was refused for the example's number and the old desk said "Samajh nahi
+    // paya — part number aur quantity bhejiye"). The bracket, sentence or line holding a made-up number is taken out; what
+    // is left goes when it still says something and holds no made-up number. Nothing changed this turn, so nothing is lost.
+    if (!changed) {
+      const all = [...c.run.said, ...toolSaid];
+      const left = withoutInvented(reply, all, m.body);
+      if (left && left.length >= 15 && !inventedFigure(left, all, m.body)) {
+        store.log('staff-agent', `${m.from}: the made-up example taken out, the rest sent: "${left.slice(0, 100)}"`);
+        return { handled: true, reply: left, deskCalls: c.run.calls, deskSaid: c.run.said };
+      }
+    }
     return { handled: false, reply: null, deskCalls: c.run.calls, deskSaid: c.run.said };
   }
   // "(no reply)": nothing to say to a reaction taken back or a sticker — handled, nothing sent.
@@ -885,6 +897,27 @@ function claimsFileSent(reply) {
 // Every order number, amount and part number in the reply must be in what the
 // desk said or in what the staff member wrote. Small counts (1-12) are free:
 // "2 accounts", "1 PDF".
+// The reply with every bracket, sentence or line that holds a made-up number taken out (inventedFigure).
+function withoutInvented(reply, all, asked) {
+  let left = String(reply);
+  for (let i = 0; i < 6; i++) {
+    const tok = inventedFigure(left, all, asked);
+    if (!tok) break;
+    const esc = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const before = left;
+    left = left
+      .replace(new RegExp('\\([^()]*' + esc + '[^()]*\\)', 'gi'), '')
+      .split('\n')
+      .map((line) => (new RegExp(esc, 'i').test(line) ? line.split(/(?<=[.!?।])\s+/).filter((x) => !new RegExp(esc, 'i').test(x)).join(' ') : line))
+      .join('\n')
+      .replace(/[ \t]+\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+    if (left === before) break;
+  }
+  return left;
+}
+
 function inventedFigure(reply, deskSaid, asked) {
   const seen = (String(asked || '') + '\n' + (deskSaid || []).join('\n')).toUpperCase().replace(/[,\s]/g, '');
   const tokens = String(reply).toUpperCase().match(/[A-Z0-9-]*\d[A-Z0-9.,-]*/g) || [];
@@ -906,4 +939,4 @@ function inventedFigure(reply, deskSaid, asked) {
   return null;
 }
 
-module.exports = { _owedCarts: owedCarts, _sendOwedCart: sendOwedCart, _afterStoppedTurn: afterStoppedTurn, enabled, takes, handle, fresh, threadOf, followUp, shownByTools, _askPrateek: askPrateek, _tapFiles: tapFiles, STAFF_SYSTEM, _desk: desk, _orderToolsFor: orderToolsFor, _build: build, _inventedFigure: inventedFigure, _pickFromList: pickFromList, _claimsFileSent: claimsFileSent, _claimsSentToPurchase: claimsSentToPurchase, _deskOpenedAnAccount: deskOpenedAnAccount, _sinceLastTurn: sinceLastTurn, _noteTurn: noteTurn };
+module.exports = { _withoutInvented: withoutInvented, _inventedFigure: inventedFigure, _owedCarts: owedCarts, _sendOwedCart: sendOwedCart, _afterStoppedTurn: afterStoppedTurn, enabled, takes, handle, fresh, threadOf, followUp, shownByTools, _askPrateek: askPrateek, _tapFiles: tapFiles, STAFF_SYSTEM, _desk: desk, _orderToolsFor: orderToolsFor, _build: build, _inventedFigure: inventedFigure, _pickFromList: pickFromList, _claimsFileSent: claimsFileSent, _claimsSentToPurchase: claimsSentToPurchase, _deskOpenedAnAccount: deskOpenedAnAccount, _sinceLastTurn: sinceLastTurn, _noteTurn: noteTurn };

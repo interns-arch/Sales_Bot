@@ -1459,8 +1459,11 @@ const discountSetupTool = tool(
           quick: false,
           why: r.why,
           ...(r.brandOptions ? { brandOptions: r.brandOptions } : {}),
+          ...(r.partOptions ? { partOptions: r.partOptions } : {}),
           next: r.brandOptions
             ? 'ask them which of brandOptions they mean (a numbered list), then call quick again with that exact brand and the same %'
+            : r.partOptions
+            ? 'show them partOptions as a numbered list (part number and name, exactly as given) and ask which one; then call quick again with that exact part number and the same % or ₹ price (and how long, if they said it)'
             : 'tell them why in one plain line; for a part not found exactly, ask for the exact part number — or use action "start" for the full question-by-question setup',
         });
       }
